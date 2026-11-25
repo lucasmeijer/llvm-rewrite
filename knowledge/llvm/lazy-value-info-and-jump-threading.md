@@ -89,3 +89,8 @@ that only went away with the behaviour described (impl/jai, sweeps over every ro
 - `combineWeights` uses a DenseMap (hash = key * 37, quadratic probing) above 128 weights, so the order of the
   successor weights of a huge switch is the bucket order; the DenseSet of irreducible headers without
   `irr_loop` weight likewise (64 buckets minimum after `reserve`).
+- unwrapLoop scales a package node through `Working.getPackagedLoop()`, the outermost loop of the node that is still
+  packaged: an irreducible loop created around a reducible inner loop (computeIrreducibleMass makes it the inner
+  loop's Parent) is the one scaled by the enclosing loop, then unwraps itself and scales the inner loop. Scaling the
+  node's own (innermost) loop instead loses the enclosing loop's scale for the irreducible loop's other members
+  (SampleProfile/profile-correlation-irreducible-loops.ll, print<block-freq>: b3 1.8223 vs 1.0341).

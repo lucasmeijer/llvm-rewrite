@@ -327,7 +327,7 @@ call_capture_components :: (c: Value_Id, opno: u32) -> u64 {
         if call_is_byval_arg(c, opno) return 0;
         cc_of :: (s: u32) -> u64 {
             a := attr_set_find(s, .Captures);
-            if !a return 0xF;   // CaptureInfo::all()
+            if !a return 0xFF;   // CaptureInfo::all(): other and ret components all
             return a.ival;      // other | ret << 4
         }
         ci := cc_of(attr_list_param(r.attrs, opno));
