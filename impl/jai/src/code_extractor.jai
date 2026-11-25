@@ -1027,7 +1027,7 @@ ce_extract_code_region :: (ce: *Code_Extractor, cache: *Ce_Cache, inputs_out: *[
     for i: block_insts(inst_block(call)) if inst_op(i) == .LOAD array_add(*reloads, i);
     ce_insert_replacer_call(ce, old, header, call, *outputs, reloads, *exit_weights);
     ce_fixup_debug_info_post_extraction(old, nf, call, inputs.list, ce.new_values);
-    { table_remove(*fam, old); ac_virtual_clear(old); }
+    fam_clear(old);
     return nf;
 }
 // BlockFrequency::operator+= (saturating)

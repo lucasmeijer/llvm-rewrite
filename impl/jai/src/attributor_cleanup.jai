@@ -506,7 +506,7 @@ atr_cgscc_finalize :: () {
         remove_dead_constant_users(f);
         md_as_value_deleted(f, false);
         replace_non_metadata_uses_with(f, const_poison(vtype(f)));
-        { table_remove(*fam, f); ac_virtual_clear(f); }
+        fam_clear(f);
         gv_erase_from_parent(f);
     }
     atr_cg_dead_functions.count = 0;

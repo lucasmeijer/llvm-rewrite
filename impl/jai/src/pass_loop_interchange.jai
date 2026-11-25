@@ -966,6 +966,7 @@ loop_interchange_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u
     // LoopInterchange::run(LoopNest &): the loops must form a single chain
     for i: 1..loops.count - 1 if li_parent(li, loops[i]) != loops[i - 1] return PRESERVE_ALL;
     if !li_process_loop_list(*c, *loops) return PRESERVE_ALL;
+    u.loop_nest_changed = true;
     // U.markLoopNestChanged(true): the LoopNest is rebuilt for the next loop-nest pass (none follows in the pipelines)
     return loop_pass_preserved();
 }

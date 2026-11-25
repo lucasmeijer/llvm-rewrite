@@ -262,6 +262,7 @@ ipsccp_run :: (name: string, no_func_spec := false) -> Preserved {
     pa: Preserved;
     preserve(*pa, .DOMTREE);
     preserve(*pa, .POSTDOMTREE);
+    pa.fam_proxy = true;
     return pa;
 }
 

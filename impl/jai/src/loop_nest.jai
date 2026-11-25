@@ -181,20 +181,8 @@ check_loops_structure :: (outer: Loop_Id, inner: Loop_Id) -> bool {
     return true;
 }
 
-// isSafeToSpeculativelyExecute(I) with its load case (the other cases: pass_loop_simplify.jai)
-is_safe_to_speculatively_execute_full :: (i: Value_Id) -> bool {
-    if inst_op(i) == .LOAD {
-        // mustSuppressSpeculation
-        if !is_unordered(i) return false;
-        fa := attr_list_fn(glob(inst_fn(i)).attrs);
-        if attr_set_has(fa, .SanitizeThread) || attr_set_has(fa, .SanitizeAddress) || attr_set_has(fa, .SanitizeHWAddress) return false;
-        ty := vtype(i);
-        if !type_is_sized(ty) || sc_type_is_scalable(ty) return false;
-        visited: [..] Value_Id; visited.allocator = temp;
-        return deref_and_aligned(op(i, 0), inst(i).align, dl_type_store_size(ty), NONE, *visited, 16);
-    }
-    return is_safe_to_speculatively_execute(i);
-}
+// isSafeToSpeculativelyExecute(I) without a context (loads via Loads.cpp's isDereferenceableAndAlignedPointer)
+is_safe_to_speculatively_execute_full :: (i: Value_Id) -> bool { return ic_is_safe_to_speculatively_execute_no_cxt(i); }
 
 // checkSafeInstruction
 check_safe_instruction :: (i: Value_Id, inner_guard_cmp: Value_Id, outer_latch_cmp: Value_Id, outer_lb: Loop_Bounds) -> bool {

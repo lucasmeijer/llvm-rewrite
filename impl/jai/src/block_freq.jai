@@ -871,7 +871,9 @@ bfi_unwrap_loops :: (c: *Bfi_Impl) {
         lp.is_packaged = false;
         for n: lp.nodes {
             if bfi_is_a_package(c, n) {
-                pl := bfl(c, bfw(c, n).loop);
+                // Working.getPackagedLoop(): the outermost still-packaged loop (an irreducible loop created around
+                // a reducible one is its parent)
+                pl := bfl(c, bfi_packaged_loop(c, n));
                 pl.scale = sn_mul(lp.scale, pl.scale);
             } else c.freqs_scaled[n] = sn_mul(lp.scale, c.freqs_scaled[n]);
         }

@@ -1467,6 +1467,7 @@ global_opt_run :: () -> Preserved {
     if !go_optimize_globals_in_module() return PRESERVE_ALL;
     printer_note_ir_changed();
     pa := preserved_cfg();   // FunctionAnalysisManagerModuleProxy and CFG analyses
+    pa.fam_proxy = true;
     return pa;
 }
 

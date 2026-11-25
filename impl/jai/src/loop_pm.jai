@@ -96,6 +96,7 @@ Lpm_Updater :: struct {
     worklist: *Loop_Worklist;
     current: Loop_Id = NONE;
     skip_current: bool;
+    loop_nest_changed: bool;   // markLoopNestChanged (LoopInterchange)
 }
 lpm_mark_loop_as_deleted :: (u: *Lpm_Updater, l: Loop_Id) { if l == u.current u.skip_current = true; }
 lpm_add_child_loops :: (u: *Lpm_Updater, li: *Loop_Info, children: [] Loop_Id) {
@@ -167,15 +168,30 @@ should_run_loop_pass :: (node: *Pass_Node, li: *Loop_Info, l: Loop_Id) -> bool {
 run_loop_pm :: (n: s32, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Updater) -> Preserved {
     pa := PRESERVE_ALL;
     c := pipeline.nodes[n].first_child;
+    ln_valid := false;   // runWithLoopNestPasses: IsLoopNestPtrValid
     while c >= 0 {
         idx := c;
         node := *pipeline.nodes[c];
         c = node.next;
         // a loop-nest pass (LoopPassManager::run): only on a top-level loop (runWithLoopNestPasses), on the
         // LoopNest of that loop; runWithoutLoopNestPasses skips it without instrumentation
-        if (node.kind == .LOOP_INTERCHANGE || node.kind == .LOOP_FLATTEN || node.kind == .LOOP_UNROLL_AND_JAM || node.kind == .NO_OP_LOOPNEST) && li_parent(lar.li, l) != NONE continue;
+        is_nest := node.kind == .LOOP_INTERCHANGE || node.kind == .LOOP_FLATTEN || node.kind == .LOOP_UNROLL_AND_JAM || node.kind == .NO_OP_LOOPNEST || node.kind == .LNICM;
+        if is_nest && li_parent(lar.li, l) != NONE continue;
+        if is_nest && li_parent(lar.li, l) == NONE && (!ln_valid || u.loop_nest_changed) {
+            // LoopNest::getLoopNest(*OuterMostLoop, AR.SE) before the pass (and its instrumentation): the
+            // constructor's getMaxPerfectDepth creates SCEVs (Loop::getBounds -> getInductionVariable), which the
+            // cached ScalarEvolution keeps for later passes
+            saved_se := se;
+            se = lar.se;
+            get_max_perfect_depth(l);
+            se = saved_se;
+            ln_valid = true;
+            u.loop_nest_changed = false;
+        }
         if !should_run_loop_pass(node, lar.li, l) continue;
         p := run_loop_pass(idx, l, lar, u);
+        // IsLoopNestPtrValid &= PassPA.getChecker<LoopNestAnalysis>().preserved()
+        if !p.all ln_valid = false;
         if !p.all printer_note_ir_changed();
         if u.skip_current { pa = preserved_intersect(pa, p); break; }
         pa = preserved_intersect(pa, p);

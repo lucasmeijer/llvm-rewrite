@@ -22,16 +22,15 @@ infer_attributes_from_others :: (f: Value_Id) -> bool {
 }
 
 // InferFunctionAttrsPass::run
-inferattrs_run_module :: () {
+inferattrs_run_module :: () -> Preserved {
     changed := false;
     for f: ir.m_functions {
         if !is_declaration(f) || fn_has_fn_attr(f, .OptimizeNone) continue;
         if !fn_has_fn_attr(f, .NoBuiltin) changed |= infer_non_mandatory_lib_func_attrs(f, tli_for(f));
         changed |= infer_attributes_from_others(f);
     }
-    if !changed return;
+    if !changed return PRESERVE_ALL;
     // PreservedAnalyses::none(): every function analysis and the module analyses go
     printer_note_ir_changed();
-    for f: ir.m_functions fam_invalidate(f, PRESERVE_NONE);   // GlobalsAA is stateless (mam_invalidate)
-    lcg_invalidate();
+    return PRESERVE_NONE;
 }

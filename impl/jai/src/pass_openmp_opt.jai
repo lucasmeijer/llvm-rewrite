@@ -315,8 +315,7 @@ omp_run_attributor :: (is_module_pass: bool) -> bool {
     if !is_module_pass oo.cgscc_c = atr_cgscc_reanalyze(oo.cgscc_c, oo.cgscc_ur);
     if changed {
         // OMPInfoCache.invalidateAnalyses(): FAM->clear()
-        ac_virtual_clear_all();
-        for f: ir.m_functions fam_invalidate(f, PRESERVE_NONE);
+        fam_clear_all();
     }
     return changed;
 }

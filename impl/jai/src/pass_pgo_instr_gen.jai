@@ -695,5 +695,9 @@ pgo_instr_gen_create_var_run :: (cs_instr_name: string, sampling: bool) -> Prese
     append_to_compiler_used(create_ir_level_profile_flag_var(true));
     if sampling create_profile_sampling_var();
     printer_note_ir_changed();
-    return PRESERVE_NONE;   // all function analyses preserved
+    // FunctionAnalysisManagerModuleProxy and AllAnalysesOn<Function>
+    pa: Preserved;
+    pa.fam_proxy = true;
+    pa.all_fn = true;
+    return pa;
 }
