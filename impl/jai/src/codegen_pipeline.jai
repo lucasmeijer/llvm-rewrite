@@ -96,6 +96,7 @@ cg_run_pipeline :: (passes: [] Cg_Pass) {
         }
         j := i;
         while j < passes.count && !cg_is_module_pass(passes[j]) j += 1;
+        cg_do_initialization(array_view(passes, i, j - i));
         // FPPassManager::runOnModule: functions in module order (a snapshot: passes don't add definitions)
         fns: [..] Value_Id;
         for ir.m_functions array_add(*fns, it);
@@ -109,6 +110,25 @@ cg_run_pipeline :: (passes: [] Cg_Pass) {
         }
         array_free(fns);
         i = j;
+    }
+}
+
+// FPPassManager::doInitialization: every function pass's doInitialization(M), in pass order, before the first
+// function is run
+cg_ssgc: Ssgc;
+cg_ssgc_active := false;
+cg_do_initialization :: (passes: [] Cg_Pass) {
+    for passes {
+        if it == {
+            case .GC_LOWERING;
+                // LowerIntrinsics::doInitialization: GCModuleInfo::getFunctionInfo for every defined function
+                // with a GC (an unknown strategy is a fatal error)
+                collector_metadata_compute();
+            case .SHADOW_STACK_GC_LOWERING;
+                cg_ssgc = .{};
+                cg_ssgc_active = ssgc_do_initialization(*cg_ssgc);
+        }
+        reset_temporary_storage();
     }
 }
 
@@ -135,8 +155,16 @@ cg_run_function_pass :: (p: Cg_Pass, f: Value_Id) -> Preserved {
         case .X86_LOWER_AMX_TYPE; return x86_lower_amx_check(f, false);
         case .LOOP_SIMPLIFY; return loop_simplify_run(f);
         case .LSR_LOOP_PM; return lsr_loop_pm_run(f);
-        case .GC_LOWERING; return gc_lowering_check(f);
-        case .SHADOW_STACK_GC_LOWERING; return PRESERVE_ALL;   // checked by gc_lowering_check
+        case .GC_LOWERING; return gc_lowering_run(f);   // LowerIntrinsics (registry_small_passes.jai)
+        case .SHADOW_STACK_GC_LOWERING;
+            // ShadowStackGCLowering::runOnFunction (doInitialization ran in cg_do_initialization)
+            if !cg_ssgc_active return PRESERVE_ALL;
+            cg_ssgc.roots.data = null; cg_ssgc.roots.count = 0; cg_ssgc.roots.allocated = 0; cg_ssgc.roots.allocator = temp;
+            cg_ssgc.offsets.data = null; cg_ssgc.offsets.count = 0; cg_ssgc.offsets.allocated = 0; cg_ssgc.offsets.allocator = temp;
+            nblocks := fn_num_blocks(f);
+            if !ssgc_run_on_function(*cg_ssgc, f) return PRESERVE_ALL;
+            if fn_num_blocks(f) != nblocks return PRESERVE_NONE;   // EscapeEnumerator's invokes: see ssgc_run_on_function
+            return ssgc_function_pa();
         case .UNREACHABLE_BLOCK_ELIM; return unreachable_block_elim_run(f);
         case .CONSTANT_HOISTING; return consthoist_run(f);
         case .REPLACE_WITH_VECLIB; return replace_with_veclib_run(f);
@@ -148,10 +176,10 @@ cg_run_function_pass :: (p: Cg_Pass, f: Value_Id) -> Preserved {
         case .X86_PARTIAL_REDUCTION; return x86_partial_reduction_run(f);
         case .INDIRECTBR_EXPAND; return indirectbr_expand_run(f);
         case .CODEGENPREPARE; return codegenprepare_run(f);
-        case .DWARF_EH_PREPARE; return dwarf_eh_prepare_run(f);
-        case .INLINE_ASM_PREPARE; return inline_asm_prepare_run(f);
-        case .SAFE_STACK; return safe_stack_check(f);
-        case .STACK_PROTECTOR; return stack_protector_check(f);
+        case .DWARF_EH_PREPARE; return dwarf_eh_prepare_llc_run(f);   // pass_dwarf_eh_prepare.jai
+        case .INLINE_ASM_PREPARE; return inline_asm_prepare_opt_run(f);   // registry_small_passes.jai
+        case .SAFE_STACK; return safe_stack_run(f);   // pass_safe_stack.jai
+        case .STACK_PROTECTOR; return stack_protector_run(f);   // pass_stack_protector.jai
         case .PRE_ISEL_INTRINSIC_LOWERING; fatal("internal: pre-isel-intrinsic-lowering is a module pass");
     }
     return PRESERVE_ALL;
@@ -241,6 +269,7 @@ llc_main :: () {
     opt_set_function_attributes();
     if ir.source_filename.count == 0 && !saw_source_filename ir.source_filename = input;
     cg_tm_opt_level = cast(u64) llc_opts.opt_level;
+    libcall_lowering_info_cached = true;   // the legacy LibcallLoweringInfoWrapper is always available
     passes: [..] Cg_Pass;
     cg_build_pipeline(*passes);
     cg_run_pipeline(passes);

@@ -5,12 +5,11 @@
 //                               llvm/lib/Transforms/Utils/BasicBlockUtils.cpp)
 //   ObjCARCContract (guard)     llvm/lib/Transforms/ObjCARC/ObjCARCContract.cpp: a no-op unless ModuleHasARC
 //   X86LowerAMXIntrinsics / X86LowerAMXType (guard)   llvm/lib/Target/X86/X86LowerAMXIntrinsics.cpp, X86LowerAMXType.cpp
-//   GCLowering / ShadowStackGCLowering (guard)  llvm/lib/CodeGen/GCRootLowering.cpp, ShadowStackGCLowering.cpp
-//   InlineAsmPrepare (guard)    llvm/lib/CodeGen/InlineAsmPrepare.cpp: only callbr with a used result
-//   SafeStack / StackProtector (guards)  llvm/lib/CodeGen/SafeStack.cpp, StackProtector.cpp
 //   IndirectBrExpand (guard)    llvm/lib/CodeGen/IndirectBrExpandPass.cpp: only with retpoline features
 //   ReplaceWithVeclib           pass_replace_with_veclib.jai
-//   DwarfEHPrepare (guard)      llvm/lib/CodeGen/DwarfEHPrepare.cpp: only functions with `resume`
+//
+// GCLowering / ShadowStackGCLowering, InlineAsmPrepare, SafeStack, StackProtector and DwarfEHPrepare are full ports
+// (registry_small_passes.jai, pass_safe_stack.jai, pass_stack_protector.jai, pass_dwarf_eh_prepare.jai).
 
 // ---------------------------------------------------------------- UnreachableBlockElim
 
@@ -81,45 +80,6 @@ x86_lower_amx_check :: (f: Value_Id, intrinsics: bool) -> Preserved {
     return PRESERVE_ALL;
 }
 
-// GCLowering::runOnFunction: `if (!F.hasGC()) return false`; ShadowStackGCLowering only acts on gc "shadow-stack".
-gc_lowering_check :: (f: Value_Id) -> Preserved {
-    if glob(f).gc.count fatal("gc-lowering: functions with a garbage collector (gc \"%\") are not supported yet", glob(f).gc);
-    return PRESERVE_ALL;
-}
-
-// InlineAsmPrepare: findCallBrs (callbr with a non-void, used result)
-inline_asm_prepare_run :: (f: Value_Id) -> Preserved {
-    for b: fn_blocks(f) {
-        t := block_terminator(b);
-        if t != NONE && inst_op(t) == .CALLBR && type_kind(vtype(t)) != .VOID && has_uses(t)
-            fatal("inline-asm-prepare: callbr with a used result is not supported yet");
-    }
-    return PRESERVE_ALL;
-}
-
-// SafeStack::run: only functions with the safestack attribute
-safe_stack_check :: (f: Value_Id) -> Preserved {
-    if fn_has_fn_attr(f, .SafeStack) fatal("safe-stack: functions with the safestack attribute are not supported yet");
-    return PRESERVE_ALL;
-}
-
-// StackProtector::runOnFunction: SSPLayoutAnalysis::requiresStackProtector needs ssp / sspstrong / sspreq
-// (the stack-protector-guard options only act through those)
-stack_protector_check :: (f: Value_Id) -> Preserved {
-    if fn_has_fn_attr(f, .StackProtect) || fn_has_fn_attr(f, .StackProtectStrong) || fn_has_fn_attr(f, .StackProtectReq)
-        fatal("stack-protector: functions with ssp / sspstrong / sspreq are not supported yet");
-    return PRESERVE_ALL;
-}
-
 // IndirectBrExpandPass: pass_indirectbr_expand.jai
 
 // ReplaceWithVeclib: pass_replace_with_veclib.jai
-
-// DwarfEHPrepare::InsertUnwindResumeCalls: nothing to do without `resume`
-dwarf_eh_prepare_run :: (f: Value_Id) -> Preserved {
-    for b: fn_blocks(f) {
-        t := block_terminator(b);
-        if t != NONE && inst_op(t) == .RESUME fatal("dwarf-eh-prepare: lowering `resume` is not supported yet");
-    }
-    return PRESERVE_ALL;
-}

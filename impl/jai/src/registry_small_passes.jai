@@ -523,7 +523,9 @@ ssgc_run_on_function :: (s: *Ssgc, f: Value_Id) -> bool {
         saved := irb_load(*x, ir.t_ptr, frame, dl_abi_align(ir.t_ptr), name = "gc_savedhead");
         irb_store(*x, saved, s.head, dl_abi_align(ir.t_ptr));
     }
-    if cached_dt && fn_num_blocks(f) != nblocks fatal("shadow-stack-gc-lowering: updating a cached dominator tree for new invokes is not supported yet");
+    // llc (codegen_pipeline.jai) drops the dominator tree instead: no later llc pass depends on the order of its
+    // children, only on dominance
+    if cached_dt && fn_num_blocks(f) != nblocks && tool_name != "llc" fatal("shadow-stack-gc-lowering: updating a cached dominator tree for new invokes is not supported yet");
     for s.roots { erase_inst_with_metadata(it.call); erase_inst_with_metadata(it.alloca); }
     s.roots.count = 0; s.offsets.count = 0;
     return true;
