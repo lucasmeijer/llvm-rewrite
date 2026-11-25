@@ -1,7 +1,7 @@
 // dwarf-eh-prepare as an opt pass: a port of llvm/lib/CodeGen/DwarfEHPrepare.cpp (DwarfEHPreparePass::run,
 // prepareDwarfEH, InsertUnwindResumeCalls, GetExceptionObject, pruneUnreachableResumes).
 // The rewind function of an x86 target is RTLIB::UNWIND_RESUME = _Unwind_Resume with the C calling convention
-// (isTargetEHABICompatible is an ARM property). llc's pipeline still uses the guard in cg_misc_passes.jai.
+// (isTargetEHABICompatible is an ARM property). llc runs DwarfEHPrepareLegacyPass (dwarf_eh_prepare_llc_run).
 
 // DwarfEHPreparePass::run
 dwarf_eh_prepare_opt_run :: (f: Value_Id) -> Preserved {
@@ -15,6 +15,21 @@ dwarf_eh_prepare_opt_run :: (f: Value_Id) -> Preserved {
     dtu.pending.allocator = temp; dtu.deleted.allocator = temp; dtu.deleted_set.allocator = temp;
     changed := deh_insert_unwind_resume_calls(f, ifx dt then *dtu else null);
     if dt dtu_flush(*dtu);   // ~DomTreeUpdater
+    if !changed return PRESERVE_ALL;
+    pa: Preserved;
+    preserve(*pa, .DOMTREE);
+    return pa;
+}
+
+// DwarfEHPrepareLegacyPass::runOnFunction (llc): the DominatorTree is required at -O1+; at -O0 only an available
+// one would be updated, and nothing reads it there (pruneUnreachableResumes only runs at -O1+)
+dwarf_eh_prepare_llc_run :: (f: Value_Id) -> Preserved {
+    dt: *Dom_Tree = null;
+    if cg_tm_opt_level != 0 dt = get_domtree(f);
+    dtu: Dtu; dtu.dt = dt; dtu.lazy = true;
+    dtu.pending.allocator = temp; dtu.deleted.allocator = temp; dtu.deleted_set.allocator = temp;
+    changed := deh_insert_unwind_resume_calls(f, ifx dt then *dtu else null);
+    if dt dtu_flush(*dtu);
     if !changed return PRESERVE_ALL;
     pa: Preserved;
     preserve(*pa, .DOMTREE);
