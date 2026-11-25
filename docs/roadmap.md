@@ -294,6 +294,10 @@ unit yet.
 - deps: L0.print-clang
 - exit: tests/e2e/O0/*::isel-ir, tests/function/O0/*::isel-ir
 
+### L1.codegen-ir-debuginfo — llc's IR passes on `-g` IR (LSR's debug-value salvage, CodeGenPrepare's record moves)
+- deps: L1.codegen-ir, L1.isel-ir-O0
+- exit: tests/e2e/O0-g/*::isel-ir, tests/function/O0-g/*::isel-ir, tests/e2e/pipeline-g/*::isel-ir, tests/function/pipeline-g/*::isel-ir
+
 ## Layer 1b: passes outside the default pipelines (exact IR)
 
 The goal is every LLVM middle-end pass, not only those `default<O2>` and `llc -O2` run. These units cover the rest:
@@ -479,6 +483,10 @@ copy under the test directory's `Inputs/` by a path relative to the repository (
 - deps: L2.phase-ordering
 - exit: tests/e2e/pipeline/*::opt, tests/function/pipeline/*::opt
 
+### L2.pipeline-O2-debuginfo — `opt -O2` on clang `-O2 -g` IR (debug records, DILocations, key-instruction atoms) matches exactly
+- deps: L2.pipeline-O2
+- exit: tests/e2e/pipeline-g/*::roundtrip, tests/function/pipeline-g/*::roundtrip, tests/e2e/O0-g/*::roundtrip, tests/function/O0-g/*::roundtrip, tests/e2e/pipeline-g/*::opt, tests/function/pipeline-g/*::opt
+
 ### L2.link — `llvm-link`: LLVM's own linker tests (type merging, comdats, linkage resolution, appending globals, metadata)
 - deps: L0.print-imported
 - exit: tests/imported/llvm/Linker/*::roundtrip, tests/imported/llvm/Linker/*::link
@@ -568,6 +576,10 @@ backend may lower however it likes. llc -O2's IR passes are matched exactly in L
 ### L4.pipeline-run — Our opt -O2 + our llc -O2, run end to end
 - deps: L2.pipeline-O2, L4.all
 - exit: tests/e2e/pipeline/*::run, tests/function/pipeline/*::run
+
+### L4.debuginfo-run — `-g` programs (O0-g, pipeline-g) through our tools, run end to end
+- deps: L4.pipeline-run, L3.test-suite
+- exit: tests/e2e/O0-g/*::run, tests/function/O0-g/*::run, tests/e2e/pipeline-g/*::run, tests/function/pipeline-g/*::run
 
 ### L4.lto-run — Multi-module programs through our opt and our llc, run end to end
 - deps: L2.lto, L4.all

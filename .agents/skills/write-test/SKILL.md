@@ -28,7 +28,7 @@ each one target exactly one thing.
 1. Write the `.c` file. Rules: deterministic output (no time, addresses, uninitialised memory, `rand` without a fixed
    seed), no stdin or arguments, runs in well under 10 s, no undefined behaviour. Print what you compute; a test that
    only returns 0 checks very little.
-2. `./harness/run from-c tests/e2e/src/<area>/<name>.c` generates `tests/e2e/{O0,O2,pipeline}/<area>/<name>.ll`. It
+2. `./harness/run from-c tests/e2e/src/<area>/<name>.c` generates `tests/e2e/{O0,O2,pipeline,O0-g,pipeline-g}/<area>/<name>.ll`. It
    rejects UB (outputs differ between -O0, -O2 and the sanitizer build), nondeterminism and timeouts. Fix the C rather
    than forcing it through. After editing the C, rerun with `--force`.
 3. For function tests the driver declares the functions itself (no shared header) and prints every result. Exercise

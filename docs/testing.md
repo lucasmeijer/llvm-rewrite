@@ -151,7 +151,9 @@ tests/e2e/src/<area>/*.c             C programs (source of truth; not tests them
 tests/e2e/O0/<area>/*.ll             clang -O0 -Xclang -disable-O0-optnone; @llc -O0
 tests/e2e/O2/<area>/*.ll             clang -O2;                              @llc -O2
 tests/e2e/pipeline/<area>/*.ll       clang -O2 -Xclang -disable-llvm-passes; @opt -O2, @llc -O2
-tests/function/src/<area>/x.c + x.driver.c    same three configurations, with @driver
+tests/e2e/O0-g/<area>/*.ll           clang -O0 -g -Xclang -disable-O0-optnone; @llc -O0
+tests/e2e/pipeline-g/<area>/*.ll     clang -O2 -g -Xclang -disable-llvm-passes; @opt -O2, @llc -O2
+tests/function/src/<area>/x.c + x.driver.c    same five configurations, with @driver
 tests/analysis/<printer>/*.ll        hand-written IR for analysis printers; @analysis
 tests/lto/src/<area>/<name>/*.c      multi-TU C programs (source of truth)
 tests/lto/<area>/<name>/             one multi-module test: test.lto + one .ll per TU (@opt lto-pre-link<O2>)
@@ -182,7 +184,13 @@ creates files in its working directory (GCOVProfiling's `.gcno`, the Instrumento
 Every kept line is run through LLVM's opt first; one that fails is listed in `SKIPPED.md` as `oracle fails`.
 Re-importing a directory imported before these rules existed can add `@opt` lines to files already in a `passing.txt`.
 
-The `.ll` files in `O0/`, `O2/`, `pipeline/`, `imported/` and `perf/` are generated (`perf/` by `gen-perf`). Regenerate them, never edit them by hand.
+The two `-g` configurations are the only real clang debug info in the corpus (`#dbg_declare`/`#dbg_value` records,
+DILocations with key-instruction atoms, which clang 23 emits by default); everything else with debug info is
+LLVM's own tests or synthetic `debugify` output. Both add `-fdebug-compilation-dir=.`, so the DICompileUnit's
+`directory:` is `.` and not the path of the checkout (worktrees generate identical files). `from-c` without `--force`
+generates only the configurations whose file is missing, so a configuration added later leaves the others alone.
+
+The `.ll` files in `O0/`, `O2/`, `pipeline/`, `O0-g/`, `pipeline-g/`, `imported/` and `perf/` are generated (`perf/` by `gen-perf`). Regenerate them, never edit them by hand.
 
 ## Commands
 
@@ -200,7 +208,7 @@ The `.ll` files in `O0/`, `O2/`, `pipeline/`, `imported/` and `perf/` are genera
 ./harness/run sweep --impl rust --passes sroa            # one pipeline over the whole corpus, vs LLVM (see Sweeps)
 ./harness/run check --impl llvm                          # self-test: LLVM against itself; finds invalid tests
 
-./harness/run from-c tests/e2e/src/<area>/x.c            # C -> three .ll tests, with UB validation
+./harness/run from-c tests/e2e/src/<area>/x.c            # C -> five .ll tests (O0, O2, pipeline, O0-g, pipeline-g)
 ./harness/run import-llvm Transforms/LICM                # import LLVM's tests for a pass
 ./harness/run import-llvm Analysis/ScalarEvolution       # or for an analysis (printer RUN lines become @analysis)
 ./harness/run import-llvm Verifier                       # LLVM's verifier tests (`not opt`/`not llvm-as` -> @error)
