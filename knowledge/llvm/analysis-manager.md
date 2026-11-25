@@ -30,11 +30,20 @@ PassManagerImpl.h, lib/IR/PassManager.cpp) that change optimized output, for imp
   LazyValueInfo: only if not preserved. LoopAccessInfoManager: if not preserved, or AA, SCEV, LoopInfo or DT is.
 - AAManager (AAResults::invalidate): stateless, so only `abandon<AAManager>` (`invalidate<aa>`) or an invalidated
   dependency drops it; BasicAA depends on the DominatorTree (and the AssumptionCache), so AA goes with the DT.
+  SCEVAA (only with `-aa-pipeline=...,scev-aa`) depends on ScalarEvolution; TBAA and ScopedNoAlias have no
+  dependencies. The result's AA list is fixed at creation, which is why the inliner pipeline runs
+  `function(invalidate<aa>)` right after `require<globals-aa>` (PassBuilderPipelines.cpp buildInlinerPipeline).
+  InstCombinePass::run gets the AAManager (and AC, DT) before its LastRunTracking early exit, so the result exists
+  even for skipped runs.
 - **AssumptionCache::invalidate always returns false**: no PreservedAnalyses drops it. Only `FAM.clear(F)` does: a
   deleted function (GlobalOpt, the inliners, ArgumentPromotion call `FAM.clear(F, name)`), or a module pass whose PA
   doesn't preserve FunctionAnalysisManagerModuleProxy (`InnerAM->clear()`: every function). So the cache keeps its
   scan-then-registration order across passes, and an assume created by a pass that doesn't call
-  `registerAssumption` (loop peeling, JumpThreading's cloning) is never seen by later passes. Passes that register:
+  `registerAssumption` (loop peeling, JumpThreading's cloning) is never seen by later passes.
+  Erased assumes stay in it as null handles (`WeakVH`: deletion nulls them, RAUW does not move them), so
+  `assumptions().empty()` stays false. Verified: tests/imported/llvm/Transforms/GVN/critical-edge-split-failure.ll
+  under `-O2 -pgo-kind=pgo-instr-gen-pipeline` (drop-unnecessary-assumes keeps a peeled assume that is not in the
+  cache) and LICM/assume.ll under `-O2 -profile-context-root=main`; impl/jai rebuilt the cache before and differed. Passes that register:
   InstCombine (builder callback), SimplifyCFG (3 sites), PromoteMemToReg, InlineFunction, LoopRotate, LoopUnroll,
   UnrollRuntime, SimpleLoopUnswitch, AssumeBundleBuilder, VPlan.
 - **The AssumptionCache scans lazily**: `AssumptionAnalysis::run` returns an empty cache; `scanFunction` runs on the
@@ -49,8 +58,11 @@ PassManagerImpl.h, lib/IR/PassManager.cpp) that change optimized output, for imp
 ## Module passes and the proxy
 
 - Module passes that preserve FunctionAnalysisManagerModuleProxy (function analyses are then invalidated per
-  function with the same PA): the function and CGSCC adaptors, IPSCCP (also DT, PDT), GlobalOpt (also CFG),
-  Debugify only when applied to MachineFunctions. Everything returning `PreservedAnalyses::none()` (inferattrs,
+  function with the same PA): the function and CGSCC adaptors, IPSCCP (also DT, PDT), GlobalOpt (also CFG; its
+  ChangedCFGCallback is `FAM.invalidate(F, none())`, which keeps the AssumptionCache, and DeleteFnCallback
+  `FAM.clear(F)`), PGOInstrumentationGenCreateVar (also AllAnalysesOn<Function>), Debugify only when applied to
+  MachineFunctions (opt's `debugify` clears everything). `grep -rn "FunctionAnalysisManagerModuleProxy>()" lib`
+  lists them all. Everything returning `PreservedAnalyses::none()` (inferattrs,
   deadargelim, internalize, globaldce, constmerge, ModuleInlinerPass, ...) clears every function's results, the
   AssumptionCache included.
 - AlwaysInlinerPass returns `preserveSet<AllAnalysesOn<Function>>` without the proxy (AlwaysInliner.cpp:298), so
@@ -68,3 +80,24 @@ PassManagerImpl.h, lib/IR/PassManager.cpp) that change optimized output, for imp
 
 - GlobalsAA is stateless for the analysis manager: only `invalidate<globals-aa>` drops it, so the AAManager results
   that registered the outer invalidation stay valid through the whole -O2 pipeline (default-pipelines.md).
+
+## Analyses created as side effects of the pass managers
+
+- **LoopNest** (LoopPassManager::runWithLoopNestPasses, LoopPassManager.cpp:100): before the first loop-nest pass on
+  a top-level loop (loop-interchange in `default<O1..O3>`, lnicm, loop-flatten, loop-unroll-and-jam), and again
+  after a pass that doesn't preserve LoopNestAnalysis or calls `markLoopNestChanged`, it builds
+  `LoopNest::getLoopNest(Root, SE)`. The constructor's getMaxPerfectDepth runs analyzeLoopNestForPerfectNest ->
+  Loop::getBounds -> getInductionVariable -> InductionDescriptor::isInductionPHI, which creates SCEVs of the outer
+  loop's header phis (and through them their select-like latch phis and branch conditions). Those stay in the cached
+  ScalarEvolution: `function(loop(loop-interchange),loop-vectorize)` on
+  tests/imported/llvm/Transforms/LoopVectorize/X86/illegal-parallel-loop-uniform-write.ll (after `-O2
+  -pgo-kind=pgo-instr-gen-pipeline -opt-bisect-limit=184`) reuses an existing `add nsw i32 %m, -2` through the
+  ExprValueMap only if the LoopNest was built (found with gdb on createSCEV, recipe in scalar-evolution.md).
+
+## Not cached in impl/jai yet
+
+- LoopAccessInfoManager::invalidate keeps the LAIs unless LoopAccessAnalysis is not preserved (and not in
+  AllAnalysesOn<Function>) or AA / SCEV / LoopInfo / DT is invalidated. LoopVectorize preserves it (and clears it
+  after a loop once anything changed); a pass that returns all() (loop-distribute without a distribution,
+  inject-tli-mappings or infer-alignment without a change) passes the LAIs on to the next LAA user. No corpus sweep
+  difference is known from computing them again.

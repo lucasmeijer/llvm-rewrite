@@ -307,8 +307,7 @@ print<da> 10806/10807 (the 1 differs is stderr interleaving of a `+mpx` warning,
     older `determine_use_capture_kind` in inst_simplify.jai fails loudly on those. `pointer_may_be_captured_before`
     has no LoopInfo/CycleInfo parameter yet (LLVM's callers that pass LI get more precise reachability).
   - MemorySSA: `get_memoryssa(f)` builds and caches it (heap). It survives a pass only if the pass preserves
-    `.MEMORYSSA` and the DominatorTree survives (the AssumptionCache its BasicAA uses is rebuilt and re-pointed when
-    freed, see fam_invalidate). Update it with the MemorySSAUpdater (mssa_updater.jai, LLVM's method names with
+    `.MEMORYSSA` and the DominatorTree and the cached AAManager result survive (see fam_invalidate). Update it with the MemorySSAUpdater (mssa_updater.jai, LLVM's method names with
     `mssau_`); `verify<memoryssa>` / `-verify-memoryssa` run `mssa_verify`. No loop-scoped MemorySSA.
   - `mssa_clobbers_query` = instructionClobbersQuery, `mssa_def_clobbers_use_or_def` = MemorySSAUtil::
     defClobbersUseOrDef, `phi_translate_value` = PHITransAddr::translateValue (no select-condition variant yet; GVN's
@@ -503,8 +502,8 @@ allow_ephemerals, have_tli}` by value; `sq_with_instruction` / `sq_without_undef
   getLoopInvariantExitCondDuringFirstIterations, isKnownMultipleOf, canReuseInstruction, SCEVUnknown with a null
   value after deletion is never printed. -scalar-evolution-use-expensive-range-sharpening fails loudly when the
   constant max trip count is unknown (LLVM reads the type of SCEVCouldNotCompute there).
-- The AssumptionCache: LLVM never invalidates it (AssumptionCache::invalidate returns false), so a surviving SE
-  must not be dropped when fam_invalidate frees and rebuilds our AC; the SE is re-pointed at the new AC instead.
+- The AssumptionCache: LLVM never invalidates it (AssumptionCache::invalidate returns false); ours isn't either
+  (only fam_clear drops it), so the SE, LVI, MemorySSA and DemandedBits all keep pointing at the one cache.
 - Perf (x64 build, print<scalar-evolution>): ~8-10x LLVM on tests/perf/scaling/loops-many (n500 1.0 s vs 0.12 s,
   n2000 47 s vs 4.8 s), the same super-linear growth as LLVM (loop guards collect every dominating exit condition of
   the 500 preceding loops into umin chains; GroupByComplexity's grouping is quadratic in LLVM too). The constant
@@ -845,8 +844,8 @@ call, not an interface with subclasses: PatternMatch predicates (`pm_int_pred`, 
   AssumptionCache invalidation rule.
 - Shared changes: `Dtu` got a Lazy mode (scfg_util.jai, see DESIGN.md); `call_range` intersects call-site and callee
   `range` (CallBase::getRange); `contains_undef_element` no longer counts poison; `block_terminating_deoptimize_call`
-  matches LLVM (no extra "returns the call" check); fam_invalidate keeps the AssumptionCache while a surviving LVI
-  holds it (LLVM never invalidates the AC; see knowledge/llvm/lazy-value-info-and-jump-threading.md);
+  matches LLVM (no extra "returns the call" check); fam_invalidate never drops the AssumptionCache (LLVM never
+  invalidates the AC; see knowledge/llvm/analysis-manager.md);
   `-verify-each` (verifier.jai) and `-aa-pipeline X` (space form) are accepted.
 - Fail loudly: `-lvi-per-pred-ranges` (unknown flag), JumpThreading's SplitEdge through splitBlockBefore,
   key-instruction atom groups, trailing debug records after duplicating a block into its predecessor,
@@ -1840,7 +1839,8 @@ Still slow / next:
 - **AssumptionCache is lazily scanned** like LLVM's (ac_scan on the first query; registration before that is a
   no-op). Code must read `ac_assumptions(ac)` / `ac_assumptions_for`, never `ac.assumes` before a scan.
 - InstCombine's cached AAResults (`ic_aar_state`) is reset at every run: it used to keep the DT/AC pointers of an
-  earlier run on the same function (freed meanwhile; the lazy AC turned that into heap corruption on lua.ll).
+  earlier run on the same function (freed meanwhile; the lazy AC turned that into heap corruption on lua.ll). The
+  AAManager result itself is now cached in Fn_Analyses (see "Analysis manager" below).
 - PSI: `psi_pass_bfi(f)` gives a pass the (PSI, BFI) LLVM's passes take (BFI only with a module profile summary);
   used by loop-unroll, loop-load-elim, the LibCallSimplifier and LoopVectorize (processLoop's OptForSize =
   shouldOptimizeForSize(header, PSI, BFI); the FAM-cached BFI is then the one getPredBlockCostDivisor reads too).

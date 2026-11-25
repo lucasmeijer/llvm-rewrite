@@ -553,6 +553,14 @@ ipo_fn_splice_body :: (nf: Value_Id, f: Value_Id) {
     ng.first_block = g.first_block; ng.last_block = g.last_block;
     g.first_block = NONE; g.last_block = NONE;
     for b: fn_blocks(nf) block(b).parent = nf;
+    // LLVM 23's BlockAddress names only its block (the function is BB->getParent()), so moving the blocks moves the
+    // blockaddresses with them; ours also hold the function: re-key them to nf
+    {
+        bas: [..] Value_Id; bas.allocator = temp;
+        u := ir.v_first_use[f];
+        while u != NONE { usr := ir.u_user[u]; if vkind(usr) == .C_BLOCKADDR array_add(*bas, usr); u = ir.u_next[u]; }
+        for bas if op(it, 0) == f constant_handle_operand_change(it, f, nf);
+    }
     ng.next_block_num = -1;
     for vals set_name(it, names[it_index]);
     fam_clear(f);

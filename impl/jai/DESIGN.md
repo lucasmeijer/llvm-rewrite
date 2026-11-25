@@ -392,8 +392,15 @@ Ported from `llvm/lib/Passes/PassBuilder.cpp`, `llvm/include/llvm/IR/PassManager
   `should_run_pass` (OptNone, then OptBisect: prints `BISECT: ...` lines like LLVM) → `run_function_pass`, a
   `switch` on `Pass_Kind` that returns a `Preserved`. After each pass: `fam_invalidate(f, preserved)` and
   `reset_temporary_storage()`.
-- **Preserved** = `PreservedAnalyses`: `all`, `cfg` (`preserveSet<CFGAnalyses>`), and a bit mask per
-  `Analysis_Kind`. `analysis_survives` encodes each result's `invalidate`: dom/post-dom trees survive `cfg`.
+- **Preserved** = `PreservedAnalyses`: `all`, `cfg` (`preserveSet<CFGAnalyses>`), `all_fn`
+  (`AllAnalysesOn<Function>`), `fam_proxy` (`preserve<FunctionAnalysisManagerModuleProxy>`), `abandon_aa` /
+  `abandon_globals_aa`, and a bit mask per `Analysis_Kind`. `analysis_survives` encodes each result's `invalidate`:
+  dom/post-dom trees survive `cfg`; `fam_invalidate` adds the Invalidator dependencies (SCEV with DT/LoopInfo, the
+  AAManager with BasicAA's DT and SCEVAA's SCEV, MemorySSA with DT/AAManager). The AssumptionCache is never
+  invalidated: only `fam_clear(f)` (FAM.clear: deleted functions) and `fam_clear_all()` (a module pass whose PA lacks
+  `fam_proxy`, through `mam_invalidate`) drop it. `mam_invalidate` also applies the GlobalsAA outer invalidation
+  (abandoning the AAManager of functions whose result included GlobalsAA). knowledge/llvm/analysis-manager.md has
+  LLVM's rules.
 - **Analyses** live in `fam: Table(Value_Id, Fn_Analyses)`, one heap-allocated result per kind and function:
   `get_domtree(f)` (= `AM.getResult`), `cached_domtree(f)` (= `getCachedResult`), same for post-dom and
   DemandedBits. Results that a pass keeps up to date (break-crit-edges updates a cached DT with `dt_apply_updates`)
@@ -445,10 +452,11 @@ a Table, a `Block_Set` or null for its def / live-in sets, and keeps its visited
 
 ### Alias analysis and MemorySSA (aa.jai, basic_aa.jai, tbaa.jai, scoped_noalias_aa.jai, globals_aa.jai, memoryssa.jai)
 
-- **AAResults** = `Aa_Results` (by value, `aa_results_for(f)` = `AM.getResult<AAManager>(F)`): the registered
-  analyses as an `Aa_Kind` list in priority order plus BasicAA's DominatorTree/AssumptionCache. Every AAResults
-  method is a loop over that list with a `switch` per kind. GlobalsAA is included only when `globals_aa` (the cached
-  module result of `require<globals-aa>`) exists.
+- **AAResults** = `Aa_Results` (by value, `aa_results_for(f)` = `AM.getResult<AAManager>(F)`, cached in
+  `Fn_Analyses.aa` until fam_invalidate drops it): the registered analyses as an `Aa_Kind` list in priority order
+  plus BasicAA's DominatorTree/AssumptionCache. Every AAResults method is a loop over that list with a `switch` per
+  kind. GlobalsAA is included only when `globals_aa` (the cached module result of `require<globals-aa>`) existed
+  when the result was created.
 - **AAQueryInfo** = `*Aa_Query` (temp): alias cache with LLVM's assumption bookkeeping, depth, MayBeCrossIteration,
   the capture-analysis cache (SimpleCaptureAnalysis, or EarliestEscapeAnalysis via `aa_query_new_earliest_escape`).
   `aa_query_new(*aar)` per top-level query = SimpleAAQueryInfo; keeping one `*Aa_Query` across queries =
