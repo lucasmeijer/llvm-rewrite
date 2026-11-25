@@ -39,6 +39,7 @@ Gap_Kind :: enum u8 {
     DWARF_EH_PREPARE;   // pass_dwarf_eh_prepare.jai
     SJLJ_EH_PREPARE;    // pass_sjlj_eh_prepare.jai
     // llc's codegen IR passes as opt passes (cg_*.jai): full ports or guards that fail loudly where LLVM would change IR
+    DECLARE_RUNTIME_LIBCALLS;   // pass_declare_runtime_libcalls.jai
     X86_PARTIAL_REDUCTION; X86_LOWER_AMX_INTRINSICS; X86_LOWER_AMX_TYPE; GC_LOWERING; SHADOW_STACK_GC_LOWERING; INLINE_ASM_PREPARE;
 }
 
@@ -142,6 +143,7 @@ GAP_PASS_TABLE :: Gap_Info.[
     .{"gc-lowering", .FUNCTION, .GAP_FUNCTION, true, .DOMTREE, .GC_LOWERING},
     .{"shadow-stack-gc-lowering", .MODULE, .GAP_MODULE, true, .DOMTREE, .SHADOW_STACK_GC_LOWERING},
     .{"inline-asm-prepare", .FUNCTION, .GAP_FUNCTION, true, .DOMTREE, .INLINE_ASM_PREPARE},
+    .{"declare-runtime-libcalls", .MODULE, .GAP_MODULE, false, .DOMTREE, .DECLARE_RUNTIME_LIBCALLS},
     .{"lower-emutls", .MODULE, .GAP_MODULE, true, .DOMTREE, .LOWER_EMUTLS},
     .{"flatten-cfg", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .FLATTEN_CFG},
     .{"strip-gc-relocates", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .STRIP_GC_RELOCATES},
@@ -242,6 +244,7 @@ gap_run_module :: (node: *Pass_Node) {
                 for b: fn_blocks(f) if block_is_eh_pad(b) fatal("x86-winehstate: funclet EH (WinEHStatePass) is not supported yet");
             }
         case .LOWER_EMUTLS; mam_invalidate(lower_emutls_run());
+        case .DECLARE_RUNTIME_LIBCALLS; mam_invalidate(declare_runtime_libcalls_run());
         case .SHADOW_STACK_GC_LOWERING; mam_invalidate(shadow_stack_gc_lowering_run());
         case .TRIGGER_CRASH; gap_abort();
         case .TRIGGER_VERIFIER_ERROR;
