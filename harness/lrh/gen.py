@@ -15,6 +15,11 @@ CONFIGS = {
     "O2": (["-O2"], {"llc": "-O2"}),
     # What clang itself feeds into the -O2 pipeline: unoptimized, but without -O0's noinline/optnone.
     "pipeline": (["-O2", "-Xclang", "-disable-llvm-passes"], {"opt": "-O2", "llc": "-O2"}),
+    # The same two with debug info (clang -g: #dbg_declare/#dbg_value records, DILocations, key-instruction atoms).
+    # -fdebug-compilation-dir=. keeps the checkout's path out of the DICompileUnit, so worktrees generate equal files.
+    "O0-g": (["-O0", "-g", "-fdebug-compilation-dir=.", "-Xclang", "-disable-O0-optnone"], {"llc": "-O0"}),
+    "pipeline-g": (["-O2", "-g", "-fdebug-compilation-dir=.", "-Xclang", "-disable-llvm-passes"],
+                   {"opt": "-O2", "llc": "-O2"}),
 }
 
 # Old-style C (implicit int, K&R) still appears in llvm-test-suite; accept it instead of rejecting.
@@ -144,13 +149,17 @@ def from_c_one(src: Path, force: bool) -> tuple[str, str | None]:
         if not driver.exists():
             return str(rel), f"function tests need a driver: {driver.relative_to(config.REPO)}"
     outs = {cfg: config.TESTS / family / cfg / sub for cfg in CONFIGS}
-    if not force and all(o.exists() for o in outs.values()):
-        return str(rel), "exists"
+    if not force:
+        # only the configurations that are missing (a configuration added later doesn't rewrite the others)
+        outs = {cfg: o for cfg, o in outs.items() if not o.exists()}
+        if not outs:
+            return str(rel), "exists"
     why = validate_c(src, driver)
     if why:
         return str(rel), why
     driver_rel = str(driver.relative_to(config.REPO)) if driver else None
-    for cfg, (flags, directives) in CONFIGS.items():
+    for cfg, o in outs.items():
+        flags, directives = CONFIGS[cfg]
         err = emit_ll(str(rel), flags, directives, driver_rel, outs[cfg])
         if err:
             return str(rel), f"emitting IR ({cfg}) failed:\n{err}"
