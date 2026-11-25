@@ -85,6 +85,9 @@ pa_intersect :: (a: *Preserved, b: Preserved) {
     a.all_fn = a.all_fn && b.all_fn;
     a.all_scc = a.all_scc && b.all_scc;
     a.lcg = a.lcg && b.lcg;
+    a.fam_proxy = a.fam_proxy && b.fam_proxy;
+    a.abandon_aa = a.abandon_aa || b.abandon_aa;
+    a.abandon_globals_aa = a.abandon_globals_aa || b.abandon_globals_aa;
 }
 pa_preserves_lcg :: (pa: Preserved) -> bool { return pa.all || pa.lcg; }
 
@@ -164,12 +167,13 @@ run_cgscc_adaptor :: (n: s32) -> Preserved {
     for ur.dead_functions erase_function(it);
     pwl_free(rcwl); pwl_free(cwl);
     pa.all_scc = true; pa.lcg = true;
+    pa.fam_proxy = true;   // CGSCCAnalysisManagerModuleProxy, FunctionAnalysisManagerModuleProxy
     return pa;
 }
 
 // Function::eraseFromParent for a function whose body was made unreachable
 erase_function :: (f: Value_Id) {
-    { table_remove(*fam, f); ac_virtual_clear(f); }
+    fam_clear(f);
     fn_drop_all_references(f);
     md_global_value_deleted(f);
     erase_global(f);

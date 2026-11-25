@@ -392,8 +392,16 @@ Aa_Results :: struct {
     tbaa_enabled: bool;       // EnableTBAA && !sanitize_type
 }
 
-// AM.getResult<AAManager>(F)
+aa_has_globals :: (r: *Aa_Results) -> bool {
+    for k: 0..r.nkinds-1 if r.kinds[k] == .GLOBALS return true;
+    return false;
+}
+// AM.getResult<AAManager>(F): cached in the function's Fn_Analyses until invalidated (passes.jai fam_invalidate)
 aa_results_for :: (f: Value_Id) -> Aa_Results {
+    {
+        e := table_find_pointer(*fam, f);
+        if e && e.has_aa return e.aa;
+    }
     r: Aa_Results;
     r.f = f;
     add :: (r: *Aa_Results, k: Aa_Kind) { r.kinds[r.nkinds] = k; r.nkinds += 1; }
@@ -414,6 +422,9 @@ aa_results_for :: (f: Value_Id) -> Aa_Results {
     r.tbaa_enabled = !fn_has_fn_attr(f, .SanitizeType);
     // -use-dereferenceable-at-point-semantics only feeds getPointerDereferenceableBytes' CanBeFreed out-parameter,
     // which only Loads.cpp (loads.jai) and LoopAccessAnalysis request; BasicAA passes nullptr.
+    e := fam_entry(f);
+    e.has_aa = true;
+    e.aa = r;
     return r;
 }
 

@@ -1279,6 +1279,10 @@ instcombine_run :: (f: Value_Id, name: string) -> Preserved {
             fatal("invalid InstCombine pass parameter '%'", p);
         }
     }
+    // InstCombinePass::run gets these before the LastRunTracking check (the AAManager result is cached from here on)
+    get_assumption_cache(f);
+    get_domtree(f);
+    aa_results_for(f);
     // LastRunTrackingAnalysis: no changes since the last InstCombine run (whatever its options), exit early
     lrt := fam_entry(f);
     if lrt.lrt_instcombine && !opts.disable_last_run_tracking return PRESERVE_ALL;

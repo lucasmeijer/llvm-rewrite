@@ -11,8 +11,8 @@
 
 // ---------------------------------------------------------------- analyses
 
-Analysis_Kind :: enum u8 { DOMTREE; POSTDOMTREE; DEMANDED_BITS; ASSUMPTIONS; MEMORYSSA; LOOPS; CYCLES; SCEV; LVI; BPI; BFI; LAST_RUN_TRACKING; EPHEMERAL_VALUES; SHOULD_NOT_RUN; }
-ANALYSIS_NAMES :: string.["domtree", "postdomtree", "demanded-bits", "assumptions", "memoryssa", "loops", "cycles", "scalar-evolution", "lazy-value-info", "branch-prob", "block-freq", "last-run-tracking", "ephemerals", "should-not-run-function-passes"];
+Analysis_Kind :: enum u8 { DOMTREE; POSTDOMTREE; DEMANDED_BITS; ASSUMPTIONS; MEMORYSSA; LOOPS; CYCLES; SCEV; LVI; BPI; BFI; LAST_RUN_TRACKING; EPHEMERAL_VALUES; SHOULD_NOT_RUN; AA; }
+ANALYSIS_NAMES :: string.["domtree", "postdomtree", "demanded-bits", "assumptions", "memoryssa", "loops", "cycles", "scalar-evolution", "lazy-value-info", "branch-prob", "block-freq", "last-run-tracking", "ephemerals", "should-not-run-function-passes", "aa"];
 
 // PreservedAnalyses. `cfg` = preserveSet<CFGAnalyses>().
 Preserved :: struct {
@@ -23,6 +23,12 @@ Preserved :: struct {
     all_scc: bool;   // preserveSet<AllAnalysesOn<LazyCallGraph::SCC>>
     lcg: bool;       // preserve<LazyCallGraphAnalysis>
     abandon_globals_aa: bool;   // PA.abandon<GlobalsAA>() (sanitizers)
+    abandon_aa: bool;   // PA.abandon<AAManager>() (invalidate<aa>): the only way to drop a stateless AAManager result
+    // preserve<FunctionAnalysisManagerModuleProxy>(): a module pass that returns it gets its function analyses
+    // invalidated per function with its PA; one that doesn't clears every function's results (InnerAM->clear(),
+    // the AssumptionCache included). The function and CGSCC adaptors, GlobalOpt, IPSCCP and
+    // PGOInstrumentationGenCreateVar set it.
+    fam_proxy: bool;
 }
 PRESERVE_ALL :: Preserved.{all = true};
 PRESERVE_NONE :: Preserved.{};
@@ -32,6 +38,9 @@ is_preserved :: (pa: Preserved, k: Analysis_Kind) -> bool { return pa.all || (pa
 
 // Whether a cached result survives (Result::invalidate). DominatorTree/PostDominatorTree are CFG analyses.
 analysis_survives :: (k: Analysis_Kind, pa: Preserved) -> bool {
+    // AAResults::invalidate: PA.getChecker<AAManager>().preservedWhenStateless(), i.e. kept unless abandoned (its
+    // dependencies are checked in fam_invalidate)
+    if k == .AA return pa.all || !pa.abandon_aa;
     if is_preserved(pa, k) return true;
     if pa.all_fn return true;   // every Analysis_Kind is a function analysis
     if k == .DOMTREE || k == .POSTDOMTREE || k == .LOOPS || k == .CYCLES || k == .BPI || k == .BFI return pa.cfg;
@@ -56,6 +65,10 @@ Fn_Analyses :: struct {
     lrt_instcombine: bool;
     eph: *Eph_Cache;   // EphemeralValuesAnalysis (inline_cost.jai)
     should_not_run: bool;   // ShouldNotRunFunctionPassesAnalysis (an empty result; default invalidate())
+    // AAManager (aa.jai aa_results_for): the result's AA list is fixed when it is created (GlobalsAA only if it
+    // was cached then: AAManager::getModuleAAResultImpl) and lives until invalidated (fam_invalidate)
+    has_aa: bool;
+    aa: Aa_Results;
 }
 fam: Table(Value_Id, Fn_Analyses);
 
@@ -185,38 +198,53 @@ dt_free :: (dt: *Dom_Tree) {
     free(dt);
 }
 
+// AnalysisManager::invalidate(F, PA): every cached result's invalidate(), with the Invalidator dependencies.
+// Ported from llvm/include/llvm/IR/PassManagerImpl.h and each analysis's Result::invalidate; see
+// knowledge/llvm/analysis-manager.md.
 fam_invalidate :: (f: Value_Id, pa: Preserved) {
     e := table_find_pointer(*fam, f);
     if !e return;
     if e.dt && !analysis_survives(.DOMTREE, pa) { dt_free(e.dt); e.dt = null; }
     if e.pdt && !analysis_survives(.POSTDOMTREE, pa) { dt_free(e.pdt); e.pdt = null; }
     if e.db && !analysis_survives(.DEMANDED_BITS, pa) { db_free(e.db); e.db = null; }
-    // AssumptionCache::invalidate never invalidates in LLVM; here it is rebuilt, except while a surviving LazyValueInfo
-    // holds it (LVI keeps using the same, possibly stale, cache: its affected-value lists are not rescanned)
-    if e.ac && !analysis_survives(.ASSUMPTIONS, pa) && !(e.lvi && analysis_survives(.LVI, pa)) { ac_free(e.ac); e.ac = null; }
+    // AssumptionCache::invalidate returns false: the cache stays (only fam_clear drops it), kept current by
+    // registerAssumption and its value handles (ac_note_rauw; erased assumes are null handles = DEAD rows)
     if e.li && !analysis_survives(.LOOPS, pa) { li_free(e.li); e.li = null; }
     if e.ci && !analysis_survives(.CYCLES, pa) { ci_free(e.ci); e.ci = null; }
     // a DemandedBits result points at the DominatorTree it was built with
     if e.db && !e.dt { db_free(e.db); e.db = null; }
-    // ScalarEvolution::invalidate: not preserved, or DominatorTree / LoopInfo invalidated. (The AssumptionCache
-    // never invalidates itself in LLVM; here it is rebuilt, so a surviving ScalarEvolution gets the new one.)
+    // ScalarEvolution::invalidate: not preserved, or AssumptionCache (never) / DominatorTree / LoopInfo invalidated
     if e.se && (!analysis_survives(.SCEV, pa) || !e.dt || !e.li) { scev_free(e.se); e.se = null; }
-    if e.se && !e.ac { e.ac = ac_build(f); e.se.ac = e.ac; }
-    // LazyValueInfo::invalidate: only when not preserved (it holds the never-invalidated AssumptionCache)
+    // AAResults::invalidate: abandoned, or one of its AAs' dependencies invalidated: BasicAA (BasicAAResult::invalidate:
+    // the AssumptionCache, never, and the DominatorTree) and SCEVAA (ScalarEvolution); TBAA, ScopedNoAlias,
+    // GlobalsAA (a module analysis: its outer invalidation is in mam_invalidate) are stateless
+    if e.has_aa && (!analysis_survives(.AA, pa) || (e.aa.dt && !e.dt) || (e.aa.se && !e.se)) { e.has_aa = false; e.aa = .{}; }
+    // LazyValueInfo::invalidate: only when not preserved
     if e.lvi && !analysis_survives(.LVI, pa) { lvi_free(e.lvi); e.lvi = null; }
     // LastRunTrackingInfo has the default invalidate(): kept only when preserved (or all preserved)
     if e.lrt_instcombine && !analysis_survives(.LAST_RUN_TRACKING, pa) e.lrt_instcombine = false;
-    if e.lvi && !e.ac { e.ac = ac_build(f); e.lvi.ac = e.ac; }
     if e.bpi && !analysis_survives(.BPI, pa) { bpi_free(e.bpi); e.bpi = null; }
     if e.eph && !analysis_survives(.EPHEMERAL_VALUES, pa) { deinit(*e.eph.set); free(e.eph); e.eph = null; }
     if e.bfi && !analysis_survives(.BFI, pa) { bfi_free(e.bfi); e.bfi = null; }
     if e.should_not_run && !analysis_survives(.SHOULD_NOT_RUN, pa) e.should_not_run = false;
-    // MemorySSAAnalysis::Result::invalidate: preserved, and AAManager and DominatorTreeAnalysis survive. AAManager
-    // depends on BasicAA's AssumptionCache (never invalidated in LLVM: rebuilt here and re-pointed) and DT, and on
-    // SCEVAA's ScalarEvolution.
-    if e.mssa && (!analysis_survives(.MEMORYSSA, pa) || !e.dt || (e.mssa.aar.se && !e.se)) { mssa_free(e.mssa); e.mssa = null; }
-    if e.mssa && e.mssa.aar.ac && !e.ac { e.ac = ac_build(f); }
-    if e.mssa && e.mssa.aar.ac e.mssa.aar.ac = e.ac;
+    // MemorySSAAnalysis::Result::invalidate: not preserved, or AAManager or DominatorTree invalidated
+    if e.mssa && (!analysis_survives(.MEMORYSSA, pa) || !e.dt || !e.has_aa) { mssa_free(e.mssa); e.mssa = null; }
+}
+// FAM.clear(F): every result of F goes, the AssumptionCache included (a deleted or replaced function). The results
+// are not freed: the pass that deletes the function may still hold them.
+fam_clear :: (f: Value_Id) {
+    table_remove(*fam, f);
+}
+// InnerAM->clear() (FunctionAnalysisManagerModuleProxy not preserved by a module pass): every function's results
+fam_clear_all :: () {
+    for * e, f: fam {
+        none: Preserved;
+        none.abandon_aa = true;
+        fam_invalidate(f, none);
+        if e.ac ac_free(e.ac);
+    }
+    deinit(*fam);
+    fam = .{};
 }
 fam_require :: (f: Value_Id, k: Analysis_Kind) {
     if k == {
@@ -234,11 +262,13 @@ fam_require :: (f: Value_Id, k: Analysis_Kind) {
         case .LAST_RUN_TRACKING;   // an empty LastRunTrackingInfo: nothing to compute
         case .EPHEMERAL_VALUES; get_eph_cache(f);
         case .SHOULD_NOT_RUN; fam_entry(f).should_not_run = true;
+        case .AA; aa_results_for(f);
     }
 }
 fam_invalidate_one :: (f: Value_Id, k: Analysis_Kind) {
     pa := PRESERVE_ALL; pa.all = false;
     pa.mask = ~((cast(u32) 1) << cast(u32) k);
+    if k == .AA pa.abandon_aa = true;
     fam_invalidate(f, pa);
 }
 
@@ -479,8 +509,8 @@ PASS_TABLE :: Pass_Info.[
     .{"verify<domtree>", .FUNCTION, .REQUIRE, true, .DOMTREE},
     // TargetIRAnalysis / TargetLibraryAnalysis: no cached state here
     .{"require<target-ir>", .FUNCTION, .NO_OP_FUNCTION, true, .DOMTREE},
-    // AAManager: BasicAA requests the AssumptionCache, DominatorTree and TLI (no other state)
-    .{"require<aa>", .FUNCTION, .REQUIRE, true, .DOMTREE},
+    // AAManager: BasicAA requests the AssumptionCache, DominatorTree and TLI; the result is cached (fam_invalidate)
+    .{"require<aa>", .FUNCTION, .REQUIRE, true, .AA},
     // BasicAA alone (BasicAA.cpp BasicAA::run): the same AssumptionCache / DominatorTree / TLI requests, no state
     .{"require<basic-aa>", .FUNCTION, .REQUIRE, true, .DOMTREE},
     // OptimizationRemarkEmitterAnalysis: computes BlockFrequencyInfo only when remarks are enabled
@@ -717,7 +747,7 @@ PASS_TABLE :: Pass_Info.[
     .{"instrumentor", .MODULE, .INSTRUMENTOR, true, .DOMTREE},      // RequiredPassInfoMixin
     .{"win-eh-prepare", .FUNCTION, .WIN_EH_PREPARE, true, .DOMTREE},   // RequiredPassInfoMixin   // also hwasan<kernel;recover>
     // AAManager keeps no state here (aa_results_for builds the result per query)
-    .{"invalidate<aa>", .FUNCTION, .NO_OP_FUNCTION, true, .DOMTREE},
+    .{"invalidate<aa>", .FUNCTION, .INVALIDATE, true, .AA},
     .{"require<should-not-run-function-passes>", .FUNCTION, .REQUIRE, true, .SHOULD_NOT_RUN},
     .{"invalidate<should-not-run-function-passes>", .FUNCTION, .INVALIDATE, true, .SHOULD_NOT_RUN},
     // ExtraLoopPassManager<ShouldRunExtraSimpleLoopUnswitch> parsed from text is empty (its printPipeline drops the
@@ -1477,14 +1507,14 @@ run_module_pm :: (n: s32) {
             case .GAP_MODULE; gap_run_module(node);   // registry_gaps.jai
             case .VERIFY_MODULE; if should_run_pass(node, NONE) run_verifier_pass_module();
             case .REQUIRE_VERIFY; if should_run_pass(node, NONE) verifier_module_result();
-            case .DEBUGIFY; if should_run_pass(node, NONE) { run_debugify_pass(); lcg_invalidate(); }
+            case .DEBUGIFY; if should_run_pass(node, NONE) mam_invalidate(run_debugify_pass());
             case .CHECK_DEBUGIFY; if should_run_pass(node, NONE) { check_debugify_metadata("", "CheckModuleDebugify"); lcg_invalidate(); }
             case .REQUIRE_GLOBALS_AA; should_run_pass(node, NONE); if !globals_aa globals_aa = globals_aa_compute();
             case .REQUIRE_PROFILE_SUMMARY; should_run_pass(node, NONE); psi_cached = true;
             // LibcallLoweringModuleAnalysis: the RuntimeLibcalls of the target, which AtomicExpand and
             // PreISelIntrinsicLowering consult; it carries no state here
             case .REQUIRE_LIBCALL_LOWERING_INFO; should_run_pass(node, NONE); libcall_lowering_info_cached = true;
-            case .INFERATTRS; if should_run_pass(node, NONE) inferattrs_run_module();
+            case .INFERATTRS; if should_run_pass(node, NONE) mam_invalidate(inferattrs_run_module());
             case .CGSCC_ADAPTOR; mam_invalidate(run_cgscc_adaptor(c));
             case .PRINT_LCG; should_run_pass(node, NONE); lcg_printer_run();
             case .PRINT_CALLGRAPH_SCCS; should_run_pass(node, NONE); print_callgraph_sccs_run();
@@ -1607,10 +1637,26 @@ run_module_pm :: (n: s32) {
 mam_invalidate :: (pa: Preserved) {
     if pa.all return;
     if !pa.lcg lcg_invalidate();
-    if !pa.all_fn { ac_virtual_clear_all(); for f: ir.m_functions fam_invalidate(f, pa); }
     // GlobalsAAResult::invalidate: stateless, only an explicit abandon<GlobalsAA>() (sanitizers, LowerEmuTLS)
     // invalidates it, so the result computed by require<globals-aa> lives on (recompute-globalsaa refreshes it)
-    if pa.abandon_globals_aa globals_aa = null;
+    globals_gone := pa.abandon_globals_aa && globals_aa != null;
+    // FunctionAnalysisManagerModuleProxy::Result::invalidate
+    if !pa.fam_proxy {
+        fam_clear_all();
+    } else {
+        for f: ir.m_functions {
+            // the outer invalidation an AAManager result registered when it included GlobalsAA
+            e := table_find_pointer(*fam, f);
+            if globals_gone && e && e.has_aa && aa_has_globals(*e.aa) {
+                fpa := pa;
+                fpa.abandon_aa = true;
+                fam_invalidate(f, fpa);
+            } else if !pa.all_fn {
+                fam_invalidate(f, pa);
+            }
+        }
+    }
+    if globals_gone globals_aa = null;
 }
 
 // ModuleToFunctionPassAdaptor::run: every defined function in module order

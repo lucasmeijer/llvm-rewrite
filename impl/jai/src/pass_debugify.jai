@@ -272,9 +272,8 @@ check_debugify_metadata :: (pass_name: string, banner: string) -> bool {
 }
 
 // NewPMDebugifyPass::run (synthetic mode, no ApplyToMF): preserves only CFG analyses
-run_debugify_pass :: () {
+run_debugify_pass :: () -> Preserved {
     apply_debugify_metadata();
-    pa := preserved_cfg();
-    for ir.m_functions if !is_declaration(it) fam_invalidate(it, pa);
     printer_note_ir_changed();
+    return preserved_cfg();   // no FunctionAnalysisManagerModuleProxy: every function's results are cleared
 }
