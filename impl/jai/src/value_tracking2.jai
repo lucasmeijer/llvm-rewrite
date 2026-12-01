@@ -1389,7 +1389,19 @@ compute_constant_range :: (v: Value_Id, for_signed: bool, q: Simplify_Query, dep
 }
 // computeConstantRangeIncludingKnownBits
 compute_constant_range_including_known_bits :: (v: Value_Id, for_signed: bool, q: Simplify_Query) -> Const_Range {
-    cr1 := cr_from_known_bits(known_bits(v, q), for_signed);
+    c := Kb_Cache.{v = v};
+    return compute_constant_range_including_known_bits(*c, for_signed, q);
+}
+// WithCache<const Value *> (llvm/Analysis/WithCache.h): a value and its known bits, computed on first use with the
+// query of that use. visitAdd shares one per operand between haveNoCommonBitsSet and the overflow checks.
+Kb_Cache :: struct { v: Value_Id; has: bool; kb: Known_Bits; }
+wc_known_bits :: (c: *Kb_Cache, q: Simplify_Query) -> Known_Bits {
+    if !c.has { c.kb = known_bits(c.v, q); c.has = true; }
+    return c.kb;
+}
+compute_constant_range_including_known_bits :: (c: *Kb_Cache, for_signed: bool, q: Simplify_Query) -> Const_Range {
+    v := c.v;
+    cr1 := cr_from_known_bits(wc_known_bits(c, q), for_signed);
     cr2 := compute_constant_range(v, for_signed, q);
     return cr_intersect(cr1, cr2, ifx for_signed then Preferred_Range.SIGNED else .UNSIGNED);
 }
@@ -1413,15 +1425,24 @@ compute_overflow_for_signed_mul :: (lhs: Value_Id, rhs: Value_Id, q: Simplify_Qu
     return .MAY_OVERFLOW;
 }
 compute_overflow_for_unsigned_add :: (lhs: Value_Id, rhs: Value_Id, q: Simplify_Query) -> Overflow_Result {
-    lr := compute_constant_range_including_known_bits(lhs, false, q);
-    rr := compute_constant_range_including_known_bits(rhs, false, q);
+    lc := Kb_Cache.{v = lhs}; rc := Kb_Cache.{v = rhs};
+    return compute_overflow_for_unsigned_add(*lc, *rc, q);
+}
+compute_overflow_for_unsigned_add :: (lc: *Kb_Cache, rc: *Kb_Cache, q: Simplify_Query) -> Overflow_Result {
+    lr := compute_constant_range_including_known_bits(lc, false, q);
+    rr := compute_constant_range_including_known_bits(rc, false, q);
     return cr_unsigned_add_may_overflow(lr, rr);
 }
 compute_overflow_for_signed_add_impl :: (lhs: Value_Id, rhs: Value_Id, add: Value_Id, q: Simplify_Query) -> Overflow_Result {
+    lc := Kb_Cache.{v = lhs}; rc := Kb_Cache.{v = rhs};
+    return compute_overflow_for_signed_add_impl(*lc, *rc, add, q);
+}
+compute_overflow_for_signed_add_impl :: (lc: *Kb_Cache, rc: *Kb_Cache, add: Value_Id, q: Simplify_Query) -> Overflow_Result {
+    lhs := lc.v; rhs := rc.v;
     if add != NONE && (opr_flags(add) & F_NSW) != 0 return .NEVER_OVERFLOWS;
     if num_sign_bits(lhs, q) > 1 && num_sign_bits(rhs, q) > 1 return .NEVER_OVERFLOWS;
-    lr := compute_constant_range_including_known_bits(lhs, true, q);
-    rr := compute_constant_range_including_known_bits(rhs, true, q);
+    lr := compute_constant_range_including_known_bits(lc, true, q);
+    rr := compute_constant_range_including_known_bits(rc, true, q);
     o := cr_signed_add_may_overflow(lr, rr);
     if o != .MAY_OVERFLOW return o;
     if add == NONE return .MAY_OVERFLOW;

@@ -602,11 +602,12 @@ remove_unwind_edge :: (bb: Value_Id, dtu: *Dtu) -> Value_Id {
 // ---------------------------------------------------------------- removeUnreachableBlocks
 
 // markAliveBlocks
-mark_alive_blocks :: (f: Value_Id, reachable: *Table(Value_Id, bool), dtu: *Dtu) -> bool {
+mark_alive_blocks :: (f: Value_Id, reachable: *Block_Set, dtu: *Dtu) -> bool {
     work: [..] Value_Id; work.allocator = temp;
+    succs: [..] Value_Id; succs.allocator = temp;
     bb := fn_entry(f);
     array_add(*work, bb);
-    table_set(reachable, bb, true);
+    bset_add_grow(reachable, bb);
     changed := false;
     while work.count {
         bb = pop(*work);
@@ -623,7 +624,7 @@ mark_alive_blocks :: (f: Value_Id, reachable: *Table(Value_Id, bool), dtu: *Dtu)
                             changed = true;
                             break;
                         }
-                    } else if id != NOT_INTRINSIC && iid_name(id) == "llvm.experimental.guard" {
+                    } else if id == IID_EXPERIMENTAL_GUARD {
                         a := op(i, 0);
                         if is_const_int(a) && ap_is_zero(cf_ap(a)) && inst_op(inst_next(i)) != .UNREACHABLE {
                             change_to_unreachable(inst_next(i), false, null, dtu);
@@ -716,20 +717,20 @@ mark_alive_blocks :: (f: Value_Id, reachable: *Table(Value_Id, bool), dtu: *Dtu)
             }
         }
         changed |= constant_fold_terminator(bb, true, dtu);
-        succs: [..] Value_Id; succs.allocator = temp;
         block_successors(bb, *succs);
         for s: succs {
-            if !table_contains(reachable, s) { array_add(*work, s); table_set(reachable, s, true); }
+            if !bset_has(reachable, s) { array_add(*work, s); bset_add_grow(reachable, s); }
         }
     }
     return changed;
 }
 
 remove_unreachable_blocks :: (f: Value_Id, dtu: *Dtu) -> bool {
-    reachable: Table(Value_Id, bool); reachable.allocator = temp;
-    changed := mark_alive_blocks(f, *reachable, dtu);
+    reachable := bset_acquire();
+    defer bset_release(reachable);
+    changed := mark_alive_blocks(f, reachable, dtu);
     dead: [..] Value_Id; dead.allocator = temp;
-    for b: fn_blocks(f) if !table_contains(*reachable, b) array_add(*dead, b);
+    for b: fn_blocks(f) if !bset_has(reachable, b) array_add(*dead, b);
     if dead.count == 0 return changed;
     delete_dead_blocks(dead, dtu);
     return true;

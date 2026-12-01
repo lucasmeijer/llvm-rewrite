@@ -1664,6 +1664,47 @@ tool_name := "opt";
 // same name; Basic's own procedures such as tprint keep using Basic's temporary storage). The other files of the
 // program rely on this import; they must not `#import "Basic"` themselves (that would bring Basic's `temp` back).
 Basic :: #import "Basic";
-using,except(temp, reset_temporary_storage) Basic;
+using,except(temp, reset_temporary_storage, assert, array_add) Basic;
+
+// assert and array_add replace Basic's (performance only, same behaviour). Basic's assert is a macro whose failure
+// path (assert_helper -> tprint, a 4 KB String_Builder) the LLVM backend inlines into the caller: ~1000 of our
+// procedures had a 4 KB stack frame and saved every callee-saved register on entry, among them array_add (via
+// array_reserve's assert), ap_eq and known_bits. Here the failure path is a call that is never inlined, and
+// array_add's growth is out of line.
+assert :: (arg: bool, message := "", args: .. Any, loc := #caller_location) #no_debug #expand {
+    if !arg && no_inline Basic.assert_helper(message, ..args, loc) then debug_break();
+}
+
+array_add :: inline (array: *[..] $T, item: T) #no_abc {
+    if array.count >= array.allocated  array_grow_for_add(cast(*Resizable_Array) array, size_of(T));
+    (array.data + array.count).* = item;
+    array.count += 1;
+}
+array_add :: inline (array: *[..] $T) -> *T #no_abc {
+    if array.count >= array.allocated  array_grow_for_add(cast(*Resizable_Array) array, size_of(T));
+    result := array.data + array.count;
+    ini :: initializer_of(T);
+    #if ini {
+        ini(result);
+    } else {
+        memset(result, 0, size_of(T));
+    }
+    array.count += 1;
+    return result;
+}
+array_add :: (array: *[..] $T, to_append: ..T) {   // the multi-argument version, as Basic's
+    new_count := array.count + to_append.count;
+    if new_count > array.allocated {
+        reserve := max(8, 2 * new_count);
+        Basic.array_reserve(cast(*Resizable_Array) array, reserve, size_of(T));
+    }
+    memcpy(array.data + array.count, to_append.data, to_append.count * size_of(T));
+    array.count += to_append.count;
+}
+// Basic's maybe_grow, out of line
+array_grow_for_add :: (array: *Resizable_Array, element_size: s64) {
+    reserve := max(8, 2 * array.count);
+    Basic.array_reserve(array, reserve, element_size);
+}
 #import "String";
 #import "Hash_Table";
