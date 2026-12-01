@@ -115,17 +115,18 @@ li_alloc_loop :: (li: *Loop_Info, header: Value_Id = NONE) -> Loop_Id {
 // post_order(Entry) over successors, as po_iterator visits them (with a visited set)
 cfg_post_order :: (entry: Value_Id, out: *[..] Value_Id) {
     Frame :: struct { b: Value_Id; next: u32; n: u32; }
-    visited: Table(Value_Id, bool); visited.allocator = temp;
+    visited := bset_acquire();
+    defer bset_release(visited);
     stack: [..] Frame; stack.allocator = temp;
-    table_set(*visited, entry, true);
+    bset_add_grow(visited, entry);
     array_add(*stack, .{entry, 0, block_num_successors(entry)});
     while stack.count {
         top := *stack[stack.count - 1];
         if top.next < top.n {
             s := get_successor(block_terminator(top.b), top.next);
             top.next += 1;
-            if !table_contains(*visited, s) {
-                table_set(*visited, s, true);
+            if !bset_has(visited, s) {
+                bset_add_grow(visited, s);
                 array_add(*stack, .{s, 0, block_num_successors(s)});
             }
             continue;
@@ -262,7 +263,8 @@ li_exit_blocks :: (li: *Loop_Info, l: Loop_Id, out: *[..] Value_Id) {
 }
 // getUniqueExitBlocks (skip_latch: getUniqueNonLatchExitBlocks)
 li_unique_exit_blocks :: (li: *Loop_Info, l: Loop_Id, out: *[..] Value_Id, skip: Value_Id = NONE) {
-    seen: Table(Value_Id, bool); seen.allocator = temp;
+    seen := bset_acquire();
+    defer bset_release(seen);
     for b: li.loops[l].blocks {
         if b == skip continue;
         t := block_terminator(b);
@@ -270,8 +272,8 @@ li_unique_exit_blocks :: (li: *Loop_Info, l: Loop_Id, out: *[..] Value_Id, skip:
         n := num_successors(t);
         if n > 0 for k: 0..n-1 {
             s := get_successor(t, k);
-            if li_contains(li, l, s) || table_contains(*seen, s) continue;
-            table_set(*seen, s, true);
+            if li_contains(li, l, s) || bset_has(seen, s) continue;
+            bset_add_grow(seen, s);
             array_add(out, s);
         }
     }

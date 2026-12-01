@@ -470,13 +470,15 @@ find_function_backedges :: (f: Value_Id, out: *[..] Block_Edge) {
     out.count = 0;
     bb := fn_entry(f);
     if block_num_successors(bb) == 0 return;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
-    in_stack: Table(Value_Id, bool); in_stack.allocator = temp;
+    visited := bset_acquire();
+    defer bset_release(visited);
+    in_stack := bset_acquire();
+    defer bset_release(in_stack);
     Frame :: struct { b: Value_Id; next: u32; }
     stack: [..] Frame; stack.allocator = temp;
-    table_set(*visited, bb, true);
+    bset_add_grow(visited, bb);
     array_add(*stack, .{bb, 0});
-    table_set(*in_stack, bb, true);
+    bset_add_grow(in_stack, bb);
     while stack.count > 0 {
         top := *stack[stack.count - 1];
         parent := top.b;
@@ -486,17 +488,17 @@ find_function_backedges :: (f: Value_Id, out: *[..] Block_Edge) {
         while top.next < n {
             s := get_successor(t, top.next);
             top.next += 1;
-            if !table_contains(*visited, s) {
-                table_set(*visited, s, true);
+            if !bset_has(visited, s) {
+                bset_add_grow(visited, s);
                 found_new = true;
                 array_add(*stack, .{s, 0});
-                table_set(*in_stack, s, true);
+                bset_add_grow(in_stack, s);
                 break;
             }
-            if table_contains(*in_stack, s) array_add(out, .{parent, s});
+            if bset_has(in_stack, s) array_add(out, .{parent, s});
         }
         if !found_new {
-            table_remove(*in_stack, parent);
+            bset_remove(in_stack, parent);
             stack.count -= 1;
         }
     }

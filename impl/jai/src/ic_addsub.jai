@@ -70,11 +70,17 @@ have_no_common_bits_set_special_cases :: (lhs: Value_Id, rhs: Value_Id, q: Simpl
     return .UNKNOWN;
 }
 get_no_common_bits_set_result :: (lhs: Value_Id, rhs: Value_Id, q: Simplify_Query) -> No_Common_Bits {
+    lc := Kb_Cache.{v = lhs}; rc := Kb_Cache.{v = rhs};
+    return get_no_common_bits_set_result(*lc, *rc, q);
+}
+get_no_common_bits_set_result :: (lc: *Kb_Cache, rc: *Kb_Cache, q: Simplify_Query) -> No_Common_Bits {
+    lhs := lc.v; rhs := rc.v;
     r := have_no_common_bits_set_special_cases(lhs, rhs, q);
     if r == .KNOWN return .KNOWN;
     cr := have_no_common_bits_set_special_cases(rhs, lhs, q);
     if cr == .KNOWN return .KNOWN;
-    if kb_have_no_common_bits_set(known_bits(lhs, q), known_bits(rhs, q)) return .KNOWN;
+    lk := wc_known_bits(lc, q);
+    if kb_have_no_common_bits_set(lk, wc_known_bits(rc, q)) return .KNOWN;
     if r == .ONLY_IF_UNDEF_IGNORED || cr == .ONLY_IF_UNDEF_IGNORED return .ONLY_IF_UNDEF_IGNORED;
     return .UNKNOWN;
 }
@@ -833,7 +839,9 @@ ic_visit_add :: (i: Value_Id) -> Value_Id {
         break;
     }
     // A+B --> A|B iff A and B have no bits set in common
-    ncb := get_no_common_bits_set_result(lhs, rhs, ic_q(i));
+    // WithCache<const Value *> LHSCache(LHS), RHSCache(RHS): shared with the nsw/nuw inference below
+    lhs_cache := Kb_Cache.{v = lhs}; rhs_cache := Kb_Cache.{v = rhs};
+    ncb := get_no_common_bits_set_result(*lhs_cache, *rhs_cache, ic_q(i));
     if ncb == .KNOWN return create_binop_flags(.OR, lhs, rhs, F_EXACT);
     if ncb == .ONLY_IF_UNDEF_IGNORED return create_binop(.OR, lhs, rhs);
     r = ic_narrow_math_if_no_overflow(i); if r != NONE return r;
@@ -976,8 +984,8 @@ ic_visit_add :: (i: Value_Id) -> Value_Id {
     }
     r = ic_try_fold_inst_with_ctpop_with_not(i); if r != NONE return r;
     changed := false;
-    if !has_nsw(i) && ic_will_not_overflow_signed_add(lhs, rhs, i) { changed = true; set_nsw(i); }
-    if !has_nuw(i) && ic_will_not_overflow_unsigned_add(lhs, rhs, i) { changed = true; set_nuw(i); }
+    if !has_nsw(i) && compute_overflow_for_signed_add_impl(*lhs_cache, *rhs_cache, NONE, ic_q(i)) == .NEVER_OVERFLOWS { changed = true; set_nsw(i); }
+    if !has_nuw(i) && compute_overflow_for_unsigned_add(*lhs_cache, *rhs_cache, ic_q(i)) == .NEVER_OVERFLOWS { changed = true; set_nuw(i); }
     r = ic_canonicalize_lowbit_mask(i); if r != NONE return r;
     r = ic_canonicalize_cond_signext_of_high_bit_extract(i); if r != NONE return r;
     r = ic_fold_to_unsigned_saturated_add(i); if r != NONE return r;

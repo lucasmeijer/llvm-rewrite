@@ -192,16 +192,20 @@ st_useAVX512Regs :: (st: *X86_Lowering) -> bool { return st_hasAVX512(st) && (st
 st_useBWIRegs :: (st: *X86_Lowering) -> bool { return st_hasBWI(st) && st_useAVX512Regs(st); }
 st_ptr_bits :: (st: *X86_Lowering) -> u32 { return ifx st_is64Bit(st) && !begins_with(st.triple, "x86_64-unknown-linux-gnux32") then cast(u32) 64 else 32; }
 // Triple predicates (Triple.h)
-st_os :: (st: *X86_Lowering) -> string {
-    parts := split(st.triple, "-",, allocator = temp);
-    if parts.count >= 3 return parts[2];
+// The k-th "-"-separated component of the triple (split(triple, "-")[k]), or "" when there are fewer; no allocation
+// (st_isOSWindows / st_isTargetDarwin are queried per function by InstCombine and others).
+st_triple_part :: (t: string, k: s64) -> string {
+    start := 0; part := 0;
+    for i: 0..t.count - 1 {
+        if t[i] != #char "-" continue;
+        if part == k { r: string = ---; r.data = t.data + start; r.count = i - start; return r; }
+        part += 1; start = i + 1;
+    }
+    if part == k && t.count > 0 { r: string = ---; r.data = t.data + start; r.count = t.count - start; return r; }
     return "";
 }
-st_env :: (st: *X86_Lowering) -> string {
-    parts := split(st.triple, "-",, allocator = temp);
-    if parts.count >= 4 return parts[3];
-    return "";
-}
+st_os :: (st: *X86_Lowering) -> string { return st_triple_part(st.triple, 2); }
+st_env :: (st: *X86_Lowering) -> string { return st_triple_part(st.triple, 3); }
 st_isOSWindows :: (st: *X86_Lowering) -> bool { return begins_with(st_os(st), "windows") || begins_with(st_os(st), "win32"); }
 st_isTargetWin64 :: (st: *X86_Lowering) -> bool { return st_is64Bit(st) && st_isOSWindows(st); }
 st_isTargetWindowsMSVC :: (st: *X86_Lowering) -> bool { e := st_env(st); return st_isOSWindows(st) && (e == "" || begins_with(e, "msvc")); }

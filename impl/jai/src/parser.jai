@@ -1087,6 +1087,11 @@ parse_basic_block :: () {
             }
             continue;
         }
+        // The scratch arrays of one instruction (operand, attribute and bundle lists) are dead once it is built:
+        // release them, or parsing a large module keeps ~12 bytes of temp per byte of input (RSS).
+        // Nothing the parser keeps across instructions lives in temp (tables and lists in P are heap-allocated,
+        // names and keys are interned, constants copy their words).
+        temp_mark := ptemp_get_mark();
         i, extra_md := parse_instruction();
         block_append_inst(b, i);
         if pending_records { attach_records_before(i, pending_records); pending_records = 0; }
@@ -1095,6 +1100,7 @@ parse_basic_block :: () {
             parse_instruction_metadata(i);
         }
         set_inst_name(i, iname, iid, has_name);
+        ptemp_set_mark(temp_mark);
         if is_terminator(inst_op(i)) break;
     }
 }

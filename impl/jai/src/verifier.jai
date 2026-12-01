@@ -1370,6 +1370,22 @@ vf_visit_switch :: (i: Value_Id) {
     vcheck(vtype(i) == ir.t_void, "Switch must have void result type!", vq_val(i));
     st := vtype(op(i, 0));
     n := nops(i);
+    // Large switches: the pairwise duplicate scan below is quadratic. Sort a copy first; only when it finds a
+    // duplicate (or a non-constant case) does the in-order scan run, so the reported diagnostics are unchanged.
+    if n > 66 {
+        ids := NewArray(cast(s64) n - 2, Value_Id,, allocator = temp);
+        all_ok := true;
+        for k: 2..cast(s64) n - 1 {
+            c := ir.u_aux[ir.v_ops[i] + cast(u32) k];
+            if vkind(c) != .C_INT || vtype(c) != st { all_ok = false; break; }
+            ids[k - 2] = c;
+        }
+        if all_ok {
+            quick_sort(ids, (a: Value_Id, b: Value_Id) -> s64 { return ifx a < b then -1 else ifx a > b then 1 else 0; });
+            for 1..ids.count - 1 if ids[it] == ids[it - 1] { all_ok = false; break; }
+        }
+        if all_ok { vf_visit_terminator(i); return; }
+    }
     seen: [..] Value_Id; seen.allocator = temp;
     for k: 2..cast(s64) n - 1 {
         c := ir.u_aux[ir.v_ops[i] + cast(u32) k];

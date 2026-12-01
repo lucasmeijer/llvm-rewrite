@@ -1182,6 +1182,44 @@ bset_add :: (s: *Block_Set, b: Value_Id) {
     }
     s.stamp[r] = s.gen;
 }
+bset_remove :: inline (s: *Block_Set, b: Value_Id) {
+    r := ir.v_aux[b];
+    if r < s.stamp.count s.stamp[r] = 0;
+}
+// bset_add for the pooled sets: grows with headroom (blocks are created during some traversals, and a pooled set
+// lives for the whole run, so growing to exactly ir.blocks.count each time would copy once per new block).
+bset_add_grow :: inline (s: *Block_Set, b: Value_Id) {
+    r := cast(s64) ir.v_aux[b];
+    if r >= s.stamp.count bset_grow(s, r);
+    s.stamp[r] = s.gen;
+}
+bset_grow :: (s: *Block_Set, r: s64) {
+    old := s.stamp.count;
+    n := max(ir.blocks.count + ir.blocks.count / 4 + 64, r + 1);
+    array_reserve(*s.stamp, n);
+    s.stamp.count = n;
+    memset(s.stamp.data + old, 0, (n - old) * size_of(u32));
+}
+// Visited sets for CFG walks (instead of a temp Table per walk): a stack of reusable Block_Sets. Acquire one,
+// `defer bset_release(s)`; releases must come in reverse order of acquisition.
+bset_pool: [..] *Block_Set;
+bset_pool_top: s64;
+bset_acquire :: () -> *Block_Set {
+    if bset_pool_top == bset_pool.count {
+        s := New(Block_Set,, allocator = context.default_allocator);
+        s.stamp.allocator = context.default_allocator;
+        bset_pool.allocator = context.default_allocator;
+        array_add(*bset_pool, s);
+    }
+    s := bset_pool[bset_pool_top];
+    bset_pool_top += 1;
+    bset_clear(s);
+    return s;
+}
+bset_release :: (s: *Block_Set) {
+    bset_pool_top -= 1;
+    assert(bset_pool[bset_pool_top] == s, "bset_release out of order");
+}
 // idf_calculate's def_set / live_in membership (a Table of blocks, a Block_Set, or no live-in set)
 idf_set_has :: inline (s: *Table(Value_Id, bool), b: Value_Id) -> bool { return table_contains(s, b); }
 idf_set_has :: inline (s: *Block_Set, b: Value_Id) -> bool { return bset_has(s, b); }

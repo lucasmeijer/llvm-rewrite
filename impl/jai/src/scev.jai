@@ -141,9 +141,9 @@ scev_new :: (f: Value_Id, dt: *Dom_Tree, li: *Loop_Info, ac: *Assumption_Cache) 
     array_add(*s.nodes, cnc);
     array_add(*s.preds, .{});   // pred id 0 unused
     // ScalarEvolution::ScalarEvolution: HasGuards = any llvm.experimental.guard declaration with uses
-    for g: ir.m_functions {
-        if vname(g) == "llvm.experimental.guard" && has_uses(g) s.has_guards = true;
-    }
+    // (a symbol table lookup instead of a scan of every function: this runs once per function and SCEV user)
+    g := lookup_global("llvm.experimental.guard");
+    if g != NONE && vkind(g) == .FUNCTION && has_uses(g) s.has_guards = true;
     return s;
 }
 
