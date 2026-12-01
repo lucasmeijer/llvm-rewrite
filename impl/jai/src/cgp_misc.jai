@@ -223,11 +223,16 @@ cgp_optimize_select_inst :: (si: Value_Id) -> bool {
     cgp.cur_inst = NONE;   // CurInstIterator = StartBlock->end()
     return true;
 }
-// MCSchedModel::isOutOfOrder: MicroOpBufferSize > 1. Every X86 model sets it above 1 (GenericX86Model 32,
-// SandyBridgeModel 168, ...) except AtomModel (0); an unknown CPU gets MCSchedModel::Default (0).
+// MCSchedModel::isOutOfOrder: MicroOpBufferSize > 1 (gen_x86_sched.jai); an unknown CPU gets
+// MCSchedModel::Default (0).
 x86_sched_is_out_of_order :: (st: *X86_Lowering) -> bool {
-    for X86_SCHED if it.cpu == st.tune_cpu return it.model != "AtomModel";
+    for X86_SCHED if it.cpu == st.tune_cpu return it.micro_op_buffer_size > 1;
     return false;
+}
+// MCSchedModel::MispredictPenalty of the tune CPU's model (MCSchedModel::Default: DefaultMispredictPenalty = 10)
+x86_sched_mispredict_penalty :: (st: *X86_Lowering) -> u64 {
+    for X86_SCHED if it.cpu == st.tune_cpu return it.mispredict_penalty;
+    return 10;
 }
 
 // optimizeShuffleVectorInst: TLI->shouldConvertSplatType returns nullptr (base; no X86 override)
