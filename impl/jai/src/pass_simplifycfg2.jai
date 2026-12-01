@@ -464,8 +464,8 @@ sink_last_instruction :: (blocks: [] Value_Id) {
         array_add(*new_ops, pn);
     }
     for o: 0..cast(s64) nops(i0) - 1 set_op(i0, cast(u32) o, new_ops[o]);
-    // moveBefore(*BBEnd, BBEnd->getFirstInsertionPt())
-    inst_move_before_dbg(i0, block_first_insertion_pt(bb_end));
+    // moveBefore(*BBEnd, BBEnd->getFirstInsertionPt()): a head-bit iterator, I0 goes in front of the records there
+    gs_move_before_head(i0, block_first_insertion_pt(bb_end));
     for i: insts if i != i0 {
         apply_merged_location(i0, get_metadata(i0, 0), get_metadata(i, 0));
         combine_metadata_for_cse(i0, i, true);

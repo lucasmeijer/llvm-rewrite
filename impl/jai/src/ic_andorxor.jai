@@ -2050,21 +2050,21 @@ ic_recognize_bswap_or_bit_reverse_idiom :: (i: Value_Id, match_bswaps: bool, mat
     if demanded_ty != vtype(provider) {
         // CastInst::CreateIntegerCast(Provider, DemandedTy, isSigned=false)
         tr := create_cast(ifx scalar_bits(provider) < demanded_bw then Opcode.ZEXT else .TRUNC, provider, demanded_ty);
-        insert_before_named(tr, i, "trunc");
+        insert_at_position(tr, inst_block(i), i, false); set_name(tr, "trunc");   // I->getIterator(): adopts the records before I
         array_add(*inserted, tr);
         provider = tr;
     }
     result := create_intrinsic_call(intrin, .[demanded_ty], .[provider]);
-    insert_before_named(result, i, "rev");
+    insert_at_position(result, inst_block(i), i, false); set_name(result, "rev");   // I->getIterator(): adopts the records before I
     array_add(*inserted, result);
     if !ap_is_all_ones(demanded_mask) {
         result = create_binop(.AND, result, const_int_ap(demanded_ty, demanded_mask));
-        insert_before_named(result, i, "mask");
+        insert_at_position(result, inst_block(i), i, false); set_name(result, "mask");   // I->getIterator(): adopts the records before I
         array_add(*inserted, result);
     }
     if ity != vtype(result) {
         ext := create_cast(.ZEXT, result, ity);
-        insert_before_named(ext, i, "zext");
+        insert_at_position(ext, inst_block(i), i, false); set_name(ext, "zext");   // I->getIterator(): adopts the records before I
         array_add(*inserted, ext);
     }
     return inserted;
