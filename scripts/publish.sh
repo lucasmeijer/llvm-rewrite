@@ -59,6 +59,7 @@ for i in $(seq 1 "$tries"); do
     if git merge-base --is-ancestor HEAD origin/main; then
       echo "publish: PUSHED $(git rev-parse --short HEAD) ($(git log --oneline origin/main -1 | cut -c1-80))"
       grep -i -A20 'newly passing' "$logs/check-$impl.log" | head -20
+      cd /work && git worktree remove --force --force "$pub"   # keep the disk footprint small
       exit 0
     fi
   fi

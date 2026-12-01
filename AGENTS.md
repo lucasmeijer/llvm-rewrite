@@ -56,6 +56,15 @@ oracle cache is `/persistent/llvm-rewrite/oracle-cache` (safe to delete; it refi
 You may push smaller steps before a unit is complete (for example, a parser that passes half of `L0.print-basic`), as
 long as the full ratchet passes for your implementation. Never push a regression.
 
+## Disk footprint
+
+The machine's disk is shared and nearly full. One worktree per running agent at most (`/work-wt/<task>`), and remove
+it when you finish (`git -C /work worktree remove --force /work-wt/<task>`) after your work is on origin/main;
+`scripts/publish.sh` cleans up its own publish worktree. Keep scratch files under `/tmp/<task>/` and delete them at the
+end. Never keep extra "base" or "before" worktrees around: build a comparison binary, copy it to `/tmp/<task>/`, and
+remove the worktree. The oracle cache is capped with `scripts/prune-oracle-cache.sh` (default 20 GB); run it after
+big sweeps (`--per-function`, `--with-test-flags`, many pipelines), which fill it fast.
+
 ## Rules
 
 - **The ratchet.** A test listed in `impl/<lang>/passing.txt` must keep passing. Never remove a line to make a check
