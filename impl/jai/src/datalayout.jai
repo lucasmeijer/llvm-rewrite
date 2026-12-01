@@ -97,7 +97,8 @@ dl_init :: (s: string) {
                 dl_set_ptr(as, bits, abi, pref, idx);
                 for * dl.ptr_specs if it.as == as { it.external = ext; if uns it.unstable = true; it.null_all_ones = ones; }
             case #char "a";
-                if nums.count > 1 { dl.struct_abi = max(num(nums[1]) / 8, 1); }
+                // a:<abi>[:<pref>]: the preferred alignment defaults to the ABI alignment (zero means one byte)
+                if nums.count > 1 { dl.struct_abi = max(num(nums[1]) / 8, 1); dl.struct_pref = dl.struct_abi; }
                 if nums.count > 2 dl.struct_pref = num(nums[2]) / 8;
             case #char "n";
                 for nums array_add(*dl.legal_ints, cast(u32) num(it));

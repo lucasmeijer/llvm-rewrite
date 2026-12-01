@@ -392,3 +392,6 @@ lib/IR/InlineAsm.cpp 0.15  # inline asm values and constraint strings; no Constr
 lib/Transforms/Utils/KCFIHash.cpp 0.7  # sanitizer_common.jai (heuristic 0.71)
 lib/Transforms/Utils/HelloWorld.cpp 1  # registry_gaps.jai
 lib/Transforms/Utils/CountVisits.cpp 1  # registry_gaps.jai (a STATISTIC only)
+lib/Support/JSON.cpp 0.8  # parser, value model, OStream (jai_instr_rest_r); not json::Path / ObjectMapper / fromJSON helpers
+lib/Support/Regex.cpp 0.6  # match() only (Thompson NFA instead of Spencer's engine); no sub-matches, sub(), back-references
+lib/Transforms/IPO/Instrumentor.cpp 0.95  # every opportunity of LLVM 23's Instrumentor; demangling goes through the partial demangle.jai

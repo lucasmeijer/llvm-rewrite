@@ -39,8 +39,14 @@ insert_at_position :: (i: Value_Id, bb: Value_Id, pt: Value_Id, head: bool) {
 }
 
 // IRBuilderBase::Insert: InsertHelper (insert, then setName with the prefix), then SetInstDebugLocation
+// IRBuilderCallbackInserter of the Instrumentor (InstrumentorIRBuilderTy): every inserted instruction is recorded
+// with the current epoch while the hook is set (pass_instrumentor.jai)
+irb_insert_hook: *Table(Value_Id, u32);
+irb_insert_hook_epoch: *u32;
+
 irb_insert :: (b: *Irb, i: Value_Id, name: string = "") -> Value_Id {
     insert_at_position(i, b.bb, b.pt, b.head);
+    if irb_insert_hook table_set(irb_insert_hook, i, irb_insert_hook_epoch.*);
     // Twine semantics: a "" literal is trivially empty (no prefix); a StringRef name (name_ref) is not
     if name == NAME_STRINGREF_EMPTY { if b.prefix.count set_name(i, b.prefix); }
     else if name.count set_name(i, ifx b.prefix.count then tconcat(b.prefix, name) else name);

@@ -227,6 +227,12 @@ LEGACY_PASS_FLAGS = {"safe-stack": "safe-stack", "global-merge": "global-merge",
                      "lowerswitch": "lower-switch", "indirectbr-expand": "indirectbr-expand"}
 # A read-only input file of an opt flag, `-sample-profile-file=%S/Inputs/x.prof`: copied next to the test.
 INPUT_FILE_ARG = re.compile(r"^(--?[\w.-]+=)%[pS]/(Inputs/[\w.+-]+)$")
+# `-flag=%S/<file>[,%S/<file>...]`: files next to the test (the Instrumentor's JSON configurations)
+SIBLING_FILE = r"%[pS]/([\w.+-]+)"
+SIBLING_FILES_ARG = re.compile(rf"^(--?[\w.-]+=)({SIBLING_FILE}(?:,{SIBLING_FILE})*)$")
+# `-flag=%t<suffix>`: an output file of the run (`-instrumentor-write-config-file=%t.json`); it becomes a file in the
+# working directory, so the line must be an @opt-files line (checked by the caller)
+TMP_OUTPUT_ARG = re.compile(r"^(--?[\w.-]+=)%t([\w.-]*)$")
 
 
 def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> tuple[str | None, str, str]:
@@ -307,6 +313,21 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
             out.append(m.group(1) + f"{inputs_rel}/{m.group(2)}")
             i += 1
             continue
+        m = SIBLING_FILES_ARG.match(t)
+        if m and inputs is not None and not t.endswith(".ll"):
+            names = re.findall(SIBLING_FILE, m.group(2))
+            if not any(n.endswith(".ll") for n in names):
+                for n in names:
+                    inputs[n] = f"{inputs_rel}/{n}"
+                out.append(m.group(1) + ",".join(f"{inputs_rel}/{n}" for n in names))
+                i += 1
+                continue
+        m = TMP_OUTPUT_ARG.match(t)
+        if m and inputs is not None:
+            inputs.setdefault("%t-outputs", [])
+            out.append(m.group(1) + "lit-tmp" + m.group(2))
+            i += 1
+            continue
         if t == "-o":
             return None, "", "writes to a file"
         if "%" in t:
@@ -379,10 +400,8 @@ def writes_files(t: corpus.TestFile, args: str) -> bool:
     """Does LLVM's opt create files in its working directory (GCOVProfiling's a.gcno)? Such a line becomes an
     @opt-files line: the check runs it in a scratch cwd and compares the written files too."""
     with proc.Workdir() as wd:
-        run = wd / "cwd"
-        run.mkdir()
-        checks.tool_opt(config.llvm("opt"), args, Path(t.path).resolve(), wd / "out.ll", run)
-        return any(run.iterdir())
+        r, _, files = checks.tool_opt_files(config.llvm("opt"), args, t.path, wd)
+        return bool(files)
 
 
 def import_one(src: Path, dst: Path) -> list[str]:
@@ -397,10 +416,18 @@ def import_one(src: Path, dst: Path) -> list[str]:
         return [f"- `{name}`: {reason}"]
     notes, lines = [], {"opt": [], "analysis": [], "error": []}
     inputs: dict[str, str] = {}
+    tmp_output_lines = set()  # lines with a `-flag=%t...` output file: only usable as @opt-files lines
     for run in run_lines(text):
+        inputs.pop("%t-outputs", None)
         kind, args, why = convert_run(run, inputs, str(dst.parent.relative_to(config.REPO)))
+        if "%t-outputs" in inputs:
+            inputs.pop("%t-outputs")
+            if kind is not None:
+                tmp_output_lines.add(args)
         if kind is None:
             notes.append(f"- `{name}` RUN `{run}`: {why}")
+        elif kind != "opt" and args in tmp_output_lines:
+            notes.append(f"- `{name}` RUN `{run}`: writes a %t file but is not an IR (@opt) line")
         elif args not in lines[kind]:
             lines[kind].append(args)
     if not lines["opt"] and not lines["analysis"] and not lines["error"]:
@@ -414,6 +441,14 @@ def import_one(src: Path, dst: Path) -> list[str]:
             return notes + [f"- `{name}`: input file {rel} is IR (would become a test itself)"]
         (dst.parent / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src.parent / rel, dst.parent / rel)
+        # a list of further files, one name per line (-instrumentor-read-config-paths-file): copy those too
+        try:
+            listed = [l.strip() for l in (src.parent / rel).read_text().splitlines() if l.strip()]
+        except UnicodeDecodeError:
+            listed = []
+        if listed and all(re.fullmatch(r"[\w.+-]+", l) and (src.parent / rel).parent.joinpath(l).is_file() for l in listed):
+            for l in listed:
+                shutil.copyfile((src.parent / rel).parent / l, (dst.parent / rel).parent / l)
 
     def write(ls):
         head = ([f"; @origin: {origin} (llvmorg-{config.LLVM_VERSION})"] + [f"; @opt: {x}" for x in ls["opt"]]
@@ -450,7 +485,9 @@ def import_one(src: Path, dst: Path) -> list[str]:
             return notes + [f"- `{name}`: llvm opt rejects the file"]
     for x in lines["opt"]:
         t.opt, t.analysis, t.opt_files = [x], [], []
-        if writes_files(t, x):
+        if x in tmp_output_lines and not writes_files(t, x):
+            notes.append(f"- `{name}` @opt `{x}`: its %t file is not written by the run")
+        elif writes_files(t, x):
             # an @opt-files line: run in a scratch cwd, the written files are compared too (checks.check_opt_files)
             t.opt_files = [x]
             if checks.check_opt(config.REFERENCE_IMPL, t).status == checks.PASS:

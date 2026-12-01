@@ -41,8 +41,10 @@ class Outcome:
     test_id: str
     status: str
     message: str = ""
+    # filename -> text, written for failures. Every check passes it as the 4th positional argument, so it must stay
+    # before `cpu` (c6e862bd put `cpu` first, and from then on every failure's artifacts were silently dropped).
+    artifacts: dict = field(default_factory=dict)
     cpu: float = 0.0  # the most CPU seconds any one of the implementation's tool runs took in this check
-    artifacts: dict = field(default_factory=dict)  # filename -> text, written for failures
 
 
 def diff(expected: str, actual: str, limit: int = 60) -> str:
@@ -341,6 +343,16 @@ def hexdump(data: bytes) -> str:
     return "\n".join(lines) + "\n"
 
 
+def file_view(data: bytes) -> tuple[str, str]:
+    """(artifact suffix, diffable text): text files as they are, binary files (NUL bytes, not UTF-8) as a hexdump."""
+    if b"\0" not in data:
+        try:
+            return "", data.decode()
+        except UnicodeDecodeError:
+            pass
+    return ".hex", hexdump(data)
+
+
 def compare_files(exp: dict[str, bytes], act: dict[str, bytes]) -> tuple[list[str], dict]:
     """-> (problems, artifacts) for the files written by LLVM's and the implementation's tool run."""
     problems, arts = [], {}
@@ -348,17 +360,21 @@ def compare_files(exp: dict[str, bytes], act: dict[str, bytes]) -> tuple[list[st
         safe = name.replace("/", "_")
         if name not in act:
             problems.append(f"file {name}: written by LLVM, not by the implementation")
-            arts[f"expected.file.{safe}.hex"] = hexdump(exp[name])
+            sfx, txt = file_view(exp[name])
+            arts[f"expected.file.{safe}{sfx}"] = txt
         elif name not in exp:
             problems.append(f"file {name}: written by the implementation, not by LLVM")
-            arts[f"actual.file.{safe}.hex"] = hexdump(act[name])
+            sfx, txt = file_view(act[name])
+            arts[f"actual.file.{safe}{sfx}"] = txt
         elif exp[name] != act[name]:
-            e, a = hexdump(exp[name]), hexdump(act[name])
+            (se, e), (sa, a) = file_view(exp[name]), file_view(act[name])
+            if se != sa:
+                (se, e), (sa, a) = (".hex", hexdump(exp[name])), (".hex", hexdump(act[name]))
             first = next((i for i in range(min(len(exp[name]), len(act[name]))) if exp[name][i] != act[name][i]),
                          min(len(exp[name]), len(act[name])))
             problems.append(f"file {name} differs ({len(exp[name])} vs {len(act[name])} bytes; first difference at "
                             f"offset {first:#x}):\n" + diff(e, a, 20))
-            arts.update({f"expected.file.{safe}.hex": e, f"actual.file.{safe}.hex": a,
+            arts.update({f"expected.file.{safe}{se}": e, f"actual.file.{safe}{se}": a,
                          f"diff.file.{safe}.txt": full_diff(e, a)})
     return problems, arts
 

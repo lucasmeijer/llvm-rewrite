@@ -92,8 +92,9 @@ Some passes write files into opt's working directory: GCOVProfiling writes `<com
   `sys::fs::current_path`), and the same length keeps `[N x i8]` string types and length-prefixed binary records
   valid. LLVM's IR and files (base64) are cached under that normalization.
 - Pass: the canonicalized IR is identical (as for `@opt`), the same set of file names was written, and each file is
-  byte-identical. A mismatch reports the first differing offset and a hexdump diff; artifacts
-  `expected.file.<name>.hex`, `actual.file.<name>.hex`, `diff.file.<name>.txt`.
+  byte-identical. A mismatch reports the first differing offset and a diff: of the text for text files, of a
+  hexdump for binary ones (a NUL byte or not UTF-8); artifacts `expected.file.<name>[.hex]`,
+  `actual.file.<name>[.hex]`, `diff.file.<name>.txt`.
 - `import-llvm` turns a RUN line whose oracle run creates files in its cwd into an `@opt-files` line (typically
   after a `mkdir -p %t && cd %t` RUN line, which is skipped as "not an opt invocation").
 
@@ -169,9 +170,15 @@ How `import-llvm` turns a RUN line into an `@opt` line: `opt … -S < %s | FileC
 `-lowerswitch`, …, list in `harness/lrh/gen.py`) become `-passes=` when the line has none; `-flag=%S/Inputs/<file>`
 (sample profiles, devirtualization summaries, IR2Vec vocabularies) points at a copy in the test's directory,
 `-flag=tests/imported/llvm/<Dir>/Inputs/<file>`, a path relative to the repository, which is the tools' working
-directory. Lines that need `%t` files, other tools, other targets, or `REQUIRES: asserts` are skipped. A line whose oracle run
-creates files in its working directory (GCOVProfiling's `.gcno`) becomes an `@opt-files` line (see "Tool runs that
-write files"; only `Transforms/GCOVProfiling` has been re-imported since this rule exists).
+directory. `-flag=%S/<file>[,%S/<file>...]` (files next to the test, not `.ll`: the Instrumentor's JSON
+configurations) points at copies the same way; when such a file is a list of further sibling file names, one per line
+(`-instrumentor-read-config-paths-file`), those are copied too. `-flag=%t<suffix>` (an output file of the run,
+`-instrumentor-write-config-file=%t.json`) becomes `-flag=lit-tmp<suffix>`, a file in the working directory; such a
+line is kept only if it becomes an `@opt-files` line whose run really writes the file (otherwise it is listed in
+`SKIPPED.md`). Lines that need other `%t` files, other tools, other targets, or `REQUIRES: asserts` are skipped. A line whose oracle run
+creates files in its working directory (GCOVProfiling's `.gcno`, the Instrumentor's runtime stubs) becomes an
+`@opt-files` line (see "Tool runs that write files"; only `Transforms/GCOVProfiling` and
+`Instrumentation/Instrumentor` have been re-imported since this rule exists).
 Every kept line is run through LLVM's opt first; one that fails is listed in `SKIPPED.md` as `oracle fails`.
 Re-importing a directory imported before these rules existed can add `@opt` lines to files already in a `passing.txt`.
 

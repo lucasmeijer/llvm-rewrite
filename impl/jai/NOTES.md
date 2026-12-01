@@ -2183,9 +2183,21 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   Argument shadow loads are inserted before the entry's first instruction each time (so they appear in reverse).
 - Perf (x64 build): sqlite3 with -dfsan-track-origins=1 takes 4.2 s (LLVM 0.8 s; parse+print alone 1.1 s); the
   DT recalculation after every conditional origin store is linear per store. No @perf benchmark times dfsan.
-- **Next steps (sanitizers / instrumentation)**, by value:
-  1. L1.extra.instrumentation.coverage leftovers: Instrumentor (IPO/Instrumentor*.cpp, ~3000 lines with the JSON
-     config; 4 tests, all `-passes=instrumentor` with the default config).
+- **instrumentor** (`pass_instrumentor.jai`: Instrumentor.cpp, InstrumentorConfigFile.cpp, InstrumentorUtils.cpp
+  (the filter language), InstrumentorStubPrinter.cpp; `json.jai` = Support/JSON.cpp; `llvm_regex.jai` = Support/Regex
+  + regcomp.c's parser; `instrumentor_runtime_helper.jai` = the header text LLVM embeds; /root/jai_instr_rest_r):
+  all 26 Instrumentation/Instrumentor tests (23 opt, 3 error files) pass, including the written files
+  (`generate_rt.ll` writes default_rt.c/.h, `write_config.ll` the default JSON config: `@opt-files`). The importer
+  copies `-flag=%S/<file>` configs and turns `-flag=%t.json` into `lit-tmp.json` (docs/testing.md).
+  Traps: json::Object is a DenseMap keyed by `hash_value(StringRef)` (xxh3 ^ release seed), so the written config's
+  key order is the bucket order (`lj_object_order`); `IRBuilderCallbackInserter` = `irb_insert_hook` in
+  ir_builder.jai (every inserted instruction is recorded with an epoch); the "a:" datalayout spec sets the struct
+  preferred alignment to the ABI alignment when only one number is given (datalayout.jai, found here).
+  Sweeps: default config 10116 identical, 0 differs (117 loud: 110 are `demangle_function_names` hitting the partial
+  Itanium demangler in demangle.jai, the rest ConstantExpr::getAsInstruction / broken-module inputs);
+  rt_config.json (everything on, `--files`: IR and the written stubs) 10121 identical, 0 differs, 118 loud (the same
+  demangler cases); load_store_config.json 10895 identical, 0 differs. Loud: llvm::Regex back-references
+  and [[:<:]]; reading/writing `-` (stdin/stdout).
 - **insert-gcov-profiling** (`pass_gcov.jai`, all of GCOVProfiling.cpp but XCOFF and the clang-only Filter/Exclude
   regexes; /root/jai_instr_rest): the .gcno writer (`Gcov.out` buffer, written with libc open/write), counters,
   writeout/reset/init functions; CFGMST from pass_pgo_instr_gen.jai with a gcov getInstrBB. All 10 GCOVProfiling and
