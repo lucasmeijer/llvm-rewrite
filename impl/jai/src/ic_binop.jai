@@ -951,17 +951,13 @@ ic_fold_binop_of_select_and_cast_of_select_condition :: (i: Value_Id) -> Value_I
     if cond == a {
         nt := new_folded(false, tv, opc, is_rhs, ctv, cfv);
         nf := new_folded(true, fv, opc, is_rhs, ctv, cfv);
-        s := create_select(cond, nt, nf);
-        copy_prof_unpredictable(s, si);
-        return s;
+        return ic_create_select_md_from(cond, nt, nf, si);   // SelectInst::Create(..., SI): every attachment
     }
     okn, nx := pm_not(a);
     if okn && nx == cond {
         nt := new_folded(true, tv, opc, is_rhs, ctv, cfv);
         nf := new_folded(false, fv, opc, is_rhs, ctv, cfv);
-        s := create_select(cond, nt, nf);
-        copy_prof_unpredictable(s, si);
-        return s;
+        return ic_create_select_md_from(cond, nt, nf, si);   // SelectInst::Create(..., SI): every attachment
     }
     return NONE;
 }

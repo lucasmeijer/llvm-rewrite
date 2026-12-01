@@ -727,12 +727,12 @@ ic_common_idiv_transforms :: (i: Value_Id) -> Value_Id {
         if ok && has_one_use(op1) {
             if pm_one(tv) && is_safe_divisor(fv, is_signed, i) {
                 nd := icb_binop(inst_op(i), op0, fv, "", ifx is_exact(i) then cast(u32) F_EXACT else 0);
-                s := create_select(cond, op0, nd); copy_prof_unpredictable(s, op1);
+                s := ic_create_select_md_from(cond, op0, nd, op1);
                 return s;
             }
             if pm_one(fv) && is_safe_divisor(tv, is_signed, i) {
                 nd := icb_binop(inst_op(i), op0, tv, "", ifx is_exact(i) then cast(u32) F_EXACT else 0);
-                s := create_select(cond, nd, op0); copy_prof_unpredictable(s, op1);
+                s := ic_create_select_md_from(cond, nd, op0, op1);
                 return s;
             }
         }
