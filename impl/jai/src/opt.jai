@@ -119,6 +119,10 @@
 #load "special_case_list.jai";
 #load "pass_dfsan.jai";
 #load "pass_gcov.jai";
+#load "pass_instrumentor.jai";
+#load "instrumentor_runtime_helper.jai";
+#load "json.jai";
+#load "llvm_regex.jai";
 #load "pass_tysan.jai";
 #load "pass_nsan.jai";
 #load "pass_sancov.jai";
