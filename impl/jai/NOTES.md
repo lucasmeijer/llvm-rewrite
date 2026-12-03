@@ -1736,8 +1736,9 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   openmp-opt (all three) and the attributor passes, loop-interchange, loop-deletion, deadargelim, argpromotion,
   coro-split/-elide/-annotation-elide, constraint-elimination (nothing without the loud reproducer flag),
   annotation-remarks (summaries; the auto-init MemoryOpRemark remarks fail loudly), iroutliner, loop-fusion,
-  loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect.
-  Not ported (loud): chr, lower-matrix-intrinsics, module-inline / scc-oz-module-inliner, pgo-instr-use,
+  loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect,
+  chr (its Stats remark needs the entry block's profile count from the pass-start BFI).
+  Not ported (loud): lower-matrix-intrinsics, module-inline / scc-oz-module-inliner, pgo-instr-use,
   pgo-memop-opt, memprof-use, memprof-context-disambiguation, alloc-token, hwasan, ctx-instr-lower, kernel-info,
   loop-data-prefetch (registry gap anyway).
 - Remarks never change our IR except where they change LLVM's: LV's extra analysis / loop tagging and
@@ -2123,8 +2124,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   functions with one PGO-name MD5 fail loudly. In the pipelines the node's `in_lto` / `icp_sample_pgo` carry
   PGOIndirectCallPromotion(InLTO, SamplePGO). `-enable-vtable-profile-use` fails loudly when the module has type
   tests (computeVirtualCallSiteTypeInfoMap / vtable comparison are not ported).
-- `chr` (pass_chr.jai, ControlHeightReduction.cpp; regions from region_info.jai): 8/8 tests. Not ported: the
-  optimization remarks (`-pass-remarks*=chr` fails loudly). The pass's DenseSets are only membership-tested, so no address-order dependence. The DT is
+- `chr` (pass_chr.jai, ControlHeightReduction.cpp; regions from region_info.jai): 8/8 tests, remarks included. The pass's DenseSets are only membership-tested, so no address-order dependence. The DT is
   only updated by SplitBlock (the clones are not in it, so `Region::contains` and `dominates` see them as LLVM does).
   Sweeps 0 differs: `require<profile-summary>,function(chr) -force-chr` (whole corpus and --with-test-flags), and
   `sample-profile,prof-inject,require<profile-summary>,function(chr)` with `-force-chr -chr-bias-threshold=0.5

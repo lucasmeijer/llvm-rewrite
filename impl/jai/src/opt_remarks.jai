@@ -308,9 +308,9 @@ rem_fix_hotness :: (r: *Remark) {
 // OptimizationRemarkEmitter(const Function *F): an ORE owning a BFI computed from scratch (DominatorTree, LoopInfo,
 // BranchProbabilityInfo without TLI) when the hotness is requested
 Rem_Fresh_Ore :: struct { f: Value_Id; dt: *Dom_Tree; li: *Loop_Info; bpi: *Bpi; bfi: *Bfi; by_number: [] u64; }
-rem_fresh_ore :: (f: Value_Id) -> Rem_Fresh_Ore {
+rem_fresh_ore :: (f: Value_Id, even_without_hotness := false) -> Rem_Fresh_Ore {
     o: Rem_Fresh_Ore; o.f = f;
-    if !remark_hotness_requested() || is_declaration(f) return o;
+    if (!even_without_hotness && !remark_hotness_requested()) || is_declaration(f) return o;
     o.dt = dt_new(false);
     dt_recalculate(o.dt, f);
     o.li = li_new(f);
@@ -423,7 +423,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"coro-split", .["coro-split"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"coro-elide", .["coro-elide"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"coro-annotation-elide", .["coro-annotation-elide"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"chr", .["chr"], 0, .[]},
+    .{"chr", .["chr"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"openmp-opt", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"openmp-opt-cgscc", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"openmp-opt-postlink", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},

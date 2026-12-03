@@ -82,6 +82,10 @@ Chr_Scope :: struct {
 
 Chr :: struct {
     f: Value_Id;
+    // remarks: FAM's BFI as of the start of the pass (by block number) and the Stats deltas
+    stats_bfi: Rem_Fresh_Ore;
+    num_branches_delta: u64;
+    weighted_num_branches_delta: u64;
     dt: *Dom_Tree;
     ri: *Region_Info;
     scopes: [..] Chr_Scope;
@@ -324,6 +328,7 @@ chr_find_scope :: (c: *Chr, r: Region_Id) -> s32 {
                 info: Chr_Reg_Info; info.r = r; info.selects.allocator = temp;
                 info.has_branch = chr_check_biased_branch(c, bi, r);
                 result = chr_new_scope(c, info);
+                if !info.has_branch chr_remark(.MISSED, "BranchNotBiased", bi, "Branch not biased");
             }
         }
     }
@@ -338,7 +343,10 @@ chr_find_scope :: (c: *Chr, r: Region_Id) -> s32 {
         }
         if selects.count {
             add_selects :: (c: *Chr, info: *Chr_Reg_Info, selects: [] Value_Id) {
-                for si: selects if chr_check_biased_select(c, si) array_add(*info.selects, si);
+                for si: selects {
+                    if chr_check_biased_select(c, si) array_add(*info.selects, si);
+                    else chr_remark(.MISSED, "SelectNotBiased", si, "Select not biased");
+                }
             }
             if result < 0 {
                 info: Chr_Reg_Info; info.r = r; info.selects.allocator = temp;
@@ -368,6 +376,7 @@ chr_check_scope_hoistable :: (c: *Chr, s: s32) {
         if si == insert_point { k += 1; continue; }
         visited: Table(Value_Id, bool); visited.allocator = temp;
         if !chr_check_hoist_value(c, op(si, 0), insert_point, *unhoistables, null, *visited) {
+            chr_remark(.MISSED, "DropUnhoistableSelect", si, "Dropped unhoistable select");
             array_ordered_remove_by_index(*ri.selects, k);
             table_remove(*unhoistables, si);
         } else k += 1;
@@ -376,6 +385,7 @@ chr_check_scope_hoistable :: (c: *Chr, s: s32) {
     if ri.has_branch && insert_point != branch {
         visited: Table(Value_Id, bool); visited.allocator = temp;
         if !chr_check_hoist_value(c, op(branch, 0), insert_point, *unhoistables, null, *visited) {
+            for si: ri.selects chr_remark(.MISSED, "DropSelectUnhoistableBranch", si, "Dropped select due to unhoistable branch");
             k = 0;
             while k < ri.selects.count {
                 if inst_block(ri.selects[k]) == entry array_ordered_remove_by_index(*ri.selects, k);
@@ -483,6 +493,8 @@ chr_split_scope :: (c: *Chr, scope_in: s32, outer: s32, outer_cv: *Chr_Vset, out
                 if chr_should_split(c, outer_insert_point, outer_cv, *cv, unhoistables) {
                     prev_cv = cv;
                     prev_insert_point = insert_point;
+                    chr_remark(.MISSED, "SplitScopeFromOuter", block_terminator(chr_region_entry(c, ri.r)),
+                               "Split scope from outer due to unhoistable branch/select and/or lack of common condition values");
                 } else {
                     prev_split_from_outer = false;
                     prev_cv = chr_vset_copy(outer_cv);
@@ -504,6 +516,8 @@ chr_split_scope :: (c: *Chr, scope_in: s32, outer: s32, outer_cv: *Chr_Vset, out
                 prev_cv = cv;
                 prev_insert_point = insert_point;
                 prev_split_from_outer = true;
+                chr_remark(.MISSED, "SplitScopeFromPrev", block_terminator(chr_region_entry(c, ri.r)),
+                           "Split scope from previous due to unhoistable branch/select and/or lack of common condition values");
             } else {
                 for _, k: cv table_set(*prev_cv, k, true);
             }
@@ -711,7 +725,10 @@ chr_region_duplication_count :: (c: *Chr, r_in: Region_Id) -> u32 {
 
 // CHR::transformScopes(Scope, TrivialPHIs)
 chr_transform_scope :: (c: *Chr, s: s32, trivial_phis: *Table(Value_Id, bool)) {
-    for ri: chr_sc(c, s).reg_infos if chr_region_duplication_count(c, ri.r) >= chr_cl.dup_threshold return;
+    for ri: chr_sc(c, s).reg_infos if chr_region_duplication_count(c, ri.r) >= chr_cl.dup_threshold {
+        chr_remark(.MISSED, "DupThresholdReached", block_terminator(chr_region_entry(c, ri.r)), "Reached the duplication threshold for the region");
+        return;
+    }
     for ri: chr_sc(c, s).reg_infos {
         _, n := table_find(*c.duplication_count, ri.r);
         table_set(*c.duplication_count, ri.r, n + 1);
@@ -721,6 +738,15 @@ chr_transform_scope :: (c: *Chr, s: s32, trivial_phis: *Table(Value_Id, bool)) {
     entry_block := chr_region_entry(c, first_region);
     last_region := sc.reg_infos[sc.reg_infos.count - 1].r;
     exit_block := chr_region_exit(c, last_region);
+    // BFI.getBlockProfileCount(EntryBlock) (the remarks' Stats)
+    profile_count: u64 = 0;
+    if c.stats_bfi.bfi {
+        ensure_block_numbers(c.f);
+        n := block(entry_block).number;
+        freq: u64 = ifx n != BLOCK_NUMBER_NONE && n < c.stats_bfi.by_number.count then c.stats_bfi.by_number[n] else 0;
+        has, pc := bfi_profile_count_from_freq(c.stats_bfi.bfi, c.f, freq);
+        if has profile_count = pc;
+    }
 
     static_allocas: [..] Value_Id; static_allocas.allocator = temp;
     for i: block_insts(entry_block) if inst_op(i) == .ALLOCA && is_static_alloca(i) array_add(*static_allocas, i);
@@ -740,7 +766,7 @@ chr_transform_scope :: (c: *Chr, s: s32, trivial_phis: *Table(Value_Id, bool)) {
     chr_clone_scope_blocks(c, s, pre_entry, exit_block, last_region, *vm);
     merged := chr_create_merged_branch(c, pre_entry, entry_block, new_entry, *vm);
     chr_hoist_scope_conditions(c, s, block_terminator(pre_entry), trivial_phis);
-    chr_fixup_branches_and_selects(c, s, pre_entry, merged);
+    chr_fixup_branches_and_selects(c, s, pre_entry, merged, profile_count);
 }
 
 // CHR::cloneScopeBlocks
@@ -797,7 +823,8 @@ chr_create_merged_branch :: (c: *Chr, pre_entry: Value_Id, entry_block: Value_Id
 }
 
 // CHR::fixupBranchesAndSelects
-chr_fixup_branches_and_selects :: (c: *Chr, s: s32, pre_entry: Value_Id, merged_br: Value_Id) {
+chr_fixup_branches_and_selects :: (c: *Chr, s: s32, pre_entry: Value_Id, merged_br: Value_Id, profile_count: u64) {
+    num_chred: u64 = 0;
     merged_cond := const_int(ir.t_i1, 1);
     bias := bprob_one();
     irb: Irb;
@@ -805,9 +832,13 @@ chr_fixup_branches_and_selects :: (c: *Chr, s: s32, pre_entry: Value_Id, merged_
     n := chr_sc(c, s).chr_regions.count;
     for k: 0..n - 1 {
         ri := chr_sc(c, s).chr_regions[k];
-        if ri.has_branch chr_fixup_branch(c, ri.r, s, *irb, *merged_cond, *bias);
-        for si: ri.selects chr_fixup_select(c, si, s, *irb, *merged_cond, *bias);
+        if ri.has_branch { chr_fixup_branch(c, ri.r, s, *irb, *merged_cond, *bias); num_chred += 1; }
+        for si: ri.selects { chr_fixup_select(c, si, s, *irb, *merged_cond, *bias); num_chred += 1; }
     }
+    c.num_branches_delta += num_chred - 1;
+    c.weighted_num_branches_delta += (num_chred - 1) * profile_count;
+    // the hot (original) path
+    chr_remark(.PASSED, "CHR", block_terminator(get_successor(merged_br, 0)), tprint("Merged % branches or selects", num_chred));
     set_op(merged_br, 0, merged_cond);
     w: [2] u32;
     w[0] = cast(u32) bp_scale(bias, 1000);
@@ -874,6 +905,11 @@ chr_run_impl :: (f: Value_Id, psi: *Psi) -> bool {
     }
     c: Chr;
     c.f = f;
+    // FAM.getResult<OptimizationRemarkEmitterAnalysis> / <BlockFrequencyAnalysis>(F) at the start of the pass
+    remark_pin_ore_bfi(f);
+    defer remark_unpin(f);
+    if remarks_passed_enabled("chr") c.stats_bfi = rem_fresh_ore(f, even_without_hotness = true);
+    defer rem_fresh_ore_free(*c.stats_bfi);
     c.ri = ri_get(f);
     c.dt = c.ri.dt;
     c.scopes.allocator = temp;
@@ -896,6 +932,8 @@ chr_run_impl :: (f: Value_Id, psi: *Psi) -> bool {
         nb := sc.true_biased_regions.count + sc.false_biased_regions.count + sc.true_biased_selects.count +
               sc.false_biased_selects.count;
         if nb >= cast(s64) chr_cl.merge_threshold array_add(*filtered, s);
+        else chr_remark(.MISSED, "DropScopeWithOneBranchOrSelect", block_terminator(chr_region_entry(*c, sc.reg_infos[0].r)),
+                        tprint("Drop scope with < % biased branch(es) or select(s)", chr_cl.merge_threshold));
     }
 
     for s: filtered chr_set_chr_regions(*c, s, s);
@@ -917,6 +955,12 @@ chr_run_impl :: (f: Value_Id, psi: *Psi) -> bool {
     if sorted.count == 0 return false;
     trivial_phis: Table(Value_Id, bool); trivial_phis.allocator = temp;
     for s: sorted chr_transform_scope(*c, s, *trivial_phis);
+    if remarks_passed_enabled("chr") {
+        r := rem_at_fn(.PASSED, "chr", "Stats", f);
+        rem_add(*r, tprint("% Reduced the number of branches in hot paths by % (static) and % (weighted by PGO count)",
+                           rem_value_name(f), c.num_branches_delta, c.weighted_num_branches_delta));
+        rem_emit(*r);
+    }
     return true;
 }
 
@@ -928,4 +972,11 @@ chr_run :: (f: Value_Id) -> Preserved {
     if !psi.has_summary return PRESERVE_ALL;
     if !chr_run_impl(f, psi) return PRESERVE_ALL;
     return PRESERVE_NONE;
+}
+
+chr_remark :: (kind: Remark_Kind, name: string, i: Value_Id, msg: string) {
+    if !remarks_kind_enabled(kind, "chr") return;
+    r := rem_at_inst(kind, "chr", name, i);
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
