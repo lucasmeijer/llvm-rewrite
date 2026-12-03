@@ -284,7 +284,10 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
     as_tool = toks[0] == "llvm-as"
     if as_tool:
         rest = []
-        for t in toks[1:]:
+        for k, t in enumerate(toks[1:]):
+            if t == "-" and rest and rest[-1] == "-o":
+                rest.append(t)  # `llvm-as %s -o - | llvm-dis`
+                continue
             if t.startswith("-") and t not in ("-disable-output", "--disable-output", "-o"):
                 return None, "", f"llvm-as option {t}"
             rest.append(t)
@@ -312,8 +315,15 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
         return None, "", "writes .dot files"
     disable_output = any(t in ("-disable-output", "--disable-output") for t in toks)
     remarks = has_stderr_remarks(toks)
+    # `opt -module-summary %s -o %t.bc`: the bitcode output only feeds other tools (llvm-dis, llvm-lto, ...); with -S
+    # opt prints the same summary after the module (PrintModulePass), so the line is checked as an @opt line
+    module_summary = any(t in ("-module-summary", "--module-summary") for t in toks)
     analysis = (not expect_fail) and (as_tool or any(PRINTER_PASS.search(p) for p in passes) or remarks
                                       or ("2>&1" in toks and (disable_output or not passes or passes == ["verify"])))
+    if (not expect_fail and not passes and not module_summary and not any(t.startswith("-O") for t in toks)
+            and (disable_output or any(a == "-o" and b == "/dev/null" for a, b in zip(toks, toks[1:])))):
+        # `opt %s -o /dev/null`, `opt %s -disable-output`: only parses and verifies, like llvm-as
+        analysis = True
     stderr_ok = analysis or expect_fail  # stderr is compared: the redirection to FileCheck is part of the check
     out, i = [], 1
     while i < len(toks):
@@ -323,6 +333,9 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
             i += 2
             continue
         if stderr_ok and t in ("-o", ">") and (nxt == "/dev/null" or (expect_fail and t == "-o" and nxt and nxt.startswith("%t"))):
+            i += 2
+            continue
+        if module_summary and not expect_fail and not analysis and t == "-o" and nxt and nxt.startswith("%t"):
             i += 2
             continue
         if t in ("%s", "<%s", "-S", "-disable-output", "--disable-output") or t == "2>&1":
@@ -367,7 +380,7 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
             return None, "", f"diagnostic output flag {t}"
         out.append(t)
         i += 1
-    if not any(t.startswith(("-passes", "--passes", "-O")) for t in out):
+    if not any(t.startswith(("-passes", "--passes", "-O")) for t in out) and not (module_summary and not stderr_ok):
         if not stderr_ok:
             return None, "", "no -passes / -O pipeline"
         # `not opt -S < %s`, `opt -S < %s 2>&1 | FileCheck`: what is checked is the input verifier's output
@@ -718,21 +731,29 @@ def cmd_import_llvm(a):
             cmd_import_llvm_linker("Linker")
             continue
         src_dir = config.LLVM_SRC / "llvm" / "test" / d
+        pattern = None
+        if not src_dir.is_dir() and any(c in src_dir.name for c in "*?["):
+            # `Assembler/thinlto-*.ll`: only the files of one directory that match a glob
+            d, pattern = str(Path(d).parent), src_dir.name
+            src_dir = src_dir.parent
         if not src_dir.is_dir():
             raise SystemExit(f"{src_dir} does not exist")
         dst_dir = config.TESTS / "imported" / "llvm" / d
-        files = sorted(src_dir.rglob("*.ll"))
+        files = sorted(src_dir.glob(pattern) if pattern else src_dir.rglob("*.ll"))
         with ThreadPoolExecutor(max_workers=16) as ex:
             notes = list(ex.map(lambda f: import_one(f, dst_dir / f.relative_to(src_dir)), files))
         flat = [n for ns in notes for n in ns]
         prune_inputs(dst_dir)
         imported = len(list(dst_dir.rglob("*.ll"))) if dst_dir.exists() else 0
         dst_dir.mkdir(parents=True, exist_ok=True)
+        if pattern:
+            imported = len(list(dst_dir.glob(pattern)))
+        what = f"{d}/{pattern}" if pattern else d
         (dst_dir / "SKIPPED.md").write_text(
-            f"# Skipped while importing llvm/test/{d} (llvmorg-{config.LLVM_VERSION})\n\n"
-            f"{imported} of {len(files)} files imported. Regenerate with `./harness/run import-llvm {d}`.\n\n"
+            f"# Skipped while importing llvm/test/{what} (llvmorg-{config.LLVM_VERSION})\n\n"
+            f"{imported} of {len(files)} files imported. Regenerate with `./harness/run import-llvm '{what}'`.\n\n"
             + "\n".join(flat) + "\n")
-        print(f"{d}: imported {imported}/{len(files)} files, {len(flat)} skip notes -> {(dst_dir / 'SKIPPED.md').relative_to(config.REPO)}")
+        print(f"{what}: imported {imported}/{len(files)} files, {len(flat)} skip notes -> {(dst_dir / 'SKIPPED.md').relative_to(config.REPO)}")
 
 
 # ---------------------------------------------------------------- import llvm-test-suite programs
