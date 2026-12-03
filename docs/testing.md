@@ -181,6 +181,10 @@ line is kept only if it becomes an `@opt-files` line whose run really writes the
 creates files in its working directory (GCOVProfiling's `.gcno`, the Instrumentor's runtime stubs) becomes an
 `@opt-files` line (see "Tool runs that write files"; only `Transforms/GCOVProfiling` and
 `Instrumentation/Instrumentor` have been re-imported since this rule exists).
+Lines with `-pass-remarks*` flags are skipped (diagnostic output) unless `import-llvm --remarks` is given: then a line
+that prints remarks to stderr (not `-pass-remarks-output`) becomes an `@analysis` line keeping the remark flags, so
+the check compares the remark text. (Imported so far with only the remark lines kept: the directories with remark
+tests under Transforms/, 2026-12.)
 Every kept line is run through LLVM's opt first; one that fails is listed in `SKIPPED.md` as `oracle fails`.
 Re-importing a directory imported before these rules existed can add `@opt` lines to files already in a `passing.txt`.
 
