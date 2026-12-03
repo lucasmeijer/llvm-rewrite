@@ -72,12 +72,12 @@ drp_get_worklist :: (f: Value_Id) -> [..] Drp_Entry {
 drp_insert_after :: (i: Value_Id, pos: Value_Id) {
     inst_insert_after(i, pos);
 }
-// Instruction::moveAfter
+// Instruction::moveAfter: moveBeforeImpl(std::next(pos) with the head bit): i's own records stay behind (even when
+// i is already there) and i goes in front of the records attached to the next instruction
 drp_move_after :: (i: Value_Id, pos: Value_Id) {
     nx := inst_next(pos);
-    if nx == i return;   // moveBefore(itself): nothing moves (no records are touched without the head bit)
     if nx == NONE fatal("div-rem-pairs: moving after a block's last instruction is not supported");
-    inst_move_before_dbg(i, nx);
+    slp_move_before_head(i, nx);
 }
 
 div_rem_pairs_run :: (f: Value_Id) -> Preserved {

@@ -122,6 +122,9 @@ cp_version_call_site_with_cond :: (cb: Value_Id, cond: Value_Id, weights: Md_Id)
         normal := get_successor(cb, 0);
         br := create_br(normal);
         block_append_inst(merge, br);
+        // Builder.CreateBr: the IRBuilder was made at CB (IRBuilder<> Builder(&CB)), so the branch gets CB's location
+        d := get_metadata(cb, 0);
+        if d != NONE set_metadata(br, 0, d);
         cp_fixup_phi_normal(cb, orig_block, merge);
         cp_fixup_phi_unwind(cb, merge, then_b, else_b);
         set_successor(cb, 0, merge);

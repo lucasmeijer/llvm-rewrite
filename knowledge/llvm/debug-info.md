@@ -109,6 +109,40 @@ the oracle unless noted).
 - `#dbg_value` on a phi is invalid IR (`PHI Node must not have any attached DbgRecords`): an LLVM phi inserted
   before a block's records always uses a head-bit iterator.
 
+- More placement rules found with `debugify,default<O2|O3>` (jai, 2026-12; each verified by bisecting a sweep
+  difference with `-opt-bisect-limit` and reading the source):
+  - DFAJumpThreading's cloned blocks (cloneBlockAndUpdatePredecessor) only get `RemapInstruction`: their cloned
+    records keep referring to the *original* values (they become poison later), DFAJumpThreading.cpp:1268.
+  - LoopVectorize's GeneratedRTChecks unhooks a check block with `Term->moveBefore(Preheader->getTerminator())`
+    (non-preserving): the moved terminator adopts the records in front of the preheader's old terminator; its own
+    records stay in the check block (trailing, then on the new `unreachable`) and die with it.
+  - SLP: the clone of an `ExternalUsesAsOriginalScalar` instruction is `CloneInst->insertBefore(Inst->getIterator())`
+    and adopts Inst's records. CodeGenPrepare's addressing-mode select placeholders are `SelectInst::Create(...,
+    CurrentSelect)` (all attachments incl. `!dbg`); `splitIndirectBrCriticalEdges` splits at `getFirstNonPHIIt()`
+    (head bit: the records go with the body block); `moveAfter` (ExtFedByLoad, ITrunc) is head insertion.
+  - `Instruction::dropLocation` on a call to any `llvm.*` function (an IntrinsicInst even without an intrinsic ID,
+    e.g. `@llvm.noduplicate`): `mayLowerToFunctionCall(not_intrinsic)` is false, so the location is dropped
+    (not line 0); DebugInfo.cpp:1077.
+  - Destroying a block whose address is taken RAUWs its blockaddress with `inttoptr (i32 1 to ptr)`
+    (BasicBlock.cpp:181, MergeBasicBlockIntoOnlyPred, IndirectBrExpand): records that held the blockaddress get
+    that constant through handleRAUW, not poison.
+  - `I->setDebugLoc(Other->getDebugLoc())` clears I's location when Other has none (WidenIV's widened increment
+    takes the narrow increment's empty location, SimplifyIndVar.cpp:2125).
+- Key-instruction atoms (clang `-g` emits them by default): `CloneBasicBlock` has `MapAtoms = true` by default, so
+  every caller (loop unroll/peel/versioning, unswitch, DFA jump threading, CHR, function cloning) gives the clones
+  new atom groups through mapAtomInstance + RemapInstruction's RemapSourceAtom; JumpThreading, SimplifyCFG
+  (FoldCondBranchOnValueKnownInPredecessor, foldBranchToCommonDest incl. the pred terminator taking BB's
+  terminator's remapped atom when it has none and the same source location) and SimpleLoopUnswitch map atoms
+  explicitly. `DILocation::getMergedLocation` on the same line with differing inlined-at chains allocates a new
+  group with rank 1 (`incNextDILocationAtomGroup`, DebugInfoMetadata.cpp:375); the counter starts above every
+  group parsed.
+- Open question (jai, not reproduced by reading the source): SLP's reuse of an external-use extract
+  (`I->moveBefore(*BB, Builder.GetInsertPoint())` in ExtractAndExtendIfNeeded, SLPVectorizer.cpp:24905) leaves
+  the records attached to the user *after* the moved extract in LLVM's output when the vector code and the
+  `LastInstructionToPos` placeholder are in the same block (InstCombine/xor.ll @xor_orn_commute3_1use,
+  SLPVectorizer/X86/horizontal-list.ll @bar), but before it when the extract is in another block
+  (PhaseOrdering/minmax.ll). Plain moveBefore semantics give the latter in both cases.
+
 ## Salvaging (lib/Transforms/Utils/Local.cpp, lib/IR/DIExpressionOptimizer.cpp)
 
 - Who salvages: ADCE (every dead instruction, reverse order, before dropAllReferences), BDCE (reverse worklist),
