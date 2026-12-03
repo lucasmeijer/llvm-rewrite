@@ -4,14 +4,12 @@
 //   UnreachableBlockElim        llvm/lib/CodeGen/UnreachableBlockElim.cpp (EliminateUnreachableBlocks,
 //                               llvm/lib/Transforms/Utils/BasicBlockUtils.cpp)
 //   ObjCARCContract (guard)     llvm/lib/Transforms/ObjCARC/ObjCARCContract.cpp: a no-op unless ModuleHasARC
-//   X86LowerAMXIntrinsics       llvm/lib/Target/X86/X86LowerAMXIntrinsics.cpp: shouldRunLowerAMXIntrinsics needs
-//                               -enable-x86-scalar-amx (off, not accepted), so a no-op
 //   IndirectBrExpand (guard)    llvm/lib/CodeGen/IndirectBrExpandPass.cpp: only with retpoline features
 //   ReplaceWithVeclib           pass_replace_with_veclib.jai
 //
-// GCLowering / ShadowStackGCLowering, InlineAsmPrepare, SafeStack, StackProtector, DwarfEHPrepare and X86LowerAMXType
-// are full ports (registry_small_passes.jai, pass_safe_stack.jai, pass_stack_protector.jai, pass_dwarf_eh_prepare.jai,
-// pass_x86_lower_amx_type.jai).
+// GCLowering / ShadowStackGCLowering, InlineAsmPrepare, SafeStack, StackProtector, DwarfEHPrepare, X86LowerAMXType
+// and X86LowerAMXIntrinsics are full ports (registry_small_passes.jai, pass_safe_stack.jai, pass_stack_protector.jai,
+// pass_dwarf_eh_prepare.jai, pass_x86_lower_amx_type.jai, pass_x86_lower_amx_intrinsics.jai).
 
 // ---------------------------------------------------------------- UnreachableBlockElim
 

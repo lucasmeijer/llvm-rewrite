@@ -401,3 +401,4 @@ lib/CodeGen/SelectOptimize.cpp 0.95  # no remarks, no legacy pass wrapper
 lib/CodeGen/GlobalMergeFunctions.cpp 0.8  # the local merger; not the codegen-data modes (emitFunctionMap, UsingHashFunction)
 lib/CGData/StableFunctionMap.cpp 0.4  # insert, finalize, removeIdenticalIndexPair, isProfitable; not merge/serialization
 lib/CodeGen/InterleavedLoadCombinePass.cpp 0.97  # no remarks
+lib/Target/X86/X86LowerAMXIntrinsics.cpp 0.95  # the DominatorTree / LoopInfo updates are replaced by invalidation

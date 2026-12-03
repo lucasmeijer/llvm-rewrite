@@ -1426,6 +1426,7 @@ parse_cl_opt :: (arg: string) -> bool {
     if tp_parse_cl_opt(name, value, has_value) return true;   // pass_type_promotion.jai
     if gmf_parse_cl_opt(name, value, has_value) return true;   // pass_global_merge_func.jai
     if ilc_parse_cl_opt(name, value, has_value) return true;   // pass_interleaved_load_combine.jai
+    if amxi_parse_cl_opt(name, value, has_value) return true;  // pass_x86_lower_amx_intrinsics.jai
     for cl_opts() {
         if it.name != name continue;
         if it.kind == .BOOL {

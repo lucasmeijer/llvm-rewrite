@@ -2873,8 +2873,12 @@ personality). One loud kind left for select-optimize: `x86 TTI: getValueType of 
 Registry re-scan after this round: 49 of 443 names LLVM accepts on a trivial x86-64 module are still unknown here,
 all of them in the "Excluded" / "Owned by other agents" lists above.
 
-**Still to port:** nothing of the original list. x86-lower-amx-intrinsics stays a guard (it only acts with
--enable-x86-scalar-amx, which is not accepted).
+- x86-lower-amx-intrinsics (X86LowerAMXIntrinsics.cpp; opt and llc): only with -enable-x86-scalar-amx on optnone
+  functions or at codegen opt level None. LLVM keeps its DominatorTree / LoopInfo up to date for the new loops and
+  preserves them; here they are dropped and recomputed (same IR; only a later pass's analysis order could differ).
+  Sweep with -enable-x86-scalar-amx=true: 0 differs.
+
+**Still to port:** nothing of the original list.
 
 **Sweeps (whole corpus, 10923 files unless noted; 0 differs unless noted):** print, function(print),
 function(loop(print)), print<cfg-sccs>: 1 differs each, `DebugInfo/Generic/assignment-tracking/parse-and-verify/

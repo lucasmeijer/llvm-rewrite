@@ -294,10 +294,7 @@ gap_run_function :: (node: *Pass_Node, f: Value_Id) -> Preserved {
             pa := x86_partial_reduction_run(f);
             if pa.all return pa;
             return preserved_cfg();   // PreservedAnalyses::none() + CFGAnalyses
-        case .X86_LOWER_AMX_INTRINSICS;
-            // shouldRunLowerAMXIntrinsics: X86ScalarizeAMX (-enable-x86-scalar-amx, off and not accepted here)
-            gap_require_x86_target(node.name);
-            return PRESERVE_ALL;
+        case .X86_LOWER_AMX_INTRINSICS; gap_require_x86_target(node.name); return x86_lower_amx_intrinsics_run(f);   // pass_x86_lower_amx_intrinsics.jai
         case .X86_LOWER_AMX_TYPE; gap_require_x86_target(node.name); return x86_lower_amx_type_run(f);   // pass_x86_lower_amx_type.jai
         case .GC_LOWERING; return gc_lowering_run(f);
         case .SELECT_OPTIMIZE; return select_optimize_run(f);
