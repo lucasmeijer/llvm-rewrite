@@ -136,6 +136,12 @@ the oracle unless noted).
   explicitly. `DILocation::getMergedLocation` on the same line with differing inlined-at chains allocates a new
   group with rank 1 (`incNextDILocationAtomGroup`, DebugInfoMetadata.cpp:375); the counter starts above every
   group parsed.
+- DIArgLists are uniqued by their ValueAsMetadata operands, and there is one VAM per value: `DIArgList::get` with
+  the same values returns the existing list, and `handleChangedOperand` (an argument RAUW'd or deleted) untracks,
+  updates and re-tracks **all** arguments unless the result equals an existing list, which then absorbs this one's
+  users (DebugInfoMetadata.cpp:2668). For findDbgUsers that means: all records using lists with equal values are
+  ordered together by record index, under the oldest list's index (seen in PhaseOrdering/X86/
+  vector-reductions-expanded.ll, InstCombine sinking a load whose records were salvaged into an existing list).
 - SLP's reuse of an external-use extract (ExtractAndExtendIfNeeded, SLPVectorizer.cpp:24905) is
   `I->moveBefore(*BB, InsertPt)` (I adopts the user's records) followed by `CI->moveAfter(I)` where CI is the
   extended value and **is I itself when there is no cast**: `I->moveAfter(I)` sets the head bit at `std::next(I)`

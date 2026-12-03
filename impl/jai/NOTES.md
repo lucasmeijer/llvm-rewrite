@@ -2719,7 +2719,7 @@ mismatches (differs + bad-ir) / loud failures:
 | `debugify,instcombine` | 4 / - | 0 / 0 | 0 / 0 |
 | `debugify,default<O2>` | 82 / - | 29 / 62 | 0 / 1 (timeout, avoid-assume-hang.ll) |
 | `debugify,default<O3>` | - | - | 0 / 1 (same timeout) |
-| `debugify,lto<O2>` | - | - | 1 / 5 (4 loud ones fail without debugify too) |
+| `debugify,lto<O2>` | - | - | 0 / 3 (they fail without debugify too: a timeout, FunctionSpecialization/bug55000 broken module, >64-bit index widths) |
 | `-g` tests `::opt` (pipeline-g) | - | 203 / 241 pass | 241 / 241 |
 | `-g` tests `::isel-ir` | - | 423 / 482 pass | 482 / 482 |
 | `default<O1/O2/O3>`, `lto-pre-link<O2>`, `lto<O2>` on the 482 `-g` files | - | - | 482 / 482 identical each |
@@ -2749,15 +2749,17 @@ Root causes fixed (one commit each, `jai: debug info: ...`):
   IVUsers computed before the gather like LLVM (the gather's getSCEV calls otherwise changed LSR's solution).
 - jump threading's SplitBlockAndInsertIfThen takes the split branch's (atom-less) location; ConstantFoldTerminator's
   indirectbr-to-unreachable keeps the trailing records; interleaved-access's binop shuffles have no location.
-Remaining: `debugify,lto<O2>` PhaseOrdering/X86/vector-reductions-expanded.ll, a findDbgUsers order among
-DIArgList users (reproduce: `debugify,function(instcombine<max-iterations=1>,gvn,loop-unroll<O2>,
-instcombine<max-iterations=1>)` on its @mul_v8i16). Likely cause: LLVM's DIArgList::handleChangedOperand merges a
-list that became equal to an existing one into it (getUniqued, then RAUW; the records get new indices, the existing
-list keeps its own), while jai's lists stay distinct nodes (VAM aliases) and get a global restamp.
+- findDbgUsers groups DIArgLists by their values: LLVM uniques lists per ValueAsMetadata, so a list built from an
+  alias VAM node here (md_value_rauw) is the same list there (PhaseOrdering/X86/vector-reductions-expanded.ll under
+  `debugify,lto<O2>`); deleting a value re-tracks its users also in passes without a record index.
+- `--with-test-flags` sweeps of `debugify,default<O2>` and `debugify,lto<O2>`: 0 differs (salvage now treats
+  `-use-constant-int-for-fixed-length-splat` splats as ConstantInt; heap-to-stack's cast adopts records); the loud
+  failures there are unsupported flags/pipelines, unrelated to debug info.
 Found on the way, not debug info: LLVM's parser drops fast-math flags on `phi` in some modules
 (vector-reductions-expanded after 281 passes of `debugify,lto<O2>`: `opt -S` of its own output loses `phi fast`);
-`lto<O2>` panics in tti_instruction_cost on constant-expression GEPs (SimplifyCFG/select-gep.ll) and
-FunctionSpecialization/bug55000 produces a broken module, both without debugify.
+`lto<O2>` panicked in tti_instruction_cost on constant-expression GEPs (SimplifyCFG/select-gep.ll; fixed: the
+padding read past the operand list and the opcode came from ir.insts) and FunctionSpecialization/bug55000 produces a
+broken module (not fixed), both without debugify.
 
 ## Pass registry gaps (L1.extra.registry-gaps; /root/jai_registry_gap, 2026-11)
 

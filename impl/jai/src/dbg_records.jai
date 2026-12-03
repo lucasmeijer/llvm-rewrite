@@ -109,12 +109,31 @@ find_dbg_users :: (f: Value_Id, v: Value_Id, out: *[..] u32, values_and_assigns_
     }
     sort_desc(*direct);
     // arg-list users: the lists in ascending order of tracking (getAllArgListUsers sorts `<`), each list's records
-    // in reverse order of tracking
+    // in reverse order of tracking.
+    // LLVM's DIArgLists are uniqued by their ValueAsMetadata operands (one VAM per value), so lists with the same
+    // values are one list there (DIArgList::get returns the existing one, handleChangedOperand merges into it).
+    // Here a list can hold an alias VAM node of a value (md_value_rauw) and exist twice: lists with equal values
+    // form one group, ordered by its oldest member.
+    group_stamp: Table(string, u64); group_stamp.allocator = temp;
+    content_key :: (m: Md_Id) -> string {
+        vals: [..] Value_Id; vals.allocator = temp;
+        dbgr_values_of_loc(m, *vals);
+        sb: String_Builder; sb.allocator = temp;
+        for vals print_to_builder(*sb, "%,", it);
+        return builder_to_string(*sb,, temp);
+    }
+    for r: via_list {
+        k := content_key(dbgr(r).loc);
+        st := arglist_stamp(dbgr(r).loc);
+        found, cur := table_find(*group_stamp, k);
+        if !found || st < cur table_set(*group_stamp, k, st);
+    }
+    list_stamp :: (r: u32, g: *Table(string, u64)) -> u64 { _, s := table_find(g, content_key(dbgr(r).loc)); return s; }
     for i: 1..via_list.count-1 {
-        x := via_list[i]; ax := arglist_stamp(dbgr(x).loc); sx := dbgr_stamp(x);
+        x := via_list[i]; ax := list_stamp(x, *group_stamp); sx := dbgr_stamp(x);
         j := i - 1;
         while j >= 0 {
-            aj := arglist_stamp(dbgr(via_list[j]).loc);
+            aj := list_stamp(via_list[j], *group_stamp);
             if !(aj > ax || (aj == ax && dbgr_stamp(via_list[j]) < sx)) break;
             via_list[j + 1] = via_list[j]; j -= 1;
         }
