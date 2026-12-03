@@ -3057,7 +3057,10 @@ tests/analysis/summary-index/ compare them); and `opt -module-summary -S` prints
 summary *file* option (`-summary-file`, `-*-read-summary`, `-memprof-import-summary`) reads bitcode (WPD/LTT fall
 back to YAML, which jai reads), so FunctionImport, the ThinLTO import paths of WPD / LowerTypeTests and
 MemProfContextDisambiguation's `-memprof-import-summary` stay unported; a bitcode file given to the YAML readers
-fails loudly.
+fails loudly. What *is* reproducible is what LLVM does with a file that is not bitcode: `function-import`
+(pass_function_import.jai) reports "Error loading file 'X': <BitcodeReader's header error>" and changes nothing, and
+without -summary-file is a report_fatal_error; MemProfContextDisambiguation reports "Error parsing file ..." and runs
+without the summary (tests/pass/function-import, tests/pass/memprof-import-summary).
 
 - Tests: `import-llvm` turns `opt -module-summary %s -o %t.bc` into `@opt: -module-summary` (harness change in this
   unit) and accepts a glob (`'Assembler/thinlto-*.ll'`). Imported: Assembler/thinlto-* (7), Bitcode/thinlto-* (23),

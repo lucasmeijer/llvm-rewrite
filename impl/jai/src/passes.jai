@@ -1342,6 +1342,7 @@ parse_cl_opt :: (arg: string) -> bool {
     if eq >= 0 { name = slice(a, 0, eq); value = slice(a, eq + 1, a.count - eq - 1); has_value = true; }
     if tli_parse_cl_opt(name, value, has_value) return true;   // tli.jai: -disable-builtin, libcall simplifier options
     if msa_parse_cl_opt(name, value, has_value) return true;   // module_summary_analysis.jai: -module-summary, ...
+    if fi_parse_cl_opt(name, value, has_value) return true;   // pass_function_import.jai: -summary-file, ...
     if parse_replexitval(name, value, has_value) return true;   // pass_indvars.jai
     if reassociate_parse_cl_opt(name, value, has_value) return true;   // pass_reassociate.jai
     if early_cse_parse_cl_opt(name, value, has_value) return true;   // pass_early_cse.jai
@@ -1944,7 +1945,8 @@ opt_main :: () {
         if a == "-disable-builtin" || a == "--disable-builtin" || a == "-enable-builtin" || a == "--enable-builtin" ||
            a == "-internalize-public-api-list" || a == "--internalize-public-api-list" ||
            a == "-internalize-public-api-file" || a == "--internalize-public-api-file" ||
-           a == "-force-attribute" || a == "--force-attribute" || a == "-force-remove-attribute" || a == "--force-remove-attribute" {
+           a == "-force-attribute" || a == "--force-attribute" || a == "-force-remove-attribute" || a == "--force-remove-attribute" ||
+           a == "-summary-file" || a == "--summary-file" {
             if i >= args.count fatal("option % needs a value", a);
             if !parse_cl_opt(tprint("%=%", a, args[i])) fatal("unsupported option '%'", a);
             i += 1;

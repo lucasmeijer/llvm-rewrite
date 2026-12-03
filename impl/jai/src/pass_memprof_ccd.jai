@@ -2047,8 +2047,14 @@ ccd_build :: (g: *Ccd) {
 memprof_context_disambiguation_run :: () -> Preserved {
     if ccd_cl.dot_options_given || ccd_cl.export_to_dot
         fatal("memprof-context-disambiguation: the dot graph export (-memprof-export-to-dot, -memprof-dot-*) is not supported (its node ids are heap addresses)");
-    if ccd_cl.import_summary.count
-        fatal("memprof-context-disambiguation: the ThinLTO backend (-memprof-import-summary) is not supported");
+    if ccd_cl.import_summary.count {
+        // The MemProfContextDisambiguation constructor: a file that is not a bitcode summary is reported and the
+        // pass runs without an import summary (the regular LTO path)
+        err := summary_file_load_error(ccd_cl.import_summary);
+        if err.count == 0 fatal("memprof-context-disambiguation: the ThinLTO backend (-memprof-import-summary with a bitcode summary) is not supported");
+        if err == "No such file or directory" print_to_stderr("Error loading file '%': %\n", ccd_cl.import_summary, err);
+        else print_to_stderr("Error parsing file '%': %\n", ccd_cl.import_summary, err);
+    }
     if !ccd_cl.supports_hot_cold_new return PRESERVE_ALL;
     g: Ccd;
     g.func_index.allocator = temp;

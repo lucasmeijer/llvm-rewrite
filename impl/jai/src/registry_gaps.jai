@@ -25,6 +25,7 @@ Gap_Kind :: enum u8 {
     TRIGGER_VERIFIER_ERROR;
     FUNCTION_SIMPLIFICATION;   // function-simplification<O#>: buildFunctionSimplificationPipeline (expanded at parse time)
     INLINER_WRAPPER_NO_MANDATORY_FIRST;
+    FUNCTION_IMPORT;     // pass_function_import.jai
     // registry_printers.jai
     PRINT_CFG_SCCS; PRINT_DOMFRONTIER; PRINT_INLINE_COST;
     PRINT_MODULE_DEBUGINFO;   // debug_info_finder.jai
@@ -122,6 +123,9 @@ GAP_PASS_TABLE :: Gap_Info.[
     .{"print", .MODULE, .GAP_MODULE, true, .DOMTREE, .PRINT_IR},
     .{"print", .FUNCTION, .GAP_FUNCTION, true, .DOMTREE, .PRINT_IR},
     .{"print", .LOOP, .GAP_LOOP, true, .DOMTREE, .PRINT_IR},
+
+    // ---- FunctionImportPass: reports a summary file it cannot read (bitcode only), fails loudly on bitcode
+    .{"function-import", .MODULE, .GAP_MODULE, false, .DOMTREE, .FUNCTION_IMPORT},
 
     // ---- small passes
     .{"helloworld", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .HELLOWORLD},
@@ -255,6 +259,7 @@ gap_run_module :: (node: *Pass_Node) {
             // without an aliasee
             fatal("trigger-verifier-error (module): an alias without an aliasee is not representable yet");
         case .INLINER_WRAPPER_NO_MANDATORY_FIRST; inliner_wrapper_run(mandatory_first = false);
+        case .FUNCTION_IMPORT; mam_invalidate(function_import_run());
         case; fatal("internal: '%' is not a module pass", node.name);
     }
 }
