@@ -545,7 +545,7 @@ amc_insert_placeholders :: (c: *Cgp_Am_Combiner, map: *Table(Value_Id, Value_Id)
             s := create_select(op(cur, 0), dummy, dummy);
             insert_at_position(s, inst_block(cur), cur, false);
             set_name(s, vname(cur));
-            copy_metadata_kinds(s, cur, .[md_fixed("prof"), md_fixed("unpredictable")]);
+            copy_metadata(s, cur);   // copyMetadata(*MDFrom): every attachment, !dbg too
             table_set(map, cur, s);
             array_add(*st.all_selects, s);
             array_add(*worklist, op(cur, 1));
@@ -825,12 +825,15 @@ tph_promote_operand_for_other :: (ext: Value_Id, created_cost: *u32, exts: *[..]
     return ext_opnd;
 }
 
-// Instruction::moveAfter(MovePos): moveBeforeImpl(*MovePos->getParent(), std::next(MovePos), Preserve = false)
+// Instruction::moveAfter(MovePos): moveBeforeImpl(*MovePos->getParent(), std::next(MovePos) with the head bit set,
+// Preserve = false): i's own records stay behind (they go to the instruction after it, even when i does not move)
+// and i goes in front of the records attached to the next instruction
 inst_move_after :: (i: Value_Id, pos: Value_Id) {
     nx := inst_next(pos);
-    if nx == i return;   // already there
-    if nx != NONE inst_move_before_dbg(i, nx);
-    else { inst_unlink(i); block_append_inst(inst_block(pos), i); }
+    if nx != NONE { slp_move_before_head(i, nx); return; }
+    if inst(i).records { n2 := inst_next(i); if n2 != NONE records_prepend(n2, records_take(i)); }
+    inst_unlink(i);
+    block_append_inst(inst_block(pos), i);
 }
 
 am_is_promotion_profitable :: (new_cost: u32, old_cost: u32, promoted: Value_Id) -> bool {

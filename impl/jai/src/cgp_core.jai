@@ -1787,7 +1787,7 @@ cgp_split_indirectbr_critical_edges :: (f: Value_Id) -> bool {
         probs := NewArray(nsucc, u32,, temp);
         for k: 0..cast(s64) nsucc - 1 probs[k] = bpi_edge_probability_idx(bpi, target, cast(u32) k);
         bpi_erase_block(bpi, target);
-        body := cgp_split_block(target, first_non_phi, ".split");
+        body := cgp_split_block(target, first_non_phi, ".split", true);   // getFirstNonPHIIt(): head bit, the records go with the body
         bpi_set_edge_probability(bpi, body, probs);
         bfi_set_block_freq(bfi, body, bfi_get_block_freq(bfi, target));
         if ibr_pred == target ibr_pred = body;
