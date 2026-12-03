@@ -423,6 +423,10 @@ scripts/fuzz/run.py reduce --bisect /tmp/<task>/f1/c-1087/0 --opt /tmp/<task>/op
   `/persistent/llvm-rewrite/llvm-23.1.5-assert/bin/llvm-stress`), half with the x86-64 triple; `lto` = two
   translation units (`gen_c.py SEED --lto DIR`), each compared under `lto-pre-link<O2>`, then LLVM's two outputs
   linked and compared under `internalize,lto<O2>` with `-internalize-public-api-list=main` (as `::opt` of an LTO test).
+  `c2` and `lto2` are the same with `gen_c.py --rich`: bit-manipulation builtins, rotate idioms, min/max/abs and
+  saturation idioms, floating point (converted back through a clamp) and struct copies. `--gen` defaults to
+  `c,stress,lto`; a seed gives the same program with each generator version as long as gen_c.py's default output is
+  kept stable (new constructs go behind a flag).
 - **Pipelines**: C inputs under `-O1`, `-O2`, `-O3`, plus `--singles` (default 3) random single passes from a list
   of ~60 on a mid-pipeline input (LLVM's `opt -O2 -opt-bisect-limit=K`, random K); llvm-stress inputs under `-O2`
   plus the single passes on the raw input.
