@@ -99,21 +99,49 @@ atr_value_print :: (v: Value_Id) -> string {
         return s;
     }
     if k == .MD_VALUE {
-        // Metadata::print: an MDString prints as an operand, a ValueAsMetadata as its typed value
+        // Metadata::print with a ModuleSlotTracker(M, ShouldInitializeAllMetadata = true); the module is found
+        // through an instruction user (getModuleFromVal)
         m := ir.v_aux[v];
-        if m != NONE && ir.mds[m].kind == .STRING {
-            start := W.buf.count;
-            out("!\"");
-            print_escaped_string(ir.mds[m].str);
-            out("\"");
-            s := copy_string(slice_of_buf(start),, allocator = temp);
-            W.buf.count = start;
-            return s;
+        u := ir.v_first_use[v];
+        user_fn: Value_Id = NONE;
+        while u != NONE && user_fn == NONE { usr := ir.u_user[u]; if vkind(usr) == .INST user_fn = inst_fn(usr); u = ir.u_next[u]; }
+        if user_fn == NONE fatal("attributor: -attributor-print-dep: printing metadata without an instruction user is not supported");
+        printer_begin_function(user_fn, true);
+        start := W.buf.count;
+        write_md_operand(m, true);
+        if m != NONE && !is_inline_md(m) && is_md_node(m) {
+            out(" = ");
+            if ir.mds[m].distinct out("distinct ");
+            if ir.mds[m].kind == .SPECIAL write_di_node(m); else write_md_tuple(m);
         }
-        fatal("attributor: -attributor-print-dep: printing metadata other than an MDString is not supported");
+        s := copy_string(slice_of_buf(start),, allocator = temp);
+        W.buf.count = start;
+        return s;
     }
-    if k == .FUNCTION || k == .ALIAS || k == .IFUNC
-        fatal("attributor: -attributor-print-dep: printing a % value is not supported", k);
+    if k == .FUNCTION {
+        // AssemblyWriter::printFunction with a ModuleSlotTracker(M, ShouldInitializeAllMetadata = true)
+        printer_begin_function(v, true);
+        start := W.buf.count;
+        print_function(v);
+        s := copy_string(slice_of_buf(start),, allocator = temp);
+        W.buf.count = start;
+        return s;
+    }
+    if k == .ALIAS || k == .IFUNC {
+        if print_state.dirty { printer_reset(); print_state.dirty = false; print_state.all_md = false; }
+        if !print_state.module_ready {
+            type_printing_init();
+            process_module();
+            print_state.module_ready = true;
+            print_state.module_md_count = W.md_order.count;
+            print_state.module_as_count = W.as_order.count;
+        }
+        start := W.buf.count;
+        if k == .ALIAS print_alias(v); else print_ifunc(v);
+        s := copy_string(slice_of_buf(start),, allocator = temp);
+        W.buf.count = start;
+        return s;
+    }
     return value_as_operand_typed(v);   // constants, arguments, inline asm
 }
 
@@ -198,7 +226,7 @@ aa_as_str :: (i: u32) -> string {
         // A is null: IsAssumedNonNull stays false
         return tprint("dereferenceable_or_null%<%-%> [non-null is unknown]",
             ifx (a.g.assumed & 1) != 0 then "_globally" else "", s.known, s.assumed);
-      case .ALIGN; return tprint("align<%-%>", s.known, s.assumed);
+      case .ALIGN; return tprint("align<%-%>", align_value(s.known), align_value(s.assumed));   // Align(getKnown()).value(): log2-rounded
       case .NO_CAPTURE;
         if bs_is_known(s, NC_NO_CAPTURE) return "known not-captured";
         if bs_is_assumed(s, NC_NO_CAPTURE) return "assumed not-captured";

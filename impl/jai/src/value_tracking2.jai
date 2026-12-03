@@ -43,6 +43,10 @@ num_sign_bits_impl :: (v: Value_Id, de: APInt, q: Simplify_Query, depth: u32) ->
     first_answer: u32 = 1;
     if depth == MAX_ANALYSIS_RECURSION_DEPTH return 1;
     k := vkind(v);
+    // A scalable int splat is a vector-typed C_INT here, but in LLVM (without -use-constant-int-for-scalable-splat)
+    // the ConstantExpr `shufflevector (insertelement ...)`: an Operator ShuffleVector that is no ShuffleVectorInst
+    // ("FIXME: Add support for shufflevector constant expressions"): 1
+    if k == .C_INT && type_kind(ty) == .SVECTOR && !opts.use_constant_int_for_scalable_splat return 1;
     if k == .INST || k == .C_EXPR {
         o0 := op(v, 0);
         opc := opr_code(v);

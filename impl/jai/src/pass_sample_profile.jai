@@ -144,6 +144,8 @@ sp_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "sample-profile-profi-cost-block-zero-inc"; o.profi_cost_block_zero_inc = cast(u32) i();
         case "sample-profile-profi-cost-block-unknown-inc"; o.profi_cost_block_unknown_inc = cast(u32) i();
         case "use-iterative-bfi-inference"; o.use_iterative_bfi_inference = b(); o.use_iterative_bfi_inference_given = true;
+        case "iterative-bfi-max-iterations-per-block"; bfi_iterative_max_iterations_per_block = cast(u64) i();
+        case "iterative-bfi-precision"; bfi_iterative_precision = extras_b_double(name, value);
         case "enable-ext-tsp-block-placement"; o.ext_tsp_block_placement = b(); o.ext_tsp_block_placement_given = true;
         case "verify-pseudo-probe"; o.verify_pseudo_probe = b();
         case "update-pseudo-probe"; o.update_pseudo_probe = b();

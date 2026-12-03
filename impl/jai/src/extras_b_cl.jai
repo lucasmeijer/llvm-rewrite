@@ -46,6 +46,14 @@ extras_b_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool 
     return true;
 }
 
+// cl::parser<double>: parseDouble
+extras_b_double :: (name: string, value: string) -> float64 {
+    cs := temp_c_string(value);
+    end: *u8;
+    d := ir2vec_strtod(cs, *end);
+    if value.count == 0 || end != cs + value.count fatal(tprint("opt: for the --% option: '%' value invalid for floating point argument!", name, value));
+    return d;
+}
 // cl::parser<float>: parseDouble, then (float)
 extras_b_float :: (name: string, value: string) -> float32 {
     cs := temp_c_string(value);

@@ -213,3 +213,9 @@ Verified against LLVM 23.1.5 source and the imported InstSimplify tests.
   a clamp is min(numSignBits(CLow), numSignBits(CHigh)).
 - stripAndAccumulateConstantOffsets(LookThroughIntToPtr) accumulates `inttoptr (add (ptrtoint p), C)` only with
   AllowNonInbounds, a ConstantInt C and an add of exactly the index width.
+
+- ComputeNumSignBits of a scalable-vector int splat constant is 1 without `-use-constant-int-for-scalable-splat`:
+  the splat is the ConstantExpr `shufflevector (insertelement ...)`, an Operator whose ShuffleVector case bails out
+  for anything that is not a ShuffleVectorInst. So `extractelement <vscale x 4 x i32> splat (i32 1024), i32 1` has
+  the SCEV range `full-set` (InstSimplify/ConstProp/extractelement-vscale.ll, `print<scalar-evolution>`), although
+  computeKnownBits of the splat itself is the constant (m_APInt sees through the shuffle).

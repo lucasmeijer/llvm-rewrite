@@ -2235,6 +2235,41 @@ parse_standalone_metadata :: () {
     }
 }
 
+// MetadataAsValue::get is unique per metadata, and LLParser has one temporary node per `!N`, so all references to
+// one node share one MetadataAsValue whose use list is in parse order. We create one value per placeholder: merge
+// the values that now name the same metadata into the first one (lowest id), re-adding every use in Use_Id (=
+// parse) order so that the newest is at the head, and re-key the survivor in the constant table.
+merge_metadata_as_values :: () {
+    first: Table(Md_Id, Value_Id); first.allocator = temp;
+    groups: [..] Value_Id; groups.allocator = temp;   // survivors that absorbed others
+    dups: [..] Value_Id; dups.allocator = temp;
+    for i: 0..ir.v_kind.count-1 {
+        if ir.v_kind[i] != .MD_VALUE continue;
+        v := cast(Value_Id) i;
+        m := ir.v_aux[v];
+        found, c := table_find(*first, m);
+        if !found { table_add(*first, m, v); continue; }
+        array_add(*dups, v);
+        already := false;
+        for groups if it == c { already = true; break; }
+        if !already array_add(*groups, c);
+    }
+    if dups.count == 0 return;
+    for c: groups {
+        m := ir.v_aux[c];
+        uses: [..] Use_Id; uses.allocator = temp;
+        collect :: (v: Value_Id, out: *[..] Use_Id) { u := ir.v_first_use[v]; while u != NONE { array_add(out, u); u = ir.u_next[u]; } }
+        collect(c, *uses);
+        for d: dups if ir.v_aux[d] == m collect(d, *uses);
+        quick_sort(uses, (a: Use_Id, b: Use_Id) -> s64 { return cast(s64) a - cast(s64) b; });
+        for uses use_set(it, c);
+        k := const_key_begin(.MD_VALUE, ir.t_metadata); key_u32(k, m);
+        found, cur := table_find(*ir.const_map, key_view(k));
+        if found table_set(*ir.const_map, key_view(k), c);   // (the key string is owned by the table entry)
+        else { keycopy := key_copy(k); table_add(*ir.const_map, keycopy, c); const_keys_set(c, keycopy); }
+    }
+}
+
 resolve_all_metadata :: () {
     for P.md_numbered perr("use of undefined metadata '!%'", it_index);
     for * a: ir.attaches a.md = md_final_of(a.md);
@@ -2242,6 +2277,7 @@ resolve_all_metadata :: () {
     for i: 0..ir.v_kind.count-1 {
         if ir.v_kind[i] == .MD_VALUE ir.v_aux[i] = canonical_md_for_value(md_final_of(ir.v_aux[i]));
     }
+    merge_metadata_as_values();
     // operands of surviving nodes may still name forwarded nodes
     for i: 0..ir.md_ops.count-1 {
         o := ir.md_ops[i];

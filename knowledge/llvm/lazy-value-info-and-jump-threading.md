@@ -86,11 +86,17 @@ that only went away with the behaviour described (impl/jai, sweeps over every ro
 - `print<block-freq>` prints every block in function order; a block unreachable from the entry has no node:
   `float = 0.0, int = 0`. `count = ` appears when the function has a `function_entry_count`.
 - ScaledNumber printing (`toString(D, E, 64, 5)`) is LLVM's own digit loop, not printf.
-- `combineWeights` uses a DenseMap (hash = key * 37, quadratic probing) above 128 weights, so the order of the
-  successor weights of a huge switch is the bucket order; the DenseSet of irreducible headers without
-  `irr_loop` weight likewise (64 buckets minimum after `reserve`).
+- `combineWeights` uses a DenseMap (hash = key * 37, LLVM 23's linear probing, see ir-outliner.md) above 128
+  weights, so the order of the successor weights of a huge switch is the bucket order; the DenseSet of irreducible
+  headers without `irr_loop` weight likewise (64 buckets minimum after `reserve`). (The source of
+  include/llvm/ADT/DenseMap.h; no corpus test has a collision there.)
 - unwrapLoop scales a package node through `Working.getPackagedLoop()`, the outermost loop of the node that is still
   packaged: an irreducible loop created around a reducible inner loop (computeIrreducibleMass makes it the inner
   loop's Parent) is the one scaled by the enclosing loop, then unwraps itself and scales the inner loop. Scaling the
   node's own (innermost) loop instead loses the enclosing loop's scale for the irreducible loop's other members
   (SampleProfile/profile-correlation-irreducible-loops.ll, print<block-freq>: b3 1.8223 vs 1.0341).
+- `-use-iterative-bfi-inference` (set by the sample loader for CS / probe profiles when not given): only for
+  functions with an entry count and an irreducible loop; frequencies of the blocks reachable from the entry and
+  backward-reachable from an exit along nonzero-probability edges are normalized to sum 1 and relaxed in a FIFO
+  queue (`-iterative-bfi-precision` 1e-12, `-iterative-bfi-max-iterations-per-block` 1000); the others get 0. The
+  floats printed are then *not* relative to the entry (it sums to ~1).

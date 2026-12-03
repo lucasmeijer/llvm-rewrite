@@ -4,8 +4,9 @@
 // (print<block-freq>, setBlockFreq for blocks created later) and llvm/include/llvm/Support/ScaledNumber.h +
 // llvm/lib/Support/ScaledNumber.cpp (ScaledNumber<uint64_t> arithmetic and toString).
 //
-// The result is `*Bfi` (heap, Fn_Analyses.bfi, get_bfi(f)): frequencies keyed by block. The iterative inference
-// (-use-iterative-bfi-inference, off by default) is not ported.
+// The result is `*Bfi` (heap, Fn_Analyses.bfi, get_bfi(f)): frequencies keyed by block. The iterative inference for
+// irreducible loops (-use-iterative-bfi-inference, `sp_opts.use_iterative_bfi_inference`: off by default, on for
+// context-sensitive / probe-based sample profiles) is applyIterativeInference and its helpers.
 
 // ---------------------------------------------------------------- ScaledNumber<uint64_t>
 
@@ -411,7 +412,7 @@ bfi_combine_weight :: (w: *Bfi_Weight, o: Bfi_Weight) {
 // combineWeights (by sorting; by hashing for more than 128 weights, emulating DenseMap<unsigned> bucket order)
 bfi_combine_weights :: (ws: *[..] Bfi_Weight) {
     if ws.count > 128 {
-        // DenseMap<uint32_t, Weight> Combined(NextPowerOf2(2 * size)): hash = key * 37, quadratic probing
+        // DenseMap<uint32_t, Weight> Combined(NextPowerOf2(2 * size)): hash = key * 37, linear probing (LLVM 23)
         reserve := next_power_of_2(cast(u64) (2 * ws.count));
         nb := next_power_of_2(reserve * 4 / 3 + 1);
         keys := NewArray(cast(s64) nb, u32,, allocator = temp);
@@ -420,8 +421,7 @@ bfi_combine_weights :: (ws: *[..] Bfi_Weight) {
         count := 0;
         for w: ws.* {
             b := (w.target * 37) & cast(u32) (nb - 1);
-            probe: u32 = 1;
-            while keys[b] != 0xFFFF_FFFF && keys[b] != w.target { b = (b + probe) & cast(u32) (nb - 1); probe += 1; }
+            while keys[b] != 0xFFFF_FFFF && keys[b] != w.target b = (b + 1) & cast(u32) (nb - 1);
             if keys[b] == 0xFFFF_FFFF { keys[b] = w.target; vals[b] = .{}; count += 1; }
             bfi_combine_weight(*vals[b], w);
         }
@@ -626,7 +626,7 @@ bfi_compute_mass_in_loop :: (c: *Bfi_Impl, l: s32) -> bool {
     bfi_package_loop(c, l);
     return true;
 }
-// The iteration order of a small DenseSet<uint32_t> with these keys (hash = key * 37, quadratic probing)
+// The iteration order of a small DenseSet<uint32_t> with these keys (hash = key * 37, linear probing: LLVM 23)
 dense_set_u32_order :: (keys: [] u32) -> [] u32 {
     if keys.count == 0 return keys;
     // DenseSet::reserve(NumHeaders) then inserts
@@ -638,8 +638,7 @@ dense_set_u32_order :: (keys: [] u32) -> [] u32 {
     for * slots it.* = 0xFFFF_FFFF;
     for k: keys {
         b := (k * 37) & cast(u32) (nb - 1);
-        probe: u32 = 1;
-        while slots[b] != 0xFFFF_FFFF && slots[b] != k { b = (b + probe) & cast(u32) (nb - 1); probe += 1; }
+        while slots[b] != 0xFFFF_FFFF && slots[b] != k b = (b + 1) & cast(u32) (nb - 1);
         slots[b] = k;
     }
     out: [..] u32; out.allocator = temp;
@@ -896,6 +895,7 @@ bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info) -> *Bfi {
     bfi_compute_mass_in_loops(*c);
     bfi_compute_mass_in_function(*c);
     bfi_unwrap_loops(*c);
+    if bfi_need_iterative_inference(*c) bfi_apply_iterative_inference(*c);
     // finalizeMetrics / convertFloatingToInteger
     mx := sn_zero();
     for c.freqs_scaled if sn_lt(mx, it) mx = it;
@@ -909,6 +909,160 @@ bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info) -> *Bfi {
     }
     b.entry_freq = bfi_get_block_freq(b, c.rpot[0]);
     return b;
+}
+
+// ---------------------------------------------------------------- iterative inference
+
+bfi_iterative_max_iterations_per_block: u64 = 1000;   // -iterative-bfi-max-iterations-per-block
+bfi_iterative_precision: float64 = 0.000000000001;           // -iterative-bfi-precision
+
+// needIterativeInference
+bfi_need_iterative_inference :: (c: *Bfi_Impl) -> bool {
+    if !sp_opts.use_iterative_bfi_inference return false;
+    has_profile, _ := fn_entry_count(c.f);   // Function::hasProfileData
+    if !has_profile return false;
+    for l: c.order if bfl(c, l).num_headers > 1 return true;   // LoopData::isIrreducible
+    return false;
+}
+// findReachableBlocks: reachable from the entry and backward reachable from an exit along nonzero-probability edges
+bfi_find_reachable_blocks :: (c: *Bfi_Impl, out: *[..] Value_Id) {
+    f := c.f;
+    reachable: Table(Value_Id, bool); reachable.allocator = temp;
+    queue: [..] Value_Id; queue.allocator = temp;
+    entry := fn_entry(f);
+    array_add(*queue, entry);
+    table_set(*reachable, entry, true);
+    succs: [..] Value_Id; succs.allocator = temp;
+    head := 0;
+    while head < queue.count {
+        src := queue[head]; head += 1;
+        succs.count = 0;
+        block_successors(src, *succs);
+        for succs {
+            if bpi_edge_probability_idx(c.bpi, src, cast(u32) it_index) == 0 continue;
+            if table_contains(*reachable, it) continue;
+            table_set(*reachable, it, true);
+            array_add(*queue, it);
+        }
+    }
+    inverse: Table(Value_Id, bool); inverse.allocator = temp;
+    queue.count = 0; head = 0;
+    for bb: fn_blocks(f) {
+        if block_num_successors(bb) == 0 && table_contains(*reachable, bb) {
+            array_add(*queue, bb);
+            table_set(*inverse, bb, true);
+        }
+    }
+    preds: [..] Value_Id; preds.allocator = temp;
+    while head < queue.count {
+        src := queue[head]; head += 1;
+        preds.count = 0;
+        block_predecessors(src, *preds);
+        for dst: preds {
+            if bpi_edge_probability(c.bpi, dst, src) == 0 continue;
+            if table_contains(*inverse, dst) continue;
+            table_set(*inverse, dst, true);
+            array_add(*queue, dst);
+        }
+    }
+    for bb: fn_blocks(f) if table_contains(*reachable, bb) && table_contains(*inverse, bb) array_add(out, bb);
+}
+Bfi_Jump :: struct { other: s64; prob: Scaled64; }
+// initTransitionProbabilities: prob_matrix[I] holds (J, P) with Pr[J -> I | J] = P
+bfi_init_transition_probabilities :: (c: *Bfi_Impl, blocks: [] Value_Id, index: *Table(Value_Id, s64), prob_matrix: *[..] [..] Bfi_Jump) {
+    n := blocks.count;
+    succ_lists: [..] [..] Bfi_Jump; succ_lists.allocator = temp;
+    array_resize(*succ_lists, n);
+    sum_prob: [..] Scaled64; sum_prob.allocator = temp;
+    array_resize(*sum_prob, n);
+    succs: [..] Value_Id; succs.allocator = temp;
+    for bb, src: blocks {
+        succ_lists[src].allocator = temp;
+        unique: [..] Value_Id; unique.allocator = temp;
+        succs.count = 0;
+        block_successors(bb, *succs);
+        for si: succs {
+            found, dst := table_find(index, si);
+            if !found continue;
+            dup := false;
+            for unique if it == si dup = true;
+            if dup continue;
+            array_add(*unique, si);
+            ep := bpi_edge_probability_idx(c.bpi, bb, cast(u32) it_index);
+            if ep == 0 continue;
+            edge_prob := sn_get_fraction(ep, BP_D);
+            array_add(*succ_lists[src], .{dst, edge_prob});
+            sum_prob[src] = sn_add(sum_prob[src], edge_prob);
+        }
+    }
+    array_resize(prob_matrix, n);
+    for * prob_matrix.* it.allocator = temp;
+    for src: 0..n - 1 {
+        for j: succ_lists[src] array_add(*prob_matrix.*[j.other], .{src, sn_div(j.prob, sum_prob[src])});
+    }
+    _, entry_idx := table_find(index, fn_entry(c.f));
+    for src: 0..n - 1 if succ_lists[src].count == 0 array_add(*prob_matrix.*[entry_idx], .{src, sn_one()});
+}
+// iterativeInference
+bfi_iterative_inference :: (prob_matrix: [] [..] Bfi_Jump, freq: [] Scaled64) {
+    precision := sn_inverse(sn_get(cast(u64) (1.0 / bfi_iterative_precision)));
+    max_iterations := bfi_iterative_max_iterations_per_block * cast(u64) freq.count;
+    successors: [..] [..] s64; successors.allocator = temp;
+    array_resize(*successors, freq.count);
+    for * successors it.allocator = temp;
+    for i: 0..freq.count - 1 for j: prob_matrix[i] array_add(*successors[j.other], i);
+    is_active: [..] bool; is_active.allocator = temp;
+    array_resize(*is_active, freq.count);
+    active: [..] s64; active.allocator = temp;   // std::queue
+    head := 0;
+    for i: 0..freq.count - 1 if sn_compare(freq[i], sn_zero()) > 0 { array_add(*active, i); is_active[i] = true; }
+    it: u64 = 0;
+    while true {
+        cont := it < max_iterations;
+        it += 1;
+        if !cont || head >= active.count break;
+        i := active[head]; head += 1;
+        is_active[i] = false;
+        new_freq := sn_zero();
+        one_minus_self := sn_one();
+        for j: prob_matrix[i] {
+            if j.other == i one_minus_self = sn_sub(one_minus_self, j.prob);
+            else new_freq = sn_add(new_freq, sn_mul(freq[j.other], j.prob));
+        }
+        if sn_compare(one_minus_self, sn_one()) != 0 new_freq = sn_div(new_freq, one_minus_self);
+        change := ifx sn_compare(freq[i], new_freq) >= 0 then sn_sub(freq[i], new_freq) else sn_sub(new_freq, freq[i]);
+        if sn_compare(change, precision) > 0 {
+            array_add(*active, i);
+            is_active[i] = true;
+            for s: successors[i] if !is_active[s] { array_add(*active, s); is_active[s] = true; }
+        }
+        freq[i] = new_freq;
+    }
+}
+// applyIterativeInference
+bfi_apply_iterative_inference :: (c: *Bfi_Impl) {
+    blocks: [..] Value_Id; blocks.allocator = temp;
+    bfi_find_reachable_blocks(c, *blocks);
+    if blocks.count == 0 return;
+    index: Table(Value_Id, s64); index.allocator = temp;
+    freq: [..] Scaled64; freq.allocator = temp;
+    sum := sn_zero();
+    for bb, k: blocks {
+        table_set(*index, bb, k);
+        _, node := table_find(*c.node_of, bb);
+        array_add(*freq, c.freqs_scaled[node]);   // getFloatingBlockFreq
+        sum = sn_add(sum, freq[k]);
+    }
+    for * freq it.* = sn_div(it.*, sum);
+    prob_matrix: [..] [..] Bfi_Jump; prob_matrix.allocator = temp;
+    bfi_init_transition_probabilities(c, blocks, *index, *prob_matrix);
+    bfi_iterative_inference(prob_matrix, freq);
+    for bb: fn_blocks(c.f) {
+        found_node, node := table_find(*c.node_of, bb);
+        if !found_node continue;
+        found, k := table_find(*index, bb);
+        c.freqs_scaled[node] = ifx found then freq[k] else sn_zero();
+    }
 }
 
 // Function::getEntryCount: fn_entry_count (pass_loop_simplify.jai)

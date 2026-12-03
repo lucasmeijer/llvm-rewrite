@@ -72,6 +72,10 @@
   (`@llvm.smin(` -> `@llvm.smin.i32`) or via UpgradeIntrinsicFunction for invalid signatures; then metadata
   resolution, debug-record locations, DISubprogram::cleanupRetainedNodes, UpgradeTBAANode, UpgradeCallsToIntrinsic
   for every function (functions appended meanwhile are visited), UpgradeDebugInfo, UpgradeModuleFlags.
+- `metadata !N` operands: the parser makes one MD_VALUE per placeholder; `merge_metadata_as_values` (end of
+  metadata resolution) merges those naming the same final node into the first, with all uses re-added in parse
+  order, so a MetadataAsValue is unique per metadata like LLVM's (jai_misc_tail, 2026-12: found by
+  `-attributor-print-dep`, which showed one position per reference; `md_as_value(final)` now finds it too).
 - AutoUpgrade: the generic upgradeIntrinsicFunction1 cases, remangling, named/packed struct returns, and the call
   rewrites for lifetime/memcpy/memset/masked.*/objectsize/ctlz/cttz/annotations/coro.end/convert.*/dbg.*.
   x86 (`autoupgrade_x86.jai`): shouldUpgradeX86Intrinsic, upgradeX86IntrinsicFunction (old-signature
@@ -862,6 +866,9 @@ call, not an interface with subclasses: PatternMatch predicates (`pm_int_pred`, 
   on an untyped literal shifts a negative s64 (cast to u64 first); `return f()` with several results, `remove` is a
   reserved word, `for < k: a..b` order, names that already existed elsewhere (`clz64`, `ctz64`, `fn_entry_count`,
   `block_terminating_deoptimize_call`).
+- jai_misc_tail (2026-12): the iterative inference (`-use-iterative-bfi-inference`, on for CS/probe sample
+  profiles) is ported (`bfi_apply_iterative_inference`; SampleProfile/profile-correlation-irreducible-loops.ll);
+  combineWeights' DenseMap and the irreducible-headers DenseSet now probe linearly like LLVM 23's DenseMap.
 
 ## Reassociate (L1.reassociate 159/164: roundtrip 82/82, opt 77/82)
 
@@ -2592,7 +2599,8 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   and caps local names at 1024 bytes; `Crit_Edge_Options.preserve_loop_simplify` defaults to true like LLVM's.
 - ir2vec.jai calls libc `strtod` (#foreign, for JSON numbers and `cl::opt<float>` values, like LLVM's parsers) and
   formats `%.2f` itself, exactly (ir2vec_fmt2). Not a new dependency: libc is already linked.
-- Known residual (silent, 1 corpus file): LLVM 23 has two zero constants for FP vectors that print the same:
+- Known residual (silent, 1 corpus file; also `attributor -attributor-print-dep` there, which shows LLVM's extra
+  AAs for the second constant): LLVM 23 has two zero constants for FP vectors that print the same:
   `ConstantAggregateZero` (AutoUpgrade's x86 maskz upgrades call `ConstantAggregateZero::get`) and a ConstantFP
   splat (`Constant::getNullValue`, the parser). impl/jai has one, so print<func-properties> counts an upgraded
   maskz zero as a ConstantFP operand (MemorySanitizer/X86/avx512-intrinsics-upgrade.ll, detailed only).
