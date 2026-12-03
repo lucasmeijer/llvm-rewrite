@@ -699,9 +699,10 @@ write_optimization_info :: (op: Opcode, flags: u32, is_const: bool, fp_math := f
 }
 
 // FPMathOperator::classof
-is_fp_math_inst :: (i: Value_Id) -> bool {
-    r := inst(i);
-    if r.op == {
+is_fp_math_inst :: (i: Value_Id) -> bool { return fp_math_opcode(inst(i).op, vtype(i)); }
+// FPMathOperator::classof on an opcode and a result type (instructions and constant expressions)
+fp_math_opcode :: (opc: Opcode, ty: Type_Id) -> bool {
+    if opc == {
         case .FNEG; #through;
         case .FADD; #through;
         case .FSUB; #through;
@@ -716,7 +717,7 @@ is_fp_math_inst :: (i: Value_Id) -> bool {
         case .PHI; #through;
         case .SELECT; #through;
         case .CALL;
-            t := vtype(i);
+            t := ty;
             while type_kind(t) == .ARRAY t = type_elem(t);
             if type_kind(t) == .STRUCT {
                 // homogeneous struct of fp

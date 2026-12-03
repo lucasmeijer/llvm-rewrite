@@ -527,7 +527,10 @@ find_function_backedges :: (f: Value_Id, out: *[..] Block_Edge) {
 
 // ---------------------------------------------------------------- poison-generating annotations (Instruction.cpp)
 
-is_fp_math_operator :: (i: Value_Id) -> bool { return is_fp_math_inst(i); }
+is_fp_math_operator :: (i: Value_Id) -> bool {
+    if vkind(i) == .C_EXPR return fp_math_opcode(cexpr(i).op, vtype(i));   // a constant expression's row is in ir.cexpr
+    return is_fp_math_inst(i);
+}
 
 // Instruction::dropPoisonGeneratingFlags
 drop_poison_generating_flags :: (i: Value_Id) {
