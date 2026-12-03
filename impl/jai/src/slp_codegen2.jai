@@ -454,7 +454,7 @@ slp_extract_and_extend :: (scalar: Value_Id, user: Value_Id, vec_in: Value_Id, l
                     ex = scalar;
                 } else {
                     c := inst_clone(scalar);
-                    inst_insert_before(c, scalar);
+                    insert_at_position(c, inst_block(scalar), scalar, false);   // CloneInst->insertBefore(Inst->getIterator()): adopts Inst's records
                     if ir.v_name[scalar].count take_name(c, scalar);
                     ex = c;
                 }
