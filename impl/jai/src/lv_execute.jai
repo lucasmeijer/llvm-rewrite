@@ -73,13 +73,18 @@ lv_rt_checks_create :: (c: *Lv_Rt_Checks, lp: *Lv_Planner, vf: Ec, ic: u64) {
     if c.mem_block == NONE && c.scev_block == NONE return;
     if c.scev_block != NONE block_rauw(c.scev_block, ph);
     if c.mem_block != NONE block_rauw(c.mem_block, ph);
+    // Term->moveBefore(Preheader->getTerminator()): Term's own records stay behind as trailing records of the
+    // check block (the new unreachable takes them), and Term adopts the records in front of the old terminator
     unhook :: (blk: Value_Id, ph: Value_Id) {
         t := block_terminator(blk);
         pt := block_terminator(ph);
+        own := records_take(t);
         inst_unlink(t);
         inst_insert_before(t, pt);
+        if inst(pt).records records_append(t, records_take(pt));
         u := new_inst(.UNREACHABLE, ir.t_void, 0);
         block_append_inst(blk, u);
+        if own attach_records_before(u, own);
         erase_inst(pt);
     }
     if c.scev_block != NONE unhook(c.scev_block, ph);
