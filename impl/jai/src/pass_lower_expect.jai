@@ -1,6 +1,6 @@
 // LowerExpectIntrinsic: port of llvm/lib/Transforms/Scalar/LowerExpectIntrinsic.cpp (getBranchWeight,
-// handleSwitchExpect, handlePhiDef, handleBrSelExpect, lowerExpectIntrinsic). misexpect:: checks only emit
-// diagnostics (-pgo-warn-misexpect / remarks) and are not ported.
+// handleSwitchExpect, handlePhiDef, handleBrSelExpect, lowerExpectIntrinsic). misexpect:: checks (MisExpect.cpp,
+// misexpect_* below) only emit diagnostics: the DiagnosticInfoMisExpect warning (-pgo-warn-misexpect) and the remark.
 
 le_ceil :: (x: float64) -> float64 #foreign cfc_libm "ceil";
 
@@ -47,6 +47,7 @@ le_handle_switch_expect :: (si: Value_Id) -> bool {
     for * w it.* = unlikely;
     index := ifx k < 0 then 0 else k + 1;
     w[index] = likely;
+    misexpect_check_expect_annotations(si, w, true);
     set_op(si, 0, arg);
     prof_set_branch_weights(si, w, true);
     return true;
@@ -156,6 +157,7 @@ le_handle_br_sel_expect :: (bsi: Value_Id) -> bool {
     else { w[0] = unlikely; w[1] = likely; }
     if cmpi != NONE set_op(cmpi, 0, arg);
     else set_op(bsi, 0, arg);
+    misexpect_check_frontend_instrumentation(bsi, w);
     prof_set_branch_weights(bsi, w, true);
     return true;
 }
@@ -185,4 +187,85 @@ lower_expect_run :: (f: Value_Id) -> Preserved {
     }
     if !changed return PRESERVE_ALL;
     return PRESERVE_NONE;
+}
+
+// ---------------------------------------------------------------- MisExpect.cpp
+
+misexpect_cl: struct {
+    warn: bool;            // -pgo-warn-misexpect
+    tolerance: u32;        // -misexpect-tolerance
+};
+
+// getInstCondition
+misexpect_inst_condition :: (i: Value_Id) -> Value_Id {
+    o := inst_op(i);
+    if o == .CONDBR || o == .SWITCH {
+        c := op(i, 0);
+        if is_inst(c) return c;
+    }
+    return i;
+}
+// emitMisexpectDiagnostic
+misexpect_emit_diagnostic :: (i: Value_Id, prof_count: u64, total_count: u64) {
+    // formatv("{0:P} ({1} / {2})"): the percentage with two decimals
+    pct := cast(float64) prof_count / cast(float64) total_count * 100.0;
+    per := tconcat(tprint("%", formatFloat(pct, trailing_width = 2, zero_removal = .NO)), "% (", tprint("% / %)", prof_count, total_count));
+    cond := misexpect_inst_condition(i);
+    if misexpect_cl.warn {
+        // DiagnosticInfoMisExpect: "<location>: <PerString>" (a warning)
+        r := rem_new(.FAILURE, "", "");
+        rem_set_debug_loc(*r, get_metadata(cond, MDK_DBG));
+        rem_add(*r, per);
+        rem_emit(*r);
+    }
+    if remarks_passed_enabled("misexpect") {
+        r := rem_at_inst(.PASSED, "misexpect", "misexpect", cond);
+        rem_add(*r, tprint("Potential performance regression from use of the llvm.expect intrinsic: Annotation was correct on % of profiled executions.", per));
+        rem_fix_hotness_fresh(*r, inst_fn(i));   // OptimizationRemarkEmitter ORE(I->getParent()->getParent())
+        rem_emit(*r);
+    }
+}
+// verifyMisExpect
+misexpect_verify :: (i: Value_Id, real: [] u64, expected: [] u32) {
+    likely: u64 = 0;
+    unlikely: u64 = 0xFFFF_FFFF;
+    max_index := 0;
+    for v: expected {
+        if likely < v { likely = v; max_index = it_index; }
+        if unlikely > v unlikely = v;
+    }
+    profiled := real[max_index];
+    real_total: u64 = 0;
+    for real real_total += it;
+    num_unlikely := cast(u64) real.count - 1;
+    total_branch := likely + unlikely * num_unlikely;
+    likely_prob := bp_get(likely, total_branch);
+    scaled := bp_scale(likely_prob, real_total);
+    tolerance := min(misexpect_cl.tolerance, 99);
+    if tolerance > 0 scaled = cast(u64) (cast(float64) scaled * (1.0 - cast(float64) tolerance / 100.0));
+    if profiled < scaled misexpect_emit_diagnostic(i, profiled, real_total);
+}
+// checkBackendInstrumentation(I, RealWeights): the existing weights must come from llvm.expect ("expected")
+misexpect_check_backend_instrumentation :: (i: Value_Id, real: [] u32) {
+    if !prof_has_branch_weight_origin(prof_md(i)) return;
+    ok, ew := prof_extract_branch_weights(i);
+    if !ok return;
+    expected := NewArray(ew.count, u32,, temp);
+    for ew expected[it_index] = cast,trunc(u32) it;
+    r := NewArray(real.count, u64,, temp);
+    for real r[it_index] = it;
+    misexpect_verify(i, r, expected);
+}
+// checkFrontendInstrumentation(I, ExpectedWeights): the existing weights are the profile
+misexpect_check_frontend_instrumentation :: (i: Value_Id, expected: [] u32) {
+    ok, rw := prof_extract_branch_weights(i);
+    if !ok return;
+    r := NewArray(rw.count, u64,, temp);
+    for rw r[it_index] = cast(u64) cast,trunc(u32) it;   // extractFromBranchWeightMD32
+    misexpect_verify(i, r, expected);
+}
+// checkExpectAnnotations
+misexpect_check_expect_annotations :: (i: Value_Id, existing: [] u32, is_frontend: bool) {
+    if is_frontend misexpect_check_frontend_instrumentation(i, existing);
+    else misexpect_check_backend_instrumentation(i, existing);
 }

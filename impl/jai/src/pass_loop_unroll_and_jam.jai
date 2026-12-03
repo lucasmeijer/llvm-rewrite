@@ -169,6 +169,20 @@ luj_unroll_and_jam_loop :: (li: *Loop_Info, l_in: Loop_Id, count: u32, trip_coun
     }
     sc_forget_loop(l);
     sc_forget_block_and_loop_dispositions();
+    // Report the unrolling decision
+    if remarks_passed_enabled("loop-unroll-and-jam") {
+        r: Remark;
+        if completely_unroll {
+            r = rem_at_loc(.PASSED, "loop-unroll-and-jam", "FullyUnrolled", li_start_loc(li, l), header);
+            rem_add(*r, tprint("completely unroll and jammed loop with % iterations", trip_count));
+        } else {
+            r = rem_at_loc(.PASSED, "loop-unroll-and-jam", "PartialUnrolled", li_start_loc(li, l), header);
+            rem_add(*r, tprint("unroll and jammed loop by a factor of %", count));
+            if trip_multiple != 1 rem_add(*r, tprint(" with % trips per branch", trip_multiple));
+            else rem_add(*r, " with run-time trip count");
+        }
+        rem_emit(*r);
+    }
 
     preheader := li_loop_preheader(li, l);
     latch_block := li_loop_latch(li, l);
@@ -520,7 +534,7 @@ luj_compute_unroll_and_jam_count :: (li: *Loop_Info, l: Loop_Id, sub: Loop_Id, t
                                      outer_uce: *Unroll_Cost_Estimator, inner_trip_count: u32, inner_loop_size: u32,
                                      up: *Unroll_Prefs, pp: *Peel_Prefs) -> bool {
     outer_loop_size := uce_rolled_loop_size(outer_uce);
-    compute_unroll_count(li, l, t, dt, ac, eph, outer_trip_count, 0, false, outer_trip_multiple, outer_uce, up, pp);
+    compute_unroll_count(li, l, t, dt, ac, eph, outer_trip_count, 0, false, outer_trip_multiple, outer_uce, up, pp, true);
     user_unroll_count := luj_cl.has_unroll_and_jam_count;
     if user_unroll_count {
         up.count = luj_cl.unroll_and_jam_count;
@@ -565,7 +579,7 @@ luj_compute_unroll_and_jam_count :: (li: *Loop_Info, l: Loop_Id, sub: Loop_Id, t
 // tryToUnrollAndJamLoop(Loop *L, ...)
 luj_try_loop :: (li: *Loop_Info, l: Loop_Id, dt: *Dom_Tree, t: *Tti, ac: *Assumption_Cache, di: *Da_Info, opt_level: s64) -> Loop_Unroll_Result {
     no_opts: Unroll_Options;
-    up := gather_unrolling_preferences(li, l, t, opt_level, *no_opts);
+    up := gather_unrolling_preferences(li, l, t, opt_level, *no_opts, ore = true);
     pp := gather_peeling_preferences(li, l, t, false, false, false, false, false);
     mode := li_has_unroll_and_jam_transformation(li, l);
     if mode & TM_DISABLE return .UNMODIFIED;
@@ -617,6 +631,8 @@ loop_unroll_and_jam_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results
     di := da_new(lar.fn, li);
     t := tti_get(lar.fn);
     opt_level: s64 = 2;   // LoopUnrollAndJamPass(int OptLevel = 2)
+    remark_pin_fresh_ore_bfi(lar.fn);   // OptimizationRemarkEmitter ORE(&F)
+    defer remark_unpin(lar.fn);
     loops := loop_nest_loops_bfs(li, l);
     w: Loop_Worklist; lwl_init(*w);
     append_loops_to_worklist(li, loops, *w);   // appendLoopsToWorklist(LN.getLoops(), Worklist)

@@ -1294,6 +1294,9 @@ instcombine_run :: (f: Value_Id, name: string) -> Preserved {
     // LastRunTrackingAnalysis: no changes since the last InstCombine run (whatever its options), exit early
     lrt := fam_entry(f);
     if lrt.lrt_instcombine && !opts.disable_last_run_tracking return PRESERVE_ALL;
+    // AM.getResult<OptimizationRemarkEmitterAnalysis>(F) (with the hotness requested: the BFI as of now)
+    remark_pin_ore_bfi(f);
+    defer remark_unpin(f);
     if !ic_combine_function(f, icopts) {
         fam_entry(f).lrt_instcombine = true;   // LRT.update(&ID, /*Changed=*/false)
         return PRESERVE_ALL;

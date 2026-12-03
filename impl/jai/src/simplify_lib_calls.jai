@@ -742,8 +742,14 @@ lcs_optimize_string_length :: (ci: Value_Id, char_size: u32, bound: Value_Id = N
     if is_inst(src) && inst_op(src) == .SELECT {
         len_true := get_string_length(op(src, 1), char_size);
         len_false := get_string_length(op(src, 2), char_size);
-        if len_true && len_false
+        if len_true && len_false {
+            if remarks_passed_enabled("instcombine") {
+                r := rem_at_inst(.PASSED, "instcombine", "simplify-libcalls", ci);
+                rem_add(*r, "folded strlen(select) to select of constants");
+                rem_emit(*r);
+            }
             return icb_select(op(src, 0), const_int(vtype(ci), len_true - 1), const_int(vtype(ci), len_false - 1));
+        }
     }
     return NONE;
 }

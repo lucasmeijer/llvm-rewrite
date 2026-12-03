@@ -1065,6 +1065,8 @@ loop_unroll_full_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u
     if parent != NONE { for li_subloops(li, parent) table_set(*old_loops, it, true); }
     else { for li.top_level table_set(*old_loops, it, true); }
 
+    remark_pin_fresh_ore_bfi(lar.fn);   // OptimizationRemarkEmitter ORE(L.getHeader()->getParent())
+    defer remark_unpin(lar.fn);
     c: Unroll_Ctx;
     c.f = lar.fn; c.dt = lar.dt; c.li = li; c.ac = lar.ac; c.t = tti_get(lar.fn); c.aa = false;
     o: Unroll_Options;
@@ -1114,6 +1116,8 @@ loop_unroll_run :: (node: *Pass_Node, f: Value_Id) -> Preserved {
     t := tti_get(f);
     dt := get_domtree(f);
     ac := get_assumption_cache(f);
+    remark_pin_ore_bfi(f);   // AM.getResult<OptimizationRemarkEmitterAnalysis>(F): the BFI as of now
+    defer remark_unpin(f);
     psi, bfi := psi_pass_bfi(f);
     saved_se := scev_pass_se;
     scev_pass_se = s;

@@ -354,7 +354,7 @@ loop_distribute_run :: (f: Value_Id) -> Preserved {
     ac := get_assumption_cache(f);
     // AM.getResult<OptimizationRemarkEmitterAnalysis>(F): the BFI as of now, kept while the loops change
     remark_pin_ore_bfi(f);
-    defer remark_unpin_all();
+    defer remark_unpin(f);
     se = s;
     saved := scev_pass_se;
     scev_pass_se = s;

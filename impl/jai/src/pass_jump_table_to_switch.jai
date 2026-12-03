@@ -171,7 +171,7 @@ jump_table_to_switch_run :: (f: Value_Id) -> Preserved {
     pdt := cached_postdomtree(f);
     // AM.getResult<OptimizationRemarkEmitterAnalysis>(F): its BFI as of the start of the pass
     remark_pin_ore_bfi(f);
-    defer remark_unpin_all();
+    defer remark_unpin(f);
     d: Jtts_Dtu;
     d.dt.dt = dt; d.dt.lazy = true; d.pdt.dt = pdt; d.pdt.lazy = true;
     d.dt.pending.allocator = temp; d.dt.deleted.allocator = temp; d.dt.deleted_set.allocator = temp;

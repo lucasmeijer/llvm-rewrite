@@ -130,6 +130,24 @@ remark_pin_ore_bfi :: (f: Value_Id) {
     if old_n_found array_free(old_n);
     table_set(*remark_pinned_by_number, f, bfi_freq_by_number(src, f));
 }
+// OptimizationRemarkEmitter ORE(&F) created now and kept while the pass changes the IR: pin a freshly computed BFI
+remark_pin_fresh_ore_bfi :: (f: Value_Id) {
+    if !remarks_enabled() || !remark_hotness_requested() || is_declaration(f) return;
+    o := rem_fresh_ore(f);
+    old_found, old := table_find(*remark_pinned_bfi, f);
+    if old_found bfi_free(old);
+    table_set(*remark_pinned_bfi, f, o.bfi);
+    old_n_found, old_n := table_find(*remark_pinned_by_number, f);
+    if old_n_found array_free(old_n);
+    table_set(*remark_pinned_by_number, f, o.by_number);
+    bpi_free(o.bpi); li_free(o.li); dt_free(o.dt);
+}
+remark_unpin :: (f: Value_Id) {
+    found, b := table_find(*remark_pinned_bfi, f);
+    if found { bfi_free(b); table_remove(*remark_pinned_bfi, f); }
+    found_n, n := table_find(*remark_pinned_by_number, f);
+    if found_n { array_free(n); table_remove(*remark_pinned_by_number, f); }
+}
 remark_unpin_all :: () {
     for remark_pinned_bfi bfi_free(it);
     table_reset(*remark_pinned_bfi);
@@ -365,22 +383,22 @@ REMARK_PASSES :: Remark_Pass.[
     .{"scc-oz-module-inliner", .["inline", "inline-cost"], 0, .[]},
     .{"module-inline", .["module-inline", "inline-cost"], 0, .[]},
     .{"partial-inliner", .["partial-inlining", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .["misexpect"]},
+    .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom", "misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"licm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lnicm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"gvn", .["gvn"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-unroll", .["loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-unroll-full", .["loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"loop-unroll-and-jam", .["loop-unroll-and-jam"], 0, .["TTI"]},
+    .{"loop-unroll-and-jam", .["loop-unroll-and-jam", "loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"tailcallelim", .["tailcallelim"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-idiom", .["loop-idiom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"hotcoldsplit", .["hotcoldsplit"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"instcombine", .["instcombine"], 0, .[]},
+    .{"instcombine", .["instcombine"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"attributor", .["attributor"], 0, .[]},
     .{"attributor-cgscc", .["attributor"], 0, .[]},
     .{"attributor-light", .["attributor"], 0, .[]},
     .{"attributor-light-cgscc", .["attributor"], 0, .[]},
-    .{"lower-expect", .["misexpect"], 0, .[]},
+    .{"lower-expect", .["misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-distribute", .["loop-distribute"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-deletion", .["loop-delete"], 0, .[]},
     .{"loop-interchange", .["loop-interchange"], 0, .[]},

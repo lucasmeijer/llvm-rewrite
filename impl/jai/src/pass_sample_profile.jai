@@ -151,8 +151,8 @@ sp_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "update-pseudo-probe"; o.update_pseudo_probe = b();
         case "sample-profile-lazy-load-name-table"; b();
         // MisExpect.cpp: only diagnostics (warnings / remarks), the IR does not change
-        case "pgo-warn-misexpect"; b();
-        case "misexpect-tolerance"; i();
+        case "pgo-warn-misexpect"; misexpect_cl.warn = b();
+        case "misexpect-tolerance"; misexpect_cl.tolerance = cast(u32) i();
         // CodeGen/CommandFlags.cpp: a TargetMachine option; SampleProfileProbePass does not use it
         case "function-sections"; b();
         case "available-load-scan-limit"; def_max_insts_to_scan = cast(u32) i();   // Loads.cpp
@@ -1009,6 +1009,7 @@ spl_generate_md_prof_metadata :: (f: Value_Id) {
                 max_dest_inst = block_first_non_phi_or_dbg_or_lifetime(s);
             }
         }
+        misexpect_check_expect_annotations(ti, weights, false);
         has_total, _ := prof_extract_total_weight(ti);
         if max_weight > 0 && (!has_total || sp_opts.overwrite_existing_weights) {
             prof_set_branch_weights(ti, weights, false);
