@@ -1932,6 +1932,66 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
 - Loud, not bugs: ScalarEvolution/avoid-assume-hang.ll under O2 (LLVM 15 s, our x64 build > 60 s CPU) and
   LoopUnroll/pr77842.ll under loop-unroll (LLVM 5 s, us 73 s; see Performance) time out in the sweep's 60 s limit.
 
+## Analysis manager and pipeline-only mismatches (jai_silent2, 2026-12-03)
+
+- **Per-function analysis caching follows LLVM's invalidate() rules** (DESIGN.md "Pass managers",
+  knowledge/llvm/analysis-manager.md): the AssumptionCache is never invalidated (only `fam_clear(f)` for a deleted
+  or replaced function and `fam_clear_all()` when a module pass doesn't preserve FunctionAnalysisManagerModuleProxy:
+  `Preserved.fam_proxy`, set by the function/CGSCC adaptors, IPSCCP, GlobalOpt, PGOInstrumentationGenCreateVar);
+  the AAManager result is cached (`Fn_Analyses.aa`), dropped by `invalidate<aa>`, by its DT (BasicAA) / SCEV (SCEVAA)
+  dependencies, and by GlobalsAA's outer invalidation in `mam_invalidate`; MemorySSA goes with the DT or the AAManager.
+  This fixed drop-unnecessary-assumes (GVN/critical-edge-split-failure.ll) and CVP (IndVarSimplify/
+  eliminate-comparison.ll) under `-pgo-kind=pgo-instr-gen-pipeline` and LICM/assume.ll under `-profile-context-root`.
+- **LoopNest construction has SCEV side effects**: run_loop_pm builds the LoopNest (getMaxPerfectDepth) before the
+  first loop-nest pass on a top-level loop and after one that doesn't preserve it, as runWithLoopNestPasses does; the
+  SCEVs it creates stay in the cached ScalarEvolution (LoopVectorize/X86/illegal-parallel-loop-uniform-write.ll's
+  leftover SCEVExpander `add %m, -2`).
+- **BFI unwrapLoop** scales a package through getPackagedLoop() (the outermost still-packaged loop): an irreducible
+  loop around a reducible one (SampleProfile/profile-correlation-irreducible-loops.ll).
+- **Required passes** (RequiredPassInfoMixin / isRequired) are not counted by -opt-bisect-limit and run on optnone
+  functions. Audited every PASS_TABLE row against LLVM's own `-opt-bisect-limit=0` output: drop-type-tests (in every
+  ThinLTO post-link pipeline: it shifted every bisect number), lowertypetests, name-anon-globals, assign-guid,
+  jmc-instrumenter, replace-with-veclib, lower-matrix-intrinsics, unreachableblockelim, pre-isel-intrinsic-lowering
+  and atomic-expand were wrong. Bisect prints a class's first PassRegistry.def name (`bisect_pass_name`:
+  pgo-instr-gen -> ctx-instr-gen, inliner-wrapper -> inliner-ml-advisor-release, openmp-opt-postlink -> openmp-opt).
+  With these, the BISECT pass lists of default<O1..O3>, thinlto-pre-link, thinlto, lto-pre-link, lto and the PGO
+  pipelines are line-for-line LLVM's on LoopVectorize/X86/amdlibm-calls.ll (7000+ passes each).
+- **SimplifyQuery without a TLI**: `q.have_tli = false` alone still constant-folds library calls; set
+  `q.no_tli_libcalls = true` where LLVM passes a nullptr TLI (simplifyLoopAfterUnroll, UnrollRuntimeLoopRemainder,
+  LoopSimplify's phis, IndVars' DL-only query, CloneFunction's pruning, InlineFunction's phi, MemCpyOpt's isZeroSize).
+  Found by `thinlto<O2> --with-test-flags` on amdlibm-calls.ll (`-vector-library=AMDLIBM`: unroll folded log(992.0)).
+- **ArgumentPromotion moves the module's LastUnique**: Function::Create(F->getName()) inserted into the module
+  collides and is uniqued before takeName, so later uniqued globals (switch.table.f.N) take the next number
+  (default<O3> / lto<O2> on sqlite3.ll, SPASS.ll). **A spliced body is renumbered in layout order** (setParent takes
+  NF's NextBlockNum++); stale numbers changed mem2reg's phi order and names in promoted functions (SPASS.ll O3).
+- Sweeps after these fixes (every roundtripping file; plain / `--with-test-flags`; differs is 0 everywhere):
+
+| pipeline | plain: identical / failed | --with-test-flags: identical / failed |
+| --- | --- | --- |
+| `default<O1>` | 11010 / 1 | 13777 / 80 |
+| `default<O2>` | 10958 / 1 | 13763 / 27 |
+| `default<O3>` | 10957 / 1 | 13762 / 27 |
+| `thinlto-pre-link<O2>` | 10958 / 1 | 13764 / 27 |
+| `thinlto<O2>` | 11006 / 5 | 13772 / 92 (the 1 differs, amdlibm-calls.ll, fixed and rechecked) |
+| `lto-pre-link<O2>` | 11009 / 1 | 13777 / 80 |
+| `lto<O2>` | 10945 / 4 | 13735 / 54 |
+| `function(sroa,early-cse<memssa>),cgscc(inline,function(instcombine,simplifycfg)),function(loop-mssa(licm),gvn,dse)` | 10923 / 2 | 13733 / 28 |
+| `function(gvn,gvn,jump-threading,correlated-propagation,jump-threading,loop-mssa(licm),loop-mssa(licm),instcombine,instcombine)` | 10966 / 0 | 13738 / 79 |
+| `-O2 -pgo-kind=pgo-sample-use-pipeline -profile-file=.../inline.prof` | 10958 / 1 | 13777 / 83 |
+| `thinlto-pre-link<O2>` + the same sample profile | 11009 / 1 | 13778 / 83 |
+| `-O2 -pgo-kind=pgo-instr-gen-pipeline` | 10938 / 3 | 13760 / 83 |
+| `-O3 -pgo-kind=pgo-instr-gen-pipeline` | 10989 / 3 | 13760 / 83 |
+| `-O2 -profile-context-root=main` | 10820 / 2 | 13623 / 89 |
+
+  The loud failures are unsupported options (-supports-hot-cold-new, --pass-remarks=inline, -code-model, ...),
+  assume-simplify (-enable-knowledge-retention) and ScalarEvolution/avoid-assume-hang.ll's CPU limit. The file
+  counts grew between runs (other agents' roundtrips), so rows differ in totals. `default<Os>`/`<Oz>` are not
+  pipelines in LLVM 23 (llvm-failed). The explicit-instcombine pipeline fails in LLVM itself on the perf files
+  (instcombine fixpoint verification).
+- tests/perf/compile (lua, oggenc, sqlite3, SPASS; `--timeout 240`): default<O2>, default<O3>, thinlto-pre-link<O2>,
+  lto<O2>, the sample-use, instr-gen and profile-context-root pipelines 4/4 identical after the ArgumentPromotion
+  fixes (default<O3> and lto<O2> differed on sqlite3/SPASS before).
+
 ## NewGVN (L1.extra.newgvn COMPLETE 296/296; /root/jai_newgvn)
 
 - One file, `pass_newgvn.jai` (NewGVN.cpp + GVNExpression.h + VNCoercion's getConstantValueForLoad /
@@ -2015,8 +2075,8 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
 - `pgo-instr-gen` (pass_pgo_instr_gen.jai: PGOInstrumentation.cpp gen side, CFGMST.h, ValueProfileCollector,
   JamCRC, SplitIndirectBrCriticalEdges with IgnoreBlocksWithoutPHI=false and BPI/BFI updates, funclet bundles):
   sweep `pgo-instr-gen` and `pgo-instr-gen,instrprof` 10810/10811 identical. The one differ
-  (SampleProfile/profile-correlation-irreducible-loops.ll) is a **BFI bug on irreducible loops** (block_freq.jai):
-  `print<block-freq>` already differs there (b3/b8 masses), so the MST weights differ. Not ported (loud):
+  (SampleProfile/profile-correlation-irreducible-loops.ll) was a **BFI bug on irreducible loops** (block_freq.jai, fixed: unwrapLoop scales getPackagedLoop()):
+  `print<block-freq>` differed there (b3/b8 masses), so the MST weights differed. Not ported (loud):
   ctx-instr-gen, vtable value profiling. `-pgo-block-coverage` is block_coverage_inference.jai (BlockSets are
   SmallSetVectors: insertion-ordered arrays); sweep `pgo-instr-gen -pgo-block-coverage` 10811/10811 identical.
   `-jai-debug-cfgmst` prints the MST edges (jai-only debugging aid).
@@ -2049,8 +2109,9 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
 - Sweeps (jai_pgo_rest): `-O2 -pgo-kind=pgo-instr-gen-pipeline` 10793/10833 identical, 3 differs; `-O2
   -profile-context-root=main` 3 differs; `ctx-instr-gen,assign-guid,ctx-instr-lower` and `pgo-instr-gen,instrprof
   -enable-vtable-value-profiling`: 1 differs (the BFI irreducible-loop bug); `pgo-icall-prom -enable-vtable-profile-use
-  --with-test-flags` 0 differs; tests/perf/compile 0 differs. The remaining differs are analysis-state bugs outside
-  this unit, all reproducible only in the pipeline (standalone the pass agrees):
+  --with-test-flags` 0 differs; tests/perf/compile 0 differs. The remaining differs were analysis-state bugs outside
+  this unit, all reproducible only in the pipeline (standalone the pass agrees); **all fixed since** (jai_silent2,
+  see "Analysis manager" below; the BFI bug too):
   GVN/critical-edge-split-failure.ll (drop-unnecessary-assumes drops a peeled assume LLVM keeps: LLVM's
   AssumptionCache is never invalidated and the peeled clone is not registered; ours is rebuilt),
   IndVarSimplify/eliminate-comparison.ll (CVP: samesign missing, LVI/AC state), LoopVectorize/X86/
