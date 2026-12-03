@@ -46,6 +46,11 @@ lv_rt_checks_create :: (c: *Lv_Rt_Checks, lp: *Lv_Planner, vf: Ec, ic: u64) {
     if c.cost_too_high {
         c.mem_cond = const_int(ir.t_i1, 1);
         c.scev_cond = const_int(ir.t_i1, 1);
+        if remarks_analysis_enabled("loop-vectorize") {
+            r := rem_at_loc(.ANALYSIS_ALIASING, "loop-vectorize", "TooManyMemoryRuntimeChecks", li_start_loc(li, l), li_header(li, l));
+            rem_add(*r, "loop not vectorized: too many memory checks needed");
+            rem_emit(*r);
+        }
         return;
     }
     header := li_header(li, l);
@@ -232,6 +237,28 @@ lv_add_diff_runtime_checks :: (loc: Value_Id, checks: [] Rt_Diff_Check, x: *Scev
     return mem_check;
 }
 
+// checkMixedPrecision
+lv_check_mixed_precision :: (li: *Loop_Info, l: Loop_Id) {
+    if !remarks_analysis_enabled("loop-vectorize") return;
+    work: [..] Value_Id; work.allocator = temp;
+    for bb: li_blocks(li, l) for i: block_insts(bb) if inst_op(i) == .STORE && type_kind(vtype(op(i, 0))) == .FLOAT array_add(*work, i);
+    visited: Table(Value_Id, bool); visited.allocator = temp;
+    emitted: Table(Value_Id, bool); emitted.allocator = temp;
+    while work.count {
+        i := pop(*work);
+        if !li_contains_inst(li, l, i) continue;
+        if table_contains(*visited, i) continue;
+        table_set(*visited, i, true);
+        if inst_op(i) == .FPEXT && !table_contains(*emitted, i) {
+            table_set(*emitted, i, true);
+            r := rem_at_loc(.ANALYSIS, "loop-vectorize", "VectorMixedPrecision", get_metadata(i, 0), li_header(li, l));
+            rem_add(*r, "floating point conversion changes vector width. Mixed floating point precision requires an up/down cast that will negatively impact performance.");
+            rem_emit(*r);
+        }
+        for k: 0..cast(s64) nops(i) - 1 { o := op(i, cast(u32) k); if o != NONE && is_inst(o) array_add(*work, o); }
+    }
+}
+
 // LoopVectorizationPlanner::requiresScalarEpilogue (VPlan-based, before removeBranchOnConst)
 lvp_requires_scalar_epilogue :: () -> bool { return vp_single_succ(vp_middle_block()) == vp_scalar_preheader(); }
 
@@ -254,36 +281,49 @@ lvp_process_best_plan :: (lp: *Lv_Planner, vf_in: Lv_Vf, plan: *Vp_Plan, user_ic
             if mc != NONE && vkind(mc) == .C_INT && const_int_zext(mc) == 1 { lv_rt_checks_destroy(*checks); return false; }
         }
         force := lvh_force(lp.hints) == FK_ENABLED;
-        if !force && !lv_is_outside_loop_work_profitable(*checks, lp, *vf, plan) { lv_rt_checks_destroy(*checks); return false; }
+        if !force && !lv_is_outside_loop_work_profitable(*checks, lp, *vf, plan) {
+            if remarks_analysis_enabled("loop-vectorize") {
+                r := rem_at_loc(.ANALYSIS_ALIASING, "loop-vectorize", "CantReorderMemOps", li_start_loc(lp.li, lp.l), li_header(lp.li, lp.l));
+                rem_add(*r, "loop not vectorized: cannot prove it is safe to reorder memory operations");
+                rem_emit(*r);
+            }
+            lvh_emit_remark_with_hints(lp.hints);
+            lv_rt_checks_destroy(*checks);
+            return false;
+        }
         vp_use(plan);
     }
     vectorize_loop := !ec_is_scalar(vf.width);
-    interleave_loop := true;
-    if user_ic == 1 && lvh_interleave(lp.hints) > 1 interleave_loop = false;
-    else if !plan && user_ic > 1 interleave_loop = false;
-    else if ic == 1 && user_ic <= 1 interleave_loop = false;
-    else if ic > 1 && user_ic == 1 interleave_loop = false;
-    // no scalar interleaving of histograms (the intrinsic exists only for VF > 1)
-    if !vectorize_loop && interleave_loop && lp.lvl.histograms.count interleave_loop = false;
+    partial := lv_cm_mask_partial_aliasing(lp.cm);
+    ee_se := lvl_has_uncountable_exit_with_side_effects(lp.lvl);
+    hist := lp.lvl.histograms.count > 0;
+    // VecDiagMsg / IntDiagMsg and the decisions (lv_emit_decision_remarks emits the diagnostics)
+    before_ee := lv_emit_decision_remarks(lp.li, lp.l, lp.hints, vectorize_loop, plan != null, user_ic, ic, hist, partial, false, report = false);
+    interleave_loop := lv_emit_decision_remarks(lp.li, lp.l, lp.hints, vectorize_loop, plan != null, user_ic, ic, hist, partial, ee_se);
     ic = ifx user_ic > 0 then user_ic else ic;
-    if lv_cm_mask_partial_aliasing(lp.cm) {
+    if partial {
         lv_dbg("LV: Not interleaving due to partial aliasing vectorization.\n");
-        interleave_loop = false;
         ic = 1;
     }
-    if interleave_loop && lvl_has_uncountable_exit_with_side_effects(lp.lvl) { interleave_loop = false; ic = 1; }
+    if before_ee && ee_se ic = 1;
     if !vectorize_loop && !interleave_loop { lv_rt_checks_destroy(*checks); return false; }
-    // Report the vectorization decision (-pass-remarks=loop-vectorize)
+    // Report the vectorization decision
     if remarks_passed_enabled("loop-vectorize") {
         loc := li_start_loc(lp.li, lp.l);
-        if ec_is_scalar(vf.width) remark_emit_passed("loop-vectorize", loc, tprint("interleaved loop (interleaved count: %)", ic));
-        else {
+        hdr := li_header(lp.li, lp.l);
+        if ec_is_scalar(vf.width) {
+            r := rem_at_loc(.PASSED, "loop-vectorize", "Interleaved", loc, hdr);
+            rem_add(*r, tprint("interleaved loop (interleaved count: %)", ic));
+            rem_emit(*r);
+        } else {
             w := ifx vf.width.scalable then tprint("vscale x %", vf.width.n) else tprint("%", vf.width.n);
             outer := ifx li_is_innermost(lp.li, lp.l) then "" else "outer ";
-            remark_emit_passed("loop-vectorize", loc, tprint("vectorized %loop (vectorization width: %, interleaved count: %)", outer, w, ic));
+            r := rem_at_loc(.PASSED, "loop-vectorize", "Vectorized", loc, hdr);
+            rem_add(*r, tprint("vectorized %loop (vectorization width: %, interleaved count: %)", outer, w, ic));
+            rem_emit(*r);
         }
     }
-    // (with remarks enabled, LLVM also runs checkMixedPrecision and emitInvalidCostRemarks: analysis remarks only)
+    if remarks_any_enabled("loop-vectorize") lv_check_mixed_precision(lp.li, lp.l);
     lv_dbg("LV: Vectorizing with VF % and IC %\n", lv_ec_str(vf.width), ic);
     epi_plan := lvp_select_best_epilogue_plan(lp, plan, vf.width, ic);
     latch := li_loop_latch(lp.li, lp.l);
@@ -315,7 +355,14 @@ lvp_attach_runtime_checks :: (lp: *Lv_Planner, c: *Lv_Rt_Checks, has_bw: bool) {
     scond, sblock := lv_rt_scev_checks(c);
     if sblock != NONE && !block_has_predecessors(sblock) vp_attach_check_block(scond, sblock, has_bw);
     mcond, mblock := lv_rt_mem_checks(c);
-    if mblock != NONE && !block_has_predecessors(mblock) vp_attach_check_block(mcond, mblock, has_bw);
+    if mblock != NONE && !block_has_predecessors(mblock) {
+        if lp.cm.opt_for_size && remarks_analysis_enabled("loop-vectorize") {
+            r := rem_at_loc(.ANALYSIS, "loop-vectorize", "VectorizationCodeSize", li_start_loc(lp.li, lp.l), li_header(lp.li, lp.l));
+            rem_add(*r, "Code-size may be reduced by not forcing vectorization, or by source-code modifications eliminating the need for runtime checks (e.g., adding 'restrict').");
+            rem_emit(*r);
+        }
+        vp_attach_check_block(mcond, mblock, has_bw);
+    }
 }
 
 // replaceVPBBWithIRVPBB
@@ -455,7 +502,14 @@ lvp_execute_plan :: (lp: *Lv_Planner, vf: Ec, uf: u32, checks: *Lv_Rt_Checks, ki
     vp_simplify_recipes();
     requires_scalar_epilogue := lvp_requires_scalar_epilogue();
     if kind == .NONE vp_remove_branch_on_const(false);
-    if vp_single_succ(vpl.entry) == vp_scalar_preheader() return expanded;   // the vector loop never executes
+    if vp_single_succ(vpl.entry) == vp_scalar_preheader() {   // the vector loop never executes
+        if remarks_analysis_enabled("loop-vectorize") {
+            r := rem_at_loc(.ANALYSIS, "loop-vectorize", "VectorizationDead", li_start_loc(lp.li, lp.l), li_header(lp.li, lp.l));
+            rem_add(*r, "Created vector loop never executes due to insufficient trip count.");
+            rem_emit(*r);
+        }
+        return expanded;
+    }
     vp_remove_dead_recipes();
     vp_convert_to_concrete_recipes();
     has_tail_folded := vp_has_tail_folded();

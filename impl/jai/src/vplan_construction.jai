@@ -607,7 +607,7 @@ vp_create_header_phi_recipes :: (pse: *Pse, li: *Loop_Info, l: Loop_Id, dt: *Vp_
 }
 
 // VPlanTransforms::finalizeSCEVPredicates
-vp_finalize_scev_predicates :: (pse: *Pse, opt_for_size: bool, threshold: s64) -> bool {
+vp_finalize_scev_predicates :: (pse: *Pse, opt_for_size: bool, threshold: s64, li: *Loop_Info = null, l: Loop_Id = NONE) -> bool {
     header, _ := vpbu_plain_cfg_header_and_latch();
     for r: vp_block_phis(header) {
         if !vp_is_widen_induction_kind(vr(r).kind) continue;
@@ -616,8 +616,14 @@ vp_finalize_scev_predicates :: (pse: *Pse, opt_for_size: bool, threshold: s64) -
         for d.preds pse_add_predicate(pse, it);
     }
     total := sc_union_complexity(pse.preds);
-    if total && opt_for_size return false;
-    if total > threshold return false;
+    if total && opt_for_size {
+        if li lv_report_failure("runtime SCEV checks needed but optimizing for size", "CantVersionLoopWithOptForSize", li, l);
+        return false;
+    }
+    if total > threshold {
+        if li lv_report_failure("Too many SCEV assumptions need to be made and checked at runtime", "TooManySCEVRunTimeChecks", li, l);
+        return false;
+    }
     return true;
 }
 // SCEVUnionPredicate::getComplexity: the sum of the predicates' complexities (compare: 1, wrap: 1 per flag kind)

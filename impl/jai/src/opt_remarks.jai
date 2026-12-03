@@ -120,6 +120,11 @@ remarks_enabled :: () -> bool { return remarks_cl.has_passed || remarks_cl.has_m
 remarks_passed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_passed && re_match(*remarks_cl.passed_re, pass_name); }
 remarks_missed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_missed && re_match(*remarks_cl.missed_re, pass_name); }
 remarks_analysis_enabled :: (pass_name: string) -> bool { return remarks_cl.has_analysis && re_match(*remarks_cl.analysis_re, pass_name); }
+remarks_kind_enabled :: (kind: Remark_Kind, pass_name: string) -> bool {
+    if kind == .PASSED return remarks_passed_enabled(pass_name);
+    if kind == .MISSED return remarks_missed_enabled(pass_name);
+    return remarks_analysis_enabled(pass_name);
+}
 // DiagnosticHandler::isAnyRemarkEnabled(PassName) = OptimizationRemarkEmitter::allowExtraAnalysis
 remarks_any_enabled :: (pass_name: string) -> bool {
     return remarks_passed_enabled(pass_name) || remarks_missed_enabled(pass_name) || remarks_analysis_enabled(pass_name);
@@ -186,6 +191,14 @@ rem_at_fn :: (kind: Remark_Kind, pass: string, name: string, f: Value_Id) -> Rem
     return r;
 }
 rem_add :: (r: *Remark, s: string) { append(*r.msg, s); }
+// ore::NV(Key, Value *) for an instruction: "call <callee>" for an intrinsic call, else the opcode name
+rem_inst_nv :: (i: Value_Id) -> string {
+    if is_call_base(i) {
+        f := call_called_function(i);
+        if f != NONE && glob(f).intrinsic return tprint("call %", vname(f));
+    }
+    return opcode_name(inst_op(i));
+}
 // ore::NV(Key, DebugLoc): "<file>:<line>:<col>" or "<UNKNOWN LOCATION>"
 rem_debug_loc_str :: (dl: Md_Id) -> string {
     if dl == NONE return "<UNKNOWN LOCATION>";
@@ -257,8 +270,8 @@ RK_ANALYSIS :: cast(u8) 4;
 // `unported`: further remark names the pass may emit (from shared utilities) that we never emit
 Remark_Pass :: struct { pass: string; names: [] string; ported: u8; unported: [] string; }
 REMARK_PASSES :: Remark_Pass.[
-    .{"loop-vectorize", .["loop-vectorize", "loop-accesses", "vplan"], RK_PASSED, .[]},
-    .{"slp-vectorizer", .["slp-vectorizer"], 0, .[]},
+    .{"loop-vectorize", .["loop-vectorize", "vplan"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"slp-vectorizer", .["slp-vectorizer"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"inline", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"always-inline", .["inline"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},   // InlineFunction gets no ORE
     .{"inliner-wrapper", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
@@ -267,11 +280,12 @@ REMARK_PASSES :: Remark_Pass.[
     .{"module-inline", .["module-inline", "inline-cost"], 0, .[]},
     .{"partial-inliner", .["partial-inlining", "inline-cost"], 0, .[]},
     .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .["misexpect"]},
-    .{"licm", .["licm"], 0, .[]},
-    .{"gvn", .["gvn"], 0, .[]},
-    .{"loop-unroll", .["loop-unroll"], 0, .[]},
-    .{"loop-unroll-full", .["loop-unroll"], 0, .[]},
-    .{"loop-unroll-and-jam", .["loop-unroll-and-jam"], 0, .[]},
+    .{"licm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"lnicm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"gvn", .["gvn"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"loop-unroll", .["loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"loop-unroll-full", .["loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"loop-unroll-and-jam", .["loop-unroll-and-jam"], 0, .["TTI"]},
     .{"tailcallelim", .["tailcallelim"], 0, .[]},
     .{"loop-idiom", .["loop-idiom"], 0, .[]},
     .{"hotcoldsplit", .["hotcoldsplit"], 0, .[]},
@@ -373,6 +387,32 @@ rem_emit_missed_at :: (pass: string, name: string, dl: Md_Id, block: Value_Id, m
     if !remarks_missed_enabled(pass) return;
     r := rem_at_loc(.MISSED, pass, name, dl, block);
     r.verbose = verbose;
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
+
+// ---------------------------------------------------------------- loop-vectorize (LoopVectorizationPlanner.cpp)
+
+// createLVAnalysis: at I (its location if it has one, else DL, else the loop's start) or at the loop
+lv_analysis_remark :: (tag: string, li: *Loop_Info, l: Loop_Id, i: Value_Id = NONE, dl_in: Md_Id = NONE) -> Remark {
+    region := ifx i != NONE then inst_block(i) else li_header(li, l);
+    dl := dl_in;
+    if i != NONE && get_metadata(i, 0) != NONE dl = get_metadata(i, 0);
+    else if dl == NONE dl = li_start_loc(li, l);
+    return rem_at_loc(.ANALYSIS, "loop-vectorize", tag, dl, region);
+}
+// reportVectorizationFailure(DebugMsg, OREMsg, ORETag, ORE, TheLoop, I)
+lv_report_failure :: (ore_msg: string, tag: string, li: *Loop_Info, l: Loop_Id, i: Value_Id = NONE) {
+    if !remarks_analysis_enabled("loop-vectorize") return;
+    r := lv_analysis_remark(tag, li, l, i);
+    rem_add(*r, "loop not vectorized: ");
+    rem_add(*r, ore_msg);
+    rem_emit(*r);
+}
+// reportVectorizationInfo(Msg, ORETag, ORE, TheLoop, I, DL)
+lv_report_info :: (msg: string, tag: string, li: *Loop_Info, l: Loop_Id, i: Value_Id = NONE, dl: Md_Id = NONE) {
+    if !remarks_analysis_enabled("loop-vectorize") return;
+    r := lv_analysis_remark(tag, li, l, i, dl);
     rem_add(*r, msg);
     rem_emit(*r);
 }

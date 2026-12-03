@@ -892,6 +892,13 @@ gvn_analyze_load_availability :: (g: *Gvn, load: Value_Id, dep: Gvn_Mem_Val, add
                 if off != -1 return true, av_mi(dep_inst, cast(u32) off);
             }
         }
+        // reportMayClobberedLoad (allowExtraAnalysis): the in-favor-of / clobbered-by parts are extra arguments,
+        // which the text format does not print
+        if remarks_any_enabled("gvn") && remarks_missed_enabled("gvn") {
+            r := rem_at_inst(.MISSED, "gvn", "LoadClobbered", load);
+            rem_add(*r, tprint("load of type % not eliminated", type_to_string(vtype(load))));
+            rem_emit(*r);
+        }
         return false, .{};
     }
     if inst_op(dep_inst) == .ALLOCA || gvn_is_lifetime_start(dep_inst) return true, av_simple(const_undef(vtype(load)));
@@ -1013,6 +1020,11 @@ gvn_eliminate_partially_redundant_load :: (g: *Gvn, load: Value_Id, vpb: *[..] G
     if is_inst(v) && inst_op(v) == .PHI ic_take_name(v, load);
     if is_inst(v) set_metadata(v, 0, get_metadata(load, 0));
     if g.md && is_ptr_or_ptr_vector(vtype(v)) md_invalidate_cached_pointer_info(g.md, v);
+    if remarks_passed_enabled("gvn") {
+        r := rem_at_inst(.PASSED, "gvn", "LoadPRE", load);
+        rem_add(*r, "load eliminated by PRE");
+        rem_emit(*r);
+    }
     gvn_salvage_and_remove_instruction(g, load);
 }
 
@@ -1026,6 +1038,14 @@ gvn_is_safe_to_speculatively_execute_load :: (g: *Gvn, i: Value_Id, ctx: Value_I
         return is_dereferenceable_and_aligned_pointer_ty(op(i, 0), vtype(i), inst(i).align, q);
     }
     return is_safe_to_speculatively_execute(i);
+}
+
+// reportLoadElim ("in favor of <value>" is an extra argument: not in the text)
+gvn_report_load_elim :: (load: Value_Id) {
+    if !remarks_passed_enabled("gvn") return;
+    r := rem_at_inst(.PASSED, "gvn", "LoadElim", load);
+    rem_add(*r, tprint("load of type % eliminated", type_to_string(vtype(load))));
+    rem_emit(*r);
 }
 
 // PerformLoadPRE
@@ -1190,6 +1210,7 @@ gvn_process_non_local_load :: (g: *Gvn, load: Value_Id, deps: [] Gvn_Mem_Val) ->
         if is_inst(v) && inst_op(v) == .PHI ic_take_name(v, load);
         if is_inst(v) && get_metadata(load, 0) != NONE && inst_block(load) == inst_block(v) set_metadata(v, 0, get_metadata(load, 0));
         if g.md && is_ptr_or_ptr_vector(vtype(v)) md_invalidate_cached_pointer_info(g.md, v);
+        gvn_report_load_elim(load);
         gvn_salvage_and_remove_instruction(g, load);
         return true;
     }
@@ -1551,6 +1572,7 @@ gvn_process_load :: (g: *Gvn, l: Value_Id) -> bool {
     gvn_icf_remove_users_of(g, l);
     rauw_with_metadata(l, v);
     if g.mssau mssau_remove_memory_access_inst(g.mssau, l);
+    gvn_report_load_elim(l);
     gvn_salvage_and_remove_instruction(g, l);
     if g.md && is_ptr_or_ptr_vector(vtype(v)) md_invalidate_cached_pointer_info(g.md, v);
     return true;

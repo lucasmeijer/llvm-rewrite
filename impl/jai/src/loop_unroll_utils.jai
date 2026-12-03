@@ -320,7 +320,7 @@ const_int_of_type_ap :: (t: Type_Id, a: APInt) -> Value_Id {
 // ---------------------------------------------------------------- fixProbContradiction
 
 fix_prob_contradiction :: (li: *Loop_Info, l: Loop_Id, ulo: Unroll_Loop_Options, original_loop_prob: Bprob, completely_unroll: bool,
-                           iter_counts: [] u32, cond_latches: [] Value_Id, cond_latch_nexts: [] Value_Id) {
+                           iter_counts: [] u32, cond_latches: [] Value_Id, cond_latch_nexts: [] Value_Id, ore := false) {
     if ulo.runtime return;
     if cond_latches.count == 0 return;
     if original_loop_prob == bprob_one() return;
@@ -391,7 +391,13 @@ fix_prob_contradiction :: (li: *Loop_Info, l: Loop_Id, ulo: Unroll_Loop_Options,
             }
             set_prob(ci, prob_compute, cond_latches, cond_latch_nexts);
             freq_compute: float64 = -1;
-            if prob_reaching_backedge * prob_compute == 1 freq_compute = 0h7FF00000_00000000;
+            if prob_reaching_backedge * prob_compute == 1 {
+                freq_compute = 0h7FF00000_00000000;
+                if ore && remarks_passed_enabled("loop-unroll") {
+                    r := rem_at_loc(.PASSED, "loop-unroll", "InfiniteFrequency", li_start_loc(li, l), li_header(li, l));
+                    rem_emit(*r);
+                }
+            }
             else freq_compute = (freq_before + freq_after * prob_compute) / (1 - prob_reaching_backedge * prob_compute);
             diff := freq_compute - freq_desired;
             if diff < 0 diff = -diff;
@@ -412,7 +418,7 @@ Exit_Info :: struct {
 }
 
 unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_in: *Dom_Tree, ac: *Assumption_Cache, t: *Tti,
-                preserve_lcssa: bool, remainder_loop: *Loop_Id, aa: bool) -> Loop_Unroll_Result {
+                preserve_lcssa: bool, remainder_loop: *Loop_Id, aa: bool, ore := false) -> Loop_Unroll_Result {
     l := l_in;
     ulo := ulo_in;
     dt := dt_in;
@@ -491,6 +497,22 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
         }
     }
 
+    // Report the unrolling decision (getLoopVectorizeKindPrefix: loops the vectorizer made)
+    if ore && remarks_passed_enabled("loop-unroll") {
+        is_body := li_get_boolean_loop_attribute(li, l, "llvm.loop.vectorize.body");
+        is_epi := li_get_boolean_loop_attribute(li, l, "llvm.loop.vectorize.epilogue");
+        kind := ifx is_body && is_epi then "vectorized epilogue " else ifx is_body then "vectorized " else ifx is_epi then "epilogue " else "";
+        r: Remark;
+        if completely_unroll {
+            r = rem_at_loc(.PASSED, "loop-unroll", "FullyUnrolled", li_start_loc(li, l), li_header(li, l));
+            rem_add(*r, tprint("completely unrolled %loop with % iterations", kind, ulo.count));
+        } else {
+            r = rem_at_loc(.PASSED, "loop-unroll", "PartialUnrolled", li_start_loc(li, l), li_header(li, l));
+            rem_add(*r, tprint("unrolled %loop by a factor of %", kind, ulo.count));
+            if ulo.runtime rem_add(*r, tprint(" with run-time trip count%", ifx ulo.unroll_remainder then " (remainder unrolled)" else ""));
+        }
+        rem_emit(*r);
+    }
     if ulo.forget_all_scev sc_forget_all_loops();
     else {
         sc_forget_topmost_loop(l);
@@ -730,7 +752,7 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
         }
     }
 
-    if prob_update_required fix_prob_contradiction(li, l, ulo, original_loop_prob, completely_unroll, iter_counts, cond_latches, cond_latch_nexts);
+    if prob_update_required fix_prob_contradiction(li, l, ulo, original_loop_prob, completely_unroll, iter_counts, cond_latches, cond_latch_nexts, ore);
 
     if use_lazy lazy_dtu_flush(*lazy);
 

@@ -90,7 +90,7 @@ lvp_try_to_build_vplan1 :: (lp: *Lv_Planner) -> *Vp_Plan {
     force := lvh_force(lp.hints) == FK_ENABLED;
     opt_for_size := !force && (lp.cm.sel == .NOT_ALLOWED_OPT_SIZE || lp.cm.sel == .NOT_ALLOWED_LOW_TRIP_LOOP);
     threshold := ifx force then lv_opts.pragma_scev_check_threshold else lv_opts.scev_check_threshold;
-    if !vp_finalize_scev_predicates(lp.pse, opt_for_size, threshold) return null;
+    if !vp_finalize_scev_predicates(lp.pse, opt_for_size, threshold, lp.li, lp.l) return null;
     vp_add_middle_check();
     if !vp_handle_early_exits(lvl.uncountable_exit, lvl, lp.pse) return null;
     pi := lvl.primary_induction;
@@ -548,7 +548,7 @@ lvp_try_to_build_vplan :: (lp: *Lv_Planner, range: *Vf_Range) -> bool {
     lvp_add_reduction_result_computation(lp, range.start);
     vp_optimize_find_iv_reductions(lp.pse, lp.l);
     lvp_optimize_induction_live_out_users(lp);
-    if !vp_handle_multi_use_reductions() return false;
+    if !vp_handle_multi_use_reductions(lp.li, lp.l) return false;
     // handleMultiUseReductions, handleMaxMinNumReductions, handleFindLastReductions
     if !vp_handle_max_min_num_reductions() return false;
     if !vp_handle_find_last_reductions() return false;
@@ -1126,6 +1126,8 @@ lvp_plan_and_vectorize :: (lp: *Lv_Planner, user_vf: Ec, user_ic: u64, max_facto
         if lv_cm_fold_tail_by_masking(lp.cm) lvl_prepare_to_fold_tail_by_masking(lp.lvl);
         max_user_vf := ifx user_vf.scalable then max_factors.scalable else max_factors.fixed;
         done := false;
+        if user_vf.n && !ec_known_le(user_vf, max_user_vf)
+            lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", "InvalidUserVF", lp.li, lp.l);
         if user_vf.n && ec_known_le(user_vf, max_user_vf) {
             lv_cm_collect_non_vectorized_and_set_widening_decisions(lp.cm, user_vf);
             if lv_opts.epilogue_force_vf.set && lv_opts.epilogue_force_vf.v > 1 && cast(u64) lv_opts.epilogue_force_vf.v < user_vf.n {
@@ -1141,6 +1143,7 @@ lvp_plan_and_vectorize :: (lp: *Lv_Planner, user_vf: Ec, user_ic: u64, max_facto
             if !done {
                 lp.vplans.count = 0;
                 lv_dbg("LV: UserVF ignored because of invalid costs.\n");
+                lv_report_info("UserVF ignored because of invalid costs.", "InvalidCost", lp.li, lp.l);
             }
         }
         if !done {
@@ -1515,7 +1518,7 @@ vp_handle_first_arg_min_or_max :: (mm_phi: Vp_Rec, fiv_phi: Vp_Rec, wide_iv: Vp_
 }
 
 // VPlanTransforms::handleMultiUseReductions
-vp_handle_multi_use_reductions :: () -> bool {
+vp_handle_multi_use_reductions :: (li: *Loop_Info, l: Loop_Id) -> bool {
     for phir: vp_block_phis(vp_entry_basic_block(vp_vector_loop_region())) {
         if vr(phir).kind != .REDUCTION_PHI || !vr(phir).has_uses_outside_chain continue;
         rk := vr(phir).rdx_kind;
@@ -1564,7 +1567,14 @@ vp_handle_multi_use_reductions :: () -> bool {
         else if rk == .UMAX valid = pred == ICMP_ULE || pred == ICMP_ULT;
         else if rk == .SMAX valid = pred == ICMP_SLE || pred == ICMP_SLT;
         else valid = pred == ICMP_SGE || pred == ICMP_SGT;
-        if !valid return false;
+        if !valid {
+            if remarks_missed_enabled("vplan") {
+                r := rem_at_loc(.MISSED, "vplan", "VectorizationMultiUseReductionPredicate", li_start_loc(li, l), li_header(li, l));
+                rem_add(*r, tprint("Multi-use reduction with predicate % incompatible with reduction kind", icmp_pred_name(pred)));
+                rem_emit(*r);
+            }
+            return false;
+        }
         fiv_select := vp_find_find_iv_select(vp_op(fiv_phi, 1));
         fiv_cmp := vp_def(vp_op(fiv_select, 0));
         fiv_rdx := vp_def(vp_op(fiv_cmp, 0));

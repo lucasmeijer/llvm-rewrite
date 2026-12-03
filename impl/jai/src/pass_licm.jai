@@ -43,6 +43,7 @@ add_licm_cl_opts :: (list: [] Cl_Opt, start: s64) {
 IID_CORO_SUSPEND :: #run iid_by_name("llvm.coro.suspend");
 
 Licm :: struct {
+    ore: bool;              // an OptimizationRemarkEmitter is passed (LICM itself, not LoopSink)
     f: Value_Id;
     l: Loop_Id;
     li: *Loop_Info;
@@ -89,6 +90,7 @@ licm_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Updat
         }
     }
     c: Licm;
+    c.ore = true;
     c.f = lar.fn; c.l = l; c.li = lar.li; c.dt = lar.dt; c.ac = lar.ac; c.mssa = lar.mssa;
     c.aar = aa_results_for(lar.fn);
     c.tti = tti_get(lar.fn);
@@ -536,7 +538,13 @@ licm_can_hoist_load :: (c: *Licm, ld: Value_Id, target_executes_once_per_loop: b
     mu := mssa_access_of(c.mssa, ld);
     assert(mu >= 0 && ma_is_use(c.mssa, mu));
     inv_group := get_metadata(ld, md_fixed("invariant.group")) != NONE;
-    return !licm_pointer_invalidated_by_loop(c, mu, ld, inv_group);
+    invalidated := licm_pointer_invalidated_by_loop(c, mu, ld, inv_group);
+    if c.ore && invalidated && licm_inv(c, op(ld, 0)) && remarks_missed_enabled("licm") {
+        r := rem_at_inst(.MISSED, "licm", "LoadWithLoopInvariantAddressInvalidated", ld);
+        rem_add(*r, "failed to move load with loop-invariant address because the loop may invalidate its value");
+        rem_emit(*r);
+    }
+    return !invalidated;
 }
 
 // canSinkOrHoistInst
@@ -730,6 +738,11 @@ licm_sink :: (c: *Licm, i: Value_Id) -> bool {
         u = ir.v_first_use[i];
     }
     if visited.count == 0 return changed;
+    if remarks_passed_enabled("licm") {
+        r := rem_at_inst(.PASSED, "licm", "InstSunk", i);
+        rem_add(*r, tprint("sinking %", rem_inst_nv(i)));
+        rem_emit(*r);
+    }
     sunk: [..] struct { exit: Value_Id; nw: Value_Id; }; sunk.allocator = temp;
     users: [..] Value_Id; users.allocator = temp;
     u = ir.v_first_use[i];
@@ -771,6 +784,11 @@ licm_move_instruction_before :: (c: *Licm, i: Value_Id, pos: Value_Id, head := f
 
 // hoist
 licm_hoist :: (c: *Licm, i: Value_Id, dest: Value_Id) {
+    if remarks_passed_enabled("licm") {
+        r := rem_at_inst(.PASSED, "licm", "Hoisted", i);
+        rem_add(*r, tprint("hoisting %", rem_inst_nv(i)));
+        rem_emit(*r);
+    }
     has_md := false;
     {
         all: [..] Kind_Md; all.allocator = temp;
@@ -798,7 +816,13 @@ licm_is_safe_to_speculatively_execute :: (i: Value_Id, ctx: Value_Id, ac: *Assum
 // isSafeToExecuteUnconditionally
 licm_is_safe_to_execute_unconditionally :: (c: *Licm, i: Value_Id, ctx: Value_Id) -> bool {
     if c.allow_speculation && licm_is_safe_to_speculatively_execute(i, ctx, c.ac, c.dt) return true;
-    return lsi_is_guaranteed_to_execute(c.safety, i, c.dt, c.l);
+    guaranteed := lsi_is_guaranteed_to_execute(c.safety, i, c.dt, c.l);
+    if !guaranteed && c.ore && inst_op(i) == .LOAD && licm_inv(c, op(i, 0)) && remarks_missed_enabled("licm") {
+        r := rem_at_inst(.MISSED, "licm", "LoadWithLoopInvariantAddressCondExecuted", i);
+        rem_add(*r, "failed to hoist load with loop-invariant address because load is conditionally executed");
+        rem_emit(*r);
+    }
+    return guaranteed;
 }
 
 // PredIteratorCache
@@ -979,6 +1003,11 @@ licm_promote_loop_accesses_to_scalars :: (c: *Licm, ptrs: [] Value_Id, exits: *[
         }
     }
     if store_safety != .SAFE && !found_load return false;
+    if remarks_passed_enabled("licm") {
+        r := rem_at_inst(.PASSED, "licm", "PromoteLoopAccessesToScalar", loop_uses[0]);
+        rem_add(*r, "Moving accesses to memory location out of the loop");
+        rem_emit(*r);
+    }
 
     // DebugLoc::getMergedLocations
     dl: Md_Id = NONE;

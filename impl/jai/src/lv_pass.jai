@@ -511,10 +511,16 @@ lv_is_scalable_vectorization_allowed :: (cm: *Lv_Cm) -> bool {
     cm.scalable_allowed_known = true;
     cm.scalable_allowed = false;
     if !lv_supports_scalable_vectors() return false;
-    if cm.hints.scalable == SK_FIXED_WIDTH_ONLY return false;   // isScalableVectorizationDisabled
+    if cm.hints.scalable == SK_FIXED_WIDTH_ONLY {   // isScalableVectorizationDisabled
+        lv_report_info("Scalable vectorization is explicitly disabled", "ScalableVectorizationDisabled", cm.li, cm.l);
+        return false;
+    }
     // TTI.isLegalToVectorizeReduction and isElementTypeLegalForScalableVector are true for X86 and NoTTI
     ok, _ := lv_get_max_vscale(cm.f);
-    if !lvl_is_safe_for_any_vector_width(cm.lvl) && !ok return false;
+    if !lvl_is_safe_for_any_vector_width(cm.lvl) && !ok {
+        lv_report_info("The target does not provide maximum vscale value for safe distance analysis.", "ScalableVFUnfeasible", cm.li, cm.l);
+        return false;
+    }
     cm.scalable_allowed = true;
     return true;
 }
@@ -523,8 +529,13 @@ lv_max_legal_scalable_vf :: (cm: *Lv_Cm, max_safe_elements: u64) -> Ec {
     if !lv_is_scalable_vectorization_allowed(cm) return ec_scalable(0);
     if lvl_is_safe_for_any_vector_width(cm.lvl) return ec_scalable(0xFFFF_FFFF);
     _, mvs := lv_get_max_vscale(cm.f);
-    return ec_scalable(max_safe_elements / mvs);
+    r := ec_scalable(max_safe_elements / mvs);
+    if r.n == 0 lv_report_info("Max legal vector width too small, scalable vectorization unfeasible.", "ScalableVFUnfeasible", cm.li, cm.l);
+    return r;
 }
+
+// ore::NV(Key, ElementCount): ElementCount::print
+lv_ec_remark_str :: (e: Ec) -> string { return ifx e.scalable then tprint("vscale x %", e.n) else tprint("%", e.n); }
 
 // VFSelectionContext::computeFeasibleMaxVF
 lv_compute_feasible_max_vf :: (cm: *Lv_Cm, max_tc: u32, user_vf: Ec, user_ic: u64, fold_tail: bool, req_epi: bool) -> Vf_Pair {
@@ -543,7 +554,20 @@ lv_compute_feasible_max_vf :: (cm: *Lv_Cm, max_tc: u32, user_vf: Ec, user_ic: u6
             if user_vf.scalable return .{ec_fixed(user_vf.n), user_vf};
             r: Vf_Pair; r.fixed = user_vf; return r;
         }
-        if !user_vf.scalable { r: Vf_Pair; r.fixed = max_safe_fixed; return r; }
+        vr :: (cm: *Lv_Cm, msg: string) {
+            if !remarks_analysis_enabled("loop-vectorize") return;
+            r := rem_at_loc(.ANALYSIS, "loop-vectorize", "VectorizationFactor", li_start_loc(cm.li, cm.l), li_header(cm.li, cm.l));
+            rem_add(*r, msg);
+            rem_emit(*r);
+        }
+        if !user_vf.scalable {
+            vr(cm, tprint("User-specified vectorization factor % is unsafe, clamping to maximum safe vectorization factor %", lv_ec_remark_str(user_vf), lv_ec_remark_str(max_safe_fixed)));
+            r: Vf_Pair; r.fixed = max_safe_fixed; return r;
+        }
+        if !lv_supports_scalable_vectors()
+            vr(cm, tprint("User-specified vectorization factor % is ignored because the target does not support scalable vectors. The compiler will pick a more suitable value.", lv_ec_remark_str(user_vf)));
+        else
+            vr(cm, tprint("User-specified vectorization factor % is unsafe. Ignoring the hint to let the compiler pick a more suitable value.", lv_ec_remark_str(user_vf)));
     }
     result: Vf_Pair = .{ec_fixed(1), ec_scalable(0)};
     mv := lv_maximized_vf_for_target(cm, max_tc, smallest, widest, max_safe_fixed, user_ic, fold_tail, req_epi);
@@ -555,9 +579,18 @@ lv_compute_feasible_max_vf :: (cm: *Lv_Cm, max_tc: u32, user_vf: Ec, user_ic: u6
 
 // VFSelectionContext::runtimeChecksRequired
 lv_runtime_checks_required :: (cm: *Lv_Cm) -> bool {
-    if lvl_needs_runtime_ptr_checks(cm.lvl) return true;
-    if !sc_union_is_always_true(cm.pse.preds) return true;
-    if cm.lvl.laa.symbolic_strides.count return true;
+    if lvl_needs_runtime_ptr_checks(cm.lvl) {
+        lv_report_failure("runtime pointer checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", "CantVersionLoopWithOptForSize", cm.li, cm.l);
+        return true;
+    }
+    if !sc_union_is_always_true(cm.pse.preds) {
+        lv_report_failure("runtime SCEV checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", "CantVersionLoopWithOptForSize", cm.li, cm.l);
+        return true;
+    }
+    if cm.lvl.laa.symbolic_strides.count {
+        lv_report_failure("runtime stride == 1 checks needed. Enable vectorization of this loop without such check by compiling with -Os/-Oz", "CantVersionLoopWithOptForSize", cm.li, cm.l);
+        return true;
+    }
     return false;
 }
 
@@ -593,7 +626,11 @@ lv_cm_mask_partial_aliasing :: (cm: *Lv_Cm) -> bool { return cm.alias_masking ==
 
 // VFSelectionContext::computeVPlanOuterloopVF: a type-based heuristic VF (no cost model for outer loops)
 lv_compute_vplan_outerloop_vf :: (cm: *Lv_Cm, user_vf: Ec) -> Vf_Pair {
-    if user_vf.scalable return vfp_none();   // X86 does not support scalable vectors
+    if user_vf.scalable {
+        if lv_supports_scalable_vectors() fatal("loop-vectorize: scalable outer-loop vectorization (-force-target-supports-scalable-vectors) is not supported yet");
+        lv_report_failure("the scalable user-specified vectorization width for outer-loop vectorization cannot be used because the target does not support scalable vectors.", "ScalableVFUnfeasible", cm.li, cm.l);
+        return vfp_none();
+    }
     vf := user_vf;
     if vf.n == 0 {
         _, widest := lv_smallest_and_widest_types(cm);
@@ -620,11 +657,16 @@ lv_cm_compute_max_vf :: (cm: *Lv_Cm, user_vf: Ec, user_ic: u64) -> Vf_Pair {
     tc := lv_small_constant_trip_count(l);
     max_tc := lv_pse_small_constant_max_trip_count(cm);
     if !max_tc && cm.sel == .ALLOWED max_tc = lv_max_tc_from_non_zero_range(cm.pse, l);
-    if ec_is_scalar(tc) return vfp_none();
+    if ec_is_scalar(tc) {
+        lv_report_failure("loop trip count is one, irrelevant for vectorization", "SingleIterationLoop", li, l);
+        return vfp_none();
+    }
     btc := sc_get_backedge_taken_count(l);
     if !sc_is_cnc(btc) && type_bits(sc_type(btc)) >= type_bits(cm.lvl.widest_ind_ty) &&
-       sc_is_known_predicate(ICMP_EQ, btc, sc_get_minus_one(sc_type(btc)))
+       sc_is_known_predicate(ICMP_EQ, btc, sc_get_minus_one(sc_type(btc))) {
+        lv_report_failure("backedge-taken count is -1, loop trip count wrapped to 0", "TripCountWrapped", li, l);
         return vfp_none();
+    }
     if cm.sel == {
         case .ALLOWED;
             return lv_compute_feasible_max_vf(cm, max_tc, user_vf, user_ic, false, lv_cm_requires_scalar_epilogue(cm, true));
@@ -660,6 +702,7 @@ lv_cm_compute_max_vf :: (cm: *Lv_Cm, user_vf: Ec, user_ic: u64) -> Vf_Pair {
                 return max_factors;
             }
         }
+        lv_report_failure("loop trip count is too low, avoiding vectorization", "LowTripCount", li, l);
         return vfp_none();
     }
     contains_scalable := max_factors.scalable.n != 0;
@@ -671,7 +714,11 @@ lv_cm_compute_max_vf :: (cm: *Lv_Cm, user_vf: Ec, user_ic: u64) -> Vf_Pair {
     }
     if cm.sel == .NOT_NEEDED_FOLD_TAIL { cm.sel = .ALLOWED; return max_factors; }
     if cm.sel == .NOT_ALLOWED_FOLD_TAIL return vfp_none();
-    if tc.n == 0 return vfp_none();
+    if tc.n == 0 {
+        lv_report_failure("unable to calculate the loop count due to complex control flow", "UnknownLoopCountComplexCFG", li, l);
+        return vfp_none();
+    }
+    lv_report_failure("cannot optimize for size and vectorize at the same time. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", "NoTailLoopWithOptForSize", li, l);
     return vfp_none();
 }
 
@@ -745,13 +792,19 @@ lv_process_loop :: (p: *Lv_Pass, l: Loop_Id) -> bool {
     lvl_init(*lvl);
     lvl.f = f; lvl.l = l; lvl.li = p.li; lvl.dt = p.dt; lvl.pse = *pse; lvl.tti = p.tti; lvl.tli = p.tli; lvl.ac = p.ac;
     lvl.db = p.db; lvl.hints = *hints; lvl.allow_runtime_scev_checks = !opt_for_size;
-    if !lvl_can_vectorize(*lvl, lv_opts.enable_vplan_native_path) return false;
+    if !lvl_can_vectorize(*lvl, lv_opts.enable_vplan_native_path) { lvh_emit_remark_with_hints(*hints); return false; }
     is_inner := li_is_innermost(p.li, l);
     // outer loops require a computable trip count
     if !is_inner && sc_is_cnc(pse_get_backedge_taken_count(*pse)) return false;
     if lvl_has_uncountable_early_exit(*lvl) {
-        if !lv_opts.enable_early_exit return false;
-        if lvl_has_uncountable_exit_with_side_effects(*lvl) && !lv_opts.enable_early_exit_with_side_effects return false;
+        if !lv_opts.enable_early_exit {
+            lv_report_failure("Auto-vectorization of loops with uncountable early exit is not enabled", "UncountableEarlyExitLoopsDisabled", p.li, l);
+            return false;
+        }
+        if lvl_has_uncountable_exit_with_side_effects(*lvl) && !lv_opts.enable_early_exit_with_side_effects {
+            lv_report_failure("Auto-vectorization of loops with uncountable early exit and side effects is not enabled", "UncountableEarlyExitSideEffectLoopsDisabled", p.li, l);
+            return false;
+        }
     }
     use_interleaved := is_inner && lv_tti_enable_interleaved_access_vectorization(p.tti);
     if lv_opts.enable_interleaved_mem_accesses.set use_interleaved = is_inner && lv_opts.enable_interleaved_mem_accesses.v != 0;
@@ -763,7 +816,10 @@ lv_process_loop :: (p: *Lv_Pass, l: Loop_Id) -> bool {
         latch := li_loop_latch(p.li, l);
         bad := iai.requires_scalar_epilogue;
         for lvl.countable_exiting_blocks if it != latch bad = true;
-        if bad return false;
+        if bad {
+            lv_report_failure("Auto-vectorization of early exit loops requiring a scalar epilogue is unsupported", "UncountableEarlyExitUnsupported", p.li, l);
+            return false;
+        }
     }
     cm: Lv_Cm;
     cm.f = f; cm.l = l; cm.li = p.li; cm.pse = *pse; cm.tti = p.tti; cm.lvl = *lvl; cm.hints = *hints; cm.ac = p.ac; cm.iai = *iai;
@@ -777,11 +833,25 @@ lv_process_loop :: (p: *Lv_Pass, l: Loop_Id) -> bool {
         if lvh_force(*hints) != FK_ENABLED && cm.sel != .NOT_NEEDED_FOLD_TAIL cm.sel = .NOT_ALLOWED_LOW_TRIP_LOOP;
     }
     cm.sel_local = cm.sel;
-    if fn_has_fn_attr(f, .NoImplicitFloat) return false;
+    if fn_has_fn_attr(f, .NoImplicitFloat) {
+        lv_report_failure("loop not vectorized due to NoImplicitFloat attribute", "NoImplicitFloat", p.li, l);
+        lvh_emit_remark_with_hints(*hints);
+        return false;
+    }
     // TTI.isFPVectorizationPotentiallyUnsafe() is false for X86 and NoTTI
     allow_ordered := ifx lv_opts.force_ordered_reductions.set then lv_opts.force_ordered_reductions.v != 0 else false;
-    if !lvl_can_vectorize_fp_math(*lvl, allow_ordered) return false;
-    // getEpilogueTailLowering only produces a remark here
+    if !lvl_can_vectorize_fp_math(*lvl, allow_ordered) {
+        if remarks_analysis_enabled("loop-vectorize") {
+            // OptimizationRemarkAnalysisFPCommute at the exact-FP-math instruction
+            x := lvl.exact_fp_inst;
+            r := rem_at_loc(.ANALYSIS_FP_COMMUTE, "loop-vectorize", "CantReorderFPOps", get_metadata(x, 0), inst_block(x));
+            rem_add(*r, "loop not vectorized: cannot prove it is safe to reorder floating-point operations");
+            rem_emit(*r);
+        }
+        lvh_emit_remark_with_hints(*hints);
+        return false;
+    }
+    lv_epilogue_tail_lowering_remarks(*cm, p.li, l);
     user_vf := Ec.{lvh_width(*hints), lvh_width_scalable(*hints)};
     user_ic := lvh_interleave(*hints);
     if !is_inner user_ic = 0;   // outer loops: no LoopAccessInfo and no interleaving
@@ -793,6 +863,7 @@ lv_process_loop :: (p: *Lv_Pass, l: Loop_Id) -> bool {
     max_factors := lv_cm_compute_max_vf(*cm, user_vf, user_ic);
     if !vfp_ok(max_factors) {
         // no VPlan: computeBestVF gives VF 1 without a plan, so neither vectorization nor interleaving happens
+        lv_emit_decision_remarks(p.li, l, *hints, false, false, user_ic, 1, false);
         return false;
     }
     max_user_vf := ifx user_vf.scalable then max_factors.scalable else max_factors.fixed;
@@ -802,14 +873,76 @@ lv_process_loop :: (p: *Lv_Pass, l: Loop_Id) -> bool {
     // interleaved and building the plan would not change the IR.
     only_scalar := !((user_vf.n && ec_known_le(user_vf, max_user_vf) && !ec_is_scalar(user_vf)) || ec_is_vector(max_factors.fixed) || ec_is_vector(max_factors.scalable));
     if only_scalar && user_ic <= 1 && !(lv_opts.force_target_max_scalar_interleave.set && lv_opts.force_target_max_scalar_interleave.v > 1) &&
-       lv_tti_max_interleave_factor(p.tti, ec_fixed(1), false) <= 1
+       lv_tti_max_interleave_factor(p.tti, ec_fixed(1), false) <= 1 {
+        // a scalar plan with IC 1
+        if user_vf.n && !ec_known_le(user_vf, max_user_vf)
+            lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", "InvalidUserVF", p.li, l);
+        lv_emit_decision_remarks(p.li, l, *hints, false, true, user_ic, 1, false);
         return false;
+    }
     lp: Lv_Planner;
     lp.p = p; lp.l = l; lp.li = p.li; lp.lvl = *lvl; lp.cm = *cm; lp.hints = *hints; lp.pse = *pse;
     lp.vplans.allocator = temp; lp.in_loop_reductions.allocator = temp; lp.profitable_vfs.allocator = temp;
     lvp_collect_in_loop_reductions(*lp);
     cm.has_in_loop_reductions = lp.in_loop_reductions.count > 0;
     return lvp_plan_and_vectorize(*lp, user_vf, user_ic, max_factors);
+}
+
+// The diagnostics of processLoop after computeBestVF when the loop is neither vectorized nor interleaved
+// (VecDiagMsg / IntDiagMsg, both as missed remarks). Returns whether the loop is still interleaved.
+lv_emit_decision_remarks :: (li: *Loop_Info, l: Loop_Id, hints: *Lv_Hints, vectorize_loop: bool, has_plan: bool, user_ic: u64, ic: u64,
+                             histograms: bool, partial_alias := false, ee_side_effects := false, report := true) -> bool {
+    vec_name := ""; vec_msg := "";
+    if !vectorize_loop { vec_name = "VectorizationNotBeneficial"; vec_msg = "the cost-model indicates that vectorization is not beneficial"; }
+    int_name := ""; int_msg := "";
+    interleave := true;
+    if user_ic == 1 && lvh_interleave(hints) > 1 {
+        int_name = "InterleavingUnsafe"; int_msg = "Ignoring user-specified interleave count due to possibly unsafe dependencies in the loop."; interleave = false;
+    } else if !has_plan && user_ic > 1 {
+        int_name = "InterleavingAvoided"; int_msg = "Ignoring UserIC, because interleaving was avoided up front"; interleave = false;
+    } else if ic == 1 && user_ic <= 1 {
+        int_name = "InterleavingNotBeneficial"; int_msg = "the cost-model indicates that interleaving is not beneficial"; interleave = false;
+        if user_ic == 1 { int_name = "InterleavingNotBeneficialAndDisabled"; int_msg = tprint("% and is explicitly disabled or interleave count is set to 1", int_msg); }
+    } else if ic > 1 && user_ic == 1 {
+        int_name = "InterleavingBeneficialButDisabled"; int_msg = "the cost-model indicates that interleaving is beneficial but is explicitly disabled or interleave count is set to 1"; interleave = false;
+    }
+    if !vectorize_loop && interleave && histograms {
+        int_name = "HistogramPreventsScalarInterleaving"; int_msg = "Unable to interleave without vectorization due to constraints on the order of histogram operations"; interleave = false;
+    }
+    if partial_alias { int_name = "PartialAliasingVectorization"; int_msg = "Unable to interleave due to partial aliasing vectorization."; interleave = false; }
+    if interleave && ee_side_effects { int_name = "EEWithSideEffectsPreventsInterleaving"; int_msg = "Unable to interleave due to early exit with side effects."; interleave = false; }
+    if !report return interleave;
+    dl := li_start_loc(li, l);
+    hdr := li_header(li, l);
+    emit :: (kind: Remark_Kind, name: string, msg: string, dl: Md_Id, hdr: Value_Id) {
+        if kind == .MISSED && !remarks_missed_enabled("loop-vectorize") return;
+        if kind == .ANALYSIS && !remarks_analysis_enabled("loop-vectorize") return;
+        r := rem_at_loc(kind, "loop-vectorize", name, dl, hdr);
+        rem_add(*r, msg);
+        rem_emit(*r);
+    }
+    if !vectorize_loop && !interleave {
+        emit(.MISSED, vec_name, vec_msg, dl, hdr);
+        emit(.MISSED, int_name, int_msg, dl, hdr);
+    } else if !vectorize_loop && interleave {
+        emit(.ANALYSIS, vec_name, vec_msg, dl, hdr);
+    } else if vectorize_loop && !interleave {
+        emit(.ANALYSIS, int_name, int_msg, dl, hdr);
+    }
+    return interleave;
+}
+
+// getEpilogueTailLowering's remarks (the status itself is lv_get_epilogue_lowering)
+lv_epilogue_tail_lowering_remarks :: (cm: *Lv_Cm, li: *Loop_Info, l: Loop_Id) {
+    if !remarks_analysis_enabled("loop-vectorize") return;
+    if !lv_opts.epilogue_tail_folding_policy.set || lv_opts.epilogue_tail_folding_policy.v != 1 return;   // prefer-fold-tail
+    if !lv_opts.enable_epilogue_vectorization {
+        lv_report_info("Options conflict, epilogue vectorization is disallowed while epilogue tail-folding allowed!\n", "UnsupportedEpilogueTailFoldingPolicy", li, l);
+        return;
+    }
+    if lv_cm_requires_scalar_epilogue(cm, true) return;
+    if cm.sel != .ALLOWED return;   // !isEpilogueAllowed
+    lv_report_info("The epilogue-tail-folding policy prefer-fold-tail is not supported yet, fall back to a normal epilogue", "UnsupportedEpilogueTailFoldingPolicy", li, l);
 }
 
 // LoopVectorizePass::run + runImpl

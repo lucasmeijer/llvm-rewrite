@@ -1131,13 +1131,14 @@ Laa :: struct {
     has_complete_ptr_rt_checking: bool;
     report: string;                     // the remark message ("" = none)
     has_report: bool;
+    report_inst: Value_Id = NONE;       // recordAnalysis(Name, I): the remark's location / code region instruction
     num_loads: u32;
     num_stores: u32;
     stores_to_invariant_addresses: [..] Value_Id;
     has_store_store_dep_inv: bool;      // HasStoreStoreDependenceInvolvingLoopInvariantAddress
     has_load_store_dep_inv: bool;       // HasLoadStoreDependenceInvolvingLoopInvariantAddress
 }
-laa_record_analysis :: (a: *Laa, msg: string) { a.has_report = true; a.report = msg; }
+laa_record_analysis :: (a: *Laa, msg: string, i: Value_Id = NONE) { a.has_report = true; a.report = msg; a.report_inst = i; }
 
 // LoopAccessInfo::isInvariant
 laa_is_invariant :: (a: *Laa, v: Value_Id) -> bool {
@@ -1285,8 +1286,8 @@ laa_analyze_loop :: (a: *Laa) -> bool {
                 for k: 0..cast(s64) call_num_args(i) - 1 if type_kind(vtype(call_arg(i, cast(u32) k))) == .PTR has_ptr_args = true;
                 if !has_ptr_args && call_has_vector_variants(i) continue;
             }
-            if inst_op(i) != .LOAD { laa_record_analysis(a, "instruction cannot be vectorized"); has_complex = true; continue; }
-            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "read with atomic ordering or volatile read"); has_complex = true; continue; }
+            if inst_op(i) != .LOAD { laa_record_analysis(a, "instruction cannot be vectorized", i); has_complex = true; continue; }
+            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "read with atomic ordering or volatile read", i); has_complex = true; continue; }
             a.num_loads += 1;
             array_add(*loads, i);
             mdc_add_access(*a.dc, a.li, i);
@@ -1294,8 +1295,8 @@ laa_analyze_loop :: (a: *Laa) -> bool {
             continue;
         }
         if may_write_to_memory(i) {
-            if inst_op(i) != .STORE { laa_record_analysis(a, "instruction cannot be vectorized"); has_complex = true; continue; }
-            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "write with atomic ordering or volatile write"); has_complex = true; continue; }
+            if inst_op(i) != .STORE { laa_record_analysis(a, "instruction cannot be vectorized", i); has_complex = true; continue; }
+            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "write with atomic ordering or volatile write", i); has_complex = true; continue; }
             a.num_stores += 1;
             array_add(*stores, i);
             mdc_add_access(*a.dc, a.li, i);
@@ -1353,7 +1354,7 @@ laa_analyze_loop :: (a: *Laa) -> bool {
     aacc_build_dependence_sets(*acc);
     ok, unc := aacc_can_check_ptr_at_rt(*acc, *a.rt, *a.symbolic_strides, a.allow_partial, *a.dc);
     a.has_complete_ptr_rt_checking = ok;
-    if !ok { laa_record_analysis(a, "cannot identify array bounds"); return false; }
+    if !ok { laa_record_analysis(a, "cannot identify array bounds", ifx unc != NONE && is_inst(unc) then unc else NONE); return false; }
     deps_safe := true;
     if acc.check_deps.count != 0 {
         deps_safe = mdc_are_deps_safe(*a.dc, a.li, *dep_cands, acc.check_deps);
@@ -1362,7 +1363,7 @@ laa_analyze_loop :: (a: *Laa) -> bool {
             a.rt.need = true;
             ok2, unc2 := aacc_can_check_ptr_at_rt(*acc, *a.rt, *a.symbolic_strides, a.allow_partial, *a.dc);
             a.has_complete_ptr_rt_checking = ok2;
-            if !ok2 { laa_record_analysis(a, "cannot check memory dependencies at runtime"); return false; }
+            if !ok2 { laa_record_analysis(a, "cannot check memory dependencies at runtime", ifx unc2 != NONE && is_inst(unc2) then unc2 else NONE); return false; }
             acc.check_deps.count = 0;          // resetDepChecks
             a.dc.dependences.count = 0;
             deps_safe = true;
@@ -1408,7 +1409,7 @@ laa_emit_unsafe_dependence_remark :: (a: *Laa) {
     pd := load_store_pointer_operand(src);
     if pd != NONE && is_inst(pd) loc = get_metadata(pd, 0);
     if loc != NONE { append(*sb, " Memory location is the same as accessed at "); append(*sb, diloc_remark_string(loc)); }
-    laa_record_analysis(a, builder_to_string(*sb));
+    laa_record_analysis(a, builder_to_string(*sb), a.dc.inst_map[dep.destination]);
 }
 // DebugLoc as printed by ore::NV("Location", DL): "<file>:<line>:<col>"
 diloc_remark_string :: (loc: Md_Id) -> string {

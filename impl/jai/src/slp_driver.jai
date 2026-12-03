@@ -169,6 +169,7 @@ slp_vectorize_store_chain :: (chain: [] Value_Id, idx: s64, min_vf: u64) -> (boo
     cost := slp_get_tree_cost(tree_cost);
     #if DEBUG_SLP print("SLP: Found cost = % for VF=%\n", cost_to_string(cost), vf);
     if cost < -slp_cl.threshold {
+        if slp_rem(.PASSED) slp_remark(.PASSED, "StoresVectorized", chain[0], tprint("Stores SLP vectorized with cost % and with tree size %", cost_to_string(cost), slp.entries.count));
         slp_vectorize_tree();
         return true, true, size;
     }
@@ -791,7 +792,10 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
     i0 := s.main;
     for v: vl {
         if is_inst(v) && (inst_op(v) == .INSERTELEMENT || inst_op(v) == .INSERTVALUE) continue;
-        if !slp_is_valid_element_type(vtype(v)) return false;
+        if !slp_is_valid_element_type(vtype(v)) {
+            if slp_rem(.MISSED) slp_remark(.MISSED, "UnsupportedType", i0, tprint("Cannot SLP vectorize list: type % is unsupported by vectorizer", type_to_string(vtype(v))));
+            return false;
+        }
     }
     sty := slp_get_value_type(vl[0], true);
     sz := slp_get_vector_element_size(i0);
@@ -799,9 +803,14 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
     max_vf := max(slp_floor_full_vector_number_of_elements(slp.tti, sty, cast(u64) vl.count), min_vf);
     max_vf = min(slp_get_maximum_vf(sz, is_opcode(s)), max_vf);
     if limit_to_register_vf && sz != 0 max_vf = min(max_vf, max(min_vf, slp.max_vec_reg_size / sz));
-    if max_vf < 2 return false;
+    if max_vf < 2 {
+        if slp_rem(.MISSED) slp_remark(.MISSED, "SmallVF", i0, "Cannot SLP vectorize list: vectorization factor less than 2 is not supported");
+        return false;
+    }
     #if DEBUG_SLP print("DBG try list n=% sz=% minvf=% maxvf=% maxvfonly=% limit=%\n", vl.count, sz, min_vf, max_vf, max_vf_only, limit_to_register_vf);
     changed := false;
+    candidate_found := false;
+    min_cost: Cost = slp_cl.threshold;
     next_inst: u64 = 0; max_inst := cast(u64) vl.count;
     vf := max_vf;
     // one buffer for every attempt's operand list (a NewArray per attempt grew temp storage by ~60 MB on
@@ -844,8 +853,11 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
             tree_cost := slp_calculate_tree_cost_and_trim_non_profitable();
             slp_build_external_uses();
             cost := slp_get_tree_cost(tree_cost);
+            candidate_found = true;
+            if cost < min_cost min_cost = cost;
             #if DEBUG_SLP print("SLP: Found cost = % for VF=%\n", cost_to_string(cost), actual_vf);
             if cost < -slp_cl.threshold {
+                if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedList", ops[0], tprint("SLP vectorized with cost % and with tree size %", cost_to_string(cost), slp.entries.count));
                 slp_vectorize_tree();
                 i += vf - 1;
                 next_inst = i + 1;
@@ -853,7 +865,19 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
             }
         }
     }
+    if !changed && candidate_found {
+        if slp_rem(.MISSED) slp_remark(.MISSED, "NotBeneficial", i0, tprint("List vectorization was possible but not beneficial with cost % >= %", cost_to_string(min_cost), -slp_cl.threshold));
+    } else if !changed {
+        if slp_rem(.MISSED) slp_remark(.MISSED, "NotPossible", i0, "Cannot SLP vectorize list: vectorization was impossible with available vectorization factors");
+    }
     return changed;
+}
+// R.getORE()->emit(OptimizationRemark*(SV_NAME, Name, I) << Msg)
+slp_rem :: inline (kind: Remark_Kind) -> bool { return remarks_enabled() && remarks_kind_enabled(kind, "slp-vectorizer"); }
+slp_remark :: (kind: Remark_Kind, name: string, i: Value_Id, msg: string) {
+    r := rem_at_inst(kind, "slp-vectorizer", name, i);
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
 
 // ---------------------------------------------------------------- roots, reductions
@@ -1142,7 +1166,10 @@ slp_vectorize_insert_value_inst :: (ivi: Value_Id, bb: Value_Id, max_vf_only: bo
     if slp_can_map_to_vector(vtype(ivi)) == 0 return false;
     ok, opds, insts := slp_find_build_aggregate(ivi);
     if !ok return false;
-    if max_vf_only && opds.count == 2 return false;
+    if max_vf_only && opds.count == 2 {
+        if slp_rem(.MISSED) slp_remark(.MISSED, "NotPossible", ivi, "Cannot SLP vectorize list: only 2 elements of buildvalue, trying reduction first.");
+        return false;
+    }
     bv := vtype(insts[0]);
     ct := slp_contained_types(bv);
     same := true;
@@ -1161,7 +1188,10 @@ slp_vectorize_insert_element_inst :: (iei: Value_Id, bb: Value_Id, max_vf_only: 
         fixed := slp_is_fixed_vector_shuffle(opds, slp.ac);
         if fixed return false;
     }
-    if max_vf_only && insts.count == 2 return false;
+    if max_vf_only && insts.count == 2 {
+        if slp_rem(.MISSED) slp_remark(.MISSED, "NotPossible", iei, "Cannot SLP vectorize list: only 2 elements of buildvector, trying reduction first.");
+        return false;
+    }
     return slp_try_to_vectorize_list(insts, max_vf_only);
 }
 // vectorizeInserts(Instructions, BB, R, FMACandidates)

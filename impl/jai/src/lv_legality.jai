@@ -1,7 +1,7 @@
 // LoopVectorizationLegality, LoopVectorizeHints, LoopVectorizationRequirements.
 // Ported from llvm/lib/Transforms/Vectorize/LoopVectorizationLegality.cpp and
 // llvm/include/llvm/Transforms/Vectorize/LoopVectorizationLegality.h (LLVM 23.1.5).
-// Remarks are not emitted (no -pass-remarks support); reportVectorizationFailure is a plain `return false`.
+// reportVectorizationFailure / reportVectorizationInfo are lv_report_failure / lv_report_info (opt_remarks.jai).
 //
 // Not ported (fail loudly when reached): outer-loop legality (VPlan-native path), uncountable early-exit loops
 // (isVectorizableEarlyExitLoop needs isReadOnlyLoop), histograms (only with -enable-histogram-loop-vectorization),
@@ -110,10 +110,53 @@ lvh_is_potentially_unsafe :: (h: *Lv_Hints) -> bool { return lvh_force(h) != FK_
 lvh_is_scalable_disabled :: (h: *Lv_Hints) -> bool { return h.scalable == SK_FIXED_WIDTH_ONLY; }
 // LoopVectorizeHints::allowVectorization
 lvh_allow_vectorization :: (h: *Lv_Hints, vectorize_only_when_forced: bool) -> bool {
-    if lvh_force(h) == FK_DISABLED return false;
-    if vectorize_only_when_forced && lvh_force(h) != FK_ENABLED return false;
-    if h.is_vectorized == 1 return false;
+    // reportDisallowedVectorization
+    disallowed :: (h: *Lv_Hints, name: string, msg: string) {
+        if !remarks_missed_enabled("loop-vectorize") return;
+        r := rem_at_loc(.MISSED, "loop-vectorize", name, li_start_loc(h.li, h.l), li_header(h.li, h.l));
+        rem_add(*r, "loop not vectorized: ");
+        rem_add(*r, msg);
+        rem_emit(*r);
+    }
+    if lvh_force(h) == FK_DISABLED {
+        if h.force == FK_DISABLED disallowed(h, "MissedExplicitlyDisabled", "vectorization is explicitly disabled");
+        else disallowed(h, "MissedTransformsDisabled", "loop transformations are disabled");
+        return false;
+    }
+    if vectorize_only_when_forced && lvh_force(h) != FK_ENABLED {
+        disallowed(h, "MissedForceOnly", "only vectorizing loops that explicitly request it");
+        return false;
+    }
+    if h.is_vectorized == 1 {
+        if remarks_analysis_enabled("loop-vectorize") {
+            r := rem_at_loc(.ANALYSIS, "loop-vectorize", "AllDisabled", li_start_loc(h.li, h.l), li_header(h.li, h.l));
+            rem_add(*r, "loop not vectorized: vectorization and interleaving are explicitly disabled, or the loop has already been vectorized");
+            rem_emit(*r);
+        }
+        return false;
+    }
     return true;
+}
+// LoopVectorizeHints::emitRemarkWithHints
+lvh_emit_remark_with_hints :: (h: *Lv_Hints) {
+    if !remarks_missed_enabled("loop-vectorize") return;
+    dl := li_start_loc(h.li, h.l);
+    hdr := li_header(h.li, h.l);
+    if h.force == FK_DISABLED {
+        r := rem_at_loc(.MISSED, "loop-vectorize", "MissedExplicitlyDisabled", dl, hdr);
+        rem_add(*r, "loop not vectorized: vectorization is explicitly disabled");
+        rem_emit(*r);
+        return;
+    }
+    r := rem_at_loc(.MISSED, "loop-vectorize", "MissedDetails", dl, hdr);
+    rem_add(*r, "loop not vectorized");
+    if h.force == FK_ENABLED {
+        rem_add(*r, " (Force=true");
+        if h.width != 0 rem_add(*r, tprint(", Vector Width=%", ifx lvh_width_scalable(h) then tprint("vscale x %", h.width) else tprint("%", h.width)));
+        if lvh_interleave(h) != 0 rem_add(*r, tprint(", Interleave Count=%", lvh_interleave(h)));
+        rem_add(*r, ")");
+    }
+    rem_emit(*r);
 }
 // LoopVectorizeHints::allowReordering
 lvh_allow_reordering :: (h: *Lv_Hints) -> bool {
@@ -271,11 +314,20 @@ lvl_can_vectorize_outer_loop :: (v: *Lvl) -> bool {
     result := true;
     for bb: li_blocks(li, l) {
         t := block_terminator(bb);
-        if inst_op(t) != .BR && inst_op(t) != .CONDBR { if !extra return false; result = false; }
+        if inst_op(t) != .BR && inst_op(t) != .CONDBR {
+            lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", li, l);
+            if !extra return false; result = false;
+        }
         if inst_op(t) == .CONDBR && !li_is_loop_invariant(li, l, op(t, 0)) &&
-           !li_is_loop_header(li, get_successor(t, 0)) && !li_is_loop_header(li, get_successor(t, 1)) { if !extra return false; result = false; }
+           !li_is_loop_header(li, get_successor(t, 0)) && !li_is_loop_header(li, get_successor(t, 1)) {
+            lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", li, l);
+            if !extra return false; result = false;
+        }
     }
-    if !lv_is_uniform_loop_nest(li, l, l) { if !extra return false; result = false; }
+    if !lv_is_uniform_loop_nest(li, l, l) {
+        lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", li, l);
+        if !extra return false; result = false;
+    }
     // setupOuterLoopInductions: every header phi must be an integer induction
     header := li_header(li, l);
     ok := true;
@@ -286,7 +338,10 @@ lvl_can_vectorize_outer_loop :: (v: *Lvl) -> bool {
         ok = false;
         break;
     }
-    if !ok { if !extra return false; result = false; }
+    if !ok {
+        lv_report_failure("Unsupported outer loop Phi(s)", "UnsupportedPhi", li, l);
+        if !extra return false; result = false;
+    }
     return result;
 }
 
@@ -327,9 +382,15 @@ lvl_can_vectorize_instr :: (v: *Lvl, i: Value_Id) -> bool {
     header := li_header(v.li, v.l);
     if inst_op(i) == .PHI {
         ty := vtype(i);
-        if type_kind(ty) != .INT && !is_fp_type(ty) && type_kind(ty) != .PTR return false;
+        if type_kind(ty) != .INT && !is_fp_type(ty) && type_kind(ty) != .PTR {
+            lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", v.li, v.l);
+            return false;
+        }
         if bb != header return true;
-        if phi_num_incoming(i) != 2 return false;
+        if phi_num_incoming(i) != 2 {
+            lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", v.li, v.l, i);
+            return false;
+        }
         rd: Rdx_Desc;
         if rdx_is_reduction_phi(i, v.li, v.l, *rd, v.db, v.ac, v.dt, true) {
             lvl_add_exact_fp(v, rd.exact_fp);
@@ -356,16 +417,31 @@ lvl_can_vectorize_instr :: (v: *Lvl, i: Value_Id) -> bool {
             lvl_add_induction_phi(v, i, id2);
             return true;
         }
+        lv_report_failure("value that could not be identified as reduction is used outside the loop", "NonReductionValueUsedOutsideLoop", v.li, v.l, i);
         return false;
     }
     is_call := inst_op(i) == .CALL;
     if is_call {
         f := call_called_function(i);
-        if get_vector_intrinsic_id_for_call(i) == NOT_INTRINSIC && !(f != NONE && (call_has_vector_variants(i) || lv_is_tli_scalarize(i))) return false;
+        if get_vector_intrinsic_id_for_call(i) == NOT_INTRINSIC && !(f != NONE && (call_has_vector_variants(i) || lv_is_tli_scalarize(i))) {
+            if remarks_analysis_enabled("loop-vectorize") {
+                is_math_lib_call := false;
+                if f != NONE && is_fp_type(vtype(i)) {
+                    found, lf := tli_lookup_name(vname(f));
+                    is_math_lib_call = found && tli_has_optimized_code_gen(v.tli, lf);
+                }
+                if is_math_lib_call lv_report_failure("library call cannot be vectorized. Try compiling with -fno-math-errno, -ffast-math, or similar flags", "CantVectorizeLibcall", v.li, v.l, i);
+                else lv_report_failure("call instruction cannot be vectorized", "CantVectorizeLibcall", v.li, v.l, i);
+            }
+            return false;
+        }
         id := get_vector_intrinsic_id_for_call(i);
         for k: 0..cast(s64) call_num_args(i) - 1 {
             if vu_is_vector_intrinsic_with_scalar_op_at_arg(id, cast(u32) k) {
-                if !sc_is_loop_invariant(pse_get_scev(v.pse, op(i, cast(u32) k)), v.l) return false;
+                if !sc_is_loop_invariant(pse_get_scev(v.pse, op(i, cast(u32) k)), v.l) {
+                    lv_report_failure("intrinsic instruction cannot be vectorized", "CantVectorizeIntrinsic", v.li, v.l, i);
+                    return false;
+                }
             }
         }
     }
@@ -379,16 +455,28 @@ lvl_can_vectorize_instr :: (v: *Lvl, i: Value_Id) -> bool {
         return true;
     }
     o := inst_op(i);
-    if !can_widen_ty(i) || (is_cast_op(o) && !vector_type_is_valid_element_type(vtype(op(i, 0)))) || o == .EXTRACTELEMENT return false;
+    if !can_widen_ty(i) || (is_cast_op(o) && !vector_type_is_valid_element_type(vtype(op(i, 0)))) || o == .EXTRACTELEMENT {
+        lv_report_failure("instruction return type cannot be vectorized", "CantVectorizeInstructionReturnType", v.li, v.l, i);
+        return false;
+    }
     if o == .STORE {
         t := vtype(op(i, 0));
-        if !vector_type_is_valid_element_type(t) return false;
+        if !vector_type_is_valid_element_type(t) {
+            lv_report_failure("Store instruction cannot be vectorized", "CantVectorizeStore", v.li, v.l, i);
+            return false;
+        }
         if get_metadata(i, md_fixed("nontemporal")) != NONE {
-            if !lv_tti_is_legal_nt(v.tti, type_vector(2, t, false), inst(i).align, true) return false;
+            if !lv_tti_is_legal_nt(v.tti, type_vector(2, t, false), inst(i).align, true) {
+                lv_report_failure("nontemporal store instruction cannot be vectorized", "CantVectorizeNontemporalStore", v.li, v.l, i);
+                return false;
+            }
         }
     } else if o == .LOAD {
         if get_metadata(i, md_fixed("nontemporal")) != NONE {
-            if !lv_tti_is_legal_nt(v.tti, type_vector(2, vtype(i), false), inst(i).align, false) return false;
+            if !lv_tti_is_legal_nt(v.tti, type_vector(2, vtype(i), false), inst(i).align, false) {
+                lv_report_failure("nontemporal load instruction cannot be vectorized", "CantVectorizeNontemporalLoad", v.li, v.l, i);
+                return false;
+            }
         }
     } else if is_fp_type(vtype(i)) && (is_call || is_binary_op(o)) && !ivd_is_fast(i) {
         v.hints.potentially_unsafe = true;
@@ -412,8 +500,14 @@ lvl_can_vectorize_instrs :: (v: *Lvl) -> bool {
         if !extra && !result return false;
     }
     if v.primary_induction == NONE {
-        if v.inductions.count == 0 return false;
-        if v.widest_ind_ty == NONE return false;
+        if v.inductions.count == 0 {
+            lv_report_failure("loop induction variable could not be identified", "NoInductionVariable", v.li, v.l);
+            return false;
+        }
+        if v.widest_ind_ty == NONE {
+            lv_report_failure("integer loop induction variable could not be identified", "NoIntegerInductionVariable", v.li, v.l);
+            return false;
+        }
     }
     if v.primary_induction != NONE && v.widest_ind_ty != vtype(v.primary_induction) v.primary_induction = NONE;
     return result;
@@ -489,17 +583,36 @@ lvl_is_invariant_address_of_reduction :: (v: *Lvl, x: Value_Id) -> bool {
 lvl_can_vectorize_memory :: (v: *Lvl) -> bool {
     v.laa = laa_cached_info(v.f, v.l, v.li, v.dt, v.ac, false);
     a := v.laa;
+    if a.has_report && remarks_analysis_enabled("loop-vectorize") {
+        // OptimizationRemarkAnalysis(LV_NAME, "loop not vectorized: ", *LAR): LAA's location and code region
+        r := lv_analysis_remark("", v.li, v.l, a.report_inst);
+        rem_add(*r, "loop not vectorized: ");
+        rem_add(*r, a.report);
+        rem_emit(*r);
+    }
     if !a.can_vec_mem {
-        if lvl_has_uncountable_exit_with_side_effects(v) return false;
+        if lvl_has_uncountable_exit_with_side_effects(v) {
+            lv_report_failure("Cannot vectorize unsafe dependencies in uncountable exit loop with side effects", "CantVectorizeUnsafeDependencyForEELoopWithSideEffects", v.li, v.l);
+            return false;
+        }
         return lvl_can_vectorize_indirect_unsafe_dependences(v);
     }
-    if a.has_load_store_dep_inv return false;
+    if a.has_load_store_dep_inv {
+        lv_report_failure("write to a loop invariant address could not be vectorized", "CantVectorizeStoreToLoopInvariantAddress", v.li, v.l);
+        return false;
+    }
     if a.stores_to_invariant_addresses.count {
         for si: a.stores_to_invariant_addresses {
             if !lvl_is_invariant_store_of_reduction(v, si) continue;
-            if lvl_block_needs_predication(v, inst_block(si)) return false;
+            if lvl_block_needs_predication(v, inst_block(si)) {
+                lv_report_failure("write of conditional recurring variant value to a loop invariant address could not be vectorized", "CantVectorizeStoreToLoopInvariantAddress", v.li, v.l);
+                return false;
+            }
             p := op(si, 1);
-            if is_inst(p) && li_contains_inst(v.li, v.l, p) return false;
+            if is_inst(p) && li_contains_inst(v.li, v.l, p) {
+                lv_report_failure("write to a loop invariant address could not be vectorized", "CantVectorizeStoreToLoopInvariantAddress", v.li, v.l);
+                return false;
+            }
         }
         if a.has_store_store_dep_inv {
             unhandled: [..] Value_Id; unhandled.allocator = temp;
@@ -515,7 +628,10 @@ lvl_can_vectorize_memory :: (v: *Lvl) -> bool {
                 }
                 array_add(*unhandled, si);
             }
-            if unhandled.count return false;
+            if unhandled.count {
+                lv_report_failure("write to a loop invariant address could not be vectorized", "CantVectorizeStoreToLoopInvariantAddress", v.li, v.l);
+                return false;
+            }
         }
     }
     pse_add_predicates(v.pse, a.pse.preds);
@@ -557,7 +673,10 @@ lvl_block_can_be_predicated :: (v: *Lvl, bb: Value_Id, safe_ptrs: *Iset, masked:
 
 // LoopVectorizationLegality::canVectorizeWithIfConvert
 lvl_can_vectorize_with_if_convert :: (v: *Lvl) -> bool {
-    if !lvl_opts.enable_if_conversion return false;
+    if !lvl_opts.enable_if_conversion {
+        lv_report_failure("If-conversion is disabled", "IfConversionDisabled", v.li, v.l);
+        return false;
+    }
     safe := iset_new();
     for bb: li_blocks(v.li, v.l) {
         if !lvl_block_needs_predication(v, bb) {
@@ -573,9 +692,18 @@ lvl_can_vectorize_with_if_convert :: (v: *Lvl) -> bool {
     for bb: li_blocks(v.li, v.l) {
         t := block_terminator(bb);
         if inst_op(t) == .SWITCH {
-            if li_is_loop_exiting(v.li, v.l, bb) return false;
-        } else if inst_op(t) != .BR && inst_op(t) != .CONDBR return false;
-        if lvl_block_needs_predication(v, bb) && !lvl_block_can_be_predicated(v, bb, *safe, *v.conditionally_executed_ops) return false;
+            if li_is_loop_exiting(v.li, v.l, bb) {
+                lv_report_failure("Loop contains an unsupported switch", "LoopContainsUnsupportedSwitch", v.li, v.l, t);
+                return false;
+            }
+        } else if inst_op(t) != .BR && inst_op(t) != .CONDBR {
+            lv_report_failure("Loop contains an unsupported terminator", "LoopContainsUnsupportedTerminator", v.li, v.l, t);
+            return false;
+        }
+        if lvl_block_needs_predication(v, bb) && !lvl_block_can_be_predicated(v, bb, *safe, *v.conditionally_executed_ops) {
+            lv_report_failure("Control flow cannot be substituted for a select", "NoCFGForSelect", v.li, v.l, block_terminator(bb));
+            return false;
+        }
     }
     return true;
 }
@@ -699,12 +827,12 @@ lvl_can_vectorize_loop_cfg :: (v: *Lvl, lp: Loop_Id) -> bool {
     // the Result / DoExtraAnalysis pattern: with remarks enabled every check runs
     extra := lv_do_extra_analysis();
     result := true;
-    if li_loop_preheader(v.li, lp) == NONE { if !extra return false; result = false; }
-    if li_num_back_edges(v.li, lp) != 1 { if !extra return false; result = false; }
+    if li_loop_preheader(v.li, lp) == NONE { lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", v.li, v.l); if !extra return false; result = false; }
+    if li_num_back_edges(v.li, lp) != 1 { lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", v.li, v.l); if !extra return false; result = false; }
     latch := li_loop_latch(v.li, lp);
     if latch != NONE {
         t := block_terminator(latch);
-        if inst_op(t) != .BR && inst_op(t) != .CONDBR { if !extra return false; result = false; }
+        if inst_op(t) != .BR && inst_op(t) != .CONDBR { lv_report_failure("loop control flow is not understood by vectorizer", "CFGNotUnderstood", v.li, v.l); if !extra return false; result = false; }
     }
     return result;
 }
@@ -723,25 +851,37 @@ lvl_can_vectorize :: (v: *Lvl, use_vplan_native_path: bool) -> bool {
     if !lvl_can_vectorize_loop_nest_cfg(v, v.l) { if !extra return false; result = false; }
     if !li_is_innermost(v.li, v.l) {
         assert(use_vplan_native_path, "VPlan-native path is not enabled.");
-        if !lvl_can_vectorize_outer_loop(v) return false;
+        if !lvl_can_vectorize_outer_loop(v) {
+            lv_report_failure("Unsupported outer loop", "UnsupportedOuterLoop", v.li, v.l);
+            return false;
+        }
         return result;
     }
     if li_blocks(v.li, v.l).count != 1 && !lvl_can_vectorize_with_if_convert(v) { if !extra return false; result = false; }
     if !lvl_can_vectorize_instrs(v) { if !extra return false; result = false; }
     if sc_is_cnc(pse_get_backedge_taken_count(v.pse)) {
-        if li_exiting_block(v.li, v.l) != NONE { if !extra return false; result = false; }
+        if li_exiting_block(v.li, v.l) != NONE {
+            lv_report_failure("Cannot vectorize uncountable loop", "UnsupportedUncountableLoop", v.li, v.l);
+            if !extra return false; result = false;
+        }
         else if !lvl_is_vectorizable_early_exit_loop(v) { if !extra return false; result = false; }
     }
     if !lvl_can_vectorize_memory(v) { if !extra return false; result = false; }
-    if v.uncountable_exit != .NONE && v.laa.stores_to_invariant_addresses.count return false;
+    if v.uncountable_exit != .NONE && v.laa.stores_to_invariant_addresses.count {
+        lv_report_failure("Cannot vectorize early exit loops with stores to loop-invariant addresses", "LoopInvariantStoresInEELoop", v.li, v.l);
+        return false;
+    }
     return result;
 }
 
 // LoopVectorizationLegality::isVectorizableEarlyExitLoop
 lvl_is_vectorizable_early_exit_loop :: (v: *Lvl) -> bool {
     latch := li_loop_latch(v.li, v.l);
-    if latch == NONE return false;
-    if v.reductions.count || v.fixed_order_recurrences.count return false;
+    if latch == NONE { lv_report_failure("Cannot vectorize early exit loop", "NoLatchEarlyExit", v.li, v.l); return false; }
+    if v.reductions.count || v.fixed_order_recurrences.count {
+        lv_report_failure("Cannot vectorize early exit loop with reductions or recurrences", "RecurrencesInEarlyExitLoop", v.li, v.l);
+        return false;
+    }
     exiting: [..] Value_Id; exiting.allocator = temp;
     li_exiting_blocks(v.li, v.l, *exiting);
     preds: [..] u32; preds.allocator = temp;
@@ -749,21 +889,31 @@ lvl_is_vectorizable_early_exit_loop :: (v: *Lvl) -> bool {
     for bb: exiting {
         ec := sc_get_predicated_exit_count(v.l, bb, *preds);
         if sc_is_cnc(ec) {
-            if num_successors(block_terminator(bb)) != 2 return false;
+            if num_successors(block_terminator(bb)) != 2 {
+                lv_report_failure("Incorrect number of successors from early exiting block", "EarlyExitTooManySuccessors", v.li, v.l);
+                return false;
+            }
             array_add(*uncountable, bb);
         } else array_add(*v.countable_exiting_blocks, bb);
     }
     preds.count = 0;
     if uncountable.count == 0 return false;
-    if sc_is_cnc(sc_get_predicated_exit_count(v.l, latch, *preds)) return false;
+    if sc_is_cnc(sc_get_predicated_exit_count(v.l, latch, *preds)) {
+        lv_report_failure("Cannot vectorize early exit loop", "UnknownLatchExitCountEarlyExitLoop", v.li, v.l);
+        return false;
+    }
     has_side_effects := false;
     for bb: li_blocks(v.li, v.l) for i: block_insts(bb) {
         if may_write_to_memory(i) {
             if inst_op(i) == .STORE && inst_is_simple(i) { has_side_effects = true; continue; }
+            lv_report_failure("Cannot vectorize early exit loop with complex writes to memory", "WritesInEarlyExitLoop", v.li, v.l);
             return false;
         }
         o := inst_op(i);
-        if o != .LOAD && o != .STORE && o != .PHI && o != .BR && o != .CONDBR && !lv_is_safe_to_speculatively_execute(i) return false;
+        if o != .LOAD && o != .STORE && o != .PHI && o != .BR && o != .CONDBR && !lv_is_safe_to_speculatively_execute(i) {
+            lv_report_failure("Early exit loop contains operations that cannot be speculatively executed", "UnsafeOperationsEarlyExitLoop", v.li, v.l);
+            return false;
+        }
     }
     non_deref: [..] Value_Id; non_deref.allocator = temp;
     if !has_side_effects {
@@ -771,17 +921,68 @@ lvl_is_vectorizable_early_exit_loop :: (v: *Lvl) -> bool {
         for bb: li_blocks(v.li, v.l) for i: block_insts(bb) {
             if inst_op(i) == .LOAD {
                 if !lv_is_dereferenceable_and_aligned_in_loop(v, i) array_add(*non_deref, i);
-            } else if may_read_from_memory(i) || may_write_to_memory(i) || may_throw(i) return false;
+            } else if may_read_from_memory(i) || may_write_to_memory(i) || may_throw(i) {
+                lv_report_failure("Cannot vectorize non-read-only early exit loop", "NonReadOnlyEarlyExitLoop", v.li, v.l);
+                return false;
+            }
         }
     } else {
-        // canUncountableExitConditionLoadBeMoved for every uncountable exiting block: only reached with
-        // -enable-early-exit-vectorization-with-side-effects (processLoop rejects such loops otherwise, and so does
-        // a failing check here, with the same result)
-        if !lv_opts.enable_early_exit_with_side_effects return false;
-        fatal("loop-vectorize: early-exit loops with side effects (canUncountableExitConditionLoadBeMoved) are not supported yet");
+        for bb: uncountable if !lvl_can_uncountable_exit_condition_load_be_moved(v, bb) return false;
     }
-    for ld: non_deref if lvl_is_consecutive_ptr(v, vtype(ld), op(ld, 0)) != 1 return false;
+    for ld: non_deref if lvl_is_consecutive_ptr(v, vtype(ld), op(ld, 0)) != 1 {
+        lv_report_failure("Cannot vectorize early exit loop with strided fault-only-first load", "EarlyExitLoopWithStridedFaultOnlyFirstLoad", v.li, v.l);
+        return false;
+    }
     v.uncountable_exit = ifx has_side_effects then .READ_WRITE else .READ_ONLY;
+    return true;
+}
+
+// LoopVectorizationLegality::canUncountableExitConditionLoadBeMoved
+lvl_can_uncountable_exit_condition_load_be_moved :: (v: *Lvl, exiting: Value_Id) -> bool {
+    br := block_terminator(exiting);
+    c := op(br, 0);
+    // m_OneUse(m_c_ICmp(m_OneUse(m_Instruction(L, m_Load(m_Value(Ptr)))), m_Value(R)))
+    l: Value_Id = NONE; r: Value_Id = NONE;
+    if is_inst(c) && inst_op(c) == .ICMP && value_has_one_use(c) {
+        for k: 0..1 {
+            x := op(c, cast(u32) k);
+            if is_inst(x) && inst_op(x) == .LOAD && value_has_one_use(x) { l = x; r = op(c, cast(u32) (1 - k)); break; }
+        }
+    }
+    if l == NONE {
+        lv_report_failure("Early exit loop with store but no supported condition load", "NoConditionLoadForEarlyExitLoop", v.li, v.l);
+        return false;
+    }
+    if !li_is_loop_invariant(v.li, v.l, r) {
+        lv_report_failure("Early exit loop with store but no supported condition load", "NoConditionLoadForEarlyExitLoop", v.li, v.l);
+        return false;
+    }
+    ptr := op(l, 0);
+    ar := sc_get_scev(ptr);
+    if !sc_is_addrec(ar) || sc_loop(ar) != v.l || !sc_is_affine(ar) {
+        lv_report_failure("Uncountable exit condition depends on load with an address that is not an add recurrence in the loop", "EarlyExitLoadInvariantAddress", v.li, v.l);
+        return false;
+    }
+    safety: Loop_Safety_Info;
+    lsi_compute(*safety, v.li, v.l);
+    if !lsi_is_guaranteed_to_execute(*safety, l, v.dt, v.l) {
+        lv_report_failure("Load for uncountable exit not guaranteed to execute", "ConditionalUncountableExitLoad", v.li, v.l);
+        return false;
+    }
+    aar := aa_results_for(v.f);
+    q := aa_query_new(*aar);
+    for bb: li_blocks(v.li, v.l) for i: block_insts(bb) {
+        if i == l continue;
+        if may_read_or_write_memory(i) {
+            iset_insert(*v.conditionally_executed_ops, i);
+            if inst_op(i) == .LOAD continue;
+            if inst_op(i) == .STORE {
+                if aa_alias(q, mloc_before_or_after(ptr), mloc_before_or_after(op(i, 1))).kind == AR_NO continue;
+            }
+            lv_report_failure("Cannot determine whether critical uncountable exit load address does not alias with a memory write", "CantVectorizeAliasWithCriticalUncountableExitLoad", v.li, v.l);
+            return false;
+        }
+    }
     return true;
 }
 

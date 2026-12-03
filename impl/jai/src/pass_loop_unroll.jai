@@ -172,7 +172,7 @@ x86_loop_micro_op_buffer_size :: (t: *Tti) -> u32 {
 }
 
 // TTI.getUnrollingPreferences(L, SE, UP, ORE)
-tti_get_unrolling_preferences :: (t: *Tti, li: *Loop_Info, l: Loop_Id, up: *Unroll_Prefs) {
+tti_get_unrolling_preferences :: (t: *Tti, li: *Loop_Info, l: Loop_Id, up: *Unroll_Prefs, ore := false) {
     if t.kind != .X86 return;   // TargetTransformInfoImplBase: nothing
     // BasicTTIImplBase::getUnrollingPreferences
     max_ops: u32;
@@ -187,6 +187,11 @@ tti_get_unrolling_preferences :: (t: *Tti, li: *Loop_Info, l: Loop_Id, up: *Unro
         if o == .CALL || o == .INVOKE {
             f := call_called_function(i);
             if f != NONE && !tti_is_lowered_to_call(f) continue;
+            if ore && remarks_passed_enabled("TTI") {
+                r := rem_at_loc(.PASSED, "TTI", "DontUnroll", li_start_loc(li, l), li_header(li, l));
+                rem_add(*r, tprint("advising against unrolling the loop because it contains a %", rem_inst_nv(i)));
+                rem_emit(*r);
+            }
             return;
         }
     }
@@ -206,7 +211,7 @@ tti_get_peeling_preferences :: (t: *Tti, pp: *Peel_Prefs) {
 }
 
 // gatherUnrollingPreferences
-gather_unrolling_preferences :: (li: *Loop_Info, l: Loop_Id, t: *Tti, opt_level: s64, o: *Unroll_Options, psi: *Psi = null, bfi: *Bfi = null) -> Unroll_Prefs {
+gather_unrolling_preferences :: (li: *Loop_Info, l: Loop_Id, t: *Tti, opt_level: s64, o: *Unroll_Options, psi: *Psi = null, bfi: *Bfi = null, ore := false) -> Unroll_Prefs {
     up: Unroll_Prefs;
     up.threshold = ifx opt_level > 2 then lu_u32(lu_cl.unroll_threshold_aggressive) else lu_u32(lu_cl.unroll_threshold_default);
     up.max_percent_threshold_boost = 400;
@@ -233,7 +238,7 @@ gather_unrolling_preferences :: (li: *Loop_Info, l: Loop_Id, t: *Tti, opt_level:
     up.runtime_unroll_multi_exit = false;
     up.add_additional_accumulators = false;
 
-    tti_get_unrolling_preferences(t, li, l, *up);
+    tti_get_unrolling_preferences(t, li, l, *up, ore);
 
     f := li.fn;
     // unroll hints / pragmas take precedence over PGSO
@@ -741,18 +746,30 @@ full_unroll_boosting_factor :: (c: Estimated_Unroll_Cost, max_percent_threshold_
 }
 
 // shouldPragmaUnroll: (has value, count)
-should_pragma_unroll :: (pinfo: *Unroll_Pragma_Info, trip_multiple: u32, trip_count: u32, max_trip_count: u32, uce: *Unroll_Cost_Estimator, up: *Unroll_Prefs) -> (bool, u32) {
+should_pragma_unroll :: (pinfo: *Unroll_Pragma_Info, trip_multiple: u32, trip_count: u32, max_trip_count: u32, uce: *Unroll_Cost_Estimator, up: *Unroll_Prefs,
+                         li: *Loop_Info = null, l: Loop_Id = NONE) -> (bool, u32) {
+    analysis :: (li: *Loop_Info, l: Loop_Id, name: string, msg: string) {
+        if !li || !remarks_analysis_enabled("loop-unroll") return;
+        r := rem_at_loc(.ANALYSIS, "loop-unroll", name, li_start_loc(li, l), li_header(li, l));
+        rem_add(*r, msg);
+        rem_emit(*r);
+    }
     if pinfo.user_unroll_count {
         if up.allow_remainder && uce_unrolled_loop_size(uce, up, lu_u32(lu_cl.unroll_count)) < up.threshold return true, lu_u32(lu_cl.unroll_count);
     }
     if pinfo.pragma_count > 0 {
         if up.allow_remainder || trip_multiple % pinfo.pragma_count == 0 return true, pinfo.pragma_count;
+        analysis(li, l, "PragmaUnrollCountRejected", tprint("may be unable to unroll loop with count %: remainder loop is not allowed and count does not divide trip multiple %", pinfo.pragma_count, trip_multiple));
     }
     if pinfo.pragma_full_unroll {
         if trip_count != 0 {
-            if trip_count > lu_u32(lu_cl.pragma_unroll_full_max_iterations) return false, 0;
+            if trip_count > lu_u32(lu_cl.pragma_unroll_full_max_iterations) {
+                analysis(li, l, "PragmaFullUnrollTripCountTooLarge", tprint("may be unable to fully unroll loop: trip count % exceeds limit %", trip_count, lu_u32(lu_cl.pragma_unroll_full_max_iterations)));
+                return false, 0;
+            }
             return true, trip_count;
         }
+        analysis(li, l, "PragmaFullUnrollUnknownTripCount", "may be unable to fully unroll loop: trip count is unknown");
     }
     if pinfo.pragma_enable_unroll && trip_count == 0 && max_trip_count != 0 && max_trip_count <= up.max_upper_bound return true, max_trip_count;
     return false, 0;
@@ -802,7 +819,7 @@ should_partial_unroll :: (loop_size: u32, trip_count: u32, uce: *Unroll_Cost_Est
 // computeUnrollCount
 compute_unroll_count :: (li: *Loop_Info, l: Loop_Id, t: *Tti, dt: *Dom_Tree, ac: *Assumption_Cache, eph: *Table(Value_Id, bool),
                          trip_count: u32, max_trip_count: u32, max_or_zero: bool, trip_multiple: u32,
-                         uce: *Unroll_Cost_Estimator, up: *Unroll_Prefs, pp: *Peel_Prefs) {
+                         uce: *Unroll_Cost_Estimator, up: *Unroll_Prefs, pp: *Peel_Prefs, ore := false) {
     loop_size := uce_rolled_loop_size(uce);
     pinfo := unroll_pragma_info(li, l);
     if pp.peel_count {
@@ -815,7 +832,7 @@ compute_unroll_count :: (li: *Loop_Info, l: Loop_Id, t: *Tti, dt: *Dom_Tree, ac:
         up.allow_expensive_trip_count = true;
         up.runtime = true;
     }
-    has, factor := should_pragma_unroll(*pinfo, trip_multiple, trip_count, max_trip_count, uce, up);
+    has, factor := should_pragma_unroll(*pinfo, trip_multiple, trip_count, max_trip_count, uce, up, ifx ore then li else null, l);
     if has {
         up.count = factor;
         if pinfo.user_unroll_count || pinfo.pragma_count > 0 {
@@ -903,24 +920,48 @@ try_to_unroll_loop :: (c: *Unroll_Ctx, l: Loop_Id, preserve_lcssa: bool, opt_lev
        li_has_unroll_transformation(li, l) != TM_FORCED_BY_USER return .UNMODIFIED;
     if li_has_unroll_and_jam_transformation(li, l) == TM_FORCED_BY_USER && li_has_unroll_transformation(li, l) != TM_FORCED_BY_USER
         return .UNMODIFIED;
-    if !li_is_loop_simplify_form(li, l) return .UNMODIFIED;
+    missed :: (li: *Loop_Info, l: Loop_Id, name: string, msg: string, dl: Md_Id = NONE, hdr: Value_Id = NONE) {
+        if !remarks_missed_enabled("loop-unroll") return;
+        r := rem_at_loc(.MISSED, "loop-unroll", name, ifx hdr != NONE then dl else li_start_loc(li, l), ifx hdr != NONE then hdr else li_header(li, l));
+        rem_add(*r, msg);
+        rem_emit(*r);
+    }
+    forced := (tm & TM_FORCED_BY_USER) != 0;
+    if !li_is_loop_simplify_form(li, l) {
+        if forced missed(li, l, "NotInLoopSimplifyForm", "unable to unroll loop: not in loop-simplify form");
+        return .UNMODIFIED;
+    }
     if only_when_forced && !(tm & TM_ENABLE) return .UNMODIFIED;
 
     opt_for_size := fn_has_opt_size(c.f);
-    up := gather_unrolling_preferences(li, l, c.t, opt_level, o, c.psi, c.bfi);
+    up := gather_unrolling_preferences(li, l, c.t, opt_level, o, c.psi, c.bfi, true);
     pp := gather_peeling_preferences(li, l, c.t, o.has_peeling, o.peeling, o.has_profile_peeling, o.profile_peeling, true);
 
-    if up.threshold == 0 && (!up.partial || up.partial_threshold == 0) && !opt_for_size return .UNMODIFIED;
+    if up.threshold == 0 && (!up.partial || up.partial_threshold == 0) && !opt_for_size {
+        if forced missed(li, l, "UnrollThresholdsZero", "unable to unroll loop: unroll threshold is zero");
+        return .UNMODIFIED;
+    }
 
     eph: Table(Value_Id, bool); eph.allocator = temp;
     collect_ephemeral_values(li, l, c.ac, *eph);
 
     sc_get_backedge_taken_count(l);   // const SCEV *BTC = SE.getBackedgeTakenCount(L) (UI is null: unused)
     uce := unroll_cost_estimator(li, l, c.t, *eph, up.be_insns, false);
-    if !uce_can_unroll(*uce) return .UNMODIFIED;
+    if !uce_can_unroll(*uce) {
+        // UnrollCostEstimator::canUnroll(ORE if forced): ReportCannotUnroll
+        if forced {
+            reason := ifx uce.convergence == .EXTENDED_LOOP then "contains convergent operations"
+                      else ifx uce.loop_size == COST_INVALID then "loop size could not be computed" else "contains non-duplicatable instructions";
+            missed(li, l, "CannotUnrollLoop", tprint("unable to unroll loop: %", reason));
+        }
+        return .UNMODIFIED;
+    }
     loop_size := uce_rolled_loop_size(*uce);
     if opt_for_size up.threshold = max(up.threshold, loop_size + 1);
-    if uce.num_inline_candidates != 0 return .UNMODIFIED;
+    if uce.num_inline_candidates != 0 {
+        if forced missed(li, l, "InlineCandidatesPreventUnroll", "unable to unroll loop: contains inlinable calls");
+        return .UNMODIFIED;
+    }
 
     trip_count: u32 = 0;
     trip_multiple: u32 = 1;
@@ -943,12 +984,20 @@ try_to_unroll_loop :: (c: *Unroll_Ctx, l: Loop_Id, preserve_lcssa: bool, opt_lev
         max_trip_count = sc_get_small_constant_max_trip_count(l);
         max_or_zero = sc_is_backedge_taken_count_max_or_zero(l);
     }
-    compute_unroll_count(li, l, c.t, c.dt, c.ac, *eph, trip_count, max_trip_count, max_or_zero, trip_multiple, *uce, *up, *pp);
-    if up.count == 0 return .UNMODIFIED;
+    compute_unroll_count(li, l, c.t, c.dt, c.ac, *eph, trip_count, max_trip_count, max_or_zero, trip_multiple, *uce, *up, *pp, true);
+    if up.count == 0 {
+        if forced missed(li, l, "NoUnrollStrategy", "unable to unroll loop: no viable unroll count found");
+        return .UNMODIFIED;
+    }
 
     up.runtime &= uce.convergence_allows_runtime;
 
     if pp.peel_count {
+        if remarks_passed_enabled("loop-unroll") {
+            r := rem_at_loc(.PASSED, "loop-unroll", "Peeled", li_start_loc(li, l), li_header(li, l));
+            rem_add(*r, tprint("peeled loop by % iterations", pp.peel_count));
+            rem_emit(*r);
+        }
         vm: Value_Map; vmap_init(*vm);
         peel_loop(li, l, pp.peel_count, pp.peel_last, c.dt, c.ac, preserve_lcssa, *vm);
         blocks: [..] Value_Id; blocks.allocator = temp;
@@ -978,8 +1027,17 @@ try_to_unroll_loop :: (c: *Unroll_Ctx, l: Loop_Id, preserve_lcssa: bool, opt_lev
     ulo.runtime_unroll_multi_exit = up.runtime_unroll_multi_exit;
     ulo.add_additional_accumulators = up.add_additional_accumulators;
     remainder_loop: Loop_Id = NONE;
-    result := unroll_loop(li, l, ulo, c.dt, c.ac, c.t, preserve_lcssa, *remainder_loop, c.aa);
-    if result == .UNMODIFIED return .UNMODIFIED;
+    loop_start_loc := li_start_loc(li, l);
+    loop_header := li_header(li, l);
+    result := unroll_loop(li, l, ulo, c.dt, c.ac, c.t, preserve_lcssa, *remainder_loop, c.aa, true);
+    if result == .UNMODIFIED {
+        if pinfo.explicit_unroll missed(li, l, "FailedToUnrollAsRequested", "failed to unroll loop as explicitly requested", loop_start_loc, loop_header);
+        return .UNMODIFIED;
+    }
+    if pinfo.pragma_full_unroll && ulo.count != trip_count
+        missed(li, l, "FullUnrollAsDirectedFailed", tprint("unable to fully unroll loop as directed; unrolled by factor %", ulo.count), loop_start_loc, loop_header);
+    if pinfo.pragma_count > 0 && ulo.count != pinfo.pragma_count
+        missed(li, l, "UnrollCountDiffers", tprint("unable to unroll loop with requested count %; unrolled by factor %", pinfo.pragma_count, ulo.count), loop_start_loc, loop_header);
 
     if remainder_loop != NONE {
         has, id := make_followup_loop_id(orig_loop_id, .["llvm.loop.unroll.followup_all", "llvm.loop.unroll.followup_remainder"]);
