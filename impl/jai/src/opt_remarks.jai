@@ -104,16 +104,23 @@ remark_ore_bfi :: (f: Value_Id) -> *Bfi {
 }
 bfi_freq_by_number :: (b: *Bfi, f: Value_Id) -> [] u64 {
     ensure_block_numbers(f);
-    r := NewArray(cast(s64) fn_max_block_number(f), u64);
-    for blk: fn_blocks(f) r[block_number(blk)] = bfi_get_block_freq(b, blk);
+    // blocks spliced in from another function may keep numbers past NextBlockNum (not renumbered here)
+    n := cast(s64) fn_max_block_number(f);
+    for blk: fn_blocks(f) { k := block(blk).number; if k != BLOCK_NUMBER_NONE && cast(s64) k >= n n = cast(s64) k + 1; }
+    r := NewArray(n, u64);
+    for blk: fn_blocks(f) { k := block(blk).number; if k != BLOCK_NUMBER_NONE r[k] = bfi_get_block_freq(b, blk); }
     return r;
 }
 // the frequency the ORE's BFI gives the region block
 rem_block_freq :: (f: Value_Id, b: *Bfi, region: Value_Id) -> u64 {
     found, by_num := table_find(*remark_pinned_by_number, f);
-    if !found return bfi_get_block_freq(b, region);
-    n := block_number(region);
-    return ifx n < by_num.count then by_num[n] else 0;
+    if !found {
+        if block_fn(region) == f return bfi_get_block_freq(b, region);
+        by_num = bfi_freq_by_number(b, f);   // a block of another function: by its number
+    }
+    ensure_block_numbers(block_fn(region));
+    n := block(region).number;
+    return ifx n != BLOCK_NUMBER_NONE && n < by_num.count then by_num[n] else 0;
 }
 remark_pin_ore_bfi :: (f: Value_Id) {
     if !remarks_enabled() || !remark_hotness_requested() || is_declaration(f) return;
@@ -185,6 +192,7 @@ Remark :: struct {
     region: Value_Id = NONE;   // the code region (hotness)
     verbose: bool;
     msg: String_Builder;
+    ore_fn: Value_Id = NONE;   // the function of the ORE when it is not the region's (OREGetter(Callee) for a caller block)
     hot_fixed: bool;           // hotness computed up front (rem_fix_hotness), e.g. before the region is inlined away
     fixed_has_hot: bool;
     fixed_hot: u64;
@@ -322,8 +330,9 @@ rem_fresh_ore_free :: (o: *Rem_Fresh_Ore) {
 rem_fix_hotness_with :: (r: *Remark, o: *Rem_Fresh_Ore) {
     r.hot_fixed = true;
     if !o.bfi || r.region == NONE return;
-    n := block_number(r.region);   // getNode: by the block's number now, in whatever function it is
-    freq: u64 = ifx n < o.by_number.count then o.by_number[n] else 0;
+    ensure_block_numbers(block_fn(r.region));
+    n := block(r.region).number;   // getNode: by the block's number now, in whatever function it is
+    freq: u64 = ifx n != BLOCK_NUMBER_NONE && n < o.by_number.count then o.by_number[n] else 0;
     r.fixed_has_hot, r.fixed_hot = bfi_profile_count_from_freq(o.bfi, o.f, freq);
 }
 // a fresh ORE for the region's function (or `f`) used for one remark
@@ -340,7 +349,7 @@ rem_emit :: (r: *Remark) {
     hot: u64 = r.fixed_hot;
     if !r.hot_fixed && remark_hotness_requested() && r.region != NONE {
         // computeHotness: BFI->getBlockProfileCount(region)
-        f := block_fn(r.region);
+        f := ifx r.ore_fn != NONE then r.ore_fn else block_fn(r.region);
         b := remark_ore_bfi(f);
         has_hot, hot = bfi_profile_count_from_freq(b, f, rem_block_freq(f, b, r.region));
     }
@@ -400,20 +409,20 @@ REMARK_PASSES :: Remark_Pass.[
     .{"attributor-light-cgscc", .["attributor"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lower-expect", .["misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-distribute", .["loop-distribute"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"loop-deletion", .["loop-delete"], 0, .[]},
+    .{"loop-deletion", .["loop-delete"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-interchange", .["loop-interchange"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-fusion", .["loop-fusion"], 0, .[]},
     .{"loop-flatten", .["loop-flatten"], 0, .[]},
     .{"loop-versioning-licm", .["loop-versioning-licm"], 0, .[]},
     .{"loop-data-prefetch", .["loop-data-prefetch"], 0, .[]},
     .{"transform-warning", .["transform-warning"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"constraint-elimination", .["constraint-elimination"], 0, .[]},
+    .{"constraint-elimination", .["constraint-elimination"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"dfa-jump-threading", .["dfa-jump-threading"], 0, .[]},
     .{"argpromotion", .["argpromotion"], 0, .[]},
-    .{"deadargelim", .["deadargelim"], 0, .[]},
-    .{"coro-split", .["coro-split"], 0, .[]},
-    .{"coro-elide", .["coro-elide"], 0, .[]},
-    .{"coro-annotation-elide", .["coro-annotation-elide"], 0, .[]},
+    .{"deadargelim", .["deadargelim"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"coro-split", .["coro-split"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"coro-elide", .["coro-elide"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"coro-annotation-elide", .["coro-annotation-elide"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"chr", .["chr"], 0, .[]},
     .{"openmp-opt", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"openmp-opt-cgscc", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},

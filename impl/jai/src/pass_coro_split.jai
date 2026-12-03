@@ -1204,6 +1204,11 @@ coro_split_run_scc :: (node: *Pass_Node, c: s32, ur: *Cgscc_Ur) -> Preserved {
         clones: [..] Value_Id; clones.allocator = temp;
         coro_do_split_coroutine(f, *clones, *shape, optimize_frame);
         cur = coro_update_call_graph_after_split(nd, *shape, clones, cur, ur);
+        if remarks_passed_enabled("coro-split") {
+            r := rem_at_fn(.PASSED, "coro-split", "CoroSplit", f);
+            rem_add(*r, tprint("Split '%' (frame_size=%, align=%)", vname(f), shape.frame_size, shape.frame_align));
+            rem_emit(*r);
+        }
         if shape.coro_suspends.count {
             pwl_insert(ur.cwl, cur);
             for clones pwl_insert(ur.cwl, lcg_lookup_scc(lcg_get_node(it)));
@@ -1295,10 +1300,24 @@ coro_annotation_elide_run_scc :: (c: s32, ur: *Cgscc_Ur) -> Preserved {
                 block_freq := bfi_get_block_freq(bfi, inst_block(cb));
                 entry_freq := bfi.entry_freq;
                 min_freq := cast(u64)(cast(float32) entry_freq * coro_annotation_elide_cl.branch_ratio);
-                if block_freq < min_freq continue;
+                if block_freq < min_freq {
+                    if remarks_missed_enabled("coro-annotation-elide") {
+                        r := rem_at_fn(.MISSED, "coro-annotation-elide", "CoroAnnotationElideUnlikely", caller);
+                        r.ore_fn = callee;   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(*Callee)
+                        rem_add(*r, tprint("'%' not elided in '%' because of low frequency: % (threshold: %)", vname(callee), vname(caller), block_freq, min_freq));
+                        rem_emit(*r);
+                    }
+                    continue;
+                }
                 caller_n := lcg_lookup(caller);
                 caller_c := ifx caller_n >= 0 then lcg_lookup_scc(caller_n) else -1;
                 coro_annotation_process_call(cb, caller, new_callee, size, al);
+                if remarks_passed_enabled("coro-annotation-elide") {
+                    r := rem_at_fn(.PASSED, "coro-annotation-elide", "CoroAnnotationElide", caller);
+                    r.ore_fn = callee;
+                    rem_add(*r, tprint("'%' elided in '%' (block_freq: %)", vname(callee), vname(caller), block_freq));
+                    rem_emit(*r);
+                }
                 fam_invalidate(caller, PRESERVE_NONE);
                 changed = true;
                 if caller_c >= 0 update_cg_and_am_for_pass(caller_c, caller_n, ur, false);

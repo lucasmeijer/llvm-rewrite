@@ -377,6 +377,11 @@ dae_remove_dead_stuff_from_function :: (s: *Dae, f: Value_Id) -> bool {
             arg_alive[k] = true;
             array_add(*arg_attr_vec, attr_list_param(pal, cast(u32) k));
             if attr_set_has(attr_list_param(pal, cast(u32) k), .Returned) has_live_returned_arg = true;
+        } else if remarks_passed_enabled("deadargelim") {
+            r := rem_at_fn(.PASSED, "deadargelim", "ArgumentRemoved", f);
+            rem_add(*r, tprint("eliminating argument %(%)", vname(fn_arg(f, cast(u32) k)), k));
+            rem_fix_hotness_fresh(*r);   // OptimizationRemarkEmitter ORE(F)
+            rem_emit(*r);
         }
     }
     ret_ty := func_ret(fty);
@@ -394,6 +399,11 @@ dae_remove_dead_stuff_from_function :: (s: *Dae, f: Value_Id) -> bool {
                 table_remove(*s.live_values, ra);
                 array_add(*ret_types, dae_ret_component_type(f, cast(u32) ri));
                 new_ret_idxs[ri] = cast(s32) (ret_types.count - 1);
+            } else if remarks_passed_enabled("deadargelim") {
+                r := rem_at_fn(.PASSED, "deadargelim", "ReturnValueRemoved", f);
+                rem_add(*r, tprint("removing return value %", ri));
+                rem_fix_hotness_fresh(*r);
+                rem_emit(*r);
             }
         }
         if ret_types.count > 1 {

@@ -206,9 +206,23 @@ coro_elide_attempt :: (e: *Coro_Elider, dt: *Dom_Tree) -> bool {
     resume_fn := resume_const;
     if vkind(resume_fn) != .FUNCTION fatal("internal: coro-elide: the resume function is not a Function");
     size := coro_fn_param_deref_bytes(resume_fn, 0);
+    al := fn_param_align(resume_fn, 0);
+    if al == 0 al = 1;
+    caller_name := vname(e.f);
+    callee_name := vname(strip_pointer_casts(call_arg(e.coro_id, 2)));   // CoroIdInst::getCoroutine
     if eligible && size != 0 {
-        al := fn_param_align(resume_fn, 0);
-        coro_elide_heap_allocations(e, size, ifx al == 0 then cast(u64) 1 else al);
+        coro_elide_heap_allocations(e, size, al);
+        if remarks_passed_enabled("coro-elide") {
+            r := rem_at_inst(.PASSED, "coro-elide", "CoroElide", e.coro_id);
+            rem_add(*r, tprint("'%' elided in '%' (frame_size=%, align=%)", callee_name, caller_name, size, al));
+            rem_emit(*r);
+        }
+    } else if remarks_missed_enabled("coro-elide") {
+        r := rem_at_inst(.MISSED, "coro-elide", "CoroElide", e.coro_id);
+        rem_add(*r, tprint("'%' not elided in '%", callee_name, caller_name));
+        if size != 0 rem_add(*r, tprint("' (frame_size=%, align=%)", size, al));
+        else rem_add(*r, "' (frame_size=unknown, align=unknown)");
+        rem_emit(*r);
     }
     return true;
 }

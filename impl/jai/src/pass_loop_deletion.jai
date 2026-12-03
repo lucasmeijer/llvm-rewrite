@@ -244,6 +244,7 @@ ld_delete_loop_if_dead :: (lar: *Loop_Std_Results, l: Loop_Id) -> Ld_Result {
             n := nops(p);
             if n > 0 for k: 0..n-1 phi_set_value(p, k, const_poison(vtype(p)));
         }
+        ld_remark(li, l, "NeverExecutes", "Loop deleted because it never executes");
         delete_dead_loop(l, lar.dt, true, li, lar.mssa);
         return .DELETED;
     }
@@ -253,13 +254,22 @@ ld_delete_loop_if_dead :: (lar: *Loop_Std_Results, l: Loop_Id) -> Ld_Result {
     changed := false;
     if !ld_is_loop_dead(li, l, exiting, exit_block, *changed, preheader)
         return ifx changed then Ld_Result.MODIFIED else .UNMODIFIED;
+    ld_remark(li, l, "Invariant", "Loop deleted because it is invariant");
     delete_dead_loop(l, lar.dt, true, li, lar.mssa);
     return .DELETED;
 }
 
+ld_remark :: (li: *Loop_Info, l: Loop_Id, name: string, msg: string) {
+    if !remarks_passed_enabled("loop-delete") return;
+    r := rem_at_loc(.PASSED, "loop-delete", name, li_start_loc(li, l), li_header(li, l));
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
 // LoopDeletionPass::run
 loop_deletion_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Updater) -> Preserved {
     se = lar.se;
+    remark_pin_fresh_ore_bfi(lar.fn);   // OptimizationRemarkEmitter ORE(L.getHeader()->getParent())
+    defer remark_unpin(lar.fn);
     result := ld_delete_loop_if_dead(lar, l);
     if result != .DELETED result = ld_merge(result, ld_break_backedge_if_not_taken(lar, l));
     if result == .UNMODIFIED return PRESERVE_ALL;
