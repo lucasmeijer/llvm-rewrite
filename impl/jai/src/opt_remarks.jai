@@ -230,7 +230,7 @@ rem_kind_enabled :: (r: *Remark) -> bool {
 
 // OptimizationRemarkEmitter::emit + LLVMContext::diagnose
 rem_emit :: (r: *Remark) {
-    if !remarks_enabled() return;
+    if !rem_kind_enabled(r) return;
     has_hot := false;
     hot: u64 = 0;
     if remark_hotness_requested() && r.region != NONE {
@@ -240,7 +240,6 @@ rem_emit :: (r: *Remark) {
         has_hot, hot = bfi_profile_count_from_freq(b, f, bfi_get_block_freq(b, r.region));
     }
     if (ifx has_hot then hot else 0) < remark_threshold() return;
-    if !rem_kind_enabled(r) return;
     if r.verbose && !has_hot return;   // isDiagnosticEnabled: verbose remarks need hotness
     where := ifx r.has_loc then tprint("%:%:%", r.file, r.line, r.col) else "<unknown>:0:0";
     msg := builder_to_string(*r.msg,, allocator = temp);
@@ -286,18 +285,18 @@ REMARK_PASSES :: Remark_Pass.[
     .{"loop-unroll", .["loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-unroll-full", .["loop-unroll", "TTI"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-unroll-and-jam", .["loop-unroll-and-jam"], 0, .["TTI"]},
-    .{"tailcallelim", .["tailcallelim"], 0, .[]},
-    .{"loop-idiom", .["loop-idiom"], 0, .[]},
-    .{"hotcoldsplit", .["hotcoldsplit"], 0, .[]},
+    .{"tailcallelim", .["tailcallelim"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"loop-idiom", .["loop-idiom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"hotcoldsplit", .["hotcoldsplit"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"instcombine", .["instcombine"], 0, .[]},
-    .{"loop-distribute", .["loop-distribute", "loop-accesses"], 0, .[]},
+    .{"loop-distribute", .["loop-distribute"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-deletion", .["loop-delete"], 0, .[]},
     .{"loop-interchange", .["loop-interchange"], 0, .[]},
     .{"loop-fusion", .["loop-fusion"], 0, .[]},
     .{"loop-flatten", .["loop-flatten"], 0, .[]},
     .{"loop-versioning-licm", .["loop-versioning-licm"], 0, .[]},
     .{"loop-data-prefetch", .["loop-data-prefetch"], 0, .[]},
-    .{"transform-warning", .["transform-warning"], 0, .[]},
+    .{"transform-warning", .["transform-warning"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"constraint-elimination", .["constraint-elimination"], 0, .[]},
     .{"dfa-jump-threading", .["dfa-jump-threading"], 0, .[]},
     .{"argpromotion", .["argpromotion"], 0, .[]},

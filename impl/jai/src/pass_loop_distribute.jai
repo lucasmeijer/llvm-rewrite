@@ -240,13 +240,14 @@ find_defs_used_outside_of_loop :: (li: *Loop_Info, l: Loop_Id) -> [..] Value_Id 
 // LoopDistributeForLoop::processLoop
 ldist_process_loop :: (l: Loop_Id, li: *Loop_Info, dt: *Dom_Tree, ac: *Assumption_Cache, forced: bool, has_forced: bool) -> bool {
     f := li.fn;
-    if li_exit_block(li, l) == NONE return false;
-    if !li_is_loop_simplify_form(li, l) return false;
-    if !li_is_rotated_form(li, l) return false;
+    forced_ld := has_forced && forced;
+    if li_exit_block(li, l) == NONE return ldist_fail(li, l, forced_ld, "MultipleExitBlocks", "multiple exit blocks");
+    if !li_is_loop_simplify_form(li, l) return ldist_fail(li, l, forced_ld, "NotLoopSimplifyForm", "loop is not in loop-simplify form");
+    if !li_is_rotated_form(li, l) return ldist_fail(li, l, forced_ld, "NotBottomTested", "loop is not bottom tested");
     ph := li_loop_preheader(li, l);
     lai := laa_cached_info(f, l, li, dt, ac, false);
-    if lai.can_vec_mem return false;
-    if !lai.dc.record_dependences || lai.dc.dependences.count == 0 return false;
+    if lai.can_vec_mem return ldist_fail(li, l, forced_ld, "MemOpsCanBeVectorized", "memory operations are safe for vectorization");
+    if !lai.dc.record_dependences || lai.dc.dependences.count == 0 return ldist_fail(li, l, forced_ld, "NoUnsafeDeps", "no unsafe dependences to isolate");
     c: Ld_Parts;
     c.l = l; c.li = li; c.dt = dt;
     c.parts.allocator = temp; c.inst_to_part.allocator = temp;
@@ -268,19 +269,19 @@ ldist_process_loop :: (l: Loop_Id, li: *Loop_Info, dt: *Dom_Tree, ac: *Assumptio
     }
     defs := find_defs_used_outside_of_loop(li, l);
     for defs ld_add_to_new_non_cyclic(*c, it);
-    if ld_size(*c) < 2 return false;
+    if ld_size(*c) < 2 return ldist_fail(li, l, forced_ld, "CantIsolateUnsafeDeps", "cannot isolate unsafe dependencies");
     ld_merge_adjacent_if(*c, .NON_CYCLIC);
     if !ldist_opts.non_if_convertible ld_merge_adjacent_if(*c, .NON_IF_CONVERTIBLE);
-    if ld_size(*c) < 2 return false;
+    if ld_size(*c) < 2 return ldist_fail(li, l, forced_ld, "CantIsolateUnsafeDeps", "cannot isolate unsafe dependencies");
     for k: ld_live(*c) ld_populate_used_set(*c, *c.parts[k]);
     if ld_merge_to_avoid_duplicated_loads(*c) {
-        if ld_size(*c) < 2 return false;
+        if ld_size(*c) < 2 return ldist_fail(li, l, forced_ld, "CantIsolateUnsafeDeps", "cannot isolate unsafe dependencies");
     }
     always_true := sc_union_is_always_true(lai.pse.preds);
-    if lai.has_convergent_op && !always_true return false;
+    if lai.has_convergent_op && !always_true return ldist_fail(li, l, forced_ld, "RuntimeCheckWithConvergent", "may not insert runtime check with convergent operation");
     limit := ifx has_forced && forced then ldist_opts.pragma_scev_check_threshold else ldist_opts.scev_check_threshold;
-    if lai.pse.preds.count > limit return false;
-    if !(has_forced && forced) && li_has_disable_all_transforms_hint(li, l) return false;
+    if lai.pse.preds.count > limit return ldist_fail(li, l, forced_ld, "TooManySCEVRuntimeChecks", "too many SCEV run-time checks needed.\n");
+    if !(has_forced && forced) && li_has_disable_all_transforms_hint(li, l) return ldist_fail(li, l, forced_ld, "HeuristicDisabled", "distribution heuristic disabled");
     ld_setup_partition_ids(*c);
     ptr_to_part := ld_partition_set_for_pointers(*c, lai);
     // includeOnlyCrossPartitionChecks
@@ -297,7 +298,7 @@ ldist_process_loop :: (l: Loop_Id, li: *Loop_Info, dt: *Dom_Tree, ac: *Assumptio
         }
         if need array_add(*checks, ci);
     }
-    if lai.has_convergent_op && checks.count != 0 return false;
+    if lai.has_convergent_op && checks.count != 0 return ldist_fail(li, l, forced_ld, "RuntimeCheckWithConvergent", "may not insert runtime check with convergent operation");
     if block_single_predecessor(ph) == NONE || block_first(ph) != block_terminator(ph) split_block(ph, block_terminator(ph), dt, li, null);
     if !always_true || checks.count != 0 {
         orig_id := li_loop_id(li, l);
@@ -313,7 +314,36 @@ ldist_process_loop :: (l: Loop_Id, li: *Loop_Info, dt: *Dom_Tree, ac: *Assumptio
     }
     ld_clone_loops(*c);
     for k: ld_live(*c) ld_remove_unused_insts(*c, *c.parts[k]);
+    if remarks_passed_enabled("loop-distribute") {
+        r := rem_at_loc(.PASSED, "loop-distribute", "Distribute", li_start_loc(li, l), li_header(li, l));
+        rem_add(*r, "distributed loop");
+        rem_emit(*r);
+    }
     return true;
+}
+
+// LoopDistributeForLoop::fail: the missed remark, the analysis remark (always printed when distribution was forced)
+// and, when forced, a DiagnosticInfoOptimizationFailure warning
+ldist_fail :: (li: *Loop_Info, l: Loop_Id, forced: bool, name: string, msg: string) -> bool {
+    loc := li_start_loc(li, l); hdr := li_header(li, l);
+    if remarks_missed_enabled("loop-distribute") {
+        r := rem_at_loc(.MISSED, "loop-distribute", "NotDistributed", loc, hdr);
+        rem_add(*r, "loop not distributed: use -Rpass-analysis=loop-distribute for more info");
+        rem_emit(*r);
+    }
+    {
+        r := rem_at_loc(.ANALYSIS, ifx forced then "" else "loop-distribute", name, loc, hdr);
+        rem_add(*r, "loop not distributed: "); rem_add(*r, msg);
+        rem_emit(*r);
+    }
+    if forced {
+        // Ctx.diagnose directly (not through the ORE): no hotness
+        r := rem_new(.FAILURE, "", "");
+        rem_set_debug_loc(*r, loc);
+        rem_add(*r, "loop not distributed: failed explicitly specified loop distribution");
+        rem_emit(*r);
+    }
+    return false;
 }
 
 // LoopDistributePass::run
@@ -344,8 +374,6 @@ loop_distribute_run :: (f: Value_Id) -> Preserved {
         run := ifx has_forced then forced else ldist_opts.enable;
         if run {
             ok := ldist_process_loop(l, li, dt, ac, forced, has_forced);
-            // Ctx.diagnose(DiagnosticInfoOptimizationFailure): a warning; the source location prefix is not printed here
-            if !ok && has_forced && forced print_stderr("warning: loop not distributed: failed explicitly specified loop distribution\n");
             changed |= ok;
         }
     }

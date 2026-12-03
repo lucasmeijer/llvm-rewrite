@@ -40,33 +40,27 @@ tw_vectorize_kind_prefix :: (li: *Loop_Info, l: Loop_Id) -> string {
 }
 
 // DiagnosticInfoOptimizationFailure printed by the default handler
-tw_warn :: (li: *Loop_Info, l: Loop_Id, msg: string) {
-    file := "<unknown>"; line: u64 = 0; col: u64 = 0;
-    loc := li_start_loc(li, l);
-    if loc != NONE {
-        line = di_int(loc, 0); col = di_int(loc, 1);
-        scope := di_op(loc, 0);
-        f := ifx is_di(scope, .FILE) then scope else di_op(scope, 0);
-        if f != NONE file = md_str_of(di_op(f, 0));
-    }
-    print_stderr("warning: %:%:%: %\n", file, line, col, msg);
+tw_warn :: (li: *Loop_Info, l: Loop_Id, name: string, msg: string) {
+    r := rem_at_loc(.FAILURE, "transform-warning", name, li_start_loc(li, l), li_header(li, l));
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
 
 TW_TAIL :: "the optimizer was unable to perform the requested transformation; the transformation might be disabled or specified as part of an unsupported transformation ordering";
 
 tw_warn_about_leftover_transformations :: (li: *Loop_Info, l: Loop_Id) {
     if li_has_unroll_transformation(li, l) == TM_FORCED_BY_USER
-        tw_warn(li, l, tconcat(tw_vectorize_kind_prefix(li, l), "loop not unrolled: ", TW_TAIL));
+        tw_warn(li, l, "FailedRequestedUnrolling", tconcat(tw_vectorize_kind_prefix(li, l), "loop not unrolled: ", TW_TAIL));
     if li_has_unroll_and_jam_transformation(li, l) == TM_FORCED_BY_USER
-        tw_warn(li, l, tconcat("loop not unroll-and-jammed: ", TW_TAIL));
+        tw_warn(li, l, "FailedRequestedUnrollAndJamming", tconcat("loop not unroll-and-jammed: ", TW_TAIL));
     if tw_has_vectorize_transformation(li, l) == TM_FORCED_BY_USER {
         has_w, w, scalable := tw_element_count_attribute(li, l);
         has_ic, ic := li_optional_int_loop_attribute(li, l, "llvm.loop.interleave.count");
-        if !has_w || (scalable && w != 0) || w > 1 tw_warn(li, l, tconcat("loop not vectorized: ", TW_TAIL));
-        else if (ifx has_ic then ic else 0) != 1 tw_warn(li, l, tconcat("loop not interleaved: ", TW_TAIL));
+        if !has_w || (scalable && w != 0) || w > 1 tw_warn(li, l, "FailedRequestedVectorization", tconcat("loop not vectorized: ", TW_TAIL));
+        else if (ifx has_ic then ic else 0) != 1 tw_warn(li, l, "FailedRequestedInterleaving", tconcat("loop not interleaved: ", TW_TAIL));
     }
     if tw_has_distribute_transformation(li, l) == TM_FORCED_BY_USER
-        tw_warn(li, l, tconcat("loop not distributed: ", TW_TAIL));
+        tw_warn(li, l, "FailedRequestedDistribution", tconcat("loop not distributed: ", TW_TAIL));
 }
 
 transform_warning_run :: (f: Value_Id) -> Preserved {

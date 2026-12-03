@@ -119,6 +119,11 @@ tre_mark_tails :: (f: Value_Id) -> bool {
                 // LLVM checks isa<Constant>/isa<Argument> of Arg.getUser(), which is the call itself: only a call
                 // without arguments is safe here
                 if call_num_args(i) == 0 {
+                    if remarks_passed_enabled("tailcallelim") {
+                        r := rem_at_inst(.PASSED, "tailcallelim", "tailcall-readnone", i);
+                        rem_add(*r, "marked as tail call candidate (readnone)");
+                        rem_emit(*r);
+                    }
                     tre_set_tail_call(i);
                     modified = true;
                     continue;
@@ -330,6 +335,11 @@ tre_eliminate_call :: (s: *Tre, ci: Value_Id) -> bool {
         if tre_can_move_above_call(x, ci, *s.aar) continue;
         if s.acc_pn != NONE || !tre_can_transform_accumulator_recursion(x, ci) return false;
         acc = x;
+    }
+    if remarks_passed_enabled("tailcallelim") {
+        r := rem_at_inst(.PASSED, "tailcallelim", "tailcall-recursion", ci);
+        rem_add(*r, "transforming tail recursion into loop");
+        rem_emit(*r);
     }
     bb := inst_block(ret);
     if s.header_bb == NONE tre_create_header(s, ci);

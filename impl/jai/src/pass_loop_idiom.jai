@@ -318,7 +318,10 @@ lir_process_loop_memcpy :: (c: *Lir, mci: Value_Id, be_count: Scev_Id) -> bool {
     ssv := sc_ap(sstep); lsv := sc_ap(lstep);
     if ssv.bits > 64 || lsv.bits > 64 return false;
     sb := ap_from_u64(ssv.bits, size_in_bytes);
-    if !ap_eq(sb, ssv) && !ap_eq(sb, ap_neg(ssv)) return false;
+    if !ap_eq(sb, ssv) && !ap_eq(sb, ap_neg(ssv)) {
+        lir_missed(mci, "SizeStrideUnequal", "memcpy", mci, "memcpy size is not equal to stride");
+        return false;
+    }
     if ap_sext_value(ssv) != ap_sext_value(lsv) return false;
     return lir_process_loop_store_of_loop_load(c, dest, source, sc_get_constant(ap_from_u64(dl_index_bits(vtype(dest)), size_in_bytes)),
         mi_param_align(mci, 0), mi_param_align(mci, 1), mci, mci, store_ev, load_ev, be_count);
@@ -485,6 +488,11 @@ lir_process_loop_strided_store :: (c: *Lir, dest_ptr: Value_Id, size_scev: Scev_
         a := mssau_create_memory_access_in_bb(c.mssau, new_call, -1, inst_block(new_call), .BEFORE_TERMINATOR);
         mssau_insert_def(c.mssau, a, true);
     }
+    if remarks_passed_enabled("loop-idiom") {
+        r := rem_at_loc(.PASSED, "loop-idiom", "ProcessLoopStridedStore", get_metadata(new_call, 0), preheader);
+        rem_add(*r, tprint("Transformed loop-strided store in % function into a call to %() intrinsic", vname(inst_fn(the_store)), vname(call_called_function(new_call))));
+        rem_emit(*r);   // the FromBlock/ToBlock extra args are not printed
+    }
     for stores {
         if c.mssau mssau_remove_memory_access_inst(c.mssau, it, true);
         lir_delete_dead_instruction(it);
@@ -494,6 +502,13 @@ lir_process_loop_strided_store :: (c: *Lir, dest_ptr: Value_Id, size_scev: Scev_
     return true;
 }
 
+// OptimizationRemarkMissed(DEBUG_TYPE, Name, At) << Inst " in " Function " function will not be hoisted: " Reason
+lir_missed :: (at: Value_Id, name: string, what: string, fn_of: Value_Id, reason: string) {
+    if !remarks_missed_enabled("loop-idiom") return;
+    r := rem_at_inst(.MISSED, "loop-idiom", name, at);
+    rem_add(*r, tprint("% in % function will not be hoisted: %", what, vname(inst_fn(fn_of)), reason));
+    rem_emit(*r);
+}
 // processLoopStoreOfLoopLoad(StoreInst *SI, BECount)
 lir_process_loop_store_of_loop_load_si :: (c: *Lir, si: Value_Id, be_count: Scev_Id) -> bool {
     store_ptr := op(si, 1);
@@ -557,11 +572,15 @@ lir_process_loop_store_of_loop_load :: (c: *Lir, dest_ptr: Value_Id, source_ptr:
     ignored: [..] Value_Id; ignored.allocator = temp;
     array_add(*ignored, the_store);
     is_memcpy := call_iid(the_store) == IID_MEMCPY || call_iid(the_store) == IID_MEMCPY_INLINE;
+    inst_remark := ifx is_memcpy then "memcpy" else "load and store";
     loop_access_store := lir_may_loop_access_location(c, store_base, MR_MODREF, be_count, size_scev, ignored);
     if loop_access_store {
         if !has_one_use(the_load) return changed;
         array_add(*ignored, the_load);
-        if lir_may_loop_access_location(c, store_base, MR_MODREF, be_count, size_scev, ignored) return changed;
+        if lir_may_loop_access_location(c, store_base, MR_MODREF, be_count, size_scev, ignored) {
+            lir_missed(the_store, "LoopMayAccessStore", inst_remark, the_store, "The loop may access store location");
+            return changed;
+        }
         ignored.count -= 1;   // erase TheLoad
     }
     ld_start := sc_start(load_ev);
@@ -572,7 +591,10 @@ lir_process_loop_store_of_loop_load :: (c: *Lir, dest_ptr: Value_Id, source_ptr:
     if is_memcpy && !verifier.is_same_object {
         for ignored if it == the_store { array_ordered_remove_by_index(*ignored, it_index); break; }
     }
-    if lir_may_loop_access_location(c, load_base, MR_MOD, be_count, size_scev, ignored) return changed;
+    if lir_may_loop_access_location(c, load_base, MR_MOD, be_count, size_scev, ignored) {
+        lir_missed(the_load, "LoopMayAccessLoad", inst_remark, the_store, "The loop may access load location");
+        return changed;
+    }
     is_atomic := inst_is_atomic_access(the_store) || inst_is_atomic_access(the_load);
     use_memmove := ifx is_memcpy then verifier.is_same_object else loop_access_store;
     if is_atomic {
@@ -606,6 +628,11 @@ lir_process_loop_store_of_loop_load :: (c: *Lir, dest_ptr: Value_Id, source_ptr:
     if c.mssau {
         a := mssau_create_memory_access_in_bb(c.mssau, new_call, -1, inst_block(new_call), .BEFORE_TERMINATOR);
         mssau_insert_def(c.mssau, a, true);
+    }
+    if remarks_passed_enabled("loop-idiom") {
+        r := rem_at_loc(.PASSED, "loop-idiom", "ProcessLoopStoreOfLoopLoad", get_metadata(new_call, 0), preheader);
+        rem_add(*r, tprint("Formed a call to %() intrinsic from % instruction in % function", vname(call_called_function(new_call)), inst_remark, vname(inst_fn(the_store))));
+        rem_emit(*r);
     }
     if c.mssau mssau_remove_memory_access_inst(c.mssau, the_store, true);
     lir_delete_dead_instruction(the_store);
@@ -869,6 +896,11 @@ lir_recognize_and_insert_strlen :: (c: *Lir) -> bool {
     new_cond := ifx get_successor(term, 0) == body then const_false() else const_int(ir.t_i1, 1);
     set_op(term, 0, new_cond);
     sc_forget_loop(l);
+    if remarks_passed_enabled("loop-idiom") {
+        r := rem_at_loc(.PASSED, "loop-idiom", "recognizeAndInsertStrLen", li_start_loc(li, l), ph);
+        rem_add(*r, tprint("Transformed % loop idiom", vname(strlen_fn)));
+        rem_emit(*r);
+    }
     return true;
 }
 
