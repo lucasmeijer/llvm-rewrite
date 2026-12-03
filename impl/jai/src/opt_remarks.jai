@@ -432,7 +432,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"jump-table-to-switch", .["jump-table-to-switch"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lower-matrix-intrinsics", .["lower-matrix-intrinsics"], 0, .[]},
     .{"lower-allow-check", .["lower-allow-check"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"annotation-remarks", .["annotation-remarks"], 0, .[]},
+    .{"annotation-remarks", .["annotation-remarks"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"objc-arc", .["objc-arc-opts"], 0, .[]},
     .{"pgo-icall-prom", .["pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"pgo-instr-use", .["pgo-instrumentation", "misexpect"], 0, .[]},
