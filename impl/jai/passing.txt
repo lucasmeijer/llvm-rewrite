@@ -23570,6 +23570,8 @@ tests/pass/registry-gaps/pass-manager-names.ll::opt
 tests/pass/registry-gaps/pass-manager-names.ll::roundtrip
 tests/pass/registry-gaps/target-no-ops.ll::opt
 tests/pass/registry-gaps/target-no-ops.ll::roundtrip
+tests/pass/rtsan/demangle-names.ll::opt
+tests/pass/rtsan/demangle-names.ll::roundtrip
 tests/pass/select-optimize/aarch64-highly-predictable.ll::opt
 tests/pass/select-optimize/aarch64-highly-predictable.ll::roundtrip
 tests/pass/select-optimize/aarch64-selectopt-cast.ll::opt
