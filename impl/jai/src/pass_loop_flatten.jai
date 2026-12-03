@@ -324,6 +324,13 @@ lf_do_flatten_loop_pair :: (fi: *Flatten_Info, li: *Loop_Info, dt: *Dom_Tree, u:
     if fi.linear_iv_uses.count > 4
         fatal("loop-flatten: more than 4 linear IV uses: LLVM visits them in pointer order (SmallPtrSet), not reproducible");
     for fi.linear_iv_uses if vkind(it) == .DEAD fatal("loop-flatten: a linear IV use was deleted by IV widening (LLVM reads freed memory here)");
+    if remarks_passed_enabled("loop-flatten") {
+        // OptimizationRemarkEmitter ORE(F): a fresh one
+        r := rem_at_loc(.PASSED, "loop-flatten", "Flattened", li_start_loc(li, fi.inner_loop), li_header(li, fi.inner_loop));
+        rem_add(*r, "Flattened into outer loop");
+        rem_fix_hotness_fresh(*r);
+        rem_emit(*r);
+    }
     for fi.inner_phis_to_transform if vkind(it) == .DEAD fatal("loop-flatten: an inner phi to transform was deleted by IV widening (LLVM reads freed memory here)");
     if fi.new_trip_count == NONE {
         t := block_terminator(li_loop_preheader(li, fi.outer_loop));

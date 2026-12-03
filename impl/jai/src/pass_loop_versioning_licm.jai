@@ -111,11 +111,25 @@ lvlicm_legal_loop_instructions :: (c: *Lv_Licm) -> bool {
     c.lai = New(Laa,, allocator = temp);
     laa_compute(c.lai, c.l, c.li, c.dt, c.ac, true, true, true);
     if c.lai.rt.checks.count == 0 return false;
-    for b: li_blocks(c.li, c.l) for i: block_insts(b) if !lvlicm_instruction_safe_for_versioning(c, i) return false;
-    if c.lai.rt.checks.count > laa_opts.runtime_memory_check_threshold return false;
+    for b: li_blocks(c.li, c.l) for i: block_insts(b) if !lvlicm_instruction_safe_for_versioning(c, i) {
+        if remarks_missed_enabled("loop-versioning-licm") {
+            r := rem_at_inst(.MISSED, "loop-versioning-licm", "IllegalLoopInst", i);
+            rem_add(*r, " Unsafe Loop Instruction");
+            rem_emit(*r);
+        }
+        return false;
+    }
+    if c.lai.rt.checks.count > laa_opts.runtime_memory_check_threshold {
+        lvlicm_missed(c, "RuntimeCheck", tprint("Number of runtime checks % exceeds threshold %", c.lai.rt.checks.count, laa_opts.runtime_memory_check_threshold));
+        return false;
+    }
     if c.invariant_counter == 0 return false;
     if c.is_read_only_loop return false;
-    if cast(float32) (c.invariant_counter * 100) < lvlicm_cl.invariant_threshold * cast(float32) c.load_and_store_counter return false;
+    if cast(float32) (c.invariant_counter * 100) < lvlicm_cl.invariant_threshold * cast(float32) c.load_and_store_counter {
+        lvlicm_missed(c, "InvariantThreshold", tprint("Invariant load & store % are less then defined threshold %",
+                      (c.invariant_counter * 100) / c.load_and_store_counter, rem_float_str(lvlicm_cl.invariant_threshold)));
+        return false;
+    }
     return true;
 }
 
@@ -123,15 +137,34 @@ lvlicm_legal_loop_instructions :: (c: *Lv_Licm) -> bool {
 lvlicm_is_legal_for_versioning :: (c: *Lv_Licm) -> bool {
     // isLoopAlreadyVisited
     if find_option_md_for_loop_id(li_loop_id(c.li, c.l), "llvm.loop.licm_versioning.disable") != NONE return false;
-    if !lvlicm_legal_loop_structure(c) return false;
+    if !lvlicm_legal_loop_structure(c) {
+        lvlicm_missed(c, "IllegalLoopStruct", " Unsafe Loop structure");
+        return false;
+    }
     if !lvlicm_legal_loop_instructions(c) return false;
-    if !lvlicm_legal_loop_memory_accesses(c) return false;
+    if !lvlicm_legal_loop_memory_accesses(c) {
+        lvlicm_missed(c, "IllegalLoopMemoryAccess", " Unsafe Loop memory access");
+        return false;
+    }
+    if remarks_passed_enabled("loop-versioning-licm") {
+        r := rem_at_loc(.PASSED, "loop-versioning-licm", "IsLegalForVersioning", li_start_loc(c.li, c.l), li_header(c.li, c.l));
+        rem_add(*r, tprint(" Versioned loop for LICM. Number of runtime checks we had to insert %", c.lai.rt.checks.count));
+        rem_emit(*r);
+    }
     return true;
 }
 
+lvlicm_missed :: (c: *Lv_Licm, name: string, msg: string) {
+    if !remarks_missed_enabled("loop-versioning-licm") return;
+    r := rem_at_loc(.MISSED, "loop-versioning-licm", name, li_start_loc(c.li, c.l), li_header(c.li, c.l));
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
 // LoopVersioningLICMPass::run
 loop_versioning_licm_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Updater) -> Preserved {
     se = lar.se;
+    remark_pin_fresh_ore_bfi(lar.fn);   // OptimizationRemarkEmitter ORE(F)
+    defer remark_unpin(lar.fn);
     c: Lv_Licm;
     c.aar = aa_results_for(lar.fn);
     c.li = lar.li; c.dt = lar.dt; c.ac = lar.ac; c.l = l;
