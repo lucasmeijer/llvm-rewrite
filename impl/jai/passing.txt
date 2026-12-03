@@ -21251,9 +21251,13 @@ tests/imported/llvm/Transforms/UnifyLoopExits/undef-phis.ll::opt
 tests/imported/llvm/Transforms/UnifyLoopExits/undef-phis.ll::roundtrip
 tests/imported/llvm/Transforms/Util/Debugify/loc-only.ll::opt
 tests/imported/llvm/Transforms/Util/Debugify/loc-only.ll::roundtrip
+tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/basic.ll::opt
 tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/basic.ll::roundtrip
+tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/merge_attributes.ll::opt
 tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/merge_attributes.ll::roundtrip
+tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/ps.ll::opt
 tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/ps.ll::roundtrip
+tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/wrong_declaration.ll::opt
 tests/imported/llvm/Transforms/Util/DeclareRuntimeLibcalls/wrong_declaration.ll::roundtrip
 tests/imported/llvm/Transforms/Util/PredicateInfo/condprop.ll::analysis
 tests/imported/llvm/Transforms/Util/PredicateInfo/condprop.ll::roundtrip
@@ -22070,6 +22074,12 @@ tests/pass/cfguard/check.ll::opt
 tests/pass/cfguard/check.ll::roundtrip
 tests/pass/cfguard/dispatch.ll::opt
 tests/pass/cfguard/dispatch.ll::roundtrip
+tests/pass/declare-runtime-libcalls/existing-declarations.ll::opt
+tests/pass/declare-runtime-libcalls/existing-declarations.ll::roundtrip
+tests/pass/declare-runtime-libcalls/sincos_stret.ll::opt
+tests/pass/declare-runtime-libcalls/sincos_stret.ll::roundtrip
+tests/pass/declare-runtime-libcalls/vector-library.ll::opt
+tests/pass/declare-runtime-libcalls/vector-library.ll::roundtrip
 tests/pass/drop-unnecessary-assumes/peeled-assume-not-in-cache.ll::opt
 tests/pass/drop-unnecessary-assumes/peeled-assume-not-in-cache.ll::roundtrip
 tests/pass/dwarf-eh-prepare/dwarf-eh-prepare-dbg.ll::opt
