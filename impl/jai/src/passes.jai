@@ -562,9 +562,9 @@ PASS_TABLE :: Pass_Info.[
     .{"structurizecfg<skip-uniform-regions>", .FUNCTION, .STRUCTURIZECFG, true, .DOMTREE},
     .{"print<regions>", .FUNCTION, .PRINT_REGIONS, true, .DOMTREE},
     .{"scalarizer", .FUNCTION, .SCALARIZER, false, .DOMTREE},
-    .{"lower-matrix-intrinsics", .FUNCTION, .LOWER_MATRIX_INTRINSICS, false, .DOMTREE},
-    .{"lower-matrix-intrinsics<>", .FUNCTION, .LOWER_MATRIX_INTRINSICS, false, .DOMTREE},
-    .{"lower-matrix-intrinsics<minimal>", .FUNCTION, .LOWER_MATRIX_INTRINSICS, false, .DOMTREE},
+    .{"lower-matrix-intrinsics", .FUNCTION, .LOWER_MATRIX_INTRINSICS, true, .DOMTREE},
+    .{"lower-matrix-intrinsics<>", .FUNCTION, .LOWER_MATRIX_INTRINSICS, true, .DOMTREE},
+    .{"lower-matrix-intrinsics<minimal>", .FUNCTION, .LOWER_MATRIX_INTRINSICS, true, .DOMTREE},
     .{"scalarize-masked-mem-intrin", .FUNCTION, .SCALARIZE_MASKED_MEM_INTRIN_OPT, false, .DOMTREE},
     .{"lower-guard-intrinsic", .FUNCTION, .LOWER_GUARD_INTRINSIC, false, .DOMTREE},
     .{"lower-widenable-condition", .FUNCTION, .LOWER_WIDENABLE_CONDITION, false, .DOMTREE},
@@ -654,17 +654,17 @@ PASS_TABLE :: Pass_Info.[
     .{"internalize", .MODULE, .INTERNALIZE, false, .DOMTREE},   // also internalize<preserve-gv=...>
     .{"deadargelim", .MODULE, .DEAD_ARG_ELIM, false, .DOMTREE},
     .{"argpromotion", .CGSCC, .ARG_PROMOTION, false, .DOMTREE},
-    .{"assign-guid", .MODULE, .ASSIGN_GUID, false, .DOMTREE},
+    .{"assign-guid", .MODULE, .ASSIGN_GUID, true, .DOMTREE},
     .{"cross-dso-cfi", .MODULE, .CROSS_DSO_CFI, false, .DOMTREE},
     .{"globalsplit", .MODULE, .GLOBAL_SPLIT, false, .DOMTREE},
     .{"wholeprogramdevirt", .MODULE, .WHOLE_PROGRAM_DEVIRT, false, .DOMTREE},
-    .{"lowertypetests", .MODULE, .LOWER_TYPE_TESTS, false, .DOMTREE},
-    .{"drop-type-tests", .MODULE, .DROP_TYPE_TESTS, false, .DOMTREE},   // also drop-type-tests<assume> / <all>
+    .{"lowertypetests", .MODULE, .LOWER_TYPE_TESTS, true, .DOMTREE},
+    .{"drop-type-tests", .MODULE, .DROP_TYPE_TESTS, true, .DOMTREE},   // also drop-type-tests<assume> / <all>
     .{"simplify-type-tests", .MODULE, .SIMPLIFY_TYPE_TESTS, false, .DOMTREE},
     .{"expand-variadics", .MODULE, .EXPAND_VARIADICS, false, .DOMTREE},
     .{"pgo-icall-prom", .MODULE, .PGO_ICALL_PROM, false, .DOMTREE},
     .{"canonicalize-aliases", .MODULE, .CANONICALIZE_ALIASES, false, .DOMTREE},
-    .{"name-anon-globals", .MODULE, .NAME_ANON_GLOBALS, false, .DOMTREE},
+    .{"name-anon-globals", .MODULE, .NAME_ANON_GLOBALS, true, .DOMTREE},
     .{"mergefunc", .MODULE, .MERGE_FUNCTIONS, false, .DOMTREE},
     .{"pgo-force-function-attrs", .MODULE, .PGO_FORCE_FUNCTION_ATTRS, false, .DOMTREE},
     // L1.scalar-misc
@@ -708,7 +708,7 @@ PASS_TABLE :: Pass_Info.[
     .{"recompute-globalsaa", .MODULE, .RECOMPUTE_GLOBALSAA, false, .DOMTREE},
     .{"lower-comment-string", .MODULE, .LOWER_COMMENT_STRING, true, .DOMTREE},
     .{"inject-tli-mappings", .FUNCTION, .INJECT_TLI_MAPPINGS, false, .DOMTREE},
-    .{"replace-with-veclib", .FUNCTION, .REPLACE_WITH_VECLIB, false, .DOMTREE},
+    .{"replace-with-veclib", .FUNCTION, .REPLACE_WITH_VECLIB, true, .DOMTREE},
     .{"rel-lookup-table-converter", .MODULE, .REL_LOOKUP_TABLE_CONVERTER, false, .DOMTREE},
     .{"cg-profile", .MODULE, .CG_PROFILE, false, .DOMTREE},   // also cg-profile<in-lto-post-link>
     .{"alloc-token", .MODULE, .ALLOC_TOKEN, true, .DOMTREE},
@@ -730,7 +730,7 @@ PASS_TABLE :: Pass_Info.[
     .{"nsan", .MODULE, .NSAN, true, .DOMTREE},
     .{"sancov-module", .MODULE, .SANCOV, true, .DOMTREE},
     .{"sanmd-module", .MODULE, .SANMD, true, .DOMTREE},
-    .{"jmc-instrumenter", .MODULE, .JMC, false, .DOMTREE},
+    .{"jmc-instrumenter", .MODULE, .JMC, true, .DOMTREE},
     .{"hwasan", .MODULE, .HWASAN, true, .DOMTREE},
     .{"kcfi", .FUNCTION, .KCFI, true, .DOMTREE},
     .{"stack-protector", .FUNCTION, .STACK_PROTECTOR, true, .DOMTREE},
@@ -761,9 +761,9 @@ PASS_TABLE :: Pass_Info.[
     .{"chr", .FUNCTION, .CHR, false, .DOMTREE},
     .{"codegenprepare", .FUNCTION, .CODEGENPREPARE, false, .DOMTREE},
     .{"expand-reductions", .FUNCTION, .EXPAND_REDUCTIONS, false, .DOMTREE},
-    .{"unreachableblockelim", .FUNCTION, .UNREACHABLEBLOCKELIM, false, .DOMTREE},
-    .{"pre-isel-intrinsic-lowering", .MODULE, .PRE_ISEL_INTRINSIC_LOWERING, false, .DOMTREE},
-    .{"atomic-expand", .FUNCTION, .ATOMIC_EXPAND_OPT, false, .DOMTREE},
+    .{"unreachableblockelim", .FUNCTION, .UNREACHABLEBLOCKELIM, true, .DOMTREE},
+    .{"pre-isel-intrinsic-lowering", .MODULE, .PRE_ISEL_INTRINSIC_LOWERING, true, .DOMTREE},
+    .{"atomic-expand", .FUNCTION, .ATOMIC_EXPAND_OPT, true, .DOMTREE},
     .{"consthoist", .FUNCTION, .CONSTHOIST, false, .DOMTREE},
     .{"partially-inline-libcalls", .FUNCTION, .PARTIALLY_INLINE_LIBCALLS, false, .DOMTREE},
 ];
@@ -1471,9 +1471,19 @@ psi_has_profile_summary :: () -> bool {
 }
 
 // The name OptBisect prints: PIC->getPassNameForClassName(ClassName), the registered name without parameters
-bisect_pass_name :: (name: string) -> string {
+// PassInstrumentationCallbacks::getPassNameForClassName: the class's first name in PassRegistry.def
+// (addClassToPassName keeps the first), so every pass of one class prints the same name
+bisect_pass_name :: (name_in: string) -> string {
+    name := name_in;
     k := find_index_from_left(name, #char "<");
-    if k > 0 return slice(name, 0, k);
+    if k > 0 name = slice(name, 0, k);
+    if name == {
+        case "inliner-wrapper"; #through;
+        case "inliner-wrapper-no-mandatory-first"; return "inliner-ml-advisor-release";   // ModuleInlinerWrapperPass
+        case "pgo-instr-gen"; return "ctx-instr-gen";                  // PGOInstrumentationGen
+        case "openmp-opt-postlink"; return "openmp-opt";               // OpenMPOptPass
+        case "ctx-prof-flatten-prethinlink"; return "ctx-prof-flatten";   // PGOCtxProfFlatteningPass
+    }
     return name;
 }
 

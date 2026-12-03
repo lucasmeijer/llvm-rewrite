@@ -346,7 +346,7 @@ clone_and_prune_function_into :: (new_fn: Value_Id, old_fn: Value_Id, vm: *Value
         ps := ifx attrs == 0 then .[] else ir.attr_lists[attrs].params;
         glob(new_fn).attrs = attr_list_get(attr_list_fn(attrs), incompatible_ret, ps);
     }
-    q: Simplify_Query; q.have_tli = false;
+    q: Simplify_Query; q.have_tli = false; q.no_tli_libcalls = true;
     for bb: old_blocks for i: block_insts(bb) {
         ni := vmap_lookup(vm, i);
         if ni == NONE || vkind(ni) != .INST continue;
@@ -2134,7 +2134,7 @@ inline_function_impl :: (cb: Value_Id, ifi: *Inline_Function_Info, merge_attribu
     erase_inst_with_metadata(br);
     block_erase_from_parent(callee_entry);
     if phi != NONE {
-        q: Simplify_Query; q.have_tli = false;
+        q: Simplify_Query; q.have_tli = false; q.no_tli_libcalls = true;
         if ifi.use_assumption_cache q.ac = get_assumption_cache(caller);
         v := simplify_instruction(phi, q);
         if v != NONE { rauw_with_metadata(phi, v); erase_inst_with_metadata(phi); }

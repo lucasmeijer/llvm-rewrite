@@ -656,7 +656,7 @@ ivs_replace_loop_phi_nodes_with_preheader_values :: (s: *Ivs, l: Loop_Id) {
         if table_contains(*visited, i) continue;
         table_set(*visited, i, true);
         if vkind(i) == .DEAD || !li_contains_inst(s.li, l, i) continue;
-        q: Simplify_Query; q.have_tli = false;
+        q: Simplify_Query; q.have_tli = false; q.no_tli_libcalls = true;
         res := simplify_instruction(i, q);
         if res != NONE && li_replacement_preserves_lcssa_form(s.li, i, res) {
             for sx_users(i) array_add(*work, it);

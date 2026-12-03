@@ -491,7 +491,7 @@ unroll_runtime_loop_remainder :: (li: *Loop_Info, l: Loop_Id, count: u32, allow_
         dead: [..] Value_Id; dead.allocator = temp;
         for bb: remainder_blocks {
             for :early_inc i: block_insts(bb) {
-                q: Simplify_Query; q.dt = dt; q.ac = ac; q.have_tli = false;
+                q: Simplify_Query; q.dt = dt; q.ac = ac; q.have_tli = false; q.no_tli_libcalls = true;
                 v := simplify_instruction(i, q);
                 if v != NONE && li_replacement_preserves_lcssa_form(li, i, v) rauw_with_metadata(i, v);
                 if is_trivially_dead_no_tli(i) array_add(*dead, i);

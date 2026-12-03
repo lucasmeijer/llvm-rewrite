@@ -273,7 +273,7 @@ simplify_loop_after_unroll :: (li: *Loop_Info, l: Loop_Id, simplify_ivs: bool, d
     for bb: blocks {
         if has_sp remove_redundant_dbg_instrs(bb);
         for :early_inc i: block_insts(bb) {
-            q: Simplify_Query; q.dt = dt; q.ac = ac; q.have_tli = false;
+            q: Simplify_Query; q.dt = dt; q.ac = ac; q.have_tli = false; q.no_tli_libcalls = true;
             v := simplify_instruction(i, q);
             if v != NONE && li_replacement_preserves_lcssa_form(li, i, v) rauw_with_metadata(i, v);
             if is_trivially_dead_no_tli(i) array_add(*dead, i);

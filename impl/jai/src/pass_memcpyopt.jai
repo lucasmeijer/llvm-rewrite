@@ -804,7 +804,7 @@ dt_dominates_post_inst :: (pdt: *Dom_Tree, i1: Value_Id, i2: Value_Id) -> bool {
 mco_is_zero_size :: (size_in: Value_Id) -> bool {
     size := size_in;
     if is_inst(size) {
-        q: Simplify_Query;
+        q: Simplify_Query; q.have_tli = false; q.no_tli_libcalls = true;   // simplifyInstruction(I, DL)
         r := simplify_instruction(size, q);
         if r != NONE size = r;
     }

@@ -57,7 +57,7 @@ add_block_and_preds_to_set :: (input: Value_Id, stop: Value_Id, set: *Table(Valu
 // simplifyInstruction(PN, {DL, nullptr, DT, AC})
 ls_simplify_phi :: (pn: Value_Id, dt: *Dom_Tree, ac: *Assumption_Cache) -> Value_Id {
     q: Simplify_Query;
-    q.dt = dt; q.ac = ac; q.have_tli = false;
+    q.dt = dt; q.ac = ac; q.have_tli = false; q.no_tli_libcalls = true;
     return simplify_instruction(pn, sq_with_instruction(q, pn));
 }
 

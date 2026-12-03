@@ -483,7 +483,7 @@ build_module_inliner_pipeline :: (mpm: s32, last: *s32, level: Opt_Level) {
 // devirt wrapper, then globaldce
 pb_add_pre_inliner_passes :: (mpm: s32, last: *s32, level: Opt_Level) {
     if pb_cl.disable_preinline return;
-    w := pb_node(mpm, last, .INLINER_WRAPPER_PM, "inliner-wrapper");
+    w := pb_node(mpm, last, .INLINER_WRAPPER_PM, "inliner-ml-advisor-release");   // the class name's first registered pass name (bisect, -print-after)
     pipeline.nodes[w].info = lookup_pass("inliner-wrapper");
     wlast: s32 = -1;
     ad := pb_node(w, *wlast, .CGSCC_ADAPTOR, "cgscc");
@@ -874,7 +874,7 @@ build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Leve
     {
         // ModuleInlinerWrapperPass(getInlineParamsFromOptLevel(Level), MandatoryFirst = true, ...): no module
         // passes, no devirt wrapper (MaxDevirtIterations = 0)
-        w := pb_node(mpm, *last, .INLINER_WRAPPER_PM, "inliner-wrapper");
+        w := pb_node(mpm, *last, .INLINER_WRAPPER_PM, "inliner-ml-advisor-release");
         pipeline.nodes[w].info = lookup_pass("inliner-wrapper");
         wlast: s32 = -1;
         ad := pb_node(w, *wlast, .CGSCC_ADAPTOR, "cgscc");
