@@ -368,9 +368,9 @@ create_phi :: (ty: Type_Id, reserved: u32) -> Value_Id {
 }
 
 // Copy the !dbg attachment (Instruction::setDebugLoc(Other->getDebugLoc()))
+// I->setDebugLoc(From->getDebugLoc()): an empty location clears `to`'s
 copy_debug_loc :: (to: Value_Id, from: Value_Id) {
-    dbg := get_metadata(from, 0);
-    if dbg != NONE set_metadata(to, 0, dbg);
+    set_metadata(to, 0, get_metadata(from, 0));
 }
 
 // ---------------------------------------------------------------- blocks
