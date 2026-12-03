@@ -499,6 +499,10 @@ copy under the test directory's `Inputs/` by a path relative to the repository (
 - deps: L2.lto
 - exit: tests/imported/llvm/Transforms/MergeFunc/*, tests/imported/llvm/Transforms/ForcedFunctionAttrs/*, tests/imported/llvm/Transforms/CanonicalizeAliases/*, tests/imported/llvm/Transforms/NameAnonGlobals/*
 
+### L2.thinlto — ThinLTO summaries in textual IR: parsing `^N = ...` entries (skipped, or into an index with -disable-upgrade-debug-info), `opt -module-summary -S` (ModuleSummaryAnalysis + the summary printer, -module-summary-dot-file); importing (FunctionImport) needs bitcode summaries and is out of reach
+- deps: L2.lto-passes
+- exit: tests/imported/llvm/Assembler/thinlto-*, tests/imported/llvm/Bitcode/thinlto-*, tests/imported/llvm/ThinLTO/*, tests/imported/llvm/Transforms/FunctionImport/*, tests/analysis/summary-index/*
+
 ### L2.perf-corpus — Correct output on the compile-time performance corpus (real programs, scaling shapes)
 - deps: L2.pipeline-O2
 - exit: tests/perf/*::roundtrip, tests/perf/*::opt
