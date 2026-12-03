@@ -327,6 +327,7 @@
 #load "lsr_chains.jai";
 #load "lsr_generate.jai";
 #load "lsr_rewrite.jai";
+#load "lsr_salvage.jai";
 #load "pass_canon_freeze.jai";
 #load "pass_loop_term_fold.jai";
 #load "pass_loop_deletion.jai";

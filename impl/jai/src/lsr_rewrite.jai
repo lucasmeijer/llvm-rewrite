@@ -1,8 +1,7 @@
 // LoopStrengthReduce, part 5: port of llvm/lib/Transforms/Scalar/LoopStrengthReduce.cpp: HoistInsertPosition,
 // AdjustInsertPositionForExpand, Expand, RewriteForPHI, Rewrite, getFixupInsertPos, ImplementSolution, the
 // LSRInstance constructor (the driver), ReduceLoopStrength and LoopStrengthReducePass::run.
-// Debug-value salvaging (DbgGatherSalvagableDVI / DbgRewriteSalvageableDVIs) is not ported: when a gathered
-// #dbg_value becomes a kill location (the only case where LLVM rewrites it), the pass fails loudly.
+// Debug-value salvaging (DbgGatherSalvagableDVI / DbgRewriteSalvageableDVIs) is lsr_salvage.jai.
 
 // CastInst::getCastOpcode(V, /*SrcIsSigned=*/false, DestTy, /*DstIsSigned=*/false) for scalar int/ptr types
 lsr_cast_opcode :: (src: Type_Id, dst: Type_Id) -> Opcode {
@@ -381,33 +380,12 @@ lsr_instance_run :: (l: Loop_Id, iu: *Iv_Users, dt: *Dom_Tree, li: *Loop_Info, t
     lsr_implement_solution(solution);
 }
 
-// DbgGatherSalvagableDVI (the records only; see the note at the top)
-lsr_gather_salvageable_dvi :: (l: Loop_Id, li: *Loop_Info, out: *[..] u32) {
-    for bb: li.loops[l].blocks for i: block_insts(bb) {
-        r := inst(i).records;
-        while r != 0 {
-            rec := ir.dbg_records[r - 1];
-            if (rec.kind == .VALUE || rec.kind == .ASSIGN) && !dbgr_is_kill_location(r) {
-                vals: [..] Value_Id; vals.allocator = temp;
-                dbgr_values_of_loc(rec.loc, *vals);
-                ok := true;
-                for vals {
-                    if it == NONE || !sc_is_scevable(vtype(it)) { ok = false; break; }
-                    if sc_contains_undefs(sc_get_scev(it)) { ok = false; break; }
-                }
-                if ok array_add(out, r);
-            }
-            r = rec.next;
-        }
-    }
-}
-
 // ReduceLoopStrength
 reduce_loop_strength :: (l: Loop_Id, lar: *Loop_Std_Results, preserve_lcssa: bool) -> bool {
     li := lar.li; dt := lar.dt;
     tti := tti_get(lar.fn);
-    salvageable: [..] u32; salvageable.allocator = temp;
-    lsr_gather_salvageable_dvi(l, li, *salvageable);
+    salvageable: [..] Lsr_Dvi_Rec; salvageable.allocator = temp;
+    lsr_gather_salvageable_dvi(l, li, *salvageable);   // lsr_salvage.jai
     iu: Iv_Users;
     iv_users_compute(*iu, l, lar);
     changed := false;
@@ -439,9 +417,12 @@ reduce_loop_strength :: (l: Loop_Id, lar: *Loop_Std_Results, preserve_lcssa: boo
             ivs_delete_dead_phis(header, null);
         }
     }
-    for r: salvageable {
-        if dbgr(r).owner != NONE && dbgr_is_kill_location(r)
-            fatal("loop-reduce: salvaging debug values with SCEV (DbgRewriteSalvageableDVIs) is not supported yet");
+    if salvageable.count == 0 return changed;
+    // for each top-level loop (`for (const auto &L : LI)`, shadowing the LSR loop) with a usable IV, salvage every
+    // remembered record that became a kill location
+    for tl: li.top_level {
+        iv := lsr_get_induction_variable(li, tl);
+        if iv != NONE lsr_dbg_rewrite_salvageable_dvis(iv, salvageable);
     }
     return changed;
 }
