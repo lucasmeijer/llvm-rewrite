@@ -7053,6 +7053,7 @@ tests/imported/llvm/Transforms/Attributor/reduced/register_benchmark_test.ll::op
 tests/imported/llvm/Transforms/Attributor/reduced/register_benchmark_test.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/returned.ll::opt
 tests/imported/llvm/Transforms/Attributor/returned.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/undefined_behavior.ll::analysis
 tests/imported/llvm/Transforms/Attributor/undefined_behavior.ll::opt
 tests/imported/llvm/Transforms/Attributor/undefined_behavior.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/value-simplify-assume.ll::opt
@@ -10002,6 +10003,7 @@ tests/imported/llvm/Transforms/IROutliner/no-outlining-optnone.ll::opt
 tests/imported/llvm/Transforms/IROutliner/no-outlining-optnone.ll::roundtrip
 tests/imported/llvm/Transforms/IROutliner/one-external-incoming-block-phi-node.ll::opt
 tests/imported/llvm/Transforms/IROutliner/one-external-incoming-block-phi-node.ll::roundtrip
+tests/imported/llvm/Transforms/IROutliner/opt-remarks.ll::analysis
 tests/imported/llvm/Transforms/IROutliner/opt-remarks.ll::roundtrip
 tests/imported/llvm/Transforms/IROutliner/outline-memcpy.ll::opt
 tests/imported/llvm/Transforms/IROutliner/outline-memcpy.ll::roundtrip
@@ -14911,6 +14913,7 @@ tests/imported/llvm/Transforms/JumpTableToSwitch/max_function_size.ll::opt
 tests/imported/llvm/Transforms/JumpTableToSwitch/max_function_size.ll::roundtrip
 tests/imported/llvm/Transforms/JumpTableToSwitch/profile-no-guid-metadata.ll::opt
 tests/imported/llvm/Transforms/JumpTableToSwitch/profile-no-guid-metadata.ll::roundtrip
+tests/imported/llvm/Transforms/JumpTableToSwitch/remarks.ll::analysis
 tests/imported/llvm/Transforms/JumpTableToSwitch/remarks.ll::roundtrip
 tests/imported/llvm/Transforms/JumpTableToSwitch/skip.ll::opt
 tests/imported/llvm/Transforms/JumpTableToSwitch/skip.ll::roundtrip
@@ -15807,6 +15810,7 @@ tests/imported/llvm/Transforms/LoopInterchange/debug-record-after-phi.ll::opt
 tests/imported/llvm/Transforms/LoopInterchange/debug-record-after-phi.ll::roundtrip
 tests/imported/llvm/Transforms/LoopInterchange/debuginfo.ll::opt
 tests/imported/llvm/Transforms/LoopInterchange/debuginfo.ll::roundtrip
+tests/imported/llvm/Transforms/LoopInterchange/deep-loop-nest.ll::analysis
 tests/imported/llvm/Transforms/LoopInterchange/deep-loop-nest.ll::roundtrip
 tests/imported/llvm/Transforms/LoopInterchange/dependency-all-eq.ll::opt
 tests/imported/llvm/Transforms/LoopInterchange/dependency-all-eq.ll::roundtrip
@@ -16494,6 +16498,7 @@ tests/imported/llvm/Transforms/LoopUnrollAndJam/dependencies_multidims.ll::opt
 tests/imported/llvm/Transforms/LoopUnrollAndJam/dependencies_multidims.ll::roundtrip
 tests/imported/llvm/Transforms/LoopUnrollAndJam/dependencies_visit_order.ll::opt
 tests/imported/llvm/Transforms/LoopUnrollAndJam/dependencies_visit_order.ll::roundtrip
+tests/imported/llvm/Transforms/LoopUnrollAndJam/disable.ll::analysis
 tests/imported/llvm/Transforms/LoopUnrollAndJam/disable.ll::roundtrip
 tests/imported/llvm/Transforms/LoopUnrollAndJam/disable_nonforced.ll::opt
 tests/imported/llvm/Transforms/LoopUnrollAndJam/disable_nonforced.ll::roundtrip
@@ -17541,6 +17546,7 @@ tests/imported/llvm/Transforms/LoopVersioningLICM/load-from-unknown-address.ll::
 tests/imported/llvm/Transforms/LoopVersioningLICM/load-from-unknown-address.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVersioningLICM/metadata.ll::opt
 tests/imported/llvm/Transforms/LoopVersioningLICM/metadata.ll::roundtrip
+tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check-remarks.ll::analysis
 tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check-remarks.ll::roundtrip
 tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check.ll::opt
 tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check.ll::roundtrip
@@ -18706,6 +18712,7 @@ tests/imported/llvm/Transforms/OpenMP/dead_use.ll::opt
 tests/imported/llvm/Transforms/OpenMP/dead_use.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/deduplication.ll::opt
 tests/imported/llvm/Transforms/OpenMP/deduplication.ll::roundtrip
+tests/imported/llvm/Transforms/OpenMP/deduplication_remarks.ll::analysis
 tests/imported/llvm/Transforms/OpenMP/deduplication_remarks.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/deduplication_soundness.ll::opt
 tests/imported/llvm/Transforms/OpenMP/deduplication_soundness.ll::roundtrip
@@ -18713,10 +18720,13 @@ tests/imported/llvm/Transforms/OpenMP/global_alias.ll::opt
 tests/imported/llvm/Transforms/OpenMP/global_alias.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/global_constructor.ll::opt
 tests/imported/llvm/Transforms/OpenMP/global_constructor.ll::roundtrip
+tests/imported/llvm/Transforms/OpenMP/gpu_kernel_detection_remarks.ll::analysis
 tests/imported/llvm/Transforms/OpenMP/gpu_kernel_detection_remarks.ll::roundtrip
+tests/imported/llvm/Transforms/OpenMP/gpu_state_machine_function_ptr_replacement.ll::analysis
 tests/imported/llvm/Transforms/OpenMP/gpu_state_machine_function_ptr_replacement.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/hide_mem_transfer_latency.ll::opt
 tests/imported/llvm/Transforms/OpenMP/hide_mem_transfer_latency.ll::roundtrip
+tests/imported/llvm/Transforms/OpenMP/icv_remarks.ll::analysis
 tests/imported/llvm/Transforms/OpenMP/icv_remarks.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/icv_tracking.ll::opt
 tests/imported/llvm/Transforms/OpenMP/icv_tracking.ll::roundtrip
@@ -18730,6 +18740,7 @@ tests/imported/llvm/Transforms/OpenMP/no-insert-nvvm-annotations.ll::opt
 tests/imported/llvm/Transforms/OpenMP/no-insert-nvvm-annotations.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/parallel_deletion.ll::opt
 tests/imported/llvm/Transforms/OpenMP/parallel_deletion.ll::roundtrip
+tests/imported/llvm/Transforms/OpenMP/parallel_deletion_remarks.ll::analysis
 tests/imported/llvm/Transforms/OpenMP/parallel_deletion_remarks.ll::roundtrip
 tests/imported/llvm/Transforms/OpenMP/parallel_region_merging.ll::opt
 tests/imported/llvm/Transforms/OpenMP/parallel_region_merging.ll::roundtrip
@@ -18829,16 +18840,20 @@ tests/imported/llvm/Transforms/PGOProfile/icp_vararg.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/icp_vararg.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/icp_vararg_sret.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/icp_vararg_sret.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/icp_vtable_cmp.ll::analysis
 tests/imported/llvm/Transforms/PGOProfile/icp_vtable_cmp.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/icp_vtable_invoke.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/icp_vtable_invoke.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/icp_vtable_tail_call.ll::analysis
 tests/imported/llvm/Transforms/PGOProfile/icp_vtable_tail_call.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_profile.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_profile.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_profile_funclet.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_profile_funclet.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion.ll::analysis
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion2.ll::analysis
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion2.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion2.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_musttail.ll::opt
@@ -19165,6 +19180,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/min_max_loop.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/min_max_loop.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/minmax.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/minmax.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/openmp-opt-module.ll::analysis
 tests/imported/llvm/Transforms/PhaseOrdering/partialord-ule.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/partialord-ule.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/phi-protected-field-ptr.ll::opt
@@ -21452,6 +21468,7 @@ tests/imported/llvm/Transforms/SampleProfile/cold-indirect-call.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/cold-indirect-call.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/coro-annotate.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/coro-annotate.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/cov-zero-samples.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/cov-zero-samples.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list-callee-samples.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list-callee-samples.ll::roundtrip
@@ -21507,6 +21524,7 @@ tests/imported/llvm/Transforms/SampleProfile/inline-cold.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/inline-cold.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-combine.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/inline-combine.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/inline-coverage.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/inline-coverage.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-hot-callsite-threshold.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/inline-hot-callsite-threshold.ll::roundtrip
@@ -22887,10 +22905,13 @@ tests/imported/llvm/Transforms/WholeProgramDevirt/constant-arg.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-metadata.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-metadata.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-ptrauth.ll::roundtrip
+tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-relative.ll::analysis
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-relative.ll::roundtrip
+tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check.ll::analysis
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-multiple-assumes.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-multiple-assumes.ll::roundtrip
+tests/imported/llvm/Transforms/WholeProgramDevirt/devirt_single_after_filtering_unreachable_function.ll::analysis
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt_single_after_filtering_unreachable_function.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/expand-check-relative.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/expand-check-relative.ll::roundtrip
@@ -22898,6 +22919,7 @@ tests/imported/llvm/Transforms/WholeProgramDevirt/expand-check.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/expand-check.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/import.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/import.ll::roundtrip
+tests/imported/llvm/Transforms/WholeProgramDevirt/non-constant-vtable.ll::analysis
 tests/imported/llvm/Transforms/WholeProgramDevirt/non-constant-vtable.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/pointer-vtable.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/pointer-vtable.ll::roundtrip
