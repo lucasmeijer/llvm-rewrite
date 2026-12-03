@@ -105,7 +105,21 @@ sp_requires_stack_protector :: (f: Value_Id) -> bool {
     strong, needs := false, false;
     ssp_buffer_size := fn_attr_as_parsed_integer(f, "stack-protector-buffer-size", 8);
     if fn_has_fn_attr(f, .SafeStack) return false;
-    if fn_has_fn_attr(f, .StackProtectReq) { needs = true; strong = true; }
+    // OptimizationRemarkEmitter ORE(F) (fresh: its BFI is computed here)
+    ore: Rem_Fresh_Ore;
+    if remarks_passed_enabled("stack-protector") ore = rem_fresh_ore(f);
+    defer rem_fresh_ore_free(*ore);
+    remark :: (ore: *Rem_Fresh_Ore, f: Value_Id, name: string, i: Value_Id, why: string) {
+        if !remarks_passed_enabled("stack-protector") return;
+        r := ifx i == NONE then rem_at_fn(.PASSED, "stack-protector", name, f) else rem_at_inst(.PASSED, "stack-protector", name, i);
+        rem_add(*r, tprint("Stack protection applied to function % due to %", rem_value_name(f), why));
+        rem_fix_hotness_with(*r, ore);
+        rem_emit(*r);
+    }
+    if fn_has_fn_attr(f, .StackProtectReq) {
+        remark(*ore, f, "StackProtectorRequested", NONE, "a function attribute or command-line switch");
+        needs = true; strong = true;
+    }
     else if fn_has_fn_attr(f, .StackProtectStrong) strong = true;
     else if !fn_has_fn_attr(f, .StackProtect) return false;
     phis: Table(Value_Id, Sp_Phi_Info); phis.allocator = temp;
@@ -121,19 +135,27 @@ sp_requires_stack_protector :: (f: Value_Id) -> bool {
         }
         n := op(i, 0);
         if !(vkind(n) == .C_INT && const_int_zext(n) == 1) {   // isArrayAllocation
+            why :: "a call to alloca or use of a variable length array";
             if vkind(n) == .C_INT {
-                if ap_limited_u64(const_ap(n)) >= ssp_buffer_size needs = true;
-                else if strong needs = true;
-            } else needs = true;
+                if ap_limited_u64(const_ap(n)) >= ssp_buffer_size { remark(*ore, f, "StackProtectorAllocaOrArray", i, why); needs = true; }
+                else if strong { remark(*ore, f, "StackProtectorAllocaOrArray", i, why); needs = true; }
+            } else { remark(*ore, f, "StackProtectorAllocaOrArray", i, why); needs = true; }
             continue;
         }
         is_large := false;
-        if sp_contains_protectable_array(inst(i).ty2, ssp_buffer_size, *is_large, strong, false) { needs = true; continue; }
+        if sp_contains_protectable_array(inst(i).ty2, ssp_buffer_size, *is_large, strong, false) {
+            remark(*ore, f, "StackProtectorBuffer", i, "a stack allocated buffer or struct containing a buffer");
+            needs = true;
+            continue;
+        }
         if strong {
             // AllocaInst::getAllocationSize: the type's alloc size times a constant array size (scalable kept)
             ty := inst(i).ty2;
             ok, size := alloca_allocation_size(i);
-            if !ok || sp_has_address_taken(i, .{size, type_is_scalable(ty)}, *phis) needs = true;
+            if !ok || sp_has_address_taken(i, .{size, type_is_scalable(ty)}, *phis) {
+                remark(*ore, f, "StackProtectorAddressTaken", i, "the address of a local variable being taken");
+                needs = true;
+            }
         }
         table_reset(*phis);
     }

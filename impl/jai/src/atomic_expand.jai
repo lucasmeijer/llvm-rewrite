@@ -325,6 +325,7 @@ ae_try_expand_rmw :: (ai: Value_Id) -> bool {
     rop := inst(ai).ord2;
     if ae_primitive_bits(mt) > 64 {
         if !ae_needs_cmpxchg_nb(mt) return false;
+        ae_cas_loop_remark(ai);
         ae_rmw_to_cmpxchg(ai);
         return true;
     }
@@ -343,8 +344,20 @@ ae_try_expand_rmw :: (ai: Value_Id) -> bool {
             if rop == RMW_XOR && vkind(op(ai, 1)) == .C_INT && ap_is_sign_mask(const_ap(op(ai, 1))) return false;
             if ae_logic_rmw_bit_test(ai) ae_fail(ai, "an atomic or/and/xor single-bit test (x86 bit-test intrinsic)");
     }
+    ae_cas_loop_remark(ai);
     ae_rmw_to_cmpxchg(ai);
     return true;
+}
+// AtomicExpandImpl::tryExpandAtomicRMW, AtomicExpansionKind::CmpXChg: OptimizationRemarkEmitter ORE(F) (fresh)
+ae_cas_loop_remark :: (ai: Value_Id) {
+    if !remarks_passed_enabled("atomic-expand") return;
+    sync := inst(ai).sync;
+    scope := ifx sync == 0 || ir.sync_scopes[sync].count == 0 then "system" else ir.sync_scopes[sync];
+    o := inst(ai).ord2;
+    r := rem_at_inst(.PASSED, "atomic-expand", "Passed", ai);
+    rem_add(*r, tprint("A compare and swap loop was generated for an atomic % operation at % memory scope", RMW_NAMES[o], scope));
+    rem_fix_hotness_fresh(*r);
+    rem_emit(*r);
 }
 
 // shouldExpandLogicAtomicRMWInIR after the use_empty / xor-sign-mask checks: true when it may return

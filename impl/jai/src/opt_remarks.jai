@@ -443,6 +443,10 @@ REMARK_PASSES :: Remark_Pass.[
     .{"hwasan", .["hwasan"], 0, .[]},
     .{"ctx-instr-lower", .["ctx-instr-lower"], 0, .[]},
     .{"kernel-info", .["kernel-info"], 0, .[]},
+    .{"atomic-expand", .["atomic-expand"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"stack-protector", .["stack-protector"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"select-optimize", .["select-optimize"], 0, .[]},
+    .{"interleaved-load-combine", .["interleaved-load-combine"], 0, .[]},
 ];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass

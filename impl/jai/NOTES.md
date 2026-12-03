@@ -1737,8 +1737,9 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   coro-split/-elide/-annotation-elide, constraint-elimination (nothing without the loud reproducer flag),
   annotation-remarks (summaries; the auto-init MemoryOpRemark remarks fail loudly), iroutliner, loop-fusion,
   loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect,
-  chr (its Stats remark needs the entry block's profile count from the pass-start BFI).
-  Not ported (loud): lower-matrix-intrinsics, module-inline / scc-oz-module-inliner, pgo-instr-use,
+  chr (its Stats remark needs the entry block's profile count from the pass-start BFI), atomic-expand,
+  stack-protector. Not ported (loud): select-optimize, interleaved-load-combine (registry gaps),
+  lower-matrix-intrinsics, module-inline / scc-oz-module-inliner, pgo-instr-use,
   pgo-memop-opt, memprof-use, memprof-context-disambiguation, alloc-token, hwasan, ctx-instr-lower, kernel-info,
   loop-data-prefetch (registry gap anyway).
 - Remarks never change our IR except where they change LLVM's: LV's extra analysis / loop tagging and
