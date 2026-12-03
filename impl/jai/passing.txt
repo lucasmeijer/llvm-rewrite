@@ -23560,6 +23560,10 @@ tests/pass/pass-manager/opt-bisect-required-module-passes.ll::opt
 tests/pass/pass-manager/opt-bisect-required-module-passes.ll::roundtrip
 tests/pass/pass-manager/scev-cached-across-adaptors.ll::opt
 tests/pass/pass-manager/scev-cached-across-adaptors.ll::roundtrip
+tests/pass/pipeline/argpromotion-block-numbers.ll::opt
+tests/pass/pipeline/argpromotion-block-numbers.ll::roundtrip
+tests/pass/pipeline/argpromotion-last-unique.ll::opt
+tests/pass/pipeline/argpromotion-last-unique.ll::roundtrip
 tests/pass/pipeline/argpromotion-moves-blockaddress.ll::opt
 tests/pass/pipeline/argpromotion-moves-blockaddress.ll::roundtrip
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::opt
