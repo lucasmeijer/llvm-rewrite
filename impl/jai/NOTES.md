@@ -2808,14 +2808,14 @@ exercises the missing part (counts are files whose `@opt`/`@analysis` line runs 
 
 | Unported | File (size, fraction) | Tests |
 | ---: | --- | --- |
-| 4125 | IPO/MemProfContextDisambiguation.cpp (4167, 0.01) | 5 imported files; jai passes only `::roundtrip`, the pass itself fails loudly |
+| 4125 | IPO/MemProfContextDisambiguation.cpp (4167, 0.01) | done since (0.7, /root/jai_instr_rest_r): 5 imported + 25 tests/pass files pass; the rest is the ThinLTO index path |
 | 3860 | IR/Core.cpp (3860, 0) | none: the C API, no tool path reaches it |
 | 2985 | IR/AutoUpgrade.cpp (5970, 0.50) | none: the missing part is NVVM/AArch64/ARM/AMDGCN upgrades; no corpus file uses those intrinsics |
 | 2456 | AsmParser/LLParser.cpp (8770, 0.72) | none: missing part is summary-index parsing (`^0 = ...`); no corpus file has one |
 | 2126 | Vectorize/SLPVectorizer.cpp (26574, 0.92) | 653 files, all pass; missing strided loads / struct scalars are not reached on x86 |
 | 2049 | IPO/AttributorAttributes.cpp (10247, 0.80) | 187 files, 183 pass (fails: ArgumentPromotion/byval, 2009-09-24-byval-ptr, cb_range_enabled, cb_liveness_enabled) |
 | 1893 | Support/APFloat.cpp (4206, 0.55) | indirect only; 48 files with half/bfloat/fp128/x86_fp80 hex constants all pass; FP8/FP6/FP4 formats untested |
-| 1701 | IPO/Instrumentor.cpp (1701, 0) | 4 files, 0 pass (fails loudly) |
+| 1701 | IPO/Instrumentor.cpp (1701, 0) | done since (0.95, /root/jai_instr_rest_r): all 26 Instrumentation/Instrumentor files pass |
 | 1582 | IPO/FunctionImport.cpp (1582, 0) | none (needs ThinLTO summaries) |
 | 1539 | Vectorize/VPlanTransforms.cpp (5497, 0.72) | 476 loop-vectorize files, all pass; the rest is EVL / partial reductions / non-x86 paths |
 | 1248 | IR/DebugInfo.cpp (1920, 0.35) | strip-nonlinetable-debuginfo: 5 files, 0 pass; the C API part (~200 lines) none |
@@ -2837,6 +2837,6 @@ exercises the missing part (counts are files whose `@opt`/`@analysis` line runs 
 Next in line: IR/IRBuilder.cpp (786), IR/Metadata.cpp (780), Utils/LowerMemIntrinsics.cpp (742: only
 unknown-size memcpy/memset loops and memset.pattern; the 10 pre-isel-intrinsic-lowering files pass), IPO/ExpandVariadics.cpp
 (700: no x86 VariadicABIInfo; no tests), LoopVectorize.cpp (675), IR/DataLayout.cpp (606).
-The largest real remaining pass work with tests is therefore MemProfContextDisambiguation, Instrumentor,
-strip-nonlinetable-debuginfo and the four Attributor failures; most of the rest is target- or API-specific code
+The largest real remaining pass work with tests is therefore (MemProfContextDisambiguation and Instrumentor are done
+since) strip-nonlinetable-debuginfo and the four Attributor failures; most of the rest is target- or API-specific code
 that no x86 opt test reaches.
