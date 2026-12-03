@@ -1043,6 +1043,8 @@ arc_may_autorelease :: (cb: Value_Id, depth: s64 = 0) -> bool {
 
 // OptimizeAutoreleasePools
 arc_optimize_autorelease_pools :: (o: *Arc_Opt) {
+    remark_pin_fresh_ore_bfi(o.f);   // OptimizationRemarkEmitter ORE(&F)
+    defer remark_unpin(o.f);
     Pool :: struct { push: Value_Id; had: bool; }
     for bb: fn_blocks(o.f) {
         stack: [..] Pool; stack.allocator = temp;
@@ -1058,6 +1060,11 @@ arc_optimize_autorelease_pools :: (o: *Arc_Opt) {
                     if arc_strip(arc_arg0(i)) != push { stack.count = 0; continue; }
                     pop(*stack);
                     if had continue;
+                    if remarks_passed_enabled("objc-arc-opts") {
+                        r := rem_at_inst(.PASSED, "objc-arc-opts", "AutoreleasePoolElimination", push);
+                        rem_add(*r, "eliminated empty autorelease pool pair");
+                        rem_emit(*r);
+                    }
                     rauw_with_metadata(push, const_poison(vtype(push)));
                     erase_inst_with_metadata(push);
                     erase_inst_with_metadata(i);
