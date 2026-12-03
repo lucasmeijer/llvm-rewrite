@@ -3045,6 +3045,40 @@ print); print<module-debuginfo> (7 differs fixed: M.debug_compile_units() skips 
   load-store-vec added instead, 877 files fail loudly on load seeds, see above).
 - Compile time: the pass is noise next to parsing/printing on sqlite3.ll and lua.ll (no perf benchmark times it).
 
+## ThinLTO summaries (L2.thinlto; /root/jai_thinlto, 2026-12)
+
+What opt can do with summaries is small (knowledge/llvm/module-summary.md): it skips `^N = ...` entries when it parses
+(summary_parser.jai: skipModuleSummaryEntry, flags, blockcount, and LLVM's quirk that IgnoreColonInIdentifiers stays
+on afterwards); with `-disable-upgrade-debug-info` it parses them into an index it then drops (summary_parser.jai
+ports all of LLParser's summary parsing, forward references and validateEndOfIndex; only the errors are observable,
+and they are printed in LLVM's SMDiagnostic format with source line and caret, so hand-written `@error` tests in
+tests/analysis/summary-index/ compare them); and `opt -module-summary -S` prints ModuleSummaryAnalysis' index after the module
+(module_summary_analysis.jai builds it, summary_printer.jai is AssemblyWriter::printModuleSummaryIndex). Every
+summary *file* option (`-summary-file`, `-*-read-summary`, `-memprof-import-summary`) reads bitcode (WPD/LTT fall
+back to YAML, which jai reads), so FunctionImport, the ThinLTO import paths of WPD / LowerTypeTests and
+MemProfContextDisambiguation's `-memprof-import-summary` stay unported; a bitcode file given to the YAML readers
+fails loudly.
+
+- Tests: `import-llvm` turns `opt -module-summary %s -o %t.bc` into `@opt: -module-summary` (harness change in this
+  unit) and accepts a glob (`'Assembler/thinlto-*.ll'`). Imported: Assembler/thinlto-* (7), Bitcode/thinlto-* (23),
+  ThinLTO/X86 (94), Transforms/FunctionImport (11): 270 checks; plus 15 hand-written files in
+  tests/analysis/summary-index (parse with an index: 5 accept, 10 errors; 20 checks). All pass.
+- Parser debts: `parseOptionalRefs` sorts with std::sort (introsort); lists of more than 16 refs with mixed
+  readonly/writeonly order fail loudly instead of reproducing libstdc++'s order (only the ref order is affected,
+  which opt never prints). The general parser's errors are not in LLVM's format; the summary ones are.
+- The index is the YAML readers' `Summary_Index` (module_summary.jai), extended with everything the printer needs
+  (GVFlags, function / variable / alias fields, ref access bits, calls with hotness, MemProf allocs / callsites,
+  param accesses, typeidCompatibleVTable map, stack ids, flags, block count). `Gv_Info.name` / `has_name` stand for
+  ValueInfo's GlobalValue (HaveGVs) and its name.
+- Verification beyond the tests: `sweep --passes=verify --extra=-module-summary` over all 11.3k imported / e2e /
+  function / lto files: identical except 3 that fail loudly (ifunc refs: no GUID, LLVM reads an empty optional;
+  unnamed functions: an assertion). A raw (uncanonicalized) diff of `opt -S` output over the same files is empty: the
+  canonicalization (`llvm-as | llvm-dis`) rewrites parts of the summary, so it alone would hide printer bugs.
+- Module asm: CollectAsmSymbols (MC parser + RecordStreamer) is approximated by a text scan (labels, .globl/.global/
+  .weak, .symver with flushSymverDirectives' binding rules); `.set`/`.equ`/`.comm`/... and `sym = expr` fail loudly.
+- `-thinlto-bc` with `-S` only adds the EnableSplitLTOUnit module flag (optdriver.cpp); `-unified-lto` fails loudly
+  (it changes PipelineTuningOptions).
+
 ## Remaining work by size (port-progress audit, 2026-12-03; /root/jai_audit)
 
 `scripts/port-progress.py --impl jai` after the audit: passes 85.5% (300703 of 351553 LLVM lines), ir-core 57.0%
@@ -3058,12 +3092,12 @@ exercises the missing part (counts are files whose `@opt`/`@analysis` line runs 
 | 4125 | IPO/MemProfContextDisambiguation.cpp (4167, 0.01) | done since (0.7, /root/jai_instr_rest_r): 5 imported + 25 tests/pass files pass; the rest is the ThinLTO index path |
 | 3860 | IR/Core.cpp (3860, 0) | none: the C API, no tool path reaches it |
 | 2985 | IR/AutoUpgrade.cpp (5970, 0.50) | none: the missing part is NVVM/AArch64/ARM/AMDGCN upgrades; no corpus file uses those intrinsics |
-| 2456 | AsmParser/LLParser.cpp (8770, 0.72) | none: missing part is summary-index parsing (`^0 = ...`); no corpus file has one |
+| 2456 | AsmParser/LLParser.cpp (8770, 0.72) | summary entries are skipped like opt does (L2.thinlto); building the index is reachable only through `opt -disable-upgrade-debug-info` (index discarded) |
 | 2126 | Vectorize/SLPVectorizer.cpp (26574, 0.92) | 653 files, all pass; missing strided loads / struct scalars are not reached on x86 |
 | 2049 | IPO/AttributorAttributes.cpp (10247, 0.80) | 187 files, 183 pass (fails: ArgumentPromotion/byval, 2009-09-24-byval-ptr, cb_range_enabled, cb_liveness_enabled; the cb_* two since ported by jai_misc_tail) |
 | 1893 | Support/APFloat.cpp (4206, 0.55) | indirect only; 48 files with half/bfloat/fp128/x86_fp80 hex constants all pass; FP8/FP6/FP4 formats untested |
 | 1701 | IPO/Instrumentor.cpp (1701, 0) | done since (0.95, /root/jai_instr_rest_r): all 26 Instrumentation/Instrumentor files pass |
-| 1582 | IPO/FunctionImport.cpp (1582, 0) | none (needs ThinLTO summaries) |
+| 1582 | IPO/FunctionImport.cpp (1582, 0) | none: `-summary-file` is read as bitcode only (L2.thinlto notes) |
 | 1539 | Vectorize/VPlanTransforms.cpp (5497, 0.72) | 476 loop-vectorize files, all pass; the rest is EVL / partial reductions / non-x86 paths |
 | 1248 | IR/DebugInfo.cpp (1920, 0.35) | strip-nonlinetable-debuginfo: 5 files, 0 pass (since ported by jai_misc_tail: 5/5, fraction 0.47); the C API part (~200 lines) none |
 | 1169 | IR/LegacyPassManager.cpp (1169, 0) | none (legacy PM is not used by opt -passes) |
@@ -3074,9 +3108,9 @@ exercises the missing part (counts are files whose `@opt`/`@analysis` line runs 
 | 1035 | Vectorize/VPlanRecipes.cpp (4140, 0.75) | 476 loop-vectorize files, all pass; the rest is EVL / scalable / non-x86 recipes |
 | 1016 | Analysis/DXILResource.cpp (1016, 0) | none (DirectX only) |
 | 980 | Utils/CodeLayout.cpp (980, 0) | none in the middle end (ext-TSP block layout is used by MachineBlockPlacement) |
-| 935 | Analysis/ModuleSummaryAnalysis.cpp (935, 0) | none that print a summary; the 13 thinlto/module-summary files pass without it |
+| 935 | Analysis/ModuleSummaryAnalysis.cpp (935, 0) | done since (0.9, /root/jai_thinlto): `opt -module-summary -S`, 129 imported @opt lines (L2.thinlto) |
 | 902 | Vectorize/LoopIdiomVectorize.cpp (902, 0) | 1 file (registry-gaps target-no-ops.ll, passes: a no-op on x86) |
-| 879 | IR/AsmWriter.cpp (4394, 0.80) | none: missing part is summary-index printing |
+| 879 | IR/AsmWriter.cpp (4394, 0.80) | done since (0.97, /root/jai_thinlto): summary printing, `opt -module-summary -S` (L2.thinlto) |
 | 866 | IR/DebugInfoMetadata.cpp (2165, 0.60) | indirect (565 files with DI metadata, 563 roundtrip); missing parts are C++ uniquing plumbing and small DIExpression queries |
 | 834 | IR/DIBuilder.cpp (1112, 0.25) | debugify (27 files, all pass) and coroutine frame debug info use the ported builders; the rest is unused by passes |
 | 794 | Analysis/ValueTracking.cpp (7938, 0.90) | indirect (InstCombine/InstSimplify suites) |

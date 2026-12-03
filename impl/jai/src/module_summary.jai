@@ -282,29 +282,88 @@ Type_Id_Summary :: struct { name: string; guid: u64; tt: Tt_Res; wpd: [..] Wpd_E
 
 Vfunc_Id :: struct { guid: u64; offset: u64; }
 Const_Vcall :: struct { vfunc: Vfunc_Id; args: [..] u64; }
+// GlobalValueSummary::SummaryKind
+Gs_Kind :: enum u8 { ALIAS; FUNCTION; VARIABLE; }
+// CalleeInfo::HotnessType (ordered: updateHotness takes the max)
+Hotness :: enum u8 { UNKNOWN :: 0; COLD :: 1; NONE :: 2; HOT :: 3; CRITICAL :: 4; }
+// FunctionSummary::EdgeTy (ValueInfo -> CalleeInfo)
+Call_Edge :: struct { guid: u64; hotness: Hotness; tail: bool; }
+// FunctionSummary::FFlags, one bit each in this order
+FF_READ_NONE :: 0x1; FF_READ_ONLY :: 0x2; FF_NO_RECURSE :: 0x4; FF_RETURN_DOES_NOT_ALIAS :: 0x8;
+FF_NO_INLINE :: 0x10; FF_ALWAYS_INLINE :: 0x20; FF_NO_UNWIND :: 0x40; FF_MAY_THROW :: 0x80;
+FF_HAS_UNKNOWN_CALL :: 0x100; FF_MUST_BE_UNREACHABLE :: 0x200;
+// ValueInfo's RefAndFlags bits on a ref edge
+REF_READ_ONLY :: 1; REF_WRITE_ONLY :: 2;
+// CallsiteInfo (MemProf): callee 0 / has_callee false = null
+Callsite_Info :: struct { callee: u64; has_callee: bool; clones: [..] u32; stack_ids: [..] u32; }
+// MIBInfo, AllocInfo; AllocationType: None 0, NotCold 1, Cold 2, Hot 4
+Mib_Info :: struct { alloc_type: u8; stack_ids: [..] u32; }
+Context_Total_Size :: struct { full_stack_id: u64; total_size: u64; }
+Alloc_Info :: struct { versions: [..] u8; mibs: [..] Mib_Info; context_sizes: [..][..] Context_Total_Size; }
+// VirtFuncOffset
+Vtable_Func :: struct { guid: u64; offset: u64; }
+// FunctionSummary::ParamAccess (ranges are 64-bit ConstantRanges)
+Param_Access_Call :: struct { param: u64; callee: u64; offsets: Const_Range; }
+Param_Access :: struct { param: u64; use: Const_Range; calls: [..] Param_Access_Call; }
 Gv_Summary :: struct {
+    kind: Gs_Kind = .FUNCTION;
+    module_path: string;
+    // GVFlags
     linkage: Linkage;
     visibility: u8;
+    not_eligible_to_import: bool;
     live: bool;
-    is_alias: bool;
-    aliasee_guid: u64;        // alias: the aliasee's GUID
-    aliasee_has_summary: bool; // fixAliaseeLinks found a summary for the aliasee
+    dso_local: bool;
+    can_auto_hide: bool;
+    import_declaration: bool;    // ImportType: false = definition, true = declaration
+    no_rename_on_promotion: bool;
+    is_alias: bool;               // kind == .ALIAS (kept for the YAML readers)
+    aliasee_guid: u64;            // alias: the aliasee's GUID
+    aliasee_has_summary: bool;    // fixAliaseeLinks found a summary for the aliasee (printed as "null" otherwise)
     refs: [..] u64;
+    ref_flags: [..] u8;           // per ref: REF_READ_ONLY / REF_WRITE_ONLY (empty: none set)
+    // FunctionSummary
+    inst_count: u32;
+    fflags: u32;
+    calls: [..] Call_Edge;
     type_tests: [..] u64;
     tt_assume_vcalls: [..] Vfunc_Id;
     tcl_vcalls: [..] Vfunc_Id;
     tt_assume_const_vcalls: [..] Const_Vcall;
     tcl_const_vcalls: [..] Const_Vcall;
+    callsites: [..] Callsite_Info;
+    allocs: [..] Alloc_Info;
+    params: [..] Param_Access;
+    // GlobalVarSummary
+    var_read_only: bool;
+    var_write_only: bool;
+    var_constant: bool;
+    vcall_visibility: u8;
+    vtable_funcs: [..] Vtable_Func;
 }
-Gv_Info :: struct { guid: u64; sums: [..] Gv_Summary; }
+// GlobalValueSummaryInfo: name / has_gv stand for the GlobalValue (HaveGVs) or the name (!HaveGVs) of a ValueInfo
+Gv_Info :: struct { guid: u64; sums: [..] Gv_Summary; name: string; has_name: bool; }
+
+// TypeIdOffsetVtableInfo
+Tid_Vtable :: struct { offset: u64; vtable_guid: u64; }
+Tid_Compat_Vtable :: struct { name: string; vtables: [..] Tid_Vtable; }
 
 Summary_Index :: struct {
     present: bool;
+    have_gvs: bool;                  // HaveGVs: per-module index built from IR (ValueInfo names come from the GV)
     gvs: [..] Gv_Info;               // GlobalValueMap (insertion order, see si_gv_get_or_insert)
     gv_map: Table(u64, s64);         // GUID -> index in gvs
     type_ids: [..] Type_Id_Summary;  // TypeIdMap (std::multimap by GUID; insertion order within a GUID)
+    tid_compat_vtables: [..] Tid_Compat_Vtable;   // TypeIdCompatibleVtableMap (std::map by name)
+    module_paths: [..] string;       // ModulePathStringTable (hashes are all zero: opt -S never computes them)
+    stack_ids: [..] u64;             // StackIds
+    stack_id_map: Table(u64, u32);   // StackIdToIndex
+    block_count: u64;                // BlockCount
     with_dead_stripping: bool;       // WithGlobalValueDeadStripping
     partially_split: bool;           // partiallySplitLTOUnits (not in the YAML form)
+    enable_split_lto_unit: bool;     // EnableSplitLTOUnit
+    unified_lto: bool;               // UnifiedLTO
+    other_flags: u64;                // the other getFlags bits, as parsed (SkipModuleByDistributedBackend, ...)
     cfi_defs: [..] string;           // CfiFunctionDefs
     cfi_decls: [..] string;          // CfiFunctionDecls
 }
@@ -413,6 +472,10 @@ ys_vfunc :: (n: s32) -> Vfunc_Id {
 read_summary_yaml :: (path: string, si: *Summary_Index, option: string) {
     text, ok := read_entire_file(path);
     if !ok fatal("%: %: Could not open file", option, path);
+    // LLVM tries getModuleSummaryIndex (bitcode) first and falls back to YAML
+    if text.count >= 4 && ((text[0] == 0x42 && text[1] == 0x43 && text[2] == 0xC0 && text[3] == 0xDE) ||
+                           (text[0] == 0xDE && text[1] == 0xC0 && text[2] == 0x17 && text[3] == 0x0B))
+        fatal("%: %: bitcode summaries are not supported (jai reads no bitcode; only the YAML form)", option, path);
     root := yaml_parse(text, path);
     si.present = true;
     if yaml.nodes[root].kind == .NULL return;
@@ -435,7 +498,7 @@ read_summary_yaml :: (path: string, si: *Summary_Index, option: string) {
                 s.live = ys_bool(ys_get(sn, "Live"));
                 al := ys_get(sn, "Aliasee");
                 if al >= 0 && yaml.nodes[al].kind != .NULL {
-                    s.is_alias = true;
+                    s.is_alias = true; s.kind = .ALIAS;
                     s.aliasee_guid = ys_u64(al);
                     si_gv_get_or_insert(si, s.aliasee_guid);
                 } else {

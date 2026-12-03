@@ -114,6 +114,8 @@ print_module_to_output :: (output: string) -> bool {
     }
     print_sink.active = true;
     print_module_fresh();
+    // PrintModulePass with EmitSummaryIndex (opt -module-summary): the index after the module
+    if msa_opts.emit_summary_index msa_print_summary_after_module();
     print_sink_flush(true);
     print_sink.active = false;
     if !print_sink.to_stdout file_close(*print_sink.file);

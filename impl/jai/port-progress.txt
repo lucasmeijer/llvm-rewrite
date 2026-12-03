@@ -18,14 +18,14 @@ lib/TargetParser/Triple.cpp 0.25
 # in part). Legacy-PM wrappers and print/dump are left out. fraction = matched function lines / all function lines,
 # rounded down to 0.05. "manual" lines were spot-checked by hand where the port does not follow LLVM's structure.
 lib/Analysis/ScalarEvolution.cpp 0.95  # + PredicatedScalarEvolution, SCEVUnionPredicate, rewriteUsingPredicate (scev_pred.jai)
-lib/AsmParser/LLParser.cpp 0.72  # manual: own parser structure; all IR constructs and DI node kinds, no summary-index parsing (~19% of LLParser) (heuristic 0.38)
+lib/AsmParser/LLParser.cpp 0.9  # manual: own parser structure; all IR constructs and DI node kinds; summary entries skipped or parsed into an index (summary_parser.jai, 2026-12 jai_thinlto) (heuristic 0.38)
 lib/Analysis/ValueTracking.cpp 0.9
 lib/Transforms/InstCombine/InstCombineCompares.cpp 0.95
 lib/IR/AutoUpgrade.cpp 0.5  # + all x86 (declarations and call rewrites); no NVVM/AArch64/ARM/AMDGCN upgrades
 lib/Target/X86/X86TargetTransformInfo.cpp 0.93  # audit 2026-12: cost tables and queries ported (tti_x86*); areInlineCompatible is in inline_cost.jai; missing areTypesABICompatible, cache-size queries (heuristic 0.98)
 lib/Transforms/Utils/SimplifyCFG.cpp 0.97
 lib/Analysis/InstructionSimplify.cpp 0.95
-lib/IR/AsmWriter.cpp 0.8  # manual: own printer structure; no summary-index printing (~17%) (heuristic 0.40)
+lib/IR/AsmWriter.cpp 0.97  # manual: own printer structure; summary-index printing in summary_printer.jai (2026-12 jai_thinlto) (heuristic 0.40)
 lib/Support/APFloat.cpp 0.55  # + DoubleAPFloat (apfloat_dd.jai); not hex string output, APFloat::Storage plumbing, E8M0/FP8/FP6/FP4 formats
 lib/Transforms/Scalar/SROA.cpp 0.88  # + assignment tracking (migrateDebugInfo, MigrateOne/insertNewDbgInst for dbg_assign)
 lib/Analysis/ConstantFolding.cpp 0.9
@@ -235,7 +235,11 @@ lib/Transforms/IPO/CrossDSOCFI.cpp 1.0
 lib/Transforms/IPO/GlobalSplit.cpp 1.0
 lib/Transforms/IPO/WholeProgramDevirt.cpp 0.75  # manual: DevirtModule complete (import/export without writing summaries); no DevirtIndex, index visibility updates, updatePublicTypeTestCalls, speculative / fallback devirtualization (remarks ported)
 lib/Transforms/IPO/LowerTypeTests.cpp 0.9  # x86/x86-64 only (no ARM/Thumb/AArch64/RISC-V/WASM jump tables), no -lowertypetests-write-summary
-lib/IR/ModuleSummaryIndex.cpp 0.1  # only the queries LTT/WPD make on a YAML-read index (module_summary.jai)
+lib/IR/ModuleSummaryIndex.cpp 0.4  # the queries LTT/WPD make on a YAML-read index (module_summary.jai), getFlags and exportToDot (module_summary_analysis.jai); not the combined-index propagation (attributes, dead-stripping, import lists)
+lib/Transforms/Utils/MemoryOpRemark.cpp 0.0  # auto-init remarks fail loudly
+lib/Analysis/ModuleSummaryAnalysis.cpp 0.9  # buildModuleSummaryIndex + helpers (module_summary_analysis.jai); not the legacy wrapper passes; an ifunc GUID (UB in LLVM) fails loudly
+lib/Object/ModuleSymbolTable.cpp 0.15  # CollectAsmSymbols' local-symbol answer only, by a text scan of module asm (labels, .globl/.weak, .symver)
+lib/Object/RecordStreamer.cpp 0.3  # the symbol states and flushSymverDirectives, approximated by the text scan
 lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # no VariadicABIInfo for x86: early exit
 lib/Transforms/IPO/PartialInlining.cpp 0.97  # single- and multi-region, remarks; blockaddress users fail loudly
 lib/Transforms/Utils/CodeExtractor.cpp 0.95  # + aggregate args (StructValues), AllocationBlock, ArgsInZeroAddressSpace; no dealloc blocks, LifetimeBitcastUsers, verifyAssumptionCache
@@ -251,7 +255,7 @@ lib/Transforms/Scalar/GVNSink.cpp 0.95  # jai_newgvn: complete except the addres
 lib/Transforms/Scalar/GVNHoist.cpp 0.97  # jai_newgvn: all but rank() and the (output-neutral) rank sort of the VNs
 lib/CodeGen/WinEHPrepare.cpp 0.65  # the IR preparation opt runs + the C++/SEH state numbering X86WinEHState uses (pass_x86_winehstate.jai); not CLR or eh-asynch block states
 lib/Transforms/Instrumentation/AddressSanitizer.cpp 0.9  # no AMDGPU paths, no Android ifunc shadow, no LLVM_DEBUG
-lib/Analysis/StackSafetyAnalysis.cpp 0.8  # no ModuleSummaryIndex (ThinLTO) paths / param summaries; printers in analysis_printers_extras_b.jai
+lib/Analysis/StackSafetyAnalysis.cpp 0.83  # getParamAccesses ported (module_summary_analysis.jai); no combined-index paths (generateParamAccessSummary); printers in analysis_printers_extras_b.jai
 lib/Transforms/Utils/ModuleUtils.cpp 0.6  # appendTo*, ctors, kcfi, lowerGlobalIFuncUsersAsGlobalCtor; not transformGlobal*, removeFromUsedLists, embedBuffer
 lib/Transforms/Utils/Instrumentation.cpp 1.0  # PrepareToSplitEntryBlock in pass_sancov.jai
 lib/Demangle/MicrosoftDemangle.cpp 0.95  # the whole parser and microsoftDemangle (default flags); not parseTagUniqueName, dumpBackReferences, getArm64ECInsertionPointInMangledName

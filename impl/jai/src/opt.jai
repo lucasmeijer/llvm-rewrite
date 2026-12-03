@@ -8,6 +8,9 @@
 #load "datalayout.jai";
 #load "lexer.jai";
 #load "parser.jai";
+#load "summary_parser.jai";
+#load "summary_printer.jai";
+#load "module_summary_analysis.jai";
 #load "printer.jai";
 #load "intrinsics.jai";
 #load "gen_iit.jai";

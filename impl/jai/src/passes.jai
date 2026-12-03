@@ -1341,6 +1341,7 @@ parse_cl_opt :: (arg: string) -> bool {
     eq := find_index_from_left(a, #char "=");
     if eq >= 0 { name = slice(a, 0, eq); value = slice(a, eq + 1, a.count - eq - 1); has_value = true; }
     if tli_parse_cl_opt(name, value, has_value) return true;   // tli.jai: -disable-builtin, libcall simplifier options
+    if msa_parse_cl_opt(name, value, has_value) return true;   // module_summary_analysis.jai: -module-summary, ...
     if parse_replexitval(name, value, has_value) return true;   // pass_indvars.jai
     if reassociate_parse_cl_opt(name, value, has_value) return true;   // pass_reassociate.jai
     if early_cse_parse_cl_opt(name, value, has_value) return true;   // pass_early_cse.jai
@@ -2039,6 +2040,7 @@ opt_main :: () {
     if ir.source_filename.count == 0 && !saw_source_filename ir.source_filename = input;
     // optdriver.cpp: AssignGUIDPass and updateVCallVisibilityInModule under -whole-program-visibility
     wpd_opt_startup();
+    msa_opt_startup();   // optdriver.cpp: -thinlto-bc module flags
     // NewPMDriver.cpp: -enable-debugify wraps the pipeline in debugify / check-debugify
     dbgify_check_level();
     if dbgify_opts.enable run_debugify_pass();
@@ -2050,5 +2052,7 @@ opt_main :: () {
     defer aa_eval_print_reports();
     tp_report();
     if disable_output return;
+    // NewPMDriver.cpp: with -module-summary, AssignGUIDPass runs before PrintModulePass(EmitSummaryIndex)
+    if msa_opts.emit_summary_index assign_guid_run();
     if !print_module_to_output(output) fatal("could not write '%'", output);
 }

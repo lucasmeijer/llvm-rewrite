@@ -100,8 +100,11 @@ parse_module :: (src: string, file: string) {
         }
     }
     dl_init(ir.datalayout);
+    // opt -disable-upgrade-debug-info parses with a summary index (parseAssemblyFileWithIndexNoUpgradeDebugInfo)
+    if parse_no_upgrade_debug_info sp_state.index = *sp_parsed_index;
     while P.tok.kind != .EOF parse_top_level();
     validate_end_of_module();
+    validate_end_of_index();
 }
 
 parse_top_level :: () {
@@ -136,7 +139,7 @@ parse_top_level :: () {
         case .COMDAT_VAR; parse_comdat(); return;
         case .METADATA_VAR; parse_named_metadata(); return;
         case .EXCLAIM; parse_standalone_metadata(); return;
-        case .SUMMARY_ID; perr("module summaries are not supported");
+        case .SUMMARY_ID; parse_summary_entry(); return;
     }
     perr("expected top-level entity");
 }
@@ -3270,7 +3273,7 @@ validate_end_of_module :: () {
         upgrade_calls_to_intrinsic(f);
         if i < ir.m_functions.count && ir.m_functions[i] == f i += 1;
     }
-    upgrade_debug_info();
+    if !parse_no_upgrade_debug_info upgrade_debug_info();
     upgrade_module_flags();
 }
 
