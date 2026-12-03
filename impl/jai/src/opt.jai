@@ -460,7 +460,24 @@ main :: () {
     if slash >= 0 exe = slice(exe, slash + 1, exe.count - slash - 1);
     if exe == "llc" llc_main();
     else if exe == "llvm-link" llvm_link_main();
+    else if exe == "jai-demangle" demangle_lines_main(args);
     else opt_main();
+}
+
+// A test driver, not an LLVM tool (run bin/opt under the name jai-demangle): prints llvm::demangle of every line of
+// the file named by the first argument, one result per line (NOTES.md "demangle.jai").
+demangle_lines_main :: (args: [] string) {
+    tool_name = "jai-demangle";
+    if args.count != 2 fatal("usage: jai-demangle <file with one mangled name per line>");
+    text, ok := read_entire_file(args[1]);
+    if !ok fatal("cannot read '%'", args[1]);
+    if text.count && text[text.count - 1] == #char "\n" text.count -= 1;
+    if !text.count return;
+    for line: split(text, "\n") {
+        r := llvm_demangle(line);
+        write_string(r); write_string("\n");
+        reset_temporary_storage();
+    }
 }
 
 // (Basic: imported once, in ir.jai)

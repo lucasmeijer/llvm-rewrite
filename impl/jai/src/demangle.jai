@@ -20,6 +20,7 @@ Dmk :: enum u8 {
     PARAM_PACK; TEMPLATE_ARG_PACK; PACK_EXPANSION; TEMPLATE_ARGS; FWD_TEMPLATE_REF; NAME_WITH_TARGS;
     GLOBAL_QUALIFIED; EXPANDED_SPECIAL_SUB; SPECIAL_SUB; CTOR_DTOR; DTOR_NAME; UNNAMED_TYPE; CLOSURE_TYPE;
     STRUCTURED_BINDING; BOOL_EXPR; STRING_LITERAL; LAMBDA_EXPR; ENUM_LITERAL; INTEGER_LITERAL;
+    FLOAT_LITERAL;   // FloatLiteralImpl<float | double | long double>: s1 = the hex digits, num = 0 | 1 | 2
     // expressions
     BINARY_EXPR; ARRAY_SUBSCRIPT; POSTFIX_EXPR; CONDITIONAL; MEMBER_EXPR; SUBOBJECT; ENCLOSING; CAST_EXPR;
     SIZEOF_PACK; CALL_EXPR; NEW_EXPR; DELETE_EXPR; PREFIX_EXPR; FUNCTION_PARAM; CONVERSION_EXPR; PTRMEM_CONV;
@@ -526,6 +527,7 @@ dm_print_left :: (p: *Dmp, o: *Dmo, n: s32) {
         dmo_open(o); dm_print(p, o, nd.a); dmo_close(o);
         if nd.s1[0] == #char "n" { dmo_addc(o, #char "-"); dmo_add(o, slice(nd.s1, 1, nd.s1.count - 1)); }
         else dmo_add(o, nd.s1);
+      case .FLOAT_LITERAL; dm_print_float_literal(o, nd.s1, nd.num);
       case .INTEGER_LITERAL;
         if nd.s1.count > 3 { dmo_open(o); dmo_add(o, nd.s1); dmo_close(o); }
         if nd.s2[0] == #char "n" { dmo_addc(o, #char "-"); dmo_add(o, slice(nd.s2, 1, nd.s2.count - 1)); }
@@ -1706,6 +1708,91 @@ dm_parse_type :: (p: *Dmp) -> s32 {
     return result;
 }
 
+// parseFloatingLiteral<float | double | long double> (FloatData::mangled_size 8, 16, 20 on x86-64)
+dm_parse_floating_literal :: (p: *Dmp, which: s64) -> s32 {
+    n := ifx which == 0 then 8 else ifx which == 1 then 16 else 20;
+    if p.s.count - p.p <= n return DM_NONE;
+    data := slice(p.s, p.p, n);
+    for i: 0..n - 1 {
+        c := data[i];
+        if !(c >= #char "0" && c <= #char "9") && !(c >= #char "a" && c <= #char "f") return DM_NONE;
+    }
+    p.p += n;
+    if !dm_consume_if(p, #char "E") return DM_NONE;
+    r := dm_make(p, .FLOAT_LITERAL); p.nodes[r].s1 = data; p.nodes[r].num = which;
+    return dm_finish(p, r);
+}
+
+// FloatLiteralImpl::printLeft: snprintf(FloatData::spec = "%af" | "%a" | "%LaL") of the value, as glibc's
+// printf_fphex prints it (the float is promoted to double; the x87 long double prints its explicit integer bit as part
+// of a full leading nibble, so 1.0L is 0x8p-3).
+dm_print_float_literal :: (o: *Dmo, data: string, which: s64) {
+    hexv :: (c: u8) -> u64 { if c >= #char "0" && c <= #char "9" return cast(u64) (c - #char "0"); return cast(u64) (c - #char "a" + 10); }
+    HEX :: "0123456789abcdef";
+    // the fraction digits (most significant first) without trailing zeros, behind a '.'
+    frac :: (o: *Dmo, f: u64, ndigits: s64) {
+        digits: [16] u8;
+        cnt := ndigits;
+        for i: 0..ndigits - 1 digits[i] = HEX[(f >> cast(u64) (4 * (ndigits - 1 - i))) & 15];
+        while cnt > 0 && digits[cnt - 1] == #char "0" cnt -= 1;
+        if cnt { dmo_addc(o, #char "."); for i: 0..cnt - 1 dmo_addc(o, digits[i]); }
+    }
+    exp_out :: (o: *Dmo, neg: bool, e: s64) {
+        dmo_addc(o, #char "p"); dmo_addc(o, cast(u8) ifx neg then #char "-" else #char "+"); dmo_add(o, tprint("%", e));
+    }
+    if which == 2 {
+        se: u64 = 0;
+        for i: 0..3 se = (se << 4) | hexv(data[i]);
+        m: u64 = 0;
+        for i: 4..19 m = (m << 4) | hexv(data[i]);
+        neg := (se & 0x8000) != 0;
+        e := cast(s64) (se & 0x7fff);
+        // isnan / isinf of an x87 value: invalid encodings (pseudo-NaN / -infinity, unnormals) compare unordered
+        if (e == 0x7fff && m != 0x8000_0000_0000_0000) || (e != 0 && (m >> 63) == 0) {
+            dmo_add(o, ifx neg then "-nan" else "nan");
+        } else if e == 0x7fff {
+            dmo_add(o, ifx neg then "-inf" else "inf");
+        } else {
+            if neg dmo_addc(o, #char "-");
+            dmo_add(o, "0x"); dmo_addc(o, HEX[m >> 60]);
+            frac(o, m & 0x0fff_ffff_ffff_ffff, 15);
+            if e == 0 {
+                if m == 0 exp_out(o, false, 0);
+                else exp_out(o, true, 16385);
+            } else if e >= 16383 + 3 exp_out(o, false, e - (16383 + 3));
+            else exp_out(o, true, (16383 + 3) - e);
+        }
+        dmo_addc(o, #char "L");
+        return;
+    }
+    bits: u64 = 0;
+    if which == 0 {
+        f: u32 = 0;
+        for i: 0..7 f = (f << 4) | cast(u32) hexv(data[i]);
+        fv := (cast(*float32) *f).*;
+        dv := cast(float64) fv;
+        bits = (cast(*u64) *dv).*;
+    } else {
+        for i: 0..15 bits = (bits << 4) | hexv(data[i]);
+    }
+    neg := (bits >> 63) != 0;
+    e := cast(s64) ((bits >> 52) & 0x7ff);
+    m := bits & 0x000f_ffff_ffff_ffff;
+    if e == 0x7ff {
+        if m dmo_add(o, ifx neg then "-nan" else "nan");
+        else dmo_add(o, ifx neg then "-inf" else "inf");
+    } else {
+        if neg dmo_addc(o, #char "-");
+        dmo_add(o, ifx e == 0 then "0x0" else "0x1");
+        frac(o, m, 13);
+        if e == 0 && m == 0 exp_out(o, false, 0);
+        else if e == 0 exp_out(o, true, 1022);
+        else if e >= 1023 exp_out(o, false, e - 1023);
+        else exp_out(o, true, 1023 - e);
+    }
+    if which == 0 dmo_addc(o, #char "f");
+}
+
 dm_parse_integer_literal :: (p: *Dmp, lit: string) -> s32 {
     tmp := dm_parse_number(p, true);
     if tmp.count && dm_consume_if(p, #char "E") {
@@ -1737,9 +1824,9 @@ dm_parse_expr_primary :: (p: *Dmp) -> s32 {
       case #char "y"; p.p += 1; return dm_parse_integer_literal(p, "ull");
       case #char "n"; p.p += 1; return dm_parse_integer_literal(p, "__int128");
       case #char "o"; p.p += 1; return dm_parse_integer_literal(p, "unsigned __int128");
-      case #char "f"; #through;
-      case #char "d"; #through;
-      case #char "e"; return dm_unsupported(p, "a floating-point literal");
+      case #char "f"; p.p += 1; return dm_parse_floating_literal(p, 0);
+      case #char "d"; p.p += 1; return dm_parse_floating_literal(p, 1);
+      case #char "e"; p.p += 1; return dm_parse_floating_literal(p, 2);   // x86-64: long double is x87 80-bit
       case #char "_";
         if dm_consume_str(p, "_Z") {
             r := dm_parse_encoding(p, true);
