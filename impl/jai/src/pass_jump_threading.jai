@@ -1938,7 +1938,9 @@ jt_split_block_and_insert_if_then :: (cond: Value_Id, split_before: Value_Id, we
     cbr := create_cond_br(cond, then_bb, tail);
     insert_at_position(cbr, head, head_old_term, false);
     if weights != NONE set_metadata(cbr, md_fixed("prof"), weights);
-    set_metadata(cbr, 0, get_metadata(split_before, 0));
+    // ReplaceInstWithInst: the new branch has no location, so it takes the old terminator's, which splitBasicBlock
+    // gave SplitBefore's location without its atom
+    set_metadata(cbr, 0, get_metadata(head_old_term, 0));
     erase_inst_with_metadata(head_old_term);
     return br;
 }
