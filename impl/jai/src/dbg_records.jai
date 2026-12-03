@@ -190,10 +190,44 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
         }
         for moved {
             dbgr_restamp(it);
-            if is_di(dbgr(it).loc, .ARG_LIST) arglist_restamp(dbgr(it).loc);   // DIArgList::handleChangedOperand re-tracks
+            l := dbgr(it).loc;
+            if is_di(l, .ARG_LIST) {
+                // DIArgList::handleChangedOperand: if the context already has a DIArgList with the new arguments,
+                // this one is RAUW'd to it (its users re-track the existing list, which keeps its own tracking
+                // position); otherwise it re-tracks its arguments. Our lists are not re-uniqued, so look for an
+                // equal list among the function's records (found by scripts/fuzz: the order of two #dbg_value
+                // records that InstCombine moved after a zext chain).
+                m := equal_arg_list_in_fn(l, fo);
+                if m != NONE dbgr(it).loc = m;
+                else arglist_restamp(l);
+            }
         }
     }
     if have_index && dbg_index.fn == fo for moved dbgr_index_add(new, it);
+}
+
+// Another DIArgList than l, used by a record of function f, with the same arguments (by value)
+equal_arg_list_in_fn :: (l: Md_Id, f: Value_Id) -> Md_Id {
+    if f == NONE return NONE;
+    same :: (a: Md_Id, b: Md_Id) -> bool {
+        n := ir.mds[a].nops;
+        if ir.mds[b].nops != n return false;
+        if n > 0 for k: 0..n-1 {
+            x := md_op(a, k); y := md_op(b, k);
+            if x == y continue;
+            if x == NONE || y == NONE || ir.mds[x].kind != .VALUE || ir.mds[y].kind != .VALUE || ir.mds[x].value != ir.mds[y].value return false;
+        }
+        return true;
+    }
+    for b: fn_blocks(f) for i: block_insts(b) {
+        x := inst(i).records;
+        while x != 0 {
+            m := dbgr(x).loc;
+            if m != l && is_di(m, .ARG_LIST) && same(l, m) return m;
+            x = dbgr(x).next;
+        }
+    }
+    return NONE;
 }
 
 // ValueAsMetadata::handleDeletion + DebugValueUser::handleChangedValue: records that refer to an erased value
