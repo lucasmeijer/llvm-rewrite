@@ -256,6 +256,32 @@ identical, 0 differs, 12 loud (address order) of 10804; gvn-hoist 10809/10809; p
 print<da> 10806/10807 (the 1 differs is stderr interleaving of a `+mpx` warning, not DA); loop-mssa(loop-simplifycfg)
 10805/10809 (4 loud).
 
+## Differential fuzzing (scripts/fuzz; docs/testing.md "Fuzzing")
+
+How to run: `impl/jai/build.sh`, copy `bin/opt` to `/tmp/<task>/opt-x` (so rebuilding doesn't change the tool under
+a running reduction), then `scripts/fuzz/run.py fuzz --opt /tmp/<task>/opt-x --count 3000 --seed N -j 8 --out
+/tmp/<task>/f`; read `f/summary.txt`; `scripts/fuzz/run.py reduce --bisect --opt ... f/<case>/<n>` per distinct
+mismatch; after a fix `scripts/fuzz/run.py recheck f --opt <new copy>`. ~3000 inputs (1000 each of c, stress, lto)
+take ~15 min at -j 8 on a loaded machine. Use new seeds each time (the seed picks the input).
+
+What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mismatch at all; the random C programs
+(through -O1/-O2/-O3 and LTO) gave ~1 per 100 inputs, from a handful of root causes:
+- GEP constant expressions were not uniqued when one spelling had only `F_INBOUNDS` and another
+  `F_INBOUNDS | F_NUSW` (both print `inbounds`): `const_expr` now always sets NUSW with INBOUNDS. Anything comparing
+  pointers by identity (store-to-load forwarding in InstCombine, GVN, AA) missed equal constants. Most C mismatches
+  (and all LTO ones) were this. Test: tests/fuzz/gep-constant-inbounds-uniquing.ll.
+- simplifyICmpInst/threadCmpOverSelect/threadCmpOverPHI drop samesign when they swap operands
+  (`Pred = CmpInst::getSwappedPredicate(Pred)` assigns a plain predicate). Test:
+  tests/pass/instsimplify/icmp-swap-drops-samesign.ll.
+- ArgumentPromotion's new function is uniqued against the old name when inserted into the module (bumps the
+  module's LastUnique) before takeName; a later colliding global name (switch tables) gets the next suffix.
+- SimplifyCFG's hoistLockstepIdenticalDbgVariableRecords compares DIArgLists: LLVM re-uniques a DIArgList whose
+  argument is RAUW'd, so lists with the same arguments are one list; ours compares elementwise now.
+
+Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
+3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), `x86 TTI: getValueType of type kind
+STRUCT is not ported yet` (-O2/-O3 on C with struct copies), one x64 bounds-check failure in ir.jai (-O1).
+
 ## mem2reg and SROA (L1.mem2reg 29/30, L1.sroa 57/61)
 
 - Files: `pass_mem2reg.jai` (PromoteMemToReg; `promote_mem_to_reg(allocas, dt, ac)` is shared with SROA),

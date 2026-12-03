@@ -152,11 +152,13 @@ thread_binop_over_select :: (opc: Opcode, lhs: Value_Id, rhs: Value_Id, q: Simpl
     return NONE;
 }
 // threadCmpOverSelect
-thread_cmp_over_select :: (pred_in: u8, ss: bool, lhs_in: Value_Id, rhs_in: Value_Id, q: Simplify_Query, max_recurse_in: u32) -> Value_Id {
+thread_cmp_over_select :: (pred_in: u8, ss_in: bool, lhs_in: Value_Id, rhs_in: Value_Id, q: Simplify_Query, max_recurse_in: u32) -> Value_Id {
+    ss := ss_in;
     if max_recurse_in == 0 return NONE;
     max_recurse := max_recurse_in - 1;
     pred := pred_in; lhs := lhs_in; rhs := rhs_in;
-    if !is_select_inst(lhs) { t := lhs; lhs = rhs; rhs = t; pred = cmp_swapped(pred); }
+    // CmpInst::getSwappedPredicate(Pred) returns a plain predicate: the swap drops samesign
+    if !is_select_inst(lhs) { t := lhs; lhs = rhs; rhs = t; pred = cmp_swapped(pred); ss = false; }
     si := lhs;
     cond := op(si, 0); tv := op(si, 1); fv := op(si, 2);
     tcmp := simplify_cmp_sel_case(pred, ss, tv, rhs, cond, q, max_recurse, get_true(vtype(cond)));
@@ -193,11 +195,13 @@ thread_binop_over_phi :: (opc: Opcode, lhs: Value_Id, rhs: Value_Id, q: Simplify
     return common;
 }
 // threadCmpOverPHI
-thread_cmp_over_phi :: (pred_in: u8, ss: bool, lhs_in: Value_Id, rhs_in: Value_Id, q: Simplify_Query, max_recurse_in: u32) -> Value_Id {
+thread_cmp_over_phi :: (pred_in: u8, ss_in: bool, lhs_in: Value_Id, rhs_in: Value_Id, q: Simplify_Query, max_recurse_in: u32) -> Value_Id {
+    ss := ss_in;
     if max_recurse_in == 0 return NONE;
     max_recurse := max_recurse_in - 1;
     pred := pred_in; lhs := lhs_in; rhs := rhs_in;
-    if !is_phi(lhs) { t := lhs; lhs = rhs; rhs = t; pred = cmp_swapped(pred); }
+    // as in threadCmpOverSelect, the swap drops samesign
+    if !is_phi(lhs) { t := lhs; lhs = rhs; rhs = t; pred = cmp_swapped(pred); ss = false; }
     pi := lhs;
     if !value_dominates_phi(rhs, pi, q.dt) return NONE;
     common: Value_Id = NONE;
@@ -1916,11 +1920,13 @@ simplify_icmp_inst :: (pred: u8, ss: bool, lhs: Value_Id, rhs: Value_Id, q: Simp
     return simplify_icmp_inst_impl(pred, ss, lhs, rhs, q, max_recurse);
 }
 is_cast_inst :: (v: Value_Id) -> bool { return is_inst(v) && is_cast_op(inst_op(v)); }
-simplify_icmp_inst_impl :: (pred_in: u8, ss: bool, lhs_in: Value_Id, rhs_in: Value_Id, q: Simplify_Query, max_recurse: u32) -> Value_Id {
-    pred := pred_in; lhs := lhs_in; rhs := rhs_in;
+simplify_icmp_inst_impl :: (pred_in: u8, ss_in: bool, lhs_in: Value_Id, rhs_in: Value_Id, q: Simplify_Query, max_recurse: u32) -> Value_Id {
+    pred := pred_in; lhs := lhs_in; rhs := rhs_in; ss := ss_in;
     if is_const(lhs) {
         if is_const(rhs) return cfo_compare_inst_operands(pred, lhs, rhs);
-        t := lhs; lhs = rhs; rhs = t; pred = cmp_swapped(pred);
+        // `Pred = CmpInst::getSwappedPredicate(Pred)` assigns a plain predicate: samesign is dropped (found by
+        // scripts/fuzz: `icmp samesign ugt 1, %x` under a dominating `icmp slt %x, 1` is not folded)
+        t := lhs; lhs = rhs; rhs = t; pred = cmp_swapped(pred); ss = false;
     }
     ity := get_compare_ty(lhs);
     if pm_poison(rhs) return const_poison(ity);

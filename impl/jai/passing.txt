@@ -3004,6 +3004,8 @@ tests/function/pipeline/control/switches.ll::roundtrip
 tests/function/pipeline/memory/buffers.ll::isel-ir
 tests/function/pipeline/memory/buffers.ll::opt
 tests/function/pipeline/memory/buffers.ll::roundtrip
+tests/fuzz/gep-constant-inbounds-uniquing.ll::opt
+tests/fuzz/gep-constant-inbounds-uniquing.ll::roundtrip
 tests/imported/llvm/Analysis/AliasSet/unknown-inst-tracking.ll::opt
 tests/imported/llvm/Analysis/AliasSet/unknown-inst-tracking.ll::roundtrip
 tests/imported/llvm/Analysis/AssumptionCache/basic.ll::analysis
@@ -24007,6 +24009,8 @@ tests/pass/instcombine/phi-of-cmps-different-predicates.ll::opt
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::roundtrip
 tests/pass/instsimplify/fcmp-ranges-fp80-fp128.ll::opt
 tests/pass/instsimplify/fcmp-ranges-fp80-fp128.ll::roundtrip
+tests/pass/instsimplify/icmp-swap-drops-samesign.ll::opt
+tests/pass/instsimplify/icmp-swap-drops-samesign.ll::roundtrip
 tests/pass/interleaved-load-combine/aarch64-interleaved-ld-combine.ll::opt
 tests/pass/interleaved-load-combine/aarch64-interleaved-ld-combine.ll::roundtrip
 tests/pass/interleaved-load-combine/factors.ll::opt
