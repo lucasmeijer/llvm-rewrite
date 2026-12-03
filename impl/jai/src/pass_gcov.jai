@@ -164,7 +164,9 @@ gcov_libc :: #system_library "libc";
 gcov_c_stat :: (path: *u8, buf: *u8) -> s32 #foreign gcov_libc "stat";
 gcov_c_getcwd :: (buf: *u8, size: u64) -> *u8 #foreign gcov_libc "getcwd";
 gcov_c_getenv :: (name: *u8) -> *u8 #foreign gcov_libc "getenv";
-gcov_c_open :: (path: *u8, flags: s32, mode: u32) -> s32 #foreign gcov_libc "open";
+// open(2) is variadic; the declaration must match POSIX's (the LLVM-backend build rejects a second #foreign "open"
+// with another type)
+gcov_c_open :: (__file: *u8, __oflag: s32, __args: ..Any) -> s32 #foreign gcov_libc "open";
 gcov_c_write :: (fd: s32, buf: *u8, n: u64) -> s64 #foreign gcov_libc "write";
 gcov_c_close :: (fd: s32) -> s32 #foreign gcov_libc "close";
 gcov_c_strerror :: (e: s32) -> *u8 #foreign gcov_libc "strerror";
