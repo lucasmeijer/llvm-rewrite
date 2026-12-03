@@ -417,7 +417,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"loop-data-prefetch", .["loop-data-prefetch"], 0, .[]},
     .{"transform-warning", .["transform-warning"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"constraint-elimination", .["constraint-elimination"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"dfa-jump-threading", .["dfa-jump-threading"], 0, .[]},
+    .{"dfa-jump-threading", .["dfa-jump-threading"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"argpromotion", .["argpromotion"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"deadargelim", .["deadargelim"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"coro-split", .["coro-split"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},

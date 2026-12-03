@@ -262,7 +262,10 @@ Dfa_Visited :: Table(Value_Id, bool);
 // paths(BB, ToBB, Visited, PathDepth, PathsLimit)
 dfa_paths :: (sp: *Dfa_Switch_Paths, bb: Value_Id, to_bb: Value_Id, visited: *Dfa_Visited, depth: s64, limit: s64) -> [..] [..] Value_Id {
     res: [..] [..] Value_Id; res.allocator = temp;
-    if depth > dfa_opts.max_path_length return res;
+    if depth > dfa_opts.max_path_length {
+        dfa_remark(.ANALYSIS, "MaxPathLengthReached", sp.sw, tprint("Exploration stopped after visiting MaxPathLength=% blocks.", dfa_opts.max_path_length));
+        return res;
+    }
     table_set(visited, bb, true);
     sp.num_visited += 1;
     if sp.num_visited > dfa_opts.max_num_visited_paths return res;
@@ -380,7 +383,10 @@ dfa_paths_from_state_def_map :: (sp: *Dfa_Switch_Paths, state_def: *Table(Value_
 // findTPaths
 dfa_find_tpaths :: (sp: *Dfa_Switch_Paths) {
     state_def := dfa_get_state_def_map(sp);
-    if state_def.count == 0 return;
+    if state_def.count == 0 {
+        dfa_remark(.MISSED, "SwitchNotPredictable", sp.sw, "Switch instruction is not predictable.");
+        return;
+    }
     sw_phi := sw_cond(sp.sw);
     sw_phi_bb := inst_block(sw_phi);
     vb: Dfa_Visited; vb.allocator = temp;
@@ -518,9 +524,9 @@ dfa_is_legal_and_profitable :: (tr: *Dfa_Transform) -> bool {
             num_cloned += cast(u64) block_inst_count(bb);
             dfa_dup_push(*dup, *order, bb, .{bb, ns});
         }
-        if m.not_duplicatable return false;
-        if m.convergent return false;
-        if !cost_valid(m.num_insts) return false;
+        if m.not_duplicatable { dfa_remark(.MISSED, "NonDuplicatableInst", sw, "Contains non-duplicatable instructions."); return false; }
+        if m.convergent { dfa_remark(.MISSED, "ConvergentInst", sw, "Contains convergent instructions."); return false; }
+        if !cost_valid(m.num_insts) { dfa_remark(.MISSED, "ConvergentInst", sw, "Contains instructions with invalid cost."); return false; }
     }
     num_orig: u64 = 0;
     num_outer: u64 = 0;
@@ -530,19 +536,47 @@ dfa_is_legal_and_profitable :: (tr: *Dfa_Transform) -> bool {
         block_successors(bb, *succs);
         for s: succs if !table_contains(*dup, s) && block_single_predecessor(s) != NONE num_outer += 1;
     }
-    if cast(float64) num_cloned / cast(float64) num_orig > dfa_opts.max_cloned_rate return false;
-    if num_outer > cast(u64) dfa_opts.max_outer_use_blocks return false;
+    if cast(float64) num_cloned / cast(float64) num_orig > dfa_opts.max_cloned_rate {
+        dfa_remark(.MISSED, "NotProfitable", sw, "Too much instructions will be cloned.");
+        return false;
+    }
+    if num_outer > cast(u64) dfa_opts.max_outer_use_blocks {
+        dfa_remark(.MISSED, "NotProfitable", sw, "Too much blocks with outer uses.");
+        return false;
+    }
     _, jt_size := tti_estimated_number_of_case_clusters(tr.d.tti, sw);
-    cost: s64;
+    // InstructionCost is fixed point with CostGranularity 4 (quarters): InstructionCost / unsigned keeps the
+    // fraction, and the comparison with the integer threshold is in quarters too
+    cost_q: s64;
     if jt_size == 0 {
         ns := num_successors(sw);
         cond_branches := cast(s64) (64 - count_leading_zeroes_u64(cast(u64) ns - 1));   // APInt(32, N).ceilLogBase2()
-        cost = m.num_insts / cond_branches;
+        cost_q = (m.num_insts * 4) / cond_branches;
     } else {
-        cost = m.num_insts / cast(s64) jt_size;
+        cost_q = (m.num_insts * 4) / cast(s64) jt_size;
     }
-    if cost > dfa_opts.cost_threshold return false;
+    if cost_q > dfa_opts.cost_threshold * 4 {
+        dfa_remark(.MISSED, "NotProfitable", sw, tprint("Duplication cost exceeds the cost threshold (cost=%, threshold=%).", cost_quarters_to_string(cost_q), dfa_opts.cost_threshold));
+        return false;
+    }
+    dfa_remark(.PASSED, "JumpThreaded", sw, "Switch statement jump-threaded.");
     return true;
+}
+// InstructionCost::print of a value in quarters: "26.5", "3.25", "-1.75"
+cost_quarters_to_string :: (q: s64) -> string {
+    a := ifx q < 0 then -q else q;
+    whole := a / 4;
+    hundreds := ((a % 4) * 100) / 4;
+    while hundreds % 10 == 0 && hundreds != 0 hundreds /= 10;
+    sign := ifx q < 0 then "-" else "";
+    if hundreds return tprint("%1%.%", sign, whole, hundreds);
+    return tprint("%1%", sign, whole);
+}
+dfa_remark :: (kind: Remark_Kind, name: string, sw: Value_Id, msg: string) {
+    if !remarks_kind_enabled(kind, "dfa-jump-threading") return;
+    r := rem_at_inst(kind, "dfa-jump-threading", name, sw);
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
 
 dfa_is_predecessor :: (bb: Value_Id, incoming: Value_Id) -> bool {
@@ -889,6 +923,8 @@ dfa_jump_threading_run :: (f: Value_Id) -> Preserved {
     dt := get_domtree(f);
     d.li = get_loop_info(f);
     d.tti = tti_get(f);
+    remark_pin_fresh_ore_bfi(f);   // OptimizationRemarkEmitter ORE(&F)
+    defer remark_unpin(f);
     // DFAJumpThreading::run: the analyses (LoopInfo updates the DT's DFS numbers) are requested before this check
     if fn_has_fn_attr(f, .OptimizeForSize) || fn_has_fn_attr(f, .MinSize) return PRESERVE_ALL;
     dtu: Dtu; dtu.dt = dt; dtu.lazy = true;
@@ -903,6 +939,7 @@ dfa_jump_threading_run :: (f: Value_Id) -> Preserved {
         if sw == NONE || inst_op(sw) != .SWITCH continue;
         ms: Dfa_Main_Switch; ms.selects.allocator = temp;
         if dfa_is_candidate(*d, *ms, sw) ms.instr = sw;
+        else dfa_remark(.MISSED, "SwitchNotPredictable", sw, "Switch instruction is not predictable.");
         if ms.instr == NONE continue;
         dfa_unfold_select_instrs(*d, ms.selects);
         if ms.selects.count made = true;
