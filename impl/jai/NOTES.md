@@ -2236,8 +2236,9 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   key order is the bucket order (`lj_object_order`); `IRBuilderCallbackInserter` = `irb_insert_hook` in
   ir_builder.jai (every inserted instruction is recorded with an epoch); the "a:" datalayout spec sets the struct
   preferred alignment to the ABI alignment when only one number is given (datalayout.jai, found here).
-  Sweeps: default config 10116 identical, 0 differs (117 loud: 110 are `demangle_function_names` hitting the partial
-  Itanium demangler in demangle.jai, the rest ConstantExpr::getAsInstruction / broken-module inputs);
+  Sweeps: default config 10264 identical, 0 differs (16 loud: 12 Microsoft-mangled and one D name for
+  `demangle_function_names` (only the Itanium demangler is ported), a broken-module input, an alloca array size
+  wider than i64; before the Itanium demangler port it was 117 loud);
   rt_config.json (everything on, `--files`: IR and the written stubs) 10121 identical, 0 differs, 118 loud (the same
   demangler cases); load_store_config.json 10895 identical, 0 differs. Loud: llvm::Regex back-references
   and [[:<:]]; reading/writing `-` (stdin/stdout).
