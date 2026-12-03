@@ -433,14 +433,14 @@ lg_collect_condition :: (g: *Loop_Guards, pred_in: u8, lhs_in: Scev_Id, rhs_in: 
             rhs = get_next_scev_divisible_by_divisor(rhs, divides_by);
     }
     work: [..] Scev_Id; work.allocator = temp;
-    seen: Table(Scev_Id, bool); seen.allocator = temp;
+    seen := vset_acquire();   // over SCEV ids
+    defer vset_release(seen);
     array_add(*work, lhs);
     enqueue :: (work: *[..] Scev_Id, s: Scev_Id) { for i: 0..cast(s64) sc_nops(s) - 1 array_add(work, sc_op(s, cast(u32) i)); }
     while work.count > 0 {
         from := pop(*work);
         if sc_is_const(from) continue;
-        if table_contains(*seen, from) continue;
-        table_set(*seen, from, true);
+        if !vset_insert(seen, cast(Value_Id) from) continue;
         from_rewritten := get_maybe_rewritten(g, from);
         to := SCEV_NULL;
         if pred == {

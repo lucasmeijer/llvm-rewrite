@@ -545,7 +545,7 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
         nlm_set(*new_loops, l, l);
         for bb: rpo {
             vm: Value_Map; vmap_init(*vm);
-            nb := clone_basic_block(bb, *vm, tprint(".%", it_num), map_atoms = true);
+            nb := clone_basic_block(bb, *vm, tconcat(".", tdec(cast(u64) it_num)), map_atoms = true);
             fn_insert_detached_block_before(f, block_insert_pt, nb);
             old_loop := add_cloned_block_to_loop_info(li, bb, nb, *new_loops);
             if old_loop != NONE add_loop_to_simplify(*loops_to_simplify, nlm_lookup(*new_loops, old_loop));
@@ -596,7 +596,7 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
         }
         remap_instructions_in_blocks(new_blocks, *last_value_map);
         for nb: new_blocks for i: block_insts(nb) if call_iid(i) == IID_ASSUME ac_register_assumption(ac, i);
-        clone_and_adapt_no_alias_scopes(no_alias_scopes, new_blocks, tprint("It%", it_num));
+        clone_and_adapt_no_alias_scopes(no_alias_scopes, new_blocks, tconcat("It", tdec(cast(u64) it_num)));
     }
 
     for pn: orig_phi_node {

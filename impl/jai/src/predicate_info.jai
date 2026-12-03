@@ -274,7 +274,7 @@ pi_materialize_stack :: (b: *Pi_Builder, counter: *u32, stack: *[..] Pi_Stack_En
             pt := block_terminator(p.from);
             pic = create_cast(.BITCAST, o, vtype(o));
             insert_at_position(pic, inst_block(pt), pt, false);
-            set_name(pic, tprint("%.%", vname(o), counter.*));
+            set_name(pic, tconcat(vname(o), ".", tdec(counter.*)));
             counter.* += 1;
         } else {
             pt := inst(p.assume_inst).next;

@@ -935,15 +935,19 @@ sc_get_defining_scope_bound :: (ops: [] Scev_Id) -> Value_Id {
 }
 sc_get_defining_scope_bound_precise :: (ops: [] Scev_Id) -> (Value_Id, bool) {
     precise := true;
-    visited: Table(Scev_Id, bool); visited.allocator = temp;
+    // SmallPtrSet<const SCEV *, 16> Visited: a pooled stamp set over SCEV ids and its size (a temp Table per call
+    // was most of the temp storage of indvars on loops/n8000)
+    visited := vset_acquire();
+    defer vset_release(visited);
+    nvisited := 0;
     work: [..] Scev_Id; work.allocator = temp;
-    push_op :: (s: Scev_Id, visited: *Table(Scev_Id, bool), work: *[..] Scev_Id, precise: *bool) {
-        if table_contains(visited, s) return;
-        table_set(visited, s, true);
-        if visited.count > 30 { precise.* = false; return; }
+    push_op :: (s: Scev_Id, visited: *Vstamp_Set, nvisited: *s64, work: *[..] Scev_Id, precise: *bool) {
+        if !vset_insert(visited, cast(Value_Id) s) return;
+        nvisited.* += 1;
+        if nvisited.* > 30 { precise.* = false; return; }
         array_add(work, s);
     }
-    for ops push_op(it, *visited, *work, *precise);
+    for ops push_op(it, visited, *nvisited, *work, *precise);
     bound: Value_Id = NONE;
     while work.count > 0 {
         s := pop(*work);
@@ -953,7 +957,7 @@ sc_get_defining_scope_bound_precise :: (ops: [] Scev_Id) -> (Value_Id, bool) {
         } else {
             k := sc_kind(s);
             if k != .CONSTANT && k != .VSCALE && k != .UNKNOWN
-                for i: 0..cast(s64) sc_nops(s) - 1 push_op(sc_op(s, cast(u32) i), *visited, *work, *precise);
+                for i: 0..cast(s64) sc_nops(s) - 1 push_op(sc_op(s, cast(u32) i), visited, *nvisited, *work, *precise);
         }
     }
     if bound == NONE bound = block(fn_entry(se.fn)).first;

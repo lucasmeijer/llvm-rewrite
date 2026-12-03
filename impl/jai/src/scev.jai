@@ -147,12 +147,25 @@ scev_new :: (f: Value_Id, dt: *Dom_Tree, li: *Loop_Info, ac: *Assumption_Cache) 
     return s;
 }
 
+// Frees everything the analysis owns: the maps, the lists stored in them and the backedge-taken infos (it used to
+// free only the top-level maps, so every function's SCEV leaked its lists and a dozen maps: tens of MB on SPASS.ll)
 scev_free :: (s: *Scev_State) {
+    free_lists :: (t: *Table) { for t.* array_free(it); deinit(t); }
+    free_btc :: (t: *Table(Loop_Id, *Backedge_Taken_Info)) {
+        for t.* { array_free(it.ent); free(it); }   // (not the exits' predicate lists: their copies are shared)
+        deinit(t);
+    }
     array_free(s.nodes); array_free(s.ops); array_free(s.const_cache);
-    deinit(*s.unique); deinit(*s.value_expr); deinit(*s.expr_values); deinit(*s.fold_cache);
+    deinit(*s.unique); deinit(*s.value_expr); free_lists(*s.expr_values); deinit(*s.fold_cache);
     deinit(*s.has_rec); deinit(*s.unsigned_ranges); deinit(*s.signed_ranges); deinit(*s.const_multiple);
-    deinit(*s.loop_disp); deinit(*s.block_disp); deinit(*s.values_at_scopes);
-    deinit(*s.btc); deinit(*s.pred_btc); deinit(*s.const_evolution); deinit(*s.loop_props);
+    free_lists(*s.loop_disp); free_lists(*s.block_disp); free_lists(*s.values_at_scopes); free_lists(*s.values_at_scopes_users);
+    free_lists(*s.users); free_lists(*s.fold_cache_user); free_lists(*s.be_count_users); free_lists(*s.loop_users);
+    deinit(*s.signed_wrap_tried); deinit(*s.unsigned_wrap_tried);
+    free_btc(*s.btc); free_btc(*s.pred_btc); deinit(*s.const_evolution); deinit(*s.loop_props);
+    deinit(*s.pending_loop_predicates); deinit(*s.pending_phi_ranges); deinit(*s.pending_merges); deinit(*s.pending_phi_range_iter);
+    for s.predicated_rewrites array_free(it.preds);
+    deinit(*s.predicated_rewrites);
+    array_free(s.preds); array_free(s.pred_ops); deinit(*s.pred_unique);
     free(s);
     if se == s se = null;
 }
@@ -763,6 +776,8 @@ group_by_complexity :: (ops: *[..] Scev_Id) {
 sc_has_duplicate_ids :: (ops: [] Scev_Id) -> bool {
     size := 32;
     while size < ops.count * 2 size *= 2;
+    temp_mark := ptemp_get_mark();   // a leaf: the slots are released on return
+    defer ptemp_set_mark(temp_mark);
     slots := NewArray(size, u32,, allocator = temp);   // id + 1, 0 = empty
     mask := cast(u64) (size - 1);
     for ops {
