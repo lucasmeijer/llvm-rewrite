@@ -8,7 +8,11 @@
 // removeFromParent(): the instruction stays alive (its debug records move to the next instruction)
 slp_remove_from_parent :: (i: Value_Id) {
     if inst_block(i) == NONE return;
-    if ir.v_name[i].count set_name(i, "");   // the symbol table forgets the name
+    // the symbol table forgets the name (removeValueName), but the instruction keeps it: ~BoUpSLP reinserts it
+    if ir.v_name[i].count {
+        st := value_symtab(i);
+        if st >= 0 table_remove(*ir.symtabs[st], ir.v_name[i]);
+    }
     if inst(i).records {
         nx := inst_next(i);
         if nx == NONE fatal("slp-vectorizer: removing a terminator with debug records");
@@ -738,7 +742,17 @@ slp_set_shuffle_mask :: (sv: Value_Id, mask: [] s32) {
 slp_finish :: () {
     dead_insts: [..] Value_Id; dead_insts.allocator = temp;
     for i: slpg.deleted_list {
-        if inst_block(i) == NONE continue;
+        if inst_block(i) == NONE {
+            // temporarily inserted back (into the entry block) to be erased with the others: the reinsertion takes
+            // its kept name again, uniqued on a collision (ValueSymbolTable::reinsertValue moves LastUnique)
+            entry := fn_entry(slp.f);
+            if inst_op(i) == .PHI insert_at_position(i, entry, block_first_non_phi(entry), true);
+            else inst_insert_before(i, block_terminator(entry));
+            kept := ir.v_name[i];
+            ic_reinsert_name(i);
+            if kept.count { name_free_list.allocator = context.default_allocator; array_add(*name_free_list, kept); }
+            continue;
+        }
         for k: 0..cast(s64) nops(i) - 1 {
             o := op(i, cast(u32) k);
             if is_inst(o) && !slp_is_deleted(o) && has_one_user(o) && would_instruction_be_trivially_dead(o) array_add(*dead_insts, o);
