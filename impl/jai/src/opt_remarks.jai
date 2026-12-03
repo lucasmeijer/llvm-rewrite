@@ -92,11 +92,28 @@ remark_ore_analysis :: (f: Value_Id) {
 // holds FAM's result, which InlineFunction updates in place and FAM invalidation replaces). A pass that keeps one
 // ORE result while our port invalidates the function's analyses more often than LLVM (the sample loader) pins a copy
 // taken when LLVM created the ORE (remark_pin_ore_bfi) and unpins it when LLVM's would be invalidated.
+// BlockFrequencyInfoImpl::getNode indexes its nodes by BasicBlock::getNumber() (an invalid node, frequency 0, past
+// the end), so a BFI kept across IR changes answers for a block by the number the block has now: a snapshot holds
+// the frequencies by the block numbers at the time it was computed (bfi_freq_by_number, rem_block_freq).
 remark_pinned_bfi: Table(Value_Id, *Bfi);
+remark_pinned_by_number: Table(Value_Id, [] u64);
 remark_ore_bfi :: (f: Value_Id) -> *Bfi {
     found, b := table_find(*remark_pinned_bfi, f);
     if found return b;
     return get_bfi(f);
+}
+bfi_freq_by_number :: (b: *Bfi, f: Value_Id) -> [] u64 {
+    ensure_block_numbers(f);
+    r := NewArray(cast(s64) fn_max_block_number(f), u64);
+    for blk: fn_blocks(f) r[block_number(blk)] = bfi_get_block_freq(b, blk);
+    return r;
+}
+// the frequency the ORE's BFI gives the region block
+rem_block_freq :: (f: Value_Id, b: *Bfi, region: Value_Id) -> u64 {
+    found, by_num := table_find(*remark_pinned_by_number, f);
+    if !found return bfi_get_block_freq(b, region);
+    n := block_number(region);
+    return ifx n < by_num.count then by_num[n] else 0;
 }
 remark_pin_ore_bfi :: (f: Value_Id) {
     if !remarks_enabled() || !remark_hotness_requested() || is_declaration(f) return;
@@ -109,10 +126,15 @@ remark_pin_ore_bfi :: (f: Value_Id) {
     old_found, old := table_find(*remark_pinned_bfi, f);
     if old_found bfi_free(old);
     table_set(*remark_pinned_bfi, f, b);
+    old_n_found, old_n := table_find(*remark_pinned_by_number, f);
+    if old_n_found array_free(old_n);
+    table_set(*remark_pinned_by_number, f, bfi_freq_by_number(src, f));
 }
 remark_unpin_all :: () {
     for remark_pinned_bfi bfi_free(it);
     table_reset(*remark_pinned_bfi);
+    for remark_pinned_by_number array_free(it);
+    table_reset(*remark_pinned_by_number);
 }
 
 // DiagnosticHandler::isAnyRemarkEnabled() (OptimizationRemarkEmitter::enabled without a remark streamer)
@@ -145,6 +167,9 @@ Remark :: struct {
     region: Value_Id = NONE;   // the code region (hotness)
     verbose: bool;
     msg: String_Builder;
+    hot_fixed: bool;           // hotness computed up front (rem_fix_hotness), e.g. before the region is inlined away
+    fixed_has_hot: bool;
+    fixed_hot: u64;
 }
 
 rem_new :: (kind: Remark_Kind, pass: string, name: string) -> Remark {
@@ -212,6 +237,22 @@ rem_float_str :: (f: float32) -> string {
     return tprint("%", formatFloat(cast(float64) f, mode = .SCIENTIFIC, trailing_width = 6, zero_removal = .NO));
 }
 
+// DiagnosticInfoOptimizationBase::Argument(Key, const Value *): arguments and globals by name, other constants
+// printed as an operand without the type, intrinsic calls as "call <name>", other instructions by opcode name,
+// metadata strings by their text, anything else (a block, a non-string metadata) as ""
+rem_value_nv :: (v: Value_Id) -> string {
+    k := vkind(v);
+    if k == .ARGUMENT || is_global_value(k) return rem_value_name(v);
+    if is_inst(v) return rem_inst_nv(v);
+    if k == .MD_VALUE {
+        m := cast(Md_Id) ir.v_aux[v];
+        if md_is_string(m) return md_str_of(m);
+        return "";
+    }
+    if k == .BLOCK return "";
+    if is_const(v) return value_as_operand(v);
+    return "";
+}
 // ore::NV(Key, Value *) for a function or global: the name without the \1 mangling escape
 rem_value_name :: (v: Value_Id) -> string {
     n := vname(v);
@@ -229,15 +270,61 @@ rem_kind_enabled :: (r: *Remark) -> bool {
 }
 
 // OptimizationRemarkEmitter::emit + LLVMContext::diagnose
+// computeHotness now (an ORE whose BFI was computed before the IR changes that follow)
+rem_fix_hotness :: (r: *Remark) {
+    r.hot_fixed = true;
+    if remark_hotness_requested() && r.region != NONE {
+        f := block_fn(r.region);
+        b := remark_ore_bfi(f);
+        r.fixed_has_hot, r.fixed_hot = bfi_profile_count_from_freq(b, f, rem_block_freq(f, b, r.region));
+    }
+}
+// OptimizationRemarkEmitter(const Function *F): an ORE owning a BFI computed from scratch (DominatorTree, LoopInfo,
+// BranchProbabilityInfo without TLI) when the hotness is requested
+Rem_Fresh_Ore :: struct { f: Value_Id; dt: *Dom_Tree; li: *Loop_Info; bpi: *Bpi; bfi: *Bfi; by_number: [] u64; }
+rem_fresh_ore :: (f: Value_Id) -> Rem_Fresh_Ore {
+    o: Rem_Fresh_Ore; o.f = f;
+    if !remark_hotness_requested() || is_declaration(f) return o;
+    o.dt = dt_new(false);
+    dt_recalculate(o.dt, f);
+    o.li = li_new(f);
+    li_analyze(o.li, o.dt);
+    o.bpi = bpi_calculate(f, o.li, null, null, no_tli = true);
+    o.bfi = bfi_calculate(f, o.bpi, o.li);
+    o.by_number = bfi_freq_by_number(o.bfi, f);
+    return o;
+}
+rem_fresh_ore_free :: (o: *Rem_Fresh_Ore) {
+    if !o.bfi return;
+    bfi_free(o.bfi); bpi_free(o.bpi); li_free(o.li); dt_free(o.dt);
+    array_free(o.by_number);
+    o.bfi = null;
+}
+// computeHotness with that ORE's BFI (a block outside its function has frequency 0)
+rem_fix_hotness_with :: (r: *Remark, o: *Rem_Fresh_Ore) {
+    r.hot_fixed = true;
+    if !o.bfi || r.region == NONE return;
+    n := block_number(r.region);   // getNode: by the block's number now, in whatever function it is
+    freq: u64 = ifx n < o.by_number.count then o.by_number[n] else 0;
+    r.fixed_has_hot, r.fixed_hot = bfi_profile_count_from_freq(o.bfi, o.f, freq);
+}
+// a fresh ORE for the region's function (or `f`) used for one remark
+rem_fix_hotness_fresh :: (r: *Remark, f: Value_Id = NONE) {
+    r.hot_fixed = true;
+    if !remark_hotness_requested() || r.region == NONE return;
+    o := rem_fresh_ore(ifx f != NONE then f else block_fn(r.region));
+    rem_fix_hotness_with(r, *o);
+    rem_fresh_ore_free(*o);
+}
 rem_emit :: (r: *Remark) {
     if !rem_kind_enabled(r) return;
-    has_hot := false;
-    hot: u64 = 0;
-    if remark_hotness_requested() && r.region != NONE {
+    has_hot := r.fixed_has_hot;
+    hot: u64 = r.fixed_hot;
+    if !r.hot_fixed && remark_hotness_requested() && r.region != NONE {
         // computeHotness: BFI->getBlockProfileCount(region)
         f := block_fn(r.region);
         b := remark_ore_bfi(f);
-        has_hot, hot = bfi_profile_count_from_freq(b, f, bfi_get_block_freq(b, r.region));
+        has_hot, hot = bfi_profile_count_from_freq(b, f, rem_block_freq(f, b, r.region));
     }
     if (ifx has_hot then hot else 0) < remark_threshold() return;
     if r.verbose && !has_hot return;   // isDiagnosticEnabled: verbose remarks need hotness
@@ -277,7 +364,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"inliner-wrapper-no-mandatory-first", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"scc-oz-module-inliner", .["inline", "inline-cost"], 0, .[]},
     .{"module-inline", .["module-inline", "inline-cost"], 0, .[]},
-    .{"partial-inliner", .["partial-inlining", "inline-cost"], 0, .[]},
+    .{"partial-inliner", .["partial-inlining", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .["misexpect"]},
     .{"licm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lnicm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
@@ -289,6 +376,11 @@ REMARK_PASSES :: Remark_Pass.[
     .{"loop-idiom", .["loop-idiom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"hotcoldsplit", .["hotcoldsplit"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"instcombine", .["instcombine"], 0, .[]},
+    .{"attributor", .["attributor"], 0, .[]},
+    .{"attributor-cgscc", .["attributor"], 0, .[]},
+    .{"attributor-light", .["attributor"], 0, .[]},
+    .{"attributor-light-cgscc", .["attributor"], 0, .[]},
+    .{"lower-expect", .["misexpect"], 0, .[]},
     .{"loop-distribute", .["loop-distribute"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-deletion", .["loop-delete"], 0, .[]},
     .{"loop-interchange", .["loop-interchange"], 0, .[]},
@@ -308,14 +400,14 @@ REMARK_PASSES :: Remark_Pass.[
     .{"openmp-opt", .["openmp-opt"], 0, .[]},
     .{"openmp-opt-cgscc", .["openmp-opt"], 0, .[]},
     .{"openmp-opt-postlink", .["openmp-opt"], 0, .[]},
-    .{"wholeprogramdevirt", .["wholeprogramdevirt"], 0, .[]},
+    .{"wholeprogramdevirt", .["wholeprogramdevirt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"iroutliner", .["iroutliner"], 0, .[]},
-    .{"jump-table-to-switch", .["jump-table-to-switch"], 0, .[]},
+    .{"jump-table-to-switch", .["jump-table-to-switch"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lower-matrix-intrinsics", .["lower-matrix-intrinsics"], 0, .[]},
-    .{"lower-allow-check", .["lower-allow-check"], 0, .[]},
+    .{"lower-allow-check", .["lower-allow-check"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"annotation-remarks", .["annotation-remarks"], 0, .[]},
     .{"objc-arc", .["objc-arc-opts"], 0, .[]},
-    .{"pgo-icall-prom", .["pgo-icall-prom"], 0, .[]},
+    .{"pgo-icall-prom", .["pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"pgo-instr-use", .["pgo-instrumentation", "misexpect"], 0, .[]},
     .{"pgo-memop-opt", .["pgo-memop-opt"], 0, .[]},
     .{"memprof-use", .["memprof", "memory-profile-info"], 0, .[]},

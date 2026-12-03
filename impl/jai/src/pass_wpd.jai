@@ -153,6 +153,9 @@ Wpd_Slot :: struct {
 Wpd_Res_Ref :: struct { tk: s64 = -1; offset: u64; }
 
 Wpd :: struct {
+    remarks: bool;                    // RemarksEnabled (areRemarksEnabled, decided before any change)
+    devirt_targets: [..] Value_Id;    // DevirtTargets (std::map by name): the targets of devirtualized slots
+    devirt_names: [..] string;
     export_summary: *Summary_Index;
     import_summary: *Summary_Index;
     int_ptr_ty: Type_Id;
@@ -577,9 +580,16 @@ wpd_mark_optimized :: (w: *Wpd, cb: Value_Id) -> bool {
 }
 wpd_unsafe_done :: (w: *Wpd, cs: *Wpd_Call_Site) { if cs.unsafe >= 0 w.unsafe_n[cs.unsafe] -= 1; }
 
+// VirtualCallSite::emitRemark
+wpd_emit_call_remark :: (cb: Value_Id, opt_name: string, target_name: string) {
+    r := rem_at_loc(.PASSED, "wholeprogramdevirt", opt_name, get_metadata(cb, MDK_DBG), inst_block(cb));
+    rem_add(*r, tprint("%: devirtualized a call to %", opt_name, target_name));
+    rem_emit(*r);
+}
 // VirtualCallSite::replaceAndErase
-wpd_replace_and_erase :: (w: *Wpd, cs: *Wpd_Call_Site, new: Value_Id) {
+wpd_replace_and_erase :: (w: *Wpd, cs: *Wpd_Call_Site, new: Value_Id, opt_name: string, fn_name: string) {
     cb := cs.cb;
+    if w.remarks wpd_emit_call_remark(cb, opt_name, fn_name);
     ipo_rauw(cb, new);
     if inst_op(cb) == .INVOKE {
         br := create_br(get_successor(cb, 0));
@@ -598,6 +608,7 @@ wpd_apply_single_impl_devirt :: (w: *Wpd, s: *Wpd_Slot, the_fn: Value_Id) -> boo
         for * cs: csi.call_sites {
             if !wpd_mark_optimized(w, cs.cb) continue;
             cb := cs.cb;
+            if w.remarks wpd_emit_call_remark(cb, "single-impl", vname(strip_pointer_casts(the_fn)));
             b: Irb;
             irb_set_before(*b, cb);
             callee := irb_bitcast(*b, the_fn, vtype(call_callee(cb)));
@@ -630,6 +641,7 @@ wpd_apply_single_impl_devirt :: (w: *Wpd, s: *Wpd_Slot, the_fn: Value_Id) -> boo
 wpd_try_single_impl_devirt :: (w: *Wpd, targets: [] Wpd_Target, s: *Wpd_Slot, res: Wpd_Res_Ref) -> bool {
     the_fn := targets[0].fn;
     for targets if it.fn != the_fn return false;
+    if w.remarks targets[0].was_devirt = true;
     if !wpd_apply_single_impl_devirt(w, s, the_fn) return false;
     // export phase
     if gv_has_local_linkage(the_fn) {
@@ -768,6 +780,7 @@ wpd_apply_icall_branch_funnel :: (w: *Wpd, s: *Wpd_Slot, jt: Value_Id) -> bool {
             caller := block_fn(inst_block(cb));
             fs := fn_find_str_attr(caller, "target-features");
             if !fs || !contains(fs.val, "+retpoline") continue;
+            if w.remarks wpd_emit_call_remark(cb, "branch-funnel", vname(jt));
 
             fty := inst(cb).ty2;
             params: [..] Type_Id; params.allocator = temp;
@@ -855,10 +868,10 @@ wpd_try_evaluate_functions_with_args :: (targets: [] Wpd_Target, args: [] u64) -
 }
 
 // applyUniformRetValOpt
-wpd_apply_uniform_ret_val_opt :: (w: *Wpd, csi: *Wpd_Csi, the_ret_val: u64) {
+wpd_apply_uniform_ret_val_opt :: (w: *Wpd, csi: *Wpd_Csi, fn_name: string, the_ret_val: u64) {
     for * cs: csi.call_sites {
         if !wpd_mark_optimized(w, cs.cb) continue;
-        wpd_replace_and_erase(w, cs, const_int(vtype(cs.cb), the_ret_val));
+        wpd_replace_and_erase(w, cs, const_int(vtype(cs.cb), the_ret_val), "uniform-ret-val", fn_name);
     }
     csi.all_devirted = true;
 }
@@ -867,19 +880,20 @@ wpd_try_uniform_ret_val_opt :: (w: *Wpd, targets: [] Wpd_Target, csi: *Wpd_Csi, 
     the_ret_val := targets[0].ret_val;
     for targets if it.ret_val != the_ret_val return false;
     if wpd_csi_is_exported(csi) { res.kind = .UniformRetVal; res.info = the_ret_val; }
-    wpd_apply_uniform_ret_val_opt(w, csi, the_ret_val);
+    wpd_apply_uniform_ret_val_opt(w, csi, vname(targets[0].fn), the_ret_val);
+    if w.remarks for * targets it.was_devirt = true;
     return true;
 }
 
 // applyUniqueRetValOpt
-wpd_apply_unique_ret_val_opt :: (w: *Wpd, csi: *Wpd_Csi, is_one: bool, unique_member_addr: Value_Id) {
+wpd_apply_unique_ret_val_opt :: (w: *Wpd, csi: *Wpd_Csi, fn_name: string, is_one: bool, unique_member_addr: Value_Id) {
     for * cs: csi.call_sites {
         if !wpd_mark_optimized(w, cs.cb) continue;
         b: Irb;
         irb_set_before(*b, cs.cb);
         cmp := irb_icmp(*b, ifx is_one then cast(u8) ICMP_EQ else ICMP_NE, cs.vtable, irb_bitcast(*b, unique_member_addr, vtype(cs.vtable)));
         cmp = irb_cast(*b, .ZEXT, cmp, vtype(cs.cb));
-        wpd_replace_and_erase(w, cs, cmp);
+        wpd_replace_and_erase(w, cs, cmp, "unique-ret-val", fn_name);
     }
     csi.all_devirted = true;
 }
@@ -902,7 +916,8 @@ wpd_try_unique_ret_val_opt :: (w: *Wpd, bit_width: u32, targets: [] Wpd_Target, 
             res.info = ifx is_one then cast(u64) 1 else 0;
             wpd_export_global(s, args, "unique_member", addr);
         }
-        wpd_apply_unique_ret_val_opt(w, csi, is_one, addr);
+        wpd_apply_unique_ret_val_opt(w, csi, vname(targets[0].fn), is_one, addr);
+        if w.remarks for * targets it.was_devirt = true;
         return true;
     }
     if bit_width == 1 {
@@ -913,7 +928,7 @@ wpd_try_unique_ret_val_opt :: (w: *Wpd, bit_width: u32, targets: [] Wpd_Target, 
 }
 
 // applyVirtualConstProp
-wpd_apply_virtual_const_prop :: (w: *Wpd, csi: *Wpd_Csi, byte: Value_Id, bit: Value_Id) {
+wpd_apply_virtual_const_prop :: (w: *Wpd, csi: *Wpd_Csi, fn_name: string, byte: Value_Id, bit: Value_Id) {
     for * cs: csi.call_sites {
         if !wpd_mark_optimized(w, cs.cb) continue;
         rt := vtype(cs.cb);
@@ -924,10 +939,10 @@ wpd_apply_virtual_const_prop :: (w: *Wpd, csi: *Wpd_Csi, byte: Value_Id, bit: Va
             bits := irb_load(*b, ir.t_i8, addr, 1);
             bits_and_bit := irb_binop(*b, .AND, bits, bit);
             is_bit_set := irb_icmp(*b, ICMP_NE, bits_and_bit, const_int(ir.t_i8, 0));
-            wpd_replace_and_erase(w, cs, is_bit_set);
+            wpd_replace_and_erase(w, cs, is_bit_set, "virtual-const-prop-1-bit", fn_name);
         } else {
             val := irb_load(*b, rt, addr, dl_alignment(rt, true));
-            wpd_replace_and_erase(w, cs, val);
+            wpd_replace_and_erase(w, cs, val, "virtual-const-prop", fn_name);
         }
     }
     csi.all_devirted = true;
@@ -982,6 +997,7 @@ wpd_try_virtual_const_prop :: (w: *Wpd, targets: [] Wpd_Target, s: *Wpd_Slot, re
         if total_before <= total_after offset_byte, offset_bit = wpd_set_before_return_values(w, targets, alloc_before, bit_width);
         else offset_byte, offset_bit = wpd_set_after_return_values(w, targets, alloc_after, bit_width);
         if offset_byte % cast(s64) type_alignment != 0 fatal("wholeprogramdevirt: internal: misaligned virtual constant");
+        if w.remarks for * targets it.was_devirt = true;
 
         if wpd_csi_is_exported(csi) {
             res_by_arg.kind = .VirtualConstProp;
@@ -991,7 +1007,7 @@ wpd_try_virtual_const_prop :: (w: *Wpd, targets: [] Wpd_Target, s: *Wpd_Slot, re
         byte_c := const_int(ir.t_i32, cast,no_check(u64) offset_byte);
         bit_c := const_int(ir.t_i8, cast(u64) 1 << offset_bit);
         // the summary may have grown: look the call site info up again
-        wpd_apply_virtual_const_prop(w, *s.const_cs[ci].csi, byte_c, bit_c);
+        wpd_apply_virtual_const_prop(w, *s.const_cs[ci].csi, vname(targets[0].fn), byte_c, bit_c);
     }
     return true;
 }
@@ -1096,14 +1112,14 @@ wpd_import_resolution :: (w: *Wpd, s: *Wpd_Slot) {
         if !found continue;
         if found.kind == {
             case .UniformRetVal;
-                wpd_apply_uniform_ret_val_opt(w, *s.const_cs[ci].csi, found.info);
+                wpd_apply_uniform_ret_val_opt(w, *s.const_cs[ci].csi, "", found.info);
             case .UniqueRetVal;
                 addr := wpd_import_global(s, args, "unique_member");
-                wpd_apply_unique_ret_val_opt(w, *s.const_cs[ci].csi, found.info != 0, addr);
+                wpd_apply_unique_ret_val_opt(w, *s.const_cs[ci].csi, "", found.info != 0, addr);
             case .VirtualConstProp;
                 byte := const_int(ir.t_i32, found.byte);
                 bit := wpd_import_constant(w, s, args, "bit", ir.t_i8, found.bit);
-                wpd_apply_virtual_const_prop(w, *s.const_cs[ci].csi, byte, bit);
+                wpd_apply_virtual_const_prop(w, *s.const_cs[ci].csi, "", byte, bit);
         }
     }
     if res.kind == .BranchFunnel {
@@ -1174,6 +1190,9 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
     w.tid_map.allocator = temp;
     w.slot_map.allocator = temp;
     w.optimized.allocator = temp;
+    w.devirt_targets.allocator = temp; w.devirt_names.allocator = temp;
+    // areRemarksEnabled: an OptimizationRemark of the pass for the first function with a body
+    for ir.m_functions if !is_declaration(it) { w.remarks = remarks_passed_enabled("wholeprogramdevirt"); break; }
 
     wpd_build_type_identifier_map(*w);
     if tt_fn != NONE && assume_fn != NONE wpd_scan_type_test_users(*w, tt_fn);
@@ -1242,6 +1261,14 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
                 if wpd_try_virtual_const_prop(*w, targets, s, res) did_vcp = true;
                 wpd_try_icall_branch_funnel(*w, targets, s, res);
             }
+            if w.remarks for t: targets if t.was_devirt {
+                // DevirtTargets[T.Fn->getName()] = T.Fn
+                name := copy_string(vname(t.fn),, temp);
+                k := 0;
+                while k < w.devirt_names.count && compare_strings(w.devirt_names[k], name) < 0 k += 1;
+                if k < w.devirt_names.count && w.devirt_names[k] == name w.devirt_targets[k] = t.fn;
+                else { array_insert_at(*w.devirt_names, name, k); array_insert_at(*w.devirt_targets, t.fn, k); }
+            }
         }
         // CFI: undevirtualized type.checked.load users get a type test in their summaries (FS->addTypeTest)
         if export_summary && ir.mds[s.type_id].kind == .STRING {
@@ -1260,6 +1287,13 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
         }
     }
 
+    if w.remarks for gv: w.devirt_targets {
+        f := gv;
+        if vkind(f) == .ALIAS f = gv_aliasee_object(f);
+        r := rem_at_fn(.PASSED, "wholeprogramdevirt", "Devirtualized", f);
+        rem_add(*r, tprint("devirtualized %", w.devirt_names[it_index]));
+        rem_emit(*r);
+    }
     wpd_remove_redundant_type_tests(*w);
     if did_vcp for * w.bits wpd_rebuild_global(*w, it);
     for ir.m_globals set_metadata(it, vk, NONE);

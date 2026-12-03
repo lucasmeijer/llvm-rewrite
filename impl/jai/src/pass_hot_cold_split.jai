@@ -356,7 +356,8 @@ hcs_take_single_entry_sub_region :: (r: *Hcs_Region, dt: *Dom_Tree) -> [..] Valu
 // ---------------------------------------------------------------- driver
 
 // extractColdRegion
-hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_Id, entry: Value_Id) -> Value_Id {
+hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_Id, entry: Value_Id, ore: *Rem_Fresh_Ore) -> Value_Id {
+    want := remarks_passed_enabled("hotcoldsplit");
     out := ce_extract_code_region(ce, cache);
     if out == NONE return NONE;
     // the only user: the call in codeRepl
@@ -366,8 +367,9 @@ hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_I
     if hcs_cl.enable_cold_section glob(out).section = hcs_cl.cold_section_name;
     else if glob(orig).section.count glob(out).section = glob(orig).section;
     hcs_mark_function_cold(out);
-    if remarks_passed_enabled("hotcoldsplit") {
+    if want {
         r := rem_at_inst(.PASSED, "hotcoldsplit", "HotColdSplit", block_first(entry));
+        rem_fix_hotness_with(*r, ore);   // the ORE's BFI was computed before any extraction
         rem_add(*r, tprint("% split cold code into %", vname(orig), vname(out)));
         rem_emit(*r);
     }
@@ -376,6 +378,9 @@ hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_I
 
 // outlineColdRegions
 hcs_outline_cold_regions :: (f: Value_Id, has_profile_summary: bool, psi: *Psi) -> bool {
+    ore: Rem_Fresh_Ore;   // GetORE(F): with the hotness requested, its BFI is computed here
+    if remarks_passed_enabled("hotcoldsplit") ore = rem_fresh_ore(f);
+    defer rem_fresh_ore_free(*ore);
     cold_blocks: Table(Value_Id, bool); cold_blocks.allocator = temp;
     cannot_be_outlined: Table(Value_Id, bool); cannot_be_outlined.allocator = temp;
     annotated: Table(Value_Id, bool); annotated.allocator = temp;
@@ -426,7 +431,7 @@ hcs_outline_cold_regions :: (f: Value_Id, has_profile_summary: bool, psi: *Psi) 
     if worklist.count == 0 return false;
     cache := ce_cache_new(f);
     for * w: worklist {
-        out := hcs_extract_cold_region(*w.ce, *cache, f, w.entry);
+        out := hcs_extract_cold_region(*w.ce, *cache, f, w.entry, *ore);
         if out == NONE fatal("hotcoldsplit: internal: a cold region selected for outlining was not extracted");
     }
     return true;

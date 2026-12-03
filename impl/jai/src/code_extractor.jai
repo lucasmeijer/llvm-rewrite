@@ -608,6 +608,7 @@ ce_construct_function_declaration :: (ce: *Code_Extractor, inputs: *Value_Set, o
     ret := ifx ce.func_ret_val != NONE then vtype(ce.func_ret_val) else ce_switch_type(ce);
     ft := type_func(ret, params, ce.allow_varargs && func_vararg(glob(old).value_type));
     nf := new_function(ft, "", glob(old).addrspace);
+    glob(nf).next_block_num = 0;   // a new Function numbers its blocks as they are inserted (newFuncRoot first)
     gv_set_linkage(nf, .INTERNAL);
     array_add(*ir.m_functions, nf);
     set_name(nf, name);

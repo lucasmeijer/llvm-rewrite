@@ -463,7 +463,21 @@ icp_try_to_promote_with_vtable_cmp :: (cb: Value_Id, vptr: Value_Id, candidates:
         for k: c.vtable_guid_and_counts.keys dm_u64_get(guid_counts, k).* -= c.vtable_guid_and_counts.vals[it_index];
         orig_bb := inst_block(cb);
         cp_promote_call_with_vtable_cmp(cb, vptr, c.f, c.address_points, pgo_create_branch_weights(c.count, total - c.count));
-        icp_try_to_sink_instructions(orig_bb, inst_block(cb));
+        sink_count := icp_try_to_sink_instructions(orig_bb, inst_block(cb));
+        if remarks_passed_enabled("pgo-icall-prom") {
+            r := rem_at_inst(.PASSED, "pgo-icall-prom", "Promoted", cb);
+            rem_add(*r, tprint("Promote indirect call to % with count % out of %, sink % instruction(s) and compare % vtable(s): {",
+                               rem_value_name(c.f), c.count, total, sink_count, c.vtable_guid_and_counts.keys.count));
+            guids := array_copy(c.vtable_guid_and_counts.keys,, temp);   // std::set<uint64_t>: sorted, unique
+            quick_sort(guids, (a: u64, b: u64) -> s64 { return ifx a < b then -1 else ifx a > b then 1 else 0; });
+            for g: guids {
+                if it_index > 0 && guids[it_index - 1] == g continue;
+                if it_index > 0 rem_add(*r, ", ");
+                rem_add(*r, rem_value_nv(icp_symtab_get_global_variable(g)));
+            }
+            rem_add(*r, "}");
+            rem_emit(*r);
+        }
         array_add(*promoted, .{c.index, c.count});
         total -= min(total, c.count);
         icp_num_promotions += 1;
@@ -476,10 +490,27 @@ icp_try_to_promote_with_vtable_cmp :: (cb: Value_Id, vptr: Value_Id, candidates:
 }
 
 // isValidTarget
-icp_is_valid_target :: (target_fn: Value_Id, cb: Value_Id) -> bool {
-    if target_fn == NONE return false;
-    if !icp_cl.allow_decls && is_declaration(target_fn) return false;
-    return cp_is_legal_to_promote(cb, target_fn);
+icp_is_valid_target :: (target: u64, target_fn: Value_Id, cb: Value_Id, count: u64) -> bool {
+    if target_fn == NONE {
+        icp_missed(cb, "UnableToFindTarget", tprint("Cannot promote indirect call: target with md5sum % not found (count=%)", target, count));
+        return false;
+    }
+    if !icp_cl.allow_decls && is_declaration(target_fn) {
+        icp_missed(cb, "NoTargetDef", tprint("Do not promote indirect call: target with md5sum % definition not available (count=%)", target, count));
+        return false;
+    }
+    reason := cp_legal_to_promote_reason(cb, target_fn);
+    if reason.count {
+        icp_missed(cb, "UnableToPromote", tprint("Cannot promote indirect call to % (count=%): %", rem_value_name(target_fn), count, reason));
+        return false;
+    }
+    return true;
+}
+icp_missed :: (cb: Value_Id, name: string, msg: string) {
+    if !remarks_missed_enabled("pgo-icall-prom") return;
+    r := rem_at_inst(.MISSED, "pgo-icall-prom", name, cb);
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
 
 // getPromotionCandidatesForCallSite
@@ -489,11 +520,11 @@ icp_promotion_candidates :: (tab: [] Icp_Symtab_Entry, cb: Value_Id, vds: [] Vp_
     if icp_cl.cs_skip != 0 && icp_num_callsites <= icp_cl.cs_skip return ret;
     for k: 0..cast(s64) num_candidates - 1 {
         count := vds[k].count;
-        if icp_cl.invoke_only && inst_op(cb) == .CALL break;
-        if icp_cl.call_only && inst_op(cb) == .INVOKE break;
-        if icp_cl.cutoff != 0 && icp_num_promotions >= icp_cl.cutoff break;
+        if icp_cl.invoke_only && inst_op(cb) == .CALL { icp_missed(cb, "UserOptions", " Not promote: User options"); break; }
+        if icp_cl.call_only && inst_op(cb) == .INVOKE { icp_missed(cb, "UserOptions", " Not promote: User options"); break; }
+        if icp_cl.cutoff != 0 && icp_num_promotions >= icp_cl.cutoff { icp_missed(cb, "CutOffReached", " Not promote: Cutoff reached"); break; }
         target_fn := icp_symtab_get_function(tab, vds[k].value);
-        if !icp_is_valid_target(target_fn, cb) {
+        if !icp_is_valid_target(vds[k].value, target_fn, cb, count) {
             if icp_cl.allow_candidate_skip continue;
             break;
         }
@@ -524,7 +555,7 @@ icp_try_to_promote_with_func_cmp :: (cb: Value_Id, vptr: Value_Id, candidates: [
     num_promoted := 0;
     for c: candidates {
         func_count := c.count;
-        pgo_promote_indirect_call(cb, c.f, func_count, total, sample_pgo);
+        pgo_promote_indirect_call(cb, c.f, func_count, total, sample_pgo, ore = true);
         total -= func_count;
         icp_num_promotions += 1;
         num_promoted += 1;

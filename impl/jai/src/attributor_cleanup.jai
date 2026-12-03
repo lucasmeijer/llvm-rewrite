@@ -714,31 +714,33 @@ atr_call_graph_print :: () {
 // ---------------------------------------------------------------- indirect call specialization
 
 // isLegalToPromote (llvm/lib/Transforms/Utils/CallPromotionUtils.cpp)
-atr_is_legal_to_promote :: (cb: Value_Id, callee: Value_Id) -> bool {
+atr_is_legal_to_promote :: (cb: Value_Id, callee: Value_Id) -> bool { return atr_legal_to_promote_reason(cb, callee).count == 0; }
+// isLegalToPromote(CB, Callee, &FailureReason): "" when legal (the target-feature check is in cp_legal_to_promote_reason)
+atr_legal_to_promote_reason :: (cb: Value_Id, callee: Value_Id) -> string {
     fty := glob(callee).value_type;
-    if vtype(cb) != func_ret(fty) && !is_bit_or_noop_pointer_castable(func_ret(fty), vtype(cb)) return false;
+    if vtype(cb) != func_ret(fty) && !is_bit_or_noop_pointer_castable(func_ret(fty), vtype(cb)) return "Return type mismatch";
     np := func_nparams(fty);
     na := call_arg_count(cb);
-    if na != np && !func_vararg(fty) return false;
+    if na != np && !func_vararg(fty) return "The number of arguments mismatch";
     k: u32 = 0;
     while k < np {
-        if fn_has_param_attr(callee, k, .ByVal) != call_param_has_attr(cb, k, .ByVal) return false;
-        if fn_has_param_attr(callee, k, .InAlloca) != call_param_has_attr(cb, k, .InAlloca) return false;
+        if fn_has_param_attr(callee, k, .ByVal) != call_param_has_attr(cb, k, .ByVal) return "byval mismatch";
+        if fn_has_param_attr(callee, k, .InAlloca) != call_param_has_attr(cb, k, .InAlloca) return "inalloca mismatch";
         formal := func_param(fty, k);
         actual := vtype(op(cb, k));
         if formal != actual {
-            if !is_bit_or_noop_pointer_castable(actual, formal) return false;
+            if !is_bit_or_noop_pointer_castable(actual, formal) return "Argument type mismatch";
             if call_is_must_tail(cb) {
-                if type_kind(formal) != .PTR || type_kind(actual) != .PTR || type_addrspace(formal) != type_addrspace(actual) return false;
+                if type_kind(formal) != .PTR || type_kind(actual) != .PTR || type_addrspace(formal) != type_addrspace(actual) return "Musttail call Argument type mismatch";
             }
         }
         k += 1;
     }
     while k < na {
-        if call_param_has_attr(cb, k, .StructRet) return false;
+        if call_param_has_attr(cb, k, .StructRet) return "SRet arg to vararg function";
         k += 1;
     }
-    return true;
+    return "";
 }
 // promoteCall (CallPromotionUtils.cpp); returns the cast of the result (RetBitCast) or NONE
 atr_promote_call :: (cb: Value_Id, callee: Value_Id) -> Value_Id {

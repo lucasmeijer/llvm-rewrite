@@ -5,19 +5,21 @@
 // scaleBranchCount (llvm/include/llvm/Transforms/Instrumentation/PGOInstrumentation.h, PGOInstrumentation.cpp).
 
 // isLegalToPromote, with the target feature check
-cp_is_legal_to_promote :: (cb: Value_Id, callee: Value_Id) -> bool {
-    if !atr_is_legal_to_promote(cb, callee) return false;
+cp_is_legal_to_promote :: (cb: Value_Id, callee: Value_Id) -> bool { return cp_legal_to_promote_reason(cb, callee).count == 0; }
+cp_legal_to_promote_reason :: (cb: Value_Id, callee: Value_Id) -> string {
+    reason := atr_legal_to_promote_reason(cb, callee);
+    if reason.count return reason;
     callee_feats := sp_fn_str_attr(callee, "target-features");
     caller_feats := sp_fn_str_attr(inst_fn(cb), "target-features");
     s := callee_feats;
     while true {
         k := sr_find(s, #char ",");
         feat := sr_substr(s, 0, k);
-        if begins_with(feat, "+") && sr_find_str(caller_feats, feat) == SR_NPOS return false;
+        if begins_with(feat, "+") && sr_find_str(caller_feats, feat) == SR_NPOS return "Incompatible target features";
         if k == SR_NPOS break;
         s = sr_substr(s, k + 1);
     }
-    return true;
+    return "";
 }
 
 // calculateCountScale / scaleBranchCount / createBranchWeights(Ctx, TrueWeight, FalseWeight)

@@ -145,6 +145,11 @@ jtts_expand_to_switch :: (cb: Value_Id, index: Value_Id, funcs: [] Value_Id, d: 
         }
     }
     jtts_apply(d, ups);
+    if remarks_passed_enabled("jump-table-to-switch") {
+        r := rem_at_inst(.PASSED, "jump-table-to-switch", "ReplacedJumpTableWithSwitch", cb);
+        rem_add(*r, "expanded indirect call into switch");
+        rem_emit(*r);
+    }
     any_nonzero := false;
     for weights if it != 0 any_nonzero = true;
     if had_profile && any_nonzero {
@@ -164,6 +169,9 @@ jtts_expand_to_switch :: (cb: Value_Id, index: Value_Id, funcs: [] Value_Id, d: 
 jump_table_to_switch_run :: (f: Value_Id) -> Preserved {
     dt := cached_domtree(f);
     pdt := cached_postdomtree(f);
+    // AM.getResult<OptimizationRemarkEmitterAnalysis>(F): its BFI as of the start of the pass
+    remark_pin_ore_bfi(f);
+    defer remark_unpin_all();
     d: Jtts_Dtu;
     d.dt.dt = dt; d.dt.lazy = true; d.pdt.dt = pdt; d.pdt.lazy = true;
     d.dt.pending.allocator = temp; d.dt.deleted.allocator = temp; d.dt.deleted_set.allocator = temp;
