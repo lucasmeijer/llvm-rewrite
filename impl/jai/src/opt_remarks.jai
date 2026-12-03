@@ -436,7 +436,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"objc-arc", .["objc-arc-opts"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"pgo-icall-prom", .["pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"pgo-instr-use", .["pgo-instrumentation", "misexpect"], 0, .[]},
-    .{"pgo-memop-opt", .["pgo-memop-opt"], 0, .[]},
+    .{"pgo-memop-opt", .["pgo-memop-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"memprof-use", .["memprof", "memory-profile-info"], 0, .[]},
     .{"memprof-context-disambiguation", .["memprof-context-disambiguation"], 0, .[]},
     .{"alloc-token", .["alloc-token"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},

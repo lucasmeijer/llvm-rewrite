@@ -139,6 +139,19 @@ memop_perform :: (f: Value_Id, bfi: *Bfi, mo: Value_Id, is_mi: bool) -> bool {
         if memop_ty != ir.t_void phi_add_incoming(phi, nmo, case_bb);
     }
     if max_count pgo_set_prof_metadata(si, case_counts, max_count);
+    if remarks_passed_enabled("pgo-memop-opt") {
+        name: string;
+        if is_mi {
+            id := call_iid(mo);
+            name = ifx id == IID_MEMCPY then "memcpy" else ifx id == IID_MEMMOVE then "memmove" else ifx id == IID_MEMSET then "memset" else "unknown";
+        } else {
+            _, lf := tli_lookup_call(mo);
+            name = ifx lf == .memcmp then "memcmp" else "bcmp";
+        }
+        r := rem_at_inst(.PASSED, "pgo-memop-opt", "memopt-opt", mo);
+        rem_add(*r, tprint("optimized % with count % out of % for % versions", name, total_count - remain_count, total_count, version));
+        rem_emit(*r);
+    }
     return true;
 }
 
