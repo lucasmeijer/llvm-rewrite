@@ -415,7 +415,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"loop-fusion", .["loop-fusion"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-flatten", .["loop-flatten"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-versioning-licm", .["loop-versioning-licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"loop-data-prefetch", .["loop-data-prefetch"], 0, .[]},
+    .{"loop-data-prefetch", .["loop-data-prefetch"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},   // a no-op on x86 (no cache line size)
     .{"transform-warning", .["transform-warning"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"constraint-elimination", .["constraint-elimination"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"dfa-jump-threading", .["dfa-jump-threading"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
@@ -447,7 +447,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"atomic-expand", .["atomic-expand"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"hardware-loops", .["hardware-loops"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"stack-protector", .["stack-protector"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"select-optimize", .["select-optimize"], 0, .[]},
+    .{"select-optimize", .["select-optimize"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"interleaved-load-combine", .["interleaved-load-combine"], 0, .[]},
 ];
 

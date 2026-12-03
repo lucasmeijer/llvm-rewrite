@@ -1741,8 +1741,10 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   chr (its Stats remark needs the entry block's profile count from the pass-start BFI), atomic-expand,
   stack-protector, lower-matrix-intrinsics (RemarkGenerator / ExprLinearizer and the OpInfo counters; a shared
   sub-expression whose other leaf has no debug location fails loudly: LLVM dereferences the null DebugLoc and
-  crashes). Not ported (loud): select-optimize, interleaved-load-combine (registry gaps), memprof-use, memprof-context-disambiguation, hwasan, ctx-instr-lower, kernel-info,
-  loop-data-prefetch (registry gap anyway). Since ported too: module-inline (NoDefinition, the advisor's remarks,
+  crashes). Not ported (loud): interleaved-load-combine (registry gap), memprof-use, kernel-info,
+  pgo-instr-use. Since ported too: select-optimize ("SelectOpti", Scaled64 costs via sn_to_string; the
+  RelativeGain string is only built when missed remarks are on, as in LLVM), loop-data-prefetch (a no-op on x86),
+  memprof-context-disambiguation, hwasan, ctx-instr-lower, module-inline (NoDefinition, the advisor's remarks,
   `inline-order` missed remarks turn on the cost analyzer's ORE = full inline cost in the priorities, as in LLVM),
   pgo-memop-opt, alloc-token, annotation auto-init.
 - Remarks never change our IR except where they change LLVM's: LV's extra analysis / loop tagging and
@@ -2955,7 +2957,7 @@ print<stack-lifetime> (LLVM defaults it to <may>; extras_b only registered the p
 - select-optimize (SelectOptimize.cpp, pass_select_optimize.jai): needs a TargetMachine and a cached
   require<profile-summary> like LLVM ("LLVM ERROR: this pass requires the profile-summary module analysis..."). The
   scheduling-model numbers (MispredictPenalty, MicroOpBufferSize = isOutOfOrder) are in gen_x86_sched.jai. Remarks
-  are not emitted. Not in llc's pipeline (-disable-select-optimize defaults to true).
+  are emitted (see Optimization remarks). Not in llc's pipeline (-disable-select-optimize defaults to true).
 - typepromotion (TypePromotion.cpp): on x86 it does real work for zext(phi) in loops and for icmps of illegal
   widths (i3, i12, i24, i33...). InstsToRemove is a SmallPtrSet erased in pointer order; the order cannot show.
   Type::getScalarSizeInBits is 0 for pointers (not the DataLayout size).

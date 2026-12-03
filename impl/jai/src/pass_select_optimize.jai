@@ -303,18 +303,43 @@ so_extract_branch_weights :: (s: So_Select_Like) -> (bool, u64, u64) {
     return ok, t, f;
 }
 
+// EmitAndPrintRemark(ORE, OptimizationRemark[Missed](DEBUG_TYPE, "SelectOpti", I) << Msg)
+so_remark :: (kind: Remark_Kind, i: Value_Id, msg: string) {
+    if !remarks_kind_enabled(kind, "select-optimize") return;
+    r := rem_at_inst(kind, "select-optimize", "SelectOpti", i);
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
+// Scaled64::toString() (DefaultPrecision 10)
+so_sn_str :: (x: Scaled64) -> string { return sn_to_string(x.digits, x.scale, 10); }
 // isConvertToBranchProfitableBase
 so_is_convert_to_branch_profitable_base :: (g: *So_Group) -> bool {
     s := g.selects[0];
     bb := inst_block(s.i);
     // PSI->isColdBlock(BB, BFI)
     ok, cnt := bfi_block_profile_count(so.bfi, bb);
-    if ok && psi_is_cold_count(so.psi, cnt) return false;
-    if get_metadata(s.i, md_fixed("unpredictable")) != NONE return false;
-    if so_is_select_highly_predictable(s) && x86_sched_is_out_of_order(*so.t.xl) return true;
-    if so_has_expensive_cold_operand(g) return true;
+    if ok && psi_is_cold_count(so.psi, cnt) {
+        so_remark(.MISSED, s.i, "Not converted to branch because of cold basic block. ");
+        return false;
+    }
+    if get_metadata(s.i, md_fixed("unpredictable")) != NONE {
+        so_remark(.MISSED, s.i, "Not converted to branch because of unpredictable branch. ");
+        return false;
+    }
+    if so_is_select_highly_predictable(s) && x86_sched_is_out_of_order(*so.t.xl) {
+        so_remark(.PASSED, s.i, "Converted to branch because of highly predictable branch. ");
+        return true;
+    }
+    if so_has_expensive_cold_operand(g) {
+        so_remark(.PASSED, s.i, "Converted to branch because of expensive cold operand.");
+        return true;
+    }
     l := li_loop_for(so.li, bb);
-    if l != NONE && !li_is_innermost(so.li, l) && li_loop_latch(so.li, l) == bb && g.selects.count >= 3 return true;
+    if l != NONE && !li_is_innermost(so.li, l) && li_loop_latch(so.li, l) == bb && g.selects.count >= 3 {
+        so_remark(.PASSED, s.i, "Converted to branch because select group in the latch block is big.");
+        return true;
+    }
+    so_remark(.MISSED, s.i, "Not profitable to convert to branch (base heuristic).");
     return false;
 }
 
@@ -327,6 +352,8 @@ so_has_expensive_cold_operand :: (g: *So_Group) -> bool {
         mn := min(tw, fw);
         total = tw + fw;
         cold_operand = total * so_cl.cold_operand_threshold > 100 * mn;
+    } else if so.psi && so.psi.has_summary {
+        so_remark(.MISSED, g.selects[0].i, "Profile data available but missing branch-weights metadata for select instruction. ");
     }
     if !cold_operand return false;
     for s: g.selects {
@@ -410,21 +437,42 @@ so_find_profitable_groups_inner_loops :: (l: Loop_Id, groups: [..] So_Group, pro
             select_cost = sn_max(select_cost, c.pred);
             branch_cost = sn_max(branch_cost, c.non_pred);
         }
-        if sn_lt(branch_cost, select_cost) array_add(prof, g);
+        if sn_lt(branch_cost, select_cost) {
+            so_remark(.PASSED, g.selects[0].i, tconcat("Profitable to convert to branch (loop analysis). BranchCost=", so_sn_str(branch_cost), ", SelectCost=", so_sn_str(select_cost), ". "));
+            array_add(prof, g);
+        } else {
+            so_remark(.MISSED, g.selects[0].i, tconcat("Select is more profitable (loop analysis). BranchCost=", so_sn_str(branch_cost), ", SelectCost=", so_sn_str(select_cost), ". "));
+        }
     }
 }
 
 // checkLoopHeuristics
 so_check_loop_heuristics :: (l: Loop_Id, lc: *[2] So_Cost_Info) -> bool {
     if so_cl.disable_loop_level_heuristics return true;
-    if sn_lt(lc.*[0].pred, lc.*[0].non_pred) || !sn_lt(lc.*[1].non_pred, lc.*[1].pred) return false;
+    at := block_first_non_phi(li_header(so.li, l));
+    if sn_lt(lc.*[0].pred, lc.*[0].non_pred) || !sn_lt(lc.*[1].non_pred, lc.*[1].pred) {
+        so_remark(.MISSED, at, "No select conversion in the loop due to no reduction of loop's critical path. ");
+        return false;
+    }
     gain0 := sn_sub(lc.*[0].pred, lc.*[0].non_pred);
     gain1 := sn_sub(lc.*[1].pred, lc.*[1].non_pred);
-    if sn_lt(gain1, sn_get(so_cl.gain_cycle_threshold)) || sn_lt(sn_mul(gain1, sn_get(so_cl.gain_relative_threshold)), lc.*[1].pred) return false;
+    if sn_lt(gain1, sn_get(so_cl.gain_cycle_threshold)) || sn_lt(sn_mul(gain1, sn_get(so_cl.gain_relative_threshold)), lc.*[1].pred) {
+        if remarks_missed_enabled("select-optimize") {
+            relative := sn_div(sn_mul(sn_get(100), gain1), lc.*[1].pred);
+            so_remark(.MISSED, at, tconcat("No select conversion in the loop due to small reduction of loop's critical path. Gain=", so_sn_str(gain1), ", RelativeGain=", so_sn_str(relative), "%. "));
+        }
+        return false;
+    }
     if sn_lt(gain0, gain1) {
         gradient := sn_div(sn_mul(sn_get(100), sn_sub(gain1, gain0)), sn_sub(lc.*[1].pred, lc.*[0].pred));
-        if sn_lt(gradient, sn_get(so_cl.gain_gradient_threshold)) return false;
-    } else if sn_lt(gain1, gain0) return false;
+        if sn_lt(gradient, sn_get(so_cl.gain_gradient_threshold)) {
+            so_remark(.MISSED, at, tconcat("No select conversion in the loop due to small gradient gain. GradientGain=", so_sn_str(gradient), "%. "));
+            return false;
+        }
+    } else if sn_lt(gain1, gain0) {
+        so_remark(.MISSED, at, "No select conversion in the loop due to negative gradient gain. ");
+        return false;
+    }
     return true;
 }
 
@@ -455,7 +503,10 @@ so_compute_loop_costs :: (l: Loop_Id, groups: [..] So_Group, costs: *Table(Value
                     }
                 }
                 lat := tti_instruction_cost(so.t, i, TCK_LATENCY);
-                if !cost_valid(lat) return false;
+                if !cost_valid(lat) {
+                    so_remark(.MISSED, i, "Invalid instruction cost preventing analysis and optimization of the inner-most loop containing this instruction. ");
+                    return false;
+                }
                 ipred = sn_add(ipred, sn_get(cast(u64) lat));
                 inonpred = sn_add(inonpred, sn_get(cast(u64) lat));
                 found, s := table_find(*si_map, i);
