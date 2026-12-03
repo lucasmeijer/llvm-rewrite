@@ -122,9 +122,11 @@ dm_non_microsoft :: (name_in: string, can_have_leading_dot: bool) -> (string, bo
         if !ok return "", false;
         return tconcat(prefix, r), true;
     }
-    if begins_with(name, "_R") || begins_with(name, "_D")
-        fatal("demangle: the mangled name '%' (Rust / D) is not supported", name_in);
-    return "", false;
+    r: string; ok: bool;
+    if begins_with(name, "_R") r, ok = llvm_rust_demangle(name);
+    else if begins_with(name, "_D") r, ok = llvm_dlang_demangle(name);
+    if !ok return "", false;
+    return tconcat(prefix, r), true;
 }
 
 dm_is_itanium_encoding :: (s_in: string) -> bool {
