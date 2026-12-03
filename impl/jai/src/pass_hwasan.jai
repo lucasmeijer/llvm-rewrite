@@ -313,8 +313,21 @@ hwasan_shadow_non_tls :: (h: *Hwasan, b: *Irb) -> Value_Id {
     return irb_load(b, p, g, dl_abi_align(p));
 }
 
-// ignoreAccessWithoutRemark (the remarks themselves are not emitted)
+// ignoreAccess: ignoreAccessWithoutRemark and the "ignoreAccess" remark (passed when ignored)
 hwasan_ignore_access :: (h: *Hwasan, i: Value_Id, ptr: Value_Id) -> bool {
+    ignored := hwasan_ignore_access_without_remark(h, i, ptr);
+    hwasan_remark(ifx ignored then Remark_Kind.PASSED else .MISSED, "ignoreAccess", i);
+    return ignored;
+}
+// FAM's ORE of the function: an empty message
+hwasan_remark :: (kind: Remark_Kind, name: string, i: Value_Id, f: Value_Id = NONE, msg := "") {
+    if !remarks_kind_enabled(kind, "hwasan") return;
+    r := ifx f != NONE then rem_at_fn(kind, "hwasan", name, f) else rem_at_inst(kind, "hwasan", name, i);
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
+// ignoreAccessWithoutRemark
+hwasan_ignore_access_without_remark :: (h: *Hwasan, i: Value_Id, ptr: Value_Id) -> bool {
     pt := scalar_type(vtype(ptr));
     if ir.types[pt].a != 0 return true;
     if is_swift_error(ptr) return true;
@@ -698,7 +711,9 @@ mt_visit :: (h: *Hwasan, si: *Mt_Stack_Info, i: Value_Id) {
     o := inst_op(i);
     if o == .CALL && call_has_fn_attr(i, .ReturnsTwice) si.calls_return_twice = true;
     if o == .ALLOCA {
-        if mt_alloca_interestingness(h, i) == 2 mt_info_for(si, i);
+        k := mt_alloca_interestingness(h, i);
+        if k == 2 { mt_info_for(si, i); hwasan_remark(.MISSED, "safeAlloca", i); }
+        else if k == 1 hwasan_remark(.PASSED, "safeAlloca", i);
         return;
     }
     if o == .CALL && (call_iid(i) == IID_LIFETIME_START || call_iid(i) == IID_LIFETIME_END) {
@@ -873,7 +888,9 @@ hwasan_instrument_stack :: (h: *Hwasan, si: *Mt_Stack_Info, stack_tag: Value_Id,
             exits: [..] Value_Id; exits.allocator = temp;
             mt_for_all_reachable_exits(h, dt, pdt, li, a, si.ret_vec, *exits);
             for exits tag_end(it);
+            hwasan_remark(.PASSED, "supportedLifetime", ai);
         } else if h.detect_use_after_scope && hwasan_cl.strict_use_after_scope {
+            hwasan_remark(.MISSED, "supportedLifetime", ai);
             hwasan_tag_alloca(h, *b, ai, tag, size);
             tag_starts();
             for a.lifetime_end tag_end(it);
@@ -891,6 +908,13 @@ hwasan_instrument_stack :: (h: *Hwasan, si: *Mt_Stack_Info, stack_tag: Value_Id,
 // selectiveInstrumentationShouldSkip
 hwasan_should_skip :: (h: *Hwasan, f: Value_Id) -> bool {
     if hwasan_cl.has_random_keep_rate fatal("hwasan: -hwasan-random-rate (Module::createRNG) is not supported");
+    skip := hwasan_should_skip_hot(h, f);
+    // emitRemark(F, ORE, Skip)
+    if skip hwasan_remark(.PASSED, "Skip", NONE, f, tprint("Skipped: F=%", rem_value_name(f)));
+    else hwasan_remark(.MISSED, "Sanitize", NONE, f, tprint("Sanitized: F=%", rem_value_name(f)));
+    return skip;
+}
+hwasan_should_skip_hot :: (h: *Hwasan, f: Value_Id) -> bool {
     if !hwasan_cl.has_hot_percentile_cutoff return false;
     p := psi_cached_or_null();
     if !p || !p.has_summary return false;
@@ -910,6 +934,8 @@ hwasan_sanitize_function :: (h: *Hwasan, f: Value_Id) {
     if f == h.ctor_function return;
     if fn_has_fn_attr(f, .Naked) || !fn_has_fn_attr(f, .SanitizeHWAddress) || is_declaration(f) return;
     if fn_has_fn_attr(f, .PresplitCoroutine) return;
+    remark_pin_ore_bfi(f);   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(F), kept while F is instrumented
+    defer remark_unpin(f);
     if hwasan_should_skip(h, f) return;
     ops: [..] Asan_Mop; ops.allocator = temp;
     intrins: [..] Value_Id; intrins.allocator = temp;
