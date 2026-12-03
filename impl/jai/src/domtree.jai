@@ -74,7 +74,8 @@ ensure_block_numbers :: (f: Value_Id) {
 }
 note_block_created :: (f: Value_Id, b: Value_Id) {
     g := glob(f);
-    if g.next_block_num < 0 return;
+    // not numbered yet: the lazy numbering numbers it (a block moved from another function drops its old number)
+    if g.next_block_num < 0 { block(b).number = BLOCK_NUMBER_NONE; return; }
     block(b).number = cast(u32) g.next_block_num;
     g.next_block_num += 1;
 }

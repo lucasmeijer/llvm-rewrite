@@ -561,7 +561,13 @@ ipo_fn_splice_body :: (nf: Value_Id, f: Value_Id) {
         while u != NONE { usr := ir.u_user[u]; if vkind(usr) == .C_BLOCKADDR array_add(*bas, usr); u = ir.u_next[u]; }
         for bas if op(it, 0) == f constant_handle_operand_change(it, f, nf);
     }
-    ng.next_block_num = -1;
+    // NF->splice: each moved block's setParent takes NF's NextBlockNum++ (BasicBlock::setParent), so the body is
+    // numbered 0..n-1 in layout order (block numbers order mem2reg's phi placement and so their names)
+    {
+        n: s64 = 0;
+        for b: fn_blocks(nf) { block(b).number = cast(u32) n; n += 1; }
+        ng.next_block_num = n;
+    }
     for vals set_name(it, names[it_index]);
     fam_clear(f);
     fam_clear(nf);
