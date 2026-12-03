@@ -1756,8 +1756,12 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
 - Trap: InstructionCost is fixed point with granularity 4 in LLVM 23 (`26.5`); our `Cost` is a plain integer. Only
   DFAJumpThreading's duplication cost divides one by an integer on a path we port (now computed in quarters);
   check new ports for `InstructionCost / unsigned`.
-- Verification: every remark `@analysis` line (96 files) matches; sweeps with `-pass-remarks*='<pass>'` (and with
-  `-pass-remarks-with-hotness`) over each touched pass's imported directory: 0 differs.
+- Verification (2026-12-03): every remark `@analysis` line (96 files) matches. Every imported Transforms and
+  Instrumentation test's first `@opt` line with `-pass-remarks*='.*'` (+ `-pass-remarks-with-hotness`), stderr
+  compared: 8573 same, 5 loud (address-order policy), 1 differs (a memprof `-memprof-dump-ccg` node address, not a
+  remark). The same runs comparing the IR (remarks must not change it): 0 differs. e2e corpus with
+  `-O2/-O1/default<O3>/thinlto-pre-link/lto-pre-link` and all remarks (+ hotness): 0 differs, 0 loud. LLVM's
+  YAML-only remark tests rerun in text mode: all match except non-x86 triples (loud).
 
 ## Default pipelines, DependenceAnalysis, LoopInterchange, ExpandMemCmp (L2.pipeline-O2 240/241, L2.phase-ordering 130/144, L1.o2-gaps COMPLETE 380/380, L2.perf-corpus 54/56)
 
