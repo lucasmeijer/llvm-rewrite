@@ -1216,7 +1216,13 @@ const_expr_key :: (op: Opcode, type: Type_Id, flags: u32, ty2: Type_Id, ops: [] 
     for ops key_u32(k, it);
     return k;
 }
-const_expr :: (op: Opcode, type: Type_Id, flags: u32, ty2: Type_Id, ops: [] Value_Id, extra: [] u32 = .[]) -> Value_Id {
+const_expr :: (op: Opcode, type: Type_Id, flags_in: u32, ty2: Type_Id, ops: [] Value_Id, extra: [] u32 = .[]) -> Value_Id {
+    // GEPNoWrapFlags::inBounds() is InBounds|NUSW; the parser and some folds set only F_INBOUNDS, others both. Keep one
+    // spelling so that equal getelementptr constants are uniqued to one value (found by scripts/fuzz: a folded
+    // `getelementptr inbounds nuw (i8, ptr @g, i64 2)` was a second constant next to the parsed one, so InstCombine's
+    // store-to-load forwarding, which compares pointers by identity, missed it).
+    flags := flags_in;
+    if op == .GEP && (flags & F_INBOUNDS) flags |= F_NUSW;
     k := const_expr_key(op, type, flags, ty2, ops, extra);
     found, v := table_find(*ir.const_map, key_view(k));
     if found return v;
