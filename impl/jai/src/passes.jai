@@ -771,6 +771,7 @@ PASS_TABLE :: Pass_Info.[
 // Passes LLVM has that we don't: recognised so that the error says "not implemented" rather than "unknown".
 pass_table: [..] Pass_Info;   // PASS_TABLE copied into memory, so that pointers to rows stay valid
 lookup_pass :: (name: string) -> *Pass_Info {
+    remarks_check_pipeline_pass(name);   // opt_remarks.jai: unported remarks a filter enables fail loudly
     if pass_table.count == 0 { for PASS_TABLE array_add(*pass_table, it); gap_table_init(); }   // registry_gaps.jai
     for * pass_table if it.name == name { gap_check_bare_name(it); return it; }
     gp := gap_lookup_parametrized(name); if gp return gp;   // registry_gaps.jai

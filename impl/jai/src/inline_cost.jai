@@ -314,6 +314,7 @@ tli_are_inline_compatible :: (caller: *Tli, callee: *Tli, allow_superset: bool) 
 Base_Offset :: struct { base: Value_Id = NONE; offset: APInt; }
 
 Call_Analyzer :: struct {
+    has_ore: bool;           // an OptimizationRemarkEmitter was passed (remarks)
     f: Value_Id;                 // the callee
     call: Value_Id;              // CandidateCall
     tti: *Tti;
@@ -396,6 +397,7 @@ cax_new :: (callee: Value_Id, call: Value_Id, params: Inline_Params, boost_indir
     ca.cost_benefit_enabled = cax_is_cost_benefit_analysis_enabled(ca);
     // ComputeFullInlineCost = OptComputeFullInlineCost || Params.ComputeFullInlineCost || ORE || isCostBenefitAnalysisEnabled()
     ca.compute_full_inline_cost = ic_opts.compute_full_inline_cost || params.compute_full_inline_cost || has_ore || ca.cost_benefit_enabled;
+    ca.has_ore = has_ore;
     ca.threshold = params.default_threshold;
     ca.boost_indirect_calls = boost_indirect;
     ca.ignore_threshold = ignore_threshold;
@@ -1280,8 +1282,17 @@ cax_analyze_block :: (ca: *Call_Analyzer, bb: Value_Id, eph: *Table(Value_Id, bo
         else if ca.has_indirect_br r = ir_failure("indirect branch");
         else if ca.has_uninlineable_intrinsic r = ir_failure("uninlinable intrinsic");
         else if ca.inits_varg_args r = ir_failure("varargs");
-        if !r.ok return r;
-        if ca.is_caller_recursive && ca.allocated_size > ic_opts.recur_stack_size_threshold return ir_failure("recursive and allocates too much stack space");
+        if !r.ok {
+            if ca.has_ore rem_emit_missed_at("inline-cost", "NeverInline", get_metadata(ca.call, 0), inst_block(ca.call),
+                tprint("% has uninlinable pattern (%) and cost is not fully computed", rem_value_name(ca.f), r.reason));
+            return r;
+        }
+        if ca.is_caller_recursive && ca.allocated_size > ic_opts.recur_stack_size_threshold {
+            r = ir_failure("recursive and allocates too much stack space");
+            if ca.has_ore rem_emit_missed_at("inline-cost", "NeverInline", get_metadata(ca.call, 0), inst_block(ca.call),
+                tprint("% is %. Cost is not fully computed", rem_value_name(ca.f), r.reason));
+            return r;
+        }
         if cax_should_stop(ca) return ir_failure("Call site analysis is not favorable to inlining.");
     }
     return ir_success();
@@ -1610,7 +1621,9 @@ gv_is_interposable_no_ipa_check :: (g: Value_Id) -> bool {
 }
 
 // getInlineCost(Call, Callee, Params, ...)
-get_inline_cost :: (call: Value_Id, params: Inline_Params, use_eph_cache := false) -> Inline_Cost {
+// has_ore: an OptimizationRemarkEmitter is passed (the inliner's GetInlineCost when missed `inline` remarks are on):
+// the full cost is computed and the uninlinable-pattern remarks are emitted
+get_inline_cost :: (call: Value_Id, params: Inline_Params, use_eph_cache := false, has_ore := false) -> Inline_Cost {
     callee := call_called_function(call);
     decided, r := get_attribute_based_inlining_decision(call, callee);
     if decided {
@@ -1618,7 +1631,7 @@ get_inline_cost :: (call: Value_Id, params: Inline_Params, use_eph_cache := fals
         return inline_cost_never(r.reason);
     }
     if ic_opts.inline_all_viable_calls && is_inline_viable(callee).ok return inline_cost_always("Inlining forced by -inline-all-viable-calls");
-    ca := cax_new(callee, call, params, true, false, use_eph_cache);
+    ca := cax_new(callee, call, params, true, false, use_eph_cache, has_ore = has_ore);
     should := cax_analyze(ca);
     if getenv("JAI_IC_DEBUG") != null {
         // the counters LLVM's -debug-only=inline-cost prints (a debugging aid)
@@ -1628,7 +1641,7 @@ get_inline_cost :: (call: Value_Id, params: Inline_Params, use_eph_cache := fals
     }
     if ca.decided_by_cost_benefit {
         if should.ok return inline_cost_always("benefit over cost");
-        return inline_cost_never(should.reason);
+        return inline_cost_never("cost over benefit");
     }
     if ca.decided_by_cost_threshold return inline_cost_get(ca.cost, ca.threshold, ca.static_bonus_applied);
     if should.ok return inline_cost_always("empty function");

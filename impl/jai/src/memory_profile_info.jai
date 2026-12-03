@@ -114,6 +114,7 @@ Mpi_Trie :: struct {
     alloc_stack_id: u64;
     max_cold_size: u64;
     built_from_existing_metadata: bool;
+    ore: bool;               // an OptimizationRemarkEmitter was given (the MemprofAttribute remarks)
 }
 
 mpi_new_node :: (t: *Mpi_Trie, at: u8) -> s64 {
@@ -259,12 +260,29 @@ mpi_build_mib_nodes :: (t: *Mpi_Trie, n: s64, stack: *[..] u64, mib_nodes: *[..]
     return true;
 }
 
-// addSingleAllocTypeAttribute (remarks are not emitted)
+// addSingleAllocTypeAttribute (with the MemprofAttribute remarks, pass name "memory-profile-info")
 mpi_add_single_alloc_type_attribute :: (t: *Mpi_Trie, cb: Value_Id, at: u8) {
     s := mpi_alloc_type_string(at);
     mpi_remove_any_existing_ambiguous_attribute(cb);
     mpi_add_memprof_attr(cb, s);
     if mpi_cl.report_hinted_sizes fatal("memprof: -memprof-report-hinted-sizes messages are not supported yet");
+    if !t.ore || !remarks_passed_enabled("memory-profile-info") return;
+    info: [..] Mpi_Ctx_Size; info.allocator = temp;
+    mpi_collect_context_info(t, t.alloc, *info);
+    // ore::NV("AllocationCall", CI): an instruction prints as its opcode name
+    head := tprint("% in function % marked with memprof allocation attribute %", opcode_name(inst_op(cb)), rem_value_name(inst_fn(cb)), s);
+    if info.count == 0 {
+        r := rem_at_inst(.PASSED, "memory-profile-info", "MemprofAttribute", cb);
+        rem_add(*r, head);
+        rem_emit(*r);
+        return;
+    }
+    for info {
+        if at != it.alloc_type continue;
+        r := rem_at_inst(.PASSED, "memory-profile-info", "MemprofAttribute", cb);
+        rem_add(*r, tprint("% for full allocation context hash % with total size %", head, it.full_stack_id, it.total_size));
+        rem_emit(*r);
+    }
 }
 
 // buildAndAttachMIBMetadata: true if !memprof was attached, false if an attribute was added instead

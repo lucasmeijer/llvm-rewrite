@@ -462,6 +462,9 @@ spl_run_on_function :: (f: Value_Id) -> bool {
             initial_entry_count = 0xFFFF_FFFF_FFFF_FFFF;
     }
     if !fn_entry_count(f) fn_set_entry_count(f, initial_entry_count);
+    // ORE = &FAM.getResult<OptimizationRemarkEmitterAnalysis>(F): kept for the whole function
+    remark_ore_analysis(f);
+    remark_pin_ore_bfi(f);
     if sp_flags.cs spl.samples = sp_ctx_get_base_samples_for(f);
     else {
         spl.samples = sp_get_samples_for(f);
@@ -608,7 +611,13 @@ spl_get_inst_weight_impl :: (i: Value_Id) -> (bool, u64) {
     off := sp_offset(dil);
     disc := diloc_base_discriminator(dil);
     found, r := fs_find_samples_at(fs, off, disc);
-    if found spl_coverage_mark(fs, off, disc, r);
+    if found && spl_coverage_mark(fs, off, disc, r) && remarks_analysis_enabled("sample-profile") {
+        rm := rem_at_inst(.ANALYSIS, "sample-profile", "AppliedSamples", i);
+        rem_add(*rm, tprint("Applied % samples from profile (offset: %", r, off));
+        if disc rem_add(*rm, tprint(".%", disc));
+        rem_add(*rm, ")");
+        rem_emit(*rm);
+    }
     return found, r;
 }
 // getProbeWeight
@@ -620,18 +629,25 @@ spl_get_probe_weight :: (i: Value_Id) -> (bool, u64) {
     found, r := fs_find_samples_at(fs, p.id, p.disc);
     if found {
         s := cast(u64) (cast(float32) r * p.factor);
-        spl_coverage_mark(fs, p.id, 0, s);
+        if spl_coverage_mark(fs, p.id, 0, s) && remarks_analysis_enabled("sample-profile") {
+            rm := rem_at_inst(.ANALYSIS, "sample-profile", "AppliedSamples", i);
+            rem_add(*rm, tprint("Applied % samples from profile (ProbeId=%", s, p.id));
+            if p.disc rem_add(*rm, tprint(".%", p.disc));
+            rem_add(*rm, tprint(", Factor=%, OriginalSamples=%)", rem_float_str(p.factor), r));
+            rem_emit(*rm);
+        }
         return true, s;
     }
     return false, 0;
 }
 // SampleCoverageTracker::markSamplesUsed
-spl_coverage_mark :: (fs: *Fs, line: u32, disc: u32, samples: u64) {
+spl_coverage_mark :: (fs: *Fs, line: u32, disc: u32, samples: u64) -> bool {
     l := table_find_pointer(*spl.coverage, fs);
     if !l { e: [..] Line_Loc; table_set(*spl.coverage, fs, e); l = table_find_pointer(*spl.coverage, fs); }
-    for l.* if it.line == line && it.disc == disc return;
+    for l.* if it.line == line && it.disc == disc return false;
     array_add(l, .{line, disc});
     spl.total_used_samples += samples;
+    return true;
 }
 
 // getBlockWeight
@@ -959,6 +975,7 @@ spl_generate_md_prof_metadata :: (f: Value_Id) {
         if op != .CONDBR && op != .SWITCH && op != .INDIRECTBR continue;
         weights: [..] u32; weights.allocator = temp;
         max_weight: u64 = 0;
+        max_dest_inst: Value_Id = NONE;
         mult: [..] struct { b: Value_Id; n: u64; }; mult.allocator = temp;
         edge_index: [..] u64; edge_index.allocator = temp;
         mult_of :: (m: *[..] $T, b: Value_Id) -> *T {
@@ -986,11 +1003,20 @@ spl_generate_md_prof_metadata :: (f: Value_Id) {
                 if edge_index[k] < weight % m w += 1;
                 array_add(*weights, cast(u32) w);
             }
-            if weight != 0 && weight > max_weight max_weight = weight;
+            if weight != 0 && weight > max_weight {
+                max_weight = weight;
+                // getFirstNonPHIOrDbgOrLifetime
+                max_dest_inst = block_first_non_phi_or_dbg_or_lifetime(s);
+            }
         }
         has_total, _ := prof_extract_total_weight(ti);
         if max_weight > 0 && (!has_total || sp_opts.overwrite_existing_weights) {
             prof_set_branch_weights(ti, weights, false);
+            if max_dest_inst != NONE && remarks_passed_enabled("sample-profile") {
+                r := rem_at_inst(.PASSED, "sample-profile", "PopularDest", max_dest_inst);
+                rem_add(*r, tprint("most popular destination for conditional branches at %", rem_debug_loc_str(get_metadata(ti, 0))));
+                rem_emit(*r);
+            }
         } else if sp_opts.overwrite_existing_weights {
             set_metadata(ti, prof, NONE);
         }
@@ -1041,8 +1067,18 @@ spl_should_inline_candidate :: (c: *Spl_Inline_Candidate) -> Inline_Cost {
 spl_try_inline_candidate :: (c: *Spl_Inline_Candidate, inlined_call_sites: *[..] Value_Id = null) -> bool {
     if spl.disable_inlining return false;
     cb := c.call;
+    dl := get_metadata(cb, 0);
+    bb := inst_block(cb);
+    called := call_called_function(cb);
     cost := spl_should_inline_candidate(c);
-    if ic_is_never(cost) return false;
+    if ic_is_never(cost) {
+        if remarks_analysis_enabled("sample-profile-inline") {
+            r := rem_at_loc(.ANALYSIS, "sample-profile-inline", "InlineFail", dl, bb);
+            rem_add(*r, "incompatible inlining");
+            rem_emit(*r);
+        }
+        return false;
+    }
     if !ic_bool(cost) return false;
     caller := inst_fn(cb);
     ifi: Inline_Function_Info;
@@ -1050,7 +1086,9 @@ spl_try_inline_candidate :: (c: *Spl_Inline_Candidate, inlined_call_sites: *[..]
     ifi.update_profile = false;
     r := inline_function(cb, *ifi, true, null, true, false);
     if !r.ok return false;
-    fam_invalidate(caller, PRESERVE_NONE);
+    fam_invalidate(caller, PRESERVE_NONE);   // (the ORE's BFI stays pinned: remark_pin_ore_bfi)
+    // emitInlinedIntoBasedOnCost(..., ForProfileContext = true, "sample-profile-inline")
+    rem_emit_inlined_into("sample-profile-inline", dl, bb, called, caller, ic_is_always(cost), tprint(" to match profiling context with %", inline_cost_str(cost)));
     table_reset(*spl.dil_samples);
     if inlined_call_sites {
         inlined_call_sites.count = 0;
@@ -1111,6 +1149,14 @@ spl_inline_hot_functions :: (f: Value_Id, inlined_guids: *[..] u64) -> bool {
                 }
             }
             src := ifx hot || spl_replay.active then all else cold;
+            // emitOptimizationRemarksForInlineCandidates
+            if remarks_analysis_enabled("sample-profile-inline") for cb: src {
+                callee := call_called_function(cb);
+                if callee == NONE continue;
+                r := rem_at_loc(.ANALYSIS, "sample-profile-inline", "InlineAttempt", get_metadata(cb, 0), inst_block(cb));
+                rem_add(*r, tprint("previous inlining reattempted for %'%' into '%'", ifx hot || spl_replay.active then "hotness: " else "size: ", rem_value_name(callee), rem_value_name(f)));
+                rem_emit(*r);
+            }
             // CIS.insert(CIS.begin(), ...)
             n := src.count;
             if n {
@@ -1277,6 +1323,11 @@ spl_promote_merge_not_inlined_context_samples :: (sites: [] Spl_Not_Inlined, f: 
         if vkind(i) == .DEAD continue;
         callee := call_called_function(i);
         if callee == NONE || is_declaration(callee) continue;
+        if remarks_analysis_enabled("sample-profile-inline") {
+            r := rem_at_loc(.ANALYSIS, "sample-profile-inline", "NotInline", get_metadata(i, 0), inst_block(i));
+            rem_add(*r, tprint("previous inlining not repeated: '%' into '%'", rem_value_name(callee), rem_value_name(f)));
+            rem_emit(*r);
+        }
         fs := it.fs;
         if fs.total == 0 && fs_head_samples_estimate(fs) == 0 continue;
         if fs.ctx.attrs & CTX_DUPLICATED_INTO_BASE continue;
@@ -1352,7 +1403,7 @@ spl_try_promote_and_inline_candidate :: (f: Value_Id, c: *Spl_Inline_Candidate, 
     if !sp_does_history_allow_icp(ci, vname(target)) return false;
     if !is_declaration(target) && fn_subprogram(target) != NONE && fn_has_str_attr(target, "use-sample-profile") && target != f && cp_is_legal_to_promote(ci, target) {
         sp_update_idt_metadata(ci, .[.{sp_fn_guid(vname(target)), NOMORE_ICP_MAGICNUM}], 0);
-        di := pgo_promote_indirect_call(ci, target, c.callsite_count, sum.*, false);
+        di := pgo_promote_indirect_call(ci, target, c.callsite_count, sum.*, false, ore = true);
         if di != NONE {
             sum.* -= c.callsite_count;
             c.call = di;

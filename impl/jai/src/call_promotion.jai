@@ -155,8 +155,13 @@ cp_promote_call_with_vtable_cmp :: (cb: Value_Id, vptr: Value_Id, callee: Value_
 }
 
 // pgo::promoteIndirectCall
-pgo_promote_indirect_call :: (cb: Value_Id, callee: Value_Id, count: u64, total: u64, attach_prof: bool) -> Value_Id {
+pgo_promote_indirect_call :: (cb: Value_Id, callee: Value_Id, count: u64, total: u64, attach_prof: bool, ore := false) -> Value_Id {
     ni := cp_promote_call_with_if_then_else(cb, callee, pgo_create_branch_weights(count, total - count));
     if attach_prof prof_set_fitted_branch_weights(ni, .[count], false);
+    if ore && remarks_passed_enabled("pgo-icall-prom") {
+        r := rem_at_inst(.PASSED, "pgo-icall-prom", "Promoted", cb);
+        rem_add(*r, tprint("Promote indirect call to % with count % out of %", rem_value_name(callee), count, total));
+        rem_emit(*r);
+    }
     return ni;
 }

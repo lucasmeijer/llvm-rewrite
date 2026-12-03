@@ -2538,6 +2538,7 @@ have_common_prefix :: (mib_stack: Md_Id, callsite_stack: Md_Id) -> bool {
 update_memprof_metadata :: (ci: Value_Id, mibs: [] Md_Id) {
     set_metadata(ci, md_fixed("memprof"), NONE);
     t: Mpi_Trie; t.nodes.allocator = temp;
+    t.ore = inline_function_with_ore;
     for mibs mpi_add_call_stack(*t, it);
     if !mpi_build_and_attach_mib_metadata(*t, ci) set_metadata(ci, md_fixed("callsite"), NONE);
 }
@@ -2575,3 +2576,6 @@ propagate_mem_prof_metadata :: (cb: Value_Id, vm: *Value_Map, contains_memprof: 
         propagate_mem_prof_helper(cloned, callsite);
     }
 }
+
+// InlineFunction's ORE argument is non-null (the CGSCC inliner passes its caller's ORE; the AlwaysInliner none)
+inline_function_with_ore := false;

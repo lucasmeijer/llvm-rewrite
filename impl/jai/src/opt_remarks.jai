@@ -1,36 +1,378 @@
-// Optimization remarks on stderr for `-pass-remarks=<regex>` (llvm/lib/IR/DiagnosticInfo.cpp,
-// DiagnosticInfoOptimizationBase / DiagnosticInfoWithLocationBase::getLocationStr, and the RemarkPassed filter of
-// llvm/lib/IR/LLVMRemarkStreamer.cpp / opt's PassRemarksOpt). Only the `loop-vectorize` remarks are ported: any other
-// pattern fails loudly, since passes that would report something print nothing here. -pass-remarks-missed and
-// -pass-remarks-analysis stay unsupported options.
+// Optimization remarks on stderr: the -pass-remarks / -pass-remarks-missed / -pass-remarks-analysis regex filters
+// (llvm/lib/IR/DiagnosticHandler.cpp, llvm::Regex in regex_ere.jai), -pass-remarks-with-hotness and
+// -pass-remarks-hotness-threshold (llvm/lib/IR/LLVMRemarkStreamer.cpp setupLLVMOptimizationRemarks, LLVMContext's
+// hotness state), OptimizationRemarkEmitter (llvm/lib/Analysis/OptimizationRemarkEmitter.cpp: computeHotness, the
+// threshold check, the threshold taken from PSI by the analysis) and the text format of
+// DiagnosticInfoOptimizationBase::print / DiagnosticInfoWithLocationBase::getLocationStr / LLVMContext::diagnose
+// (llvm/lib/IR/DiagnosticInfo.cpp, LLVMContext.cpp): `remark: <file>:<line>:<col>: <msg>[ (hotness: N)]`.
+//
+// A remark is built in a `Remark` (the DiagnosticInfoIROptimization fields and the message text the `<<` chain of
+// ore::NV arguments produces) and printed by rem_emit. Remarks never change the IR. Passes whose remarks are not
+// ported fail loudly when a filter would enable them (remarks_check_pipeline_pass, REMARK_PASSES).
+// -pass-remarks-output (YAML) is not supported.
 
 remarks_cl: struct {
-    passed: string;   // -pass-remarks
+    passed: string;  has_passed: bool;   passed_re: Regex;     // -pass-remarks
+    missed: string;  has_missed: bool;   missed_re: Regex;     // -pass-remarks-missed
+    analysis: string; has_analysis: bool; analysis_re: Regex;  // -pass-remarks-analysis
+    with_hotness: bool;                                        // -pass-remarks-with-hotness
+    threshold_auto: bool;                                      // -pass-remarks-hotness-threshold=auto
+    threshold_opt: u64;                                        // -pass-remarks-hotness-threshold=N (default 0)
+};
+// LLVMContext: DiagnosticsHotnessRequested and DiagnosticsHotnessThreshold (std::optional)
+remark_ctx: struct {
+    initialized: bool;
+    hotness_requested: bool;
+    has_threshold: bool;
+    threshold: u64;
 };
 
 remarks_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
-    if name != "pass-remarks" return false;
-    if !has_value fatal("for the --pass-remarks option: requires a value!");
-    if value != "loop-vectorize" fatal("unsupported option '--pass-remarks=%' (only loop-vectorize remarks are ported)", value);
-    remarks_cl.passed = copy_string(value);
-    return true;
+    pattern :: (dst: *string, has: *bool, re: *Regex) #expand {
+        if !`has_value fatal(tprint("for the --% option: requires a value!", `name));
+        dst.* = copy_string(`value);
+        re.* = re_compile(dst.*, tprint("-%", `name));
+        has.* = true;
+        `return true;
+    }
+    if name == {
+        case "pass-remarks"; pattern(*remarks_cl.passed, *remarks_cl.has_passed, *remarks_cl.passed_re);
+        case "pass-remarks-missed"; pattern(*remarks_cl.missed, *remarks_cl.has_missed, *remarks_cl.missed_re);
+        case "pass-remarks-analysis"; pattern(*remarks_cl.analysis, *remarks_cl.has_analysis, *remarks_cl.analysis_re);
+        case "pass-remarks-with-hotness";
+            if !has_value || value == "true" || value == "1" remarks_cl.with_hotness = true;
+            else if value == "false" || value == "0" remarks_cl.with_hotness = false;
+            else fatal(tprint("invalid boolean value '%' for option -%", value, name));
+            return true;
+        case "pass-remarks-hotness-threshold";
+            if !has_value fatal(tprint("for the --% option: requires a value!", name));
+            if value == "auto" { remarks_cl.threshold_auto = true; return true; }
+            v, ok := parse_c_uint(value);
+            if !ok fatal(tprint("for the --pass-remarks-hotness-threshold option: Invalid argument '%', only integer or 'auto' is supported.", value));
+            remarks_cl.threshold_auto = false;
+            remarks_cl.threshold_opt = cast(u64) v;
+            return true;
+        case "pass-remarks-output"; #through;
+        case "pass-remarks-filter"; #through;
+        case "pass-remarks-format";
+            fatal(tprint("unsupported option '-%' (YAML remark files are not supported)", name));
+    }
+    return false;
 }
 
-// OptimizationRemarkEmitter::enabled(): DiagnosticHandler::isAnyRemarkEnabled() for any pass
-remarks_enabled :: () -> bool { return remarks_cl.passed.count != 0; }
-// DiagnosticHandler::isAnyRemarkEnabled(PassName) = OptimizationRemarkEmitter::allowExtraAnalysis
-remarks_any_enabled :: (pass_name: string) -> bool { return remarks_cl.passed.count != 0 && remarks_cl.passed == pass_name; }
-// isPassedOptRemarkEnabled
-remarks_passed_enabled :: (pass_name: string) -> bool { return remarks_any_enabled(pass_name); }
+// setupLLVMOptimizationRemarks: hotness requested when -pass-remarks-with-hotness or a nonzero / `auto` threshold
+remark_ctx_init :: () {
+    if remark_ctx.initialized return;
+    remark_ctx.initialized = true;
+    thr_or_1: u64 = ifx remarks_cl.threshold_auto then cast(u64) 1 else remarks_cl.threshold_opt;
+    remark_ctx.hotness_requested = remarks_cl.with_hotness || thr_or_1 != 0;
+    remark_ctx.has_threshold = !remarks_cl.threshold_auto;
+    remark_ctx.threshold = remarks_cl.threshold_opt;
+}
+// LLVMContext::getDiagnosticsHotnessThreshold
+remark_threshold :: () -> u64 { remark_ctx_init(); return ifx remark_ctx.has_threshold then remark_ctx.threshold else 0xFFFF_FFFF_FFFF_FFFF; }
+remark_hotness_requested :: () -> bool { remark_ctx_init(); return remark_ctx.hotness_requested; }
 
-// ORE->emit(OptimizationRemark(PassName, ..., Loc, ...) << msg): "remark: <file>:<line>:<col>: <msg>"
+// OptimizationRemarkEmitterAnalysis::run (the part with an effect besides the result): with hotness requested and
+// the threshold still "from PSI", a cached ProfileSummaryInfo sets it (getOrCompHotCountThreshold). Call this
+// where LLVM gets the ORE through FAM.getResult<OptimizationRemarkEmitterAnalysis>.
+remark_ore_analysis :: (f: Value_Id) {
+    if !remarks_enabled() return;
+    remark_ctx_init();
+    if !remark_ctx.hotness_requested return;
+    if f != NONE && !is_declaration(f) get_bfi(f);   // the ORE result holds the function's BFI
+    if remark_ctx.has_threshold return;
+    psi := psi_cached_or_null();
+    if !psi return;
+    remark_ctx.has_threshold = true;
+    remark_ctx.threshold = psi_or_comp_hot_count_threshold(psi);
+}
+
+// The BFI an OptimizationRemarkEmitter computes hotness with. Normally the function's cached BFI (the ORE analysis
+// holds FAM's result, which InlineFunction updates in place and FAM invalidation replaces). A pass that keeps one
+// ORE result while our port invalidates the function's analyses more often than LLVM (the sample loader) pins a copy
+// taken when LLVM created the ORE (remark_pin_ore_bfi) and unpins it when LLVM's would be invalidated.
+remark_pinned_bfi: Table(Value_Id, *Bfi);
+remark_ore_bfi :: (f: Value_Id) -> *Bfi {
+    found, b := table_find(*remark_pinned_bfi, f);
+    if found return b;
+    return get_bfi(f);
+}
+remark_pin_ore_bfi :: (f: Value_Id) {
+    if !remarks_enabled() || !remark_hotness_requested() || is_declaration(f) return;
+    src := get_bfi(f);
+    b := New(Bfi);
+    b.f = src.f;
+    b.entry_freq = src.entry_freq;
+    for v, k: src.freq table_set(*b.freq, k, v);
+    for v, k: src.scaled table_set(*b.scaled, k, v);
+    old_found, old := table_find(*remark_pinned_bfi, f);
+    if old_found bfi_free(old);
+    table_set(*remark_pinned_bfi, f, b);
+}
+remark_unpin_all :: () {
+    for remark_pinned_bfi bfi_free(it);
+    table_reset(*remark_pinned_bfi);
+}
+
+// DiagnosticHandler::isAnyRemarkEnabled() (OptimizationRemarkEmitter::enabled without a remark streamer)
+remarks_enabled :: () -> bool { return remarks_cl.has_passed || remarks_cl.has_missed || remarks_cl.has_analysis; }
+remarks_passed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_passed && re_match(*remarks_cl.passed_re, pass_name); }
+remarks_missed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_missed && re_match(*remarks_cl.missed_re, pass_name); }
+remarks_analysis_enabled :: (pass_name: string) -> bool { return remarks_cl.has_analysis && re_match(*remarks_cl.analysis_re, pass_name); }
+// DiagnosticHandler::isAnyRemarkEnabled(PassName) = OptimizationRemarkEmitter::allowExtraAnalysis
+remarks_any_enabled :: (pass_name: string) -> bool {
+    return remarks_passed_enabled(pass_name) || remarks_missed_enabled(pass_name) || remarks_analysis_enabled(pass_name);
+}
+
+Remark_Kind :: enum u8 { PASSED; MISSED; ANALYSIS; ANALYSIS_FP_COMMUTE; ANALYSIS_ALIASING; FAILURE; }
+
+// DiagnosticInfoIROptimization: pass name, remark name, location, code region (a block), the message
+Remark :: struct {
+    kind: Remark_Kind;
+    pass: string;
+    name: string;
+    fn: Value_Id = NONE;
+    has_loc: bool;
+    file: string;
+    line: u64;
+    col: u64;
+    region: Value_Id = NONE;   // the code region (hotness)
+    verbose: bool;
+    msg: String_Builder;
+}
+
+rem_new :: (kind: Remark_Kind, pass: string, name: string) -> Remark {
+    r: Remark; r.kind = kind; r.pass = pass; r.name = name;
+    r.msg.allocator = temp;
+    return r;
+}
+// DiagnosticLocation(DebugLoc)
+rem_set_debug_loc :: (r: *Remark, dl: Md_Id) {
+    if dl == NONE return;
+    s := diloc_scope(dl);
+    file := ifx s != NONE then discope_file(s) else NONE;
+    r.has_loc = file != NONE;   // a location without a file is "not available"
+    if file != NONE r.file = md_str_of(di_op(file, 0));
+    r.line = diloc_line(dl);
+    r.col = diloc_col(dl);
+}
+// OptimizationRemark*(PassName, RemarkName, Inst)
+rem_at_inst :: (kind: Remark_Kind, pass: string, name: string, i: Value_Id) -> Remark {
+    r := rem_new(kind, pass, name);
+    r.fn = inst_fn(i);
+    rem_set_debug_loc(*r, get_metadata(i, 0));
+    r.region = inst_block(i);
+    return r;
+}
+// OptimizationRemark*(PassName, RemarkName, DebugLoc, CodeRegion block)
+rem_at_loc :: (kind: Remark_Kind, pass: string, name: string, dl: Md_Id, block: Value_Id) -> Remark {
+    r := rem_new(kind, pass, name);
+    r.fn = block_fn(block);
+    rem_set_debug_loc(*r, dl);
+    r.region = block;
+    return r;
+}
+// OptimizationRemark*(PassName, RemarkName, Function): the subprogram's scope line, column 0; region = entry block
+rem_at_fn :: (kind: Remark_Kind, pass: string, name: string, f: Value_Id) -> Remark {
+    r := rem_new(kind, pass, name);
+    r.fn = f;
+    sp := get_metadata(f, 0);
+    if sp != NONE && is_di(sp, .SUBPROGRAM) {
+        file := di_op(sp, 0);
+        if file != NONE { r.has_loc = true; r.file = md_str_of(di_op(file, 0)); r.line = di_int(sp, 1); r.col = 0; }
+    }
+    if !is_declaration(f) r.region = fn_entry(f);
+    return r;
+}
+rem_add :: (r: *Remark, s: string) { append(*r.msg, s); }
+// ore::NV(Key, DebugLoc): "<file>:<line>:<col>" or "<UNKNOWN LOCATION>"
+rem_debug_loc_str :: (dl: Md_Id) -> string {
+    if dl == NONE return "<UNKNOWN LOCATION>";
+    s := diloc_scope(dl);
+    file := ifx s != NONE then discope_file(s) else NONE;
+    name := ifx file != NONE then md_str_of(di_op(file, 0)) else "";
+    return tprint("%:%:%", name, diloc_line(dl), diloc_col(dl));
+}
+// ore::NV(Key, float): llvm::to_string(float) = raw_ostream << double = write_double(N, FloatStyle::Exponent): "%e"
+rem_float_str :: (f: float32) -> string {
+    return tprint("%", formatFloat(cast(float64) f, mode = .SCIENTIFIC, trailing_width = 6, zero_removal = .NO));
+}
+
+// ore::NV(Key, Value *) for a function or global: the name without the \1 mangling escape
+rem_value_name :: (v: Value_Id) -> string {
+    n := vname(v);
+    if n.count && n[0] == 1 return slice(n, 1, n.count - 1);
+    return n;
+}
+
+// DiagnosticInfo::isEnabled for the kind (DiagnosticHandler filters; analysis remarks with the empty "always print"
+// pass name print anyway)
+rem_kind_enabled :: (r: *Remark) -> bool {
+    if r.kind == .PASSED return remarks_passed_enabled(r.pass);
+    if r.kind == .MISSED return remarks_missed_enabled(r.pass);
+    if r.kind == .FAILURE return true;
+    return remarks_analysis_enabled(r.pass) || r.pass.count == 0;
+}
+
+// OptimizationRemarkEmitter::emit + LLVMContext::diagnose
+rem_emit :: (r: *Remark) {
+    if !remarks_enabled() return;
+    has_hot := false;
+    hot: u64 = 0;
+    if remark_hotness_requested() && r.region != NONE {
+        // computeHotness: BFI->getBlockProfileCount(region)
+        f := block_fn(r.region);
+        b := remark_ore_bfi(f);
+        has_hot, hot = bfi_profile_count_from_freq(b, f, bfi_get_block_freq(b, r.region));
+    }
+    if (ifx has_hot then hot else 0) < remark_threshold() return;
+    if !rem_kind_enabled(r) return;
+    if r.verbose && !has_hot return;   // isDiagnosticEnabled: verbose remarks need hotness
+    where := ifx r.has_loc then tprint("%:%:%", r.file, r.line, r.col) else "<unknown>:0:0";
+    msg := builder_to_string(*r.msg,, allocator = temp);
+    prefix := ifx r.kind == .FAILURE then "warning" else "remark";
+    if has_hot print_stderr("%: %: % (hotness: %)\n", prefix, where, msg, hot);
+    else print_stderr("%: %: %\n", prefix, where, msg);
+}
+
+// ORE->emit(OptimizationRemark(PassName, ..., Loc, ...) << msg) for a passed remark at a DILocation (no region)
 remark_emit_passed :: (pass_name: string, loc: Md_Id, msg: string) {
     if !remarks_passed_enabled(pass_name) return;
-    where := "<unknown>:0:0";
-    if loc != NONE {
-        s := diloc_scope(loc);
-        file := ifx s != NONE then discope_file(s) else NONE;
-        if file != NONE where = tprint("%:%:%", md_str_of(di_op(file, 0)), diloc_line(loc), diloc_col(loc));
+    r := rem_new(.PASSED, pass_name, "");
+    rem_set_debug_loc(*r, loc);
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
+
+// ---------------------------------------------------------------- passes whose remarks are (not) ported
+
+// The remark pass names (DEBUG_TYPE / PassName arguments of the OptimizationRemark* constructors in LLVM's source)
+// that a pass of ours may emit, and whether we emit them. A filter that enables an unported name of a pass in the
+// pipeline fails loudly: we would print nothing where LLVM prints remarks.
+// `ported`: the remark kinds we emit (RK_PASSED | RK_MISSED | RK_ANALYSIS)
+RK_PASSED :: cast(u8) 1;
+RK_MISSED :: cast(u8) 2;
+RK_ANALYSIS :: cast(u8) 4;
+// `unported`: further remark names the pass may emit (from shared utilities) that we never emit
+Remark_Pass :: struct { pass: string; names: [] string; ported: u8; unported: [] string; }
+REMARK_PASSES :: Remark_Pass.[
+    .{"loop-vectorize", .["loop-vectorize", "loop-accesses", "vplan"], RK_PASSED, .[]},
+    .{"slp-vectorizer", .["slp-vectorizer"], 0, .[]},
+    .{"inline", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"always-inline", .["inline"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},   // InlineFunction gets no ORE
+    .{"inliner-wrapper", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"inliner-wrapper-no-mandatory-first", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"scc-oz-module-inliner", .["inline", "inline-cost"], 0, .[]},
+    .{"module-inline", .["module-inline", "inline-cost"], 0, .[]},
+    .{"partial-inliner", .["partial-inlining", "inline-cost"], 0, .[]},
+    .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .["misexpect"]},
+    .{"licm", .["licm"], 0, .[]},
+    .{"gvn", .["gvn"], 0, .[]},
+    .{"loop-unroll", .["loop-unroll"], 0, .[]},
+    .{"loop-unroll-full", .["loop-unroll"], 0, .[]},
+    .{"loop-unroll-and-jam", .["loop-unroll-and-jam"], 0, .[]},
+    .{"tailcallelim", .["tailcallelim"], 0, .[]},
+    .{"loop-idiom", .["loop-idiom"], 0, .[]},
+    .{"hotcoldsplit", .["hotcoldsplit"], 0, .[]},
+    .{"instcombine", .["instcombine"], 0, .[]},
+    .{"loop-distribute", .["loop-distribute", "loop-accesses"], 0, .[]},
+    .{"loop-deletion", .["loop-delete"], 0, .[]},
+    .{"loop-interchange", .["loop-interchange"], 0, .[]},
+    .{"loop-fusion", .["loop-fusion"], 0, .[]},
+    .{"loop-flatten", .["loop-flatten"], 0, .[]},
+    .{"loop-versioning-licm", .["loop-versioning-licm"], 0, .[]},
+    .{"loop-data-prefetch", .["loop-data-prefetch"], 0, .[]},
+    .{"transform-warning", .["transform-warning"], 0, .[]},
+    .{"constraint-elimination", .["constraint-elimination"], 0, .[]},
+    .{"dfa-jump-threading", .["dfa-jump-threading"], 0, .[]},
+    .{"argpromotion", .["argpromotion"], 0, .[]},
+    .{"deadargelim", .["deadargelim"], 0, .[]},
+    .{"coro-split", .["coro-split"], 0, .[]},
+    .{"coro-elide", .["coro-elide"], 0, .[]},
+    .{"coro-annotation-elide", .["coro-annotation-elide"], 0, .[]},
+    .{"chr", .["chr"], 0, .[]},
+    .{"openmp-opt", .["openmp-opt"], 0, .[]},
+    .{"openmp-opt-cgscc", .["openmp-opt"], 0, .[]},
+    .{"openmp-opt-postlink", .["openmp-opt"], 0, .[]},
+    .{"wholeprogramdevirt", .["wholeprogramdevirt"], 0, .[]},
+    .{"iroutliner", .["iroutliner"], 0, .[]},
+    .{"jump-table-to-switch", .["jump-table-to-switch"], 0, .[]},
+    .{"lower-matrix-intrinsics", .["lower-matrix-intrinsics"], 0, .[]},
+    .{"lower-allow-check", .["lower-allow-check"], 0, .[]},
+    .{"annotation-remarks", .["annotation-remarks"], 0, .[]},
+    .{"objc-arc", .["objc-arc-opts"], 0, .[]},
+    .{"pgo-icall-prom", .["pgo-icall-prom"], 0, .[]},
+    .{"pgo-instr-use", .["pgo-instrumentation", "misexpect"], 0, .[]},
+    .{"pgo-memop-opt", .["pgo-memop-opt"], 0, .[]},
+    .{"memprof-use", .["memprof", "memory-profile-info"], 0, .[]},
+    .{"memprof-context-disambiguation", .["memprof-context-disambiguation"], 0, .[]},
+    .{"alloc-token", .["alloc-token"], 0, .[]},
+    .{"hwasan", .["hwasan"], 0, .[]},
+    .{"ctx-instr-lower", .["ctx-instr-lower"], 0, .[]},
+    .{"kernel-info", .["kernel-info"], 0, .[]},
+];
+
+// called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
+// would be printed by LLVM but are not ported here
+remarks_check_pipeline_pass :: (pass_name: string) {
+    if !remarks_enabled() return;
+    base := pass_name;
+    lt := find_index_from_left(base, #char "<");
+    if lt >= 0 base = slice(base, 0, lt);
+    for rp: REMARK_PASSES {
+        if rp.pass != base continue;
+        for n: rp.names {
+            bad := "";
+            if !(rp.ported & RK_PASSED) && remarks_passed_enabled(n) bad = "passed";
+            else if !(rp.ported & RK_MISSED) && remarks_missed_enabled(n) bad = "missed";
+            else if !(rp.ported & RK_ANALYSIS) && remarks_analysis_enabled(n) bad = "analysis";
+            if bad.count fatal(tprint("% optimization remarks of pass '%' (remark name '%') are not ported yet", bad, base, n));
+        }
+        for n: rp.unported if remarks_any_enabled(n) fatal(tprint("optimization remarks '%' of pass '%' are not ported yet", n, base));
     }
-    print_stderr("remark: %: %\n", where, msg);
+}
+
+// ---------------------------------------------------------------- inliner remarks (llvm/lib/Analysis/InlineAdvisor.cpp)
+
+// addLocationToRemarks: " at callsite <fn>:<line offset>:<col>[.<disc>][ @ ...];"
+rem_add_inline_location :: (r: *Remark, dl: Md_Id) {
+    if dl == NONE return;
+    rem_add(r, " at callsite ");
+    first := true;
+    d := dl;
+    while d != NONE {
+        if !first rem_add(r, " @ ");
+        sp := di_local_scope_subprogram(diloc_scope(d));
+        offset := cast(u32) (diloc_line(d) - di_int(sp, 0));   // unsigned arithmetic
+        disc := diloc_base_discriminator(d);
+        name := md_str_of(di_op(sp, 3));
+        if name.count == 0 name = md_str_of(di_op(sp, 2));
+        rem_add(r, tprint("%:%:%", name, offset, diloc_col(d)));
+        if disc rem_add(r, tprint(".%", disc));
+        first = false;
+        d = diloc_inlined_at(d);
+    }
+    rem_add(r, ";");
+}
+// emitInlinedInto (ExtraContext: " with <IC>" for emitInlinedIntoBasedOnCost, ": always inline attribute" for the
+// mandatory advice)
+rem_emit_inlined_into :: (pass: string, dl: Md_Id, block: Value_Id, callee: Value_Id, caller: Value_Id, always: bool, extra: string) {
+    if !remarks_passed_enabled(pass) return;
+    r := rem_at_loc(.PASSED, pass, ifx always then "AlwaysInline" else "Inlined", dl, block);
+    rem_add(*r, tprint("'%' inlined into '%'", rem_value_name(callee), rem_value_name(caller)));
+    rem_add(*r, extra);
+    rem_add_inline_location(*r, dl);
+    rem_emit(*r);
+}
+rem_emit_inlined_into_based_on_cost :: (pass: string, dl: Md_Id, block: Value_Id, callee: Value_Id, caller: Value_Id, ic: Inline_Cost) {
+    rem_emit_inlined_into(pass, dl, block, callee, caller, ic_is_always(ic), tprint(" with %", inline_cost_str(ic)));
+}
+// OptimizationRemarkMissed(pass, name, DLoc, Block) << msg
+rem_emit_missed_at :: (pass: string, name: string, dl: Md_Id, block: Value_Id, msg: string, verbose := false) {
+    if !remarks_missed_enabled(pass) return;
+    r := rem_at_loc(.MISSED, pass, name, dl, block);
+    r.verbose = verbose;
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
