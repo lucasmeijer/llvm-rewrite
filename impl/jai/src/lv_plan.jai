@@ -1158,6 +1158,10 @@ lvp_plan_and_vectorize :: (lp: *Lv_Planner, user_vf: Ec, user_ic: u64, max_facto
     best, plan := lvp_compute_best_vf(lp);
     // VPlan build stress testing of outer loops bails after plan construction
     if !li_is_innermost(lp.li, lp.l) && lv_opts.vplan_build_outerloop_stress_test return false;
+    if li_is_innermost(lp.li, lp.l) && remarks_any_enabled("loop-vectorize") {   // ORE->allowExtraAnalysis(LV_NAME)
+        lvp_emit_invalid_cost_remarks(lp);
+        vp_use(plan);
+    }
     return lvp_process_best_plan(lp, best, plan, user_ic);
 }
 vp_plan_single_vf :: (p: *Vp_Plan) -> Ec { assert(p.vfs.count == 1); return p.vfs[0]; }
@@ -1727,5 +1731,88 @@ vp_optimize_find_iv_reductions :: (pse: *Pse, l: Loop_Id) {
         vp_insert_before(new_phi, phir);
         vp_rauw(pd, vr(new_phi).def);
         vp_erase_recipe(phir);
+    }
+}
+
+// LoopVectorizationPlanner::emitInvalidCostRemarks
+lvp_emit_invalid_cost_remarks :: (lp: *Lv_Planner) {
+    Pair :: struct { plan: *Vp_Plan; r: Vp_Rec; vf: Ec; }
+    invalid: [..] Pair; invalid.allocator = temp;
+    for p: lp.vplans {
+        vp_use(p);
+        vfs: [..] Ec; vfs.allocator = temp;
+        for p.vfs array_add(*vfs, it);
+        for vf: vfs {
+            if ec_is_scalar(vf) continue;
+            vp_use(p);
+            c: Vp_Cost_Ctx;
+            vpc_init(*c, lp);
+            lvp_precompute_costs(lp, vf, *c);
+            vp_use(p);
+            for bb: vp_blocks_only_basic(vp_depth_first_deep(vb(vp_vector_loop_region()).entry))
+                for r: vp_block_recipes(bb) if !cost_valid(vp_recipe_cost(*c, r, vf)) array_add(*invalid, .{p, r, vf});
+        }
+    }
+    if invalid.count == 0 return;
+    // group per recipe, keeping the recipe order; then by VF (a stable sort keeps equal VFs in order)
+    numbering: [..] Pair; numbering.allocator = temp;
+    num_of :: (numbering: [] Pair, x: Pair) -> s64 { for numbering if it.plan == x.plan && it.r == x.r return it_index; return -1; }
+    for x: invalid if num_of(numbering, x) < 0 array_add(*numbering, x);
+    sorted := array_copy(invalid,, temp);
+    // llvm::sort (not stable); recipe-VF pairs are unique, so the order is total
+    for i: 1..sorted.count - 1 {
+        x := sorted[i]; j := i;
+        while j > 0 {
+            y := sorted[j - 1];
+            nx := num_of(numbering, x); ny := num_of(numbering, y);
+            if !(nx < ny || (nx == ny && ec_known_lt(x.vf, y.vf))) break;
+            sorted[j] = y; j -= 1;
+        }
+        sorted[j] = x;
+    }
+    k := 0;
+    while k < sorted.count {
+        e := k + 1;
+        while e < sorted.count && sorted[e].plan == sorted[k].plan && sorted[e].r == sorted[k].r e += 1;
+        vp_use(sorted[k].plan);
+        r := sorted[k].r;
+        rr := vr(r);
+        opname: string;
+        is_call := false;
+        if rr.kind >= VP_FIRST_HEADER_PHI && rr.kind <= VP_LAST_HEADER_PHI opname = "phi";
+        else if rr.kind == .WIDEN_STORE || rr.kind == .WIDEN_STORE_EVL opname = "store";
+        else if rr.kind == .WIDEN_LOAD || rr.kind == .WIDEN_LOAD_EVL opname = "load";
+        else if rr.kind == .WIDEN_CALL || rr.kind == .WIDEN_INTRINSIC is_call = true;
+        else if rr.kind == .INSTRUCTION || rr.kind == .WIDEN || rr.kind == .REPLICATE || rr.kind == .WIDEN_CAST {
+            o := rr.opcode;
+            if rr.kind == .REPLICATE {
+                ui := vv(rr.def).uv;
+                o = ifx ui != NONE then vp_opc(inst_op(ui)) else rr.opcode;
+            }
+            if vp_is_ir_opcode(o) && vp_ir_opcode(o) == .CALL is_call = true;
+            else if vp_is_ir_opcode(o) opname = opcode_name(vp_ir_opcode(o));
+            else opname = "<Invalid operator> ";   // Instruction::getOpcodeName of a VPInstruction-only opcode
+        } else if rr.kind == .INTERLEAVE opname = ifx rr.defs.count > 0 then "load" else "store";
+        else if rr.kind == .REDUCTION opname = opcode_name(rk_opcode(rr.rdx_kind));
+        else fatal("loop-vectorize: an invalid-cost remark for an unexpected recipe kind");
+        sb: String_Builder; sb.allocator = temp;
+        append(*sb, "Recipe with invalid costs prevented vectorization at VF=(");
+        for i: k..e - 1 {
+            if !(sorted[i].vf.n == sorted[k].vf.n && sorted[i].vf.scalable == sorted[k].vf.scalable) append(*sb, ", ");
+            append(*sb, lv_ec_str(sorted[i].vf));
+        }
+        append(*sb, "):");
+        if is_call {
+            name: string;
+            if rr.kind == .WIDEN_INTRINSIC name = iid_name(rr.iid);
+            else {
+                last := rr.ops[rr.ops.count - 1];
+                name = vname(vv(last).uv);
+            }
+            append(*sb, " call to ");
+            append(*sb, name);
+        } else { append(*sb, " "); append(*sb, opname); }
+        lv_report_info(builder_to_string(*sb,, temp), "InvalidCost", lp.li, lp.l, NONE, rr.dl);
+        k = e;
     }
 }
