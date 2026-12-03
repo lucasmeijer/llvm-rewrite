@@ -1735,7 +1735,8 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   transform-warning, loop-distribute, lower-allow-check, pgo-icall-prom, jump-table-to-switch, wholeprogramdevirt,
   openmp-opt (all three) and the attributor passes, loop-interchange, loop-deletion, deadargelim, argpromotion,
   coro-split/-elide/-annotation-elide, constraint-elimination (nothing without the loud reproducer flag),
-  annotation-remarks (summaries; the auto-init MemoryOpRemark remarks fail loudly), iroutliner, loop-fusion,
+  annotation-remarks (summaries and the auto-init MemoryOpRemark remarks; auto-init instructions at several debug
+  locations fail loudly: LLVM walks them in DILocation address order), iroutliner, loop-fusion,
   loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect,
   chr (its Stats remark needs the entry block's profile count from the pass-start BFI), atomic-expand,
   stack-protector. Not ported (loud): select-optimize, interleaved-load-combine (registry gaps),
