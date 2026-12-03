@@ -286,10 +286,13 @@ What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mism
 - TTI getInstructionCost of a ConstantExpr (SimplifyCFG speculation of a phi's constant) went through the
   instruction path and read the instruction table; `tti_constant_expr_cost` now (GEP, add/sub/xor, casts; others
   fail loudly).
+- LoopVectorize's willGenerateVectors checks `getContainedTypes(WideTy)`: a widened `{iN, i1}` call result is
+  costed per element (it failed loudly in getValueType of the struct).
 
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
-3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), `x86 TTI: getValueType of type kind
-STRUCT is not ported yet` (-O2/-O3 on C with struct copies), one x64 bounds-check failure in ir.jai (-O1).
+3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), gvn-sink's address-order failure
+(rare). Both other loud groups seen (TTI of a struct type in LoopVectorize, a bounds-check failure costing a
+constant expression) are fixed.
 
 ## mem2reg and SROA (L1.mem2reg 29/30, L1.sroa 57/61)
 

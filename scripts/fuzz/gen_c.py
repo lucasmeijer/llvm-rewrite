@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """A small csmith-like random C program generator, UB-free by construction.
 
-    gen_c.py SEED [--lto OUTDIR]     one program on stdout (or two translation units a.c, b.c in OUTDIR)
+    gen_c.py SEED [--rich] [--lto OUTDIR]   one program on stdout (or two translation units a.c, b.c in OUTDIR)
+
+--rich adds bit-manipulation builtins (popcount, clz/ctz, bswap), rotate idioms, min/max/abs and saturating
+idioms on leaves, floating point converted back through a clamp, and struct copies (a seed gives another program
+with and without it).
 
 What it generates: global scalars, arrays and structs; functions over the fixed-width integer types with locals,
 pointers to locals and globals, if/else, switch, bounded `for`/`while` loops with break/continue, calls to earlier
@@ -66,13 +70,16 @@ static uint64_t crc;
 static void mix(uint64_t v) { crc = crc * 1099511628211ull + (v ^ (crc >> 29)); }
 """
 
+F2I = "static inline int64_t f2i(double d) { return (d != d || d > 1e15 || d < -1e15) ? 0 : (int64_t)d; }\n"
+
 SUFFIX = {"int8_t": "i8", "int16_t": "i16", "int32_t": "i32", "int64_t": "i64"}
 
 
 class Gen:
-    def __init__(self, seed, lto=False):
+    def __init__(self, seed, lto=False, rich=False):
         self.r = random.Random(seed)
         self.lto = lto
+        self.rich = rich
         self.globals = []   # (name, type) scalars
         self.arrays = []    # (name, elemtype, n) 1-D, or (name, elemtype, (n, m)) 2-D
         self.funcs = []     # dicts: name, ret, params, cheap, static, unit
@@ -132,7 +139,48 @@ class Gen:
             c = self.call(sc, d)
             if c:
                 return f"(({t}){c})"
+        if self.rich and r >= 0.95:
+            return self.special(sc, t, d)
         return self.leaf(sc, t)
+
+    def special(self, sc, t, d):
+        """--rich: bit-manipulation builtins, rotates, min/max/abs, saturation, floating point"""
+        k = self.r.randrange(9)
+        e = self.expr(sc, t, d - 1)
+        u = "uint64_t" if BITS[t] == 64 else "uint32_t"
+        b = 64 if BITS[t] == 64 else 32
+        if k == 0:
+            return f"(({t})__builtin_popcountll((uint64_t){e}))"
+        if k == 1:
+            f = self.ch(["__builtin_clzll((uint64_t){e} | 1ull)", "__builtin_ctzll((uint64_t){e} | 0x8000000000000000ull)",
+                         "__builtin_clz((uint32_t){e} | 1u)", "__builtin_ctz((uint32_t){e} | 0x80000000u)"])
+            return f"(({t}){f.format(e=e)})"
+        if k == 2:
+            f = self.ch(["__builtin_bswap16((uint16_t){e})", "__builtin_bswap32((uint32_t){e})", "__builtin_bswap64((uint64_t){e})"])
+            return f"(({t}){f.format(e=e)})"
+        if k == 3:   # rotate (UB-free idiom)
+            n = f"((uint32_t){self.leaf(sc, 'uint32_t')} & {b - 1}u)"
+            return (f"(({t})((({u}){e} << {n}) | (({u}){e} >> ((({b}u - {n})) & {b - 1}u))))"
+                    if self.p(0.5) else f"(({t})((({u}){e} >> {n}) | (({u}){e} << ((({b}u - {n})) & {b - 1}u))))")
+        if k == 4:   # min / max on leaves (no duplicated side effects)
+            a, c = self.leaf(sc, t), self.leaf(sc, t)
+            return f"(({a}) {self.ch(['<', '>', '<=', '>='])} ({c}) ? ({a}) : ({c}))"
+        if k == 5 and signed(t):
+            a = self.leaf(sc, t)
+            return f"(({a}) < 0 ? safe_neg_{SUFFIX[t]}({a}) : ({a}))"
+        if k == 5 or k == 6:   # unsigned saturating add / sub
+            a, c = self.leaf(sc, utype(t)), self.leaf(sc, utype(t))
+            ut = utype(t)
+            if self.p(0.5):
+                return f"(({t})(({ut})({a} + {c}) < ({a}) ? ({ut})~({ut})0 : ({ut})({a} + {c})))"
+            return f"(({t})(({a}) > ({c}) ? ({ut})(({a}) - ({c})) : ({ut})0))"
+        # floating point, converted back through a clamp
+        ft = self.ch(["double", "float"])
+        c1 = self.ch(["0.5", "1.5", "-2.25", "3.0", "1e-3", "100.0"])
+        op = self.ch(["*", "+", "-", "/"])
+        if op == "/":
+            c1 = self.ch(["2.0", "0.25", "-8.0"])
+        return f"(({t})f2i(({ft})({ft})({e}) {op} ({ft}){c1}))"
 
     def leaf(self, sc, t):
         r = self.r.random()
@@ -305,6 +353,13 @@ class Gen:
             return [f"{I}if ({self.cond(sc, 1)}) {self.ch(['break', 'continue'])};"]
         if r < 0.91 and sc["ret"]:
             return [f"{I}if ({self.cond(sc, 1)}) return {self.expr(sc, sc['ret'], 2)};"]
+        if self.rich and r < 0.93 and self.p(0.4):
+            v = self.fresh("s")
+            src = self.ch(["g_s0", "g_s1.s", f"g_sa[{self.index(sc, 4)}]"])
+            dst = self.ch(["g_s0", "g_s1.s", f"g_sa[{self.index(sc, 4)}]"])
+            f = self.ch([("a", "uint32_t"), ("b", "int16_t"), ("d", "int64_t"), ("e", "uint16_t")])
+            return [f"{I}{{ struct S0 {v} = {src};", f"{I}  {v}.{f[0]} = ({f[1]}){self.expr(sc, f[1], 2)};",
+                    f"{I}  {dst} = {v}; }}"]
         if r < 0.95:
             # a local array, filled and read through computed indices
             t = self.ch(["uint32_t", "int16_t", "uint8_t", "int64_t"])
@@ -446,7 +501,7 @@ class Gen:
             fs = []
             for k in range(nf):
                 fs += self.gen_func(k, 0)
-            return "\n".join([PRELUDE] + self.global_defs() + [""] + fs + self.gen_main()) + "\n"
+            return "\n".join([PRELUDE + (F2I if self.rich else "")] + self.global_defs() + [""] + fs + self.gen_main()) + "\n"
         # two translation units: b.c defines the globals and func_0..func_m-1 (all external), a.c the rest and main
         m = max(1, nf // 2)
         fb = []
@@ -456,21 +511,23 @@ class Gen:
         for k in range(m, nf):
             fa += self.gen_func(k, 1)
         protos = [f["proto"] for f in self.funcs if f["unit"] == 0]
-        b = "\n".join([PRELUDE] + self.global_defs() + [""] + fb) + "\n"
-        a = "\n".join([PRELUDE] + self.global_defs(extern=True) + protos + [""] + fa + self.gen_main()) + "\n"
+        b = "\n".join([PRELUDE + (F2I if self.rich else "")] + self.global_defs() + [""] + fb) + "\n"
+        a = "\n".join([PRELUDE + (F2I if self.rich else "")] + self.global_defs(extern=True) + protos + [""] + fa + self.gen_main()) + "\n"
         return a, b
 
 
 def main():
     seed = int(sys.argv[1])
-    if len(sys.argv) > 3 and sys.argv[2] == "--lto":
-        a, b = Gen(seed, lto=True).program()
-        d = Path(sys.argv[3])
+    rich = "--rich" in sys.argv
+    args = [x for x in sys.argv if x != "--rich"]
+    if len(args) > 3 and args[2] == "--lto":
+        a, b = Gen(seed, lto=True, rich=rich).program()
+        d = Path(args[3])
         d.mkdir(parents=True, exist_ok=True)
         (d / "a.c").write_text(a)
         (d / "b.c").write_text(b)
     else:
-        sys.stdout.write(Gen(seed).program())
+        sys.stdout.write(Gen(seed, rich=rich).program())
 
 
 if __name__ == "__main__":

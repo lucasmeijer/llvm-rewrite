@@ -12,6 +12,7 @@ Inputs (--gen, a comma list; each input takes the next seed):
           input (LLVM's own `opt -O2 -opt-bisect-limit=K` output for a random K).
   stress  llvm-stress (built from the assertions tree, impl/jai/tools/build_llvm_assert.sh) of a random size, half
           of them with the x86-64 triple and datalayout; compared under -O2 and 3 random single passes.
+  c2, lto2  the same with gen_c.py --rich (builtins, rotates, min/max/abs, saturation, floating point, struct copies)
   lto     two translation units from gen_c.py --lto: each compared under lto-pre-link<O2> (LLVM's output kept), the
           two LLVM outputs llvm-link'ed, then `internalize,lto<O2>` -internalize-public-api-list=main compared.
 
@@ -166,12 +167,19 @@ class Fuzzer:
             n += 1
         return n
 
-    def case_c(self, seed: int):
+    def case_c2(self, seed: int):
+        return self.case_c(seed, rich=True)
+
+    def case_lto2(self, seed: int):
+        return self.case_lto(seed, rich=True)
+
+    def case_c(self, seed: int, rich=False):
         rnd = random.Random(seed * 7919 + 1)
-        d = self.out / f"c-{seed}"
+        d = self.out / f"{'c2' if rich else 'c'}-{seed}"
         d.mkdir(parents=True, exist_ok=True)
         cfg = rnd.choice(list(C_CONFIGS))
-        src = subprocess.run([sys.executable, GEN_C, str(seed)], capture_output=True, text=True, check=True).stdout
+        src = subprocess.run([sys.executable, GEN_C, str(seed)] + (["--rich"] if rich else []), capture_output=True,
+                             text=True, check=True).stdout
         (d / "prog.c").write_text(src)
         r = run([LLVM / "clang", *CFLAGS, *C_CONFIGS[cfg], "-S", "-emit-llvm", "prog.c", "-o", "input.ll"], cwd=d)
         if not r.ok:
@@ -179,10 +187,11 @@ class Fuzzer:
             return d
         (d / "config.txt").write_text(cfg + "\n")
         n = 0
+        g = "c2" if rich else "c"
         for o in WHOLE:
-            self.record(d, n, "c", o, compare(self.opt, d, o, self.a.timeout))
+            self.record(d, n, g, o, compare(self.opt, d, o, self.a.timeout))
             n += 1
-        self.singles(d, rnd, n, "c", mid=True)
+        self.singles(d, rnd, n, g, mid=True)
         return d
 
     def case_stress(self, seed: int):
@@ -203,10 +212,10 @@ class Fuzzer:
         self.singles(d, rnd, 1, "stress", mid=False)
         return d
 
-    def case_lto(self, seed: int):
-        d = self.out / f"lto-{seed}"
+    def case_lto(self, seed: int, rich=False):
+        d = self.out / f"{'lto2' if rich else 'lto'}-{seed}"
         d.mkdir(parents=True, exist_ok=True)
-        subprocess.run([sys.executable, GEN_C, str(seed), "--lto", str(d)], check=True)
+        subprocess.run([sys.executable, GEN_C, str(seed), "--lto", str(d)] + (["--rich"] if rich else []), check=True)
         n = 0
         mods = []
         for tu in ["a", "b"]:
@@ -216,7 +225,7 @@ class Fuzzer:
                 print(f"  clang failed on lto-{seed}: {r.err_tail(300)}", flush=True)
                 return d
             args = "-passes='lto-pre-link<O2>'"
-            self.record(d, n, "lto", args, compare(self.opt, d, args, self.a.timeout))
+            self.record(d, n, "lto2" if rich else "lto", args, compare(self.opt, d, args, self.a.timeout))
             n += 1
             r = run([LLVM / "opt", *shlex.split(args), "-S", "input.ll", "-o", f"{tu}.ll"], cwd=d)
             if not r.ok:
@@ -226,7 +235,7 @@ class Fuzzer:
         if not r.ok:
             return d
         args = "-passes='internalize,lto<O2>' -internalize-public-api-list=main"
-        self.record(d, n, "lto", args, compare(self.opt, d, args, self.a.timeout))
+        self.record(d, n, "lto2" if rich else "lto", args, compare(self.opt, d, args, self.a.timeout))
         return d
 
     def one(self, gen: str, seed: int):
