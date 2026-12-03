@@ -17,7 +17,13 @@ Facts about `^N = ...` summary entries and `opt -module-summary`, verified again
 - **Summary files are bitcode only.** `-summary-file` (function-import), `-wholeprogramdevirt-read-summary`,
   `-lowertypetests-read-summary` and `-memprof-import-summary` read with `getModuleSummaryIndex(ForFile)`, the bitcode
   reader (WPD/LTT fall back to YAML; there is no textual-IR path: `parseSummaryIndexAssemblyFile` is used by no tool).
-  The FunctionImport tests all need `llvm-lto`/`llvm-lto2` combined indexes and bitcode modules.
+  The FunctionImport tests all need `llvm-lto`/`llvm-lto2` combined indexes and bitcode modules. A file that is not
+  bitcode is not fatal: `function-import` prints `Error loading file '<f>': <msg>` and returns
+  PreservedAnalyses::all(); MemProfContextDisambiguation prints `Error parsing file '<f>': <msg>` (`Error loading
+  file` if it cannot be opened) and runs without an import summary. `<msg>` comes from BitcodeReader's `initStream`:
+  size not a multiple of 4 -> "Invalid bitcode signature", empty -> "file too small to contain bitcode header",
+  otherwise "file doesn't start with bitcode header". `-passes=function-import` without `-summary-file` is
+  `LLVM ERROR: error: -function-import requires -summary-file` (plus an empty line: the message ends in `\n`).
 - **`opt -module-summary -S` prints the summary** (`NewPMDriver.cpp`): `AssignGUIDPass` runs before
   `PrintModulePass(..., EmitSummaryIndex)`, so the printed module has `!guid` attachments on every definition, and
   after the module comes `ModuleSummaryIndexAnalysis`'s result. `buildModuleSummaryIndex` never adds a module path,
