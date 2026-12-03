@@ -493,9 +493,7 @@ rtsan_insert_call_before :: (name: string, i: Value_Id, args: [] Value_Id) {
 
 // IRBuilder::CreateGlobalString(Str, Name = "", AddressSpace = 0, M): preferred alignment of i8
 irb_create_global_string :: (s: string, name := "", as: u32 = 0) -> Value_Id {
-    elts := NewArray(s.count + 1, u64,, temp);
-    for 0..s.count-1 elts[it] = s[it];
-    c := const_data(type_array(cast(u64) s.count + 1, ir.t_i8), elts);
+    c := c_string_const(s, true);   // ConstantDataArray::getString: "" is zeroinitializer
     gv := gv_create(vtype(c), true, .PRIVATE, c, name, NONE, 0, as);
     glob(gv).unnamed_addr = 2;
     glob(gv).align = dl_pref_align(ir.t_i8);
