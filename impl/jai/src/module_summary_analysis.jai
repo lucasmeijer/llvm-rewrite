@@ -12,7 +12,8 @@
 // module paths (always: buildModuleSummaryIndex never adds one), prints the index after the module.
 // Also here: StackSafetyInfo::getParamAccesses (llvm/lib/Analysis/StackSafetyAnalysis.cpp, on stack_safety.jai's
 // local analysis) and ModuleSummaryIndex::exportToDot (-module-summary-dot-file).
-// Fails loudly: module asm that defines symbols in ways other than labels / .globl / .weak / .symver
+// Fails loudly: module asm that defines symbols in ways other than labels, assignments (.set/.equ/=), .comm,
+// .globl / .weak / .symver
 // (ModuleSymbolTable::CollectAsmSymbols runs the MC parser with a RecordStreamer; msa_asm_local_symbols
 // approximates llvm/lib/Object/ModuleSymbolTable.cpp and llvm/lib/Object/RecordStreamer.cpp by scanning the text),
 // references to an ifunc (it has no GUID: LLVM dereferences an empty optional) and unnamed functions (an assertion).
@@ -782,8 +783,13 @@ msa_asm_local_symbols :: () -> [..] string {
                     if parts.count < 2 fatal("module summary: malformed module asm directive '%'", t);
                     array_add(*symvers, yaml_trim(parts[0]));
                     array_add(*symvers, yaml_trim(parts[1]));
-                } else if dir == ".set" || dir == ".equ" || dir == ".equiv" || dir == ".eqv" ||
-                          dir == ".comm" || dir == ".lcomm" || dir == ".weakref" || dir == ".macro" || dir == ".rept" ||
+                } else if dir == ".set" || dir == ".equ" || dir == ".equiv" || dir == ".eqv" || dir == ".comm" {
+                    // emitAssignment / emitCommonSymbol: markDefined (a .comm symbol is Defined too)
+                    parts := split(rest, ",");
+                    name := yaml_trim(parts[0]);
+                    if parts.count < 2 || name.count == 0 fatal("module summary: malformed module asm directive '%'", t);
+                    if !table_contains(*seen, name) { table_add(*seen, name, true); array_add(*labels, name); }
+                } else if dir == ".lcomm" || dir == ".weakref" || dir == ".macro" || dir == ".rept" ||
                           dir == ".irp" || dir == ".irpc" || dir == ".include" || begins_with(dir, ".if") || dir == ".lto_set_conditional" {
                     fatal("module summary: module asm directive '%' is not supported (ModuleSymbolTable::CollectAsmSymbols)", dir);
                 }
@@ -793,7 +799,8 @@ msa_asm_local_symbols :: () -> [..] string {
                     lhs := yaml_trim(slice(t, 0, eq));
                     simple := lhs.count > 0;
                     for c: cast([] u8) lhs if !(c_isalnum(c) || c == #char "_" || c == #char "." || c == #char "$") simple = false;
-                    if simple fatal("module summary: module asm symbol assignment '%' is not supported", t);
+                    // `sym = expr`: emitAssignment (markDefined)
+                    if simple && !table_contains(*seen, lhs) { table_add(*seen, lhs, true); array_add(*labels, lhs); }
                 }
             }
         }
@@ -851,6 +858,8 @@ msa_build_index :: (si: *Summary_Index) {
 
     has_local_inline_asm_symbol := false;
     if ir.module_asm.count {
+        // initializeRecordStreamer looks up the target of the module's triple; without one LLVM 23 crashes there
+        if ir.triple.count == 0 fatal("module summary: module asm in a module without a target triple (LLVM crashes in ModuleSymbolTable's initializeRecordStreamer)");
         for name: msa_asm_local_symbols() {
             has_local_inline_asm_symbol = true;
             g := lookup_global(name);
