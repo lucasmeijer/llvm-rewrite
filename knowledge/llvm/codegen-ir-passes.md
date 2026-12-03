@@ -157,3 +157,35 @@ diffing our output against `llc -stop-before=x86-isel` (the `::isel-ir` check) o
 - No-ops on x86 that are still registered: loop-data-prefetch (cache line size 0), loop-idiom-vectorize (needs
   scalable vectors), complex-deinterleaving (X86TargetLowering doesn't support it), x86-lower-amx-intrinsics
   (needs -enable-x86-scalar-amx). X86PassRegistry.def names are unknown to opt without an x86 TargetMachine.
+
+## Registry-gap codegen IR passes, second round (jai_registry_gap2)
+
+Verified by whole-corpus sweeps (0 differs) and by copies of the AArch64 / RISC-V / X86-AMX / WinEH tests retargeted
+to x86 under `tests/pass/<pass>/`.
+
+- **select-optimize** needs a TargetMachine ("pass 'select-optimize' requires TargetMachine" at parse time) and a
+  cached `require<profile-summary>` (else `LLVM ERROR: this pass requires the profile-summary module analysis to be
+  available`, exit 1). On x86, isPredictableSelectExpensive = SchedModel.isOutOfOrder() (MicroOpBufferSize > 1:
+  every model but Atom) and the misprediction penalty is the tune CPU model's MispredictPenalty (SandyBridge 16).
+  The group's branch copies prof/unpredictable/make.implicit/dbg from the *first* select, then the prof of the last
+  select with weights (swapped if a `not` condition was seen, and that flag is never reset). llc does not run it
+  (`-disable-select-optimize` defaults to true).
+- **typepromotion** on x86: i8/i16/i32/i64 are legal, so the icmp path only fires for odd widths (i3, i7, i12, i24,
+  i33...); the `zext(phi)` in a loop path fires for ordinary code. Type::getScalarSizeInBits of a pointer is 0, so a
+  store of a pointer counts as a sink of any TypeSize.
+- **global-merge-func** under opt runs the local merger only (no summary, no codegen data). Every function of a
+  hash group that passes isProfitable (InstCount*(N-1)*1.2 > sum(params*2+1)) becomes a `tail call` thunk to its
+  own internal `<name>.Tgm` copy (noinline, address space 0 because Function::Create gets no module, args unnamed,
+  the call site carries the callee's whole AttributeList); the thunk loses all metadata except a re-set entry
+  count. Parameter order = order of the first location of each parameter in the root's IndexOperandHashMap
+  *bucket* order, after removeIdenticalIndexPair's erasures (DenseMap: linear probing, Algorithm R deletion).
+- **interleaved-load-combine**: x86's max interleave factor is 4. A load whose pointer is neither a GEP nor a
+  bitcast of one keeps an undefined offset polynomial (`Polynomial(...)` is a discarded temporary in
+  computePolynomialFromPointer), so it never combines.
+- **x86-lower-amx-type** at codegen opt level None (opt's default) also makes all tile data volatile
+  (X86VolatileTileData) unless the function is optnone. `for (Use &U : V->uses())` loops that call
+  replaceUsesOfWith stop after the first rewritten use (the use moves to the new value's list). LLVM 23.1.5
+  segfaults on CodeGen/X86/AMX/lat-combine-amx-bitcast.ll without `--codegen-opt-level=2`.
+- **x86-winehstate** runs for any x86 triple (llc adds it only for 32-bit x86). The state numbering is
+  WinEHPrepare's calculateWinCXXEHStateNumbers / calculateSEHStateNumbers (recursion over EH-pad predecessors in
+  use-list order); `__ehhandler$<fn>` thunks are appended to the module and inherit the comdat.

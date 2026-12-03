@@ -2764,13 +2764,12 @@ that prefixes `name<`.
 - inline-asm-prepare (InlineAsmPrepare.cpp 268: callbr landing pads, SSAUpdater), cfguard (CFGuard.cpp 329: check
   and dispatch mechanisms).
 - llc's codegen IR passes as opt passes: x86-partial-reduction (full port, cg_x86_partial_reduction.jai),
-  x86-lower-amx-type (llc's guard: loud only where LLVM would change the IR). llc itself still uses
-  cg_misc_passes.jai's guards for dwarf-eh-prepare, gc-lowering and inline-asm-prepare.
+  x86-lower-amx-type (full port since the second round, below).
 - Passes that are provably no-ops on x86-64 and without a target, registered with the reason in a comment:
   loop-data-prefetch (TTI cache line size 0), loop-idiom-vectorize (needs scalable vectors), complex-deinterleaving
   (X86TargetLowering doesn't support it), x86-lower-amx-intrinsics (-enable-x86-scalar-amx off), rewrite-symbols
-  (no -rewrite-map-file), static-data-annotator (loud with a profile summary), x86-winehstate (loud for funclet
-  personalities with EH pads).
+  (no -rewrite-map-file), static-data-annotator (loud with a profile summary). x86-winehstate was a guard here; it is
+  a full port since the second round (below).
 - X86PassRegistry.def names fail as "unknown pass name" without an x86 triple, like LLVM (no TargetMachine).
 
 **Landed by other agents while this ran:** print<stack-lifetime><may|must> (extras_b; my copy was dropped),
@@ -2797,13 +2796,43 @@ func-properties(-stats), stack-safety(-local), print<alias-sets>, ctx-prof-*, re
 sandbox-vectorizer, memprof-context-disambiguation, instrumentor, debug-ata / print<debug-ata>, bare
 print<stack-lifetime> (LLVM defaults it to <may>; extras_b only registered the parametrized names).
 
-**Still to port (mine, with LLVM sizes):** declare-runtime-libcalls (81 + RuntimeLibcalls.cpp 503 and the
-TableGen'd RuntimeLibcalls.inc: needs a generator from `min-tblgen --gen-runtime-libcalls`, 4 x86 tests in
-Transforms/Util/DeclareRuntimeLibcalls), select-optimize (1469; X86 tests CodeGen/X86/select-optimize*.ll),
-typepromotion (1063; real work on x86 only for illegal integer widths), interleaved-load-combine (1373; x86 max
-interleave factor 4), global-merge-func (622 + StableFunctionMap hashing), the full x86-lower-amx-type (1368),
-x86-winehstate (868, i686-windows) beyond its guard, and an llc-side switch from cg_misc_passes.jai's
-dwarf-eh-prepare / gc-lowering / inline-asm-prepare guards to the new ports.
+**Ported in the second round (/root/jai_registry_gap2, 2026-12):**
+- llc's IR pipeline runs the ports instead of the fail-loudly guards: dwarf-eh-prepare (DwarfEHPrepareLegacyPass:
+  the dominator tree only at -O1+), gc-lowering + shadow-stack-gc-lowering (FPPassManager::doInitialization runs
+  every function pass's doInitialization first: codegen_pipeline.jai cg_do_initialization), inline-asm-prepare,
+  safe-stack, stack-protector, x86-lower-amx-type. `::isel-ir` unchanged (723/723).
+- declare-runtime-libcalls (DeclareRuntimeLibcalls.cpp + RuntimeLibcalls.cpp; the TableGen'd x86 libcall sets come
+  from gen/gen_runtime_libcalls.py, which reads RuntimeLibcalls.td).
+- select-optimize (SelectOptimize.cpp, pass_select_optimize.jai): needs a TargetMachine and a cached
+  require<profile-summary> like LLVM ("LLVM ERROR: this pass requires the profile-summary module analysis..."). The
+  scheduling-model numbers (MispredictPenalty, MicroOpBufferSize = isOutOfOrder) are in gen_x86_sched.jai. Remarks
+  are not emitted. Not in llc's pipeline (-disable-select-optimize defaults to true).
+- typepromotion (TypePromotion.cpp): on x86 it does real work for zext(phi) in loops and for icmps of illegal
+  widths (i3, i12, i24, i33...). InstsToRemove is a SmallPtrSet erased in pointer order; the order cannot show.
+  Type::getScalarSizeInBits is 0 for pointers (not the DataLayout size).
+- global-merge-func (GlobalMergeFunctions.cpp + the StableFunctionMap.cpp parts): opt has no module summary and no
+  codegen data, so only the local merger runs. Each function of a profitable hash group becomes a thunk calling its
+  own `<name>.Tgm` copy. The parameter order depends on the DenseMap<pair<unsigned,unsigned>> bucket order of the
+  root function's IndexOperandHashMap after removeIdenticalIndexPair's erasures: emulated exactly (linear probing,
+  combineHashValue, growth at 3/4, Knuth's algorithm R on erase). Function::Create without a module gives the copy
+  address space 0; blockaddresses of the moved blocks follow them (a new constant here, the same one in LLVM, so
+  the thunk's parameters are remapped).
+- interleaved-load-combine (InterleavedLoadCombinePass.cpp; max factor 4 on x86): Polynomial/VectorInfo with
+  LLVM's quirks (a load whose pointer is not a GEP/bitcast leaves its polynomial undefined, so it never combines).
+- x86-lower-amx-type (X86LowerAMXType.cpp; opt and llc): uses loops that rewrite a use while walking the use list
+  end after the first rewritten use, exactly like LLVM's range-for (the use moves to the new value's list); keep
+  reading u_next after the body. X86VolatileTileData runs at codegen opt level 0 (opt's default). LLVM 23.1.5
+  crashes on lat-combine-amx-bitcast.ll at -codegen-opt-level=0, so that test has no O0 line.
+- x86-winehstate (X86WinEHState.cpp + the WinEHPrepare.cpp state numbering: calculateWinCXXEHStateNumbers,
+  calculateSEHStateNumbers, calculateStateNumbersForInvokes; only EHPadStateMap / FuncletBaseStateMap /
+  InvokeStateMap are kept, the eh-asynch block states only feed the MachineFunction). A module that already has a
+  type named EHRegistrationNode / CXXExceptionRegistration / SEHExceptionRegistration fails loudly (LLVM would
+  rename the new one).
+- gen_intrinsics.py: EXTRA_DECLS for the intrinsics these passes create (seh.lsda/ehregnode/ehguard, AMX tile
+  load/store/zero).
+
+**Still to port:** nothing of the original list. x86-lower-amx-intrinsics stays a guard (it only acts with
+-enable-x86-scalar-amx, which is not accepted).
 
 **Sweeps (whole corpus, 10923 files unless noted; 0 differs unless noted):** print, function(print),
 function(loop(print)), print<cfg-sccs>: 1 differs each, `DebugInfo/Generic/assignment-tracking/parse-and-verify/
