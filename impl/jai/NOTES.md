@@ -2774,3 +2774,46 @@ print); print<module-debuginfo> (7 differs fixed: M.debug_compile_units() skips 
   nondeterministic block order, 8 an over-strict int64->int cast in getPointerDiffInBytes, now identical; with
   load-store-vec added instead, 877 files fail loudly on load seeds, see above).
 - Compile time: the pass is noise next to parsing/printing on sqlite3.ll and lua.ll (no perf benchmark times it).
+
+## Remaining work by size (port-progress audit, 2026-12-03; /root/jai_audit)
+
+`scripts/port-progress.py --impl jai` after the audit: passes 85.5% (300703 of 351553 LLVM lines), ir-core 57.0%
+(44153 of 77454); before it: 83.5% / 55.0%. The fractions are in `port-progress.txt` (lines marked "audit 2026-12"
+were checked against `scripts/port-audit.py` and the source; "manual" means the heuristic misses renamed ports).
+The 25 in-scope LLVM files with the most unported lines (lines x (1 - fraction)); "tests" says whether the corpus
+exercises the missing part (counts are files whose `@opt`/`@analysis` line runs the pass, and how many jai passes):
+
+| Unported | File (size, fraction) | Tests |
+| ---: | --- | --- |
+| 4125 | IPO/MemProfContextDisambiguation.cpp (4167, 0.01) | 5 imported files; jai passes only `::roundtrip`, the pass itself fails loudly |
+| 3860 | IR/Core.cpp (3860, 0) | none: the C API, no tool path reaches it |
+| 2985 | IR/AutoUpgrade.cpp (5970, 0.50) | none: the missing part is NVVM/AArch64/ARM/AMDGCN upgrades; no corpus file uses those intrinsics |
+| 2456 | AsmParser/LLParser.cpp (8770, 0.72) | none: missing part is summary-index parsing (`^0 = ...`); no corpus file has one |
+| 2126 | Vectorize/SLPVectorizer.cpp (26574, 0.92) | 653 files, all pass; missing strided loads / struct scalars are not reached on x86 |
+| 2049 | IPO/AttributorAttributes.cpp (10247, 0.80) | 187 files, 183 pass (fails: ArgumentPromotion/byval, 2009-09-24-byval-ptr, cb_range_enabled, cb_liveness_enabled) |
+| 1893 | Support/APFloat.cpp (4206, 0.55) | indirect only; 48 files with half/bfloat/fp128/x86_fp80 hex constants all pass; FP8/FP6/FP4 formats untested |
+| 1701 | IPO/Instrumentor.cpp (1701, 0) | 4 files, 0 pass (fails loudly) |
+| 1582 | IPO/FunctionImport.cpp (1582, 0) | none (needs ThinLTO summaries) |
+| 1539 | Vectorize/VPlanTransforms.cpp (5497, 0.72) | 476 loop-vectorize files, all pass; the rest is EVL / partial reductions / non-x86 paths |
+| 1248 | IR/DebugInfo.cpp (1920, 0.35) | strip-nonlinetable-debuginfo: 5 files, 0 pass; the C API part (~200 lines) none |
+| 1169 | IR/LegacyPassManager.cpp (1169, 0) | none (legacy PM is not used by opt -passes) |
+| 1102 | Support/APInt.cpp (2203, 0.50) | indirect (every arithmetic fold); missing parts are unused API (string conversion variants, rarely used ops) |
+| 1076 | IR/Attributes.cpp (2153, 0.50) | indirect (all roundtrip tests); missing parts mostly C++ API / AttributeMask plumbing |
+| 1073 | IR/Constants.cpp (2823, 0.62) | indirect (all tests) |
+| 1067 | IR/Instructions.cpp (3557, 0.70) | indirect (all tests); missing parts are C++ allocation/clone plumbing |
+| 1035 | Vectorize/VPlanRecipes.cpp (4140, 0.75) | 476 loop-vectorize files, all pass; the rest is EVL / scalable / non-x86 recipes |
+| 1016 | Analysis/DXILResource.cpp (1016, 0) | none (DirectX only) |
+| 980 | Utils/CodeLayout.cpp (980, 0) | none in the middle end (ext-TSP block layout is used by MachineBlockPlacement) |
+| 935 | Analysis/ModuleSummaryAnalysis.cpp (935, 0) | none that print a summary; the 13 thinlto/module-summary files pass without it |
+| 902 | Vectorize/LoopIdiomVectorize.cpp (902, 0) | 1 file (registry-gaps target-no-ops.ll, passes: a no-op on x86) |
+| 879 | IR/AsmWriter.cpp (4394, 0.80) | none: missing part is summary-index printing |
+| 866 | IR/DebugInfoMetadata.cpp (2165, 0.60) | indirect (565 files with DI metadata, 563 roundtrip); missing parts are C++ uniquing plumbing and small DIExpression queries |
+| 834 | IR/DIBuilder.cpp (1112, 0.25) | debugify (27 files, all pass) and coroutine frame debug info use the ported builders; the rest is unused by passes |
+| 794 | Analysis/ValueTracking.cpp (7938, 0.90) | indirect (InstCombine/InstSimplify suites) |
+
+Next in line: IR/IRBuilder.cpp (786), IR/Metadata.cpp (780), Utils/LowerMemIntrinsics.cpp (742: only
+unknown-size memcpy/memset loops and memset.pattern; the 10 pre-isel-intrinsic-lowering files pass), IPO/ExpandVariadics.cpp
+(700: no x86 VariadicABIInfo; no tests), LoopVectorize.cpp (675), IR/DataLayout.cpp (606).
+The largest real remaining pass work with tests is therefore MemProfContextDisambiguation, Instrumentor,
+strip-nonlinetable-debuginfo and the four Attributor failures; most of the rest is target- or API-specific code
+that no x86 opt test reaches.
