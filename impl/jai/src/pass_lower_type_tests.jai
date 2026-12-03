@@ -4,7 +4,7 @@
 // Ported from llvm/lib/Transforms/IPO/LowerTypeTests.cpp (BitSetBuilder, GlobalLayoutBuilder, ByteArrayBuilder,
 // LowerTypeTestsModule, ScopedSaveAliaseesAndUsed, dropTypeTests, SimplifyTypeTestsPass) and
 // llvm/include/llvm/Transforms/IPO/LowerTypeTests.h. The module summary is module_summary.jai.
-// Not ported: writing summaries (-lowertypetests-write-summary fails loudly); the jump table encodings of other
+// Writing summaries (-lowertypetests-write-summary) is summary_yaml_writer.jai. Not ported: the jump table encodings of other
 // targets (arm / thumb / aarch64 / riscv / loongarch / hexagon) and WebAssembly's indirect function indices fail
 // loudly (only x86 / x86-64 targets are supported by opt here).
 
@@ -915,8 +915,10 @@ ltt_build_bit_sets_from_functions_native :: (l: *Ltt, type_ids: [] Md_Id, functi
         if is_exported {
             // ExportSummary->cfiFunctionDefs() / cfiFunctionDecls().addSymbolWithThinLTOGUID(F->getName(), GUID)
             nm := copy_string(vname(f));
-            if is_canonical { if !si_cfi_contains(l.export_summary.cfi_defs, nm) array_add(*l.export_summary.cfi_defs, nm); }
-            else { if !si_cfi_contains(l.export_summary.cfi_decls, nm) array_add(*l.export_summary.cfi_decls, nm); }
+            g := msa_gv_guid(f);   // F->getGUID()
+            es := l.export_summary;
+            if is_canonical si_cfi_add(*es.cfi_defs, *es.cfi_def_guids, nm, g);
+            else si_cfi_add(*es.cfi_decls, *es.cfi_decl_guids, nm, g);
         }
         if !is_canonical {
             if glob(f).linkage == .EXTERN_WEAK ltt_replace_weak_declaration_with_jump_table_ptr(l, f, elem_ptr, is_canonical);
@@ -1432,9 +1434,9 @@ lower_type_tests_run :: (use_cl := true) -> Preserved {
         summary: Summary_Index;
         summary.gv_map.allocator = temp;
         if ltt_cl.read_summary.count read_summary_yaml(ltt_cl.read_summary, *summary, "-lowertypetests-read-summary");
-        if ltt_cl.write_summary.count fatal("-lowertypetests-write-summary is not supported (writing YAML summaries is not ported)");
         l := ltt_new(ifx ltt_cl.summary_action == .Export then *summary else null, ifx ltt_cl.summary_action == .Import then *summary else null);
         changed = ltt_lower(l);
+        if ltt_cl.write_summary.count write_summary_yaml(ltt_cl.write_summary, *summary, tconcat("-lowertypetests-write-summary: ", ltt_cl.write_summary));
     } else {
         l := ltt_new(null, null);
         changed = ltt_lower(l);

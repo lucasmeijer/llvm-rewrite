@@ -5,7 +5,7 @@
 // isGUIDLive, getTypeIdSummary, getOrInsertTypeIdSummary, getValueInfo, CfiFunctionIndex).
 // The YAML reader is a small block/flow YAML parser for the subset these files use (block mappings and sequences,
 // flow sequences and mappings, plain and quoted scalars, comments, `---` / `...`); anything else fails loudly.
-// Writing summaries (-*-write-summary) is not ported and fails loudly.
+// Writing summaries (-*-write-summary) is summary_yaml_writer.jai.
 
 // ---------------------------------------------------------------- YAML
 
@@ -263,7 +263,7 @@ yaml_parse :: (text: string, file: string) -> s32 {
 // TypeTestResolution::Kind (declaration order)
 Tt_Kind :: enum u8 { Unsat; ByteArray; Inline; Single; AllOnes; Unknown; }
 Tt_Res :: struct {
-    kind: Tt_Kind = .Unsat;
+    kind: Tt_Kind = .Unknown;   // TypeTestResolution::TheKind = Unknown
     size_m1_bit_width: u32;
     align_log2: u64;
     size_m1: u64;
@@ -364,8 +364,10 @@ Summary_Index :: struct {
     enable_split_lto_unit: bool;     // EnableSplitLTOUnit
     unified_lto: bool;               // UnifiedLTO
     other_flags: u64;                // the other getFlags bits, as parsed (SkipModuleByDistributedBackend, ...)
-    cfi_defs: [..] string;           // CfiFunctionDefs
+    cfi_defs: [..] string;           // CfiFunctionDefs: (name, ThinLTO GUID) pairs (a name can have several GUIDs)
+    cfi_def_guids: [..] u64;
     cfi_decls: [..] string;          // CfiFunctionDecls
+    cfi_decl_guids: [..] u64;
 }
 
 // GlobalValue::getGUIDAssumingExternalLinkage
@@ -421,6 +423,12 @@ si_get_or_insert_type_id_summary :: (si: *Summary_Index, name: string) -> s64 {
     return si_insert_type_id(si, e);
 }
 si_cfi_contains :: (list: [] string, name: string) -> bool { for list if it == name return true; return false; }
+// CfiFunctionIndex::addSymbolWithThinLTOGUID: the (name, GUID) pair once
+si_cfi_add :: (names: *[..] string, guids: *[..] u64, name: string, guid: u64) {
+    for names.* if it == name && guids.*[it_index] == guid return;
+    array_add(names, name);
+    array_add(guids, guid);
+}
 
 // ---------------------------------------------------------------- YAML -> index
 
@@ -496,6 +504,11 @@ read_summary_yaml :: (path: string, si: *Summary_Index, option: string) {
                 s.linkage = cast(Linkage) ys_u64(ys_get(sn, "Linkage"));
                 s.visibility = cast(u8) ys_u64(ys_get(sn, "Visibility"));
                 s.live = ys_bool(ys_get(sn, "Live"));
+                s.not_eligible_to_import = ys_bool(ys_get(sn, "NotEligibleToImport"));
+                s.dso_local = ys_bool(ys_get(sn, "Local"));
+                s.can_auto_hide = ys_bool(ys_get(sn, "CanAutoHide"));
+                s.import_declaration = ys_u64(ys_get(sn, "ImportType")) != 0;
+                s.no_rename_on_promotion = ys_bool(ys_get(sn, "NoRenameOnPromotion"));
                 al := ys_get(sn, "Aliasee");
                 if al >= 0 && yaml.nodes[al].kind != .NULL {
                     s.is_alias = true; s.kind = .ALIAS;
@@ -621,7 +634,8 @@ read_summary_yaml :: (path: string, si: *Summary_Index, option: string) {
         for e: ys_seq(ys_get(root, ifx pass == 0 then "CfiFunctionDefs" else "CfiFunctionDecls")) {
             ys_check_keys(e, .["Name", "GUID"], "a CFI function");
             nm := copy_string(ys_str(ys_get(e, "Name")));
-            if pass == 0 array_add(*si.cfi_defs, nm); else array_add(*si.cfi_decls, nm);
+            g := ys_u64(ys_get(e, "GUID"));
+            if pass == 0 si_cfi_add(*si.cfi_defs, *si.cfi_def_guids, nm, g); else si_cfi_add(*si.cfi_decls, *si.cfi_decl_guids, nm, g);
         }
     }
 }

@@ -12,6 +12,7 @@
 #load "summary_printer.jai";
 #load "module_summary_analysis.jai";
 #load "pass_function_import.jai";
+#load "summary_yaml_writer.jai";
 #load "printer.jai";
 #load "intrinsics.jai";
 #load "gen_iit.jai";

@@ -1,15 +1,16 @@
 // WholeProgramDevirtPass: whole program optimization of virtual calls made through llvm.assume(llvm.type.test) and
 // llvm.type.checked.load[.relative]: single implementation devirtualization, uniform and unique return value
 // optimization, virtual constant propagation, branch funnels, and the ThinLTO import / export phases with the
-// YAML summaries of -wholeprogramdevirt-read-summary (module_summary.jai).
+// YAML summaries of -wholeprogramdevirt-read-summary (module_summary.jai) and -wholeprogramdevirt-write-summary
+// (summary_yaml_writer.jai).
 // Ported from llvm/lib/Transforms/IPO/WholeProgramDevirt.cpp (DevirtModule, findLowestOffset,
 // setBeforeReturnValues / setAfterReturnValues, updateVCallVisibilityInModule, hasWholeProgramVisibility),
 // llvm/include/llvm/Transforms/IPO/WholeProgramDevirt.h (AccumBitVector, VTableBits, TypeMemberInfo,
 // VirtualCallTarget) and the devirtualization half of llvm/lib/Analysis/TypeMetadataUtils.cpp
 // (findDevirtualizableCallsForTypeTest, findDevirtualizableCallsForTypeCheckedLoad, getFunctionAtVTableOffset;
 // getPointerAtOffset is in pass_global_dce.jai).
-// Not ported (each fails loudly): DevirtIndex (index-only ThinLTO devirtualization; opt never runs it), writing
-// summaries (-wholeprogramdevirt-write-summary), bitcode summaries, speculative devirtualization
+// Not ported (each fails loudly): DevirtIndex (index-only ThinLTO devirtualization; opt never runs it), bitcode
+// summaries (reading, or writing to a .bc file), speculative devirtualization
 // (-devirtualize-speculatively) and -wholeprogramdevirt-check=fallback (both need versionCallSite), devirtualizing
 // a call with a ptrauth bundle, optimization remarks (-pass-remarks is not an option here).
 
@@ -1307,9 +1308,12 @@ whole_program_devirt_run :: (use_cl := true) -> Preserved {
         summary: Summary_Index;
         summary.gv_map.allocator = temp;
         if wpd_cl.read_summary.count read_summary_yaml(wpd_cl.read_summary, *summary, tconcat("-wholeprogramdevirt-read-summary: ", wpd_cl.read_summary));
-        if wpd_cl.write_summary.count fatal("-wholeprogramdevirt-write-summary is not supported (writing summaries is not ported)");
         changed = wpd_run_module(ifx wpd_cl.summary_action == .Export then *summary else null,
                                  ifx wpd_cl.summary_action == .Import then *summary else null);
+        if wpd_cl.write_summary.count {
+            if ends_with(wpd_cl.write_summary, ".bc") fatal("-wholeprogramdevirt-write-summary: %: writing a bitcode summary is not supported (jai writes no bitcode)", wpd_cl.write_summary);
+            write_summary_yaml(wpd_cl.write_summary, *summary, tconcat("-wholeprogramdevirt-write-summary: ", wpd_cl.write_summary));
+        }
     } else {
         changed = wpd_run_module(null, null);
     }
