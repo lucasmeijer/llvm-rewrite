@@ -1285,9 +1285,13 @@ sc_remove_non_feasible_edges :: (s: *Sccp, bb: Value_Id, dtus: [] *Dtu, new_unre
     succs: [..] Value_Id; succs.allocator = temp;
     block_successors(bb, *succs);
     feasible: [..] Value_Id; feasible.allocator = temp;
+    // FeasibleSuccessors (a SmallPtrSet): the list in first-seen order plus a pooled set for membership (a linear
+    // scan per successor was quadratic in switches with thousands of destinations)
+    feasible_set := bset_acquire();
+    defer bset_release(feasible_set);
     has_non_feasible := false;
     for succs {
-        if sc_is_edge_feasible(s, bb, it) { if !block_set_contains(feasible, it) array_add(*feasible, it); }
+        if sc_is_edge_feasible(s, bb, it) { if !bset_has(feasible_set, it) { bset_add_grow(feasible_set, it); array_add(*feasible, it); } }
         else has_non_feasible = true;
     }
     if !has_non_feasible return false;
@@ -1295,10 +1299,11 @@ sc_remove_non_feasible_edges :: (s: *Sccp, bb: Value_Id, dtus: [] *Dtu, new_unre
     if o != .BR && o != .CONDBR && o != .SWITCH && o != .INDIRECTBR fatal("sccp: internal: a non-feasible edge from a terminator that is not br/switch/indirectbr");
     updates: [..] Dom_Update; updates.allocator = temp;
     if feasible.count == 0 {
-        seen: [..] Value_Id; seen.allocator = temp;
+        seen := bset_acquire();
+        defer bset_release(seen);
         for succs {
             block_remove_predecessor(it, bb);
-            if !block_set_contains(seen, it) { array_add(*seen, it); array_add(*updates, .{false, bb, it}); }
+            if !bset_has(seen, it) { bset_add_grow(seen, it); array_add(*updates, .{false, bb, it}); }
         }
         recs := inst(ti).records;
         inst(ti).records = 0;
@@ -1325,7 +1330,7 @@ sc_remove_non_feasible_edges :: (s: *Sccp, bb: Value_Id, dtus: [] *Dtu, new_unre
         p: Sw_Prof; p.w.allocator = temp;
         sw_prof_init(*p, ti);
         default_dest := sw_default(ti);
-        if !block_set_contains(feasible, default_dest) {
+        if !bset_has(feasible_set, default_dest) {
             if new_unreachable_bb.* == NONE {
                 nb := create_block(block_fn(bb), "default.unreachable", default_dest);
                 ui := new_inst(.UNREACHABLE, ir.t_void, 0);
@@ -1340,7 +1345,7 @@ sc_remove_non_feasible_edges :: (s: *Sccp, bb: Value_Id, dtus: [] *Dtu, new_unre
         k: u32 = 0;
         while k < sw_num_cases(ti) {
             succ := sw_case_dest(ti, k);
-            if block_set_contains(feasible, succ) { k += 1; continue; }
+            if bset_has(feasible_set, succ) { k += 1; continue; }
             block_remove_predecessor(succ, bb);
             array_add(*updates, .{false, bb, succ});
             sw_prof_remove_case(*p, k);

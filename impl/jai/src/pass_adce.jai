@@ -16,8 +16,8 @@ Adce :: struct {
     live: *Vstamp_Set;   // pooled (vset_acquire): a temp Table here was ~5% of ADCE
     worklist: [..] Value_Id;
     // SmallSetVector<BasicBlock*> BlocksWithDeadTerminators
-    dead_term_blocks: [..] Value_Id;
-    dead_term_set: Table(Value_Id, bool);
+    dead_term_blocks: [..] Value_Id;   // removed entries become NONE (SetVector::remove kept the order, but was a
+    dead_term_set: Table(Value_Id, s64); // linear erase per block: quadratic on switches); the set maps to the index
     // SmallPtrSet<BasicBlock*> NewLiveBlocks (only iterated through the IDF calculator, as a set)
     new_live: [..] Value_Id;
     new_live_set: Table(Value_Id, bool);
@@ -56,9 +56,9 @@ adce_new_live :: (a: *Adce, b: Value_Id) {
     array_add(*a.new_live, b);
 }
 adce_dead_term_remove :: (a: *Adce, b: Value_Id) {
-    if !table_contains(*a.dead_term_set, b) return;
-    table_remove(*a.dead_term_set, b);
-    for a.dead_term_blocks if it == b { array_ordered_remove_by_index(*a.dead_term_blocks, it_index); break; }
+    found, idx := table_remove(*a.dead_term_set, b);
+    if !found return;
+    a.dead_term_blocks[idx] = NONE;
 }
 
 adce_is_instruments_constant :: (i: Value_Id) -> bool {
@@ -161,7 +161,7 @@ adce_initialize :: (a: *Adce) {
     for b: fn_blocks(a.f) {
         if !adce_is_live(a, block(b).last) {
             if !table_contains(*a.dead_term_set, b) {
-                table_set(*a.dead_term_set, b, true);
+                table_set(*a.dead_term_set, b, a.dead_term_blocks.count);
                 array_add(*a.dead_term_blocks, b);
             }
         }
@@ -169,9 +169,9 @@ adce_initialize :: (a: *Adce) {
 }
 
 adce_mark_live_branches_from_control_dependences :: (a: *Adce) {
-    if a.dead_term_blocks.count == 0 return;
+    if a.dead_term_set.count == 0 return;
     bwdt: Table(Value_Id, bool); bwdt.allocator = temp;
-    for a.dead_term_blocks table_set(*bwdt, it, true);
+    for a.dead_term_blocks if it != NONE table_set(*bwdt, it, true);
     idf: [..] Value_Id; idf.allocator = temp;
     // ReverseIDFCalculator over the PDT; the defining blocks are a SmallPtrSet, whose iteration order only feeds
     // a priority queue keyed by (level, DFSIn).
@@ -253,6 +253,7 @@ adce_update_dead_regions :: (a: *Adce) -> bool {
     deleted: [..] Dom_Update; deleted.allocator = temp;
     succs: [..] Value_Id; succs.allocator = temp;
     for bb: a.dead_term_blocks {
+        if bb == NONE continue;
         last := block(bb).last;
         if inst_op(last) == .BR { vset_add(a.live, last); continue; }
         if !have_po { adce_compute_reverse_post_order(a); have_po = true; }
@@ -265,15 +266,15 @@ adce_update_dead_regions :: (a: *Adce) -> bool {
         }
         assert(preferred != NONE && preferred_po > 0, "Failed to find safe successor for dead branch");
         removed: [..] Value_Id; removed.allocator = temp;   // SmallPtrSet: iterated below
+        removed_set := bset_acquire();
         first := true;
         for s: succs {
             if !first || s != preferred {
                 block_remove_predecessor(s, bb);
-                found := false;
-                for removed if it == s { found = true; break; }
-                if !found array_add(*removed, s);
+                if !bset_has(removed_set, s) { bset_add_grow(removed_set, s); array_add(*removed, s); }
             } else first = false;
         }
+        bset_release(removed_set);
         adce_make_unconditional(a, bb, preferred);
         for s: removed if s != preferred array_add(*deleted, .{false, bb, s});
         changed = true;

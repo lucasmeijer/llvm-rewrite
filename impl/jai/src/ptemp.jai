@@ -143,4 +143,5 @@ ptemp_set_mark :: (m: Ptemp_Mark) {
 reset_temporary_storage :: () {
     Basic.reset_temporary_storage();
     ptemp_reset();
+    free_dropped_names();
 }

@@ -376,7 +376,7 @@ attr_key_buf: Key; // attributes
 
 // ---------------------------------------------------------------- strings
 
-intern_str :: (s: string) -> string { return copy_string(s); }
+intern_str :: (s: string) -> string { return copy_string(s,, allocator = context.default_allocator); }
 
 // Concatenation / decimal formatting into temp. tprint and a String_Builder zero a 4 KB inline buffer on every
 // call (~5000 instructions), so naming code on hot paths uses these (NOTES.md "Performance").
@@ -722,7 +722,7 @@ make_unique_name :: (tab: *Table(string, Value_Id), last: *u32, base_in: string,
         // retry with a shorter base when MaxNameSize is exceeded
         if max_size > -1 && s.count > max_size { base = slice(base, 0, base.count - (s.count - max_size)); continue; }
         if !table_contains(tab, s) {
-            s = copy_string(s);
+            s = intern_str(s);
             table_add(tab, s, v);
             return s;
         }
@@ -743,7 +743,13 @@ set_name :: (v: Value_Id, name_in: string) {
     remove_old :: (old: string, st: s32) {
         if old.count == 0 return;
         if st == -1 table_remove(*ir.m_symtab, old);
-        else if st >= 0 table_remove(*ir.symtabs[st], old);
+        else if st >= 0 {
+            table_remove(*ir.symtabs[st], old);
+            // a local name (heap, owned by the value and its symbol table entry) is freed at the next pass boundary
+            // (code may still hold the string until then, e.g. take_name)
+            name_free_list.allocator = context.default_allocator;
+            array_add(*name_free_list, old);
+        }
     }
     if name.count == 0 { remove_old(old, st); ir.v_name[v] = ""; return; }
     if st == -2 { ir.v_name[v] = intern_str(name); return; }
@@ -763,7 +769,14 @@ set_name :: (v: Value_Id, name_in: string) {
     remove_old(old, st);
     ir.v_name[v] = new_name;
 }
-NON_GLOBAL_VALUE_MAX_NAME_SIZE :: 1024;   // Function.cpp -non-global-value-max-name-size
+NON_GLOBAL_VALUE_MAX_NAME_SIZE :: 1024;
+// Names of local values that left their symbol table (renamed or erased), freed by reset_temporary_storage: they
+// used to be kept for the whole run (~100 MB of RSS on calls/n8000, where inlining names and drops millions).
+name_free_list: [..] string;
+free_dropped_names :: () {
+    for name_free_list free(it.data,, allocator = context.default_allocator);
+    name_free_list.count = 0;
+}   // Function.cpp -non-global-value-max-name-size
 
 lookup_global :: (name: string) -> Value_Id {
     found, v := table_find(*ir.m_symtab, name);

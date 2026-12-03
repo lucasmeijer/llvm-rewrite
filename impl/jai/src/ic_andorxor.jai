@@ -2075,7 +2075,7 @@ ic_remove_from_parent :: (i: Value_Id) {
     n := vname(i);
     set_name(i, "");
     inst_unlink(i);
-    ir.v_name[i] = n;
+    ir.v_name[i] = intern_str(n);   // (set_name drops and later frees the old string)
 }
 
 // matchBSwapOrBitReverse
