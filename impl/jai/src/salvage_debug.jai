@@ -438,11 +438,18 @@ salvage_handle_ssa_value_operands :: (cur_loc_ops_in: u64, ops: *[..] u64, addit
     array_add(additional, op(i, 1));
 }
 
+// dyn_cast<ConstantInt>: also a vector splat when -use-constant-int-for-{fixed-length,scalable}-splat makes it one
+// (a fixed-length vector C_INT only exists with that flag; scalable int splats are always C_INT here)
+salvage_is_constant_int :: (c: Value_Id) -> bool {
+    if vkind(c) != .C_INT return false;
+    return type_kind(vtype(c)) != .SVECTOR || opts.use_constant_int_for_scalable_splat;
+}
+
 // getSalvageOpsForBinOp
 salvage_ops_for_binop :: (bi: Value_Id, cur_loc_ops: u64, ops: *[..] u64, additional: *[..] Value_Id) -> Value_Id {
     c := op(bi, 1);
-    is_ci := is_scalar_const_int(c);
-    if is_ci && type_bits(vtype(c)) > 64 return NONE;
+    is_ci := salvage_is_constant_int(c);
+    if is_ci && type_bits(scalar_type(vtype(c))) > 64 return NONE;
     o := inst_op(bi);
     if is_ci {
         val := cast,no_check(u64) const_int_sext(c);
@@ -474,8 +481,8 @@ dwarf_op_for_icmp_pred :: (p: u8) -> u64 {
 // getSalvageOpsForIcmpOp
 salvage_ops_for_icmp :: (ic: Value_Id, cur_loc_ops: u64, ops: *[..] u64, additional: *[..] Value_Id) -> Value_Id {
     c := op(ic, 1);
-    is_ci := is_scalar_const_int(c);
-    if is_ci && type_bits(vtype(c)) > 64 return NONE;
+    is_ci := salvage_is_constant_int(c);
+    if is_ci && type_bits(scalar_type(vtype(c))) > 64 return NONE;
     if is_ci {
         array_add(ops, cast(u64) ifx icmp_is_signed(inst_pred(ic)) then DW_OP_CONSTS else DW_OP_CONSTU);
         array_add(ops, cast,no_check(u64) const_int_sext(c));

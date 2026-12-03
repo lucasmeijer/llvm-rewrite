@@ -298,7 +298,8 @@ h2s_manifest :: (i: u32) -> bool {
         repl := alloca;
         if vtype(alloca) != vtype(a.cb) {
             c := create_cast(.ADDRSPACECAST, alloca, vtype(a.cb));
-            insert_before_named(c, a.cb, "malloc_cast");
+            insert_at_position(c, inst_block(a.cb), a.cb, false);   // InsertPosition AI.CB->getIterator(): adopts CB's records
+            set_name(c, "malloc_cast");
             repl = c;
         }
         init := get_initial_value_of_allocation(a.cb, ir.t_i8);
