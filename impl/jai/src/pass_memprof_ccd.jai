@@ -1835,6 +1835,11 @@ ccd_update_allocation_call :: (c: Ccd_Call, at: u8) {
     s := mpi_alloc_type_string(at);
     mpi_remove_any_existing_ambiguous_attribute(c.call);
     mpi_add_memprof_attr(c.call, s);
+    if remarks_passed_enabled("memprof-context-disambiguation") {
+        r := rem_at_inst(.PASSED, "memprof-context-disambiguation", "MemprofAttribute", c.call);
+        rem_add(*r, tprint("% in clone % marked with memprof allocation attribute %", rem_value_nv(c.call), rem_value_name(inst_fn(c.call)), s));
+        rem_emit(*r);
+    }
 }
 // ModuleCallsiteContextGraph::getAllocationCallType
 ccd_get_allocation_call_type :: (c: Ccd_Call) -> u8 {
@@ -1849,6 +1854,11 @@ ccd_update_call :: (c: Ccd_Call, callee: Ccd_Func_Info) {
     cur := ccd_get_callee_func(c.call);
     if cur == NONE fatal("memprof-context-disambiguation: updating a call without a known callee (LLVM dereferences null)");
     if callee.clone_no > 0 call_set_called_function(c.call, callee.func);
+    if remarks_passed_enabled("memprof-context-disambiguation") {
+        r := rem_at_inst(.PASSED, "memprof-context-disambiguation", "MemprofCall", c.call);
+        rem_add(*r, tprint("% in clone % assigned to call function clone %", rem_value_nv(c.call), rem_value_name(inst_fn(c.call)), rem_value_name(callee.func)));
+        rem_emit(*r);
+    }
 }
 
 // cloneFunctionForCallsite
@@ -1863,6 +1873,11 @@ ccd_clone_function_for_callsite :: (f: Ccd_Func_Info, calls: [] Ccd_Call, clone_
         ni := vmap_lookup(*vm, it.call);
         if ni == NONE fatal("internal: memprof-context-disambiguation: a call missing from CloneFunction's value map");
         table_set(*cm, ccd_call_key(it), .{ni, clone_no});
+    }
+    if remarks_passed_enabled("memprof-context-disambiguation") {
+        r := rem_at_fn(.PASSED, "memprof-context-disambiguation", "MemprofClone", f.func);
+        rem_add(*r, tprint("created clone %", rem_value_name(nf)));
+        rem_emit(*r);
     }
     return .{nf, clone_no}, cm;
 }

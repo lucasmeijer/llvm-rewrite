@@ -439,7 +439,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"pgo-instr-use", .["pgo-instrumentation", "misexpect"], 0, .[]},
     .{"pgo-memop-opt", .["pgo-memop-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"memprof-use", .["memprof", "memory-profile-info"], 0, .[]},
-    .{"memprof-context-disambiguation", .["memprof-context-disambiguation"], 0, .[]},
+    .{"memprof-context-disambiguation", .["memprof-context-disambiguation"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"alloc-token", .["alloc-token"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"hwasan", .["hwasan"], 0, .[]},
     .{"ctx-instr-lower", .["ctx-instr-lower"], 0, .[]},
