@@ -401,7 +401,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"lower-expect", .["misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-distribute", .["loop-distribute"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-deletion", .["loop-delete"], 0, .[]},
-    .{"loop-interchange", .["loop-interchange"], 0, .[]},
+    .{"loop-interchange", .["loop-interchange"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"loop-fusion", .["loop-fusion"], 0, .[]},
     .{"loop-flatten", .["loop-flatten"], 0, .[]},
     .{"loop-versioning-licm", .["loop-versioning-licm"], 0, .[]},

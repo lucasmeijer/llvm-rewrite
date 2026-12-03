@@ -95,7 +95,10 @@ li_populate_dependency_matrix :: (c: *Li_Ctx, dep_matrix: *[..] Li_Dep_Row, leve
         }
     }
     n := mem_instr.count;
-    if li_cl.max_mem_instr_ratio * num_insts < n * n return false;
+    if li_cl.max_mem_instr_ratio * num_insts < n * n {
+        li_missed(c, l, "UnsupportedLoop", "Number of loads/stores exceeded, the supported maximum can be increased with option -loop-interchange-max-mem-instr-ratio.");
+        return false;
+    }
     seen: Table(string, s64); seen.allocator = temp;
     for ii: 0..n - 1 {
         for jj: ii..n - 1 {
@@ -119,7 +122,10 @@ li_populate_dependency_matrix :: (c: *Li_Ctx, dep_matrix: *[..] Li_Dep_Row, leve
             while dep.count != level array_add(*dep, #char "I");
             all_star := true;
             for dep if it != #char "*" { all_star = false; break; }
-            if all_star return false;
+            if all_star {
+                li_missed(c, l, "Dependence", "All loops have dependencies in all directions.");
+                return false;
+            }
             is_known_forward := true;
             if inst_block(src) != inst_block(dst) is_known_forward = false;
             else if d.src != src is_known_forward = false;
@@ -314,11 +320,17 @@ li_find_inner_reduction_phi :: (c: *Li_Ctx, l: Loop_Id, v: Value_Id, no_wrap: *[
 // isInnerReduction
 li_is_inner_reduction :: (c: *Li_Ctx, lg: *Li_Legality, l: Loop_Id, phi: Value_Id) -> bool {
     li := c.li;
-    if !li_is_innermost(li, l) return false;
+    if !li_is_innermost(li, l) {
+        li_missed(c, l, "UnsupportedInnerReduction", "Only supported when the loop is the innermost.");
+        return false;
+    }
     if phi_num_incoming(phi) != 2 return false;
     init := phi_incoming_value_for_block(phi, li_loop_preheader(li, l));
     next := phi_incoming_value_for_block(phi, li_loop_latch(li, l));
-    if !is_const(init) return false;
+    if !is_const(init) {
+        li_missed(c, l, "UnsupportedInnerReduction", "Only supported for the reduction with a constant initial value.");
+        return false;
+    }
     if is_inst(next) && !li_contains(li, l, inst_block(next)) return false;
     if !has_one_user(phi) return false;
     if !li_check_reduction_kind(c, l, phi, *lg.has_no_wrap_reductions, *lg.has_no_inf_insts) return false;
@@ -335,7 +347,10 @@ li_is_inner_reduction :: (c: *Li_Ctx, lg: *Li_Legality, l: Loop_Id, phi: Value_I
         } else return false;
     }
     if lcssa == NONE return false;
-    if !has_one_user(lcssa) return false;
+    if !has_one_user(lcssa) {
+        li_missed(c, l, "UnsupportedInnerReduction", "Only supported when the reduction is used once in the outer loop.");
+        return false;
+    }
     st := unique_undroppable_user(lcssa);
     if st == NONE || !is_inst(st) || inst_op(st) != .STORE || inst_block(st) != exit_block return false;
     mem_ref := op(st, 1);
@@ -351,7 +366,10 @@ li_is_inner_reduction :: (c: *Li_Ctx, lg: *Li_Legality, l: Loop_Id, phi: Value_I
             else if inst_op(mem_ref) == .INVOKE fatal("loop-interchange: reduction2Memory with an invoke memory reference is not supported");
             else dom = dt_dominates(c.dt, def_bb, use_bb);
         }
-        if !dom return false;
+        if !dom {
+            li_missed(c, l, "UnsupportedInnerReduction", "Only supported when memory reference dominate the inner loop.");
+            return false;
+        }
     }
     r: Li_Inner_Reduction;
     r.reduction = phi; r.init = init; r.next = next; r.lcssa_phi = lcssa; r.lcssa_store = st; r.mem_ref = mem_ref; r.elem_ty = elem_ty;
@@ -392,16 +410,25 @@ li_check_inductions_and_reductions :: (c: *Li_Ctx, lg: *Li_Legality, outer: Loop
                     value_users(phi, *users);
                     for users if it != inner_red { ok = false; break; }
                 }
-                if !ok return false;
+                if !ok {
+                    li_missed(c, outer, "UnsupportedPHIOuter", "Only outer loops with induction or reduction PHI nodes can be interchanged currently.");
+                    return false;
+                }
                 if !contains_value(lg.outer_inner_reductions, phi) array_add(*lg.outer_inner_reductions, phi);
                 if !contains_value(lg.outer_inner_reductions, inner_red) array_add(*lg.outer_inner_reductions, inner_red);
             } else {
                 if contains_value(lg.outer_inner_reductions, phi) {
                 } else if li_cl.reduction_to_mem && li_is_inner_reduction(c, lg, cur, phi) {
-                } else return false;
+                } else {
+                    li_missed(c, cur, "UnsupportedPHIInner", "Only inner loops with induction or reduction PHI nodes can be interchanged currently.");
+                    return false;
+                }
             }
         }
-        if lg.inner_reductions.count > 1 return false;
+        if lg.inner_reductions.count > 1 {
+            li_missed(c, cur, "UnsupportedInnerReduction", "Only supports at most one reduction.");
+            return false;
+        }
         cur = child(li, cur);
     }
     return lg.inner_loop_inductions.count != 0;
@@ -413,14 +440,23 @@ li_current_limitations :: (c: *Li_Ctx, lg: *Li_Legality) -> bool {
     inner_latch := li_loop_latch(li, lg.inner);
     outer_latch := li_loop_latch(li, lg.outer);
     if li_exiting_block(li, lg.inner) != inner_latch || li_exiting_block(li, lg.outer) != outer_latch ||
-       inst_op(block_terminator(inner_latch)) != .CONDBR || inst_op(block_terminator(outer_latch)) != .CONDBR return true;
-    if !li_is_loop_structure_understood(c, lg) return true;
+       inst_op(block_terminator(inner_latch)) != .CONDBR || inst_op(block_terminator(outer_latch)) != .CONDBR {
+        li_missed(c, lg.outer, "ExitingNotLatch", "Loops where the latch is not the exiting block cannot be interchange currently.");
+        return true;
+    }
+    if !li_is_loop_structure_understood(c, lg) {
+        li_missed(c, lg.inner, "UnsupportedStructureInner", "Inner loop structure not understood currently.");
+        return true;
+    }
     preds: [..] Value_Id; preds.allocator = temp;
     for l: Loop_Id.[lg.outer, lg.inner] {
         block_predecessors(li_header(li, l), *preds);
         for p: preds {
             if li_contains(li, l, p) continue;
-            if inst_op(block_terminator(p)) == .INDIRECTBR return true;
+            if inst_op(block_terminator(p)) == .INDIRECTBR {
+                li_missed(c, l, "IndirectBranchPreheader", "Indirect branch found in the loop predecessor.");
+                return true;
+            }
         }
     }
     succs: [..] Value_Id; succs.allocator = temp;
@@ -493,32 +529,58 @@ li_are_inner_loop_latch_phis_supported :: (c: *Li_Ctx, inner: Loop_Id) -> bool {
 // canInterchangeLoops
 li_can_interchange_loops :: (c: *Li_Ctx, lg: *Li_Legality, inner_id: s64, outer_id: s64, dep_matrix: [] Li_Dep_Row) -> bool {
     li := c.li;
-    if !li_is_legal_to_interchange(dep_matrix, inner_id, outer_id) return false;
+    if !li_is_legal_to_interchange(dep_matrix, inner_id, outer_id) {
+        li_missed(c, lg.inner, "Dependence", "Cannot interchange loops due to dependences.");
+        return false;
+    }
     for b: li_blocks(li, lg.outer) for i: block_insts(b) {
         o := inst_op(i);
         if o == .LOAD || o == .STORE || is_pseudo_probe(i) continue;
         if !may_have_side_effects(i) && !may_read_from_memory(i) continue;
+        if remarks_missed_enabled("loop-interchange") {
+            r := rem_at_loc(.MISSED, "loop-interchange", "UnsafeInst", get_metadata(i, MDK_DBG), inst_block(i));
+            rem_add(*r, "Cannot interchange loops due to instruction that is potentially unsafe to interchange.");
+            rem_emit(*r);
+        }
         return false;
     }
     if !li_check_inductions_and_reductions(c, lg, lg.outer) return false;
-    if !li_are_inner_loop_latch_phis_supported(c, lg.inner) return false;
+    if !li_are_inner_loop_latch_phis_supported(c, lg.inner) {
+        li_missed(c, lg.inner, "UnsupportedInnerLatchPHI", "Cannot interchange loops because unsupported PHI nodes found in inner loop latch.");
+        return false;
+    }
     if li_current_limitations(c, lg) return false;
-    if !li_tightly_nested(c, lg, lg.outer, lg.inner) return false;
+    if !li_tightly_nested(c, lg, lg.outer, lg.inner) {
+        li_missed(c, lg.inner, "NotTightlyNested", "Cannot interchange loops because they are not tightly nested.");
+        return false;
+    }
     lcssa_reduction: Value_Id = NONE;
     if lg.inner_reductions.count == 1 lcssa_reduction = lg.inner_reductions[0].lcssa_phi;
-    if !li_are_inner_loop_exit_phis_supported(c, lg.outer, lg.inner, lg.outer_inner_reductions, lcssa_reduction) return false;
-    if !li_are_outer_loop_exit_phis_supported(c, lg.outer) return false;
+    if !li_are_inner_loop_exit_phis_supported(c, lg.outer, lg.inner, lg.outer_inner_reductions, lcssa_reduction) {
+        li_missed(c, lg.inner, "UnsupportedExitPHI", "Found unsupported PHI node in loop exit.");
+        return false;
+    }
+    if !li_are_outer_loop_exit_phis_supported(c, lg.outer) {
+        li_missed(c, lg.outer, "UnsupportedExitPHI", "Found unsupported PHI node in loop exit.");
+        return false;
+    }
     outer_latch := li_loop_latch(li, lg.outer);
     for phi: block_insts(outer_latch) {
         if inst_op(phi) != .PHI break;
-        if phi_num_incoming(phi) != 1 return false;
+        if phi_num_incoming(phi) != 1 {
+            li_missed(c, lg.outer, "UnsupportedLatchPHI", "Only outer loop latch PHI nodes with one incoming value are supported.");
+            return false;
+        }
     }
     if li_exit_block(li, lg.inner) != outer_latch {
         users: [..] Value_Id; users.allocator = temp;
         for phi: block_insts(outer_latch) {
             if inst_op(phi) != .PHI break;
             value_users(phi, *users);
-            for users if !(is_inst(it) && inst_op(it) == .PHI) return false;
+            for users if !(is_inst(it) && inst_op(it) == .PHI) {
+                li_missed(c, lg.outer, "UnsupportedLatchPHI", "Cannot interchange loops because an outer loop latch PHI node has a non-PHI user.");
+                return false;
+            }
         }
     }
     return true;
@@ -600,6 +662,8 @@ li_is_profitable :: (c: *Li_Ctx, inner: Loop_Id, outer: Loop_Id, inner_id: s64, 
         }
         if should >= 0 break;
     }
+    if should < 0 li_missed(c, inner, "InterchangeNotProfitable", "Insufficient information to calculate the cost of loop for interchange.");
+    else if should == 0 li_missed(c, inner, "InterchangeNotProfitable", "Interchanging loops is not considered to improve cache locality nor vectorization.");
     return should == 1;
 }
 
@@ -920,6 +984,11 @@ li_process_loop :: (c: *Li_Ctx, loops: *[..] Loop_Id, inner_id: s64, outer_id: s
     lg.has_no_wrap_reductions.allocator = temp; lg.has_no_inf_insts.allocator = temp; lg.inner_reductions.allocator = temp;
     if !li_can_interchange_loops(c, *lg, inner_id, outer_id, dep_matrix.*) return false;
     if !li_is_profitable(c, inner, outer, inner_id, outer_id, dep_matrix.*) return false;
+    if remarks_passed_enabled("loop-interchange") {
+        r := rem_at_loc(.PASSED, "loop-interchange", "Interchanged", li_start_loc(c.li, inner), li_header(c.li, inner));
+        rem_add(*r, "Loop interchanged with enclosing loop.");
+        rem_emit(*r);
+    }
     li_transform(c, *lg);
     form_lcssa_recursively(c.li, outer, c.dt);
     t := loops.*[outer_id]; loops.*[outer_id] = loops.*[inner_id]; loops.*[inner_id] = t;
@@ -956,10 +1025,24 @@ li_process_loop_list :: (c: *Li_Ctx, loops: *[..] Loop_Id) -> bool {
 loop_interchange_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Updater) -> Preserved {
     li := lar.li;
     loops := loop_nest_loops_bfs(li, l);
+    remark_pin_fresh_ore_bfi(lar.fn);   // OptimizationRemarkEmitter ORE(&F)
+    defer remark_unpin(lar.fn);
     // hasSupportedLoopDepth
-    if loops.count < li_cl.min_loop_nest_depth || loops.count > li_cl.max_loop_nest_depth return PRESERVE_ALL;
+    if loops.count < li_cl.min_loop_nest_depth || loops.count > li_cl.max_loop_nest_depth {
+        if remarks_missed_enabled("loop-interchange") {
+            r := rem_at_loc(.MISSED, "loop-interchange", "UnsupportedLoopNestDepth", li_start_loc(li, loops[0]), li_header(li, loops[0]));
+            rem_add(*r, tprint("Unsupported depth of loop nest, the supported range is [%, %].\n", li_cl.min_loop_nest_depth, li_cl.max_loop_nest_depth));
+            rem_emit(*r);
+        }
+        return PRESERVE_ALL;
+    }
     se = lar.se;
     if !li_is_computable_loop_nest(li, loops) return PRESERVE_ALL;
+    if remarks_analysis_enabled("loop-interchange") {
+        r := rem_at_loc(.ANALYSIS, "loop-interchange", "Dependence", li_start_loc(li, l), li_header(li, l));
+        rem_add(*r, "Computed dependence info, invoking the transform.");
+        rem_emit(*r);
+    }
     c: Li_Ctx;
     c.li = li; c.dt = lar.dt; c.f = lar.fn;
     c.di = da_new(lar.fn, li);
@@ -969,4 +1052,12 @@ loop_interchange_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u
     u.loop_nest_changed = true;
     // U.markLoopNestChanged(true): the LoopNest is rebuilt for the next loop-nest pass (none follows in the pipelines)
     return loop_pass_preserved();
+}
+
+// ORE->emit(OptimizationRemarkMissed(DEBUG_TYPE, Name, L->getStartLoc(), L->getHeader()) << Msg)
+li_missed :: (c: *Li_Ctx, l: Loop_Id, name: string, msg: string) {
+    if !remarks_missed_enabled("loop-interchange") return;
+    r := rem_at_loc(.MISSED, "loop-interchange", name, li_start_loc(c.li, l), li_header(c.li, l));
+    rem_add(*r, msg);
+    rem_emit(*r);
 }
