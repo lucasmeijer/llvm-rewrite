@@ -81,21 +81,23 @@ ia_replace_bin_op_shuffles :: (bin_op_shuffles: [] Value_Id, shuffles: *[..] Val
     for svi: bin_op_shuffles {
         bi := op(svi, 0);
         mask := shuf_mask(svi);
-        b: Irb; irb_set_before(*b, svi);
+        // new ShuffleVectorInst(.., SVI->getName(), insertPos) / CreateWithCopiedFlags(.., insertPos): plain
+        // insertions at SVI's iterator (they adopt its records) without a debug location
         name := vname(svi);
+        put :: (i: Value_Id, at: Value_Id, n: string) { insert_at_position(i, inst_block(at), at, false); if n.count set_name(i, n); }
         new_svi1 := new_inst(.SHUFFLEVECTOR, type_vector(cast(u64) mask.count, type_elem(vtype(op(bi, 0))), false), 2);
         set_op(new_svi1, 0, op(bi, 0)); set_op(new_svi1, 1, const_poison(vtype(op(bi, 0))));
         ia_set_mask(new_svi1, mask);
-        irb_insert(*b, new_svi1, name);
+        put(new_svi1, svi, name);
         new_svi2 := new_inst(.SHUFFLEVECTOR, type_vector(cast(u64) mask.count, type_elem(vtype(op(bi, 1))), false), 2);
         set_op(new_svi2, 0, op(bi, 1)); set_op(new_svi2, 1, const_poison(vtype(op(bi, 1))));
         ia_set_mask(new_svi2, mask);
-        irb_insert(*b, new_svi2, name);
+        put(new_svi2, svi, name);
         // BinaryOperator::CreateWithCopiedFlags(Opc, V1, V2, BI, Name, InsertPt)
         new_bi := new_inst(inst_op(bi), vtype(new_svi1), 2);
         set_op(new_bi, 0, new_svi1); set_op(new_bi, 1, new_svi2);
         inst(new_bi).flags = inst(bi).flags;
-        irb_insert(*b, new_bi, vname(bi));
+        put(new_bi, svi, vname(bi));
         rauw_with_metadata(svi, new_bi);
         recursively_delete_trivially_dead_value(svi);
         if op(new_svi1, 0) == load array_add(shuffles, new_svi1);
