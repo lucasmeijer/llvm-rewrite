@@ -202,7 +202,7 @@ lib/Transforms/Scalar/TailRecursionElimination.cpp 0.95  # no optimization remar
 # -O2 pipeline passes that are early exits or partial (jai_scalar_misc)
 lib/Transforms/IPO/OpenMPOpt.cpp 0.97  # all but the remark-only code (printICVs, printKernels, analysisGlobalization)
 lib/Frontend/OpenMP/OMPIRBuilder.cpp 0.05  # initializeTypes (lazy), addAttributes, getOrCreateRuntimeFunction, getOrCreateSrcLocStr / Ident, read*BoundsForKernel, createParallel (host), createMaster, createBarrier, finalize
-lib/Transforms/IPO/MemProfContextDisambiguation.cpp 0.01  # MemProfRemoveInfo only
+lib/Transforms/IPO/MemProfContextDisambiguation.cpp 0.7  # regular LTO graph + cloning (pass_memprof_ccd.jai), MemProfRemoveInfo; not the ThinLTO index graph, applyImport, ICP, dot export
 lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.85  # manual: -force-attribute / -force-remove-attribute (pass_misc_module.jai, renamed; heuristic 0.00); no -forceattrs-csv-path
 lib/Transforms/Utils/InjectTLIMappings.cpp 0.95  # audit 2026-12: full port incl. vector-library tables (vfabi.jai) (heuristic 1.00)
 lib/Transforms/IPO/Annotation2Metadata.cpp 0.2  # allowExtraAnalysis is always false (no remark support)

@@ -1966,6 +1966,17 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   sweep `function(memprof),memprof-module` 10776/10783 identical (0 differs; loud: scalable masked accesses,
   `kcfi` module flag = setKCFIType/xxHash64 not ported), `--with-test-flags` 0 differs, tests/perf/compile 4/4.
   Both passes are RequiredPassInfoMixin (they run on optnone functions); so is add-discriminators.
+- `memprof-context-disambiguation` (`pass_memprof_ccd.jai`, MemProfContextDisambiguation.cpp, the regular LTO / IR
+  path; /root/jai_instr_rest_r): complete, 5/5 imported tests + 25 tests in tests/pass/memprof-context-disambiguation
+  (LLVM's REQUIRES-asserts tests with their -stats / -debug / remarks / dot flags dropped, every flag set of their
+  RUN lines). The `-memprof-dump-ccg` graph dumps match LLVM's (addresses normalized) on all LLVM tests under ten
+  flag combinations; only the attribute group numbers of the printed calls differ (`inst_to_string` numbers them
+  per function). Context id sets are `Dm32` (bucket-exact DenseSet<uint32_t>, ir_similarity.jai): ties are broken by
+  `*ContextIds.begin()`. Loud: -memprof-import-summary (ThinLTO backend, applyImport, ICP), the dot export,
+  LLVM's null-dereference paths. Remarks are not emitted. Sweeps with `-supports-hot-cold-new`: plain 10968
+  identical, `--with-test-flags` 13788 identical (20 loud: unsupported flags of other passes), the memprof /
+  PGOProfile / Inline / tests/pass files 356 identical; 0 differs. Trap: `cast(u64) x << 32` on a u32 shifts the u32
+  (parenthesize the cast), as in the gcov note below.
 - `module_utils.jai`: ModuleUtils.cpp (append_to_global_ctors/dtors, append_to_used / append_to_compiler_used,
   create_sanitizer_ctor_and_init_functions, declare_sanitizer_init_function), fn_create_with_default_attr,
   module_get_or_insert_global, mu_split_block_and_insert_if_then (no DTU). New globals use the DataLayout's

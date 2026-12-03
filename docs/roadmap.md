@@ -359,7 +359,7 @@ copy under the test directory's `Inputs/` by a path relative to the repository (
 
 ### L1.extra.memprof — Heap profiling instrumentation (memprof) and MemProfContextDisambiguation
 - deps: L2.inline
-- exit: tests/imported/llvm/Instrumentation/HeapProfiler/*::roundtrip, tests/imported/llvm/Instrumentation/HeapProfiler/*::opt, tests/imported/llvm/Transforms/MemProfContextDisambiguation/*::roundtrip, tests/imported/llvm/Transforms/MemProfContextDisambiguation/*::opt
+- exit: tests/imported/llvm/Instrumentation/HeapProfiler/*::roundtrip, tests/imported/llvm/Instrumentation/HeapProfiler/*::opt, tests/imported/llvm/Transforms/MemProfContextDisambiguation/*::roundtrip, tests/imported/llvm/Transforms/MemProfContextDisambiguation/*::opt, tests/pass/memprof-context-disambiguation/*::roundtrip, tests/pass/memprof-context-disambiguation/*::opt
 
 ### L1.extra.sample-profile — SampleProfile loader (profiles copied to `Inputs/`), AddDiscriminators
 - deps: L1.analysis.bfi, L2.inline

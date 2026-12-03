@@ -51,3 +51,30 @@ llvm/lib/Transforms/Instrumentation/, llvm/lib/Transforms/Utils/ProfileVerify.cp
 - BranchProbability's denominator is always 2^31, so the injected weights are numerator / gcd(numerators).
 - `LLVMContext::emitError` under opt: the message is printed as `error: <msg>` and opt continues; after the pass
   pipeline NewPMDriver checks `HasErrors` and exits 1 without writing the output.
+
+## MemProfContextDisambiguation (memprof-context-disambiguation)
+
+Verified by porting MemProfContextDisambiguation.cpp (impl/jai/src/pass_memprof_ccd.jai) and comparing the
+`-memprof-dump-ccg` graph dumps (stderr, addresses normalized) with LLVM's on every test in
+llvm/test/Transforms/MemProfContextDisambiguation under ten flag combinations.
+
+- Without `-supports-hot-cold-new` the pass does nothing (not even the metadata stripping); with
+  `-memprof-import-summary` it runs the ThinLTO backend (applyImport) instead of building a graph.
+- The output depends on hash-table iteration orders that are deterministic: context id sets are
+  `DenseSet<uint32_t>` and identifyClones / mergeNodeCalleeClones break sort ties with `*ContextIds.begin()` (the
+  first id in bucket order, hash `id * 37`); duplicated context ids (updateStackNodes) are numbered while walking
+  `DenseMap<uint64_t, ...> StackIdToMatchingCalls` (hash `(unsigned)(StackId * 37ULL)`) and each id set in bucket
+  order; ImportantContextIdInfo (`DenseMap<uint32_t, ...>`) is walked by fixupImportantContexts. LLVM 23's
+  DenseMap has no tombstones (Knuth Algorithm R erase); `remove_if` (used by set_intersect and by set_subtract when
+  the left set is smaller) rehashes into `max(64, NumBuckets)` buckets afterwards, `reserve(n)` grows to at least
+  64 buckets, while `DenseSet({x})` starts with exactly 4. Pointer-keyed maps in the pass are only used for
+  membership or in order-independent cleanups.
+- assignFunctions records the "unassigned call clones" with `if (++I == 1 || NodeCallClones.contains(I))`: the
+  key is the function clone's index plus one, not its clone number (faithfully reproduced; it only matters with
+  three or more function clones).
+- Only `CallInst` tail calls (`tail` / `musttail`) are searched for missing frames (findProfiledCalleeThroughTailCalls,
+  depth `-memprof-tail-call-search-depth`, default 5); an alias callee is looked through.
+- Function clones are `CloneFunction` copies appended to the module, renamed `<name>.memprof.<N>`; a cloned
+  DISubprogram gets the new linkageName (and a uniqued copy of its declaration with it).
+- `-memprof-dump-ccg` and `-memprof-export-to-dot` print heap addresses (`Node 0x...`, dot node ids), so neither
+  output can be compared byte for byte.
