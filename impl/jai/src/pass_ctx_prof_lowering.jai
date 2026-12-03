@@ -106,6 +106,12 @@ md_const_int_op_value :: (m: Md_Id, k: u32) -> Value_Id {
     return ir.mds[o].value;
 }
 
+ctx_remark :: (kind: Remark_Kind, name: string, f: Value_Id, msg: string) {
+    if !remarks_kind_enabled(kind, "ctx-instr-lower") return;
+    r := rem_at_fn(kind, "ctx-instr-lower", name, f);
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
 // CtxInstrumentationLowerer::lowerFunction
 ctx_lower_function :: (l: *Ctx_Lowerer, f: Value_Id) -> bool {
     if is_declaration(f) return false;
@@ -114,6 +120,8 @@ ctx_lower_function :: (l: *Ctx_Lowerer, f: Value_Id) -> bool {
         if table_contains(*l.root_set, f) ctx_emit_unsupported_root_error(f, "it does not return");
         return true;
     }
+    remark_pin_ore_bfi(f);   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(F)
+    defer remark_unpin(f);
     guid: Value_Id = NONE;
     num_counters, num_callsites := ctx_num_counters_and_callsites(f);
     cur_ctx: Value_Id = NONE;
@@ -140,8 +148,10 @@ ctx_lower_function :: (l: *Ctx_Lowerer, f: Value_Id) -> bool {
             ifx has_musttail then l.cannot_be_root_initializer else const_null_value(l.function_data_ty), "", NONE, 0, dl.globals_as);
         if table_contains(*l.root_set, f) {
             cur_ctx = irb_call(*b, l.start_ctx, .[root_function_data, guid, const_int(ir.t_i32, num_counters), const_int(ir.t_i32, num_callsites)]);
+            ctx_remark(.PASSED, "Entrypoint", f, "");
         } else {
             cur_ctx = irb_call(*b, l.get_ctx, .[root_function_data, f, guid, const_int(ir.t_i32, num_counters), const_int(ir.t_i32, num_callsites)]);
+            ctx_remark(.PASSED, "RegularFunction", f, "");
         }
         ctx_as_int := irb_cast(*b, .PTRTOINT, cur_ctx, ir.t_i64);
         if num_callsites > 0 {
@@ -153,7 +163,10 @@ ctx_lower_function :: (l: *Ctx_Lowerer, f: Value_Id) -> bool {
         erase_inst(i);
         break;
     }
-    if cur_ctx == NONE return false;
+    if cur_ctx == NONE {
+        ctx_remark(.MISSED, "Skip", f, "Function doesn't have instrumentation, skipping");
+        return false;
+    }
 
     released := false;
     for bb: fn_blocks(f) for :early_inc i: block_insts(bb) {

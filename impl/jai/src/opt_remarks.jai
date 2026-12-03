@@ -442,7 +442,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"memprof-context-disambiguation", .["memprof-context-disambiguation"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"alloc-token", .["alloc-token"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"hwasan", .["hwasan"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"ctx-instr-lower", .["ctx-instr-lower"], 0, .[]},
+    .{"ctx-instr-lower", .["ctx-instr-lower"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"kernel-info", .["kernel-info"], 0, .[]},
     .{"atomic-expand", .["atomic-expand"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"stack-protector", .["stack-protector"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
