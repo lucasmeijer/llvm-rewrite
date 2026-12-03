@@ -1,5 +1,7 @@
 ; @origin: llvm/test/Transforms/WholeProgramDevirt/branch-funnel.ll (llvmorg-23.1.5)
 ; @opt: -passes=wholeprogramdevirt -whole-program-visibility
+; @opt-files: -passes=wholeprogramdevirt -whole-program-visibility -wholeprogramdevirt-summary-action=export -wholeprogramdevirt-read-summary=tests/imported/llvm/Transforms/WholeProgramDevirt/Inputs/export.yaml -wholeprogramdevirt-write-summary=lit-tmp
+; @opt-files: '-passes=wholeprogramdevirt,default<O3>' -whole-program-visibility -wholeprogramdevirt-summary-action=export -wholeprogramdevirt-read-summary=tests/imported/llvm/Transforms/WholeProgramDevirt/Inputs/export.yaml -wholeprogramdevirt-write-summary=lit-tmp
 ; RUN: opt -S -passes=wholeprogramdevirt -whole-program-visibility %s | FileCheck --check-prefixes=CHECK,RETP %s
 ; RUN: sed -e 's,+retpoline,-retpoline,g' %s | opt -S -passes=wholeprogramdevirt -whole-program-visibility | FileCheck --check-prefixes=CHECK,NORETP %s
 

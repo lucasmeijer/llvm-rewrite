@@ -1,6 +1,6 @@
 # Skipped while importing llvm/test/Transforms/WholeProgramDevirt (llvmorg-23.1.5)
 
-44 of 55 files imported. Regenerate with `./harness/run import-llvm Transforms/WholeProgramDevirt`.
+44 of 55 files imported. Regenerate with `./harness/run import-llvm 'Transforms/WholeProgramDevirt'`.
 
 - `devirt-bad-index.ll`: no RUN lines
 - `devirt-single-impl2-index.ll`: no RUN lines

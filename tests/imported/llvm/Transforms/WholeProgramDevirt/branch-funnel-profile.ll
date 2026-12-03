@@ -1,5 +1,7 @@
 ; @origin: llvm/test/Transforms/WholeProgramDevirt/branch-funnel-profile.ll (llvmorg-23.1.5)
 ; @opt: -passes=wholeprogramdevirt -whole-program-visibility
+; @opt-files: -passes=wholeprogramdevirt -whole-program-visibility -wholeprogramdevirt-summary-action=export -wholeprogramdevirt-read-summary=tests/imported/llvm/Transforms/WholeProgramDevirt/Inputs/export.yaml -wholeprogramdevirt-write-summary=lit-tmp
+; @opt-files: '-passes=wholeprogramdevirt,default<O3>' -whole-program-visibility -wholeprogramdevirt-summary-action=export -wholeprogramdevirt-read-summary=tests/imported/llvm/Transforms/WholeProgramDevirt/Inputs/export.yaml -wholeprogramdevirt-write-summary=lit-tmp
 ; A variant of branch-funnel.ll where we just check that the funnels' entry counts
 ; are correctly set.
 ;
