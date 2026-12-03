@@ -1,0 +1,301 @@
+# Skipped while importing llvm/test/LTO/X86 (llvmorg-23.1.5)
+
+9 of 82 files imported. Regenerate with `./harness/run import-llvm 'LTO/X86'`.
+
+- `codemodel-3.ll`: no RUN lines
+- `largedatathreshold.ll`: no RUN lines
+- `list-dependent-libraries.ll`: no RUN lines
+- `list-symbols.ll`: no RUN lines
+- `opaque-pointers.ll`: no RUN lines
+- `remangle_intrinsics.ll`: no RUN lines
+- `remangle_intrinsics_tbaa.ll`: no RUN lines
+- `start-lib1.ll`: no RUN lines
+- `start-lib2.ll`: no RUN lines
+- `strip-debug-info-bar.ll`: no RUN lines
+- `type-mapping-bug2.ll`: no RUN lines
+- `type-mapping-bug3.ll`: no RUN lines
+- `type-mapping-src.ll`: no RUN lines
+- `alloc-token-hot-cold-new.ll` RUN `llvm-lto2 run %t.thin.bc -o %t.thin.out -r=%t.thin.bc,main,plx -r=%t.thin.bc,_Znwm, -r=%t.thin.bc,sink,pl -supports-hot-cold-new -optimize-hot-cold-new`: not an opt invocation
+- `alloc-token-hot-cold-new.ll` RUN `llvm-objdump -d -r %t.thin.out.1 | FileCheck %s`: not an opt invocation
+- `alloc-token.ll` RUN `llvm-as %s -o %t.bc`: writes to a file
+- `alloc-token.ll` RUN `llvm-lto -exported-symbol=main -o %t.out %t.bc`: not an opt invocation
+- `alloc-token.ll` RUN `llvm-objdump -d -r %t.out | FileCheck %s`: not an opt invocation
+- `alloc-token.ll` RUN `llvm-lto2 run %t.thin.bc -o %t.thin.out -r=%t.thin.bc,main,plx -r=%t.thin.bc,_Znwm, -r=%t.thin.bc,sink,pl`: not an opt invocation
+- `alloc-token.ll` RUN `llvm-objdump -d -r %t.thin.out.1 | FileCheck %s`: not an opt invocation
+- `attrs.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `attrs.ll` RUN `llvm-lto -exported-symbol=test_x86_aesni_aeskeygenassist -mattr=+aes -o %t2 %t1`: not an opt invocation
+- `attrs.ll` RUN `llvm-objdump -d %t2 | FileCheck -check-prefix=WITH_AES %s`: not an opt invocation
+- `attrs.ll` RUN `not --crash llvm-lto -exported-symbol=test_x86_aesni_aeskeygenassist -mattr=-aes -o %t3 %t1 2>&1 | FileCheck -check-prefix=WITHOUT_AES %s`: expects a crash (not --crash)
+- `bcsection.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `bcsection.ll` RUN `llvm-as -o %t/bcsection.bc %s`: writes to a file
+- `bcsection.ll` RUN `llvm-mc -I=%t -filetype=obj -triple=x86_64-pc-win32 -o %t/bcsection.coff.bco %p/Inputs/bcsection.s`: not an opt invocation
+- `bcsection.ll` RUN `llvm-nm %t/bcsection.coff.bco | FileCheck %s --allow-empty`: not an opt invocation
+- `bcsection.ll` RUN `not llvm-lto -exported-symbol=main -exported-symbol=_main -o %t/bcsection.coff.o %t/bcsection.coff.bco`: not an opt invocation
+- `bcsection.ll` RUN `llvm-mc -I=%t -filetype=obj -triple=x86_64-unknown-linux-gnu -o %t/bcsection.elf.bco %p/Inputs/bcsection.s`: not an opt invocation
+- `bcsection.ll` RUN `llvm-nm %t/bcsection.elf.bco | FileCheck %s --allow-empty`: not an opt invocation
+- `bcsection.ll` RUN `not llvm-lto -exported-symbol=main -exported-symbol=_main -o %t/bcsection.elf.o %t/bcsection.elf.bco`: not an opt invocation
+- `cfi-func-remove.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -unified-lto <%s -o %t0`: writes to a file
+- `cfi-func-remove.ll` RUN `llvm-lto2 run -o %t1 --unified-lto=full --save-temps %t0`: not an opt invocation
+- `cfi-func-remove.ll` RUN `llvm-dis <%t1.0.0.preopt.bc 2>&1 | FileCheck %s --implicit-check-not warning:`: not an opt invocation
+- `cfi_endproc.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `cfi_endproc.ll` RUN `llvm-lto -o %t2 %t1`: not an opt invocation
+- `cfi_endproc.ll` RUN `llvm-nm %t2 | FileCheck %s -check-prefix=NOEXPORT`: not an opt invocation
+- `cfi_endproc.ll` RUN `llvm-lto -o %t3 -exported-symbol=main %t1`: not an opt invocation
+- `cfi_endproc.ll` RUN `llvm-nm %t3 | FileCheck %s -check-prefix=EXPORT`: not an opt invocation
+- `cfi_endproc.ll` RUN `llvm-lto -o %t -dso-symbol=zed1 -dso-symbol=zed2 %t1 -O0`: not an opt invocation
+- `cfi_endproc.ll` RUN `llvm-nm %t | FileCheck %s -check-prefix=ZED1_AND_ZED2`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `opt %s -o %t.bc`: writes to a file
+- `cfi_jt_aliases.ll` RUN `llvm-lto2 run -o %t.o %t.bc -save-temps -r=%t.bc,a,px -r=%t.bc,b,px -r=%t.bc,c,px -r=%t.bc,d,px`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `llvm-readelf --symbols %t.o.0 | grep \.cfi_jt | FileCheck --check-prefix=CHECK-FULL-RE %s`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `llvm-objdump -dr %t.o.0 | FileCheck --check-prefix=CHECK-FULL-OD %s`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `llvm-dis %t.o.0.4.opt.bc -o - | FileCheck --check-prefix=CHECK-USED %s`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %s -o %t.bc`: writes to a file
+- `cfi_jt_aliases.ll` RUN `llvm-lto2 run -o %t.o %t.bc -r=%t.bc,a,px -r=%t.bc,b,px -r=%t.bc,c,px -r=%t.bc,d,px`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `llvm-readelf --symbols %t.o.0 | grep \.cfi_jt | FileCheck --check-prefix=CHECK-THIN-RE %s`: not an opt invocation
+- `cfi_jt_aliases.ll` RUN `llvm-objdump -dr %t.o.0 | FileCheck --check-prefix=CHECK-THIN-OD %s`: not an opt invocation
+- `codemodel-1.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `codemodel-1.ll` RUN `llvm-lto2 run -r %t.o,_start,px %t.o -o %t.s`: not an opt invocation
+- `codemodel-1.ll` RUN `llvm-objdump -d %t.s.0 | FileCheck %s --check-prefix=CHECK-SMALL`: not an opt invocation
+- `codemodel-2.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `codemodel-2.ll` RUN `llvm-lto2 run -r %t.o,_start,px -r %t.o,_GLOBAL_OFFSET_TABLE_, %t.o -o %t.s`: not an opt invocation
+- `codemodel-2.ll` RUN `llvm-objdump --no-print-imm-hex -d %t.s.0 | FileCheck %s --check-prefix=CHECK-LARGE`: not an opt invocation
+- `codemodel-3.ll` RUN `llvm-as %s -o %t0.o`: writes to a file
+- `codemodel-3.ll` RUN `llvm-as < %p/Inputs/codemodel-3.ll > %t1.o`: uses lit substitution %p/Inputs/codemodel-3.ll
+- `codemodel-3.ll` RUN `not llvm-lto2 run -r %t0.o,_start,px -r %t1.o,bar,px -r %t0.o,_GLOBAL_OFFSET_TABLE_, -r %t1.o,_GLOBAL_OFFSET_TABLE_, %t0.o %t1.o -o %t2.s 2>&1 | FileCheck %s`: not an opt invocation
+- `coro.ll` RUN `llvm-as %s -o %t1.bc`: writes to a file
+- `coro.ll` RUN `llvm-lto2 run %t1.bc -o %t2.o -r=%t1.bc,test,plx -r=%t1.bc,extern_func,plx -save-temps`: not an opt invocation
+- `coro.ll` RUN `llvm-dis %t2.o.0.5.precodegen.bc -o - | FileCheck %s --implicit-check-not="call void @llvm.coro"`: not an opt invocation
+- `current-section.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `current-section.ll` RUN `llvm-lto -o %t2 %t1`: not an opt invocation
+- `diagnostic-handler-noexit.ll` RUN `llvm-as <%s >%t1`: uses lit substitution >%t1
+- `diagnostic-handler-noexit.ll` RUN `llvm-as <%s >%t2`: uses lit substitution >%t2
+- `diagnostic-handler-noexit.ll` RUN `not llvm-lto -use-diagnostic-handler -o /dev/null %t1 %t2 2>&1 | FileCheck %s`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-as < %s >%t.bc`: uses lit substitution >%t.bc
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `rm -f %t.yaml %t.t300.yaml %t.t301.yaml`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.yaml -lto-pass-remarks-with-hotness -exported-symbol _main -o %t.o %t.bc`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `cat %t.yaml | FileCheck -check-prefixes=YAML,YAML-NO-ANNOTATE %s`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.t300.yaml -lto-pass-remarks-with-hotness -lto-pass-remarks-hotness-threshold=300 -exported-symbol _main -o %t.o %t.bc`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `FileCheck -check-prefixes=YAML,YAML-NO-ANNOTATE %s < %t.t300.yaml`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.t301.yaml -lto-pass-remarks-with-hotness -lto-pass-remarks-hotness-threshold=301 -exported-symbol _main -o %t.o %t.bc`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `not FileCheck -check-prefixes=YAML,YAML-NO-ANNOTATE %s < %t.t301.yaml`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-as < %s >%t.bc`: uses lit substitution >%t.bc
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `rm -f %t.yaml %t.t300.yaml %t.t301.yaml`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.yaml -lto-pass-remarks-with-hotness -annotate-inline-phase -exported-symbol _main -o %t.o %t.bc`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `cat %t.yaml | FileCheck -check-prefixes=YAML,YAML-ANNOTATE %s`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.t300.yaml -lto-pass-remarks-with-hotness -lto-pass-remarks-hotness-threshold=300 -annotate-inline-phase -exported-symbol _main -o %t.o %t.bc`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `FileCheck -check-prefixes=YAML,YAML-ANNOTATE %s < %t.t300.yaml`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.t301.yaml -lto-pass-remarks-with-hotness -lto-pass-remarks-hotness-threshold=301 -annotate-inline-phase -exported-symbol _main -o %t.o %t.bc`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `not FileCheck -check-prefixes=YAML,YAML-ANNOTATE %s < %t.t301.yaml`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-as < %s >%t.bc`: uses lit substitution >%t.bc
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -pass-remarks=inline -exported-symbol _func2 -pass-remarks-analysis=loop-vectorize -exported-symbol _main -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty -check-prefix=REMARKS`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-nm %t.o | FileCheck %s -check-prefix NM`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -pass-remarks=inline -use-diagnostic-handler -exported-symbol _func2 -pass-remarks-analysis=loop-vectorize -exported-symbol _main -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty -check-prefix=REMARKS_DH`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-nm %t.o | FileCheck %s -check-prefix NM`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -exported-symbol _func2 -exported-symbol _main -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-nm %t.o | FileCheck %s -check-prefix NM`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -use-diagnostic-handler -exported-symbol _func2 -exported-symbol _main -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-nm %t.o | FileCheck %s -check-prefix NM`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `rm -f %t.yaml`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -lto-pass-remarks-output=%t.yaml -exported-symbol _func2 -exported-symbol _main -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `cat %t.yaml | FileCheck %s -check-prefixes=YAML,YAML-NO-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `rm -f %t.yaml`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -annotate-inline-phase -lto-pass-remarks-output=%t.yaml -exported-symbol _func2 -exported-symbol _main -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `cat %t.yaml | FileCheck %s -check-prefixes=YAML,YAML-ANNOTATE`: not an opt invocation
+- `disable-verify.ll` RUN `llvm-as < %s >%t.bc`: uses lit substitution >%t.bc
+- `disable-verify.ll` RUN `llvm-lto -debug-pass-manager -exported-symbol=_f -o /dev/null %t.bc 2>&1 -disable-verify | FileCheck %s`: not an opt invocation
+- `disable-verify.ll` RUN `llvm-lto -debug-pass-manager -exported-symbol=_f -o /dev/null %t.bc 2>&1 | FileCheck %s -check-prefix=VERIFY`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-as %s -o %t1.o`: writes to a file
+- `embed-bitcode.ll` RUN `llvm-as %p/Inputs/start-lib1.ll -o %t2.o`: uses lit substitution %p/Inputs/start-lib1.ll
+- `embed-bitcode.ll` RUN `llvm-as %p/Inputs/start-lib2.ll -o %t3.o`: uses lit substitution %p/Inputs/start-lib2.ll
+- `embed-bitcode.ll` RUN `llvm-lto2 run -r %t1.o,_start,px -r %t2.o,foo,px -r %t3.o,bar,px -r %t2.o,bar,lx -o %t3 %t1.o %t2.o %t3.o`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-readelf -S %t3.0 | FileCheck %s --implicit-check-not=.llvmbc`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-lto2 run -r %t1.o,_start,px -r %t2.o,foo,px -r %t3.o,bar,px -r %t2.o,bar,lx -lto-embed-bitcode=none -o %t3 %t1.o %t2.o %t3.o`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-readelf -S %t3.0 | FileCheck %s --implicit-check-not=.llvmbc`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-lto2 run -r %t1.o,_start,px -r %t2.o,foo,px -r %t3.o,bar,px -r %t2.o,bar,lx -lto-embed-bitcode=optimized -o %t3 %t1.o %t2.o %t3.o`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-readelf -S %t3.0 | FileCheck %s --check-prefix=CHECK-ELF`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-objcopy --dump-section=.llvmbc=%t-embedded.bc %t3.0 /dev/null`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-dis %t-embedded.bc -o - | FileCheck %s --check-prefixes=CHECK-LL,CHECK-OPT`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-lto2 run -r %t1.o,_start,px -r %t2.o,foo,px -r %t3.o,bar,px -r %t2.o,bar,lx -lto-embed-bitcode=post-merge-pre-opt -o %t3 %t1.o %t2.o %t3.o`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-readelf -S %t3.0 | FileCheck %s --check-prefix=CHECK-ELF`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-objcopy --dump-section=.llvmbc=%t-embedded.bc %t3.0 /dev/null`: not an opt invocation
+- `embed-bitcode.ll` RUN `llvm-dis %t-embedded.bc -o - | FileCheck %s --check-prefixes=CHECK-LL,CHECK-NOOPT`: not an opt invocation
+- `hidden-escaped-symbols-alt.ll`: uses split-file
+- `hidden-escaped-symbols.ll`: uses split-file
+- `ifunc.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `ifunc.ll` RUN `llvm-lto -o %t2 %t1`: not an opt invocation
+- `inline-asm-lto-discard.ll`: uses split-file
+- `inline-asm-lto-discard2.ll` RUN `llc < %s | FileCheck %s`: not an opt invocation
+- `internalize.ll` RUN `opt %s -o %t1.bc`: writes to a file
+- `internalize.ll` RUN `llvm-lto %t1.bc -o %t1.save.opt  --exported-symbol=_foo -save-merged-module -O0`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t1.save.opt.merged.bc | FileCheck %s --check-prefix=INTERNALIZE`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto %t1.bc -enable-lto-internalization=false -o %t1.save.opt --exported-symbol=_foo -save-merged-module -O0`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t1.save.opt.merged.bc | FileCheck %s --check-prefix=INTERNALIZE-OPTION-DISABLE`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto2 run %t1.bc -o %t.o -save-temps -r=%t1.bc,_foo,pxl -r=%t1.bc,_bar,pl`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t.o.0.2.internalize.bc | FileCheck  %s --check-prefix=INTERNALIZE2`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto2 run %t1.bc -o %t.o -save-temps -enable-lto-internalization=false -r=%t1.bc,_foo,pxl -r=%t1.bc,_bar,pl`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t.o.0.2.internalize.bc | FileCheck  %s --check-prefix=INTERNALIZE2-OPTION-DISABLE`: not an opt invocation
+- `invalid.ll` RUN `not llvm-lto %S/Inputs/invalid.ll.bc 2>&1 | FileCheck %s`: not an opt invocation
+- `largedatathreshold-1.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `largedatathreshold-1.ll` RUN `llvm-lto2 run -r %t.o,_start,px -r %t.o,_GLOBAL_OFFSET_TABLE_, %t.o -o %t.s`: not an opt invocation
+- `largedatathreshold-1.ll` RUN `llvm-objdump -d %t.s.0 | FileCheck %s`: not an opt invocation
+- `largedatathreshold-2.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `largedatathreshold-2.ll` RUN `llvm-lto2 run -r %t.o,_start,px -r %t.o,_GLOBAL_OFFSET_TABLE_, %t.o -o %t.s`: not an opt invocation
+- `largedatathreshold-2.ll` RUN `llvm-objdump -d %t.s.0 | FileCheck %s`: not an opt invocation
+- `largedatathreshold-3.ll` RUN `llvm-as %s -o %t0.o`: writes to a file
+- `largedatathreshold-3.ll` RUN `llvm-as < %p/Inputs/largedatathreshold.ll > %t1.o`: uses lit substitution %p/Inputs/largedatathreshold.ll
+- `largedatathreshold-3.ll` RUN `not llvm-lto2 run -r %t0.o,_start,px -r %t1.o,bar,px -r %t0.o,_GLOBAL_OFFSET_TABLE_, -r %t1.o,_GLOBAL_OFFSET_TABLE_, %t0.o %t1.o -o %t2.s 2>&1 | FileCheck %s`: not an opt invocation
+- `libcall-overridden-via-alias.ll` RUN `llvm-as -o %t1 %s`: writes to a file
+- `libcall-overridden-via-alias.ll` RUN `llvm-lto -exported-symbol=main -save-merged-module -filetype=asm -o %t2 %t1`: not an opt invocation
+- `libcall-overridden-via-alias.ll` RUN `llvm-dis -o - %t2.merged.bc | FileCheck --check-prefix=CHECK_IR %s`: not an opt invocation
+- `libcall-overridden-via-alias.ll` RUN `FileCheck --check-prefix=CHECK_ASM %s < %t2`: not an opt invocation
+- `linkonce_odr_func.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `linkonce_odr_func.ll` RUN `llvm-lto -o %t2 -dso-symbol=foo1 -dso-symbol=foo2 -dso-symbol=foo3 -dso-symbol=v1 -dso-symbol=v2 -dso-symbol=v3 -dso-symbol=v4 -dso-symbol=v5 -dso-symbol=v6 %t1 -O0`: not an opt invocation
+- `linkonce_odr_func.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `list-dependent-libraries.ll`: REQUIRES default_triple
+- `list-symbols.ll`: REQUIRES default_triple
+- `llvm-lto-output.ll` RUN `llvm-as < %s > %t1`: redirects or chains commands
+- `llvm-lto-output.ll` RUN `llvm-lto -exported-symbol=main -save-merged-module -filetype=asm -o %t2 %t1`: not an opt invocation
+- `llvm-lto-output.ll` RUN `llvm-dis -o - %t2.merged.bc | FileCheck %s`: not an opt invocation
+- `llvm-lto-output.ll` RUN `FileCheck --check-prefix=ASM %s < %t2`: not an opt invocation
+- `llvm-lto-output.ll` RUN `llvm-lto -exported-symbol=main -filetype=obj -o %t2 %t1`: not an opt invocation
+- `llvm-lto-output.ll` RUN `llvm-objdump -d %t2 | FileCheck --check-prefix=ASM %s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-as -o %t/llvm.lto.section.bc %s`: writes to a file
+- `llvm.lto.section.ll` RUN `llvm-mc -I=%t -filetype=obj -triple=x86_64-pc-win32 -o %t/llvm.lto.section.coff.bco %p/Inputs/llvm.lto.section.s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-nm %t/llvm.lto.section.coff.bco | FileCheck %s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-lto -exported-symbol=main -exported-symbol=_main -o %t/llvm.lto.section.coff.o %t/llvm.lto.section.coff.bco`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-nm %t/llvm.lto.section.coff.o | FileCheck %s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-mc -I=%t -filetype=obj -triple=x86_64-unknown-linux-gnu -o %t/llvm.lto.section.elf.bco %p/Inputs/llvm.lto.section.s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-nm %t/llvm.lto.section.elf.bco | FileCheck %s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-lto -exported-symbol=main -exported-symbol=_main -o %t/llvm.lto.section.elf.o %t/llvm.lto.section.elf.bco`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-nm %t/llvm.lto.section.elf.o | FileCheck %s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-mc -I=%t -filetype=obj -triple=x86_64-apple-darwin11 -o %t/bcsection.macho.bco %p/Inputs/bcsection.macho.s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-nm %t/bcsection.macho.bco | FileCheck %s`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-lto -exported-symbol=main -exported-symbol=_main -o %t/bcsection.macho.o %t/bcsection.macho.bco`: not an opt invocation
+- `llvm.lto.section.ll` RUN `llvm-nm %t/bcsection.macho.o | FileCheck %s`: not an opt invocation
+- `memprof-supports-hot-cold-new.ll` RUN `opt -module-summary %s >%t.o`: uses lit substitution >%t.o
+- `memprof-supports-hot-cold-new.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-dump-ccg -print-before=memprof-context-disambiguation -o %t.out 2>&1 | FileCheck %s --check-prefix=DUMP --check-prefix=IR`: not an opt invocation
+- `memprof-supports-hot-cold-new.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-dump-ccg -print-before=memprof-context-disambiguation -o %t.out 2>&1 | FileCheck %s --allow-empty --implicit-check-not "Callsite Context Graph:" --implicit-check-not "!memprof" --implicit-check-not "!callsite" --implicit-check-not "memprof"="cold"`: not an opt invocation
+- `memprof-supports-hot-cold-new.ll` RUN `opt -O3 %t.o -S | FileCheck %s --implicit-check-not "!memprof" --implicit-check-not "!callsite" --implicit-check-not "memprof"="cold"`: uses lit substitution %t.o
+- `mix-opaque-typed.ll` RUN `llvm-as %S/Inputs/opaque-pointers.ll -o %t-opaque.bc`: uses lit substitution %S/Inputs/opaque-pointers.ll
+- `mix-opaque-typed.ll` RUN `llvm-lto2 run -o %t-lto.bc %S/Inputs/typed.bc %t-opaque.bc -save-temps -r %S/Inputs/typed.bc,call_foo,px -r %S/Inputs/typed.bc,foo,l -r %t-opaque.bc,foo,px`: not an opt invocation
+- `mix-opaque-typed.ll` RUN `opt -S -o - %t-lto.bc.0.4.opt.bc | FileCheck %s`: uses lit substitution %t-lto.bc.0.4.opt.bc
+- `no-undefined-puts-when-implemented.ll` RUN `llvm-as <%s >%t1`: uses lit substitution >%t1
+- `no-undefined-puts-when-implemented.ll` RUN `llvm-lto -exported-symbol=_uses_puts -exported-symbol=_uses_printf -o - %t1 | llvm-nm - | FileCheck %s`: not an opt invocation
+- `objc-arc-contract.ll` RUN `llvm-as < %s >%t.bc`: uses lit substitution >%t.bc
+- `objc-arc-contract.ll` RUN `llvm-lto -debug-pass=Arguments -exported-symbol=_f -o /dev/null %t.bc 2>&1 -disable-verify | FileCheck %s`: not an opt invocation
+- `objc-detection-i386.ll`: target triple i386-apple-macosx10.12.0
+- `objc-detection.ll` RUN `llvm-as < %s -o %t`: writes to a file
+- `objc-detection.ll` RUN `llvm-lto -check-for-objc %t | FileCheck %s`: not an opt invocation
+- `parallel.ll` RUN `llvm-as -o %t.bc %s`: writes to a file
+- `parallel.ll` RUN `llvm-lto -exported-symbol=foo -exported-symbol=bar -j2 -o %t.o %t.bc`: not an opt invocation
+- `parallel.ll` RUN `llvm-nm %t.o.0 | FileCheck --check-prefix=CHECK0 %s`: not an opt invocation
+- `parallel.ll` RUN `llvm-nm %t.o.1 | FileCheck --check-prefix=CHECK1 %s`: not an opt invocation
+- `pr25919.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `pr25919.ll` RUN `llvm-lto -list-symbols-only %t1 | FileCheck %s`: not an opt invocation
+- `pr38046.ll` RUN `llvm-lto2 run -save-temps -o %t.lto.o %t.o -r=%t.o,foo,plx -r=%t.o,get,pl`: not an opt invocation
+- `pr38046.ll` RUN `llvm-dis %t.lto.o.0.2.internalize.bc >/dev/null 2>%t.dis.stderr || true`: not an opt invocation
+- `pr38046.ll` RUN `FileCheck -allow-empty %s < %t.dis.stderr`: not an opt invocation
+- `print-macho-cpu.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `print-macho-cpu.ll` RUN `llvm-as -o %t/1.bc %s`: writes to a file
+- `print-macho-cpu.ll` RUN `llvm-lto -print-macho-cpu-only %t/1.bc | FileCheck %s`: not an opt invocation
+- `print-pipeline-passes.ll` RUN `llvm-as < %s >%t.bc`: uses lit substitution >%t.bc
+- `print-pipeline-passes.ll` RUN `llvm-lto -print-pipeline-passes -exported-symbol=_f -o /dev/null %t.bc 2>&1 | FileCheck %s`: not an opt invocation
+- `private-symbol.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `private-symbol.ll` RUN `llvm-lto -o %t2 %t1`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-as < %s > %t1`: redirects or chains commands
+- `public-type-test.ll` RUN `llvm-lto -exported-symbol=_main %t1 -o %t2 --lto-save-before-opt --whole-program-visibility`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-dis -o - %t2.0.preopt.bc | FileCheck %s --check-prefix=HIDDEN`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-lto -exported-symbol=_main %t1 -o %t2 --lto-save-before-opt`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-dis -o - %t2.0.preopt.bc | FileCheck %s --check-prefix=PUBLIC`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-lto2 run %t1 -save-temps -pass-remarks=. -whole-program-visibility -o %t2 -r=%t1,_main,px`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-dis %t2.0.0.preopt.bc -o - | FileCheck %s --check-prefix=HIDDEN`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-lto2 run %t1 -save-temps -pass-remarks=. -o %t2 -r=%t1,_main,px`: not an opt invocation
+- `public-type-test.ll` RUN `llvm-dis %t2.0.0.preopt.bc -o - | FileCheck %s --check-prefix=PUBLIC`: not an opt invocation
+- `remangle_intrinsics.ll` RUN `llvm-as < %s > %t1`: redirects or chains commands
+- `remangle_intrinsics.ll` RUN `llvm-as < %p/Inputs/remangle_intrinsics.ll > %t2`: uses lit substitution %p/Inputs/remangle_intrinsics.ll
+- `remangle_intrinsics.ll` RUN `llvm-lto %t1 %t2 | FileCheck %s`: not an opt invocation
+- `remangle_intrinsics_tbaa.ll` RUN `llvm-as %s -o %t1.bc`: writes to a file
+- `remangle_intrinsics_tbaa.ll` RUN `llvm-as %p/Inputs/remangle_intrinsics_tbaa.ll -o %t2.bc`: uses lit substitution %p/Inputs/remangle_intrinsics_tbaa.ll
+- `remangle_intrinsics_tbaa.ll` RUN `llvm-link -disable-lazy-loading %t2.bc %t1.bc -S | FileCheck %s`: not an opt invocation
+- `restore-externals.ll` RUN `llvm-as < %s > %t1`: redirects or chains commands
+- `restore-externals.ll` RUN `llvm-lto -exported-symbol=preservedfn -restore-linkage -filetype=asm -o - %t1 | FileCheck %s`: not an opt invocation
+- `runtime-library.ll` RUN `llvm-as <%s >%t1`: uses lit substitution >%t1
+- `runtime-library.ll` RUN `llvm-lto -o %t2 %t1`: not an opt invocation
+- `runtime-library.ll` RUN `llvm-nm --no-sort %t2 | FileCheck %s -check-prefix=KEEP -check-prefix=LOSE`: not an opt invocation
+- `set-merged.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `set-merged.ll` RUN `llvm-lto -exported-symbol=_main -set-merged-module -o %t2 %t1`: not an opt invocation
+- `set-merged.ll` RUN `llvm-objdump --print-imm-hex=false -d %t2 | FileCheck %s`: not an opt invocation
+- `stdcall.ll`: target triple i386-pc-windows-msvc19.0.23918
+- `strip-debug-info-no-call-loc.ll` RUN `llvm-as %s -disable-verify -o %t.bc`: llvm-as option -disable-verify
+- `strip-debug-info-no-call-loc.ll` RUN `llvm-lto -exported-symbol f -exported-symbol _f -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty -check-prefix=CHECK-WARN`: not an opt invocation
+- `strip-debug-info-no-call-loc.ll` RUN `llvm-nm %t.o | FileCheck %s`: not an opt invocation
+- `strip-debug-info.ll` RUN `llvm-as -disable-verify %s -o %t.bc`: llvm-as option -disable-verify
+- `strip-debug-info.ll` RUN `llvm-lto -exported-symbol foo -exported-symbol _foo -o %t.o %t.bc 2>&1 | FileCheck %s -allow-empty -check-prefix=CHECK-WARN`: not an opt invocation
+- `strip-debug-info.ll` RUN `llvm-nm %t.o | FileCheck %s`: not an opt invocation
+- `strip-debug-info.ll` RUN `llvm-lto -thinlto -thinlto-action=codegen %t.bc -disable-verify 2>&1 | FileCheck %s -allow-empty -check-prefix=CHECK-WARN`: not an opt invocation
+- `strip-debug-info.ll` RUN `opt -disable-verify -disable-upgrade-debug-info -module-summary %S/Inputs/strip-debug-info-bar.ll -o %t2.bc`: uses lit substitution %S/Inputs/strip-debug-info-bar.ll
+- `strip-debug-info.ll` RUN `llvm-lto -thinlto -thinlto-action=run %t.bc -disable-verify 2>&1 | FileCheck %s -allow-empty -check-prefix=CHECK-WARN`: not an opt invocation
+- `strip-debug-info.ll` RUN `opt -module-summary %t.bc -o %t-stripped.bc`: uses lit substitution %t.bc
+- `strip-debug-info.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t-stripped.bc %t2.bc`: not an opt invocation
+- `strip-debug-info.ll` RUN `llvm-lto -thinlto -thinlto-action=import -thinlto-index=%t.index.bc -exported-symbol foo -exported-symbol _foo %t-stripped.bc -disable-verify 2>&1 | FileCheck %s -allow-empty -check-prefix=CHECK-WARN`: not an opt invocation
+- `strip-debug-info.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t-stripped.bc %t2.bc`: not an opt invocation
+- `strip-debug-info.ll` RUN `llvm-lto -thinlto -thinlto-action=import -disable-auto-upgrade-debug-info -thinlto-index=%t.index.bc -exported-symbol foo -exported-symbol _foo %t-stripped.bc -disable-verify 2>&1 | FileCheck %s -allow-empty -check-prefix=CHECK-NO-WARN`: not an opt invocation
+- `symver-asm.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `symver-asm.ll` RUN `llvm-lto -exported-symbol=io_cancel_0_4 -exported-symbol=io_cancel_weak_0_4 -exported-symbol=foo -o %t2 %t1`: not an opt invocation
+- `symver-asm.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `symver-asm.ll` RUN `llvm-lto2 run -r %t1,io_cancel_0_4,plx -r %t1,io_cancel_0_4,lx -r %t1,io_cancel_local_0_4,plx -r %t1,io_cancel_weak_0_4,plx -r %t1,io_cancel_weak_0_4,lx -r %t1,io_cancel@@LIBAIO_0.4,plx -r %t1,io_cancel_weak@@LIBAIO_0.4,plx -r %t1,io_cancel_weak@@LIBAIO_0.4.1,plx -r %t1,foo,plx -r %t1,foo,lx -r %t1,foo@@VER1,plx -o %t3 %t1 -save-temps`: not an opt invocation
+- `symver-asm.ll` RUN `llvm-nm %t3.0 | FileCheck %s`: not an opt invocation
+- `symver-asm.ll` RUN `llvm-dis %t3.0.2.internalize.bc -o - | FileCheck %s --check-prefix=INTERN`: not an opt invocation
+- `symver-asm2.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `symver-asm2.ll` RUN `llvm-lto -o %t2 %t1`: not an opt invocation
+- `symver-asm2.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `symver-asm2.ll` RUN `llvm-lto2 run -r %t1,_start,plx -r %t1,_start3,plx -r %t1,foo@@SOME_VERSION -r %t1,foo@SOME_VERSION3 -o %t3 %t1 -save-temps`: not an opt invocation
+- `symver-asm2.ll` RUN `llvm-nm %t3.0 | FileCheck %s`: not an opt invocation
+- `symver-asm3.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `symver-asm3.ll` RUN `llvm-nm %t1 | FileCheck %s`: not an opt invocation
+- `tailcallelim.ll` RUN `llvm-as < %s > %t1`: redirects or chains commands
+- `tailcallelim.ll` RUN `llvm-lto -o %t2 %t1 --exported-symbol=foo -save-merged-module`: not an opt invocation
+- `tailcallelim.ll` RUN `llvm-dis < %t2.merged.bc | FileCheck %s`: not an opt invocation
+- `tailcallelim.ll` RUN `llvm-lto2 run -r %t1,foo,plx -r %t1,bar,plx -o %t4 %t1 -save-temps`: not an opt invocation
+- `tailcallelim.ll` RUN `llvm-dis < %t4.0.4.opt.bc | FileCheck %s`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-as < %s > %t.bc`: redirects or chains commands
+- `tli-nobuiltin.ll` RUN `llvm-lto %t.bc -exported-symbol=_foo -o %t.o`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t.o | FileCheck %s --check-prefix=LTO`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto %t.bc -lto-freestanding -exported-symbol=_foo -o %t.o`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t.o | FileCheck %s --check-prefix=LTO-FREESTANDING`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto2 run -r %t.bc,_fprintf,px -r %t.bc,_hello_world,px -r %t.bc,_percent_s,px  -r %t.bc,_foo,px %t.bc -o %t1.o 2>&1`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t1.o.0 | FileCheck %s --check-prefix=LTO`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto2 run -lto-freestanding -r %t.bc,_fprintf,px -r %t.bc,_hello_world,px -r %t.bc,_percent_s,px  -r %t.bc,_foo,px %t.bc -o %t2.o 2>&1`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t2.o.0 | FileCheck %s --check-prefix=LTO-FREESTANDING`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto2 run -opt-pipeline='default<O3>' -r %t.bc,_fprintf,px -r %t.bc,_hello_world,px -r %t.bc,_percent_s,px  -r %t.bc,_foo,px %t.bc -o %t1.o 2>&1`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t1.o.0 | FileCheck %s --check-prefix=LTO`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto2 run -opt-pipeline='default<O3>' -lto-freestanding -r %t.bc,_fprintf,px -r %t.bc,_hello_world,px -r %t.bc,_percent_s,px  -r %t.bc,_foo,px %t.bc -o %t2.o 2>&1`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t2.o.0 | FileCheck %s --check-prefix=LTO-FREESTANDING`: not an opt invocation
+- `tli-sqrtf_finite.ll` RUN `llvm-as < %s > %t`: redirects or chains commands
+- `tli-sqrtf_finite.ll` RUN `llvm-lto %t -exported-symbol=foo -filetype=asm -o - | FileCheck %s`: not an opt invocation
+- `triple-init.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `triple-init.ll` RUN `llvm-lto -exported-symbol=_main  -o %t2 %t1`: not an opt invocation
+- `triple-init.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `triple-init.ll` RUN `llvm-lto2 run -r %t1,_pow, -r %t1,_main,plx -o %t2 %t1`: not an opt invocation
+- `triple-init.ll` RUN `llvm-nm %t2.1 | FileCheck %s`: not an opt invocation
+- `triple-init2.ll` RUN `llvm-as < %s >%t1`: uses lit substitution >%t1
+- `triple-init2.ll` RUN `llvm-lto -exported-symbol=main -o %t2 %t1`: not an opt invocation
+- `triple-init2.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `triple-init2.ll` RUN `llvm-lto2 run -r %t1,main,plx -o %t2 %t1`: not an opt invocation
+- `triple-init2.ll` RUN `llvm-nm %t2.1 | FileCheck %s`: not an opt invocation
+- `type-mapping-bug.ll` RUN `llvm-as -o %t.dst.bc %s`: writes to a file
+- `type-mapping-bug.ll` RUN `llvm-as -o %t.src.bc %S/Inputs/type-mapping-src.ll`: writes to a file
+- `type-mapping-bug.ll` RUN `llvm-lto %t.dst.bc %t.src.bc -o=%t.lto.bc`: not an opt invocation
+- `type-mapping-bug2.ll` RUN `opt -module-summary -o %t0.o %S/Inputs/type-mapping-bug2.ll`: uses lit substitution %S/Inputs/type-mapping-bug2.ll
+- `type-mapping-bug2.ll` RUN `llvm-lto2 run -o %t2 %t0.o %t1.o -r %t0.o,c,px -r %t1.o,a,px -r %t1.o,b,px`: not an opt invocation
+- `type-mapping-bug3.ll` RUN `opt -module-summary -o %t0.o %S/Inputs/type-mapping-bug3.ll`: uses lit substitution %S/Inputs/type-mapping-bug3.ll
+- `type-mapping-bug3.ll` RUN `llvm-lto2 run -o %t2 %t0.o %t1.o -r %t0.o,a,px -r %t1.o,b,px -r %t1.o,c,px -r %t1.o,d,`: not an opt invocation
+- `unified-cfi.ll` RUN `opt -unified-lto -thinlto-bc -o %t0.o %s`: writes to a file
+- `unified-cfi.ll` RUN `llvm-lto --exported-symbol=main -filetype=asm -o - %t0.o | FileCheck %s`: not an opt invocation
+- `unified-internalize.ll` RUN `opt <%s -unified-lto -thinlto-split-lto-unit -thinlto-bc -o %t.bc`: writes to a file
+- `unified-internalize.ll` RUN `llvm-lto2 run %t.bc -o %t.o -save-temps --unified-lto=full -r=%t.bc,salad,pxl -r=%t.bc,balsamic,pl -r=%t.bc,thousandisland,pl -r=%t.bc,main,pxl -r %t.bc,ranch,px -r %t.bc,egg, -r %t.bc,bar,px`: not an opt invocation
+- `unified-internalize.ll` RUN `llvm-dis < %t.o.0.2.internalize.bc | FileCheck  %s`: not an opt invocation
+- `unnamed.ll` RUN `llvm-as -o %t.bc %s`: writes to a file
+- `unnamed.ll` RUN `llvm-lto -save-merged-module -o %t2 %t.bc`: not an opt invocation
+- `unnamed.ll` RUN `llvm-dis -o - %t2.merged.bc | FileCheck %s`: not an opt invocation

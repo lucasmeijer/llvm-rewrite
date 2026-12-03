@@ -1,0 +1,564 @@
+# Skipped while importing llvm/test/tools/gold/X86 (llvmorg-23.1.5)
+
+23 of 133 files imported. Regenerate with `./harness/run import-llvm 'tools/gold/X86'`.
+
+- `alias-1.ll`: no RUN lines
+- `available-externally.ll`: no RUN lines
+- `bcsection-lib.ll`: no RUN lines
+- `cache.ll`: no RUN lines
+- `comdat.ll`: no RUN lines
+- `comdat2.ll`: no RUN lines
+- `common.ll`: no RUN lines
+- `common2.ll`: no RUN lines
+- `common3.ll`: no RUN lines
+- `common_thinlto.ll`: no RUN lines
+- `ctors2.ll`: no RUN lines
+- `devirt_vcall_vis_shared_def.ll`: no RUN lines
+- `drop-linkage.ll`: no RUN lines
+- `emit-llvm.bar.ll`: no RUN lines
+- `emit-llvm.foo.ll`: no RUN lines
+- `global_with_section.ll`: no RUN lines
+- `irmover-error.ll`: no RUN lines
+- `linkonce-weak.ll`: no RUN lines
+- `linkonce_odr_unnamed_addr.ll`: no RUN lines
+- `merge-functions-foo.ll`: no RUN lines
+- `mixed_lto.ll`: no RUN lines
+- `multiple-data.ll`: no RUN lines
+- `pr19901-1.ll`: no RUN lines
+- `resolve-to-alias.ll`: no RUN lines
+- `start-lib-common.ll`: no RUN lines
+- `thinlto.ll`: no RUN lines
+- `thinlto_alias.ll`: no RUN lines
+- `thinlto_archive1.ll`: no RUN lines
+- `thinlto_archive2.ll`: no RUN lines
+- `thinlto_cspgo_bar.ll`: no RUN lines
+- `thinlto_emit_linked_objects.ll`: no RUN lines
+- `thinlto_empty.ll`: no RUN lines
+- `thinlto_funcimport.ll`: no RUN lines
+- `thinlto_internalize.ll`: no RUN lines
+- `thinlto_linkonceresolution.ll`: no RUN lines
+- `thinlto_weak_library1.ll`: no RUN lines
+- `thinlto_weak_library2.ll`: no RUN lines
+- `thinlto_weak_resolution.ll`: no RUN lines
+- `type-merge.ll`: no RUN lines
+- `type-merge2.ll`: no RUN lines
+- `unified-lto-foo.ll`: no RUN lines
+- `visibility.ll`: no RUN lines
+- `weak.ll`: no RUN lines
+- `alias.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `alias.ll` RUN `llvm-as %p/Inputs/alias-1.ll -o %t2.o`: uses lit substitution %p/Inputs/alias-1.ll
+- `alias.ll` RUN `%gold -shared -o %t3.o -plugin %llvmshlibdir/LLVMgold%shlibext %t2.o %t.o -plugin-opt=emit-llvm`: not an opt invocation
+- `alias.ll` RUN `llvm-dis < %t3.o -o - | FileCheck %s`: not an opt invocation
+- `alias2.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `alias2.ll` RUN `%gold -shared -o %t2.bc -plugin %llvmshlibdir/LLVMgold%shlibext %t.o -plugin-opt=emit-llvm`: not an opt invocation
+- `alias2.ll` RUN `llvm-dis %t2.bc -o - | FileCheck %s`: not an opt invocation
+- `asm_undefined.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `asm_undefined.ll` RUN `%gold -shared -m elf_x86_64 -o %t2 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o --plugin-opt=save-temps`: not an opt invocation
+- `asm_undefined.ll` RUN `llvm-nm %t2 | FileCheck %s --check-prefix=OUTPUT`: not an opt invocation
+- `asm_undefined2.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `asm_undefined2.ll` RUN `%gold -shared -m elf_x86_64 -o %t2 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o --plugin-opt=save-temps -upatatino`: not an opt invocation
+- `asm_undefined2.ll` RUN `llvm-dis < %t2.0.5.precodegen.bc | FileCheck %s`: not an opt invocation
+- `asm_undefined2.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=thinlto -o %t2 %t.o`: not an opt invocation
+- `asm_undefined2.ll` RUN `llvm-dis < %t.o.5.precodegen.bc | FileCheck --check-prefix=CHECKTHIN %s`: not an opt invocation
+- `available-externally.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `available-externally.ll` RUN `llvm-as %p/Inputs/available-externally.ll -o %t2.o`: uses lit substitution %p/Inputs/available-externally.ll
+- `available-externally.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `available-externally.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `available-externally.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t2.o %t.o -o %t3.o`: not an opt invocation
+- `available-externally.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `bad-alias.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `bad-alias.ll` RUN `not %gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o -o %t2.o 2>&1 | FileCheck %s`: not an opt invocation
+- `bcsection.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `bcsection.ll` RUN `llvm-as -o %t/bcsection.bc %s`: writes to a file
+- `bcsection.ll` RUN `llvm-mc -I=%t -filetype=obj -triple=x86_64-unknown-unknown -o %t/bcsection.bco %p/Inputs/bcsection.s`: not an opt invocation
+- `bcsection.ll` RUN `llc -filetype=obj -mtriple=x86_64-unknown-unknown -o %t/bcsection-lib.o %p/Inputs/bcsection-lib.ll`: not an opt invocation
+- `bcsection.ll` RUN `%gold -shared --no-undefined -o %t/bcsection.so -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t/bcsection.bco %t/bcsection-lib.o`: not an opt invocation
+- `cache.ll` RUN `opt -module-summary %p/Inputs/cache.ll -o %t2.o`: uses lit substitution %p/Inputs/cache.ll
+- `cache.ll` RUN `rm -Rf %t.cache`: not an opt invocation
+- `cache.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=cache-dir=%t.cache -o %t3.o %t2.o %t.o`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache`: not an opt invocation
+- `cache.ll` RUN `opt -module-hash -module-summary %p/Inputs/cache.ll -o %t2.o`: uses lit substitution %p/Inputs/cache.ll
+- `cache.ll` RUN `rm -Rf %t.cache`: not an opt invocation
+- `cache.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=cache-dir=%t.cache -o %t3.o %t2.o %t.o`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache | count 3`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache/llvmcache-foo %t.cache/foo`: not an opt invocation
+- `cache.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=cache-dir=%t.cache --plugin-opt=cache-policy=prune_after=1h:prune_interval=0s -o %t3.o %t2.o %t.o`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache | count 4`: not an opt invocation
+- `cache.ll` RUN `%python -c "print(' ' * 65536)" > %t.cache/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=cache-dir=%t.cache --plugin-opt=cache-policy=cache_size_bytes=128k:prune_interval=0s -o %t3.o %t2.o %t.o`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache | count 5`: not an opt invocation
+- `cache.ll` RUN `touch -r %t.cache/llvmcache-foo -d '-2 minutes' %t.cache/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=save-temps --plugin-opt=cache-dir=%t.cache --plugin-opt=cache-policy=cache_size_bytes=32k:prune_interval=0s -o %t4.o %t2.o %t.o`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache | count 4`: not an opt invocation
+- `cache.ll` RUN `ls %t4.o.lto.o1 %t4.o.lto.o2`: not an opt invocation
+- `coff.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `coff.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=emit-llvm -shared %t.o -o %t2.o`: not an opt invocation
+- `coff.ll` RUN `llvm-dis %t2.o -o - | FileCheck %s`: not an opt invocation
+- `comdat-nodeduplicate.ll`: uses split-file
+- `comdat.ll` RUN `llvm-as %s -o %t1.o`: writes to a file
+- `comdat.ll` RUN `llvm-as %p/Inputs/comdat.ll -o %t2.o`: uses lit substitution %p/Inputs/comdat.ll
+- `comdat.ll` RUN `%gold -shared -o %t3.o -plugin %llvmshlibdir/LLVMgold%shlibext %t1.o %t2.o -m elf_x86_64 -plugin-opt=save-temps`: not an opt invocation
+- `comdat.ll` RUN `FileCheck --check-prefix=RES %s < %t3.o.resolution.txt`: not an opt invocation
+- `comdat.ll` RUN `llvm-readobj --symbols %t3.o | FileCheck --check-prefix=OBJ %s`: not an opt invocation
+- `comdat2.ll` RUN `llvm-as %s -o %t.bc`: writes to a file
+- `comdat2.ll` RUN `llvm-as %p/Inputs/comdat2.ll -o %t2.bc`: uses lit substitution %p/Inputs/comdat2.ll
+- `comdat2.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.bc %t2.bc -o %t3.bc`: not an opt invocation
+- `comdat2.ll` RUN `llvm-dis %t3.bc -o - | FileCheck %s`: not an opt invocation
+- `common.ll` RUN `llvm-as %s -o %t1.o`: writes to a file
+- `common.ll` RUN `llvm-as %p/Inputs/common.ll -o %t2.o`: uses lit substitution %p/Inputs/common.ll
+- `common.ll` RUN `llvm-as %p/Inputs/common2.ll -o %t2b.o`: uses lit substitution %p/Inputs/common2.ll
+- `common.ll` RUN `llvm-as %p/Inputs/common3.ll -o %t2c.o`: uses lit substitution %p/Inputs/common3.ll
+- `common.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t1.o %t2.o -o %t3.o`: not an opt invocation
+- `common.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s --check-prefix=A`: not an opt invocation
+- `common.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t1.o %t2b.o -o %t3.o`: not an opt invocation
+- `common.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s --check-prefix=B`: not an opt invocation
+- `common.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t1.o %t2c.o -o %t3.o`: not an opt invocation
+- `common.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s --check-prefix=C`: not an opt invocation
+- `common.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm %t1.o %t2.o -o %t3.o`: not an opt invocation
+- `common.ll` RUN `llvm-dis %t3.o -o - | FileCheck --check-prefix=EXEC %s`: not an opt invocation
+- `common.ll` RUN `llc %p/Inputs/common.ll -o %t2native.o -filetype=obj`: not an opt invocation
+- `common.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm %t1.o %t2native.o -o %t3.o`: not an opt invocation
+- `common.ll` RUN `llvm-dis %t3.o -o - | FileCheck --check-prefix=MIXED %s`: not an opt invocation
+- `common_thinlto.ll` RUN `opt -module-summary %p/Inputs/common_thinlto.ll -o %t2.o`: uses lit substitution %p/Inputs/common_thinlto.ll
+- `common_thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=thinlto -m elf_x86_64 -shared %t1.o %t2.o -o %t3`: not an opt invocation
+- `common_thinlto.ll` RUN `llvm-dis %t1.o.2.internalize.bc -o - | FileCheck %s --check-prefix=INTERNALIZE`: not an opt invocation
+- `common_thinlto.ll` RUN `llvm-dis %t1.o.4.opt.bc -o - | FileCheck %s --check-prefix=OPT`: not an opt invocation
+- `common_thinlto.ll` RUN `llvm-nm %t3 | FileCheck %s --check-prefix=NM`: not an opt invocation
+- `ctors.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `ctors.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o -o %t2.o`: not an opt invocation
+- `ctors.ll` RUN `llvm-dis %t2.o -o - | FileCheck %s`: not an opt invocation
+- `ctors2.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `ctors2.ll` RUN `llvm-as %p/Inputs/ctors2.ll -o %t2.o`: uses lit substitution %p/Inputs/ctors2.ll
+- `ctors2.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `ctors2.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -passes=assign-guid -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 --export-dynamic 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 --export-dynamic 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 --export-dynamic 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -relocation-model=pic --thinlto-bc -o %t5.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t5.o -o %t5.so -shared`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=-pass-remarks=. %t5.o %t5.so -o %t5 --export-dynamic 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -relocation-model=pic --thinlto-bc --thinlto-split-lto-unit -o %t5.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t5.o -o %t5.so -shared`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=-pass-remarks=. %t5.o %t5.so -o %t5 --export-dynamic 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -passes=assign-guid -relocation-model=pic -o %t5.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t5.o -o %t5.so -shared`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=-pass-remarks=. %t5.o %t5.so -o %t5 --export-dynamic 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `opt -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt_vcall_vis_public.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt_vcall_vis_public.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `opt -passes=assign-guid -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_public.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 2>&1 | FileCheck /dev/null --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `opt --thinlto-bc -o %t1a.o %s`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `opt --thinlto-bc -o %t2a.o %S/Inputs/devirt_vcall_vis_shared_def.ll`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t1a.o %t2a.o -o %t3a 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `llvm-dis %t1a.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `opt --thinlto-bc --thinlto-split-lto-unit -o %t1b.o %s`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `opt --thinlto-bc --thinlto-split-lto-unit -o %t2b.o %S/Inputs/devirt_vcall_vis_shared_def.ll`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t1b.o %t2b.o -o %t3b 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `llvm-dis %t1b.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `opt -passes=assign-guid -o %t1c.o %s`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `opt -passes=assign-guid -o %t2c.o %S/Inputs/devirt_vcall_vis_shared_def.ll`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t1c.o %t2c.o -o %t3c 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `llvm-dis %t3c.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t2c.o -o %t.so -shared`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=-pass-remarks=. %t1a.o %t.so -o %t4a --export-dynamic 2>&1 | count 0`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `opt --thinlto-bc --thinlto-split-lto-unit -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=-pass-remarks=. %t1b.o %t.so -o %t4b --export-dynamic 2>&1 | count 0`: not an opt invocation
+- `devirt_vcall_vis_shared_def.ll` RUN `opt -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_shared_def.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=-pass-remarks=. %t1c.o %t.so -o %t4c --export-dynamic 2>&1 | count 0`: not an opt invocation
+- `disable-verify.ll`: REQUIRES asserts
+- `drop-debug.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %p/Inputs/drop-debug.bc -o t2.bc 2>&1 | FileCheck %s`: not an opt invocation
+- `drop-linkage.ll` RUN `llc %s -o %t.s`: not an opt invocation
+- `drop-linkage.ll` RUN `llvm-mc %t.s -o %t.o -filetype=obj -triple=x86_64-unknown-linux-gnu`: not an opt invocation
+- `drop-linkage.ll` RUN `llvm-as %p/Inputs/drop-linkage.ll -o %t2.o`: uses lit substitution %p/Inputs/drop-linkage.ll
+- `drop-linkage.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `drop-linkage.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `emit-asm.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `emit-asm.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=emit-asm -shared %t.o -o %t2.s`: not an opt invocation
+- `emit-asm.ll` RUN `FileCheck --input-file %t2.s %s`: not an opt invocation
+- `emit-asm.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=emit-asm --plugin-opt=lto-partitions=2 -shared %t.o -o %t2.s`: not an opt invocation
+- `emit-asm.ll` RUN `cat %t2.s %t2.s1 > %t3.s`: not an opt invocation
+- `emit-asm.ll` RUN `FileCheck --input-file %t3.s %s`: not an opt invocation
+- `emit-llvm.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `emit-llvm.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o -o %t2.o`: not an opt invocation
+- `emit-llvm.ll` RUN `llvm-dis %t2.o -o - | FileCheck %s`: not an opt invocation
+- `emit-llvm.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps -shared %t.o -o %t3.o`: not an opt invocation
+- `emit-llvm.ll` RUN `FileCheck --check-prefix=RES %s < %t3.o.resolution.txt`: not an opt invocation
+- `emit-llvm.ll` RUN `llvm-dis %t3.o.0.2.internalize.bc -o - | FileCheck %s`: not an opt invocation
+- `emit-llvm.ll` RUN `llvm-dis %t3.o.0.4.opt.bc -o - | FileCheck --check-prefix=OPT %s`: not an opt invocation
+- `emit-llvm.ll` RUN `llvm-dis %t3.o.0.4.opt.bc -o - | FileCheck --check-prefix=OPT2 %s`: not an opt invocation
+- `emit-llvm.ll` RUN `llvm-nm %t3.o.lto.o | FileCheck --check-prefix=NM %s`: not an opt invocation
+- `emit-llvm.ll` RUN `rm -f %t4.o`: not an opt invocation
+- `emit-llvm.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=disable-output -shared %t.o -o %t4.o`: not an opt invocation
+- `emit-llvm.ll` RUN `not test -a %t4.o`: not an opt invocation
+- `error-unopenable.ll` RUN `llvm-as -o %t %s`: writes to a file
+- `error-unopenable.ll` RUN `not %gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=obj-path=%t/nonexistent-dir/foo.o %t -o %t2 2>&1 | FileCheck %s`: not an opt invocation
+- `global_with_section.ll` RUN `opt %s -o %t.o`: writes to a file
+- `global_with_section.ll` RUN `llvm-lto2 dump-symtab %t.o | FileCheck %s --check-prefix=SYMTAB`: not an opt invocation
+- `global_with_section.ll` RUN `opt %p/Inputs/global_with_section.ll -o %t2.o`: uses lit substitution %p/Inputs/global_with_section.ll
+- `global_with_section.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps -o %t3.o %t.o %t2.o`: not an opt invocation
+- `global_with_section.ll` RUN `llvm-dis %t3.o.0.2.internalize.bc -o - | FileCheck %s --check-prefix=CHECK --check-prefix=CHECK2-REGULARLTO`: not an opt invocation
+- `global_with_section.ll` RUN `llvm-lto2 dump-symtab %t.o | FileCheck %s --check-prefix=SYMTAB`: not an opt invocation
+- `global_with_section.ll` RUN `opt -module-summary %p/Inputs/global_with_section.ll -o %t2.o`: uses lit substitution %p/Inputs/global_with_section.ll
+- `global_with_section.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=save-temps -o %t3.o %t.o %t2.o`: not an opt invocation
+- `global_with_section.ll` RUN `llvm-dis %t.o.2.internalize.bc -o - | FileCheck %s --check-prefix=CHECK --check-prefix=CHECK-THINLTO`: not an opt invocation
+- `global_with_section.ll` RUN `llvm-dis %t2.o.2.internalize.bc -o - | FileCheck %s --check-prefix=CHECK2-THINLTO`: not an opt invocation
+- `invalid.ll` RUN `not %gold -plugin %llvmshlibdir/LLVMgold%shlibext %p/Inputs/invalid.bc -o %t2 2>&1 | FileCheck %s`: not an opt invocation
+- `irmover-error.ll` RUN `llvm-as -o %t1.bc %s`: writes to a file
+- `irmover-error.ll` RUN `llvm-as -o %t2.bc %S/Inputs/irmover-error.ll`: writes to a file
+- `irmover-error.ll` RUN `not %gold -plugin %llvmshlibdir/LLVMgold%shlibext -o %t %t1.bc %t2.bc 2>&1 | FileCheck %s`: not an opt invocation
+- `linker-script.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `linker-script.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o -o %t2.o -version-script=%p/Inputs/linker-script.export`: not an opt invocation
+- `linker-script.ll` RUN `llvm-dis %t2.o -o - | FileCheck %s`: not an opt invocation
+- `linkonce-weak.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `linkonce-weak.ll` RUN `llvm-as %p/Inputs/linkonce-weak.ll -o %t2.o`: uses lit substitution %p/Inputs/linkonce-weak.ll
+- `linkonce-weak.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `linkonce-weak.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `linkonce-weak.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t2.o %t.o -o %t3.o`: not an opt invocation
+- `linkonce-weak.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `opt -module-summary %p/Inputs/linkonce_odr_unnamed_addr.ll -o %t2.o`: uses lit substitution %p/Inputs/linkonce_odr_unnamed_addr.ll
+- `linkonce_odr_unnamed_addr.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps %t.o %t2.o -o %t3.o`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-dis %t.o.1.promote.bc -o - | FileCheck %s`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llc %p/Inputs/linkonce_odr_unnamed_addr.ll -o %t2native.o -filetype=obj`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps %t.o %t2native.o -o %t3.o`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-dis %t.o.1.promote.bc -o - | FileCheck %s --check-prefix=NOSUMMARY`: not an opt invocation
+- `merge-functions.ll` RUN `llvm-as %s -o %t.bc`: writes to a file
+- `merge-functions.ll` RUN `llvm-as %p/Inputs/merge-functions-foo.ll -o %t-foo.bc`: uses lit substitution %p/Inputs/merge-functions-foo.ll
+- `merge-functions.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 -plugin-opt=merge-functions -plugin-opt=save-temps -u main %t.bc %t-foo.bc -o %t-out`: not an opt invocation
+- `merge-functions.ll` RUN `llvm-dis %t-out.0.5.precodegen.bc -o - | FileCheck %s`: not an opt invocation
+- `mixed_lto.ll` RUN `opt %s -o %t.o`: writes to a file
+- `mixed_lto.ll` RUN `opt -module-summary %p/Inputs/mixed_lto.ll -o %t2.o`: uses lit substitution %p/Inputs/mixed_lto.ll
+- `mixed_lto.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -shared --plugin-opt=thinlto --plugin-opt=-import-instr-limit=0 -o %t3.o %t2.o %t.o`: not an opt invocation
+- `mixed_lto.ll` RUN `llvm-nm %t3.o | FileCheck %s`: not an opt invocation
+- `module_asm.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `module_asm.ll` RUN `%gold -shared -m elf_x86_64 -o %t2 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o`: not an opt invocation
+- `module_asm.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `multiple-sections.ll`: uses split-file
+- `new-pm.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=new-pass-manager --plugin-opt=debug-pass-manager --plugin-opt=cache-dir=%t.cache -o %t2.o %t.o 2>&1 | FileCheck %s`: not an opt invocation
+- `no-map-whole-file.ll` RUN `llvm-as -o %t.bc %s`: writes to a file
+- `no-map-whole-file.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=emit-llvm --no-map-whole-files -r -o %t2.bc %t.bc`: not an opt invocation
+- `no-map-whole-file.ll` RUN `llvm-dis < %t2.bc -o - | FileCheck %s`: not an opt invocation
+- `opt-level.ll` RUN `llvm-as -o %t.bc %s`: writes to a file
+- `opt-level.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=save-temps -m elf_x86_64 --plugin-opt=new-pass-manager -plugin-opt=O0 -r -o %t.o %t.bc`: not an opt invocation
+- `opt-level.ll` RUN `llvm-dis < %t.o.0.4.opt.bc -o - | FileCheck --check-prefix=CHECK-O0 %s`: not an opt invocation
+- `opt-level.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=save-temps -m elf_x86_64 --plugin-opt=new-pass-manager -plugin-opt=O1 -r -o %t.o %t.bc`: not an opt invocation
+- `opt-level.ll` RUN `llvm-dis < %t.o.0.4.opt.bc -o - | FileCheck --check-prefix=CHECK-O1 %s`: not an opt invocation
+- `opt-level.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=save-temps -m elf_x86_64 --plugin-opt=new-pass-manager -plugin-opt=O2 -r -o %t.o %t.bc`: not an opt invocation
+- `opt-level.ll` RUN `llvm-dis < %t.o.0.4.opt.bc -o - | FileCheck --check-prefix=CHECK-O2 %s`: not an opt invocation
+- `opt-remarks.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `opt-remarks.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -shared -plugin-opt=save-temps -plugin-opt=opt-remarks-passes=inline -plugin-opt=opt-remarks-format=yaml -plugin-opt=opt-remarks-filename=%t.yaml %t.o -o %t2.o 2>&1`: not an opt invocation
+- `opt-remarks.ll` RUN `llvm-dis %t2.o.0.4.opt.bc -o - | FileCheck %s`: not an opt invocation
+- `opt-remarks.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -shared -plugin-opt=opt-remarks-passes=inline -plugin-opt=opt-remarks-format=yaml -plugin-opt=opt-remarks-with-hotness -plugin-opt=opt-remarks-filename=%t.hot.yaml %t.o -o %t2.o 2>&1`: not an opt invocation
+- `opt-remarks.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -shared -plugin-opt=opt-remarks-passes=inline -plugin-opt=opt-remarks-format=yaml -plugin-opt=opt-remarks-with-hotness -plugin-opt=opt-remarks-hotness-threshold=300 -plugin-opt=opt-remarks-filename=%t.t300.yaml %t.o -o %t2.o 2>&1`: not an opt invocation
+- `opt-remarks.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -shared -plugin-opt=opt-remarks-passes=inline -plugin-opt=opt-remarks-format=yaml -plugin-opt=opt-remarks-with-hotness -plugin-opt=opt-remarks-hotness-threshold=301 -plugin-opt=opt-remarks-filename=%t.t301.yaml %t.o -o %t2.o 2>&1`: not an opt invocation
+- `opt-remarks.ll` RUN `cat %t.yaml | FileCheck %s -check-prefix=YAML`: not an opt invocation
+- `opt-remarks.ll` RUN `cat %t.hot.yaml | FileCheck %s -check-prefix=YAML-HOT`: not an opt invocation
+- `opt-remarks.ll` RUN `FileCheck %s -check-prefix=YAML-HOT < %t.t300.yaml`: not an opt invocation
+- `opt-remarks.ll` RUN `count 0 < %t.t301.yaml`: not an opt invocation
+- `parallel.ll` RUN `llvm-as -o %t.bc %s`: writes to a file
+- `parallel.ll` RUN `rm -f %t.0.5.precodegen.bc %t.1.5.precodegen.bc %t.lto.o %t.lto.o1`: not an opt invocation
+- `parallel.ll` RUN `env LD_PRELOAD=%llvmshlibdir/LLVMgold%shlibext %gold -plugin %llvmshlibdir/LLVMgold%shlibext -u foo -u bar -plugin-opt lto-partitions=2 -plugin-opt save-temps -m elf_x86_64 -o %t %t.bc`: not an opt invocation
+- `parallel.ll` RUN `llvm-dis %t.0.5.precodegen.bc -o - | FileCheck --check-prefix=CHECK-BC0 %s`: not an opt invocation
+- `parallel.ll` RUN `llvm-dis %t.1.5.precodegen.bc -o - | FileCheck --check-prefix=CHECK-BC1 %s`: not an opt invocation
+- `parallel.ll` RUN `llvm-nm %t.lto.o | FileCheck --check-prefix=CHECK0 %s`: not an opt invocation
+- `parallel.ll` RUN `llvm-nm %t.lto.o1 | FileCheck --check-prefix=CHECK1 %s`: not an opt invocation
+- `pr19901.ll` RUN `llc %s -o %t.o -filetype=obj -relocation-model=pic`: not an opt invocation
+- `pr19901.ll` RUN `llvm-as %p/Inputs/pr19901-1.ll -o %t2.o`: uses lit substitution %p/Inputs/pr19901-1.ll
+- `pr19901.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -shared -m elf_x86_64 -o %t.so %t2.o %t.o`: not an opt invocation
+- `pr19901.ll` RUN `llvm-readobj --symbols %t.so | FileCheck %s`: not an opt invocation
+- `pr19901_thinlto.ll` RUN `llc %s -o %t.o -filetype=obj -relocation-model=pic`: not an opt invocation
+- `pr19901_thinlto.ll` RUN `opt -module-summary %p/Inputs/pr19901-1.ll -o %t2.o`: uses lit substitution %p/Inputs/pr19901-1.ll
+- `pr19901_thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto -shared -m elf_x86_64 -o %t.so %t2.o %t.o`: not an opt invocation
+- `pr19901_thinlto.ll` RUN `llvm-readobj --symbols %t.so | FileCheck %s`: not an opt invocation
+- `pr25907.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `pr25907.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 -shared %t.o -o %t2`: not an opt invocation
+- `pr25907.ll` RUN `llvm-nm %t2 | FileCheck %s`: not an opt invocation
+- `pr25915.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `pr25915.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=emit-llvm -shared %t.o -o %t2`: not an opt invocation
+- `pr25915.ll` RUN `llvm-dis %t2 -o - | FileCheck %s`: not an opt invocation
+- `relax-relocs.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `relax-relocs.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps -shared %t.o -o %t.so`: not an opt invocation
+- `relax-relocs.ll` RUN `llvm-readobj -r %t.so.lto.o | FileCheck %s`: not an opt invocation
+- `relocatable.ll` RUN `llvm-as %s -o %t1.o`: writes to a file
+- `relocatable.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -r %t1.o -o %t`: not an opt invocation
+- `relocatable.ll` RUN `llvm-readobj --symbols %t | FileCheck %s`: not an opt invocation
+- `relocation-model-pic.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `relocation-model-pic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --shared --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-pic.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=PIC`: not an opt invocation
+- `relocation-model-pic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --export-dynamic --noinhibit-exec -pie --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-pic.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=PIC`: not an opt invocation
+- `relocation-model-pic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --shared --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-pic.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=PIC`: not an opt invocation
+- `relocation-model-pic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --export-dynamic --noinhibit-exec -pie --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-pic.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=PIC`: not an opt invocation
+- `relocation-model-pic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -r --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-pic.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=PIC`: not an opt invocation
+- `relocation-model-static.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `relocation-model-static.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --export-dynamic --noinhibit-exec --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-static.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=STATIC`: not an opt invocation
+- `relocation-model-static.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -r --plugin-opt=save-temps %t.o -o %t-out`: not an opt invocation
+- `relocation-model-static.ll` RUN `llvm-readobj -r %t-out.lto.o | FileCheck %s --check-prefix=STATIC`: not an opt invocation
+- `remarks.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `remarks.ll` RUN `not %gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext -plugin-opt=-pass-remarks=inline %t.o -o %t2.o 2>&1 | FileCheck %s`: not an opt invocation
+- `remarks.ll` RUN `not %gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o -o %t2.o 2>&1 | FileCheck -allow-empty --check-prefix=NO-REMARK %s`: not an opt invocation
+- `resolve-to-alias.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `resolve-to-alias.ll` RUN `llvm-as %p/Inputs/resolve-to-alias.ll -o %t2.o`: uses lit substitution %p/Inputs/resolve-to-alias.ll
+- `resolve-to-alias.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t.bc`: not an opt invocation
+- `resolve-to-alias.ll` RUN `llvm-dis %t.bc -o %t.ll`: not an opt invocation
+- `resolve-to-alias.ll` RUN `FileCheck --check-prefix=PASS1 %s < %t.ll`: not an opt invocation
+- `resolve-to-alias.ll` RUN `FileCheck --check-prefix=PASS2 %s < %t.ll`: not an opt invocation
+- `resolve-to-alias.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t2.o %t.o -o %t.bc`: not an opt invocation
+- `resolve-to-alias.ll` RUN `llvm-dis %t.bc -o %t.ll`: not an opt invocation
+- `resolve-to-alias.ll` RUN `FileCheck --check-prefix=PASS1 %s < %t.ll`: not an opt invocation
+- `resolve-to-alias.ll` RUN `FileCheck --check-prefix=PASS2 %s < %t.ll`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=new-pass-manager --plugin-opt=debug-pass-manager --plugin-opt=cache-dir=%t.cache --plugin-opt=O0 --plugin-opt=save-temps -shared -o %t2.o %t.o 2>&1 | FileCheck %s --check-prefix=CHECK-O0-SLP`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-O0-LPV`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=new-pass-manager --plugin-opt=debug-pass-manager --plugin-opt=cache-dir=%t.cache --plugin-opt=O1 --plugin-opt=save-temps -shared -o %t3.o %t.o 2>&1 | FileCheck %s --check-prefix=CHECK-O1-SLP`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-O1-LPV`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=new-pass-manager --plugin-opt=debug-pass-manager --plugin-opt=cache-dir=%t.cache --plugin-opt=O2 --plugin-opt=save-temps -shared -o %t4.o %t.o 2>&1 | FileCheck %s --check-prefix=CHECK-O2-SLP`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-O2-LPV`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=new-pass-manager --plugin-opt=debug-pass-manager --plugin-opt=cache-dir=%t.cache --plugin-opt=O3 --plugin-opt=save-temps -shared -o %t5.o %t.o 2>&1 | FileCheck %s --check-prefix=CHECK-O3-SLP`: not an opt invocation
+- `slp-vectorize-pm.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-O3-LPV`: not an opt invocation
+- `slp-vectorize.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `slp-vectorize.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps -shared %t.o -o %t2.o`: not an opt invocation
+- `slp-vectorize.ll` RUN `llvm-dis %t2.o.0.4.opt.bc -o - | FileCheck %s`: not an opt invocation
+- `split-dwarf.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `split-dwarf.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=dwo_dir=%t/dwo_dir %t/split-dwarf.o --shared -o %t/split-dwarf`: not an opt invocation
+- `split-dwarf.ll` RUN `llvm-dwarfdump -debug-info %t/split-dwarf | FileCheck %s`: not an opt invocation
+- `split-dwarf.ll` RUN `llvm-dwarfdump -debug-info %t/dwo_dir/1.dwo | FileCheck --check-prefix DWOCHECK %s`: not an opt invocation
+- `split-dwarf.ll` RUN `rm -rf %t/dwo_dir`: not an opt invocation
+- `split-dwarf.ll` RUN `opt  %s -o %t/split-dwarf.o`: writes to a file
+- `split-dwarf.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=dwo_dir=%t/dwo_dir %t/split-dwarf.o --shared -o %t/split-dwarf`: not an opt invocation
+- `split-dwarf.ll` RUN `llvm-dwarfdump -debug-info %t/split-dwarf | FileCheck --check-prefix LTOCHECK %s`: not an opt invocation
+- `split-dwarf.ll` RUN `llvm-dwarfdump -debug-info %t/dwo_dir/0.dwo | FileCheck --check-prefix LTODWOCHECK %s`: not an opt invocation
+- `start-lib-common.ll` RUN `llvm-as %s -o %t1.o`: writes to a file
+- `start-lib-common.ll` RUN `llvm-as %p/Inputs/start-lib-common.ll -o %t2.o`: uses lit substitution %p/Inputs/start-lib-common.ll
+- `start-lib-common.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t1.o --start-lib %t2.o --end-lib -o %t3.o`: not an opt invocation
+- `start-lib-common.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `stats-file-option.ll`: REQUIRES asserts
+- `stats.ll`: REQUIRES asserts
+- `strip_names.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `strip_names.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps -shared %t.o -o %t2.o`: not an opt invocation
+- `strip_names.ll` RUN `llvm-dis %t2.o.0.2.internalize.bc -o - | FileCheck %s`: not an opt invocation
+- `strip_names.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=emit-llvm -shared %t.o -o %t2.o`: not an opt invocation
+- `strip_names.ll` RUN `llvm-dis %t2.o -o - | FileCheck --check-prefix=NONAME %s`: not an opt invocation
+- `thinlto-emit-llvm.ll` RUN `llvm-as %p/Inputs/emit-llvm.foo.ll -o %t.foo.bc`: uses lit substitution %p/Inputs/emit-llvm.foo.ll
+- `thinlto-emit-llvm.ll` RUN `llvm-as %p/Inputs/emit-llvm.bar.ll -o %t.bar.bc`: uses lit substitution %p/Inputs/emit-llvm.bar.ll
+- `thinlto-emit-llvm.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --shared -plugin-opt thinlto -plugin-opt emit-llvm -m elf_x86_64 %t.foo.bc %t.bar.bc -o %t.bc`: not an opt invocation
+- `thinlto-emit-llvm.ll` RUN `llvm-dis %t.bc1 -o - | FileCheck --check-prefix=CHECK-BC1 %s`: not an opt invocation
+- `thinlto-emit-llvm.ll` RUN `llvm-dis %t.bc2 -o - | FileCheck --check-prefix=CHECK-BC2 %s`: not an opt invocation
+- `thinlto.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `thinlto.ll` RUN `llvm-as %p/Inputs/thinlto.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto.ll
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=thinlto-index-only -shared %t.o %t2.o -o %t3`: not an opt invocation
+- `thinlto.ll` RUN `not test -e %t3`: not an opt invocation
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto -shared %t.o %t2.o -o %t4`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t4 | FileCheck %s --check-prefix=NM`: not an opt invocation
+- `thinlto.ll` RUN `opt -module-summary %p/Inputs/thinlto.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto.ll
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=thinlto-index-only -shared %t.o %t2.o -o %t3`: not an opt invocation
+- `thinlto.ll` RUN `llvm-bcanalyzer -dump %t.o.thinlto.bc | FileCheck %s --check-prefix=BACKEND1`: not an opt invocation
+- `thinlto.ll` RUN `llvm-bcanalyzer -dump %t2.o.thinlto.bc | FileCheck %s --check-prefix=BACKEND2`: not an opt invocation
+- `thinlto.ll` RUN `llvm-dis %t.o.thinlto.bc -o - | FileCheck %s --check-prefix=DIS1`: not an opt invocation
+- `thinlto.ll` RUN `llvm-dis %t2.o.thinlto.bc -o - | FileCheck %s --check-prefix=DIS2`: not an opt invocation
+- `thinlto.ll` RUN `not test -e %t3`: not an opt invocation
+- `thinlto.ll` RUN `rm -f %t4*`: not an opt invocation
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps --plugin-opt=thinlto --plugin-opt=jobs=1 -shared %t.o %t2.o -o %t4`: not an opt invocation
+- `thinlto.ll` RUN `llvm-bcanalyzer -dump %t4.index.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t4 | FileCheck %s --check-prefix=NM`: not an opt invocation
+- `thinlto.ll` RUN `ls %t4.lto.o* | count 2`: not an opt invocation
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps --plugin-opt=thinlto --plugin-opt=jobs=1 --no-map-whole-files -shared %t.o %t2.o -o %t4`: not an opt invocation
+- `thinlto.ll` RUN `llvm-bcanalyzer -dump %t4.index.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t4 | FileCheck %s --check-prefix=NM`: not an opt invocation
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps --plugin-opt=thinlto --plugin-opt=jobs=2 -shared %t.o %t2.o -o %t4`: not an opt invocation
+- `thinlto.ll` RUN `llvm-bcanalyzer -dump %t4.index.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t4 | FileCheck %s --check-prefix=NM`: not an opt invocation
+- `thinlto.ll` RUN `rm -f %t5.o %t5.o1`: not an opt invocation
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=jobs=2 --plugin-opt=obj-path=%t5.o -shared %t.o %t2.o -o %t4`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t5.o1 | FileCheck %s --check-prefix=NM2`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t5.o2 | FileCheck %s --check-prefix=NM2`: not an opt invocation
+- `thinlto.ll` RUN `ls %t5.o* | count 3`: not an opt invocation
+- `thinlto.ll` RUN `rm -f %t5.o %t5.o1`: not an opt invocation
+- `thinlto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=jobs=2 --plugin-opt=thinlto-index-only --plugin-opt=obj-path=%t5.o -shared %t.o %t2.o -o %t4`: not an opt invocation
+- `thinlto.ll` RUN `llvm-readobj -h %t5.o | FileCheck %s --check-prefix=FORMAT`: not an opt invocation
+- `thinlto.ll` RUN `llvm-nm %t5.o 2>&1 | count 0`: not an opt invocation
+- `thinlto_afdo.ll` RUN `opt -module-summary %p/Inputs/thinlto.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto.ll
+- `thinlto_afdo.ll` RUN `rm -f %t1.o.4.opt.bc`: not an opt invocation
+- `thinlto_afdo.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=save-temps --plugin-opt=sample-profile=%p/Inputs/afdo.prof --plugin-opt=jobs=1 -shared %t1.o %t2.o -o %t3`: not an opt invocation
+- `thinlto_afdo.ll` RUN `opt -S %t1.o.4.opt.bc | FileCheck %s`: uses lit substitution %t1.o.4.opt.bc
+- `thinlto_alias.ll`: XFAIL in LLVM
+- `thinlto_archive.ll` RUN `opt -module-summary %p/Inputs/thinlto_archive1.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_archive1.ll
+- `thinlto_archive.ll` RUN `opt -module-summary %p/Inputs/thinlto_archive2.ll -o %t3.o`: uses lit substitution %p/Inputs/thinlto_archive2.ll
+- `thinlto_archive.ll` RUN `llvm-ar --format=gnu r %t.a %t2.o %t3.o`: not an opt invocation
+- `thinlto_archive.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=-print-imports --plugin-opt=jobs=1 -shared %t.o %t.a -o %t4 2>&1 | FileCheck %s`: not an opt invocation
+- `thinlto_archive.ll` RUN `llvm-nm %t4 | FileCheck %s --check-prefix=NM`: not an opt invocation
+- `thinlto_cspgo.ll` RUN `opt -module-summary %p/Inputs/thinlto_cspgo_bar.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_cspgo_bar.ll
+- `thinlto_cspgo.ll` RUN `llvm-profdata merge -o %t.profdata %p/Inputs/cspgo.proftext`: not an opt invocation
+- `thinlto_cspgo.ll` RUN `rm -f %t1.o.4.opt.bc`: not an opt invocation
+- `thinlto_cspgo.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=save-temps --plugin-opt=cs-profile-path=%t.profdata --plugin-opt=jobs=1 %t1.o %t2.o -o %t3`: not an opt invocation
+- `thinlto_cspgo.ll` RUN `opt -S %t2.o.4.opt.bc | FileCheck %s`: uses lit substitution %t2.o.4.opt.bc
+- `thinlto_emit_imports.ll` RUN `opt -module-summary %p/Inputs/thinlto.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto.ll
+- `thinlto_emit_imports.ll` RUN `opt -module-summary %p/Inputs/thinlto_empty.ll -o %t3.o`: uses lit substitution %p/Inputs/thinlto_empty.ll
+- `thinlto_emit_imports.ll` RUN `rm -f %t3.o.imports %t3.o.thinlto.bc`: not an opt invocation
+- `thinlto_emit_imports.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=thinlto-index-only --plugin-opt=thinlto-emit-imports-files -shared %t.o %t2.o %t3.o -o %t4`: not an opt invocation
+- `thinlto_emit_imports.ll` RUN `cat %t.o.imports | count 1`: not an opt invocation
+- `thinlto_emit_imports.ll` RUN `cat %t.o.imports | FileCheck %s --check-prefix=IMPORTS1`: not an opt invocation
+- `thinlto_emit_imports.ll` RUN `cat %t2.o.imports | count 0`: not an opt invocation
+- `thinlto_emit_imports.ll` RUN `cat %t3.o.imports | count 0`: not an opt invocation
+- `thinlto_emit_imports.ll` RUN `ls %t3.o.thinlto.bc`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `opt -module-summary %p/Inputs/thinlto_emit_linked_objects.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_emit_linked_objects.ll
+- `thinlto_emit_linked_objects.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=thinlto-index-only=%t3 -o %t5 %t.o --start-lib %t2.o --end-lib`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `cat %t3 | FileCheck %s`: not an opt invocation
+- `thinlto_funcimport.ll` RUN `opt -module-summary %p/Inputs/thinlto_funcimport.ll -o %t2.bc`: uses lit substitution %p/Inputs/thinlto_funcimport.ll
+- `thinlto_funcimport.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=thinlto -shared %t1.bc %t2.bc -o %t`: not an opt invocation
+- `thinlto_funcimport.ll` RUN `llvm-dis %t2.bc.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `thinlto_funcimport.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps --plugin-opt=thinlto --plugin-opt=O0 -shared %t1.bc %t2.bc -o %t`: not an opt invocation
+- `thinlto_funcimport.ll` RUN `llvm-dis %t2.bc.3.import.bc -o - | FileCheck %s --check-prefix=CHECKO0`: not an opt invocation
+- `thinlto_internalize.ll` RUN `opt -module-summary %p/Inputs/thinlto_internalize.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_internalize.ll
+- `thinlto_internalize.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=-import-instr-limit=0 --plugin-opt=save-temps -o %t3.o %t2.o %t.o`: not an opt invocation
+- `thinlto_internalize.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s`: not an opt invocation
+- `thinlto_linkonceresolution.ll` RUN `opt -module-summary %p/Inputs/thinlto_linkonceresolution.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_linkonceresolution.ll
+- `thinlto_linkonceresolution.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=-import-instr-limit=0 --plugin-opt=save-temps -shared -o %t3.o %t2.o %t.o`: not an opt invocation
+- `thinlto_linkonceresolution.ll` RUN `llvm-nm %t3.o | FileCheck %s`: not an opt invocation
+- `thinlto_linkonceresolution.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck --check-prefix=OPT %s`: not an opt invocation
+- `thinlto_linkonceresolution.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck --check-prefix=OPT2 %s`: not an opt invocation
+- `thinlto_no_objects.ll` RUN `opt %s -o %t.o`: writes to a file
+- `thinlto_no_objects.ll` RUN `rm -f %t3`: not an opt invocation
+- `thinlto_no_objects.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=thinlto-index-only=%t3 -o %t5 %t.o`: not an opt invocation
+- `thinlto_no_objects.ll` RUN `cat %t3 | count 0`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `opt -thinlto-bc %s -thin-link-bitcode-file=%t1.thinlink.bc -o %t1.o`: writes to a file
+- `thinlto_object_suffix_replace.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=thinlto-index-only -shared %t1.o -o %t3`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `cp %t1.o.thinlto.bc %t1.o.thinlto.bc.orig`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `rm -f %t1.o.thinlto.bc`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `rm -f %t1.o`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=thinlto-index-only --plugin-opt=thinlto-object-suffix-replace=".thinlink.bc;.o" -shared %t1.thinlink.bc -o %t3`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `diff %t1.o.thinlto.bc.orig %t1.o.thinlto.bc`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `rm -f %t1.thinlink.bc.thinlto.bc`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=thinlto --plugin-opt=thinlto-index-only --plugin-opt=thinlto-object-suffix-replace=".abc;.o" -shared %t1.thinlink.bc -o /dev/null`: not an opt invocation
+- `thinlto_object_suffix_replace.ll` RUN `ls %t1.thinlink.bc.thinlto.bc`: not an opt invocation
+- `thinlto_prefix_replace.ll` RUN `mkdir -p %t/oldpath`: not an opt invocation
+- `thinlto_prefix_replace.ll` RUN `rm -f %t/newpath/thinlto_prefix_replace.o.thinlto.bc`: not an opt invocation
+- `thinlto_prefix_replace.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=thinlto-index-only --plugin-opt=thinlto-prefix-replace="%t/oldpath/;%t/newpath/" -shared %t/oldpath/thinlto_prefix_replace.o -o %t/thinlto_prefix_replace`: not an opt invocation
+- `thinlto_prefix_replace.ll` RUN `ls %t/newpath/thinlto_prefix_replace.o.thinlto.bc`: not an opt invocation
+- `thinlto_weak_library.ll` RUN `opt -module-summary %p/Inputs/thinlto_weak_library1.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_weak_library1.ll
+- `thinlto_weak_library.ll` RUN `opt -module-summary %p/Inputs/thinlto_weak_library2.ll -o %t3.o`: uses lit substitution %p/Inputs/thinlto_weak_library2.ll
+- `thinlto_weak_library.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=save-temps -m elf_x86_64 -o %t4 %t.o --start-lib %t2.o %t3.o --end-lib`: not an opt invocation
+- `thinlto_weak_library.ll` RUN `llvm-dis %t2.o.1.promote.bc -o - | FileCheck %s`: not an opt invocation
+- `thinlto_weak_resolution.ll` RUN `opt -module-summary %p/Inputs/thinlto_weak_resolution.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_weak_resolution.ll
+- `thinlto_weak_resolution.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=save-temps -shared -o %t3.o %t.o %t2.o`: not an opt invocation
+- `thinlto_weak_resolution.ll` RUN `llvm-nm %t3.o | FileCheck %s`: not an opt invocation
+- `thinlto_weak_resolution.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck --check-prefix=OPT2 %s`: not an opt invocation
+- `thinlto_weak_resolution.ll` RUN `llvm-dis %t.o.3.import.bc -o - | FileCheck --check-prefix=IMPORT %s`: not an opt invocation
+- `thinlto_weak_resolution.ll` RUN `llvm-dis %t2.o.3.import.bc -o - | FileCheck --check-prefix=IMPORT2 %s`: not an opt invocation
+- `time-trace.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `time-trace.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=time-trace=%t2.json -shared %t.o -o /dev/null`: not an opt invocation
+- `time-trace.ll` RUN `FileCheck --input-file %t2.json %s`: not an opt invocation
+- `time-trace.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=time-trace=%t2.json --plugin-opt=time-trace-granularity=250 -shared %t.o -o /dev/null`: not an opt invocation
+- `time-trace.ll` RUN `FileCheck --input-file %t2.json %s`: not an opt invocation
+- `time-trace.ll` RUN `not %gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=time-trace=%t2.json --plugin-opt=time-trace-granularity=hello -shared %t.o -o /dev/null 2> %t4.txt`: not an opt invocation
+- `time-trace.ll` RUN `FileCheck --input-file %t4.txt %s --check-prefix=ERR`: not an opt invocation
+- `type-merge.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `type-merge.ll` RUN `llvm-as %p/Inputs/type-merge.ll -o %t2.o`: uses lit substitution %p/Inputs/type-merge.ll
+- `type-merge.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `type-merge.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `type-merge2.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `type-merge2.ll` RUN `llvm-as %p/Inputs/type-merge2.ll -o %t2.o`: uses lit substitution %p/Inputs/type-merge2.ll
+- `type-merge2.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `type-merge2.ll` RUN `llvm-dis %t3.o.0.2.internalize.bc -o - | FileCheck %s`: not an opt invocation
+- `unified-lto.ll` RUN `llvm-as %s -o %t.bc`: writes to a file
+- `unified-lto.ll` RUN `llvm-as %p/Inputs/unified-lto-foo.ll -o %t-foo.bc`: uses lit substitution %p/Inputs/unified-lto-foo.ll
+- `unified-lto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 -plugin-opt=unifiedlto -plugin-opt=save-temps -u main %t.bc %t-foo.bc -o %t-out`: not an opt invocation
+- `unified-lto.ll` RUN `llvm-dis %t-out.0.5.precodegen.bc -o - | FileCheck %s`: not an opt invocation
+- `unified-lto.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 -plugin-opt=unifiedlto -plugin-opt=thinlto -plugin-opt=save-temps -u main %t.bc %t-foo.bc -o %t-out`: not an opt invocation
+- `unified-lto.ll` RUN `llvm-dis %t.bc.5.precodegen.bc -o - | FileCheck %s --check-prefix=THIN`: not an opt invocation
+- `unnamed-addr.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `unnamed-addr.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o -o %t2.o`: not an opt invocation
+- `unnamed-addr.ll` RUN `llvm-dis %t2.o -o - | FileCheck %s`: not an opt invocation
+- `start-lib-common.ll`: no RUN lines
+- `thinlto_emit_linked_objects2.ll`: no RUN lines
+- `thinlto_emit_linked_objects3.ll`: no RUN lines
+- `start-lib-common.ll` RUN `llvm-as %s -o %t1.o`: writes to a file
+- `start-lib-common.ll` RUN `llvm-as %p/Inputs/start-lib-common.ll -o %t2.o`: uses lit substitution %p/Inputs/start-lib-common.ll
+- `start-lib-common.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t1.o --start-lib %t2.o --end-lib -o %t3.o`: not an opt invocation
+- `start-lib-common.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `rm -f ptr.o.thinlto.bc`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `rm -f ptr.o.imports`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `opt -module-summary %p/Inputs/thinlto_emit_linked_objects2.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto_emit_linked_objects2.ll
+- `thinlto_emit_linked_objects.ll` RUN `opt %p/Inputs/thinlto_emit_linked_objects3.ll -o %t3.o`: uses lit substitution %p/Inputs/thinlto_emit_linked_objects3.ll
+- `thinlto_emit_linked_objects.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=thinlto --plugin-opt=thinlto-index-only=%t.index --plugin-opt=thinlto-emit-imports-files -m elf_x86_64 -o %t4 %t1.o %t3.o --start-lib %t2.o --end-lib`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `ls %t1.o.thinlto.bc`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `ls %t2.o.thinlto.bc`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `ls %t3.o.thinlto.bc`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `ls %t1.o.imports`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `ls %t2.o.imports`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `ls %t3.o.imports`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `llvm-bcanalyzer --dump %t1.o.thinlto.bc | FileCheck %s -check-prefixes=CHECK-BC1`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `llvm-bcanalyzer --dump %t2.o.thinlto.bc | FileCheck %s -check-prefixes=CHECK-BC2`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `not llvm-bcanalyzer --dump %t3.o.thinlto.bc 2>&1 | FileCheck %s -check-prefixes=CHECK-BC3`: not an opt invocation
+- `thinlto_emit_linked_objects.ll` RUN `cat %t.index | FileCheck %s`: not an opt invocation
+- `wrap-bar.ll`: no RUN lines
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `opt -passes=assign-guid -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 --export-dynamic-symbol=_ZTV1D 2>&1 | FileCheck %s --check-prefix=REMARK-AONLY`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-AONLY-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 --export-dynamic-symbol=_ZTV1D 2>&1 | FileCheck %s --check-prefix=REMARK-AONLY`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-AONLY-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 --export-dynamic-symbol=_ZTV1D 2>&1 | FileCheck %s --check-prefix=REMARK-AONLY`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-AONLY-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `echo "{ _ZTV1D; };" > %t.list`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t2.o -o %t3 --dynamic-list=%t.list 2>&1 | FileCheck %s --check-prefix=REMARK-AONLY`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t2.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-AONLY-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t.o -o %t3 --dynamic-list=%t.list 2>&1 | FileCheck %s --check-prefix=REMARK-AONLY`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t.o.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-AONLY-IR`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=whole-program-visibility --plugin-opt=save-temps --plugin-opt=-pass-remarks=. %t4.o -o %t3 --dynamic-list=%t.list 2>&1 | FileCheck %s --check-prefix=REMARK-AONLY`: not an opt invocation
+- `devirt_vcall_vis_export_dynamic.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-AONLY-IR`: not an opt invocation
+- `wrap-1.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `wrap-1.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o -o %t.out -wrap=bar -plugin-opt=save-temps`: not an opt invocation
+- `wrap-1.ll` RUN `llvm-readobj --symbols %t.out | FileCheck %s`: not an opt invocation
+- `wrap-1.ll` RUN `cat %t.out.resolution.txt | FileCheck -check-prefix=RESOLS %s`: not an opt invocation
+- `wrap-1.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o -o %t.out -wrap=bar -plugin-opt=save-temps`: not an opt invocation
+- `wrap-1.ll` RUN `llvm-readobj --symbols %t.out | FileCheck %s`: not an opt invocation
+- `wrap-1.ll` RUN `cat %t.out.resolution.txt | FileCheck -check-prefix=RESOLS %s`: not an opt invocation
+- `wrap-2.ll` RUN `opt -module-summary %S/Inputs/wrap-bar.ll -o %t1.o`: uses lit substitution %S/Inputs/wrap-bar.ll
+- `wrap-2.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext %t.o %t1.o -shared -o %t.so -wrap=bar`: not an opt invocation
+- `wrap-2.ll` RUN `llvm-objdump -d %t.so | FileCheck %s --check-prefix=THIN`: not an opt invocation
+- `wrap-2.ll` RUN `llvm-readobj --symbols %t.so | FileCheck -check-prefix=BIND %s`: not an opt invocation
+- `vectorize.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `vectorize.ll` RUN `%gold -m elf_x86_64 -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=save-temps -shared %t.o -o %t2.o`: not an opt invocation
+- `vectorize.ll` RUN `llvm-dis %t2.o.0.4.opt.bc -o - | FileCheck %s`: not an opt invocation
+- `visibility.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `visibility.ll` RUN `llvm-as %p/Inputs/visibility.ll -o %t2.o`: uses lit substitution %p/Inputs/visibility.ll
+- `visibility.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext -m elf_x86_64 --plugin-opt=save-temps -shared %t.o %t2.o -o %t.so`: not an opt invocation
+- `visibility.ll` RUN `llvm-readobj --symbols %t.so | FileCheck %s`: not an opt invocation
+- `visibility.ll` RUN `llvm-dis %t.so.0.2.internalize.bc -o - | FileCheck --check-prefix=IR %s`: not an opt invocation
+- `weak.ll` RUN `llvm-as %s -o %t.o`: writes to a file
+- `weak.ll` RUN `llvm-as %p/Inputs/weak.ll -o %t2.o`: uses lit substitution %p/Inputs/weak.ll
+- `weak.ll` RUN `%gold -plugin %llvmshlibdir/LLVMgold%shlibext --plugin-opt=emit-llvm -shared %t.o %t2.o -o %t3.o`: not an opt invocation
+- `weak.ll` RUN `llvm-dis %t3.o -o - | FileCheck %s`: not an opt invocation
