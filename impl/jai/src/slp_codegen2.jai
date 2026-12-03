@@ -441,7 +441,9 @@ slp_extract_and_extend :: (scalar: Value_Id, user: Value_Id, vec_in: Value_Id, l
                     }
                 }
                 inst_move_before_dbg(prev_v, slpg.b.pt);
-                if is_inst(x.exv) && x.exv != prev_v inst_move_after_head(x.exv, prev_v);
+                // CI->moveAfter(I) also when ExV is the extract itself: moveAfter(I) on I hands I's records (the ones it
+                // just adopted in moveBefore) on to the next instruction
+                if is_inst(x.exv) inst_move_after_head(x.exv, prev_v);
             }
             ex = prev_v;
             exv = ifx x.exv != NONE then x.exv else ex;

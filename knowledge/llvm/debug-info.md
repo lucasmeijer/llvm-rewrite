@@ -136,12 +136,13 @@ the oracle unless noted).
   explicitly. `DILocation::getMergedLocation` on the same line with differing inlined-at chains allocates a new
   group with rank 1 (`incNextDILocationAtomGroup`, DebugInfoMetadata.cpp:375); the counter starts above every
   group parsed.
-- Open question (jai, not reproduced by reading the source): SLP's reuse of an external-use extract
-  (`I->moveBefore(*BB, Builder.GetInsertPoint())` in ExtractAndExtendIfNeeded, SLPVectorizer.cpp:24905) leaves
-  the records attached to the user *after* the moved extract in LLVM's output when the vector code and the
-  `LastInstructionToPos` placeholder are in the same block (InstCombine/xor.ll @xor_orn_commute3_1use,
-  SLPVectorizer/X86/horizontal-list.ll @bar), but before it when the extract is in another block
-  (PhaseOrdering/minmax.ll). Plain moveBefore semantics give the latter in both cases.
+- SLP's reuse of an external-use extract (ExtractAndExtendIfNeeded, SLPVectorizer.cpp:24905) is
+  `I->moveBefore(*BB, InsertPt)` (I adopts the user's records) followed by `CI->moveAfter(I)` where CI is the
+  extended value and **is I itself when there is no cast**: `I->moveAfter(I)` sets the head bit at `std::next(I)`
+  and, since that is not I's own iterator, hands I's records on to the user again. Net effect without a cast: the
+  extract ends up in front of the user's records (InstCombine/xor.ll @xor_orn_commute3_1use,
+  SLPVectorizer/X86/horizontal-list.ll @bar); with a cast (PhaseOrdering/minmax.ll) the cast moves and the extract
+  keeps them.
 
 ## Salvaging (lib/Transforms/Utils/Local.cpp, lib/IR/DIExpressionOptimizer.cpp)
 
