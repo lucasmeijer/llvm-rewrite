@@ -466,7 +466,11 @@ hipstdpar_interpose_alloc_run :: () -> Preserved {
         if r != NONE && vkind(r) == .FUNCTION {
             rauw_with_metadata(f, r);
         } else {
-            print_stderr("warning: %: cannot be interposed, missing: %. Tried to run the allocation interposition pass without the replacement functions available.\n", name, repl);
+            // DiagnosticInfoUnsupported(F, W, F.getSubprogram(), DS_Warning): "<loc>: in function <name> <type>: <msg>\n"
+            r := rem_at_fn(.FAILURE, "", "", f);
+            where := ifx r.has_loc then tprint("%:%:%", r.file, r.line, r.col) else "<unknown>:0:0";
+            print_stderr("warning: %: in function % %: cannot be interposed, missing: %. Tried to run the allocation interposition pass without the replacement functions available.\n\n",
+                         where, name, type_to_string(glob(f).value_type), repl);
         }
     }
     for hr: HSP_HIDDEN_MAP {

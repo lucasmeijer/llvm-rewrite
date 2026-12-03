@@ -121,7 +121,10 @@ hwl_try_convert_loop :: (h: *Hwl, l: Loop_Id) -> bool {
     subs: [..] Loop_Id; subs.allocator = temp;
     for li_subloops(h.li, l) array_add(*subs, it);
     for subs any_changed |= hwl_try_convert_loop(h, it);
-    if any_changed return true;
+    if any_changed {
+        hwl_report_failure(h, l, "nested hardware-loops not supported", "HWLoopNested");
+        return true;
+    }
     info: Hwl_Info;
     info.l = l;
     info.count_type = type_int(32);
@@ -129,8 +132,14 @@ hwl_try_convert_loop :: (h: *Hwl, l: Loop_Id) -> bool {
     // canAnalyze: no irreducible control flow
     rpo: [..] Value_Id; rpo.allocator = temp;
     loop_blocks_rpo(h.li, l, *rpo);
-    if contains_irreducible_cfg_rpo(h.li, rpo) return false;
-    if !h.opts.force return false;   // !Opts.Force && !TTI.isHardwareLoopProfitable(...) (false for every target we model)
+    if contains_irreducible_cfg_rpo(h.li, rpo) {
+        hwl_report_failure(h, l, "cannot analyze loop, irreducible control flow", "HWLoopCannotAnalyze");
+        return false;
+    }
+    if !h.opts.force {   // !Opts.Force && !TTI.isHardwareLoopProfitable(...) (false for every target we model)
+        hwl_report_failure(h, l, "it's not profitable to create a hardware-loop", "HWLoopNotProfitable");
+        return false;
+    }
     if h.opts.has_bitwidth info.count_type = type_int(h.opts.bitwidth);
     if h.opts.has_decrement info.loop_decrement = const_int(info.count_type, h.opts.decrement);
     h.made_change |= hwl_try_convert_info(h, *info);
@@ -140,7 +149,10 @@ hwl_try_convert_loop :: (h: *Hwl, l: Loop_Id) -> bool {
 // HardwareLoopsImpl::TryConvertLoop(HardwareLoopInfo &)
 hwl_try_convert_info :: (h: *Hwl, info: *Hwl_Info) -> bool {
     l := info.l;
-    if !hwl_is_candidate(h, info, h.opts.force_nested, h.opts.force_phi) return false;
+    if !hwl_is_candidate(h, info, h.opts.force_nested, h.opts.force_phi) {
+        hwl_report_failure(h, l, "loop is not a candidate", "HWLoopNoCandidate");
+        return false;
+    }
     ph := li_loop_preheader(h.li, l);
     if ph == NONE ph = insert_preheader_for_loop(h.li, l, h.dt, null, true);
     if ph == NONE return false;
@@ -174,6 +186,14 @@ hwl_can_generate_test :: (h: *Hwl, l: Loop_Id, count: Value_Id) -> bool {
 
 // HardwareLoop::Create (InitLoopCount, InsertIterationSetup, InsertLoopDec / InsertLoopRegDec + InsertPHICounter +
 // UpdateBranch)
+// reportHWLoopFailure / createHWLoopAnalysis (FAM's ORE)
+hwl_report_failure :: (h: *Hwl, l: Loop_Id, msg: string, tag: string) {
+    if !remarks_analysis_enabled("hardware-loops") return;
+    r := rem_at_loc(.ANALYSIS, "hardware-loops", tag, li_start_loc(h.li, l), li_header(h.li, l));
+    rem_add(*r, "hardware-loop not created: ");
+    rem_add(*r, msg);
+    rem_emit(*r);
+}
 hwl_create :: (h: *Hwl, info: *Hwl_Info) {
     li := h.li; l := info.l;
     use_phi := info.counter_in_reg || h.opts.force_phi;
@@ -192,7 +212,10 @@ hwl_create :: (h: *Hwl, info: *Hwl_Info) {
         if !sx_is_safe_to_expand_at(*x, ec, block_terminator(p)) use_loop_guard = false;
         else bb = p;
     }
-    if !sx_is_safe_to_expand_at(*x, ec, block_terminator(bb)) return;
+    if !sx_is_safe_to_expand_at(*x, ec, block_terminator(bb)) {
+        hwl_report_failure(h, l, "could not safely create a loop count expression", "HWLoopNotSafe");
+        return;
+    }
     count := sx_expand_code_for_at(*x, ec, info.count_type, block_terminator(bb));
     use_loop_guard = use_loop_guard && hwl_can_generate_test(h, l, count);
     begin_bb := ifx use_loop_guard then bb else li_loop_preheader(li, l);
@@ -256,6 +279,8 @@ hardware_loops_run :: (node: *Pass_Node, f: Value_Id) -> Preserved {
     h.li = get_loop_info(f);
     s := get_scev(f);
     h.dt = get_domtree(f);
+    remark_pin_ore_bfi(f);   // AM.getResult<OptimizationRemarkEmitterAnalysis>(F)
+    defer remark_unpin(f);
     se = s;
     saved := scev_pass_se;
     scev_pass_se = s;
