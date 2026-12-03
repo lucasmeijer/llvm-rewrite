@@ -111,7 +111,7 @@ lib/Analysis/DomConditionCache.cpp 1
 lib/IR/DIBuilder.cpp 0.25  # + the type / variable / label builders of the coroutine frame debug info (coro_debug.jai)
 lib/Transforms/Utils/Debugify.cpp 0.45  # synthetic mode (debugify, check-debugify, -enable-debugify); no original-debuginfo mode, -debugify-each, stats export
 lib/IR/DIExpressionOptimizer.cpp 1
-lib/Transforms/Scalar/LICM.cpp 0.97  # all of LICM/LNICM incl. ControlFlowHoister; no optimization remarks, no funclet-bundle call sinking
+lib/Transforms/Scalar/LICM.cpp 0.98  # all of LICM/LNICM incl. ControlFlowHoister and the remarks; no funclet-bundle call sinking
 lib/Analysis/MustExecute.cpp 0.95  # LoopSafetyInfo, ICF and Simple LoopSafetyInfo, MustBeExecutedContextExplorer (attributor.jai), both printers
 lib/Analysis/AliasSetTracker.cpp 0.85  # no printers
 lib/Analysis/InstructionPrecedenceTracking.cpp 0.9
@@ -125,7 +125,7 @@ lib/Transforms/InstCombine/InstCombineAtomicRMW.cpp 1
 lib/Transforms/Scalar/DeadStoreElimination.cpp 0.97  # all but shortenAssignment's dbg.assign updates and -debug-counter
 lib/Transforms/Scalar/MemCpyOptimizer.cpp 0.98  # all but DIAssignID merging/copying
 lib/Transforms/Utils/AssumeBundleBuilder.cpp 0.95  # salvageKnowledge (AC, DT), buildAssumeFromInst, AssumeBuilderPass, AssumeSimplify (registry_gaps)
-lib/Transforms/Scalar/GVN.cpp 0.95  # jai_gvn: all of GVNPass incl. the MemorySSA load analysis; no optimization remarks (findMayClobberedPtrAccess/reportMayClobberedLoad/reportLoadElim), no legacy pass
+lib/Transforms/Scalar/GVN.cpp 0.97  # jai_gvn: all of GVNPass incl. the MemorySSA load analysis and the remarks (LoadElim, LoadPRE, LoadClobbered); no legacy pass
 lib/Analysis/MemoryDependenceAnalysis.cpp 0.95  # no debug-only verifyRemoved/AssertSorted, no legacy wrapper; invalidate() n/a (per-run result)
 lib/Transforms/Utils/ScalarEvolutionExpander.cpp 0.97  # manual: the SCEVPredicate expansions are in loop_versioning.jai (sx_expand_union_predicate etc.); the single-predicate entry point sx_expand_code_for_predicate still fails loudly
 lib/Transforms/Scalar/IndVarSimplify.cpp 0.98  # all; ShouldRunExtraSimpleLoopUnswitch is not modelled (no loop analyses)
@@ -141,11 +141,11 @@ lib/Analysis/BlockFrequencyInfo.cpp 0.4  # calculate/getBlockFreq/setBlockFreq/p
 lib/Support/ScaledNumber.cpp 0.85  # toStringAPFloat (tiny numbers) fails loudly
 lib/Transforms/Scalar/ConstraintElimination.cpp 0.92  # all but generateReproducer (-constraint-elimination-dump-reproducers) and debug dumps
 lib/Transforms/AggressiveInstCombine/AggressiveInstCombine.cpp 1
-lib/Analysis/LoopAccessAnalysis.cpp 0.85  # no sortPtrAccesses, getStrideFromPointer users outside LAA, LoopAccessInfoManager::clear/invalidate (one LAI per printer run), remarks only as Report text
+lib/Analysis/LoopAccessAnalysis.cpp 0.86  # no sortPtrAccesses, getStrideFromPointer users outside LAA, LoopAccessInfoManager::clear/invalidate (one LAI per printer run); the Report (with its instruction) feeds LV remarks
 lib/Analysis/HashRecognize.cpp 0.85  # no print<hash-recognize> printer
 lib/Transforms/Utils/LoopVersioning.cpp 0.95  # + LoopVersioningPass (pass_loop_versioning.jai); no legacy pass
 # L1.loop-unroll
-lib/Transforms/Scalar/LoopUnrollPass.cpp 0.9  # no optimization remarks, no PSI/BFI-based optsize (PGSO), no UniformityInfo, no legacy pass
+lib/Transforms/Scalar/LoopUnrollPass.cpp 0.93  # incl. remarks; no PSI/BFI-based optsize (PGSO), no UniformityInfo, no legacy pass
 lib/Transforms/Utils/LoopUnroll.cpp 0.85  # no parallel-reduction accumulators (canParallelizeReductionWhenUnrolling, AddAdditionalAccumulators), no discriminator cloning for -fdebug-info-for-profiling
 lib/Transforms/Utils/LoopUnrollRuntime.cpp 0.98
 lib/Transforms/Utils/LoopPeel.cpp 0.98
@@ -161,7 +161,7 @@ lib/Analysis/LazyCallGraph.cpp 0.85  # manual: all of the graph and its incremen
 lib/Analysis/CGSCCPassManager.cpp 0.95  # not the CGSCC analysis-manager proxies' outer-analysis invalidation bookkeeping
 lib/Transforms/IPO/FunctionAttrs.cpp 0.9
 lib/Analysis/InlineCost.cpp 0.9  # InlineCostCallAnalyzer + cost-benefit + print<inline-cost> (InlineCostAnnotationWriter); not InlineCostFeaturesAnalyzer (ML)
-lib/Analysis/InlineAdvisor.cpp 0.5  # default advisor, shouldBeDeferred, inline-remark attribute; not remarks emission, replay/ML/plugin advisors
+lib/Analysis/InlineAdvisor.cpp 0.6  # default advisor, shouldBeDeferred, inline-remark attribute, remarks; not replay/ML/plugin advisors
 lib/Analysis/InlineOrder.cpp 0.7  # manual: size/cost/cost-benefit priorities with the libstdc++ heap order (heuristic 0.55); not ML priority / plugin
 lib/Transforms/IPO/Inliner.cpp 0.85
 lib/Transforms/IPO/AlwaysInliner.cpp 0.95
@@ -170,7 +170,7 @@ lib/Transforms/IPO/ModuleInliner.cpp 0.9  # manual: ModuleInlinerPass::run as mo
 lib/Analysis/ProfileSummaryInfo.cpp 0.85  # not the legacy wrapper
 lib/IR/ProfileSummary.cpp 0.6  # getFromMD, getMD (sp_summary_md); no printSummary
 lib/Transforms/Vectorize/LoopVectorizationLegality.cpp 0.96  # incl. outer loops (canVectorizeOuterLoop, uniform loop nests, outer inductions); no histograms, canUncountableExitConditionLoadBeMoved (side-effect early exits)
-lib/Transforms/Vectorize/LoopVectorize.cpp 0.88  # driver, hints, max VF (fixed, scalable, outer-loop), decisions, legacy cost model (getInstructionCost family incl. getReductionPatternCost, collectInstsToScalarize, expectedCost, vector-library variants), precomputeCosts / cost / computeBestVF, selectInterleaveCount, plan building (inner and outer loops), processLoop tail, GeneratedRTChecks, executePlan, skeleton, epilogue vectorization, partial alias masking; no histograms, EVL, remarks
+lib/Transforms/Vectorize/LoopVectorize.cpp 0.88  # driver, hints, max VF (fixed, scalable, outer-loop), decisions, legacy cost model (getInstructionCost family incl. getReductionPatternCost, collectInstsToScalarize, expectedCost, vector-library variants), precomputeCosts / cost / computeBestVF, selectInterleaveCount, plan building (inner and outer loops), processLoop tail, GeneratedRTChecks, executePlan, skeleton, epilogue vectorization, partial alias masking; no EVL; remarks ported
 lib/Transforms/Vectorize/LoopVectorizationPlanner.cpp 0.8  # VFSelectionContext max-VF parts (fixed, scalable, outer-loop), in-loop reductions, masked/gather legality, minimal bitwidths, isMoreProfitable (incl. scalable), reg-pressure gate
 lib/Transforms/Vectorize/VPlan.cpp 0.75  # blocks, values, duplicate, cloning, VPBuilder, VPTransformState, VPlan::execute, block execution, dissolveToCFGLoop, loop metadata, block / region / plan costs, VPCostContext helpers; no printing
 lib/Transforms/Vectorize/VPlanConstruction.cpp 0.88  # incl. nested loop regions, foldTailByMasking, createInLoopReductionRecipes, handleMaxMinNumReductions, read-only uncountable early exits, multi-use reductions, epilogue iteration checks, switches; no side-effect early exits
@@ -190,32 +190,32 @@ lib/Transforms/IPO/ConstantMerge.cpp 1  # manual (heuristic 0.46: mergeConstants
 lib/Transforms/IPO/StripDeadPrototypes.cpp 1  # manual
 lib/Transforms/IPO/ElimAvailExtern.cpp 0.75  # not convertToLocalCopy(Function) (-avail-extern-to-local / contextual profiles): fails loudly
 lib/Transforms/IPO/Internalize.cpp 1  # manual (heuristic 0.37); GlobPattern matching without brace expansion, as GlobPattern::create without MaxSubPatterns
-lib/Transforms/IPO/DeadArgumentElimination.cpp 0.95  # no optimization remarks
-lib/Transforms/IPO/ArgumentPromotion.cpp 0.95  # no optimization remarks; X86 areTypesABICompatible only for simple MVTs (fails loudly otherwise)
+lib/Transforms/IPO/DeadArgumentElimination.cpp 0.97  # incl. remarks
+lib/Transforms/IPO/ArgumentPromotion.cpp 0.96  # incl. remarks; X86 areTypesABICompatible only for simple MVTs (fails loudly otherwise)
 lib/Transforms/Utils/AssignGUID.cpp 1  # manual
 lib/Analysis/TypeMetadataUtils.cpp 0.95  # + findDevirtualizableCallsForTypeTest / TypeCheckedLoad, getFunctionAtVTableOffset (pass_wpd.jai)
 lib/IR/Globals.cpp 0.55  # audit 2026-12: rewrite; no partitions / section prefixes / code-model setters as methods (heuristic 0.59)
 lib/IR/Function.cpp 0.45  # audit 2026-12: rewrite; attribute/entry-count/GC/personality accessors, deleteBody, copyAttributesFrom, splice, createWithDefaultAttr; no CallingConv::supportsNonVoidReturnType, lazy arguments, hung-off operands (heuristic 0.53)
 lib/IR/Module.cpp 0.35  # audit 2026-12: rewrite; globals lookup/insertion, module flags, getOrInsertFunction/Global; no SDK version, partial-profile ratio, materializer, debug-intrinsic declaration removal (heuristic 0.39)
 lib/Support/MD5.cpp 0.8  # update / final / stringifyResult / MD5Hash
-lib/Transforms/Scalar/TailRecursionElimination.cpp 0.95  # no optimization remarks (ORE)
+lib/Transforms/Scalar/TailRecursionElimination.cpp 0.97  # incl. remarks
 # -O2 pipeline passes that are early exits or partial (jai_scalar_misc)
-lib/Transforms/IPO/OpenMPOpt.cpp 0.97  # all but the remark-only code (printICVs, printKernels, analysisGlobalization)
+lib/Transforms/IPO/OpenMPOpt.cpp 0.98  # incl. remarks (printICVs, printKernels, analysisGlobalization, OMPnnn)
 lib/Frontend/OpenMP/OMPIRBuilder.cpp 0.05  # initializeTypes (lazy), addAttributes, getOrCreateRuntimeFunction, getOrCreateSrcLocStr / Ident, read*BoundsForKernel, createParallel (host), createMaster, createBarrier, finalize
 lib/Transforms/IPO/MemProfContextDisambiguation.cpp 0.7  # regular LTO graph + cloning (pass_memprof_ccd.jai), MemProfRemoveInfo; not the ThinLTO index graph, applyImport, ICP, dot export
 lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.85  # manual: -force-attribute / -force-remove-attribute (pass_misc_module.jai, renamed; heuristic 0.00); no -forceattrs-csv-path
 lib/Transforms/Utils/InjectTLIMappings.cpp 0.95  # audit 2026-12: full port incl. vector-library tables (vfabi.jai) (heuristic 1.00)
-lib/Transforms/IPO/Annotation2Metadata.cpp 0.2  # allowExtraAnalysis is always false (no remark support)
-lib/Transforms/Scalar/AnnotationRemarks.cpp 0.2  # no remarks
+lib/Transforms/IPO/Annotation2Metadata.cpp 0.95  # complete
+lib/Transforms/Scalar/AnnotationRemarks.cpp 0.6  # summaries; the auto-init MemoryOpRemark remarks fail loudly
 lib/Transforms/Utils/LowerCommentStringPass.cpp 0.3  # non-AIX early exit
 lib/Transforms/Utils/RelLookupTableConverter.cpp 0.95  # dropping unnamed_addr (AArch64 / x86 Darwin) fails loudly
 lib/Transforms/Utils/EntryExitInstrumenter.cpp 0.85  # AIX / RISC-V / AArch64 / LoongArch / SystemZ mcount variants fail loudly
 lib/Transforms/IPO/FunctionSpecialization.cpp 0.97  # all of it; fails loudly where the result depends on SmallPtrSet pointer order (>8 specialized functions in one round)
 lib/IR/BundleAttributes.cpp 0.4  # audit 2026-12: assume bundle info getters except dereferenceable / separate_storage (heuristic 0.51)
 lib/Transforms/Utils/SSAUpdaterBulk.cpp 1.0  # RewriteAllUses (pass_dfa_jump_threading.jai), RewriteAndOptimizeAllUses (pass_structurizecfg.jai)
-lib/Transforms/Scalar/DFAJumpThreading.cpp 0.97  # optimization remarks are not emitted
+lib/Transforms/Scalar/DFAJumpThreading.cpp 0.98  # incl. remarks
 lib/Analysis/Delinearization.cpp 0.9  # no getIndexExpressionsFromGEP / tryDelinearizeFixedSizeImpl (only LoopCacheAnalysis and LoopFuse use them)
-lib/Transforms/Scalar/LoopInterchange.cpp 0.97  # remarks not emitted
+lib/Transforms/Scalar/LoopInterchange.cpp 0.98  # incl. remarks
 # --- jai_codegen_ir (2026-11): llc's IR passes
 lib/Transforms/Scalar/LoopStrengthReduce.cpp 0.88   # all but the SCEV debug-value salvage (DbgGatherSalvagableDVI/SalvageDVI/SCEVDbgValueBuilder: fails loudly) and vscale steps
 lib/CodeGen/CodeGenPrepare.cpp 0.95   # missing BFI verification, incremental BFI updates
@@ -233,17 +233,17 @@ lib/Transforms/Utils/FunctionComparator.cpp 0.9  # manual: complete port as fc_*
 lib/IR/StructuralHash.cpp 0.95  # detailed and call-target-ignored hashes too (analysis_printers_extras_b.jai)
 lib/Transforms/IPO/CrossDSOCFI.cpp 1.0
 lib/Transforms/IPO/GlobalSplit.cpp 1.0
-lib/Transforms/IPO/WholeProgramDevirt.cpp 0.75  # manual: DevirtModule complete (import/export without writing summaries); no DevirtIndex, index visibility updates, updatePublicTypeTestCalls, speculative / fallback devirtualization, remarks (heuristic 0.89)
+lib/Transforms/IPO/WholeProgramDevirt.cpp 0.75  # manual: DevirtModule complete (import/export without writing summaries); no DevirtIndex, index visibility updates, updatePublicTypeTestCalls, speculative / fallback devirtualization (remarks ported)
 lib/Transforms/IPO/LowerTypeTests.cpp 0.9  # x86/x86-64 only (no ARM/Thumb/AArch64/RISC-V/WASM jump tables), no -lowertypetests-write-summary
 lib/IR/ModuleSummaryIndex.cpp 0.1  # only the queries LTT/WPD make on a YAML-read index (module_summary.jai)
 lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # no VariadicABIInfo for x86: early exit
-lib/Transforms/IPO/PartialInlining.cpp 0.95  # single- and multi-region; no optimization remarks, blockaddress users fail loudly
+lib/Transforms/IPO/PartialInlining.cpp 0.97  # single- and multi-region, remarks; blockaddress users fail loudly
 lib/Transforms/Utils/CodeExtractor.cpp 0.95  # + aggregate args (StructValues), AllocationBlock, ArgsInZeroAddressSpace; no dealloc blocks, LifetimeBitcastUsers, verifyAssumptionCache
-lib/Transforms/IPO/HotColdSplitting.cpp 0.95  # no optimization remarks
+lib/Transforms/IPO/HotColdSplitting.cpp 0.97  # incl. remarks
 lib/Transforms/IPO/BlockExtractor.cpp 0.95  # no API-provided groups (only -extract-blocks-file)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.97  # no findSimilarity(ArrayRef<Module>) (multi-module), legacy wrapper pass
 lib/Support/SuffixTree.cpp 0.8  # no OutlinerLeafDescendants (setLeafNodes and its iterator mode; MachineOutliner only)
-lib/Transforms/IPO/IROutliner.cpp 0.95  # no optimization remarks
+lib/Transforms/IPO/IROutliner.cpp 0.97  # incl. remarks
 lib/IR/Verifier.cpp 0.92  # all checks incl. every DI node kind; not -verify-noalias-scope-decl-dom, target intrinsics outside our tables, the legacy pass
 lib/IR/ConvergenceVerifier.cpp 1.0  # with GenericConvergenceVerifierImpl.h
 lib/Transforms/Scalar/NewGVN.cpp 0.93  # jai_newgvn: all of NewGVN; not the assertion-only verify* functions, statistics, debug printing
@@ -258,10 +258,10 @@ lib/Demangle/MicrosoftDemangle.cpp 0.95  # the whole parser and microsoftDemangl
 lib/Demangle/ItaniumDemangle.cpp 0.2  # itaniumDemangle, parse_discriminator; not ItaniumPartialDemangler, the dump visitor
 lib/Transforms/Instrumentation/InstrProfiling.cpp 0.9  # all but the GPU (offload) paths
 lib/ProfileData/InstrProf.cpp 0.3  # jai_pgo: names, name vars, section names, name blob (zlib), comdat rules, the function symtab (create/getFunction/getCanonicalName), annotateValueSite, getValueProfDataFromInst; no records / vtables
-# L1.extra.coroutines (no optimization remarks; no -pass-remarks support)
+# L1.extra.coroutines (remarks of coro-split/-elide/-annotation-elide ported)
 lib/Transforms/Coroutines/CoroSplit.cpp 0.97
-lib/Transforms/Coroutines/CoroElide.cpp 0.9  # remarks, -coro-elide-info-output-file
-lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.9  # remarks, -coro-elide-branch-ratio flag
+lib/Transforms/Coroutines/CoroElide.cpp 0.92  # no -coro-elide-info-output-file
+lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.92  # no -coro-elide-branch-ratio flag
 lib/Analysis/StackLifetime.cpp 0.95  # May and Must liveness, the annotated printer
 lib/Transforms/Instrumentation/PGOInstrumentation.cpp 0.5  # pgo-instr-gen (FDO, CSFDO, CTXPROF, block coverage, vtable VP), GenCreateVar, setProfMetadata; no pgo-instr-use (PGOUseFunc, indexed profile reader)
 lib/Support/CRC.cpp 0.3  # jai_pgo: JamCRC
@@ -281,26 +281,26 @@ lib/CodeGen/JMCInstrumenter.cpp 1.0  # the legacy pass wrapper aside
 lib/Transforms/Instrumentation/HWAddressSanitizer.cpp 0.85  # no AArch64/RISC-V outlined checks or traps, no Android/Darwin slots, no -hwasan-random-rate, no DomTreeUpdater (analyses dropped)
 lib/Transforms/Utils/MemoryTaggingSupport.cpp 0.85  # no getDarwinSlotPtr / getAndroidSlotPtr, no AArch64 getPC
 lib/Support/Path.cpp 0.15  # sys_path.jai: root_name/root_path, filename, remove_filename, append, native, remove_dots
-lib/Transforms/ObjCARC/ObjCARCOpts.cpp 0.97  # not GatherStatistics / the BBState printer (debug only), no remark
+lib/Transforms/ObjCARC/ObjCARCOpts.cpp 0.98  # not GatherStatistics / the BBState printer (debug only)
 
 # jai_extras_b (Layer 1b: cfg-structurize, scalarizer, ...)
 lib/Transforms/Scalar/StructurizeCFG.cpp 0.95  # not skip-uniform-regions (UniformityInfo): fails loudly
 lib/Analysis/RegionInfo.cpp 0.8  # not verifyAnalysis / view; -verify-region-info is parsed and ignored
 lib/Transforms/Scalar/Scalarizer.cpp 0.98  # untruncated ConstantInt::get indices fail loudly
-lib/Transforms/Scalar/LoopFuse.cpp 0.95  # no optimization remarks / verbose debug printing; gatherPeelingPreferences not called (only PeelCount is ever read)
-lib/Transforms/Scalar/LoopFlatten.cpp 0.97  # no optimization remarks
-lib/Transforms/Scalar/LoopVersioningLICM.cpp 0.95  # no optimization remarks
+lib/Transforms/Scalar/LoopFuse.cpp 0.96  # incl. remarks; no verbose debug printing; gatherPeelingPreferences not called (only PeelCount is ever read)
+lib/Transforms/Scalar/LoopFlatten.cpp 0.98  # incl. remarks
+lib/Transforms/Scalar/LoopVersioningLICM.cpp 0.97  # incl. remarks
 lib/CodeGen/HardwareLoops.cpp 0.85  # new-PM pass only (the legacy pass and its cl::opts are not ported; the options are accepted and ignored as in the new PM); no remarks; TTI::isHardwareLoopProfitable is false for every target we model
-lib/Transforms/Scalar/LoopUnrollAndJamPass.cpp 0.95  # no optimization remarks
-lib/Transforms/Utils/LoopUnrollAndJam.cpp 0.97  # no optimization remarks
+lib/Transforms/Scalar/LoopUnrollAndJamPass.cpp 0.97  # incl. remarks
+lib/Transforms/Utils/LoopUnrollAndJam.cpp 0.98  # incl. remarks
 lib/Transforms/Scalar/RewriteStatepointsForGC.cpp 0.95  # manual: complete port with rs_* names (heuristic 0.77); not -spp-print-liveset(-size) (fail loudly)
 lib/IR/BuiltinGCs.cpp 0.4  # only what RS4GC / PlaceSafepoints ask: useRS4GC and isGCManagedPointer of the strategies
 
 # jai_pgo (profile family)
-lib/Transforms/IPO/SampleProfile.cpp 0.92  # no remapper, -sample-profile-remove-probe, coverage checks, remarks
+lib/Transforms/IPO/SampleProfile.cpp 0.94  # incl. remarks and coverage checks; no remapper, -sample-profile-remove-probe
 lib/Transforms/IPO/SampleProfileMatcher.cpp 0.9  # no Itanium demangling (mangled names fail loudly)
 lib/Transforms/IPO/SampleProfileProbe.cpp 0.8  # no PseudoProbeVerifier (-verify-pseudo-probe, ~20% of the file) (heuristic 0.66)
-lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.9  # no remarks
+lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.92  # incl. remarks
 lib/ProfileData/SampleProfReader.cpp 0.78  # jai_pgo: text, raw binary, ext-binary, gcc, the Itanium remapper (itanium_canonicalizer.jai; not with ext-binary partial reads); no CS partial reads, no dump
 lib/ProfileData/SymbolRemappingReader.cpp 0.9  # read(); the diagnostic is a fatal error
 lib/ProfileData/SampleProf.cpp 0.5  # jai_pgo: FunctionSamples merge/find/flatten pieces; no SampleContextTrimmer, ProfileSymbolList writing, dumps
@@ -308,7 +308,7 @@ lib/Transforms/Scalar/NaryReassociate.cpp 0.95  # no legacy pass
 lib/Transforms/Scalar/SeparateConstOffsetFromGEP.cpp 0.95  # no legacy pass, no debug printing
 lib/Transforms/Scalar/StraightLineStrengthReduce.cpp 0.95  # no legacy pass, no -debug-counter slsr-counter, no debug printing
 lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.95  # jai_pgo_rest: all but the optimization remarks / debug dumps
-lib/Transforms/Instrumentation/LowerAllowCheckPass.cpp 0.95  # no optimization remarks
+lib/Transforms/Instrumentation/LowerAllowCheckPass.cpp 0.97  # incl. remarks
 lib/Transforms/Instrumentation/AllocToken.cpp 0.95  # no NoAllocToken remark
 lib/CodeGen/SafeStack.cpp 0.9  # legacy pass aside; inlining a defined __safestack_pointer_address fails loudly
 lib/CodeGen/StackProtector.cpp 0.75  # IR part: no SSP layout map / copyToMachineFrameInfo, the legacy pass aside; MSVC cookie fails loudly
@@ -360,14 +360,14 @@ lib/SandboxIR/PassManager.cpp 1
 
 # --- Audit 2026-12 (scripts/port-audit.py --impl jai; spot checks of the largest disagreements). Lines above marked
 # "audit 2026-12" were updated in place. Files below had no line and a heuristic under 0.8.
-lib/IR/DiagnosticInfo.cpp 0.1  # audit 2026-12: only the loop-vectorize remarks on stderr; no other diagnostic kinds (heuristic 0.10)
+lib/IR/DiagnosticInfo.cpp 0.5  # optimization remarks / failures text printing, NV formatting (opt_remarks.jai); not the other diagnostic kinds
 lib/IR/LLVMRemarkStreamer.cpp 0.05  # audit 2026-12: no remark streamer / -pass-remarks-output (heuristic 0.05)
 lib/IR/PassTimingInfo.cpp 0.2  # audit 2026-12: -time-passes CPU time per pass, not LLVM's report format (heuristic 0.00)
 lib/IR/IntrinsicInst.cpp 0.6  # audit 2026-12: rewrite; VP getters, gc.relocate/statepoint, dbg helpers; no VPIntrinsic::getOrInsertDeclarationForParams, isVPReduction (heuristic 0.58)
 lib/Transforms/Utils/LowerGlobalDtors.cpp 1  # manual: complete, renamed (pass_utility_module.jai; heuristic 0.06)
 lib/Analysis/ScalarEvolutionDivision.cpp 1  # manual: complete, one visitor function sc_division_visit (delinearization.jai; heuristic 0.35)
 lib/Transforms/IPO/CalledValuePropagation.cpp 0.95  # manual: renamed (heuristic 0.53)
-lib/Transforms/Utils/SampleProfileLoaderBaseUtil.cpp 0.5  # audit 2026-12: callsiteIsHot, options; no SampleCoverageTracker, createFSDiscriminatorVariable (heuristic 0.27)
+lib/Transforms/Utils/SampleProfileLoaderBaseUtil.cpp 0.8  # callsiteIsHot, options, SampleCoverageTracker; no createFSDiscriminatorVariable
 lib/Analysis/PhiValues.cpp 0.8  # audit 2026-12: analysis + printer; no value-handle invalidation (heuristic 0.51)
 lib/Transforms/Utils/LowerInvoke.cpp 1  # manual: complete (pass_lower_invoke.jai; heuristic 0.00)
 lib/Transforms/Utils/CanonicalizeFreezeInLoops.cpp 1  # manual: complete (heuristic 0.76)
@@ -375,7 +375,7 @@ lib/Transforms/IPO/FatLTOCleanup.cpp 1  # manual: complete incl. cleanUpTypeChec
 lib/Transforms/Utils/NameAnonGlobals.cpp 1  # manual: complete incl. the module MD5 hasher (heuristic 0.36)
 lib/Analysis/MemDerefPrinter.cpp 1  # manual: complete (analysis_printers_misc.jai; heuristic 0.00)
 lib/Analysis/IndirectCallPromotionAnalysis.cpp 0.9  # manual: renamed (pass_pgo_icall_prom.jai; heuristic 0.49)
-lib/Transforms/Scalar/LoopDistribute.cpp 0.9  # manual: ld_* names (heuristic 0.77); remarks only as the forced-failure warning
+lib/Transforms/Scalar/LoopDistribute.cpp 0.93  # manual: ld_* names; incl. remarks
 lib/Transforms/Scalar/LowerAtomicPass.cpp 1  # manual: complete (heuristic 0.53)
 lib/Transforms/Utils/InstructionNamer.cpp 1  # manual: complete (heuristic 0.22)
 # Ported but not counted before: the header names the file without the lib/ prefix, after line 40, or in brace
@@ -402,3 +402,8 @@ lib/CodeGen/GlobalMergeFunctions.cpp 0.8  # the local merger; not the codegen-da
 lib/CGData/StableFunctionMap.cpp 0.4  # insert, finalize, removeIdenticalIndexPair, isProfitable; not merge/serialization
 lib/CodeGen/InterleavedLoadCombinePass.cpp 0.97  # no remarks
 lib/Target/X86/X86LowerAMXIntrinsics.cpp 0.95  # the DominatorTree / LoopInfo updates are replaced by invalidation
+lib/Analysis/OptimizationRemarkEmitter.cpp 0.9  # opt_remarks.jai: emit, computeHotness, allowExtraAnalysis, the ORE(F) constructor's own BFI; no remark streamer
+lib/IR/DiagnosticHandler.cpp 0.8  # -pass-remarks* regex filters (POSIX ERE in regex_ere.jai), isAnyRemarkEnabled
+lib/Transforms/Scalar/WarnMissedTransforms.cpp 0.98  # through the ORE (hotness)
+lib/Transforms/Utils/MisExpect.cpp 0.9  # lower-expect / sample-profile checks, -pgo-warn-misexpect; not pgo-instr-use's
+lib/Transforms/Utils/MemoryOpRemark.cpp 0.0  # auto-init remarks fail loudly

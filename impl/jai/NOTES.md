@@ -615,7 +615,7 @@ allow_ephemerals, have_tli}` by value; `sq_with_instruction` / `sq_without_undef
 - `build_lib_calls.jai` = BuildLibCalls.cpp (complete); `simplify_lib_calls.jai` + `simplify_lib_calls2.jai` =
   SimplifyLibCalls.cpp (LibCallSimplifier + FortifiedLibCallSimplifier, complete except: the iprintf /
   __small_printf `CI->clone()` rewrites (XCore/TCE/Emscripten triples only) fail loudly;
-  optimization remarks are dropped). `value_tracking_strings.jai`: getConstantDataArrayInfo, getConstantStringInfo,
+  of the optimization remarks only strlen(select)'s is emitted, the only one LLVM has). `value_tracking_strings.jai`: getConstantDataArrayInfo, getConstantStringInfo,
   GetStringLength, isOnlyUsedInZero(Equality)Comparison (the single copy: memory_builtins.jai had a second one).
   Wired in as `ic_try_optimize_call` (ic_calls.jai, tryOptimizeCall). `optimizeModularFormat` fails loudly.
 - The simplifier builds with InstCombine's builder (`icb_*`). Differences from icb_* that matter: LLVM's
@@ -1405,7 +1405,7 @@ Still slow / next:
   only per-function differences); `print<da>` interleaves a `+mpx` target warning differently on stderr.
 - Not ported (fail loudly): aggregate arguments, explicit allocation/deallocation blocks, out-of-region lifetime
   markers on in-region casts of an alloca; partial inlining of a function referenced by a blockaddress.
-  Optimization remarks are not emitted.
+  Remarks: see "Optimization remarks" (partial-inlining, hotcoldsplit).
 - Sweeps (0 differs everywhere): `hotcoldsplit` 10807/10807, `-hotcoldsplit-threshold=-1` 10790/10791 whole-file and
   83347/83350 per function (the x86_fp80 parse issue), `--with-test-flags` (also with threshold -1) 0 differs, loud =
   other passes' options; `loop-extract` 10803/10803, `function(loop-simplify),loop-extract` 10804/10804 and per
@@ -1435,7 +1435,7 @@ Still slow / next:
   debug records; LLVM's insert at an `Instruction *` (no head bit) makes the new instruction adopt them.
 - `ce_extract_code_region(ce, cache, inputs_out, outputs_out)` hands back the inputs/outputs (the
   extractCodeRegion(CEAC, Inputs, Outputs) overload).
-- Not ported: optimization remarks (`-pass-remarks*` are unknown options here), the multi-module
+- Not ported: the multi-module
   findSimilarity(ArrayRef<Module>), SuffixTree's OutlinerLeafDescendants mode (MachineOutliner only).
 - Debugging aid: JAI_IOR_DEBUG prints the module before and after each extraction and after the reattach.
 - Sweeps (0 differs everywhere): `print-ir-similarity` 10812/10812 identical, `--with-test-flags` 13008/13628 (loud
@@ -1549,11 +1549,9 @@ Still slow / next:
   Sweeps: replace-with-veclib with -vector-library=AMDLIBM/SVML/LIBMVEC/sleefgnuabi/ArmPL -mattr=avx512f 10923/10923;
   inject-tli-mappings,loop-vectorize,replace-with-veclib with SVML 10917/10917; --with-test-flags 0 differs.
 
-- `--pass-remarks=loop-vectorize` (opt_remarks.jai; only this pattern, anything else fails loudly): prints LV's
-  passed remarks ("remark: <file>:<line>:<col>: vectorized loop (vectorization width: 4, interleaved count: 1)") on
-  stderr, turns on ORE->allowExtraAnalysis in legality (every check runs; `lv_do_extra_analysis`) and ORE->enabled(),
-  which tags the loops with `llvm.loop.vectorize.body` / `llvm.loop.vectorize.epilogue` (found by the sweep). Sweeps
-  with the flag: IR 10922/10922, --with-test-flags IR and --analysis (stderr compared) 0 differs.
+- Remarks (see "Optimization remarks" below): every LV / LAA / VPlan remark is ported; any `-pass-remarks*` flag
+  matching `loop-vectorize` turns on ORE->allowExtraAnalysis in legality (every check runs; `lv_do_extra_analysis`)
+  and ORE->enabled(), which tags the loops with `llvm.loop.vectorize.body` / `llvm.loop.vectorize.epilogue`.
 
 - Histograms (`-enable-histogram-loop-vectorization`, jai_tails 2026-11): legality's
   canVectorizeIndirectUnsafeDependences + findHistogram (`Lvl.histograms`), widenIfHistogram in
@@ -1568,8 +1566,8 @@ Still slow / next:
 1. Histograms (`-enable-histogram-loop-vectorization`, 1 test): LAA histogram detection, VPHistogramRecipe.
 2. EVL tail folding (`-force-tail-folding-style=data-with-evl`; needs a target with active vector length, so only
    forced): VPWidenLoadEVL / StoreEVL / ReductionEVL / InterleaveEVL recipes, addExplicitVectorLength.
-3. A cached ProfileSummaryInfo (`require<profile-summary>`, optsize.ll: PGSO), `--pass-remarks` output, the
-   `replace-with-veclib` and `pseudo-probe` passes (other units' tests that run LV).
+3. A cached ProfileSummaryInfo (`require<profile-summary>`, optsize.ll: PGSO), the `replace-with-veclib` and
+   `pseudo-probe` passes (other units' tests that run LV).
 4. Uncountable exits with side effects (-enable-early-exit-vectorization-with-side-effects).
 5. Scalable leftovers: epilogue vectorization of scalable main loops, scalable epilogue VFs, scalable masks for gaps.
 6. `-enable-wide-lane-mask` (tryToReplaceALMWithWideALM), partial reductions (only reachable on targets with
@@ -1635,7 +1633,7 @@ Still slow / next:
   the pgo-icall-prom InstrProfSymtab, `cg-profile<in-lto-post-link>` for post-link pipelines), `ee-instrument<[post-inline]>`, `memprof-remove-attributes`, `recompute-globalsaa`.
 - Early exits that are exact for every module without the feature (and fail loudly otherwise): `alloc-token` (no
   sanitize_alloc_token, no llvm.alloc.token.id), `lower-comment-string` (non-AIX), `forceattrs` (its flags are
-  rejected), `annotation2metadata` / `annotation-remarks` (remarks are never enabled), `inject-tli-mappings` (no
+  rejected), `inject-tli-mappings` (no
   vector library).
 - Pipeline structure: `function<eager-inv;no-rerun>` (parse_function_pipeline_name; module-level eager-inv now
   invalidates after each function), `require<should-not-run-function-passes>` (Analysis_Kind.SHOULD_NOT_RUN; the
@@ -1716,6 +1714,45 @@ Still slow / next:
   `dfa-jump-threading` 7885/7885, stressed with `-dfa-cost-threshold=100000 -dfa-early-exit-heuristic=false
   -dfa-max-cloned-rate=1000` (also `,print<domtree>`); `function(sroa),<pass>` on tests/perf/compile 4/4 for both.
 - LoopInterchange, DependenceAnalysis and Delinearization: see "Default pipelines (L2.pipeline-O2)" below.
+
+## Optimization remarks (`-pass-remarks*`; /root/jai_misc_tail, 2026-12)
+
+`opt_remarks.jai` ports OptimizationRemarkEmitter + the DiagnosticInfo text printing (format, NV rules, hotness and
+the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a POSIX ERE matcher for the filters.
+- A remark is a `Remark` row built with `rem_at_inst` / `rem_at_loc` / `rem_at_fn` / `rem_new`, text appended with
+  `rem_add`, printed by `rem_emit` (filter, hotness, threshold). Guard expensive message building with
+  `remarks_{passed,missed,analysis,kind}_enabled(pass)`; `remarks_any_enabled` is `allowExtraAnalysis`.
+- Hotness: `rem_emit` uses the region's function BFI (`remark_ore_bfi`: FAM's, or a pinned snapshot). A pass whose
+  LLVM ORE outlives IR changes pins at the point LLVM creates it: `remark_pin_ore_bfi(f)` (FAM's ORE analysis) or
+  `remark_pin_fresh_ore_bfi(f)` (`OptimizationRemarkEmitter ORE(&F)`), `remark_unpin(f)` when LLVM's goes away.
+  Pinned BFIs answer **by block number** like BlockFrequencyInfoImpl::getNode. One-off ORE(F)s:
+  `rem_fix_hotness_fresh(r, f)`; `Remark.ore_fn` for a remark scored with another function's ORE.
+- `REMARK_PASSES` (bottom of opt_remarks.jai) lists the remark pass names each pipeline pass may emit; a filter
+  that matches a name of a pass whose remarks are not ported fails loudly (`remarks_check_pipeline_pass`, called
+  for every parsed pass). Ported: inline (+ always-inline, inline-cost, memory-profile-info), sample-profile (+
+  sample-profile-inline, pgo-icall-prom, misexpect), loop-vectorize (+ vplan), slp-vectorizer, licm/lnicm, gvn,
+  loop-unroll/-full (+ TTI), loop-unroll-and-jam, tailcallelim, loop-idiom, hotcoldsplit, partial-inliner,
+  transform-warning, loop-distribute, lower-allow-check, pgo-icall-prom, jump-table-to-switch, wholeprogramdevirt,
+  openmp-opt (all three) and the attributor passes, loop-interchange, loop-deletion, deadargelim, argpromotion,
+  coro-split/-elide/-annotation-elide, constraint-elimination (nothing without the loud reproducer flag),
+  annotation-remarks (summaries; the auto-init MemoryOpRemark remarks fail loudly), iroutliner, loop-fusion,
+  loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect.
+  Not ported (loud): chr, lower-matrix-intrinsics, module-inline / scc-oz-module-inliner, pgo-instr-use,
+  pgo-memop-opt, memprof-use, memprof-context-disambiguation, alloc-token, hwasan, ctx-instr-lower, kernel-info,
+  loop-data-prefetch (registry gap anyway).
+- Remarks never change our IR except where they change LLVM's: LV's extra analysis / loop tagging and
+  annotation2metadata (adds `!annotation` when `annotation-remarks` remarks are enabled). `-pass-remarks-output`
+  (YAML) is not ported (unknown option): the harness skips those RUN lines; `/tmp`-style ad-hoc runs of LLVM's
+  YAML-only tests in text mode (the RUN line minus the YAML flags, plus `-pass-remarks*='.*'`) all match except the
+  loud cases above.
+- Also ported on the way: SampleProfile's coverage checks (`-sample-profile-check-*-coverage` warnings), MisExpect
+  (lower-expect / sample-profile, `-pgo-warn-misexpect`), isLegalToPromote's failure reasons, UBInfo reasons in
+  AAUndefinedBehavior, CodeExtractor numbering the new function's blocks from 0 (LLVM numbers blocks as inserted).
+- Trap: InstructionCost is fixed point with granularity 4 in LLVM 23 (`26.5`); our `Cost` is a plain integer. Only
+  DFAJumpThreading's duplication cost divides one by an integer on a path we port (now computed in quarters);
+  check new ports for `InstructionCost / unsigned`.
+- Verification: every remark `@analysis` line (96 files) matches; sweeps with `-pass-remarks*='<pass>'` (and with
+  `-pass-remarks-with-hotness`) over each touched pass's imported directory: 0 differs.
 
 ## Default pipelines, DependenceAnalysis, LoopInterchange, ExpandMemCmp (L2.pipeline-O2 240/241, L2.phase-ordering 130/144, L1.o2-gaps COMPLETE 380/380, L2.perf-corpus 54/56)
 
@@ -2087,7 +2124,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   PGOIndirectCallPromotion(InLTO, SamplePGO). `-enable-vtable-profile-use` fails loudly when the module has type
   tests (computeVirtualCallSiteTypeInfoMap / vtable comparison are not ported).
 - `chr` (pass_chr.jai, ControlHeightReduction.cpp; regions from region_info.jai): 8/8 tests. Not ported: the
-  optimization remarks. The pass's DenseSets are only membership-tested, so no address-order dependence. The DT is
+  optimization remarks (`-pass-remarks*=chr` fails loudly). The pass's DenseSets are only membership-tested, so no address-order dependence. The DT is
   only updated by SplitBlock (the clones are not in it, so `Region::contains` and `dominates` see them as LLVM does).
   Sweeps 0 differs: `require<profile-summary>,function(chr) -force-chr` (whole corpus and --with-test-flags), and
   `sample-profile,prof-inject,require<profile-summary>,function(chr)` with `-force-chr -chr-bias-threshold=0.5
@@ -2366,7 +2403,7 @@ CoroAnnotationElide).
   (`trailing_dbg_records`, adopted by the next `block_append_inst`, like BasicBlock::flushTerminatorDbgRecords /
   adoptDbgRecords); `dbgr_replace_variable_location_op` replaces a #dbg_assign's address too; the ValueMapper remaps
   #dbg_assign addresses and DIAssignIDs.
-- Not ported / loud: custom ABIs (`llvm.coro.begin.custom.abi` → "Custom ABI not found"), optimization remarks,
+- Not ported / loud: custom ABIs (`llvm.coro.begin.custom.abi` → "Custom ABI not found"),
   `-coro-elide-branch-ratio` / `-coro-elide-info-output-file`, giving an unwind destination to a catchswitch /
   cleanupret that unwinds to the caller (rewritePHIsForCleanupPad), a coro.await.suspend invoke with operand bundles.
 - Perf: not measured beyond the unit (no tests/perf shape contains coroutines).
@@ -2470,8 +2507,7 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   the top-down BlotMapVector (its iteration order feeds ProvenanceAnalysis' cycle-breaking cache); that fails loudly
   when more than two roots add more than one new pointer (never on the corpus). BundledRetainClaimRVs'
   destructor walks a DenseMap, but each entry only touches its own calls.
-- Not ported (debug only): GatherStatistics, the BBState / Sequence printers. The AutoreleasePoolElimination
-  remark is not emitted (no -pass-remarks support).
+- Not ported (debug only): GatherStatistics, the BBState / Sequence printers.
 - `llvm.objc.*` runtime entry points were added to gen/gen_intrinsics.py's EXTRA_DECLS (claimAutoreleasedReturnValue
   is declared by no test).
 - Sweeps (whole-file, 10823 files): objc-arc, objc-arc-contract, objc-arc-expand, objc-arc,objc-arc-contract,
@@ -2575,8 +2611,7 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   had 4 / 5 differs, now 0).
 - Fails loudly: GPU triples (nvptx / amdgcn), merging parallel regions of device code, merging regions of two or
   more blocks of one SCC (BB2PRMap is pointer-ordered), more than 4 outside users of a sequential-region value
-  (a SmallPtrSet), a function named `__last` matching OMPRTL___last. Remarks (`-pass-remarks=openmp-opt`) are not
-  supported by opt here at all.
+  (a SmallPtrSet), a function named `__last` matching OMPRTL___last. Remarks: see "Optimization remarks".
 - Tests: `tests/pass/openmp-opt/` (32 files) are LLVM's GPU-only OpenMP tests with the target triple and the
   `-mtriple` / remark flags removed (custom state machines, SPMDization with guards, deglobalization, kernel
   environment folding, `--data-layout=A5`, OptimisticAttributes): all pass. The GPU tests that use nvvm / amdgcn
@@ -2722,7 +2757,8 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   (+ TileInfo from MatrixUtils.cpp), and `-enable-matrix` in the O1-3 pipelines (`lower-matrix-intrinsics,early-cse`
   after lower-constant-intrinsics) and at -O0 (`function(lower-matrix-intrinsics<minimal>)`). All the pass's cl::opts
   are parsed (`lm_cl`). Remarks (RemarkGenerator, ExprLinearizer, the OpInfoTy counters that only feed them) are not
-  ported: our opt rejects -pass-remarks*. `-matrix-print-after-transpose-opt` fails loudly.
+  ported (`-pass-remarks*` matching lower-matrix-intrinsics fails loudly). `-matrix-print-after-transpose-opt`
+  fails loudly.
 - `Irb.fmf` (ir_builder.jai) is IRBuilder::setFastMathFlags: irb_insert ORs it into every FPMathOperator it inserts
   (what setFPAttrs does in CreateBinOp/CreateFNeg/CreateCast/CreateCall/CreateSelect/CreatePHI). 0 for every other
   pass, so nothing else changed. The pass relies on the builder keeping the flags after emitMatrixMultiply.
