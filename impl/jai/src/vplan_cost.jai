@@ -861,10 +861,14 @@ vp_will_generate_vectors :: (t: *Tti, vf: Ec) -> bool {
         if array_find(visited, sty) continue;
         array_add(*visited, sty);
         wide := lv_to_vectorized_ty(sty, vf);
-        parts := lv_tti_number_of_parts(t, wide);
-        if parts == 0 continue;
-        if vf.scalable { if parts <= vf.n return true; continue; }
-        if parts < vf.n return true;
+        // any_of(getContainedTypes(WideTy), WillGenerateTargetVectors): a struct result (a widened call returning
+        // {iN, i1}) is checked per element (found by scripts/fuzz: getValueType of the struct failed loudly)
+        for vt: lv_contained_types(wide) {
+            parts := lv_tti_number_of_parts(t, vt);
+            if parts == 0 continue;
+            if vf.scalable { if parts <= vf.n return true; continue; }
+            if parts < vf.n return true;
+        }
     }
     return false;
 }
