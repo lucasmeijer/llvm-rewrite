@@ -440,6 +440,12 @@
 #load "pass_dwarf_eh_prepare.jai";
 #load "pass_declare_runtime_libcalls.jai";
 #load "gen_runtime_libcalls.jai";
+#load "pass_select_optimize.jai";
+#load "pass_type_promotion.jai";
+#load "pass_global_merge_func.jai";
+#load "pass_interleaved_load_combine.jai";
+#load "pass_x86_lower_amx_type.jai";
+#load "pass_x86_winehstate.jai";
 #load "pass_sjlj_eh_prepare.jai";
 
 // One binary for all three tools (build.sh copies bin/opt to bin/llc and bin/llvm-link): the tool is the base name

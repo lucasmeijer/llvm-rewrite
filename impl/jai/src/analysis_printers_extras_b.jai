@@ -71,6 +71,8 @@ Sh :: struct {
     hash: u64 = 4;
     detailed: bool;
     ignore_call_constants: bool;   // the call-target-ignored IgnoreOp
+    ignore_gm: bool;               // GlobalMergeFunc's ignoreOp (pass_global_merge_func.jai)
+    index_insts: [..] Value_Id;    // IndexInstruction (with ignore_gm)
     value_to_id: Table(Value_Id, u64);
     md_rep: Table(u32, Value_Id);    // metadata node -> the MetadataAsValue standing for it
     inst_count: u64;               // IndexInstruction->size()
@@ -224,12 +226,16 @@ sh_hash_instruction :: (s: *Sh, i: Value_Id) -> u64 {
     array_add(*hs, sh_hash_type(vtype(i)));
     if inst_op(i) == .ICMP || inst_op(i) == .FCMP array_add(*hs, cast(u64) inst(i).pred);
     idx: u64 = 0;
-    if s.ignore_call_constants { idx = s.inst_count; s.inst_count += 1; }
+    if s.ignore_call_constants || s.ignore_gm {
+        idx = s.inst_count; s.inst_count += 1;
+        if s.ignore_gm array_add(*s.index_insts, i);
+    }
     ops: [..] Value_Id; ops.allocator = temp;
     sh_operands(i, *ops);
     for o, k: ops {
         h := sh_hash_operand(s, o);
         if s.ignore_call_constants && inst_op(i) == .CALL && is_constant_kind(vkind(o)) array_add(*s.ignored, .{idx, cast(u64) k, h});
+        else if s.ignore_gm && gmf_ignore_op(i, cast(u32) k) array_add(*s.ignored, .{idx, cast(u64) k, h});
         else array_add(*hs, h);
     }
     return sh_combine(hs);
@@ -259,7 +265,7 @@ sh_update_function :: (s: *Sh, f: Value_Id) {
 sh_new :: (detailed: bool, ignore := false) -> Sh {
     s: Sh;
     s.detailed = detailed; s.ignore_call_constants = ignore;
-    s.value_to_id.allocator = temp; s.md_rep.allocator = temp; s.ignored.allocator = temp;
+    s.value_to_id.allocator = temp; s.md_rep.allocator = temp; s.ignored.allocator = temp; s.index_insts.allocator = temp;
     return s;
 }
 

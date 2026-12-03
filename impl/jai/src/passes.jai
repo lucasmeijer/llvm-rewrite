@@ -1420,6 +1420,10 @@ parse_cl_opt :: (arg: string) -> bool {
     if mpi_parse_cl_opt(name, value, has_value) return true;   // memory_profile_info.jai
     if ccd_parse_cl_opt(name, value, has_value) return true;   // pass_memprof_ccd.jai
     if remarks_parse_cl_opt(name, value, has_value) return true;   // opt_remarks.jai
+    if so_parse_cl_opt(name, value, has_value) return true;   // pass_select_optimize.jai
+    if tp_parse_cl_opt(name, value, has_value) return true;   // pass_type_promotion.jai
+    if gmf_parse_cl_opt(name, value, has_value) return true;   // pass_global_merge_func.jai
+    if ilc_parse_cl_opt(name, value, has_value) return true;   // pass_interleaved_load_combine.jai
     for cl_opts() {
         if it.name != name continue;
         if it.kind == .BOOL {

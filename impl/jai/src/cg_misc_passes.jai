@@ -4,12 +4,14 @@
 //   UnreachableBlockElim        llvm/lib/CodeGen/UnreachableBlockElim.cpp (EliminateUnreachableBlocks,
 //                               llvm/lib/Transforms/Utils/BasicBlockUtils.cpp)
 //   ObjCARCContract (guard)     llvm/lib/Transforms/ObjCARC/ObjCARCContract.cpp: a no-op unless ModuleHasARC
-//   X86LowerAMXIntrinsics / X86LowerAMXType (guard)   llvm/lib/Target/X86/X86LowerAMXIntrinsics.cpp, X86LowerAMXType.cpp
+//   X86LowerAMXIntrinsics       llvm/lib/Target/X86/X86LowerAMXIntrinsics.cpp: shouldRunLowerAMXIntrinsics needs
+//                               -enable-x86-scalar-amx (off, not accepted), so a no-op
 //   IndirectBrExpand (guard)    llvm/lib/CodeGen/IndirectBrExpandPass.cpp: only with retpoline features
 //   ReplaceWithVeclib           pass_replace_with_veclib.jai
 //
-// GCLowering / ShadowStackGCLowering, InlineAsmPrepare, SafeStack, StackProtector and DwarfEHPrepare are full ports
-// (registry_small_passes.jai, pass_safe_stack.jai, pass_stack_protector.jai, pass_dwarf_eh_prepare.jai).
+// GCLowering / ShadowStackGCLowering, InlineAsmPrepare, SafeStack, StackProtector, DwarfEHPrepare and X86LowerAMXType
+// are full ports (registry_small_passes.jai, pass_safe_stack.jai, pass_stack_protector.jai, pass_dwarf_eh_prepare.jai,
+// pass_x86_lower_amx_type.jai).
 
 // ---------------------------------------------------------------- UnreachableBlockElim
 
@@ -58,27 +60,6 @@ objc_arc_contract_check :: (f: Value_Id) -> Preserved {
     return PRESERVE_ALL;
 }
 
-cg_type_has_amx :: (t: Type_Id) -> bool {
-    k := type_kind(t);
-    if k == .X86_AMX return true;
-    if k == .VECTOR || k == .ARRAY return cg_type_has_amx(type_elem(t));
-    return false;
-}
-// X86LowerAMXIntrinsics (O0 / optnone only) lowers the llvm.x86.t*.internal intrinsics; X86LowerAMXType rewrites
-// x86_amx loads, stores, bitcasts and phis. Both are no-ops on functions without AMX values or tile intrinsics.
-x86_lower_amx_check :: (f: Value_Id, intrinsics: bool) -> Preserved {
-    nargs := func_nparams(glob(f).value_type);
-    for k: 0..cast(s64) nargs - 1 if cg_type_has_amx(vtype(fn_arg(f, cast(u32) k))) fatal("% : x86_amx values are not supported yet", ifx intrinsics then "x86-lower-amx-intrinsics" else "x86-lower-amx-type");
-    for i: fn_insts(f) {
-        if cg_type_has_amx(vtype(i)) fatal("% : x86_amx values are not supported yet", ifx intrinsics then "x86-lower-amx-intrinsics" else "x86-lower-amx-type");
-        if inst_op(i) == .CALL {
-            c := call_called_function(i);
-            if c != NONE && begins_with(vname(c), "llvm.x86.") && (contains(vname(c), "tile") || contains(vname(c), ".amx."))
-                fatal("x86-lower-amx: AMX intrinsics are not supported yet (%)", vname(c));
-        }
-    }
-    return PRESERVE_ALL;
-}
 
 // IndirectBrExpandPass: pass_indirectbr_expand.jai
 

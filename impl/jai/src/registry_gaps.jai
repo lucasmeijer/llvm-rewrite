@@ -40,6 +40,10 @@ Gap_Kind :: enum u8 {
     SJLJ_EH_PREPARE;    // pass_sjlj_eh_prepare.jai
     // llc's codegen IR passes as opt passes (cg_*.jai): full ports or guards that fail loudly where LLVM would change IR
     DECLARE_RUNTIME_LIBCALLS;   // pass_declare_runtime_libcalls.jai
+    SELECT_OPTIMIZE;            // pass_select_optimize.jai
+    TYPE_PROMOTION;             // pass_type_promotion.jai
+    GLOBAL_MERGE_FUNC;          // pass_global_merge_func.jai
+    INTERLEAVED_LOAD_COMBINE;   // pass_interleaved_load_combine.jai
     X86_PARTIAL_REDUCTION; X86_LOWER_AMX_INTRINSICS; X86_LOWER_AMX_TYPE; GC_LOWERING; SHADOW_STACK_GC_LOWERING; INLINE_ASM_PREPARE;
 }
 
@@ -143,6 +147,10 @@ GAP_PASS_TABLE :: Gap_Info.[
     .{"gc-lowering", .FUNCTION, .GAP_FUNCTION, true, .DOMTREE, .GC_LOWERING},
     .{"shadow-stack-gc-lowering", .MODULE, .GAP_MODULE, true, .DOMTREE, .SHADOW_STACK_GC_LOWERING},
     .{"inline-asm-prepare", .FUNCTION, .GAP_FUNCTION, true, .DOMTREE, .INLINE_ASM_PREPARE},
+    .{"select-optimize", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .SELECT_OPTIMIZE},
+    .{"typepromotion", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .TYPE_PROMOTION},
+    .{"global-merge-func", .MODULE, .GAP_MODULE, false, .DOMTREE, .GLOBAL_MERGE_FUNC},
+    .{"interleaved-load-combine", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .INTERLEAVED_LOAD_COMBINE},
     .{"declare-runtime-libcalls", .MODULE, .GAP_MODULE, false, .DOMTREE, .DECLARE_RUNTIME_LIBCALLS},
     .{"lower-emutls", .MODULE, .GAP_MODULE, true, .DOMTREE, .LOWER_EMUTLS},
     .{"flatten-cfg", .FUNCTION, .GAP_FUNCTION, false, .DOMTREE, .FLATTEN_CFG},
@@ -236,15 +244,10 @@ gap_run_module :: (node: *Pass_Node) {
             if module_flag("ProfileSummary") != NONE fatal("static-data-annotator: modules with a profile summary are not supported yet");
         case .X86_WINEHSTATE;
             gap_require_x86_target(node.name);
-            // WinEHStateFnPassImpl::runOnFunction: only functions with a funclet personality and EH pads
-            for f: ir.m_functions {
-                if is_declaration(f) || glob(f).linkage == .AVAILABLE_EXTERNALLY continue;
-                p := fn_personality(f);
-                if p == NONE || vkind(strip_pointer_casts(p)) != .FUNCTION || !is_funclet_eh_personality(classify_eh_personality(p)) continue;
-                for b: fn_blocks(f) if block_is_eh_pad(b) fatal("x86-winehstate: funclet EH (WinEHStatePass) is not supported yet");
-            }
+            mam_invalidate(x86_winehstate_run());   // pass_x86_winehstate.jai
         case .LOWER_EMUTLS; mam_invalidate(lower_emutls_run());
         case .DECLARE_RUNTIME_LIBCALLS; mam_invalidate(declare_runtime_libcalls_run());
+        case .GLOBAL_MERGE_FUNC; mam_invalidate(global_merge_func_run());
         case .SHADOW_STACK_GC_LOWERING; mam_invalidate(shadow_stack_gc_lowering_run());
         case .TRIGGER_CRASH; gap_abort();
         case .TRIGGER_VERIFIER_ERROR;
@@ -295,8 +298,11 @@ gap_run_function :: (node: *Pass_Node, f: Value_Id) -> Preserved {
             // shouldRunLowerAMXIntrinsics: X86ScalarizeAMX (-enable-x86-scalar-amx, off and not accepted here)
             gap_require_x86_target(node.name);
             return PRESERVE_ALL;
-        case .X86_LOWER_AMX_TYPE; gap_require_x86_target(node.name); return x86_lower_amx_check(f, false);
+        case .X86_LOWER_AMX_TYPE; gap_require_x86_target(node.name); return x86_lower_amx_type_run(f);   // pass_x86_lower_amx_type.jai
         case .GC_LOWERING; return gc_lowering_run(f);
+        case .SELECT_OPTIMIZE; return select_optimize_run(f);
+        case .TYPE_PROMOTION; return type_promotion_run(f);
+        case .INTERLEAVED_LOAD_COMBINE; return interleaved_load_combine_run(f);
         case .INLINE_ASM_PREPARE; return inline_asm_prepare_opt_run(f);
         case .ASSUME_SIMPLIFY; return assume_simplify_run(f);
         case .PRINT_DOMFRONTIER; return print_domfrontier_run(f);

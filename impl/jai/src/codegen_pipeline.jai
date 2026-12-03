@@ -151,8 +151,8 @@ cg_run_function_pass :: (p: Cg_Pass, f: Value_Id) -> Preserved {
         case .OBJC_ARC_CONTRACT; return objc_arc_contract_check(f);
         case .EXPAND_IR_INSTS; return expand_ir_insts_run(f);
         case .ATOMIC_EXPAND; return atomic_expand_run(f);
-        case .X86_LOWER_AMX_INTRINSICS; return x86_lower_amx_check(f, true);
-        case .X86_LOWER_AMX_TYPE; return x86_lower_amx_check(f, false);
+        case .X86_LOWER_AMX_INTRINSICS; return PRESERVE_ALL;   // shouldRunLowerAMXIntrinsics: -enable-x86-scalar-amx (off, not accepted)
+        case .X86_LOWER_AMX_TYPE; if lower_amx_type(f) return preserved_cfg(); return PRESERVE_ALL;   // pass_x86_lower_amx_type.jai
         case .LOOP_SIMPLIFY; return loop_simplify_run(f);
         case .LSR_LOOP_PM; return lsr_loop_pm_run(f);
         case .GC_LOWERING; return gc_lowering_run(f);   // LowerIntrinsics (registry_small_passes.jai)

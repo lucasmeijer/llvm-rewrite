@@ -51,7 +51,8 @@ with ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as ex:
     outputs = list(ex.map(run_file, sorted(files)))
 
 # Intrinsics that passes create but that no test input mentions (LoopVectorize's masked div/rem, WholeProgramDevirt's
-# debugtrap, the ObjC ARC runtime entry points, HardwareLoops' loop-count intrinsics): declared in a
+# debugtrap, the ObjC ARC runtime entry points, HardwareLoops' loop-count intrinsics, the SEH intrinsics
+# X86WinEHState inserts, the AMX tile load/store/zero X86LowerAMXType creates): declared in a
 # scratch module so their attributes are read the same way.
 EXTRA_DECLS = '''
 declare <4 x i32> @llvm.masked.udiv.v4i32(<4 x i32>, <4 x i32>, <4 x i1>)
@@ -85,6 +86,12 @@ declare i1 @llvm.loop.decrement.i32(i32)
 declare i32 @llvm.loop.decrement.reg.i32(i32, i32)
 declare ptr @llvm.stackguard()
 declare void @llvm.stackprotector(ptr, ptr)
+declare ptr @llvm.x86.seh.lsda(ptr)
+declare void @llvm.x86.seh.ehregnode(ptr)
+declare void @llvm.x86.seh.ehguard(ptr)
+declare x86_amx @llvm.x86.tileloadd64.internal(i16, i16, ptr, i64)
+declare void @llvm.x86.tilestored64.internal(i16, i16, ptr, i64, x86_amx)
+declare x86_amx @llvm.x86.tilezero.internal(i16, i16)
 '''
 with tempfile.NamedTemporaryFile('w', suffix='.ll', delete=False) as _t:
     _t.write(EXTRA_DECLS)
