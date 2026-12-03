@@ -401,6 +401,47 @@ column after the file (empty = no flags), `summary.json` and the printed lists s
 artifact directory of a non-identical run is `<test path>/with-<flags slug>/` (then `<n>-<function>/` per
 function); its `message.txt` starts with the flags. To reproduce: `opt <sweep args> <flags> -S <file>`.
 
+## Fuzzing (random inputs; report only)
+
+The corpus and sweeps only show inputs someone wrote or imported. `scripts/fuzz/run.py` (Python, standard library;
+uses `harness/lrh/proc.py` for job slots and CPU limits) makes random inputs, runs LLVM's opt and an
+implementation's opt on them, and compares like `::opt` (both outputs through `llvm-as | llvm-dis`):
+
+```bash
+scripts/fuzz/run.py fuzz --impl jai --count 3000 --seed 1000 -j 8 --out /tmp/<task>/f1   # c, stress, lto in turn
+scripts/fuzz/run.py fuzz --gen c --count 500 --singles 5 --out /tmp/<task>/f2           # only C, 5 single passes each
+scripts/fuzz/run.py recheck /tmp/<task>/f1 --impl jai          # after a fix: rerun every kept comparison
+scripts/fuzz/run.py reduce --bisect /tmp/<task>/f1/c-1087/0 --opt /tmp/<task>/opt-copy   # narrow + llvm-reduce
+```
+
+- **Inputs** (`--gen`, one seed per input, reproducible): `c` = `scripts/fuzz/gen_c.py SEED`, a csmith-like random C
+  program that is UB-free by construction (wrapping unsigned arithmetic, `safe_*` helpers for signed arithmetic,
+  masked shifts, guarded division, `% N` array indices, pointers only to live locals and globals, bounded loops, an
+  acyclic call graph; checked: 400 seeds give identical output at -O0, -O2 and under ASan+UBSan), compiled by clang
+  like the corpus's `pipeline`, `pipeline-g` or `O0` configuration; `stress` = `llvm-stress` (built from the
+  assertions tree by `impl/jai/tools/build_llvm_assert.sh`, installed as
+  `/persistent/llvm-rewrite/llvm-23.1.5-assert/bin/llvm-stress`), half with the x86-64 triple; `lto` = two
+  translation units (`gen_c.py SEED --lto DIR`), each compared under `lto-pre-link<O2>`, then LLVM's two outputs
+  linked and compared under `internalize,lto<O2>` with `-internalize-public-api-list=main` (as `::opt` of an LTO test).
+- **Pipelines**: C inputs under `-O1`, `-O2`, `-O3`, plus `--singles` (default 3) random single passes from a list
+  of ~60 on a mid-pipeline input (LLVM's `opt -O2 -opt-bisect-limit=K`, random K); llvm-stress inputs under `-O2`
+  plus the single passes on the raw input.
+- **Outcomes** as in a sweep: identical, differs, bad-ir, loud, llvm-failed. Only non-identical comparisons are kept
+  (`OUT/<gen>-<seed>/<n>/`: `input.ll`, `args.txt`, `expected.ll`, `actual.ll`, `diff.txt`, `stderr.txt`); cases
+  with only identical results are deleted, so the output directory stays small. `OUT/summary.txt` has the counts
+  per (generator, pipeline) and the mismatch and failure groups (by the first differing line, names blurred).
+- **Reduction**: `reduce DIR` runs `llvm-reduce` with `run.py interesting` as the test (LLVM's opt succeeds, ours
+  exits 0, and the canonical outputs still differ, or with `--want bad-ir` ours doesn't assemble; `--match REGEX`
+  pins the diff to one bug). `--bisect` first finds the first pass after which the outputs differ (binary search
+  over `-opt-bisect-limit` on both tools) and, when running that pass alone (as the pipeline spells it, e.g.
+  `instcombine<max-iterations=1;no-verify-fixpoint>`, wrapped in `function(...)`/`loop(...)`/`cgscc(...)` as
+  needed) on LLVM's output before it reproduces the mismatch, reduces that much smaller case in `DIR/bisect/0/`.
+  It doesn't always reproduce: the pass may depend on state the text doesn't carry (use-list order, cached
+  analyses, a constant that prints like another but isn't uniqued with it); then the whole pipeline is reduced.
+  Pass `--opt` a copy of your binary while you keep rebuilding, or the test changes under llvm-reduce.
+- Turn each distinct root cause into a test (`tests/pass/<pass>/` for one pass, `tests/fuzz/` for a pipeline;
+  skill `write-test`) with the reduced input and its `@opt` line.
+
 ## Performance (compile time; report only)
 
 `./harness/run perf --impl <lang>[,<lang>…]` measures how fast our tools are compared with LLVM's. It never fails and
