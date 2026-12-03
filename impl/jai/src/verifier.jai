@@ -336,7 +336,7 @@ stamp_get :: inline (arr: *[..] u32, i: u32) -> u32 { if i >= arr.count return 0
 stamp_set :: inline (arr: *[..] u32, i: u32, g: u32) {
     if i >= arr.count {
         n := arr.count;
-        want := ifx i + 1 > n * 2 then cast(s64) i + 1 else n * 2;
+        want := max(cast(s64) i + 1 + cast(s64) i / 4, n + n / 4);   // indexed by value id: 1/4 headroom, not 2x
         array_resize(arr, want, initialize = false);
         memset(arr.data + n, 0, (want - n) * size_of(u32));
     }

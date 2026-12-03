@@ -1656,8 +1656,8 @@ Strip_Kind :: enum u8 { ZERO_INDICES; ZERO_INDICES_SAME_REPRESENTATION; IN_BOUND
 strip_pointer_casts_kind :: (v_in: Value_Id, kind: Strip_Kind) -> Value_Id {
     v := v_in;
     if !is_ptr_type(vtype(v)) return v;
-    visited: [..] Value_Id; visited.allocator = temp;
-    array_add(*visited, v);
+    visited: Small_Vec;
+    smallv_add(*visited, v);
     while true {
         o := opr_code(v);
         if o == .GEP {
@@ -1679,15 +1679,15 @@ strip_pointer_casts_kind :: (v_in: Value_Id, kind: Strip_Kind) -> Value_Id {
                 rv := call_returned_arg(v);
                 if rv != NONE {
                     v = rv;
-                    for visited if it == v return v;
-                    array_add(*visited, v);
+                    if smallv_has(*visited, v) return v;
+                    smallv_add(*visited, v);
                     continue;
                 }
             }
             return v;
         }
-        for visited if it == v return v;
-        array_add(*visited, v);
+        if smallv_has(*visited, v) return v;
+        smallv_add(*visited, v);
     }
     return v;
 }
@@ -1756,8 +1756,8 @@ strip_and_accumulate_constant_offsets :: (v_in: Value_Id, offset_in: APInt, allo
     v := v_in; offset := offset_in;
     if !is_ptr_type(scalar_type(vtype(v))) return v, offset;
     bw := offset.bits;
-    visited: [..] Value_Id; visited.allocator = temp;
-    array_add(*visited, v);
+    visited: Small_Vec;
+    smallv_add(*visited, v);
     while true {
         o := opr_code(v);
         if o == .GEP {
@@ -1791,8 +1791,8 @@ strip_and_accumulate_constant_offsets :: (v_in: Value_Id, offset_in: APInt, allo
             offset = ap_add(offset, const_ap(ci));
             v = op(p2i, 0);
         } else return v, offset;
-        for visited if it == v return v, offset;
-        array_add(*visited, v);
+        if smallv_has(*visited, v) return v, offset;
+        smallv_add(*visited, v);
     }
     return v, offset;
 }

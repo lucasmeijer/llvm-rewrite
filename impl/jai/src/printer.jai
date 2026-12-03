@@ -1560,7 +1560,7 @@ print_module :: () -> string {
     for ir.m_aliases print_alias(it);
     if ir.m_ifuncs.count outc(#char "\n");
     for ir.m_ifuncs print_ifunc(it);
-    for ir.m_functions { outc(#char "\n"); print_function(it); }
+    for ir.m_functions { outc(#char "\n"); print_function(it); print_sink_flush(false); }
     print_use_lists(NONE);   // global use-lists
     if W.as_order.count {
         outc(#char "\n");

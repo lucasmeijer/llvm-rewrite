@@ -733,13 +733,15 @@ vf_intrinsic_inst_iid :: (c: Value_Id, any_call_base := false) -> Intrinsic_Id {
     return vf_iid(f);
 }
 
-// Function::getIntrinsicID, cached per value id for the run (the name lookup is the expensive part)
+// Function::getIntrinsicID, cached per function (by its row in ir.globals) for the run (the name lookup is the
+// expensive part)
 vf_iid :: (f: Value_Id) -> Intrinsic_Id {
     if vkind(f) != .FUNCTION || !glob(f).intrinsic return NOT_INTRINSIC;
-    if f < vf.iid_cache.count && vf.iid_cache[f] != -1 return vf.iid_cache[f];
-    while vf.iid_cache.count <= f array_add(*vf.iid_cache, -1);
+    gi := ir.v_aux[f];
+    if gi < vf.iid_cache.count && vf.iid_cache[gi] != -1 return vf.iid_cache[gi];
+    while vf.iid_cache.count <= gi array_add(*vf.iid_cache, -1);
     id := function_intrinsic_id(f);
-    vf.iid_cache[f] = id;
+    vf.iid_cache[gi] = id;
     return id;
 }
 

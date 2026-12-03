@@ -1701,10 +1701,52 @@ array_add :: (array: *[..] $T, to_append: ..T) {   // the multi-argument version
     memcpy(array.data + array.count, to_append.data, to_append.count * size_of(T));
     array.count += to_append.count;
 }
-// Basic's maybe_grow, out of line
+// Basic's maybe_grow, out of line. Arrays in `temp` (most scratch arrays) go straight to ptemp's bump allocation:
+// through Basic.array_reserve and the allocator interface this was ~100 instructions per growth, ~6% of -O2.
 array_grow_for_add :: (array: *Resizable_Array, element_size: s64) {
     reserve := max(8, 2 * array.count);
+    if array.allocator.proc == ptemp_proc {
+        array.data = ptemp_resize(array.data, reserve * element_size, array.allocated * element_size);
+        array.allocated = reserve;
+        return;
+    }
     Basic.array_reserve(array, reserve, element_size);
+}
+
+// SmallVector<Value *, 8> (and the visited sets SmallPtrSet<Value *, 8> made of one): 8 values inline, then temp.
+// For the tiny visited sets and work lists of hot queries (stripPointerCasts, getUnderlyingObjects, ...), where a
+// temp [..] cost an allocation on its first add. Iterate with `for`; add with smallv_add, smallv_pop.
+// Don't copy one (data may point into the struct itself).
+Small_Vec :: struct {
+    count: s64;
+    data: *Value_Id;
+    cap: s64;
+    inl: [8] Value_Id = ---;
+}
+smallv_add :: inline (s: *Small_Vec, v: Value_Id) {
+    if s.count == s.cap smallv_grow(s);
+    s.data[s.count] = v;
+    s.count += 1;
+}
+smallv_grow :: (s: *Small_Vec) {
+    if s.data == null { s.data = s.inl.data; s.cap = 8; return; }
+    n := s.cap * 2;
+    d := cast(*Value_Id) ptemp_alloc(n * size_of(Value_Id));
+    memcpy(d, s.data, s.count * size_of(Value_Id));
+    s.data = d; s.cap = n;
+}
+smallv_pop :: inline (s: *Small_Vec) -> Value_Id { s.count -= 1; return s.data[s.count]; }
+smallv_has :: inline (s: *Small_Vec, v: Value_Id) -> bool {
+    for i: 0..s.count - 1 if s.data[i] == v return true;
+    return false;
+}
+for_expansion :: (s: *Small_Vec, body: Code, flags: For_Flags) #expand {
+    #assert(flags == 0);
+    for i: 0..s.count - 1 {
+        `it_index := i;
+        `it := s.data[i];
+        #insert body;
+    }
 }
 #import "String";
 #import "Hash_Table";

@@ -100,7 +100,7 @@ split_known_critical_edge :: (t: Value_Id, succ: u32, o: *Crit_Edge_Options, nam
     }
     f := block_fn(tibb);
     bbname := name;
-    if bbname.count == 0 bbname = tprint("%.%_crit_edge", vname(tibb), vname(dest));
+    if bbname.count == 0 bbname = tconcat(vname(tibb), ".", vname(dest), "_crit_edge");
     // BasicBlock::Create(Ctx, Name) then F.insert(++TIBB, NewBB): named on insertion
     nb := new_block(f);
     nbr := create_br(dest);

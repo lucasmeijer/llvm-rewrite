@@ -531,8 +531,9 @@ tli_get_baseline :: () -> *Tli_Impl {
 
 // TargetLibraryAnalysis::run(F): TargetLibraryInfo(*BaselineInfoImpl, &F)
 tli_for :: (f: Value_Id) -> *Tli {
-    // dense front cache over value ids (index 0: NONE) of the same results (a Table lookup per query was ~1%)
-    di := ifx f == NONE then 0 else cast(s64) f + 1;
+    // dense front cache of the same results (a Table lookup per query was ~1%), indexed by the function's row in
+    // ir.globals (index 0: NONE)
+    di := ifx f == NONE then 0 else cast(s64) ir.v_aux[f] + 1;
     if di < tli_dense.count && tli_dense[di] return tli_dense[di];
     p := table_find_pointer(*tli_results, f);
     if p { tli_dense_set(di, p.*); return p.*; }

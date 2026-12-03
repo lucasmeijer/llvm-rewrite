@@ -1636,6 +1636,9 @@ run_module_pm :: (n: s32) {
             b, d := verify_module();
             if b verifier_fatal(tprint("Broken module found after pass \"%\", compilation aborted!", node.name));
         }
+        // like the function adaptor after every function pass: module passes' scratch memory is released too (it
+        // used to pile up from parsing through the first function adaptor, and between module passes)
+        reset_temporary_storage();
         c = pipeline.nodes[c].next;
     }
 }
@@ -2018,6 +2021,7 @@ opt_main :: () {
     if opt_strip_debug strip_debug_info();   // "Strip debug info before running the verifier"
     // optdriver.cpp: "Immediately run the verifier to catch any problems before starting up the pass pipelines"
     if !opt_disable_verify opt_verify_input(input);
+    reset_temporary_storage();   // parsing's and the verifier's scratch
     tti_create_target_machine();
     opt_set_function_attributes();
     if ir.source_filename.count == 0 && !saw_source_filename ir.source_filename = input;
@@ -2034,7 +2038,5 @@ opt_main :: () {
     defer aa_eval_print_reports();
     tp_report();
     if disable_output return;
-    text := print_module_fresh();
-    if output == "-" write_string(text);
-    else if !write_entire_file(output, text) fatal("could not write '%'", output);
+    if !print_module_to_output(output) fatal("could not write '%'", output);
 }

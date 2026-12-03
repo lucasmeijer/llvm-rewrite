@@ -109,7 +109,14 @@ parse_top_level :: () {
     if t.kind == {
         case .KW;
             if t.text == "declare" { next(); parse_declare(); return; }
-            if t.text == "define" { next(); parse_define(); return; }
+            if t.text == "define" {
+                // a function's scratch arrays (header attribute lists, block-level lists) are dead once it is built;
+                // instructions release theirs already (parse_basic_block). Everything kept is copied or interned.
+                temp_mark := ptemp_get_mark();
+                next(); parse_define();
+                ptemp_set_mark(temp_mark);
+                return;
+            }
             if t.text == "module" { parse_module_asm(); return; }
             if t.text == "target" || t.text == "source_filename" {
                 next();
@@ -3180,6 +3187,9 @@ bundle_tag_id :: (s: string) -> u32 {
 validate_end_of_module :: () {
     // attribute group references (ForwardRefAttrGroups)
     for P.fwd_attr_refs {
+        // the merged lists are scratch (attribute sets and lists are interned on the heap)
+        temp_mark := ptemp_get_mark();
+        defer ptemp_set_mark(temp_mark);
         merged: [..] Attr; merged.allocator = temp;
         for g: it.groups {
             found, attrs := table_find(*P.attr_groups, g);

@@ -34,6 +34,7 @@ tp_begin :: (name: string) {
     }
     tp_entries[idx].runs += 1;
     array_add(*tp_stack, idx);
+    ptemp_state.high_water = 0;   // (a reset between passes records the previous pass's peak)
     tp_last = now;
 }
 
@@ -43,6 +44,7 @@ tp_end :: () {
     e.ns += now - tp_last;
     if context.temporary_storage e.temp_peak = max(e.temp_peak, context.temporary_storage.high_water_mark + max(ptemp_state.bytes, ptemp_state.high_water));
     ptemp_state.high_water = 0;
+    tp_rss_trace(e.name);
     tp_stack.count -= 1;
     tp_last = now;
 }
@@ -68,4 +70,27 @@ tp_report :: () {
     }
     print_to_builder(*sb, "  %  total\n", formatFloat(cast(float64) total / 1000000000.0, width = 9, trailing_width = 4));
     write_string(builder_to_string(*sb), to_standard_error = true);
+}
+
+// JAI_RSS_TRACE=1 with -time-passes (profiling only): after every pass that raised the peak RSS (ru_maxrss) by more
+// than 1 MB, print the peak, the pass, temp in use and glibc's heap counters (mallinfo2: arena, in use, free, mmap).
+tp_c_getenv :: (name: *u8) -> *u8 #foreign tp_libc "getenv";
+tp_c_getrusage :: (who: s32, buf: *u8) -> s32 #foreign tp_libc "getrusage";
+tp_c_mallinfo2 :: (out: *u64) #foreign tp_libc "mallinfo2";   // struct mallinfo2 (10 size_t) returned via hidden pointer
+tp_rss_last: s64;
+tp_rss_on: s64 = -1;
+tp_rss_trace :: (name: string) {
+    if tp_rss_on < 0 tp_rss_on = ifx tp_c_getenv("JAI_RSS_TRACE") then 1 else 0;
+    if !tp_rss_on return;
+    ru: [144] u8;   // struct rusage: ru_maxrss (KB) at offset 32
+    tp_c_getrusage(0, ru.data);
+    rss := (cast(*s64) (ru.data + 32)).* * 1024;
+    if rss > tp_rss_last + 1024 * 1024 {
+        mi: [10] u64;
+        tp_c_mallinfo2(mi.data);
+        MB :: 1024 * 1024;
+        print("RSS % MB (+% MB) after %: temp % MB, heap arena % MB, in use % MB, free % MB, mmap % MB\n", rss / MB,
+            (rss - tp_rss_last) / MB, name, ptemp_state.bytes / MB, mi[0] / MB, mi[7] / MB, mi[8] / MB, mi[4] / MB, to_standard_error = true);
+        tp_rss_last = rss;
+    }
 }

@@ -53,24 +53,28 @@ ptemp_alloc :: inline (size_in: s64) -> *void {
     return p;
 }
 
+ptemp_resize :: inline (old_memory: *void, requested_size: s64, old_size: s64) -> *void {
+    if old_memory == null return ptemp_alloc(requested_size);
+    old_rounded := (old_size + 7) & ~7;
+    if requested_size <= old_rounded return old_memory;
+    new_rounded := (requested_size + 7) & ~7;
+    // the most recent allocation grows in place when the block has room
+    if cast(*u8) old_memory == ptemp_state.last && ptemp_state.last + new_rounded <= ptemp_state.end {
+        ptemp_state.bytes += new_rounded - (ptemp_state.cur - ptemp_state.last);
+        ptemp_state.cur = ptemp_state.last + new_rounded;
+        return old_memory;
+    }
+    p := ptemp_alloc(requested_size);
+    memcpy(p, old_memory, min(old_size, requested_size));
+    return p;
+}
+
 ptemp_proc :: (mode: Allocator_Mode, requested_size: s64, old_size: s64, old_memory: *void, allocator_data: *void) -> *void {
     if mode == {
       case .ALLOCATE;
         return ptemp_alloc(requested_size);
       case .RESIZE;
-        if old_memory == null return ptemp_alloc(requested_size);
-        old_rounded := (old_size + 7) & ~7;
-        if requested_size <= old_rounded return old_memory;
-        new_rounded := (requested_size + 7) & ~7;
-        // the most recent allocation grows in place when the block has room
-        if cast(*u8) old_memory == ptemp_state.last && ptemp_state.last + new_rounded <= ptemp_state.end {
-            ptemp_state.bytes += new_rounded - (ptemp_state.cur - ptemp_state.last);
-            ptemp_state.cur = ptemp_state.last + new_rounded;
-            return old_memory;
-        }
-        p := ptemp_alloc(requested_size);
-        memcpy(p, old_memory, min(old_size, requested_size));
-        return p;
+        return ptemp_resize(old_memory, requested_size, old_size);
       case .FREE;
         // the most recent allocation is rolled back; anything else waits for the reset
         if old_memory && cast(*u8) old_memory == ptemp_state.last {

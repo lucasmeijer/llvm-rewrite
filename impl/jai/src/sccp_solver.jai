@@ -39,21 +39,40 @@ Sccp :: struct {
     additional_lists: [..] [..] Value_Id;
 }
 
-sccp_new :: () -> *Sccp {
-    s := New(Sccp,, allocator = temp);
-    s.lat.allocator = temp; s.value_state.allocator = temp; s.struct_state.allocator = temp;
-    s.tracked_globals.allocator = temp; s.tracked_globals_order.allocator = temp;
-    s.tracked_ret_vals.allocator = temp; s.tracked_ret_index.allocator = temp;
-    s.tracked_mrv.allocator = temp; s.tracked_mrv_index.allocator = temp;
-    s.invalidated.allocator = temp; s.invalidated_order.allocator = temp;
-    s.mrv_functions.allocator = temp; s.mrv_functions_order.allocator = temp;
-    s.must_preserve_returns.allocator = temp;
-    s.tracking_incoming_args.allocator = temp; s.tracking_incoming_args_order.allocator = temp;
-    s.bb_executable.allocator = temp; s.bb_visited.allocator = temp;
-    s.inst_work.allocator = temp; s.inst_work_in.allocator = temp;
-    s.bb_work.allocator = temp; s.feasible_edges.allocator = temp;
-    s.pred_info.allocator = temp; s.additional_users.allocator = temp; s.additional_lists.allocator = temp;
+// a: where the solver's containers live. SCCP (one function) uses temp; IPSCCP passes the heap and frees them with
+// sccp_free: module-wide maps rehashed in temp left their old storage behind (~30 MB of temp on SPASS.ll).
+sccp_new :: (a := temp) -> *Sccp {
+    s := New(Sccp,, allocator = a);
+    s.lat.allocator = a; s.value_state.allocator = a; s.struct_state.allocator = a;
+    s.tracked_globals.allocator = a; s.tracked_globals_order.allocator = a;
+    s.tracked_ret_vals.allocator = a; s.tracked_ret_index.allocator = a;
+    s.tracked_mrv.allocator = a; s.tracked_mrv_index.allocator = a;
+    s.invalidated.allocator = a; s.invalidated_order.allocator = a;
+    s.mrv_functions.allocator = a; s.mrv_functions_order.allocator = a;
+    s.must_preserve_returns.allocator = a;
+    s.tracking_incoming_args.allocator = a; s.tracking_incoming_args_order.allocator = a;
+    s.bb_executable.allocator = a; s.bb_visited.allocator = a;
+    s.inst_work.allocator = a; s.inst_work_in.allocator = a;
+    s.bb_work.allocator = a; s.feasible_edges.allocator = a;
+    s.pred_info.allocator = a; s.additional_users.allocator = a; s.additional_lists.allocator = a;
     return s;
+}
+// frees what sccp_new(heap allocator) allocated (the lattice values' own payloads are in temp)
+sccp_free :: (s: *Sccp) {
+    a := s.lat.allocator;
+    array_free(s.lat); deinit(*s.value_state); deinit(*s.struct_state);
+    deinit(*s.tracked_globals); array_free(s.tracked_globals_order);
+    array_free(s.tracked_ret_vals); deinit(*s.tracked_ret_index);
+    array_free(s.tracked_mrv); deinit(*s.tracked_mrv_index);
+    deinit(*s.invalidated); array_free(s.invalidated_order);
+    deinit(*s.mrv_functions); array_free(s.mrv_functions_order);
+    deinit(*s.must_preserve_returns);
+    deinit(*s.tracking_incoming_args); array_free(s.tracking_incoming_args_order);
+    deinit(*s.bb_executable); deinit(*s.bb_visited);
+    array_free(s.inst_work); deinit(*s.inst_work_in);
+    array_free(s.bb_work); deinit(*s.feasible_edges);
+    deinit(*s.pred_info); deinit(*s.additional_users); array_free(s.additional_lists);
+    free(s,, allocator = a);
 }
 
 sc_max_widen_opts :: () -> Vle_Merge_Options { o: Vle_Merge_Options; o.check_widen = true; o.max_widen_steps = SCCP_MAX_NUM_RANGE_EXTENSIONS; return o; }

@@ -92,6 +92,34 @@ slice_of_buf :: (start: s64) -> string {
 }
 
 // The module printer for -S output: always from a fresh AsmWriter state.
+// opt's output file, written while the module is printed (print_module flushes W.buf after each function once it
+// holds 1 MB) instead of building the whole text first: the text and its doubling buffer were the last ~25 MB of
+// the peak RSS. Nothing in print_module looks back past the function being printed.
+print_sink: struct { active: bool; to_stdout: bool; file: File; ok: bool; };
+print_sink_flush :: (all: bool) {
+    if !print_sink.active || W.buf.count == 0 || (!all && W.buf.count < 1024 * 1024) return;
+    s: string; s.data = W.buf.data; s.count = W.buf.count;
+    if print_sink.to_stdout write_string(s);
+    else if print_sink.ok && !file_write(*print_sink.file, s.data, s.count) print_sink.ok = false;
+    W.buf.count = 0;
+}
+// print_module_fresh into `output` ("-": stdout); false if the file could not be written
+print_module_to_output :: (output: string) -> bool {
+    print_sink = .{};
+    if output == "-" print_sink.to_stdout = true;
+    else {
+        f, ok := file_open(output, for_writing = true, keep_existing_content = false);
+        if !ok return false;
+        print_sink.file = f; print_sink.ok = true;
+    }
+    print_sink.active = true;
+    print_module_fresh();
+    print_sink_flush(true);
+    print_sink.active = false;
+    if !print_sink.to_stdout file_close(*print_sink.file);
+    return print_sink.to_stdout || print_sink.ok;
+}
+
 print_module_fresh :: () -> string {
     printer_reset();
     print_state.dirty = true;

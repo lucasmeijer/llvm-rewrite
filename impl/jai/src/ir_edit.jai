@@ -115,7 +115,14 @@ block_first_non_phi :: (b: Value_Id) -> Value_Id {
 // ---------------------------------------------------------------- successors (Instruction::getSuccessor)
 
 // Operand index of successor `i` of terminator `t`.
-succ_operand_index :: (t: Value_Id, i: u32) -> u32 {
+// succ_operand_index / num_successors: the branch cases inline, the rest out of line (tens of millions of calls in -O2)
+succ_operand_index :: inline (t: Value_Id, i: u32) -> u32 {
+    opc := inst_op(t);
+    if opc == .BR return i;
+    if opc == .CONDBR return 1 + i;
+    return succ_operand_index_other(t, i);
+}
+succ_operand_index_other :: (t: Value_Id, i: u32) -> u32 {
     opc := inst_op(t);
     if opc == {
         case .BR; return i;
@@ -134,7 +141,13 @@ succ_operand_index :: (t: Value_Id, i: u32) -> u32 {
     return 0;
 }
 
-num_successors :: (t: Value_Id) -> u32 {
+num_successors :: inline (t: Value_Id) -> u32 {
+    opc := inst_op(t);
+    if opc == .BR return 1;
+    if opc == .CONDBR return 2;
+    return num_successors_other(t);
+}
+num_successors_other :: (t: Value_Id) -> u32 {
     opc := inst_op(t);
     if opc == {
         case .RET; #through;

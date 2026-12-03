@@ -22,6 +22,9 @@ Clv :: struct {
     value_wl: [..] Value_Id;
     indirect_calls: [..] Value_Id;
     indirect_set: Table(Value_Id, bool);
+    scratch_keys: [..] u64;
+    scratch_vals: [..] Clv_Val;
+    scratch_users: [..] Value_Id;
 }
 
 clv_key :: inline (v: Value_Id, g: u64) -> u64 { return ((cast(u64) v) << 2) | g; }
@@ -132,26 +135,24 @@ clv_mark_block_executable :: (s: *Clv, bb: Value_Id) {
     array_add(*s.bb_wl, bb);
 }
 
-// getFeasibleSuccessors (AggressiveUndef = true; GetValueFromLatticeVal returns nullptr)
-clv_feasible_successors :: (s: *Clv, t: Value_Id, out: *[..] bool) {
-    n := num_successors(t);
-    out.count = 0;
-    for 0..cast(s64) n - 1 array_add(out, false);
-    if n == 0 return;
+// getFeasibleSuccessors (AggressiveUndef = true; GetValueFromLatticeVal returns nullptr): the feasible successors
+// are always a prefix of the successor list, so this returns its length (none, the first one, or all)
+clv_num_feasible_successors :: (s: *Clv, t: Value_Id) -> s64 {
+    n := cast(s64) num_successors(t);
+    if n == 0 return 0;
     o := inst_op(t);
-    if o == .BR { out.*[0] = true; return; }
+    if o == .BR return 1;
     if o == .CONDBR || o == .SWITCH {
         v := clv_get_state(s, clv_key(op(t, 0), CLV_REGISTER));
-        if v.state == CLV_UNDEFINED && v.funcs.count == 0 return;
+        if v.state == CLV_UNDEFINED && v.funcs.count == 0 return 0;
     }
-    for * out.* it.* = true;
+    return n;
 }
 
 clv_is_edge_feasible :: (s: *Clv, from: Value_Id, to: Value_Id) -> bool {
     t := block_terminator(from);
-    f: [..] bool; f.allocator = temp;
-    clv_feasible_successors(s, t, *f);
-    for k: 0..f.count - 1 if get_successor(t, cast(u32) k) == to && f[k] return true;
+    nf := clv_num_feasible_successors(s, t);
+    for k: 0..nf - 1 if get_successor(t, cast(u32) k) == to return true;
     return false;
 }
 
@@ -182,11 +183,12 @@ clv_visit_phi :: (s: *Clv, pn: Value_Id) {
 clv_visit_inst :: (s: *Clv, i: Value_Id) {
     o := inst_op(i);
     if o == .PHI { clv_visit_phi(s, i); return; }
-    ck: [..] u64; ck.allocator = temp;          // ChangedValues
-    cv: [..] Clv_Val; cv.allocator = temp;
+    // ChangedValues (heap scratch reused across calls: clv_visit_inst never runs nested in itself)
+    ck := *s.scratch_keys; ck.count = 0;
+    cv := *s.scratch_vals; cv.count = 0;
     set_changed :: (k: u64, v: Clv_Val) #expand {
-        for ck if it == k { cv[it_index] = v; return; }
-        array_add(*ck, k); array_add(*cv, v);
+        for ck.* if it == k { cv.*[it_index] = v; return; }
+        array_add(ck, k); array_add(cv, v);
     }
     reg := clv_key(i, CLV_REGISTER);
     if o == .CALL || o == .INVOKE {
@@ -231,12 +233,11 @@ clv_visit_inst :: (s: *Clv, i: Value_Id) {
     } else {
         if has_uses(i) set_changed(reg, clv_simple(CLV_OVERDEFINED));
     }
-    for ck if cv[it_index].state != CLV_UNTRACKED clv_update_state(s, it, cv[it_index]);
+    for ck.* if cv.*[it_index].state != CLV_UNTRACKED clv_update_state(s, it, cv.*[it_index]);
     if is_terminator(o) {
-        f: [..] bool; f.allocator = temp;
-        clv_feasible_successors(s, i, *f);
+        nf := clv_num_feasible_successors(s, i);
         bb := inst_block(i);
-        for k: 0..f.count - 1 if f[k] clv_mark_edge_executable(s, bb, get_successor(i, cast(u32) k));
+        for k: 0..nf - 1 clv_mark_edge_executable(s, bb, get_successor(i, cast(u32) k));
     }
 }
 
@@ -244,10 +245,10 @@ clv_solve :: (s: *Clv) {
     while s.bb_wl.count || s.value_wl.count {
         while s.value_wl.count {
             v := pop(*s.value_wl);
-            users: [..] Value_Id; users.allocator = temp;
+            users := *s.scratch_users; users.count = 0;
             u := ir.v_first_use[v];
-            while u != NONE { array_add(*users, ir.u_user[u]); u = ir.u_next[u]; }
-            for usr: users if is_inst(usr) && vkind(usr) != .DEAD && table_contains(*s.bb_exec, inst_block(usr)) clv_visit_inst(s, usr);
+            while u != NONE { array_add(users, ir.u_user[u]); u = ir.u_next[u]; }
+            for usr: users.* if is_inst(usr) && vkind(usr) != .DEAD && table_contains(*s.bb_exec, inst_block(usr)) clv_visit_inst(s, usr);
         }
         while s.bb_wl.count {
             bb := pop(*s.bb_wl);
@@ -257,9 +258,14 @@ clv_solve :: (s: *Clv) {
 }
 
 called_value_propagation_run :: () -> Preserved {
+    // The solver's maps and worklists live on the heap and are freed at the end: in temp, every rehash of the
+    // module-wide state map left its old storage behind (~45 MB of temp on SPASS.ll)
     s: Clv;
-    s.states.allocator = temp; s.bb_exec.allocator = temp; s.feasible_edges.allocator = temp;
-    s.bb_wl.allocator = temp; s.value_wl.allocator = temp; s.indirect_calls.allocator = temp; s.indirect_set.allocator = temp;
+    defer {
+        deinit(*s.states); deinit(*s.bb_exec); deinit(*s.feasible_edges); deinit(*s.indirect_set);
+        array_free(s.bb_wl); array_free(s.value_wl); array_free(s.indirect_calls);
+        array_free(s.scratch_keys); array_free(s.scratch_vals); array_free(s.scratch_users);
+    }
     for f: ir.m_functions if !is_declaration(f) && !clv_can_track_arguments(f) clv_mark_block_executable(*s, fn_entry(f));
     clv_solve(*s);
     callees := md_fixed("callees");

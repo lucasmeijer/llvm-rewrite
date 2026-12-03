@@ -98,17 +98,19 @@ inst_md :: (i: Value_Id, kind_name: string) -> Md_Id {
 iid_cache: Table(Value_Id, Intrinsic_Id);
 fn_iid :: (f: Value_Id) -> Intrinsic_Id {
     if f == NONE || vkind(f) != .FUNCTION || !glob(f).intrinsic return NOT_INTRINSIC;
-    // dense front cache over value ids (-1: not computed) of the iid_cache results (a hash lookup per query)
-    if cast(s64) f < iid_dense.count { d := iid_dense[f]; if d >= 0 return d; }
+    // dense front cache (-1: not computed) of the iid_cache results (a hash lookup per query), indexed by the
+    // function's row in ir.globals
+    gi := cast(s64) ir.v_aux[f];
+    if gi < iid_dense.count { d := iid_dense[gi]; if d >= 0 return d; }
     found, id := table_find(*iid_cache, f);
     if !found { id = function_intrinsic_id(f); table_set(*iid_cache, f, id); }
-    if cast(s64) f >= iid_dense.count {
+    if gi >= iid_dense.count {
         iid_dense.allocator = context.default_allocator;
         old := iid_dense.count;
-        array_resize(*iid_dense, max(cast(s64) f + 1, 2 * old, 1024), initialize = false);
+        array_resize(*iid_dense, max(gi + 1, 2 * old, 1024), initialize = false);
         memset(iid_dense.data + old, 0xFF, (iid_dense.count - old) * size_of(Intrinsic_Id));
     }
-    iid_dense[f] = id;
+    iid_dense[gi] = id;
     return id;
 }
 iid_dense: [..] Intrinsic_Id;

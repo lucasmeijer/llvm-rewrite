@@ -20,7 +20,7 @@ Ic_Worklist :: struct {
 // generation stamp (a Table here was ~5% of InstCombine): an entry is present iff its stamp is the current
 // generation; wl_sets_clear starts a new generation. They live outside `ic` (reset per iteration) and are reused.
 Wl_Sets :: struct {
-    pos: [..] s64;
+    pos: [..] u32;
     stamp: [..] u32;       // stamp of the map entry
     dstamp: [..] u32;      // stamp of the deferred-set entry
     gen: u32 = 1;
@@ -39,7 +39,8 @@ wl_sets_ensure :: inline (v: Value_Id) {
     wl_sets_grow(v);
 }
 wl_sets_grow :: (v: Value_Id) {
-    n := max(cast(s64) v + 1, 2 * wl_sets.stamp.count, 1024);
+    // indexed by value id: grows with the values created, 1/4 headroom (not 2x: ~12 bytes per value of the module)
+    n := max(cast(s64) v + 1 + cast(s64) v / 4, wl_sets.stamp.count + wl_sets.stamp.count / 4, 1024);
     old := wl_sets.stamp.count;
     wl_sets.pos.allocator = context.default_allocator; wl_sets.stamp.allocator = context.default_allocator; wl_sets.dstamp.allocator = context.default_allocator;
     array_resize(*wl_sets.pos, n, initialize = false);
@@ -65,7 +66,7 @@ wl_push :: (i: Value_Id) {
     if wl_map_has(i) return;
     wl_sets_ensure(i);
     wl_sets.stamp[i] = wl_sets.gen;
-    wl_sets.pos[i] = ic.wl.list.count;
+    wl_sets.pos[i] = cast(u32) ic.wl.list.count;
     array_add(*ic.wl.list, i);
 }
 wl_push_value :: (v: Value_Id) { if is_inst(v) wl_push(v); }
@@ -911,11 +912,18 @@ ic_move_inst :: (i: Value_Id, bb: Value_Id, pos: Value_Id, head: bool) {
     insert_at_position(i, bb, pos, head);
 }
 block_unique_predecessor :: (b: Value_Id) -> Value_Id {
-    preds: [..] Value_Id; preds.allocator = temp;
-    block_predecessors(b, *preds);
-    if preds.count == 0 return NONE;
-    p := preds[0];
-    for preds if it != p return NONE;
+    // block_predecessors without the list: the first predecessor, unless another one differs
+    p: Value_Id = NONE;
+    u := ir.v_first_use[b];
+    while u != NONE {
+        user := ir.u_user[u];
+        if is_inst(user) && is_terminator(inst_op(user)) {
+            x := inst(user).parent;
+            if p == NONE p = x;
+            else if x != p return NONE;
+        }
+        u = ir.u_next[u];
+    }
     return p;
 }
 // SoleWriteToDeadLocal

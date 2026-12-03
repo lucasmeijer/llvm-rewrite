@@ -1379,8 +1379,8 @@ rewrite_select_inst_mem_ops :: (b: *Irb, si: Value_Id, ops: [] Sroa_Mem_Op, pres
 // getAdjustedPtr
 get_adjusted_ptr :: (b: *Irb, ptr_in: Value_Id, offset: u64, width: u32, ptr_ty: Type_Id, prefix: string) -> Value_Id {
     ptr := ptr_in;
-    if offset != 0 ptr = irb_inbounds_ptr_add(b, ptr, const_int(type_int(width), offset), tprint("%sroa_idx", prefix));
-    return irb_pointer_bitcast_or_addrspacecast(b, ptr, ptr_ty, tprint("%sroa_cast", prefix));
+    if offset != 0 ptr = irb_inbounds_ptr_add(b, ptr, const_int(type_int(width), offset), tconcat(prefix, "sroa_idx"));
+    return irb_pointer_bitcast_or_addrspacecast(b, ptr, ptr_ty, tconcat(prefix, "sroa_cast"));
 }
 // getLoadStoreAlignment
 load_store_align :: (i: Value_Id) -> u64 { return inst(i).align; }

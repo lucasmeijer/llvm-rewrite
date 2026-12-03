@@ -1220,6 +1220,46 @@ bset_release :: (s: *Block_Set) {
     bset_pool_top -= 1;
     assert(bset_pool[bset_pool_top] == s, "bset_release out of order");
 }
+// Vstamp_Set: the same for values (indexed by value id), pooled like bset_acquire / bset_release. For visited sets
+// of hot walks that used a temp Table(Value_Id, bool).
+Vstamp_Set :: struct { stamp: [..] u32; gen: u32 = 1; }
+vset_has :: inline (s: *Vstamp_Set, v: Value_Id) -> bool { return cast(s64) v < s.stamp.count && s.stamp[v] == s.gen; }
+vset_add :: inline (s: *Vstamp_Set, v: Value_Id) {
+    if cast(s64) v >= s.stamp.count vset_grow(s, v);
+    s.stamp[v] = s.gen;
+}
+// adds v; false if it was already there (SmallPtrSet::insert(...).second)
+vset_insert :: inline (s: *Vstamp_Set, v: Value_Id) -> bool {
+    if vset_has(s, v) return false;
+    vset_add(s, v);
+    return true;
+}
+vset_grow :: (s: *Vstamp_Set, v: Value_Id) {
+    old := s.stamp.count;
+    n := max(ir.v_kind.count + ir.v_kind.count / 4 + 64, cast(s64) v + 1);
+    array_reserve(*s.stamp, n);
+    s.stamp.count = n;
+    memset(s.stamp.data + old, 0, (n - old) * size_of(u32));
+}
+vset_pool: [..] *Vstamp_Set;
+vset_pool_top: s64;
+vset_acquire :: () -> *Vstamp_Set {
+    if vset_pool_top == vset_pool.count {
+        s := New(Vstamp_Set,, allocator = context.default_allocator);
+        s.stamp.allocator = context.default_allocator;
+        vset_pool.allocator = context.default_allocator;
+        array_add(*vset_pool, s);
+    }
+    s := vset_pool[vset_pool_top];
+    vset_pool_top += 1;
+    s.gen += 1;
+    if s.gen == 0 { memset(s.stamp.data, 0, s.stamp.count * size_of(u32)); s.gen = 1; }
+    return s;
+}
+vset_release :: (s: *Vstamp_Set) {
+    vset_pool_top -= 1;
+    assert(vset_pool[vset_pool_top] == s, "vset_release out of order");
+}
 // idf_calculate's def_set / live_in membership (a Table of blocks, a Block_Set, or no live-in set)
 idf_set_has :: inline (s: *Table(Value_Id, bool), b: Value_Id) -> bool { return table_contains(s, b); }
 idf_set_has :: inline (s: *Block_Set, b: Value_Id) -> bool { return bset_has(s, b); }

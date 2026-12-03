@@ -21,11 +21,11 @@ clone_basic_block :: (bb: Value_Id, vm: *Value_Map, suffix: string, f: Value_Id 
     nb: Value_Id;
     if f != NONE nb = create_block(f, "");
     else nb = new_block(NONE);
-    if vname(bb).count set_name(nb, tprint("%0%", vname(bb), suffix));
+    if vname(bb).count set_name(nb, tconcat(vname(bb), suffix));
     recs: [..] u32; recs.allocator = temp;
     for i: block_insts(bb) {
         c := inst_clone(i);
-        if vname(i).count ir.v_name[c] = intern_str(tprint("%0%", vname(i), suffix));   // setName on an unlinked value
+        if vname(i).count ir.v_name[c] = intern_str(tconcat(vname(i), suffix));   // setName on an unlinked value
         block_append_inst(nb, c);
         if f != NONE ic_reinsert_name(c);
         if inst(i).records clone_debug_info_from(c, i, inst(i).records, *recs);

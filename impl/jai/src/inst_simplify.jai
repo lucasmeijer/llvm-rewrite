@@ -1277,19 +1277,17 @@ have_non_overlapping_storage :: (v1: Value_Id, v2: Value_Id) -> bool {
 }
 // getUnderlyingObjects (no LoopInfo)
 get_underlying_objects :: (v: Value_Id, out: *[..] Value_Id) {
-    visited: [..] Value_Id; visited.allocator = temp;
-    work: [..] Value_Id; work.allocator = temp;
-    array_add(*work, v);
+    visited: Small_Vec;
+    work: Small_Vec;
+    smallv_add(*work, v);
     while work.count {
-        p := get_underlying_object(pop(*work));
-        seen := false;
-        for visited if it == p { seen = true; break; }
-        if seen continue;
-        array_add(*visited, p);
-        if is_select_inst(p) { array_add(*work, op(p, 1)); array_add(*work, op(p, 2)); continue; }
+        p := get_underlying_object(smallv_pop(*work));
+        if smallv_has(*visited, p) continue;
+        smallv_add(*visited, p);
+        if is_select_inst(p) { smallv_add(*work, op(p, 1)); smallv_add(*work, op(p, 2)); continue; }
         if is_phi(p) {
             n := nops(p);
-            for k: 0..n-1 array_add(*work, phi_value(p, k));
+            for k: 0..n-1 smallv_add(*work, phi_value(p, k));
             continue;
         }
         array_add(out, p);

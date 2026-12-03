@@ -419,16 +419,14 @@ strip_pointer_casts_for_alias_analysis :: (v_in: Value_Id) -> Value_Id {
 // BasicAAResult::getModRefInfoMask
 basic_aa_mod_ref_mask :: (q: *Aa_Query, loc: Mem_Loc, ignore_locals: bool) -> u8 {
     max_lookup := 8;
-    worklist: [..] Value_Id; worklist.allocator = temp;
-    visited: [..] Value_Id; visited.allocator = temp;
-    array_add(*worklist, loc.ptr);
+    worklist: Small_Vec;
+    visited: Small_Vec;
+    smallv_add(*worklist, loc.ptr);
     result := MR_NO;
     while true {
-        v := get_underlying_object(pop(*worklist));
-        seen := false;
-        for visited if it == v { seen = true; break; }
-        if !seen {
-            array_add(*visited, v);
+        v := get_underlying_object(smallv_pop(*worklist));
+        if !smallv_has(*visited, v) {
+            smallv_add(*visited, v);
             handled := false;
             if ignore_locals && is_inst(v) && inst_op(v) == .ALLOCA handled = true;
             else if vkind(v) == .ARGUMENT && arg_has_attr(v, .NoAlias) && arg_only_reads_memory(v) {
@@ -438,12 +436,12 @@ basic_aa_mod_ref_mask :: (q: *Aa_Query, loc: Mem_Loc, ignore_locals: bool) -> u8
                 if !glob(v).is_const return MR_MODREF;
                 handled = true;
             } else if is_inst(v) && inst_op(v) == .SELECT {
-                array_add(*worklist, op(v, 1));
-                array_add(*worklist, op(v, 2));
+                smallv_add(*worklist, op(v, 1));
+                smallv_add(*worklist, op(v, 2));
                 handled = true;
             } else if is_phi(v) {
                 if nops(v) > cast(u32) max_lookup return MR_MODREF;
-                for k: 0..nops(v)-1 array_add(*worklist, phi_value(v, k));
+                for k: 0..nops(v)-1 smallv_add(*worklist, phi_value(v, k));
                 handled = true;
             }
             if !handled return MR_MODREF;

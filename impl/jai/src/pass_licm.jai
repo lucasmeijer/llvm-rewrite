@@ -266,25 +266,26 @@ licm_sink_region :: (c: *Licm, n: s32) -> bool {
 loop_blocks_rpo :: (li: *Loop_Info, l: Loop_Id, out: *[..] Value_Id) {
     out.count = 0;
     post: [..] Value_Id; post.allocator = temp;
-    seen: Table(Value_Id, bool); seen.allocator = temp;
+    seen := bset_acquire();
+    defer bset_release(seen);
     Frame :: struct { b: Value_Id; k: u32; n: u32; }
     stack: [..] Frame; stack.allocator = temp;
     h := li_header(li, l);
-    visit :: (li: *Loop_Info, l: Loop_Id, seen: *Table(Value_Id, bool), b: Value_Id) -> bool {
+    visit :: (li: *Loop_Info, l: Loop_Id, seen: *Block_Set, b: Value_Id) -> bool {
         bl := li_loop_for(li, b);
         if bl == NONE || !li_contains_loop(li, l, bl) return false;
-        if table_contains(seen, b) return false;
-        table_set(seen, b, true);
+        if bset_has(seen, b) return false;
+        bset_add_grow(seen, b);
         return true;
     }
-    if !visit(li, l, *seen, h) return;
+    if !visit(li, l, seen, h) return;
     array_add(*stack, .{h, 0, num_successors(block_terminator(h))});
     while stack.count {
         top := *stack[stack.count - 1];
         if top.k == top.n { array_add(*post, top.b); pop(*stack); continue; }
         s := get_successor(block_terminator(top.b), top.k);
         top.k += 1;
-        if visit(li, l, *seen, s) array_add(*stack, .{s, 0, num_successors(block_terminator(s))});
+        if visit(li, l, seen, s) array_add(*stack, .{s, 0, num_successors(block_terminator(s))});
     }
     for < post array_add(out, it);
 }

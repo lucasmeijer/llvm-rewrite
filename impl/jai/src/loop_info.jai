@@ -377,9 +377,16 @@ li_loop_latch :: (li: *Loop_Info, l: Loop_Id) -> Value_Id {
 }
 // getLoopLatches (predecessors of the header inside the loop, use-list order, with duplicates)
 li_loop_latches :: (li: *Loop_Info, l: Loop_Id, out: *[..] Value_Id) {
-    preds: [..] Value_Id; preds.allocator = temp;
-    block_predecessors(li_header(li, l), *preds);
-    for preds if li_contains(li, l, it) array_add(out, it);
+    // block_predecessors(header), filtered, without the intermediate list
+    u := ir.v_first_use[li_header(li, l)];
+    while u != NONE {
+        user := ir.u_user[u];
+        if is_inst(user) && is_terminator(inst_op(user)) {
+            p := inst(user).parent;
+            if li_contains(li, l, p) array_add(out, p);
+        }
+        u = ir.u_next[u];
+    }
 }
 // isLoopLatch(BB)
 li_is_loop_latch :: (li: *Loop_Info, l: Loop_Id, b: Value_Id) -> bool {
@@ -388,10 +395,13 @@ li_is_loop_latch :: (li: *Loop_Info, l: Loop_Id, b: Value_Id) -> bool {
 }
 // getNumBackEdges
 li_num_back_edges :: (li: *Loop_Info, l: Loop_Id) -> int {
-    preds: [..] Value_Id; preds.allocator = temp;
-    block_predecessors(li_header(li, l), *preds);
     n := 0;
-    for preds if li_contains(li, l, it) n += 1;
+    u := ir.v_first_use[li_header(li, l)];
+    while u != NONE {
+        user := ir.u_user[u];
+        if is_inst(user) && is_terminator(inst_op(user)) && li_contains(li, l, inst(user).parent) n += 1;
+        u = ir.u_next[u];
+    }
     return n;
 }
 // isLoopSimplifyForm

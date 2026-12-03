@@ -113,7 +113,8 @@ al_remove_ret_attrs :: (l: u32, kinds: [] Attr_Kind) -> u32 {
 ipsccp_run :: (name: string, no_func_spec := false) -> Preserved {
     ipsccp_parse_params(name);
     if no_func_spec ipsccp_allow_func_spec = false;   // IPSCCPOptions(AllowFuncSpec = !isLTOPreLink) from the pipeline
-    s := sccp_new();
+    s := sccp_new(context.default_allocator);
+    defer sccp_free(s);
     for f: ir.m_functions {
         if is_declaration(f) continue;
         dt := get_domtree(f);

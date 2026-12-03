@@ -57,16 +57,16 @@ sc_forget_all_loops :: () {
 }
 
 // PushDefUseChildren
-push_def_use_children :: (i: Value_Id, work: *[..] Value_Id, visited: *Table(Value_Id, bool)) {
+push_def_use_children :: (i: Value_Id, work: *[..] Value_Id, visited: *Vstamp_Set) {
     u := ir.v_first_use[i];
     while u != NONE {
         user := ir.u_user[u];
-        if !table_contains(visited, user) { table_set(visited, user, true); array_add(work, user); }
+        if vset_insert(visited, user) array_add(work, user);
         u = ir.u_next[u];
     }
 }
 // visitAndClearUsers
-visit_and_clear_users :: (work: *[..] Value_Id, visited: *Table(Value_Id, bool), to_forget: *[..] Scev_Id) {
+visit_and_clear_users :: (work: *[..] Value_Id, visited: *Vstamp_Set, to_forget: *[..] Scev_Id) {
     while work.count > 0 {
         i := pop(work);
         if !sc_is_scevable(vtype(i)) && !is_with_overflow_inst(i) continue;
@@ -84,7 +84,8 @@ visit_and_clear_users :: (work: *[..] Value_Id, visited: *Table(Value_Id, bool),
 sc_forget_loop :: (l: Loop_Id) {
     loop_work: [..] Loop_Id; loop_work.allocator = temp;
     work: [..] Value_Id; work.allocator = temp;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
+    visited := vset_acquire();
+    defer vset_release(visited);
     to_forget: [..] Scev_Id; to_forget.allocator = temp;
     array_add(*loop_work, l);
     while loop_work.count > 0 {
@@ -99,9 +100,9 @@ sc_forget_loop :: (l: Loop_Id) {
         // PushLoopPHIs
         for phi: block_insts(li_header(se.li, curr)) {
             if inst_op(phi) != .PHI break;
-            if !table_contains(*visited, phi) { table_set(*visited, phi, true); array_add(*work, phi); }
+            if vset_insert(visited, phi) array_add(*work, phi);
         }
-        visit_and_clear_users(*work, *visited, *to_forget);
+        visit_and_clear_users(*work, visited, *to_forget);
         table_remove(*se.loop_props, curr);
         for li_subloops(se.li, curr) array_add(*loop_work, it);
     }
@@ -113,11 +114,12 @@ sc_forget_topmost_loop :: (l: Loop_Id) { sc_forget_loop(li_outermost(se.li, l));
 sc_forget_value :: (v: Value_Id) {
     if !is_inst(v) return;
     work: [..] Value_Id; work.allocator = temp;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
+    visited := vset_acquire();
+    defer vset_release(visited);
     to_forget: [..] Scev_Id; to_forget.allocator = temp;
     array_add(*work, v);
-    table_set(*visited, v, true);
-    visit_and_clear_users(*work, *visited, *to_forget);
+    vset_add(visited, v);
+    visit_and_clear_users(*work, visited, *to_forget);
     sc_forget_memoized_results(to_forget);
 }
 
