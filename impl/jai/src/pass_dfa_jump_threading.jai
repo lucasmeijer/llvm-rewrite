@@ -639,7 +639,8 @@ dfa_clone_block :: (tr: *Dfa_Transform, bb: Value_Id, prev: Value_Id, ns: APInt,
     clone_and_adapt_no_alias_scopes(scopes, nbs, "dfa");
     for i: block_insts(nb) {
         if inst_op(i) == .PHI continue;
-        remap_dbg_record_range(*vm, i, RF_IGNORE_MISSING_LOCALS | RF_NO_MODULE_LEVEL_CHANGES);
+        // RemapInstruction only: the cloned debug records keep referring to the original values (LLVM never calls
+        // RemapDbgRecordRange here)
         remap_instruction(*vm, i, RF_IGNORE_MISSING_LOCALS | RF_NO_MODULE_LEVEL_CHANGES);
         if call_iid(i) == IID_ASSUME ac_register_assumption(tr.d.ac, i);
     }
