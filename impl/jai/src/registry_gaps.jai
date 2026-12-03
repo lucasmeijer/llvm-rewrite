@@ -26,6 +26,7 @@ Gap_Kind :: enum u8 {
     FUNCTION_SIMPLIFICATION;   // function-simplification<O#>: buildFunctionSimplificationPipeline (expanded at parse time)
     INLINER_WRAPPER_NO_MANDATORY_FIRST;
     FUNCTION_IMPORT;     // pass_function_import.jai
+    MODULE_SUMMARY;      // require<module-summary>: ModuleSummaryIndexAnalysis (module_summary_analysis.jai)
     // registry_printers.jai
     PRINT_CFG_SCCS; PRINT_DOMFRONTIER; PRINT_INLINE_COST;
     PRINT_MODULE_DEBUGINFO;   // debug_info_finder.jai
@@ -124,6 +125,9 @@ GAP_PASS_TABLE :: Gap_Info.[
     .{"print", .FUNCTION, .GAP_FUNCTION, true, .DOMTREE, .PRINT_IR},
     .{"print", .LOOP, .GAP_LOOP, true, .DOMTREE, .PRINT_IR},
 
+    // ---- RequireAnalysisPass<ModuleSummaryIndexAnalysis>: builds the index (no IR change; -module-summary-dot-file
+    // is written while it is built)
+    .{"require<module-summary>", .MODULE, .GAP_MODULE, true, .DOMTREE, .MODULE_SUMMARY},
     // ---- FunctionImportPass: reports a summary file it cannot read (bitcode only), fails loudly on bitcode
     .{"function-import", .MODULE, .GAP_MODULE, false, .DOMTREE, .FUNCTION_IMPORT},
 
@@ -260,6 +264,10 @@ gap_run_module :: (node: *Pass_Node) {
             fatal("trigger-verifier-error (module): an alias without an aliasee is not representable yet");
         case .INLINER_WRAPPER_NO_MANDATORY_FIRST; inliner_wrapper_run(mandatory_first = false);
         case .FUNCTION_IMPORT; mam_invalidate(function_import_run());
+        case .MODULE_SUMMARY;
+            // computed once per module until invalidated; the result itself is only printed by -module-summary
+            si: Summary_Index;
+            msa_build_index(*si);
         case; fatal("internal: '%' is not a module pass", node.name);
     }
 }

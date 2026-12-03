@@ -453,7 +453,6 @@ PASS_TABLE :: Pass_Info.[
     .{"verify", .FUNCTION, .VERIFY_FUNCTION, true, .DOMTREE},   // FUNCTION_PASS("verify"): VerifierPass::run(Function &)
     .{"verify-module", .MODULE, .VERIFY_MODULE, true, .DOMTREE},   // MODULE_PASS("verify"): parsed by parse_module_pass
     // ModuleSummaryIndexAnalysis: building the summary changes no IR
-    .{"require<module-summary>", .MODULE, .NO_OP_MODULE, true, .DOMTREE},
     .{"require<assumptions>", .FUNCTION, .REQUIRE, true, .ASSUMPTIONS},
     .{"invalidate<assumptions>", .FUNCTION, .INVALIDATE, true, .ASSUMPTIONS},
     .{"print<domtree>", .FUNCTION, .PRINT_DOMTREE, true, .DOMTREE},
