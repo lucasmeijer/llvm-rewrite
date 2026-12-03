@@ -145,14 +145,15 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
     // (ReplaceableMetadataImpl::replaceAllUsesWith -> DebugValueUser::resetDebugValue), giving them new UseMap
     // indices in their old order. That must happen whether or not this pass built the value -> records index
     // (or built it for another function): find the users by scanning the function's records.
-    scan := retrack && !is_constant_kind(vkind(new)) && fo != NONE && !(have_index && dbg_index.fn == fo);
+    // The same for a deleted value (handleDeletion: the users get poison, and every DIArgList holding the value
+    // re-tracks all its arguments, DIArgList::handleChangedOperand). The function's value -> records index is built
+    // when this pass has none for it (amortized over the RAUWs of the function).
+    scan := retrack && fo != NONE && !(have_index && dbg_index.fn == fo);
     if scan {
-        for b: fn_blocks(fo) for i: block_insts(b) {
-            x := inst(i).records;
-            while x != 0 { if dbgr_refers_to(x, old, false) array_add(*moved, x); x = dbgr(x).next; }
-        }
-        if have_index table_remove(*dbg_index.users, old);
-    } else if have_index {
+        dbgr_index_ensure(fo);
+        have_index = true;
+    }
+    if have_index {
         l := table_find_pointer(*dbg_index.users, old);
         if l {
             for l.* if dbgr(it).owner != NONE && dbgr_refers_to(it, old, false) array_add(*moved, it);
@@ -160,7 +161,7 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
         }
     }
     md_value_rauw(old, new);
-    if !have_index && !scan return;
+    if !have_index return;
     if retrack {
         for i: 1..moved.count-1 {
             x := moved[i]; sx := dbgr_stamp(x);
