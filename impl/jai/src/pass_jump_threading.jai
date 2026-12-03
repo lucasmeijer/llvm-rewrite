@@ -1237,10 +1237,14 @@ jt_adapt_no_alias_scopes :: (i: Value_Id, m: *Scope_Map) {
         }
     }
 }
-// mapAtomInstance: key-instruction atom groups are not ported
-jt_check_atom :: (i: Value_Id) {
-    dl := get_metadata(i, 0);
-    if dl != NONE && di_int(dl, 3) != 0 fatal("jump-threading: key-instruction atom groups (mapAtomInstance) are not implemented yet");
+// ValueMapping.AtomMap of the current threading step (mapAtomInstance / remapSourceAtoms)
+jt_atoms: [..] Atom_Entry;
+jt_check_atom :: (i: Value_Id) { atom_map_instance(*jt_atoms, get_metadata(i, 0)); }
+// remapSourceAtoms(VM, Begin, End): End = NONE is the block's end
+jt_remap_source_atoms :: (begin: Value_Id, end: Value_Id) {
+    if jt_atoms.count == 0 return;
+    i := begin;
+    while i != NONE && i != end { atom_remap_source(jt_atoms, i); i = inst_next(i); }
 }
 
 // cloneInstructions(ValueMapping, BI, BE, NewBB, PredBB): BE = NONE is end()
@@ -1449,6 +1453,7 @@ jt_thread_through_two_basic_blocks :: (j: *Jt, pred_pred_bb: Value_Id, pred_bb: 
     jt_move_block_after(new_bb, pred_bb);
     if bfi bfi_set_block_freq(bfi, new_bb, bf_mul_prob(bfi_get_block_freq(bfi, pred_pred_bb), bpi_edge_probability(bpi, pred_pred_bb, pred_bb)));
     vm: Table(Value_Id, Value_Id); vm.allocator = temp;
+    jt_atoms.count = 0;
     jt_clone_instructions(*vm, block_first(pred_bb), NONE, new_bb, pred_pred_bb);
     if bpi bpi_copy_edge_probabilities(bpi, pred_bb, new_bb);
     pred_pred_term := block_terminator(pred_pred_bb);
@@ -1462,6 +1467,7 @@ jt_thread_through_two_basic_blocks :: (j: *Jt, pred_pred_bb: Value_Id, pred_bb: 
     ups := Dom_Update.[.{true, new_bb, get_successor(cond_br, 0)}, .{true, new_bb, get_successor(cond_br, 1)},
                        .{true, pred_pred_bb, new_bb}, .{false, pred_pred_bb, pred_bb}];
     dtu_apply_permissive(*j.dtu, ups);
+    jt_remap_source_atoms(block_first(new_bb), NONE);   // remapSourceAtoms(ValueMapping, NewBB->begin(), NewBB->end())
     jt_update_ssa(pred_bb, new_bb, *vm);
     simplify_instructions_in_block(new_bb);
     simplify_instructions_in_block(pred_bb);
@@ -1493,6 +1499,7 @@ jt_thread_edge :: (j: *Jt, bb: Value_Id, pred_bbs: [] Value_Id, succ_bb: Value_I
     jt_move_block_after(new_bb, pred_bb);
     if bfi bfi_set_block_freq(bfi, new_bb, bf_mul_prob(bfi_get_block_freq(bfi, pred_bb), bpi_edge_probability(bpi, pred_bb, bb)));
     vm: Table(Value_Id, Value_Id); vm.allocator = temp;
+    jt_atoms.count = 0;
     jt_clone_instructions(*vm, block_first(bb), block_terminator(bb), new_bb, pred_bb);
     new_bi := create_br(succ_bb);
     block_append_inst(new_bb, new_bi);
@@ -1507,6 +1514,7 @@ jt_thread_edge :: (j: *Jt, bb: Value_Id, pred_bbs: [] Value_Id, succ_bb: Value_I
     }
     ups := Dom_Update.[.{true, new_bb, succ_bb}, .{true, pred_bb, new_bb}, .{false, pred_bb, bb}];
     dtu_apply_permissive(*j.dtu, ups);
+    jt_remap_source_atoms(block_first(new_bb), NONE);
     jt_update_ssa(bb, new_bb, *vm);
     simplify_instructions_in_block(new_bb);
     jt_update_block_freq_and_edge_weight(j, pred_bb, bb, new_bb, succ_bb, bfi, bpi, has_profile);
@@ -1579,6 +1587,8 @@ jt_duplicate_cond_branch_on_phi_into_pred :: (j: *Jt, bb: Value_Id, pred_bbs: []
         old_pred_branch = block_terminator(pred_bb);
     }
     vm: Table(Value_Id, Value_Id); vm.allocator = temp;
+    jt_atoms.count = 0;
+    before_insert_pt := inst_prev(old_pred_branch);   // RItBeforeInsertPt
     bi := block_first(bb);
     while bi != NONE && is_phi(bi) {
         table_set(*vm, bi, phi_incoming_value_for_block(bi, pred_bb));
@@ -1628,6 +1638,8 @@ jt_duplicate_cond_branch_on_phi_into_pred :: (j: *Jt, bb: Value_Id, pred_bbs: []
     bb_branch := block_terminator(bb);
     jt_add_phi_node_entries_for_mapped_block(get_successor(bb_branch, 0), bb, pred_bb, *vm);
     jt_add_phi_node_entries_for_mapped_block(get_successor(bb_branch, 1), bb, pred_bb, *vm);
+    // KeyInstructions: remap the cloned instructions' atoms only
+    jt_remap_source_atoms(ifx before_insert_pt != NONE then inst_next(before_insert_pt) else block_first(pred_bb), old_pred_branch);
     jt_update_ssa(bb, pred_bb, *vm);
     block_remove_predecessor(bb, pred_bb, true);
     // the cloned terminator is the last clone; the old branch's remaining records stay on it as trailing records

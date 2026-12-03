@@ -307,7 +307,7 @@ build_partial_invariant_unswitch_conditional_branch :: (bb: Value_Id, to_duplica
     for < k: 0..to_duplicate.count - 1 {
         v := to_duplicate[k];
         ni := inst_clone(v);
-        map_atom_instance(v);
+        atom_map_instance(*vm.atoms, get_metadata(v, 0));   // mapAtomInstance(DL, VMap)
         block_append_inst(bb, ni);
         remap_instruction(*vm, ni, RF_NO_MODULE_LEVEL_CHANGES | RF_IGNORE_MISSING_LOCALS);
         vmap_set(*vm, v, ni);

@@ -474,8 +474,10 @@ merged_location :: (a: Md_Id, b: Md_Id) -> Md_Id {
             }
             return di_location_get(line, col, scope, ia, implicit, ifx use_l1 then g1 else g2, ifx use_l1 then r1 else r2);
         }
-        fatal("merging debug locations with key-instruction atoms across inlined-at chains is not supported yet");
-        return NONE;
+        // either instruction is part of a source atom: a new atom group (LLVMContext::incNextDILocationAtomGroup)
+        g := ir.next_atom_group;
+        ir.next_atom_group += 1;
+        return di_location_get(line, col, scope, ia, implicit, g, 1);
     }
     result: Md_Id = ifx ai >= 0 then diloc_inlined_at(alocs[ai]) else NONE;
     if ai >= 0 {

@@ -703,6 +703,7 @@ perform_branch_to_common_dest_folding :: (bi: Value_Id, pbi: Value_Id, mssau: *M
     if loop_md != NONE set_metadata(pbi, MD_LOOP_KIND, loop_md);
     // cloneInstructionsIntoPredecessorBlockAndUpdateSSAUses
     vm: Table(Value_Id, Value_Id); vm.allocator = temp;
+    atoms: [..] Atom_Entry; atoms.allocator = temp;   // VMap.AtomMap
     pti := block_terminator(pred);
     cloned: [..] u32; cloned.allocator = temp;
     for bonus: block_insts(bb) {
@@ -713,9 +714,10 @@ perform_branch_to_common_dest_folding :: (bi: Value_Id, pbi: Value_Id, mssau: *M
         same := nl == pl || ((nl != NONE) == (pl != NONE) && nl != NONE && diloc_line(nl) == diloc_line(pl) &&
                 diloc_col(nl) == diloc_col(pl) && diloc_scope(nl) == diloc_scope(pl) && diloc_inlined_at(nl) == diloc_inlined_at(pl));
         if !same set_metadata(nb, 0, NONE);
-        else if nl != NONE && di_int(nl, 3) != 0 fatal("foldBranchToCommonDest: key-instruction atom groups are not implemented yet");
+        else atom_map_instance(*atoms, nl);   // mapAtomInstance(DL, VMap)
         n := nops(nb);
         if n > 0 for k: 0..n-1 { found, nv := table_find(*vm, op(nb, k)); if found set_op(nb, k, nv); }
+        atom_remap_source(atoms, nb);   // RemapInstruction: RemapSourceAtom
         drop_ub_implying_attrs_and_metadata(nb);
         insert_at_position(nb, pred, pti, false);
         if inst(bonus).records {
@@ -734,7 +736,13 @@ perform_branch_to_common_dest_folding :: (bi: Value_Id, pbi: Value_Id, mssau: *M
         }
     }
     ptl := get_metadata(pti, 0);
-    if ptl != NONE && di_int(ptl, 3) != 0 fatal("foldBranchToCommonDest: key-instruction atom groups are not implemented yet");
+    if ptl != NONE {
+        dl := get_metadata(bi, 0);
+        if di_int(ptl, 3) == 0 && dl != NONE && di_int(dl, 3) != 0 && diloc_same_source_location(ptl, dl) {
+            set_metadata(pti, 0, dl);
+            atom_remap_source(atoms, pti);
+        }
+    }
     // PredBlock->getTerminator()->cloneDebugInfoFrom(BB->getTerminator()) + RemapDbgRecord
     if inst(bi).records {
         clone_debug_info_from(block_terminator(pred), bi, inst(bi).records, *cloned);

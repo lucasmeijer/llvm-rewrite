@@ -1794,6 +1794,7 @@ cgp_split_indirectbr_critical_edges :: (f: Value_Id) -> bool {
         vm: Value_Map;
         vmap_init(*vm);
         direct := clone_basic_block(target, *vm, ".clone", f);
+        if vm.atoms.count for i: block_insts(direct) remap_source_atom(*vm, i);
         freq_direct: u64 = 0;
         updates: [..] Dom_Update; updates.allocator = temp;
         seen: [..] Value_Id; seen.allocator = temp;

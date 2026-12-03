@@ -988,6 +988,7 @@ fold_cond_branch_on_value_known_in_predecessor_impl :: (s: *Scfg, bi: Value_Id) 
         add_predecessor_to_block(real_dest, edge_bb, bb);
         insert_pt := block_first_insertion_pt(edge_bb);
         tmap: Table(Value_Id, Value_Id); tmap.allocator = temp;
+        tmap_atoms: [..] Atom_Entry; tmap_atoms.allocator = temp;   // TranslateMap.AtomMap
         table_set(*tmap, cond, cb);
         src_cursor := block_first(bb);
         x := block_first(bb);
@@ -999,9 +1000,10 @@ fold_cond_branch_on_value_known_in_predecessor_impl :: (s: *Scfg, bi: Value_Id) 
             n := inst_clone(cur);
             insert_at_position(n, edge_bb, insert_pt, false);
             if vname(cur).count set_name(n, tprint("%.c", vname(cur)));
-            dl := get_metadata(cur, 0);
-            if dl != NONE && di_int(dl, 3) != 0 scfg_np("key-instructions atom groups");
+            // Key Instructions: remap all the atom groups (mapAtomInstance, then RemapInstruction's RemapSourceAtom)
+            atom_map_instance(*tmap_atoms, get_metadata(cur, 0));
             for k: 0..cast(s64) nops(n) - 1 { found, nv := table_find(*tmap, op(n, cast(u32) k)); if found set_op(n, cast(u32) k, nv); }
+            atom_remap_source(tmap_atoms, n);
             q: Simplify_Query; q.ac = s.opts.ac;
             sv := simplify_instruction(n, q);
             if sv != NONE {
@@ -1232,9 +1234,17 @@ should_fold_cond_branches_to_common_destination_tti :: (s: *Scfg, bi: Value_Id, 
     return false, NONE, .AND, false;
 }
 
+// DebugLoc::isSameSourceLocation
+diloc_same_source_location :: (a: Md_Id, b: Md_Id) -> bool {
+    if a == b return true;
+    return (a != NONE) == (b != NONE) && a != NONE && diloc_line(a) == diloc_line(b) && diloc_col(a) == diloc_col(b) &&
+           diloc_scope(a) == diloc_scope(b) && diloc_inlined_at(a) == diloc_inlined_at(b);
+}
+
 // cloneInstructionsIntoPredecessorBlockAndUpdateSSAUses
 clone_instructions_into_predecessor_block_and_update_ssa_uses :: (bb: Value_Id, pred: Value_Id, vm: *Table(Value_Id, Value_Id)) {
     pti := block_terminator(pred);
+    atoms: [..] Atom_Entry; atoms.allocator = temp;   // VMap.AtomMap
     cloned: [..] u32; cloned.allocator = temp;
     for bonus: block_insts(bb) {
         if is_terminator(inst_op(bonus)) continue;
@@ -1244,8 +1254,9 @@ clone_instructions_into_predecessor_block_and_update_ssa_uses :: (bb: Value_Id, 
         same := nl == pl || (nl != NONE && pl != NONE && diloc_line(nl) == diloc_line(pl) && diloc_col(nl) == diloc_col(pl) &&
                              diloc_scope(nl) == diloc_scope(pl) && diloc_inlined_at(nl) == diloc_inlined_at(pl));
         if !same set_metadata(nb, 0, NONE);
-        else if nl != NONE && di_int(nl, 3) != 0 scfg_np("key-instructions atom groups");
+        else atom_map_instance(*atoms, nl);   // mapAtomInstance(DL, VMap)
         for k: 0..cast(s64) nops(nb) - 1 { found, nv := table_find(vm, op(nb, cast(u32) k)); if found set_op(nb, cast(u32) k, nv); }
+        atom_remap_source(atoms, nb);   // RemapInstruction: RemapSourceAtom
         drop_ub_implying_attrs_and_metadata(nb);
         insert_at_position(nb, pred, pti, false);
         if inst(bonus).records {
@@ -1263,10 +1274,15 @@ clone_instructions_into_predecessor_block_and_update_ssa_uses :: (bb: Value_Id, 
             u = nx;
         }
     }
+    // Key Instructions: an atom-less pred terminator at the same source location takes BB's terminator's
+    // (remapped) atom
     pdl := get_metadata(pti, 0);
     if pdl != NONE {
         dl := get_metadata(block_terminator(bb), 0);
-        if dl != NONE && di_int(dl, 3) != 0 && di_int(pdl, 3) == 0 scfg_np("key-instructions atom groups");
+        if di_int(pdl, 3) == 0 && dl != NONE && di_int(dl, 3) != 0 && diloc_same_source_location(pdl, dl) {
+            set_metadata(pti, 0, dl);
+            atom_remap_source(atoms, pti);
+        }
     }
 }
 
