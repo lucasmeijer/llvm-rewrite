@@ -530,8 +530,9 @@ io_priority :: (cb: Value_Id, params: Inline_Params) -> Inline_Priority {
         p.size = n;
         return p;
     }
-    // getInlineCostWrapper (no ephemeral-values cache)
-    ic := get_inline_cost(cb, params, false);
+    // getInlineCostWrapper (no ephemeral-values cache; the ORE when missed remarks of "inline-order" are enabled)
+    remark_ore_analysis(inst_fn(cb));
+    ic := get_inline_cost(cb, params, false, remarks_missed_enabled("inline-order"));
     if !ic_is_always(ic) && !ic_is_never(ic) { p.cost = ic.cost; p.static_bonus = ic.static_bonus; }
     else p.cost = ifx ic_is_never(ic) then cast(s64) INT_MAX32 else INT_MIN32;
     return p;
@@ -643,7 +644,14 @@ module_inliner_run :: () -> Preserved {
             callee := call_called_function(i);
             if callee == NONE continue;
             if !is_declaration(callee) io_push(*order, i);
-            else if !glob(callee).intrinsic set_inline_remark(i, "unavailable definition");
+            else if !glob(callee).intrinsic {
+                set_inline_remark(i, "unavailable definition");
+                if remarks_missed_enabled("module-inline") {
+                    remark_ore_analysis(f);   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(F)
+                    rem_emit_missed_at("module-inline", "NoDefinition", get_metadata(i, 0), inst_block(i),
+                        tprint("% will not be inlined into % because its definition is unavailable", rem_value_name(callee), rem_value_name(f)), verbose = true);
+                }
+            }
         }
     }
     if order.heap.count == 0 return PRESERVE_ALL;
@@ -651,6 +659,10 @@ module_inliner_run :: () -> Preserved {
     while order.heap.count {
         cb := io_pop(*order);
         callee := call_called_function(cb);
+        // InlineAdvice: DLoc and Block of the call, taken before inlining
+        adv_dl := get_metadata(cb, 0);
+        adv_block := inst_block(cb);
+        caller := inst_fn(cb);
         ok, ic := default_inline_advice(cb, params);
         if !ok continue;
         ifi: Inline_Function_Info;
@@ -661,11 +673,16 @@ module_inliner_run :: () -> Preserved {
         aar := aa_results_for(inst_fn(cb));
         r := inline_function(cb, *ifi, true, *aar, true, true);
         if !r.ok {
+            // DefaultInlineAdvice::recordUnsuccessfulInliningImpl
             if inl_opts.inline_remark_attribute set_inline_remark(cb, tprint("%; %", r.reason, inline_cost_str(ic)));   // (building the message is costly)
+            rem_emit_missed_at("inline", "NotInlined", adv_dl, adv_block, tprint("'%' is not inlined into '%': %", rem_value_name(callee), rem_value_name(caller), r.reason));
             continue;
         }
         changed = true;
         printer_note_ir_changed();
+        // recordInlining / recordInliningWithCalleeDeleted: emitted after the bookkeeping below in LLVM (nothing
+        // there prints remarks)
+        defer rem_emit_inlined_into_based_on_cost("inline", adv_dl, adv_block, callee, caller, ic);
         for < icb: ifi.inlined_call_sites {
             nc := call_called_function(icb);
             if nc != NONE && !is_declaration(nc) io_push(*order, icb);

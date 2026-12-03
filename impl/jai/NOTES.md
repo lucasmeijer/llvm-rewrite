@@ -1740,9 +1740,10 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect,
   chr (its Stats remark needs the entry block's profile count from the pass-start BFI), atomic-expand,
   stack-protector. Not ported (loud): select-optimize, interleaved-load-combine (registry gaps),
-  lower-matrix-intrinsics, module-inline / scc-oz-module-inliner, pgo-instr-use,
-  pgo-memop-opt, memprof-use, memprof-context-disambiguation, alloc-token, hwasan, ctx-instr-lower, kernel-info,
-  loop-data-prefetch (registry gap anyway).
+  lower-matrix-intrinsics, memprof-use, memprof-context-disambiguation, hwasan, ctx-instr-lower, kernel-info,
+  loop-data-prefetch (registry gap anyway). Since ported too: module-inline (NoDefinition, the advisor's remarks,
+  `inline-order` missed remarks turn on the cost analyzer's ORE = full inline cost in the priorities, as in LLVM),
+  pgo-memop-opt, alloc-token, annotation auto-init.
 - Remarks never change our IR except where they change LLVM's: LV's extra analysis / loop tagging and
   annotation2metadata (adds `!annotation` when `annotation-remarks` remarks are enabled). `-pass-remarks-output`
   (YAML) is not ported (unknown option): the harness skips those RUN lines; `/tmp`-style ad-hoc runs of LLVM's

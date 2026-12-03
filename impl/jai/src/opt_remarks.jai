@@ -389,8 +389,9 @@ REMARK_PASSES :: Remark_Pass.[
     .{"always-inline", .["inline"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},   // InlineFunction gets no ORE
     .{"inliner-wrapper", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"inliner-wrapper-no-mandatory-first", .["inline", "inline-cost", "memory-profile-info"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"scc-oz-module-inliner", .["inline", "inline-cost"], 0, .[]},
-    .{"module-inline", .["module-inline", "inline-cost"], 0, .[]},
+    // scc-oz-module-inliner expands into the inliner pipeline; its passes are checked one by one
+    .{"scc-oz-module-inliner", .["inline", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"module-inline", .["module-inline", "inline", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"partial-inliner", .["partial-inlining", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom", "misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"licm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
