@@ -6866,9 +6866,11 @@ tests/imported/llvm/Transforms/Attributor/callgraph.ll::opt
 tests/imported/llvm/Transforms/Attributor/callgraph.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/cb_liveness_disabled.ll::opt
 tests/imported/llvm/Transforms/Attributor/cb_liveness_disabled.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/cb_liveness_enabled.ll::opt
 tests/imported/llvm/Transforms/Attributor/cb_liveness_enabled.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/cb_range_disabled.ll::opt
 tests/imported/llvm/Transforms/Attributor/cb_range_disabled.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/cb_range_enabled.ll::opt
 tests/imported/llvm/Transforms/Attributor/cb_range_enabled.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/cgscc_bugs.ll::opt
 tests/imported/llvm/Transforms/Attributor/cgscc_bugs.ll::roundtrip
@@ -6878,6 +6880,7 @@ tests/imported/llvm/Transforms/Attributor/convergent.ll::opt
 tests/imported/llvm/Transforms/Attributor/convergent.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/denormal-fp-math.ll::opt
 tests/imported/llvm/Transforms/Attributor/denormal-fp-math.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/depgraph.ll::analysis
 tests/imported/llvm/Transforms/Attributor/depgraph.ll::opt
 tests/imported/llvm/Transforms/Attributor/depgraph.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/dereferenceable-1.ll::opt
@@ -21397,6 +21400,7 @@ tests/imported/llvm/Transforms/SampleProfile/profile-context-order.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-context-order.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/profile-context-tracker.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-context-tracker.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/profile-format.ll::opt
@@ -22577,10 +22581,15 @@ tests/imported/llvm/Transforms/Util/store-first-op.ll::opt
 tests/imported/llvm/Transforms/Util/store-first-op.ll::roundtrip
 tests/imported/llvm/Transforms/Util/strip-gc-relocates.ll::opt
 tests/imported/llvm/Transforms/Util/strip-gc-relocates.ll::roundtrip
+tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-cus.ll::opt
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-cus.ll::roundtrip
+tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-heapallocsite.ll::opt
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-heapallocsite.ll::roundtrip
+tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-labels.ll::opt
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-labels.ll::roundtrip
+tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-localvars.ll::opt
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-localvars.ll::roundtrip
+tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-subroutinetypes.ll::opt
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-subroutinetypes.ll::roundtrip
 tests/imported/llvm/Transforms/VectorCombine/X86/bitop-of-castops.ll::opt
 tests/imported/llvm/Transforms/VectorCombine/X86/bitop-of-castops.ll::roundtrip
