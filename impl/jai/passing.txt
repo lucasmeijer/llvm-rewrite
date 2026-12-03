@@ -23411,6 +23411,8 @@ tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::opt
 tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::roundtrip
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::opt
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::roundtrip
+tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::opt
+tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::roundtrip
 tests/pass/loop-vectorize/histogram-variants.ll::opt
 tests/pass/loop-vectorize/histogram-variants.ll::roundtrip
 tests/pass/lower-emutls/globals.ll::opt
@@ -23552,6 +23554,10 @@ tests/pass/pass-manager/bpi-kept-with-cfg.ll::roundtrip
 tests/pass/pass-manager/loopnest-scev-side-effects.ll::opt
 tests/pass/pass-manager/loopnest-scev-side-effects.ll::roundtrip
 tests/pass/pass-manager/mssa-cached-across-adaptors.ll::roundtrip
+tests/pass/pass-manager/opt-bisect-class-names.ll::analysis
+tests/pass/pass-manager/opt-bisect-class-names.ll::roundtrip
+tests/pass/pass-manager/opt-bisect-required-module-passes.ll::opt
+tests/pass/pass-manager/opt-bisect-required-module-passes.ll::roundtrip
 tests/pass/pass-manager/scev-cached-across-adaptors.ll::opt
 tests/pass/pass-manager/scev-cached-across-adaptors.ll::roundtrip
 tests/pass/pipeline/argpromotion-moves-blockaddress.ll::opt
