@@ -384,10 +384,12 @@ lsr_instance_run :: (l: Loop_Id, iu: *Iv_Users, dt: *Dom_Tree, li: *Loop_Info, t
 reduce_loop_strength :: (l: Loop_Id, lar: *Loop_Std_Results, preserve_lcssa: bool) -> bool {
     li := lar.li; dt := lar.dt;
     tti := tti_get(lar.fn);
-    salvageable: [..] Lsr_Dvi_Rec; salvageable.allocator = temp;
-    lsr_gather_salvageable_dvi(l, li, *salvageable);   // lsr_salvage.jai
+    // AM.getResult<IVUsersAnalysis> is an argument of ReduceLoopStrength: IVUsers (and the SCEVs it creates) come
+    // before DbgGatherSalvagableDVI's getSCEV calls
     iu: Iv_Users;
     iv_users_compute(*iu, l, lar);
+    salvageable: [..] Lsr_Dvi_Rec; salvageable.allocator = temp;
+    lsr_gather_salvageable_dvi(l, li, *salvageable);   // lsr_salvage.jai
     changed := false;
     lsr_instance_run(l, *iu, dt, li, tti, preserve_lcssa);
     changed |= lsr.changed;
