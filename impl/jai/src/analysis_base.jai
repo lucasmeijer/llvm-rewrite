@@ -252,6 +252,17 @@ dt_dominates_use :: (dt: *Dom_Tree, def: Value_Id, u: Use_Id) -> bool {
 // isGuaranteedToTransferExecutionToSuccessor(const Instruction *)
 is_guaranteed_to_transfer_execution :: (i: Value_Id) -> bool {
     o := inst_op(i);
+    // fast path (the scans of LVI / ValueTracking ask this for up to 32 instructions per query): only calls, EH
+    // instructions and volatile memory operations can throw or not return (may_throw, will_return, is_volatile)
+    if o == {
+      case .CALL; case .INVOKE; case .CALLBR; case .RESUME; case .CLEANUPRET; case .CATCHSWITCH; case .CLEANUPPAD;
+      case .RET; case .UNREACHABLE; case .CATCHPAD;
+      case .LOAD; #through;
+      case .STORE; #through;
+      case .ATOMICRMW; #through;
+      case .CMPXCHG; return (inst(i).flags & F_VOLATILE) == 0;
+      case; return true;
+    }
     if o == .RET || o == .UNREACHABLE return false;
     if o == .CATCHPAD return classify_eh_personality(fn_personality(inst_fn(i))) == .CORECLR;
     return !may_throw(i) && will_return(i);

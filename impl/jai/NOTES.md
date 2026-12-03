@@ -1319,6 +1319,96 @@ Still slow / next:
   scheduling dependencies) from temp, which is only reset between passes.
 - CVP/LVI: ConstantRange multiply and the LVI cache (~3x).
 
+## Performance, round 3 (jai_perf3, 2026-12): -O2 memory and CPU
+
+`./harness/run perf --impl jai --instr`, optimized build. Ratios to LLVM before (round 2 / origin/main 4e56f996) ->
+after (this round):
+
+| `opt -O2` on | cpu | instr | rss |
+| --- | ---: | ---: | ---: |
+| compile/SPASS.ll | 1.38x -> 1.34x | 2.22x -> 1.97x | 3.91x -> 2.38x |
+| compile/lua.ll | 1.54x -> 1.42x | 2.19x -> 2.00x | 1.84x -> 1.44x |
+| compile/sqlite3.ll | 1.47x -> 1.42x | -> 2.07x | 3.21x -> 2.33x |
+| compile/oggenc.ll | 1.51x -> 1.50x | -> 1.59x | 3.18x -> 2.64x |
+| scaling/calls/n8000 | 1.69x -> 1.65x | 2.26x -> 2.19x | 5.13x -> 3.88x |
+| scaling/diamonds/n8000 | 2.46x -> 1.69x | 2.25x -> 2.03x | 8.84x -> 2.05x |
+| scaling/allocas/n8000 | 1.53x -> 1.73x | 2.38x -> 2.09x | 2.39x -> 1.92x |
+| scaling/switch/n32000 | 3.01x -> 1.26x | 3.83x -> 0.84x | 2.18x -> 2.18x |
+| scaling/loops/n8000 | 1.48x -> 1.28x | -> 1.11x | 4.46x -> 2.43x |
+| scaling/straightline/n64000 | 1.25x -> 0.98x | 1.37x -> 1.33x | 1.62x -> 1.27x |
+
+All rows: geomean cpu 0.74x, instr 0.95x, rss 0.84x (round 2: 0.78x, 0.93x, 0.78x; the geomean includes the
+parse-only and single-pass rows, where we were already faster than LLVM). CPU numbers are from a loaded 16-core
+machine (other agents' checks): read differences under ~15% as noise; the instruction counts are exact. A few
+round-2 cells were not recorded (`->` alone). Measured at f4b8764e; the commits after it (verifier stamps and pass
+scratch freed before printing, `inst_md`, the transfer-execution fast path) take SPASS's peak RSS another ~8 MB down
+and allocas' LVI queries ~15% of their instructions.
+
+Peak RSS fell most (SPASS 4.0x -> 2.2x, diamonds 8.8x -> 2.0x); CPU and instructions by 5-10% on most rows (switch
+1.7x -> ~1.0x). Not at the goal (CPU <= 1.0x, RSS <= 1.5x): what is left is spread thin (see "Still slow").
+
+How the memory was found: `JAI_RSS_TRACE=1 opt -O2 -time-passes` (time_passes.jai) prints, after each pass that
+raised the peak RSS by more than 1 MB, the pass, temp in use and glibc's heap counters; `valgrind --tool=massif` on
+the optimized build names the allocation sites at the peak (ms_print). Temp blocks are attributed to whoever first
+needed a new 8 MB block; to see who fills temp, a temporary hack in `ptemp_new_block` printing `context.stack_trace`
+(x64 build) was the quickest tool.
+
+What changed (behaviour unchanged: full ratchet; sweeps of -O1, -O2, -O3, instcombine, instsimplify, simplifycfg,
+sroa, gvn, licm, indvars+loop-deletion, loop-unroll, loop-unroll-and-jam, slp-vectorizer (also with test flags),
+adce, sccp, ipsccp, called-value-propagation, reassociate, cgscc(inline), jump-threading, newgvn, loop-reduce,
+loop-vectorize, lowertypetests, print<scalar-evolution> show no new differs or failures, with `JAI_TEMP_POISON=1`):
+- Temp storage is released after parsing and after every module pass (it was only reset after function passes,
+  so parsing's ~35 MB and every module pass's scratch piled up). The parser releases each instruction's and each
+  function's scratch (marks), and the attribute-group merge per call.
+- Leaks: ScalarEvolution freed only its top-level maps (every function's SCEV leaked its lists and a dozen maps:
+  ~45 MB on SPASS); names of local values that left their symbol table were never freed (~100 MB on calls/n8000;
+  now freed at the next pass boundary, `free_dropped_names`, since code may hold the string until then, e.g.
+  take_name).
+- Value-indexed caches of per-function facts (intrinsic base name, intrinsic id, TLI) are indexed by the function's
+  row in ir.globals: by value id they grew with every value ever created (12 MB + 11 MB on SPASS).
+- Module-wide solvers (CalledValuePropagation, IPSCCP) keep their maps on the heap and free them: rehashing in temp
+  left the old storage behind (45 MB / 30 MB of temp on SPASS).
+- SLP: buildTreeRec's copy of VL, its reuse indices and tryToFindDuplicates' unique list come from a stack of
+  reusable heap buffers (slp_scratch_acquire); a failed two-operand reduction attempt releases its temp
+  (diamonds/n8000: SLP's temp 610 MB -> 80 MB).
+- Output is streamed to the file while printing (W.buf flushed per function past 1 MB) instead of building the whole
+  text; the passes' reusable scratch (stamp-set pools, InstCombine's worklist maps, SLP buffers, temp's kept blocks)
+  and the verifier's stamp arrays are freed before printing, where SPASS's peak was.
+- Quadratic set scans: SCCP's removal of infeasible switch edges (`block_set_contains` per successor) and ADCE's
+  BlocksWithDeadTerminators (a linear erase per block; now NONE-marked with an index map). switch/n32000 -O2:
+  14.5G -> ~9G instructions.
+- Fewer temp allocations on hot paths: `array_grow_for_add` bump-allocates temp arrays directly (was ~100
+  instructions per growth through Basic.array_reserve and the allocator interface); `Small_Vec` (8 inline values,
+  then temp) for the visited sets / work lists of stripPointerCasts*, stripAndAccumulateConstantOffsets,
+  getUnderlyingObjects, BasicAA's getModRefInfoMask; pooled stamp sets (`bset_acquire`, `vset_acquire`, indexed by
+  block number / value id / SCEV id) instead of temp Tables in CFG walks, ADCE, SCEV forget / visitAll / defining
+  scope bound / loop guards, programUndefinedIfUndefOrPoison, LICM's loop RPO.
+- Smaller things: APInt udivrem uses native division when both operands fit one word (SCEV ranges divide in doubled
+  widths: 1.4% of SPASS was bit-serial division); `num_successors` / `succ_operand_index` inline the branch cases;
+  tconcat/tdec instead of tprint (4 KB String_Builder memset) for names; InstCombine's visitAdd shares known bits
+  between haveNoCommonBitsSet and the overflow checks (WithCache, as LLVM); `inst_md` skips the kind-name lookup for
+  values without attachments.
+- A real bug found by the name freeing: lowertypetests passed `ir.mds[tid].str` as an argument, which Jai passes by
+  reference, and importing appended to ir.mds (read after free). Rule: don't pass a field of a growing table
+  (`ir.mds[x].str`, `glob(x).name`, ...) to code that may append to that table; copy it into a local first.
+
+Testing tools added: `JAI_TEMP_POISON=1` fills memory released by `ptemp_set_mark` (and SLP's scratch buffers) with
+0xA5, so a use after a mark release shows up in sweeps instead of reading intact stale data. Under MALLOC_PERTURB_=165
+three passing tests fail on origin/main already (LowerTypeTests/import.ll: fixed here; Coroutines/coro-split-dbg.ll and
+CodeExtractor/PartialInlineDebug.ll: garbage atomGroup / keyInstructions, an uninitialized read in the debug-info
+cloning, not investigated), so the round-2 claim "full ratchet also under MALLOC_PERTURB_" no longer holds.
+
+Still slow / next:
+- The IR never frees rows: values, instructions and uses of erased values stay (SPASS -O2 creates 773K values for
+  190K live; calls/n8000 ~2M). Most of the remaining RSS ratio (2x on SPASS, 3.6x on calls) is these arrays; reusing
+  rows needs a proof that nothing reads a dead value's row (worklists, caches keyed by value id) — not attempted.
+- CPU is spread thin: no function above ~2.5% self on SPASS. Inline cost analysis (calls/*): simplifyBinOp per
+  instruction (~700 instructions per xor), call attribute queries; InstCombine's icmp/add visitors (13-16K
+  instructions each, deep known-bits / range recursion); Jai Hash_Table adds (~4% in all, 150-200 instructions per
+  add of a small temp table: first allocation, memset, rehash). Replacing Hash_Table would change iteration orders.
+- SLP on switch/n32000 still takes 167 MB of temp in matchAssociativeReduction attempts (not released: the attempt
+  may query SCEV, whose caches keep temp data); reassociate's pair maps are fixed.
+
 ## CGSCC, FunctionAttrs, inliner (L2.function-attrs COMPLETE 118/118; L2.inline COMPLETE 466/466)
 
 - Files: `lazy_call_graph.jai` (LazyCallGraph.cpp + print-lcg), `cgscc_pm.jai` (CGSCCPassManager.cpp, the

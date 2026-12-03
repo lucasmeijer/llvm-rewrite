@@ -316,11 +316,23 @@ cached per function; passes return the preserved set and the pass manager invali
 
 - Big tables are `[..]` arrays in the default heap; they double, so amortised appends are O(1). Ids are indices, so
   reallocation never invalidates them (no pointers into tables are kept across a call that may grow a table).
-- Strings (names, string attributes, MDString contents, section names) live in a `Flat_Pool` arena for the run;
-  `string` slices point into it or into the input buffer, which is kept alive for the whole run.
-- Per-pass and per-print scratch (worklists, slot maps, visited sets) uses `temporary_storage` and is reset between
-  passes (`reset_temporary_storage()`), so passes need no frees.
-- Nothing is freed individually; the process exits after writing the output.
+- Strings (names, string attributes, MDString contents, section names) are heap copies (`intern_str`); `string`
+  slices point into them or into the input buffer, which is kept alive for the whole run.
+- Per-pass and per-print scratch (worklists, slot maps, visited sets) uses `temp` (ptemp.jai, a bump allocator) and
+  is reset between passes (`reset_temporary_storage()`: after every function pass, every module pass and after
+  parsing), so passes need no frees. Inside a pass, `ptemp_get_mark` / `ptemp_set_mark` release a leaf's or one
+  attempt's scratch, but only where nothing allocated after the mark (a table or list of longer-lived state that
+  grows meanwhile, SCEV's caches) outlives it; `JAI_TEMP_POISON=1` overwrites released memory to catch mistakes
+  in sweeps. Module-wide solvers and anything that would rehash a big map keep it on the heap and free it.
+- Hot visited sets use pooled stamp arrays (`bset_acquire` per block number, `vset_acquire` per value / SCEV id;
+  release in reverse order, `defer`) or `Small_Vec` (8 inline values) instead of a temp `Table` / `[..]`.
+- What is freed individually: analyses on invalidation (`fam_invalidate`: domtree, loops, SCEV with all its lists,
+  ...), and the names of local values that leave their symbol table, at the next pass boundary
+  (`free_dropped_names`): don't keep a local value's name string across passes (copy it). IR rows of erased values
+  are never reused.
+- Jai may pass struct arguments (a `string` too) by reference to the caller's value (seen with the x64 backend, see
+  NOTES.md "Performance, round 3"): don't pass a field of a growing
+  table (`ir.mds[m].str`, `ir.v_name[v]`) to code that may append to that table; copy it into a local first.
 - Hot-path traps (NOTES.md "Performance"): `tprint` / a `String_Builder` zero a 4 KB inline buffer per call (use
   `tconcat` / `tdec` for names), a `[..]` array's first `array_add` is an allocator call (use a stack buffer for small
   fixed-size scratch), and `Table` lookups are ~40 instructions (prefer dense arrays indexed by ids).
