@@ -1739,8 +1739,9 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   locations fail loudly: LLVM walks them in DILocation address order), iroutliner, loop-fusion,
   loop-flatten, loop-versioning-licm, objc-arc, dfa-jump-threading, instcombine (LibCallSimplifier), lower-expect,
   chr (its Stats remark needs the entry block's profile count from the pass-start BFI), atomic-expand,
-  stack-protector. Not ported (loud): select-optimize, interleaved-load-combine (registry gaps),
-  lower-matrix-intrinsics, memprof-use, memprof-context-disambiguation, hwasan, ctx-instr-lower, kernel-info,
+  stack-protector, lower-matrix-intrinsics (RemarkGenerator / ExprLinearizer and the OpInfo counters; a shared
+  sub-expression whose other leaf has no debug location fails loudly: LLVM dereferences the null DebugLoc and
+  crashes). Not ported (loud): select-optimize, interleaved-load-combine (registry gaps), memprof-use, memprof-context-disambiguation, hwasan, ctx-instr-lower, kernel-info,
   loop-data-prefetch (registry gap anyway). Since ported too: module-inline (NoDefinition, the advisor's remarks,
   `inline-order` missed remarks turn on the cost analyzer's ORE = full inline cost in the priorities, as in LLVM),
   pgo-memop-opt, alloc-token, annotation auto-init.
@@ -2759,9 +2760,8 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
 - `pass_lower_matrix.jai`: `lower-matrix-intrinsics`, `lower-matrix-intrinsics<>`, `lower-matrix-intrinsics<minimal>`
   (+ TileInfo from MatrixUtils.cpp), and `-enable-matrix` in the O1-3 pipelines (`lower-matrix-intrinsics,early-cse`
   after lower-constant-intrinsics) and at -O0 (`function(lower-matrix-intrinsics<minimal>)`). All the pass's cl::opts
-  are parsed (`lm_cl`). Remarks (RemarkGenerator, ExprLinearizer, the OpInfoTy counters that only feed them) are not
-  ported (`-pass-remarks*` matching lower-matrix-intrinsics fails loudly). `-matrix-print-after-transpose-opt`
-  fails loudly.
+  are parsed (`lm_cl`). Remarks: RemarkGenerator / ExprLinearizer and the OpInfoTy counters (`Lm_Mat.oi`), see
+  "Optimization remarks". `-matrix-print-after-transpose-opt` fails loudly.
 - `Irb.fmf` (ir_builder.jai) is IRBuilder::setFastMathFlags: irb_insert ORs it into every FPMathOperator it inserts
   (what setFPAttrs does in CreateBinOp/CreateFNeg/CreateCast/CreateCall/CreateSelect/CreatePHI). 0 for every other
   pass, so nothing else changed. The pass relies on the builder keeping the flags after emitMatrixMultiply.

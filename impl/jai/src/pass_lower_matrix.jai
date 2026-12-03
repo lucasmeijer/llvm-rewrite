@@ -59,7 +59,9 @@ lm_shape_v :: (r: Value_Id, c: Value_Id) -> Lm_Shape {
 }
 
 // MatrixTy
-Lm_Mat :: struct { v: [..] Value_Id; }
+// OpInfoTy (the remarks' counts)
+Lm_Op_Info :: struct { loads: u32; stores: u32; compute: u32; exposed_transposes: u32; }
+Lm_Mat :: struct { v: [..] Value_Id; oi: Lm_Op_Info; }
 lm_mat_new :: () -> Lm_Mat { m: Lm_Mat; m.v.allocator = temp; return m; }
 lm_mat_copy :: (m: Lm_Mat) -> Lm_Mat { r := lm_mat_new(); for m.v array_add(*r.v, it); return r; }
 // MatrixTy(NumRows, NumColumns, EltTy): poison vectors
@@ -109,11 +111,23 @@ Lm :: struct {
     shape: Table(Value_Id, Lm_Shape);   // ShapeMap
     to_remove: [..] Value_Id;
     i2m: Table(Value_Id, Lm_Mat);      // Inst2ColumnMatrix
+    i2m_order: [..] Value_Id;          // (the MapVector's insertion order)
     fused: Table(Value_Id, bool);      // FusedInsts
     lifetime_ends: [..] Value_Id;
 }
 
 lm_has_shape :: (s: *Lm, v: Value_Id) -> bool { return table_contains(*s.shape, v); }
+// Inst2ColumnMatrix[V] = M (a MapVector: a new key goes to the end)
+lm_i2m_set :: (s: *Lm, v: Value_Id, m: Lm_Mat) {
+    if !table_contains(*s.i2m, v) array_add(*s.i2m_order, v);
+    table_set(*s.i2m, v, m);
+}
+// getNumOps(VT) * NumVectors of a result matrix
+lm_ops_of :: (s: *Lm, m: Lm_Mat) -> u32 {
+    if m.v.count == 0 return 0;
+    vt := vtype(m.v[0]);
+    return lm_num_ops(s, type_elem(vt), cast(u32) type_count(vt)) * cast(u32) m.v.count;
+}
 
 // getFastMathFlags
 lm_fmf :: (i: Value_Id) -> u32 {
@@ -520,7 +534,7 @@ lm_cast_to_index :: (ptr: Value_Id, v: Value_Id, b: *Irb) -> Value_Id {
 }
 
 // loadMatrix(Ty, Ptr, MAlign, Stride, IsVolatile, Shape)
-lm_load_matrix :: (ty: Type_Id, ptr: Value_Id, align: u64, stride_in: Value_Id, volatile: bool, sh: Lm_Shape, b: *Irb) -> Lm_Mat {
+lm_load_matrix :: (ty: Type_Id, ptr: Value_Id, align: u64, stride_in: Value_Id, volatile: bool, sh: Lm_Shape, b: *Irb, s: *Lm = null) -> Lm_Mat {
     elt := type_elem(ty);
     vt := type_vector(lm_shape_stride(sh), elt, false);
     res := lm_mat_new();
@@ -530,6 +544,7 @@ lm_load_matrix :: (ty: Type_Id, ptr: Value_Id, align: u64, stride_in: Value_Id, 
         gep := lm_compute_vector_addr(ptr, const_int(type_int(sbits), cast(u64) i), stride, lm_shape_stride(sh), elt, b);
         array_add(*res.v, irb_load(b, vt, gep, lm_align_for_index(cast(u32) i, stride, elt, align), volatile, "col.load"));
     }
+    if s res.oi.loads += lm_ops_of(s, res);   // addNumLoads
     return res;
 }
 // loadMatrix(MatrixPtr, Align, IsVolatile, MatrixShape, I, J, ResultShape, EltTy)
@@ -547,7 +562,7 @@ lm_store_tile :: (val: Lm_Mat, mptr: Value_Id, align: u64, volatile: bool, msh: 
     lm_store_matrix(tt, val, start, align, lm_index(mptr, lm_shape_stride(msh)), volatile, b);
 }
 // storeMatrix(Ty, StoreVal, Ptr, MAlign, Stride, IsVolatile)
-lm_store_matrix :: (ty: Type_Id, val: Lm_Mat, ptr: Value_Id, align: u64, stride_in: Value_Id, volatile: bool, b: *Irb) {
+lm_store_matrix :: (ty: Type_Id, val: Lm_Mat, ptr: Value_Id, align: u64, stride_in: Value_Id, volatile: bool, b: *Irb, s: *Lm = null) -> Lm_Mat {
     stride := lm_cast_to_index(ptr, stride_in, b);
     sbits := type_int_width(vtype(stride));
     elt := type_elem(ty);
@@ -555,6 +570,9 @@ lm_store_matrix :: (ty: Type_Id, val: Lm_Mat, ptr: Value_Id, align: u64, stride_
         gep := lm_compute_vector_addr(ptr, const_int(type_int(sbits), cast(u64) idx), stride, lm_mat_stride(val), elt, b);
         irb_store(b, vec, gep, lm_align_for_index(cast(u32) idx, stride, elt, align), volatile);
     }
+    r := lm_mat_new();   // MatrixTy().addNumStores(...)
+    if s r.oi.stores = lm_ops_of(s, val);
+    return r;
 }
 
 // insertVector(Col, I, Block)
@@ -571,8 +589,12 @@ lm_insert_vector :: (col: Value_Id, i: u32, block_in: Value_Id, b: *Irb) -> Valu
 }
 
 // createMulAdd
-lm_mul_add :: (sum: Value_Id, a: Value_Id, bv: Value_Id, use_fp: bool, b: *Irb, contract: bool) -> Value_Id {
+lm_mul_add :: (sum: Value_Id, a: Value_Id, bv: Value_Id, use_fp: bool, b: *Irb, contract: bool, s: *Lm = null, num_compute: *u32 = null) -> Value_Id {
+    ops: u32 = 0;
+    if s { vt := vtype(a); ops = lm_num_ops(s, type_elem(vt), cast(u32) type_count(vt)); }
+    if num_compute num_compute.* += ops;
     if sum == NONE return irb_binop(b, ifx use_fp then Opcode.FMUL else .MUL, a, bv);
+    if num_compute && !(use_fp && contract) num_compute.* += ops;
     if use_fp {
         if contract return irb_intrinsic(b, "llvm.fmuladd", .[vtype(a)], .[a, bv, sum]);
         mul := irb_binop(b, .FMUL, a, bv);
@@ -584,7 +606,7 @@ lm_mul_add :: (sum: Value_Id, a: Value_Id, bv: Value_Id, use_fp: bool, b: *Irb, 
 
 // finalizeLowering
 lm_finalize :: (s: *Lm, i: Value_Id, m: Lm_Mat, b: *Irb) {
-    if !table_contains(*s.i2m, i) table_set(*s.i2m, i, m);
+    if !table_contains(*s.i2m, i) lm_i2m_set(s, i, m);
     array_add(*s.to_remove, i);
     flat: Value_Id = NONE;
     u := ir.v_first_use[i];
@@ -617,6 +639,8 @@ lm_emit_matrix_multiply :: (s: *Lm, result: *Lm_Mat, a: Lm_Mat, bm: Lm_Mat, b: *
     is_fp := is_fp_type(elt);
     contract := (fmf & FMF_CONTRACT) != 0;
     b.fmf = fmf;
+    num_compute: u32 = 0;
+    defer result.oi.compute += num_compute;   // Result.addNumComputeOps(NumComputeOps)
     if lm_col_major() {
         for j: 0..cast(s64) c - 1 {
             jj := cast(u32) j;
@@ -631,7 +655,7 @@ lm_emit_matrix_multiply :: (s: *Lm, result: *Lm_Mat, a: Lm_Mat, bm: Lm_Mat, b: *
                     l := lm_extract_vector(a, i, kk, block_size, b);
                     rh := irb_extract_element(b, bm.v[ifx scalar_transposed then kk else jj], ifx scalar_transposed then jj else kk);
                     splat := irb_vector_splat(b, block_size, rh, "splat");
-                    sum = lm_mul_add(ifx sum_zero && kk == 0 then NONE else sum, l, splat, is_fp, b, contract);
+                    sum = lm_mul_add(ifx sum_zero && kk == 0 then NONE else sum, l, splat, is_fp, b, contract, s, *num_compute);
                 }
                 result.v[jj] = lm_insert_vector(result.v[jj], i, sum, b);
                 i += block_size;
@@ -651,7 +675,7 @@ lm_emit_matrix_multiply :: (s: *Lm, result: *Lm_Mat, a: Lm_Mat, bm: Lm_Mat, b: *
                     rv := lm_extract_vector(bm, kk, j, block_size, b);
                     lh := irb_extract_element(b, a.v[ifx scalar_transposed then kk else ii], ifx scalar_transposed then ii else kk);
                     splat := irb_vector_splat(b, block_size, lh, "splat");
-                    sum = lm_mul_add(ifx sum_zero && kk == 0 then NONE else sum, splat, rv, is_fp, b, contract);
+                    sum = lm_mul_add(ifx sum_zero && kk == 0 then NONE else sum, splat, rv, is_fp, b, contract, s, *num_compute);
                 }
                 result.v[ii] = lm_insert_vector(result.v[ii], j, sum, b);
                 j += block_size;
@@ -1064,7 +1088,7 @@ lm_lower_multiply_fused :: (s: *Lm, mm: Value_Id) {
         if lm_has_one_use(transpose) {
             table_set(*s.fused, transpose, true);
             array_add(*s.to_remove, transpose);
-            table_set(*s.i2m, transpose, lm_mat_poison(m, c, elt));
+            lm_i2m_set(s, transpose, lm_mat_poison(m, c, elt));
         }
         lm_finalize(s, mm, result, *b);
         return;
@@ -1152,6 +1176,8 @@ lm_lower_transpose :: (s: *Lm, i: Value_Id, b: *Irb) -> Lm_Mat {
         }
         array_add(*res.v, rv);
     }
+    res.oi.compute += 2 * ash.rows * ash.cols;
+    res.oi.exposed_transposes += 1;
     return res;
 }
 
@@ -1163,13 +1189,12 @@ lm_visit_intrinsic :: (s: *Lm, i: Value_Id, si: Lm_Shape, b: *Irb) -> Lm_Mat {
     if id == IID_MATRIX_COLUMN_MAJOR_LOAD {
         // (LLVM asserts the column-major layout; release builds lower with the row-major layout, like here)
         return lm_load_matrix(vtype(i), call_arg(i, 0), call_param_align(i, 0), call_arg(i, 1), lm_is_one(call_arg(i, 2)),
-                              lm_shape_v(call_arg(i, 3), call_arg(i, 4)), b);
+                              lm_shape_v(call_arg(i, 3), call_arg(i, 4)), b, s);
     }
     if id == IID_MATRIX_COLUMN_MAJOR_STORE {
         mv := call_arg(i, 0);
         sv := lm_get_matrix(s, mv, lm_shape_v(call_arg(i, 4), call_arg(i, 5)), b);
-        lm_store_matrix(vtype(mv), sv, call_arg(i, 1), call_param_align(i, 1), call_arg(i, 2), lm_is_one(call_arg(i, 3)), b);
-        return lm_mat_new();
+        return lm_store_matrix(vtype(mv), sv, call_arg(i, 1), call_param_align(i, 1), call_arg(i, 2), lm_is_one(call_arg(i, 3)), b, s);
     }
     if id == IID_ABS || id == IID_FABS {
         res := lm_mat_new();
@@ -1179,6 +1204,7 @@ lm_visit_intrinsic :: (s: *Lm, i: Value_Id, si: Lm_Shape, b: *Irb) -> Lm_Mat {
             if id == IID_ABS array_add(*res.v, irb_intrinsic(b, "llvm.abs", .[vtype(v)], .[v, call_arg(i, 1)]));
             else array_add(*res.v, irb_intrinsic(b, "llvm.fabs", .[vtype(v)], .[v]));
         }
+        res.oi.compute += lm_ops_of(s, res);
         return res;
     }
     fatal("internal: lower-matrix-intrinsics: only intrinsics supporting shape info should be seen here");
@@ -1220,6 +1246,7 @@ lm_visit_binop :: (s: *Lm, i: Value_Id, si: Lm_Shape, b: *Irb) -> Lm_Mat {
     b.fmf = lm_fmf(i);
     if a.v.count != bm.v.count fatal("internal: lower-matrix-intrinsics: operand matrices differ in size");
     for v, k: a.v array_add(*res.v, irb_binop(b, inst_op(i), v, bm.v[k]));
+    res.oi.compute += lm_ops_of(s, res);
     return res;
 }
 
@@ -1237,6 +1264,7 @@ lm_visit_unop :: (s: *Lm, i: Value_Id, si: Lm_Shape, b: *Irb) -> Lm_Mat {
     m := lm_get_matrix(s, op(i, 0), si, b);
     b.fmf = lm_fmf(i);
     for v: m.v array_add(*res.v, lm_fneg(b, v));
+    res.oi.compute += lm_ops_of(s, res);
     return res;
 }
 
@@ -1247,6 +1275,7 @@ lm_visit_cast :: (s: *Lm, i: Value_Id, si: Lm_Shape, b: *Irb) -> Lm_Mat {
     b.fmf = lm_fmf(i);
     nt := type_vector(lm_mat_stride(m), type_elem(vtype(i)), false);
     for v: m.v array_add(*res.v, irb_cast(b, inst_op(i), v, nt));
+    res.oi.compute += lm_ops_of(s, res);
     return res;
 }
 
@@ -1267,6 +1296,7 @@ lm_visit_select :: (s: *Lm, i: Value_Id, si: Lm_Shape, b: *Irb) -> Lm_Mat {
     }
     if condv.count != a.v.count || bm.v.count != a.v.count fatal("internal: lower-matrix-intrinsics: select operand matrices differ in size");
     for cv, k: condv array_add(*res.v, irb_select(b, cv, a.v[k], bm.v[k], "", md_from));
+    res.oi.compute += lm_ops_of(s, res);
     return res;
 }
 
@@ -1278,7 +1308,8 @@ lm_visit :: (s: *Lm) -> bool {
     if wl.count == 0 return false;
 
     if s.use_am {
-        // ORE (OptimizationRemarkEmitterAnalysis: no effect without -pass-remarks), AAManager, DT, LoopAnalysis
+        // ORE (OptimizationRemarkEmitterAnalysis, kept to the end of the lowering), AAManager, DT, LoopAnalysis
+        remark_pin_ore_bfi(s.f);
         s.aar = aa_results_for(s.f);
         s.dt = get_domtree(s.f);
         s.li = get_loop_info(s.f);
@@ -1321,7 +1352,7 @@ lm_visit :: (s: *Lm) -> bool {
         phim := lm_mat_poison(si.rows, si.cols, elt);
         b: Irb; irb_set_before(*b, i);
         for k: 0..phim.v.count - 1 phim.v[k] = irb_phi(*b, vtype(phim.v[0]), phi_num_incoming(i), vname(i));
-        table_set(*s.i2m, i, phim);
+        lm_i2m_set(s, i, phim);
     }
 
     // lower the remaining instructions with shape information
@@ -1339,17 +1370,18 @@ lm_visit :: (s: *Lm) -> bool {
         else if o == .SELECT res = lm_visit_select(s, i, si, *b);
         else if o == .LOAD {
             ptr := op(i, 0);
-            res = lm_load_matrix(vtype(i), ptr, inst(i).align, lm_index(ptr, lm_shape_stride(si)), (inst(i).flags & F_VOLATILE) != 0, si, *b);
+            res = lm_load_matrix(vtype(i), ptr, inst(i).align, lm_index(ptr, lm_shape_stride(si)), (inst(i).flags & F_VOLATILE) != 0, si, *b, s);
         } else if o == .STORE {
             mv := op(i, 0); ptr := op(i, 1);
             sv := lm_get_matrix(s, mv, si, *b);
-            lm_store_matrix(vtype(mv), sv, ptr, inst(i).align, lm_index(ptr, lm_shape_stride(si)), (inst(i).flags & F_VOLATILE) != 0, *b);
-            res = lm_mat_new();
+            res = lm_store_matrix(vtype(mv), sv, ptr, inst(i).align, lm_index(ptr, lm_shape_stride(si)), (inst(i).flags & F_VOLATILE) != 0, *b, s);
         } else if o == .PHI res = lm_visit_phi(s, i, si, *b);
         else continue;
         lm_finalize(s, i, res, *b);
         changed = true;
     }
+
+    if s.use_am { lm_emit_remarks(s); remark_unpin(s.f); }
 
     // delete the instructions backwards
     poisoned: Table(Value_Id, bool); poisoned.allocator = temp;
@@ -1376,8 +1408,229 @@ lower_matrix_intrinsics_run :: (f: Value_Id, node: *Pass_Node) -> Preserved {
     s.tti = tti_get(f);
     s.use_am = !minimal;
     s.shape.allocator = temp; s.i2m.allocator = temp; s.fused.allocator = temp; s.to_remove.allocator = temp;
+    s.i2m_order.allocator = temp;
     if !lm_visit(*s) return PRESERVE_ALL;
     pa: Preserved;
     if !minimal { preserve(*pa, .LOOPS); preserve(*pa, .DOMTREE); }
     return pa;
+}
+
+// ---------------------------------------------------------------- RemarkGenerator / ExprLinearizer
+
+Lm_Shared :: Table(Value_Id, [..] Value_Id);   // DenseMap<Value *, SmallPtrSet<Value *, 2>> (insertion order up to 2)
+
+lm_set_contains :: (l: [] Value_Id, v: Value_Id) -> bool { for l if it == v return true; return false; }
+lm_op_info_add :: (a: *Lm_Op_Info, b: Lm_Op_Info) {
+    a.loads += b.loads; a.stores += b.stores; a.compute += b.compute; a.exposed_transposes += b.exposed_transposes;
+}
+// the operands of an instruction (value_op_begin..value_op_end / operand_values)
+lm_operand_values :: (i: Value_Id) -> [] Value_Id {
+    n := nops(i);
+    r := NewArray(cast(s64) n, Value_Id,, temp);
+    for k: 0..cast(s64) n - 1 r[k] = op(i, cast(u32) k);
+    return r;
+}
+// collectSharedInfo
+lm_collect_shared_info :: (leaf: Value_Id, v: Value_Id, exprs: [] Value_Id, shared: *Lm_Shared) {
+    if !lm_set_contains(exprs, v) return;
+    l := table_find_pointer(shared, v);
+    if !l { e: [..] Value_Id; e.allocator = temp; table_set(shared, v, e); l = table_find_pointer(shared, v); }
+    if !lm_set_contains(l.*, leaf) {
+        array_add(l, leaf);
+        if l.count > 2 fatal("lower-matrix-intrinsics: a matrix expression shared by more than 2 remark leaves (SmallPtrSet<Value *, 2> iterates in address order)");
+    }
+    for o: lm_operand_values(v) lm_collect_shared_info(leaf, o, exprs, shared);
+}
+// sumOpInfos: (exclusive, shared)
+lm_sum_op_infos :: (s: *Lm, root: Value_Id, reused: *[..] Value_Id, exprs: [] Value_Id, shared: *Lm_Shared) -> (Lm_Op_Info, Lm_Op_Info) {
+    count, shared_count: Lm_Op_Info;
+    if !lm_set_contains(exprs, root) return count, shared_count;
+    if lm_set_contains(reused.*, root) return count, shared_count;
+    array_add(reused, root);
+    l := table_find_pointer(shared, root);
+    _, m := table_find(*s.i2m, root);
+    if l.count == 1 count = m.oi; else shared_count = m.oi;
+    for o: lm_operand_values(root) {
+        c, sc := lm_sum_op_infos(s, o, reused, exprs, shared);
+        lm_op_info_add(*count, c);
+        lm_op_info_add(*shared_count, sc);
+    }
+    return count, shared_count;
+}
+
+Lm_Linearizer :: struct {
+    s: *Lm;
+    sb: String_Builder;
+    line_length: u64;
+    shared: *Lm_Shared;
+    exprs: [] Value_Id;
+    leaf: Value_Id;
+    reused: [..] Value_Id;
+}
+LM_LENGTH_TO_BREAK :: 100;
+lml_write :: (l: *Lm_Linearizer, str: string) { l.line_length += cast(u64) str.count; append(*l.sb, str); }
+lml_line_break :: (l: *Lm_Linearizer) { append(*l.sb, "\n"); l.line_length = 0; }
+lml_indent :: (l: *Lm_Linearizer, n: u32) { l.line_length += n; for 1..n append(*l.sb, " "); }
+lml_maybe_indent :: (l: *Lm_Linearizer, indent: u32) {
+    if l.line_length >= LM_LENGTH_TO_BREAK lml_line_break(l);
+    if l.line_length == 0 lml_indent(l, indent);
+}
+lml_is_matrix :: (l: *Lm_Linearizer, v: Value_Id) -> bool { return lm_set_contains(l.exprs, v); }
+// getUnderlyingObjectThroughLoads
+lml_underlying_through_loads :: (v: Value_Id) -> Value_Id {
+    if is_inst(v) && inst_op(v) == .LOAD return lml_underlying_through_loads(op(v, 0));
+    if is_inst(v) && inst_op(v) == .STORE return lml_underlying_through_loads(op(v, 1));
+    if is_ptr_type(vtype(v)) return get_underlying_object(v);
+    return v;
+}
+lml_shape_str :: (l: *Lm_Linearizer, v: Value_Id) -> string {
+    found, m := table_find(*l.s.i2m, v);
+    if !found return "unknown";
+    return tprint("%x%", lm_mat_rows(m), lm_mat_cols(m));
+}
+// writeFnName
+lml_write_fn_name :: (l: *Lm_Linearizer, ci: Value_Id) {
+    f := call_called_function(ci);
+    if f == NONE { lml_write(l, "<no called fn>"); return; }
+    name := vname(f);
+    if !begins_with(name, "llvm.matrix") { lml_write(l, name); return; }
+    id := call_iid(ci);
+    base := ifx id == IID_MATRIX_MULTIPLY then "multiply" else ifx id == IID_MATRIX_TRANSPOSE then "transpose"
+            else ifx id == IID_MATRIX_COLUMN_MAJOR_LOAD then "column.major.load" else ifx id == IID_MATRIX_COLUMN_MAJOR_STORE then "column.major.store" else "";
+    if base == "" fatal("internal: lower-matrix-intrinsics: unhandled matrix intrinsic in a remark");
+    lml_write(l, base);
+    lml_write(l, ".");
+    tmp: string;
+    if id == IID_MATRIX_MULTIPLY tmp = tprint("%.%.%", lml_shape_str(l, call_arg(ci, 0)), lml_shape_str(l, call_arg(ci, 1)), type_to_string(scalar_type(vtype(ci))));
+    else if id == IID_MATRIX_TRANSPOSE tmp = tprint("%.%", lml_shape_str(l, call_arg(ci, 0)), type_to_string(scalar_type(vtype(ci))));
+    else if id == IID_MATRIX_COLUMN_MAJOR_LOAD tmp = tprint("%.%", lml_shape_str(l, ci), type_to_string(scalar_type(vtype(ci))));
+    else tmp = tprint("%.%", lml_shape_str(l, call_arg(ci, 0)), type_to_string(scalar_type(vtype(call_arg(ci, 0)))));
+    lml_write(l, tmp);
+}
+lml_num_shape_args :: (ci: Value_Id) -> s64 {
+    id := call_iid(ci);
+    if id == IID_MATRIX_MULTIPLY return 3;
+    if id == IID_MATRIX_TRANSPOSE return 2;
+    if id == IID_MATRIX_COLUMN_MAJOR_LOAD || id == IID_MATRIX_COLUMN_MAJOR_STORE return 3;
+    return 0;
+}
+// write(Value *)
+lml_write_value :: (l: *Lm_Linearizer, v_in: Value_Id) {
+    v := lml_underlying_through_loads(v_in);
+    if is_ptr_type(vtype(v)) {
+        lml_write(l, ifx is_inst(v) && inst_op(v) == .ALLOCA then "stack addr" else "addr");
+        if vname(v).count {
+            append(*l.sb, tconcat(" %", vname(v)));
+            l.line_length += cast(u64) vname(v).count + 2;
+        }
+        return;
+    }
+    tmp: string;
+    if vkind(v) == .C_INT && !is_vector_type(vtype(v)) tmp = ap_to_string_signed(const_ap(v));
+    else if is_const(v) tmp = "constant";
+    else tmp = ifx lml_is_matrix(l, v) then "matrix" else "scalar";
+    lml_write(l, trim(tmp));
+}
+// linearizeExpr
+lml_linearize_expr :: (l: *Lm_Linearizer, expr: Value_Id, indent: u32, parent_reused: bool, parent_shared: bool) {
+    lml_maybe_indent(l, indent);
+    expr_shared := false;
+    if !parent_shared {
+        sh := table_find_pointer(l.shared, expr);
+        for x: sh.* {
+            if x == l.leaf continue;
+            dl := get_metadata(x, MDK_DBG);
+            if dl == NONE fatal("lower-matrix-intrinsics: a shared remark expression without a debug location (LLVM dereferences the null DebugLoc)");
+            lml_write(l, tprint("shared with remark at line % column % (", diloc_line(dl), diloc_col(dl)));
+        }
+        expr_shared = sh.count > 1;
+    }
+    reused := lm_set_contains(l.reused, expr);
+    if !reused array_add(*l.reused, expr);
+    if reused && !parent_reused lml_write(l, "(reused) ");
+    ops: [..] Value_Id; ops.allocator = temp;
+    if inst_op(expr) == .CALL {
+        lml_write_fn_name(l, expr);
+        na := cast(s64) call_num_args(expr) - lml_num_shape_args(expr);
+        for k: 0..na - 1 array_add(*ops, call_arg(expr, cast(u32) k));
+    } else if inst_op(expr) == .BITCAST {
+        lml_write(l, "matrix");
+        return;
+    } else {
+        for lm_operand_values(expr) array_add(*ops, it);
+        lml_write(l, opcode_name(inst_op(expr)));
+    }
+    lml_write(l, "(");
+    num_ops_to_break := ifx call_iid(expr) == IID_MATRIX_COLUMN_MAJOR_LOAD then 2 else 1;
+    for o: ops {
+        if ops.count > num_ops_to_break lml_line_break(l);
+        lml_maybe_indent(l, indent + 1);
+        if lml_is_matrix(l, o) lml_linearize_expr(l, o, indent + 1, reused, expr_shared);
+        else lml_write_value(l, o);
+        if o != ops[ops.count - 1] lml_write(l, ", ");
+    }
+    lml_write(l, ")");
+}
+
+// RemarkGenerator::emitRemarks
+lm_emit_remarks :: (s: *Lm) {
+    if !remarks_any_enabled("lower-matrix-intrinsics") return;   // ORE.allowExtraAnalysis(DEBUG_TYPE)
+    // Subprog2Exprs (a MapVector keyed by DISubprogram, nullptr without a function subprogram)
+    sp_keys: [..] Md_Id; sp_keys.allocator = temp;
+    sp_exprs: [..] [..] Value_Id; sp_exprs.allocator = temp;
+    add :: (keys: *[..] Md_Id, lists: *[..] [..] Value_Id, sp: Md_Id, v: Value_Id) {
+        for keys.* if it == sp { array_add(*lists.*[it_index], v); return; }
+        array_add(keys, sp);
+        l: [..] Value_Id; l.allocator = temp; array_add(*l, v);
+        array_add(lists, l);
+    }
+    has_sp := get_metadata(s.f, 0) != NONE;
+    for v: s.i2m_order {
+        if has_sp {
+            ctx := get_metadata(v, MDK_DBG);
+            while ctx != NONE {
+                add(*sp_keys, *sp_exprs, di_local_scope_subprogram(diloc_scope(ctx)), v);
+                ctx = diloc_inlined_at(ctx);
+            }
+        } else add(*sp_keys, *sp_exprs, NONE, v);
+    }
+    for sp, ki: sp_keys {
+        exprs: [..] Value_Id; exprs.allocator = temp;   // SmallSetVector
+        for sp_exprs[ki] if !lm_set_contains(exprs, it) array_add(*exprs, it);
+        // getExpressionLeaves
+        leaves: [..] Value_Id; leaves.allocator = temp;
+        for e: exprs {
+            is_leaf := type_kind(vtype(e)) == .VOID;
+            if !is_leaf {
+                any := false;
+                u := ir.v_first_use[e];
+                while u != NONE { if lm_set_contains(exprs, ir.u_user[u]) { any = true; break; } u = ir.u_next[u]; }
+                is_leaf = !any;
+            }
+            if is_leaf array_add(*leaves, e);
+        }
+        shared: Lm_Shared; shared.allocator = temp;
+        for leaf: leaves lm_collect_shared_info(leaf, leaf, exprs, *shared);
+        for leaf: leaves {
+            loc := get_metadata(leaf, MDK_DBG);
+            ctx := loc;
+            while ctx != NONE {
+                if di_local_scope_subprogram(diloc_scope(ctx)) == sp { loc = ctx; break; }
+                ctx = diloc_inlined_at(ctx);
+            }
+            reused: [..] Value_Id; reused.allocator = temp;
+            counts, shared_counts := lm_sum_op_infos(s, leaf, *reused, exprs, *shared);
+            if !remarks_passed_enabled("lower-matrix-intrinsics") continue;
+            r := rem_at_loc(.PASSED, "lower-matrix-intrinsics", "matrix-lowered", loc, inst_block(leaf));
+            rem_add(*r, tprint("Lowered with % stores, % loads, % compute ops, % exposed transposes", counts.stores, counts.loads, counts.compute, counts.exposed_transposes));
+            if shared_counts.stores > 0 || shared_counts.loads > 0 || shared_counts.compute > 0
+                rem_add(*r, tprint(",\nadditionally % stores, % loads, % compute ops are shared with other expressions", shared_counts.stores, shared_counts.loads, shared_counts.compute));
+            lin: Lm_Linearizer;
+            lin.s = s; lin.sb.allocator = temp; lin.shared = *shared; lin.exprs = exprs; lin.leaf = leaf; lin.reused.allocator = temp;
+            lml_linearize_expr(*lin, leaf, 0, false, false);
+            rem_add(*r, "\n");
+            rem_add(*r, builder_to_string(*lin.sb,, temp));
+            rem_emit(*r);
+        }
+    }
 }

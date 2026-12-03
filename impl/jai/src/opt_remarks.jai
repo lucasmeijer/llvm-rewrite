@@ -431,7 +431,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"wholeprogramdevirt", .["wholeprogramdevirt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"iroutliner", .["iroutliner"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"jump-table-to-switch", .["jump-table-to-switch"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"lower-matrix-intrinsics", .["lower-matrix-intrinsics"], 0, .[]},
+    .{"lower-matrix-intrinsics", .["lower-matrix-intrinsics"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lower-allow-check", .["lower-allow-check"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"annotation-remarks", .["annotation-remarks"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"objc-arc", .["objc-arc-opts"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},

@@ -330,7 +330,7 @@ lib/Transforms/Instrumentation/PGOCtxProfLowering.cpp 0.95  # all but remarks
 lib/Analysis/MemoryProfileInfo.cpp 0.85  # audit 2026-12: no remarks / hinted-size messages (heuristic 0.90)
 lib/Transforms/IPO/SampleContextTracker.cpp 0.95  # all but dumps / createContextLessProfileMap
 lib/Analysis/ReplayInlineAdvisor.cpp 0.9  # no original advisor, no remarks
-lib/Transforms/Scalar/LowerMatrixIntrinsics.cpp 0.82  # all but the remarks (RemarkGenerator, ExprLinearizer, OpInfoTy counters)
+lib/Transforms/Scalar/LowerMatrixIntrinsics.cpp 0.9  # incl. the remarks (RemarkGenerator, ExprLinearizer, OpInfo counters)
 # registry gaps (jai_registry_gap, 2026-11)
 lib/Analysis/DominanceFrontier.cpp 0.9  # print<domfrontier>: the std::map<BasicBlock *> print order fails loudly
 lib/Analysis/InstCount.cpp 0.3  # instcount: statistics only, -stats is not accepted
