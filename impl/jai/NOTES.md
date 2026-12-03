@@ -276,6 +276,16 @@ What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mism
   module's LastUnique) before takeName; a later colliding global name (switch tables) gets the next suffix.
 - SimplifyCFG's hoistLockstepIdenticalDbgVariableRecords compares DIArgLists: LLVM re-uniques a DIArgList whose
   argument is RAUW'd, so lists with the same arguments are one list; ours compares elementwise now.
+- The same re-uniquing decides findDbgUsers' order: when a RAUW makes a record's DIArgList equal to another list in
+  the function, the record now moves to that list (`equal_arg_list_in_fn`, dbg_records.jai) instead of re-tracking
+  its own; our DIArgLists are still not uniqued in general (a design debt: lists are compared by value where it
+  matters).
+- InstCombiner::ComputeNumSignBits(Op, CxtI, Depth) passes Depth into llvm::ComputeNumSignBits' UseInstrInfo
+  parameter: depth-0 calls ignore nsw/nuw/exact/!range, SimplifyDemandedBits' `Depth + 1` calls use them but restart
+  at depth 0 (`ic_num_sign_bits`; ComputeMaxSignificantBits had the same quirk ported already).
+- TTI getInstructionCost of a ConstantExpr (SimplifyCFG speculation of a phi's constant) went through the
+  instruction path and read the instruction table; `tti_constant_expr_cost` now (GEP, add/sub/xor, casts; others
+  fail loudly).
 
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
 3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), `x86 TTI: getValueType of type kind

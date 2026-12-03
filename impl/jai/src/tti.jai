@@ -845,12 +845,31 @@ inst_access_type :: (u: Value_Id) -> Type_Id {
 
 // TargetTransformInfo::getInstructionCost(U, CostKind) (operands = U's operands)
 tti_instruction_cost :: (t: *Tti, u: Value_Id, kind: s64) -> Cost {
-    // at least 3 entries: callers pass constant expressions too, whose operands the cases below read like op(u, k)
     n := nops(u);
-    if !is_inst(u) n = max(n, 3);
     ops := NewArray(n, Value_Id,, allocator = temp);
     for k: 0..cast(s64) n - 1 ops[k] = op(u, cast(u32) k);
+    if vkind(u) == .C_EXPR return tti_constant_expr_cost(t, u, ops, kind);
     return tti_instruction_cost_ops(t, u, ops, kind);
+}
+// getInstructionCost(U, ...) for a ConstantExpr U (SimplifyCFG's computeSpeculationCost of a phi's incoming
+// constant): the Operator cases with I = dyn_cast<Instruction>(U) = null (no access type for a GEP, no cast context,
+// no context instruction). Found by scripts/fuzz: the instruction path read a constant expression's fields from the
+// instruction table (and past the end of the operand pool).
+tti_constant_expr_cost :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64) -> Cost {
+    e := cexpr(u);
+    opc := e.op;
+    ty := vtype(u);
+    if opc == {
+        case .GEP;
+            return tti_gep_cost(t, e.ty2, uops[0], array_view(uops, 1, uops.count - 1), NONE, kind);
+        case .ADD; #through; case .SUB; #through; case .XOR;
+            return tti_arith_cost(t, opc, ty, kind, tti_operand_info(uops[0]), tti_operand_info(uops[1]), uops, NONE);
+        case .INTTOPTR; #through; case .PTRTOADDR; #through; case .PTRTOINT; #through; case .TRUNC; #through;
+        case .BITCAST; #through; case .ADDRSPACECAST;
+            return tti_cast_cost(t, opc, ty, vtype(uops[0]), CCH_NONE, kind, NONE);
+    }
+    fatal("TTI: the cost of a '%' constant expression is not ported yet", opcode_name(opc));
+    return 0;
 }
 // TargetTransformInfo::getInstructionCost(U, Operands, CostKind): `ops` replaces U's operands where LLVM reads
 // Operands (GEP, arithmetic, casts, stores, select, compares, insert/extractelement)
