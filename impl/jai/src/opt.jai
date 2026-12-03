@@ -121,6 +121,7 @@
 #load "pass_gcov.jai";
 #load "pass_instrumentor.jai";
 #load "pass_memprof_ccd.jai";
+#load "itanium_canonicalizer.jai";
 #load "instrumentor_runtime_helper.jai";
 #load "json.jai";
 #load "llvm_regex.jai";

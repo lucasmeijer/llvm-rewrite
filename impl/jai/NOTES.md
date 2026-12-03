@@ -2057,7 +2057,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   (-sample-profile-inline-replay*, `spl_replay`): 89/91 opt. Differential check of every LLVM SampleProfile RUN line
   that does not need lit substitutions: 128/132 identical, 4 loud. Sweeps `sample-profile` with a CS profile and
   `thinlto-pre-link<O2>` SampleUse with csspgo-import-list.prof: 0 differs. Not ported (loud):
-  the Itanium remapper (needs ItaniumManglingCanonicalizer), SampleUse in the
+  SampleUse in the
   O0 and full-LTO pipelines, print-profile-summary, remarks.
   - Address-order policy: the SymbolMap is built from the value symbol table (a StringMap, hash order); when a
     function's stripped name (`getCanonicalFnName(F)` with no suffix-elision attribute strips at the first '.')
@@ -2193,6 +2193,13 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   Argument shadow loads are inserted before the entry's first instruction each time (so they appear in reverse).
 - Perf (x64 build): sqlite3 with -dfsan-track-origins=1 takes 4.2 s (LLVM 0.8 s; parse+print alone 1.1 s); the
   DT recalculation after every conditional origin store is linear per store. No @perf benchmark times dfsan.
+- **itanium_canonicalizer.jai** (/root/jai_instr_rest_r): ItaniumManglingCanonicalizer + SymbolRemappingReader +
+  SampleProfileReaderItaniumRemapper for -sample-profile-remapping-file (remap.ll, remap-2.ll, remap-unmatched.ll
+  pass). The demangler calls `dm_finish` on every finished row; with `p.canon` set that is the FoldingSet uniquing
+  with remappings (`ic_make`), so a remapped node changes what the parser sees, as in LLVM. Checked against all
+  cases of llvm/unittests/ProfileData/ItaniumManglingCanonicalizerTest.cpp (canonicalize, lookup, forward template
+  references, invalid manglings, bad equivalence order) with a throwaway driver: all as LLVM expects. Loud: two
+  profile names with the same key (LLVM keeps the first in hash order), ext-binary partial reads with a remapper.
 - **demangle.jai** (/root/jai_instr_rest_r): a port of ItaniumDemangle.h (AST rows `Dmn` tagged with the C++ node
   class; printLeft / printRight / hasRHSComponent / hasArray / hasFunction / getSyntaxNode as switches; the parser
   with substitutions, template parameter scopes, forward template references, lambdas, expressions and requires

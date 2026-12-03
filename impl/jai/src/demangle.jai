@@ -78,6 +78,7 @@ Dmp :: struct {
     parsing_lambda_params_at_level: s64 = -1;
     num_synthetic: [3] u32;
     unsupported: string;            // set when the name needs an unported part of the grammar
+    canon: *Ic_Canon;               // the canonicalizing allocator of ItaniumManglingCanonicalizer, if any
 }
 
 Dmo :: struct {   // OutputBuffer
@@ -193,24 +194,35 @@ dm_make :: (p: *Dmp, k: Dmk) -> s32 {
     return cast(s32) (p.nodes.count - 1);
 }
 dm_nd :: inline (p: *Dmp, n: s32) -> *Dmn { return *p.nodes[n]; }
-dm_name_node :: (p: *Dmp, name: string) -> s32 { n := dm_make(p, .NAME); p.nodes[n].s1 = name; return n; }
-dm_node1 :: (p: *Dmp, k: Dmk, a: s32, s1 := "") -> s32 { n := dm_make(p, k); p.nodes[n].a = a; p.nodes[n].s1 = s1; return n; }
-dm_node2 :: (p: *Dmp, k: Dmk, a: s32, b: s32) -> s32 { n := dm_make(p, k); p.nodes[n].a = a; p.nodes[n].b = b; return n; }
+dm_name_node :: (p: *Dmp, name: string) -> s32 { n := dm_make(p, .NAME); p.nodes[n].s1 = name; return dm_finish(p, n); }
+// unfinished rows (the caller sets more fields, then calls dm_finish)
+dm_raw1 :: (p: *Dmp, k: Dmk, a: s32, s1 := "") -> s32 { n := dm_make(p, k); p.nodes[n].a = a; p.nodes[n].s1 = s1; return n; }
+dm_raw2 :: (p: *Dmp, k: Dmk, a: s32, b: s32) -> s32 { n := dm_make(p, k); p.nodes[n].a = a; p.nodes[n].b = b; return n; }
+dm_node1 :: (p: *Dmp, k: Dmk, a: s32, s1 := "") -> s32 { return dm_finish(p, dm_raw1(p, k, a, s1)); }
+dm_node2 :: (p: *Dmp, k: Dmk, a: s32, b: s32) -> s32 { return dm_finish(p, dm_raw2(p, k, a, b)); }
+
+// AbstractManglingParser::make: with a canonicalizer (itanium_canonicalizer.jai), the finished row is uniqued
+// (FoldingNodeAllocator / CanonicalizerAllocator::makeNodeSimple); otherwise it is kept as is
+dm_finish :: (p: *Dmp, n: s32) -> s32 {
+    if !p.canon return n;
+    return ic_make(p.canon, p, n);
+}
 dm_copy_caches :: (p: *Dmp, n: s32, from: s32) { p.nodes[n].rhs = p.nodes[from].rhs; p.nodes[n].arr = p.nodes[from].arr; p.nodes[n].fun = p.nodes[from].fun; }
 
 dm_pop_trailing :: (p: *Dmp, from: s64) -> [] s32 {
-    r := NewArray(p.names.count - from, s32,, temp);
+    // a canonicalizer keeps its nodes across parses: their arrays must outlive the temporary storage
+    r := ifx p.canon then NewArray(p.names.count - from, s32) else NewArray(p.names.count - from, s32,, temp);
     for k: from..p.names.count - 1 r[k - from] = p.names[k];
     p.names.count = from;
     return r;
 }
 
-dm_qual_type :: (p: *Dmp, child: s32, q: u8) -> s32 { n := dm_make(p, .QUAL); p.nodes[n].a = child; p.nodes[n].quals = q; dm_copy_caches(p, n, child); return n; }
-dm_abi_tag :: (p: *Dmp, base: s32, tag: string) -> s32 { n := dm_node1(p, .ABI_TAG, base, tag); dm_copy_caches(p, n, base); return n; }
-dm_pointer :: (p: *Dmp, pointee: s32) -> s32 { n := dm_node1(p, .POINTER, pointee); p.nodes[n].rhs = p.nodes[pointee].rhs; return n; }
-dm_reference :: (p: *Dmp, pointee: s32, rvalue: bool) -> s32 { n := dm_node1(p, .REFERENCE, pointee); p.nodes[n].flag = rvalue; p.nodes[n].rhs = p.nodes[pointee].rhs; return n; }
-dm_ptr_to_member :: (p: *Dmp, cls: s32, mem: s32) -> s32 { n := dm_node2(p, .PTR_TO_MEMBER, cls, mem); p.nodes[n].rhs = p.nodes[mem].rhs; return n; }
-dm_array_type :: (p: *Dmp, base: s32, dim: s32) -> s32 { n := dm_node2(p, .ARRAY, base, dim); p.nodes[n].rhs = DM_YES; p.nodes[n].arr = DM_YES; return n; }
+dm_qual_type :: (p: *Dmp, child: s32, q: u8) -> s32 { n := dm_make(p, .QUAL); p.nodes[n].a = child; p.nodes[n].quals = q; dm_copy_caches(p, n, child); return dm_finish(p, n); }
+dm_abi_tag :: (p: *Dmp, base: s32, tag: string) -> s32 { n := dm_raw1(p, .ABI_TAG, base, tag); dm_copy_caches(p, n, base); return dm_finish(p, n); }
+dm_pointer :: (p: *Dmp, pointee: s32) -> s32 { n := dm_raw1(p, .POINTER, pointee); p.nodes[n].rhs = p.nodes[pointee].rhs; return dm_finish(p, n); }
+dm_reference :: (p: *Dmp, pointee: s32, rvalue: bool) -> s32 { n := dm_raw1(p, .REFERENCE, pointee); p.nodes[n].flag = rvalue; p.nodes[n].rhs = p.nodes[pointee].rhs; return dm_finish(p, n); }
+dm_ptr_to_member :: (p: *Dmp, cls: s32, mem: s32) -> s32 { n := dm_raw2(p, .PTR_TO_MEMBER, cls, mem); p.nodes[n].rhs = p.nodes[mem].rhs; return dm_finish(p, n); }
+dm_array_type :: (p: *Dmp, base: s32, dim: s32) -> s32 { n := dm_raw2(p, .ARRAY, base, dim); p.nodes[n].rhs = DM_YES; p.nodes[n].arr = DM_YES; return dm_finish(p, n); }
 dm_param_pack :: (p: *Dmp, data: [] s32) -> s32 {
     n := dm_make(p, .PARAM_PACK);
     p.nodes[n].list1 = data;
@@ -224,7 +236,7 @@ dm_param_pack :: (p: *Dmp, data: [] s32) -> s32 {
     p.nodes[n].arr = ifx all_no(p, data, 0) then DM_NO else DM_UNKNOWN;
     p.nodes[n].fun = ifx all_no(p, data, 1) then DM_NO else DM_UNKNOWN;
     p.nodes[n].rhs = ifx all_no(p, data, 2) then DM_NO else DM_UNKNOWN;
-    return n;
+    return dm_finish(p, n);
 }
 
 // Node::getBaseName
@@ -889,6 +901,8 @@ dm_parse_encoding :: (p: *Dmp, parse_params: bool) -> s32 {
         }
         attrs = dm_make(p, .ENABLE_IF);
         p.nodes[attrs].list1 = dm_pop_trailing(p, before);
+        attrs = dm_finish(p, attrs);
+        if attrs == DM_NONE return DM_NONE;
     }
     ret := DM_NONE;
     if !st.ctor_dtor_conversion && st.ends_with_template_args {
@@ -916,7 +930,7 @@ dm_parse_encoding :: (p: *Dmp, parse_params: bool) -> s32 {
     nd := *p.nodes[n];
     nd.a = ret; nd.b = name; nd.list1 = params; nd.c = attrs; nd.d = requires; nd.quals = st.cv; nd.refq = st.ref;
     nd.rhs = DM_YES; nd.fun = DM_YES;
-    return n;
+    return dm_finish(p, n);
 }
 
 dm_parse_call_offset :: (p: *Dmp) -> bool {
@@ -1023,7 +1037,9 @@ dm_parse_local_name :: (p: *Dmp, st: *Dm_Name_State) -> s32 {
     if enc == DM_NONE || !dm_consume_if(p, #char "E") return DM_NONE;
     if dm_consume_if(p, #char "s") {
         dm_parse_discriminator(p);
-        return dm_node2(p, .LOCAL, enc, dm_name_node(p, "string literal"));
+        lit := dm_name_node(p, "string literal");
+        if lit == DM_NONE return DM_NONE;
+        return dm_node2(p, .LOCAL, enc, lit);
     }
     saved := dm_save_tparams(p);
     defer dm_restore_tparams(p, saved);
@@ -1042,7 +1058,10 @@ dm_parse_local_name :: (p: *Dmp, st: *Dm_Name_State) -> s32 {
 
 dm_parse_unscoped_name :: (p: *Dmp, st: *Dm_Name_State, is_subst: *bool) -> s32 {
     std := DM_NONE;
-    if dm_consume_str(p, "St") std = dm_name_node(p, "std");
+    if dm_consume_str(p, "St") {
+        std = dm_name_node(p, "std");
+        if std == DM_NONE return DM_NONE;
+    }
     res := DM_NONE;
     module := DM_NONE;
     if dm_look(p) == #char "S" {
@@ -1078,6 +1097,7 @@ dm_parse_unqualified_name :: (p: *Dmp, st: *Dm_Name_State, scope_in: s32, module
         }
         result = dm_make(p, .STRUCTURED_BINDING);
         p.nodes[result].list1 = dm_pop_trailing(p, begin);
+        result = dm_finish(p, result);
     } else if c == #char "C" || c == #char "D" {
         if scope == DM_NONE || module != DM_NONE return DM_NONE;
         result = dm_parse_ctor_dtor_name(p, *scope, st);
@@ -1096,8 +1116,10 @@ dm_parse_module_name_opt :: (p: *Dmp, module: *s32) -> bool {
         is_partition := dm_consume_if(p, #char "P");
         sub := dm_parse_source_name(p);
         if sub == DM_NONE return true;
-        m := dm_node2(p, .MODULE_NAME, module.*, sub);
+        m := dm_raw2(p, .MODULE_NAME, module.*, sub);
         p.nodes[m].flag = is_partition;
+        m = dm_finish(p, m);
+        if m == DM_NONE return true;
         module.* = m;
         array_add(*p.subs, m);
     }
@@ -1110,7 +1132,7 @@ dm_parse_unnamed_type_name :: (p: *Dmp, st: *Dm_Name_State) -> s32 {
         count := dm_parse_number(p);
         if !dm_consume_if(p, #char "_") return DM_NONE;
         n := dm_make(p, .UNNAMED_TYPE); p.nodes[n].s1 = count;
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "Ul") {
         saved_level := p.parsing_lambda_params_at_level;
@@ -1156,7 +1178,7 @@ dm_parse_unnamed_type_name :: (p: *Dmp, st: *Dm_Name_State) -> s32 {
         n := dm_make(p, .CLOSURE_TYPE);
         p.nodes[n].list1 = temp_params; p.nodes[n].list2 = params; p.nodes[n].s1 = count;
         p.nodes[n].c = requires1; p.nodes[n].d = requires2;
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "Ub") {
         dm_parse_number(p);
@@ -1260,6 +1282,8 @@ dm_parse_ctor_dtor_name :: (p: *Dmp, so_far: *s32, st: *Dm_Name_State) -> s32 {
     if p.nodes[so_far.*].kind == .SPECIAL_SUB {
         e := dm_make(p, .EXPANDED_SPECIAL_SUB);
         p.nodes[e].num = p.nodes[so_far.*].num;
+        e = dm_finish(p, e);
+        if e == DM_NONE return DM_NONE;
         so_far.* = e;
     }
     if dm_consume_if(p, #char "C") {
@@ -1269,18 +1293,18 @@ dm_parse_ctor_dtor_name :: (p: *Dmp, so_far: *s32, st: *Dm_Name_State) -> s32 {
         p.p += 1;
         if st st.ctor_dtor_conversion = true;
         if inherited && dm_parse_name(p, st) == DM_NONE return DM_NONE;
-        n := dm_node1(p, .CTOR_DTOR, so_far.*);
+        n := dm_raw1(p, .CTOR_DTOR, so_far.*);
         p.nodes[n].num = c - #char "0";
-        return n;
+        return dm_finish(p, n);
     }
     c1 := dm_look(p, 1);
     if dm_look(p) == #char "D" && (c1 == #char "0" || c1 == #char "1" || c1 == #char "2" || c1 == #char "4" || c1 == #char "5") {
         p.p += 2;
         if st st.ctor_dtor_conversion = true;
-        n := dm_node1(p, .CTOR_DTOR, so_far.*);
+        n := dm_raw1(p, .CTOR_DTOR, so_far.*);
         p.nodes[n].flag = true;
         p.nodes[n].num = c1 - #char "0";
-        return n;
+        return dm_finish(p, n);
     }
     return DM_NONE;
 }
@@ -1379,11 +1403,15 @@ dm_parse_cv_qualifiers :: (p: *Dmp) -> u8 {
 dm_parse_function_type :: (p: *Dmp) -> s32 {
     cv := dm_parse_cv_qualifiers(p);
     exc := DM_NONE;
-    if dm_consume_str(p, "Do") exc = dm_name_node(p, "noexcept");
+    if dm_consume_str(p, "Do") {
+        exc = dm_name_node(p, "noexcept");
+        if exc == DM_NONE return DM_NONE;
+    }
     else if dm_consume_str(p, "DO") {
         e := dm_parse_expr(p);
         if e == DM_NONE || !dm_consume_if(p, #char "E") return DM_NONE;
         exc = dm_node1(p, .NOEXCEPT_SPEC, e);
+        if exc == DM_NONE return DM_NONE;
     }
     else if dm_consume_str(p, "Dw") {
         begin := p.names.count;
@@ -1394,6 +1422,8 @@ dm_parse_function_type :: (p: *Dmp) -> s32 {
         }
         exc = dm_make(p, .DYN_EXC_SPEC);
         p.nodes[exc].list1 = dm_pop_trailing(p, begin);
+        exc = dm_finish(p, exc);
+        if exc == DM_NONE return DM_NONE;
     }
     dm_consume_str(p, "Dx");
     if !dm_consume_if(p, #char "F") return DM_NONE;
@@ -1415,7 +1445,7 @@ dm_parse_function_type :: (p: *Dmp) -> s32 {
     nd := *p.nodes[n];
     nd.a = ret; nd.list1 = dm_pop_trailing(p, begin); nd.quals = cv; nd.refq = ref; nd.b = exc;
     nd.rhs = DM_YES; nd.fun = DM_YES;
-    return n;
+    return dm_finish(p, n);
 }
 
 dm_parse_vector_type :: (p: *Dmp) -> s32 {
@@ -1423,6 +1453,7 @@ dm_parse_vector_type :: (p: *Dmp) -> s32 {
     c := dm_look(p);
     if c >= #char "1" && c <= #char "9" {
         dim := dm_name_node(p, dm_parse_number(p));
+        if dim == DM_NONE return DM_NONE;
         if !dm_consume_if(p, #char "_") return DM_NONE;
         if dm_consume_if(p, #char "p") return dm_node1(p, .PIXEL_VECTOR, dim);
         elem := dm_parse_type(p);
@@ -1447,6 +1478,7 @@ dm_parse_array_type :: (p: *Dmp) -> s32 {
     dim := DM_NONE;
     if dm_is_digit(dm_look(p)) {
         dim = dm_name_node(p, dm_parse_number(p));
+        if dim == DM_NONE return DM_NONE;
         if !dm_consume_if(p, #char "_") return DM_NONE;
     } else if !dm_consume_if(p, #char "_") {
         dim = dm_parse_expr(p);
@@ -1500,9 +1532,9 @@ dm_parse_qualified_type :: (p: *Dmp) -> s32 {
         }
         child := dm_parse_qualified_type(p);
         if child == DM_NONE return DM_NONE;
-        n := dm_node2(p, .VENDOR_EXT_QUAL, child, ta);
+        n := dm_raw2(p, .VENDOR_EXT_QUAL, child, ta);
         p.nodes[n].s1 = qual;
-        return n;
+        return dm_finish(p, n);
     }
     q := dm_parse_cv_qualifiers(p);
     ty := dm_parse_type(p);
@@ -1563,6 +1595,7 @@ dm_parse_type :: (p: *Dmp) -> s32 {
             p.p += 2;
             if dm_consume_str(p, "16b") return dm_name_node(p, "std::bfloat16_t");
             dim := dm_name_node(p, dm_parse_number(p));
+            if dim == DM_NONE return DM_NONE;
             if !dm_consume_if(p, #char "_") return DM_NONE;
             return dm_node1(p, .BINARY_FP, dim);
           case #char "A"; #through;
@@ -1589,8 +1622,9 @@ dm_parse_type :: (p: *Dmp) -> s32 {
             size := ifx dm_is_digit(dm_look(p)) then dm_name_node(p, dm_parse_number(p)) else dm_parse_expr(p);
             if size == DM_NONE return DM_NONE;
             if !dm_consume_if(p, #char "_") return DM_NONE;
-            result = dm_node1(p, .BITINT, size);
+            result = dm_raw1(p, .BITINT, size);
             p.nodes[result].flag = signed;
+            result = dm_finish(p, result);
           case #char "k"; #through;
           case #char "K";
             kind := ifx c1 == #char "k" then " auto" else " decltype(auto)";
@@ -1676,7 +1710,7 @@ dm_parse_integer_literal :: (p: *Dmp, lit: string) -> s32 {
     tmp := dm_parse_number(p, true);
     if tmp.count && dm_consume_if(p, #char "E") {
         n := dm_make(p, .INTEGER_LITERAL); p.nodes[n].s1 = lit; p.nodes[n].s2 = tmp;
-        return n;
+        return dm_finish(p, n);
     }
     return DM_NONE;
 }
@@ -1687,8 +1721,8 @@ dm_parse_expr_primary :: (p: *Dmp) -> s32 {
     if c == {
       case #char "w"; p.p += 1; return dm_parse_integer_literal(p, "wchar_t");
       case #char "b";
-        if dm_consume_str(p, "b0E") { n := dm_make(p, .BOOL_EXPR); return n; }
-        if dm_consume_str(p, "b1E") { n := dm_make(p, .BOOL_EXPR); p.nodes[n].flag = true; return n; }
+        if dm_consume_str(p, "b0E") { n := dm_make(p, .BOOL_EXPR); return dm_finish(p, n); }
+        if dm_consume_str(p, "b1E") { n := dm_make(p, .BOOL_EXPR); p.nodes[n].flag = true; return dm_finish(p, n); }
         return DM_NONE;
       case #char "c"; p.p += 1; return dm_parse_integer_literal(p, "char");
       case #char "a"; p.p += 1; return dm_parse_integer_literal(p, "signed char");
@@ -1769,6 +1803,8 @@ dm_parse_substitution :: (p: *Dmp) -> s32 {
         p.p += 1;
         ss := dm_make(p, .SPECIAL_SUB);
         p.nodes[ss].num = kind;
+        ss = dm_finish(p, ss);
+        if ss == DM_NONE return DM_NONE;
         with_tags := dm_parse_abi_tags(p, ss);
         if with_tags != ss {
             if with_tags == DM_NONE return DM_NONE;
@@ -1808,6 +1844,7 @@ dm_parse_template_param :: (p: *Dmp) -> s32 {
         n := dm_make(p, .FWD_TEMPLATE_REF);
         p.nodes[n].num = index;
         p.nodes[n].rhs = DM_UNKNOWN; p.nodes[n].arr = DM_UNKNOWN; p.nodes[n].fun = DM_UNKNOWN;
+        n = dm_finish(p, n);
         array_add(*p.fwd_refs, n);
         return n;
     }
@@ -1836,13 +1873,15 @@ dm_parse_template_param_decl :: (p: *Dmp, list: s32) -> s32 {
         p.num_synthetic[kind] += 1;
         n := dm_make(p, .SYNTH_TPARAM);
         p.nodes[n].num = kind; p.nodes[n].b = cast(s32) index;
+        n = dm_finish(p, n);
+        if n == DM_NONE return DM_NONE;
         if list >= 0 array_add(*p.lists[list], n);
         return n;
     }
     if dm_consume_str(p, "Ty") {
         name := invent(p, 0, list);
-        n := dm_node1(p, .TYPE_TPARAM_DECL, name); p.nodes[n].rhs = DM_YES;
-        return n;
+        n := dm_raw1(p, .TYPE_TPARAM_DECL, name); p.nodes[n].rhs = DM_YES;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "Tk") {
         saved := p.incomplete_tparam_tracking; p.incomplete_tparam_tracking = true;
@@ -1850,15 +1889,15 @@ dm_parse_template_param_decl :: (p: *Dmp, list: s32) -> s32 {
         p.incomplete_tparam_tracking = saved;
         if constraint == DM_NONE return DM_NONE;
         name := invent(p, 0, list);
-        n := dm_node2(p, .CONSTRAINED_TPARAM_DECL, constraint, name); p.nodes[n].rhs = DM_YES;
-        return n;
+        n := dm_raw2(p, .CONSTRAINED_TPARAM_DECL, constraint, name); p.nodes[n].rhs = DM_YES;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "Tn") {
         name := invent(p, 1, list);
         ty := dm_parse_type(p);
         if ty == DM_NONE return DM_NONE;
-        n := dm_node2(p, .NONTYPE_TPARAM_DECL, name, ty); p.nodes[n].rhs = DM_YES;
-        return n;
+        n := dm_raw2(p, .NONTYPE_TPARAM_DECL, name, ty); p.nodes[n].rhs = DM_YES;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "Tt") {
         name := invent(p, 2, list);
@@ -1880,17 +1919,17 @@ dm_parse_template_param_decl :: (p: *Dmp, list: s32) -> s32 {
                 break;
             }
         }
-        n := dm_node1(p, .TEMPLATE_TPARAM_DECL, name);
+        n := dm_raw1(p, .TEMPLATE_TPARAM_DECL, name);
         p.nodes[n].c = requires;
         p.nodes[n].list1 = dm_pop_trailing(p, begin);
         p.nodes[n].rhs = DM_YES;
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "Tp") {
         q := dm_parse_template_param_decl(p, list);
         if q == DM_NONE return DM_NONE;
-        n := dm_node1(p, .TPARAM_PACK_DECL, q); p.nodes[n].rhs = DM_YES;
-        return n;
+        n := dm_raw1(p, .TPARAM_PACK_DECL, q); p.nodes[n].rhs = DM_YES;
+        return dm_finish(p, n);
     }
     return DM_NONE;
 }
@@ -1913,7 +1952,7 @@ dm_parse_template_arg :: (p: *Dmp) -> s32 {
         }
         n := dm_make(p, .TEMPLATE_ARG_PACK);
         p.nodes[n].list1 = dm_pop_trailing(p, begin);
-        return n;
+        return dm_finish(p, n);
     }
     if c == #char "L" {
         if dm_look(p, 1) == #char "Z" {
@@ -1950,7 +1989,10 @@ dm_parse_template_args :: (p: *Dmp, tag_templates: bool) -> s32 {
         if tag_templates {
             entry := arg;
             if p.nodes[arg].kind == .TPARAM_QUAL_ARG entry = p.nodes[entry].b;
-            if p.nodes[arg].kind == .TEMPLATE_ARG_PACK entry = dm_param_pack(p, p.nodes[entry].list1);
+            if p.nodes[arg].kind == .TEMPLATE_ARG_PACK {
+                entry = dm_param_pack(p, p.nodes[entry].list1);
+                if entry == DM_NONE return DM_NONE;
+            }
             array_add(*p.outer, entry);
         }
         if dm_consume_if(p, #char "Q") {
@@ -1961,15 +2003,18 @@ dm_parse_template_args :: (p: *Dmp, tag_templates: bool) -> s32 {
     }
     n := dm_make(p, .TEMPLATE_ARGS);
     p.nodes[n].list1 = dm_pop_trailing(p, begin);
-    return n;
+    return dm_finish(p, n);
 }
 
 // ---------------------------------------------------------------- expressions
 
-dm_expr_node :: (p: *Dmp, k: Dmk, prec: u8, a: s32 = DM_NONE, b: s32 = DM_NONE, s1 := "") -> s32 {
+dm_expr_raw :: (p: *Dmp, k: Dmk, prec: u8, a: s32 = DM_NONE, b: s32 = DM_NONE, s1 := "") -> s32 {
     n := dm_make(p, k);
     p.nodes[n].a = a; p.nodes[n].b = b; p.nodes[n].s1 = s1; p.nodes[n].prec = prec;
     return n;
+}
+dm_expr_node :: (p: *Dmp, k: Dmk, prec: u8, a: s32 = DM_NONE, b: s32 = DM_NONE, s1 := "") -> s32 {
+    return dm_finish(p, dm_expr_raw(p, k, prec, a, b, s1));
 }
 // OperatorInfo::getSymbol
 dm_op_symbol :: (op: *Dm_Op) -> string {
@@ -2007,7 +2052,7 @@ dm_parse_function_param :: (p: *Dmp) -> s32 {
         num := dm_parse_number(p);
         if !dm_consume_if(p, #char "_") return DM_NONE;
         n := dm_make(p, .FUNCTION_PARAM); p.nodes[n].s1 = num;
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "fL") {
         if dm_parse_number(p).count == 0 return DM_NONE;
@@ -2016,7 +2061,7 @@ dm_parse_function_param :: (p: *Dmp) -> s32 {
         num := dm_parse_number(p);
         if !dm_consume_if(p, #char "_") return DM_NONE;
         n := dm_make(p, .FUNCTION_PARAM); p.nodes[n].s1 = num;
-        return n;
+        return dm_finish(p, n);
     }
     return DM_NONE;
 }
@@ -2135,8 +2180,8 @@ dm_parse_braced_expr :: (p: *Dmp) -> s32 {
             if index == DM_NONE return DM_NONE;
             init := dm_parse_braced_expr(p);
             if init == DM_NONE return DM_NONE;
-            n := dm_node2(p, .BRACED, index, init); p.nodes[n].flag = true;
-            return n;
+            n := dm_raw2(p, .BRACED, index, init); p.nodes[n].flag = true;
+            return dm_finish(p, n);
         }
         if c == #char "X" {
             p.p += 2;
@@ -2146,8 +2191,8 @@ dm_parse_braced_expr :: (p: *Dmp) -> s32 {
             if e == DM_NONE return DM_NONE;
             init := dm_parse_braced_expr(p);
             if init == DM_NONE return DM_NONE;
-            n := dm_node2(p, .BRACED_RANGE, b, e); p.nodes[n].c = init;
-            return n;
+            n := dm_raw2(p, .BRACED_RANGE, b, e); p.nodes[n].c = init;
+            return dm_finish(p, n);
         }
     }
     return dm_parse_expr(p);
@@ -2174,9 +2219,9 @@ dm_parse_fold_expr :: (p: *Dmp) -> s32 {
         if init == DM_NONE return DM_NONE;
     }
     if is_left && init != DM_NONE { t := pack; pack = init; init = t; }
-    n := dm_node2(p, .FOLD, pack, init);
+    n := dm_raw2(p, .FOLD, pack, init);
     p.nodes[n].flag = is_left; p.nodes[n].s1 = dm_op_symbol(op);
-    return n;
+    return dm_finish(p, n);
 }
 
 // parseRequiresExpr
@@ -2203,8 +2248,9 @@ dm_parse_requires_expr :: (p: *Dmp) -> s32 {
                 type_req = dm_parse_name(p, null);
                 if type_req == DM_NONE return DM_NONE;
             }
-            constraint = dm_node2(p, .EXPR_REQ, e, type_req);
+            constraint = dm_raw2(p, .EXPR_REQ, e, type_req);
             p.nodes[constraint].flag = nx;
+            constraint = dm_finish(p, constraint);
         } else if dm_consume_if(p, #char "T") {
             t := dm_parse_type(p);
             if t == DM_NONE return DM_NONE;
@@ -2221,7 +2267,7 @@ dm_parse_requires_expr :: (p: *Dmp) -> s32 {
     n := dm_make(p, .REQUIRES_EXPR);
     p.nodes[n].list1 = params;
     p.nodes[n].list2 = dm_pop_trailing(p, begin);
-    return n;
+    return dm_finish(p, n);
 }
 
 // parseExpr
@@ -2280,16 +2326,16 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
                 if init == DM_NONE return DM_NONE;
                 array_add(*p.names, init);
             }
-            n := dm_expr_node(p, .NEW_EXPR, op.prec, ty);
+            n := dm_expr_raw(p, .NEW_EXPR, op.prec, ty);
             p.nodes[n].list1 = expr_list; p.nodes[n].list2 = dm_pop_trailing(p, inits_begin);
             p.nodes[n].flag = global; p.nodes[n].flag2 = op.flag;
-            return n;
+            return dm_finish(p, n);
           case DM_OP_DEL;
             ex := dm_parse_expr(p);
             if ex == DM_NONE return DM_NONE;
-            n := dm_expr_node(p, .DELETE_EXPR, op.prec, ex);
+            n := dm_expr_raw(p, .DELETE_EXPR, op.prec, ex);
             p.nodes[n].flag = global; p.nodes[n].flag2 = op.flag;
-            return n;
+            return dm_finish(p, n);
           case DM_OP_CALL;
             callee := dm_parse_expr(p);
             if callee == DM_NONE return DM_NONE;
@@ -2299,9 +2345,9 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
                 if e == DM_NONE return DM_NONE;
                 array_add(*p.names, e);
             }
-            n := dm_expr_node(p, .CALL_EXPR, op.prec, callee);
+            n := dm_expr_raw(p, .CALL_EXPR, op.prec, callee);
             p.nodes[n].list1 = dm_pop_trailing(p, begin); p.nodes[n].flag = op.flag;
-            return n;
+            return dm_finish(p, n);
           case DM_OP_CCAST;
             save_t := p.try_to_parse_template_args; p.try_to_parse_template_args = false;
             ty := dm_parse_type(p);
@@ -2317,9 +2363,9 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
             }
             exprs := dm_pop_trailing(p, begin);
             if !is_many && exprs.count != 1 return DM_NONE;
-            n := dm_expr_node(p, .CONVERSION_EXPR, op.prec, ty);
+            n := dm_expr_raw(p, .CONVERSION_EXPR, op.prec, ty);
             p.nodes[n].list1 = exprs;
-            return n;
+            return dm_finish(p, n);
           case DM_OP_CONDITIONAL;
             cond := dm_parse_expr(p);
             if cond == DM_NONE return DM_NONE;
@@ -2327,9 +2373,9 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
             if lhs == DM_NONE return DM_NONE;
             rhs := dm_parse_expr(p);
             if rhs == DM_NONE return DM_NONE;
-            n := dm_expr_node(p, .CONDITIONAL, op.prec, cond, lhs);
+            n := dm_expr_raw(p, .CONDITIONAL, op.prec, cond, lhs);
             p.nodes[n].c = rhs;
-            return n;
+            return dm_finish(p, n);
           case DM_OP_NAMED_CAST;
             ty := dm_parse_type(p);
             if ty == DM_NONE return DM_NONE;
@@ -2361,7 +2407,7 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
         }
         n := dm_make(p, .INIT_LIST);
         p.nodes[n].list1 = dm_pop_trailing(p, begin);
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "mc") {
         ty := dm_parse_type(p);
@@ -2385,12 +2431,16 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
         if e == DM_NONE return DM_NONE;
         offset := dm_parse_number(p, true);
         begin := p.names.count;
-        while dm_consume_if(p, #char "_") array_add(*p.names, dm_name_node(p, dm_parse_number(p)));
+        while dm_consume_if(p, #char "_") {
+            selector := dm_name_node(p, dm_parse_number(p));
+            if selector == DM_NONE return DM_NONE;
+            array_add(*p.names, selector);
+        }
         one_past := dm_consume_if(p, #char "p");
         if !dm_consume_if(p, #char "E") return DM_NONE;
-        n := dm_expr_node(p, .SUBOBJECT, DMP_PRIMARY, ty, e, offset);
+        n := dm_expr_raw(p, .SUBOBJECT, DMP_PRIMARY, ty, e, offset);
         p.nodes[n].list1 = dm_pop_trailing(p, begin); p.nodes[n].flag = one_past;
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "sp") {
         child := dm_parse_expr(p);
@@ -2423,6 +2473,8 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
         }
         pack := dm_make(p, .NODE_ARRAY_NODE);
         p.nodes[pack].list1 = dm_pop_trailing(p, begin);
+        pack = dm_finish(p, pack);
+        if pack == DM_NONE return DM_NONE;
         return dm_expr_node(p, .ENCLOSING, DMP_PRIMARY, pack, s1 = "sizeof... ");
     }
     if dm_consume_str(p, "tl") {
@@ -2434,9 +2486,9 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
             if e == DM_NONE return DM_NONE;
             array_add(*p.names, e);
         }
-        n := dm_node1(p, .INIT_LIST, ty);
+        n := dm_raw1(p, .INIT_LIST, ty);
         p.nodes[n].list1 = dm_pop_trailing(p, begin);
-        return n;
+        return dm_finish(p, n);
     }
     if dm_consume_str(p, "tr") return dm_name_node(p, "throw");
     if dm_consume_str(p, "tw") {
@@ -2464,9 +2516,9 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
                 array_add(*p.names, e);
             }
         }
-        n := dm_expr_node(p, .CALL_EXPR, DMP_POSTFIX, name);
+        n := dm_expr_raw(p, .CALL_EXPR, DMP_POSTFIX, name);
         p.nodes[n].list1 = dm_pop_trailing(p, begin);
-        return n;
+        return dm_finish(p, n);
     }
     return dm_parse_unresolved_name(p, global);
 }

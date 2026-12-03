@@ -78,3 +78,21 @@ llvm/test/Transforms/MemProfContextDisambiguation under ten flag combinations.
   DISubprogram gets the new linkageName (and a uniqued copy of its declaration with it).
 - `-memprof-dump-ccg` and `-memprof-export-to-dot` print heap addresses (`Node 0x...`, dot node ids), so neither
   output can be compared byte for byte.
+
+## Sample profile remapping (-sample-profile-remapping-file)
+
+Verified with impl/jai/src/itanium_canonicalizer.jai on Transforms/SampleProfile/remap*.ll and the cases of
+llvm/unittests/ProfileData/ItaniumManglingCanonicalizerTest.cpp.
+
+- The remapping file has lines `name|type|encoding <mangling> <mangling>` ('#' comments, blank lines skipped); the
+  first error stops reading and the profile fails to load.
+- ItaniumManglingCanonicalizer parses with a FoldingSet allocator: identical nodes are one node, and a node of a
+  registered equivalence is replaced by its partner at the moment it is made, so the parser continues with the
+  partner (e.g. `type Ss NSt7__cxx1112basic_string...E` makes `_ZNSsC1Ev` parse its ctor scope as the template-id,
+  not as an expanded std::string). The equivalence goes from the first to the second fragment only if the first
+  was newly created and not used while parsing the second; `St` alone is accepted as a <name> for `std`.
+- ForwardTemplateReferences (conversion operator templates) are never uniqued: such names never match anything,
+  not even themselves.
+- applyRemapping keys every name in the profiles (function, call targets, inlinees); a profile using MD5 names gets
+  only a warning and no remapping. A name that does not start with 1-4 underscores and `Z` is keyed as a plain
+  NameType, so `encoding 6memcpy 7memmove` can remap C names.

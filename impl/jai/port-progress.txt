@@ -301,7 +301,8 @@ lib/Transforms/IPO/SampleProfile.cpp 0.92  # no remapper, -sample-profile-remove
 lib/Transforms/IPO/SampleProfileMatcher.cpp 0.9  # no Itanium demangling (mangled names fail loudly)
 lib/Transforms/IPO/SampleProfileProbe.cpp 0.8  # no PseudoProbeVerifier (-verify-pseudo-probe, ~20% of the file) (heuristic 0.66)
 lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.9  # no remarks
-lib/ProfileData/SampleProfReader.cpp 0.75  # jai_pgo: text, raw binary, ext-binary, gcc; no Itanium remapper, no CS partial reads, no dump
+lib/ProfileData/SampleProfReader.cpp 0.78  # jai_pgo: text, raw binary, ext-binary, gcc, the Itanium remapper (itanium_canonicalizer.jai; not with ext-binary partial reads); no CS partial reads, no dump
+lib/ProfileData/SymbolRemappingReader.cpp 0.9  # read(); the diagnostic is a fatal error
 lib/ProfileData/SampleProf.cpp 0.5  # jai_pgo: FunctionSamples merge/find/flatten pieces; no SampleContextTrimmer, ProfileSymbolList writing, dumps
 lib/Transforms/Scalar/NaryReassociate.cpp 0.95  # no legacy pass
 lib/Transforms/Scalar/SeparateConstOffsetFromGEP.cpp 0.95  # no legacy pass, no debug printing

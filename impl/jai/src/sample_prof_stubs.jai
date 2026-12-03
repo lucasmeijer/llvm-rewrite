@@ -20,9 +20,6 @@ sp_binary_magic :: (data: string) -> u64 {
     return 0;
 }
 
-sp_remapper_create :: (file: string) { fatal("sample-profile: -sample-profile-remapping-file (SampleProfileReaderItaniumRemapper) is not implemented yet"); }
-sp_remapper_apply :: () {}
-sp_remapper_lookup :: (name: string) -> (bool, string) { return false, ""; }
 
 // SampleContextTracker: sample_context_tracker.jai
 
