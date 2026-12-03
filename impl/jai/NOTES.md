@@ -2850,6 +2850,17 @@ print<stack-lifetime> (LLVM defaults it to <may>; extras_b only registered the p
 - gen_intrinsics.py: EXTRA_DECLS for the intrinsics these passes create (seh.lsda/ehregnode/ehguard, AMX tile
   load/store/zero).
 
+**Sweeps, second round (whole corpus, ~10970 files; 0 differs, 0 bad-ir for every line):**
+`require<profile-summary>,function(select-optimize)` -mtriple=x86_64 (also with -disable-loop-level-heuristics, and
+--with-test-flags over the X86 Transforms tests: only `-code-model=` is unsupported); `typepromotion,verify` for
+x86_64 and i686 (and --with-test-flags); global-merge-func (also -global-merging-skip-no-params=false);
+interleaved-load-combine -mattr=+avx2; x86-lower-amx-type; x86-winehstate for i686- and x86_64-pc-windows-msvc:
+9 loud, all where LLVM reaches llvm_unreachable (a funclet personality other than __CxxFrameHandler3 /
+_except_handler3/4 such as __C_specific_handler or CoreCLR, and landingpads in a function with a funclet
+personality). One loud kind left for select-optimize: `x86 TTI: getValueType of type kind BYTE` (the cost model).
+Registry re-scan after this round: 49 of 443 names LLVM accepts on a trivial x86-64 module are still unknown here,
+all of them in the "Excluded" / "Owned by other agents" lists above.
+
 **Still to port:** nothing of the original list. x86-lower-amx-intrinsics stays a guard (it only acts with
 -enable-x86-scalar-amx, which is not accepted).
 
