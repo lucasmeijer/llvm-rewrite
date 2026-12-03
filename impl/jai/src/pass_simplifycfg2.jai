@@ -152,9 +152,17 @@ should_hoist_common_instructions :: (s: *Scfg, i1: Value_Id, i2: Value_Id) -> bo
 dbgr_identical :: (a: u32, b: u32) -> bool {
     ra := dbgr(a); rb := dbgr(b);
     // ValueAsMetadata is unique per value in LLVM; here two rows can denote the same value after a RAUW
+    // Likewise a DIArgList: LLVM re-uniques it when an argument is RAUW'd (DIArgList::handleChangedOperand), so two
+    // lists whose arguments became the same values are one DIArgList (found by scripts/fuzz: two #dbg_value records
+    // of hoisted identical loads were not hoisted together)
     same_md :: (x: Md_Id, y: Md_Id) -> bool {
         if x == y return true;
         if x == NONE || y == NONE return false;
+        if is_di(x, .ARG_LIST) && is_di(y, .ARG_LIST) {
+            if md_nops(x) != md_nops(y) return false;
+            for k: 0..cast(s64) md_nops(x) - 1 if !same_md(md_op(x, cast(u32) k), md_op(y, cast(u32) k)) return false;
+            return true;
+        }
         return ir.mds[x].kind == .VALUE && ir.mds[y].kind == .VALUE && ir.mds[x].value == ir.mds[y].value;
     }
     return ra.kind == rb.kind && same_md(ra.loc, rb.loc) && ra.var == rb.var && ra.expr == rb.expr &&
