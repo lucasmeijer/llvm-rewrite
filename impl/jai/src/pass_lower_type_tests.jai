@@ -653,7 +653,11 @@ ltt_import_type_test :: (l: *Ltt, ci: Value_Id) {
     tid := ir.v_aux[a];
     // a local unpromoted type (no MDString): Unknown, lowering is delayed
     if ir.mds[tid].kind != .STRING return;
-    til := ltt_import_type_id(l, ir.mds[tid].str);
+    // a local copy: a string argument is passed by reference to the caller's value, and importing appends to
+    // ir.mds (the absolute_symbol tuples), which may move the array (read after free; found with the name
+    // freeing of perf round 3, and before that under MALLOC_PERTURB_)
+    type_id := ir.mds[tid].str;
+    til := ltt_import_type_id(l, type_id);
     lowered := ltt_lower_type_test_call(l, tid, ci, *til);
     if lowered != NONE {
         ipo_rauw(ci, lowered);

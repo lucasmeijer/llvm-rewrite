@@ -1876,6 +1876,10 @@ handle_guaranteed_non_poison_ops :: (i: Value_Id, data: *void, handle: (*void, V
     return false;
 }
 // mustTriggerUB(I, KnownPoison)
+must_trigger_ub :: (i: Value_Id, known_poison: *Vstamp_Set) -> bool {
+    h :: (d: *void, v: Value_Id) -> bool { return vset_has(cast(*Vstamp_Set) d, v); }
+    return handle_guaranteed_non_poison_ops(i, known_poison, h);
+}
 must_trigger_ub :: (i: Value_Id, known_poison: *Table(Value_Id, bool)) -> bool {
     h :: (d: *void, v: Value_Id) -> bool { return table_contains(cast(*Table(Value_Id, bool)) d, v); }
     return handle_guaranteed_non_poison_ops(i, known_poison, h);
@@ -1903,22 +1907,23 @@ program_undefined_if_undef_or_poison :: (v: Value_Id, poison_only: bool) -> bool
         }
         return false;
     }
-    yields: Table(Value_Id, bool); yields.allocator = temp;
+    yields := vset_acquire();   // YieldsPoison (a pooled stamp set: a temp Table per query was ~1% of -O2)
+    defer vset_release(yields);
     visited: [..] Value_Id; visited.allocator = temp;
-    table_set(*yields, v, true);
+    vset_add(yields, v);
     array_add(*visited, bb);
     while true {
         x := begin;
         while x != NONE {
             scan_limit -= 1;
             if scan_limit == 0 return false;
-            if must_trigger_ub(x, *yields) return true;
+            if must_trigger_ub(x, yields) return true;
             if !is_guaranteed_to_transfer_execution(x) return false;
             n := nops(x);
             for k: 0..cast(s64) n - 1 {
-                if table_contains(*yields, op(x, cast(u32) k)) && propagates_poison(x, cast(u32) k) { table_set(*yields, x, true); break; }
+                if vset_has(yields, op(x, cast(u32) k)) && propagates_poison(x, cast(u32) k) { vset_add(yields, x); break; }
             }
-            if inst_op(x) == .SELECT && table_contains(*yields, op(x, 1)) && table_contains(*yields, op(x, 2)) table_set(*yields, x, true);
+            if inst_op(x) == .SELECT && vset_has(yields, op(x, 1)) && vset_has(yields, op(x, 2)) vset_add(yields, x);
             x = inst_next(x);
         }
         bb = block_single_successor(bb);

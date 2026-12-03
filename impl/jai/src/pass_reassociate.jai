@@ -1579,6 +1579,10 @@ ra_build_pair_map :: (rpot: [] Value_Id) {
         for i: block_insts(bb) {
             if !is_binary_operator(i) || !inst_is_associative(i) continue;
             if value_has_one_use(i) && is_inst(first_user(i)) && inst_op(first_user(i)) == inst_op(i) continue;
+            // the lists and the visited set are dead after this instruction (the pair maps are on the heap):
+            // released (performance only: 77 MB of temp on switch/n32000)
+            temp_mark := ptemp_get_mark();
+            defer ptemp_set_mark(temp_mark);
             wl: [..] Value_Id; wl.allocator = temp;
             array_add(*wl, op(i, 0));
             array_add(*wl, op(i, 1));
@@ -1617,7 +1621,8 @@ reassociate_run :: (f: Value_Id) -> Preserved {
     ra = .{};
     ra.rank_map.allocator = temp;
     ra.value_rank_map.allocator = temp;
-    for * ra.pair_map it.allocator = temp;
+    for * ra.pair_map it.allocator = context.default_allocator;   // (ra_build_pair_map releases its scratch per instruction)
+    defer for * ra.pair_map deinit(it);
     rs_init(*ra.redo);
 
     po: [..] Value_Id; po.allocator = temp;
