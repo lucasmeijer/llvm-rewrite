@@ -23677,6 +23677,12 @@ tests/pass/typepromotion/arm-wrapping-narrow.ll::opt
 tests/pass/typepromotion/arm-wrapping-narrow.ll::roundtrip
 tests/pass/typepromotion/arm-wrapping.ll::opt
 tests/pass/typepromotion/arm-wrapping.ll::roundtrip
+tests/pass/x86-lower-amx-intrinsics/amx-low-intrinsics-no-amx-bitcast.ll::opt
+tests/pass/x86-lower-amx-intrinsics/amx-low-intrinsics-no-amx-bitcast.ll::roundtrip
+tests/pass/x86-lower-amx-intrinsics/amx-low-intrinsics.ll::opt
+tests/pass/x86-lower-amx-intrinsics/amx-low-intrinsics.ll::roundtrip
+tests/pass/x86-lower-amx-intrinsics/profiled-variable-shape.ll::opt
+tests/pass/x86-lower-amx-intrinsics/profiled-variable-shape.ll::roundtrip
 tests/pass/x86-lower-amx-type/amx-combine-undef.ll::opt
 tests/pass/x86-lower-amx-type/amx-combine-undef.ll::roundtrip
 tests/pass/x86-lower-amx-type/amx-combine.ll::opt
