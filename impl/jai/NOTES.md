@@ -190,6 +190,7 @@
 
 - `for i: 0..n-1` with an unsigned `n == 0` underflows and loops ~4 billion times (and then hits a bounds check).
   Loops over `u32` counts are written `if n > 0 for i: 0..n-1`, or the bound is cast to `s64`.
+- `for < i: a..b` iterates from `b` down to `a` (the range is written low..high either way).
 - `Basic` already defines `is_alpha`, `is_digit`, `is_alnum` (and its `is_alnum` includes `_`!). The lexer uses its
   own `c_isalpha` / `c_isdigit` / `c_isalnum` / `c_isxdigit` with C semantics.
 - `is_constant` is a compiler builtin name; declaring a procedure with that name gives a baffling "'(' expected".
@@ -2104,7 +2105,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   setKCFIType + KCFIHash, SplitBlockAndInsertIfThen/Else without DTU (`sbi_if_then`, `sbi_if_then_else`),
   SplitBlockAndInsertSimpleForLoop, ASanStackFrameLayout, replaceDbgDeclare, maybeMarkSanitizerLibraryCallNoBuiltin,
   `San_Callee` = FunctionCallee + `san_call`, `irb_alloca`, `irb_pointer_cast`, `san_takes_value` for `-opt value`
-  options), `demangle.jai` (llvm::demangle: the whole Itanium demangler incl. expressions, see below), `stack_safety.jai` (StackSafetyGlobalInfo + StackLifetime Must),
+  options), `demangle.jai` (llvm::demangle; with demangle_msvc/rust/dlang.jai all of lib/Demangle, see below), `stack_safety.jai` (StackSafetyGlobalInfo + StackLifetime Must),
   `pass_asan.jai`.
 - **asan** (L1.extra.sanitizers.asan): complete (all 93 opt checks). `win-eh-prepare` (pass_win_eh_prepare.jai, the IR
   part of CodeGen/WinEHPrepare.cpp; no EH state numbering) and `require<basic-aa>` were the last two; CodeGen/WinEH's
@@ -2115,8 +2116,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   function pass) plain, --with-test-flags, with -asan-use-after-scope/-asan-use-stack-safety=0, with
   -asan-instrumentation-with-call-threshold=0/-asan-use-after-return=always/-asan-stack-dynamic-alloca=0, with
   -asan-use-after-return=never/-asan-recover/-asan-detect-invalid-pointer-pair/-asan-max-inline-poisoning-size=0, and
-  `forceattrs,sroa,asan` on tests/perf/compile. Loud leftovers: MSVC names other than plain variables and string
-  literals in the demangler, a static alloca whose size overflows u64 (LLVM
+  `forceattrs,sroa,asan` on tests/perf/compile. Loud leftovers: a static alloca whose size overflows u64 (LLVM
   dereferences an empty optional: UB), StackSafety on pointers whose index width differs from their size.
 - Traps found: `new GlobalVariable(M, ...)` without an address space uses the DataLayout's default globals address
   space (`dl.globals_as`), not 0; `ConstantExpr::getPointerCast` addrspacecasts (`san_ce_pointer_cast`); the stack
@@ -2151,7 +2151,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   EscapeEnumerator, RealtimeSanitizer). All 29 ThreadSanitizer and 4 RealtimeSanitizer RUN lines identical. Sweeps
   0 differs: `tsan-module,function(tsan)`, the same after `forceattrs -force-attribute=sanitize_thread`, with
   -tsan-distinguish-volatile -tsan-compound-read-before-write -tsan-omit-by-pointer-capturing=0, and `forceattrs,rtsan`
-  with sanitize_realtime / sanitize_realtime_blocking (107 loud: C++ names beyond the demangler subset). Every
+  with sanitize_realtime / sanitize_realtime_blocking (0 loud since the full lib/Demangle port; before: 107). Every
   sanitizer pass is a RequiredPassInfoMixin (`required` = true in PASS_TABLE: they run on optnone functions);
   EscapeEnumerator's default personality is __gcc_personality_v0 (__gxx_personality_v0 only on PS5);
   CreateGlobalString aligns to the preferred alignment of i8 in address space 0.
@@ -2224,8 +2224,19 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   with substitutions, template parameter scopes, forward template references, lambdas, expressions and requires
   clauses) and Demangle.cpp's fallback order. Checked against LLVM on 6056 `_Z` names (corpus + llvm/test, via
   `opt -passes=instrumentor` string constants, script idea in knowledge/llvm/utility-and-analysis-misc.md): all
-  identical. Loud: floating-point literals (host printf %a), Rust / D names, Microsoft names other than plain
-  variables and narrow string literals (MicrosoftDemangle.cpp is not ported).
+  identical. Floating-point literals (/root/jai_demangle) print as glibc's printf("%a" / "%La") does, written out by
+  hand (`dm_print_float_literal`; x87 long double, subnormals, NaN/inf and invalid x87 encodings checked).
+- **demangle_msvc.jai / demangle_rust.jai / demangle_dlang.jai** (/root/jai_demangle): MicrosoftDemangle.cpp +
+  MicrosoftDemangleNodes.cpp (node rows `Msn` tagged with the C++ class `Msk`; output / outputPre / outputPost /
+  shouldOutputName are switches; children are row numbers, so never hold an `ms_node()` pointer across a call that
+  allocates rows), RustDemangle.cpp and DLangDemangle.cpp (both print while parsing; D's null string_view is offset
+  -1). Nothing of lib/Demangle fails loudly any more (only `internal:` for LLVM's DEMANGLE_UNREACHABLE spots).
+  Verification: `bin/opt` run under the name `jai-demangle <file>` prints llvm::demangle of every line; LLVM's side is
+  lib/Demangle compiled from source (knowledge/llvm/utility-and-analysis-misc.md "Oracle"). Identical on all 8124
+  mangled names of the corpus + llvm/test `@` names + llvm/test/Demangle + llvm/unittests/Demangle, and on ~145k
+  mutated names (102k Microsoft, 21k Rust/D, 23k Itanium) and 640 float literals. tests/pass/rtsan/demangle-names.ll
+  keeps a sample in the ratchet. Found on the way: `irb_create_global_string("")` must be `[1 x i8] zeroinitializer`
+  (ConstantDataArray::getString; it was `c"\00"`, seen in the instrumentor sweep on the x86-amx tests).
 - **instrumentor** (`pass_instrumentor.jai`: Instrumentor.cpp, InstrumentorConfigFile.cpp, InstrumentorUtils.cpp
   (the filter language), InstrumentorStubPrinter.cpp; `json.jai` = Support/JSON.cpp; `llvm_regex.jai` = Support/Regex
   + regcomp.c's parser; `instrumentor_runtime_helper.jai` = the header text LLVM embeds; /root/jai_instr_rest_r):
@@ -2236,10 +2247,11 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   key order is the bucket order (`lj_object_order`); `IRBuilderCallbackInserter` = `irb_insert_hook` in
   ir_builder.jai (every inserted instruction is recorded with an epoch); the "a:" datalayout spec sets the struct
   preferred alignment to the ABI alignment when only one number is given (datalayout.jai, found here).
-  Sweeps: default config 10264 identical, 0 differs (16 loud: 12 Microsoft-mangled and one D name for
-  `demangle_function_names` (only the Itanium demangler is ported), a broken-module input, an alloca array size
-  wider than i64; before the Itanium demangler port it was 117 loud);
-  rt_config.json (everything on, `--files`: IR and the written stubs) 10121 identical, 0 differs, 118 loud (the same
+  Sweeps: default config 10880 identical (18 of them only textually: LLVM's own output does not reassemble, so
+  sweep.py says DIFF), 0 differs, 2 loud (an alloca array size wider than i64; target-ext-vector.ll, where our
+  output verifier rejects the `__instrumentor_value_pack` global of a target extension type and LLVM's does not);
+  before the full lib/Demangle port it was 16 loud, before the Itanium port 117. rt_config.json (everything on):
+  10886 identical (18 textually), 0 differs, the same 2 loud (IR only; earlier, with `--files`: 118 loud, the
   demangler cases); load_store_config.json 10895 identical, 0 differs. Loud: llvm::Regex back-references
   and [[:<:]]; reading/writing `-` (stdin/stdout).
 - **insert-gcov-profiling** (`pass_gcov.jai`, all of GCOVProfiling.cpp but XCOFF and the clang-only Filter/Exclude

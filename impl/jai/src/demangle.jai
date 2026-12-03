@@ -1,11 +1,10 @@
 // llvm::demangle (llvm/lib/Demangle/Demangle.cpp) and the Itanium demangler: a port of
 // llvm/include/llvm/Demangle/ItaniumDemangle.h (the AbstractManglingParser grammar and the Node printLeft /
 // printRight rules, OutputBuffer's pack expansion state) and llvm/lib/Demangle/ItaniumDemangle.cpp
-// (itaniumDemangle, parse_discriminator), including <expression>s and their precedence-driven parenthesization. Not
-// ported, failing loudly when a mangled name needs them: floating-point literals (LLVM prints them with the host's
-// printf("%a")) and the Rust / D demanglers. The Microsoft demangler handles only narrow
-// string literals and plain global variables (dm_msvc_*). A name LLVM's grammar rejects is returned unchanged, as
-// llvm::demangle does.
+// (itaniumDemangle, parse_discriminator), including <expression>s and their precedence-driven parenthesization and
+// floating-point literals (printed as glibc's printf("%a") does). The Rust, D and Microsoft demanglers are in
+// demangle_rust.jai, demangle_dlang.jai and demangle_msvc.jai. A name LLVM's grammar rejects is returned unchanged,
+// as llvm::demangle does.
 //
 // Data layout: AST nodes are rows of `dmp.nodes` (Dmn) tagged with the C++ node class (Dmk); children are row
 // numbers, node arrays are slices of row numbers. The C++ virtual hasRHSComponent / hasArray / hasFunction /
@@ -78,7 +77,6 @@ Dmp :: struct {
     incomplete_tparam_tracking := false;
     parsing_lambda_params_at_level: s64 = -1;
     num_synthetic: [3] u32;
-    unsupported: string;            // set when the name needs an unported part of the grammar
     canon: *Ic_Canon;               // the canonicalizing allocator of ItaniumManglingCanonicalizer, if any
 }
 
@@ -143,8 +141,6 @@ dm_itanium_demangle :: (s: string, whole: string) -> (string, bool) {
     p.nodes.allocator = temp; p.names.allocator = temp; p.subs.allocator = temp; p.outer.allocator = temp;
     p.lists.allocator = temp; p.tparams.allocator = temp; p.fwd_refs.allocator = temp;
     ast := dm_parse(*p);
-    if p.unsupported.count
-        fatal("demangle: the Itanium mangled name '%' needs %, which is beyond the ported part of the demangler", whole, p.unsupported);
     if ast == DM_NONE return "", false;
     o: Dmo; o.buf.allocator = temp;
     dm_print(*p, *o, ast);
@@ -164,8 +160,6 @@ llvm_partial_demangle_function_base_name :: (name: string) -> string {
     p.nodes.allocator = temp; p.names.allocator = temp; p.subs.allocator = temp; p.outer.allocator = temp;
     p.lists.allocator = temp; p.tparams.allocator = temp; p.fwd_refs.allocator = temp;
     ast := dm_parse(*p);
-    if p.unsupported.count
-        fatal("demangle: the Itanium mangled name '%' needs %, which is beyond the ported part of the demangler", name, p.unsupported);
     if ast == DM_NONE || p.nodes[ast].kind != .FUNCTION_ENCODING return "";
     n := p.nodes[ast].b;
     while true {
@@ -804,7 +798,6 @@ dm_consume_str :: (p: *Dmp, s: string) -> bool {
     return false;
 }
 dm_is_digit :: inline (c: u8) -> bool { return c >= #char "0" && c <= #char "9"; }
-dm_unsupported :: (p: *Dmp, what: string) -> s32 { if !p.unsupported.count p.unsupported = what; return DM_NONE; }
 
 dm_parse :: (p: *Dmp) -> s32 {
     alloc_token := dm_consume_str(p, "__alloc_token_");

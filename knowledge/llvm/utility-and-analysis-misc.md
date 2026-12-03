@@ -105,11 +105,19 @@ diffed against `opt`. Source paths are under `/opt/llvm-project-23.1.5/llvm`.
 - `ctx-prof-flatten` without `-use-ctx-profile` only removes the `InstrProfCntrInstBase` intrinsics. Those are cover,
   increment, increment.step, callsite, timestamp and value.profile.
 
-## llvm::demangle (lib/Demangle/Demangle.cpp, ItaniumDemangle.h)
+## llvm::demangle (lib/Demangle/: Demangle.cpp, ItaniumDemangle.h, MicrosoftDemangle*.cpp, RustDemangle.cpp, DLangDemangle.cpp)
 
 Used by the Instrumentor (`demangle_function_names`), asan (global names), tsan / rtsan (function names). Verified by
-porting the Itanium demangler (impl/jai/src/demangle.jai) and comparing its output with LLVM's (read back from
-`opt -passes=instrumentor` string constants) on 6056 distinct `_Z` names from the corpus and llvm/test: all identical.
+porting all of lib/Demangle into impl/jai (demangle*.jai) and comparing with LLVM's own code: on the 8124 mangled names
+of the corpus, llvm/test (`@` names) and llvm/test/Demangle + llvm/unittests/Demangle, plus ~145k mutated names, all
+identical (earlier: 6056 `_Z` names read back from `opt -passes=instrumentor` string constants).
+
+- **Oracle.** /opt/llvm-23.1.5/bin has no llvm-cxxfilt / llvm-undname (and llvm-cxxfilt never calls the Microsoft
+  demangler anyway). LLVM's demangler is self-contained: `clang++ -std=c++17 -I$LLVM/include -I<dir with an empty
+  llvm/Config/llvm-config.h> driver.cpp $LLVM/lib/Demangle/*.cpp` builds a driver that prints `llvm::demangle(line)`
+  for each stdin line; that is the same code opt runs (checked through the instrumentor sweep).
+- `llvm::demangle` tries, in order: nonMicrosoftDemangle(name) (Itanium for `_Z`-like names, Rust v0 for `_R`, D for
+  `_D`), nonMicrosoftDemangle(name minus its first `_`), microsoftDemangle; else the name unchanged.
 
 - Order of attempts: the name as given (a leading `.` is kept and the rest demangled), then without its first `_`
   (no leading dot allowed), then the Microsoft demangler; if all fail the name is returned unchanged. A name the
@@ -120,4 +128,17 @@ porting the Itanium demangler (impl/jai/src/demangle.jai) and comparing its outp
   (`A<B<int>>`); a binary `>` / `>>` expression inside template arguments is parenthesized unless already in parentheses.
 - Quirk kept from LLVM: the operator table gives `dv` (operator/) the precedence of an assignment, which changes
   where parentheses appear in expressions using `/`.
-- Floating-point literals in template arguments print with the host's `printf("%a")` (not ported in impl/jai).
+- Floating-point literals in template arguments (`Lf`/`Ld`/`Le` + 8/16/20 hex digits, big-endian) print with the
+  host's `snprintf("%af" / "%a" / "%LaL")`. On x86-64 glibc: a float is promoted to double; normal doubles print as
+  `0x1.<hex digits, trailing zeros dropped>p<+|-exp>`, subnormals as `0x0.<...>p-1022`, zero as `0x0p+0`, `inf`,
+  `nan`, `-nan`; the x87 long double prints its explicit integer bit in a full leading nibble (`1.0L` = `0x8p-3L`,
+  subnormals `p-16385`) and invalid x87 encodings (unnormals, pseudo-NaN / -infinity) print as `nan`.
+- **Microsoft** (`?`, `??@` MD5 names kept as is, `.`-prefixed RTTI type names): trailing characters after a valid
+  name are ignored. A string literal `??_C@_<0|1><size><crc>@<bytes>@` prints the decoded bytes, with the char width
+  guessed from the byte count and the NULs (`"..."`, `u"..."`, `U"..."`, `L"..."`), the terminating NUL dropped and
+  `...` appended when the mangling holds fewer bytes than the size. The default output flags print calling
+  conventions (`__cdecl`), access (`public: `) and `static`/`virtual`.
+- **Rust** v0 (`_R`; legacy Rust names are Itanium `_ZN...17h<hash>E`): the part from the first `.` is printed as
+  ` (.suffix)`; a recursion limit of 500 and punycode identifiers (`u` prefix) as in RFC 2603.
+- **D** (`_D`): `_Dmain` is `D main`; the whole name must be consumed; the type of a variable/function is printed
+  first (`int demangle.foo`); `__initZ` / `__vtblZ` / `__ClassZ` / ... print as `initializer for x` etc.

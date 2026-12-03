@@ -71,8 +71,6 @@ ic_begin :: (c: *Ic_Canon, s: string) -> Dmp {
 }
 ic_end :: (c: *Ic_Canon, p: *Dmp, s: string) {
     c.nodes = p.nodes;
-    if p.unsupported.count
-        fatal("demangle: the Itanium mangled name '%' needs %, which is beyond the ported part of the demangler", s, p.unsupported);
 }
 
 // FragmentKind
