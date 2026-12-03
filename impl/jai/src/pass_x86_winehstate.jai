@@ -338,7 +338,8 @@ wehs_calc_seh :: (info: *Win_Eh_Info, first_non_phi: Value_Id, parent_state: s32
     if inst_op(first_non_phi) == .CATCHSWITCH {
         cs := first_non_phi;
         hs := catchswitch_handlers(cs);
-        if hs.count != 1 fatal("x86-winehstate: SEH doesn't have multiple handlers per __try (LLVM asserts)");
+        // assert(getNumHandlers() == 1) is compiled out in the oracle: the first handler is used
+        if hs.count == 0 fatal("x86-winehstate: a catchswitch without handlers");
         cp := wehs_first_non_phi(hs[0]);
         try_state := info.num_states; info.num_states += 1;   // addSEHExcept
         table_set(*info.ehpad_state, cs, try_state);
@@ -391,7 +392,8 @@ wehs_state_numbers_for_invokes :: (f: Value_Id, info: *Win_Eh_Info, colors: *Tab
         ii := block_terminator(bb);
         if ii == NONE || inst_op(ii) != .INVOKE continue;
         _, cv := table_find(colors, bb);
-        if cv.count != 1 fatal("x86-winehstate: multi-color BB not removed by preparation");
+        // assert(BBColors.size() == 1) is compiled out in the oracle: BBColors.front()
+        if cv.count == 0 fatal("x86-winehstate: a block without funclet colors (LLVM: front() of an empty vector)");
         fe := cv[0];
         pad := wehs_first_non_phi(fe);
         unwind: Value_Id = NONE;
@@ -408,7 +410,8 @@ wehs_state_numbers_for_invokes :: (f: Value_Id, info: *Win_Eh_Info, colors: *Tab
         if base_state != -1 table_set(*info.invoke_state, ii, base_state);
         else {
             found, s := table_find(*info.ehpad_state, wehs_first_non_phi(inv_unwind));
-            if !found fatal("x86-winehstate: EH pad has no state (LLVM asserts)");
+            // assert(EHPadStateMap.count(PadInst)) is compiled out: operator[] inserts 0
+            if !found table_set(*info.ehpad_state, wehs_first_non_phi(inv_unwind), 0);
             table_set(*info.invoke_state, ii, s);
         }
     }
@@ -434,7 +437,8 @@ wehs_is_intrinsic :: (c: Value_Id, name: string) -> bool {
 wehs_base_state_for_bb :: (colors: *Table(Value_Id, [..] Value_Id), info: *Win_Eh_Info, bb: Value_Id) -> s32 {
     base := wehs.parent_base_state;
     _, cv := table_find(colors, bb);
-    if cv.count != 1 fatal("x86-winehstate: multi-color BB not removed by preparation");
+    // assert(BBColors.size() == 1) is compiled out in the oracle: BBColors.front()
+    if cv.count == 0 fatal("x86-winehstate: a block without funclet colors (LLVM: front() of an empty vector)");
     pad := wehs_first_non_phi(cv[0]);
     if pad != NONE && (inst_op(pad) == .CATCHPAD || inst_op(pad) == .CLEANUPPAD) {
         found, s := table_find(*info.funclet_base_state, pad);
@@ -447,7 +451,8 @@ wehs_state_for_call :: (colors: *Table(Value_Id, [..] Value_Id), info: *Win_Eh_I
     if inst_op(c) == .INVOKE {
         if wehs_is_intrinsic(c, "llvm.seh.scope.end") return wehs_base_state_for_bb(colors, info, invoke_normal_dest(c));
         found, s := table_find(*info.invoke_state, c);
-        if !found fatal("x86-winehstate: invoke has no state (LLVM asserts)");
+        // assert(InvokeStateMap.count(II)) is compiled out: operator[] inserts 0
+        if !found { table_set(*info.invoke_state, c, 0); return 0; }
         return s;
     }
     return wehs_base_state_for_bb(colors, info, inst_block(c));

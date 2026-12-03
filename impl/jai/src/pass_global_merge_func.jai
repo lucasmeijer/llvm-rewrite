@@ -427,9 +427,6 @@ gmf_compute_param_info :: (g: *Gmf_Group) -> [..] [..] Gmf_Entry {
     return out;
 }
 
-// blockaddress constants replaced while moving blocks (old -> new), for the thunk's parameters
-gmf_ba_moved: Table(Value_Id, Value_Id);
-
 // createMergedFunction
 gmf_create_merged_function :: (f: Value_Id, insts: [] Value_Id, const_ptys: [] Type_Id, params_locs: [..] [..] Gmf_Entry) -> Value_Id {
     name := tconcat(vname(f), ".Tgm");
@@ -451,19 +448,7 @@ gmf_create_merged_function :: (f: Value_Id, insts: [] Value_Id, const_ptys: [] T
     ipo_fn_insert_before(nf, f);
     set_name(nf, name);
     ipo_fn_splice_body(nf, f);
-    {   // the blockaddresses of the moved blocks follow them (BlockAddress::getFunction is the block's parent)
-        ba: [..] Value_Id; ba.allocator = temp;
-        u := ir.v_first_use[f];
-        while u != NONE { if vkind(ir.u_user[u]) == .C_BLOCKADDR array_add(*ba, ir.u_user[u]); u = ir.u_next[u]; }
-        for ba {
-            // the same constant in LLVM (its type stays); here a constant keyed by the new function, with the old type
-            k := const_key_begin(.C_BLOCKADDR, ir.t_ptr);
-            key_u32(k, nf); key_u32(k, op(it, 1));
-            n := const_lookup_or_create(k, .C_BLOCKADDR, vtype(it), .[nf, op(it, 1)], 0);
-            replace_all_uses_with(it, n);
-            table_set(*gmf_ba_moved, it, n);
-        }
-    }
+    // (the blockaddresses of the moved blocks follow them: ipo_fn_splice_body re-keys them in place)
     for k: 0..cast(s64) glob(f).nargs - 1 rauw_with_metadata(fn_arg(f, cast(u32) k), fn_arg(nf, cast(u32) k));
     norig := glob(f).nargs;
     for locs, pi: params_locs {
@@ -495,13 +480,7 @@ gmf_create_thunk :: (thunk: Value_Id, params: [] Value_Id, to: Value_Id) {
     tty := glob(to).value_type;
     pi: u32 = 0;
     for k: 0..cast(s64) glob(thunk).nargs - 1 { array_add(*args, mf_aggregate_cast(*b, fn_arg(thunk, cast(u32) k), func_param(tty, pi))); pi += 1; }
-    for params {
-        p := it;
-        found, moved := table_find(*gmf_ba_moved, p);
-        if found p = moved;
-        array_add(*args, mf_aggregate_cast(*b, p, func_param(tty, pi)));
-        pi += 1;
-    }
+    for params { array_add(*args, mf_aggregate_cast(*b, it, func_param(tty, pi))); pi += 1; }
     ci := irb_call(*b, to, args);
     swift_tail := glob(to).cc == 20 && glob(thunk).cc == 20;
     inst(ci).flags = (inst(ci).flags & ~(cast(u32) 3 << TAIL_SHIFT)) | ((ifx swift_tail then cast(u32) 2 else 1) << TAIL_SHIFT);
