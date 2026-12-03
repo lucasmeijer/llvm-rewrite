@@ -2705,11 +2705,16 @@ mismatches (differs + bad-ir) / loud failures:
 | sweep | 2026-11 | at resume (2026-12-02) | now |
 | --- | --- | --- | --- |
 | `debugify,instcombine` | 4 / - | 0 / 0 | 0 / 0 |
-| `debugify,default<O2>` | 82 / - | 29 / 62 | 7 / 1 |
-| `debugify,default<O3>` | - | - | 8 (+1 bad-ir fixed upstream) / 1 |
-| `debugify,lto<O2>` | - | - | 12 -> 8 / 5 (4 of them fail without debugify too) |
+| `debugify,default<O2>` | 82 / - | 29 / 62 | 0 / 1 (timeout, avoid-assume-hang.ll) |
+| `debugify,default<O3>` | - | - | 0 / 1 (same timeout) |
+| `debugify,lto<O2>` | - | - | 1 / 5 (4 loud ones fail without debugify too) |
 | `-g` tests `::opt` (pipeline-g) | - | 203 / 241 pass | 241 / 241 |
-| `-g` tests `::isel-ir` | - | 423 / 482 pass | 427 / 482 (55 loud: LSR's DbgRewriteSalvageableDVIs) |
+| `-g` tests `::isel-ir` | - | 423 / 482 pass | 482 / 482 |
+| `default<O1/O2/O3>`, `lto-pre-link<O2>`, `lto<O2>` on the 482 `-g` files | - | - | 482 / 482 identical each |
+
+Also 0 differs: `debugify,X` for slp-vectorizer, loop-reduce, div-rem-pairs, dfa-jump-threading, jump-threading,
+simplifycfg, cgscc(inline), licm, loop-unroll, gvn, loop-vectorize, indvars, simple-loop-unswitch<nontrivial>,
+loop-rotate, sroa, loop-simplify.
 
 Root causes fixed (one commit each, `jai: debug info: ...`):
 - Record placement: `Instruction::insertAfter` is a plain list insert (div-rem-pairs); `moveAfter` is head
@@ -2727,10 +2732,16 @@ Root causes fixed (one commit each, `jai: debug info: ...`):
 - Key-instruction atoms (was a loud error in 36 files): CloneBasicBlock maps atoms by default, jump threading /
   simplifycfg / foldBranchToCommonDest / simple-loop-unswitch remap them, getMergedLocation allocates a new group
   across inlined-at chains.
-Remaining: all `debugify,default<O2|O3>` differs and 5 `lto<O2>` ones are one SLP case (an external-use extract
-moved before its user ends up in front of the user's records in LLVM when the vector code is in the same block,
-behind them otherwise; see knowledge/llvm/debug-info.md "Open question"); `lto<O2>` also has an instcombine
-DIArgList record order (PhaseOrdering/X86/vector-reductions-expanded.ll, stamps; not reproducible after a reparse).
+- SLP: reusing an external-use extract does `CI->moveAfter(I)` even when CI is I (hands the adopted records back);
+  loop-reduce: SCEV-based salvaging of #dbg_value (lsr_salvage.jai; was a loud error in 55 `-g` isel-ir tests), with
+  IVUsers computed before the gather like LLVM (the gather's getSCEV calls otherwise changed LSR's solution).
+- jump threading's SplitBlockAndInsertIfThen takes the split branch's (atom-less) location; ConstantFoldTerminator's
+  indirectbr-to-unreachable keeps the trailing records; interleaved-access's binop shuffles have no location.
+Remaining: `debugify,lto<O2>` PhaseOrdering/X86/vector-reductions-expanded.ll, a findDbgUsers order among
+DIArgList users (reproduce: `debugify,function(instcombine<max-iterations=1>,gvn,loop-unroll<O2>,
+instcombine<max-iterations=1>)` on its @mul_v8i16). Likely cause: LLVM's DIArgList::handleChangedOperand merges a
+list that became equal to an existing one into it (getUniqued, then RAUW; the records get new indices, the existing
+list keeps its own), while jai's lists stay distinct nodes (VAM aliases) and get a global restamp.
 Found on the way, not debug info: LLVM's parser drops fast-math flags on `phi` in some modules
 (vector-reductions-expanded after 281 passes of `debugify,lto<O2>`: `opt -S` of its own output loses `phi fast`);
 `lto<O2>` panics in tti_instruction_cost on constant-expression GEPs (SimplifyCFG/select-gep.ll) and
