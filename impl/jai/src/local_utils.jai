@@ -181,9 +181,14 @@ constant_fold_terminator :: (bb: Value_Id, delete_dead_conditions: bool, dtu: *D
             if delete_dead_conditions recursively_delete_trivially_dead_value(addr);
             if !has_uses(ba) destroy_constant(ba);
             if keep != NONE {
+                // BB->getTerminator()->eraseFromParent() leaves its records trailing; `new UnreachableInst(BB)`
+                // adopts them
                 bt := block_terminator(bb);
+                recs := records_take(bt);
                 erase_terminator(bt);
-                block_append_inst(bb, new_inst(.UNREACHABLE, ir.t_void, 0));
+                u := new_inst(.UNREACHABLE, ir.t_void, 0);
+                block_append_inst(bb, u);
+                if recs attach_records_before(u, recs);
             }
             if dtu {
                 ups: [..] Dom_Update; ups.allocator = temp;
