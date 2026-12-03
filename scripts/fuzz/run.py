@@ -270,15 +270,15 @@ class Fuzzer:
 
 def interesting(a) -> int:
     """Exit 0 if FILE still shows the mismatch: LLVM succeeds and our opt exits 0 with different output (--want
-    differs) or with output that doesn't assemble (--want bad-ir); with --match, the diff (or the assembler error)
-    must also match REGEX."""
+    differs) or with output that doesn't assemble (--want bad-ir), or fails (--want loud); with --match, the diff
+    (or the assembler error, or our stderr) must also match REGEX."""
     f = Path(a.file).resolve()
     with proc.Workdir() as wd:
         shutil.copy(f, wd / "input.ll")
         r = compare(a.opt or str(REPO / "impl" / a.impl / "bin" / "opt"), wd, a.args, a.timeout)
     if r["status"] != a.want:
         return 1
-    if a.match and not re.search(a.match, r.get("diff") or r.get("why") or ""):
+    if a.match and not re.search(a.match, r.get("diff") or r.get("why") or r.get("stderr") or ""):
         return 1
     return 0
 
