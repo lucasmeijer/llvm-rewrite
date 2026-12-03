@@ -880,8 +880,11 @@ drop_location :: (i: Value_Id) {
     if get_metadata(i, 0) == NONE return;
     may_lower_to_call := false;
     if is_call_base(i) {
-        id := call_iid(i);
-        may_lower_to_call = id == NOT_INTRINSIC || begins_with(iid_name(id), "llvm.objc.");
+        // !II || IntrinsicInst::mayLowerToFunctionCall(ID): a call to any `llvm.*` function is an IntrinsicInst,
+        // also one without an intrinsic ID (which never lowers to a call)
+        cf := call_called_function(i);
+        is_intrinsic_inst := cf != NONE && glob(cf).intrinsic;
+        may_lower_to_call = !is_intrinsic_inst || intrinsic_may_lower_to_function_call(call_iid(i));
     }
     if !may_lower_to_call { set_metadata(i, 0, NONE); return; }
     sp := get_metadata(inst_fn(i), 0);
