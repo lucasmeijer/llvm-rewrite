@@ -57,7 +57,8 @@ ic_fold_fbinop_of_int_casts_from_sign :: (bo: Value_Id, from_signed: bool, ops_i
         is_si := inst_op(op(bo, cast(u32) k)) == .SITOFP;
         if from_signed != is_si && !kb_is_non_negative(known_bits(int_ops[k], sq)) return false;
         if max_repr < isz {
-            if from_signed used.*[k] = isz - num_sign_bits_ctx(int_ops[k], NONE, ic.dt, ic.ac);
+            // InstCombiner::ComputeNumSignBits(IntOps[OpNo]): Depth 0 lands in UseInstrInfo (see ic_num_sign_bits)
+            if from_signed used.*[k] = isz - ic_num_sign_bits(int_ops[k], NONE);
             else used.*[k] = isz - kb_count_min_leading_zeros(known_bits(int_ops[k], sq));
         }
         if max_repr < used.*[k] return false;

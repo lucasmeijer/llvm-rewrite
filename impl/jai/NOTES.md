@@ -283,7 +283,10 @@ What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mism
   matters).
 - InstCombiner::ComputeNumSignBits(Op, CxtI, Depth) passes Depth into llvm::ComputeNumSignBits' UseInstrInfo
   parameter: depth-0 calls ignore nsw/nuw/exact/!range, SimplifyDemandedBits' `Depth + 1` calls use them but restart
-  at depth 0 (`ic_num_sign_bits`; ComputeMaxSignificantBits had the same quirk ported already).
+  at depth 0 (`ic_num_sign_bits`; ComputeMaxSignificantBits had the same quirk ported already). Every InstCombine
+  caller of the member functions must go through ic_num_sign_bits / ic_max_significant_bits (foldFBinOpOfIntCasts
+  didn't); calls of llvm::ComputeNumSignBits(V, DL, AC, CxtI, DT) with five arguments (InstCombineShifts) keep
+  UseInstrInfo.
 - TTI getInstructionCost of a ConstantExpr (SimplifyCFG speculation of a phi's constant) went through the
   instruction path and read the instruction table (fixed on main by fb951ce3: the opcode / source type come from
   ir.cexpr; test speculate-phi-constant-expr-cost.ll).
