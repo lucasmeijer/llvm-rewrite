@@ -1,5 +1,6 @@
 ; @origin: llvm/test/Transforms/LoopVectorize/vectorize-loop-kind-metadata.ll (llvmorg-23.1.5)
 ; @opt: -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4
+; @analysis: -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -pass-remarks-analysis=loop-vectorize
 ; RUN: opt < %s -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 \
 ; RUN:   -pass-remarks-analysis=loop-vectorize -S | FileCheck %s --check-prefix=REMARKS
 ; RUN: opt < %s -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -S \

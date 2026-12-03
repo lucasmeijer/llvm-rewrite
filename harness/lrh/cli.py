@@ -404,6 +404,8 @@ def main(argv=None):
 
     s = sub.add_parser("import-llvm", help="import LLVM regression tests as @opt and @analysis tests")
     s.add_argument("dirs", nargs="+", help="directories relative to llvm/test, e.g. Transforms/Mem2Reg")
+    s.add_argument("--remarks", action="store_true", help="also import RUN lines that print optimization remarks "
+                   "(-pass-remarks*) to stderr, as @analysis lines that keep those flags")
     s.set_defaults(fn=gen.cmd_import_llvm)
 
     s = sub.add_parser("import-test-suite", help="import llvm-test-suite SingleSource C programs as e2e tests")

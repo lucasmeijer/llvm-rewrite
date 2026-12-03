@@ -244,6 +244,17 @@ SIBLING_FILES_ARG = re.compile(rf"^(--?[\w.-]+=)({SIBLING_FILE}(?:,{SIBLING_FILE
 TMP_OUTPUT_ARG = re.compile(r"^(--?[\w.-]+=)%t([\w.-]*)$")
 
 
+# `import-llvm --remarks`: RUN lines with -pass-remarks* flags (printed to stderr) become @analysis lines that keep
+# those flags, so the check compares the remarks. Off by default (the flags are diagnostic output, skipped).
+KEEP_REMARKS = False
+REMARK_STDERR_FLAG = re.compile(r"^--?pass-remarks(-missed|-analysis|-with-hotness|-hotness-threshold)?(=.*)?$")
+
+
+def has_stderr_remarks(toks: list[str]) -> bool:
+    return (KEEP_REMARKS and any(REMARK_STDERR_FLAG.match(t) for t in toks)
+            and not any(t.startswith(("-pass-remarks-output", "--pass-remarks-output")) for t in toks))
+
+
 def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> tuple[str | None, str, str]:
     """Returns (kind, opt args, '') with kind "opt", "analysis" or "error", or (None, '', reason).
 
@@ -300,7 +311,8 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
     if any(re.search(r"(^|[,(])(dot|view)-", p) for p in passes) or any(t.startswith(("-dot-", "--dot-")) for t in toks):
         return None, "", "writes .dot files"
     disable_output = any(t in ("-disable-output", "--disable-output") for t in toks)
-    analysis = (not expect_fail) and (as_tool or any(PRINTER_PASS.search(p) for p in passes)
+    remarks = has_stderr_remarks(toks)
+    analysis = (not expect_fail) and (as_tool or any(PRINTER_PASS.search(p) for p in passes) or remarks
                                       or ("2>&1" in toks and (disable_output or not passes or passes == ["verify"])))
     stderr_ok = analysis or expect_fail  # stderr is compared: the redirection to FileCheck is part of the check
     out, i = [], 1
@@ -347,7 +359,7 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
             triple = t.split("=", 1)[1] if "=" in t else (nxt or "")
             if not triple.startswith("x86_64"):
                 return None, "", f"non-x86_64 target {triple}"
-        if analysis and PRINTER_FLAG.match(t):
+        if analysis and (PRINTER_FLAG.match(t) or (remarks and REMARK_STDERR_FLAG.match(t))):
             out.append(t)
             i += 1
             continue
@@ -699,6 +711,8 @@ def prune_inputs(dst_dir: Path):
 
 
 def cmd_import_llvm(a):
+    global KEEP_REMARKS
+    KEEP_REMARKS = bool(getattr(a, "remarks", False))
     for d in a.dirs:
         if d.rstrip("/") == "Linker":
             cmd_import_llvm_linker("Linker")

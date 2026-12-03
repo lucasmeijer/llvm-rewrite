@@ -1,6 +1,6 @@
 # Skipped while importing llvm/test/Transforms/PhaseOrdering (llvmorg-23.1.5)
 
-144 of 195 files imported. Regenerate with `./harness/run import-llvm Transforms/PhaseOrdering`.
+148 of 195 files imported. Regenerate with `./harness/run import-llvm Transforms/PhaseOrdering`.
 
 - `Oz-and-forced-vectorize.ll`: in a AArch64 target directory
 - `block_scaling_decompr_8bit.ll`: in a AArch64 target directory
@@ -71,9 +71,5 @@
 - `always-inline-alloca-promotion.ll`: uses non-x86 target intrinsic @llvm.aarch64.
 - `globalaa-retained.ll`: target triple aarch64
 - `loop-vectorize-bfi.ll`: REQUIRES riscv-registered-target
-- `openmp-opt-module.ll` RUN `opt -passes='default<O2>' -pass-remarks-missed=openmp-opt < %s 2>&1 | FileCheck %s --check-prefix=MODULE`: diagnostic output flag -pass-remarks-missed=openmp-opt
 - `reassociate-after-unroll.ll`: REQUIRES powerpc-registered-target
-- `scev-custom-dl.ll` RUN `opt -passes='default<O3>,print<scalar-evolution>' -disable-output -S < %s 2>&1 | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `scev.ll` RUN `opt -passes='default<O3>,print<scalar-evolution>' -S < %s 2>&1 | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `speculative-devirt-then-inliner.ll` RUN `opt -S -passes="default<O3>" -enable-devirtualize-speculatively %s 2>&1 | FileCheck %s`: redirects or chains commands
 - `varargs.ll`: REQUIRES amdgpu-registered-target

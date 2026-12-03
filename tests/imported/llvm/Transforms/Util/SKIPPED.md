@@ -1,6 +1,6 @@
 # Skipped while importing llvm/test/Transforms/Util (llvmorg-23.1.5)
 
-39 of 69 files imported. Regenerate with `./harness/run import-llvm Transforms/Util`.
+44 of 69 files imported. Regenerate with `./harness/run import-llvm Transforms/Util`.
 
 - `loc-only-original-mode.ll` RUN `opt < %s -passes=deadargelim -verify-each-debuginfo-preserve -debugify-level=locations -S 2>&1 | FileCheck %s`: diagnostic output flag -debugify-level=locations
 - `loc-only-original-mode.ll` RUN `opt < %s -passes=deadargelim -verify-each-debuginfo-preserve -debugify-level=location+variables -S 2>&1 | FileCheck %s --check-prefix=CHECK-DROP`: diagnostic output flag -debugify-level=location+variables
@@ -33,18 +33,14 @@
 - `annotation-remarks-dbg-info.ll` RUN `FileCheck --input-file=%t.opt.yaml %s`: not an opt invocation
 - `annotation-remarks.ll` RUN `opt -passes='annotation-remarks' -pass-remarks-missed='annotation-remarks' -disable-output -pass-remarks-output=%t.opt.yaml %s`: diagnostic output flag -pass-remarks-missed=annotation-remarks
 - `annotation-remarks.ll` RUN `FileCheck --input-file=%t.opt.yaml %s`: not an opt invocation
-- `annotation2metadata.ll` RUN `opt -passes='annotation2metadata' -pass-remarks-analysis='annotation-remarks' -S %s | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=annotation-remarks
 - `assume-builder-counter.ll` RUN `opt -passes='assume-builder,verify' --enable-knowledge-retention --debug-counter=assume-builder-counter=5 -S %s | FileCheck %s --check-prefixes=COUNTER1`: diagnostic output flag --debug-counter=assume-builder-counter=5
 - `assume-builder-counter.ll` RUN `opt -passes='assume-builder,verify' --enable-knowledge-retention --debug-counter=assume-builder-counter=1-3 -S %s | FileCheck %s --check-prefixes=COUNTER2`: diagnostic output flag --debug-counter=assume-builder-counter=1-3
 - `assume-builder-counter.ll` RUN `opt -passes='assume-builder,verify' --enable-knowledge-retention --debug-counter=assume-builder-counter=2-202 -S %s | FileCheck %s --check-prefixes=COUNTER3`: diagnostic output flag --debug-counter=assume-builder-counter=2-202
-- `call-promotion-utils-ptrcast-attribute.ll` RUN `opt -S -passes=pgo-icall-prom -icp-total-percent-threshold=0 < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `call-promotion-utils-ptrcast.ll` RUN `opt -S -passes=pgo-icall-prom -icp-total-percent-threshold=0 -icp-max-prom=4 < %s 2>&1 | FileCheck %s`: redirects or chains commands
 - `libcalls-opt-remarks.ll` RUN `opt < %s -passes=instcombine -o /dev/null  -pass-remarks-output=%t -S -pass-remarks=instcombine 2>&1 | FileCheck %s`: writes to a file
 - `libcalls-opt-remarks.ll` RUN `cat %t | FileCheck -check-prefix=YAML %s`: not an opt invocation
 - `libcalls-opt-remarks.ll` RUN `opt < %s -passes='require<opt-remark-emit>,instcombine' -o /dev/null -pass-remarks-output=%t -S -pass-remarks=instcombine 2>&1 | FileCheck %s`: writes to a file
 - `libcalls-opt-remarks.ll` RUN `cat %t | FileCheck -check-prefix=YAML %s`: not an opt invocation
 - `local-dbg-print.ll`: REQUIRES asserts
-- `nofpclass.ll` RUN `opt -S -passes=pgo-icall-prom -icp-total-percent-threshold=0 < %s 2>&1 | FileCheck %s`: redirects or chains commands
 - `pr49185.ll`: REQUIRES asserts
 - `simplify-dbg-declare-load.ll`: XFAIL in LLVM
 - `strip-nonlinetable-debuginfo-containingtypes.ll` RUN `opt -S -passes=strip-nonlinetable-debuginfo %s -o %t.ll`: writes to a file
@@ -54,7 +50,6 @@
 - `strip-nonlinetable-debuginfo-loops.ll` RUN `opt -S -passes=strip-nonlinetable-debuginfo %s -o %t`: writes to a file
 - `strip-nonlinetable-debuginfo-loops.ll` RUN `cat %t | FileCheck %s`: not an opt invocation
 - `strip-nonlinetable-debuginfo-loops.ll` RUN `cat %t | FileCheck %s --check-prefix=NEGATIVE`: not an opt invocation
-- `strip-nonlinetable-debuginfo-pr125116.ll` RUN `opt < %s -p=strip-nonlinetable-debuginfo -S | FileCheck %s`: no -passes / -O pipeline
 - `trivial-auto-var-init-call.ll` RUN `opt -passes=annotation-remarks -o /dev/null -S -pass-remarks-output=%t.opt.yaml %s -pass-remarks-missed=annotation-remarks 2>&1 | FileCheck %s`: writes to a file
 - `trivial-auto-var-init-call.ll` RUN `cat %t.opt.yaml | FileCheck -check-prefix=YAML %s`: not an opt invocation
 - `trivial-auto-var-init-crash-20210521.ll`: target triple arm64-apple-ios14.4.0

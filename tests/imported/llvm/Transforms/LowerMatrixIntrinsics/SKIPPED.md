@@ -22,6 +22,6 @@
 - `remarks-inlining.ll`: REQUIRES aarch64-registered-target
 - `remarks-shared-subtrees.ll`: REQUIRES aarch64-registered-target
 - `remarks.ll`: REQUIRES aarch64-registered-target
-- `shape-verification.ll` RUN `not --crash opt -passes='lower-matrix-intrinsics' -verify-matrix-shapes=true -S %s 2>&1 | FileCheck --check-prefix=VERIFY %s`: not an opt invocation
+- `shape-verification.ll` RUN `not --crash opt -passes='lower-matrix-intrinsics' -verify-matrix-shapes=true -S %s 2>&1 | FileCheck --check-prefix=VERIFY %s`: expects a crash (not --crash)
 - `transpose-opts-lifting.ll`: REQUIRES asserts
 - `transpose-opts.ll`: REQUIRES aarch64-registered-target

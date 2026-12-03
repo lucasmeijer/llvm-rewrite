@@ -1,6 +1,6 @@
 # Skipped while importing llvm/test/Transforms/LoopUnroll (llvmorg-23.1.5)
 
-128 of 239 files imported. Regenerate with `./harness/run import-llvm Transforms/LoopUnroll`.
+154 of 239 files imported. Regenerate with `./harness/run import-llvm Transforms/LoopUnroll`.
 
 - `2007-05-05-UnrollMiscomp.ll`: target triple i686-apple-darwin8
 - `apple-unrolling-multi-exit.ll`: in a AArch64 target directory
@@ -52,19 +52,12 @@
 - `unroll.ll`: in a RISCV target directory
 - `vector.ll`: in a RISCV target directory
 - `basic-unrolling.ll`: in a WebAssembly target directory
-- `call-remark.ll` RUN `opt -passes=debugify,loop-unroll -mcpu=znver3 -pass-remarks=loop-unroll -pass-remarks-analysis=loop-unroll < %s -S 2>&1 | FileCheck --check-prefixes=ALL,UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `call-remark.ll` RUN `opt -passes=debugify,loop-unroll -mcpu=znver3 -pass-remarks=TTI -pass-remarks-analysis=TTI  < %s -S 2>&1 | FileCheck --check-prefixes=ALL,TTI %s`: diagnostic output flag -pass-remarks=TTI
-- `call-remark.ll` RUN `opt -passes=debugify,loop-unroll -mcpu=znver4 -pass-remarks=loop-unroll -pass-remarks-analysis=loop-unroll < %s -S 2>&1 | FileCheck --check-prefixes=ALL,UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `call-remark.ll` RUN `opt -passes=debugify,loop-unroll -mcpu=znver5 -pass-remarks=loop-unroll -pass-remarks-analysis=loop-unroll < %s -S 2>&1 | FileCheck --check-prefixes=ALL,UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `high-cost-expansion.ll` RUN `opt -mtriple=x86_64-unknown-linux-gnu -passes='loop-unroll' -unroll-runtime -S < %s 2>&1 | FileCheck %s`: redirects or chains commands
 - `store_cost.ll`: REQUIRES asserts
 - `peel-last-iteration-no-guard.ll` RUN `%{run}`: not an opt invocation
 - `peel-last-iteration-no-guard.ll` RUN `%{run}`: not an opt invocation
 - `peel-last-iteration-no-guard.ll` RUN `%{run}`: not an opt invocation
 - `peel-last-iteration-no-guard.ll` RUN `%{run}`: not an opt invocation
 - `peel-last-iteration.ll`: REQUIRES !profcheck
-- `peel.ll` RUN `opt < %s -S -passes='print<block-freq>' 2>&1 | FileCheck -check-prefix=CHECK %s`: analysis printer (stderr output) not supported yet
-- `peel.ll` RUN `opt < %s -S -passes='loop-unroll,print<block-freq>' -unroll-force-peel-count=2 2>&1 | FileCheck %s -check-prefix=CHECK-UR -implicit-check-not='llvm.loop.estimated_trip_count' -implicit-check-not='!prof' -implicit-check-not='branch_weights' -implicit-check-not='call void @f'`: analysis printer (stderr output) not supported yet
 - `unroll-complete.ll` RUN `sed -e s/@MAX@/1/ -e s/@W@/1/ -e s/@MIN@/1/ -e s/@I_0@/0/ %s > %t.ll`: not an opt invocation
 - `unroll-complete.ll` RUN `%{bf-fc} ORIG1210`: not an opt invocation
 - `unroll-complete.ll` RUN `%{ur-bf} -unroll-count=1 | %{fc} UR1210`: not an opt invocation
@@ -217,7 +210,6 @@
 - `unroll-complete.ll` RUN `%{bf-fc} ORIG5110`: not an opt invocation
 - `unroll-complete.ll` RUN `%{ur-bf} -unroll-count=5 | %{fc} UR5110`: not an opt invocation
 - `unroll-complete.ll` RUN `%{ur-bf} -unroll-count=6 | %{fc} UR5110`: not an opt invocation
-- `unroll-epilog.ll` RUN `opt %s -S -passes='print<block-freq>' 2>&1 | FileCheck %s -check-prefixes ORIG`: analysis printer (stderr output) not supported yet
 - `unroll-epilog.ll` RUN `%{ur-bf} -unroll-count=2 | %{fc} UR2`: not an opt invocation
 - `unroll-epilog.ll` RUN `%{ur-bf} -unroll-count=2 -unroll-remainder | %{fc} UR2`: not an opt invocation
 - `unroll-epilog.ll` RUN `%{ur-bf} -unroll-count=4 | %{fc} UR4,UR4-ELP`: not an opt invocation
@@ -245,8 +237,6 @@
 - `unroll-partial-unconditional-latch.ll` RUN `%{bf-fc} CONST-ORIG`: not an opt invocation
 - `unroll-partial-unconditional-latch.ll` RUN `%{ur-bf} -unroll-count=2 | %{fc} CONST2`: not an opt invocation
 - `unroll-partial-unconditional-latch.ll` RUN `%{ur-bf} -unroll-count=4 | %{fc} CONST4`: not an opt invocation
-- `unroll-partial.ll` RUN `opt < %s -S -passes='print<block-freq>' 2>&1 | FileCheck -check-prefix=CHECK %s`: analysis printer (stderr output) not supported yet
-- `unroll-partial.ll` RUN `opt < %s -S -passes='loop-unroll,print<block-freq>' -unroll-count=4 2>&1 | FileCheck %s -check-prefix=CHECK-UR -implicit-check-not='llvm.loop.estimated_trip_count' -implicit-check-not='!prof' -implicit-check-not='branch_weights' -implicit-check-not='call void @f'`: analysis printer (stderr output) not supported yet
 - `debug-and-remarks.ll`: REQUIRES asserts
 - `followup.ll` RUN `%{unroll} | %{fc} COMMON,COUNT`: not an opt invocation
 - `followup.ll` RUN `%{epilog} | %{fc} COMMON,EPILOG,EPILOG-NO-UNROLL`: not an opt invocation
@@ -259,7 +249,7 @@
 - `gh-issue77118-broken-lcssa-form.ll`: REQUIRES asserts
 - `guard-cost-for-unrolling.ll`: REQUIRES asserts
 - `ignore-annotation-intrinsic-cost.ll`: REQUIRES asserts
-- `loop-block-disposition-after-loop-peeling.ll` RUN `opt -S -passes='print<scalar-evolution>,loop(loop-unroll-full)' -verify-scev < %s 2>/dev/null | FileCheck %s`: analysis printer (stderr output) not supported yet
+- `loop-block-disposition-after-loop-peeling.ll` RUN `opt -S -passes='print<scalar-evolution>,loop(loop-unroll-full)' -verify-scev < %s 2>/dev/null | FileCheck %s`: redirects or chains commands
 - `loop-probability-one.ll` RUN `sed -e s/@N@/%n/ %s > %t.ll`: not an opt invocation
 - `loop-probability-one.ll` RUN `%{unroll} | %{fc} PART-ALL-COND`: not an opt invocation
 - `loop-probability-one.ll` RUN `sed -e s/@N@/5/ %s > %t.ll`: not an opt invocation
@@ -271,25 +261,7 @@
 - `loop-probability-one.ll` RUN `sed -e s/@N@/%n/ %s > %t.ll`: not an opt invocation
 - `loop-probability-one.ll` RUN `%{rt} -unroll-runtime-epilog=true | %{fc} EPILOG`: not an opt invocation
 - `loop-probability-one.ll` RUN `%{rt} -unroll-runtime-epilog=false | %{fc} PROLOG`: not an opt invocation
-- `loop-remarks-with-hotness.ll` RUN `opt < %s -S -passes=loop-unroll -pass-remarks=loop-unroll -pass-remarks-with-hotness -unroll-count=16 2>&1 | FileCheck -check-prefix=COMPLETE-UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `loop-remarks-with-hotness.ll` RUN `opt < %s -S -passes=loop-unroll -pass-remarks=loop-unroll -pass-remarks-with-hotness -unroll-count=4 2>&1 | FileCheck -check-prefix=PARTIAL-UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `loop-remarks.ll` RUN `opt < %s -S -passes=loop-unroll -pass-remarks=loop-unroll -unroll-count=16 2>&1 | FileCheck -check-prefix=COMPLETE-UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `loop-remarks.ll` RUN `opt < %s -S -passes=loop-unroll -pass-remarks=loop-unroll -unroll-count=4 2>&1 | FileCheck -check-prefix=PARTIAL-UNROLL %s`: diagnostic output flag -pass-remarks=loop-unroll
-- `loop-remarks.ll` RUN `opt < %s -S -passes=loop-unroll -pass-remarks=loop-unroll -unroll-count=4 -unroll-runtime=true -unroll-remainder 2>&1 | FileCheck %s --check-prefix=RUNTIME-UNROLL`: diagnostic output flag -pass-remarks=loop-unroll
 - `not-rotated.ll`: REQUIRES asserts
-- `partial-unroll-reductions.ll` RUN `opt -p loop-unroll -unroll-add-parallel-reductions -unroll-allow-partial -unroll-max-count=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-branch-weights.ll` RUN `opt < %s -S -passes=loop-unroll -unroll-force-peel-count=2 2>&1 | FileCheck %s`: redirects or chains commands
-- `peel-branch-weights.ll` RUN `opt < %s -S -passes=loop-unroll -unroll-force-peel-count=2 -disable-advanced-peeling 2>&1 | FileCheck %s --check-prefix=DISABLEADV`: redirects or chains commands
-- `peel-last-iteration-debug.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-last-iteration-expansion-cost.ll` RUN `opt -p loop-unroll -scev-cheap-expansion-budget=2 -S %s | FileCheck --check-prefix=BUDGET2 %s`: no -passes / -O pipeline
-- `peel-last-iteration-expansion-cost.ll` RUN `opt -p loop-unroll -scev-cheap-expansion-budget=3 -S %s | FileCheck --check-prefix=BUDGET3 %s`: no -passes / -O pipeline
-- `peel-last-iteration-minmax.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-last-iteration-multi-exit.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-last-iteration-pointer-inductions.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-last-iteration-with-constant-trip-count.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-last-iteration-with-guards.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-last-iteration-with-variable-trip-count.ll` RUN `opt -p loop-unroll -unroll-full-max-count=0 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `peel-loop-and-unroll.ll` RUN `not opt -passes=loop-unroll -unroll-peel-count=2 -unroll-count=2 -S < %s 2>&1 | FileCheck %s`: not an opt invocation
 - `peel-loop-conditions-pgo-1.ll`: REQUIRES asserts
 - `peel-loop-conditions-pgo-2.ll`: REQUIRES asserts
 - `peel-loop-pgo-deopt-idom-2.ll`: REQUIRES asserts
@@ -298,29 +270,21 @@
 - `peel-loop-pgo.ll`: REQUIRES asserts
 - `peel-loop-phi-analysis-iv.ll` RUN `opt -passes=loop-unroll -enable-peeling-for-iv -disable-output -pass-remarks-output=- %s | FileCheck %s`: diagnostic output flag -pass-remarks-output=-
 - `peel-loop-phi-analysis-iv.ll` RUN `opt -passes=loop-unroll-full -enable-peeling-for-iv -disable-output -pass-remarks-output=- %s | FileCheck %s`: diagnostic output flag -pass-remarks-output=-
-- `peel-loop-scev-invalidate-with-overflow-inst.ll` RUN `opt < %s -S  -passes='print<scalar-evolution>,loop-unroll<peeling;full-unroll-max=0>,print<scalar-evolution>' 2>&1 | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `pr109333.ll` RUN `opt -S -passes="print<scalar-evolution>,loop-unroll" -unroll-runtime < %s 2>/dev/null | FileCheck %s`: analysis printer (stderr output) not supported yet
+- `pr109333.ll` RUN `opt -S -passes="print<scalar-evolution>,loop-unroll" -unroll-runtime < %s 2>/dev/null | FileCheck %s`: redirects or chains commands
 - `pr14167.ll`: target triple powerpc64le-unknown-linux
 - `pr27157.ll`: REQUIRES asserts
 - `pr28132.ll`: target triple i686-pc-windows-msvc
 - `revisit.ll` RUN `opt < %s -disable-output -debug-pass-manager 2>&1 -passes='require<opt-remark-emit>,loop(loop-unroll-full)' | FileCheck %s`: diagnostic output flag -debug-pass-manager
-- `runtime-li.ll` RUN `opt -S -passes=loop-unroll -unroll-runtime -unroll-count=2 -verify-loop-info -pass-remarks=loop-unroll < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-unroll
 - `runtime-loop-multiexit-dom-verify.ll`: REQUIRES asserts
 - `runtime-loop-multiple-exits.ll`: REQUIRES asserts
 - `runtime-loop-non-exiting-latch.ll`: REQUIRES asserts
 - `runtime-loop3.ll`: REQUIRES asserts
-- `runtime-unroll-reductions-min-max.ll` RUN `opt -p loop-unroll -unroll-add-parallel-reductions -S %s | FileCheck %s`: no -passes / -O pipeline
-- `runtime-unroll-reductions.ll` RUN `opt -p loop-unroll -unroll-add-parallel-reductions -S %s | FileCheck %s`: no -passes / -O pipeline
-- `scev-invalidation-lcssa.ll` RUN `opt -S -passes='print<scalar-evolution>,loop-unroll' -unroll-runtime < %s 2>/dev/null | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `unroll-and-peel-last-iteration.ll` RUN `opt -p loop-unroll -S %s | FileCheck %s`: no -passes / -O pipeline
+- `scev-invalidation-lcssa.ll` RUN `opt -S -passes='print<scalar-evolution>,loop-unroll' -unroll-runtime < %s 2>/dev/null | FileCheck %s`: redirects or chains commands
 - `unroll-dont-copy-latch-loop-id.ll` RUN `%{unroll} -unroll-count=3 | %{fc} UR3`: not an opt invocation
 - `unroll-dont-copy-latch-loop-id.ll` RUN `%{unroll} -unroll-count=4 | %{fc} UR4`: not an opt invocation
 - `unroll-dont-copy-latch-loop-id.ll` RUN `%{rt} -unroll-runtime-epilog=true | %{fc} EPILOG`: not an opt invocation
 - `unroll-dont-copy-latch-loop-id.ll` RUN `%{rt} -unroll-runtime-epilog=false | %{fc} PROLOG`: not an opt invocation
-- `unroll-loads-cse.ll` RUN `opt -p loop-unroll -S %s | FileCheck %s`: no -passes / -O pipeline
-- `unroll-loop-invalidation.ll` RUN `opt -S -passes='require<access-info>,loop-unroll,print<access-info>' -debug-pass-manager < %s 2>&1 | FileCheck %s`: analysis printer (stderr output) not supported yet
+- `unroll-loop-invalidation.ll` RUN `opt -S -passes='require<access-info>,loop-unroll,print<access-info>' -debug-pass-manager < %s 2>&1 | FileCheck %s`: diagnostic output flag -debug-pass-manager
 - `unroll-preserve-scev-lcssa.ll` RUN `opt -loop-reduce -loop-unroll -unroll-runtime -verify-scev -verify-loop-lcssa < %s -S | FileCheck %s`: no -passes / -O pipeline
-- `vectorizer-loop-kind-remarks.ll` RUN `opt < %s -S -passes='loop-vectorize,loop-unroll' -pass-remarks=loop-unroll -force-vector-width=4 -force-vector-interleave=1 -enable-epilogue-vectorization -epilogue-vectorization-force-VF=4 -unroll-count=2 -disable-output 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-unroll
 - `vectorizer-loop-kind-remarks.ll` RUN `opt < %s -S -passes='loop-vectorize,loop-unroll' -pass-remarks=loop-unroll -force-vector-width=4 -force-vector-interleave=1 -enable-epilogue-vectorization -epilogue-vectorization-force-VF=4 -unroll-count=2 -disable-output -pass-remarks-output=%t.yaml 2>&1`: diagnostic output flag -pass-remarks=loop-unroll
 - `vectorizer-loop-kind-remarks.ll` RUN `FileCheck --input-file=%t.yaml %s --check-prefix=YAML`: not an opt invocation
-- `zeroed-branch-weights.ll` RUN `opt < %s -S -unroll-count=2 -passes='loop-unroll' 2>&1 | FileCheck %s`: redirects or chains commands

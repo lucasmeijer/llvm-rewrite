@@ -1,6 +1,6 @@
 # Skipped while importing llvm/test/Transforms/LoopVectorize (llvmorg-23.1.5)
 
-468 of 1355 files imported. Regenerate with `./harness/run import-llvm Transforms/LoopVectorize`.
+626 of 1355 files imported. Regenerate with `./harness/run import-llvm Transforms/LoopVectorize`.
 
 - `aarch64-predication.ll`: in a AArch64 target directory
 - `aarch64-unroll.ll`: in a AArch64 target directory
@@ -488,65 +488,96 @@
 - `vplan-vp-intrinsics-fixed-order-recurrence.ll`: in a RISCV target directory
 - `vplan-vp-intrinsics-reduction.ll`: in a RISCV target directory
 - `vplan-vp-intrinsics.ll`: in a RISCV target directory
-- `scalarize-wide-load-for-address-use.ll` RUN `opt -passes=loop-vectorize -disable-output -vplan-print-after=makeMemOpWideningDecisions -force-vector-width=4 -mtriple=x86_64-unknown-linux-gnu -mcpu=haswell %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-vp-intrinsics.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -force-tail-folding-style=data-with-evl -tail-folding-policy=must-fold-tail -mtriple=x86_64 -mattr=+avx512f -disable-output < %s 2>&1 | FileCheck --check-prefix=IF-EVL %s`: redirects or chains commands
-- `vplan-vp-intrinsics.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -force-tail-folding-style=none -tail-folding-policy=prefer-fold-tail -mtriple=x86_64 -mattr=+avx512f -disable-output < %s 2>&1 | FileCheck --check-prefix=NO-VP %s`: redirects or chains commands
-- `buildvector-first-lane-only.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -tail-folding-policy=must-fold-tail -force-tail-folding-style=data -vplan-print-after=printFinalVPlan -disable-output 2>&1 | FileCheck %s`: redirects or chains commands
-- `conditional-scalar-assignment-vplan.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -disable-output 2>&1 < %s | FileCheck %s`: redirects or chains commands
-- `conditional-scalar-assignment-vplan.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -disable-output 2>&1 < %s | FileCheck %s --check-prefix=CHECK-TF`: redirects or chains commands
+- `scalarize-wide-load-for-address-use.ll` @analysis `-passes=loop-vectorize -vplan-print-after=makeMemOpWideningDecisions -force-vector-width=4 -mtriple=x86_64-unknown-linux-gnu -mcpu=haswell`: oracle fails
+- `scalarize-wide-load-for-address-use.ll`: no working RUN lines
+- `vplan-vp-intrinsics.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -force-tail-folding-style=data-with-evl -tail-folding-policy=must-fold-tail -mtriple=x86_64 -mattr=+avx512f`: oracle fails
+- `vplan-vp-intrinsics.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -force-tail-folding-style=none -tail-folding-policy=prefer-fold-tail -mtriple=x86_64 -mattr=+avx512f`: oracle fails
+- `vplan-vp-intrinsics.ll`: no working RUN lines
+- `buildvector-first-lane-only.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -tail-folding-policy=must-fold-tail -force-tail-folding-style=data -vplan-print-after=printFinalVPlan`: oracle fails
+- `buildvector-first-lane-only.ll`: no working RUN lines
+- `conditional-scalar-assignment-vplan.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4`: oracle fails
+- `conditional-scalar-assignment-vplan.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-width=4 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail`: oracle fails
+- `conditional-scalar-assignment-vplan.ll`: no working RUN lines
 - `constant-fold.ll`: REQUIRES asserts
-- `dissolve-replicate-regions.ll` RUN `opt -passes=loop-vectorize -force-vector-interleave=2 -force-vector-width=1 -vplan-print-after="VPlanTransforms::replicateByVF$" -disable-output %s 2>&1 | FileCheck --check-prefix=SCALAR %s`: redirects or chains commands
-- `dissolve-replicate-regions.ll` RUN `opt -passes=loop-vectorize -force-vector-interleave=2 -force-vector-width=2 -vplan-print-after="VPlanTransforms::replicateByVF$" -disable-output %s 2>&1 | FileCheck --check-prefix=VECTOR %s`: redirects or chains commands
+- `dissolve-replicate-regions.ll` @analysis `-passes=loop-vectorize -force-vector-interleave=2 -force-vector-width=1 '-vplan-print-after=VPlanTransforms::replicateByVF$'`: oracle fails
+- `dissolve-replicate-regions.ll` @analysis `-passes=loop-vectorize -force-vector-interleave=2 -force-vector-width=2 '-vplan-print-after=VPlanTransforms::replicateByVF$'`: oracle fails
+- `dissolve-replicate-regions.ll`: no working RUN lines
 - `early_exit_with_stores_vplan.ll`: REQUIRES asserts
-- `expand-scev.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -force-target-supports-scalable-vectors -disable-output -vplan-print-after="printFinalVPlan$" %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `find-last.ll` RUN `opt -disable-output %s -p loop-vectorize -force-vector-width=4 -vplan-print-after=optimizeFindIVReductions 2>&1 | FileCheck %s`: redirects or chains commands
-- `first-order-recurrence-chains-vplan.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printOptimizedVPlan -disable-output -S %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `first-order-recurrence-sink-replicate-region.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -force-widen-divrem-via-masked-intrinsic=0 -disable-output -vplan-print-after=printOptimizedVPlan 2>&1 | FileCheck %s`: redirects or chains commands
-- `for-phi-ordering.ll` RUN `opt %s -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printOptimizedVPlan -disable-output 2>&1 | FileCheck %s`: redirects or chains commands
+- `expand-scev.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -force-target-supports-scalable-vectors '-vplan-print-after=printFinalVPlan$'`: oracle fails
+- `expand-scev.ll`: no working RUN lines
+- `find-last.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -vplan-print-after=optimizeFindIVReductions`: oracle fails
+- `find-last.ll`: no working RUN lines
+- `first-order-recurrence-chains-vplan.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `first-order-recurrence-chains-vplan.ll`: no working RUN lines
+- `first-order-recurrence-sink-replicate-region.ll` @analysis `-passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -force-widen-divrem-via-masked-intrinsic=0 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `first-order-recurrence-sink-replicate-region.ll`: no working RUN lines
+- `for-phi-ordering.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `for-phi-ordering.ll`: no working RUN lines
 - `icmp-uniforms.ll` RUN `opt < %s -passes=loop-vectorize,instcombine -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printOptimizedVPlan -disable-output -print-after=instcombine 2>&1 | FileCheck %s`: diagnostic output flag -print-after=instcombine
-- `interleave-and-scalarize-only.ll` RUN `opt -passes=loop-vectorize -force-vector-width=1 -force-vector-interleave=2 -vplan-print-after=printOptimizedVPlan -disable-output %s 2>&1 | FileCheck --check-prefix=DBG %s`: redirects or chains commands
-- `interleave-conditional-scalar-assignment-vplan.ll` RUN `opt -passes=loop-vectorize -vplan-print-after="printFinalVPlan$" -force-vector-width=4 -force-vector-interleave=2 -force-target-supports-masked-memory-ops -disable-output 2>&1 < %s | FileCheck %s --check-prefix=IC2`: redirects or chains commands
-- `interleave-conditional-scalar-assignment-vplan.ll` RUN `opt -passes=loop-vectorize -vplan-print-after="printFinalVPlan$" -force-vector-width=4 -force-vector-interleave=2 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -disable-output 2>&1 < %s | FileCheck %s --check-prefix=IC2-TF`: redirects or chains commands
-- `phi-with-fastflags-vplan.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -vplan-print-after=printOptimizedVPlan -disable-output -S %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `predicator.ll` RUN `opt -disable-output < %s -p loop-vectorize -vplan-print-after=introduceMasksAndLinearize -vplan-print-vector-region-scope 2>&1 | FileCheck %s`: redirects or chains commands
+- `interleave-and-scalarize-only.ll` @analysis `-passes=loop-vectorize -force-vector-width=1 -force-vector-interleave=2 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `interleave-conditional-scalar-assignment-vplan.ll` @analysis `-passes=loop-vectorize '-vplan-print-after=printFinalVPlan$' -force-vector-width=4 -force-vector-interleave=2 -force-target-supports-masked-memory-ops`: oracle fails
+- `interleave-conditional-scalar-assignment-vplan.ll` @analysis `-passes=loop-vectorize '-vplan-print-after=printFinalVPlan$' -force-vector-width=4 -force-vector-interleave=2 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail`: oracle fails
+- `interleave-conditional-scalar-assignment-vplan.ll`: no working RUN lines
+- `phi-with-fastflags-vplan.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `phi-with-fastflags-vplan.ll`: no working RUN lines
+- `predicator.ll` @analysis `-passes=loop-vectorize -vplan-print-after=introduceMasksAndLinearize -vplan-print-vector-region-scope`: oracle fails
+- `predicator.ll`: no working RUN lines
 - `print-attributes.ll`: target triple arm64-apple-macosx
-- `scalarize-irregular-type-memops.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -disable-output -vplan-print-vector-region-scope -vplan-print-after=scalarizeMemOpsWithIrregularTypes 2>&1 | FileCheck %s`: redirects or chains commands
-- `scalarize-irregular-type-memops.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -disable-output -vplan-print-vector-region-scope -vplan-print-after=makeMemOpWideningDecisions 2>&1 | FileCheck %s --check-prefix ALL-MEMOP-WIDEN`: redirects or chains commands
-- `scalarize-irregular-type-memops.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -disable-output -force-target-supports-gather-scatter-ops -vplan-print-vector-region-scope -vplan-print-after=scalarizeMemOpsWithIrregularTypes 2>&1 | FileCheck %s`: redirects or chains commands
-- `scalarize-irregular-type-memops.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -disable-output -force-target-supports-gather-scatter-ops -vplan-print-vector-region-scope -vplan-print-after=makeMemOpWideningDecisions 2>&1 | FileCheck %s --check-prefix ALL-MEMOP-WIDEN`: redirects or chains commands
-- `simplify-reverse-reverse.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -disable-output -vplan-print-after=simplifyReverses %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `tail-folding.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -tail-folding-policy=prefer-fold-tail -S -vplan-print-after=foldTailByMasking -disable-output 2>&1 | FileCheck %s`: redirects or chains commands
-- `uncountable-early-exit-vplan.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -disable-output -vplan-print-after=printOptimizedVPlan %s 2>&1 | FileCheck %s`: redirects or chains commands
+- `scalarize-irregular-type-memops.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -vplan-print-vector-region-scope -vplan-print-after=scalarizeMemOpsWithIrregularTypes`: oracle fails
+- `scalarize-irregular-type-memops.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -vplan-print-vector-region-scope -vplan-print-after=makeMemOpWideningDecisions`: oracle fails
+- `scalarize-irregular-type-memops.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-target-supports-gather-scatter-ops -vplan-print-vector-region-scope -vplan-print-after=scalarizeMemOpsWithIrregularTypes`: oracle fails
+- `scalarize-irregular-type-memops.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-target-supports-gather-scatter-ops -vplan-print-vector-region-scope -vplan-print-after=makeMemOpWideningDecisions`: oracle fails
+- `scalarize-irregular-type-memops.ll`: no working RUN lines
+- `simplify-reverse-reverse.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -vplan-print-after=simplifyReverses`: oracle fails
+- `simplify-reverse-reverse.ll`: no working RUN lines
+- `tail-folding.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -tail-folding-policy=prefer-fold-tail -vplan-print-after=foldTailByMasking`: oracle fails
+- `tail-folding.ll`: no working RUN lines
+- `uncountable-early-exit-vplan.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `uncountable-early-exit-vplan.ll`: no working RUN lines
 - `vplan-dot-printing.ll` RUN `opt -passes=loop-vectorize -debug-only=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -vplan-print-in-dot-format -disable-output %s 2>&1 | FileCheck %s`: diagnostic output flag -debug-only=loop-vectorize
 - `vplan-force-tail-with-evl.ll` RUN `opt -passes=loop-vectorize -debug-only=loop-vectorize -force-tail-folding-style=data-with-evl -force-vector-width=4 -force-target-supports-scalable-vectors -scalable-vectorization=on -disable-output < %s 2>&1 | FileCheck --check-prefixes=NO-VP %s`: diagnostic output flag -debug-only=loop-vectorize
 - `vplan-force-tail-with-evl.ll` RUN `opt -passes=loop-vectorize -debug-only=loop-vectorize -force-tail-folding-style=none -tail-folding-policy=must-fold-tail -force-target-supports-scalable-vectors -scalable-vectorization=on -disable-output < %s 2>&1 | FileCheck --check-prefixes=NO-VP %s`: diagnostic output flag -debug-only=loop-vectorize
-- `vplan-iv-transforms.ll` RUN `opt -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=8 -disable-output -vplan-print-after=printOptimizedVPlan %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-narrow-iv-users.ll` RUN `opt -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -disable-output -vplan-print-after=legalizeAndOptimizeInductions %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-predicate-switch.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -vplan-print-after="printFinalVPlan$" -disable-output %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-print-before-after-all.ll` RUN `opt -passes=loop-vectorize -disable-output -vplan-print-before-all -force-vector-width=4 -vplan-verify-each < %s 2>&1 | FileCheck %s -check-prefixes=CHECK,CHECK-BEFORE -DBEFORE_OR_AFTER=before --implicit-check-not "VPlan for loop in 'foo' before"`: redirects or chains commands
-- `vplan-print-before-after-all.ll` RUN `opt -passes=loop-vectorize -disable-output -vplan-print-before-all -force-vector-width=4 -vplan-verify-each < %s 2>&1 | FileCheck %s -DBEFORE_OR_AFTER=before --check-prefix CHECK-DUMP`: redirects or chains commands
-- `vplan-print-before-after-all.ll` RUN `opt -passes=loop-vectorize -disable-output -vplan-print-after-all -force-vector-width=4 -vplan-verify-each < %s 2>&1 | FileCheck %s -check-prefixes=CHECK,CHECK-AFTER -DBEFORE_OR_AFTER=after --implicit-check-not "VPlan for loop in 'foo' after"`: redirects or chains commands
-- `vplan-print-before-after-all.ll` RUN `opt -passes=loop-vectorize -disable-output -vplan-print-after-all -force-vector-width=4 -vplan-verify-each < %s 2>&1 | FileCheck %s -DBEFORE_OR_AFTER=after --check-prefix CHECK-DUMP`: redirects or chains commands
-- `vplan-printing-alias-mask.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -force-partial-aliasing-vectorization -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -disable-output -vplan-print-after="attachAliasMaskToHeaderMask$" -S %s 2>&1 | FileCheck --check-prefix=INITIAL %s`: redirects or chains commands
-- `vplan-printing-alias-mask.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -force-partial-aliasing-vectorization -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -disable-output -vplan-print-after="printFinalVPlan$" -S %s 2>&1 | FileCheck --check-prefix=FINAL %s`: redirects or chains commands
-- `vplan-printing-before-execute.ll` RUN `opt -passes=loop-vectorize -force-vector-width=8 -force-vector-interleave=2 -disable-output -vplan-print-after=printOptimizedVPlan -S %s 2>&1 | FileCheck --check-prefixes=OPTIMIZE %s`: redirects or chains commands
-- `vplan-printing-before-execute.ll` RUN `opt -passes=loop-vectorize -force-vector-width=8 -force-vector-interleave=2 -disable-output -vplan-print-after="printFinalVPlan$" -S %s 2>&1 | FileCheck --check-prefixes=FINAL %s`: redirects or chains commands
-- `vplan-printing-branch-weights.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printAfterInitialConstruction -disable-output %s 2>&1 | FileCheck --strict-whitespace %s`: redirects or chains commands
-- `vplan-printing-flags.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printAfterInitialConstruction -disable-output %s 2>&1 | FileCheck --strict-whitespace %s`: redirects or chains commands
-- `vplan-printing-metadata.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -disable-output %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-printing-outer-loop.ll` RUN `opt -passes=loop-vectorize -pass-remarks=loop-vectorize -enable-vplan-native-path -debug -disable-output %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `vplan-printing-reductions-tail-folded.ll` RUN `opt -passes=loop-vectorize -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -prefer-inloop-reductions -disable-output %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-printing-reductions.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -prefer-inloop-reductions -disable-output %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-printing.ll` RUN `opt -passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -enable-interleaved-mem-accesses=true -enable-masked-interleaved-mem-accesses -force-widen-divrem-via-masked-intrinsic=0 -disable-output %s 2>&1 | FileCheck --strict-whitespace %s`: redirects or chains commands
-- `vplan-sink-scalars-and-merge-vf1.ll` RUN `opt -passes=loop-vectorize -force-vector-interleave=2 -force-vector-width=1 -vplan-print-after=printOptimizedVPlan -disable-output %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-sink-scalars-and-merge.ll` RUN `opt -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=2 -force-widen-divrem-via-masked-intrinsic=0 -vplan-print-after=printOptimizedVPlan -disable-output %s 2>&1 | FileCheck %s`: redirects or chains commands
+- `vplan-iv-transforms.ll` @analysis `-passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=8 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `vplan-iv-transforms.ll`: no working RUN lines
+- `vplan-narrow-iv-users.ll` @analysis `-passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -vplan-print-after=legalizeAndOptimizeInductions`: oracle fails
+- `vplan-narrow-iv-users.ll`: no working RUN lines
+- `vplan-predicate-switch.ll` @analysis `-passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 '-vplan-print-after=printFinalVPlan$'`: oracle fails
+- `vplan-predicate-switch.ll`: no working RUN lines
+- `vplan-print-before-after-all.ll` @analysis `-passes=loop-vectorize -vplan-print-before-all -force-vector-width=4 -vplan-verify-each`: oracle fails
+- `vplan-print-before-after-all.ll` @analysis `-passes=loop-vectorize -vplan-print-after-all -force-vector-width=4 -vplan-verify-each`: oracle fails
+- `vplan-print-before-after-all.ll`: no working RUN lines
+- `vplan-printing-alias-mask.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-partial-aliasing-vectorization -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail '-vplan-print-after=attachAliasMaskToHeaderMask$'`: oracle fails
+- `vplan-printing-alias-mask.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-partial-aliasing-vectorization -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail '-vplan-print-after=printFinalVPlan$'`: oracle fails
+- `vplan-printing-alias-mask.ll`: no working RUN lines
+- `vplan-printing-before-execute.ll` @analysis `-passes=loop-vectorize -force-vector-width=8 -force-vector-interleave=2 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `vplan-printing-before-execute.ll` @analysis `-passes=loop-vectorize -force-vector-width=8 -force-vector-interleave=2 '-vplan-print-after=printFinalVPlan$'`: oracle fails
+- `vplan-printing-before-execute.ll`: no working RUN lines
+- `vplan-printing-branch-weights.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printAfterInitialConstruction`: oracle fails
+- `vplan-printing-branch-weights.ll`: no working RUN lines
+- `vplan-printing-flags.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -vplan-print-after=printAfterInitialConstruction`: oracle fails
+- `vplan-printing-flags.ll`: no working RUN lines
+- `vplan-printing-metadata.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4`: oracle fails
+- `vplan-printing-metadata.ll`: no working RUN lines
+- `vplan-printing-outer-loop.ll` RUN `opt -passes=loop-vectorize -pass-remarks=loop-vectorize -enable-vplan-native-path -debug -disable-output %s 2>&1 | FileCheck %s`: diagnostic output flag -debug
+- `vplan-printing-reductions-tail-folded.ll` @analysis `-passes=loop-vectorize -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -prefer-inloop-reductions`: oracle fails
+- `vplan-printing-reductions-tail-folded.ll`: no working RUN lines
+- `vplan-printing-reductions.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -prefer-inloop-reductions`: oracle fails
+- `vplan-printing-reductions.ll`: no working RUN lines
+- `vplan-printing.ll` @analysis `-passes=loop-vectorize -vplan-print-after=printOptimizedVPlan -force-vector-interleave=1 -force-vector-width=4 -enable-interleaved-mem-accesses=true -enable-masked-interleaved-mem-accesses -force-widen-divrem-via-masked-intrinsic=0`: oracle fails
+- `vplan-printing.ll`: no working RUN lines
+- `vplan-sink-scalars-and-merge-vf1.ll` @analysis `-passes=loop-vectorize -force-vector-interleave=2 -force-vector-width=1 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `vplan-sink-scalars-and-merge-vf1.ll`: no working RUN lines
+- `vplan-sink-scalars-and-merge.ll` @analysis `-passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=2 -force-widen-divrem-via-masked-intrinsic=0 -vplan-print-after=printOptimizedVPlan`: oracle fails
+- `vplan-sink-scalars-and-merge.ll`: no working RUN lines
 - `vplan-stress-test-no-explict-vf.ll` RUN `opt < %s  -S -passes=loop-vectorize -enable-vplan-native-path -vplan-build-outerloop-stress-test -debug-only=loop-vectorize -disable-output 2>&1  | FileCheck %s`: diagnostic output flag -debug-only=loop-vectorize
 - `vplan-unused-interleave-group.ll` RUN `opt -passes=loop-vectorize -S -force-vector-width=4 -enable-interleaved-mem-accesses=true -debug-only=loop-vectorize --disable-output < %s 2>&1 | FileCheck %s`: diagnostic output flag -debug-only=loop-vectorize
 - `vplan-widen-struct-return.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -debug-only=loop-vectorize -disable-output -S 2>&1 | FileCheck %s`: diagnostic output flag -debug-only=loop-vectorize
 - `vplan_hcfg_stress_test.ll` RUN `opt < %s -passes=loop-vectorize -enable-vplan-native-path -vplan-build-outerloop-stress-test -debug-only=vplan -disable-output 2>&1 | FileCheck %s`: diagnostic output flag -debug-only=vplan
-- `widen-canonical-iv-register-pressure.ll` RUN `opt -passes=loop-vectorize -vplan-print-after="printFinalVPlan$" -force-vector-width=4 -force-vector-interleave=1 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -disable-output 2>&1 < %s | FileCheck %s --check-prefix=UF1`: redirects or chains commands
-- `widen-canonical-iv-register-pressure.ll` RUN `opt -passes=loop-vectorize -vplan-print-after="printFinalVPlan$" -force-vector-width=4 -force-vector-interleave=4 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail -disable-output 2>&1 < %s | FileCheck %s --check-prefix=UF4`: redirects or chains commands
-- `widen_mem_idioms.ll` RUN `opt < %s -p loop-vectorize -force-vector-width=4 -disable-output -enable-histogram-loop-vectorization -vplan-print-after=lowerMemoryIdioms 2>&1 | FileCheck %s`: redirects or chains commands
+- `widen-canonical-iv-register-pressure.ll` @analysis `-passes=loop-vectorize '-vplan-print-after=printFinalVPlan$' -force-vector-width=4 -force-vector-interleave=1 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail`: oracle fails
+- `widen-canonical-iv-register-pressure.ll` @analysis `-passes=loop-vectorize '-vplan-print-after=printFinalVPlan$' -force-vector-width=4 -force-vector-interleave=4 -force-target-supports-masked-memory-ops -tail-folding-policy=must-fold-tail`: oracle fails
+- `widen-canonical-iv-register-pressure.ll`: no working RUN lines
+- `widen_mem_idioms.ll` @analysis `-passes=loop-vectorize -force-vector-width=4 -enable-histogram-loop-vectorization -vplan-print-after=lowerMemoryIdioms`: oracle fails
+- `widen_mem_idioms.ll`: no working RUN lines
 - `induction-branch-cost.ll`: in a WebAssembly target directory
 - `int-mac-reduction-costs.ll`: in a WebAssembly target directory
 - `memory-interleave.ll`: in a WebAssembly target directory
@@ -671,61 +702,25 @@
 - `strided-load-i8.ll`: REQUIRES asserts
 - `vpinstruction-cost.ll`: REQUIRES asserts
 - `already-vectorized.ll`: REQUIRES asserts
-- `cleanup-runtime-checks.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `conditional-scalar-assignment.ll` RUN `opt -passes=loop-vectorize -S < %s 2>&1 | FileCheck %s --check-prefix=X86`: redirects or chains commands
-- `conditional-scalar-assignment.ll` RUN `opt -passes=loop-vectorize -mattr=+avx512f -S < %s 2>&1 | FileCheck %s --check-prefix=AVX512`: redirects or chains commands
 - `consecutive-ptr-uniforms.ll`: REQUIRES asserts
-- `cost-constant-known-via-scev.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
 - `cost-model-i386.ll`: target triple i386-unknow-linux
-- `divs-with-tail-folding.ll` RUN `opt -p loop-vectorize -mtriple x86_64 -tail-folding-policy=must-fold-tail -mcpu=skylake-avx512 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `end-pointer-signed.ll`: target triple i386-unknown-linux-gnu
-- `ephemeral-recipes.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `epilog-vectorization-ordered-reduction.ll` RUN `opt -p loop-vectorize -force-ordered-reductions -mcpu=tigerlake -S %s | FileCheck %s`: no -passes / -O pipeline
 - `fneg-cost.ll`: REQUIRES asserts
-- `fold-tail-low-trip-count.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
 - `fp_to_sint8-cost-model.ll`: REQUIRES asserts
 - `funclet.ll`: target triple i686-pc-windows-msvc18.0.0
-- `gep-use-outside-loop.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -mcpu=skylake-avx512 -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `i1-reg-usage.ll`: REQUIRES asserts
-- `induction-costs.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -S %s | FileCheck %s`: no -passes / -O pipeline
-- `interleave-cost.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `interleave-ptradd-with-replicated-operand.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `interleaved-accesses-use-after-free.ll`: REQUIRES asserts
 - `interleaved-accesses-waw-dependency.ll`: REQUIRES asserts
 - `intrinsiccost.ll`: REQUIRES asserts
-- `iv-live-outs.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `masked-store-cost.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -S %s | FileCheck %s`: no -passes / -O pipeline
 - `mul_slm_16bit.ll`: REQUIRES asserts
-- `multi-exit-cost.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -mcpu=penryn -S %s | FileCheck %s`: no -passes / -O pipeline
-- `narrow-to-single-scalar.ll` RUN `opt -p loop-vectorize -mcpu=skylake -S %s | FileCheck %s`: no -passes / -O pipeline
 - `no-vector.ll` RUN `opt -S -mtriple=i386-unknown-freebsd -mcpu=i486 -passes=loop-vectorize < %s`: non-x86_64 target i386-unknown-freebsd
-- `no_fpmath.ll` RUN `opt < %s -passes=loop-vectorize -mtriple=x86_64-unknown-linux -S -pass-remarks='loop-vectorize' -pass-remarks-missed='loop-vectorize' -pass-remarks-analysis='loop-vectorize' 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `no_fpmath_with_hotness.ll` RUN `opt < %s -passes=loop-vectorize -mtriple=x86_64-unknown-linux -S -pass-remarks=loop-vectorize -pass-remarks-missed=loop-vectorize -pass-remarks-analysis=loop-vectorize -pass-remarks-with-hotness 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
 - `pointer-runtime-checks-unprofitable.ll`: REQUIRES asserts
-- `pr109581-unused-blend.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `pr131359-dead-for-splice.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `pr39160.ll` RUN `opt -passes=loop-vectorize -S < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `predicate-switch.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -mcpu=skylake-avx512 -force-vector-interleave=1 -S %s | FileCheck --check-prefixes=COST %s`: no -passes / -O pipeline
-- `predicate-switch.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -mcpu=skylake-avx512 -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck --check-prefixes=FORCED %s`: no -passes / -O pipeline
-- `predicated-instruction-cost.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `predicated-replicate-feeding-cast.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `predicated-udiv.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `reduction-crash.ll`: target triple i386-apple-darwin
 - `reduction-small-size.ll`: REQUIRES asserts
 - `redundant-vf2-cost.ll`: REQUIRES asserts
 - `reg-usage-debug.ll`: REQUIRES asserts
 - `reg-usage.ll`: REQUIRES asserts
-- `replicate-recipe-with-only-first-lane-used.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `replicate-uniform-call.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `replicating-load-store-costs-max-bandwidth.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-apple-macosx -vectorizer-maximize-bandwidth -S %s | FileCheck %s`: no -passes / -O pipeline
-- `replicating-load-store-costs.ll` RUN `opt -p loop-vectorize -mtriple=x86_64-linux-gnu -S %s | FileCheck --check-prefix=I64 %s`: no -passes / -O pipeline
 - `replicating-load-store-costs.ll` RUN `opt -p loop-vectorize -mtriple=i386-pc-linux-gnu -S %s | FileCheck --check-prefix=I32 %s`: non-x86_64 target i386-pc-linux-gnu
-- `runtime-limit.ll` RUN `opt < %s -passes=loop-vectorize -pass-remarks=loop-vectorize -pass-remarks-analysis=loop-vectorize -pass-remarks-missed=loop-vectorize -S 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `scev-checks-unprofitable.ll` RUN `opt -p loop-vectorize -vectorizer-min-trip-count=8  -mcpu=skylake-avx512 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `transform-narrow-interleave-to-widen-memory-epilogue-vec.ll` RUN `opt -p loop-vectorize -mcpu=skylake -S %s | FileCheck %s`: no -passes / -O pipeline
-- `transform-narrow-interleave-to-widen-memory-gaps.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -mtriple=x86_64-apple-macosx -mcpu=skylake-avx512 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `transform-narrow-interleave-to-widen-memory-live-outs.ll` RUN `opt -p loop-vectorize -mcpu=skylake -S %s | FileCheck %s`: no -passes / -O pipeline
-- `transform-narrow-interleave-to-widen-memory.ll` RUN `opt -p loop-vectorize -mcpu=skylake -S %s | FileCheck %s`: no -passes / -O pipeline
 - `tripcount.ll`: target triple i386-unknown-freebsd11.0
 - `uint64_to_fp64-cost-model.ll`: REQUIRES asserts
 - `uniform-phi.ll`: REQUIRES asserts
@@ -734,221 +729,66 @@
 - `vector-scalar-select-cost.ll`: REQUIRES asserts
 - `vector_max_bandwidth.ll`: REQUIRES asserts
 - `vector_ptr_load_store.ll`: REQUIRES asserts
-- `vectorization-remarks-loopid-dbg.ll` RUN `opt < %s -passes=loop-vectorize -mtriple=x86_64-unknown-linux -S -pass-remarks='loop-vectorize' 2>&1 | FileCheck -check-prefix=VECTORIZED %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `vectorization-remarks-loopid-dbg.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=1 -force-vector-interleave=4 -mtriple=x86_64-unknown-linux -S -pass-remarks='loop-vectorize' 2>&1 | FileCheck -check-prefix=UNROLLED %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `vectorization-remarks-loopid-dbg.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=1 -force-vector-interleave=1 -mtriple=x86_64-unknown-linux -S -pass-remarks-analysis='loop-vectorize' 2>&1 | FileCheck -check-prefix=NONE %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `vectorization-remarks-missed.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -S -pass-remarks-missed='loop-vectorize' -pass-remarks-analysis='loop-vectorize' -vectorize-memory-check-threshold=1 -mtriple=x86_64-apple-macosx 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
 - `vectorization-remarks-missed.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -o /dev/null -pass-remarks-output=%t.yaml -vectorize-memory-check-threshold=1 -mtriple=x86_64-apple-macosx`: writes to a file
 - `vectorization-remarks-missed.ll` RUN `cat %t.yaml | FileCheck -check-prefix=YAML %s`: not an opt invocation
-- `vectorization-remarks-profitable.ll` RUN `opt < %s -passes=loop-vectorize -pass-remarks-missed='loop-vectorize' -mtriple=x86_64-unknown-linux -S 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `vectorization-remarks.ll` RUN `opt < %s -passes=loop-vectorize -mtriple=x86_64-unknown-linux -S -pass-remarks='loop-vectorize' 2>&1 | FileCheck -check-prefix=VECTORIZED %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `vectorization-remarks.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=1 -force-vector-interleave=4 -mtriple=x86_64-unknown-linux -S -pass-remarks='loop-vectorize' 2>&1 | FileCheck -check-prefix=UNROLLED %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `vectorization-remarks.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=1 -force-vector-interleave=1 -mtriple=x86_64-unknown-linux -S -pass-remarks-analysis='loop-vectorize' 2>&1 | FileCheck -check-prefix=NONE %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `vectorize-force-tail-with-evl.ll` RUN `opt -passes=loop-vectorize -force-tail-folding-style=data-with-evl -tail-folding-policy=must-fold-tail -mtriple=x86_64 -mattr=+avx512f -S < %s 2>&1 | FileCheck --check-prefix=IF-EVL %s`: redirects or chains commands
-- `vectorize-force-tail-with-evl.ll` RUN `opt -passes=loop-vectorize -force-tail-folding-style=none -tail-folding-policy=prefer-fold-tail -mtriple=x86_64 -mattr=+avx512f -S < %s 2>&1 | FileCheck --check-prefix=NO-VP %s`: redirects or chains commands
-- `vplan-native-inner-loop-only.ll` RUN `opt -p loop-vectorize -enable-vplan-native-path -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `vplan-native-inner-loop-only.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `vplan-single-bit-ind-var-width-4.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -S %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-single-bit-ind-var.ll` RUN `opt -passes=loop-vectorize -force-vector-width=2 -S %s 2>&1 | FileCheck %s`: redirects or chains commands
 - `x86-interleaved-accesses-masked-group.ll`: target triple i386-unknown-linux-gnu
-- `x86_fp80-vector-store.ll` RUN `opt -p loop-vectorize -S %s | FileCheck --check-prefixes=COST %s`: no -passes / -O pipeline
-- `x86_fp80-vector-store.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S %s | FileCheck --check-prefixes=FORCED %s`: no -passes / -O pipeline
 - `no-vector-registers.ll`: in a XCore target directory
-- `allowExtraAnalysis-invalid-cfg.ll` RUN `opt -S -passes=loop-vectorize -pass-remarks-output=%t.yaml < %s`: uses lit substitution -pass-remarks-output=%t.yaml
 - `allowExtraAnalysis-invalid-cfg.ll` RUN `FileCheck --input-file=%t.yaml --check-prefix=REMARKS %s`: not an opt invocation
-- `blend-in-header.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `cast-costs.ll`: REQUIRES asserts
 - `check-no-vectorize.ll`: REQUIRES asserts
-- `check-prof-info.ll` RUN `opt -passes="print<block-freq>,loop-vectorize" -force-vector-width=4 -force-vector-interleave=1 -S < %s |  FileCheck %s`: analysis printer (stderr output) not supported yet
-- `check-prof-info.ll` RUN `opt -passes="print<block-freq>,loop-vectorize" -force-vector-width=4 -force-vector-interleave=4 -S < %s |  FileCheck %s -check-prefix=CHECK-MASKED`: analysis printer (stderr output) not supported yet
-- `check-prof-info.ll` RUN `opt -passes="print<block-freq>,loop-vectorize" -force-vector-width=4 -force-vector-interleave=1 -scalable-vectorization=on -force-target-supports-scalable-vectors -S < %s |  FileCheck %s -check-prefix=CHECK-SCALABLE`: analysis printer (stderr output) not supported yet
-- `conditional-assignment.ll` RUN `opt < %s -passes=loop-vectorize -S -pass-remarks-missed='loop-vectorize' -pass-remarks-analysis='loop-vectorize' 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
 - `conditional-scalar-assignment-interleave-only.ll`: target triple aarch64-linux-gnu
-- `control-flow.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=4 -S -pass-remarks-missed='loop-vectorize' -pass-remarks-analysis=loop-vectorize 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `cse-casts.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `cse-replicate-regions.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-widen-divrem-via-masked-intrinsic=false -S %s | FileCheck %s`: no -passes / -O pipeline
-- `dereferenceable-info-from-assumption-constant-size-needs-loop-guards.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `dereferenceable-info-from-assumption-constant-size.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `dereferenceable-info-from-assumption-variable-size.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `diag-disabled-vectorization-msgs.ll`: REQUIRES asserts
-- `diag-missing-instr-debug-loc.ll` RUN `opt -passes=loop-vectorize -pass-remarks-analysis=loop-vectorize < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `diag-with-hotness-info-2.ll` RUN `opt -S -passes=loop-vectorize -pass-remarks-analysis=loop-vectorize -pass-remarks-with-hotness < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `diag-with-hotness-info.ll` RUN `opt -S -passes=loop-vectorize -pass-remarks-missed=loop-vectorize -pass-remarks-with-hotness < %s 2>&1 | FileCheck -check-prefix=HOTNESS -check-prefix=BOTH %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `diag-with-hotness-info.ll` RUN `opt -S -passes=loop-vectorize -pass-remarks-missed=loop-vectorize < %s 2>&1 | FileCheck -check-prefix=NO_HOTNESS -check-prefix=BOTH %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `diag-with-hotness-info.ll` RUN `opt -S -passes=loop-vectorize -pass-remarks-missed=loop-vectorize -pass-remarks-with-hotness < %s 2>&1 | FileCheck -check-prefix=HOTNESS -check-prefix=BOTH %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `diag-with-hotness-info.ll` RUN `opt -S -passes=loop-vectorize -pass-remarks-missed=loop-vectorize < %s 2>&1 | FileCheck -check-prefix=NO_HOTNESS -check-prefix=BOTH %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
 - `discriminator.ll` @opt `-passes=loop-vectorize,loop-unroll -force-vector-width=4 -force-vector-interleave=4 - -unroll-count=2`: oracle fails
-- `div-exact.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `early-exit-load-live-out.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `early_exit_combined_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects | FileCheck %s`: no -passes / -O pipeline
 - `early_exit_legality.ll`: REQUIRES asserts
 - `early_exit_store_legality.ll`: REQUIRES asserts
-- `early_exit_with_outer_loop.ll` RUN `opt -S < %s -passes='loop-vectorize,verify<loops>,print<loops>' -disable-output 2>&1 | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `early_exit_with_stores.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects | FileCheck %s`: no -passes / -O pipeline
-- `epilog-vectorization-any-of-reductions.ll` RUN `opt -p loop-vectorize -force-vector-width=8 -enable-epilogue-vectorization -epilogue-vectorization-force-VF=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `epilog-vectorization-dead-epilogue.ll`: REQUIRES asserts
-- `epilog-vectorization-scev-expansion.ll` RUN `opt -p loop-vectorize -force-vector-width=8 -enable-epilogue-vectorization -epilogue-vectorization-force-VF=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `epilog-vectorization-trunc-induction-steps.ll` RUN `opt -p loop-vectorize -force-vector-width=8 -enable-epilogue-vectorization -epilogue-vectorization-force-VF=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `epilog-vectorization-vector-trip-count-zero.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -epilogue-vectorization-force-VF=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `expand-ptrtoaddr.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `expand-scev-after-invoke.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `explicit_outer_detection.ll`: REQUIRES asserts
 - `explicit_outer_nonuniform_inner.ll`: REQUIRES asserts
 - `explicit_outer_uniform_diverg_branch.ll`: REQUIRES asserts
-- `extract-from-end-vector-constant.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `extract-last-veclane.ll` RUN `opt -passes=loop-vectorize,instcombine -S -force-vector-width=4 < %s 2>%t | FileCheck %s`: uses lit substitution 2>%t
 - `extract-value-widen.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S 2>%t | FileCheck %s`: uses lit substitution 2>%t
-- `fcmp-uno-fold-interleave.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=3 -S %s | FileCheck --check-prefix=IC3 %s`: no -passes / -O pipeline
-- `fcmp-uno-fold-interleave.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=4 -S %s | FileCheck --check-prefix=IC4 %s`: no -passes / -O pipeline
-- `fcmp-uno-fold-interleave.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=5 -S %s | FileCheck --check-prefix=IC5 %s`: no -passes / -O pipeline
-- `first-order-recurrence-interleave-only.ll` RUN `opt -p loop-vectorize -force-vector-width=1 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `first-order-recurrence-scalable-vf1.ll` RUN `opt -p loop-vectorize -force-vector-width="vscale x 1" -S %s | FileCheck %s`: no -passes / -O pipeline
-- `fmax-without-fast-math-flags-interleave.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `fmax-without-fast-math-flags.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `fmin-without-fast-math-flags.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `fold-epilogue-tail.ll`: REQUIRES asserts
-- `forked-pointers.ll` RUN `opt -passes=loop-vectorize,instcombine -force-vector-width=4 -S < %s 2>&1 | FileCheck %s`: redirects or chains commands
 - `induction-cost.ll`: REQUIRES asserts
-- `induction-wrapflags.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `interleave-when-forced-opt.ll`: REQUIRES asserts
-- `interleave-with-i65-induction.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `interleave_uncountable_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -force-target-max-vector-interleave=2 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects | FileCheck %s`: no -passes / -O pipeline
-- `interleaved-accesses-dead-member.ll` RUN `opt < %s -S -p loop-vectorize -force-vector-width=4 -enable-interleaved-mem-accesses=true | FileCheck %s`: no -passes / -O pipeline
-- `interleaved-accesses-different-insert-position.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -enable-interleaved-mem-accesses=true -S %s | FileCheck %s`: no -passes / -O pipeline
 - `interleaved-accesses-masked-group.ll`: REQUIRES asserts
-- `invalid-costs.ll` RUN `opt -passes="loop-vectorize" -pass-remarks-output=%t.yaml -S %s | FileCheck %s`: uses lit substitution -pass-remarks-output=%t.yaml
 - `invalid-costs.ll` RUN `FileCheck --input-file=%t.yaml --check-prefix=REMARKS %s`: not an opt invocation
-- `invalidate-scev-at-scope-after-vectorization.ll` RUN `opt -passes='print<scalar-evolution>,loop-vectorize' -force-vector-width=4 -scalar-evolution-classify-expressions=false -S %s | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `iv-select-cmp-fold-tail.ll` RUN `opt -p loop-vectorize -tail-folding-policy=must-fold-tail -force-vector-width=4 -force-target-supports-masked-memory-ops -S %s | FileCheck %s`: no -passes / -O pipeline
-- `libcall-remark.ll` RUN `opt -S -passes=loop-vectorize < %s 2>&1 -pass-remarks-analysis=.* | FileCheck %s`: redirects or chains commands
-- `load-deref-pred-poison-ub-ops-feeding-pointer.ll` RUN `opt -p loop-vectorize -force-widen-divrem-via-masked-intrinsic=false -force-vector-width=2 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `loop-legality-checks-remarks.ll`: REQUIRES asserts
 - `loop-legality-checks.ll`: REQUIRES asserts
 - `loop-vect-memdep.ll`: REQUIRES asserts
-- `loop-vect-option.ll` RUN `opt < %s -S -passes='loop-vectorize<interleave-forced-only;vectorize-forced-only>' 2>&1  | FileCheck %s`: redirects or chains commands
-- `loop-vect-option.ll` RUN `opt < %s -S -passes='loop-vectorize<no-interleave-forced-only;no-vectorize-forced-only>' 2>&1 | FileCheck %s`: redirects or chains commands
-- `make-scalarization-decisions.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
 - `max-interleave-factor-debug.ll`: REQUIRES asserts
-- `memory-dep-remarks.ll` RUN `opt -passes='function(loop-vectorize,require<access-info>)' -disable-output -pass-remarks-analysis=loop-vectorize < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `memory-dep-remarks.ll` RUN `opt < %s -passes='function(require<access-info>,loop-vectorize)' -disable-output -pass-remarks-output=%t.yaml`: uses lit substitution -pass-remarks-output=%t.yaml
 - `memory-dep-remarks.ll` RUN `cat %t.yaml | FileCheck -check-prefix=YAML %s`: not an opt invocation
-- `min-trip-count-known-via-scev.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `minmax-extra-outside-users.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `mixed-precision-remarks.ll` RUN `opt -force-vector-interleave=2 -force-vector-width=4 -passes=loop-vectorize -pass-remarks-analysis=loop-vectorize -disable-output < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `multi_early_exit.ll` RUN `opt -S < %s -p loop-vectorize | FileCheck %s`: no -passes / -O pipeline
-- `multi_early_exit_live_outs.ll` RUN `opt -S < %s -p loop-vectorize | FileCheck %s`: no -passes / -O pipeline
-- `multiple-early-exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 | FileCheck %s`: no -passes / -O pipeline
-- `narrow-to-single-scalar-widen-gep-scalable.ll` RUN `opt -p loop-vectorize -force-vector-width="vscale x 2" -S %s | FileCheck %s`: no -passes / -O pipeline
-- `narrow-to-single-scalar.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck --check-prefix=VF4IC1 %s`: no -passes / -O pipeline
-- `narrow-to-single-scalar.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=2 -S %s | FileCheck --check-prefix=VF2IC2 %s`: no -passes / -O pipeline
-- `no_array_bounds.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -S 2>&1 | FileCheck %s`: redirects or chains commands
-- `no_array_bounds_scalable.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -S 2>&1 | FileCheck %s`: redirects or chains commands
-- `no_outside_user.ll` RUN `opt -S -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=2 < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `no_switch.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -force-vector-width=4 -S 2>&1 | FileCheck %s`: redirects or chains commands
-- `no_switch.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -force-vector-width=1 -S 2>&1 | FileCheck %s -check-prefix=NOANALYSIS`: redirects or chains commands
-- `no_switch.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -force-vector-width=4 -pass-remarks-missed='loop-vectorize' -S 2>&1 | FileCheck %s -check-prefix=MOREINFO`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `no_switch_disable_vectorization.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -force-vector-width=4 -S 2>&1 | FileCheck %s`: redirects or chains commands
-- `no_switch_disable_vectorization.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -force-vector-width=1 -S 2>&1 | FileCheck %s -check-prefix=NOANALYSIS`: redirects or chains commands
-- `no_switch_disable_vectorization.ll` RUN `opt < %s -passes=loop-vectorize,transform-warning -force-vector-width=4 -pass-remarks-missed='loop-vectorize' -S 2>&1 | FileCheck %s -check-prefix=MOREINFO`: diagnostic output flag -pass-remarks-missed=loop-vectorize
 - `nofloat-report.ll`: REQUIRES asserts
 - `non-vectorizable-call-remark.ll` RUN `opt < %s -passes=loop-vectorize -disable-output -pass-remarks-output=- 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-output=-
 - `nounroll.ll`: REQUIRES asserts
 - `novect-lcssa-cfg-invalidation.ll` RUN `opt -S -passes="loop-vectorize,jump-threading" -debug-pass-manager < %s 2>&1 | FileCheck %s`: diagnostic output flag -debug-pass-manager
-- `operand-bundles.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `optimal-epilog-vectorization-scalable.ll`: REQUIRES asserts
 - `outer_loop_early_exit.ll`: REQUIRES asserts
-- `outer_loop_scalable.ll` RUN `opt -S -pass-remarks=loop-vectorize -passes=loop-vectorize -enable-vplan-native-path -force-target-supports-scalable-vectors < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `outer_loop_scalable.ll` RUN `opt -S -pass-remarks-analysis=loop-vectorize -passes=loop-vectorize -enable-vplan-native-path < %s 2>&1 | FileCheck %s -check-prefix=NO_SCALABLE_VECS`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
 - `phi-cost.ll`: REQUIRES asserts
-- `phi-with-fastflags.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S < %s | FileCheck %s`: no -passes / -O pipeline
-- `pointer-induction-index-width-smaller-than-iv-width.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `pr154045-dont-fold-extractelement-livein.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-widen-divrem-via-masked-intrinsic=false -S %s | FileCheck %s`: no -passes / -O pipeline
-- `pr25281.ll` RUN `opt < %s  -aa-pipeline=scev-aa -passes='loop-vectorize,print<alias-sets>' -S  -o - 2>&1 | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `pr28541.ll` RUN `opt -passes=loop-vectorize -pass-remarks=loop-vectorize -S < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
-- `pr30654-phiscev-sext-trunc.ll` RUN `opt -S -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `pr30806.ll` RUN `opt -passes=loop-vectorize -S < %s 2>&1 | FileCheck %s`: redirects or chains commands
+- `pr25281.ll` @analysis `-aa-pipeline=scev-aa '-passes=loop-vectorize,print<alias-sets>'`: nondeterministic output
+- `pr25281.ll`: no working RUN lines
 - `pr31098.ll`: REQUIRES asserts
-- `pr35773.ll` RUN `opt -S -passes=loop-vectorize -force-vector-width=4 -force-vector-interleave=1 < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `pr37515.ll` RUN `opt -passes='loop-vectorize' -S -pass-remarks-missed=loop-vectorize < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `pr38697.ll` RUN `opt -passes=loop-vectorize -force-vector-width=2 -S < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `pr38697.ll` RUN `opt -passes=indvars -S < %s 2>&1 | FileCheck %s -check-prefix=INDVARCHECK`: redirects or chains commands
-- `pr38800.ll` RUN `opt -passes=loop-vectorize -force-vector-width=2 -pass-remarks-analysis='loop-vectorize' -S < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
 - `pr39099.ll`: REQUIRES asserts
-- `pr66616.ll` RUN `opt -passes="print<scalar-evolution>,loop-vectorize" --verify-scev -S < %s -force-vector-width=4 2>/dev/null | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `predicate-switch.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S %s | FileCheck --check-prefixes=IC1 %s`: no -passes / -O pipeline
-- `predicate-switch.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-vector-interleave=2 -S %s | FileCheck --check-prefixes=IC2 %s`: no -passes / -O pipeline
-- `predicated-early-exits-interleave.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `predicated-multiple-exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `predicated-single-exit.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `predicator.ll` RUN `opt < %s -S -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops | FileCheck %s`: no -passes / -O pipeline
-- `preserve-dbg-loc-and-loop-metadata.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=4 -force-widen-divrem-via-masked-intrinsic=0 -S 2>&1 | FileCheck %s`: redirects or chains commands
-- `preserve-or-disjoint.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `reduction-minmax-users-and-predicated.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `reduction-order.ll` RUN `opt -passes='loop-vectorize' -force-vector-width=4 -force-vector-interleave=1 -S < %s 2>&1 | FileCheck %s`: redirects or chains commands
-- `remarks-multi-exit-loops.ll` RUN `opt -disable-output -passes=loop-vectorize -pass-remarks-analysis='.*' -force-vector-width=2 2>&1 %s | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=.*
-- `remarks-reduction-inloop.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -prefer-inloop-reductions -pass-remarks-analysis=loop-vectorize -S | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
+- `pr66616.ll` RUN `opt -passes="print<scalar-evolution>,loop-vectorize" --verify-scev -S < %s -force-vector-width=4 2>/dev/null | FileCheck %s`: redirects or chains commands
 - `replicate-region-cost-probability.ll`: REQUIRES asserts
-- `reuse-lcssa-phi-scev-expansion.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `runtime-check-address-space.ll` RUN `opt -S -mtriple=r600 -mcpu=cayman -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 < %s | FileCheck %s`: non-x86_64 target r600
-- `runtime-check-known-true.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `runtime-check-pointer-element-type.ll`: REQUIRES asserts
 - `runtime-check-readonly-address-space.ll` RUN `opt -S -mtriple=r600 -mcpu=cayman -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 < %s | FileCheck %s`: non-x86_64 target r600
-- `runtime-check-threshold-with-force-metadata.ll` RUN `opt -p loop-vectorize -vectorize-memory-check-threshold=0 -S %s | FileCheck --check-prefix=LIMIT0 %s`: no -passes / -O pipeline
-- `runtime-check-threshold-with-force-metadata.ll` RUN `opt -p loop-vectorize -vectorize-memory-check-threshold=1 -S %s | FileCheck --check-prefix=LIMIT1 %s`: no -passes / -O pipeline
-- `runtime-check.ll` RUN `opt < %s -aa-pipeline= -passes=loop-vectorize -S -pass-remarks-analysis='loop-vectorize' 2>&1 | FileCheck %s -check-prefix=FORCED_OPTSIZE`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
 - `runtime-checks-hoist.ll`: REQUIRES asserts
 - `scalable-vf-hint.ll`: REQUIRES asserts
-- `scalarize-masked-call.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=2 -S 2>&1 | FileCheck %s`: redirects or chains commands
 - `scalarized-bitcast.ll`: REQUIRES asserts
-- `scalarized_conditional_ops_uncountable_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -enable-early-exit-vectorization-with-side-effects - | FileCheck %s`: no -passes / -O pipeline
-- `scev-invalidation.ll` RUN `opt < %s -passes="require<scalar-evolution>,print<scalar-evolution>,loop-vectorize" --verify-scev -force-vector-interleave=2 -force-vector-width=8 -S | FileCheck %s`: analysis printer (stderr output) not supported yet
-- `select-index-remarks.ll` RUN `opt -passes=loop-vectorize -force-vector-width=4 -pass-remarks-output=%t.yaml -S %s | FileCheck %s`: uses lit substitution -pass-remarks-output=%t.yaml
+- `scalarized_conditional_ops_uncountable_exits.ll` @opt `-passes=loop-vectorize -force-vector-width=4 -enable-early-exit-vectorization-with-side-effects -`: oracle fails
+- `scalarized_conditional_ops_uncountable_exits.ll`: no working RUN lines
 - `select-index-remarks.ll` RUN `FileCheck --input-file=%t.yaml --check-prefix=REMARKS %s`: not an opt invocation
-- `select-neg-cond.ll` RUN `opt -p loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -S < %s | FileCheck %s`: no -passes / -O pipeline
-- `simplify-reverse-reverse.ll` RUN `opt -p loop-vectorize -force-vector-width=4 < %s -S | FileCheck %s`: no -passes / -O pipeline
-- `single-early-exit-cond-poison.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=2 -S %s | FileCheck --check-prefix=VF4IC2 %s`: no -passes / -O pipeline
-- `single-early-exit-cond-poison.ll` RUN `opt -p loop-vectorize -force-vector-width=8 -force-vector-interleave=1 -S %s | FileCheck --check-prefix=VF8IC1 %s`: no -passes / -O pipeline
-- `single-early-exit-deref-assumptions.ll` RUN `opt -S < %s -p loop-vectorize -enable-early-exit-vectorization -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `single-early-exit-interleave-hint.ll` RUN `opt -p loop-vectorize -enable-early-exit-vectorization -force-vector-width=4 -S %s | FileCheck --check-prefix=VF4IC4 %s`: no -passes / -O pipeline
-- `single-early-exit-interleave-only.ll` RUN `opt -p loop-vectorize -force-vector-width=1 -force-vector-interleave=2 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `single-early-exit-interleave.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=4 -S %s | FileCheck --check-prefix=VF4IC4 %s`: no -passes / -O pipeline
-- `single_early_exit.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `single_early_exit_live_outs.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `single_early_exit_unsafe_ptrs.ll` RUN `opt -S < %s -p loop-vectorize | FileCheck %s`: no -passes / -O pipeline
-- `single_early_exit_zext_trip_count.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `sink-to-early-exit.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `store-reduction-results-in-tail-folded-loop.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `struct-return.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S -pass-remarks=loop-vectorize -pass-remarks-analysis=loop-vectorize 2>%t | FileCheck %s`: diagnostic output flag -pass-remarks=loop-vectorize
+- `struct-return.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=2 -force-vector-interleave=1 -S -pass-remarks=loop-vectorize -pass-remarks-analysis=loop-vectorize 2>%t | FileCheck %s`: uses lit substitution 2>%t
 - `struct-return.ll` RUN `cat %t | FileCheck --check-prefix=CHECK-REMARKS %s`: not an opt invocation
-- `tail-folding-iv-outside-user.ll` RUN `opt < %s -S -p loop-vectorize -force-vector-width=4 -tail-folding-policy=prefer-fold-tail | FileCheck %s`: no -passes / -O pipeline
-- `tail-folding-masked-mem-opts.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-target-supports-masked-memory-ops=true -tail-folding-policy=must-fold-tail -S %s | FileCheck %s --check-prefixes=CHECK,CHECK-MASKED`: no -passes / -O pipeline
-- `tail-folding-masked-mem-opts.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -force-target-supports-masked-memory-ops=false -tail-folding-policy=must-fold-tail -S %s | FileCheck %s --check-prefixes=CHECK,CHECK-PREDICATE`: no -passes / -O pipeline
-- `tail-folding-optimize-vector-induction-width.ll` RUN `opt -p loop-vectorize -force-vector-width=2 -tail-folding-policy=must-fold-tail -S %s | FileCheck %s`: no -passes / -O pipeline
-- `tail-folding-switch.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -tail-folding-policy=must-fold-tail -S %s | FileCheck %s`: no -passes / -O pipeline
-- `tail-folding-vectorization-factor-1.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-interleave=4 -tail-folding-policy=prefer-fold-tail -pass-remarks='loop-vectorize' -disable-output -S 2>&1 | FileCheck %s --check-prefix=CHECK-REMARKS`: diagnostic output flag -pass-remarks=loop-vectorize
-- `tail_fold_uncountable_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data - | FileCheck %s`: no -passes / -O pipeline
-- `tail_fold_uncountable_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data-without-lane-mask - | FileCheck %s`: no -passes / -O pipeline
-- `tail_fold_uncountable_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data-and-control - | FileCheck %s`: no -passes / -O pipeline
-- `tail_fold_uncountable_exits.ll` RUN `opt -S < %s -p loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data-with-evl - | FileCheck %s`: no -passes / -O pipeline
-- `test-remarks-leak.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=4 -S -pass-remarks-missed='loop-vectorize' 2>&1 | FileCheck %s -check-prefix=CHECK-MISSED-OPT-REMARK`: diagnostic output flag -pass-remarks-missed=loop-vectorize
-- `test-remarks-leak.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-width=4 -S -pass-remarks='loop-vectorize' 2>&1 | FileCheck %s -check-prefix=CHECK-REMARK`: diagnostic output flag -pass-remarks=loop-vectorize
-- `trip-count-expansion-may-introduce-ub.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `trunc-extended-icmps.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
-- `trunc-loads-p16.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
+- `tail_fold_uncountable_exits.ll` @opt `-passes=loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data -`: oracle fails
+- `tail_fold_uncountable_exits.ll` @opt `-passes=loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data-without-lane-mask -`: oracle fails
+- `tail_fold_uncountable_exits.ll` @opt `-passes=loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data-and-control -`: oracle fails
+- `tail_fold_uncountable_exits.ll` @opt `-passes=loop-vectorize -force-vector-width=4 -force-target-supports-masked-memory-ops -enable-early-exit-vectorization-with-side-effects -tail-folding-policy=must-fold-tail -force-tail-folding-style=data-with-evl -`: oracle fails
+- `tail_fold_uncountable_exits.ll`: no working RUN lines
 - `uncountable-single-exit-loops.ll`: REQUIRES asserts
-- `unsafe-dep-remark.ll` RUN `opt -passes=loop-vectorize -force-vector-width=2 -pass-remarks-analysis=loop-vectorize < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `unsafe-ic-hint-remark.ll` RUN `opt -passes=loop-vectorize -pass-remarks-analysis=loop-vectorize -S < %s 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
 - `unsafe-vf-hint-remark.ll`: REQUIRES asserts
-- `unsupported_early_exit.ll` RUN `opt -S < %s -p loop-vectorize  -force-vector-width=4 | FileCheck %s`: no -passes / -O pipeline
-- `unused-blend-mask-for-first-operand.ll` RUN `opt -p loop-vectorize -force-vector-width=4 -force-vector-interleave=1 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `vect.omp.persistence.ll`: REQUIRES asserts
 - `vect.stats.ll`: REQUIRES asserts
-- `vector-loop-backedge-elimination-branch-weights.ll` RUN `opt -p loop-vectorize -force-vector-width=8 -force-vector-interleave=1 -S %s | FileCheck --check-prefixes=VF8UF1 %s`: no -passes / -O pipeline
-- `vector-loop-backedge-elimination-branch-weights.ll` RUN `opt -p loop-vectorize -force-vector-width=8 -force-vector-interleave=2 -S %s | FileCheck --check-prefixes=VF8UF2 %s`: no -passes / -O pipeline
-- `vector-loop-backedge-elimination-branch-weights.ll` RUN `opt -p loop-vectorize -force-vector-width=16 -force-vector-interleave=1 -S %s | FileCheck --check-prefixes=VF16UF1 %s`: no -passes / -O pipeline
-- `vector-loop-backedge-elimination-predicated-early-exit.ll` RUN `opt -p loop-vectorize -S %s | FileCheck %s`: no -passes / -O pipeline
-- `vectorize-loop-kind-metadata.ll` RUN `opt < %s -passes=loop-vectorize -force-vector-interleave=1 -force-vector-width=4 -pass-remarks-analysis=loop-vectorize -S | FileCheck %s --check-prefix=REMARKS`: diagnostic output flag -pass-remarks-analysis=loop-vectorize
-- `vectorizeVFone.ll` RUN `opt < %s -passes=loop-vectorize -S 2>&1 | FileCheck %s`: redirects or chains commands
-- `vplan-native-path-inner-loop-with-runtime-checks.ll` RUN `opt -p loop-vectorize -enable-vplan-native-path -force-vector-width=4 -S %s | FileCheck %s`: no -passes / -O pipeline
 - `vplan-print-before-after.ll`: REQUIRES asserts
 - `vscale-cost.ll`: REQUIRES asserts
