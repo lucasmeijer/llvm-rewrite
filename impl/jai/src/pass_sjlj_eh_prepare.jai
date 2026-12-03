@@ -215,7 +215,7 @@ sjlj_setup_entry_block_and_call_sites :: (s: *Sjlj, f: Value_Id) -> bool {
         t := block_terminator(bb);
         if inst_op(t) == .INVOKE {
             if call_iid(t) == iid_donothing {
-                insert_before_named(create_br(get_successor(t, 0)), t, "");
+                insert_before_adopt_named(create_br(get_successor(t, 0)), t, "");
                 erase_inst_with_metadata(t);
                 continue;
             }
@@ -242,7 +242,7 @@ sjlj_setup_entry_block_and_call_sites :: (s: *Sjlj, f: Value_Id) -> bool {
     call_set_does_not_throw(reg);
     for inv, k: invokes {
         sjlj_insert_call_site_store(s, inv, k + 1);
-        insert_before_named(sjlj_call(s.call_site_fn, .[const_int(ir.t_i32, cast(u64) (k + 1))]), inv, "");
+        insert_before_adopt_named(sjlj_call(s.call_site_fn, .[const_int(ir.t_i32, cast(u64) (k + 1))]), inv, "");
     }
     for bb: fn_blocks(f) {
         if bb == entry continue;
@@ -256,7 +256,7 @@ sjlj_setup_entry_block_and_call_sites :: (s: *Sjlj, f: Value_Id) -> bool {
             is_restore := inst_op(i) == .CALL && call_called_function(i) == s.stack_restore_fn;
             if is_restore || inst_op(i) == .ALLOCA {
                 sa := sjlj_call(s.stack_addr_fn, .[]);
-                insert_at_position(sa, bb, nx, false);   // insertAfter(I); the name is uniqued on insertion
+                inst_insert_after(sa, i);   // insertAfter(I): a plain list insert (nx keeps its records); the name is uniqued on insertion
                 set_name(sa, "sp");
                 st := new_inst(.STORE, ir.t_void, 2);
                 set_op(st, 0, sa); set_op(st, 1, sp_ptr);
@@ -271,7 +271,7 @@ sjlj_setup_entry_block_and_call_sites :: (s: *Sjlj, f: Value_Id) -> bool {
         ip := r;
         mt := block_terminating_must_tail_call(inst_block(r));
         if mt != NONE ip = mt;
-        insert_before_named(sjlj_call(s.unregister_fn, .[s.func_ctx]), ip, "");
+        insert_before_adopt_named(sjlj_call(s.unregister_fn, .[s.func_ctx]), ip, "");
     }
     return true;
 }

@@ -825,7 +825,7 @@ ici_specialize :: (i: u32, cb: Value_Id) -> bool {
     fp := call_callee(cb);
     if type_addrspace(vtype(fp)) != 0 {
         c := create_cast(.ADDRSPACECAST, fp, type_ptr_as(0));
-        fp = insert_before_named(c, cb, tprint("%.as0", vname(call_callee(cb))));
+        fp = insert_before_adopt_named(c, cb, tprint("%.as0", vname(call_callee(cb))));
     }
     cb_is_void := vtype(cb) == ir.t_void;
     ip := cb;

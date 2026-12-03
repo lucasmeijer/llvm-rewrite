@@ -67,7 +67,7 @@ deh_get_exception_object :: (ri: Value_Id) -> Value_Id {
             }
         }
     }
-    if exn == NONE exn = insert_before_named(create_extract_value(op(ri, 0), .[0]), ri, "exn.obj");
+    if exn == NONE exn = insert_before_adopt_named(create_extract_value(op(ri, 0), .[0]), ri, "exn.obj");
     erase_inst_with_metadata(ri);
     if erase_ivis {
         if !has_uses(sel_ivi) erase_inst_with_metadata(sel_ivi);
@@ -91,7 +91,7 @@ deh_prune_unreachable_resumes :: (f: Value_Id, resumes: *[..] Value_Id, lpads: [
     for ri, k: resumes.* {
         if reachable[k] { resumes.*[left] = ri; left += 1; continue; }
         bb := inst_block(ri);
-        insert_before_named(new_inst(.UNREACHABLE, ir.t_void, 0), ri, "");
+        insert_before_adopt_named(new_inst(.UNREACHABLE, ir.t_void, 0), ri, "");
         erase_inst_with_metadata(ri);
         // simplifyCFG(BB, *TTI, DTU) with default SimplifyCFGOptions
         o: Scfg_Options;

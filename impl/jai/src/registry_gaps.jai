@@ -323,7 +323,7 @@ gap_run_function :: (node: *Pass_Node, f: Value_Id) -> Preserved {
             // new UnreachableInst(Ctx, BB.getTerminator()->getIterator()) in the entry block
             entry := fn_entry(f);
             u := new_inst(.UNREACHABLE, ir.t_void, 0);
-            insert_before_named(u, block_terminator(entry), "");
+            insert_before_adopt_named(u, block_terminator(entry), "");
             return PRESERVE_NONE;
     }
     fatal("internal: '%' is not a function pass", node.name);

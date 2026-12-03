@@ -12,7 +12,7 @@ strip_gc_relocates_run :: (f: Value_Id) -> Preserved {
     for r: rels {
         orig := gc_relocate_derived_ptr(r);
         repl := orig;
-        if vtype(r) != vtype(orig) repl = insert_before_named(create_cast(.BITCAST, orig, vtype(r)), r, "cast");
+        if vtype(r) != vtype(orig) repl = insert_before_adopt_named(create_cast(.BITCAST, orig, vtype(r)), r, "cast");
         replace_all_uses_with(r, repl);
         erase_inst_with_metadata(r);
     }
@@ -332,7 +332,7 @@ gc_lowering_run :: (f: Value_Id) -> Preserved {
             set_op(st, 0, call_arg(i, 0));
             set_op(st, 1, call_arg(i, 2));
             inst(st).align = dl_abi_align(vtype(call_arg(i, 0)));   // new StoreInst(Val, Ptr, InsertBefore): ABI alignment
-            insert_before_named(st, i, "");
+            insert_before_adopt_named(st, i, "");
             replace_all_uses_with(i, st);
             erase_inst_with_metadata(i);
             changed = true;
@@ -340,7 +340,7 @@ gc_lowering_run :: (f: Value_Id) -> Preserved {
             ld := new_inst(.LOAD, vtype(i), 1);
             set_op(ld, 0, call_arg(i, 1));
             inst(ld).align = dl_abi_align(vtype(i));
-            insert_before_named(ld, i, "");
+            insert_before_adopt_named(ld, i, "");
             take_name(ld, i);
             replace_all_uses_with(i, ld);
             erase_inst_with_metadata(i);

@@ -317,6 +317,14 @@ block_remove_predecessor :: (b: Value_Id, pred: Value_Id, keep_one_input_phis :=
 
 // Insert `i` before `pos` and name it (IRBuilder::Insert: insert first, then setName, so uniquing sees the
 // function's symbol table).
+// `new X(..., Pos->getIterator())` / `X::Create(..., Pos)`: inserted before pos *adopting* the debug records in front
+// of it (Instruction::insertBefore without the head bit)
+insert_before_adopt_named :: (i: Value_Id, pos: Value_Id, name: string) -> Value_Id {
+    insert_at_position(i, inst_block(pos), pos, false);
+    if name.count set_name(i, name);
+    return i;
+}
+// insertion in front of pos's records (a head-bit iterator: begin(), getFirstInsertionPt(), getFirstNonPHIIt())
 insert_before_named :: (i: Value_Id, pos: Value_Id, name: string) -> Value_Id {
     inst_insert_before(i, pos);
     if name.count set_name(i, name);
