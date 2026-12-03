@@ -49,14 +49,35 @@ lfu_make_candidate :: (li: *Loop_Info, l: Loop_Id, peel_count: u32 = 0) -> Fusio
     fc.peeled = false;
     fc.mem_reads.allocator = temp; fc.mem_writes.allocator = temp;
     for bb: li_blocks(li, l) {
-        if block_has_address_taken(bb) { lfu_invalidate(*fc); return fc; }
+        if block_has_address_taken(bb) { lfu_invalidate(*fc); lfu_report_invalid_candidate(li, l, "AddressTakenBB", "Basic block has address taken"); return fc; }
         for i: block_insts(bb) {
-            if may_throw(i) || is_volatile(i) || inst_is_atomic(i) { lfu_invalidate(*fc); return fc; }
+            if may_throw(i) { lfu_invalidate(*fc); lfu_report_invalid_candidate(li, l, "MayThrowException", "Loop may throw an exception"); return fc; }
+            if is_volatile(i) { lfu_invalidate(*fc); lfu_report_invalid_candidate(li, l, "ContainsVolatileAccess", "Loop contains a volatile access"); return fc; }
+            if inst_is_atomic(i) { lfu_invalidate(*fc); lfu_report_invalid_candidate(li, l, "ContainsAtomicAccess", "Loop contains an atomic access"); return fc; }
             if may_write_to_memory(i) array_add(*fc.mem_writes, i);
             if may_read_from_memory(i) array_add(*fc.mem_reads, i);
         }
     }
     return fc;
+}
+// FusionCandidate::reportInvalidCandidate
+lfu_report_invalid_candidate :: (li: *Loop_Info, l: Loop_Id, name: string, msg: string) -> bool {
+    if remarks_analysis_enabled("loop-fusion") {
+        r := rem_at_loc(.ANALYSIS, "loop-fusion", "InvalidCandidate", li_start_loc(li, l), li_header(li, l));
+        rem_add(*r, "Loop is not a candidate for fusion");
+        rem_emit(*r);
+        r2 := rem_at_loc(.ANALYSIS, "loop-fusion", name, li_start_loc(li, l), li_header(li, l));
+        rem_add(*r2, tprint("[%]: Loop is not a candidate for fusion: %", vname(li.fn), msg));
+        rem_emit(*r2);
+    }
+    return false;
+}
+// LoopFuser::reportLoopFusion<RemarkKind>
+lfu_report_loop_fusion :: (li: *Loop_Info, kind: Remark_Kind, fc0: *Fusion_Candidate, fc1: *Fusion_Candidate, name: string, msg: string) {
+    if !remarks_kind_enabled(kind, "loop-fusion") return;
+    r := rem_at_loc(kind, "loop-fusion", name, li_start_loc(li, fc0.l), fc0.preheader);
+    rem_add(*r, tprint("[%]: % and %: %", vname(block_fn(fc0.preheader)), vname(fc0.preheader), vname(fc1.preheader), msg));
+    rem_emit(*r);
 }
 lfu_invalidate :: (fc: *Fusion_Candidate) { fc.mem_writes.count = 0; fc.mem_reads.count = 0; fc.valid = false; }
 
@@ -81,9 +102,9 @@ lfu_non_loop_block :: (fc: *Fusion_Candidate) -> Value_Id {
 // isEligibleForFusion
 lfu_is_eligible_for_fusion :: (fc: *Fusion_Candidate, li: *Loop_Info) -> bool {
     if !lfu_is_valid(fc) return false;
-    if !sc_has_loop_invariant_backedge_taken_count(fc.l) return false;
-    if !li_is_loop_simplify_form(li, fc.l) return false;
-    if !li_is_rotated_form(li, fc.l) return false;
+    if !sc_has_loop_invariant_backedge_taken_count(fc.l) return lfu_report_invalid_candidate(li, fc.l, "UnknownTripCount", "Loop has unknown trip count");
+    if !li_is_loop_simplify_form(li, fc.l) return lfu_report_invalid_candidate(li, fc.l, "NotSimplifiedForm", "Loop is not in simplified form");
+    if !li_is_rotated_form(li, fc.l) return lfu_report_invalid_candidate(li, fc.l, "NotRotated", "Candidate is not rotated");
     return true;
 }
 
@@ -239,24 +260,27 @@ lfu_fuse_candidates :: (f: *Loop_Fuser) -> bool {
             has_diff, diff := lfu_calculate_trip_count_diff(fc0, fc1);
             will_peel := fc0.able_to_peel && has_diff && diff > 0 && diff <= cast(s64) lfu_cl.peel_max_count;
             skip := false;
-            if !will_peel && (!has_diff || diff != 0) skip = true;
-            else if (fc0.guard_branch == NONE) != (fc1.guard_branch == NONE) skip = true;
-            else if (!has_diff || diff == 0) && fc0.guard_branch != NONE && fc1.guard_branch != NONE && !lfu_have_identical_guards(fc0, fc1) skip = true;
-            else if fc0.guard_branch != NONE &&
-                    (!cmu_is_safe_to_move_block_before(fc0.exit_block, block_first_non_phi_or_dbg(fc1.exit_block), f.dt, f.pdt, f.di) ||
-                     !cmu_is_safe_to_move_block_before(inst_block(fc1.guard_branch), block_terminator(inst_block(fc0.guard_branch)), f.dt, f.pdt, f.di))
-                skip = true;
-            else if !lfu_dependences_allow_fusion(f, fc0, fc1) skip = true;
+            missed :: (li: *Loop_Info, fc0: *Fusion_Candidate, fc1: *Fusion_Candidate, name: string, msg: string) -> bool { lfu_report_loop_fusion(li, .MISSED, fc0, fc1, name, msg); return true; }
+            if !will_peel && (!has_diff || diff != 0) skip = missed(f.li, fc0, fc1, "NonEqualTripCount", "Loop trip counts are not the same");
+            else if (fc0.guard_branch == NONE) != (fc1.guard_branch == NONE) skip = missed(f.li, fc0, fc1, "OnlySecondCandidateIsGuarded", "The second candidate is guarded while the first one is not");
+            else if (!has_diff || diff == 0) && fc0.guard_branch != NONE && fc1.guard_branch != NONE && !lfu_have_identical_guards(fc0, fc1) skip = missed(f.li, fc0, fc1, "NonIdenticalGuards", "Candidates have different guards");
+            else if fc0.guard_branch != NONE && !cmu_is_safe_to_move_block_before(fc0.exit_block, block_first_non_phi_or_dbg(fc1.exit_block), f.dt, f.pdt, f.di)
+                skip = missed(f.li, fc0, fc1, "NonEmptyExitBlock", "Candidate has a non-empty exit block with instructions that cannot be moved");
+            else if fc0.guard_branch != NONE && !cmu_is_safe_to_move_block_before(inst_block(fc1.guard_branch), block_terminator(inst_block(fc0.guard_branch)), f.dt, f.pdt, f.di)
+                skip = missed(f.li, fc0, fc1, "NonEmptyGuardBlock", "Candidate has a non-empty guard block with instructions that cannot be moved");
+            else if !lfu_dependences_allow_fusion(f, fc0, fc1) skip = missed(f.li, fc0, fc1, "InvalidDependencies", "Dependencies prevent fusion");
             safe_to_hoist: [..] Value_Id; safe_to_hoist.allocator = temp;
             safe_to_sink: [..] Value_Id; safe_to_sink.allocator = temp;
             if !skip && block_size(fc1.preheader) != 1 {
-                if !lfu_collect_movable_preheader_insts(f, fc0, fc1, *safe_to_hoist, *safe_to_sink) skip = true;
+                if !lfu_collect_movable_preheader_insts(f, fc0, fc1, *safe_to_hoist, *safe_to_sink)
+                    skip = missed(f.li, fc0, fc1, "NonEmptyPreheader", "Loop has a non-empty preheader with instructions that cannot be moved");
             }
             if skip { it += 1; continue; }
             lfu_move_preheader_insts(fc0, fc1, safe_to_hoist, safe_to_sink);
             fc0_copy := fc0.*;
             peel := has_diff && diff > 0;
             if peel lfu_peel_fusion_candidate(f, *fc0_copy, fc1, cast(u32) diff);
+            lfu_report_loop_fusion(f.li, .PASSED, ifx peel then *fc0_copy else fc0, fc1, "FuseCounter", "Loops fused");
             fused_loop := lfu_perform_fusion(f, ifx peel then *fc0_copy else fc0, fc1);
             fused_cand := lfu_make_candidate(f.li, fused_loop, fc0_copy.peel_count);
             array_add(*f.removed, fc1.l);
@@ -571,6 +595,8 @@ loop_fuse_run :: (fn: Value_Id) -> Preserved {
     defer scev_pass_se = saved;
     pdt := get_postdomtree(fn);
     ac := get_assumption_cache(fn);
+    remark_pin_ore_bfi(fn);   // AM.getResult<OptimizationRemarkEmitterAnalysis>(F)
+    defer remark_unpin(fn);
     changed := false;
     // `for (auto &L : LI)`: L is the TopLevelLoops slot (see knowledge/llvm/loop-extras.md, IRCE)
     n := li.top_level.count;
