@@ -491,6 +491,18 @@ omp_create_sequential_region :: (outer_fn: Value_Id, seq_start_i: Value_Id, seq_
 
 // Merge(MergableCIs, BB)
 omp_merge :: (cis: [] Value_Id, bb: Value_Id) {
+    if remarks_passed_enabled("openmp-opt") {
+        msg: String_Builder; msg.allocator = temp;
+        append(*msg, "Parallel region merged with parallel region");
+        if cis.count > 2 append(*msg, "s");
+        append(*msg, " at ");
+        for k: 1..cis.count - 1 {
+            append(*msg, rem_debug_loc_str(get_metadata(cis[k], MDK_DBG)));   // ore::NV(Key, DebugLoc)
+            if k != cis.count - 1 append(*msg, ", ");
+        }
+        append(*msg, ".");
+        omp_emit_remark_inst(.PASSED, cis[0], "OMP150", builder_to_string(*msg,, temp));
+    }
     original_fn := block_fn(bb);
     end_bb := split_block(bb, inst_next(cis[cis.count - 1]), null, null);
     after_bb := split_block(end_bb, block_first_insertion_pt(end_bb), null, null);

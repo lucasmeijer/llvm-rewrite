@@ -378,6 +378,7 @@ Attributor_State :: struct {
     omp_init_callback: bool;             // AC.InitializationCallback = OpenMPOpt::registerAAsForFunction
     omp_ipo_amendable_kernels: bool;     // AC.IPOAmendableCB = F.hasFnAttribute("kernel") (OpenMPOptPass)
     max_fixpoint_iterations: s64 = -1;   // AC.MaxFixpointIterations (-1: -attributor-max-iterations)
+    remark_pass: string;                 // AC.PassName with AC.OREGetter set ("" = no OREGetter: no remarks)
     aas: [..] *Abs_Attr;
     aa_map: Table(u64, u32);
     cb_context_index: Table(Value_Id, u64);   // call base contexts interned for the AA map keys
@@ -848,6 +849,11 @@ atr_run_till_fixpoint :: () {
         iteration += 1;
         max_iterations := ifx atr.max_fixpoint_iterations >= 0 then cast(u32) atr.max_fixpoint_iterations else atr_max_iterations;
         if !(iteration - 1 < max_iterations) break;
+    }
+    {
+        max_iterations := ifx atr.max_fixpoint_iterations >= 0 then cast(u32) atr.max_fixpoint_iterations else atr_max_iterations;
+        if iteration > max_iterations && atr.functions.count > 0
+            atr_emit_remark_fn(.MISSED, atr.functions[0], "FixedPoint", tprint("Attributor did not reach a fixpoint after % iterations.", max_iterations));
     }
     // Reset abstract attributes not settled in a sound fixpoint by now.
     visited: Table(u32, bool);
@@ -1655,6 +1661,7 @@ attributor_run_on :: (functions: [] Value_Id, delete_fns: bool, is_module_pass: 
     if functions.count == 0 return false;
     atr_reset(functions, is_module_pass, false, false);
     atr.delete_fns = delete_fns;
+    atr.remark_pass = "attributor";
     atr_constructor();
     atr.phase = .SEEDING;
     if atr_allow_shallow_wrappers {

@@ -500,33 +500,37 @@ dead_fn_manifest :: (i: u32) -> bool {
 
 // ---------------------------------------------------------------- AAUndefinedBehavior
 
+Ub_Kind :: enum u8 { NULL_PTR_ACCESS; UNDEF_PTR_ACCESS; UNDEF_BRANCH_CONDITION; UNDEF_RETURN_VALUE; NULL_RETURN_VIOLATES_NON_NULL; UNDEF_CALL_ARGUMENT; NULL_ARG_VIOLATES_NON_NULL; }
+Ub_Info :: struct { kind: Ub_Kind; arg_no: s64; }   // UBInfo (the remark's reason)
 Ub_Ext :: struct {
     known_ub: [..] Value_Id;            // MapVector<Instruction *, UBInfo> (the keys)
+    known_ub_info: [..] Ub_Info;        // (the values)
     known_ub_set: Table(Value_Id, bool);
     assumed_no_ub: Table(Value_Id, bool);
 }
 ub_ext :: inline (i: u32) -> *Ub_Ext { return cast(*Ub_Ext) aa(i).x; }
-ub_add_known :: (i: u32, x: Value_Id) {
+ub_add_known :: (i: u32, x: Value_Id, kind: Ub_Kind, arg_no: s64 = -1) {
     e := ub_ext(i);
-    if table_contains(*e.known_ub_set, x) return;
+    if table_contains(*e.known_ub_set, x) return;   // try_emplace
     table_set(*e.known_ub_set, x, true);
     array_add(*e.known_ub, x);
+    array_add(*e.known_ub_info, .{kind, arg_no});
 }
 ub_seen :: (i: u32, x: Value_Id) -> bool {
     e := ub_ext(i);
     return table_contains(*e.assumed_no_ub, x) || table_contains(*e.known_ub_set, x);
 }
 // stopOnUndefOrAssumed: OV_NOVAL for "known UB / not yet", NONE for unknown, else the value
-ub_stop_on_undef_or_assumed :: (i: u32, v_in: Value_Id, x: Value_Id) -> Value_Id {
+ub_stop_on_undef_or_assumed :: (i: u32, v_in: Value_Id, x: Value_Id, kind: Ub_Kind) -> Value_Id {
     v := v_in;
     uai := false;
     sv := atr_get_assumed_simplified_value(v, i, *uai, AA_INTER);
     if !uai {
-        if sv == OV_NOVAL { ub_add_known(i, x); return OV_NOVAL; }
+        if sv == OV_NOVAL { ub_add_known(i, x, kind); return OV_NOVAL; }
         if sv == NONE return NONE;
         v = sv;
     }
-    if is_undef_value(v) { ub_add_known(i, x); return OV_NOVAL; }
+    if is_undef_value(v) { ub_add_known(i, x, kind); return OV_NOVAL; }
     return v;
 }
 ub_pointer_operand :: (x: Value_Id) -> Value_Id {
@@ -544,16 +548,16 @@ ub_update :: (i: u32) -> bool {
         if is_volatile(x) continue;
         if ub_seen(i, x) continue;
         ptr := ub_pointer_operand(x);
-        sp := ub_stop_on_undef_or_assumed(i, ptr, x);
+        sp := ub_stop_on_undef_or_assumed(i, ptr, x, .UNDEF_PTR_ACCESS);
         if sp == OV_NOVAL || sp == NONE continue;
         if vkind(sp) != .C_NULL { table_set(*e.assumed_no_ub, x, true); continue; }
         if null_pointer_is_defined(inst_fn(x), ptr_addrspace(vtype(sp))) table_set(*e.assumed_no_ub, x, true);
-        else ub_add_known(i, x);
+        else ub_add_known(i, x, .NULL_PTR_ACCESS);
     }
     ok = true;
     for x: atr_insts(i, .[.CONDBR], *uai, *ok, true) {
         if ub_seen(i, x) continue;
-        sc := ub_stop_on_undef_or_assumed(i, op(x, 0), x);
+        sc := ub_stop_on_undef_or_assumed(i, op(x, 0), x, .UNDEF_BRANCH_CONDITION);
         if sc == OV_NOVAL || sc == NONE continue;
         table_set(*e.assumed_no_ub, x, true);
     }
@@ -573,10 +577,10 @@ ub_update :: (i: u32) -> bool {
             sv := atr_get_assumed_simplified_value(av, i, *uai2, AA_INTER);
             if uai2 continue;
             if sv == NONE { stop = true; break; }
-            if sv == OV_NOVAL || is_undef_value(sv) { ub_add_known(i, cb); continue; }
+            if sv == OV_NOVAL || is_undef_value(sv) { ub_add_known(i, cb, .UNDEF_CALL_ARGUMENT, idx); continue; }
             if !is_ptr_type(vtype(av)) || vkind(sv) != .C_NULL continue;
             _, known_nn := atr_has_assumed_ir_attr(.NonNull, i, cpos, DEP_NONE);
-            if known_nn ub_add_known(i, cb);
+            if known_nn ub_add_known(i, cb, .NULL_ARG_VIOLATES_NON_NULL, idx);
         }
     }
     f := irp_anchor_scope(aa(i).pos);
@@ -587,11 +591,11 @@ ub_update :: (i: u32) -> bool {
             if known_nu {
                 ok = true;
                 for ri: atr_insts(i, .[.RET], *uai, *ok, true) {
-                    sv := ub_stop_on_undef_or_assumed(i, op(ri, 0), ri);
+                    sv := ub_stop_on_undef_or_assumed(i, op(ri, 0), ri, .UNDEF_RETURN_VALUE);
                     if sv == OV_NOVAL || sv == NONE continue;
                     if vkind(sv) == .C_NULL {
                         _, known_nn := atr_has_assumed_ir_attr(.NonNull, i, rpos, DEP_NONE);
-                        if known_nn ub_add_known(i, ri);
+                        if known_nn ub_add_known(i, ri, .NULL_RETURN_VIOLATES_NON_NULL);
                     }
                 }
             }
@@ -611,7 +615,7 @@ ub_manifest :: (i: u32) -> bool {
     e := ub_ext(i);
     if e.known_ub.count == 0 return ATR_UNCHANGED;
     for e.known_ub {
-        atr_emit_ub_remark(it);
+        atr_emit_ub_remark(it, e.known_ub_info[it_index]);
         atr_change_to_unreachable_after_manifest(it);
     }
     return ATR_CHANGED;

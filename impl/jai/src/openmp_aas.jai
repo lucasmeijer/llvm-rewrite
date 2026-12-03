@@ -831,6 +831,7 @@ h2sh_manifest :: (i: u32) -> bool {
         align := call_ret_align(cb);
         if align == 0 fatal("internal: openmp-opt: HeapToShared on an allocation without alignment");
         glob(shared).align = align;
+        atr_emit_remark_inst(cb, "OMP111", tprint("Replaced globalized variable with % %of shared memory.", sz, ifx sz == 1 then "byte " else "bytes "));
         atr_change_after_manifest(irp_cs_returned(cb), new_buffer);
         atr_delete_inst_after_manifest(cb);
         atr_delete_inst_after_manifest(frees[0]);
@@ -899,6 +900,12 @@ frc_manifest :: (i: u32) -> bool {
     x := irp_ctx_i(aa(i).pos);
     atr_change_after_manifest(irp_inst(x), v);
     atr_delete_inst_after_manifest(x);
+    if is_call_base(x) && omp_opts.verbose_remarks {
+        name := vname(call_called_function(x));
+        msg := ifx vkind(v) == .C_INT then tprint("Replacing OpenMP runtime call % with %.", name, const_int_zext(v))
+               else tprint("Replacing OpenMP runtime call %.", name);
+        atr_emit_remark_inst(x, "OMP180", msg);
+    }
     return ATR_CHANGED;
 }
 // counts of the reaching kernels' SPMD modes: (assumed SPMD, known SPMD, assumed non-SPMD, known non-SPMD)

@@ -574,7 +574,15 @@ ki_force_single_thread_per_workgroup_helper :: (i: u32) {
 // changeToSPMDMode
 ki_change_to_spmd_mode :: (i: u32, changed: *bool) -> bool {
     k := kis_ext(i);
-    if !bsv_is_assumed(*k.spmd) return false;   // (the OMP121 remarks)
+    if !bsv_is_assumed(*k.spmd) {
+        for nc: k.spmd.set {
+            if nc == NONE continue;
+            if is_call_base(nc) && table_contains(*omp_ic.rtl_functions, call_called_function(nc)) continue;
+            atr_emit_remark_inst(nc, "OMP121", tconcat("Value has potential side effects preventing SPMD-mode execution",
+                                 ifx is_call_base(nc) then ". Add `[[omp::assume(\"ompx_spmd_amenable\")]]` to the called function to override" else "", "."), .ANALYSIS);
+        }
+        return false;
+    }
     kernel := irp_anchor_scope(aa(i).pos);
     if gv_has_local_linkage(kernel) {
         if !has_one_use(kernel) fatal("openmp-opt: unexpected use of debug kernel wrapper");
@@ -590,6 +598,7 @@ ki_change_to_spmd_mode :: (i: u32, changed: *bool) -> bool {
     if kis_may_contain_parallel_region(k) ki_insert_instruction_guards_helper(i);
     else ki_force_single_thread_per_workgroup_helper(i);
     ki_set_config_field(k, KE_EXEC_MODE, ki_int_like(exec_mode, val | OMP_TGT_EXEC_MODE_GENERIC_SPMD));
+    atr_emit_remark_inst(k.kernel_init_cb, "OMP120", "Transformed generic-mode kernel to SPMD-mode.");
     return true;
 }
 
@@ -607,7 +616,19 @@ ki_build_custom_state_machine :: (i: u32, changed: *bool) -> bool {
     if ap_is_zero(const_ap(usm)) || (const_int_sext(mode) & OMP_TGT_EXEC_MODE_SPMD) != 0 return false;
     changed.* = ATR_CHANGED;
     ki_set_config_field(k, KE_USE_GENERIC_STATE_MACHINE, ki_int_like(usm, 0));
-    if !kis_may_contain_parallel_region(k) return true;
+    if !kis_may_contain_parallel_region(k) {
+        atr_emit_remark_inst(k.kernel_init_cb, "OMP130", "Removing unused state machine from generic-mode kernel.");
+        return true;
+    }
+    if k.unknown_prs.set.count == 0 {
+        atr_emit_remark_inst(k.kernel_init_cb, "OMP131", "Rewriting generic-mode kernel with a customized state machine.");
+    } else {
+        atr_emit_remark_inst(k.kernel_init_cb, "OMP132", "Generic-mode kernel is executed with a customized state machine that requires a fallback.", .ANALYSIS);
+        for cb: k.unknown_prs.set {
+            if cb == NONE continue;
+            atr_emit_remark_inst(cb, "OMP133", "Call may contain unknown parallel regions. Use `[[omp::assume(\"omp_no_parallelism\")]]` to override.", .ANALYSIS);
+        }
+    }
     kernel := irp_assoc_fn(aa(i).pos);
     init_cb := k.kernel_init_cb;
     init_bb := inst_block(init_cb);
@@ -881,7 +902,10 @@ omp_get_unique_kernel_for :: (f: Value_Id) -> Value_Id {
     if found && cached != OV_NOVAL return cached;
     if omp_is_kernel(f) { table_set(*oo.unique_kernel_map, f, f); return f; }
     table_set(*oo.unique_kernel_map, f, NONE);
-    if !gv_has_local_linkage(f) return NONE;   // (the OMP100 remark)
+    if !gv_has_local_linkage(f) {
+        omp_emit_remark_fn(.ANALYSIS, f, "OMP100", "Potentially unknown OpenMP target region caller.");
+        return NONE;
+    }
     // GetUniqueKernelForUse
     for_use :: (u: Use_Id) -> Value_Id {
         usr := ir.u_user[u];
@@ -954,9 +978,15 @@ omp_rewrite_device_code_state_machine :: () -> bool {
             unknown_use = true;
         }
         if !kernel_parallel_use continue;
-        if unknown_use || num_direct_calls != 1 || to_replace.count > 2 continue;   // (the OMP101 remark)
+        if unknown_use || num_direct_calls != 1 || to_replace.count > 2 {
+            omp_emit_remark_fn(.ANALYSIS, f, "OMP101", tprint("Parallel region is used in % ways. Will not attempt to rewrite the state machine.", ifx unknown_use then "unknown" else "unexpected"));
+            continue;
+        }
         kernel := omp_get_unique_kernel_for(f);
-        if kernel == NONE continue;   // (the OMP102 remark)
+        if kernel == NONE {
+            omp_emit_remark_fn(.ANALYSIS, f, "OMP102", "Parallel region is not called from a unique kernel. Will not attempt to rewrite the state machine.");
+            continue;
+        }
         id := gv_create(ir.t_i8, true, .PRIVATE, const_undef(ir.t_i8), tconcat(vname(f), ".ID"), NONE, 0, dl_default_globals_as());
         for to_replace use_set(it, ce_pointer_bitcast_or_addrspacecast(id, vtype(ir.u_val[it])));
         changed = true;

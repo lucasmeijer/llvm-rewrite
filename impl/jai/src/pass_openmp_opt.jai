@@ -7,8 +7,7 @@
 // containsOpenMP / isOpenMPDevice. The abstract attributes (AAICVTracker, AAExecutionDomain, AAHeapToShared,
 // AAKernelInfo, AAFoldRuntimeCall) are openmp_aas.jai; the OpenMPIRBuilder pieces omp_ir_builder.jai.
 //
-// Remarks are never enabled here (no -pass-remarks), so emitRemark and the remark-only paths (printICVs,
-// printKernels, analysisGlobalization) do nothing, as in LLVM without a remark consumer.
+// Remarks: OpenMPOpt::emitRemark (omp_emit_remark_*), the Attributor's (atr_emit_remark_*, AC.PassName "openmp-opt").
 
 // cl::opts
 omp_opts: struct {
@@ -289,7 +288,10 @@ omp_opt_run :: (is_module_pass: bool) -> bool {
         changed |= omp_run_attributor(true);
         omp_recollect_uses();
         changed |= omp_rewrite_device_code_state_machine();
+        if remarks_any_enabled("openmp-opt") omp_analysis_globalization();
     } else {
+        if omp_opts.print_icv_values omp_print_icvs();
+        if omp_opts.print_gpu_kernels omp_print_kernels();
         changed |= omp_run_attributor(false);
         omp_recollect_uses();
         changed |= omp_delete_parallel_regions();
@@ -333,6 +335,7 @@ omp_delete_parallel_regions :: () -> bool {
         if vkind(fnv) != .FUNCTION continue;
         if !fn_only_reads_memory(fnv) continue;
         if !fn_has_fn_attr(fnv, .WillReturn) continue;
+        omp_emit_remark_inst(.PASSED, ci, "OMP160", "Removing parallel region with no side-effects.");
         erase_inst(ci);
         changed = true;
         delete_use = true;
@@ -422,6 +425,9 @@ omp_deduplicate_runtime_calls_in :: (f: Value_Id, rfi: *Omp_Rfi, repl_in: Value_
     for u: omp_rfi_uses(rfi, oo.scc) {
         ci := omp_call_if_regular_call_use(u, rfi);
         if ci == NONE || ci == repl || f != use_fn continue;
+        msg := tprint("OpenMP runtime call % deduplicated.", rfi.kind);
+        if get_metadata(ci, MDK_DBG) != NONE omp_emit_remark_inst(.PASSED, ci, "OMP170", msg);
+        else omp_emit_remark_fn(.PASSED, f, "OMP170", msg);
         rauw_with_metadata(ci, repl);   // Value::replaceAllUsesWith also updates the debug records
         erase_inst_with_metadata(ci);
         changed = true;
@@ -622,7 +628,11 @@ openmp_opt_run :: (post_link := false) -> Preserved {
         for f: ir.m_functions {
             if !is_declaration(f) && !omp_contains(kernels, f) && is_called(f, kernels) && !omp_opts.disable_internalization {
                 if atr_is_internalizable(f) array_add(*fns, f);
-                // else: the OMP140 remark
+                else if !gv_has_local_linkage(f) && !fn_has_fn_attr(f, .Cold) && remarks_analysis_enabled("openmp-opt") {
+                    r := rem_at_fn(.ANALYSIS, "openmp-opt", "OMP140", f);
+                    rem_add(*r, "Could not internalize function. Some optimizations may not be possible. [OMP140]");
+                    rem_emit(*r);
+                }
             }
         }
         changed |= atr_internalize_functions(fns, *internalized);
@@ -642,6 +652,7 @@ openmp_opt_run :: (post_link := false) -> Preserved {
     atr.omp_init_callback = true;
     atr.omp_ipo_amendable_kernels = true;
     atr.delete_fns = true;
+    atr.remark_pass = "openmp-opt";
     atr_constructor();
     oo.scc.count = 0;
     for functions array_add(*oo.scc, it);
@@ -674,6 +685,7 @@ openmp_opt_cgscc_run :: (c_in: s32, ur: *Cgscc_Ur, post_link := false) -> Preser
     atr.max_fixpoint_iterations = max_iterations;
     atr.omp_init_callback = true;
     atr.delete_fns = true;
+    atr.remark_pass = "openmp-opt";
     atr_constructor();
     oo.scc.count = 0;
     for functions array_add(*oo.scc, it);
@@ -687,4 +699,44 @@ openmp_opt_cgscc_run :: (c_in: s32, ur: *Cgscc_Ur, post_link := false) -> Preser
     if c != c_in ur.updated_c = c;
     if changed { printer_note_ir_changed(); return PRESERVE_NONE; }
     return PRESERVE_ALL;
+}
+
+// OpenMPOpt::emitRemark<RemarkKind>(I / F, RemarkName, CB): "OMP..." names get " [OMP...]"
+omp_emit_remark_inst :: (kind: Remark_Kind, x: Value_Id, name: string, msg: string) {
+    if !remarks_kind_enabled(kind, "openmp-opt") return;
+    r := rem_at_inst(kind, "openmp-opt", name, x);
+    rem_add(*r, msg);
+    if begins_with(name, "OMP") rem_add(*r, tprint(" [%]", name));
+    rem_emit(*r);
+}
+omp_emit_remark_fn :: (kind: Remark_Kind, f: Value_Id, name: string, msg: string) {
+    if !remarks_kind_enabled(kind, "openmp-opt") return;
+    r := rem_at_fn(kind, "openmp-opt", name, f);
+    rem_add(*r, msg);
+    if begins_with(name, "OMP") rem_add(*r, tprint(" [%]", name));
+    rem_emit(*r);
+}
+// printICVs (the initial values of OMPKinds.def's ICV_DATA_ENV: nthreads / proc_bind implementation defined,
+// active_levels 0, cancel false)
+omp_print_icvs :: () {
+    ICVS :: string.["nthreads", "active_levels", "cancel", "proc_bind"];
+    VALS :: string.["IMPLEMENTATION_DEFINED", "0", "0", "IMPLEMENTATION_DEFINED"];
+    for f: oo.scc for icv: ICVS
+        omp_emit_remark_fn(.ANALYSIS, f, "OpenMPICVTracker", tprint("OpenMP ICV % Value: %", icv, VALS[it_index]));
+}
+// printKernels
+omp_print_kernels :: () {
+    for f: oo.scc {
+        if !omp_is_kernel(f) continue;
+        omp_emit_remark_fn(.ANALYSIS, f, "OpenMPGPU", tprint("OpenMP GPU kernel %\n", vname(f)));
+    }
+}
+// analysisGlobalization
+omp_analysis_globalization :: () {
+    rfi := omp_rfi(.__kmpc_alloc_shared);
+    for u: omp_rfi_uses(rfi, oo.scc) {
+        ci := omp_call_if_regular_call_use(u, rfi);
+        if ci == NONE continue;
+        omp_emit_remark_inst(.MISSED, ci, "OMP112", "Found thread data sharing on the GPU. Expect degraded performance due to data globalization.");
+    }
 }

@@ -209,6 +209,8 @@ h2s_update :: (i: u32) -> bool {
                     nf, _ := atr_has_assumed_ir_attr(.NoFree, i, cp, DEP_OPTIONAL);
                     if !nc || (!a.globalized_local && !nf) {
                         a.has_potentially_freeing_unknown_uses |= !nf;
+                        if valid && a.globalized_local
+                            atr_emit_remark_inst(user, "OMP113", "Could not move globalized variable to the stack. Variable is potentially captured in call. Mark parameter as `__attribute__((noescape))` to override.", .MISSED);
                         valid = false;
                     }
                 }
