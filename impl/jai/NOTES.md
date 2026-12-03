@@ -3066,6 +3066,13 @@ without the summary (tests/pass/function-import, tests/pass/memprof-import-summa
   unit) and accepts a glob (`'Assembler/thinlto-*.ll'`). Imported: Assembler/thinlto-* (7), Bitcode/thinlto-* (23),
   ThinLTO/X86 (94), Transforms/FunctionImport (11): 270 checks; plus 15 hand-written files in
   tests/analysis/summary-index (parse with an index: 5 accept, 10 errors; 20 checks). All pass.
+- Also imported for this unit: LTO/X86, LTO/Resolution/X86, tools/gold/X86 (their `-module-summary` lines, 51
+  files) and a re-import of Transforms/LowerTypeTests + WholeProgramDevirt (with `--remarks`, as before), whose
+  `-*-write-summary=%t` lines are now `@opt-files` lines: summary_yaml_writer.jai ports yaml::Output (state stack,
+  newLineCheck, padded keys, flow sequences wrapping at column 70, needsQuotes) and the output side of
+  ModuleSummaryIndexYAML.h. Writing found two reader bugs: the YAML reader dropped NotEligibleToImport / Local /
+  CanAutoHide / ImportType / NoRenameOnPromotion and the CFI GUIDs, and TypeTestResolution defaulted to Unsat
+  (LLVM: Unknown).
 - Parser debts: `parseOptionalRefs` sorts with std::sort (introsort); lists of more than 16 refs with mixed
   readonly/writeonly order fail loudly instead of reproducing libstdc++'s order (only the ref order is affected,
   which opt never prints). The general parser's errors are not in LLVM's format; the summary ones are.
