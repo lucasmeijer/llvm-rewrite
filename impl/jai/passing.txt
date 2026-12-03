@@ -2,6 +2,8 @@ tests/analysis/aa/basic.ll::analysis
 tests/analysis/aa/basic.ll::roundtrip
 tests/analysis/access-info/loops.ll::analysis
 tests/analysis/access-info/loops.ll::roundtrip
+tests/analysis/block-freq/irreducible-inside-reducible.ll::analysis
+tests/analysis/block-freq/irreducible-inside-reducible.ll::roundtrip
 tests/analysis/block-freq/loops.ll::analysis
 tests/analysis/block-freq/loops.ll::roundtrip
 tests/analysis/branch-prob/heuristics.ll::analysis
@@ -22280,11 +22282,17 @@ tests/pass/openmp-opt/values_in_offload_arrays.ll::opt
 tests/pass/openmp-opt/values_in_offload_arrays.ll::roundtrip
 tests/pass/pass-manager/bpi-kept-with-cfg.ll::analysis
 tests/pass/pass-manager/bpi-kept-with-cfg.ll::roundtrip
+tests/pass/pass-manager/loopnest-scev-side-effects.ll::opt
+tests/pass/pass-manager/loopnest-scev-side-effects.ll::roundtrip
 tests/pass/pass-manager/mssa-cached-across-adaptors.ll::roundtrip
 tests/pass/pass-manager/scev-cached-across-adaptors.ll::opt
 tests/pass/pass-manager/scev-cached-across-adaptors.ll::roundtrip
+tests/pass/pipeline/argpromotion-moves-blockaddress.ll::opt
+tests/pass/pipeline/argpromotion-moves-blockaddress.ll::roundtrip
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::opt
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::roundtrip
+tests/pass/pipeline/sroa-call-site-without-captures.ll::opt
+tests/pass/pipeline/sroa-call-site-without-captures.ll::roundtrip
 tests/pass/registry-gaps/pass-manager-names.ll::opt
 tests/pass/registry-gaps/pass-manager-names.ll::roundtrip
 tests/pass/registry-gaps/target-no-ops.ll::opt
