@@ -617,6 +617,10 @@ ap_udivrem :: (a: APInt, b: APInt) -> (q: APInt, r: APInt) {
         q.v = a.v / b.v; r.v = a.v % b.v;
         return q, r;
     }
+    // operands that fit in one word (the common case: SCEV's range arithmetic in doubled widths): native division
+    small := true;
+    for k: 1..a.w.count - 1 if a.w[k] != 0 || b.w[k] != 0 { small = false; break; }
+    if small return ap_from_u64(a.bits, a.w[0] / b.w[0]), ap_from_u64(a.bits, a.w[0] % b.w[0]);
     q := ap_alloc(a.bits);
     r := ap_alloc(a.bits);
     i := cast(s64) a.bits - 1;

@@ -585,23 +585,22 @@ sc_visitor_is_done :: (v: *Sc_Visitor) -> bool {
 }
 // SCEVTraversal::visitAll
 sc_visit_all :: (root: Scev_Id, v: *Sc_Visitor) {
-    visited: Table(Scev_Id, bool);
-    visited.allocator = temp;
+    visited := vset_acquire();   // a stamp set over SCEV ids (vset_* index by any u32 id)
+    defer vset_release(visited);
     work: [..] Scev_Id;
     work.allocator = temp;
-    push :: (s: Scev_Id, visited: *Table(Scev_Id, bool), work: *[..] Scev_Id, v: *Sc_Visitor) {
-        if table_contains(visited, s) return;
-        table_set(visited, s, true);
+    push :: (s: Scev_Id, visited: *Vstamp_Set, work: *[..] Scev_Id, v: *Sc_Visitor) {
+        if !vset_insert(visited, cast(Value_Id) s) return;
         if sc_visitor_follow(v, s) array_add(work, s);
     }
-    push(root, *visited, *work, v);
+    push(root, visited, *work, v);
     while work.count > 0 && !sc_visitor_is_done(v) {
         s := pop(*work);
         k := sc_kind(s);
         if k == .CONSTANT || k == .VSCALE || k == .UNKNOWN || k == .CNC continue;
         n := sc_nops(s);
         for i: 0..cast(s64) n - 1 {
-            push(sc_op(s, cast(u32) i), *visited, *work, v);
+            push(sc_op(s, cast(u32) i), visited, *work, v);
             if sc_visitor_is_done(v) break;
         }
     }

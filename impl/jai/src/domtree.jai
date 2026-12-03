@@ -1236,7 +1236,7 @@ vset_insert :: inline (s: *Vstamp_Set, v: Value_Id) -> bool {
 }
 vset_grow :: (s: *Vstamp_Set, v: Value_Id) {
     old := s.stamp.count;
-    n := max(ir.v_kind.count + ir.v_kind.count / 4 + 64, cast(s64) v + 1);
+    n := max(cast(s64) v + 1 + cast(s64) v / 4, s.stamp.count + s.stamp.count / 4, 1024);
     array_reserve(*s.stamp, n);
     s.stamp.count = n;
     memset(s.stamp.data + old, 0, (n - old) * size_of(u32));

@@ -410,7 +410,8 @@ slp_get_scalars_vectorization_legality :: (vl: [] Value_Id, depth: u32, ei: Edge
 
 slp_try_to_find_duplicates :: (vl: *[..] Value_Id, reuse: *[..] s32, s: Inst_State, ei: Edge_Info, build_gather_only := true) -> bool {
     if type_kind(slp_get_value_type(vl.*[0])) == .STRUCT { array_reset_keeping_memory(reuse); return true; }
-    uniques: [..] Value_Id; uniques.allocator = temp;
+    uniques := slp_scratch_acquire(vl.count, Value_Id);
+    defer slp_scratch_release();
     pos_local: Table(Value_Id, s32); pos_local.allocator = temp;
     pos := *pos_local;
     // a long list uses the pass-wide scratch table (kept memory) unless a caller up the stack holds it
@@ -1255,9 +1256,43 @@ slp_get_loop_nest :: (l_in: Loop_Id) -> [..] Loop_Id {
 
 // ---------------------------------------------------------------- buildTreeRec
 
+// Scratch lists of buildTreeRec and tryToFindDuplicates (the local copy of VL, ReuseShuffleIndices, the unique
+// values) come from a stack of heap buffers, reused when the call returns (performance only: in temp they were most
+// of SLP's temp storage, ~520 MB on diamonds/n8000, since temp is only reset between passes). Tree entries copy
+// their scalars and reuse indices; nothing keeps these lists. A list has room for `cap` elements and allocator temp:
+// if a callee grows it past that, it moves to temp and the pooled buffer stays untouched.
+slp_scratch_bufs: [..] Resizable_Array;
+slp_scratch_top: s64;
+slp_scratch_acquire :: (cap: s64, $T: Type) -> [..] T {
+    if slp_scratch_top == slp_scratch_bufs.count {
+        slp_scratch_bufs.allocator = context.default_allocator;
+        b: Resizable_Array; b.allocator = context.default_allocator;
+        array_add(*slp_scratch_bufs, b);
+    }
+    b := *slp_scratch_bufs[slp_scratch_top];
+    slp_scratch_top += 1;
+    // b.allocated counts bytes here
+    if b.allocated < cap * size_of(T) Basic.array_reserve(b, cap * size_of(T), 1);
+    r: [..] T;
+    r.data = cast(*T) b.data; r.count = 0; r.allocated = cap; r.allocator = temp;
+    return r;
+}
+slp_scratch_copy :: (src: [] Value_Id) -> [..] Value_Id {
+    r := slp_scratch_acquire(src.count, Value_Id);
+    if src.count memcpy(r.data, src.data, src.count * size_of(Value_Id));
+    r.count = src.count;
+    return r;
+}
+slp_scratch_release :: () {
+    slp_scratch_top -= 1;
+    if ptemp_poison > 0 { b := *slp_scratch_bufs[slp_scratch_top]; memset(b.data, 0xA5, b.allocated); }   // JAI_TEMP_POISON
+}
+
 slp_build_tree_rec :: (vl_ref: [] Value_Id, depth: u32, ei: Edge_Info, interleave: u32 = 0) {
-    reuse: [..] s32; reuse.allocator = temp;
-    vl := vl_copy(vl_ref);
+    reuse := slp_scratch_acquire(vl_ref.count, s32);
+    defer slp_scratch_release();
+    vl := slp_scratch_copy(vl_ref);
+    defer slp_scratch_release();
     // TrySplitNode(LocalState)
     try_split_node :: (vl: [] Value_Id, ls: Inst_State, depth: u32, ei: Edge_Info) -> bool {
         ok, op1, op2, reorder := slp_can_build_split_node_full(vl, ls);
@@ -1359,7 +1394,8 @@ slp_build_tree_rec :: (vl_ref: [] Value_Id, depth: u32, ei: Edge_Info, interleav
     vl0 := s.main;
     bb := inst_block(vl0);
     bs := slp_block_sched(bb);
-    uniques: [..] Value_Id; uniques.allocator = temp;
+    uniques := slp_scratch_acquire(vl.count, Value_Id);
+    defer slp_scratch_release();
     seen_u: Table(Value_Id, bool); seen_u.allocator = temp;
     if vl.count <= 32 {   // SetVector of a short list: linear scan instead of a temp Table per call
         for v: vl { dup := false; for uniques if it == v { dup = true; break; } if !dup array_add(*uniques, v); }

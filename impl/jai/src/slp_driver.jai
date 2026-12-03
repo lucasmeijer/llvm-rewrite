@@ -1026,6 +1026,11 @@ slp_try_to_vectorize_inst :: (i: Value_Id, fma_candidates: *[..] Value_Id, allow
         if !slp_is_reduction_candidate(inst) return false;
         ty := vtype(inst);
         if !slp_is_valid_element_type(ty) || is_ptr_type(ty) return false;
+        // the reduction's lists and the cost queries' scratch are dead when this returns before hr_try_to_reduce:
+        // released (performance only: ~120 MB of temp on diamonds/n8000, one small reduction per root pair)
+        temp_mark := ptemp_get_mark();
+        release := true;
+        defer if release ptemp_set_mark(temp_mark);
         hr: Hr_Reduction;
         hr_init_for_operands(*hr, inst, ops);
         if !hr_match_reduction_for_operands(*hr) return false;
@@ -1042,6 +1047,7 @@ slp_try_to_vectorize_inst :: (i: Value_Id, fma_candidates: *[..] Value_Id, allow
             red_cost = tti_arithmetic_reduction_cost(slp.tti, inst_op(inst), vec_ty, true, fmf, TCK_RECIP_THROUGHPUT);
         } else return false;
         if red_cost >= scalar_cost return false;
+        release = false;
         return hr_try_to_reduce(*hr) != NONE;
     }
     if cands.count == 1 return try_to_reduce(i, .[op0, op1]) || (!allow_fma && slp_try_to_vectorize_list(.[op0, op1]));

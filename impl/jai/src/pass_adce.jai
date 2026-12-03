@@ -13,7 +13,7 @@ Adce :: struct {
     dt: *Dom_Tree;
     pdt: *Dom_Tree;
     info: Table(Value_Id, Adce_Block);
-    live: Table(Value_Id, bool);
+    live: *Vstamp_Set;   // pooled (vset_acquire): a temp Table here was ~5% of ADCE
     worklist: [..] Value_Id;
     // SmallSetVector<BasicBlock*> BlocksWithDeadTerminators
     dead_term_blocks: [..] Value_Id;
@@ -48,7 +48,7 @@ adce_binfo :: (a: *Adce, b: Value_Id) -> *Adce_Block {
     table_set(*a.info, b, e);
     return table_find_pointer(*a.info, b);
 }
-adce_is_live :: (a: *Adce, i: Value_Id) -> bool { return table_contains(*a.live, i); }
+adce_is_live :: (a: *Adce, i: Value_Id) -> bool { return vset_has(a.live, i); }
 
 adce_new_live :: (a: *Adce, b: Value_Id) {
     if table_contains(*a.new_live_set, b) return;
@@ -94,8 +94,7 @@ adce_mark_live_block :: (a: *Adce, b: Value_Id) {
 }
 
 adce_mark_live :: (a: *Adce, i: Value_Id) {
-    if table_contains(*a.live, i) return;
-    table_set(*a.live, i, true);
+    if !vset_insert(a.live, i) return;
     array_add(*a.worklist, i);
     dl := get_metadata(i, 0);
     if dl != NONE adce_collect_live_scopes_loc(a, dl);
@@ -237,12 +236,12 @@ adce_make_unconditional :: (a: *Adce, bb: Value_Id, target: Value_Id) {
     if dl != NONE adce_collect_live_scopes_loc(a, dl);
     if inst_op(term) == .BR {
         set_successor(term, 0, target);
-        table_set(*a.live, term, true);
+        vset_add(a.live, term);
         return;
     }
     nt := create_br(target);
     insert_at_position(nt, bb, term, false);   // IRBuilder(PredTerm): the new branch adopts PredTerm's records
-    table_set(*a.live, nt, true);
+    vset_add(a.live, nt);
     copy_debug_loc(nt, term);
     drop_all_references(term);
     erase_inst(term);
@@ -255,7 +254,7 @@ adce_update_dead_regions :: (a: *Adce) -> bool {
     succs: [..] Value_Id; succs.allocator = temp;
     for bb: a.dead_term_blocks {
         last := block(bb).last;
-        if inst_op(last) == .BR { table_set(*a.live, last, true); continue; }
+        if inst_op(last) == .BR { vset_add(a.live, last); continue; }
         if !have_po { adce_compute_reverse_post_order(a); have_po = true; }
         preferred: Value_Id = NONE;
         preferred_po: u32 = 0;
@@ -320,7 +319,9 @@ adce_remove_dead_instructions :: (a: *Adce) -> Adce_Changed {
 adce_run :: (f: Value_Id) -> Preserved {
     a: Adce;
     a.f = f;
-    a.info.allocator = temp; a.live.allocator = temp; a.worklist.allocator = temp;
+    a.info.allocator = temp; a.worklist.allocator = temp;
+    a.live = vset_acquire();
+    defer vset_release(a.live);
     a.dead_term_blocks.allocator = temp; a.dead_term_set.allocator = temp;
     a.new_live.allocator = temp; a.new_live_set.allocator = temp; a.alive_scopes.allocator = temp;
     a.dt = cached_domtree(f);

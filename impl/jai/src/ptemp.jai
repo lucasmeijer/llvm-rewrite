@@ -117,8 +117,17 @@ Ptemp_Mark :: struct { block: *Ptemp_Block; cur: *u8; end: *u8; bytes: s64; }
 ptemp_get_mark :: () -> Ptemp_Mark {
     return .{ptemp_state.used_blocks, ptemp_state.cur, ptemp_state.end, ptemp_state.bytes};
 }
+// JAI_TEMP_POISON=1 (testing only): memory released by ptemp_set_mark is overwritten with 0xA5, so that a use of
+// scratch memory after its mark was released shows up (in sweeps) instead of reading intact stale data.
+ptemp_poison: s64 = -1;
 ptemp_set_mark :: (m: Ptemp_Mark) {
     ptemp_state.high_water = max(ptemp_state.high_water, ptemp_state.bytes);
+    if ptemp_poison < 0 ptemp_poison = ifx tp_c_getenv("JAI_TEMP_POISON") then 1 else 0;
+    if ptemp_poison {
+        if m.cur memset(m.cur, 0xA5, ifx ptemp_state.used_blocks == m.block then ptemp_state.cur - m.cur else m.end - m.cur);
+        b := ptemp_state.used_blocks;
+        while b != m.block { memset((cast(*u8) b) + PTEMP_HEADER, 0xA5, b.size); b = b.next; }
+    }
     while ptemp_state.used_blocks != m.block {
         b := ptemp_state.used_blocks;
         ptemp_state.used_blocks = b.next;
