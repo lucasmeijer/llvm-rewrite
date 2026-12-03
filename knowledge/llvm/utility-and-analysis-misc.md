@@ -104,3 +104,20 @@ diffed against `opt`. Source paths are under `/opt/llvm-project-23.1.5/llvm`.
   `PreserveLoopSimplify` defaults to true.
 - `ctx-prof-flatten` without `-use-ctx-profile` only removes the `InstrProfCntrInstBase` intrinsics. Those are cover,
   increment, increment.step, callsite, timestamp and value.profile.
+
+## llvm::demangle (lib/Demangle/Demangle.cpp, ItaniumDemangle.h)
+
+Used by the Instrumentor (`demangle_function_names`), asan (global names), tsan / rtsan (function names). Verified by
+porting the Itanium demangler (impl/jai/src/demangle.jai) and comparing its output with LLVM's (read back from
+`opt -passes=instrumentor` string constants) on 6056 distinct `_Z` names from the corpus and llvm/test: all identical.
+
+- Order of attempts: the name as given (a leading `.` is kept and the rest demangled), then without its first `_`
+  (no leading dot allowed), then the Microsoft demangler; if all fail the name is returned unchanged. A name the
+  Itanium grammar rejects (e.g. trailing junk that is not a `.suffix`: `_Z3foo_unknown_mem_accessv`) is therefore
+  printed as is. The Microsoft demangler ignores trailing junk (`?f@@YAXXZ_may_throw` -> `void __cdecl f(void)`).
+- Itanium accepts 1-4 leading underscores before `Z` (`___Z...` is a block invocation), and `__alloc_token_[N_]` prefixes.
+- A `.suffix` prints as ` (.suffix)`; template arguments print as `<a, b>` with no space before a closing `>`
+  (`A<B<int>>`); a binary `>` / `>>` expression inside template arguments is parenthesized unless already in parentheses.
+- Quirk kept from LLVM: the operator table gives `dv` (operator/) the precedence of an assignment, which changes
+  where parentheses appear in expressions using `/`.
+- Floating-point literals in template arguments print with the host's `printf("%a")` (not ported in impl/jai).

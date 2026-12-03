@@ -1,8 +1,8 @@
 // SampleProfileMatcher: stale profile matching (anchors, longest common sequence, call-graph matching of renamed
 // functions) and the staleness report. Ported from llvm/lib/Transforms/IPO/SampleProfileMatcher.cpp,
 // llvm/include/llvm/Transforms/IPO/SampleProfileMatcher.h and llvm/include/llvm/Transforms/Utils/
-// LongestCommonSequence.h. Not ported (loud): Itanium demangling of C++ names (getDemangledBaseName on a mangled
-// name), context-sensitive profiles.
+// LongestCommonSequence.h. getDemangledBaseName uses demangle.jai's ItaniumPartialDemangler port. Not ported (loud):
+// context-sensitive profiles.
 
 spm_cl: struct {
     func_profile_similarity_threshold: u64 = 80;     // -func-profile-similarity-threshold
@@ -77,12 +77,8 @@ fs_func_name :: (fs: *Fs) -> string {
     return fid_str(f);
 }
 
-// the base name of an Itanium-mangled name (getDemangledBaseName): only names the demangler rejects are handled
-spm_demangled_base_name :: (name: string) -> string {
-    if begins_with(name, "_Z") || begins_with(name, "__Z") || begins_with(name, "___Z") || begins_with(name, "____Z")
-        fatal("sample-profile: stale profile matching of the C++ name '%' needs the Itanium demangler (not ported)", name);
-    return "";
-}
+// getDemangledBaseName: ItaniumPartialDemangler's function base name (demangle.jai)
+spm_demangled_base_name :: (name: string) -> string { return llvm_partial_demangle_function_base_name(name); }
 
 // DILocation::getSubprogramLinkageName
 sp_dil_subprogram_linkage_name :: (dil: Md_Id) -> string {

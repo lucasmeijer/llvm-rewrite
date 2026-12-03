@@ -886,6 +886,8 @@ build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Leve
         n = pb_add(cg, *cglast, "inline");
         pipeline.nodes[n].opt_level = cast(s8) level.speed;
     }
+    // MemProfContextDisambiguation(nullptr, SampleUse) after inlining (-enable-memprof-context-disambiguation)
+    if ccd_cl.enable_in_pipelines pb_add(mpm, *last, "memprof-context-disambiguation");
     pb_add(mpm, *last, "globalopt");
     { n := pb_add(mpm, *last, "openmp-opt"); pipeline.nodes[n].omp_post_link = true; }   // OpenMPOptPass(FullLTOPostLink)
     pb_add(mpm, *last, "globaldce<vfe-linkage-unit-visibility>");

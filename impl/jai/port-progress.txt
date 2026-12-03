@@ -254,7 +254,8 @@ lib/Transforms/Instrumentation/AddressSanitizer.cpp 0.9  # no AMDGPU paths, no A
 lib/Analysis/StackSafetyAnalysis.cpp 0.8  # no ModuleSummaryIndex (ThinLTO) paths / param summaries; printers in analysis_printers_extras_b.jai
 lib/Transforms/Utils/ModuleUtils.cpp 0.6  # appendTo*, ctors, kcfi, lowerGlobalIFuncUsersAsGlobalCtor; not transformGlobal*, removeFromUsedLists, embedBuffer
 lib/Transforms/Utils/Instrumentation.cpp 1.0  # PrepareToSplitEntryBlock in pass_sancov.jai
-lib/Demangle/Demangle.cpp 0.3  # with a small subset of the Itanium / Microsoft demanglers (headers)
+lib/Demangle/Demangle.cpp 0.9  # llvm::demangle with the full Itanium demangler (ItaniumDemangle.h, demangle.jai); Rust / D fail loudly
+lib/Demangle/ItaniumDemangle.cpp 0.2  # itaniumDemangle, parse_discriminator; not ItaniumPartialDemangler, the dump visitor
 lib/Transforms/Instrumentation/InstrProfiling.cpp 0.9  # all but the GPU (offload) paths
 lib/ProfileData/InstrProf.cpp 0.3  # jai_pgo: names, name vars, section names, name blob (zlib), comdat rules, the function symtab (create/getFunction/getCanonicalName), annotateValueSite, getValueProfDataFromInst; no records / vtables
 # L1.extra.coroutines (no optimization remarks; no -pass-remarks support)

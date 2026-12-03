@@ -30,6 +30,7 @@ ccd_cl: struct {
     top_n_important: u32 = 10;          // -memprof-top-n-important
     fixup_important := true;            // -memprof-fixup-important
     dot_options_given := false;         // -memprof-dot-* (only meaningful with the dot export)
+    enable_in_pipelines := false;       // -enable-memprof-context-disambiguation (the full LTO pipeline)
 };
 
 ccd_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
@@ -46,6 +47,7 @@ ccd_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
     }
     if name == {
         case "supports-hot-cold-new"; ccd_cl.supports_hot_cold_new = b(name, value, has_value);
+        case "enable-memprof-context-disambiguation"; ccd_cl.enable_in_pipelines = b(name, value, has_value);
         case "memprof-export-to-dot"; ccd_cl.export_to_dot = b(name, value, has_value);
         case "memprof-merge-iteration"; ccd_cl.do_merge_iteration = b(name, value, has_value);
         case "memprof-dump-ccg"; ccd_cl.dump_ccg = b(name, value, has_value);

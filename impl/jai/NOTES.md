@@ -2057,8 +2057,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   (-sample-profile-inline-replay*, `spl_replay`): 89/91 opt. Differential check of every LLVM SampleProfile RUN line
   that does not need lit substitutions: 128/132 identical, 4 loud. Sweeps `sample-profile` with a CS profile and
   `thinlto-pre-link<O2>` SampleUse with csspgo-import-list.prof: 0 differs. Not ported (loud):
-  the Itanium remapper (needs ItaniumManglingCanonicalizer), the Itanium demangler of the matcher (a mangled
-  name reaching getDemangledBaseName fails loudly; C names never parse as function encodings), SampleUse in the
+  the Itanium remapper (needs ItaniumManglingCanonicalizer), SampleUse in the
   O0 and full-LTO pipelines, print-profile-summary, remarks.
   - Address-order policy: the SymbolMap is built from the value symbol table (a StringMap, hash order); when a
     function's stripped name (`getCanonicalFnName(F)` with no suffix-elision attribute strips at the first '.')
@@ -2086,7 +2085,7 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   setKCFIType + KCFIHash, SplitBlockAndInsertIfThen/Else without DTU (`sbi_if_then`, `sbi_if_then_else`),
   SplitBlockAndInsertSimpleForLoop, ASanStackFrameLayout, replaceDbgDeclare, maybeMarkSanitizerLibraryCallNoBuiltin,
   `San_Callee` = FunctionCallee + `san_call`, `irb_alloca`, `irb_pointer_cast`, `san_takes_value` for `-opt value`
-  options), `demangle.jai` (llvm::demangle subset), `stack_safety.jai` (StackSafetyGlobalInfo + StackLifetime Must),
+  options), `demangle.jai` (llvm::demangle: the whole Itanium demangler incl. expressions, see below), `stack_safety.jai` (StackSafetyGlobalInfo + StackLifetime Must),
   `pass_asan.jai`.
 - **asan** (L1.extra.sanitizers.asan): complete (all 93 opt checks). `win-eh-prepare` (pass_win_eh_prepare.jai, the IR
   part of CodeGen/WinEHPrepare.cpp; no EH state numbering) and `require<basic-aa>` were the last two; CodeGen/WinEH's
@@ -2097,8 +2096,8 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   function pass) plain, --with-test-flags, with -asan-use-after-scope/-asan-use-stack-safety=0, with
   -asan-instrumentation-with-call-threshold=0/-asan-use-after-return=always/-asan-stack-dynamic-alloca=0, with
   -asan-use-after-return=never/-asan-recover/-asan-detect-invalid-pointer-pair/-asan-max-inline-poisoning-size=0, and
-  `forceattrs,sroa,asan` on tests/perf/compile. Loud leftovers: Itanium templates/substitutions and MSVC names other
-  than plain variables and string literals in the demangler, a static alloca whose size overflows u64 (LLVM
+  `forceattrs,sroa,asan` on tests/perf/compile. Loud leftovers: MSVC names other than plain variables and string
+  literals in the demangler, a static alloca whose size overflows u64 (LLVM
   dereferences an empty optional: UB), StackSafety on pointers whose index width differs from their size.
 - Traps found: `new GlobalVariable(M, ...)` without an address space uses the DataLayout's default globals address
   space (`dl.globals_as`), not 0; `ConstantExpr::getPointerCast` addrspacecasts (`san_ce_pointer_cast`); the stack
@@ -2194,6 +2193,13 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   Argument shadow loads are inserted before the entry's first instruction each time (so they appear in reverse).
 - Perf (x64 build): sqlite3 with -dfsan-track-origins=1 takes 4.2 s (LLVM 0.8 s; parse+print alone 1.1 s); the
   DT recalculation after every conditional origin store is linear per store. No @perf benchmark times dfsan.
+- **demangle.jai** (/root/jai_instr_rest_r): a port of ItaniumDemangle.h (AST rows `Dmn` tagged with the C++ node
+  class; printLeft / printRight / hasRHSComponent / hasArray / hasFunction / getSyntaxNode as switches; the parser
+  with substitutions, template parameter scopes, forward template references, lambdas, expressions and requires
+  clauses) and Demangle.cpp's fallback order. Checked against LLVM on 6056 `_Z` names (corpus + llvm/test, via
+  `opt -passes=instrumentor` string constants, script idea in knowledge/llvm/utility-and-analysis-misc.md): all
+  identical. Loud: floating-point literals (host printf %a), Rust / D names, Microsoft names other than plain
+  variables and narrow string literals (MicrosoftDemangle.cpp is not ported).
 - **instrumentor** (`pass_instrumentor.jai`: Instrumentor.cpp, InstrumentorConfigFile.cpp, InstrumentorUtils.cpp
   (the filter language), InstrumentorStubPrinter.cpp; `json.jai` = Support/JSON.cpp; `llvm_regex.jai` = Support/Regex
   + regcomp.c's parser; `instrumentor_runtime_helper.jai` = the header text LLVM embeds; /root/jai_instr_rest_r):
