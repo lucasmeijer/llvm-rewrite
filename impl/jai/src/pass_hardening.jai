@@ -576,6 +576,13 @@ at_get_token :: (s: *At_State, cb: Value_Id) -> u64 {
                 if contains_ptr h += half;
                 return h;
             }
+            // remarkNoMetadata(CB, ORE) (FAM's ORE of the function)
+            if remarks_passed_enabled("alloc-token") {
+                callee := call_called_function(cb);
+                r := rem_at_inst(.PASSED, "alloc-token", "NoAllocToken", cb);
+                rem_add(*r, tprint("Call to '%' in '%' without source-level type token", ifx callee != NONE then vname(callee) else "<unknown>", rem_value_name(inst_fn(cb))));
+                rem_emit(*r);
+            }
             return at_cl.fallback;
     }
     return 0;

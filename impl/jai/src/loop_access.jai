@@ -1408,21 +1408,11 @@ laa_emit_unsafe_dependence_remark :: (a: *Laa) {
     loc := get_metadata(src, 0);
     pd := load_store_pointer_operand(src);
     if pd != NONE && is_inst(pd) loc = get_metadata(pd, 0);
-    if loc != NONE { append(*sb, " Memory location is the same as accessed at "); append(*sb, diloc_remark_string(loc)); }
+    // ore::NV("Location", SourceLoc): "<file>:<line>:<col>" (no inlined-at)
+    if loc != NONE { append(*sb, " Memory location is the same as accessed at "); append(*sb, rem_debug_loc_str(loc)); }
     laa_record_analysis(a, builder_to_string(*sb), a.dc.inst_map[dep.destination]);
 }
 // DebugLoc as printed by ore::NV("Location", DL): "<file>:<line>:<col>"
-diloc_remark_string :: (loc: Md_Id) -> string {
-    scope := diloc_scope(loc);
-    file := ifx is_di(scope, .FILE) then scope else di_op(scope, 0);
-    name := "";
-    if file != NONE { fname := di_op(file, 0); if fname != NONE name = ir.mds[fname].str; }
-    r := tprint("%:%", name, diloc_line(loc));
-    if diloc_col(loc) != 0 r = tprint("%:%", r, diloc_col(loc));
-    ia := diloc_inlined_at(loc);
-    if ia != NONE r = tprint("% @[ % ]", r, diloc_remark_string(ia));
-    return r;
-}
 // findStringMetadataForLoop(L, Name): the first operand after the name (a ConstantInt here), NONE if absent
 li_find_string_metadata_operand :: (li: *Loop_Info, l: Loop_Id, name: string) -> Value_Id {
     id := li_loop_id(li, l);
