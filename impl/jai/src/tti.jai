@@ -849,13 +849,13 @@ tti_instruction_cost :: (t: *Tti, u: Value_Id, kind: s64) -> Cost {
     n := nops(u);
     if !is_inst(u) n = max(n, 3);
     ops := NewArray(n, Value_Id,, allocator = temp);
-    for k: 0..cast(s64) n - 1 ops[k] = op(u, cast(u32) k);
+    for k: 0..cast(s64) n - 1 ops[k] = ifx k < cast(s64) nops(u) then op(u, cast(u32) k) else NONE;   // padding: no operand
     return tti_instruction_cost_ops(t, u, ops, kind);
 }
 // TargetTransformInfo::getInstructionCost(U, Operands, CostKind): `ops` replaces U's operands where LLVM reads
 // Operands (GEP, arithmetic, casts, stores, select, compares, insert/extractelement)
 tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64) -> Cost {
-    if is_call_base(u) && call_iid(u) == NOT_INTRINSIC {
+    if vkind(u) != .C_EXPR && is_call_base(u) && call_iid(u) == NOT_INTRINSIC {
         f := call_called_function(u);
         if f != NONE {
             if !tti_is_lowered_to_call(f) return TCC_BASIC;
@@ -864,7 +864,9 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
         return TCC_BASIC * (cast(Cost) call_num_args(u) + 1);
     }
     ty := vtype(u);
-    opc := inst_op(u);
+    // a constant expression keeps its opcode / source element type in ir.cexpr, not ir.insts
+    row := ifx vkind(u) == .C_EXPR then cexpr(u) else inst(u);
+    opc := row.op;
     if opc == {
         case .CALL;
             ica := ica_from_call(u);
@@ -891,7 +893,7 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
             }
             // only the GEP's own operands: tti_instruction_cost pads a constant expression's list to 3 entries
             n_idx := min(uops.count, cast(s64) nops(u)) - 1;
-            return tti_gep_cost(t, inst(u).ty2, uops[0], array_view(uops, 1, n_idx), access, kind);
+            return tti_gep_cost(t, row.ty2, uops[0], array_view(uops, 1, n_idx), access, kind);
         case .ADD; #through; case .FADD; #through; case .SUB; #through; case .FSUB; #through; case .MUL; #through;
         case .FMUL; #through; case .UDIV; #through; case .SDIV; #through; case .FDIV; #through; case .UREM; #through;
         case .SREM; #through; case .FREM; #through; case .SHL; #through; case .LSHR; #through; case .ASHR; #through;
