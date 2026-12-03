@@ -1686,14 +1686,17 @@ ccd_assign_functions :: (g: *Ccd) -> bool {
                             oc := g.nodes[ccd_orig_node(g, callee)].call;
                             oc.clone_no = 0;
                             cm := *infos[new_fc.clone_no].call_map;
-                            f1, ncall := table_find(cm, ccd_call_key(oc));
-                            if !f1 fatal("memprof-context-disambiguation: a callsite missing from a function clone's call map (LLVM asserts)");
-                            g.nodes[nc].call = ncall;
+                            // CallMap[OrigCall]: a missing entry (only asserted against) is inserted as a null call
+                            call_map_get :: (cm: *Table(u64, Ccd_Call), c: Ccd_Call) -> Ccd_Call {
+                                found, r := table_find(cm, ccd_call_key(c));
+                                if found return r;
+                                table_set(cm, ccd_call_key(c), .{});
+                                return .{};
+                            }
+                            g.nodes[nc].call = call_map_get(cm, oc);
                             for * m: g.nodes[nc].matching {
                                 om := m.*; om.clone_no = 0;
-                                f3, mcall := table_find(cm, ccd_call_key(om));
-                                if !f3 fatal("memprof-context-disambiguation: a matching call missing from a function clone's call map (LLVM asserts)");
-                                m.* = mcall;
+                                m.* = call_map_get(cm, om);
                             }
                         }
                     }
@@ -1842,6 +1845,7 @@ ccd_get_allocation_call_type :: (c: Ccd_Call) -> u8 {
 }
 // ModuleCallsiteContextGraph::updateCall
 ccd_update_call :: (c: Ccd_Call, callee: Ccd_Func_Info) {
+    if c.call == NONE fatal("memprof-context-disambiguation: updating a null call clone (a callsite missing from a function clone's call map; LLVM dereferences null)");
     cur := ccd_get_callee_func(c.call);
     if cur == NONE fatal("memprof-context-disambiguation: updating a call without a known callee (LLVM dereferences null)");
     if callee.clone_no > 0 call_set_called_function(c.call, callee.func);

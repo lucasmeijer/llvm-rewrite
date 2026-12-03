@@ -1975,7 +1975,9 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   `*ContextIds.begin()`. Loud: -memprof-import-summary (ThinLTO backend, applyImport, ICP), the dot export,
   LLVM's null-dereference paths. Remarks are not emitted. Sweeps with `-supports-hot-cold-new`: plain 10968
   identical, `--with-test-flags` 13788 identical (20 loud: unsupported flags of other passes), the memprof /
-  PGOProfile / Inline / tests/pass files 356 identical; 0 differs. Trap: `cast(u64) x << 32` on a u32 shifts the u32
+  PGOProfile / Inline / tests/pass files 356 identical; 0 differs. Random modules (impl/jai/tools/memprof_ccd_fuzz.py,
+  with and without --tail-frames): ~4000 runs over 9 flag sets identical; LLVM segfaults on ~0.5% of them (a null
+  call clone reaching updateCall: we fail loudly there); six of them are tests/pass/memprof-context-disambiguation/random*. Trap: `cast(u64) x << 32` on a u32 shifts the u32
   (parenthesize the cast), as in the gcov note below.
 - `module_utils.jai`: ModuleUtils.cpp (append_to_global_ctors/dtors, append_to_used / append_to_compiler_used,
   create_sanitizer_ctor_and_init_functions, declare_sanitizer_init_function), fn_create_with_default_attr,
