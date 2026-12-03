@@ -2660,9 +2660,46 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   AutoUpgrade's builder (`builder_insert`) adopts the same way (an upgraded `llvm.lifetime.start` ends up after the
   `#dbg_assign` upgraded from the intrinsic in front of the old call).
 - findDbgUsers: the DIArgLists containing the value are visited in **ascending** tracking order (fixed 2026-11;
-  `debugify,instcombine` 14 -> 4 differs). Remaining `debugify,instcombine` differs: select debug locations
-  (2005-04-07-UDivSelectCrash, binop-cast, binop-select-cast-of-select-cond) and bswap.ll; `debugify,default<O2>`:
-  82 differs (not triaged).
+  `debugify,instcombine` 14 -> 4 differs; the last 4 are fixed, see "Debug info in the O2/O3/LTO pipelines").
+
+## Debug info in the O2/O3/LTO pipelines (jai_debuginfo, 2026-12)
+
+Sweeps over the whole corpus (now including the clang `-g` builds `tests/*/O0-g`, `tests/*/pipeline-g`), silent
+mismatches (differs + bad-ir) / loud failures:
+
+| sweep | 2026-11 | at resume (2026-12-02) | now |
+| --- | --- | --- | --- |
+| `debugify,instcombine` | 4 / - | 0 / 0 | 0 / 0 |
+| `debugify,default<O2>` | 82 / - | 29 / 62 | 7 / 1 |
+| `debugify,default<O3>` | - | - | 8 (+1 bad-ir fixed upstream) / 1 |
+| `debugify,lto<O2>` | - | - | 12 -> 8 / 5 (4 of them fail without debugify too) |
+| `-g` tests `::opt` (pipeline-g) | - | 203 / 241 pass | 241 / 241 |
+| `-g` tests `::isel-ir` | - | 423 / 482 pass | 427 / 482 (55 loud: LSR's DbgRewriteSalvageableDVIs) |
+
+Root causes fixed (one commit each, `jai: debug info: ...`):
+- Record placement: `Instruction::insertAfter` is a plain list insert (div-rem-pairs); `moveAfter` is head
+  insertion (div-rem-pairs, codegenprepare); SLP's `CloneInst->insertBefore(Inst->getIterator())` adopts;
+  loop-vectorize's runtime-check unhooking is a non-preserving `moveBefore`; splitIndirectBrCriticalEdges splits at
+  a head-bit iterator; simplifycfg's sinkLastInstruction moves to a head-bit getFirstInsertionPt.
+- Locations: `SelectInst::Create(.., MDFrom)` copies every attachment (instcombine folds, CGP's addressing-mode
+  selects); `copy_debug_loc` clears when the source has none (WidenIV); dropLocation of `llvm.*` calls without an
+  intrinsic ID; call promotion's merge branch takes the call's location.
+- Record values: ValueAsMetadata RAUW onto an already tracked value re-tracks the users even when the pass built no
+  record index (`md_value_replace` scans the function; it was a no-op before, so the inliner's call-result records
+  kept old stamps and findDbgUsers' order came out wrong); blockaddress replacement goes through handleRAUW
+  (inttoptr 1, not poison); DFA jump threading does not remap cloned records; DIArgList remapping in
+  RemapDbgRecordRange and insertDebugValuesForPHIs (was a loud error, 25 files).
+- Key-instruction atoms (was a loud error in 36 files): CloneBasicBlock maps atoms by default, jump threading /
+  simplifycfg / foldBranchToCommonDest / simple-loop-unswitch remap them, getMergedLocation allocates a new group
+  across inlined-at chains.
+Remaining: all `debugify,default<O2|O3>` differs and 5 `lto<O2>` ones are one SLP case (an external-use extract
+moved before its user ends up in front of the user's records in LLVM when the vector code is in the same block,
+behind them otherwise; see knowledge/llvm/debug-info.md "Open question"); `lto<O2>` also has an instcombine
+DIArgList record order (PhaseOrdering/X86/vector-reductions-expanded.ll, stamps; not reproducible after a reparse).
+Found on the way, not debug info: LLVM's parser drops fast-math flags on `phi` in some modules
+(vector-reductions-expanded after 281 passes of `debugify,lto<O2>`: `opt -S` of its own output loses `phi fast`);
+`lto<O2>` panics in tti_instruction_cost on constant-expression GEPs (SimplifyCFG/select-gep.ll) and
+FunctionSpecialization/bug55000 produces a broken module, both without debugify.
 
 ## Pass registry gaps (L1.extra.registry-gaps; /root/jai_registry_gap, 2026-11)
 
