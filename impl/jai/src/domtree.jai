@@ -1257,6 +1257,18 @@ vset_acquire :: () -> *Vstamp_Set {
     if s.gen == 0 { memset(s.stamp.data, 0, s.stamp.count * size_of(u32)); s.gen = 1; }
     return s;
 }
+// Frees the reusable scratch that passes keep between runs (pooled stamp sets, InstCombine's worklist maps, SLP's
+// scratch lists), all indexed by value or block number. Only when no pass runs any more (before printing the
+// output); they are rebuilt on demand anyway.
+release_pass_scratch :: () {
+    if vset_pool_top == 0 for vset_pool array_reset(*it.stamp);
+    if bset_pool_top == 0 for bset_pool array_reset(*it.stamp);
+    array_reset(*wl_sets.pos); array_reset(*wl_sets.stamp); array_reset(*wl_sets.dstamp);
+    if slp_scratch_top == 0 for * slp_scratch_bufs { free(it.data,, allocator = context.default_allocator); it.data = null; it.allocated = 0; it.count = 0; }
+    // and temp storage's kept blocks (its peak was some pass's)
+    reset_temporary_storage();
+    ptemp_free_kept_blocks();
+}
 vset_release :: (s: *Vstamp_Set) {
     vset_pool_top -= 1;
     assert(vset_pool[vset_pool_top] == s, "vset_release out of order");

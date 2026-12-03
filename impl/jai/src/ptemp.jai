@@ -111,6 +111,13 @@ ptemp_reset :: () {
     ptemp_state.bytes = 0;
 }
 
+// Returns the blocks kept for reuse to the heap (after a reset, when no large temp use follows).
+ptemp_free_kept_blocks :: () {
+    b := ptemp_state.free_blocks;
+    while b { next := b.next; free(b,, allocator = context.default_allocator); b = next; }
+    ptemp_state.free_blocks = null;
+}
+
 // get_temporary_storage_mark / set_temporary_storage_mark for ptemp: memory allocated after the mark is released
 // (the blocks opened since go back to the free list).
 Ptemp_Mark :: struct { block: *Ptemp_Block; cur: *u8; end: *u8; bytes: s64; }

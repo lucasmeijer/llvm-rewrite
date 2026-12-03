@@ -88,6 +88,7 @@ iiq_metadata :: (q: Simplify_Query, i: Value_Id, kind_name: string) -> Md_Id {
     return inst_md(i, kind_name);
 }
 inst_md :: (i: Value_Id, kind_name: string) -> Md_Id {
+    if ir.v_md[i] == NONE return NONE;   // no attachments (most values): skip the kind name lookup
     found, k := table_find(*ir.md_kind_map, kind_name);
     if !found return NONE;
     return get_metadata(i, k);

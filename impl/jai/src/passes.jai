@@ -2055,5 +2055,6 @@ opt_main :: () {
     if disable_output return;
     // NewPMDriver.cpp: with -module-summary, AssignGUIDPass runs before PrintModulePass(EmitSummaryIndex)
     if msa_opts.emit_summary_index assign_guid_run();
+    release_pass_scratch();   // no pass runs after this: the printer's peak doesn't need the passes' reusable scratch
     if !print_module_to_output(output) fatal("could not write '%'", output);
 }

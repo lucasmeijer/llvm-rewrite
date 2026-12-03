@@ -389,6 +389,9 @@ verify_module :: (want_broken_di := false, os := true) -> (broken: bool, broken_
     broken := false;
     for f: ir.m_functions if !vf_verify_function(f) broken = true;
     if !vf_verify_module_level() broken = true;
+    // the stamp arrays are indexed by value / metadata id (~10 MB on SPASS.ll -O2); a module verification runs
+    // after parsing and at the end, before the output is printed: free them rather than keep them to the peak
+    array_reset(*vf.md_seen); array_reset(*vf.gv_seen); array_reset(*vf.cexpr_seen); array_reset(*vf.in_block);
     return broken, vf.broken_di;
 }
 
