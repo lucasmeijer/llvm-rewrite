@@ -1407,7 +1407,18 @@ ior_do_outline :: (o: *Ior) -> u32 {
         }
         if g.output_gvn_combinations.count > 1 array_add(*g.argument_types, type_int(cast(u64) 32));
         if o.cost_model ior_find_cost_benefit(o, cast(u32) gid);
-        if o.cost_model && ior_cost_ge(g.cost, g.benefit) continue;
+        if o.cost_model && ior_cost_ge(g.cost, g.benefit) {
+            if remarks_missed_enabled("iroutliner") {
+                // OptimizationRemarkMissed(DEBUG_TYPE, "WouldNotDecreaseSize", C->frontInstruction()), ORE of its function
+                front := irsim_front_inst(s, o.regions[g.regions[0]].cand);
+                r := rem_at_inst(.MISSED, "iroutliner", "WouldNotDecreaseSize", front);
+                rem_add(*r, tprint("did not outline % regions due to estimated increase of % instructions at locations ", g.regions.count, cost_to_string(cost_sub(g.cost, g.benefit))));
+                ior_remark_locations(*r, o, g.regions);
+                rem_fix_hotness_fresh(*r);
+                rem_emit(*r);
+            }
+            continue;
+        }
         array_add(*negative_cost_groups, cast(u32) gid);
     }
     if negative_cost_groups.count > 1 {
@@ -1459,10 +1470,26 @@ ior_do_outline :: (o: *Ior) -> u32 {
         g.regions.count = 0;
         for outlined_regions array_add(*g.regions, it);
         if g.regions.count == 0 continue;
+        if remarks_passed_enabled("iroutliner") {
+            // OptimizationRemark(DEBUG_TYPE, "Outlined", C->front()->Inst), ORE of Regions[0]->Call's function
+            front := irsim_front_inst(s, o.regions[g.regions[0]].cand);
+            r := rem_at_inst(.PASSED, "iroutliner", "Outlined", front);
+            rem_add(*r, tprint("outlined % regions with decrease of % instructions at locations ", g.regions.count, cost_to_string(cost_sub(g.benefit, g.cost))));
+            ior_remark_locations(*r, o, g.regions);
+            rem_fix_hotness_fresh(*r, inst_fn(o.regions[g.regions[0]].call));
+            rem_emit(*r);
+        }
         ior_deduplicate_extracted_sections(o, gid, *funcs_to_remove, *num);
     }
     for f: funcs_to_remove erase_function(f);
     return num;
+}
+// interleave(Regions, NV("DebugLoc", frontInstruction()->getDebugLoc()), " ")
+ior_remark_locations :: (r: *Remark, o: *Ior, regions: [] u32) {
+    for rid: regions {
+        if it_index > 0 rem_add(r, " ");
+        rem_add(r, rem_debug_loc_str(get_metadata(irsim_front_inst(o.sim, o.regions[rid].cand), MDK_DBG)));
+    }
 }
 ior_cost_gt :: (a: Cost, b: Cost) -> bool { return ior_cost_ge(a, b) && a != b; }
 

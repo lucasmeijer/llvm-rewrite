@@ -428,7 +428,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"openmp-opt-cgscc", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"openmp-opt-postlink", .["openmp-opt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"wholeprogramdevirt", .["wholeprogramdevirt"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"iroutliner", .["iroutliner"], 0, .[]},
+    .{"iroutliner", .["iroutliner"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"jump-table-to-switch", .["jump-table-to-switch"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lower-matrix-intrinsics", .["lower-matrix-intrinsics"], 0, .[]},
     .{"lower-allow-check", .["lower-allow-check"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
