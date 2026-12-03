@@ -146,9 +146,20 @@ remap_dbg_records :: (recs: [] u32, vm: *Table(Value_Id, Value_Id)) {
             }
             continue;
         }
+        // a DIArgList (Mapper::remapDbgRecord): map every operand (a local missing from the map is ignored,
+        // anything else maps to itself); when something changed, replaceVariableLocationOp for each mapped operand
         vals: [..] Value_Id; vals.allocator = temp;
         dbgr_values_of_loc(loc, *vals);
-        for vals if table_contains(vm, it) fatal("remapping a DIArgList debug location is not implemented yet");
+        new_vals: [..] Value_Id; new_vals.allocator = temp;
+        same := true;
+        for v: vals {
+            found, nv := table_find(vm, v);
+            if !found nv = ifx vkind(v) == .INST || vkind(v) == .ARGUMENT then NONE else v;
+            array_add(*new_vals, nv);
+            if nv != v same = false;
+        }
+        if same continue;
+        for k: 0..vals.count - 1 if new_vals[k] != NONE dbgr_replace_variable_location_op_idx(r, cast(u32) k, new_vals[k]);
     }
 }
 
@@ -477,7 +488,18 @@ insert_debug_values_for_phis :: (bb: Value_Id, inserted: [] Value_Id) {
             rec := *news[idx].rec;
             if rec.loc != NONE && ir.mds[rec.loc].kind == .VALUE {
                 if ir.mds[rec.loc].value == vi rec.loc = md_value(phi);
-            } else fatal("insertDebugValuesForPHIs with a DIArgList location is not implemented yet");
+            } else if rec.loc != NONE && is_di(rec.loc, .ARG_LIST) {
+                // replaceVariableLocationOp(VI, PHI) on a DIArgList: every operand that is VI becomes PHI
+                mds: [..] Md_Id; mds.allocator = temp;
+                changed := false;
+                n := ir.mds[rec.loc].nops;
+                for k: 0..cast(s64) n - 1 {
+                    o := md_op(rec.loc, cast(u32) k);
+                    if o != NONE && ir.mds[o].kind == .VALUE && ir.mds[o].value == vi { array_add(*mds, md_value(phi)); changed = true; }
+                    else array_add(*mds, o);
+                }
+                if changed rec.loc = di_arg_list_get(mds);
+            } else fatal("insertDebugValuesForPHIs: unexpected record location");
         }
     }
     for news {
