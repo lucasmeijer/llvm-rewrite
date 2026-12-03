@@ -664,7 +664,6 @@ fn_has_address_taken_for_attributor :: (f: Value_Id) -> bool {
 
 // ---------------------------------------------------------------- printers
 
-atr_print_dependencies :: () { fatal("attributor: -attributor-print-dep is not supported yet"); }
 atr_dump_dependency_graph :: () { fatal("attributor: -attributor-dump-dep-graph is not supported yet"); }
 // DOT::EscapeString (GraphWriter.cpp)
 dot_escape_string :: (s: string) -> string {

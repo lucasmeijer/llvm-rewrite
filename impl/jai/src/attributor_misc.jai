@@ -804,25 +804,95 @@ ii_update :: (i: u32) -> bool {
 
 // ---------------------------------------------------------------- AAAssumptionInfo (SetState<StringRef>)
 
-Set_Contents :: struct { universal: bool; set: [..] string; }
+// DenseSet<StringRef> as LLVM 23's DenseMap lays it out (llvm/ADT/DenseMap.h): a power-of-two bucket array of at
+// least 64 entries, linear probing from (unsigned) hash_value(StringRef) (xxh3 ^ the release-build execution seed,
+// llvm/ADT/Hashing.h), backward-shift deletion (no tombstones), growth when 4 * entries >= 3 * buckets, iteration in
+// bucket order. The iteration order shows in -attributor-print-dep (AAAssumptionInfo's assumed set is not sorted).
+Str_Dset :: struct { keys: [..] string; used: [..] bool; count: s64; }
+sds_hash :: (s: string) -> u32 {
+    b: [] u8; b.data = s.data; b.count = s.count;
+    return cast,no_check(u32) (xxh3_64bits(b) ^ 0xff51afd7ed558ccd);
+}
+sds_find :: (d: *Str_Dset, s: string) -> s64 {
+    n := d.keys.count;
+    if n == 0 return -1;
+    mask := cast(u32) (n - 1);
+    b := sds_hash(s) & mask;
+    while true {
+        if !d.used[b] return -1;
+        if d.keys[b] == s return b;
+        b = (b + 1) & mask;
+    }
+    return -1;
+}
+sds_contains :: (d: *Str_Dset, s: string) -> bool { return sds_find(d, s) >= 0; }
+sds_place :: (d: *Str_Dset, s: string) {
+    mask := cast(u32) (d.keys.count - 1);
+    b := sds_hash(s) & mask;
+    while d.used[b] b = (b + 1) & mask;
+    d.keys[b] = s;
+    d.used[b] = true;
+}
+// grow(MinNumBuckets): roundUpNumBuckets, then moveFrom in bucket order
+sds_grow :: (d: *Str_Dset, min_buckets: s64) {
+    n: s64 = 64;
+    while n < min_buckets n *= 2;   // max(64, NextPowerOf2(MinNumBuckets - 1))
+    old_keys := d.keys; old_used := d.used;
+    nk: [..] string; nk.allocator = old_keys.allocator;
+    nu: [..] bool; nu.allocator = old_used.allocator;
+    array_resize(*nk, n);
+    array_resize(*nu, n);
+    d.keys = nk; d.used = nu;
+    for old_keys if old_used[it_index] sds_place(d, it);
+}
+sds_insert :: (d: *Str_Dset, s: string) -> bool {
+    if sds_find(d, s) >= 0 return false;
+    if (d.count + 1) * 4 >= d.keys.count * 3 sds_grow(d, d.keys.count * 2);
+    sds_place(d, s);
+    d.count += 1;
+    return true;
+}
+// DenseSet::remove_if(Pred) with Pred = "not in rhs" (set_intersect): unset, then rehash in place
+sds_remove_not_in :: (d: *Str_Dset, rhs: *Str_Dset) {
+    removed := false;
+    for k: 0..d.keys.count - 1 {
+        if !d.used[k] continue;
+        if !sds_contains(rhs, d.keys[k]) { d.used[k] = false; d.count -= 1; removed = true; }
+    }
+    if removed sds_grow(d, d.keys.count);
+}
+sds_copy :: (d: *Str_Dset) -> Str_Dset {
+    r: Str_Dset;
+    for d.keys array_add(*r.keys, it);
+    for d.used array_add(*r.used, it);
+    r.count = d.count;
+    return r;
+}
+// set_union(S1, S2): insert S2's elements in its iteration order
+sds_union :: (d: *Str_Dset, rhs: *Str_Dset) -> bool {
+    changed := false;
+    for rhs.keys if rhs.used[it_index] changed |= sds_insert(d, it);
+    return changed;
+}
+sds_elements :: (d: *Str_Dset) -> [] string {
+    r: [..] string; r.allocator = temp;
+    for d.keys if d.used[it_index] array_add(*r, it);
+    return r;
+}
+
+Set_Contents :: struct { universal: bool; set: Str_Dset; }
 Asi_Ext :: struct { known: Set_Contents; assumed: Set_Contents; fix: bool; }
 asi_ext :: inline (i: u32) -> *Asi_Ext { return cast(*Asi_Ext) aa(i).x; }
-sc_contains :: (s: *Set_Contents, k: string) -> bool { for s.set if it == k return true; return false; }
+sc_contains :: (s: *Set_Contents, k: string) -> bool { return sds_contains(*s.set, k); }
 sc_empty :: (s: *Set_Contents) -> bool { return s.set.count == 0 && !s.universal; }
-sc_copy :: (s: *Set_Contents) -> Set_Contents { r: Set_Contents; r.universal = s.universal; for s.set array_add(*r.set, it); return r; }
+sc_copy :: (s: *Set_Contents) -> Set_Contents { r: Set_Contents; r.universal = s.universal; r.set = sds_copy(*s.set); return r; }
 // SetContents::getIntersection
 sc_intersection :: (s: *Set_Contents, rhs: *Set_Contents) -> bool {
     was_universal := s.universal;
     size := s.set.count;
     if rhs.universal return false;
-    if s.universal {
-        s.set.count = 0;
-        for rhs.set array_add(*s.set, it);
-    } else {
-        n: [..] string;
-        for s.set if sc_contains(rhs, it) array_add(*n, it);
-        s.set = n;
-    }
+    if s.universal s.set = sds_copy(*rhs.set);
+    else sds_remove_not_in(*s.set, *rhs.set);
     s.universal = s.universal && rhs.universal;
     return was_universal != s.universal || size != s.set.count;
 }
@@ -830,7 +900,7 @@ sc_intersection :: (s: *Set_Contents, rhs: *Set_Contents) -> bool {
 sc_union :: (s: *Set_Contents, rhs: *Set_Contents) -> bool {
     was_universal := s.universal;
     size := s.set.count;
-    if !rhs.universal && !s.universal for rhs.set if !sc_contains(s, it) array_add(*s.set, it);
+    if !rhs.universal && !s.universal sds_union(*s.set, *rhs.set);
     s.universal = s.universal || rhs.universal;
     return was_universal != s.universal || size != s.set.count;
 }
@@ -847,28 +917,31 @@ asi_get_intersection :: (i: u32, rhs: *Set_Contents) -> bool {
     sc_union(*e.assumed, *e.known);
     return size != e.assumed.set.count || was_universal != e.assumed.universal;
 }
-// getAssumptions(F or CB): the "llvm.assume" string attribute, split on ','
-assumptions_of_set :: (s: u32, out: *[..] string) {
+// getAssumptions(F or CB): the "llvm.assume" string attribute split on ',' (empty parts kept), insert_range
+assumptions_of_set :: (s: u32) -> Str_Dset {
+    r: Str_Dset;
     for attr_set_items(s) if it.kind == .STRING_ATTR && it.key == "llvm.assume" {
         parts := split(it.val, ",");
-        for parts if !sc_list_contains(out.*, it) array_add(out, copy_string(it));
+        for parts sds_insert(*r, copy_string(it));
     }
+    return r;
 }
-sc_list_contains :: (l: [] string, k: string) -> bool { for l if it == k return true; return false; }
 asi_construct :: (i: u32) {
     e := atr_new(Asi_Ext);
     aa(i).x = e;
     e.assumed.universal = true;
     p := aa(i).pos;
-    known: [..] string;
+    known: Str_Dset;
     if aa(i).pk == .FUNCTION {
-        assumptions_of_set(attr_list_fn(glob(irp_assoc_fn(p)).attrs), *known);
+        known = assumptions_of_set(attr_list_fn(glob(irp_assoc_fn(p)).attrs));
     } else {
+        // getInitialAssumptions
         cb := irp_assoc_value(p);
-        assumptions_of_set(call_fn_attrs(cb), *known);
-        assumptions_of_set(attr_list_fn(glob(inst_fn(cb)).attrs), *known);
+        known = assumptions_of_set(call_fn_attrs(cb));
+        caller := assumptions_of_set(attr_list_fn(glob(inst_fn(cb)).attrs));
+        sds_union(*known, *caller);
         f := irp_assoc_fn(p);
-        if f != NONE assumptions_of_set(attr_list_fn(glob(f).attrs), *known);
+        if f != NONE { callee := assumptions_of_set(attr_list_fn(glob(f).attrs)); sds_union(*known, *callee); }
     }
     e.known.set = known;
 }
@@ -905,7 +978,7 @@ asi_manifest :: (i: u32) -> bool {
     e := asi_ext(i);
     if e.known.universal return ATR_UNCHANGED;
     set: [..] string; set.allocator = temp;
-    for e.assumed.set array_add(*set, it);
+    for sds_elements(*e.assumed.set) array_add(*set, it);
     quick_sort(set, compare_strings);
     sb: String_Builder;
     for set { if it_index > 0 append(*sb, ","); append(*sb, it); }

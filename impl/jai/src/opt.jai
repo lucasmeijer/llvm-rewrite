@@ -245,6 +245,7 @@
 #load "pass_utility_module.jai";
 #load "pass_normalize.jai";
 #load "pass_strip_dead_debug_info.jai";
+#load "pass_strip_nonlinetable_debuginfo.jai";
 #load "analysis_printers_extras_b.jai";
 #load "pass_lint.jai";
 #load "ir2vec.jai";
@@ -355,6 +356,7 @@
 #load "attributor_aas.jai";
 #load "attributor_query.jai";
 #load "attributor_cleanup.jai";
+#load "attributor_print.jai";
 #load "attributor_values.jai";
 #load "attributor_ptrinfo.jai";
 #load "attributor_dead.jai";

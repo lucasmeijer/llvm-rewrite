@@ -1341,21 +1341,31 @@ Still slow / next:
 - Trap: `Mbec_State` and followUsesInMBEC hold pointers into an AA's state; follow-ups that create AAs can reach the
   AA being initialized through the map: update its state in place, never a local copy.
 - Trap: `md_node_op` returns only MDNode operands; the integer operands of `!callback` encodings need `md_op`.
-- Unsupported, fails loudly: `-attributor-enable-call-site-specific-deduction` (IRPositions with a CallBaseContext),
-  `-attributor-print-call-graph` / `-attributor-print-dep` / `-attributor-dump-dep-graph` (pointer-valued DOT output),
+- Call-site-specific deduction (jai_misc_tail): `Irp.ctx` is IRPosition's CallBaseContext (NONE by default;
+  `atr_get_aa` strips it unless `-attributor-enable-call-site-specific-deduction`, so the default path is
+  unchanged). It is part of the AA map key: `irp_key` puts an interned context index (`atr_ctx_index`) in bits
+  48..63. Threaded exactly where LLVM passes `getCallBaseContext()` (knowledge/llvm/attributor.md lists them); a
+  context call with fewer arguments than the callee has parameters fails loudly (LLVM reads past the operands).
+- `-attributor-print-dep` (attributor_print.jai): AADepGraph::print with every getAsStr (also the OpenMPOpt AAs),
+  IRPosition printing, the potential-value set printers and the Value::print cases (instruction, global variable,
+  block, constant/argument, MDString). AAAssumptionInfo's assumed set prints in DenseSet<StringRef> order, so
+  `Set_Contents` is now a simulation of LLVM 23's DenseMap layout (`Str_Dset`: xxh3 ^ the release seed, linear
+  probing, backward-shift deletion, remove_if + rehash for set_intersect).
+- Unsupported, fails loudly: `-attributor-print-call-graph` / `-attributor-dump-dep-graph` (pointer-valued DOT output),
   several privatizing signature rewrites with call sites in one caller (DenseMap pointer order, see knowledge),
   GPU address spaces (AAAddressSpace / AANoAliasAddrSpace are pessimistic on x86), deep wrappers in the CGSCC pass,
   promoting a call with a byval/inalloca argument of another type or an invoke with another return type.
-- Status: 290 of the 301 `@opt` lines of tests/imported/llvm/Transforms/Attributor match (the rest: 4
-  call-site-specific, 4 openmp-opt, 2 DenseMap order, 1 print-call-graph). Sweeps `attributor` and
+- Status: L1.extra.attributor 347/349 (the 2 left: the DenseMap-order signature rewrites, loud by policy).
+  Sweeps with `-attributor-enable-call-site-specific-deduction` (`attributor`, `attributor-cgscc`, whole corpus):
+  0 differs; `-attributor-print-dep` (`--analysis`, both passes, whole corpus, also with call-site-specific
+  deduction over Transforms/Attributor): see the sweep notes below. Sweeps `attributor` and
   `attributor-cgscc`, plain, `--with-test-flags` and over tests/perf/compile: 0 differs, 0 bad-ir; loud: the DenseMap
   order (4 files), knownbits-x86-hadd-hsub (ValueTracking), and redundant-left-shift-input-masking-no-widen.ll
   (`i5754496`: LLVM needs 2 min; we get OOM-killed in the APInt code).
 - Compile time, x64 build, SPASS.ll: `attributor` 38 s vs LLVM 4.9 s; `attributor-cgscc` 190 s vs LLVM 18 s.
   The ratio (8-10x) is the x64 build's usual one; no perf benchmark runs these passes.
 - Next steps:
-  1. Call-site-specific deduction: an `Irp` needs a CallBaseContext (part of the AA map key), passed through
-     `aa_callee_to_call_site` / the returned-value clamps (cb_liveness_enabled.ll, cb_range_enabled.ll).
+  1. (done) call-site-specific deduction, -attributor-print-dep.
   2. The privatizing-rewrite name order is a DenseMap<Function *> walk: only reachable by guessing allocation
      addresses; keep it loud.
   3. Profile the CGSCC pass with the optimized build (`harness/run perf` has no benchmark for it yet).
@@ -2574,7 +2584,8 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   <call-target-ignored>], print-profile-summary, print<stack-safety-local>, print-stack-safety,
   print<stack-lifetime><may|must>, print<func-properties>). The cl::opts are in extras_b_cl.jai.
 - Utility remaining: 3 strip-dead-debug-info tests keep several CUs live and fail loudly on the CU set's pointer
-  order (see the address-order table). Not ported: strip-debug-declare, hipstdpar-select-accelerator-code,
+  order (see the address-order table). strip-nonlinetable-debuginfo and strip-debug-declare are in
+  pass_strip_nonlinetable_debuginfo.jai (jai_misc_tail; knowledge/llvm/debug-info.md). Not ported: hipstdpar-select-accelerator-code,
   ctx-prof-flatten with a contextual profile (`-use-ctx-profile` is not an option of ours: unsupported-option
   error) and ctx-prof-flatten-prethinlink (not registered).
 - Shared fixes: `set_name` creates the new name before dropping the old one (setNameImpl; metarenamer's numbering)
@@ -2894,12 +2905,12 @@ exercises the missing part (counts are files whose `@opt`/`@analysis` line runs 
 | 2985 | IR/AutoUpgrade.cpp (5970, 0.50) | none: the missing part is NVVM/AArch64/ARM/AMDGCN upgrades; no corpus file uses those intrinsics |
 | 2456 | AsmParser/LLParser.cpp (8770, 0.72) | none: missing part is summary-index parsing (`^0 = ...`); no corpus file has one |
 | 2126 | Vectorize/SLPVectorizer.cpp (26574, 0.92) | 653 files, all pass; missing strided loads / struct scalars are not reached on x86 |
-| 2049 | IPO/AttributorAttributes.cpp (10247, 0.80) | 187 files, 183 pass (fails: ArgumentPromotion/byval, 2009-09-24-byval-ptr, cb_range_enabled, cb_liveness_enabled) |
+| 2049 | IPO/AttributorAttributes.cpp (10247, 0.80) | 187 files, 183 pass (fails: ArgumentPromotion/byval, 2009-09-24-byval-ptr, cb_range_enabled, cb_liveness_enabled; the cb_* two since ported by jai_misc_tail) |
 | 1893 | Support/APFloat.cpp (4206, 0.55) | indirect only; 48 files with half/bfloat/fp128/x86_fp80 hex constants all pass; FP8/FP6/FP4 formats untested |
 | 1701 | IPO/Instrumentor.cpp (1701, 0) | done since (0.95, /root/jai_instr_rest_r): all 26 Instrumentation/Instrumentor files pass |
 | 1582 | IPO/FunctionImport.cpp (1582, 0) | none (needs ThinLTO summaries) |
 | 1539 | Vectorize/VPlanTransforms.cpp (5497, 0.72) | 476 loop-vectorize files, all pass; the rest is EVL / partial reductions / non-x86 paths |
-| 1248 | IR/DebugInfo.cpp (1920, 0.35) | strip-nonlinetable-debuginfo: 5 files, 0 pass; the C API part (~200 lines) none |
+| 1248 | IR/DebugInfo.cpp (1920, 0.35) | strip-nonlinetable-debuginfo: 5 files, 0 pass (since ported by jai_misc_tail: 5/5, fraction 0.47); the C API part (~200 lines) none |
 | 1169 | IR/LegacyPassManager.cpp (1169, 0) | none (legacy PM is not used by opt -passes) |
 | 1102 | Support/APInt.cpp (2203, 0.50) | indirect (every arithmetic fold); missing parts are unused API (string conversion variants, rarely used ops) |
 | 1076 | IR/Attributes.cpp (2153, 0.50) | indirect (all roundtrip tests); missing parts mostly C++ API / AttributeMask plumbing |

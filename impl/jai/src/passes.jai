@@ -331,7 +331,7 @@ Pass_Kind :: enum u16 {
     // strength reduction (pass_nary_reassociate.jai, pass_separate_const_offset.jai, pass_slsr.jai)
     NARY_REASSOCIATE; SEPARATE_CONST_OFFSET; SLSR;
     INSTNAMER; STRIP_CONVERGENCE_INTRINSICS; REG2MEM; STRIP_SYMBOLS; STRIP_NONDEBUG; STRIP_DEAD_CG_PROFILE; METARENAMER; LOWER_GLOBAL_DTORS; LOWER_IFUNC;
-    FATLTO_CLEANUP; HIPSTDPAR_INTERPOSE_ALLOC; HIPSTDPAR_MATH_FIXUP; NORMALIZE; STRIP_DEAD_DEBUG_INFO;
+    FATLTO_CLEANUP; HIPSTDPAR_INTERPOSE_ALLOC; HIPSTDPAR_MATH_FIXUP; NORMALIZE; STRIP_DEAD_DEBUG_INFO; STRIP_NONLINETABLE_DEBUGINFO; STRIP_DEBUG_DECLARE;
     PRINT_HASH_RECOGNIZE; PRINT_STRUCTURAL_HASH; PRINT_PROFILE_SUMMARY; PRINT_STACK_SAFETY_LOCAL; PRINT_STACK_SAFETY; LINT; PRINT_STACK_LIFETIME; PRINT_FUNC_PROPERTIES; PRINT_IR2VEC; PRINT_IR2VEC_VOCAB; CTX_PROF_FLATTEN;
     LOAD_STORE_VECTORIZER; LOWER_ATOMIC; LOWER_INVOKE; INDIRECTBR_EXPAND; INTERLEAVED_ACCESS; INFER_ADDRESS_SPACES; GLOBAL_MERGE; EXPAND_IR_INSTS; SANDBOX_VECTORIZER;
     // Reassociate (pass_reassociate.jai)
@@ -609,6 +609,8 @@ PASS_TABLE :: Pass_Info.[
     .{"strip-nondebug", .MODULE, .STRIP_NONDEBUG, false, .DOMTREE},
     .{"strip-dead-cg-profile", .MODULE, .STRIP_DEAD_CG_PROFILE, false, .DOMTREE},
     .{"strip-dead-debug-info", .MODULE, .STRIP_DEAD_DEBUG_INFO, false, .DOMTREE},
+    .{"strip-nonlinetable-debuginfo", .MODULE, .STRIP_NONLINETABLE_DEBUGINFO, false, .DOMTREE},
+    .{"strip-debug-declare", .MODULE, .STRIP_DEBUG_DECLARE, false, .DOMTREE},
     .{"metarenamer", .MODULE, .METARENAMER, false, .DOMTREE},
     .{"lower-global-dtors", .MODULE, .LOWER_GLOBAL_DTORS, false, .DOMTREE},
     .{"lower-ifunc", .MODULE, .LOWER_IFUNC, false, .DOMTREE},
@@ -1552,6 +1554,8 @@ run_module_pm :: (n: s32) {
             case .STRIP_NONDEBUG; if should_run_pass(node, NONE) mam_invalidate(strip_nondebug_run());
             case .STRIP_DEAD_CG_PROFILE; if should_run_pass(node, NONE) mam_invalidate(strip_dead_cg_profile_run());
             case .STRIP_DEAD_DEBUG_INFO; if should_run_pass(node, NONE) mam_invalidate(strip_dead_debug_info_run());
+            case .STRIP_NONLINETABLE_DEBUGINFO; if should_run_pass(node, NONE) mam_invalidate(strip_nonlinetable_debuginfo_run());
+            case .STRIP_DEBUG_DECLARE; if should_run_pass(node, NONE) mam_invalidate(strip_debug_declare_run());
             case .PRINT_STRUCTURAL_HASH; should_run_pass(node, NONE); print_structural_hash_run(node.name);
             case .PRINT_PROFILE_SUMMARY; should_run_pass(node, NONE); print_profile_summary_run();
             case .PRINT_STACK_SAFETY; should_run_pass(node, NONE); print_stack_safety_global_run();

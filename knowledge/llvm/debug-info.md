@@ -198,3 +198,30 @@ Verified with the imported DebugInfo/Generic/assignment-tracking tests (jai, all
   (trackInlinedStores, markers without inlinedAt only), then all inlined IDs are made unique (fixupAssignments).
 - ADCE keeps a `#dbg_assign` of a dead scope if an instruction carries its ID.
 - `mergeDIAssignID`: the first ID among the sources then the instruction itself wins; the others are RAUW'd.
+
+## strip-nonlinetable-debuginfo (lib/IR/DebugInfo.cpp stripNonLineTableDebugInfo, DebugTypeInfoRemoval)
+
+Verified with impl/jai's port (pass_strip_nonlinetable_debuginfo.jai): the 5 Transforms/Util tests and a whole-corpus
+sweep with `--with-test-flags` (0 differs).
+
+- Every global variable loses `!dbg`; every instruction loses its debug records and `!heapallocsite`. Other
+  attachments (`!tbaa`, `!DIAssignID`, ...) keep pointing at the old nodes.
+- Remapping is a post-order DFS from each function's `!dbg` subprogram, each `!dbg` location's scope and inlinedAt,
+  and each operand of *every* named metadata node (also `!llvm.module.flags`, `!llvm.ident`). It does not descend
+  into a subprogram's `retainedNodes` or into compile units below the root. Replacements: DISubprogram → a new one
+  (scope = file = the old file, linkageName only if the name is empty, the type → `!DISubroutineType(types: !{})`,
+  unit remapped, no declaration / retainedNodes / templateParams / thrownTypes / annotations / targetFuncName,
+  `keyInstructions` dropped; distinct stays distinct, a uniqued one becomes distinct only if another uniqued
+  replacement with another old linkage name already maps to the same node); DICompileUnit → a distinct
+  `emissionKind: LineTablesOnly` copy without enums / retainedTypes / globals / imports (a CU with a dwoId is dropped,
+  null); DIFile → itself; lexical blocks → the replacement of their scope; DILocation → line/column/scope/inlinedAt
+  only (atom group/rank and isImplicitCode dropped); any other DINode → null; other MDNodes (generic tuples,
+  DIExpression, DIGlobalVariableExpression, ...) → a *uniqued* `MDNode::get` of their mapped non-null operands (a
+  distinct generic tuple in named metadata becomes uniqued).
+- Instruction locations are rebuilt with `DILocation::get` (never distinct). `!llvm.loop` always becomes a fresh
+  distinct node (updateLoopMetadataDebugLocations), DILocations in it remapped; a DILocation used as the loop ID
+  itself (IndVarSimplify/X86/indvar-debug-value.ll) has one operand when it has no inlinedAt.
+- Named metadata is rewritten only once something changed (`Changed` counts only node replacements: subprograms,
+  scopes, inlinedAt, named-metadata operands), and null operands are dropped then.
+- `strip-debug-declare` (StripSymbols.cpp) is a no-op on parsed IR: the parser upgrades every `llvm.dbg.declare`
+  call to a `#dbg_declare` record and the intrinsic declaration is gone.

@@ -53,8 +53,9 @@ atr_is_assumed_dead_inst :: (x: Value_Id, q: u32, lv_in: u32, uai: *bool, bb_onl
     if !atr.use_liveness return false;
     if table_contains(*atr.manifest_added_blocks, inst_block(x)) return false;
     f := inst_fn(x);
+    cb_ctx := ifx q != NONE then aa(q).pos.ctx else NONE;   // QueryingAA->getCallBaseContext()
     lv := lv_in;
-    if lv == NONE || irp_anchor_scope(aa(lv).pos) != f lv = atr_get_aa(.IS_DEAD, irp_function(f), q, DEP_NONE);
+    if lv == NONE || irp_anchor_scope(aa(lv).pos) != f lv = atr_get_aa(.IS_DEAD, irp_function(f, cb_ctx), q, DEP_NONE);
     if lv == NONE || q == lv return false;
     dead := ifx bb_only then dead_is_assumed_dead_bb(lv, inst_block(x)) else dead_is_assumed_dead_inst(lv, x);
     if dead {
@@ -63,7 +64,7 @@ atr_is_assumed_dead_inst :: (x: Value_Id, q: u32, lv_in: u32, uai: *bool, bb_onl
         return true;
     }
     if bb_only return false;
-    d := atr_get_aa(.IS_DEAD, irp_inst(x), q, DEP_NONE);
+    d := atr_get_aa(.IS_DEAD, irp_inst(x, cb_ctx), q, DEP_NONE);
     if d == NONE || q == d return false;
     if dead_is_assumed_dead(d) {
         if q != NONE atr_record_dependence(d, q, dep);

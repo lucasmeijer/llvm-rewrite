@@ -40,7 +40,7 @@ lib/Transforms/InstCombine/InstCombineCasts.cpp 0.95
 lib/Support/APInt.cpp 0.5
 lib/IR/DebugInfoMetadata.cpp 0.6  # audit 2026-12: own metadata representation (no getImpl uniquing machinery); DIExpression ops, getMergedLocation, fragments ported (heuristic 0.71)
 lib/Transforms/Utils/BuildLibCalls.cpp 0.95
-lib/IR/DebugInfo.cpp 0.35  # + DebugInfoFinder, stripDebugInfo, at:: assignment-tracking helpers, trackAssignments, AssignmentTrackingPass, mergeDIAssignID; no stripNonLineTableDebugInfo, no C API (~200 lines) (heuristic 0.43)
+lib/IR/DebugInfo.cpp 0.47  # + DebugInfoFinder, stripDebugInfo, at:: assignment-tracking helpers, trackAssignments, AssignmentTrackingPass, mergeDIAssignID, stripNonLineTableDebugInfo + DebugTypeInfoRemoval + updateLoopMetadataDebugLocations; no C API (~200 lines)
 lib/Analysis/MemorySSA.cpp 0.9  # no loop-scoped MemorySSA(Loop&), dot printer, legacy pass
 lib/Transforms/InstCombine/InstCombineMulDivRem.cpp 0.95
 lib/IR/ConstantRange.cpp 0.8
@@ -223,8 +223,8 @@ lib/CodeGen/PreISelIntrinsicLowering.cpp 0.85   # x86 only; missing protected.fi
 lib/CodeGen/AtomicExpandPass.cpp 0.55   # the x86 paths (casts, cmpxchg loops, cmpxchg16b, libcalls); no LL/SC, partword, masked-intrinsic or fence-insertion paths
 lib/CodeGen/ExpandVectorPredication.cpp 0.85   # missing constrained-FP VP expansion
 lib/Transforms/Utils/LowerMemIntrinsics.cpp 0.3   # unknown-size memcpy/memset loops and memset.pattern only
-lib/Transforms/IPO/Attributor.cpp 0.85  # full and light configurations, module + CGSCC: fixpoint, liveness, manifest, cleanupIR, signature rewrites, AbstractCallSite callbacks, closed world, shallow/deep wrappers; missing: call-site-specific deduction (CallBaseContext), call graph / dependency graph printing
-lib/Transforms/IPO/AttributorAttributes.cpp 0.8  # every AA the attributor passes seed, incl. indirect call specialization; missing: call-base-context paths, GPU address-space AAs (pessimistic on x86), AAValueSimplify (the OpenMPOpt AAs are openmp_aas.jai)
+lib/Transforms/IPO/Attributor.cpp 0.9  # full and light configurations, module + CGSCC: fixpoint, liveness, manifest, cleanupIR, signature rewrites, AbstractCallSite callbacks, closed world, shallow/deep wrappers, call-site-specific deduction (CallBaseContext), -attributor-print-dep, print-call-graph; missing: dependency graph DOT dump
+lib/Transforms/IPO/AttributorAttributes.cpp 0.84  # every AA the attributor passes seed, incl. indirect call specialization, call-base-context paths, every getAsStr; missing: GPU address-space AAs (pessimistic on x86), AAValueSimplify (the OpenMPOpt AAs are openmp_aas.jai)
 lib/Transforms/Utils/CallPromotionUtils.cpp 0.75  # isLegalToPromote, promoteCall, createRetBitCast, versionCallSite, promoteCallWithIfThenElse (call_promotion.jai), promoteCallWithVTableCmp / tryPromoteCall (pass_pgo_icall_prom.jai, pass_inliner.jai) (heuristic 1.00, audit 2026-12)
 lib/Analysis/AssumeBundleQueries.cpp 0.75  # audit 2026-12: fillMapFromAssume, getKnowledgeFromUse/Bundle/Operand, getKnowledgeForValue; not getKnowledgeValidInContext (heuristic 0.83)
 # L2.lto / L2.lto-passes (jai_lto, 2026-11)
@@ -317,7 +317,7 @@ lib/Support/RandomNumberGenerator.cpp 0.8  # not getRandomBytes
 lib/Support/SipHash.cpp 0.5  # 64-bit getStableSipHash only
 lib/Target/X86/X86ISelLoweringCall.cpp 0.02  # only the stack guard / safestack hooks (hardening_target.jai)
 lib/Transforms/Utils/IRNormalizer.cpp 0.97  # metadata operands and same-named commutative operands fail loudly
-lib/Transforms/IPO/StripSymbols.cpp 0.85  # not strip-debug-declare; more than one live CU fails loudly
+lib/Transforms/IPO/StripSymbols.cpp 0.9  # strip-debug-declare (a no-op on parsed IR: no RemoveDeadConstant path); more than one live CU fails loudly
 lib/Transforms/HipStdPar/HipStdPar.cpp 0.6  # not HipStdParAcceleratorCodeSelectionPass
 lib/Transforms/Instrumentation/PGOCtxProfFlattening.cpp 0.2  # removeInstrumentation only (no contextual profile)
 lib/Analysis/Lint.cpp 0.98  # AMDGPU const address spaces by number

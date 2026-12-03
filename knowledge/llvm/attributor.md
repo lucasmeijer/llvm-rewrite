@@ -101,3 +101,23 @@ named.
 - A call whose callee is declared with another return type (`declare i1 @f(i1)` called as `call i32 @f(i32 ...)`)
   gives AAValueConstantRange call-site states of two widths; the callee's range is the full set (a declaration), so
   the call-site-returned position goes pessimistic (MemorySSA/call-bitcast.ll).
+
+## Call-site-specific deduction and `-attributor-print-dep`
+
+Verified with impl/jai's port (attributor.jai, attributor_print.jai): cb_range_enabled.ll, cb_liveness_enabled.ll
+(both passes) and depgraph.ll's `-attributor-print-dep` output, byte-identical.
+
+- `-attributor-enable-call-site-specific-deduction` adds a CallBase context to IRPositions; it is part of the
+  position's identity (the AA map key). `getOrCreateAAFor` strips it unless the option is on. Only these places create
+  context positions: AAValueConstantRangeCallSiteReturned (the callee's returned position with the call as context),
+  AAValueConstantRangeReturned (returned values `IRPosition::value(V, ctx)`), AAValueConstantRangeArgument (with a
+  context: the state of that call's argument, else all call sites), AAValueConstantRangeFloating's operand
+  simplification and range queries, AAPotentialValues' handleCmp / handleGenericInst operand simplification, and
+  `Attributor::isAssumedDead(I)` (the function and instruction AAIsDead of the querying AA's context).
+  `IRPosition::value` of a call is always context-free (callsite_returned). AAs with a context are never manifested.
+- `-attributor-print-dep` prints to stdout after the fixpoint (before manifest), for each AA in creation order
+  (SyntheticRoot) `[<getName>] for CtxI '<inst>' at position {<kind>:<value name> [<anchor name>@<cs arg no>]
+  [cb_context:<call>]} with state <getAsStr>` then `  updates <dep>` for each remaining dependence, then an empty
+  line. `getAsStr` is called with a null Attributor: AADereferenceable always says `dereferenceable_or_null<k-a>
+  [non-null is unknown]`. AAMemoryLocation's string uses the raw assumed bits including the valid-state bit, so
+  "nothing accessed" prints `memory` (not `no memory`).

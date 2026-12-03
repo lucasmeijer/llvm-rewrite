@@ -34,32 +34,46 @@ IRP_ENC_RETURNED :: cast(u8) 1;
 IRP_ENC_FLOATING_FUNCTION :: cast(u8) 2;
 IRP_ENC_CSARG :: cast(u8) 3;
 
-Irp :: struct { enc: u8 = IRP_ENC_VALUE; v: u32 = NONE; }
-IRP_INVALID :: Irp.{IRP_ENC_VALUE, NONE};
+// `ctx` is IRPosition::CBContext (the call base of call-site-specific deduction, -attributor-enable-call-site-
+// specific-deduction); NONE everywhere unless that option is on (getOrCreateAAFor strips it otherwise).
+Irp :: struct { enc: u8 = IRP_ENC_VALUE; v: u32 = NONE; ctx: Value_Id = NONE; }
+IRP_INVALID :: Irp.{IRP_ENC_VALUE, NONE, NONE};
 
 Irp_Kind :: enum u8 { INVALID; FLOAT; RETURNED; CALL_SITE_RETURNED; FUNCTION; CALL_SITE; ARGUMENT; CALL_SITE_ARGUMENT; }
 
-irp_eq :: inline (a: Irp, b: Irp) -> bool { return a.enc == b.enc && a.v == b.v; }
-irp_key :: inline (p: Irp) -> u64 { return ((cast(u64) p.enc) << 32) | cast(u64) p.v; }
+irp_eq :: inline (a: Irp, b: Irp) -> bool { return a.enc == b.enc && a.v == b.v && a.ctx == b.ctx; }
+// bits 48..63: the interned call base context (0: none); aa_key puts the AA kind in bits 40..47
+irp_key :: inline (p: Irp) -> u64 { return (atr_ctx_index(p.ctx) << 48) | ((cast(u64) p.enc) << 32) | cast(u64) p.v; }
+atr_ctx_index :: (ctx: Value_Id) -> u64 {
+    if ctx == NONE return 0;
+    found, k := table_find(*atr.cb_context_index, ctx);
+    if found return k;
+    k = cast(u64) atr.cb_context_index.count + 1;
+    if k >= 0xFFFF fatal("attributor: more than 65534 call base contexts are not supported");
+    table_add(*atr.cb_context_index, ctx, k);
+    return k;
+}
+// IRPosition::stripCallBaseContext
+irp_strip_ctx :: inline (p: Irp) -> Irp { r := p; r.ctx = NONE; return r; }
 irp_is_call :: inline (v: Value_Id) -> bool { return v != NONE && vkind(v) == .INST && is_call_base(v); }
 
 // IRPosition::value / inst / function / returned / argument / callsite_*
-irp_value :: (v: Value_Id) -> Irp {
-    if vkind(v) == .ARGUMENT return irp_argument(v);
+irp_value :: (v: Value_Id, ctx: Value_Id = NONE) -> Irp {
+    if vkind(v) == .ARGUMENT return irp_argument(v, ctx);
     if irp_is_call(v) return irp_cs_returned(v);
-    return irp_float(v);
+    return irp_float(v, ctx);
 }
-irp_float :: (v: Value_Id) -> Irp {
-    if vkind(v) == .FUNCTION || irp_is_call(v) return .{IRP_ENC_FLOATING_FUNCTION, v};
-    return .{IRP_ENC_VALUE, v};
+irp_float :: (v: Value_Id, ctx: Value_Id = NONE) -> Irp {
+    if vkind(v) == .FUNCTION || irp_is_call(v) return .{IRP_ENC_FLOATING_FUNCTION, v, ctx};
+    return .{IRP_ENC_VALUE, v, ctx};
 }
-irp_inst :: (i: Value_Id) -> Irp { return irp_float(i); }
-irp_function :: (f: Value_Id) -> Irp { return .{IRP_ENC_VALUE, f}; }
-irp_returned :: (f: Value_Id) -> Irp { return .{IRP_ENC_RETURNED, f}; }
-irp_argument :: (a: Value_Id) -> Irp { return .{IRP_ENC_VALUE, a}; }
-irp_cs_function :: (cb: Value_Id) -> Irp { return .{IRP_ENC_VALUE, cb}; }
-irp_cs_returned :: (cb: Value_Id) -> Irp { return .{IRP_ENC_RETURNED, cb}; }
-irp_cs_argument :: (cb: Value_Id, k: u32) -> Irp { return .{IRP_ENC_CSARG, op_use(cb, k)}; }
+irp_inst :: (i: Value_Id, ctx: Value_Id = NONE) -> Irp { return irp_float(i, ctx); }
+irp_function :: (f: Value_Id, ctx: Value_Id = NONE) -> Irp { return .{IRP_ENC_VALUE, f, ctx}; }
+irp_returned :: (f: Value_Id, ctx: Value_Id = NONE) -> Irp { return .{IRP_ENC_RETURNED, f, ctx}; }
+irp_argument :: (a: Value_Id, ctx: Value_Id = NONE) -> Irp { return .{IRP_ENC_VALUE, a, ctx}; }
+irp_cs_function :: (cb: Value_Id) -> Irp { return .{IRP_ENC_VALUE, cb, NONE}; }
+irp_cs_returned :: (cb: Value_Id) -> Irp { return .{IRP_ENC_RETURNED, cb, NONE}; }
+irp_cs_argument :: (cb: Value_Id, k: u32) -> Irp { return .{IRP_ENC_CSARG, op_use(cb, k), NONE}; }
 // IRPosition::callsite_argument(AbstractCallSite, ArgNo) for a direct call site
 // IRPosition::callsite_argument(ACS, ArgNo)
 irp_acs_argument :: (a: Acs, k: u32) -> Irp {
@@ -366,6 +380,7 @@ Attributor_State :: struct {
     max_fixpoint_iterations: s64 = -1;   // AC.MaxFixpointIterations (-1: -attributor-max-iterations)
     aas: [..] *Abs_Attr;
     aa_map: Table(u64, u32);
+    cb_context_index: Table(Value_Id, u64);   // call base contexts interned for the AA map keys
     root: [..] u32;                // DG.SyntheticRoot.Deps (all REQUIRED)
     phase: Atr_Phase;
     dep_stack: [..] *[..] Atr_Dep_Info;
@@ -499,7 +514,7 @@ atr_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
     return true;
 }
 
-aa_key :: inline (k: Atr_Kind, p: Irp) -> u64 { return ((cast(u64) k) << 40) | ((cast(u64) p.enc) << 32) | cast(u64) p.v; }
+aa_key :: inline (k: Atr_Kind, p: Irp) -> u64 { return ((cast(u64) k) << 40) | irp_key(p); }
 aa :: inline (i: u32) -> *Abs_Attr { return atr.aas[i]; }
 atr_is_run_on :: (f: Value_Id) -> bool { return atr.functions.count == 0 || table_contains(*atr.fn_set, f); }
 atr_fn_in_set :: (f: Value_Id) -> bool { return f != NONE && table_contains(*atr.fn_set, f); }
@@ -686,7 +701,9 @@ atr_lookup :: (k: Atr_Kind, p: Irp, q: u32, cls: u8, allow_invalid := false) -> 
 }
 
 // Attributor::getOrCreateAAFor (getAAFor is the same with a querying AA)
-atr_get_aa :: (k: Atr_Kind, p: Irp, q: u32, cls: u8, force_update := false, update_after_init := true) -> u32 {
+atr_get_aa :: (k: Atr_Kind, p_in: Irp, q: u32, cls: u8, force_update := false, update_after_init := true) -> u32 {
+    p := p_in;
+    if !atr_call_site_specific p.ctx = NONE;   // shouldPropagateCallBaseContext
     existing := atr_lookup(k, p, q, cls, true);
     if existing != NONE {
         if force_update && atr.phase == .UPDATE atr_update_aa(existing);
@@ -853,8 +870,9 @@ atr_manifest_attributes :: () -> bool {
     for r: 0..num_final - 1 {
         i := atr.root[r];
         if !aa_is_fix(i) aa_optimistic(i);
-        if !aa_is_valid(i) continue;
         p := aa(i).pos;
+        if p.ctx != NONE continue;   // never manifest call-base-specific information
+        if !aa_is_valid(i) continue;
         if irp_ctx_i(p) != NONE && !atr_is_run_on(irp_anchor_scope(p)) continue;
         uai := false;
         if atr_is_assumed_dead_aa(i, NONE, *uai, true) continue;
@@ -1637,7 +1655,6 @@ attributor_run_on :: (functions: [] Value_Id, delete_fns: bool, is_module_pass: 
     if functions.count == 0 return false;
     atr_reset(functions, is_module_pass, false, false);
     atr.delete_fns = delete_fns;
-    if atr_call_site_specific fatal("attributor: -attributor-enable-call-site-specific-deduction is not supported yet");
     atr_constructor();
     atr.phase = .SEEDING;
     if atr_allow_shallow_wrappers {

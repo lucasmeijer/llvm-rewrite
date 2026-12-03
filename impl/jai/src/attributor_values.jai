@@ -220,7 +220,7 @@ pv_handle_cmp :: (i: u32, cmp: Value_Id, lhs: Value_Id, rhs: Value_Id, pred: u8,
     lvals: [..] Vac; lvals.allocator = temp;
     rvals: [..] Vac; rvals.allocator = temp;
     get_vals :: (i: u32, v: Value_Id, out: *[..] Vac, ii: Pv_Work, uai: *bool) -> bool {
-        if !atr_get_assumed_simplified_values(irp_value(v), i, out, AA_INTRA, uai) {
+        if !atr_get_assumed_simplified_values(irp_value(v, aa(i).pos.ctx), i, out, AA_INTRA, uai) {
             out.count = 0;
             array_add(out, .{v, ii.ctx});
         }
@@ -358,7 +358,7 @@ pv_handle_generic_inst :: (i: u32, x: Value_Id, ii: Pv_Work, work: *[..] Pv_Work
     new_ops: [..] Value_Id; new_ops.allocator = temp;
     for k: 0..cast(s64) n - 1 {
         o := op(x, cast(u32) k);
-        so := atr_get_assumed_simplified_value(o, i, *uai, AA_INTRA);
+        so := atr_get_assumed_simplified(irp_value(o, aa(i).pos.ctx), i, *uai, AA_INTRA);
         if so == OV_NOVAL return true;
         nv := ifx so != NONE then so else o;
         array_add(*new_ops, nv);
@@ -992,7 +992,7 @@ vcr_initialize :: (i: u32) {
 
 vcr_simplified_operand :: (i: u32, v: Value_Id) -> (bool, Value_Id) {
     uai := false;
-    sv := atr_get_assumed_simplified_value(v, i, *uai, AA_INTER);
+    sv := atr_get_assumed_simplified(irp_value(v, aa(i).pos.ctx), i, *uai, AA_INTER);
     if sv == OV_NOVAL return true, OV_NOVAL;
     if sv == NONE return false, NONE;
     return true, sv;
@@ -1011,7 +1011,7 @@ vcr_floating_update :: (i: u32) -> bool {
         cont, sv := vcr_simplified_operand(i, v);
         if !cont ok = false;
         else if sv != OV_NOVAL {
-            o := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(sv), i, DEP_REQUIRED);
+            o := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(sv, p.ctx), i, DEP_REQUIRED);
             if o != NONE { vcr_s_union_assumed(*t, vcr_get_assumed_range(o, ctx)); ok = vcr_s_is_valid(t); }
             else ok = false;
         }
@@ -1052,11 +1052,11 @@ vcr_calc_binop :: (i: u32, bo: Value_Id, t: *Vcr_State, ctx: Value_Id, queried: 
     if !c2 return false;
     if rhs == OV_NOVAL return true;
     if !is_int_type(vtype(lhs)) || !is_int_type(vtype(rhs)) return false;
-    la := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(lhs), i, DEP_REQUIRED);
+    la := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(lhs, aa(i).pos.ctx), i, DEP_REQUIRED);
     if la == NONE return false;
     array_add(queried, la);
     lr := vcr_get_assumed_range(la, ctx);
-    ra := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(rhs), i, DEP_REQUIRED);
+    ra := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(rhs, aa(i).pos.ctx), i, DEP_REQUIRED);
     if ra == NONE return false;
     array_add(queried, ra);
     rr := vcr_get_assumed_range(ra, ctx);
@@ -1068,7 +1068,7 @@ vcr_calc_cast :: (i: u32, ci: Value_Id, t: *Vcr_State, ctx: Value_Id, queried: *
     if !c1 return false;
     if ov == OV_NOVAL return true;
     if !is_int_type(vtype(ov)) return false;
-    oa := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(ov), i, DEP_REQUIRED);
+    oa := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(ov, aa(i).pos.ctx), i, DEP_REQUIRED);
     if oa == NONE return false;
     array_add(queried, oa);
     vcr_s_union_assumed(t, cr_cast_op(vcr_ext(oa).assumed, inst_op(ci), vcr_ext(i).bw));
@@ -1082,10 +1082,10 @@ vcr_calc_cmp :: (i: u32, cmp: Value_Id, t: *Vcr_State, ctx: Value_Id, queried: *
     if !c2 return false;
     if rhs == OV_NOVAL return true;
     if !is_int_type(vtype(lhs)) || !is_int_type(vtype(rhs)) return false;
-    la := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(lhs), i, DEP_REQUIRED);
+    la := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(lhs, aa(i).pos.ctx), i, DEP_REQUIRED);
     if la == NONE return false;
     array_add(queried, la);
-    ra := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(rhs), i, DEP_REQUIRED);
+    ra := atr_get_aa(.VALUE_CONSTANT_RANGE, irp_value(rhs, aa(i).pos.ctx), i, DEP_REQUIRED);
     if ra == NONE return false;
     array_add(queried, ra);
     lr := vcr_get_assumed_range(la, ctx);
@@ -1104,9 +1104,9 @@ vcr_calc_cmp :: (i: u32, cmp: Value_Id, t: *Vcr_State, ctx: Value_Id, queried: *
 
 vcr_update :: (i: u32) -> bool {
     pk := aa(i).pk;
-    if pk == .ARGUMENT return aa_argument_from_call_site_arguments(i, .NONE_ATTR);
-    if pk == .RETURNED return aa_returned_from_returned_values(i, .NONE_ATTR, true);
-    if pk == .CALL_SITE_RETURNED return aa_callee_to_call_site(i, .NONE_ATTR);
+    if pk == .ARGUMENT return aa_argument_from_call_site_arguments(i, .NONE_ATTR, bridge_ctx = true);
+    if pk == .RETURNED return aa_returned_from_returned_values(i, .NONE_ATTR, true, propagate_ctx = true);
+    if pk == .CALL_SITE_RETURNED return aa_callee_to_call_site(i, .NONE_ATTR, introduce_ctx = true);
     if pk == .FUNCTION || pk == .CALL_SITE fatal("internal: attributor: AAValueConstantRange(Function|CallSite)::updateImpl");
     return vcr_floating_update(i);
 }
@@ -1227,7 +1227,9 @@ aa_clamp_state_and_indicate :: (i: u32, r: Gstate) -> bool {
 }
 
 // AAReturnedFromReturnedValues with clampReturnedValueStates; `ak` is the IR attribute kind (NONE_ATTR: clamp states)
-aa_returned_from_returned_values :: (i: u32, ak: Attr_Kind, recurse: bool) -> bool {
+// (propagate_ctx: PropagateCallBaseContext)
+aa_returned_from_returned_values :: (i: u32, ak: Attr_Kind, recurse: bool, propagate_ctx := false) -> bool {
+    cb_ctx := ifx propagate_ctx then aa(i).pos.ctx else NONE;
     s := gs_best(gs_of(i));
     t: Gstate;
     have_t := false;
@@ -1239,7 +1241,7 @@ aa_returned_from_returned_values :: (i: u32, ak: Attr_Kind, recurse: bool) -> bo
         failed = true;
     } else {
         for vals {
-            rp := irp_value(it.v);
+            rp := irp_value(it.v, cb_ctx);
             if ak != .NONE_ATTR {
                 has, _ := atr_has_assumed_ir_attr(ak, i, rp, DEP_REQUIRED);
                 if !has { failed = true; break; }
@@ -1258,10 +1260,26 @@ aa_returned_from_returned_values :: (i: u32, ak: Attr_Kind, recurse: bool) -> bo
 }
 
 // AAArgumentFromCallSiteArguments with clampCallSiteArgumentStates
-aa_argument_from_call_site_arguments :: (i: u32, ak: Attr_Kind) -> bool {
+// (bridge_ctx: BridgeCallBaseContext, getArgumentStateFromCallBaseContext)
+aa_argument_from_call_site_arguments :: (i: u32, ak: Attr_Kind, bridge_ctx := false) -> bool {
     p := aa(i).pos;
     kind := aa(i).kind;
     s := gs_best(gs_of(i));
+    if bridge_ctx && p.ctx != NONE {
+        argno := irp_cs_arg_no(p);
+        // LLVM reads past the call's operands (CallBase::getArgOperandUse) when the context call passes fewer
+        // arguments than the callee has parameters
+        if argno >= cast(s64) call_num_args(p.ctx) fatal("attributor: call-site-specific deduction through a call with fewer arguments than the callee has parameters is not supported (LLVM reads past the operand list)");
+        cb_arg := irp_cs_argument(p.ctx, cast(u32) argno);
+        success := false;
+        if ak != .NONE_ATTR {
+            success, _ = atr_has_assumed_ir_attr(ak, i, cb_arg, DEP_REQUIRED);
+        } else {
+            o := atr_get_aa(kind, cb_arg, i, DEP_REQUIRED);
+            if o != NONE { gs_clamp(*s, gs_of(o)); success = true; }
+        }
+        if success return aa_clamp_state_and_indicate(i, s);
+    }
     t: Gstate;
     have_t := false;
     argno := cast(u32) irp_cs_arg_no(p);
@@ -1287,7 +1305,8 @@ aa_argument_from_call_site_arguments :: (i: u32, ak: Attr_Kind) -> bool {
 }
 
 // AACalleeToCallSite::updateImpl; `ak` is the IR attribute kind (NONE_ATTR: clamp states)
-aa_callee_to_call_site :: (i: u32, ak: Attr_Kind) -> bool {
+// (introduce_ctx: IntroduceCallBaseContext)
+aa_callee_to_call_site :: (i: u32, ak: Attr_Kind, introduce_ctx := false) -> bool {
     p := aa(i).pos;
     pk := aa(i).pk;
     kind := aa(i).kind;
@@ -1296,7 +1315,8 @@ aa_callee_to_call_site :: (i: u32, ak: Attr_Kind) -> bool {
     if !ok return aa_pessimistic(i);
     changed := ATR_UNCHANGED;
     for callee: callees {
-        fpos := ifx pk == .CALL_SITE_RETURNED then irp_returned(callee) else irp_function(callee);
+        cb_ctx := ifx introduce_ctx then cb else NONE;
+        fpos := ifx pk == .CALL_SITE_RETURNED then irp_returned(callee, cb_ctx) else irp_function(callee, cb_ctx);
         if ak != .NONE_ATTR {
             has, _ := atr_has_assumed_ir_attr(ak, i, fpos, DEP_REQUIRED);
             if !has return aa_pessimistic(i);
