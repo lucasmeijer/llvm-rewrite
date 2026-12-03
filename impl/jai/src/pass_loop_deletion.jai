@@ -398,7 +398,7 @@ erase_dead_block :: (b: Value_Id) {
         nx := ir.u_next[u];
         ba := ir.u_user[u];
         if vkind(ba) == .C_BLOCKADDR {
-            replace_all_uses_with(ba, ce_cast(.INTTOPTR, const_int(ir.t_i32, 1), vtype(ba)));
+            rauw_with_metadata(ba, ce_cast(.INTTOPTR, const_int(ir.t_i32, 1), vtype(ba)));
             destroy_constant(ba);
         }
         u = nx;

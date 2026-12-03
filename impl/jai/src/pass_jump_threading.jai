@@ -1096,7 +1096,7 @@ merge_basic_block_into_only_pred :: (dest_bb: Value_Id, dtu: *Dtu) {
     if block_has_address_taken(dest_bb) {
         ba := const_blockaddr(f, dest_bb);
         repl := ce_cast(.INTTOPTR, const_int(type_int(32), 1), vtype(ba));
-        replace_all_uses_with(ba, repl);
+        rauw_with_metadata(ba, repl);   // Constant::replaceAllUsesWith: ValueAsMetadata::handleRAUW too
         destroy_constant(ba);
     }
     replace_all_uses_with(pred_bb, dest_bb);

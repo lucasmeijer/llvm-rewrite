@@ -49,7 +49,7 @@ ibe_run_impl :: (f: Value_Id, dtu: *Dtu) -> bool {
         array_add(*bbs, bb);
         ity := dl_int_ptr_type(vtype(ba));
         c := const_int(ity, cast(u64) idx);
-        replace_all_uses_with(ba, ce_cast(.INTTOPTR, c, vtype(ba)));
+        rauw_with_metadata(ba, ce_cast(.INTTOPTR, c, vtype(ba)));
     }
 
     updates: [..] Dom_Update; updates.allocator = temp;
