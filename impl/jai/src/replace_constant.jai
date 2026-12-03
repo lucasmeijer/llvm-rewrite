@@ -25,6 +25,26 @@ ce_get_as_instruction :: (c: Value_Id) -> Value_Id {
         inst(i).flags = e.flags;
         return i;
     }
+    if opc == .INSERTELEMENT {
+        i := new_inst(.INSERTELEMENT, vtype(c), 3);
+        set_op(i, 0, op(c, 0)); set_op(i, 1, op(c, 1)); set_op(i, 2, op(c, 2));
+        return i;
+    }
+    if opc == .EXTRACTELEMENT {
+        i := new_inst(.EXTRACTELEMENT, vtype(c), 2);
+        set_op(i, 0, op(c, 0)); set_op(i, 1, op(c, 1));
+        return i;
+    }
+    if opc == .SHUFFLEVECTOR {
+        // new ShuffleVectorInst(Ops[0], Ops[1], getShuffleMask())
+        i := new_inst(.SHUFFLEVECTOR, vtype(c), 2);
+        set_op(i, 0, op(c, 0)); set_op(i, 1, op(c, 1));
+        m := array_copy(shuffle_mask(c),, temp);   // the pool may move while it grows
+        r := inst(i);
+        r.idx = cast(u32) ir.u32_pool.count; r.nidx = cast(u32) m.count;
+        for m array_add(*ir.u32_pool, it);
+        return i;
+    }
     fatal("ConstantExpr::getAsInstruction: '%' constant expressions are not supported", opcode_name(opc));
     return NONE;
 }
