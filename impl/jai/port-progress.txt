@@ -240,6 +240,7 @@ lib/Transforms/Utils/MemoryOpRemark.cpp 0.0  # auto-init remarks fail loudly
 lib/Analysis/ModuleSummaryAnalysis.cpp 0.9  # buildModuleSummaryIndex + helpers (module_summary_analysis.jai); not the legacy wrapper passes; an ifunc GUID (UB in LLVM) fails loudly
 lib/Object/ModuleSymbolTable.cpp 0.15  # CollectAsmSymbols' local-symbol answer only, by a text scan of module asm (labels, .globl/.weak, .symver)
 lib/Object/RecordStreamer.cpp 0.3  # the symbol states and flushSymverDirectives, approximated by the text scan
+lib/Transforms/IPO/FunctionImport.cpp 0.02  # only FunctionImportPass::run up to loading -summary-file (pass_function_import.jai): a non-bitcode file is reported, bitcode fails loudly; no importing
 lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # no VariadicABIInfo for x86: early exit
 lib/Transforms/IPO/PartialInlining.cpp 0.97  # single- and multi-region, remarks; blockaddress users fail loudly
 lib/Transforms/Utils/CodeExtractor.cpp 0.95  # + aggregate args (StructValues), AllocationBlock, ArgsInZeroAddressSpace; no dealloc blocks, LifetimeBitcastUsers, verifyAssumptionCache
