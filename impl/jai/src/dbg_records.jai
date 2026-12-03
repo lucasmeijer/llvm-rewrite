@@ -140,7 +140,19 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
     // the index may hold stale entries (records whose location was changed since): keep the real users only
     moved: [..] u32; moved.allocator = temp;
     have_index := dbg_index.fn != NONE;
-    if have_index {
+    fo := rauw_local_fn(old);
+    // A local replaced by a value that already has a ValueAsMetadata: LLVM re-tracks every user
+    // (ReplaceableMetadataImpl::replaceAllUsesWith -> DebugValueUser::resetDebugValue), giving them new UseMap
+    // indices in their old order. That must happen whether or not this pass built the value -> records index
+    // (or built it for another function): find the users by scanning the function's records.
+    scan := retrack && !is_constant_kind(vkind(new)) && fo != NONE && !(have_index && dbg_index.fn == fo);
+    if scan {
+        for b: fn_blocks(fo) for i: block_insts(b) {
+            x := inst(i).records;
+            while x != 0 { if dbgr_refers_to(x, old, false) array_add(*moved, x); x = dbgr(x).next; }
+        }
+        if have_index table_remove(*dbg_index.users, old);
+    } else if have_index {
         l := table_find_pointer(*dbg_index.users, old);
         if l {
             for l.* if dbgr(it).owner != NONE && dbgr_refers_to(it, old, false) array_add(*moved, it);
@@ -148,7 +160,7 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
         }
     }
     md_value_rauw(old, new);
-    if !have_index return;
+    if !have_index && !scan return;
     if retrack {
         for i: 1..moved.count-1 {
             x := moved[i]; sx := dbgr_stamp(x);
@@ -161,7 +173,7 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
             if is_di(dbgr(it).loc, .ARG_LIST) arglist_restamp(dbgr(it).loc);   // DIArgList::handleChangedOperand re-tracks
         }
     }
-    for moved dbgr_index_add(new, it);
+    if have_index && dbg_index.fn == fo for moved dbgr_index_add(new, it);
 }
 
 // ValueAsMetadata::handleDeletion + DebugValueUser::handleChangedValue: records that refer to an erased value

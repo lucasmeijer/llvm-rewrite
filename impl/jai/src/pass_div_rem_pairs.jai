@@ -67,9 +67,10 @@ drp_get_worklist :: (f: Value_Id) -> [..] Drp_Entry {
     return wl;
 }
 
-// Instruction::insertAfter(It) of a new instruction: inserted before the next one, adopting its debug records
+// Instruction::insertAfter(It) of a new instruction: a plain list insert after pos, so the debug records attached
+// to the next instruction stay in front of that one (after i); no adoptDbgRecords as in insertBefore.
 drp_insert_after :: (i: Value_Id, pos: Value_Id) {
-    insert_at_position(i, inst_block(pos), inst_next(pos), false);
+    inst_insert_after(i, pos);
 }
 // Instruction::moveAfter
 drp_move_after :: (i: Value_Id, pos: Value_Id) {
