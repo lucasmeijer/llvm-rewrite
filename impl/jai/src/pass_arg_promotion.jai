@@ -343,7 +343,7 @@ ap_do_promotion :: (f: Value_Id, to_promote: [] Ap_Promote) -> Value_Id {
     ret_ty := func_ret(fty);
     nfty := type_func(ret_ty, params, func_vararg(fty));
     nf := ipo_fn_create(nfty, glob(f).linkage, glob(f).addrspace);
-    // Function::Create(..., F->getName()): the name is only stored (no module yet); takeName below replaces it
+    // Function::Create(..., F->getName()): the name is only stored (no module yet); see the insertion below
     ipo_fn_copy_attributes_from(nf, f);
     {   // NF->copyMetadata(F, 0)
         mds: [..] Kind_Md; mds.allocator = temp;
@@ -372,6 +372,10 @@ ap_do_promotion :: (f: Value_Id, to_promote: [] Ap_Promote) -> Value_Id {
     }
     ipo_update_min_legal_vector_width_attr(nf, largest_vector_width);
     ipo_fn_insert_before(nf, f);
+    // inserting the named NF into the module (SymbolTableListTraits::addNodeToList -> reinsertValue) collides with
+    // F's name: makeUniqueName gives it F.<++LastUnique>, which takeName then replaces. The module's LastUnique
+    // counter moves, so later uniqued global names (switch.table.f.N, ...) depend on it.
+    set_name(nf, vname(f));
     gv_take_name(nf, f);
 
     dead_args: [..] Value_Id; dead_args.allocator = temp;
