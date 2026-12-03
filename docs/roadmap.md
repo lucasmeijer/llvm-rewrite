@@ -339,7 +339,7 @@ copy under the test directory's `Inputs/` by a path relative to the repository (
 
 ### L1.extra.sanitizers.tsan-misc — ThreadSanitizer, TypeSanitizer, NumericalStabilitySanitizer, RealtimeSanitizer
 - deps: L1.instsimplify
-- exit: tests/imported/llvm/Instrumentation/ThreadSanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/ThreadSanitizer/*::opt, tests/imported/llvm/Instrumentation/TypeSanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/TypeSanitizer/*::opt, tests/imported/llvm/Instrumentation/NumericalStabilitySanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/NumericalStabilitySanitizer/*::opt, tests/imported/llvm/Instrumentation/RealtimeSanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/RealtimeSanitizer/*::opt
+- exit: tests/imported/llvm/Instrumentation/ThreadSanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/ThreadSanitizer/*::opt, tests/imported/llvm/Instrumentation/TypeSanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/TypeSanitizer/*::opt, tests/imported/llvm/Instrumentation/NumericalStabilitySanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/NumericalStabilitySanitizer/*::opt, tests/imported/llvm/Instrumentation/RealtimeSanitizer/*::roundtrip, tests/imported/llvm/Instrumentation/RealtimeSanitizer/*::opt, tests/pass/rtsan/*::opt
 
 ### L1.extra.sanitizers.hwasan — HWAddressSanitizer instrumentation (x86-64 parts: aliasing mode, no tagged pointers in hardware)
 - deps: L1.extra.sanitizers.asan
