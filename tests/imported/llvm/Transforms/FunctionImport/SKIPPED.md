@@ -1,6 +1,6 @@
 # Skipped while importing llvm/test/Transforms/FunctionImport (llvmorg-23.1.5)
 
-0 of 39 files imported. Regenerate with `./harness/run import-llvm Transforms/FunctionImport`.
+11 of 39 files imported. Regenerate with `./harness/run import-llvm 'Transforms/FunctionImport'`.
 
 - `adjustable_threshold.ll`: no RUN lines
 - `attr_fixup_dae_noundef.ll`: no RUN lines
@@ -21,17 +21,14 @@
 - `inlineasm.ll`: no RUN lines
 - `noinline.ll`: no RUN lines
 - `not-prevailing.ll`: no RUN lines
-- `adjustable_threshold.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `adjustable_threshold.ll` RUN `opt -module-summary %p/Inputs/adjustable_threshold.ll -o %t2.bc`: uses lit substitution %p/Inputs/adjustable_threshold.ll
 - `adjustable_threshold.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `adjustable_threshold.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -import-instr-limit=10 -S | FileCheck %s --check-prefix=INSTLIM-DEFAULT`: uses lit substitution %t3.thinlto.bc
 - `adjustable_threshold.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -import-instr-limit=10 -import-instr-evolution-factor=0.5 -S | FileCheck %s --check-prefix=INSTLIM-PROGRESSIVE`: uses lit substitution %t3.thinlto.bc
 - `adjustable_threshold.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -import-instr-limit=1 -force-import-all -S | FileCheck %s --check-prefix=IMPORTALL`: uses lit substitution %t3.thinlto.bc
 - `attr_fixup_dae_noundef.ll` RUN `opt -module-summary %p/Inputs/attr_fixup_dae_noundef.ll -o %t.inputs.attr_fixup_dae_noundef.bc`: uses lit substitution %p/Inputs/attr_fixup_dae_noundef.ll
-- `attr_fixup_dae_noundef.ll` RUN `opt -module-summary %s -o %t.main.bc`: writes to a file
 - `attr_fixup_dae_noundef.ll` RUN `llvm-lto -thinlto -o %t.summary %t.main.bc %t.inputs.attr_fixup_dae_noundef.bc`: not an opt invocation
 - `attr_fixup_dae_noundef.ll` RUN `opt -passes=function-import -summary-file %t.summary.thinlto.bc %t.main.bc -S 2>&1 | FileCheck %s`: uses lit substitution %t.summary.thinlto.bc
-- `cg_profile.ll` RUN `opt -passes=cg-profile -module-summary %s -o %t.bc`: writes to a file
 - `cg_profile.ll` RUN `opt -module-summary %p/Inputs/cg_profile.ll -o %t2.bc`: uses lit substitution %p/Inputs/cg_profile.ll
 - `cg_profile.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `cg_profile.ll` RUN `opt -passes=function-import -print-imports -summary-file %t3.thinlto.bc %t.bc -S 2>&1 | FileCheck %s`: diagnostic output flag -print-imports
@@ -41,19 +38,16 @@
 - `comdat.ll` RUN `llvm-dis -o - %t3.1.3.import.bc | FileCheck %s`: not an opt invocation
 - `funcimport-debug-retained-nodes.ll`: REQUIRES asserts
 - `funcimport.ll`: REQUIRES asserts
-- `funcimport_alias.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `funcimport_alias.ll` RUN `opt -module-summary %p/Inputs/funcimport_alias.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport_alias.ll
 - `funcimport_alias.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `funcimport_alias.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -S | FileCheck %s`: uses lit substitution %t3.thinlto.bc
 - `funcimport_cutoff.ll`: REQUIRES asserts
-- `funcimport_debug.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `funcimport_debug.ll` RUN `opt -module-summary %p/Inputs/funcimport_debug.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport_debug.ll
 - `funcimport_debug.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `funcimport_debug.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -S | FileCheck %s`: uses lit substitution %t3.thinlto.bc
 - `funcimport_forcecold.ll`: REQUIRES asserts
 - `funcimport_forcecold_samplepgo.ll`: REQUIRES asserts
 - `funcimport_resolved.ll`: REQUIRES asserts
-- `funcimport_var.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `funcimport_var.ll` RUN `opt -module-summary %p/Inputs/funcimport_var2.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport_var2.ll
 - `funcimport_var.ll` RUN `llvm-lto -thinlto -thinlto-action=thinlink -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `funcimport_var.ll` RUN `llvm-lto -thinlto -thinlto-action=import -thinlto-index=%t3 %t.bc %t2.bc`: not an opt invocation
@@ -61,7 +55,6 @@
 - `funcimport_var.ll` RUN `llvm-nm %t.bc.thinlto.o | FileCheck %s --implicit-check-not=globalvar`: not an opt invocation
 - `funcimport_var.ll` RUN `llvm-lto2 run %t.bc %t2.bc -o %t.out -r %t.bc,_Z4LinkPKcS0_,plx -r %t.bc,link,l -r %t2.bc,globalvar,plx -r %t2.bc,get_link,plx`: not an opt invocation
 - `funcimport_var.ll` RUN `llvm-nm %t.out.1 | FileCheck %s --implicit-check-not=globalvar`: not an opt invocation
-- `hotness_based_import.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `hotness_based_import.ll` RUN `opt -module-summary %p/Inputs/hotness_based_import.ll -o %t2.bc`: uses lit substitution %p/Inputs/hotness_based_import.ll
 - `hotness_based_import.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `hotness_based_import.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -import-instr-limit=1 --S | FileCheck %s --check-prefix=HOT-DEFAULT`: uses lit substitution %t3.thinlto.bc
@@ -74,20 +67,16 @@
 - `hotness_based_import.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -import-instr-limit=1 -import-hot-multiplier=1.0 -import-cold-multiplier=1.0 --S | FileCheck %s --check-prefix=HOT-COLD-ONE`: uses lit substitution %t3.thinlto.bc
 - `hotness_based_import.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -import-instr-limit=10 -import-hot-multiplier=0.0 -import-cold-multiplier=1.0 --S | FileCheck %s --check-prefix=HOT-ZERO`: uses lit substitution %t3.thinlto.bc
 - `import_stats.ll`: REQUIRES asserts
-- `inline-history.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `inline-history.ll` RUN `opt -module-summary %p/Inputs/inline-history.ll -o %t2.bc`: uses lit substitution %p/Inputs/inline-history.ll
 - `inline-history.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `inline-history.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -S | FileCheck %s --implicit-check-not=inline_history`: uses lit substitution %t3.thinlto.bc
-- `inlineasm.ll` RUN `opt -module-summary %s -o %t.bc`: writes to a file
 - `inlineasm.ll` RUN `opt -module-summary %p/Inputs/inlineasm.ll -o %t2.bc`: uses lit substitution %p/Inputs/inlineasm.ll
 - `inlineasm.ll` RUN `llvm-lto -thinlto -o %t3 %t.bc %t2.bc`: not an opt invocation
 - `inlineasm.ll` RUN `opt -passes=function-import -summary-file %t3.thinlto.bc %t.bc -S 2>&1 | FileCheck %s`: uses lit substitution %t3.thinlto.bc
 - `module-flags.ll`: uses split-file
-- `noinline.ll` RUN `opt -module-summary %s -o %t.main.bc`: writes to a file
 - `noinline.ll` RUN `opt -module-summary %p/Inputs/noinline.ll -o %t.inputs.noinline.bc`: uses lit substitution %p/Inputs/noinline.ll
 - `noinline.ll` RUN `llvm-lto -thinlto -o %t.summary %t.main.bc %t.inputs.noinline.bc`: not an opt invocation
 - `noinline.ll` RUN `opt -passes=function-import -summary-file %t.summary.thinlto.bc %t.main.bc -S 2>&1 | FileCheck -check-prefix=NOIMPORT %s`: uses lit substitution %t.summary.thinlto.bc
 - `noinline.ll` RUN `opt -passes=function-import -force-import-all -summary-file %t.summary.thinlto.bc %t.main.bc -S 2>&1 | FileCheck -check-prefix=IMPORT %s`: uses lit substitution %t.summary.thinlto.bc
-- `not-prevailing.ll` RUN `opt -module-summary %s -o %t1.bc`: writes to a file
-- `not-prevailing.ll` RUN `opt -module-summary -o %t2.bc %S/Inputs/not-prevailing.ll`: writes to a file
-- `not-prevailing.ll` RUN `not --crash llvm-lto2 run -o %t3.bc %t1.bc %t2.bc -r %t1.bc,bar,px -r %t1.bc,foo,x -r %t2.bc,foo,x -save-temps 2>&1 | FileCheck %s`: not an opt invocation
+- `not-prevailing.ll` RUN `opt -module-summary -o %t2.bc %S/Inputs/not-prevailing.ll`: uses lit substitution %S/Inputs/not-prevailing.ll
+- `not-prevailing.ll` RUN `not --crash llvm-lto2 run -o %t3.bc %t1.bc %t2.bc -r %t1.bc,bar,px -r %t1.bc,foo,x -r %t2.bc,foo,x -save-temps 2>&1 | FileCheck %s`: expects a crash (not --crash)

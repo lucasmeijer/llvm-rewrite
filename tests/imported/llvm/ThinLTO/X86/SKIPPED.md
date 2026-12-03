@@ -1,0 +1,1192 @@
+# Skipped while importing llvm/test/ThinLTO/X86 (llvmorg-23.1.5)
+
+94 of 323 files imported. Regenerate with `./harness/run import-llvm 'ThinLTO/X86'`.
+
+- `DSOLocalEquivalent.ll` RUN `llvm-as %s -o %t1.bc`: writes to a file
+- `DSOLocalEquivalent.ll` RUN `llvm-lto2 run %t1.bc -o %t2.o -r=%t1.bc,caller,plx -r=%t1.bc,extern_func,plx -save-temps`: not an opt invocation
+- `DSOLocalEquivalent.ll` RUN `llvm-dis %t2.o.0.5.precodegen.bc -o - | FileCheck %s`: not an opt invocation
+- `alias_import.ll`: no RUN lines
+- `alias_internal.ll`: no RUN lines
+- `alias_resolution.ll`: no RUN lines
+- `cache-defined-globals-order.ll`: no RUN lines
+- `cache-icall.ll`: no RUN lines
+- `cache-import-lists1.ll`: no RUN lines
+- `cache-import-lists2.ll`: no RUN lines
+- `cache-import-lists3.ll`: no RUN lines
+- `cache-import-lists4.ll`: no RUN lines
+- `cache-typeid-resolutions-import.ll`: no RUN lines
+- `cache-typeid-resolutions1.ll`: no RUN lines
+- `cache-typeid-resolutions2.ll`: no RUN lines
+- `cache-typeid-resolutions3.ll`: no RUN lines
+- `cache.ll`: no RUN lines
+- `callees-metadata.ll`: no RUN lines
+- `cfi-distributed.ll`: no RUN lines
+- `cfi-icall-only-bazqux.ll`: no RUN lines
+- `cfi-unsat.ll`: no RUN lines
+- `crash_debuginfo.ll`: no RUN lines
+- `deadstrip.ll`: no RUN lines
+- `debuginfo-compositetype-import.ll`: no RUN lines
+- `debuginfo-cu-import.ll`: no RUN lines
+- `devirt2.ll`: no RUN lines
+- `devirt_after_filtering_unreachable_lib.ll`: no RUN lines
+- `devirt_alias.ll`: no RUN lines
+- `devirt_available_externally.ll`: no RUN lines
+- `devirt_external_comdat_same_guid.ll`: no RUN lines
+- `devirt_local_same_guid.ll`: no RUN lines
+- `devirt_promote.ll`: no RUN lines
+- `devirt_single_hybrid_bar.ll`: no RUN lines
+- `devirt_single_hybrid_foo.ll`: no RUN lines
+- `devirt_single_hybrid_foo_tcl.ll`: no RUN lines
+- `diagnostic-handler-remarks.ll`: no RUN lines
+- `dicompositetype-unique-alias.ll`: no RUN lines
+- `dicompositetype-unique.ll`: no RUN lines
+- `dicompositetype-unique2.ll`: no RUN lines
+- `distributed_import.ll`: no RUN lines
+- `distributed_indexes.ll`: no RUN lines
+- `ditemplatevalueparameter-remap.ll`: no RUN lines
+- `dot-dumper.ll`: no RUN lines
+- `dot-dumper2.ll`: no RUN lines
+- `drop-debug-info.ll`: no RUN lines
+- `dsolocal_dllimport.ll`: no RUN lines
+- `emit_imports.ll`: no RUN lines
+- `emit_imports2.ll`: no RUN lines
+- `empty.ll`: no RUN lines
+- `empty_module_with_cache.ll`: no RUN lines
+- `export.ll`: no RUN lines
+- `export2.ll`: no RUN lines
+- `funcimport-debug.ll`: no RUN lines
+- `funcimport-tbaa.ll`: no RUN lines
+- `funcimport.ll`: no RUN lines
+- `funcimport2.ll`: no RUN lines
+- `funcimport_alwaysinline.ll`: no RUN lines
+- `function_entry_count.ll`: no RUN lines
+- `globals-import-blockaddr.ll`: no RUN lines
+- `globals-import-cf-baz.ll`: no RUN lines
+- `globals-import.ll`: no RUN lines
+- `guid_collision.ll`: no RUN lines
+- `import-constant.ll`: no RUN lines
+- `import-metadata.ll`: no RUN lines
+- `import-ro-constant-bar.ll`: no RUN lines
+- `import-ro-constant-foo.ll`: no RUN lines
+- `import-symver-foo.ll`: no RUN lines
+- `import_opaque_type.ll`: no RUN lines
+- `index-const-prop-alias.ll`: no RUN lines
+- `index-const-prop-cache-foo.ll`: no RUN lines
+- `index-const-prop-cache-test1.ll`: no RUN lines
+- `index-const-prop-cache-test2.ll`: no RUN lines
+- `index-const-prop-comdat.ll`: no RUN lines
+- `index-const-prop-define-g.ll`: no RUN lines
+- `index-const-prop-full-lto.ll`: no RUN lines
+- `index-const-prop-gvref.ll`: no RUN lines
+- `index-const-prop-linkage.ll`: no RUN lines
+- `index-const-prop.ll`: no RUN lines
+- `internalize.ll`: no RUN lines
+- `lazyload_metadata.ll`: no RUN lines
+- `linkonce_aliasee_ref_import.ll`: no RUN lines
+- `linkonce_odr_unnamed_addr.ll`: no RUN lines
+- `linkonce_resolution_comdat.ll`: no RUN lines
+- `llvm-stats-import.ll`: no RUN lines
+- `llvm.used.ll`: no RUN lines
+- `local_name_conflict1.ll`: no RUN lines
+- `local_name_conflict2.ll`: no RUN lines
+- `local_name_conflict_var1.ll`: no RUN lines
+- `local_name_conflict_var2.ll`: no RUN lines
+- `local_name_conflict_var3.ll`: no RUN lines
+- `local_name_conflict_var3b.ll`: no RUN lines
+- `merge-triple.ll`: no RUN lines
+- `module_asm.ll`: no RUN lines
+- `module_asm2.ll`: no RUN lines
+- `noinline.ll`: no RUN lines
+- `personality-local.ll`: no RUN lines
+- `personality.ll`: no RUN lines
+- `pr35472.ll`: no RUN lines
+- `promote-local-name-1.ll`: no RUN lines
+- `pseudo-probe-desc-import.ll`: no RUN lines
+- `reduce-promotion-same-file-local-name.ll`: no RUN lines
+- `reference_non_importable.ll`: no RUN lines
+- `referenced_by_constant.ll`: no RUN lines
+- `section.ll`: no RUN lines
+- `select_right_alias_definition1.ll`: no RUN lines
+- `select_right_alias_definition2.ll`: no RUN lines
+- `strong_non_prevailing.ll`: no RUN lines
+- `thinlto-internalize-doublepromoted.ll`: no RUN lines
+- `thinlto-internalize-used2.ll`: no RUN lines
+- `weak_resolution.ll`: no RUN lines
+- `writeonly-with-refs.ll`: no RUN lines
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-BAR`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-BAZ`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-QUX`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-RESOLVER`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-QUUX`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-CORGE`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-dis < %t.bc | FileCheck %s --check-prefix=CHECK-GRAULT`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-lto2 run %t.bc -r %t.bc,foo,px -r %t.bc,bar,px -r %t.bc,baz,px -r %t.bc,qux,px -r %t.bc,grault,px -o %t2`: not an opt invocation
+- `alias-ifunc.ll` RUN `llvm-nm %t2.1 | FileCheck %s --check-prefix=CHECK-SYMBOL`: not an opt invocation
+- `alias_import.ll` RUN `opt -module-summary %p/Inputs/alias_import.ll -o %t2.bc`: uses lit substitution %p/Inputs/alias_import.ll
+- `alias_import.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `alias_import.ll` RUN `llvm-lto -thinlto-action=promote -thinlto-index %t.index.bc %t2.bc -o - | llvm-dis -o - | FileCheck -allow-deprecated-dag-overlap %s --check-prefix=PROMOTE`: not an opt invocation
+- `alias_import.ll` RUN `llvm-lto -thinlto-action=import -thinlto-index %t.index.bc %t1.bc -o - | llvm-dis -o - | FileCheck -allow-deprecated-dag-overlap %s --check-prefix=IMPORT`: not an opt invocation
+- `alias_internal.ll` RUN `opt -module-summary %p/Inputs/alias_internal.ll -o %t2.bc`: uses lit substitution %p/Inputs/alias_internal.ll
+- `alias_internal.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.out -save-temps -r %t1.bc,a1,plx -r %t2.bc,a2,plx`: not an opt invocation
+- `alias_internal.ll` RUN `cat %t.out.index.dot | FileCheck %s`: not an opt invocation
+- `alias_resolution.ll` RUN `opt -module-summary %p/Inputs/alias_resolution.ll -o %t2.bc`: uses lit substitution %p/Inputs/alias_resolution.ll
+- `alias_resolution.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `alias_resolution.ll` RUN `llvm-lto -thinlto-action=promote -thinlto-index %t.index.bc %t2.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=PROMOTE_MOD2 --check-prefix=NOTPROMOTED`: not an opt invocation
+- `alias_resolution.ll` RUN `llvm-lto -thinlto-action=promote -thinlto-index %t.index.bc %t1.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=PROMOTE_MOD1 --check-prefix=NOTPROMOTED`: not an opt invocation
+- `asm.ll`: uses split-file
+- `autoupgrade.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %p/Inputs/autoupgrade.bc`: not an opt invocation
+- `autoupgrade.ll` RUN `llvm-link  -summary-index=%t3.bc -import=globalfunc1:%p/Inputs/autoupgrade.bc %t.bc | llvm-bcanalyzer -dump | FileCheck %s`: not an opt invocation
+- `autoupgrade.ll` RUN `llvm-dis %p/Inputs/autoupgrade.bc -o - | FileCheck %s --check-prefix=SUMMARYNAMES`: not an opt invocation
+- `builtin-nostrip-aix.ll`: REQUIRES powerpc-registered-target
+- `builtin-nostrip.ll` RUN `llvm-lto -exported-symbol=main -thinlto-action=run %t1.bc`: not an opt invocation
+- `builtin-nostrip.ll` RUN `llvm-nm %t1.bc.thinlto.o | FileCheck %s --check-prefix=CHECK-NM`: not an opt invocation
+- `builtin-nostrip.ll` RUN `llvm-lto2 run %t1.bc -o %t.out -save-temps -r %t1.bc,bar,pl -r %t1.bc,__stack_chk_guard,pl -r %t1.bc,__stack_chk_fail,pl -r %t1.bc,calloc,pl`: not an opt invocation
+- `builtin-nostrip.ll` RUN `llvm-nm %t.out.1 | FileCheck %s --check-prefix=CHECK-NM`: not an opt invocation
+- `builtin-nostrip.ll` RUN `opt %s -o %t4.bc`: writes to a file
+- `builtin-nostrip.ll` RUN `llvm-lto2 run %t4.bc -o %t5.out -save-temps -r %t4.bc,bar,pl -r %t4.bc,__stack_chk_guard,pl -r %t4.bc,__stack_chk_fail,pl -r %t4.bc,calloc,pl`: not an opt invocation
+- `builtin-nostrip.ll` RUN `llvm-nm %t5.out.0 | FileCheck %s --check-prefix=CHECK-NM`: not an opt invocation
+- `builtin-nostrip.ll` RUN `llvm-lto -exported-symbol=main %t4.bc -o %t6`: not an opt invocation
+- `builtin-nostrip.ll` RUN `llvm-nm %t6 | FileCheck %s --check-prefix=CHECK-NM`: not an opt invocation
+- `cache-config.ll` RUN `rm -rf %t.cache`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -mcpu=core2`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -x86-relax-relocations=0`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -function-sections`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -data-sections`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -debugger-tune=sce`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -mattr=+sse2`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -relocation-model=static`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -code-model=large`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -cg-opt-level=0`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -O1`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -opt-pipeline=lower-atomic`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -aa-pipeline=basic-aa`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -override-triple=x86_64-unknown-linux-gnu`: not an opt invocation
+- `cache-config.ll` RUN `llvm-lto2 run -o %t.o %t.bc -cache-dir %t.cache -r=%t.bc,globalfunc,plx -default-triple=x86_64-unknown-linux-gnu`: not an opt invocation
+- `cache-config.ll` RUN `ls %t.cache | count 15`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `rm -rf %t && mkdir -p %t/1 %t/2 %t/3 %t/4`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-import-lists1.ll -o %t/1/a.bc`: uses lit substitution %S/Inputs/cache-import-lists1.ll
+- `cache-decoupled-from-filenames.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-import-lists2.ll -o %t/2/b.bc`: uses lit substitution %S/Inputs/cache-import-lists2.ll
+- `cache-decoupled-from-filenames.ll` RUN `rm -rf %t/cache`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `llvm-lto2 run -cache-dir %t/cache -o %t.o %t/t.bc %t/1/a.bc %t/2/b.bc -r=%t/t.bc,main,plx -r=%t/t.bc,f1,lx -r=%t/t.bc,f2,lx -r=%t/1/a.bc,f1,plx -r=%t/1/a.bc,linkonce_odr,plx -r=%t/2/b.bc,f2,plx -r=%t/2/b.bc,linkonce_odr,lx`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `ls %t/cache | count 3`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `cp %t/1/a.bc %t/4/d.bc`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `cp %t/2/b.bc %t/3/k.bc`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `llvm-lto2 run -cache-dir %t/cache -o %t.o %t/t.bc %t/4/d.bc %t/3/k.bc -r=%t/t.bc,main,plx -r=%t/t.bc,f1,lx -r=%t/t.bc,f2,lx -r=%t/4/d.bc,f1,plx -r=%t/4/d.bc,linkonce_odr,plx -r=%t/3/k.bc,f2,plx -r=%t/3/k.bc,linkonce_odr,lx`: not an opt invocation
+- `cache-decoupled-from-filenames.ll` RUN `ls %t/cache | count 3`: not an opt invocation
+- `cache-decoupled-from-order.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `cache-decoupled-from-order.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-import-lists3.ll -o %t/a.bc`: uses lit substitution %S/Inputs/cache-import-lists3.ll
+- `cache-decoupled-from-order.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-import-lists4.ll -o %t/b.bc`: uses lit substitution %S/Inputs/cache-import-lists4.ll
+- `cache-decoupled-from-order.ll` RUN `llvm-lto2 run -cache-dir %t/cache -o %t.o %t/t.bc %t/a.bc %t/b.bc -r=%t/t.bc,main,plx -r=%t/t.bc,f1,lx -r=%t/t.bc,f2,lx -r=%t/a.bc,f1,plx -r=%t/b.bc,f2,plx`: not an opt invocation
+- `cache-decoupled-from-order.ll` RUN `ls %t/cache | count 3`: not an opt invocation
+- `cache-decoupled-from-order.ll` RUN `llvm-lto2 run -cache-dir %t/cache -o %t.o %t/b.bc %t/a.bc %t/t.bc -r=%t/t.bc,main,plx -r=%t/t.bc,f1,lx -r=%t/t.bc,f2,lx -r=%t/a.bc,f1,plx -r=%t/b.bc,f2,plx`: not an opt invocation
+- `cache-decoupled-from-order.ll` RUN `ls %t/cache | count 3`: not an opt invocation
+- `cache-defined-globals-order.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `cache-defined-globals-order.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-defined-globals-order.ll -o %t/a.bc`: uses lit substitution %S/Inputs/cache-defined-globals-order.ll
+- `cache-defined-globals-order.ll` RUN `llvm-lto2 run -cache-dir %t/cache -o %t.o %t/t.bc %t/a.bc -r=%t/t.bc,main,plx -r=%t/t.bc,shared29,plx -r=%t/a.bc,shared29,lx`: not an opt invocation
+- `cache-defined-globals-order.ll` RUN `ls %t/cache | count 2`: not an opt invocation
+- `cache-defined-globals-order.ll` RUN `llvm-lto2 run -cache-dir %t/cache -o %t.o %t/a.bc %t/t.bc -r=%t/t.bc,main,plx -r=%t/t.bc,shared29,plx -r=%t/a.bc,shared29,lx`: not an opt invocation
+- `cache-defined-globals-order.ll` RUN `ls %t/cache | count 2`: not an opt invocation
+- `cache-emit-asm.ll` RUN `rm -rf %t && mkdir -p %t`: not an opt invocation
+- `cache-emit-asm.ll` RUN `llvm-lto2 run -cache-dir %t/cache --filetype=asm -o %t.o %t1.bc -r=%t1.bc,globalfunc`: not an opt invocation
+- `cache-icall.ll` RUN `opt -module-hash -module-summary -thinlto-bc -thinlto-split-lto-unit %p/Inputs/cache-icall.ll -o %t2.bc`: uses lit substitution %p/Inputs/cache-icall.ll
+- `cache-icall.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `cache-icall.ll` RUN `llvm-lto2 run -o %t-no.o %t.bc -cache-dir %t.cache -r=%t.bc,_start,px -r=%t.bc,f,`: not an opt invocation
+- `cache-icall.ll` RUN `llvm-readelf -s %t-no.o.* | FileCheck %s --check-prefix=SYMBOLS-NO`: not an opt invocation
+- `cache-icall.ll` RUN `llvm-lto2 run -o %t-yes.o %t.bc %t2.bc -cache-dir %t.cache -r=%t.bc,_start,px -r=%t.bc,f, -r=%t2.bc,f,p`: not an opt invocation
+- `cache-icall.ll` RUN `llvm-readelf -s %t-yes.o.* | FileCheck %s --check-prefix=SYMBOLS-YES`: not an opt invocation
+- `cache-import-lists.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-import-lists1.ll -o %t1.bc`: uses lit substitution %S/Inputs/cache-import-lists1.ll
+- `cache-import-lists.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-import-lists2.ll -o %t2.bc`: uses lit substitution %S/Inputs/cache-import-lists2.ll
+- `cache-import-lists.ll` RUN `rm -rf %t.cache`: not an opt invocation
+- `cache-import-lists.ll` RUN `llvm-lto2 run -cache-dir %t.cache -o %t.o %t.bc %t1.bc %t2.bc -r=%t.bc,main,plx -r=%t.bc,f1,lx -r=%t.bc,f2,lx -r=%t1.bc,f1,plx -r=%t1.bc,linkonce_odr,plx -r=%t2.bc,f2,plx -r=%t2.bc,linkonce_odr,lx`: not an opt invocation
+- `cache-import-lists.ll` RUN `llvm-lto2 run -cache-dir %t.cache -o %t.o %t.bc %t2.bc %t1.bc -r=%t.bc,main,plx -r=%t.bc,f1,lx -r=%t.bc,f2,lx -r=%t2.bc,f2,plx -r=%t2.bc,linkonce_odr,plx -r=%t1.bc,f1,plx -r=%t1.bc,linkonce_odr,lx`: not an opt invocation
+- `cache-import-lists.ll` RUN `ls %t.cache | count 6`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `opt -module-hash -module-summary %S/Inputs/cache-typeid-resolutions-import.ll -o %t-import.bc`: uses lit substitution %S/Inputs/cache-typeid-resolutions-import.ll
+- `cache-typeid-resolutions.ll` RUN `llvm-as -o %t1.bc %S/Inputs/cache-typeid-resolutions1.ll`: writes to a file
+- `cache-typeid-resolutions.ll` RUN `llvm-as -o %t2.bc %S/Inputs/cache-typeid-resolutions2.ll`: writes to a file
+- `cache-typeid-resolutions.ll` RUN `llvm-as -o %t3.bc %S/Inputs/cache-typeid-resolutions3.ll`: writes to a file
+- `cache-typeid-resolutions.ll` RUN `rm -rf %t.cache`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `llvm-lto2 run -o %t.o %t.bc %t-import.bc -cache-dir %t.cache -r=%t.bc,f1,plx -r=%t.bc,f1_actual,plx -r=%t.bc,f2,plx -r=%t-import.bc,importf1,plx -r=%t-import.bc,f1,lx -r=%t-import.bc,importf2,plx -r=%t-import.bc,f2,lx -whole-program-visibility`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `llvm-lto2 run -o %t.o %t.bc %t-import.bc %t1.bc -cache-dir %t.cache -r=%t.bc,f1,plx -r=%t.bc,f1_actual,plx -r=%t.bc,f2,plx -r=%t-import.bc,importf1,plx -r=%t-import.bc,f1,lx -r=%t-import.bc,importf2,plx -r=%t-import.bc,f2,lx -r=%t1.bc,vt1,plx -whole-program-visibility`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `ls %t.cache | count 4`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `rm -rf %t.cache`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `llvm-lto2 run -o %t.o %t.bc %t-import.bc -cache-dir %t.cache -r=%t.bc,f1,plx -r=%t.bc,f2,plx -r=%t.bc,f1_actual,plx -r=%t-import.bc,importf1,plx -r=%t-import.bc,f1,lx -r=%t-import.bc,importf2,plx -r=%t-import.bc,f2,lx -whole-program-visibility`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `llvm-lto2 run -o %t.o %t.bc %t-import.bc %t2.bc -cache-dir %t.cache -r=%t.bc,f1,plx -r=%t.bc,f2,plx -r=%t.bc,f1_actual,plx -r=%t2.bc,vt2,plx -r=%t-import.bc,importf1,plx -r=%t-import.bc,f1,lx -r=%t-import.bc,importf2,plx -r=%t-import.bc,f2,lx -whole-program-visibility`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `llvm-lto2 run -o %t.o %t.bc %t-import.bc %t3.bc -cache-dir %t.cache -r=%t.bc,f1,plx -r=%t.bc,f2,plx -r=%t.bc,f1_actual,plx -r=%t3.bc,vt2a,plx -r=%t3.bc,vt2b,plx -r=%t-import.bc,importf1,plx -r=%t-import.bc,f1,lx -r=%t-import.bc,importf2,plx -r=%t-import.bc,f2,lx -whole-program-visibility`: not an opt invocation
+- `cache-typeid-resolutions.ll` RUN `ls %t.cache | count 6`: not an opt invocation
+- `cache.ll` RUN `opt -module-summary %p/Inputs/cache.ll -o %t2.bc`: uses lit substitution %p/Inputs/cache.ll
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache.timestamp`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex | count 1`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `llvm-lto2 run -o %t.o %t2.bc  %t.bc -cache-dir %t.cache.noindex -r=%t2.bc,_main,plx -r=%t2.bc,_globalfunc,lx -r=%t.bc,_globalfunc,plx`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `opt -module-hash -module-summary %p/Inputs/cache.ll -o %t2.bc`: uses lit substitution %p/Inputs/cache.ll
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache-foo %t.cache.noindex/foo`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex | count 4`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache.timestamp`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/foo`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-* | count 2`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `llvm-lto2 run -o %t.o %t2.bc %t.bc -cache-dir %t.cache.noindex -r=%t2.bc,_main,plx -r=%t2.bc,_globalfunc,lx -r=%t.bc,_globalfunc,plx`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex | count 2`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-* | count 2`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache.timestamp`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache.timestamp`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex --thinlto-cache-pruning-interval -1`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `touch %t.cache.noindex/llvmcache.timestamp`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `touch -t 197001011200 %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `touch %t.cache.noindex/llvmcache.timestamp`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex --thinlto-cache-pruning-interval 0`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `touch -a -t 197001011200 %t.cache.noindex/llvmcache-*`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex --thinlto-cache-pruning-interval -1`: not an opt invocation
+- `cache.ll` RUN `ls -ltu %t.cache.noindex/* | not grep 1970-01-01`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `llvm-lto2 run -o %t.o %t2.bc %t.bc -cache-dir %t.cache.noindex -r=%t2.bc,_main,plx -r=%t2.bc,_globalfunc,lx -r=%t.bc,_globalfunc,plx`: not an opt invocation
+- `cache.ll` RUN `touch -a -t 197001011200 %t.cache.noindex/llvmcache-*`: not an opt invocation
+- `cache.ll` RUN `llvm-lto2 run -o %t.o %t2.bc %t.bc -cache-dir %t.cache.noindex -r=%t2.bc,_main,plx -r=%t2.bc,_globalfunc,lx -r=%t.bc,_globalfunc,plx`: not an opt invocation
+- `cache.ll` RUN `ls -ltu %t.cache.noindex/* | not grep 1970-01-01`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `%python -c "with open(r'%t.cache.noindex/llvmcache-foo-100k', 'w') as file: file.truncate(102400)"`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002011200 %t.cache.noindex/llvmcache-foo-100k`: not an opt invocation
+- `cache.ll` RUN `%python -c "with open(r'%t.cache.noindex/llvmcache-foo-16', 'w') as file: file.truncate(16)"`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002021200 %t.cache.noindex/llvmcache-foo-16`: not an opt invocation
+- `cache.ll` RUN `%python -c "with open(r'%t.cache.noindex/llvmcache-foo-77k', 'w') as file: file.truncate(78848)"`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002031200 %t.cache.noindex/llvmcache-foo-77k`: not an opt invocation
+- `cache.ll` RUN `%python -c "with open(r'%t.cache.noindex/llvmcache-foo-8', 'w') as file: file.truncate(8)"`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002041200 %t.cache.noindex/llvmcache-foo-8`: not an opt invocation
+- `cache.ll` RUN `%python -c "with open(r'%t.cache.noindex/llvmcache-foo-76', 'w') as file: file.truncate(76)"`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002051200 %t.cache.noindex/llvmcache-foo-76`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex --thinlto-cache-max-size-bytes 78847 --thinlto-cache-entry-expiration 4294967295`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo-8`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo-76`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo-16`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo-100k`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo-77k`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `%python -c "with open(r'%t.cache.noindex/llvmcache-foo-10', 'w') as file: file.truncate(10)"`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex --thinlto-cache-max-size-bytes 4294967297`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo-10`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `not llvm-lto %t.bc --thinlto-cache-max-size-bytes -1 2>&1 | FileCheck %s`: not an opt invocation
+- `cache.ll` RUN `rm -Rf %t.cache.noindex && mkdir %t.cache.noindex`: not an opt invocation
+- `cache.ll` RUN `%python -c "print(' ' * 1023)" > %t.cache.noindex/llvmcache-foo-1023`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002011200 %t.cache.noindex/llvmcache-foo-1023`: not an opt invocation
+- `cache.ll` RUN `%python -c "print(' ' * 15)" > %t.cache.noindex/llvmcache-foo-15`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002021200 %t.cache.noindex/llvmcache-foo-15`: not an opt invocation
+- `cache.ll` RUN `%python -c "print(' ' * 7)" > %t.cache.noindex/llvmcache-foo-7`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002031200 %t.cache.noindex/llvmcache-foo-7`: not an opt invocation
+- `cache.ll` RUN `%python -c "print(' ' * 75)" > %t.cache.noindex/llvmcache-foo-75`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002041200 %t.cache.noindex/llvmcache-foo-75`: not an opt invocation
+- `cache.ll` RUN `%python -c "print(' ' * 76)" > %t.cache.noindex/llvmcache-foo-76`: not an opt invocation
+- `cache.ll` RUN `touch -t 198002051200 %t.cache.noindex/llvmcache-foo-76`: not an opt invocation
+- `cache.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=globalfunc %t2.bc %t.bc -thinlto-cache-dir %t.cache.noindex --thinlto-cache-max-size-files 4 --thinlto-cache-entry-expiration 4294967295`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo-75`: not an opt invocation
+- `cache.ll` RUN `ls %t.cache.noindex/llvmcache-foo-76`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo-15`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo-1024`: not an opt invocation
+- `cache.ll` RUN `not ls %t.cache.noindex/llvmcache-foo-7`: not an opt invocation
+- `callees-metadata.ll` RUN `opt -module-summary %p/Inputs/callees-metadata.ll -o %t2.bc`: uses lit substitution %p/Inputs/callees-metadata.ll
+- `callees-metadata.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,bar,plx -r=%t1.bc,foo,l -r=%t2.bc,foo,pl`: not an opt invocation
+- `callees-metadata.ll` RUN `llvm-dis %t.o.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `cfi-devirt.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `cfi-devirt.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t.o,test,px -r=%t.o,_ZN1A1nEi,p -r=%t.o,_ZN1B1fEi,p -r=%t.o,_ZN1C1fEi,p -r=%t.o,empty,p -r=%t.o,_ZTV1B, -r=%t.o,_ZTV1C, -r=%t.o,_ZN1A1nEi, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZN1C1fEi, -r=%t.o,_ZTV1B,px -r=%t.o,_ZTV1C,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `cfi-devirt.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `cfi-devirt.ll` RUN `opt -thinlto-bc -o %t2.o %S/Inputs/empty.ll`: writes to a file
+- `cfi-devirt.ll` RUN `not llvm-lto2 run %t.o %t2.o -thinlto-distributed-indexes -whole-program-visibility -o %t3 -r=%t.o,test,px -r=%t.o,_ZN1A1nEi,p -r=%t.o,_ZN1B1fEi,p -r=%t.o,_ZN1C1fEi,p -r=%t.o,empty,p -r=%t.o,_ZTV1B, -r=%t.o,_ZTV1C, -r=%t.o,_ZN1A1nEi, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZN1C1fEi, -r=%t.o,_ZTV1B,px -r=%t.o,_ZTV1C,px 2>&1 | FileCheck %s --check-prefix=ERROR`: not an opt invocation
+- `cfi-distributed.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t1.o %s`: writes to a file
+- `cfi-distributed.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t2.o %p/Inputs/cfi-distributed.ll`: writes to a file
+- `cfi-distributed.ll` RUN `llvm-lto2 run -thinlto-distributed-indexes %t1.o %t2.o -o %t3 -r=%t1.o,test,px -r=%t1.o,_ZTV1B, -r=%t1.o,_ZTV1B,px -r=%t1.o,test2, -r=%t1.o,test3, -r=%t2.o,test1, -r=%t2.o,test3,p -r=%t2.o,test2,px -r=%t2.o,_ZTV1B2, -r=%t2.o,_ZTV1B2,px -r=%t2.o,_ZTV1B3, -r=%t2.o,_ZTV1B3,px`: not an opt invocation
+- `cfi-distributed.ll` RUN `llvm-dis %t1.o.thinlto.bc -o - | FileCheck %s --check-prefix=INDEX1`: not an opt invocation
+- `cfi-distributed.ll` RUN `llvm-dis %t2.o.thinlto.bc -o - | FileCheck %s --check-prefix=INDEX2`: not an opt invocation
+- `cfi-icall-only-defuse.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %s -o %t1.bc`: writes to a file
+- `cfi-icall-only-defuse.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %S/Inputs/cfi-icall-only-bazqux.ll -o %t2.bc`: uses lit substitution %S/Inputs/cfi-icall-only-bazqux.ll
+- `cfi-icall-only-defuse.ll` RUN `llvm-lto2 run  -thinlto-distributed-indexes %t1.bc %t2.bc -o %t.out -r %t1.bc,bar,plx -r %t1.bc,baz,x -r %t1.bc,f,plx -r %t1.bc,foo,plx -r %t2.bc,bar,x -r %t2.bc,baz,plx -r %t2.bc,g,plx -r %t2.bc,qux,plx`: not an opt invocation
+- `cfi-icall-only-defuse.ll` RUN `llvm-bcanalyzer -dump %t1.bc.thinlto.bc | FileCheck %s --check-prefix=FOOBAZ`: not an opt invocation
+- `cfi-icall-only-defuse.ll` RUN `llvm-bcanalyzer -dump %t2.bc.thinlto.bc | FileCheck %s --check-prefix=BARQUX`: not an opt invocation
+- `cfi-icall-thinlto.ll`: uses split-file
+- `cfi-icall.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %s -o %t1.bc`: writes to a file
+- `cfi-icall.ll` RUN `llvm-lto2 run  -thinlto-distributed-indexes %t1.bc -o %t.out -save-temps -r %t1.bc,foo,plx -r %t1.bc,bar,x -r %t1.bc,addrtaken,px`: not an opt invocation
+- `cfi-icall.ll` RUN `llvm-bcanalyzer -dump %t.out.index.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `cfi-unsat.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `cfi-unsat.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t1.o %p/Inputs/cfi-unsat.ll`: writes to a file
+- `cfi-unsat.ll` RUN `llvm-lto2 run %t.o %t1.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t.o,test2,px -r=%t1.o,_ZTV1B,px -r=%t1.o,test,px -r=%t1.o,testb,px`: not an opt invocation
+- `cfi-unsat.ll` RUN `llvm-dis %t3.index.bc -o - | FileCheck %s --check-prefix=INDEX`: not an opt invocation
+- `cfi-unsat.ll` RUN `llvm-dis %t3.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR0`: not an opt invocation
+- `cfi-unsat.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `cfi.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `cfi.ll` RUN `llvm-lto2 run -save-temps %t.o -o %t3 -r=%t.o,test,px -r=%t.o,_ZTV1B, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZTV1B,px`: not an opt invocation
+- `cfi.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `check_var_import_odr.ll`: uses split-file
+- `crash_debuginfo.ll` RUN `opt -module-summary -o %t-src.bc %p/Inputs/crash_debuginfo.ll`: uses lit substitution %p/Inputs/crash_debuginfo.ll
+- `crash_debuginfo.ll` RUN `llvm-lto -thinlto -o %t-index %t-dst.bc %t-src.bc`: not an opt invocation
+- `crash_debuginfo.ll` RUN `opt -passes=function-import,inline -summary-file %t-index.thinlto.bc %t-dst.bc -o %t.out`: uses lit substitution %t-index.thinlto.bc
+- `crash_debuginfo.ll` RUN `llvm-nm -U %t.out | FileCheck %s --implicit-check-not=_bar`: not an opt invocation
+- `ctor-dtor-alias.ll` RUN `cp %t1.bc %t2.bc`: not an opt invocation
+- `ctor-dtor-alias.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -r=%t1.bc,_ZTV1A,pl -r=%t1.bc,_ZN1AD0Ev,pl -r=%t1.bc,_ZN1AD1Ev,pl -r=%t1.bc,_ZN1AD2Ev,pl -r=%t1.bc,D1_a,pl -r=%t1.bc,D1_a_a,pl -r=%t2.bc,_ZTV1A,l -r=%t2.bc,_ZN1AD0Ev,l -r=%t2.bc,_ZN1AD1Ev,l -r=%t2.bc,_ZN1AD2Ev,l -r=%t2.bc,D1_a,l -r=%t2.bc,D1_a_a,l -o %t3 --save-temps`: not an opt invocation
+- `ctor-dtor-alias.ll` RUN `llvm-dis < %t3.2.1.promote.bc | FileCheck %s`: not an opt invocation
+- `ctor-dtor-alias2.ll`: uses split-file
+- `ctxprof-separate-module.ll`: REQUIRES asserts
+- `ctxprof.ll`: uses split-file
+- `deadstrip.ll`: REQUIRES asserts
+- `debuginfo-compositetype-import.ll` RUN `opt -module-summary %p/Inputs/debuginfo-compositetype-import.ll -o %t2.bc`: uses lit substitution %p/Inputs/debuginfo-compositetype-import.ll
+- `debuginfo-compositetype-import.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `debuginfo-compositetype-import.ll` RUN `llvm-lto -thinlto-action=import %t2.bc -thinlto-index=%t.index.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `debuginfo-compositetype-import.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.out -save-temps -r %t2.bc,main,plx -r %t2.bc,foo,l -r %t1.bc,foo,pl`: not an opt invocation
+- `debuginfo-compositetype-import.ll` RUN `llvm-dis < %t.out.2.3.import.bc | FileCheck %s`: not an opt invocation
+- `debuginfo-compositetype-import.ll` RUN `llvm-lto -import-full-type-definitions -thinlto-action=import %t2.bc -thinlto-index=%t.index.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=FULL`: not an opt invocation
+- `debuginfo-compositetype-import.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.out -save-temps -import-full-type-definitions -r %t2.bc,main,plx -r %t2.bc,foo,l -r %t1.bc,foo,pl`: not an opt invocation
+- `debuginfo-compositetype-import.ll` RUN `llvm-dis < %t.out.2.3.import.bc | FileCheck %s --check-prefix=FULL`: not an opt invocation
+- `debuginfo-cu-import.ll` RUN `opt -module-summary %p/Inputs/debuginfo-cu-import.ll -o %t2.bc`: uses lit substitution %p/Inputs/debuginfo-cu-import.ll
+- `debuginfo-cu-import.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `debuginfo-cu-import.ll` RUN `llvm-lto -thinlto-action=import %t2.bc -thinlto-index=%t.index.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `devirt-after-icp.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt-after-icp.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t.o,_Z3bazP1A,px -r=%t.o,_ZN1A3fooEv, -r=%t.o,_ZN1A3barEv, -r=%t.o,_ZN1B3fooEv, -r=%t.o,_ZN1B3barEv, -r=%t.o,_ZTV1A, -r=%t.o,_ZTV1B, -r=%t.o,_ZN1A3fooEv, -r=%t.o,_ZN1A3barEv, -r=%t.o,_ZN1B3fooEv, -r=%t.o,_ZN1B3barEv, -r=%t.o,_ZTV1A,px -r=%t.o,_ZTV1B,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt-after-icp.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt.ll` RUN `llvm-modextract -b -n=0 %t.o -o %t.o.0`: not an opt invocation
+- `devirt.ll` RUN `llvm-dis -o - %t.o.0 | FileCheck %s --check-prefix=ENABLESPLITFLAG --implicit-check-not=vTableFuncs --implicit-check-not=typeidCompatibleVTable`: not an opt invocation
+- `devirt.ll` RUN `llvm-modextract -b -n=1 %t.o -o %t.o.1`: not an opt invocation
+- `devirt.ll` RUN `llvm-dis -o - %t.o.1 | FileCheck %s --check-prefix=ENABLESPLITFLAG --implicit-check-not=vTableFuncs --implicit-check-not=typeidCompatibleVTable`: not an opt invocation
+- `devirt.ll` RUN `opt -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt.ll` RUN `llvm-dis -o - %t2.o | FileCheck %s --check-prefix=NOENABLESPLITFLAG`: not an opt invocation
+- `devirt.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t2.o,test,px -r=%t2.o,test_rv,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px -r=%t2.o,_ZTV1B_RV,px -r=%t2.o,_ZTV1C_RV,px -r=%t2.o,_ZTV1D_RV,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-skip=_ZN1A1nEi -o %t3 -r=%t2.o,test,px -r=%t2.o,test_rv,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px -r=%t2.o,_ZTV1B_RV,px -r=%t2.o,_ZTV1C_RV,px -r=%t2.o,_ZTV1D_RV,px 2>&1 | FileCheck %s --check-prefix=SKIP`: not an opt invocation
+- `devirt.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t.o,test,px -r=%t.o,test_rv,px -r=%t.o,_ZN1A1nEi,p -r=%t.o,_ZN1B1fEi,p -r=%t.o,_ZN1C1fEi,p -r=%t.o,_ZN1D1mEi,p -r=%t.o,_ZTV1B, -r=%t.o,_ZTV1C, -r=%t.o,_ZTV1D, -r=%t.o,_ZTV1B_RV, -r=%t.o,_ZTV1C_RV, -r=%t.o,_ZTV1D_RV, -r=%t.o,_ZN1A1nEi, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZN1C1fEi, -r=%t.o,_ZN1D1mEi, -r=%t.o,_ZTV1B,px -r=%t.o,_ZTV1C,px -r=%t.o,_ZTV1D,px -r=%t.o,_ZTV1B_RV,px -r=%t.o,_ZTV1C_RV,px -r=%t.o,_ZTV1D_RV,px 2>&1 | FileCheck %s --check-prefix=REMARK --dump-input=fail`: not an opt invocation
+- `devirt.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt2.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t1.o %s`: writes to a file
+- `devirt2.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t2.o %p/Inputs/devirt2.ll`: writes to a file
+- `devirt2.ll` RUN `llvm-modextract -b -n=0 %t2.o -o %t2.o.0`: not an opt invocation
+- `devirt2.ll` RUN `llvm-dis -o - %t2.o.0 | FileCheck %s --check-prefix=ENABLESPLITFLAG --implicit-check-not=vTableFuncs --implicit-check-not=typeidCompatibleVTable`: not an opt invocation
+- `devirt2.ll` RUN `llvm-modextract -b -n=1 %t2.o -o %t2.o.1`: not an opt invocation
+- `devirt2.ll` RUN `llvm-dis -o - %t2.o.1 | FileCheck %s --check-prefix=ENABLESPLITFLAG --implicit-check-not=vTableFuncs --implicit-check-not=typeidCompatibleVTable`: not an opt invocation
+- `devirt2.ll` RUN `opt -bitcode-mdindex-threshold=0 -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt2.ll` RUN `opt -bitcode-mdindex-threshold=0 -thinlto-bc -o %t4.o %p/Inputs/devirt2.ll`: writes to a file
+- `devirt2.ll` RUN `llvm-dis -o - %t4.o | FileCheck %s --check-prefix=NOENABLESPLITFLAG`: not an opt invocation
+- `devirt2.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,test,px -r=%t3.o,_ZTV1B, -r=%t3.o,_ZTV1C, -r=%t3.o,_ZTV1D, -r=%t3.o,_ZN1D1mEi, -r=%t3.o,test2, -r=%t4.o,_ZN1B1fEi,p -r=%t4.o,_ZN1C1fEi,p -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,test2,px -r=%t4.o,_ZTV1B,px -r=%t4.o,_ZTV1C,px -r=%t4.o,_ZTV1D,px -r=%t4.o,_ZTV1E,px 2>&1 | FileCheck %s --check-prefix=REMARK --check-prefix=PRINT`: not an opt invocation
+- `devirt2.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt2.ll` RUN `llvm-dis %t5.2.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR2`: not an opt invocation
+- `devirt2.ll` RUN `llvm-nm %t5.1 | FileCheck %s --check-prefix=NM-INDEX1`: not an opt invocation
+- `devirt2.ll` RUN `llvm-nm %t5.2 | FileCheck %s --check-prefix=NM-INDEX2`: not an opt invocation
+- `devirt2.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -whole-program-visibility -thinlto-distributed-indexes -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,test,px -r=%t3.o,_ZTV1B, -r=%t3.o,_ZTV1C, -r=%t3.o,_ZTV1D, -r=%t3.o,_ZN1D1mEi, -r=%t3.o,test2, -r=%t4.o,_ZN1B1fEi,p -r=%t4.o,_ZN1C1fEi,p -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,test2,px -r=%t4.o,_ZTV1B,px -r=%t4.o,_ZTV1C,px -r=%t4.o,_ZTV1D,px -r=%t4.o,_ZTV1E,px 2>&1 | FileCheck %s --check-prefix=PRINT`: not an opt invocation
+- `devirt2.ll` RUN `llvm-lto2 run %t1.o %t2.o -save-temps -pass-remarks=. -whole-program-visibility -o %t5 -r=%t1.o,test,px -r=%t1.o,_ZTV1B, -r=%t1.o,_ZTV1C, -r=%t1.o,_ZTV1D, -r=%t1.o,_ZTV1D, -r=%t1.o,_ZN1D1mEi, -r=%t1.o,_ZN1D1mEi, -r=%t1.o,test2, -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZN1E1mEi,p -r=%t2.o,_ZTV1B, -r=%t2.o,_ZTV1C, -r=%t2.o,_ZTV1D, -r=%t2.o,_ZTV1E, -r=%t2.o,test2,px -r=%t2.o,_ZN1A1nEi, -r=%t2.o,_ZN1B1fEi, -r=%t2.o,_ZN1C1fEi, -r=%t2.o,_ZN1D1mEi, -r=%t2.o,_ZN1E1mEi, -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px -r=%t2.o,_ZTV1E,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt2.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt2.ll` RUN `llvm-dis %t5.2.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR2`: not an opt invocation
+- `devirt2.ll` RUN `llvm-nm %t5.1 | FileCheck %s --check-prefix=NM-HYBRID1`: not an opt invocation
+- `devirt2.ll` RUN `llvm-nm %t5.2 | FileCheck %s --check-prefix=NM-HYBRID2`: not an opt invocation
+- `devirt_after_filtering_unreachable.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %s -o %t-main.bc`: writes to a file
+- `devirt_after_filtering_unreachable.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %p/Inputs/devirt_after_filtering_unreachable_lib.ll -o %t-foo.bc`: uses lit substitution %p/Inputs/devirt_after_filtering_unreachable_lib.ll
+- `devirt_after_filtering_unreachable.ll` RUN `llvm-modextract -b -n=0 %t-foo.bc -o %t-foo.bc.0`: not an opt invocation
+- `devirt_after_filtering_unreachable.ll` RUN `llvm-dis -o - %t-foo.bc.0 | FileCheck %s --check-prefix=UNREACHABLEFLAG`: not an opt invocation
+- `devirt_after_filtering_unreachable.ll` RUN `llvm-lto2 run -save-temps %t-main.bc %t-foo.bc -pass-remarks=. -o %t -whole-program-visibility -r=%t-foo.bc,_Z3fooP4Base,pl -r=%t-foo.bc,_ZN7DerivedD0Ev,pl -r=%t-foo.bc,_ZN4BaseD0Ev,pl -r=%t-foo.bc,_ZTV7Derived,l -r=%t-foo.bc,_ZTV4Base,l -r=%t-foo.bc,_ZN7DerivedD0Ev, -r=%t-foo.bc,_ZN4BaseD0Ev, -r=%t-foo.bc,_ZTV7Derived,pl -r=%t-foo.bc,_ZTV4Base,pl -r=%t-main.bc,main,plx -r=%t-main.bc,_Znwm,pl -r=%t-main.bc,_Z3fooP4Base, -r=%t-main.bc,_ZTV7Derived, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_after_filtering_unreachable.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_after_filtering_unreachable.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_after_filtering_unreachable_lib.ll`: writes to a file
+- `devirt_after_filtering_unreachable.ll` RUN `llvm-dis -o - %t4.o | FileCheck %s --check-prefix=UNREACHABLEFLAG`: not an opt invocation
+- `devirt_after_filtering_unreachable.ll` RUN `llvm-lto2 run %t4.o %t3.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t5 -r=%t4.o,_Z3fooP4Base,pl -r=%t4.o,_ZN7DerivedD0Ev,pl -r=%t4.o,_ZN4BaseD0Ev,pl -r=%t4.o,_ZTV7Derived,pl -r=%t4.o,_ZTV4Base,pl -r=%t3.o,main,plx -r=%t3.o,_Znwm, -r=%t3.o,_Z3fooP4Base, -r=%t3.o,_ZTV7Derived,  2>&1 | FileCheck %s --check-prefix=THINREMARK`: not an opt invocation
+- `devirt_alias.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_alias.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_alias.ll`: writes to a file
+- `devirt_alias.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,test,px -r=%t3.o,_ZTV1D, -r=%t3.o,_ZN1D1mEi, -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,_ZTV1D,px -r=%t4.o,some_name,px 2>&1 | FileCheck %s --check-prefix=REMARK --check-prefix=PRINT`: not an opt invocation
+- `devirt_alias.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_available_externally.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_available_externally.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_available_externally.ll`: writes to a file
+- `devirt_available_externally.ll` RUN `llvm-dis -o - %t3.o | FileCheck %s --check-prefix=AVAILEXTERNAL`: not an opt invocation
+- `devirt_available_externally.ll` RUN `llvm-dis -o - %t4.o | FileCheck %s --check-prefix=EXTERNAL`: not an opt invocation
+- `devirt_available_externally.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,test,px -r=%t3.o,_ZTV1D, -r=%t3.o,_ZN1D1mEi, -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK --check-prefix=PRINT`: not an opt invocation
+- `devirt_available_externally.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_available_externally.ll` RUN `llvm-nm %t5.1 | FileCheck %s --check-prefix=NM-INDEX1`: not an opt invocation
+- `devirt_available_externally.ll` RUN `llvm-nm %t5.2 | FileCheck %s --check-prefix=NM-INDEX2`: not an opt invocation
+- `devirt_check.ll` RUN `opt -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt_check.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -wholeprogramdevirt-check=trap -o %t3 -r=%t2.o,test,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZTV1B,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_check.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK --check-prefix=TRAP`: not an opt invocation
+- `devirt_check.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -wholeprogramdevirt-check=fallback -o %t3 -r=%t2.o,test,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZTV1B,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_check.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK --check-prefix=FALLBACK`: not an opt invocation
+- `devirt_external_comdat_same_guid.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_external_comdat_same_guid.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_external_comdat_same_guid.ll`: writes to a file
+- `devirt_external_comdat_same_guid.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,use_B,px -r=%t3.o,test,px -r=%t3.o,_ZTV1B,px -r=%t3.o,_ZN1B1fEi,px -r=%t3.o,_ZN1B1nEi,px -r=%t4.o,_ZTV1B,x -r=%t4.o,_ZN1B1fEi,x -r=%t4.o,_ZN1A1nEi,x -r=%t4.o,test2,px 2>&1 | FileCheck %s --check-prefix=REMARK --check-prefix=PRINT`: not an opt invocation
+- `devirt_external_comdat_same_guid.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_external_comdat_same_guid.ll` RUN `llvm-dis %t5.2.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR2`: not an opt invocation
+- `devirt_function_alias.ll` RUN `opt -passes=assign-guid -thinlto-bc -o %t1.o %s`: writes to a file
+- `devirt_function_alias.ll` RUN `llvm-dis -o - %t1.o | FileCheck %s --check-prefix SUMMARY`: not an opt invocation
+- `devirt_function_alias.ll` RUN `llvm-lto2 run %t1.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t2 -r=%t1.o,test,px -r=%t1.o,_ZTV1D,px -r=%t1.o,_ZN1D1mEi,px -r=%t1.o,_ZN1D1mEiAlias,px -r=%t1.o,_ZTV1B,px -r=%t1.o,_ZN1B1mEi,px 2>&1 | FileCheck %s --implicit-check-not {{[Dd]}}evirtualized --allow-empty`: not an opt invocation
+- `devirt_function_alias.ll` RUN `llvm-dis %t2.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_function_alias.ll` RUN `opt -passes=assign-guid -thinlto-bc -thinlto-split-lto-unit -o %t3.o %s`: writes to a file
+- `devirt_function_alias.ll` RUN `llvm-lto2 run %t3.o -save-temps -pass-remarks=. -whole-program-visibility -o %t4 -r=%t3.o,test,px -r=%t3.o,_ZTV1D, -r=%t3.o,_ZTV1D,px -r=%t3.o,_ZN1D1mEi,px -r=%t3.o,_ZN1D1mEiAlias,px -r=%t3.o,_ZN1D1mEiAlias, -r=%t3.o,_ZTV1B, -r=%t3.o,_ZTV1B,px -r=%t3.o,_ZN1B1mEi,px -r=%t3.o,_ZN1B1mEi, 2>&1 | FileCheck %s --implicit-check-not {{[Dd]}}evirtualized --allow-empty`: not an opt invocation
+- `devirt_function_alias.ll` RUN `llvm-dis %t4.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_function_alias.ll` RUN `opt -passes=assign-guid -o %t5.o %s`: writes to a file
+- `devirt_function_alias.ll` RUN `llvm-lto2 run %t5.o -save-temps -pass-remarks=. -whole-program-visibility -o %t6 -r=%t5.o,test,px -r=%t5.o,_ZTV1D,px -r=%t5.o,_ZN1D1mEi,px -r=%t5.o,_ZN1D1mEiAlias,px -r=%t5.o,_ZTV1B,px -r=%t5.o,_ZN1B1mEi,px 2>&1 | FileCheck %s --implicit-check-not {{[Dd]}}evirtualized --allow-empty`: not an opt invocation
+- `devirt_function_alias.ll` RUN `llvm-dis %t6.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `opt -passes=assign-guid -thinlto-bc -o %t1.o %s`: writes to a file
+- `devirt_function_alias2.ll` RUN `llvm-dis -o - %t1.o | FileCheck %s --check-prefix SUMMARY`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `llvm-lto2 run %t1.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t2 -r=%t1.o,test,px -r=%t1.o,_ZTV1D,px -r=%t1.o,_ZN1D1mEi,px -r=%t1.o,_ZN1D1mEiAlias,px 2>&1 | FileCheck %s --check-prefix=REMARK --check-prefix=PRINT`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `llvm-dis %t2.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `opt -passes=assign-guid -thinlto-bc -thinlto-split-lto-unit -o %t3.o %s`: writes to a file
+- `devirt_function_alias2.ll` RUN `llvm-lto2 run %t3.o -save-temps -pass-remarks=. -whole-program-visibility -o %t4 -r=%t3.o,test,px -r=%t3.o,_ZTV1D, -r=%t3.o,_ZTV1D,px -r=%t3.o,_ZN1D1mEi,px -r=%t3.o,_ZN1D1mEiAlias,px -r=%t3.o,_ZN1D1mEiAlias, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `llvm-dis %t4.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `opt -passes=assign-guid -o %t5.o %s`: writes to a file
+- `devirt_function_alias2.ll` RUN `llvm-lto2 run %t5.o -save-temps -pass-remarks=. -whole-program-visibility -o %t6 -r=%t5.o,test,px -r=%t5.o,_ZTV1D,px -r=%t5.o,_ZN1D1mEi,px -r=%t5.o,_ZN1D1mEiAlias,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_function_alias2.ll` RUN `llvm-dis %t6.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_local_same_guid.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_local_same_guid.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_local_same_guid.ll`: writes to a file
+- `devirt_local_same_guid.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -pass-remarks=. -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,use_B,px -r=%t3.o,test,px -r=%t4.o,test2,px`: not an opt invocation
+- `devirt_local_same_guid.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_local_same_guid.ll` RUN `llvm-dis %t5.2.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR2`: not an opt invocation
+- `devirt_multiple_type_test.ll` RUN `llvm-lto2 run -o %t.out %t.o -pass-remarks=wholeprogramdevirt -r %t.o,_ZN1A3fooEv,px -r %t.o,_ZN1B3fooEv,px -r %t.o,_Z6callerP1B,px -r %t.o,_ZTV1A,px -r %t.o,_ZTV1B,px -save-temps 2>&1 | FileCheck %s`: not an opt invocation
+- `devirt_multiple_type_test.ll` RUN `llvm-dis %t.out.1.4.opt.bc -o - | FileCheck %s --check-prefix=IR`: not an opt invocation
+- `devirt_prevailing.ll` RUN `rm -rf %t && mkdir %t && cd %t`: not an opt invocation
+- `devirt_prevailing.ll` RUN `opt -thinlto-bc -o summary.o %s`: writes to a file
+- `devirt_prevailing.ll` RUN `llvm-lto2 run summary.o -save-temps -pass-remarks=. -thinlto-threads=1 -o tmp --whole-program-visibility-enabled-in-lto=true --validate-all-vtables-have-type-infos=true --all-vtables-have-type-infos=true -r=summary.o,_ZN4Base8dispatchEv,px -r=summary.o,_ZN8DerivedN5printEv,px -r=summary.o,_ZTV8DerivedN,p -r=summary.o,_ZTI8DerivedN,p -r=summary.o,_ZTS8DerivedN,p -r=summary.o,_ZTI7Derived,p 2>&1 | FileCheck --allow-empty %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_prevailing.ll` RUN `llvm-lto2  run summary.o -save-temps -pass-remarks=. -thinlto-threads=1 -o tmp --whole-program-visibility-enabled-in-lto=true --validate-all-vtables-have-type-infos=true --all-vtables-have-type-infos=true -r=summary.o,_ZN4Base8dispatchEv,px -r=summary.o,_ZN8DerivedN5printEv,px -r=summary.o,_ZTV8DerivedN,p -r=summary.o,_ZTI8DerivedN,p -r=summary.o,_ZTS8DerivedN,p -r=summary.o,_ZTI7Derived, 2>&1 | FileCheck %s --allow-empty --implicit-check-not='single-impl: devirtualized a call to'`: not an opt invocation
+- `devirt_prevailing.ll` RUN `opt  --thinlto-bc --thinlto-split-lto-unit -o hybrid.o %s`: writes to a file
+- `devirt_prevailing.ll` RUN `llvm-lto2 run hybrid.o -save-temps -pass-remarks=. -thinlto-threads=1 -o hybrid-tmp --whole-program-visibility-enabled-in-lto=true --validate-all-vtables-have-type-infos=true --all-vtables-have-type-infos=true -r=hybrid.o,_ZN4Base8dispatchEv,px -r=hybrid.o,_ZN8DerivedN5printEv,px -r=hybrid.o,_ZTV8DerivedN, -r=hybrid.o,_ZTI8DerivedN, -r=hybrid.o,_ZTS8DerivedN,p -r=hybrid.o,_ZTI7Derived,p -r=hybrid.o,_ZN8DerivedN5printEv, -r=hybrid.o,_ZTV8DerivedN,p -r=hybrid.o,_ZTI8DerivedN,p 2>&1 | FileCheck --allow-empty %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_prevailing.ll` RUN `llvm-lto2 run hybrid.o -save-temps -pass-remarks=. -thinlto-threads=1 -o hybrid-tmp --whole-program-visibility-enabled-in-lto=true --validate-all-vtables-have-type-infos=true --all-vtables-have-type-infos=true -r=hybrid.o,_ZN4Base8dispatchEv,px -r=hybrid.o,_ZN8DerivedN5printEv,px -r=hybrid.o,_ZTV8DerivedN, -r=hybrid.o,_ZTI8DerivedN, -r=hybrid.o,_ZTS8DerivedN,p -r=hybrid.o,_ZTI7Derived, -r=hybrid.o,_ZN8DerivedN5printEv, -r=hybrid.o,_ZTV8DerivedN,p -r=hybrid.o,_ZTI8DerivedN,p 2>&1 | FileCheck --allow-empty %s --implicit-check-not='single-impl: devirtualized a call to'`: not an opt invocation
+- `devirt_prevailing.ll` RUN `opt  -module-summary -o regular.o %s`: writes to a file
+- `devirt_prevailing.ll` RUN `llvm-lto2 run regular.o -save-temps -pass-remarks=. -thinlto-threads=1 -o regular-temp --whole-program-visibility-enabled-in-lto=true --validate-all-vtables-have-type-infos=true --all-vtables-have-type-infos=true -r=regular.o,_ZN4Base8dispatchEv,px -r=regular.o,_ZN8DerivedN5printEv,px -r=regular.o,_ZTS8DerivedN,p -r=regular.o,_ZTI7Derived,p -r=regular.o,_ZTV8DerivedN,p -r=regular.o,_ZTI8DerivedN,p 2>&1 | FileCheck --allow-empty %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_prevailing.ll` RUN `llvm-lto2 run regular.o -save-temps -pass-remarks=. -thinlto-threads=1 -o regular-temp --whole-program-visibility-enabled-in-lto=true --validate-all-vtables-have-type-infos=true --all-vtables-have-type-infos=true -r=regular.o,_ZN4Base8dispatchEv,px -r=regular.o,_ZN8DerivedN5printEv,px -r=regular.o,_ZTS8DerivedN,p -r=regular.o,_ZTI7Derived, -r=regular.o,_ZTV8DerivedN,p -r=regular.o,_ZTI8DerivedN,p 2>&1 | FileCheck --allow-empty %s --implicit-check-not='single-impl: devirtualized a call to'`: not an opt invocation
+- `devirt_promote.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_promote.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_promote.ll`: writes to a file
+- `devirt_promote.ll` RUN `llvm-lto2 run %t3.o %t4.o -save-temps -pass-remarks=. -whole-program-visibility -wholeprogramdevirt-print-index-based -o %t5 -r=%t3.o,test,px -r=%t4.o,_ZN1B1fEi,p -r=%t4.o,test2,px -r=%t4.o,_ZTV1B,px 2>&1 | FileCheck %s --check-prefix=REMARK --check-prefix=PRINT`: not an opt invocation
+- `devirt_promote.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_promote.ll` RUN `llvm-dis %t5.2.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR2`: not an opt invocation
+- `devirt_promote.ll` RUN `llvm-nm %t5.1 | FileCheck %s --check-prefix=NM-INDEX1`: not an opt invocation
+- `devirt_promote.ll` RUN `llvm-nm %t5.2 | FileCheck %s --check-prefix=NM-INDEX2`: not an opt invocation
+- `devirt_promote_legacy.ll` RUN `opt -thinlto-bc -o %t3.o %s`: writes to a file
+- `devirt_promote_legacy.ll` RUN `opt -thinlto-bc -o %t4.o %p/Inputs/devirt_promote.ll`: writes to a file
+- `devirt_promote_legacy.ll` RUN `llvm-lto -thinlto-action=run %t3.o %t4.o --thinlto-save-temps=%t5. -whole-program-visibility --pass-remarks=. --exported-symbol=test --exported-symbol=test2 --exported-symbol=_ZTV1B 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_promote_legacy.ll` RUN `llvm-dis %t5.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR1`: not an opt invocation
+- `devirt_promote_legacy.ll` RUN `llvm-dis %t5.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR2`: not an opt invocation
+- `devirt_pure_virtual_base.ll` RUN `opt -passes=assign-guid --thinlto-bc -o %t1a.o %s`: writes to a file
+- `devirt_pure_virtual_base.ll` RUN `llvm-lto2 run %t1a.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3a -r=%t1a.o,_start,plx -r=%t1a.o,_ZTV1A,p -r=%t1a.o,_ZTV1B,p -r=%t1a.o,_ZN1A1fEi,p -r=%t1a.o,_ZN1A1nEi,p -r=%t1a.o,_ZN1B1fEi,p -r=%t1a.o,__cxa_pure_virtual, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_pure_virtual_base.ll` RUN `llvm-dis %t3a.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_pure_virtual_base.ll` RUN `opt -passes=assign-guid --thinlto-bc --thinlto-split-lto-unit -o %t1b.o %s`: writes to a file
+- `devirt_pure_virtual_base.ll` RUN `llvm-lto2 run %t1b.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3b -r=%t1b.o,_start,plx -r=%t1b.o,_ZTV1A, -r=%t1b.o,_ZTV1B, -r=%t1b.o,__cxa_pure_virtual, -r=%t1b.o,_ZN1A1fEi,p -r=%t1b.o,_ZN1A1nEi,p -r=%t1b.o,_ZN1B1fEi,p -r=%t1b.o,_ZTV1A,p -r=%t1b.o,_ZTV1B,p -r=%t1b.o,_ZN1A1nEi, -r=%t1b.o,_ZN1B1fEi, -r=%t1b.o,__cxa_pure_virtual, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_pure_virtual_base.ll` RUN `llvm-dis %t3b.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_pure_virtual_base.ll` RUN `opt -passes=assign-guid -o %t1c.o %s`: writes to a file
+- `devirt_pure_virtual_base.ll` RUN `llvm-lto2 run %t1c.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3c -r=%t1c.o,_start,plx -r=%t1c.o,_ZTV1A,p -r=%t1c.o,_ZTV1B,p -r=%t1c.o,_ZN1A1fEi,p -r=%t1c.o,_ZN1A1nEi,p -r=%t1c.o,_ZN1B1fEi,p -r=%t1c.o,__cxa_pure_virtual, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_pure_virtual_base.ll` RUN `llvm-dis %t3c.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_single_hybrid.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %s -o %t-main.bc`: writes to a file
+- `devirt_single_hybrid.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %p/Inputs/devirt_single_hybrid_bar.ll -o %t-bar.bc`: uses lit substitution %p/Inputs/devirt_single_hybrid_bar.ll
+- `devirt_single_hybrid.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %p/Inputs/devirt_single_hybrid_foo.ll -o %t-foo.bc`: uses lit substitution %p/Inputs/devirt_single_hybrid_foo.ll
+- `devirt_single_hybrid.ll` RUN `llvm-lto2 run -save-temps %t-main.bc %t-foo.bc %t-bar.bc -pass-remarks=. -o %t -whole-program-visibility -r=%t-foo.bc,_Z3fooP1A,pl -r=%t-main.bc,main,plx -r=%t-main.bc,_Z3barv,l -r=%t-bar.bc,_Z3barv,pl -r=%t-bar.bc,_Z3fooP1A, -r=%t-bar.bc,_ZNK1A1fEv,pl -r=%t-bar.bc,_ZTV1A,l -r=%t-bar.bc,_ZTVN10__cxxabiv117__class_type_infoE, -r=%t-bar.bc,_ZTS1A,pl -r=%t-bar.bc,_ZTI1A,pl -r=%t-bar.bc,_ZNK1A1fEv, -r=%t-bar.bc,_ZTV1A,pl -r=%t-bar.bc,_ZTI1A, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_single_hybrid.ll` RUN `llvm-dis %t.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `devirt_single_hybrid.ll` RUN `llvm-dis %t.1.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN`: not an opt invocation
+- `devirt_single_hybrid.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit %p/Inputs/devirt_single_hybrid_foo_tcl.ll -o %t-foo.bc`: uses lit substitution %p/Inputs/devirt_single_hybrid_foo_tcl.ll
+- `devirt_single_hybrid.ll` RUN `llvm-lto2 run -save-temps %t-main.bc %t-foo.bc %t-bar.bc -pass-remarks=. -o %t -whole-program-visibility -r=%t-foo.bc,_Z3fooP1A,pl -r=%t-main.bc,main,plx -r=%t-main.bc,_Z3barv,l -r=%t-bar.bc,_Z3barv,pl -r=%t-bar.bc,_Z3fooP1A, -r=%t-bar.bc,_ZNK1A1fEv,pl -r=%t-bar.bc,_ZTV1A,l -r=%t-bar.bc,_ZTVN10__cxxabiv117__class_type_infoE, -r=%t-bar.bc,_ZTS1A,pl -r=%t-bar.bc,_ZTI1A,pl -r=%t-bar.bc,_ZNK1A1fEv, -r=%t-bar.bc,_ZTV1A,pl -r=%t-bar.bc,_ZTI1A, 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_single_hybrid.ll` RUN `llvm-dis %t.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `devirt_single_hybrid.ll` RUN `llvm-dis %t.1.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN`: not an opt invocation
+- `devirt_vcall_vis_hidden.ll` RUN `opt -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt_vcall_vis_hidden.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -o %t3 -r=%t2.o,test,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_hidden.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_hidden.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt_vcall_vis_hidden.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -o %t3 -r=%t.o,test,px -r=%t.o,_ZN1A1nEi,p -r=%t.o,_ZN1B1fEi,p -r=%t.o,_ZN1C1fEi,p -r=%t.o,_ZN1D1mEi,p -r=%t.o,_ZTV1B, -r=%t.o,_ZTV1C, -r=%t.o,_ZTV1D, -r=%t.o,_ZN1A1nEi, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZN1C1fEi, -r=%t.o,_ZN1D1mEi, -r=%t.o,_ZTV1B,px -r=%t.o,_ZTV1C,px -r=%t.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK --dump-input=fail`: not an opt invocation
+- `devirt_vcall_vis_hidden.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_hidden.ll` RUN `opt -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_hidden.ll` RUN `llvm-lto2 run %t4.o -save-temps -pass-remarks=. -whole-program-visibility -o %t5 -r=%t4.o,test,px -r=%t4.o,_ZN1A1nEi,p -r=%t4.o,_ZN1B1fEi,p -r=%t4.o,_ZN1C1fEi,p -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,_ZTV1B,px -r=%t4.o,_ZTV1C,px -r=%t4.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_hidden.ll` RUN `llvm-dis %t5.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `opt -passes=assign-guid -thinlto-bc -o %t2.o %s`: writes to a file
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t2.o,test,px -r=%t2.o,test_public,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `opt -passes=assign-guid -thinlto-bc -thinlto-split-lto-unit -o %t.o %s`: writes to a file
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -whole-program-visibility -o %t3 -r=%t.o,test,px -r=%t.o,test_public,px -r=%t.o,_ZN1A1nEi,p -r=%t.o,_ZN1B1fEi,p -r=%t.o,_ZN1C1fEi,p -r=%t.o,_ZN1D1mEi,p -r=%t.o,_ZTV1B, -r=%t.o,_ZTV1C, -r=%t.o,_ZTV1D, -r=%t.o,_ZN1A1nEi, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZN1C1fEi, -r=%t.o,_ZN1D1mEi, -r=%t.o,_ZTV1B,px -r=%t.o,_ZTV1C,px -r=%t.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK --dump-input=fail`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `opt -passes=assign-guid -o %t4.o %s`: writes to a file
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t4.o -save-temps -pass-remarks=. -whole-program-visibility -o %t5 -r=%t4.o,test,px -r=%t4.o,test_public,px -r=%t4.o,_ZN1A1nEi,p -r=%t4.o,_ZN1B1fEi,p -r=%t4.o,_ZN1C1fEi,p -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,_ZTV1B,px -r=%t4.o,_ZTV1C,px -r=%t4.o,_ZTV1D,px 2>&1 | FileCheck %s --check-prefix=REMARK`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t5.0.0.preopt.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t5.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -o %t3 -r=%t2.o,test,px -r=%t2.o,test_public,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px 2>&1 | FileCheck %s --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -o %t3 -r=%t.o,test,px -r=%t.o,test_public,px -r=%t.o,_ZN1A1nEi,p -r=%t.o,_ZN1B1fEi,p -r=%t.o,_ZN1C1fEi,p -r=%t.o,_ZN1D1mEi,p -r=%t.o,_ZTV1B, -r=%t.o,_ZTV1C, -r=%t.o,_ZTV1D, -r=%t.o,_ZN1A1nEi, -r=%t.o,_ZN1B1fEi, -r=%t.o,_ZN1C1fEi, -r=%t.o,_ZN1D1mEi, -r=%t.o,_ZTV1B,px -r=%t.o,_ZTV1C,px -r=%t.o,_ZTV1D,px 2>&1 | FileCheck %s --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t4.o -save-temps -pass-remarks=. -o %t5 -r=%t4.o,test,px -r=%t4.o,test_public,px -r=%t4.o,_ZN1A1nEi,p -r=%t4.o,_ZN1B1fEi,p -r=%t4.o,_ZN1C1fEi,p -r=%t4.o,_ZN1D1mEi,p -r=%t4.o,_ZTV1B,px -r=%t4.o,_ZTV1C,px -r=%t4.o,_ZTV1D,px 2>&1 | FileCheck %s --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t5.0.0.preopt.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t5.0.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -whole-program-visibility -disable-whole-program-visibility -o %t3 -r=%t2.o,test,px -r=%t2.o,test_public,px -r=%t2.o,_ZN1A1nEi,p -r=%t2.o,_ZN1B1fEi,p -r=%t2.o,_ZN1C1fEi,p -r=%t2.o,_ZN1D1mEi,p -r=%t2.o,_ZTV1B,px -r=%t2.o,_ZTV1C,px -r=%t2.o,_ZTV1D,px 2>&1 | FileCheck %s --implicit-check-not single-impl --allow-empty`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=CHECK-TT`: not an opt invocation
+- `devirt_vcall_vis_public.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-NODEVIRT-IR`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `opt -module-summary %p/Inputs/diagnostic-handler-remarks.ll -o %t2.bc`: uses lit substitution %p/Inputs/diagnostic-handler-remarks.ll
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -thinlto-action=run -lto-pass-remarks-output=%t.yaml -lto-pass-remarks-with-hotness -exported-symbol _func2 -exported-symbol _main %t1.bc %t2.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `cat %t.yaml.thin.0.yaml | FileCheck %s -check-prefixes=YAML1,YAML1-NO-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `cat %t.yaml.thin.1.yaml | FileCheck %s -check-prefixes=YAML2,YAML2-NO-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `llvm-lto -thinlto-action=run -lto-pass-remarks-output=%t.yaml -annotate-inline-phase -lto-pass-remarks-with-hotness -exported-symbol _func2 -exported-symbol _main %t1.bc %t2.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `cat %t.yaml.thin.0.yaml | FileCheck %s -check-prefixes=YAML1,YAML1-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks-with-hotness.ll` RUN `cat %t.yaml.thin.1.yaml | FileCheck %s -check-prefixes=YAML2,YAML2-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `opt -module-summary %p/Inputs/diagnostic-handler-remarks.ll -o %t2.bc`: uses lit substitution %p/Inputs/diagnostic-handler-remarks.ll
+- `diagnostic-handler-remarks.ll` RUN `rm -f %t.yaml.thin.0.yaml %t.yaml.thin.1.yaml`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -thinlto-action=run -lto-pass-remarks-output=%t.yaml -lto-pass-remarks-filter=inline -lto-pass-remarks-format=yaml -exported-symbol _func2 -exported-symbol _main %t1.bc %t2.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `cat %t.yaml.thin.0.yaml | FileCheck %s -check-prefixes=YAML1,YAML1-NO-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `cat %t.yaml.thin.1.yaml | FileCheck %s -check-prefixes=YAML2,YAML2-NO-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `rm -f %t.yaml.thin.0.yaml %t.yaml.thin.1.yaml`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -thinlto-action=run -annotate-inline-phase -lto-pass-remarks-output=%t.yaml -lto-pass-remarks-filter=inline -lto-pass-remarks-format=yaml -exported-symbol _func2 -exported-symbol _main %t1.bc %t2.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `cat %t.yaml.thin.0.yaml | FileCheck %s -check-prefixes=YAML1,YAML1-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `cat %t.yaml.thin.1.yaml | FileCheck %s -check-prefixes=YAML2,YAML2-ANNOTATE`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `rm -f %t.bitstream.thin.0.bitstream %t.bitstream.thin.1.bitstream`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-lto -thinlto-action=run -lto-pass-remarks-output=%t.bitstream -lto-pass-remarks-filter=inline -lto-pass-remarks-format=bitstream -exported-symbol _func2 -exported-symbol _main %t1.bc %t2.bc 2>&1 | FileCheck %s -allow-empty`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-bcanalyzer %t.bitstream.thin.0.bitstream`: not an opt invocation
+- `diagnostic-handler-remarks.ll` RUN `llvm-bcanalyzer %t.bitstream.thin.1.bitstream`: not an opt invocation
+- `dicompositetype-unique-alias.ll` RUN `opt -module-summary -o %t2.bc %S/Inputs/dicompositetype-unique-alias.ll`: uses lit substitution %S/Inputs/dicompositetype-unique-alias.ll
+- `dicompositetype-unique-alias.ll` RUN `llvm-lto --thinlto-action=run %t1.bc %t2.bc -thinlto-save-temps=%t3.`: not an opt invocation
+- `dicompositetype-unique-alias.ll` RUN `llvm-dis %t3.0.3.imported.bc -o - | FileCheck %s`: not an opt invocation
+- `dicompositetype-unique-alias.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t --save-temps -r %t1.bc,_ZN1CD2Ev,pl -r %t1.bc,_ZN4CFVSD1Ev,l -r %t1.bc,_ZN4CFVSD2Ev,l -r %t1.bc,_Z3Getv,l -r %t2.bc,_ZN4CFVSD1Ev,pl -r %t2.bc,_ZN4CFVSD2Ev,pl -r %t2.bc,_Z3Getv,l`: not an opt invocation
+- `dicompositetype-unique-alias.ll` RUN `llvm-dis %t.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `dicompositetype-unique.ll` RUN `opt -module-summary -o %t2.bc %S/Inputs/dicompositetype-unique.ll`: uses lit substitution %S/Inputs/dicompositetype-unique.ll
+- `dicompositetype-unique.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t --save-temps -r %t1.bc,_foo,lx -r %t1.bc,_main,plx -r %t2.bc,_foo,plx`: not an opt invocation
+- `dicompositetype-unique.ll` RUN `llvm-dis %t.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `dicompositetype-unique2.ll` RUN `opt -module-summary -o %t2.bc %S/Inputs/dicompositetype-unique2.ll`: uses lit substitution %S/Inputs/dicompositetype-unique2.ll
+- `dicompositetype-unique2.ll` RUN `llvm-lto --thinlto-action=run %t1.bc %t2.bc -thinlto-save-temps=%t3.`: not an opt invocation
+- `dicompositetype-unique2.ll` RUN `llvm-dis %t3.0.3.imported.bc -o - | FileCheck %s`: not an opt invocation
+- `dicompositetype-unique2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t --save-temps -r %t1.bc,_ZN1CD2Ev,pl -r %t1.bc,_ZN4CFVSD2Ev,l -r %t1.bc,_Z3Getv,l -r %t2.bc,_ZN4CFVSD2Ev,pl -r %t2.bc,_Z3Getv,l`: not an opt invocation
+- `dicompositetype-unique2.ll` RUN `llvm-dis %t.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `distributed_import.ll` RUN `opt -thinlto-bc %s -thin-link-bitcode-file=%t1.thinlink.bc -o %t1.bc`: writes to a file
+- `distributed_import.ll` RUN `opt -thinlto-bc %p/Inputs/distributed_import.ll -thin-link-bitcode-file=%t2.thinlink.bc -o %t2.bc`: uses lit substitution %p/Inputs/distributed_import.ll
+- `distributed_import.ll` RUN `llvm-bcanalyzer -dump %t1.thinlink.bc | FileCheck --check-prefix=THINLINKBITCODE %s`: not an opt invocation
+- `distributed_import.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -thinlto-distributed-indexes -r=%t1.bc,g, -r=%t1.bc,analias, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2.bc,analias,px -r=%t2.bc,aliasee,px`: not an opt invocation
+- `distributed_import.ll` RUN `opt -passes=function-import -import-all-index -enable-import-metadata -summary-file %t1.bc.thinlto.bc %t1.bc -o %t1.out`: uses lit substitution %t1.bc.thinlto.bc
+- `distributed_import.ll` RUN `opt -passes=function-import -import-all-index -summary-file %t2.bc.thinlto.bc %t2.bc -o %t2.out`: uses lit substitution %t2.bc.thinlto.bc
+- `distributed_import.ll` RUN `llvm-dis -o - %t1.out | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `distributed_import.ll` RUN `llvm-dis -o - %t2.out | FileCheck %s --check-prefix=EXPORT`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t1.bc.thinlto.bc %t1.bc.thinlto.bc.orig`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t2.bc.thinlto.bc %t2.bc.thinlto.bc.orig`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t1.bc %t1.bc.sv`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t1.thinlink.bc %t1.bc`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t2.bc %t2.bc.sv`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t2.thinlink.bc %t2.bc`: not an opt invocation
+- `distributed_import.ll` RUN `rm -f %t1.bc.thinlto.bc %t2.bc.thinlto.bc`: not an opt invocation
+- `distributed_import.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -thinlto-distributed-indexes -r=%t1.bc,g, -r=%t1.bc,analias, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2.bc,analias,px -r=%t2.bc,aliasee,px`: not an opt invocation
+- `distributed_import.ll` RUN `diff %t1.bc.thinlto.bc.orig %t1.bc.thinlto.bc`: not an opt invocation
+- `distributed_import.ll` RUN `diff %t2.bc.thinlto.bc.orig %t2.bc.thinlto.bc`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t1.bc.sv %t1.bc`: not an opt invocation
+- `distributed_import.ll` RUN `cp %t2.bc.sv %t2.bc`: not an opt invocation
+- `distributed_import.ll` RUN `opt -passes=function-import -import-all-index -enable-import-metadata -summary-file %t1.bc.thinlto.bc %t1.bc -o %t1.out`: uses lit substitution %t1.bc.thinlto.bc
+- `distributed_import.ll` RUN `opt -passes=function-import -import-all-index -summary-file %t2.bc.thinlto.bc %t2.bc -o %t2.out`: uses lit substitution %t2.bc.thinlto.bc
+- `distributed_import.ll` RUN `llvm-dis -o - %t1.out | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `distributed_import.ll` RUN `llvm-dis -o - %t2.out | FileCheck %s --check-prefix=EXPORT`: not an opt invocation
+- `distributed_indexes.ll` RUN `opt -module-summary %p/Inputs/distributed_indexes.ll -o %t2.bc`: uses lit substitution %p/Inputs/distributed_indexes.ll
+- `distributed_indexes.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `distributed_indexes.ll` RUN `llvm-lto -thinlto-action=distributedindexes -thinlto-index %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `distributed_indexes.ll` RUN `llvm-bcanalyzer -dump %t1.bc.thinlto.bc | FileCheck %s --check-prefix=BACKEND1`: not an opt invocation
+- `distributed_indexes.ll` RUN `llvm-bcanalyzer -dump %t2.bc.thinlto.bc | FileCheck %s --check-prefix=BACKEND2`: not an opt invocation
+- `distributed_indexes.ll` RUN `llvm-dis %t1.bc.thinlto.bc -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `distributed_indexes.ll` RUN `opt -passes=function-import -import-all-index -summary-file=%t1.bc.thinlto.bc %t1.bc -S -o - 2>&1 | FileCheck %s --check-prefix=IR`: uses lit substitution %t1.bc
+- `ditemplatevalueparameter-remap.ll` RUN `opt -module-summary -o %t2.bc %S/Inputs/ditemplatevalueparameter-remap.ll`: uses lit substitution %S/Inputs/ditemplatevalueparameter-remap.ll
+- `ditemplatevalueparameter-remap.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t3 -save-temps -r=%t1.bc,_Z5func1v,p -r=%t1.bc,_Z3bazv,px -r=%t1.bc,_Z8thinlto1v,x -r=%t1.bc,_Z3barv,px -r=%t2.bc,_Z8thinlto1v,px`: not an opt invocation
+- `ditemplatevalueparameter-remap.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s`: not an opt invocation
+- `dontcall.ll`: uses split-file
+- `dot-dumper-full-lto.ll` RUN `opt -module-summary %p/Inputs/dot-dumper.ll -o %t2.bc`: uses lit substitution %p/Inputs/dot-dumper.ll
+- `dot-dumper-full-lto.ll` RUN `llvm-lto2 run -save-temps %t1.bc %t2.bc -o %t3 -r=%t1.bc,main,px -r=%t1.bc,A, -r=%t2.bc,foo,p -r=%t2.bc,bar,p -r=%t2.bc,A,p -r=%t2.bc,B,p`: not an opt invocation
+- `dot-dumper-full-lto.ll` RUN `cat %t3.index.dot | FileCheck %s`: not an opt invocation
+- `dot-dumper.ll` RUN `opt -module-summary %p/Inputs/dot-dumper.ll -o %t2.bc -module-summary-dot-file=%t2.dot`: uses lit substitution %p/Inputs/dot-dumper.ll
+- `dot-dumper.ll` RUN `llvm-lto2 run -save-temps %t1.bc %t2.bc -o %t3 -r=%t1.bc,main,px -r=%t1.bc,main_alias,p -r=%t1.bc,foo, -r=%t1.bc,A, -r=%t2.bc,foo,p -r=%t2.bc,bar,p -r=%t2.bc,A,p -r=%t2.bc,B,p`: not an opt invocation
+- `dot-dumper.ll` RUN `cat %t1.dot | FileCheck --check-prefix=PERMODULE %s`: not an opt invocation
+- `dot-dumper.ll` RUN `cat %t3.index.dot | FileCheck --check-prefix=COMBINED %s`: not an opt invocation
+- `dot-dumper2.ll` RUN `opt -module-summary %p/Inputs/dot-dumper2.ll -o %t2.bc`: uses lit substitution %p/Inputs/dot-dumper2.ll
+- `dot-dumper2.ll` RUN `llvm-lto2 run -save-temps %t1.bc %t2.bc -o %t3 -r=%t1.bc,main,px -r=%t1.bc,A, -r=%t2.bc,A,p`: not an opt invocation
+- `dot-dumper2.ll` RUN `cat %t3.index.dot | FileCheck --check-prefix=COMBINED %s`: not an opt invocation
+- `drop-debug-info.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t.bc %p/Inputs/drop-debug-info.bc`: not an opt invocation
+- `drop-debug-info.ll` RUN `llvm-link %t.bc -summary-index=%t.index.bc -import=globalfunc:%p/Inputs/drop-debug-info.bc | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `dsolocal_dllimport.ll` RUN `opt -module-summary %S/Inputs/dsolocal_dllimport.ll -o %t2.bc`: uses lit substitution %S/Inputs/dsolocal_dllimport.ll
+- `dsolocal_dllimport.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t -r=%t1.bc,bar,px -r=%t1.bc,__imp_foo, -r=%t2.bc,foo -save-temps`: not an opt invocation
+- `dsolocal_dllimport.ll` RUN `llvm-dis < %t.1.3.import.bc | FileCheck %s`: not an opt invocation
+- `dtlto-cache.ll`: uses split-file
+- `dtlto.ll`: uses split-file
+- `imports.ll`: uses split-file
+- `json.ll`: uses split-file
+- `summary.ll`: uses split-file
+- `timetrace.ll`: uses split-file
+- `triple.ll`: uses split-file
+- `emit-inprocess-files.ll` RUN `rm -f %t1.bc.thinlto.bc %t2.bc.thinlto.bc %t.out.1 %t.out.2 %t1.bc.imports %t2.bc.imports`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `opt -thinlto-bc %s -thin-link-bitcode-file=%t1.thinlink.bc -o %t1.bc`: writes to a file
+- `emit-inprocess-files.ll` RUN `opt -thinlto-bc %p/Inputs/distributed_import.ll -thin-link-bitcode-file=%t2.thinlink.bc -o %t2.bc`: uses lit substitution %p/Inputs/distributed_import.ll
+- `emit-inprocess-files.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -thinlto-distributed-indexes -thinlto-emit-imports -r=%t1.bc,g, -r=%t1.bc,analias, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2.bc,analias,px -r=%t2.bc,aliasee,px`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `mv %t1.bc.thinlto.bc %t1.bc.thinlto.bc.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `mv %t2.bc.thinlto.bc %t2.bc.thinlto.bc.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `mv %t1.bc.imports %t1.bc.imports.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `mv %t2.bc.imports %t2.bc.imports.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -thinlto-emit-indexes -r=%t1.bc,g, -r=%t1.bc,analias, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2.bc,analias,px -r=%t2.bc,aliasee,px -o=%t.out`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `ls %t.out.1`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `ls %t.out.2`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `not ls %t1.bc.imports`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `not ls %t2.bc.imports`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `diff %t1.bc.thinlto.bc %t1.bc.thinlto.bc.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `diff %t2.bc.thinlto.bc %t2.bc.thinlto.bc.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `rm -f %t1.bc.thinlto.bc %t2.bc.thinlto.bc %t.out.1 %t.out.2`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -thinlto-emit-indexes -thinlto-emit-imports -r=%t1.bc,g, -r=%t1.bc,analias, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2.bc,analias,px -r=%t2.bc,aliasee,px -o=%t.out`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `ls %t.out.1`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `ls %t.out.2`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `diff %t1.bc.thinlto.bc %t1.bc.thinlto.bc.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `diff %t2.bc.thinlto.bc %t2.bc.thinlto.bc.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `diff %t1.bc.imports %t1.bc.imports.orig`: not an opt invocation
+- `emit-inprocess-files.ll` RUN `diff %t2.bc.imports %t2.bc.imports.orig`: not an opt invocation
+- `emit_imports.ll` RUN `opt -module-summary %p/Inputs/emit_imports.ll -o %t2.bc`: uses lit substitution %p/Inputs/emit_imports.ll
+- `emit_imports.ll` RUN `opt -module-summary %p/Inputs/emit_imports2.ll -o %t2b.bc`: uses lit substitution %p/Inputs/emit_imports2.ll
+- `emit_imports.ll` RUN `opt -module-summary %p/Inputs/empty.ll -o %t3.bc`: uses lit substitution %p/Inputs/empty.ll
+- `emit_imports.ll` RUN `rm -f %t3.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc %t2b.bc %t3.bc`: not an opt invocation
+- `emit_imports.ll` RUN `llvm-lto -thinlto-action=emitimports -thinlto-index %t.index.bc %t1.bc %t2.bc %t2b.bc %t3.bc`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t1.bc.imports | count 2`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t1.bc.imports | FileCheck %s --check-prefix=IMPORTS1`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t2.bc.imports | count 0`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t3.bc.imports | count 0`: not an opt invocation
+- `emit_imports.ll` RUN `rm -f %t1.thinlto.bc %t1.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `rm -f %t2.thinlto.bc %t2.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `rm -f %t3.bc.thinlto.bc %t3.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `llvm-lto2 run %t1.bc %t2.bc %t2b.bc %t3.bc -o %t.o -save-temps -thinlto-distributed-indexes -r=%t1.bc,g, -r=%t1.bc,h, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2b.bc,h,px`: not an opt invocation
+- `emit_imports.ll` RUN `not ls %t1.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `not ls %t2.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `not ls %t3.bc.imports`: not an opt invocation
+- `emit_imports.ll` RUN `llvm-lto2 run %t1.bc %t2.bc %t2b.bc %t3.bc -o %t.o -save-temps -thinlto-distributed-indexes -thinlto-emit-imports -r=%t1.bc,g, -r=%t1.bc,h, -r=%t1.bc,f,px -r=%t2.bc,g,px -r=%t2b.bc,h,px`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t1.bc.imports | count 2`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t1.bc.imports | FileCheck %s --check-prefix=IMPORTS1`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t2.bc.imports | count 0`: not an opt invocation
+- `emit_imports.ll` RUN `cat %t3.bc.imports | count 0`: not an opt invocation
+- `emit_imports.ll` RUN `ls %t3.bc.thinlto.bc`: not an opt invocation
+- `empty-module.ll` RUN `rm -f %t2.*`: not an opt invocation
+- `empty-module.ll` RUN `llvm-lto2 run %t.bc -r %t.bc,foo,pl -o %t2 -thinlto-distributed-indexes -save-temps`: not an opt invocation
+- `empty-module.ll` RUN `test ! -e %t2.0`: not an opt invocation
+- `empty-module.ll` RUN `ls %t2.0.*.bc | count 2`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `opt -module-hash -module-summary %p/Inputs/empty_module_with_cache.ll -o %t2.bc`: uses lit substitution %p/Inputs/empty_module_with_cache.ll
+- `empty_module_with_cache.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `llvm-lto -thinlto-action=run %t2.bc  %t.bc -exported-symbol=main -thinlto-cache-dir %t.cache`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `ls %t.cache/llvmcache.timestamp`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `ls %t.cache | count 3`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `rm -Rf %t.cache`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `llvm-lto2 run -o %t.o %t2.bc  %t.bc -cache-dir %t.cache -r=%t2.bc,_main,plx`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `ls %t.cache | count 2`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `opt -module-summary %p/Inputs/empty_module_with_cache.ll -o %t2.bc`: uses lit substitution %p/Inputs/empty_module_with_cache.ll
+- `empty_module_with_cache.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `llvm-lto -thinlto-action=run %t2.bc  %t.bc -exported-symbol=main -thinlto-cache-dir %t.cache`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `ls %t.cache/llvmcache.timestamp`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `ls %t.cache | count 1`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `rm -Rf %t.cache`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `llvm-lto2 run -o %t.o %t2.bc  %t.bc -cache-dir %t.cache -r=%t2.bc,_main,plx`: not an opt invocation
+- `empty_module_with_cache.ll` RUN `not ls %t.cache`: not an opt invocation
+- `export.ll` RUN `opt -module-summary %p/Inputs/export.ll -o %t2.bc`: uses lit substitution %p/Inputs/export.ll
+- `export.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t1.bc %t2.bc`: not an opt invocation
+- `export.ll` RUN `llvm-lto -thinlto-action=promote %t1.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `export2.ll` RUN `opt -module-summary %p/Inputs/export2.ll -o %t2.bc`: uses lit substitution %p/Inputs/export2.ll
+- `export2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t3 -thinlto-distributed-indexes -r=%t1.bc,callstaticfunc,px -r=%t2.bc,main,px -r=%t2.bc,callstaticfunc,`: not an opt invocation
+- `export2.ll` RUN `llvm-dis %t1.bc.thinlto.bc -o - | FileCheck %s`: not an opt invocation
+- `funcattrs-prop-exported-internal.ll`: uses split-file
+- `funcattrs-prop-maythrow.ll`: uses split-file
+- `funcattrs-prop-undefined.ll`: uses split-file
+- `funcattrs-prop-unknown.ll` RUN `opt -thinlto-bc %s -thin-link-bitcode-file=%t1.thinlink.bc -o %t1.bc`: writes to a file
+- `funcattrs-prop-unknown.ll` RUN `llvm-lto2 run -disable-thinlto-funcattrs=0 %t1.bc -o %t.o -save-temps -r %t1.bc,indirect,px -r %t1.bc,inlineasm,px -r %t1.bc,selectcallee,px -r %t1.bc,f, -r %t1.bc,g, -r %t1.bc,global,`: not an opt invocation
+- `funcattrs-prop-unknown.ll` RUN `llvm-dis -o - %t.o.1.3.import.bc | FileCheck %s`: not an opt invocation
+- `funcattrs-prop-weak.ll`: uses split-file
+- `funcattrs-prop.ll`: uses split-file
+- `funcimport-debug.ll`: REQUIRES asserts
+- `funcimport-stats.ll`: REQUIRES asserts
+- `funcimport-tbaa.ll` RUN `opt -module-summary %p/Inputs/funcimport-tbaa.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport-tbaa.ll
+- `funcimport-tbaa.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `funcimport-tbaa.ll` RUN `llvm-lto -thinlto-action=import %t2.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORTGLOB1`: not an opt invocation
+- `funcimport-tbaa.ll`: llvm opt rejects the file
+- `funcimport.ll` RUN `opt -module-summary %p/Inputs/funcimport.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport.ll
+- `funcimport.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `funcimport.ll` RUN `llvm-lto -thinlto-index-stats %t3.bc | FileCheck %s -check-prefix=STATS`: not an opt invocation
+- `funcimport.ll` RUN `llvm-lto -thinlto-action=promote %t.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=EXPORTSTATIC`: not an opt invocation
+- `funcimport.ll` RUN `llvm-lto -thinlto-action=import %t2.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORTGLOB1`: not an opt invocation
+- `funcimport.ll` RUN `llvm-lto -thinlto-action=optimize %t2.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=OPTIMIZED`: not an opt invocation
+- `funcimport.ll` RUN `llvm-lto -thinlto-action=codegen %t2.bc -o - | llvm-nm -o - | FileCheck %s --check-prefix=CODEGEN`: not an opt invocation
+- `funcimport.ll` RUN `llvm-lto -thinlto-action=run %t2.bc  %t.bc  -exported-symbol=_main`: not an opt invocation
+- `funcimport.ll` RUN `llvm-nm -o - < %t.bc.thinlto.o | FileCheck %s --check-prefix=ALL`: not an opt invocation
+- `funcimport.ll` RUN `llvm-nm -o - < %t2.bc.thinlto.o | FileCheck %s --check-prefix=ALL2`: not an opt invocation
+- `funcimport2.ll` RUN `opt -module-summary %p/Inputs/funcimport2.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport2.ll
+- `funcimport2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,_foo,plx -r=%t2.bc,_main,plx -r=%t2.bc,_foo,l -print-import-failures 2>&1 | FileCheck %s --check-prefix=NOFAILURES`: not an opt invocation
+- `funcimport2.ll` RUN `llvm-dis %t.o.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `funcimport2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,_foo,plx -r=%t2.bc,_main,plx -r=%t2.bc,_foo,l -import-instr-limit=0 -print-import-failures 2>&1 | FileCheck %s --check-prefix=FAILURES`: not an opt invocation
+- `funcimport2.ll` RUN `llvm-dis %t.o.2.3.import.bc -o - | FileCheck %s --check-prefix=NOIMPORT`: not an opt invocation
+- `funcimport2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -O0 -r=%t1.bc,_foo,plx -r=%t2.bc,_main,plx -r=%t2.bc,_foo,l`: not an opt invocation
+- `funcimport2.ll` RUN `llvm-dis %t.o.2.3.import.bc -o - | FileCheck %s --check-prefix=NOIMPORT`: not an opt invocation
+- `funcimport_alwaysinline.ll` RUN `opt -module-summary %p/Inputs/funcimport_alwaysinline.ll -o %t2.bc`: uses lit substitution %p/Inputs/funcimport_alwaysinline.ll
+- `funcimport_alwaysinline.ll` RUN `llvm-lto2 run -disable-thinlto-funcattrs=0 %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,foo,plx -r=%t2.bc,main,plx -r=%t2.bc,foo,l -import-instr-limit=0`: not an opt invocation
+- `funcimport_alwaysinline.ll` RUN `llvm-dis %t.o.2.3.import.bc -o - | FileCheck %s --check-prefix=CHECK1`: not an opt invocation
+- `funcimport_alwaysinline.ll` RUN `llvm-dis %t.o.index.bc -o - | FileCheck %s --check-prefix=CHECK2`: not an opt invocation
+- `globals-import-blockaddr.ll` RUN `opt -module-summary %p/Inputs/globals-import-blockaddr.ll -o %t2.bc`: uses lit substitution %p/Inputs/globals-import-blockaddr.ll
+- `globals-import-blockaddr.ll` RUN `llvm-lto2 run -save-temps %t1.bc -r=%t1.bc,foo,l -r=%t1.bc,bar,l -r=%t1.bc,main,pl %t2.bc -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -o %t3`: not an opt invocation
+- `globals-import-blockaddr.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `globals-import-const-fold.ll` RUN `opt -module-summary %p/Inputs/globals-import-cf-baz.ll -o %t2.bc`: uses lit substitution %p/Inputs/globals-import-cf-baz.ll
+- `globals-import-const-fold.ll` RUN `llvm-lto -thinlto-action=thinlink %t1.bc %t2.bc -o %t3.index.bc`: not an opt invocation
+- `globals-import-const-fold.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main %t1.bc -thinlto-index=%t3.index.bc`: not an opt invocation
+- `globals-import-const-fold.ll` RUN `llvm-dis %t1.bc.thinlto.imported.bc -o - | FileCheck --check-prefix=IMPORT %s`: not an opt invocation
+- `globals-import-const-fold.ll` RUN `llvm-lto -thinlto-action=optimize %t1.bc.thinlto.imported.bc -o %t1.bc.thinlto.opt.bc`: not an opt invocation
+- `globals-import-const-fold.ll` RUN `llvm-dis %t1.bc.thinlto.opt.bc -o - | FileCheck --check-prefix=OPTIMIZE %s`: not an opt invocation
+- `globals-import.ll` RUN `opt -module-summary %p/Inputs/globals-import.ll -o %t2.bc`: uses lit substitution %p/Inputs/globals-import.ll
+- `globals-import.ll` RUN `opt -module-summary %p/Inputs/globals-import.ll -o %t2b.bc`: uses lit substitution %p/Inputs/globals-import.ll
+- `globals-import.ll` RUN `llvm-lto -thinlto-action=thinlink %t1.bc %t2.bc %t2b.bc -o %t3.index.bc`: not an opt invocation
+- `globals-import.ll` RUN `llvm-lto -thinlto-action=import %t1.bc -thinlto-index=%t3.index.bc`: not an opt invocation
+- `globals-import.ll` RUN `llvm-dis %t1.bc.thinlto.imported.bc -o - | FileCheck --check-prefix=IMPORT %s`: not an opt invocation
+- `globals-import.ll` RUN `llvm-lto -thinlto-action=promote %t2.bc -thinlto-index=%t3.index.bc`: not an opt invocation
+- `globals-import.ll` RUN `llvm-lto -thinlto-action=promote %t2b.bc -thinlto-index=%t3.index.bc`: not an opt invocation
+- `globals-import.ll` RUN `llvm-dis %t2.bc.thinlto.promoted.bc -o - | FileCheck --check-prefix=PROMOTE1 %s`: not an opt invocation
+- `globals-import.ll` RUN `llvm-dis %t2b.bc.thinlto.promoted.bc -o - | FileCheck --check-prefix=PROMOTE2 %s`: not an opt invocation
+- `guid_collision.ll` RUN `opt -module-summary %p/Inputs/guid_collision.ll -o %t2.bc`: uses lit substitution %p/Inputs/guid_collision.ll
+- `guid_collision.ll` RUN `llvm-lto2 run %t.bc %t2.bc -o %t.out -save-temps -r=%t.bc,H,px -r=%t.bc,G, -r=%t2.bc,G,px`: not an opt invocation
+- `guid_collision.ll` RUN `llvm-dis -o - %t.out.1.3.import.bc | FileCheck %s`: not an opt invocation
+- `guid_collision.ll` RUN `llvm-lto2 run %t.bc %t2.bc -o %t.out -thinlto-distributed-indexes -r=%t.bc,H,px -r=%t.bc,G, -r=%t2.bc,G,px`: not an opt invocation
+- `guid_collision.ll` RUN `opt -passes=function-import -import-all-index -summary-file %t.bc.thinlto.bc %t.bc -o %t.out`: uses lit substitution %t.bc.thinlto.bc
+- `guid_collision.ll` RUN `llvm-dis -o - %t.out | FileCheck %s`: not an opt invocation
+- `hidden-escaped-symbols-alt.ll`: uses split-file
+- `hidden-escaped-symbols.ll`: uses split-file
+- `ifunc-import.ll`: uses split-file
+- `ifunc_splitlto.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit -o %t %s`: writes to a file
+- `ifunc_splitlto.ll` RUN `llvm-modextract -b -n 0 -o - %t | llvm-dis | FileCheck --check-prefix=M0 %s`: not an opt invocation
+- `ifunc_splitlto.ll` RUN `llvm-modextract -b -n 1 -o - %t | llvm-dis | FileCheck --check-prefix=M1 %s`: not an opt invocation
+- `import-constant.ll` RUN `opt -thinlto-bc %s -o %t1.bc`: writes to a file
+- `import-constant.ll` RUN `opt -thinlto-bc %p/Inputs/import-constant.ll -o %t2.bc`: uses lit substitution %p/Inputs/import-constant.ll
+- `import-constant.ll` RUN `llvm-lto2 run -save-temps %t1.bc %t2.bc -o %t-out -import-constants-with-refs -r=%t1.bc,main,plx -r=%t1.bc,_Z6getObjv,l -r=%t2.bc,_Z6getObjv,pl -r=%t2.bc,val,pl -r=%t2.bc,outer,pl`: not an opt invocation
+- `import-constant.ll` RUN `llvm-dis %t-out.2.1.promote.bc -o - | FileCheck %s --check-prefix=PROMOTE`: not an opt invocation
+- `import-constant.ll` RUN `llvm-dis %t-out.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `import-constant.ll` RUN `llvm-dis %t-out.1.4.opt.bc -o - | FileCheck %s --check-prefix=OPT`: not an opt invocation
+- `import-constant.ll` RUN `llvm-lto2 run -save-temps %t1.bc %t2.bc -o %t-out-norefs -import-constants-with-refs=false -r=%t1.bc,main,plx -r=%t1.bc,_Z6getObjv,l -r=%t2.bc,_Z6getObjv,pl -r=%t2.bc,val,pl -r=%t2.bc,outer,pl`: not an opt invocation
+- `import-constant.ll` RUN `llvm-dis %t-out-norefs.1.3.import.bc -o - | FileCheck %s --check-prefix=NOREFS`: not an opt invocation
+- `import-dsolocal.ll`: uses split-file
+- `import-metadata.ll` RUN `opt -thinlto-bc %s -o %t1.bc`: writes to a file
+- `import-metadata.ll` RUN `opt -thinlto-bc %p/Inputs/import-metadata.ll -o %t2.bc`: uses lit substitution %p/Inputs/import-metadata.ll
+- `import-metadata.ll` RUN `llvm-lto2 run -save-temps %t1.bc %t2.bc -o %t-out -r=%t1.bc,main,plx -r=%t1.bc,foo,l -r=%t2.bc,foo,pl`: not an opt invocation
+- `import-metadata.ll` RUN `llvm-dis %t-out.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `import-ro-constant.ll` RUN `opt -thinlto-bc %s -o %t-main`: writes to a file
+- `import-ro-constant.ll` RUN `opt -thinlto-bc %p/Inputs/import-ro-constant-foo.ll -o %t-foo`: uses lit substitution %p/Inputs/import-ro-constant-foo.ll
+- `import-ro-constant.ll` RUN `opt -thinlto-bc %p/Inputs/import-ro-constant-bar.ll -o %t-bar`: uses lit substitution %p/Inputs/import-ro-constant-bar.ll
+- `import-ro-constant.ll` RUN `llvm-lto2 run -save-temps -o %t-out %t-main %t-foo %t-bar -r=%t-foo,foo,pl -r=%t-main,main,plx -r=%t-main,_Z3barv,l -r=%t-main,foo, -r=%t-bar,_Z3barv,pl -r=%t-bar,foo,`: not an opt invocation
+- `import-ro-constant.ll` RUN `llvm-dis %t-out.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `import-ro-constant.ll` RUN `llvm-dis %t-out.1.4.opt.bc -o - | FileCheck %s --check-prefix=OPT`: not an opt invocation
+- `import-symver.ll` RUN `opt -thinlto-bc %s -o %t1.bc`: writes to a file
+- `import-symver.ll` RUN `opt -thinlto-bc %p/Inputs/import-symver-foo.ll -o %t2.bc`: uses lit substitution %p/Inputs/import-symver-foo.ll
+- `import-symver.ll` RUN `llvm-lto -thinlto-action=thinlink %t1.bc %t2.bc -o %t3.index.bc`: not an opt invocation
+- `import-symver.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main %t1.bc -thinlto-index=%t3.index.bc`: not an opt invocation
+- `import-symver.ll` RUN `llvm-dis %t1.bc.thinlto.imported.bc -o - | FileCheck --check-prefix=IMPORT %s`: not an opt invocation
+- `import-symver.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main -import-instr-limit=0 %t1.bc -thinlto-index=%t3.index.bc`: not an opt invocation
+- `import-symver.ll` RUN `llvm-dis %t1.bc.thinlto.imported.bc -o - | FileCheck --check-prefix=NOIMPORT %s`: not an opt invocation
+- `import_callee_declaration.ll`: REQUIRES asserts
+- `import_opaque_type.ll` RUN `opt -module-summary %p/Inputs/import_opaque_type.ll -o %t2.bc`: uses lit substitution %p/Inputs/import_opaque_type.ll
+- `import_opaque_type.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `import_opaque_type.ll` RUN `llvm-lto -thinlto-action=import %t.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop-O0.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-define-g.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-define-g.ll
+- `index-const-prop-O0.ll` RUN `llvm-lto2 run -O0 -save-temps %t2.bc -r=%t2.bc,g,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,g, -o %t3`: not an opt invocation
+- `index-const-prop-O0.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-alias.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-alias.ll
+- `index-const-prop-alias.ll` RUN `llvm-lto2 run %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,ret_ptr,pl -r=%t1.bc,g.alias,l -r=%t1.bc,g,l %t2.bc -r=%t2.bc,g,pl -r=%t2.bc,g.alias,pl -save-temps -o %t3`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `llvm-dis %t3.1.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `llvm-lto2 run %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,ret_ptr,plx -r=%t1.bc,g.alias,l -r=%t1.bc,g,l %t2.bc -r=%t2.bc,g,pl -r=%t2.bc,g.alias,pl -save-temps -o %t4`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `llvm-dis %t4.1.3.import.bc -o - | FileCheck %s --check-prefix=PRESERVED`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `llvm-lto2 run %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,ret_ptr,pl -r=%t1.bc,g.alias,l -r=%t1.bc,g,l %t2.bc -r=%t2.bc,g,pl -r=%t2.bc,g.alias,plx -save-temps -o %t5`: not an opt invocation
+- `index-const-prop-alias.ll` RUN `llvm-dis %t5.1.3.import.bc -o - | FileCheck %s --check-prefix=PRESERVED`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `opt -module-summary -module-hash %p/Inputs/index-const-prop-cache-foo.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-cache-foo.ll
+- `index-const-prop-cache.ll` RUN `opt -module-summary -module-hash %p/Inputs/index-const-prop-cache-test1.ll -o %t3.bc`: uses lit substitution %p/Inputs/index-const-prop-cache-test1.ll
+- `index-const-prop-cache.ll` RUN `opt -module-summary -module-hash %p/Inputs/index-const-prop-cache-test2.ll -o %t4.bc`: uses lit substitution %p/Inputs/index-const-prop-cache-test2.ll
+- `index-const-prop-cache.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `llvm-lto -thinlto-action=run %t1.bc %t4.bc %t2.bc -exported-symbol=main -exported-symbol=test -thinlto-cache-dir=%t.cache`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `ls %t.cache/llvmcache-* | count 3`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `llvm-lto -thinlto-action=run %t1.bc %t3.bc %t2.bc -exported-symbol=main -exported-symbol=test -thinlto-cache-dir=%t.cache`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `ls %t.cache/llvmcache-* | count 6`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `llvm-lto2 run  %t1.bc %t4.bc %t2.bc -cache-dir=%t.cache -o %t5 -r=%t1.bc,main,plx -r=%t1.bc,foo,l -r=%t4.bc,test,plx -r=%t4.bc,foo,l -r=%t4.bc,bar,l -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -r=%t2.bc,rand,`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `ls %t.cache/llvmcache-* | count 3`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `llvm-lto2 run %t1.bc %t3.bc %t2.bc -cache-dir %t.cache -o %t6 -r=%t1.bc,main,plx -r=%t1.bc,foo,l -r=%t3.bc,test,plx -r=%t3.bc,foo,l -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -r=%t2.bc,rand,`: not an opt invocation
+- `index-const-prop-cache.ll` RUN `ls %t.cache/llvmcache-* | count 6`: not an opt invocation
+- `index-const-prop-comdat.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-comdat.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-comdat.ll
+- `index-const-prop-comdat.ll` RUN `llvm-lto2 run -save-temps %t2.bc -r=%t2.bc,g,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,g, -o %t3`: not an opt invocation
+- `index-const-prop-comdat.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop-dead.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-define-g.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-define-g.ll
+- `index-const-prop-dead.ll` RUN `llvm-lto2 run -save-temps %t2.bc -r=%t2.bc,g,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,foo,pl -r=%t1.bc,g, -o %t3`: not an opt invocation
+- `index-const-prop-dead.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop-full-lto.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-define-g.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-define-g.ll
+- `index-const-prop-full-lto.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-full-lto.ll -o %t3.bc`: uses lit substitution %p/Inputs/index-const-prop-full-lto.ll
+- `index-const-prop-full-lto.ll` RUN `llvm-lto2 run -save-temps %t2.bc -r=%t2.bc,g,pl %t1.bc -r=%t1.bc,foo,l -r=%t1.bc,main,plx -r=%t1.bc,g, %t3.bc -r=%t3.bc,foo,pl -r=%t3.bc,g, -o %t4`: not an opt invocation
+- `index-const-prop-full-lto.ll` RUN `llvm-dis %t4.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop-gvref-pie.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-gvref.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-gvref.ll
+- `index-const-prop-gvref-pie.ll` RUN `llvm-lto2 run -save-temps %t2.bc -r=%t2.bc,b,pl -r=%t2.bc,a,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,a, -r=%t1.bc,b, -o %t3`: not an opt invocation
+- `index-const-prop-gvref-pie.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s --check-prefix=DEST`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-gvref.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-gvref.ll
+- `index-const-prop-gvref.ll` RUN `llvm-lto2 run -relocation-model=static -save-temps %t2.bc -r=%t2.bc,b,pl -r=%t2.bc,a,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,a, -r=%t1.bc,b, -o %t3`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=SRC`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s --check-prefix=DEST`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-lto2 run -relocation-model=pic -save-temps %t2.bc -r=%t2.bc,b,pl -r=%t2.bc,a,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,a, -r=%t1.bc,b, -o %t4`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis %t4.1.3.import.bc -o - | FileCheck %s --check-prefix=SRC`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis %t4.2.3.import.bc -o - | FileCheck %s --check-prefix=DEST_DSO`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-lto -thinlto-action=run %t2.bc %t1.bc -relocation-model=static -thinlto-save-temps=%t5.`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis < %t5.0.3.imported.bc | FileCheck %s --check-prefix=OLDAPI_SRC`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis < %t5.1.3.imported.bc | FileCheck %s --check-prefix=OLDAPI_DST`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-lto -thinlto-action=run %t2.bc %t1.bc -relocation-model=pic -thinlto-save-temps=%t6.`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis < %t6.0.3.imported.bc | FileCheck %s --check-prefix=OLDAPI_SRC`: not an opt invocation
+- `index-const-prop-gvref.ll` RUN `llvm-dis < %t6.1.3.imported.bc | FileCheck %s --check-prefix=OLDAPI_DST_DSO`: not an opt invocation
+- `index-const-prop-ldst.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-define-g.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-define-g.ll
+- `index-const-prop-ldst.ll` RUN `llvm-lto2 run -save-temps %t2.bc -r=%t2.bc,g,pl %t1.bc -r=%t1.bc,main,plx -r=%t1.bc,g, -o %t3`: not an opt invocation
+- `index-const-prop-ldst.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop-linkage.ll` RUN `opt -module-summary %p/Inputs/index-const-prop-linkage.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop-linkage.ll
+- `index-const-prop-linkage.ll` RUN `llvm-lto2 run -save-temps %t2.bc -r=%t2.bc,foo,pl -r=%t2.bc,g1,pl -r=%t2.bc,g2,pl -r=%t2.bc,g3, %t1.bc -r=%t1.bc,foo, -r=%t1.bc,main,plx -r=%t1.bc,g2,  -o %t3`: not an opt invocation
+- `index-const-prop-linkage.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `index-const-prop.ll`: REQUIRES asserts
+- `index-const-prop2.ll` RUN `opt -module-summary %p/Inputs/index-const-prop.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop.ll
+- `index-const-prop2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -save-temps -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -r=%t2.bc,baz,pl -r=%t2.bc,rand, -r=%t2.bc,gBar,pl -r=%t1.bc,main,plx -r=%t1.bc,main2,pl -r=%t1.bc,foo, -r=%t1.bc,bar, -r=%t1.bc,baz, -r=%t1.bc,gBar, -o %t3`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-dis %t3.1.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -save-temps -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -r=%t2.bc,baz,pl -r=%t2.bc,rand, -r=%t2.bc,gBar,plx -r=%t1.bc,main,plx -r=%t1.bc,main2,pl -r=%t1.bc,foo, -r=%t1.bc,bar, -r=%t1.bc,baz, -r=%t1.bc,gBar, -o %t4`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-dis %t4.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT2`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -save-temps -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -r=%t2.bc,baz,pl -r=%t2.bc,rand, -r=%t2.bc,gBar,pl -r=%t1.bc,main,pl -r=%t1.bc,main2,plx -r=%t1.bc,foo, -r=%t1.bc,bar, -r=%t1.bc,baz, -r=%t1.bc,gBar, -o %t5`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-dis %t5.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT-WRITEONLY`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-dis %t5.1.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN2`: not an opt invocation
+- `index-const-prop2.ll` RUN `llvm-dis %t5.2.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN2-SRC`: not an opt invocation
+- `internalize.ll` RUN `opt -module-summary %p/Inputs/internalize.ll -o %t2.bc`: uses lit substitution %p/Inputs/internalize.ll
+- `internalize.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t2.bc %t1.bc`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto -thinlto-action=internalize -thinlto-index %t.index.bc %t1.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=REGULAR`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto -thinlto-action=internalize -thinlto-index %t.index.bc %t1.bc -o -  --exported-symbol=_foo | llvm-dis -o - | FileCheck %s --check-prefix=INTERNALIZE`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto -thinlto-action=internalize -thinlto-index %t.index.bc %t1.bc -enable-lto-internalization=false --exported-symbol=_foo`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t1.bc.thinlto.internalized.bc | FileCheck %s --check-prefix=INTERNALIZE-OPTION-DISABLE`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto2 run %t1.bc -o %t.o -save-temps -r=%t1.bc,_foo,pxl -r=%t1.bc,_bar,pl -r=%t1.bc,_linkonce_func,pl -r=%t1.bc,_weak_func_prevailing,pl -r=%t1.bc,_alias1,plx -r=%t1.bc,_weak_func_nonprevailing,l`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t.o.1.2.internalize.bc | FileCheck  %s --check-prefix=INTERNALIZE2`: not an opt invocation
+- `internalize.ll` RUN `llvm-lto2 run %t1.bc -o %t.o -save-temps -enable-lto-internalization=false -r=%t1.bc,_foo,pxl -r=%t1.bc,_bar,pl -r=%t1.bc,_linkonce_func,pl -r=%t1.bc,_weak_func_prevailing,pl -r=%t1.bc,_alias1,plx -r=%t1.bc,_weak_func_nonprevailing,l`: not an opt invocation
+- `internalize.ll` RUN `llvm-dis < %t.o.1.2.internalize.bc | FileCheck  %s --check-prefix=INTERNALIZE2-OPTION-DISABLE`: not an opt invocation
+- `lazyload_metadata.ll`: REQUIRES asserts
+- `linkonce_aliasee_ref_import.ll` RUN `opt -module-summary %p/Inputs/linkonce_aliasee_ref_import.ll -o %t2.bc`: uses lit substitution %p/Inputs/linkonce_aliasee_ref_import.ll
+- `linkonce_aliasee_ref_import.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=main -import-instr-limit=5 %t1.bc %t2.bc`: not an opt invocation
+- `linkonce_aliasee_ref_import.ll` RUN `llvm-nm -o - < %t1.bc.thinlto.o | FileCheck %s --check-prefix=NM1`: not an opt invocation
+- `linkonce_aliasee_ref_import.ll` RUN `llvm-nm -o - < %t2.bc.thinlto.o | FileCheck %s --check-prefix=NM2`: not an opt invocation
+- `linkonce_aliasee_ref_import.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,foo,pxl -r=%t1.bc,baz,pxl -r=%t1.bc,baz.clone,pxl -r=%t1.bc,bar,pl -r=%t2.bc,main,pxl -r=%t2.bc,foo,l -import-instr-limit=5`: not an opt invocation
+- `linkonce_aliasee_ref_import.ll` RUN `llvm-nm -o - < %t1.bc.thinlto.o | FileCheck %s --check-prefix=NM1`: not an opt invocation
+- `linkonce_aliasee_ref_import.ll` RUN `llvm-nm -o - < %t2.bc.thinlto.o | FileCheck %s --check-prefix=NM2`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `opt -module-summary %p/Inputs/linkonce_odr_unnamed_addr.ll -o %t2.bc`: uses lit substitution %p/Inputs/linkonce_odr_unnamed_addr.ll
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-lto -thinlto-action=promote %t.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-lto2 run -save-temps -o %t6.bc %t.bc %t2.bc -r=%t.bc,linkonceodrunnamedconst,p -r=%t.bc,linkonceodrunnamed,p -r=%t.bc,linkonceodrlocalunnamedconst,p -r=%t.bc,linkonceodrlocalunnamed,p -r=%t.bc,odrunnamed,p -r=%t2.bc,linkonceodrunnamedconst -r=%t2.bc,linkonceodrunnamed -r=%t2.bc,linkonceodrlocalunnamedconst -r=%t2.bc,linkonceodrlocalunnamed -r=%t2.bc,odrunnamed`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-dis %t6.bc.1.1.promote.bc -o - | FileCheck %s`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `opt %p/Inputs/linkonce_odr_unnamed_addr.ll -o %t4.bc`: uses lit substitution %p/Inputs/linkonce_odr_unnamed_addr.ll
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-lto2 run -save-temps -o %t6.bc %t.bc %t4.bc -r=%t.bc,linkonceodrunnamedconst,p -r=%t.bc,linkonceodrunnamed,p -r=%t.bc,linkonceodrlocalunnamedconst,p -r=%t.bc,linkonceodrlocalunnamed,p -r=%t.bc,odrunnamed,p -r=%t4.bc,linkonceodrunnamedconst -r=%t4.bc,linkonceodrunnamed -r=%t4.bc,linkonceodrlocalunnamedconst -r=%t4.bc,linkonceodrlocalunnamed -r=%t4.bc,odrunnamed`: not an opt invocation
+- `linkonce_odr_unnamed_addr.ll` RUN `llvm-dis %t6.bc.1.1.promote.bc -o - | FileCheck %s --check-prefix=NOSUMMARY`: not an opt invocation
+- `linkonce_resolution_comdat.ll` RUN `opt -module-summary %p/Inputs/linkonce_resolution_comdat.ll -o %t2.bc`: uses lit substitution %p/Inputs/linkonce_resolution_comdat.ll
+- `linkonce_resolution_comdat.ll` RUN `llvm-lto -thinlto-action=run -disable-thinlto-funcattrs=0 %t1.bc %t2.bc -exported-symbol=f -exported-symbol=g -exported-symbol=h -thinlto-save-temps=%t3.`: not an opt invocation
+- `linkonce_resolution_comdat.ll` RUN `llvm-dis %t3.0.3.imported.bc -o - | FileCheck %s --check-prefix=IMPORT1`: not an opt invocation
+- `linkonce_resolution_comdat.ll` RUN `llvm-dis %t3.1.3.imported.bc -o - | FileCheck %s --check-prefix=IMPORT2`: not an opt invocation
+- `linkonce_resolution_comdat.ll` RUN `llvm-nm %t1.bc.thinlto.o | FileCheck %s --check-prefix=NM1`: not an opt invocation
+- `linkonce_resolution_comdat.ll` RUN `llvm-nm %t2.bc.thinlto.o | FileCheck %s --check-prefix=NM2`: not an opt invocation
+- `llvm-stats-import.ll` RUN `opt -module-summary %p/Inputs/llvm-stats-import.ll -o %t2.bc`: uses lit substitution %p/Inputs/llvm-stats-import.ll
+- `llvm-stats-import.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `llvm-stats-import.ll` RUN `llvm-lto -thinlto-action=import %t1.bc -thinlto-index=%t.index.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=CHECK-MAIN`: not an opt invocation
+- `llvm-stats-import.ll` RUN `llvm-lto -thinlto-action=import %t2.bc -thinlto-index=%t.index.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=CHECK-FOO`: not an opt invocation
+- `llvm.used.ll` RUN `opt -module-summary %p/Inputs/llvm.used.ll -o %t2.bc`: uses lit substitution %p/Inputs/llvm.used.ll
+- `llvm.used.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `llvm.used.ll` RUN `llvm-lto -thinlto-action=import %t2.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `load-store-caching.ll` RUN `llvm-dis %t.bc -o - | FileCheck %s`: not an opt invocation
+- `local_name_conflict.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict1.ll -o %t2.bc`: uses lit substitution %p/Inputs/local_name_conflict1.ll
+- `local_name_conflict.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict2.ll -o %t3.bc`: uses lit substitution %p/Inputs/local_name_conflict2.ll
+- `local_name_conflict.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t4.bc %t.bc %t2.bc %t3.bc`: not an opt invocation
+- `local_name_conflict.ll` RUN `llvm-lto -thinlto-action=import %t.bc -thinlto-index=%t4.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `local_name_conflict.ll` RUN `llvm-lto -thinlto-action=promote %t2.bc -thinlto-index=%t4.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=NOEXPORTSTATIC`: not an opt invocation
+- `local_name_conflict.ll` RUN `llvm-lto -thinlto-action=promote %t3.bc -thinlto-index=%t4.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=EXPORTSTATIC`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict_var1.ll -o %t1.bc`: uses lit substitution %p/Inputs/local_name_conflict_var1.ll
+- `local_name_conflict_var.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict_var2.ll -o %t2.bc`: uses lit substitution %p/Inputs/local_name_conflict_var2.ll
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t4.bc %t.bc %t1.bc %t2.bc`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main %t.bc -thinlto-index=%t4.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict_var3.ll -o %t3.bc`: uses lit substitution %p/Inputs/local_name_conflict_var3.ll
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t5.bc %t.bc %t1.bc %t2.bc %t3.bc`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main %t.bc -thinlto-index=%t5.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORTNOREADONLY`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict_var3b.ll -o %t3b.bc`: uses lit substitution %p/Inputs/local_name_conflict_var3b.ll
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t5.bc %t.bc %t1.bc %t2.bc %t3b.bc`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main %t.bc -thinlto-index=%t5.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORTNOREADONLY`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `opt -module-summary -module-hash %p/Inputs/local_name_conflict_var3.ll -o %t3.bc`: uses lit substitution %p/Inputs/local_name_conflict_var3.ll
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t5.bc %t.bc %t3.bc %t1.bc %t2.bc`: not an opt invocation
+- `local_name_conflict_var.ll` RUN `llvm-lto -thinlto-action=import -exported-symbol=main %t.bc -thinlto-index=%t5.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=NOIMPORT`: not an opt invocation
+- `lower_type_test_phi.ll`: uses split-file
+- `mangled_symbol.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc`: not an opt invocation
+- `mangled_symbol.ll` RUN `llvm-lto -thinlto-action=internalize -thinlto-index %t.index.bc %t1.bc -o - --exported-symbol=_exported | llvm-dis -o - | FileCheck %s --check-prefix=INTERNALIZED`: not an opt invocation
+- `mangled_symbol.ll` RUN `llvm-lto -thinlto-action=internalize -thinlto-index %t.index.bc %t1.bc -o - --exported-symbol=_exported --exported-symbol=_extern_not_mangled --exported-symbol=_extern_mangled | llvm-dis -o - | FileCheck %s --check-prefix=EXPORTED`: not an opt invocation
+- `memprof-aliased-location1.ll`: REQUIRES asserts
+- `memprof-aliased-location2.ll`: REQUIRES asserts
+- `memprof-basic.ll`: REQUIRES asserts
+- `memprof-distrib-alias.ll` RUN `opt -thinlto-bc %s >%t.o`: uses lit substitution >%t.o
+- `memprof-distrib-alias.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -thinlto-distributed-indexes -r=%t.o,main,plx -r=%t.o,_Znam, -o %t2.out`: not an opt invocation
+- `memprof-distrib-alias.ll` RUN `opt -passes=memprof-context-disambiguation -memprof-import-summary=%t.o.thinlto.bc -pass-remarks=memprof-context-disambiguation %t.o -S 2>&1 | FileCheck %s --check-prefix=IR`: diagnostic output flag -pass-remarks=memprof-context-disambiguation
+- `memprof-duplicate-context-ids.ll`: REQUIRES asserts
+- `memprof-duplicate-context-ids2.ll` RUN `opt -thinlto-bc %s >%t.o`: uses lit substitution >%t.o
+- `memprof-duplicate-context-ids2.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Z1Db,plx -r=%t.o,_Z1Cb,plx -r=%t.o,_Z1Bb,plx -r=%t.o,_Z1Ab,plx -r=%t.o,_Z2A1v,plx -r=%t.o,_Z2A2v,plx -r=%t.o,_Z2A3v,plx -r=%t.o,_Z2A4v,plx -r=%t.o,_Z1Ev,plx -r=%t.o,_Z1Fv,plx -r=%t.o,_ZdaPv, -r=%t.o,sleep, -r=%t.o,_Znam, -memprof-verify-ccg -memprof-verify-nodes -memprof-dump-ccg -memprof-export-to-dot -memprof-dot-file-path-prefix=%t. -o %t.out 2>&1 | FileCheck %s --check-prefix=DUMP`: not an opt invocation
+- `memprof-dups.ll`: REQUIRES asserts
+- `memprof-fixup.ll`: REQUIRES asserts
+- `memprof-funcassigncloning.ll`: REQUIRES asserts
+- `memprof-funcassigncloning2.ll` RUN `opt -thinlto-bc %s >%t.o`: uses lit substitution >%t.o
+- `memprof-funcassigncloning2.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-verify-ccg -memprof-verify-nodes -pass-remarks=memprof-context-disambiguation -save-temps -o %t.out 2>&1 | FileCheck %s --check-prefix=REMARKS`: not an opt invocation
+- `memprof-funcassigncloning2.ll` RUN `llvm-dis %t.out.1.4.opt.bc -o - | FileCheck %s --check-prefix=IR`: not an opt invocation
+- `memprof-funcassigncloning2.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -thinlto-distributed-indexes -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-verify-ccg -memprof-verify-nodes -pass-remarks=memprof-context-disambiguation -o %t2.out`: not an opt invocation
+- `memprof-funcassigncloning2.ll` RUN `opt -passes=memprof-context-disambiguation -memprof-import-summary=%t.o.thinlto.bc -pass-remarks=memprof-context-disambiguation %t.o -S 2>&1 | FileCheck %s --check-prefix=IR --check-prefix=REMARKS`: diagnostic output flag -pass-remarks=memprof-context-disambiguation
+- `memprof-icp-metadata.ll`: REQUIRES asserts
+- `memprof-icp-recursive.ll`: REQUIRES asserts
+- `memprof-icp.ll`: REQUIRES asserts
+- `memprof-import-fix.ll` RUN `opt -thinlto-bc %s >%t.o`: uses lit substitution >%t.o
+- `memprof-import-fix.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -save-temps -o %t.out`: not an opt invocation
+- `memprof-import-fix.ll` RUN `llvm-dis %t.out.1.4.opt.bc -o - | FileCheck %s --check-prefix=IR`: not an opt invocation
+- `memprof-imported-alias-assert.ll`: REQUIRES asserts
+- `memprof-indirectcall.ll`: REQUIRES asserts
+- `memprof-inlined.ll`: REQUIRES asserts
+- `memprof-inlined2.ll` RUN `opt -thinlto-bc %s >%t.o`: uses lit substitution >%t.o
+- `memprof-inlined2.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Z3barv,plx -r=%t.o,_Z3bazv,plx -r=%t.o,_Z3foov,plx -r=%t.o,_ZdaPv, -r=%t.o,sleep, -r=%t.o,_Znam, -memprof-verify-ccg -memprof-verify-nodes -memprof-dump-ccg -o %t.out 2>&1 | FileCheck %s --check-prefix=DUMP`: not an opt invocation
+- `memprof-missing-callsite.ll` RUN `opt -thinlto-bc -memprof-report-hinted-sizes %s >%t.o`: uses lit substitution >%t.o
+- `memprof-missing-callsite.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-report-hinted-sizes -pass-remarks=memprof-context-disambiguation -save-temps -o %t.out 2>&1 | FileCheck %s --implicit-check-not "call in clone _Z3foov" --check-prefix=SIZESUNHINTED`: not an opt invocation
+- `memprof-missing-callsite.ll` RUN `llvm-dis %t.out.1.4.opt.bc -o - | FileCheck %s --implicit-check-not "\"memprof\"=\"cold\""`: not an opt invocation
+- `memprof-missing-callsite.ll` RUN `opt -thinlto-bc -memprof-report-hinted-sizes %s >%t.o`: uses lit substitution >%t.o
+- `memprof-missing-callsite.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-report-hinted-sizes -memprof-cloning-cold-threshold=80 -pass-remarks=memprof-context-disambiguation -save-temps -o %t.out 2>&1 | FileCheck %s --check-prefix=REMARKSHINTED --check-prefix=SIZESHINTED`: not an opt invocation
+- `memprof-missing-callsite.ll` RUN `llvm-dis %t.out.1.4.opt.bc -o - | FileCheck %s --check-prefix=IRHINTED`: not an opt invocation
+- `memprof-missing-callsite.ll` RUN `opt -thinlto-bc -memprof-report-hinted-sizes %s >%t.o`: uses lit substitution >%t.o
+- `memprof-missing-callsite.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-cloning-cold-threshold=80 -pass-remarks=memprof-context-disambiguation -save-temps -o %t.out 2>&1 | FileCheck %s --check-prefix=REMARKSHINTED`: not an opt invocation
+- `memprof-missing-callsite.ll` RUN `llvm-dis %t.out.1.4.opt.bc -o - | FileCheck %s --check-prefix=IRHINTED`: not an opt invocation
+- `memprof-old-alloc-context-summary.ll` RUN `llvm-dis %S/Inputs/memprof-old-alloc-context-summary.bc -o - | FileCheck %s`: not an opt invocation
+- `memprof-old-stackid-summary.ll` RUN `llvm-dis %S/Inputs/memprof-old-stackid-summary.bc -o - | FileCheck %s`: not an opt invocation
+- `memprof-recursive.ll`: REQUIRES asserts
+- `memprof-report-hinted-partial.ll` RUN `opt -thinlto-bc -memprof-min-percent-max-cold-size=50 %s >%t.o`: uses lit substitution >%t.o
+- `memprof-report-hinted-partial.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -memprof-report-hinted-sizes -o %t.out 2>&1 | FileCheck %s --check-prefix=SIZES`: not an opt invocation
+- `memprof-supports-hot-cold-new.ll`: uses split-file
+- `memprof-tailcall-aliased-location1.ll`: REQUIRES asserts
+- `memprof-tailcall-aliased-location2.ll`: REQUIRES asserts
+- `memprof-tailcall-nonunique.ll`: REQUIRES asserts
+- `memprof-tailcall.ll`: REQUIRES asserts
+- `memprof-weak-alias.ll`: REQUIRES asserts
+- `memprof_callee_type_mismatch.ll`: uses split-file
+- `memprof_direct_recursion.ll`: uses split-file
+- `memprof_func_assign_fix.ll`: REQUIRES asserts
+- `memprof_imported_internal.ll`: uses split-file
+- `memprof_imported_internal2.ll`: uses split-file
+- `merge-triple.ll` RUN `opt -module-summary %p/Inputs/merge-triple.ll -o %t2.bc`: uses lit substitution %p/Inputs/merge-triple.ll
+- `merge-triple.ll` RUN `llvm-lto -thinlto-action=optimize %t1.bc %t2.bc`: not an opt invocation
+- `merge-triple.ll` RUN `llvm-dis < %t1.bc.thinlto.imported.bc | FileCheck %s --check-prefix=CHECK1`: not an opt invocation
+- `merge-triple.ll` RUN `llvm-dis < %t2.bc.thinlto.imported.bc | FileCheck %s --check-prefix=CHECK2`: not an opt invocation
+- `module_asm2.ll` RUN `opt -module-summary %p/Inputs/module_asm2.ll -o %t2.bc`: uses lit substitution %p/Inputs/module_asm2.ll
+- `module_asm2.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=main -exported-symbol=func1 -exported-symbol=func2 -exported-symbol=func3 -exported-symbol=callglobalfunc -exported-symbol=callweakfunc %t1.bc %t2.bc`: not an opt invocation
+- `module_asm2.ll` RUN `llvm-nm %t1.bc.thinlto.o | FileCheck  %s --check-prefix=NM0`: not an opt invocation
+- `module_asm2.ll` RUN `llvm-nm %t2.bc.thinlto.o | FileCheck  %s --check-prefix=NM1`: not an opt invocation
+- `module_asm2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,foo,lx -r=%t1.bc,globalfunc,plx -r=%t1.bc,globalfunc,lx -r=%t1.bc,weakfunc,plx -r=%t1.bc,weakfunc,lx -r=%t1.bc,b,pl -r=%t1.bc,x,pl -r=%t1.bc,func1,pl -r=%t1.bc,func2,pl -r=%t1.bc,func3,pl -r=%t1.bc,callglobalfunc,plx -r=%t1.bc,callweakfunc,plx -r=%t2.bc,main,plx -r=%t2.bc,func1,l -r=%t2.bc,func2,l -r=%t2.bc,func3,l -r=%t2.bc,callglobalfunc,l -r=%t2.bc,callweakfunc,l`: not an opt invocation
+- `module_asm2.ll` RUN `llvm-nm %t.o.1 | FileCheck  %s --check-prefix=NM0`: not an opt invocation
+- `module_asm2.ll` RUN `llvm-nm %t.o.2 | FileCheck  %s --check-prefix=NM1`: not an opt invocation
+- `module_asm_glob.ll` RUN `opt -module-summary %p/Inputs/module_asm.ll -o %t2.bc`: uses lit substitution %p/Inputs/module_asm.ll
+- `module_asm_glob.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol=main %t1.bc %t2.bc`: not an opt invocation
+- `module_asm_glob.ll` RUN `llvm-nm %t1.bc.thinlto.o | FileCheck  %s --check-prefix=NM0`: not an opt invocation
+- `module_asm_glob.ll` RUN `llvm-nm %t2.bc.thinlto.o | FileCheck  %s --check-prefix=NM1`: not an opt invocation
+- `module_asm_glob.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,foo,lx -r=%t1.bc,foo,plx -r=%t1.bc,_simplefunction,pl -r=%t2.bc,main,plx -r=%t2.bc,_simplefunction,l`: not an opt invocation
+- `module_asm_glob.ll` RUN `llvm-nm %t.o.1 | FileCheck  %s --check-prefix=NM0`: not an opt invocation
+- `module_asm_glob.ll` RUN `llvm-nm %t.o.2 | FileCheck  %s --check-prefix=NM1`: not an opt invocation
+- `module_summary_graph_traits.ll` RUN `llvm-lto2 run -print-summary-global-ids -dump-thin-cg-sccs %t1.bc -o %t.index.bc -r %t1.bc,external,px -r %t1.bc,l2,pl -r %t1.bc,l1,pl -r %t1.bc,simple,pl -r %t1.bc,root,pl 2>&1 | FileCheck %s`: not an opt invocation
+- `newpm-basic.ll` RUN `llvm-lto2 run %t1.bc -o %t.o -r=%t1.bc,_tinkywinky,pxl -debug-pass-manager 2>&1 | FileCheck %s`: not an opt invocation
+- `newpm-basic.ll` RUN `llvm-lto -thinlto-action=run -exported-symbol tinkywinky -debug-pass-manager %t1.bc 2>&1 | FileCheck %s`: not an opt invocation
+- `nodevirt-nonpromoted-typeid.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit=false -o %t2.o %s`: writes to a file
+- `nodevirt-nonpromoted-typeid.ll` RUN `llvm-dis -o - %t2.o | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `nodevirt-nonpromoted-typeid.ll` RUN `llvm-lto2 run %t2.o -save-temps -pass-remarks=. -o %t3 -r=%t2.o,test,plx -r=%t2.o,_ZN1D1mEi,`: not an opt invocation
+- `nodevirt-nonpromoted-typeid.ll` RUN `llvm-dis %t3.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `noinline.ll` RUN `opt -module-summary %p/Inputs/noinline.ll -o %t2.bc`: uses lit substitution %p/Inputs/noinline.ll
+- `noinline.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t3.o -save-temps -r=%t1.bc,main,px -r=%t1.bc,foo, -r=%t2.bc,foo,p`: not an opt invocation
+- `noinline.ll` RUN `llvm-dis %t3.o.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `nonprevailing_weak_globals_import.ll`: uses split-file
+- `nossp.ll`: uses split-file
+- `not-internalized.ll` RUN `llvm-lto2 run -save-temps %t.bc -o %t.out -r=%t.bc,foo,plx -r=%t.bc,bar,pl`: not an opt invocation
+- `not-internalized.ll` RUN `llvm-dis %t.out.1.1.promote.bc -o - | FileCheck %s`: not an opt invocation
+- `not-internalized.ll` RUN `llvm-dis %t.out.1.2.internalize.bc -o - | FileCheck %s`: not an opt invocation
+- `personality-local.ll` RUN `opt -module-summary %S/Inputs/personality-local.ll -o %t2.bc`: uses lit substitution %S/Inputs/personality-local.ll
+- `personality-local.ll` RUN `llvm-lto2 run -o %t.o %t1.bc %t2.bc -save-temps -r %t2.bc,foo,p -r %t1.bc,foo,l -r %t1.bc,bar,p -r %t1.bc,main,xp`: not an opt invocation
+- `personality-local.ll` RUN `llvm-readobj --symbols %t.o.2 | FileCheck %s`: not an opt invocation
+- `personality.ll` RUN `opt -module-summary %S/Inputs/personality.ll -o %t2.bc`: uses lit substitution %S/Inputs/personality.ll
+- `personality.ll` RUN `llvm-lto2 run -o %t.o %t1.bc %t2.bc -save-temps -r %t2.bc,bar,p -r %t2.bc,personality_routine,p -r %t2.bc,personality_routine2,p -r %t2.bc,personality_routine3,p -r %t1.bc,foo,p -r %t1.bc,foo2,p -r %t1.bc,foo3,p -r %t1.bc,personality_routine,l -r %t1.bc,personality_routine2,l -r %t1.bc,personality_routine3,l -r %t1.bc,main,xp -r %t1.bc,bar,l`: not an opt invocation
+- `personality.ll` RUN `llvm-readobj --symbols %t.o.2 | FileCheck %s --check-prefix=BINDING`: not an opt invocation
+- `pr35472.ll` RUN `opt -module-hash -module-summary %p/Inputs/pr35472.ll -o %t2.bc`: uses lit substitution %p/Inputs/pr35472.ll
+- `pr35472.ll` RUN `llvm-lto -thinlto-action=run %t1.bc %t2.bc -exported-symbol=_Z5Alphav`: not an opt invocation
+- `pr35472.ll` RUN `llvm-nm %t1.bc.thinlto.o | FileCheck %s -check-prefix=ThinLTOa`: not an opt invocation
+- `pr35472.ll` RUN `llvm-nm %t2.bc.thinlto.o | FileCheck %s -check-prefix=ThinLTOb`: not an opt invocation
+- `pr35472.ll` RUN `llvm-bcanalyzer -dump %t1.bc | FileCheck %s --implicit-check-not='<METADATA_BLOCK'`: not an opt invocation
+- `prefix_replace.ll` RUN `mkdir -p %t/oldpath`: not an opt invocation
+- `prefix_replace.ll` RUN `rm -f %t/newpath/prefix_replace.o.thinlto.bc`: not an opt invocation
+- `prefix_replace.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t/oldpath/prefix_replace.o`: not an opt invocation
+- `prefix_replace.ll` RUN `llvm-lto -thinlto-action=distributedindexes -thinlto-prefix-replace="%t/oldpath/;%t/newpath/" -thinlto-index %t.index.bc %t/oldpath/prefix_replace.o`: not an opt invocation
+- `prefix_replace.ll` RUN `ls %t/newpath/prefix_replace.o.thinlto.bc`: not an opt invocation
+- `prevailing_weak_globals_import.ll`: uses split-file
+- `printer.ll` RUN `llvm-as %s -o %t.bc`: writes to a file
+- `printer.ll` RUN `llvm-lto2 run -r=%t.bc,foo,pxl --print-before-all %t.bc -o %t2 2>&1 | FileCheck %s --check-prefix=CHECK-BEFORE`: not an opt invocation
+- `printer.ll` RUN `llvm-lto2 run -r=%t.bc,foo,pxl --print-after-all %t.bc -o %t3 2>&1 | FileCheck %s --check-prefix=CHECK-AFTER`: not an opt invocation
+- `promote-local-name.ll` RUN `opt -module-summary -module-hash %p/Inputs/promote-local-name-1.ll -o %t1.bc`: uses lit substitution %p/Inputs/promote-local-name-1.ll
+- `promote-local-name.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t2.bc %t.bc %t1.bc`: not an opt invocation
+- `promote-local-name.ll` RUN `llvm-lto -use-source-filename-for-promoted-locals -thinlto-action=import %t.bc -thinlto-index=%t2.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `pseudo-probe-desc-import.ll` RUN `opt -module-summary %p/Inputs/pseudo-probe-desc-import.ll -o %t2.bc`: uses lit substitution %p/Inputs/pseudo-probe-desc-import.ll
+- `pseudo-probe-desc-import.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t1.bc %t2.bc`: not an opt invocation
+- `pseudo-probe-desc-import.ll` RUN `llvm-lto -thinlto-action=import %t1.bc -thinlto-index=%t.index.bc -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `pseudo-probe-desc-import.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.index.bc %t3.bc %t2.bc`: not an opt invocation
+- `pseudo-probe-desc-import.ll` RUN `llvm-lto -thinlto-action=import %t3.bc -thinlto-index=%t3.index.bc -o /dev/null 2>&1 | FileCheck %s  --check-prefix=WARN`: not an opt invocation
+- `public-type-test.ll`: uses split-file
+- `reduce-promotion-devirt.ll`: uses split-file
+- `reduce-promotion-distributed.ll`: uses split-file
+- `reduce-promotion-same-file-local-name.ll` RUN `opt -thinlto-bc %s -o %t1.bc`: writes to a file
+- `reduce-promotion-same-file-local-name.ll` RUN `opt -thinlto-bc %p/Inputs/reduce-promotion-same-file-local-name.ll -o %t2.bc`: uses lit substitution %p/Inputs/reduce-promotion-same-file-local-name.ll
+- `reduce-promotion-same-file-local-name.ll` RUN `llvm-lto2 run %t1.bc %t2.bc --whole-program-visibility-enabled-in-lto=true -always-rename-promoted-locals=false -save-temps -o %t3 -r %t1.bc,m1,px -r %t2.bc,m2,p -r %t1.bc,m2,x`: not an opt invocation
+- `reduce-promotion-same-file-local-name.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT1`: not an opt invocation
+- `reduce-promotion-same-file-local-name.ll` RUN `llvm-dis %t3.2.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT2`: not an opt invocation
+- `reduce-promotion-same-local-name-distributed.ll`: uses split-file
+- `reduce-promotion-same-local-name.ll`: uses split-file
+- `reduce-promotion.ll`: uses split-file
+- `ref-ifunc.ll` RUN `llvm-dis %t.bc -o - | FileCheck %s`: not an opt invocation
+- `reference_non_importable.ll` RUN `opt -module-summary %p/Inputs/reference_non_importable.ll -o %t2.bc`: uses lit substitution %p/Inputs/reference_non_importable.ll
+- `reference_non_importable.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -o %t.o -save-temps -r=%t1.bc,_foo,pxl -r=%t1.bc,_b,pxl -r=%t2.bc,_main,pxl -r=%t2.bc,_foo,xl`: not an opt invocation
+- `reference_non_importable.ll` RUN `llvm-dis < %t.o.1.2.internalize.bc | FileCheck  %s --check-prefix=PROMOTE`: not an opt invocation
+- `reference_non_importable.ll` RUN `llvm-dis < %t.o.2.3.import.bc  | FileCheck  %s --check-prefix=IMPORT`: not an opt invocation
+- `referenced_by_constant.ll` RUN `opt -module-summary %p/Inputs/referenced_by_constant.ll -o %t2.bc`: uses lit substitution %p/Inputs/referenced_by_constant.ll
+- `referenced_by_constant.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `referenced_by_constant.ll` RUN `llvm-lto -thinlto-action=import -import-constants-with-refs %t.bc -thinlto-index=%t3.bc -o - | llvm-dis -o -   | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `referenced_by_constant.ll` RUN `llvm-lto -thinlto-action=promote -import-constants-with-refs %t2.bc -thinlto-index=%t3.bc -o - | llvm-dis -o -   | FileCheck %s --check-prefix=EXPORT`: not an opt invocation
+- `remark-missing-info.ll` RUN `opt -thinlto-bc %s -o %t.o`: writes to a file
+- `remark-missing-info.ll` RUN `llvm-lto2 run %t.o -enable-memprof-context-disambiguation -supports-hot-cold-new -r=%t.o,main,plx -r=%t.o,_Znam, -pass-remarks-output=%t.remarks.yaml -o %t.out 2>&1`: not an opt invocation
+- `remark-missing-info.ll` RUN `FileCheck %s < %t.remarks.yaml`: not an opt invocation
+- `save_objects.ll` RUN `opt -module-hash -module-summary %p/Inputs/cache.ll -o %t2.bc`: uses lit substitution %p/Inputs/cache.ll
+- `save_objects.ll` RUN `rm -Rf %t.thin.out`: not an opt invocation
+- `save_objects.ll` RUN `llvm-lto -thinlto-save-objects=%t.thin.out -thinlto-action=run %t2.bc  %t.bc -exported-symbol=main`: not an opt invocation
+- `save_objects.ll` RUN `ls %t.thin.out | count 2`: not an opt invocation
+- `save_objects.ll` RUN `rm -Rf %t.thin.out`: not an opt invocation
+- `save_objects.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `save_objects.ll` RUN `llvm-lto -thinlto-save-objects=%t.thin.out -thinlto-action=run %t2.bc  %t.bc -exported-symbol=main -thinlto-cache-dir %t.cache`: not an opt invocation
+- `save_objects.ll` RUN `ls %t.thin.out | count 2`: not an opt invocation
+- `save_objects.ll` RUN `ls %t.cache | count 3`: not an opt invocation
+- `save_objects.ll` RUN `rm -Rf %t.thin.out`: not an opt invocation
+- `save_objects.ll` RUN `rm -Rf %t.cache && mkdir %t.cache`: not an opt invocation
+- `save_objects.ll` RUN `llvm-lto -thinlto-save-objects=%t.thin.out -thinlto-action=run %t2.bc  %t.bc -exported-symbol=main -thinlto-cache-dir %t.cache`: not an opt invocation
+- `save_objects.ll` RUN `ls %t.thin.out | count 2`: not an opt invocation
+- `save_objects.ll` RUN `ls %t.cache | count 3`: not an opt invocation
+- `save_objects.ll` RUN `ls %t.thin.out | grep x86_64.thinlto.o | count 2`: not an opt invocation
+- `section.ll` RUN `opt -module-summary %p/Inputs/section.ll -o %t2.bc`: uses lit substitution %p/Inputs/section.ll
+- `section.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `section.ll` RUN `llvm-lto -thinlto-action=promote %t2.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=PROMOTE`: not an opt invocation
+- `section.ll` RUN `llvm-lto -thinlto-action=import %t.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `selective-save-temps.ll` RUN `rm -rf %t && mkdir %t && cd %t`: not an opt invocation
+- `selective-save-temps.ll` RUN `opt -thinlto-bc %s -o 1.bc`: writes to a file
+- `selective-save-temps.ll` RUN `opt -thinlto-bc %p/Inputs/import-constant.ll -o 2.bc`: uses lit substitution %p/Inputs/import-constant.ll
+- `selective-save-temps.ll` RUN `mkdir all all2 build subset subset2`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o all/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -save-temps`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=preopt`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `cp build/*.0.preopt.* subset2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.0.preopt.* all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `rm -f all2/*.1.promote*`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=promote`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.1.promote* all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=internalize`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.2.internalize* all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=import`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.3.import* all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=\opt`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `cp build/*.4.opt* subset2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.4.opt* all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=precodegen`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.5.precodegen* all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=combinedindex`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 build/a.out.1 && rm -f build/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 build/a.out.2 && rm -f build/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `cp build/*.index.bc subset2`: not an opt invocation
+- `selective-save-temps.ll` RUN `cp build/*.index.dot subset2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.index.bc all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.index.dot all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=resolution`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/a.out.1 build/a.out.2 all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `mv build/*.resolution.txt all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `ls build | count 0`: not an opt invocation
+- `selective-save-temps.ll` RUN `diff -r all all2`: not an opt invocation
+- `selective-save-temps.ll` RUN `llvm-lto2 run 1.bc 2.bc -o subset/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=preopt,combinedindex,\opt`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.1 subset/a.out.1 && rm -f subset/a.out.1`: not an opt invocation
+- `selective-save-temps.ll` RUN `cmp all/a.out.2 subset/a.out.2 && rm -f subset/a.out.2`: not an opt invocation
+- `selective-save-temps.ll` RUN `diff -r subset subset2`: not an opt invocation
+- `selective-save-temps.ll` RUN `not llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=prelink 2>&1 | FileCheck %s --check-prefix=ERR1`: not an opt invocation
+- `selective-save-temps.ll` RUN `not llvm-lto2 run 1.bc 2.bc -o build/a.out -import-constants-with-refs -r=1.bc,main,plx -r=1.bc,_Z6getObjv,l -r=2.bc,_Z6getObjv,pl -r=2.bc,val,pl -r=2.bc,outer,pl -select-save-temps=preopt -save-temps 2>&1 | FileCheck %s --check-prefix=ERR2`: not an opt invocation
+- `strong_non_prevailing.ll` RUN `opt -module-summary %p/Inputs/strong_non_prevailing.ll -o %t2.bc`: uses lit substitution %p/Inputs/strong_non_prevailing.ll
+- `strong_non_prevailing.ll` RUN `llvm-lto -thinlto-action=run %t.bc %t2.bc -exported-symbol=__llvm_profile_filename`: not an opt invocation
+- `strong_non_prevailing.ll` RUN `llvm-nm -o - < %t.bc.thinlto.o | FileCheck %s --check-prefix=EXPORTED`: not an opt invocation
+- `strong_non_prevailing.ll` RUN `llvm-nm -o - < %t2.bc.thinlto.o 2>&1 | count 0`: not an opt invocation
+- `summary-matching.ll`: uses split-file
+- `thinlto-internalize-doublepromoted.ll` RUN `opt -module-summary -o %t-main.bc %S/Inputs/thinlto-internalize-doublepromoted.ll`: uses lit substitution %S/Inputs/thinlto-internalize-doublepromoted.ll
+- `thinlto-internalize-doublepromoted.ll` RUN `llvm-lto -thinlto-action=thinlink %t.bc %t-main.bc -o %t-index.bc`: not an opt invocation
+- `thinlto-internalize-doublepromoted.ll` RUN `llvm-lto -thinlto-action=internalize -exported-symbol=main -thinlto-index %t-index.bc %t.bc -o %t.internalize.bc`: not an opt invocation
+- `thinlto-internalize-doublepromoted.ll` RUN `llvm-dis %t.internalize.bc -o - | FileCheck %s`: not an opt invocation
+- `thinlto-internalize-used.ll` RUN `opt -module-summary -o %t-main.bc %S/Inputs/thinlto-internalize-used2.ll`: uses lit substitution %S/Inputs/thinlto-internalize-used2.ll
+- `thinlto-internalize-used.ll` RUN `llvm-lto -thinlto-action=thinlink %t.bc %t-main.bc -o %t-index.bc`: not an opt invocation
+- `thinlto-internalize-used.ll` RUN `llvm-lto -thinlto-action=internalize -thinlto-index %t-index.bc %t.bc -o %t.promote.bc`: not an opt invocation
+- `thinlto-internalize-used.ll` RUN `llvm-dis %t.promote.bc -o - | FileCheck %s`: not an opt invocation
+- `thinlto-savetemps-mod.ll`: uses split-file
+- `tli-nobuiltin.ll` RUN `llvm-as < %s > %t.bc`: redirects or chains commands
+- `tli-nobuiltin.ll` RUN `llvm-lto %t.bc -exported-symbol=_foo -o %t.o`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t.o | FileCheck %s --check-prefix=LTO`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto %t.bc -lto-freestanding -exported-symbol=_foo -o %t.o`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t.o | FileCheck %s --check-prefix=LTO-FREESTANDING`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto -exported-symbol=_foo -thinlto-action=run %t.bc`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t.bc.thinlto.o | FileCheck %s --check-prefix=ThinLTO`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-lto -lto-freestanding -exported-symbol=_foo -thinlto-action=run %t.bc`: not an opt invocation
+- `tli-nobuiltin.ll` RUN `llvm-nm %t.bc.thinlto.o | FileCheck %s --check-prefix=ThinLTO-FREESTANDING`: not an opt invocation
+- `type_test_noindircall.ll` RUN `opt -thinlto-bc -o %t.o %s`: writes to a file
+- `type_test_noindircall.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -whole-program-visibility -r=%t.o,_ZTVN12_GLOBAL__N_18RealFileE,px -o %t2`: not an opt invocation
+- `type_test_noindircall.ll` RUN `llvm-dis %t2.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `type_test_noindircall.ll` RUN `opt -thinlto-bc -thinlto-split-lto-unit=false -o %t3.o %s`: writes to a file
+- `type_test_noindircall.ll` RUN `llvm-lto2 run %t.o -save-temps -pass-remarks=. -whole-program-visibility -r=%t.o,_ZTVN12_GLOBAL__N_18RealFileE,px -o %t4`: not an opt invocation
+- `type_test_noindircall.ll` RUN `llvm-dis %t4.1.4.opt.bc -o - | FileCheck %s --check-prefix=CHECK-IR`: not an opt invocation
+- `visibility-elf.ll`: uses split-file
+- `visibility-macho.ll`: uses split-file
+- `weak_externals.ll` RUN `llvm-lto2 run -save-temps %t.bc -o %t.out -r=%t.bc,_ZL5initSv,plx -r=%t.bc,_ZN9SingletonI1SE11getInstanceEv,lx -r=%t.bc,_ZZN9SingletonI1SE11getInstanceEvE8instance,lx -r=%t.bc,_ZZN9SingletonI1SE11getInstanceEvE13instance_weak,lx`: not an opt invocation
+- `weak_externals.ll` RUN `llvm-dis %t.out.1.1.promote.bc -o - | FileCheck %s`: not an opt invocation
+- `weak_externals.ll` RUN `llvm-dis %t.out.1.2.internalize.bc -o - | FileCheck %s --check-prefix=INTERNALIZE`: not an opt invocation
+- `weak_resolution.ll` RUN `opt -module-summary %p/Inputs/weak_resolution.ll -o %t2.bc`: uses lit substitution %p/Inputs/weak_resolution.ll
+- `weak_resolution.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t3.bc %t.bc %t2.bc`: not an opt invocation
+- `weak_resolution.ll` RUN `llvm-lto -thinlto-action=promote %t.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=MOD1`: not an opt invocation
+- `weak_resolution.ll` RUN `llvm-lto -thinlto-action=internalize %t.bc -thinlto-index=%t3.bc -exported-symbol=_linkoncefunc -o - | llvm-dis -o - | FileCheck %s --check-prefix=MOD1-INT`: not an opt invocation
+- `weak_resolution.ll` RUN `llvm-lto -thinlto-action=promote %t2.bc -thinlto-index=%t3.bc -o - | llvm-dis -o - | FileCheck %s --check-prefix=MOD2`: not an opt invocation
+- `weak_resolution.ll` RUN `llvm-lto -thinlto-action=promote %t.bc -thinlto-index=%t3.bc -o - --exported-symbol=_linkonceodrfuncInSingleModule --exported-symbol=_weakfuncInSingleModule | llvm-dis -o - | FileCheck %s --check-prefix=EXPORTED`: not an opt invocation
+- `weak_resolution.ll` RUN `llvm-lto2 run %t.bc %t2.bc -o %t3.out -save-temps -r %t.bc,_linkonceodralias,pl -r %t.bc,_linkoncealias,pl -r %t.bc,_linkonceodrvarInSingleModule,pl -r %t.bc,_weakodrvarInSingleModule,pl -r %t.bc,_weakvarInSingleModule,pl -r %t.bc,_linkonceodrfuncwithalias,pl -r %t.bc,_linkoncefuncwithalias,pl -r %t.bc,_linkonceodrfunc,pl -r %t.bc,_linkoncefunc,pl -r %t.bc,_weakodrfunc,pl -r %t.bc,_weakfunc,pl -r %t.bc,_linkonceodrfuncInSingleModule,pl -r %t.bc,_weakfuncInSingleModule,pl -r %t2.bc,_linkonceodrfuncwithalias,l -r %t2.bc,_linkoncefuncwithalias,l -r %t2.bc,_linkonceodrfunc,l -r %t2.bc,_linkoncefunc,l -r %t2.bc,_weakodrfunc,l -r %t2.bc,_weakfunc,l -r %t2.bc,_linkonceodralias,l -r %t2.bc,_linkoncealias,l`: not an opt invocation
+- `weak_resolution.ll` RUN `llvm-dis %t3.out.1.2.internalize.bc -o - | FileCheck %s --check-prefix=MOD1-INT`: not an opt invocation
+- `weak_resolution_single.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t2.bc %t.bc`: not an opt invocation
+- `weak_resolution_single.ll` RUN `llvm-lto -thinlto-action=internalize %t.bc -thinlto-index=%t2.bc -exported-symbol=_foo -o - | llvm-dis -o - | FileCheck %s`: not an opt invocation
+- `windows-vftable.ll` RUN `cp %t1.bc %t2.bc`: not an opt invocation
+- `windows-vftable.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -r=%t1.bc,"??_7bad_array_new_length@stdext@@6B@",pl -r=%t1.bc,"??_Gbad_array_new_length@stdext@@UEAAPEAXI@Z",pl -r=%t1.bc,"?_Throw_bad_array_new_length@std@@YAXXZ",pl -r=%t2.bc,"??_7bad_array_new_length@stdext@@6B@", -r=%t2.bc,"??_Gbad_array_new_length@stdext@@UEAAPEAXI@Z", -r=%t2.bc,"?_Throw_bad_array_new_length@std@@YAXXZ", -o %t3 --save-temps`: not an opt invocation
+- `windows-vftable.ll` RUN `llvm-dis < %t3.2.1.promote.bc | FileCheck %s`: not an opt invocation
+- `workload.ll`: uses split-file
+- `writeonly-with-refs.ll` RUN `opt -thinlto-bc %s -o %t1`: writes to a file
+- `writeonly-with-refs.ll` RUN `opt -thinlto-bc %p/Inputs/writeonly-with-refs.ll -o %t2`: uses lit substitution %p/Inputs/writeonly-with-refs.ll
+- `writeonly-with-refs.ll` RUN `llvm-lto2 run -save-temps %t1 %t2 -o %t-out -r=%t1,main,plx -r=%t1,_Z3foov,l -r=%t2,_Z3foov,pl -r=%t2,outer,pl`: not an opt invocation
+- `writeonly-with-refs.ll` RUN `llvm-dis %t-out.1.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `writeonly-with-refs.ll` RUN `llvm-dis %t-out.2.3.import.bc -o - | FileCheck %s`: not an opt invocation
+- `writeonly-with-refs.ll` RUN `llvm-lto2 run -save-temps %t1 %t2 -o %t-out -thinlto-distributed-indexes -r=%t1,main,plx -r=%t1,_Z3foov,l -r=%t2,_Z3foov,pl -r=%t2,outer,pl`: not an opt invocation
+- `writeonly-with-refs.ll` RUN `opt -passes=function-import -import-all-index -enable-import-metadata -summary-file %t1.thinlto.bc %t1 -o %t1.out`: uses lit substitution %t1.thinlto.bc
+- `writeonly-with-refs.ll` RUN `opt -passes=function-import -import-all-index -summary-file %t2.thinlto.bc %t2 -o %t2.out`: uses lit substitution %t2.thinlto.bc
+- `writeonly-with-refs.ll` RUN `llvm-dis %t1.out -o - | FileCheck %s`: not an opt invocation
+- `writeonly-with-refs.ll` RUN `llvm-dis %t2.out -o - | FileCheck %s`: not an opt invocation
+- `writeonly.ll`: REQUIRES asserts
+- `writeonly2.ll` RUN `opt -module-summary %p/Inputs/index-const-prop.ll -o %t2.bc`: uses lit substitution %p/Inputs/index-const-prop.ll
+- `writeonly2.ll` RUN `llvm-lto2 run %t1.bc %t2.bc -save-temps -r=%t2.bc,foo,pl -r=%t2.bc,bar,pl -r=%t2.bc,baz,pl -r=%t2.bc,rand, -r=%t2.bc,gBar,pl -r=%t1.bc,main,plx -r=%t1.bc,baz, -r=%t1.bc,gBar, -o %t3`: not an opt invocation
+- `writeonly2.ll` RUN `llvm-dis %t3.1.3.import.bc -o - | FileCheck %s --check-prefix=IMPORT`: not an opt invocation
+- `writeonly2.ll` RUN `llvm-dis %t3.1.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN`: not an opt invocation
+- `writeonly2.ll` RUN `llvm-dis %t3.2.5.precodegen.bc -o - | FileCheck %s --check-prefix=CODEGEN-SRC`: not an opt invocation

@@ -1,0 +1,97 @@
+# Skipped while importing llvm/test/Bitcode/thinlto-*.ll (llvmorg-23.1.5)
+
+23 of 29 files imported. Regenerate with `./harness/run import-llvm 'Bitcode/thinlto-*.ll'`.
+
+- `thinlto-alias.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-alias.ll` RUN `opt -module-summary %p/Inputs/thinlto-alias.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto-alias.ll
+- `thinlto-alias.ll` RUN `llvm-dis -o - %t2.o | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-alias.ll` RUN `llvm-dis -o - %t2.o | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-alias.ll` RUN `llvm-lto -thinlto -o %t3 %t.o %t2.o`: not an opt invocation
+- `thinlto-alias.ll` RUN `llvm-bcanalyzer -dump %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-alias.ll` RUN `llvm-dis -o - %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-alias.ll` RUN `llvm-dis -o - %t3.thinlto.bc | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-alias2.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-asm-noimport.ll`: REQUIRES arm-registered-target
+- `thinlto-empty-summary-section.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-func-summary-vtableref-pgo.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s --check-prefix=SUMMARY`: not an opt invocation
+- `thinlto-func-summary-vtableref-pgo.ll` RUN `llvm-dis -o - %t.o | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-func-summary-vtableref-pgo.ll` RUN `llvm-dis -o - %t.o | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-func-summary-vtableref-pgo.ll` RUN `llvm-bcanalyzer -dump %t2.o | FileCheck %s --check-prefixes=SUMMARY,SUMMARY2`: not an opt invocation
+- `thinlto-func-summary-vtableref-pgo.ll` RUN `llvm-dis -o - %t2.o | FileCheck %s --check-prefixes=DIS,DIS2`: not an opt invocation
+- `thinlto-function-summary-callgraph-cast.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph-partial-sample-profile-summary.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph-partial-sample-profile-summary.ll` RUN `opt -module-summary %p/Inputs/thinlto-function-summary-callgraph-partial-sample-profile-summary.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto-function-summary-callgraph-partial-sample-profile-summary.ll
+- `thinlto-function-summary-callgraph-partial-sample-profile-summary.ll` RUN `llvm-lto -thinlto -o %t3 %t.o %t2.o`: not an opt invocation
+- `thinlto-function-summary-callgraph-partial-sample-profile-summary.ll` RUN `llvm-bcanalyzer -dump %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-function-summary-callgraph-pgo.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph-pgo.ll` RUN `opt -module-summary %p/Inputs/thinlto-function-summary-callgraph.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto-function-summary-callgraph.ll
+- `thinlto-function-summary-callgraph-pgo.ll` RUN `llvm-lto -thinlto -o %t3 %t.o %t2.o`: not an opt invocation
+- `thinlto-function-summary-callgraph-pgo.ll` RUN `llvm-bcanalyzer -dump %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-function-summary-callgraph-pgo.ll` RUN `llvm-lto -thinlto-index-stats %p/Inputs/thinlto-function-summary-callgraph-pgo.1.bc  | FileCheck %s --check-prefix=OLD`: not an opt invocation
+- `thinlto-function-summary-callgraph-pgo.ll` RUN `llvm-lto -thinlto-index-stats %p/Inputs/thinlto-function-summary-callgraph-pgo-combined.1.bc  | FileCheck %s --check-prefix=OLD-COMBINED`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-dis %t.o`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `cat %t.o.ll | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-as %t.o.ll`: uses lit substitution %t.o.ll
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-dis %t.o.bc -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `opt -module-summary %p/Inputs/thinlto-function-summary-callgraph-profile-summary.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto-function-summary-callgraph-profile-summary.ll
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-lto -thinlto -o %t3 %t.o %t2.o`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-bcanalyzer -dump %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-dis %t3.thinlto.bc`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `cat %t3.thinlto.ll | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `cat %t3.thinlto.ll | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-as %t3.thinlto.ll -o %t3.thinlto.o`: uses lit substitution %t3.thinlto.ll
+- `thinlto-function-summary-callgraph-profile-summary.ll` RUN `llvm-dis %t3.thinlto.o -o - | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-function-summary-callgraph-relbf.ll` RUN `llvm-bcanalyzer -dump %S/Inputs/thinlto-function-summary-callgraph-relbf.bc | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph-relbf.ll` RUN `llvm-dis -o - %S/Inputs/thinlto-function-summary-callgraph-relbf.bc | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-function-summary-callgraph-sample-profile-summary.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph-sample-profile-summary.ll` RUN `opt -module-summary %p/Inputs/thinlto-function-summary-callgraph-sample-profile-summary.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto-function-summary-callgraph-sample-profile-summary.ll
+- `thinlto-function-summary-callgraph-sample-profile-summary.ll` RUN `llvm-lto -thinlto -o %t3 %t.o %t2.o`: not an opt invocation
+- `thinlto-function-summary-callgraph-sample-profile-summary.ll` RUN `llvm-bcanalyzer -dump %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-function-summary-callgraph.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-callgraph.ll` RUN `opt -module-summary %p/Inputs/thinlto-function-summary-callgraph.ll -o %t2.o`: uses lit substitution %p/Inputs/thinlto-function-summary-callgraph.ll
+- `thinlto-function-summary-callgraph.ll` RUN `llvm-lto -thinlto -o %t3 %t.o %t2.o`: not an opt invocation
+- `thinlto-function-summary-callgraph.ll` RUN `llvm-bcanalyzer -dump %t3.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-function-summary-callgraph.ll` RUN `llvm-lto -thinlto-index-stats %p/Inputs/thinlto-function-summary-callgraph.1.bc  | FileCheck %s --check-prefix=OLD`: not an opt invocation
+- `thinlto-function-summary-callgraph.ll` RUN `llvm-lto -thinlto-index-stats %p/Inputs/thinlto-function-summary-callgraph-combined.1.bc  | FileCheck %s --check-prefix=OLD-COMBINED`: not an opt invocation
+- `thinlto-function-summary-functionattrs.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-originalnames.ll` RUN `llvm-lto -thinlto-action=thinlink -o %t.index.bc %t.o`: not an opt invocation
+- `thinlto-function-summary-originalnames.ll` RUN `llvm-bcanalyzer -dump %t.index.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-function-summary-paramaccess.ll`: REQUIRES aarch64-registered-target
+- `thinlto-function-summary-refgraph.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-function-summary-refgraph.ll` RUN `llvm-dis -o - %t.o | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-function-summary-refgraph.ll` RUN `llvm-dis -o - %t.o | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-index-disassembled-by-llvm-dis.ll` RUN `opt -thinlto-bc %s -thin-link-bitcode-file=%t.thinlink.bc -o %t.o`: writes to a file
+- `thinlto-index-disassembled-by-llvm-dis.ll` RUN `not llvm-dis %t.thinlink.bc 2>&1 | FileCheck %s --check-prefix=INVALID-RECORD`: not an opt invocation
+- `thinlto-index-disassembled-by-llvm-dis.ll` RUN `llvm-dis --print-thinlto-index-only %t.thinlink.bc -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-index-disassembled-by-llvm-dis.ll` RUN `llvm-dis --print-thinlto-index-only %t.o -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-index-flags.ll` RUN `llvm-lto2 run %t.o -o %t.out -thinlto-distributed-indexes -r %t.o,glob,plx`: not an opt invocation
+- `thinlto-index-flags.ll` RUN `llvm-bcanalyzer -dump %t.o.thinlto.bc | FileCheck %s --check-prefix=ALL`: not an opt invocation
+- `thinlto-index-flags.ll` RUN `llvm-lto2 run %t.o -o %t.out -thinlto-distributed-indexes -r %t.o,glob,plx -compute-dead=false`: not an opt invocation
+- `thinlto-index-flags.ll` RUN `llvm-bcanalyzer -dump %t.o.thinlto.bc | FileCheck %s --check-prefix=NODEAD`: not an opt invocation
+- `thinlto-index-flags.ll` RUN `llvm-lto2 run %t.o -o %t.out -thinlto-distributed-indexes -r %t.o,glob,plx -propagate-attrs=false`: not an opt invocation
+- `thinlto-index-flags.ll` RUN `llvm-bcanalyzer -dump %t.o.thinlto.bc | FileCheck %s --check-prefix=NOPROP`: not an opt invocation
+- `thinlto-preserve-uselistorder.ll` RUN `opt --preserve-bc-uselistorder --thinlto-bc --thinlto-split-lto-unit < %s | llvm-dis --preserve-ll-uselistorder | FileCheck %s`: no -passes / -O pipeline
+- `thinlto-summary-linkage-types.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-summary-linkage-types.ll` RUN `llvm-lto -thinlto -o %t2 %t.o`: not an opt invocation
+- `thinlto-summary-linkage-types.ll` RUN `llvm-bcanalyzer -dump %t2.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-summary-local-5.0.ll` RUN `llvm-dis < %s.bc | FileCheck %s`: not an opt invocation
+- `thinlto-summary-local-5.0.ll` RUN `llvm-bcanalyzer -dump %s.bc | FileCheck %s --check-prefix=BCAN`: not an opt invocation
+- `thinlto-summary-section.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-summary-section.ll` RUN `llvm-lto -thinlto -o %t2 %t.o`: not an opt invocation
+- `thinlto-summary-section.ll` RUN `llvm-bcanalyzer -dump %t2.thinlto.bc | FileCheck %s --check-prefix=COMBINED`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-dis -o - %t.o | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-dis -o - %t.o | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-lto -thinlto -o %t2 %t.o`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-bcanalyzer -dump %t2.thinlto.bc | FileCheck --check-prefix=COMBINED %s`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-dis -o - %t2.thinlto.bc | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-type-tests.ll` RUN `llvm-dis -o - %t2.thinlto.bc | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-dis -o - %t.o | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-dis -o - %t.o | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=DIS`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-lto -thinlto -o %t2 %t.o`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-bcanalyzer -dump %t2.thinlto.bc | FileCheck --check-prefix=COMBINED %s`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-dis -o - %t2.thinlto.bc | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-type-vcalls.ll` RUN `llvm-dis -o - %t2.thinlto.bc | llvm-as -o - | llvm-dis -o - | FileCheck %s --check-prefix=COMBINED-DIS`: not an opt invocation
+- `thinlto-unused-type-tests.ll` RUN `llvm-bcanalyzer -dump %t.o | FileCheck %s`: not an opt invocation
