@@ -510,8 +510,58 @@ spl_get_function_loc :: (f: Value_Id) -> u32 {
     return 0;
 }
 
+// emitCoverageRemarks: DiagnosticInfoSampleProfile warnings "<file>:<line>: <msg>"
 spl_emit_coverage_remarks :: (f: Value_Id) {
-    if sp_opts.record_coverage || sp_opts.sample_coverage fatal("sample-profile: -sample-profile-check-*-coverage is not implemented yet");
+    if !sp_opts.record_coverage && !sp_opts.sample_coverage return;
+    file_of :: (f: Value_Id) -> string {
+        sp := fn_subprogram(f);   // Func.getSubprogram()->getFilename() (a function with samples here has one)
+        if sp == NONE fatal("sample-profile: coverage check of a function without a subprogram");
+        fl := discope_file(sp);
+        return ifx fl != NONE then md_str_of(di_op(fl, 0)) else "";
+    }
+    warn :: (file: string, line: u32, msg: string) {
+        if file.count {
+            if line > 0 print_to_stderr("warning: %:%: %\n", file, line, msg);
+            else print_to_stderr("warning: %: %\n", file, msg);
+        } else print_to_stderr("warning: %\n", msg);
+    }
+    if sp_opts.record_coverage {
+        used := spl_count_used_records(spl.samples);
+        total := spl_count_body_records(spl.samples);
+        coverage: u32 = ifx total > 0 then (used * 100) / total else 100;
+        if coverage < sp_opts.record_coverage
+            warn(file_of(f), spl_get_function_loc(f), tconcat(tprint("% of % available profile records (", used, total), tprint("%", coverage), "%) were applied"));
+    }
+    if sp_opts.sample_coverage {
+        used := spl.total_used_samples;
+        total := spl_count_body_samples(spl.samples);
+        // computeCoverage(unsigned Used, unsigned Total): 32-bit
+        u32_used := cast,trunc(u32) used; u32_total := cast,trunc(u32) total;
+        coverage: u32 = ifx u32_total > 0 then (u32_used * 100) / u32_total else 100;
+        if coverage < sp_opts.sample_coverage
+            warn(file_of(f), spl_get_function_loc(f), tconcat(tprint("% of % available profile samples (", used, total), tprint("%", coverage), "%) were applied"));
+    }
+}
+// SampleCoverageTracker::countUsedRecords / countBodyRecords / countBodySamples (hot inlined callsites only)
+spl_count_used_records :: (fs: *Fs) -> u32 {
+    l := table_find_pointer(*spl.coverage, fs);
+    n: u32 = ifx l then cast(u32) l.count else 0;
+    for cs: fs.callsites for c: cs.callees
+        if sp_callsite_is_hot(c.fs, spl.psi, spl.prof_acc_for_syms_in_list) n += spl_count_used_records(c.fs);
+    return n;
+}
+spl_count_body_records :: (fs: *Fs) -> u32 {
+    n := cast(u32) fs.body.count;
+    for cs: fs.callsites for c: cs.callees
+        if sp_callsite_is_hot(c.fs, spl.psi, spl.prof_acc_for_syms_in_list) n += spl_count_body_records(c.fs);
+    return n;
+}
+spl_count_body_samples :: (fs: *Fs) -> u64 {
+    n: u64 = 0;
+    for fs.body n += it.rec.samples;
+    for cs: fs.callsites for c: cs.callees
+        if sp_callsite_is_hot(c.fs, spl.psi, spl.prof_acc_for_syms_in_list) n += spl_count_body_samples(c.fs);
+    return n;
 }
 
 // callsiteIsHot
