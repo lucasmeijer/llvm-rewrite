@@ -111,6 +111,7 @@
 #load "demangle.jai";
 #load "demangle_rust.jai";
 #load "demangle_dlang.jai";
+#load "demangle_msvc.jai";
 #load "stack_safety.jai";
 #load "pass_asan.jai";
 #load "pass_msan.jai";

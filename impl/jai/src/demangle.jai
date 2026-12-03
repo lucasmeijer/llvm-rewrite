@@ -99,16 +99,8 @@ llvm_demangle :: (name: string) -> string {
         r2, ok2 := dm_non_microsoft(slice(name, 1, name.count - 1), false);
         if ok2 return r2;
     }
-    // microsoftDemangle
-    if begins_with(name, "??_C@_0") {
-        m, mok := dm_msvc_string_literal(name);
-        if mok return m;
-    }
-    if begins_with(name, "?") && !begins_with(name, "??") {
-        m, mok := dm_msvc_simple_variable(name);
-        if mok return m;
-    }
-    if begins_with(name, "?") fatal("demangle: the Microsoft mangled name '%' is not supported", name);
+    m, mok := llvm_microsoft_demangle(name);
+    if mok return m;
     return name;
 }
 
@@ -2610,79 +2602,4 @@ dm_parse_expr :: (p: *Dmp) -> s32 {
         return dm_finish(p, n);
     }
     return dm_parse_unresolved_name(p, global);
-}
-
-// MicrosoftDemangle's demangleStringLiteral for narrow (??_C@_0) literals that are not truncated: "<chars>"
-dm_msvc_string_literal :: (s: string) -> (string, bool) {
-    p := 7;   // after ??_C@_0
-    // the length: a digit d is d + 1, otherwise hex digits A..P terminated by '@'
-    len: u64;
-    if p < s.count && s[p] >= #char "0" && s[p] <= #char "9" { len = cast(u64)(s[p] - #char "0") + 1; p += 1; }
-    else {
-        while p < s.count && s[p] != #char "@" {
-            if s[p] < #char "A" || s[p] > #char "P" return "", false;
-            len = len * 16 + cast(u64)(s[p] - #char "A");
-            p += 1;
-        }
-        p += 1;
-    }
-    // the hash
-    while p < s.count && s[p] != #char "@" p += 1;
-    p += 1;
-    out: [..] u8; out.allocator = temp;
-    while p < s.count && s[p] != #char "@" {
-        c := s[p];
-        if c == #char "?" {
-            if p + 1 < s.count && s[p + 1] >= #char "0" && s[p + 1] <= #char "9" {
-                array_add(*out, (",/\\:. \n\t'-")[s[p + 1] - #char "0"]);
-                p += 2;
-                continue;
-            }
-            if p + 3 < s.count && s[p + 1] == #char "$" {
-                hi := s[p + 2]; lo := s[p + 3];
-                if hi < #char "A" || hi > #char "P" || lo < #char "A" || lo > #char "P" return "", false;
-                array_add(*out, cast(u8)((hi - #char "A") * 16 + (lo - #char "A")));
-                p += 4;
-                continue;
-            }
-            return "", false;
-        }
-        array_add(*out, c);
-        p += 1;
-    }
-    if cast(u64) out.count != len return "", false;
-    if out.count == 0 || out[out.count - 1] != 0 return "", false;
-    sb: String_Builder; sb.allocator = temp;
-    append(*sb, "\"");
-    for k: 0..out.count-2 {
-        c := out[k];
-        if c == #char "\n" { append(*sb, "\\n"); continue; }
-        if c == #char "\t" { append(*sb, "\\t"); continue; }
-        if c < 0x20 || c >= 0x7f || c == #char "\\" || c == #char "\"" return "", false;
-        append(*sb, c);
-    }
-    append(*sb, "\"");
-    return builder_to_string(*sb,, allocator = temp), true;
-}
-
-// MicrosoftDemangle for a plain global variable "?<name>@@3<type>A" of a builtin or pointer-to-builtin type
-dm_msvc_simple_variable :: (s: string) -> (string, bool) {
-    at := find_index_from_left(s, "@@3");
-    if at < 2 return "", false;
-    name := slice(s, 1, at - 1);
-    for c: cast([] u8) name if !(c_isalnum(c) || c == #char "_") return "", false;
-    rest := slice(s, at + 3, s.count - at - 3);
-    BUILTIN :: struct { c: u8; n: string; }.[
-        .{#char "C", "signed char"}, .{#char "D", "char"}, .{#char "E", "unsigned char"}, .{#char "F", "short"},
-        .{#char "G", "unsigned short"}, .{#char "H", "int"}, .{#char "I", "unsigned int"}, .{#char "J", "long"},
-        .{#char "K", "unsigned long"}, .{#char "M", "float"}, .{#char "N", "double"},
-    ];
-    ptr := false;
-    if begins_with(rest, "PA") { ptr = true; rest = slice(rest, 2, rest.count - 2); }
-    if rest.count != 2 || rest[1] != #char "A" return "", false;
-    for BUILTIN if it.c == rest[0] {
-        if ptr return tprint("% *%", it.n, name), true;
-        return tprint("% %", it.n, name), true;
-    }
-    return "", false;
 }
