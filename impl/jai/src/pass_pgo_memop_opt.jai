@@ -50,6 +50,7 @@ pgo_set_prof_metadata :: (ti: Value_Id, counts: [] u64, max_count: u64) {
     scale := pgo_count_scale(max_count);
     w := NewArray(counts.count, u32,, allocator = temp);
     for counts w[it_index] = pgo_scale_branch_count(it, scale);
+    misexpect_check_expect_annotations(ti, w, false);   // llvm::setProfMetadata
     prof_set_branch_weights(ti, w, false);
 }
 
