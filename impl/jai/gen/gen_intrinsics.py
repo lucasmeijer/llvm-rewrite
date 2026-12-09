@@ -47,7 +47,7 @@ def run_file(path):
     return r.stdout if r.returncode == 0 else ''
 
 from concurrent.futures import ThreadPoolExecutor
-with ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as ex:
+with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 6)) as ex:
     outputs = list(ex.map(run_file, sorted(files)))
 
 # Intrinsics that passes create but that no test input mentions (LoopVectorize's masked div/rem, WholeProgramDevirt's
@@ -97,6 +97,20 @@ with tempfile.NamedTemporaryFile('w', suffix='.ll', delete=False) as _t:
     _t.write(EXTRA_DECLS)
 outputs.append(run_file(_t.name))
 os.unlink(_t.name)
+
+# Every remaining intrinsic of Intrinsics.td / IntrinsicsX86.td that no test declares: a declaration synthesized from
+# its IIT descriptors (gen_intrinsic_decls.py; overloaded ones once per candidate overload type), read the same way.
+# Intrinsic::getAttributes depends on the ID (and on the arity, which the descriptors give), so this fills the table
+# for intrinsics that real programs use but the corpus lacks (llvm.eh.sjlj.setjmp, llvm.set.rounding, most of the
+# llvm.x86.* builtins). The corpus declarations above stay first, so their entries are unchanged.
+import gen_intrinsic_decls
+with tempfile.NamedTemporaryFile('w', suffix='.ll', delete=False) as _t:
+    _t.write('\n'.join(gen_intrinsic_decls.declarations(_rows)) + '\n')
+_synth = run_file(_t.name)
+os.unlink(_t.name)
+if not _synth:
+    sys.exit('gen_intrinsics.py: the oracle rejected the synthesized declarations')
+outputs.append(_synth)
 
 def split_params(s):
     out, depth, cur = [], 0, ''

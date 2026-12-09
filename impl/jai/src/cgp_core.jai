@@ -1323,7 +1323,12 @@ cgp_optimize_call_inst :: (ci: Value_Id, modified: *Cgp_Modify_Dt) -> bool {
     callee := call_called_function(ci);
     if callee == NONE return false;
     // FortifiedLibCallSimplifier(TLInfo, OnlyLowerUnknownSize = true)
-    if cgp_fortified_libcall_applies(ci) fatal("codegenprepare: lowering fortified library calls (%) is not supported yet", vname(callee));
+    v := cgp_fortified_optimize_call(ci);
+    if v != NONE {
+        cgp_rauw(ci, v);
+        erase_inst_with_metadata(ci);
+        return true;
+    }
 
     if cgp_has_exact_definition(callee) {
         rv := cgp_get_uniform_return_value(callee);
@@ -1365,15 +1370,25 @@ cgp_get_uniform_return_value :: (f: Value_Id) -> Value_Id {
     }
     return uniform;
 }
-// FortifiedLibCallSimplifier::optimizeCall with OnlyLowerUnknownSize: only __*_chk calls whose object size argument
-// is -1 (unknown) are lowered; recognize the candidates and fail loudly
-cgp_fortified_libcall_applies :: (ci: Value_Id) -> bool {
-    callee := call_called_function(ci);
-    name := vname(callee);
-    if !begins_with(name, "__") || !ends_with(name, "_chk") return false;
-    if call_is_no_builtin(ci) return false;
-    ok, lf := tli_lookup_fn(callee);
-    return ok && tli_func_has(tli_for(cgp.f), lf);
+// FortifiedLibCallSimplifier(TLInfo, OnlyLowerUnknownSize = true).optimizeCall(CI, IRBuilder<>(CI)): lowers the
+// __*_chk calls whose object size is unknown (-1) or equal to the size. The simplifier (simplify_lib_calls2.jai)
+// builds through InstCombine's builder, so it runs on a scratch InstCombine state positioned before the call (no
+// worklist, no !annotation copying, CI's operand bundles as the default bundles, CI's debug location).
+cgp_fortified_optimize_call :: (ci: Value_Id) -> Value_Id {
+    saved_ic := ic; defer ic = saved_ic;
+    saved_lcs := lcs; defer lcs = saved_lcs;
+    saved_only := fortified_only_lower_unknown_size; defer fortified_only_lower_unknown_size = saved_only;
+    ic = .{};
+    ic.f = cgp.f;
+    irb_set_before(*ic.b, ci);
+    ic.default_bundles_src = ifx call_num_bundles(ci) > 0 then ci else NONE;
+    lcs = .{};
+    lcs.tli = tli_for(cgp.f);
+    lcs.call = ci;
+    fortified_only_lower_unknown_size = true;
+    v := fortified_optimize_call(ci);
+    wl_sets_clear();   // forget the scratch worklist entries
+    return v;
 }
 
 // ---------------------------------------------------------------- dupRetToEnableTailCallOpts

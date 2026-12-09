@@ -283,7 +283,8 @@ change_to_unreachable :: (i: Value_Id, preserve_lcssa: bool, mssau: *Mssa_Update
     return removed;
 }
 
-// isSafeToSpeculativelyExecute(I) (no context, IgnoreUBImplyingAttrs = true by default; loads are not handled)
+// isSafeToSpeculativelyExecute(I) (no context, no AC/DT/TLI, IgnoreUBImplyingAttrs = true by default). Callers
+// with a context instruction or the WithVariableReplaced variant handle loads themselves before calling this.
 is_safe_to_speculatively_execute :: (i: Value_Id, ignore_ub_implying_attrs := true) -> bool {
     opc := inst_op(i);
     if opc == {
@@ -302,7 +303,9 @@ is_safe_to_speculatively_execute :: (i: Value_Id, ignore_ub_implying_attrs := tr
             if okn return !ap_is_min_signed(nn);
             return false;
         case .LOAD;
-            fatal("isSafeToSpeculativelyExecute of a load (isDereferenceableAndAlignedPointer) is not implemented yet");
+            if must_suppress_speculation(i) return false;
+            q: Simplify_Query; q.have_tli = false;
+            return is_dereferenceable_and_aligned_pointer_ty(op(i, 0), vtype(i), inst(i).align, q);
         case .CALL;
             callee := call_called_function(i);
             if callee == NONE || !fn_has_fn_attr(callee, .Speculatable) return false;

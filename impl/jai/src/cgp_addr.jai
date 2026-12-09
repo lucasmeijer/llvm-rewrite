@@ -1114,7 +1114,8 @@ cgp_find_all_memory_uses :: (i: Value_Id, uses: *[..] Cgp_Mem_Use, considered: *
                 if !cgp_should_optimize_for_size(inst_block(user)) continue;
             }
             if vkind(call_callee(user)) != .INLINE_ASM return true;
-            fatal("codegenprepare: inline asm memory operands (IsOperandAMemoryOperand) are not supported yet");
+            if !cgp_is_operand_a_memory_operand(user, i) return true;
+            continue;
         }
         if cgp_find_all_memory_uses(user, uses, considered, seen) return true;
     }

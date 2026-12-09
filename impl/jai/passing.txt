@@ -23966,6 +23966,12 @@ tests/pass/cfguard/check.ll::opt
 tests/pass/cfguard/check.ll::roundtrip
 tests/pass/cfguard/dispatch.ll::opt
 tests/pass/cfguard/dispatch.ll::roundtrip
+tests/pass/codegenprepare/fortified-unknown-size.ll::opt
+tests/pass/codegenprepare/fortified-unknown-size.ll::roundtrip
+tests/pass/codegenprepare/inline-asm-memory-operands.ll::opt
+tests/pass/codegenprepare/inline-asm-memory-operands.ll::roundtrip
+tests/pass/codegenprepare/select-load-operand.ll::opt
+tests/pass/codegenprepare/select-load-operand.ll::roundtrip
 tests/pass/declare-runtime-libcalls/existing-declarations.ll::opt
 tests/pass/declare-runtime-libcalls/existing-declarations.ll::roundtrip
 tests/pass/declare-runtime-libcalls/sincos_stret.ll::opt
@@ -24239,6 +24245,8 @@ tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::opt
 tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::roundtrip
 tests/pass/pipeline/instr-use-post-link.ll::opt
 tests/pass/pipeline/instr-use-post-link.ll::roundtrip
+tests/pass/pipeline/intrinsics-outside-the-corpus.ll::opt
+tests/pass/pipeline/intrinsics-outside-the-corpus.ll::roundtrip
 tests/pass/pipeline/knowledge-retention.ll::opt
 tests/pass/pipeline/knowledge-retention.ll::roundtrip
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::opt

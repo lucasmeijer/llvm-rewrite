@@ -76,13 +76,274 @@ cgp_optimize_gather_scatter_inst :: (mi: Value_Id, ptr: Value_Id) -> bool {
 // optimizeMulWithOverflow: TLI->shouldOptimizeMulOverflowWithZeroHighBits is false (base; X86 has no override)
 cgp_optimize_mul_with_overflow :: (i: Value_Id, is_signed: bool, modified: *Cgp_Modify_Dt) -> bool { return false; }
 
-// optimizeInlineAsmInst: only indirect memory operands ('*' constraints of C_Memory type) are sunk
-cgp_optimize_inline_asm_inst :: (cs: Value_Id) -> bool {
-    asm := call_callee(cs);
-    cons := inline_asm_constraints(asm);
-    if find_index_from_left(cons, #char "*") >= 0
-        fatal("codegenprepare: inline asm with indirect operands (address sinking into memory constraints) is not supported yet");
+// ---------------------------------------------------------------- inline asm operands
+// InlineAsm::ParseConstraints (IR/InlineAsm.cpp) + TargetLowering::ParseConstraints / ComputeConstraintToUse
+// (SelectionDAG/TargetLowering.cpp) with X86TargetLowering::getConstraintType, as far as CodeGenPrepare reads them:
+// each operand's type, indirection, chosen ConstraintType and CallOperandVal. Called with SDValue() (no DAG), so
+// lowerImmediateIfPossible never succeeds. Not ported (fail loudly): multiple alternatives ('|', the
+// getMultipleConstraintMatchWeight selection) and tied operands of different types (getRegForInlineAsmConstraint).
+
+ASM_IS_INPUT :: 0; ASM_IS_OUTPUT :: 1; ASM_IS_CLOBBER :: 2; ASM_IS_LABEL :: 3;
+C_REGISTER :: 0; C_REGISTER_CLASS :: 1; C_MEMORY :: 2; C_ADDRESS :: 3; C_IMMEDIATE :: 4; C_OTHER :: 5; C_UNKNOWN :: 6;
+
+Cgp_Asm_Op :: struct {
+    type: u8;
+    indirect: bool;
+    multi: bool;                 // isMultipleAlternative
+    matching_input: s32 = -1;
+    codes: [..] string;
+    call_operand: Value_Id = NONE;
+    constraint_type: u8 = C_UNKNOWN;
+    op_ty: Type_Id = NONE;       // the operand type ConstraintVT is computed from (tied-operand check only)
+}
+
+// InlineAsm::ConstraintInfo::Parse; returns true on error
+cgp_asm_constraint_parse :: (str: string, info: *Cgp_Asm_Op, so_far: [] Cgp_Asm_Op) -> bool {
+    info.codes.allocator = temp;
+    i := 0; e := str.count;
+    for c: str if c == #char "|" info.multi = true;
+    info.type = ASM_IS_INPUT;
+    early := false; commutative := false;
+    if str[i] == #char "~" {
+        info.type = ASM_IS_CLOBBER; i += 1;
+        if i != e && str[i] != #char "{" return true;
+    } else if str[i] == #char "=" { i += 1; info.type = ASM_IS_OUTPUT; }
+    else if str[i] == #char "!" { i += 1; info.type = ASM_IS_LABEL; }
+    if i < e && str[i] == #char "*" { info.indirect = true; i += 1; }
+    if i == e return true;
+    while true {
+        c := str[i];
+        if c == #char "&" {
+            if info.type != ASM_IS_OUTPUT || early return true;
+            early = true;
+        } else if c == #char "%" {
+            if info.type == ASM_IS_CLOBBER || commutative return true;
+            commutative = true;
+        } else if c == #char "#" || c == #char "*" return true;
+        else break;
+        i += 1;
+        if i == e return true;
+    }
+    while i != e {
+        c := str[i];
+        if c == #char "{" {
+            j := i + 1;
+            while j < e && str[j] != #char "}" j += 1;
+            if j == e return true;
+            array_add(*info.codes, slice(str, i, j + 1 - i));
+            i = j + 1;
+        } else if c >= #char "0" && c <= #char "9" {
+            start := i;
+            while i != e && str[i] >= #char "0" && str[i] <= #char "9" i += 1;
+            num := slice(str, start, i - start);
+            array_add(*info.codes, num);
+            n := string_to_int(num);
+            if n >= so_far.count || so_far[n].type != ASM_IS_OUTPUT || info.type != ASM_IS_INPUT return true;
+            if info.multi return false;   // the caller fails loudly on multiple alternatives
+            if so_far[n].matching_input != -1 && so_far[n].matching_input != so_far.count return true;
+            so_far[n].matching_input = cast(s32) so_far.count;
+        } else if c == #char "|" {
+            i += 1;   // multiple alternatives: the caller fails loudly
+        } else if c == #char "^" {
+            array_add(*info.codes, slice(str, i + 1, min(2, e - i - 1)));
+            i += 3;
+        } else if c == #char "@" {
+            i += 1;
+            n := cast(s64) (str[i] - #char "0");
+            i += 1;
+            array_add(*info.codes, slice(str, i, min(n, e - i)));
+            i += n;
+        } else {
+            array_add(*info.codes, slice(str, i, 1));
+            i += 1;
+        }
+    }
     return false;
+}
+
+// InlineAsm::ParseConstraints: an erroneous string gives no constraints
+cgp_asm_parse_constraints :: (cons: string) -> [..] Cgp_Asm_Op {
+    res: [..] Cgp_Asm_Op; res.allocator = temp;
+    i := 0;
+    while i < cons.count {
+        j := i;
+        while j < cons.count && cons[j] != #char "," j += 1;
+        info: Cgp_Asm_Op;
+        if j == i || cgp_asm_constraint_parse(slice(cons, i, j - i), *info, res) { res.count = 0; break; }
+        array_add(*res, info);
+        i = j;
+        if i < cons.count {
+            i += 1;
+            if i == cons.count { res.count = 0; break; }
+        }
+    }
+    return res;
+}
+
+// X86TargetLowering::getConstraintType, falling back to TargetLowering::getConstraintType
+cgp_x86_constraint_type :: (c: string) -> u8 {
+    if c.count == 1 {
+        if c[0] == {
+            case #char "R"; #through; case #char "q"; #through; case #char "Q"; #through; case #char "f"; #through;
+            case #char "t"; #through; case #char "u"; #through; case #char "y"; #through; case #char "x"; #through;
+            case #char "v"; #through; case #char "l"; #through; case #char "k"; return C_REGISTER_CLASS;
+            case #char "a"; #through; case #char "b"; #through; case #char "c"; #through; case #char "d"; #through;
+            case #char "S"; #through; case #char "D"; #through; case #char "A"; return C_REGISTER;
+            case #char "I"; #through; case #char "J"; #through; case #char "K"; #through; case #char "N"; #through;
+            case #char "G"; #through; case #char "L"; #through; case #char "M"; return C_IMMEDIATE;
+            case #char "C"; #through; case #char "e"; #through; case #char "Z"; return C_OTHER;
+        }
+    } else if c.count == 2 {
+        if c[0] == #char "W" && c[1] == #char "s" return C_OTHER;
+        if c[0] == #char "Y" {
+            if c[1] == #char "z" return C_REGISTER;
+            if c[1] == #char "i" || c[1] == #char "m" || c[1] == #char "k" || c[1] == #char "t" || c[1] == #char "2" return C_REGISTER_CLASS;
+        }
+        if c[0] == #char "j" && (c[1] == #char "r" || c[1] == #char "R") return C_REGISTER_CLASS;
+    } else if cgp_x86_parse_constraint_code(c) return C_OTHER;
+    // TargetLowering::getConstraintType
+    if c.count == 1 {
+        if c[0] == {
+            case #char "r"; return C_REGISTER_CLASS;
+            case #char "m"; #through; case #char "o"; #through; case #char "V"; return C_MEMORY;
+            case #char "p"; return C_ADDRESS;
+            case #char "n"; #through; case #char "E"; #through; case #char "F"; return C_IMMEDIATE;
+            case #char "i"; #through; case #char "s"; #through; case #char "X"; #through; case #char "I"; #through;
+            case #char "J"; #through; case #char "K"; #through; case #char "L"; #through; case #char "M"; #through;
+            case #char "N"; #through; case #char "O"; #through; case #char "P"; #through; case #char "<"; #through;
+            case #char ">"; return C_OTHER;
+        }
+    }
+    if c.count > 1 && c[0] == #char "{" && c[c.count - 1] == #char "}" {
+        if c == "{memory}" return C_MEMORY;
+        return C_REGISTER;
+    }
+    return C_UNKNOWN;
+}
+
+// X86's parseConstraintCode: "{@cc<cond>}" flag outputs
+cgp_x86_parse_constraint_code :: (c: string) -> bool {
+    if c.count <= 5 || !begins_with(c, "{@cc") || c[c.count - 1] != #char "}" return false;
+    cond := slice(c, 4, c.count - 5);
+    for string.["a", "ae", "b", "be", "c", "e", "g", "ge", "l", "le", "na", "nae", "nb", "nbe", "nc", "ne", "ng", "nge",
+                "nl", "nle", "no", "np", "ns", "nz", "o", "p", "pe", "po", "s", "z"]
+        if cond == it return true;
+    return false;
+}
+
+cgp_asm_priority :: (ct: u8) -> u8 {
+    if ct == C_IMMEDIATE || ct == C_OTHER return 4;
+    if ct == C_MEMORY || ct == C_ADDRESS return 3;
+    if ct == C_REGISTER_CLASS return 2;
+    if ct == C_REGISTER return 1;
+    return 0;
+}
+
+// TargetLowering::ComputeConstraintToUse(OpInfo, SDValue()) (the constraint type only: 'X' lowering keeps C_Other or
+// gives a register class, neither of which CodeGenPrepare distinguishes)
+cgp_compute_constraint_to_use :: (o: *Cgp_Asm_Op) {
+    if o.codes.count == 1 { o.constraint_type = cgp_x86_constraint_type(o.codes[0]); return; }
+    // getConstraintPreferences: filter, then stable_sort by priority (descending)
+    g: [..] u8; g.allocator = temp;
+    for o.codes {
+        ct := cgp_x86_constraint_type(it);
+        if o.indirect && !(ct == C_MEMORY || ct == C_REGISTER || ct == C_REGISTER_CLASS) continue;
+        if ct == C_MEMORY && o.matching_input != -1 continue;
+        array_add(*g, ct);
+    }
+    if g.count == 0 return;
+    for i: 1..g.count - 1 {   // insertion sort: stable
+        x := g[i]; j := i;
+        while j > 0 && cgp_asm_priority(g[j - 1]) < cgp_asm_priority(x) { g[j] = g[j - 1]; j -= 1; }
+        g[j] = x;
+    }
+    best := 0;
+    while best < g.count && (g[best] == C_OTHER || g[best] == C_IMMEDIATE) {
+        if best + 1 == g.count { best = 0; break; }
+        best += 1;
+    }
+    o.constraint_type = g[best];
+}
+
+// The operand type TargetLowering::ParseConstraints computes ConstraintVT from (before getAsmOperandValueType)
+cgp_asm_operand_type :: (t: Type_Id) -> Type_Id {
+    if type_kind(t) == .STRUCT && type_nsub(t) == 1 t = type_sub(t, 0);
+    if is_aggregate(t) && type_is_sized(t) {
+        bits := dl_type_size_bits(t);
+        if bits == 1 || bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == 128 return type_int(cast(u32) bits);
+    }
+    return t;
+}
+
+// getAsmOperandValueType(DL, Ty, AllowUnknown) is a simple integer or floating-point MVT (scalars; pointers are iPTR)
+cgp_asm_vt_is_int_or_fp :: (t: Type_Id) -> bool {
+    if is_ptr_type(t) || is_fp_type(t) return true;
+    if is_int_type(t) { w := type_int_width(t); return w == 1 || w == 2 || w == 4 || w == 8 || w == 16 || w == 32 || w == 64 || w == 128; }
+    return false;
+}
+
+// TargetLowering::ParseConstraints followed by ComputeConstraintToUse on every operand (both CGP callers do that)
+cgp_target_parse_constraints :: (call: Value_Id) -> [..] Cgp_Asm_Op {
+    ops := cgp_asm_parse_constraints(inline_asm_constraints(call_callee(call)));
+    arg_no: u32 = 0;
+    res_no: u32 = 0;
+    for *o: ops {
+        if o.multi fatal("codegenprepare: inline asm constraints with multiple alternatives ('|', getMultipleConstraintMatchWeight) are not supported yet");
+        if o.type == {
+            case ASM_IS_OUTPUT;
+                if o.indirect { o.call_operand = op(call, arg_no); }
+                else {
+                    rt := vtype(call);
+                    o.op_ty = ifx type_kind(rt) == .STRUCT then type_sub(rt, res_no) else rt;
+                    res_no += 1;
+                }
+            case ASM_IS_INPUT;
+                o.call_operand = op(call, arg_no);
+            case ASM_IS_LABEL;
+                continue;
+        }
+        if o.call_operand != NONE {
+            t := vtype(o.call_operand);
+            if o.indirect t = call_param_elementtype(call, arg_no);
+            o.op_ty = cgp_asm_operand_type(t);
+            arg_no += 1;
+        }
+    }
+    // Tied operands with different ConstraintVTs: ParseConstraints has not chosen a ConstraintCode yet, so
+    // getRegForInlineAsmConstraint(TRI, "", VT) gives no register class on both sides and only a mismatch in
+    // "is an integer or FP value type" is an error.
+    for o: ops {
+        if o.matching_input == -1 continue;
+        a := o.op_ty; b := ops[o.matching_input].op_ty;
+        if a == b || a == NONE || b == NONE continue;
+        if is_vector_type(a) || is_vector_type(b)
+            fatal("codegenprepare: an inline asm vector operand tied to an operand of another type (MVT simplicity of getAsmOperandValueType) is not supported yet");
+        if cgp_asm_vt_is_int_or_fp(a) != cgp_asm_vt_is_int_or_fp(b)
+            fatal("Unsupported asm: input constraint with a matching output constraint of incompatible type!");
+    }
+    for *o: ops cgp_compute_constraint_to_use(o);
+    return ops;
+}
+
+// IsOperandAMemoryOperand
+cgp_is_operand_a_memory_operand :: (ci: Value_Id, op_val: Value_Id) -> bool {
+    for cgp_target_parse_constraints(ci)
+        if it.call_operand == op_val && (it.constraint_type != C_MEMORY || !it.indirect) return false;
+    return true;
+}
+
+// optimizeInlineAsmInst: sinks the address computation of indirect memory operands
+cgp_optimize_inline_asm_inst :: (cs: Value_Id) -> bool {
+    made_change := false;
+    arg_no: u32 = 0;
+    for cgp_target_parse_constraints(cs) {
+        if it.constraint_type == C_MEMORY && it.indirect {
+            v := op(cs, arg_no);
+            arg_no += 1;
+            if cgp_optimize_memory_inst(cs, v, vtype(v), 0xFFFF_FFFF) made_change = true;
+        } else if it.type == ASM_IS_INPUT arg_no += 1;
+    }
+    return made_change;
 }
 
 // hasSameExtUse
