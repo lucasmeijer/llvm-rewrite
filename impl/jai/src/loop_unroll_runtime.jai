@@ -52,6 +52,11 @@ split_block_before :: (old: Value_Id, split_pt: Value_Id, dt: *Dom_Tree, li: *Lo
     }
     bi := create_br(old);
     block_append_inst(nb, bi);
+    // the splice's range [begin() (head bit), I (no tail bit)) includes the debug records in front of I: they
+    // become New's trailing records, which the new branch adopts (found by scripts/fuzz: loop peeling's
+    // SplitEdge(Latch, Exit) left them in the exit block)
+    recs := records_take(it);
+    if recs attach_records_before(bi, recs);
     if loc != NONE set_metadata(bi, 0, loc);
     if li {
         l := li_loop_for(li, old);
