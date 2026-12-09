@@ -171,22 +171,23 @@ sc_loop_guards_collect :: (l: Loop_Id) -> Loop_Guards {
     header := li_header(se.li, l);
     pred := li_loop_predecessor(se.li, l);
     if pred == NONE return g;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
-    lg_collect_from_block(*g, header, pred, *visited, 0);
+    visited := bset_acquire();   // (a temp Table per collection: most of indvars' temp storage on loops/n8000)
+    defer bset_release(visited);
+    lg_collect_from_block(*g, header, pred, visited, 0);
     return g;
 }
 
 Incoming_Guards :: struct { blocks: [..] Value_Id; guards: [..] *Loop_Guards; }
 
 // collectFromPHI
-lg_collect_from_phi :: (g: *Loop_Guards, phi: Value_Id, visited: *Table(Value_Id, bool), incoming: *Incoming_Guards, depth: u32) {
+lg_collect_from_phi :: (g: *Loop_Guards, phi: Value_Id, visited: *Block_Set, incoming: *Incoming_Guards, depth: u32) {
     if !sc_is_scevable(vtype(phi)) return;
     Min_Max_Pattern :: struct { c: Scev_Id; k: Scev_Kind; }
-    get_min_max_const :: (phi: Value_Id, idx: u32, visited: *Table(Value_Id, bool), incoming: *Incoming_Guards, depth: u32) -> Min_Max_Pattern {
+    get_min_max_const :: (phi: Value_Id, idx: u32, visited: *Block_Set, incoming: *Incoming_Guards, depth: u32) -> Min_Max_Pattern {
         none := Min_Max_Pattern.{SCEV_NULL, .CNC};
         in_block := phi_block(phi, idx);
-        if table_contains(visited, in_block) return none;
-        table_set(visited, in_block, true);
+        if bset_has(visited, in_block) return none;
+        bset_add_grow(visited, in_block);
         if !dt_is_reachable_from_entry(se.dt, in_block) return none;
         gp: *Loop_Guards = null;
         for incoming.blocks if it == in_block { gp = incoming.guards[it_index]; break; }
@@ -266,7 +267,7 @@ Guard_Term :: struct { cond: Value_Id; enter_if_true: bool; }
 Guard_Cond :: struct { pred: u8; lhs: Scev_Id; rhs: Scev_Id; }
 
 // collectFromBlock
-lg_collect_from_block :: (g: *Loop_Guards, blk: Value_Id, pred_bb: Value_Id, visited: *Table(Value_Id, bool), depth: u32) {
+lg_collect_from_block :: (g: *Loop_Guards, blk: Value_Id, pred_bb: Value_Id, visited: *Block_Set, depth: u32) {
     exprs_to_rewrite: [..] Scev_Id; exprs_to_rewrite.allocator = temp;
     terms: [..] Guard_Term; terms.allocator = temp;
     if se.ac for ci: ac_assumptions(se.ac).* {
@@ -286,10 +287,10 @@ lg_collect_from_block :: (g: *Loop_Guards, blk: Value_Id, pred_bb: Value_Id, vis
         }
     }
     num_collected := 0;
-    table_set(visited, blk, true);
+    bset_add_grow(visited, blk);
     first := pred_bb; second := blk;
     while first != NONE {
-        table_set(visited, second, true);
+        bset_add_grow(visited, second);
         t := block_terminator(first);
         if inst_op(t) == .CONDBR {
             array_add(*terms, .{op(t, 0), get_successor(t, 0) == second});
@@ -311,12 +312,12 @@ lg_collect_from_block :: (g: *Loop_Guards, blk: Value_Id, pred_bb: Value_Id, vis
     for < ti: 0..terms.count-1 {
         term := terms[ti];
         work: [..] Value_Id; work.allocator = temp;
-        seen: Table(Value_Id, bool); seen.allocator = temp;
+        seen := vset_acquire();
+        defer vset_release(seen);
         array_add(*work, term.cond);
         while work.count > 0 {
             cond := pop(*work);
-            if table_contains(*seen, cond) continue;
-            table_set(*seen, cond, true);
+            if !vset_insert(seen, cond) continue;
             if is_inst(cond) && inst_op(cond) == .ICMP {
                 p := ifx term.enter_if_true then inst_pred(cond) else icmp_inverse(inst_pred(cond));
                 lhs := sc_get_scev(op(cond, 0));

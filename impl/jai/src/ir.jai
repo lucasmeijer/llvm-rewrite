@@ -769,14 +769,14 @@ set_name :: (v: Value_Id, name_in: string) {
     remove_old(old, st);
     ir.v_name[v] = new_name;
 }
-NON_GLOBAL_VALUE_MAX_NAME_SIZE :: 1024;
+NON_GLOBAL_VALUE_MAX_NAME_SIZE :: 1024;   // Function.cpp -non-global-value-max-name-size
 // Names of local values that left their symbol table (renamed or erased), freed by reset_temporary_storage: they
 // used to be kept for the whole run (~100 MB of RSS on calls/n8000, where inlining names and drops millions).
 name_free_list: [..] string;
 free_dropped_names :: () {
     for name_free_list free(it.data,, allocator = context.default_allocator);
     name_free_list.count = 0;
-}   // Function.cpp -non-global-value-max-name-size
+}
 
 lookup_global :: (name: string) -> Value_Id {
     found, v := table_find(*ir.m_symtab, name);
@@ -789,12 +789,53 @@ lookup_global :: (name: string) -> Value_Id {
 new_inst :: (op: Opcode, type: Type_Id, nops: u32) -> Value_Id {
     row: Inst_Row;
     row.op = op; row.parent = NONE; row.prev = NONE; row.next = NONE; row.ty2 = NONE;
-    aux := cast(u32) ir.insts.count;
-    array_add(*ir.insts, row);
+    aux: u32 = ---;
+    if inst_rows_free.count {
+        aux = pop(*inst_rows_free);
+        ir.insts[aux] = row;
+    } else {
+        aux = cast(u32) ir.insts.count;
+        array_add(*ir.insts, row);
+    }
     return new_value(.INST, type, nops, aux);
 }
-inst :: inline (v: Value_Id) -> *Inst_Row { return *ir.insts[ir.v_aux[v]]; }
-inst_op :: inline (v: Value_Id) -> Opcode { return ir.insts[ir.v_aux[v]].op; }
+inst :: inline (v: Value_Id) -> *Inst_Row {
+    #if DEAD_ROW_CHECK { if ir.v_aux[v] == inst_dead_row dead_row_read(v); }
+    return *ir.insts[ir.v_aux[v]];
+}
+inst_op :: inline (v: Value_Id) -> Opcode {
+    #if DEAD_ROW_CHECK { if ir.v_aux[v] == inst_dead_row dead_row_read(v); }
+    return ir.insts[ir.v_aux[v]].op;
+}
+
+// Instruction rows are reused (values are not: ids stay unique, so no order changes). erase_inst queues the
+// erased instruction; at the next pass boundary (reset_temporary_storage) its row goes to the free list and the
+// dead value points at one shared dummy row (an erased instruction read in the same pass still sees its own row;
+// several passes do). Before, every instruction ever created kept its 64-byte row (SPASS.ll -O2: 644K rows for
+// ~150K live instructions; calls/n8000 ~2M).
+DEAD_ROW_CHECK :: false;   // testing: fatal when an instruction erased in an earlier pass is read
+inst_rows_pending: [..] Value_Id;
+inst_rows_free: [..] u32;
+inst_dead_row: u32 = NONE;
+recycle_erased_inst_rows :: () {
+    if inst_rows_pending.count == 0 return;
+    if inst_dead_row == NONE {
+        row: Inst_Row;
+        row.op = .NONE_OP; row.parent = NONE; row.prev = NONE; row.next = NONE; row.ty2 = NONE;
+        inst_dead_row = cast(u32) ir.insts.count;
+        array_add(*ir.insts, row);
+    }
+    inst_rows_free.allocator = context.default_allocator;
+    for inst_rows_pending {
+        if ir.v_kind[it] != .DEAD || ir.v_aux[it] == inst_dead_row continue;
+        array_add(*inst_rows_free, ir.v_aux[it]);
+        ir.v_aux[it] = inst_dead_row;
+    }
+    inst_rows_pending.count = 0;
+}
+dead_row_read :: (v: Value_Id) {
+    fatal("internal: instruction %% (erased in an earlier pass) read (DEAD_ROW_CHECK)", "%", v);
+}
 
 new_block :: (fnv: Value_Id) -> Value_Id {
     row: Block_Row;
@@ -897,6 +938,8 @@ erase_inst :: (i: Value_Id) {
     drop_all_references(i);
     ir.v_md[i] = NONE;
     ir.v_kind[i] = .DEAD;
+    inst_rows_pending.allocator = context.default_allocator;
+    array_add(*inst_rows_pending, i);   // its row is reused after the pass (recycle_erased_inst_rows)
 }
 
 fn_append_block :: (fnv: Value_Id, b: Value_Id) {

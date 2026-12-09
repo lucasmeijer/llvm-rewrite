@@ -15,14 +15,15 @@ ld_merge :: (a: Ld_Result, b: Ld_Result) -> Ld_Result {
 
 // containsIrreducibleCFG(RPOTraversal, LI): a visited successor that is not the header of a loop containing the node
 contains_irreducible_cfg_rpo :: (li: *Loop_Info, rpo: [] Value_Id) -> bool {
-    visited: Table(Value_Id, bool); visited.allocator = temp;
+    visited := bset_acquire();   // (a temp Table per query: whole-function walks, per loop)
+    defer bset_release(visited);
     succs: [..] Value_Id; succs.allocator = temp;
     for node: rpo {
-        table_set(*visited, node, true);
+        bset_add_grow(visited, node);
         succs.count = 0;
         block_successors(node, *succs);
         for s: succs {
-            if !table_contains(*visited, s) continue;
+            if !bset_has(visited, s) continue;
             proper := false;
             lp := li_loop_for(li, node);
             while lp != NONE {

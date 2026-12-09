@@ -151,4 +151,5 @@ reset_temporary_storage :: () {
     Basic.reset_temporary_storage();
     ptemp_reset();
     free_dropped_names();
+    recycle_erased_inst_rows();
 }

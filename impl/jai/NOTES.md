@@ -1399,9 +1399,10 @@ CodeExtractor/PartialInlineDebug.ll: garbage atomGroup / keyInstructions, an uni
 cloning, not investigated), so the round-2 claim "full ratchet also under MALLOC_PERTURB_" no longer holds.
 
 Still slow / next:
-- The IR never frees rows: values, instructions and uses of erased values stay (SPASS -O2 creates 773K values for
-  190K live; calls/n8000 ~2M). Most of the remaining RSS ratio (2x on SPASS, 3.6x on calls) is these arrays; reusing
-  rows needs a proof that nothing reads a dead value's row (worklists, caches keyed by value id) — not attempted.
+- The IR never frees value ids or use rows: the columns of erased values stay (SPASS -O2 creates 773K values for
+  182K live; calls/n8000 1.44M for 73K live, and 2.8M use rows). Instruction rows are now recycled at pass
+  boundaries (DESIGN.md §4 "Erase"; SPASS 644K -> 148K rows, calls/n8000 RSS 437 -> 355 MB). Reusing value ids
+  would change every order that follows ids (hash tables keyed by value id, sorts by id standing in for addresses).
 - CPU is spread thin: no function above ~2.5% self on SPASS. Inline cost analysis (calls/*): simplifyBinOp per
   instruction (~700 instructions per xor), call attribute queries; InstCombine's icmp/add visitors (13-16K
   instructions each, deep known-bits / range recursion); Jai Hash_Table adds (~4% in all, 150-200 instructions per

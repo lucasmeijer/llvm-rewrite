@@ -303,8 +303,11 @@ while parsing stays on its global's use list, as in LLVM (until a `removeDeadCon
   blocks; only `parent` and the links change), `set_name` (goes through the symbol table, §6).
 - **Erase**: `erase_inst` unlinks the instruction, drops its operand uses (each removed from its value's list),
   drops attachments, removes the name from the symbol table, and sets `v_kind = DEAD`. Erasing a value that still has
-  uses is an assertion failure, as in LLVM. Dead rows are garbage that is never compacted within a run; a run is one
-  process invocation.
+  uses is an assertion failure, as in LLVM. Value ids and use rows are never reused (ids order things, like LLVM's
+  addresses do); a dead value's columns stay. Only the `Inst_Row` is recycled: at the next pass boundary
+  (`reset_temporary_storage` -> `recycle_erased_inst_rows`) the erased instruction's row goes to a free list and its
+  `v_aux` points at one shared dummy row, so code must not read an instruction erased in an earlier pass
+  (`DEAD_ROW_CHECK :: true` in ir.jai makes such a read fatal; the ratchet and the -O1/-O2/-O3 sweeps pass with it).
 - **Phis**: incoming values are operands, incoming blocks the `u_aux` column of the same rows, so
   `removeIncomingValue` keeps them in lockstep. LLVM's removal copies later entries down one slot with `Use::set`,
   which moves those uses to the front of their values' lists; the port must do the same (not patch links).
