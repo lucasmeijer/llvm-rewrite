@@ -230,6 +230,7 @@ Remark :: struct {
     msg: String_Builder;
     args: [..] Rem_Arg;        // the ore::NV / string arguments (YAML `Args`)
     extra_from: s64 = -1;      // FirstExtraArgIndex (setExtraArgs): later arguments are not in the text
+    not_streamed: bool;        // not a DiagnosticInfoOptimizationBase (e.g. DiagnosticInfoMisExpect): never in the YAML file
     ore_fn: Value_Id = NONE;   // the function of the ORE when it is not the region's (OREGetter(Callee) for a caller block)
     hot_fixed: bool;           // hotness computed up front (rem_fix_hotness), e.g. before the region is inlined away
     fixed_has_hot: bool;
@@ -425,7 +426,7 @@ rem_emit :: (r: *Remark) {
     }
     if (ifx has_hot then hot else 0) < remark_threshold() return;
     // LLVMContext::diagnose: the remark streamer first (no kind filter, no verbose check)
-    if remark_yaml.active && (!remark_yaml.has_filter || re_match(*remark_yaml.filter_re, r.pass)) rem_yaml_emit(r, has_hot, hot);
+    if remark_yaml.active && !r.not_streamed && (!remark_yaml.has_filter || re_match(*remark_yaml.filter_re, r.pass)) rem_yaml_emit(r, has_hot, hot);
     if !rem_kind_enabled(r) return;
     if r.verbose && !has_hot return;   // isDiagnosticEnabled: verbose remarks need hotness
     where := ifx r.has_loc then tprint("%:%:%", r.file, r.line, r.col) else "<unknown>:0:0";
@@ -525,7 +526,7 @@ REMARK_PASSES :: Remark_Pass.[
 ];
 
 // The passes whose remarks carry LLVM's argument list (keys, values, locations, extra arguments) for the YAML file
-REMARK_YAML_PASSES :: string.["gvn", "transform-warning"];
+REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "instcombine", "lower-expect"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here

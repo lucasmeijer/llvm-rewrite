@@ -1574,7 +1574,9 @@ vp_handle_multi_use_reductions :: (li: *Loop_Info, l: Loop_Id) -> bool {
         if !valid {
             if remarks_missed_enabled("vplan") {
                 r := rem_at_loc(.MISSED, "vplan", "VectorizationMultiUseReductionPredicate", li_start_loc(li, l), li_header(li, l));
-                rem_add(*r, tprint("Multi-use reduction with predicate % incompatible with reduction kind", icmp_pred_name(pred)));
+                rem_add(*r, "Multi-use reduction with predicate ");
+                rem_add(*r, icmp_pred_name(pred));
+                rem_add(*r, " incompatible with reduction kind");
                 rem_emit(*r);
             }
             return false;

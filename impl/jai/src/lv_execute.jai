@@ -252,7 +252,9 @@ lv_check_mixed_precision :: (li: *Loop_Info, l: Loop_Id) {
         if inst_op(i) == .FPEXT && !table_contains(*emitted, i) {
             table_set(*emitted, i, true);
             r := rem_at_loc(.ANALYSIS, "loop-vectorize", "VectorMixedPrecision", get_metadata(i, 0), li_header(li, l));
-            rem_add(*r, "floating point conversion changes vector width. Mixed floating point precision requires an up/down cast that will negatively impact performance.");
+            rem_add(*r, "floating point conversion changes vector width. ");
+            rem_add(*r, "Mixed floating point precision requires an up/down ");
+            rem_add(*r, "cast that will negatively impact performance.");
             rem_emit(*r);
         }
         for k: 0..cast(s64) nops(i) - 1 { o := op(i, cast(u32) k); if o != NONE && is_inst(o) array_add(*work, o); }
@@ -313,13 +315,21 @@ lvp_process_best_plan :: (lp: *Lv_Planner, vf_in: Lv_Vf, plan: *Vp_Plan, user_ic
         hdr := li_header(lp.li, lp.l);
         if ec_is_scalar(vf.width) {
             r := rem_at_loc(.PASSED, "loop-vectorize", "Interleaved", loc, hdr);
-            rem_add(*r, tprint("interleaved loop (interleaved count: %)", ic));
+            rem_add(*r, "interleaved loop (interleaved count: ");
+            rem_nv(*r, "InterleaveCount", tprint("%", ic));
+            rem_add(*r, ")");
             rem_emit(*r);
         } else {
             w := ifx vf.width.scalable then tprint("vscale x %", vf.width.n) else tprint("%", vf.width.n);
             outer := ifx li_is_innermost(lp.li, lp.l) then "" else "outer ";
             r := rem_at_loc(.PASSED, "loop-vectorize", "Vectorized", loc, hdr);
-            rem_add(*r, tprint("vectorized %loop (vectorization width: %, interleaved count: %)", outer, w, ic));
+            rem_add(*r, "vectorized ");
+            rem_add(*r, outer);
+            rem_add(*r, "loop (vectorization width: ");
+            rem_nv(*r, "VectorizationFactor", w);
+            rem_add(*r, ", interleaved count: ");
+            rem_nv(*r, "InterleaveCount", tprint("%", ic));
+            rem_add(*r, ")");
             rem_emit(*r);
         }
     }

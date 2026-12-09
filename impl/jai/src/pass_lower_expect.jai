@@ -214,6 +214,7 @@ misexpect_emit_diagnostic :: (i: Value_Id, prof_count: u64, total_count: u64) {
     if misexpect_cl.warn {
         // DiagnosticInfoMisExpect: "<location>: <PerString>" (a warning)
         r := rem_new(.FAILURE, "", "");
+        r.not_streamed = true;
         rem_set_debug_loc(*r, get_metadata(cond, MDK_DBG));
         rem_add(*r, per);
         rem_emit(*r);

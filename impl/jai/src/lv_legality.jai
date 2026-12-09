@@ -151,9 +151,16 @@ lvh_emit_remark_with_hints :: (h: *Lv_Hints) {
     r := rem_at_loc(.MISSED, "loop-vectorize", "MissedDetails", dl, hdr);
     rem_add(*r, "loop not vectorized");
     if h.force == FK_ENABLED {
-        rem_add(*r, " (Force=true");
-        if h.width != 0 rem_add(*r, tprint(", Vector Width=%", ifx lvh_width_scalable(h) then tprint("vscale x %", h.width) else tprint("%", h.width)));
-        if lvh_interleave(h) != 0 rem_add(*r, tprint(", Interleave Count=%", lvh_interleave(h)));
+        rem_add(*r, " (Force=");
+        rem_nv(*r, "Force", "true");
+        if h.width != 0 {
+            rem_add(*r, ", Vector Width=");
+            rem_nv(*r, "VectorWidth", ifx lvh_width_scalable(h) then tprint("vscale x %", h.width) else tprint("%", h.width));
+        }
+        if lvh_interleave(h) != 0 {
+            rem_add(*r, ", Interleave Count=");
+            rem_nv(*r, "InterleaveCount", tprint("%", lvh_interleave(h)));
+        }
         rem_add(*r, ")");
     }
     rem_emit(*r);
@@ -585,9 +592,13 @@ lvl_can_vectorize_memory :: (v: *Lvl) -> bool {
     a := v.laa;
     if a.has_report && remarks_analysis_enabled("loop-vectorize") {
         // OptimizationRemarkAnalysis(LV_NAME, "loop not vectorized: ", *LAR): LAA's location and code region
-        r := lv_analysis_remark("", v.li, v.l, a.report_inst);
+        r := lv_analysis_remark(a.report_name, v.li, v.l, a.report_inst);
         rem_add(*r, "loop not vectorized: ");
-        rem_add(*r, a.report);
+        for a.report_args rem_nv(*r, it.key, it.val);
+        for a.report_args if it.has_loc {
+            x := *r.args[r.args.count - a.report_args.count + it_index];
+            x.has_loc = true; x.file = it.file; x.line = it.line; x.col = it.col;
+        }
         rem_emit(*r);
     }
     if !a.can_vec_mem {

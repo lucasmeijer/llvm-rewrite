@@ -554,20 +554,23 @@ lv_compute_feasible_max_vf :: (cm: *Lv_Cm, max_tc: u32, user_vf: Ec, user_ic: u6
             if user_vf.scalable return .{ec_fixed(user_vf.n), user_vf};
             r: Vf_Pair; r.fixed = user_vf; return r;
         }
-        vr :: (cm: *Lv_Cm, msg: string) {
+        vr :: (cm: *Lv_Cm, user_vf: string, msg: string, max_safe := "") {
             if !remarks_analysis_enabled("loop-vectorize") return;
             r := rem_at_loc(.ANALYSIS, "loop-vectorize", "VectorizationFactor", li_start_loc(cm.li, cm.l), li_header(cm.li, cm.l));
+            rem_add(*r, "User-specified vectorization factor ");
+            rem_nv(*r, "UserVectorizationFactor", user_vf);
             rem_add(*r, msg);
+            if max_safe.count rem_nv(*r, "VectorizationFactor", max_safe);
             rem_emit(*r);
         }
         if !user_vf.scalable {
-            vr(cm, tprint("User-specified vectorization factor % is unsafe, clamping to maximum safe vectorization factor %", lv_ec_remark_str(user_vf), lv_ec_remark_str(max_safe_fixed)));
+            vr(cm, lv_ec_remark_str(user_vf), " is unsafe, clamping to maximum safe vectorization factor ", lv_ec_remark_str(max_safe_fixed));
             r: Vf_Pair; r.fixed = max_safe_fixed; return r;
         }
         if !lv_supports_scalable_vectors()
-            vr(cm, tprint("User-specified vectorization factor % is ignored because the target does not support scalable vectors. The compiler will pick a more suitable value.", lv_ec_remark_str(user_vf)));
+            vr(cm, lv_ec_remark_str(user_vf), " is ignored because the target does not support scalable vectors. The compiler will pick a more suitable value.");
         else
-            vr(cm, tprint("User-specified vectorization factor % is unsafe. Ignoring the hint to let the compiler pick a more suitable value.", lv_ec_remark_str(user_vf)));
+            vr(cm, lv_ec_remark_str(user_vf), " is unsafe. Ignoring the hint to let the compiler pick a more suitable value.");
     }
     result: Vf_Pair = .{ec_fixed(1), ec_scalable(0)};
     mv := lv_maximized_vf_for_target(cm, max_tc, smallest, widest, max_safe_fixed, user_ic, fold_tail, req_epi);

@@ -1130,6 +1130,8 @@ Laa :: struct {
     has_convergent_op: bool;
     has_complete_ptr_rt_checking: bool;
     report: string;                     // the remark message ("" = none)
+    report_name: string;                // its remark name
+    report_args: [..] Rem_Arg;          // its arguments (YAML remarks)
     has_report: bool;
     report_inst: Value_Id = NONE;       // recordAnalysis(Name, I): the remark's location / code region instruction
     num_loads: u32;
@@ -1138,7 +1140,13 @@ Laa :: struct {
     has_store_store_dep_inv: bool;      // HasStoreStoreDependenceInvolvingLoopInvariantAddress
     has_load_store_dep_inv: bool;       // HasLoadStoreDependenceInvolvingLoopInvariantAddress
 }
-laa_record_analysis :: (a: *Laa, msg: string, i: Value_Id = NONE) { a.has_report = true; a.report = msg; a.report_inst = i; }
+// recordAnalysis(RemarkName, I) << msg
+laa_record_analysis :: (a: *Laa, name: string, msg: string, i: Value_Id = NONE) {
+    a.has_report = true; a.report_name = name; a.report = msg; a.report_inst = i;
+    a.report_args.count = 0;
+    arg: Rem_Arg; arg.key = "String"; arg.val = msg;
+    array_add(*a.report_args, arg);
+}
 
 // LoopAccessInfo::isInvariant
 laa_is_invariant :: (a: *Laa, v: Value_Id) -> bool {
@@ -1198,10 +1206,10 @@ laa_collect_strided_access :: (a: *Laa, mem: Value_Id) {
 
 // canAnalyzeLoop
 laa_can_analyze_loop :: (a: *Laa) -> bool {
-    if li_subloops(a.li, a.l).count != 0 { laa_record_analysis(a, "loop is not the innermost loop"); return false; }
-    if li_num_back_edges(a.li, a.l) != 1 { laa_record_analysis(a, "loop control flow is not understood by analyzer"); return false; }
+    if li_subloops(a.li, a.l).count != 0 { laa_record_analysis(a, "NotInnerMostLoop", "loop is not the innermost loop"); return false; }
+    if li_num_back_edges(a.li, a.l) != 1 { laa_record_analysis(a, "CFGNotUnderstood", "loop control flow is not understood by analyzer"); return false; }
     if sc_is_cnc(pse_get_symbolic_max_backedge_taken_count(*a.pse)) {
-        laa_record_analysis(a, "could not determine number of loop iterations");
+        laa_record_analysis(a, "CantComputeNumberOfIterations", "could not determine number of loop iterations");
         return false;
     }
     return true;
@@ -1286,8 +1294,8 @@ laa_analyze_loop :: (a: *Laa) -> bool {
                 for k: 0..cast(s64) call_num_args(i) - 1 if type_kind(vtype(call_arg(i, cast(u32) k))) == .PTR has_ptr_args = true;
                 if !has_ptr_args && call_has_vector_variants(i) continue;
             }
-            if inst_op(i) != .LOAD { laa_record_analysis(a, "instruction cannot be vectorized", i); has_complex = true; continue; }
-            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "read with atomic ordering or volatile read", i); has_complex = true; continue; }
+            if inst_op(i) != .LOAD { laa_record_analysis(a, "CantVectorizeInstruction", "instruction cannot be vectorized", i); has_complex = true; continue; }
+            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "NonSimpleLoad", "read with atomic ordering or volatile read", i); has_complex = true; continue; }
             a.num_loads += 1;
             array_add(*loads, i);
             mdc_add_access(*a.dc, a.li, i);
@@ -1295,8 +1303,8 @@ laa_analyze_loop :: (a: *Laa) -> bool {
             continue;
         }
         if may_write_to_memory(i) {
-            if inst_op(i) != .STORE { laa_record_analysis(a, "instruction cannot be vectorized", i); has_complex = true; continue; }
-            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "write with atomic ordering or volatile write", i); has_complex = true; continue; }
+            if inst_op(i) != .STORE { laa_record_analysis(a, "CantVectorizeInstruction", "instruction cannot be vectorized", i); has_complex = true; continue; }
+            if !inst_is_simple(i) && !is_parallel { laa_record_analysis(a, "NonSimpleStore", "write with atomic ordering or volatile write", i); has_complex = true; continue; }
             a.num_stores += 1;
             array_add(*stores, i);
             mdc_add_access(*a.dc, a.li, i);
@@ -1354,7 +1362,7 @@ laa_analyze_loop :: (a: *Laa) -> bool {
     aacc_build_dependence_sets(*acc);
     ok, unc := aacc_can_check_ptr_at_rt(*acc, *a.rt, *a.symbolic_strides, a.allow_partial, *a.dc);
     a.has_complete_ptr_rt_checking = ok;
-    if !ok { laa_record_analysis(a, "cannot identify array bounds", ifx unc != NONE && is_inst(unc) then unc else NONE); return false; }
+    if !ok { laa_record_analysis(a, "CantIdentifyArrayBounds", "cannot identify array bounds", ifx unc != NONE && is_inst(unc) then unc else NONE); return false; }
     deps_safe := true;
     if acc.check_deps.count != 0 {
         deps_safe = mdc_are_deps_safe(*a.dc, a.li, *dep_cands, acc.check_deps);
@@ -1363,7 +1371,7 @@ laa_analyze_loop :: (a: *Laa) -> bool {
             a.rt.need = true;
             ok2, unc2 := aacc_can_check_ptr_at_rt(*acc, *a.rt, *a.symbolic_strides, a.allow_partial, *a.dc);
             a.has_complete_ptr_rt_checking = ok2;
-            if !ok2 { laa_record_analysis(a, "cannot check memory dependencies at runtime", ifx unc2 != NONE && is_inst(unc2) then unc2 else NONE); return false; }
+            if !ok2 { laa_record_analysis(a, "CantCheckMemDepsAtRunTime", "cannot check memory dependencies at runtime", ifx unc2 != NONE && is_inst(unc2) then unc2 else NONE); return false; }
             acc.check_deps.count = 0;          // resetDepChecks
             a.dc.dependences.count = 0;
             deps_safe = true;
@@ -1377,7 +1385,7 @@ laa_analyze_loop :: (a: *Laa) -> bool {
             else a.has_store_store_dep_inv = true;
         }
     }
-    if a.has_convergent_op { laa_record_analysis(a, "cannot add control dependency to convergent operation"); return false; }
+    if a.has_convergent_op { laa_record_analysis(a, "CantInsertRuntimeCheckWithConvergent", "cannot add control dependency to convergent operation"); return false; }
     if deps_safe return true;
     laa_emit_unsafe_dependence_remark(a);
     return false;
@@ -1393,24 +1401,34 @@ laa_emit_unsafe_dependence_remark :: (a: *Laa) {
     forced := false;
     md := li_find_string_metadata_operand(a.li, a.l, "llvm.loop.distribute.enable");
     if md != NONE forced = const_int_zext(md) != 0;
-    sb: String_Builder; sb.allocator = temp;
-    if forced append(*sb, "unsafe dependent memory operations in loop.");
-    else append(*sb, "unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop");
+    laa_record_analysis(a, "UnsafeDep", ifx forced then "unsafe dependent memory operations in loop." else
+        "unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop",
+        a.dc.inst_map[dep.destination]);
+    add :: (a: *Laa, key: string, val: string, dl: Md_Id = NONE) {
+        r: Remark; r.args = a.report_args;   // rem_nv on a stand-in remark: the argument and its location
+        r.msg.allocator = temp;
+        rem_nv(*r, key, copy_string(val), dl);
+        a.report_args = r.args;
+        a.report = tconcat(a.report, val);
+    }
     if dep.type == {
-        case .Backward; append(*sb, "\nBackward loop carried data dependence.");
-        case .ForwardButPreventsForwarding; append(*sb, "\nForward loop carried data dependence that prevents store-to-load forwarding.");
-        case .BackwardVectorizableButPreventsForwarding; append(*sb, "\nBackward loop carried data dependence that prevents store-to-load forwarding.");
-        case .IndirectUnsafe; append(*sb, "\nUnsafe indirect dependence.");
-        case .InvariantUnsafe; append(*sb, "\nUnsafe dependence on loop-invariant address.");
-        case .Unknown; append(*sb, "\nUnknown data dependence.");
+        case .Backward; add(a, "String", "\nBackward loop carried data dependence.");
+        case .ForwardButPreventsForwarding; add(a, "String", "\nForward loop carried data dependence that prevents store-to-load forwarding.");
+        case .BackwardVectorizableButPreventsForwarding; add(a, "String", "\nBackward loop carried data dependence that prevents store-to-load forwarding.");
+        case .IndirectUnsafe; add(a, "String", "\nUnsafe indirect dependence.");
+        case .InvariantUnsafe; add(a, "String", "\nUnsafe dependence on loop-invariant address.");
+        case .Unknown; add(a, "String", "\nUnknown data dependence.");
     }
     src := a.dc.inst_map[dep.source];
     loc := get_metadata(src, 0);
     pd := load_store_pointer_operand(src);
     if pd != NONE && is_inst(pd) loc = get_metadata(pd, 0);
     // ore::NV("Location", SourceLoc): "<file>:<line>:<col>" (no inlined-at)
-    if loc != NONE { append(*sb, " Memory location is the same as accessed at "); append(*sb, rem_debug_loc_str(loc)); }
-    laa_record_analysis(a, builder_to_string(*sb), a.dc.inst_map[dep.destination]);
+    if loc != NONE {
+        add(a, "String", " Memory location is the same as accessed at ");
+        add(a, "Location", rem_debug_loc_str(loc), loc);
+    }
+    a.report = copy_string(a.report);
 }
 // DebugLoc as printed by ore::NV("Location", DL): "<file>:<line>:<col>"
 // findStringMetadataForLoop(L, Name): the first operand after the name (a ConstantInt here), NONE if absent
