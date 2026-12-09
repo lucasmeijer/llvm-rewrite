@@ -83,6 +83,15 @@ gv_aliasee_object :: (c: Value_Id) -> Value_Id {
     }
     return find(c, *seen);
 }
+// GlobalValue::getSection: an alias reports its aliasee object's section ("" when there is none)
+gv_section :: (g: Value_Id) -> string {
+    if vkind(g) == .ALIAS {
+        o := gv_aliasee_object(g);
+        if o == NONE return "";
+        return glob(o).section;
+    }
+    return glob(g).section;
+}
 // GlobalValue::getComdat: an alias reports its aliasee object's comdat; -1 = none
 gv_comdat :: (g: Value_Id) -> s32 {
     if vkind(g) == .ALIAS {

@@ -172,7 +172,7 @@ msa_can_be_omitted_from_symbol_table :: (g: Value_Id) -> bool {
 }
 
 // isNonRenamableLocal
-msa_is_non_renamable_local :: (g: Value_Id) -> bool { return glob(g).section.count > 0 && gv_has_local_linkage(g); }
+msa_is_non_renamable_local :: (g: Value_Id) -> bool { return gv_section(g).count > 0 && gv_has_local_linkage(g); }   // hasSection: an alias asks its aliasee object
 
 // GVFlags of a definition (Live = false, ImportKind::Definition, NoRenameOnPromotion = false)
 msa_flags :: (s: *Gv_Summary, g: Value_Id, not_eligible: bool) {
