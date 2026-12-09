@@ -78,7 +78,7 @@ annotation_remarks_run :: (f: Value_Id) -> Preserved {
     for keys {
         // OptimizationRemarkAnalysis(REMARK_PASS, "AnnotationSummary", F.getSubprogram(), &F.front())
         r := rem_at_fn(.ANALYSIS, "annotation-remarks", "AnnotationSummary", f);
-        rem_add(*r, tprint("Annotated % instructions with %", counts[it_index], it));
+        rem_add_parts(*r, .[S("Annotated "), NV("count", tprint("%", counts[it_index])), S(" instructions with "), NV("type", it)]);
         rem_emit(*r);
     }
     // the detailed remarks per debug location (none without one); several locations iterate in address order
@@ -125,21 +125,25 @@ amr_visit_unknown :: (i: Value_Id) {
     rem_add(*r, amr_explain("Initialization"));
     rem_emit(*r);
 }
-amr_flags :: (r: *Remark, is_inline: bool, volatile: bool, atomic: bool) {
-    // inlineVolatileOrAtomicWithExtraArgs: the false cases go to the extra args (not printed)
-    if is_inline rem_add(r, " Inlined: true.");
-    if volatile rem_add(r, " Volatile: true.");
-    if atomic rem_add(r, " Atomic: true.");
+// inlineVolatileOrAtomicWithExtraArgs (`has_inline`: Inline is not null): the false cases are extra args
+amr_flags :: (r: *Remark, has_inline: bool, is_inline: bool, volatile: bool, atomic: bool) {
+    if has_inline && is_inline rem_add_parts(r, .[S(" Inlined: "), NV("StoreInlined", "true"), S(".")]);
+    if volatile rem_add_parts(r, .[S(" Volatile: "), NV("StoreVolatile", "true"), S(".")]);
+    if atomic rem_add_parts(r, .[S(" Atomic: "), NV("StoreAtomic", "true"), S(".")]);
+    if (has_inline && !is_inline) || !volatile || !atomic rem_set_extra_args(r);
+    if has_inline && !is_inline rem_add_parts(r, .[S(" Inlined: "), NV("StoreInlined", "false"), S(".")]);
+    if !volatile rem_add_parts(r, .[S(" Volatile: "), NV("StoreVolatile", "false"), S(".")]);
+    if !atomic rem_add_parts(r, .[S(" Atomic: "), NV("StoreAtomic", "false"), S(".")]);
 }
 amr_visit_store :: (i: Value_Id) {
     r := amr_new("AutoInitStore", i);
-    rem_add(*r, tprint("%\nStore size: % bytes.", amr_explain("Store"), dl_type_store_size(vtype(op(i, 0)))));
+    rem_add_parts(*r, .[S(amr_explain("Store")), S("\nStore size: "), NV("StoreSize", tprint("%", dl_type_store_size(vtype(op(i, 0))))), S(" bytes.")]);
     amr_visit_ptr(*r, op(i, 1), false);
-    amr_flags(*r, false, is_volatile(i), inst(i).ord1 != 0);
+    amr_flags(*r, false, false, is_volatile(i), inst(i).ord1 != 0);
     rem_emit(*r);
 }
 amr_visit_size_operand :: (r: *Remark, v: Value_Id) {
-    if vkind(v) == .C_INT rem_add(r, tprint(" Memory operation size: % bytes.", const_int_zext(v)));
+    if vkind(v) == .C_INT rem_add_parts(r, .[S(" Memory operation size: "), NV("StoreSize", tprint("%", const_int_zext(v))), S(" bytes.")]);
 }
 amr_visit_intrinsic_call :: (i: Value_Id) {
     id := call_iid(i);
@@ -153,13 +157,15 @@ amr_visit_intrinsic_call :: (i: Value_Id) {
     else if id == IID_MEMSET_ELEMENT_UNORDERED_ATOMIC { call_to = "memset"; atomic = true; }
     else { amr_visit_unknown(i); return; }
     r := amr_new("AutoInitIntrinsicCall", i);
-    rem_add(*r, tconcat("Call to ", call_to, amr_explain("")));
+    rem_add(*r, "Call to ");
+    rem_nv(*r, "Callee", call_to);
+    rem_add(*r, amr_explain(""));
     amr_visit_size_operand(*r, op(i, 2));
     vol := op(i, 3);
     volatile := !atomic && vkind(vol) == .C_INT && const_int_zext(vol) != 0;
     if call_to != "memset" { amr_visit_ptr(*r, op(i, 1), true); amr_visit_ptr(*r, op(i, 0), false); }
     else amr_visit_ptr(*r, op(i, 0), false);
-    amr_flags(*r, is_inline, volatile, atomic);
+    amr_flags(*r, true, is_inline, volatile, atomic);
     rem_emit(*r);
 }
 amr_visit_call :: (i: Value_Id) {
@@ -170,8 +176,9 @@ amr_visit_call :: (i: Value_Id) {
     known := ok && tli_func_has(tli_for(inst_fn(i)), lf);
     r := amr_new("AutoInitCall", i);
     rem_add(*r, "Call to ");
-    if !known rem_add(*r, "unknown function ");
-    rem_add(*r, tconcat(rem_value_name(f), amr_explain("")));
+    if !known { rem_nv(*r, "UnknownLibCall", "unknown"); rem_add(*r, " function "); }
+    rem_nv_value(*r, "Callee", f);
+    rem_add(*r, amr_explain(""));
     if ok {
         if lf == .memset_chk || lf == .memset { amr_visit_size_operand(*r, op(i, 2)); amr_visit_ptr(*r, op(i, 0), false); }
         else if lf == .bzero { amr_visit_size_operand(*r, op(i, 1)); amr_visit_ptr(*r, op(i, 0), false); }
@@ -268,8 +275,8 @@ amr_visit_ptr :: (r: *Remark, ptr: Value_Id, is_read: bool) {
     rem_add(r, ifx is_read then "\n Read Variables: " else "\n Written Variables: ");
     for vis {
         if it_index != 0 rem_add(r, ", ");
-        rem_add(r, ifx it.has_name then it.name else "<unknown>");
-        if it.has_size rem_add(r, tprint(" (% bytes)", it.size));
+        rem_nv(r, ifx is_read then "RVarName" else "WVarName", ifx it.has_name then it.name else "<unknown>");
+        if it.has_size rem_add_parts(r, .[S(" ("), NV(ifx is_read then "RVarSize" else "WVarSize", tprint("%", it.size)), S(" bytes)")]);
     }
     rem_add(r, ".");
 }
