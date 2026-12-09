@@ -140,7 +140,7 @@ unit yet.
 
 ### L1.sroa — SROA
 - deps: L1.mem2reg
-- exit: tests/imported/llvm/Transforms/SROA/*::roundtrip, tests/imported/llvm/Transforms/SROA/*::opt
+- exit: tests/imported/llvm/Transforms/SROA/*::roundtrip, tests/imported/llvm/Transforms/SROA/*::opt, tests/pass/sroa/*::roundtrip, tests/pass/sroa/*::opt
 
 ### L1.early-cse — EarlyCSE
 - deps: L1.instsimplify
@@ -288,7 +288,7 @@ unit yet.
 
 ### L1.codegen-ir — llc -O2's IR passes (CodeGenPrepare, LSR, ExpandMemCmp, …) match exactly
 - deps: L1.instcombine, L1.indvars
-- exit: tests/imported/llvm/Transforms/CodeGenPrepare/*::roundtrip, tests/pass/codegenprepare/*::roundtrip, tests/pass/codegenprepare/*::opt, tests/imported/llvm/Transforms/LoopStrengthReduce/*::roundtrip, tests/imported/llvm/Transforms/ExpandMemCmp/*::roundtrip, tests/imported/llvm/Transforms/AtomicExpand/*::roundtrip, tests/imported/llvm/Transforms/PreISelIntrinsicLowering/*::roundtrip, tests/imported/llvm/Transforms/PartiallyInlineLibCalls/*::roundtrip, tests/imported/llvm/Transforms/CodeGenPrepare/*::opt, tests/imported/llvm/Transforms/LoopStrengthReduce/*::opt, tests/imported/llvm/Transforms/ExpandMemCmp/*::opt, tests/imported/llvm/Transforms/AtomicExpand/*::opt, tests/imported/llvm/Transforms/PreISelIntrinsicLowering/*::opt, tests/imported/llvm/Transforms/PartiallyInlineLibCalls/*::opt, tests/e2e/O2/*::isel-ir, tests/function/O2/*::isel-ir, tests/e2e/pipeline/*::isel-ir, tests/function/pipeline/*::isel-ir
+- exit: tests/imported/llvm/Transforms/CodeGenPrepare/*::roundtrip, tests/pass/codegenprepare/*::roundtrip, tests/pass/codegenprepare/*::opt, tests/pass/atomic-expand/*::roundtrip, tests/pass/atomic-expand/*::opt, tests/imported/llvm/Transforms/LoopStrengthReduce/*::roundtrip, tests/imported/llvm/Transforms/ExpandMemCmp/*::roundtrip, tests/imported/llvm/Transforms/AtomicExpand/*::roundtrip, tests/imported/llvm/Transforms/PreISelIntrinsicLowering/*::roundtrip, tests/imported/llvm/Transforms/PartiallyInlineLibCalls/*::roundtrip, tests/imported/llvm/Transforms/CodeGenPrepare/*::opt, tests/imported/llvm/Transforms/LoopStrengthReduce/*::opt, tests/imported/llvm/Transforms/ExpandMemCmp/*::opt, tests/imported/llvm/Transforms/AtomicExpand/*::opt, tests/imported/llvm/Transforms/PreISelIntrinsicLowering/*::opt, tests/imported/llvm/Transforms/PartiallyInlineLibCalls/*::opt, tests/e2e/O2/*::isel-ir, tests/function/O2/*::isel-ir, tests/e2e/pipeline/*::isel-ir, tests/function/pipeline/*::isel-ir
 
 ### L1.isel-ir-O0 — llc -O0's IR-level passes (before instruction selection) match exactly
 - deps: L0.print-clang
