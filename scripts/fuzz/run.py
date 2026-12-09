@@ -88,10 +88,16 @@ def run(cmd, cwd=None, stdin=None, timeout=120):
 
 
 def canon(text: bytes):
+    # llvm-as / llvm-dis can hit the 120 s wall-clock limit on a heavily loaded machine: retry once with a long limit
+    # instead of reporting a timeout as bad-ir
     a = run([LLVM / "llvm-as", "-", "-o", "-"], stdin=text)
+    if not a.ok and a.timed_out:
+        a = run([LLVM / "llvm-as", "-", "-o", "-"], stdin=text, timeout=900)
     if not a.ok:
         return False, a.err_tail()
     d = run([LLVM / "llvm-dis", "-", "-o", "-"], stdin=a.out)
+    if not d.ok and d.timed_out:
+        d = run([LLVM / "llvm-dis", "-", "-o", "-"], stdin=a.out, timeout=900)
     return d.ok, d.out.decode(errors="replace") if d.ok else d.err_tail()
 
 
