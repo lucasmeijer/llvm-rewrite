@@ -1283,14 +1283,26 @@ cax_analyze_block :: (ca: *Call_Analyzer, bb: Value_Id, eph: *Table(Value_Id, bo
         else if ca.has_uninlineable_intrinsic r = ir_failure("uninlinable intrinsic");
         else if ca.inits_varg_args r = ir_failure("varargs");
         if !r.ok {
-            if ca.has_ore rem_emit_missed_at("inline-cost", "NeverInline", get_metadata(ca.call, 0), inst_block(ca.call),
-                tprint("% has uninlinable pattern (%) and cost is not fully computed", rem_value_name(ca.f), r.reason));
+            if ca.has_ore {
+                rr := rem_at_inst(.MISSED, "inline-cost", "NeverInline", ca.call);
+                rem_nv_value(*rr, "Callee", ca.f);
+                rem_add(*rr, " has uninlinable pattern (");
+                rem_nv(*rr, "InlineResult", r.reason);
+                rem_add(*rr, ") and cost is not fully computed");
+                rem_emit(*rr);
+            }
             return r;
         }
         if ca.is_caller_recursive && ca.allocated_size > ic_opts.recur_stack_size_threshold {
             r = ir_failure("recursive and allocates too much stack space");
-            if ca.has_ore rem_emit_missed_at("inline-cost", "NeverInline", get_metadata(ca.call, 0), inst_block(ca.call),
-                tprint("% is %. Cost is not fully computed", rem_value_name(ca.f), r.reason));
+            if ca.has_ore {
+                rr := rem_at_inst(.MISSED, "inline-cost", "NeverInline", ca.call);
+                rem_nv_value(*rr, "Callee", ca.f);
+                rem_add(*rr, " is ");
+                rem_nv(*rr, "InlineResult", r.reason);
+                rem_add(*rr, ". Cost is not fully computed");
+                rem_emit(*rr);
+            }
             return r;
         }
         if cax_should_stop(ca) return ir_failure("Call site analysis is not favorable to inlining.");

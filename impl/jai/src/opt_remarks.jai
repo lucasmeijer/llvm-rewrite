@@ -80,6 +80,14 @@ remarks_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
     return false;
 }
 
+// the remark options are cl::ValueRequired: `-pass-remarks-hotness-threshold 15` takes the next argument
+remarks_takes_value :: (a: string) -> bool {
+    n := a;
+    if begins_with(n, "--") n = slice(n, 2, n.count - 2); else if begins_with(n, "-") n = slice(n, 1, n.count - 1); else return false;
+    return n == "pass-remarks" || n == "pass-remarks-missed" || n == "pass-remarks-analysis" || n == "pass-remarks-hotness-threshold" ||
+           n == "pass-remarks-output" || n == "pass-remarks-filter" || n == "pass-remarks-format";
+}
+
 // setupLLVMOptimizationRemarks: hotness requested when -pass-remarks-with-hotness or a nonzero / `auto` threshold
 remark_ctx_init :: () {
     if remark_ctx.initialized return;
@@ -526,7 +534,8 @@ REMARK_PASSES :: Remark_Pass.[
 ];
 
 // The passes whose remarks carry LLVM's argument list (keys, values, locations, extra arguments) for the YAML file
-REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "instcombine", "lower-expect"];
+REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "instcombine", "lower-expect", "inline", "always-inline",
+    "inliner-wrapper", "inliner-wrapper-no-mandatory-first", "scc-oz-module-inliner", "module-inline"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here
@@ -565,32 +574,60 @@ rem_add_inline_location :: (r: *Remark, dl: Md_Id) {
         disc := diloc_base_discriminator(d);
         name := md_str_of(di_op(sp, 3));
         if name.count == 0 name = md_str_of(di_op(sp, 2));
-        rem_add(r, tprint("%:%:%", name, offset, diloc_col(d)));
-        if disc rem_add(r, tprint(".%", disc));
+        rem_add(r, name);
+        rem_add(r, ":");
+        rem_nv(r, "Line", tprint("%", offset));
+        rem_add(r, ":");
+        rem_nv(r, "Column", tprint("%", diloc_col(d)));
+        if disc { rem_add(r, "."); rem_nv(r, "Disc", tprint("%", disc)); }
         first = false;
         d = diloc_inlined_at(d);
     }
     rem_add(r, ";");
 }
-// emitInlinedInto (ExtraContext: " with <IC>" for emitInlinedIntoBasedOnCost, ": always inline attribute" for the
-// mandatory advice)
-rem_emit_inlined_into :: (pass: string, dl: Md_Id, block: Value_Id, callee: Value_Id, caller: Value_Id, always: bool, extra: string) {
+// `<< p0 << NV("Callee", Callee) << p1 << NV("Caller", Caller) << p2` (an empty p0 / p2 is not an argument)
+rem_add_callee_caller :: (r: *Remark, p0: string, callee: Value_Id, p1: string, caller: Value_Id, p2 := "") {
+    if p0.count rem_add(r, p0);
+    rem_nv_value(r, "Callee", callee);
+    rem_add(r, p1);
+    rem_nv_value(r, "Caller", caller);
+    if p2.count rem_add(r, p2);
+}
+// operator<<(RemarkT &&R, const InlineCost &IC) (InlineAdvisor.cpp)
+rem_add_inline_cost :: (r: *Remark, c: Inline_Cost) {
+    if ic_is_always(c) rem_add(r, "(cost=always)");
+    else if ic_is_never(c) rem_add(r, "(cost=never)");
+    else {
+        rem_add(r, "(cost=");
+        rem_nv(r, "Cost", tprint("%", c.cost));
+        rem_add(r, ", threshold=");
+        rem_nv(r, "Threshold", tprint("%", c.threshold));
+        rem_add(r, ")");
+    }
+    if c.reason.count { rem_add(r, ": "); rem_nv(r, "Reason", c.reason); }
+}
+// emitInlinedInto. ExtraContext: ": always inline attribute" (MandatoryInlineAdvice), or emitInlinedIntoBasedOnCost's
+// "[ to match profiling context] with <IC>"
+Inline_Extra :: enum u8 { NONE; ALWAYS_ATTRIBUTE; COST; PROFILE_CONTEXT_COST; }
+rem_emit_inlined_into :: (pass: string, dl: Md_Id, block: Value_Id, callee: Value_Id, caller: Value_Id, always: bool, extra: Inline_Extra, ic: Inline_Cost = .{}) {
     if !remarks_passed_enabled(pass) return;
     r := rem_at_loc(.PASSED, pass, ifx always then "AlwaysInline" else "Inlined", dl, block);
-    rem_add(*r, tprint("'%' inlined into '%'", rem_value_name(callee), rem_value_name(caller)));
-    rem_add(*r, extra);
+    rem_add_callee_caller(*r, "'", callee, "' inlined into '", caller, "'");
+    if extra == .ALWAYS_ATTRIBUTE rem_add(*r, ": always inline attribute");
+    if extra == .PROFILE_CONTEXT_COST rem_add(*r, " to match profiling context");
+    if extra == .COST || extra == .PROFILE_CONTEXT_COST { rem_add(*r, " with "); rem_add_inline_cost(*r, ic); }
     rem_add_inline_location(*r, dl);
     rem_emit(*r);
 }
-rem_emit_inlined_into_based_on_cost :: (pass: string, dl: Md_Id, block: Value_Id, callee: Value_Id, caller: Value_Id, ic: Inline_Cost) {
-    rem_emit_inlined_into(pass, dl, block, callee, caller, ic_is_always(ic), tprint(" with %", inline_cost_str(ic)));
+rem_emit_inlined_into_based_on_cost :: (pass: string, dl: Md_Id, block: Value_Id, callee: Value_Id, caller: Value_Id, ic: Inline_Cost, for_profile_context := false) {
+    rem_emit_inlined_into(pass, dl, block, callee, caller, ic_is_always(ic), ifx for_profile_context then Inline_Extra.PROFILE_CONTEXT_COST else .COST, ic);
 }
-// OptimizationRemarkMissed(pass, name, DLoc, Block) << msg
-rem_emit_missed_at :: (pass: string, name: string, dl: Md_Id, block: Value_Id, msg: string, verbose := false) {
+// OptimizationRemarkMissed(pass, name, DLoc, Block) << "'" << NV(Callee) << p1 << NV(Caller) << p2 [<< NV("Reason", reason)]
+rem_emit_not_inlined :: (pass: string, name: string, dl: Md_Id, block: Value_Id, callee: Value_Id, p1: string, caller: Value_Id, p2: string, reason: string, has_reason := true) {
     if !remarks_missed_enabled(pass) return;
     r := rem_at_loc(.MISSED, pass, name, dl, block);
-    r.verbose = verbose;
-    rem_add(*r, msg);
+    rem_add_callee_caller(*r, "'", callee, p1, caller, p2);
+    if has_reason rem_nv(*r, "Reason", reason);
     rem_emit(*r);
 }
 
@@ -662,7 +699,7 @@ yaml_scalar :: (sb: *String_Builder, s: string, q: int) -> s64 {
 }
 
 // paddedKey + the value (scalarString or, with more than one newline, blockScalarString at `depth` = StateStack size)
-yaml_key_value :: (sb: *String_Builder, col: *s64, key: string, val: string, depth: int) {
+yaml_key_value :: (sb: *String_Builder, col: *s64, key: string, val: string, depth: int, is_number := false) {
     col.* += yaml_scalar(sb, key, yaml_needs_quotes(key, false));
     append(sb, ":");
     col.* += 1;
@@ -686,7 +723,7 @@ yaml_key_value :: (sb: *String_Builder, col: *s64, key: string, val: string, dep
         return;
     }
     if val.count == 0 { append(sb, "''"); col.* += 2; return; }
-    col.* += yaml_scalar(sb, val, yaml_needs_quotes(val, true));
+    col.* += yaml_scalar(sb, val, ifx is_number then 0 else yaml_needs_quotes(val, true));   // ScalarTraits<uint64_t>: never quoted
 }
 
 // MappingTraits<RemarkLocation> (a flow mapping; yaml::Output wraps a flow mapping past column 70)
@@ -739,7 +776,7 @@ rem_yaml_emit :: (r: *Remark, has_hot: bool, hot: u64) {
     if r.has_loc { append(*sb, "\n"); yaml_debug_loc(*sb, 0, r.file, r.line, r.col); }
     fname := ifx r.fn != NONE then rem_value_name(r.fn) else "";
     append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Function", fname, 1);
-    if has_hot { append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Hotness", tprint("%", hot), 1); }
+    if has_hot { append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Hotness", tprint("%", hot), 1, is_number = true); }
     if r.args.count {
         append(*sb, "\nArgs:");
         for a: r.args {

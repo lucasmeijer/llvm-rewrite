@@ -1957,7 +1957,7 @@ opt_main :: () {
             i += 1;
             continue;
         }
-        if scalar_misc_takes_value(a) || profile_takes_value(a) || extras_d_takes_value(a) {   // scalar_misc_cl.jai, profile_cl.jai, extras_d_cl.jai: options written `-name value`
+        if scalar_misc_takes_value(a) || profile_takes_value(a) || extras_d_takes_value(a) || remarks_takes_value(a) {   // scalar_misc_cl.jai, profile_cl.jai, extras_d_cl.jai: options written `-name value`
             if i >= args.count fatal("option % needs a value", a);
             if !parse_cl_opt(tprint("%=%", a, args[i])) fatal("unsupported option '%'", a);
             i += 1;

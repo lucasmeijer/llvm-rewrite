@@ -85,7 +85,7 @@ should_be_deferred :: (caller: Value_Id, ic: Inline_Cost, params: Inline_Params,
         usr := ir.u_user[u];
         u = ir.u_next[u];
         if !(vkind(usr) == .INST && is_call_base(usr)) || call_called_function(usr) != caller { apply_last_call_bonus = false; continue; }
-        ic2 := get_inline_cost(usr, params, true, remarks_missed_enabled("inline"));
+        ic2 := get_inline_cost(usr, params, true, rem_stderr_missed_enabled("inline"));
         if !ic_bool(ic2) { apply_last_call_bonus = false; continue; }
         if ic_is_always(ic2) continue;
         if ic_cost_delta(ic2) <= candidate_cost {
@@ -106,22 +106,29 @@ should_be_deferred :: (caller: Value_Id, ic: Inline_Cost, params: Inline_Params,
 default_inline_advice :: (cb: Value_Id, params: Inline_Params) -> (bool, Inline_Cost) {
     caller := inst_fn(cb);
     remark_ore_analysis(caller);   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(Caller)
-    ic := get_inline_cost(cb, params, true, remarks_missed_enabled("inline"));
+    ic := get_inline_cost(cb, params, true, rem_stderr_missed_enabled("inline"));
     if ic_is_always(ic) return true, ic;
     callee := call_called_function(cb);
     if !ic_bool(ic) {
-        if ic_is_never(ic) rem_emit_missed_at("inline", "NeverInline", get_metadata(cb, 0), inst_block(cb),
-            tprint("'%' not inlined into '%' because it should never be inlined %", rem_value_name(callee), rem_value_name(caller), inline_cost_str(ic)));
-        else rem_emit_missed_at("inline", "TooCostly", get_metadata(cb, 0), inst_block(cb),
-            tprint("'%' not inlined into '%' because too costly to inline %", rem_value_name(callee), rem_value_name(caller), inline_cost_str(ic)));
+        if remarks_missed_enabled("inline") {
+            never := ic_is_never(ic);
+            r := rem_at_inst(.MISSED, "inline", ifx never then "NeverInline" else "TooCostly", cb);
+            rem_add_callee_caller(*r, "'", callee, "' not inlined into '", caller,
+                                  ifx never then "' because it should never be inlined " else "' because too costly to inline ");
+            rem_add_inline_cost(*r, ic);
+            rem_emit(*r);
+        }
         if inl_opts.inline_remark_attribute set_inline_remark(cb, inline_cost_str(ic));   // (building the message is costly)
         return false, ic;
     }
     enable_deferral := ifx params.has_enable_deferral then params.enable_deferral else inl_opts.enable_inline_deferral;
     tsc: s64 = 0;
     if enable_deferral && should_be_deferred(caller, ic, params, *tsc) {
-        rem_emit_missed_at("inline", "IncreaseCostInOtherContexts", get_metadata(cb, 0), inst_block(cb),
-            tprint("Not inlining. Cost of inlining '%' increases the cost of inlining '%' in other contexts", rem_value_name(callee), rem_value_name(caller)));
+        if remarks_missed_enabled("inline") {
+            r := rem_at_inst(.MISSED, "inline", "IncreaseCostInOtherContexts", cb);
+            rem_add_callee_caller(*r, "Not inlining. Cost of inlining '", callee, "' increases the cost of inlining '", caller, "' in other contexts");
+            rem_emit(*r);
+        }
         set_inline_remark(cb, "deferred");
         return false, ic;
     }
@@ -200,8 +207,12 @@ inliner_run :: (node: *Pass_Node, initial_c: s32, ur: *Cgscc_Ur) -> Preserved {
             if !is_declaration(callee) array_add(*calls, i);
             else if !glob(callee).intrinsic {
                 set_inline_remark(i, "unavailable definition");
-                rem_emit_missed_at("inline", "NoDefinition", get_metadata(i, 0), inst_block(i),
-                    tprint("% will not be inlined into % because its definition is unavailable", rem_value_name(callee), rem_value_name(f)), verbose = true);
+                if remarks_missed_enabled("inline") {
+                    r := rem_at_inst(.MISSED, "inline", "NoDefinition", i);
+                    rem_add_callee_caller(*r, "", callee, " will not be inlined into ", f, " because its definition is unavailable");
+                    r.verbose = true;
+                    rem_emit(*r);
+                }
             }
         }
     }
@@ -325,18 +336,18 @@ inline_one :: (cb: Value_Id, callee: Value_Id, callee_n: s32, callee_scc: s32, c
     if !r.ok {
         if mandatory {
             // MandatoryInlineAdvice::recordUnsuccessfulInliningImpl
-            rem_emit_missed_at("inline", "NotInlined", adv_dl, adv_block, tprint("'%' is not AlwaysInline into '%': %", rem_value_name(callee), rem_value_name(caller), r.reason));
+            rem_emit_not_inlined("inline", "NotInlined", adv_dl, adv_block, callee, "' is not AlwaysInline into '", caller, "': ", r.reason);
         } else {
             // DefaultInlineAdvice::recordUnsuccessfulInliningImpl
             if inl_opts.inline_remark_attribute set_inline_remark(cb, tprint("%; %", r.reason, inline_cost_str(ic)));   // (building the message is costly)
-            rem_emit_missed_at("inline", "NotInlined", adv_dl, adv_block, tprint("'%' is not inlined into '%': %", rem_value_name(callee), rem_value_name(caller), r.reason));
+            rem_emit_not_inlined("inline", "NotInlined", adv_dl, adv_block, callee, "' is not inlined into '", caller, "': ", r.reason);
         }
         return false;
     }
     // recordInlining / recordInliningWithCalleeDeleted (emitted after the bookkeeping below in LLVM; nothing else
     // that prints remarks runs in between)
     defer {
-        if mandatory rem_emit_inlined_into("inline", adv_dl, adv_block, callee, caller, true, ": always inline attribute");
+        if mandatory rem_emit_inlined_into("inline", adv_dl, adv_block, callee, caller, true, .ALWAYS_ATTRIBUTE);
         else rem_emit_inlined_into_based_on_cost("inline", adv_dl, adv_block, callee, caller, ic);
     }
     eph_clear(f);
@@ -413,7 +424,7 @@ always_inliner_run :: (insert_lifetime := true) -> Preserved {
         decided, r := get_attribute_based_inlining_decision(cb, callee);
         if !decided || !r.ok {
             why := ifx decided then r.reason else "due to incompatible function attributes";
-            rem_emit_missed_at("inline", "NotInlined", dl, block, tprint("'%, is not inlined into%': %", rem_value_name(callee), rem_value_name(caller), why));
+            rem_emit_not_inlined("inline", "NotInlined", dl, block, callee, ", is not inlined into", caller, "': ", why);
             return false;
         }
         ifi: Inline_Function_Info;
@@ -422,7 +433,7 @@ always_inliner_run :: (insert_lifetime := true) -> Preserved {
         aar := aa_results_for(callee);
         res := inline_function(cb, *ifi, true, *aar, always_inline_insert_lifetime, new_call_sites != null);
         if !res.ok {
-            rem_emit_missed_at("inline", "NotInlined", dl, block, tprint("'%' is not inlined into '%': %", rem_value_name(callee), rem_value_name(caller), res.reason));
+            rem_emit_not_inlined("inline", "NotInlined", dl, block, callee, "' is not inlined into '", caller, "': ", res.reason);
             return false;
         }
         rem_emit_inlined_into_based_on_cost("inline", dl, block, callee, caller, inline_cost_always(reason));
@@ -479,8 +490,8 @@ always_inliner_run :: (insert_lifetime := true) -> Preserved {
             callee := call_called_function(cb);
             if callee == NONE continue;
             if callee == f {
-                rem_emit_missed_at("inline", "NotInlined", get_metadata(cb, 0), inst_block(cb),
-                    tprint("'%' is not inlined into '%': recursive call during flattening", rem_value_name(callee), rem_value_name(inst_fn(cb))));
+                rem_emit_not_inlined("inline", "NotInlined", get_metadata(cb, 0), inst_block(cb), callee, "' is not inlined into '", inst_fn(cb),
+                                     "': recursive call during flattening", "", has_reason = false);
                 continue;
             }
             decided, r := get_attribute_based_inlining_decision(cb, callee);
@@ -532,7 +543,7 @@ io_priority :: (cb: Value_Id, params: Inline_Params) -> Inline_Priority {
     }
     // getInlineCostWrapper (no ephemeral-values cache; the ORE when missed remarks of "inline-order" are enabled)
     remark_ore_analysis(inst_fn(cb));
-    ic := get_inline_cost(cb, params, false, remarks_missed_enabled("inline-order"));
+    ic := get_inline_cost(cb, params, false, rem_stderr_missed_enabled("inline-order"));
     if !ic_is_always(ic) && !ic_is_never(ic) { p.cost = ic.cost; p.static_bonus = ic.static_bonus; }
     else p.cost = ifx ic_is_never(ic) then cast(s64) INT_MAX32 else INT_MIN32;
     return p;
@@ -648,8 +659,10 @@ module_inliner_run :: () -> Preserved {
                 set_inline_remark(i, "unavailable definition");
                 if remarks_missed_enabled("module-inline") {
                     remark_ore_analysis(f);   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(F)
-                    rem_emit_missed_at("module-inline", "NoDefinition", get_metadata(i, 0), inst_block(i),
-                        tprint("% will not be inlined into % because its definition is unavailable", rem_value_name(callee), rem_value_name(f)), verbose = true);
+                    r := rem_at_inst(.MISSED, "module-inline", "NoDefinition", i);
+                    rem_add_callee_caller(*r, "", callee, " will not be inlined into ", f, " because its definition is unavailable");
+                    r.verbose = true;
+                    rem_emit(*r);
                 }
             }
         }
@@ -675,7 +688,7 @@ module_inliner_run :: () -> Preserved {
         if !r.ok {
             // DefaultInlineAdvice::recordUnsuccessfulInliningImpl
             if inl_opts.inline_remark_attribute set_inline_remark(cb, tprint("%; %", r.reason, inline_cost_str(ic)));   // (building the message is costly)
-            rem_emit_missed_at("inline", "NotInlined", adv_dl, adv_block, tprint("'%' is not inlined into '%': %", rem_value_name(callee), rem_value_name(caller), r.reason));
+            rem_emit_not_inlined("inline", "NotInlined", adv_dl, adv_block, callee, "' is not inlined into '", caller, "': ", r.reason);
             continue;
         }
         changed = true;

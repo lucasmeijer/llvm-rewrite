@@ -1139,7 +1139,7 @@ spl_try_inline_candidate :: (c: *Spl_Inline_Candidate, inlined_call_sites: *[..]
     if !r.ok return false;
     fam_invalidate(caller, PRESERVE_NONE);   // (the ORE's BFI stays pinned: remark_pin_ore_bfi)
     // emitInlinedIntoBasedOnCost(..., ForProfileContext = true, "sample-profile-inline")
-    rem_emit_inlined_into("sample-profile-inline", dl, bb, called, caller, ic_is_always(cost), tprint(" to match profiling context with %", inline_cost_str(cost)));
+    rem_emit_inlined_into_based_on_cost("sample-profile-inline", dl, bb, called, caller, cost, for_profile_context = true);
     table_reset(*spl.dil_samples);
     if inlined_call_sites {
         inlined_call_sites.count = 0;
