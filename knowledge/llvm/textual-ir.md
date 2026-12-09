@@ -54,6 +54,13 @@ Facts needed to make a parse+print round trip byte-identical. Sources: `llvm/lib
 - Vector constants: all-equal fp elements become a `ConstantFP` splat (`splat (float 1.000000e+00)`), all-equal
   non-zero ints a ConstantDataVector (also printed `splat (...)`), a vector of `ptr null` a vector
   ConstantPointerNull printed `splat (ptr null)`, all zero `zeroinitializer`.
+- **A `phi` with a metadata attachment loses its fast-math flags**: LLParser's `kw_phi` case returns parsePHI's
+  result before calling setFastMathFlags when it is nonzero, and parsePHI returns `InstExtraComma` when `, !md`
+  follows the incoming list. `%p = phi nsz half [...], !dbg !5` prints as `phi half`; without metadata the flags
+  stay. clang -g with fast-math options emits exactly this. Other instructions are not affected (their FMF are set
+  inside the parse function, or it returns bool). Verified: tests/roundtrip/instructions/phi-fmf-metadata.ll.
+- `uitofp` takes fast-math flags *and* `nneg`, in that order (`uitofp reassoc nsz nneg i32 %x to float`; LLParser
+  eats the FMF first, AsmWriter prints FMF then nneg). Verified: tests/roundtrip/instructions/uitofp-fmf-nneg.ll.
 - The lexer must not end an identifier at `:` inside `memory(argmem: read)` and `captures(ret: ...)`
   (`setIgnoreColonInIdentifiers`).
 

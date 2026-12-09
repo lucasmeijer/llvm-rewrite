@@ -35,7 +35,10 @@ round-tripping corpus file, whole-file and `--per-function`, also with `-unroll-
 ## Cost model details
 
 - analyzeLoopUnrollCost uses TTI.getInstructionCost(I, Operands, TCK_SizeAndLatency) with the *simplified* operands
-  (operand info of a constant changes the cost), the rolled cost with the real operands.
+  (operand info of a constant changes the cost), the rolled cost with the real operands. This includes the
+  shufflevector case: `Args`/`IsUnary` come from Operands, and X86's getShuffleCost returns TCC_Free when all Args
+  are constants, so a shuffle whose inputs simplify to constants costs nothing in UnrolledCost (verified:
+  tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll, UnrolledCost 44 vs RolledDynamicCost 192).
 - UnrolledInstAnalyzer's `visitLoad`, `visitBinaryOperator`, `visitCastInst`, `visitCmpInst`, `visitPHINode` are the
   InstVisitor opcode/class visitors; everything else is `visitInstruction` = simplifyInstWithSCEV. The cast visitor
   checks the full CastInst::castIsValid (uitofp i32 -> x86_fp80 is valid; a partial castIsValid made a 10-iteration

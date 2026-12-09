@@ -168,6 +168,13 @@ source (`llvm/lib/Transforms/Vectorize/*.cpp`) and the imported tests unless sta
 
 ## LoopVectorize (from LoopVectorize.cpp, LoopVectorizationLegality.cpp, LoopVectorizationPlanner.cpp, VPlan*.cpp of 23.1.5)
 
+- Costs are InstructionCost, fixed point with CostGranularity 4 (prints `9.5`). Besides divisions by the
+  predicated-block divisor, X86TTIImpl::getInterleavedMemoryOpCostAVX512 can return a half unit for a *load*:
+  `NumOfMoves = NumOfResults * NumOfShufflesPerResult / 2` is an InstructionCost division (the store path's
+  NumOfMoves is `unsigned`). With 3 loaded members of a factor-4 double group on znver4: 9.5 for VF 4, 26.5 for VF 8;
+  truncating ties VF 4 and 8 at 8.5 per lane and picks 4, LLVM picks 8 (verified:
+  tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll, `-debug-only=loop-vectorize` of the assertions build).
+
 - **The pass changes IR even when it vectorizes nothing**: `runImpl` runs `simplifyLoop` (LoopSimplify, no LCSSA
   preservation) on every top-level loop and `formLCSSARecursively` on every candidate loop (innermost loops with
   reducible CFG, collected in `LI` top-level order and popped from the back) before `processLoop`. It bails out before

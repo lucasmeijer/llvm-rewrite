@@ -315,6 +315,25 @@ mismatch per 2000 inputs. Root causes fixed, each with a test:
 The llvm-failed outcomes are LLVM's own `instcombine` fixpoint verification on single runs; SINGLE now uses
 `instcombine<no-verify-fixpoint>`.
 
+Option-space and vector fuzzing (jai_fuzz2, 2026-12-09; `--gen popt,corpus,cvec`, ~9000 comparisons): single
+passes under random cl::opts/params/-mcpu (popt, corpus) gave no silent mismatch; vector/FP C under -O2/-O3 with
+`-march=znver4` etc. (cvec) gave ~1 per 100 inputs, from these root causes:
+- LLParser drops the fast-math flags of a `phi` that has a metadata attachment (parsePHI returns InstExtraComma,
+  and the kw_phi case returns before setFastMathFlags); clang -g with fast-math writes `phi nsz ... !dbg`. Test
+  tests/roundtrip/instructions/phi-fmf-metadata.ll. Also `uitofp <fmf> nneg` (fmf first) failed to parse.
+- tti.jai's `Cost` is unscaled while LLVM 23's InstructionCost has CostGranularity 4. The one fractional TTI
+  answer is X86's AVX512 interleaved *load* cost (NumOfMoves = InstructionCost / 2): it now comes in Lc units
+  through `tti_interleaved_memory_op_cost_lc` (LoopVectorize/VPlan use it). Any new TTI code that divides an
+  InstructionCost must do the same. Test tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll.
+- getInstructionCost(U, Operands) of a shufflevector must use the given Operands (Args, IsUnary), not U's own:
+  analyzeLoopUnrollCost passes simplified constants and X86 prices a shuffle of constants as free. Test
+  tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll.
+Top loud groups in that run (cl::opts not parsed; each is a gap in what can be fuzzed): -lvi-per-pred-ranges,
+-mem-intrinsic-expand-size, -disable-thinlto-funcattrs, -cgscc-inline-replay-*, -enable-unsafe-globalsmodref-alias-
+results, -coro-elide-branch-ratio, -lsr-* (complexity-limit, setupcost-depth-limit, insns-cost), -prefetch-distance,
+-max-prefetch-iters-ahead, -disable-loop-idiom-vectorize-all; `win-eh-prepare<demote-catchswitch-only>`,
+`drop-type-tests<...>` params; structurizecfg `skip-uniform-regions`; loop-unroll `-unroll-add-parallel-reductions`.
+
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
 3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), gvn-sink's address-order failure
 (rare). Both other loud groups seen (TTI of a struct type in LoopVectorize, a bounds-check failure costing a

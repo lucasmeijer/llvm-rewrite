@@ -430,6 +430,19 @@ scripts/fuzz/run.py reduce --bisect /tmp/<task>/f1/c-1087/0 --opt /tmp/<task>/op
   IndVars; checked like the others: 400 seeds identical at -O0 and under ASan+UBSan at -O2). `--gen` defaults to
   `c,stress,lto`; a seed gives the same program with each generator version as long as gen_c.py's default output is
   kept stable (new constructs go behind a flag).
+- **Option-space inputs** (`scripts/fuzz/cl_opts.py` reads PassRegistry.def and the pass's LLVM sources:
+  `cl_opts.py table instcombine` lists what it found): `popt` = an llvm-stress input, each comparison one random
+  pass the implementation accepts, with random textual parameters (`simplifycfg<bonus-inst-threshold=3;...>`),
+  random values for 0-4 of the cl::opts declared in the .cpp files implementing it (plus the analyses it leans on:
+  SCEV, LAA, MemorySSA, InlineCost, ...) and, for target-dependent passes on x86 inputs, a random `-mcpu`/`-mattr`;
+  `corpus` = a random `::opt` test from the implementation's passing.txt, one of its `@opt` lines plus random
+  cl::opts of the passes it names, or with its functions' `"target-cpu"` rewritten to a random CPU; `cvec` =
+  `scripts/fuzz/gen_vec.py SEED` (vector/floating-point kernels: element-wise loops over float, double, _Float16
+  and narrow integers, reductions, widening integer idioms, complex arithmetic, predicated and reversed loops,
+  early-exit searches, struct-of-floats, SLP groups, vector extensions with shuffles), compiled with random
+  fast-math flags and `-march` variants (AVX512, AVX512-FP16, Atom, ...), compared under `-O2`, `-O3` and random
+  vectorizer-neighbourhood single passes with random cl::opts. An `unsupported option` loud failure is a cl::opt
+  the implementation doesn't parse yet.
 - **Pipelines**: C inputs under `-O1`, `-O2`, `-O3`, plus `--singles` (default 3) random single passes from a list
   of ~60 on a mid-pipeline input (LLVM's `opt -O2 -opt-bisect-limit=K`, random K); llvm-stress inputs under `-O2`
   plus the single passes on the raw input.
