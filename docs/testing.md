@@ -424,7 +424,10 @@ scripts/fuzz/run.py reduce --bisect /tmp/<task>/f1/c-1087/0 --opt /tmp/<task>/op
   translation units (`gen_c.py SEED --lto DIR`), each compared under `lto-pre-link<O2>`, then LLVM's two outputs
   linked and compared under `internalize,lto<O2>` with `-internalize-public-api-list=main` (as `::opt` of an LTO test).
   `c2` and `lto2` are the same with `gen_c.py --rich`: bit-manipulation builtins, rotate idioms, min/max/abs and
-  saturation idioms, floating point (converted back through a clamp) and struct copies. `--gen` defaults to
+  saturation idioms, floating point (converted back through a clamp) and struct copies. `c3` and `lto3` use
+  `gen_c.py --kernels` (`--rich` plus loops over the global arrays: reductions, element-wise and conditional updates,
+  fills and copies, reverse, strided and early-exit loops, runtime trip counts; for the vectorizers, LoopIdiom and
+  IndVars; checked like the others: 400 seeds identical at -O0 and under ASan+UBSan at -O2). `--gen` defaults to
   `c,stress,lto`; a seed gives the same program with each generator version as long as gen_c.py's default output is
   kept stable (new constructs go behind a flag).
 - **Pipelines**: C inputs under `-O1`, `-O2`, `-O3`, plus `--singles` (default 3) random single passes from a list
