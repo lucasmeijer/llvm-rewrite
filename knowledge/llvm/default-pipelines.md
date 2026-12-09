@@ -48,7 +48,11 @@ below), and the corpus sweeps `-O0`/`-O1`/`-O2`/`-O3` give 0 differences. impl/j
   AllAnalysesOn<Function>) drops it; with EagerlyInvalidate the adaptor invalidates each function with none().
 - The ShouldRunExtraSimpleLoopUnswitch marker is created by IndVarSimplify only when it changed the loop and
   `runUnswitching()` (simplifyUsersOfIV reported it, or an exit condition was replaced); the ExtraLoopPassManager
-  right after it runs its simple-loop-unswitch and abandons the marker.
+  right after it runs its simple-loop-unswitch and abandons the marker. The marker's invalidate() is
+  `!preservedWhenStateless()`, i.e. only an explicit abandon drops it (other passes' PreservedAnalyses don't), and
+  the abandon only takes effect through the enclosing LoopPassManager's `AM.invalidate(L, PassPA)`, which is skipped
+  when the loop is skipped (U.revisitCurrentLoop after a nontrivial unswitch): on the revisit the extra unswitch runs
+  again (LoopPassManager.cpp runWithoutLoopNestPasses; tests/fuzz/extra-unswitch-marker-survives-revisit.ll).
 - ExpandMemCmpPass computes BFI only when the cached ProfileSummaryInfo has a summary and uses a lazy DomTreeUpdater
   only when a DominatorTree is cached; X86 enableMemCmpExpansion: MaxNumLoads 2 (X86TargetLowering
   MaxLoadsPerMemcmp[OptSize]), NumLoadsPerBlock 2, overlapping loads, load sizes 64/32/16 (zero-equality only,

@@ -459,3 +459,9 @@ source (`llvm/lib/Transforms/Vectorize/*.cpp`) and the imported tests unless sta
 - emitUnpacksForExternalUses RAUWs inside a `users()` loop; the loop then continues on the unpack's use list, so the
   net effect is exactly one unpack per lane that has any non-vectorized user.
 - `-sbvec-always-verify` only exists in assertion builds (release opt rejects it); there is no `-sbvec-allow-reuse`.
+- VPTransformState::get(Def, Lane) on a Def whose generated value isn't a vector asserts `Lane.isFirstLane()`; a
+  release build returns the value for every lane. LLVM 23.1.5 reaches this when a replicated extractvalue reads a
+  widened `{<VF x iN>, <VF x i1>}` overflow-intrinsic result: the clone keeps its scalar type with the struct of
+  vectors as operand (invalid IR; standalone `-passes=loop-vectorize<...>` fails the verifier), and inside -O2 a later
+  InstCombine folds it back to valid IR only through `cast<VectorType>` on a scalar ConstantInt (undefined behaviour).
+  Found by scripts/fuzz (gen c2 seed 21620); the jai port fails loudly there.

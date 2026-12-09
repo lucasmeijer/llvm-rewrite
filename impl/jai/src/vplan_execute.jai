@@ -85,7 +85,12 @@ vs_get_lane :: (s: *Vp_State, d: Vp_Val, lane_in: u64) -> Value_Id {
     found, vecp := table_find(*s.vec, d);
     assert(found, "VPValue has no generated value");
     if !is_vector_type(vtype(vecp)) {
-        assert(lane_in == 0, "cannot get lane > 0 for scalar");
+        // assert(Lane.isFirstLane()) in LLVM. A release build returns the whole value for any lane, and that happens:
+        // a replicated extractvalue of a widened {iN, i1} intrinsic result keeps its scalar type but gets the struct
+        // of vectors as its operand. LLVM 23.1.5 then carries this invalid IR until InstCombine constant-folds a
+        // vector-by-scalar binop through cast<VectorType> on an IntegerType (undefined behaviour) into valid IR
+        // (found by scripts/fuzz, gen c2 seed 21620 at -O2). We don't reproduce undefined behaviour: fail loudly.
+        if lane_in != 0 fatal("loop-vectorize: lane % of a non-vector value (LLVM 23.1.5 builds invalid IR here and only recovers through undefined behaviour; not reproduced)", lane_in);
         return vecp;
     }
     if !first_kind return vs_extract_element(s, vecp, vs_lane_runtime_expr(s, lane_in));

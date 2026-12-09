@@ -53,13 +53,14 @@ C_CONFIGS = {
 X86_HEADER = ('target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
               'target triple = "x86_64-unknown-linux-gnu"\n')
 WHOLE = ["-O1", "-O2", "-O3"]
+# instcombine alone: no-verify-fixpoint, since LLVM's opt fails on a missed fixpoint (that only checks LLVM, not us)
 SINGLE = [
-    "instcombine", "instsimplify", "simplifycfg", "sroa", "early-cse<memssa>", "gvn", "newgvn", "sccp", "ipsccp",
+    "instcombine<no-verify-fixpoint>", "instsimplify", "simplifycfg", "sroa", "early-cse<memssa>", "gvn", "newgvn", "sccp", "ipsccp",
     "jump-threading", "correlated-propagation", "reassociate", "loop-mssa(licm)", "loop(loop-rotate)",
     "loop(indvars)", "loop-unroll<O2>", "loop(loop-unroll-full)", "loop-vectorize", "slp-vectorizer", "dse",
     "memcpyopt", "adce", "bdce", "aggressive-instcombine", "inline", "globalopt", "function-attrs", "mem2reg",
     "loop(loop-idiom)", "loop(loop-deletion)", "simple-loop-unswitch<nontrivial>", "mldst-motion", "tailcallelim",
-    "div-rem-pairs", "float2int", "vector-combine", "constraint-elimination", "loop-sink", "instcombine,simplifycfg",
+    "div-rem-pairs", "float2int", "vector-combine", "constraint-elimination", "loop-sink", "instcombine<no-verify-fixpoint>,simplifycfg",
     "lower-expect", "called-value-propagation", "deadargelim", "globaldce", "argpromotion", "loop-load-elim",
     "loop-distribute", "loop(loop-instsimplify)", "loop(loop-simplifycfg)", "sink", "gvn-hoist", "gvn-sink",
     "callsite-splitting", "speculative-execution", "lower-constant-intrinsics", "infer-alignment", "elim-avail-extern",
