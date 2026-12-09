@@ -3327,6 +3327,13 @@ without the summary (tests/pass/function-import, tests/pass/memprof-import-summa
   UpgradeNVVMAnnotations (only the "kernel" key; other upgraded keys fail loudly), which fixed
   PhaseOrdering/openmp-opt-module.ll. `require<module-summary>` builds the index only when `-module-summary-dot-file`
   is given (otherwise nothing depends on it, and without AssignGUID it would read empty GUIDs).
+- Summary sweeps after optimization pipelines (whole corpus, canonicalized): `thinlto-pre-link<O2>`, `thinlto<O2>`,
+  `lto-pre-link<O2>` and `canonicalize-aliases,name-anon-globals`, each with `-module-summary`: 0 differs (11.9k files
+  each; the only loud one is ScalarEvolution/avoid-assume-hang.ll's CPU limit). `verify -module-summary
+  --with-test-flags`: 14873 identical, 0 differs, 13 loud (unsupported options of other passes). They found two
+  non-summary bugs, fixed with tests: a function deleted by the inliner left `ptr poison` in a DITemplateValueParameter
+  (LLVM: distinct, `value: null`; tests/pass/thinlto-pre-link) and a cast panic in getAvailableLoadStore's memset
+  size check (tests/pass/instcombine/memset-load-offset-overflow.ll).
 - `-thinlto-bc` with `-S` only adds the EnableSplitLTOUnit module flag (optdriver.cpp); `-unified-lto` fails loudly
   (it changes PipelineTuningOptions).
 
