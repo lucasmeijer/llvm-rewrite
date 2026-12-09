@@ -1031,7 +1031,8 @@ loop_interchange_run :: (node: *Pass_Node, l: Loop_Id, lar: *Loop_Std_Results, u
     if loops.count < li_cl.min_loop_nest_depth || loops.count > li_cl.max_loop_nest_depth {
         if remarks_missed_enabled("loop-interchange") {
             r := rem_at_loc(.MISSED, "loop-interchange", "UnsupportedLoopNestDepth", li_start_loc(li, loops[0]), li_header(li, loops[0]));
-            rem_add(*r, tprint("Unsupported depth of loop nest, the supported range is [%, %].\n", li_cl.min_loop_nest_depth, li_cl.max_loop_nest_depth));
+            rem_add_parts(*r, .[S("Unsupported depth of loop nest, the supported range is ["), S(tprint("%", li_cl.min_loop_nest_depth)), S(", "),
+                                S(tprint("%", li_cl.max_loop_nest_depth)), S("].\n")]);
             rem_emit(*r);
         }
         return PRESERVE_ALL;

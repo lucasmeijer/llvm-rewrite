@@ -169,7 +169,7 @@ slp_vectorize_store_chain :: (chain: [] Value_Id, idx: s64, min_vf: u64) -> (boo
     cost := slp_get_tree_cost(tree_cost);
     #if DEBUG_SLP print("SLP: Found cost = % for VF=%\n", cost_to_string(cost), vf);
     if cost < -slp_cl.threshold {
-        if slp_rem(.PASSED) slp_remark(.PASSED, "StoresVectorized", chain[0], tprint("Stores SLP vectorized with cost % and with tree size %", cost_to_string(cost), slp.entries.count));
+        if slp_rem(.PASSED) slp_remark(.PASSED, "StoresVectorized", chain[0], .[S("Stores SLP vectorized with cost "), NV("Cost", cost_to_string(cost)), S(" and with tree size "), NV("TreeSize", tprint("%", slp.entries.count))]);
         slp_vectorize_tree();
         return true, true, size;
     }
@@ -793,7 +793,7 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
     for v: vl {
         if is_inst(v) && (inst_op(v) == .INSERTELEMENT || inst_op(v) == .INSERTVALUE) continue;
         if !slp_is_valid_element_type(vtype(v)) {
-            if slp_rem(.MISSED) slp_remark(.MISSED, "UnsupportedType", i0, tprint("Cannot SLP vectorize list: type % is unsupported by vectorizer", type_to_string(vtype(v))));
+            if slp_rem(.MISSED) slp_remark(.MISSED, "UnsupportedType", i0, .[S("Cannot SLP vectorize list: type "), S(tprint("% is unsupported by vectorizer", type_to_string(vtype(v))))]);
             return false;
         }
     }
@@ -804,7 +804,7 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
     max_vf = min(slp_get_maximum_vf(sz, is_opcode(s)), max_vf);
     if limit_to_register_vf && sz != 0 max_vf = min(max_vf, max(min_vf, slp.max_vec_reg_size / sz));
     if max_vf < 2 {
-        if slp_rem(.MISSED) slp_remark(.MISSED, "SmallVF", i0, "Cannot SLP vectorize list: vectorization factor less than 2 is not supported");
+        if slp_rem(.MISSED) slp_remark(.MISSED, "SmallVF", i0, .[S("Cannot SLP vectorize list: vectorization factor "), S("less than 2 is not supported")]);
         return false;
     }
     #if DEBUG_SLP print("DBG try list n=% sz=% minvf=% maxvf=% maxvfonly=% limit=%\n", vl.count, sz, min_vf, max_vf, max_vf_only, limit_to_register_vf);
@@ -857,7 +857,7 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
             if cost < min_cost min_cost = cost;
             #if DEBUG_SLP print("SLP: Found cost = % for VF=%\n", cost_to_string(cost), actual_vf);
             if cost < -slp_cl.threshold {
-                if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedList", ops[0], tprint("SLP vectorized with cost % and with tree size %", cost_to_string(cost), slp.entries.count));
+                if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedList", ops[0], .[S("SLP vectorized with cost "), NV("Cost", cost_to_string(cost)), S(" and with tree size "), NV("TreeSize", tprint("%", slp.entries.count))]);
                 slp_vectorize_tree();
                 i += vf - 1;
                 next_inst = i + 1;
@@ -866,17 +866,18 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
         }
     }
     if !changed && candidate_found {
-        if slp_rem(.MISSED) slp_remark(.MISSED, "NotBeneficial", i0, tprint("List vectorization was possible but not beneficial with cost % >= %", cost_to_string(min_cost), -slp_cl.threshold));
+        if slp_rem(.MISSED) slp_remark(.MISSED, "NotBeneficial", i0, .[S("List vectorization was possible but not beneficial with cost "), NV("Cost", cost_to_string(min_cost)), S(" >= "), NV("Treshold", tprint("%", -slp_cl.threshold))]);
     } else if !changed {
-        if slp_rem(.MISSED) slp_remark(.MISSED, "NotPossible", i0, "Cannot SLP vectorize list: vectorization was impossible with available vectorization factors");
+        if slp_rem(.MISSED) slp_remark(.MISSED, "NotPossible", i0, .[S("Cannot SLP vectorize list: vectorization was impossible"), S(" with available vectorization factors")]);
     }
     return changed;
 }
 // R.getORE()->emit(OptimizationRemark*(SV_NAME, Name, I) << Msg)
 slp_rem :: inline (kind: Remark_Kind) -> bool { return remarks_enabled() && remarks_kind_enabled(kind, "slp-vectorizer"); }
-slp_remark :: (kind: Remark_Kind, name: string, i: Value_Id, msg: string) {
+slp_remark :: (kind: Remark_Kind, name: string, i: Value_Id, msg: string) { slp_remark(kind, name, i, .[S(msg)]); }
+slp_remark :: (kind: Remark_Kind, name: string, i: Value_Id, parts: [] Rem_Part) {
     r := rem_at_inst(kind, "slp-vectorizer", name, i);
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_emit(*r);
 }
 

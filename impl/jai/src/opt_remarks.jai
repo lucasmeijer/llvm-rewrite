@@ -208,6 +208,7 @@ remarks_enabled :: () -> bool { return remark_yaml.active || remarks_cl.has_pass
 remarks_passed_enabled :: (pass_name: string) -> bool { return remark_yaml.active || rem_stderr_passed_enabled(pass_name); }
 remarks_missed_enabled :: (pass_name: string) -> bool { return remark_yaml.active || rem_stderr_missed_enabled(pass_name); }
 remarks_analysis_enabled :: (pass_name: string) -> bool { return remark_yaml.active || rem_stderr_analysis_enabled(pass_name); }
+rem_stderr_any_enabled :: (pass_name: string) -> bool { return rem_stderr_passed_enabled(pass_name) || rem_stderr_missed_enabled(pass_name) || rem_stderr_analysis_enabled(pass_name); }
 rem_stderr_passed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_passed && re_match(*remarks_cl.passed_re, pass_name); }
 rem_stderr_missed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_missed && re_match(*remarks_cl.missed_re, pass_name); }
 rem_stderr_analysis_enabled :: (pass_name: string) -> bool { return remarks_cl.has_analysis && re_match(*remarks_cl.analysis_re, pass_name); }
@@ -317,6 +318,11 @@ rem_nv_value :: (r: *Remark, key: string, v: Value_Id) {
         }
     }
 }
+// a list of `<<` arguments: key "String" for a plain string
+Rem_Part :: struct { key: string; val: string; }
+rem_add_parts :: (r: *Remark, parts: [] Rem_Part) { for parts rem_nv(r, it.key, it.val); }
+S :: (s: string) -> Rem_Part { return .{"String", s}; }
+NV :: (key: string, val: string) -> Rem_Part { return .{key, val}; }
 // `<< ore::NV(Key, DebugLoc)`
 rem_nv_loc :: (r: *Remark, key: string, dl: Md_Id) { rem_nv(r, key, rem_debug_loc_str(dl), dl); }
 // `<< ore::setExtraArgs()`
@@ -434,7 +440,12 @@ rem_emit :: (r: *Remark) {
     }
     if (ifx has_hot then hot else 0) < remark_threshold() return;
     // LLVMContext::diagnose: the remark streamer first (no kind filter, no verbose check)
-    if remark_yaml.active && !r.not_streamed && (!remark_yaml.has_filter || re_match(*remark_yaml.filter_re, r.pass)) rem_yaml_emit(r, has_hot, hot);
+    if remark_yaml.active && !r.not_streamed && (!remark_yaml.has_filter || re_match(*remark_yaml.filter_re, r.pass)) {
+        // (an empty pass name: LV's AlwaysPrint remarks; passes with other such remarks are rejected at parse time)
+        if r.pass.count && !array_find(REMARK_YAML_NAMES, r.pass)
+            fatal(tprint("-pass-remarks-output: the YAML form of '%' remarks (%) is not ported yet", r.pass, r.name));
+        rem_yaml_emit(r, has_hot, hot);
+    }
     if !rem_kind_enabled(r) return;
     if r.verbose && !has_hot return;   // isDiagnosticEnabled: verbose remarks need hotness
     where := ifx r.has_loc then tprint("%:%:%", r.file, r.line, r.col) else "<unknown>:0:0";
@@ -535,7 +546,19 @@ REMARK_PASSES :: Remark_Pass.[
 
 // The passes whose remarks carry LLVM's argument list (keys, values, locations, extra arguments) for the YAML file
 REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "instcombine", "lower-expect", "inline", "always-inline",
-    "inliner-wrapper", "inliner-wrapper-no-mandatory-first", "scc-oz-module-inliner", "module-inline"];
+    "inliner-wrapper", "inliner-wrapper-no-mandatory-first", "scc-oz-module-inliner", "module-inline", "licm", "lnicm",
+    "loop-unroll", "loop-unroll-full", "loop-unroll-and-jam", "loop-deletion", "argpromotion", "deadargelim", "tailcallelim",
+    "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
+    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide"];
+
+// Passes whose remarks only come with rare input (OpenMP): they run with a file requested, and a remark of theirs
+// fails loudly when it is emitted (rem_emit checks REMARK_YAML_NAMES)
+REMARK_YAML_RUNTIME_CHECKED :: string.["openmp-opt", "openmp-opt-cgscc", "openmp-opt-postlink", "annotation-remarks", "alloc-token"];
+// The remark pass names whose remarks are built argument by argument
+REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vplan", "instcombine", "misexpect", "inline", "inline-cost",
+    "module-inline", "licm", "loop-unroll", "TTI", "loop-unroll-and-jam", "loop-delete", "argpromotion", "deadargelim", "tailcallelim",
+    "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
+    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here
@@ -546,7 +569,7 @@ remarks_check_pipeline_pass :: (pass_name: string) {
     if lt >= 0 base = slice(base, 0, lt);
     for rp: REMARK_PASSES {
         if rp.pass != base continue;
-        if remark_yaml.active && !array_find(REMARK_YAML_PASSES, base)
+        if remark_yaml.active && !array_find(REMARK_YAML_PASSES, base) && !array_find(REMARK_YAML_RUNTIME_CHECKED, base)
             fatal(tprint("-pass-remarks-output: the YAML remarks of pass '%' are not ported yet (its remark arguments are not built one by one)", base));
         for n: rp.names {
             bad := "";

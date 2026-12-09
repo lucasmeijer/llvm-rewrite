@@ -1206,7 +1206,8 @@ coro_split_run_scc :: (node: *Pass_Node, c: s32, ur: *Cgscc_Ur) -> Preserved {
         cur = coro_update_call_graph_after_split(nd, *shape, clones, cur, ur);
         if remarks_passed_enabled("coro-split") {
             r := rem_at_fn(.PASSED, "coro-split", "CoroSplit", f);
-            rem_add(*r, tprint("Split '%' (frame_size=%, align=%)", vname(f), shape.frame_size, shape.frame_align));
+            rem_add_parts(*r, .[S("Split '"), NV("function", vname(f)), S("' (frame_size="), NV("frame_size", tprint("%", shape.frame_size)),
+                                S(", align="), NV("align", tprint("%", shape.frame_align)), S(")")]);
             rem_emit(*r);
         }
         if shape.coro_suspends.count {
@@ -1304,7 +1305,9 @@ coro_annotation_elide_run_scc :: (c: s32, ur: *Cgscc_Ur) -> Preserved {
                     if remarks_missed_enabled("coro-annotation-elide") {
                         r := rem_at_fn(.MISSED, "coro-annotation-elide", "CoroAnnotationElideUnlikely", caller);
                         r.ore_fn = callee;   // FAM.getResult<OptimizationRemarkEmitterAnalysis>(*Callee)
-                        rem_add(*r, tprint("'%' not elided in '%' because of low frequency: % (threshold: %)", vname(callee), vname(caller), block_freq, min_freq));
+                        rem_add_parts(*r, .[S("'"), NV("callee", vname(callee)), S("' not elided in '"), NV("caller", vname(caller)),
+                                            S("' because of low frequency: "), NV("block_freq", tprint("%", block_freq)), S(" (threshold: "),
+                                            NV("min_freq", tprint("%", min_freq)), S(")")]);
                         rem_emit(*r);
                     }
                     continue;
@@ -1315,12 +1318,20 @@ coro_annotation_elide_run_scc :: (c: s32, ur: *Cgscc_Ur) -> Preserved {
                 if remarks_passed_enabled("coro-annotation-elide") {
                     r := rem_at_fn(.PASSED, "coro-annotation-elide", "CoroAnnotationElide", caller);
                     r.ore_fn = callee;
-                    rem_add(*r, tprint("'%' elided in '%' (block_freq: %)", vname(callee), vname(caller), block_freq));
+                    rem_add_parts(*r, .[S("'"), NV("callee", vname(callee)), S("' elided in '"), NV("caller", vname(caller)), S("' (block_freq: "),
+                                        NV("block_freq", tprint("%", block_freq)), S(")")]);
                     rem_emit(*r);
                 }
                 fam_invalidate(caller, PRESERVE_NONE);
                 changed = true;
                 if caller_c >= 0 update_cg_and_am_for_pass(caller_c, caller_n, ur, false);
+            } else if remarks_missed_enabled("coro-annotation-elide") {
+                r := rem_at_fn(.MISSED, "coro-annotation-elide", "CoroAnnotationElide", caller);
+                r.ore_fn = callee;
+                rem_add_parts(*r, .[S("'"), NV("callee", vname(callee)), S("' not elided in '"), NV("caller", vname(caller)), S("' (caller_presplit="),
+                                    NV("caller_presplit", ifx fn_has_fn_attr(caller, .PresplitCoroutine) then "true" else "false"),
+                                    S(", elide_safe_attr="), NV("elide_safe_attr", ifx call_has_fn_attr(cb, .CoroElideSafe) then "true" else "false"), S(")")]);
+                rem_emit(*r);
             }
         }
     }

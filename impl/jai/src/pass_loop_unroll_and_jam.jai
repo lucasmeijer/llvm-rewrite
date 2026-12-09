@@ -174,11 +174,11 @@ luj_unroll_and_jam_loop :: (li: *Loop_Info, l_in: Loop_Id, count: u32, trip_coun
         r: Remark;
         if completely_unroll {
             r = rem_at_loc(.PASSED, "loop-unroll-and-jam", "FullyUnrolled", li_start_loc(li, l), header);
-            rem_add(*r, tprint("completely unroll and jammed loop with % iterations", trip_count));
+            rem_add_parts(*r, .[S("completely unroll and jammed loop with "), NV("UnrollCount", tprint("%", trip_count)), S(" iterations")]);
         } else {
             r = rem_at_loc(.PASSED, "loop-unroll-and-jam", "PartialUnrolled", li_start_loc(li, l), header);
-            rem_add(*r, tprint("unroll and jammed loop by a factor of %", count));
-            if trip_multiple != 1 rem_add(*r, tprint(" with % trips per branch", trip_multiple));
+            rem_add_parts(*r, .[S("unroll and jammed loop by a factor of "), NV("UnrollCount", tprint("%", count))]);
+            if trip_multiple != 1 rem_add_parts(*r, .[S(" with "), NV("TripMultiple", tprint("%", trip_multiple)), S(" trips per branch")]);
             else rem_add(*r, " with run-time trip count");
         }
         rem_emit(*r);

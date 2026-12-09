@@ -494,7 +494,7 @@ chr_split_scope :: (c: *Chr, scope_in: s32, outer: s32, outer_cv: *Chr_Vset, out
                     prev_cv = cv;
                     prev_insert_point = insert_point;
                     chr_remark(.MISSED, "SplitScopeFromOuter", block_terminator(chr_region_entry(c, ri.r)),
-                               "Split scope from outer due to unhoistable branch/select and/or lack of common condition values");
+                               .[S("Split scope from outer due to unhoistable branch/select "), S("and/or lack of common condition values")]);
                 } else {
                     prev_split_from_outer = false;
                     prev_cv = chr_vset_copy(outer_cv);
@@ -517,7 +517,7 @@ chr_split_scope :: (c: *Chr, scope_in: s32, outer: s32, outer_cv: *Chr_Vset, out
                 prev_insert_point = insert_point;
                 prev_split_from_outer = true;
                 chr_remark(.MISSED, "SplitScopeFromPrev", block_terminator(chr_region_entry(c, ri.r)),
-                           "Split scope from previous due to unhoistable branch/select and/or lack of common condition values");
+                           .[S("Split scope from previous due to unhoistable branch/select "), S("and/or lack of common condition values")]);
             } else {
                 for _, k: cv table_set(*prev_cv, k, true);
             }
@@ -838,7 +838,7 @@ chr_fixup_branches_and_selects :: (c: *Chr, s: s32, pre_entry: Value_Id, merged_
     c.num_branches_delta += num_chred - 1;
     c.weighted_num_branches_delta += (num_chred - 1) * profile_count;
     // the hot (original) path
-    chr_remark(.PASSED, "CHR", block_terminator(get_successor(merged_br, 0)), tprint("Merged % branches or selects", num_chred));
+    chr_remark(.PASSED, "CHR", block_terminator(get_successor(merged_br, 0)), .[S("Merged "), NV("NumCHRedBranches", tprint("%", num_chred)), S(" branches or selects")]);
     set_op(merged_br, 0, merged_cond);
     w: [2] u32;
     w[0] = cast(u32) bp_scale(bias, 1000);
@@ -933,7 +933,7 @@ chr_run_impl :: (f: Value_Id, psi: *Psi) -> bool {
               sc.false_biased_selects.count;
         if nb >= cast(s64) chr_cl.merge_threshold array_add(*filtered, s);
         else chr_remark(.MISSED, "DropScopeWithOneBranchOrSelect", block_terminator(chr_region_entry(*c, sc.reg_infos[0].r)),
-                        tprint("Drop scope with < % biased branch(es) or select(s)", chr_cl.merge_threshold));
+                        .[S("Drop scope with < "), NV("CHRMergeThreshold", tprint("%", chr_cl.merge_threshold)), S(" biased branch(es) or select(s)")]);
     }
 
     for s: filtered chr_set_chr_regions(*c, s, s);
@@ -957,8 +957,9 @@ chr_run_impl :: (f: Value_Id, psi: *Psi) -> bool {
     for s: sorted chr_transform_scope(*c, s, *trivial_phis);
     if remarks_passed_enabled("chr") {
         r := rem_at_fn(.PASSED, "chr", "Stats", f);
-        rem_add(*r, tprint("% Reduced the number of branches in hot paths by % (static) and % (weighted by PGO count)",
-                           rem_value_name(f), c.num_branches_delta, c.weighted_num_branches_delta));
+        rem_nv_value(*r, "Function", f);
+        rem_add_parts(*r, .[S(" "), S("Reduced the number of branches in hot paths by "), NV("NumBranchesDelta", tprint("%", c.num_branches_delta)),
+                            S(" (static) and "), NV("WeightedNumBranchesDelta", tprint("%", c.weighted_num_branches_delta)), S(" (weighted by PGO count)")]);
         rem_emit(*r);
     }
     return true;
@@ -974,9 +975,10 @@ chr_run :: (f: Value_Id) -> Preserved {
     return PRESERVE_NONE;
 }
 
-chr_remark :: (kind: Remark_Kind, name: string, i: Value_Id, msg: string) {
+chr_remark :: (kind: Remark_Kind, name: string, i: Value_Id, msg: string) { chr_remark(kind, name, i, .[S(msg)]); }
+chr_remark :: (kind: Remark_Kind, name: string, i: Value_Id, parts: [] Rem_Part) {
     if !remarks_kind_enabled(kind, "chr") return;
     r := rem_at_inst(kind, "chr", name, i);
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_emit(*r);
 }

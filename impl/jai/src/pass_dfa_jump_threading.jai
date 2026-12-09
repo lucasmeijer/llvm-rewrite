@@ -263,7 +263,7 @@ Dfa_Visited :: Table(Value_Id, bool);
 dfa_paths :: (sp: *Dfa_Switch_Paths, bb: Value_Id, to_bb: Value_Id, visited: *Dfa_Visited, depth: s64, limit: s64) -> [..] [..] Value_Id {
     res: [..] [..] Value_Id; res.allocator = temp;
     if depth > dfa_opts.max_path_length {
-        dfa_remark(.ANALYSIS, "MaxPathLengthReached", sp.sw, tprint("Exploration stopped after visiting MaxPathLength=% blocks.", dfa_opts.max_path_length));
+        dfa_remark(.ANALYSIS, "MaxPathLengthReached", sp.sw, .[S("Exploration stopped after visiting MaxPathLength="), NV("MaxPathLength", tprint("%", dfa_opts.max_path_length)), S(" blocks.")]);
         return res;
     }
     table_set(visited, bb, true);
@@ -556,7 +556,8 @@ dfa_is_legal_and_profitable :: (tr: *Dfa_Transform) -> bool {
         cost_q = (m.num_insts * 4) / cast(s64) jt_size;
     }
     if cost_q > dfa_opts.cost_threshold * 4 {
-        dfa_remark(.MISSED, "NotProfitable", sw, tprint("Duplication cost exceeds the cost threshold (cost=%, threshold=%).", cost_quarters_to_string(cost_q), dfa_opts.cost_threshold));
+        dfa_remark(.MISSED, "NotProfitable", sw, .[S("Duplication cost exceeds the cost threshold (cost="), NV("Cost", cost_quarters_to_string(cost_q)),
+                                                    S(", threshold="), NV("Threshold", tprint("%", dfa_opts.cost_threshold)), S(").")]);
         return false;
     }
     dfa_remark(.PASSED, "JumpThreaded", sw, "Switch statement jump-threaded.");
@@ -572,10 +573,11 @@ cost_quarters_to_string :: (q: s64) -> string {
     if hundreds return tprint("%1%.%", sign, whole, hundreds);
     return tprint("%1%", sign, whole);
 }
-dfa_remark :: (kind: Remark_Kind, name: string, sw: Value_Id, msg: string) {
+dfa_remark :: (kind: Remark_Kind, name: string, sw: Value_Id, msg: string) { dfa_remark(kind, name, sw, .[S(msg)]); }
+dfa_remark :: (kind: Remark_Kind, name: string, sw: Value_Id, parts: [] Rem_Part) {
     if !remarks_kind_enabled(kind, "dfa-jump-threading") return;
     r := rem_at_inst(kind, "dfa-jump-threading", name, sw);
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_emit(*r);
 }
 

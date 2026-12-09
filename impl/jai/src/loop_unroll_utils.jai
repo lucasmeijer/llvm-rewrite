@@ -505,11 +505,11 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
         r: Remark;
         if completely_unroll {
             r = rem_at_loc(.PASSED, "loop-unroll", "FullyUnrolled", li_start_loc(li, l), li_header(li, l));
-            rem_add(*r, tprint("completely unrolled %loop with % iterations", kind, ulo.count));
+            rem_add_parts(*r, .[S(tprint("completely unrolled %loop with ", kind)), NV("UnrollCount", tprint("%", ulo.count)), S(" iterations")]);
         } else {
             r = rem_at_loc(.PASSED, "loop-unroll", "PartialUnrolled", li_start_loc(li, l), li_header(li, l));
-            rem_add(*r, tprint("unrolled %loop by a factor of %", kind, ulo.count));
-            if ulo.runtime rem_add(*r, tprint(" with run-time trip count%", ifx ulo.unroll_remainder then " (remainder unrolled)" else ""));
+            rem_add_parts(*r, .[S(tprint("unrolled %loop by a factor of ", kind)), NV("UnrollCount", tprint("%", ulo.count))]);
+            if ulo.runtime rem_add_parts(*r, .[S(" with run-time trip count"), S(ifx ulo.unroll_remainder then " (remainder unrolled)" else "")]);
         }
         rem_emit(*r);
     }

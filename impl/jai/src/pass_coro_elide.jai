@@ -214,13 +214,14 @@ coro_elide_attempt :: (e: *Coro_Elider, dt: *Dom_Tree) -> bool {
         coro_elide_heap_allocations(e, size, al);
         if remarks_passed_enabled("coro-elide") {
             r := rem_at_inst(.PASSED, "coro-elide", "CoroElide", e.coro_id);
-            rem_add(*r, tprint("'%' elided in '%' (frame_size=%, align=%)", callee_name, caller_name, size, al));
+            rem_add_parts(*r, .[S("'"), NV("callee", callee_name), S("' elided in '"), NV("caller", caller_name), S("' (frame_size="),
+                                NV("frame_size", tprint("%", size)), S(", align="), NV("align", tprint("%", al)), S(")")]);
             rem_emit(*r);
         }
     } else if remarks_missed_enabled("coro-elide") {
         r := rem_at_inst(.MISSED, "coro-elide", "CoroElide", e.coro_id);
-        rem_add(*r, tprint("'%' not elided in '%", callee_name, caller_name));
-        if size != 0 rem_add(*r, tprint("' (frame_size=%, align=%)", size, al));
+        rem_add_parts(*r, .[S("'"), NV("callee", callee_name), S("' not elided in '"), NV("caller", caller_name)]);
+        if size != 0 rem_add_parts(*r, .[S("' (frame_size="), NV("frame_size", tprint("%", size)), S(", align="), NV("align", tprint("%", al)), S(")")]);
         else rem_add(*r, "' (frame_size=unknown, align=unknown)");
         rem_emit(*r);
     }

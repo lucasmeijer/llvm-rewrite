@@ -339,6 +339,7 @@ ldist_fail :: (li: *Loop_Info, l: Loop_Id, forced: bool, name: string, msg: stri
     if forced {
         // Ctx.diagnose directly (not through the ORE): no hotness
         r := rem_new(.FAILURE, "", "");
+        r.fn = block_fn(hdr);
         rem_set_debug_loc(*r, loc);
         rem_add(*r, "loop not distributed: failed explicitly specified loop distribution");
         rem_emit(*r);

@@ -490,7 +490,13 @@ lir_process_loop_strided_store :: (c: *Lir, dest_ptr: Value_Id, size_scev: Scev_
     }
     if remarks_passed_enabled("loop-idiom") {
         r := rem_at_loc(.PASSED, "loop-idiom", "ProcessLoopStridedStore", get_metadata(new_call, 0), preheader);
-        rem_add(*r, tprint("Transformed loop-strided store in % function into a call to %() intrinsic", vname(inst_fn(the_store)), vname(call_called_function(new_call))));
+        rem_add(*r, "Transformed loop-strided store in ");
+        rem_nv_value(*r, "Function", inst_fn(the_store));
+        rem_add(*r, " function into a call to ");
+        rem_nv_value(*r, "NewFunction", call_called_function(new_call));
+        rem_add(*r, "() intrinsic");
+        if stores.count rem_set_extra_args(*r);
+        for stores { rem_nv(*r, "FromBlock", vname(inst_block(it))); rem_nv(*r, "ToBlock", vname(preheader)); }
         rem_emit(*r);   // the FromBlock/ToBlock extra args are not printed
     }
     for stores {
@@ -506,7 +512,11 @@ lir_process_loop_strided_store :: (c: *Lir, dest_ptr: Value_Id, size_scev: Scev_
 lir_missed :: (at: Value_Id, name: string, what: string, fn_of: Value_Id, reason: string) {
     if !remarks_missed_enabled("loop-idiom") return;
     r := rem_at_inst(.MISSED, "loop-idiom", name, at);
-    rem_add(*r, tprint("% in % function will not be hoisted: %", what, vname(inst_fn(fn_of)), reason));
+    rem_nv(*r, "Inst", what);
+    rem_add(*r, " in ");
+    rem_nv_value(*r, "Function", inst_fn(fn_of));
+    rem_add(*r, " function will not be hoisted: ");
+    rem_nv(*r, "Reason", reason);
     rem_emit(*r);
 }
 // processLoopStoreOfLoopLoad(StoreInst *SI, BECount)
@@ -631,7 +641,16 @@ lir_process_loop_store_of_loop_load :: (c: *Lir, dest_ptr: Value_Id, source_ptr:
     }
     if remarks_passed_enabled("loop-idiom") {
         r := rem_at_loc(.PASSED, "loop-idiom", "ProcessLoopStoreOfLoopLoad", get_metadata(new_call, 0), preheader);
-        rem_add(*r, tprint("Formed a call to %() intrinsic from % instruction in % function", vname(call_called_function(new_call)), inst_remark, vname(inst_fn(the_store))));
+        rem_add(*r, "Formed a call to ");
+        rem_nv_value(*r, "NewFunction", call_called_function(new_call));
+        rem_add(*r, "() intrinsic from ");
+        rem_nv(*r, "Inst", inst_remark);
+        rem_add(*r, " instruction in ");
+        rem_nv_value(*r, "Function", inst_fn(the_store));
+        rem_add(*r, " function");
+        rem_set_extra_args(*r);
+        rem_nv(*r, "FromBlock", vname(inst_block(the_store)));
+        rem_nv(*r, "ToBlock", vname(preheader));
         rem_emit(*r);
     }
     if c.mssau mssau_remove_memory_access_inst(c.mssau, the_store, true);
@@ -898,7 +917,7 @@ lir_recognize_and_insert_strlen :: (c: *Lir) -> bool {
     sc_forget_loop(l);
     if remarks_passed_enabled("loop-idiom") {
         r := rem_at_loc(.PASSED, "loop-idiom", "recognizeAndInsertStrLen", li_start_loc(li, l), ph);
-        rem_add(*r, tprint("Transformed % loop idiom", vname(strlen_fn)));
+        rem_add_parts(*r, .[S("Transformed "), S(vname(strlen_fn)), S(" loop idiom")]);
         rem_emit(*r);
     }
     return true;

@@ -318,10 +318,10 @@ ap_create_byte_gep :: (b: *Irb, ptr: Value_Id, offset: s64) -> Value_Id {
 
 // doPromotion
 // OptimizationRemarkEmitter ORE(F) (fresh) emitting OptimizationRemark(DEBUG_TYPE, Name, F)
-ap_remark :: (f: Value_Id, name: string, msg: string) {
+ap_remark :: (f: Value_Id, name: string, parts: [] Rem_Part) {
     if !remarks_passed_enabled("argpromotion") return;
     r := rem_at_fn(.PASSED, "argpromotion", name, f);
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_fix_hotness_fresh(*r);
     rem_emit(*r);
 }
@@ -341,11 +341,11 @@ ap_do_promotion :: (f: Value_Id, to_promote: [] Ap_Promote) -> Value_Id {
             array_add(*new_arg_indices, new_argno);
             new_argno += 1;
         } else if !has_uses(a) {
-            ap_remark(f, "ArgumentRemoved", tprint("eliminating argument %(%)", vname(a), k));
+            ap_remark(f, "ArgumentRemoved", .[S("eliminating argument "), NV("ArgName", vname(a)), S("("), NV("ArgIndex", tprint("%", k)), S(")")]);
             array_add(*new_arg_indices, 0xFFFF_FFFF);
         } else {
             for to_promote[pi].parts { array_add(*params, it.ty); array_add(*arg_attr_vec, 0); }
-            ap_remark(f, "ArgumentPromoted", tprint("promoting argument %(%) to pass by value", vname(a), k));
+            ap_remark(f, "ArgumentPromoted", .[S("promoting argument "), NV("ArgName", vname(a)), S("("), NV("ArgIndex", tprint("%", k)), S(")"), S(" to pass by value")]);
             array_add(*new_arg_indices, 0xFFFF_FFFF);
             new_argno += cast(u32) to_promote[pi].parts.count;
         }

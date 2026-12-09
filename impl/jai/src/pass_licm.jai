@@ -740,7 +740,8 @@ licm_sink :: (c: *Licm, i: Value_Id) -> bool {
     if visited.count == 0 return changed;
     if remarks_passed_enabled("licm") {
         r := rem_at_inst(.PASSED, "licm", "InstSunk", i);
-        rem_add(*r, tprint("sinking %", rem_inst_nv(i)));
+        rem_add(*r, "sinking ");
+        rem_nv_value(*r, "Inst", i);
         rem_emit(*r);
     }
     sunk: [..] struct { exit: Value_Id; nw: Value_Id; }; sunk.allocator = temp;
@@ -786,7 +787,8 @@ licm_move_instruction_before :: (c: *Licm, i: Value_Id, pos: Value_Id, head := f
 licm_hoist :: (c: *Licm, i: Value_Id, dest: Value_Id) {
     if remarks_passed_enabled("licm") {
         r := rem_at_inst(.PASSED, "licm", "Hoisted", i);
-        rem_add(*r, tprint("hoisting %", rem_inst_nv(i)));
+        rem_add(*r, "hoisting ");
+        rem_nv_value(*r, "Inst", i);
         rem_emit(*r);
     }
     has_md := false;

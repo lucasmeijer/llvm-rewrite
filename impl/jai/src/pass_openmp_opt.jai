@@ -288,7 +288,7 @@ omp_opt_run :: (is_module_pass: bool) -> bool {
         changed |= omp_run_attributor(true);
         omp_recollect_uses();
         changed |= omp_rewrite_device_code_state_machine();
-        if remarks_any_enabled("openmp-opt") omp_analysis_globalization();
+        if rem_stderr_any_enabled("openmp-opt") omp_analysis_globalization();   // remarksEnabled(): the DiagHandler only
     } else {
         if omp_opts.print_icv_values omp_print_icvs();
         if omp_opts.print_gpu_kernels omp_print_kernels();

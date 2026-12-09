@@ -790,7 +790,7 @@ hr_try_to_reduce :: (h: *Hr_Reduction) -> Value_Id {
             #if DEBUG_SLP print("SLP: Found cost = % for reduction\n", cost_to_string(cost));
             if !cost_valid(cost) break;
             if cost >= -slp_cl.threshold {
-                if slp_rem(.MISSED) slp_remark(.MISSED, "HorSLPNotBeneficial", hr_rv_ops_find(h, vl[0]).*[0], tprint("Vectorizing horizontal reduction is possible but not beneficial with cost % and threshold %", cost_to_string(cost), -slp_cl.threshold));
+                if slp_rem(.MISSED) slp_remark(.MISSED, "HorSLPNotBeneficial", hr_rv_ops_find(h, vl[0]).*[0], .[S("Vectorizing horizontal reduction is possible "), S("but not beneficial with cost "), NV("Cost", cost_to_string(cost)), S(" and threshold "), NV("Threshold", tprint("%", -slp_cl.threshold))]);
                 if !adjust(h, false, ignore_list, *check_local, prev_redux, *redux, *pos, start, num_reduced, sty) {
                     slp_analyzed_reduction_vals(vl);
                     offset := ifx pos == start then pos else pos - 1;
@@ -807,7 +807,7 @@ hr_try_to_reduce :: (h: *Hr_Reduction) -> Value_Id {
             }
             // vectorize the tree
             hb.fmf = rdx_fmf;
-            if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedHorizontalReduction", hr_rv_ops_find(h, vl[0]).*[0], tprint("Vectorized horizontal reduction with cost % and with tree size %", cost_to_string(cost), slp.entries.count));
+            if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedHorizontalReduction", hr_rv_ops_find(h, vl[0]).*[0], .[S("Vectorized horizontal reduction with cost "), NV("Cost", cost_to_string(cost)), S(" and with tree size "), NV("TreeSize", tprint("%", slp.entries.count))]);
             vvs_vals: [..] Value_Id; vvs_vals.allocator = temp;
             for vvs array_add(*vvs_vals, vh_get(it.vec));
             vectorized_root := slp_vectorize_tree_full(insert_pt, vvs_vals);
@@ -965,11 +965,11 @@ hr_try_to_reduce_ordered :: (h: *Hr_Reduction) -> Value_Id {
         cost := slp_get_tree_cost(tree_cost, vl, reduction_cost, h.root);
         #if DEBUG_SLP print("SLP: Found cost = % for ordered reduction\n", cost_to_string(cost));
         if cost > -slp_cl.threshold {
-            if cost_valid(cost) && slp_rem(.MISSED) slp_remark(.MISSED, "HorSLPNotBeneficial", hr_rv_ops_find(h, vl[0]).*[0], tprint("Vectorizing ordered reduction is possible but not beneficial with cost % and threshold %", cost_to_string(cost), -slp_cl.threshold));
+            if cost_valid(cost) && slp_rem(.MISSED) slp_remark(.MISSED, "HorSLPNotBeneficial", hr_rv_ops_find(h, vl[0]).*[0], .[S("Vectorizing ordered reduction is possible "), S("but not beneficial with cost "), NV("Cost", cost_to_string(cost)), S(" and threshold "), NV("Threshold", tprint("%", -slp_cl.threshold))]);
             slp_analyzed_reduction_vals(vl);
             return false;
         }
-        if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedHorizontalReduction", hr_rv_ops_find(h, vl[0]).*[0], tprint("Vectorized ordered reduction with cost % and with tree size %", cost_to_string(cost), slp.entries.count));
+        if slp_rem(.PASSED) slp_remark(.PASSED, "VectorizedHorizontalReduction", hr_rv_ops_find(h, vl[0]).*[0], .[S("Vectorized ordered reduction with cost "), NV("Cost", cost_to_string(cost)), S(" and with tree size "), NV("TreeSize", tprint("%", slp.entries.count))]);
         hb.fmf = rdx_fmf;
         success_root.* = slp_vectorize_tree_full(h.root, .[]);
         return true;
