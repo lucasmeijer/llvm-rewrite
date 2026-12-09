@@ -132,8 +132,8 @@ vp_interleave_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Lc {
     wide := type_vector(vf.n * g.factor, val_ty, vf.scalable);
     indices: [..] u32; indices.allocator = temp;
     for k: 0..g.factor - 1 if ig_get_member(g, k) != NONE array_add(*indices, k);
-    cost := lcv(tti_interleaved_memory_op_cost(c.tti, inst_op(ip), wide, g.factor, indices, g.align, as, c.kind,
-                                               vr(r).masked, vr(r).needs_mask_for_gaps));
+    cost := tti_interleaved_memory_op_cost_lc(c.tti, inst_op(ip), wide, g.factor, indices, g.align, as, c.kind,
+                                              vr(r).masked, vr(r).needs_mask_for_gaps);
     if !g.reverse return cost;
     return lc_add(cost, lc_mul(lv_tti_shuffle(c.tti, SK_REVERSE, vty, c.kind, 0), g.keys.count));
 }

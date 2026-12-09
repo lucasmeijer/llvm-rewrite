@@ -811,8 +811,8 @@ lv_cm_interleave_group_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec) -> Lc {
     indices: [..] u32; indices.allocator = temp;
     for k: 0..g.factor - 1 if ig_get_member(g, k) != NONE array_add(*indices, k);
     use_mask_for_gaps := (ig_requires_scalar_epilogue(g) && cm.sel != .ALLOWED) || (inst_op(i) == .STORE && !ig_is_full(g));
-    c := lcv(tti_interleaved_memory_op_cost(cm.tti, inst_op(ip), wide, g.factor, indices, g.align, as, cm.cost_kind,
-                                            lv_cm_is_mask_required(cm, i), use_mask_for_gaps));
+    c := tti_interleaved_memory_op_cost_lc(cm.tti, inst_op(ip), wide, g.factor, indices, g.align, as, cm.cost_kind,
+                                           lv_cm_is_mask_required(cm, i), use_mask_for_gaps);
     if g.reverse c = lc_add(c, lc_mul(lv_tti_shuffle(cm.tti, SK_REVERSE, vty, cm.cost_kind, 0), g.keys.count));
     return c;
 }

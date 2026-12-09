@@ -9,31 +9,48 @@ x86_factor_table_lookup :: (tbl: [] XCost_Entry, factor: u32, m: u32) -> (bool, 
     return false, 0;
 }
 
+// The cost as InstructionCost::getValue() (truncated): the integer callers (interleaved-load-combine).
 tti_interleaved_memory_op_cost :: (t: *Tti, opc: Opcode, vec_ty: Type_Id, factor: u32, indices: [] u32, align: u64, addrspace: u32,
                                    kind: s64, use_mask_for_cond: bool, use_mask_for_gaps: bool) -> Cost {
-    if t.kind != .X86 return 1;
-    return x86_interleaved_memory_op_cost(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps);
+    c := tti_interleaved_memory_op_cost_lc(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps);
+    if !cost_valid(c) return COST_INVALID;
+    return lc_value(c);
+}
+
+// The cost in LLVM 23's fixed-point InstructionCost units (lv_cost.jai's Lc, CostGranularity 4): the AVX512 load
+// path divides an InstructionCost by 2 (NumOfMoves), which can leave half a unit; the loop vectorizer sees it.
+tti_interleaved_memory_op_cost_lc :: (t: *Tti, opc: Opcode, vec_ty: Type_Id, factor: u32, indices: [] u32, align: u64, addrspace: u32,
+                                      kind: s64, use_mask_for_cond: bool, use_mask_for_gaps: bool) -> Lc {
+    if t.kind != .X86 return lcv(1);
+    if x86_interleaved_uses_avx512(t, vec_ty)
+        return x86_interleaved_memory_op_cost_avx512(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps);
+    return lcv(x86_interleaved_memory_op_cost(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps));
+}
+
+// X86TTIImpl::getInterleavedMemoryOpCost's isSupportedOnAVX512 dispatch
+x86_interleaved_uses_avx512 :: (t: *Tti, vec_ty: Type_Id) -> bool {
+    st := *t.xl;
+    elt := type_elem(vec_ty);
+    if !st_hasAVX512(st) return false;
+    k := type_kind(elt);
+    if k == .FLOAT || k == .DOUBLE || k == .PTR return true;
+    if k == .INT {
+        b := type_int_width(elt);
+        if b == 64 || b == 32 return true;
+        if b == 16 || b == 8 return st_hasBWI(st);
+        return false;
+    }
+    if k == .HALF return st_hasBWI(st);
+    if k == .BFLOAT return xs_has(st, X86FLD_HasBF16);
+    return false;
 }
 
 x86_interleaved_memory_op_cost :: (t: *Tti, opc: Opcode, vec_ty: Type_Id, factor: u32, indices: [] u32, align: u64, addrspace: u32,
                                    kind: s64, use_mask_for_cond: bool, use_mask_for_gaps: bool) -> Cost {
     st := *t.xl;
     elt := type_elem(vec_ty);
-    supported_on_avx512 :: (st: *X86_Lowering, elt: Type_Id) -> bool {
-        k := type_kind(elt);
-        if k == .FLOAT || k == .DOUBLE || k == .PTR return true;
-        if k == .INT {
-            b := type_int_width(elt);
-            if b == 64 || b == 32 return true;
-            if b == 16 || b == 8 return st_hasBWI(st);
-            return false;
-        }
-        if k == .HALF return st_hasBWI(st);
-        if k == .BFLOAT return xs_has(st, X86FLD_HasBF16);
-        return false;
-    }
-    if st_hasAVX512(st) && supported_on_avx512(st, elt)
-        return x86_interleaved_memory_op_cost_avx512(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps);
+    // the AVX512 path (fractional) is taken by tti_interleaved_memory_op_cost_lc before calling this
+    assert(!x86_interleaved_uses_avx512(t, vec_ty));
     if use_mask_for_cond || use_mask_for_gaps
         return bt_interleaved_memory_op_cost(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps);
     _, legal := bt_type_legalization_cost(st, vec_ty);
@@ -60,9 +77,9 @@ x86_interleaved_memory_op_cost :: (t: *Tti, opc: Opcode, vec_ty: Type_Id, factor
     return bt_interleaved_memory_op_cost(t, opc, vec_ty, factor, indices, align, addrspace, kind, use_mask_for_cond, use_mask_for_gaps);
 }
 
-// X86TTIImpl::getInterleavedMemoryOpCostAVX512
+// X86TTIImpl::getInterleavedMemoryOpCostAVX512, in Lc units (see tti_interleaved_memory_op_cost_lc)
 x86_interleaved_memory_op_cost_avx512 :: (t: *Tti, opc: Opcode, vec_ty: Type_Id, factor: u32, indices: [] u32, align: u64, addrspace: u32,
-                                          kind: s64, use_mask_for_cond: bool, use_mask_for_gaps: bool) -> Cost {
+                                          kind: s64, use_mask_for_cond: bool, use_mask_for_gaps: bool) -> Lc {
     st := *t.xl;
     _, legal := bt_type_legalization_cost(st, vec_ty);
     vty_size := cast(s64) dl_type_store_size(vec_ty);
@@ -94,7 +111,7 @@ x86_interleaved_memory_op_cost_avx512 :: (t: *Tti, opc: Opcode, vec_ty: Type_Id,
     }
     if opc == .LOAD {
         ok, c := x86_factor_table_lookup(XT_getInterleavedMemoryOpCostAVX512_AVX512InterleavedLoadTbl, factor, vt);
-        if ok return cost_add(cost_add(mask_cost, cost_mul(num_mem_ops, mem_op_cost)), c);
+        if ok return lcv(cost_add(cost_add(mask_cost, cost_mul(num_mem_ops, mem_op_cost)), c));
         sk := ifx num_mem_ops > 1 then SK_PERMUTE_TWO_SRC else SK_PERMUTE_SINGLE_SRC;
         shuffle_cost := x86_shuffle_cost(t, sk, single_ty, single_ty, .[], kind, 0, NONE, .[], NONE);
         num_loads := ifx indices.count then cast(s64) indices.count else cast(s64) factor;
@@ -103,17 +120,18 @@ x86_interleaved_memory_op_cost_avx512 :: (t: *Tti, opc: Opcode, vec_ty: Type_Id,
         num_results := cost_mul(rl, num_loads);
         num_unfolded := ifx use_masked || num_results > 1 then num_mem_ops else num_mem_ops / 2;
         shuffles_per_result := max(cast(s64) 1, num_mem_ops - 1);
-        num_moves: Cost = 0;
-        if num_results > 1 && sk == SK_PERMUTE_TWO_SRC num_moves = num_results * shuffles_per_result / 2;
-        return cost_add(cost_add(cost_add(cost_mul(cost_mul(num_results, shuffles_per_result), shuffle_cost), mask_cost),
-                                 cost_mul(num_unfolded, mem_op_cost)), num_moves);
+        // NumOfMoves = NumOfResults * NumOfShufflesPerResult / 2 is InstructionCost division: it keeps the half
+        num_moves: Lc = 0;
+        if num_results > 1 && sk == SK_PERMUTE_TWO_SRC num_moves = lc_div(lc_mul(lcv(num_results), shuffles_per_result), 2);
+        return lc_add(lcv(cost_add(cost_add(cost_mul(cost_mul(num_results, shuffles_per_result), shuffle_cost), mask_cost),
+                                   cost_mul(num_unfolded, mem_op_cost))), num_moves);
     }
     ok, c := x86_factor_table_lookup(XT_getInterleavedMemoryOpCostAVX512_AVX512InterleavedStoreTbl, factor, vt);
-    if ok return cost_add(cost_add(mask_cost, cost_mul(num_mem_ops, mem_op_cost)), c);
+    if ok return lcv(cost_add(cost_add(mask_cost, cost_mul(num_mem_ops, mem_op_cost)), c));
     shuffle_cost := x86_shuffle_cost(t, SK_PERMUTE_TWO_SRC, single_ty, single_ty, .[], kind, 0, NONE, .[], NONE);
     shuffles_per_store := cast(s64) factor - 1;
     num_moves := num_mem_ops * shuffles_per_store / 2;
-    return cost_add(cost_add(mask_cost, cost_mul(num_mem_ops, cost_add(mem_op_cost, cost_mul(shuffles_per_store, shuffle_cost)))), num_moves);
+    return lcv(cost_add(cost_add(mask_cost, cost_mul(num_mem_ops, cost_add(mem_op_cost, cost_mul(shuffles_per_store, shuffle_cost)))), num_moves));
 }
 
 // BasicTTIImplBase::getInterleavedMemoryOpCost (thisT() = X86TTIImpl)
