@@ -317,7 +317,7 @@ ic_handle_unreachable_from :: (i: Value_Id, work: *[..] Value_Id) {
         o := op(term, cast(u32) k);
         if is_inst(o) && type_kind(vtype(o)) != .TOKEN { set_op(term, cast(u32) k, const_poison(vtype(o))); array_add(*changed, o); }
     }
-    if changed.count { ic.made_ir_change = true; for changed wl_add(it); }
+    if changed.count { ic.made_ir_change = true; for changed wl_push(it); }
     succs: [..] Value_Id; succs.allocator = temp;
     block_successors(bb, *succs);
     for s: succs ic_add_dead_edge(bb, s, work);
@@ -394,11 +394,11 @@ ic_visit_cond_br :: (i: Value_Id) -> Value_Id {
             if dt_dominates_edge_use(ic.dt, bb, get_successor(i, 0), u) {
                 user := ir.u_user[u];
                 ic_replace_use(u, get_true(vtype(cond)));
-                wl_add(user);
+                wl_push(user);
             } else if dt_dominates_edge_use(ic.dt, bb, get_successor(i, 1), u) {
                 user := ir.u_user[u];
                 ic_replace_use(u, get_false(vtype(cond)));
-                wl_add(user);
+                wl_push(user);
             }
             u = nu;
         }

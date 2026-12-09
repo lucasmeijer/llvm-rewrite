@@ -524,12 +524,12 @@ ic_fold_is_power_of2_or_zero :: (cmp0: Value_Id, cmp1: Value_Id, is_and: bool) -
     ctpop := op(cmp0, 0);
     if is_and && pred0 == ICMP_NE && pred1 == ICMP_NE {
         drop_poison_generating_annotations(ctpop);
-        wl_add(ctpop);
+        wl_push(ctpop);
         return icb_cmp(ICMP_UGT, ctpop, const_int_of(vtype(ctpop), 1));
     }
     if !is_and && pred0 == ICMP_EQ && pred1 == ICMP_EQ {
         drop_poison_generating_annotations(ctpop);
-        wl_add(ctpop);
+        wl_push(ctpop);
         return icb_cmp(ICMP_ULT, ctpop, const_int_of(vtype(ctpop), 2));
     }
     return NONE;
@@ -548,7 +548,7 @@ ic_fold_is_power_of2 :: (cmp0_in: Value_Id, cmp1_in: Value_Id, joined_by_and: bo
             if ok1 && okp && cx == x && pm_specific_int(two, 2) {
                 ctpop := op(cmp1, 0);
                 drop_poison_generating_annotations(ctpop);
-                wl_add(ctpop);
+                wl_push(ctpop);
                 return icb_cmp(ICMP_EQ, ctpop, const_int_of(vtype(ctpop), 1));
             }
         }
@@ -561,7 +561,7 @@ ic_fold_is_power_of2 :: (cmp0_in: Value_Id, cmp1_in: Value_Id, joined_by_and: bo
             if ok1 && okp && cx == x && pm_specific_int(one, 1) {
                 ctpop := op(cmp1, 0);
                 drop_poison_generating_annotations(ctpop);
-                wl_add(ctpop);
+                wl_push(ctpop);
                 return icb_cmp(ICMP_NE, ctpop, const_int_of(vtype(ctpop), 1));
             }
         }
@@ -1738,7 +1738,7 @@ ic_fold_and_or_of_icmps :: (lhs: Value_Id, rhs: Value_Id, i: Value_Id, is_and: b
     if v != NONE {
         if is_logical && ic_has_same_sign(rhs) && ir.v_first_use[rhs] != NONE {
             ic_set_same_sign(rhs, false);
-            wl_add(rhs);
+            wl_push(rhs);
         }
         return v;
     }

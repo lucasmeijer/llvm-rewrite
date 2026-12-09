@@ -53,7 +53,7 @@ wl_map_has :: inline (i: Value_Id) -> bool { return cast(s64) i < wl_sets.stamp.
 wl_deferred_has :: inline (i: Value_Id) -> bool { return cast(s64) i < wl_sets.dstamp.count && wl_sets.dstamp[i] == wl_sets.gen; }
 
 wl_is_empty :: () -> bool { return ic.wl.list.count == 0 && ic.wl.deferred.count == 0; }
-// add: deferred, visited in the order added
+// add: deferred, visited in the order added (InstructionWorklist::add; note InstCombiner::addToWorklist is push)
 wl_add :: (i: Value_Id) {
     if wl_deferred_has(i) return;
     wl_sets_ensure(i);

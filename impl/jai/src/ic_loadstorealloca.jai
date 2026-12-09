@@ -725,7 +725,7 @@ ic_simplify_non_null_operand :: (v: Value_Id, has_deref: bool, depth: u32 = 0) -
             r := ic_simplify_non_null_operand(op(v, 0), has_deref, depth + 1);
             if r != NONE {
                 ic_replace_operand(v, 0, r);
-                wl_add(v);
+                wl_push(v);
                 return NONE;
             }
         }
@@ -739,7 +739,7 @@ ic_simplify_non_null_operand :: (v: Value_Id, has_deref: bool, depth: u32 = 0) -
                 changed = true;
             }
         }
-        if changed wl_add(v);
+        if changed wl_push(v);
         return NONE;
     }
     return NONE;

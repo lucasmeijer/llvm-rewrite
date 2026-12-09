@@ -872,13 +872,13 @@ ic_fold_select_cttz_ctlz :: (ici: Value_Id, tv: Value_Id, fv: Value_Id) -> Value
     size_bits := scalar_bits(count);
     if pm_specific_int(value_on_zero, cast(u64) size_bits) {
         drop_poison_generating_annotations(ii);
-        wl_add(ii);
+        wl_push(ii);
         return select_arg;
     }
     if has_one_use(ii) && has_one_use(select_arg) && !pm_one(op(ii, 1)) {
         set_op(ii, 1, get_true(ir.t_i1));
         drop_ub_implying_attrs_and_metadata(ii);
-        wl_add(ii);
+        wl_push(ii);
     }
     return NONE;
 }
@@ -2317,7 +2317,7 @@ ic_fold_bit_ceil :: (si: Value_Id) -> Value_Id {
     if !ic_is_safe_to_remove_bit_ceil_select(pred, cond0, cond1, ctlz_op, bw, *should_drop) return NONE;
     if should_drop { set_nuw(ctlz_op, false); set_nsw(ctlz_op, false); }
     drop_poison_generating_annotations(ctlz);
-    wl_add(ctlz);
+    wl_push(ctlz);
     neg := icb_neg(ctlz);
     masked := icb_and(neg, const_int(sel_type, cast(u64) (bw - 1)));
     return create_binop(.SHL, const_int(sel_type, 1), masked);
@@ -2563,7 +2563,7 @@ ic_visit_select :: (si: Value_Id) -> Value_Id {
         oki, ia, ib := pm_specific_icmp(cond_val, ICMP_ULT);
         if okp && px == true_val && oki && ia == true_val && pm_specific_int(ib, 2) {
             drop_poison_generating_annotations(false_val);
-            wl_add(false_val);
+            wl_push(false_val);
             return ic_replace_inst_uses_with(si, false_val);
         }
     }

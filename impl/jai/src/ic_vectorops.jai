@@ -123,7 +123,7 @@ ic_scalarize_phi :: (ei: Value_Id, pn: Value_Id) -> Value_Id {
     }
     for extracts {
         ic_replace_inst_uses_with(it, sp);
-        wl_add(it);
+        wl_push(it);
     }
     return ei;
 }
@@ -426,7 +426,7 @@ replace_extract_elements :: (ins: Value_Id, ext: Value_Id) -> bool {
         ne := create_extract_element(wide, op(us, 1));
         ic_insert_new_inst_with(ne, us);
         ic_replace_inst_uses_with(us, ne);
-        wl_add(us);
+        wl_push(us);
     }
     return true;
 }
@@ -1705,7 +1705,7 @@ ic_fold_extraction_of_vector_deinterleave :: (root: Value_Id) -> Value_Id {
     f1 := icb_lshr(bc, const_int_of(bt, w));
     for repl {
         ic_replace_inst_uses_with(it.i, ifx it.idx != 0 then f1 else f0);
-        wl_add(it.i);
+        wl_push(it.i);
     }
     return root;
 }

@@ -1212,7 +1212,7 @@ ic_x86_simplify_demanded_vector_elts_intrinsic :: (ii: Value_Id, demanded_in: AP
     n := slice(name, 9, name.count - 9);   // after "llvm.x86."
     is_one_of :: (n: string, names: ..string) -> bool { for names if n == it return true; return false; }
     if is_one_of(n, "xop.vfrcz.ss", "xop.vfrcz.sd") {
-        if !ap_get_bit(demanded, 0) { wl_add(ii); return const_null_value(vtype(ii)), true; }
+        if !ap_get_bit(demanded, 0) { wl_push(ii); return const_null_value(vtype(ii)), true; }
         demanded = ap_from_u64(vw, 1);
         set_op(ii, 0, demanded, poison, depth, made_change);
         b := ap_get_bit(poison.*, 0);
@@ -1220,17 +1220,17 @@ ic_x86_simplify_demanded_vector_elts_intrinsic :: (ii: Value_Id, demanded_in: AP
         if b ap_set_bit(poison, 0);
     } else if is_one_of(n, "sse.rcp.ss", "sse.rsqrt.ss") {
         set_op(ii, 0, demanded, poison, depth, made_change);
-        if !ap_get_bit(demanded, 0) { wl_add(ii); return call_arg(ii, 0), true; }
+        if !ap_get_bit(demanded, 0) { wl_push(ii); return call_arg(ii, 0), true; }
     } else if is_one_of(n, "sse.min.ss", "sse.max.ss", "sse.cmp.ss", "sse2.min.sd", "sse2.max.sd", "sse2.cmp.sd") {
         set_op(ii, 0, demanded, poison, depth, made_change);
-        if !ap_get_bit(demanded, 0) { wl_add(ii); return call_arg(ii, 0), true; }
+        if !ap_get_bit(demanded, 0) { wl_push(ii); return call_arg(ii, 0), true; }
         demanded = ap_from_u64(vw, 1);
         set_op(ii, 1, demanded, poison2, depth, made_change);
         if !ap_get_bit(poison2.*, 0) { poison.* = ap_copy(poison.*); ap_clear_bit(poison, 0); }
     } else if is_one_of(n, "sse41.round.ss", "sse41.round.sd") {
         d2 := ap_copy(demanded); ap_clear_bit(*d2, 0);
         set_op(ii, 0, d2, poison, depth, made_change);
-        if !ap_get_bit(demanded, 0) { wl_add(ii); return call_arg(ii, 0), true; }
+        if !ap_get_bit(demanded, 0) { wl_push(ii); return call_arg(ii, 0), true; }
         demanded = ap_from_u64(vw, 1);
         set_op(ii, 1, demanded, poison2, depth, made_change);
         poison.* = ap_copy(poison.*); ap_clear_bit(poison, 0);
@@ -1239,7 +1239,7 @@ ic_x86_simplify_demanded_vector_elts_intrinsic :: (ii: Value_Id, demanded_in: AP
                         "avx512.mask.max.ss.round", "avx512.mask.min.ss.round", "avx512.mask.add.sd.round", "avx512.mask.div.sd.round",
                         "avx512.mask.mul.sd.round", "avx512.mask.sub.sd.round", "avx512.mask.max.sd.round", "avx512.mask.min.sd.round") {
         set_op(ii, 0, demanded, poison, depth, made_change);
-        if !ap_get_bit(demanded, 0) { wl_add(ii); return call_arg(ii, 0), true; }
+        if !ap_get_bit(demanded, 0) { wl_push(ii); return call_arg(ii, 0), true; }
         demanded = ap_from_u64(vw, 1);
         set_op(ii, 1, demanded, poison2, depth, made_change);
         set_op(ii, 2, demanded, poison3, depth, made_change);
