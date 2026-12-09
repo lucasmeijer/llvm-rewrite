@@ -425,7 +425,7 @@ omp_deduplicate_runtime_calls_in :: (f: Value_Id, rfi: *Omp_Rfi, repl_in: Value_
     for u: omp_rfi_uses(rfi, oo.scc) {
         ci := omp_call_if_regular_call_use(u, rfi);
         if ci == NONE || ci == repl || f != use_fn continue;
-        msg := tprint("OpenMP runtime call % deduplicated.", rfi.kind);
+        msg := Rem_Part.[S("OpenMP runtime call "), NV("OpenMPOptRuntime", tprint("%", rfi.kind)), S(" deduplicated.")];
         if get_metadata(ci, MDK_DBG) != NONE omp_emit_remark_inst(.PASSED, ci, "OMP170", msg);
         else omp_emit_remark_fn(.PASSED, f, "OMP170", msg);
         rauw_with_metadata(ci, repl);   // Value::replaceAllUsesWith also updates the debug records
@@ -630,7 +630,7 @@ openmp_opt_run :: (post_link := false) -> Preserved {
                 if atr_is_internalizable(f) array_add(*fns, f);
                 else if !gv_has_local_linkage(f) && !fn_has_fn_attr(f, .Cold) && remarks_analysis_enabled("openmp-opt") {
                     r := rem_at_fn(.ANALYSIS, "openmp-opt", "OMP140", f);
-                    rem_add(*r, "Could not internalize function. Some optimizations may not be possible. [OMP140]");
+                    rem_add_parts(*r, .[S("Could not internalize function. "), S("Some optimizations may not be possible. [OMP140]")]);
                     rem_emit(*r);
                 }
             }
@@ -702,18 +702,20 @@ openmp_opt_cgscc_run :: (c_in: s32, ur: *Cgscc_Ur, post_link := false) -> Preser
 }
 
 // OpenMPOpt::emitRemark<RemarkKind>(I / F, RemarkName, CB): "OMP..." names get " [OMP...]"
-omp_emit_remark_inst :: (kind: Remark_Kind, x: Value_Id, name: string, msg: string) {
+omp_emit_remark_inst :: (kind: Remark_Kind, x: Value_Id, name: string, msg: string) { omp_emit_remark_inst(kind, x, name, .[S(msg)]); }
+omp_emit_remark_inst :: (kind: Remark_Kind, x: Value_Id, name: string, parts: [] Rem_Part) {
     if !remarks_kind_enabled(kind, "openmp-opt") return;
     r := rem_at_inst(kind, "openmp-opt", name, x);
-    rem_add(*r, msg);
-    if begins_with(name, "OMP") rem_add(*r, tprint(" [%]", name));
+    rem_add_parts(*r, parts);
+    if begins_with(name, "OMP") rem_add_parts(*r, .[S(" ["), S(name), S("]")]);
     rem_emit(*r);
 }
-omp_emit_remark_fn :: (kind: Remark_Kind, f: Value_Id, name: string, msg: string) {
+omp_emit_remark_fn :: (kind: Remark_Kind, f: Value_Id, name: string, msg: string) { omp_emit_remark_fn(kind, f, name, .[S(msg)]); }
+omp_emit_remark_fn :: (kind: Remark_Kind, f: Value_Id, name: string, parts: [] Rem_Part) {
     if !remarks_kind_enabled(kind, "openmp-opt") return;
     r := rem_at_fn(kind, "openmp-opt", name, f);
-    rem_add(*r, msg);
-    if begins_with(name, "OMP") rem_add(*r, tprint(" [%]", name));
+    rem_add_parts(*r, parts);
+    if begins_with(name, "OMP") rem_add_parts(*r, .[S(" ["), S(name), S("]")]);
     rem_emit(*r);
 }
 // printICVs (the initial values of OMPKinds.def's ICV_DATA_ENV: nthreads / proc_bind implementation defined,
@@ -722,13 +724,13 @@ omp_print_icvs :: () {
     ICVS :: string.["nthreads", "active_levels", "cancel", "proc_bind"];
     VALS :: string.["IMPLEMENTATION_DEFINED", "0", "0", "IMPLEMENTATION_DEFINED"];
     for f: oo.scc for icv: ICVS
-        omp_emit_remark_fn(.ANALYSIS, f, "OpenMPICVTracker", tprint("OpenMP ICV % Value: %", icv, VALS[it_index]));
+        omp_emit_remark_fn(.ANALYSIS, f, "OpenMPICVTracker", .[S("OpenMP ICV "), NV("OpenMPICV", icv), S(" Value: "), S(VALS[it_index])]);
 }
 // printKernels
 omp_print_kernels :: () {
     for f: oo.scc {
         if !omp_is_kernel(f) continue;
-        omp_emit_remark_fn(.ANALYSIS, f, "OpenMPGPU", tprint("OpenMP GPU kernel %\n", vname(f)));
+        omp_emit_remark_fn(.ANALYSIS, f, "OpenMPGPU", .[S("OpenMP GPU kernel "), NV("OpenMPGPUKernel", vname(f)), S("\n")]);
     }
 }
 // analysisGlobalization
@@ -737,6 +739,6 @@ omp_analysis_globalization :: () {
     for u: omp_rfi_uses(rfi, oo.scc) {
         ci := omp_call_if_regular_call_use(u, rfi);
         if ci == NONE continue;
-        omp_emit_remark_inst(.MISSED, ci, "OMP112", "Found thread data sharing on the GPU. Expect degraded performance due to data globalization.");
+        omp_emit_remark_inst(.MISSED, ci, "OMP112", .[S("Found thread data sharing on the GPU. "), S("Expect degraded performance due to data globalization.")]);
     }
 }

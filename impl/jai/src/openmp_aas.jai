@@ -831,7 +831,7 @@ h2sh_manifest :: (i: u32) -> bool {
         align := call_ret_align(cb);
         if align == 0 fatal("internal: openmp-opt: HeapToShared on an allocation without alignment");
         glob(shared).align = align;
-        atr_emit_remark_inst(cb, "OMP111", tprint("Replaced globalized variable with % %of shared memory.", sz, ifx sz == 1 then "byte " else "bytes "));
+        atr_emit_remark_inst(cb, "OMP111", .[S("Replaced globalized variable with "), NV("SharedMemory", tprint("%", sz)), S(ifx sz == 1 then " byte " else " bytes "), S("of shared memory.")]);
         atr_change_after_manifest(irp_cs_returned(cb), new_buffer);
         atr_delete_inst_after_manifest(cb);
         atr_delete_inst_after_manifest(frees[0]);
@@ -902,9 +902,8 @@ frc_manifest :: (i: u32) -> bool {
     atr_delete_inst_after_manifest(x);
     if is_call_base(x) && omp_opts.verbose_remarks {
         name := vname(call_called_function(x));
-        msg := ifx vkind(v) == .C_INT then tprint("Replacing OpenMP runtime call % with %.", name, const_int_zext(v))
-               else tprint("Replacing OpenMP runtime call %.", name);
-        atr_emit_remark_inst(x, "OMP180", msg);
+        if vkind(v) == .C_INT atr_emit_remark_inst(x, "OMP180", .[S("Replacing OpenMP runtime call "), S(name), S(" with "), NV("FoldedValue", tprint("%", const_int_zext(v))), S(".")]);
+        else atr_emit_remark_inst(x, "OMP180", .[S("Replacing OpenMP runtime call "), S(name), S(".")]);
     }
     return ATR_CHANGED;
 }

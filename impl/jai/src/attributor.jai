@@ -853,7 +853,7 @@ atr_run_till_fixpoint :: () {
     {
         max_iterations := ifx atr.max_fixpoint_iterations >= 0 then cast(u32) atr.max_fixpoint_iterations else atr_max_iterations;
         if iteration > max_iterations && atr.functions.count > 0
-            atr_emit_remark_fn(.MISSED, atr.functions[0], "FixedPoint", tprint("Attributor did not reach a fixpoint after % iterations.", max_iterations));
+            atr_emit_remark_fn(.MISSED, atr.functions[0], "FixedPoint", .[S("Attributor did not reach a fixpoint after "), NV("Iterations", tprint("%", max_iterations)), S(" iterations.")]);
     }
     // Reset abstract attributes not settled in a sound fixpoint by now.
     visited: Table(u32, bool);

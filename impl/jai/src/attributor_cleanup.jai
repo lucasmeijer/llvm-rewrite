@@ -52,40 +52,61 @@ atr_alive_inst :: (v: Value_Id) -> bool { return v != NONE && vkind(v) == .INST 
 
 // Attributor::emitRemark<RemarkKind>(I / F, RemarkName, CB): only with an OREGetter; "OMP..." names get " [OMP...]"
 atr_emit_remark_inst :: (x: Value_Id, name: string, msg: string, kind := Remark_Kind.PASSED) {
-    if !atr.remark_pass.count || !remarks_kind_enabled(kind, atr.remark_pass) return;
-    r := rem_at_inst(kind, atr.remark_pass, name, x);
+    r, ok := atr_remark_begin_inst(x, name, kind);
+    if !ok return;
     rem_add(*r, msg);
-    if begins_with(name, "OMP") rem_add(*r, tprint(" [%]", name));
-    rem_emit(*r);
+    atr_remark_end(*r, name);
 }
-atr_emit_remark_fn :: (kind: Remark_Kind, f: Value_Id, name: string, msg: string) {
+atr_emit_remark_inst :: (x: Value_Id, name: string, parts: [] Rem_Part, kind := Remark_Kind.PASSED) {
+    r, ok := atr_remark_begin_inst(x, name, kind);
+    if !ok return;
+    rem_add_parts(*r, parts);
+    atr_remark_end(*r, name);
+}
+atr_remark_begin_inst :: (x: Value_Id, name: string, kind := Remark_Kind.PASSED) -> Remark, bool {
+    if !atr.remark_pass.count || !remarks_kind_enabled(kind, atr.remark_pass) { r: Remark; return r, false; }
+    return rem_at_inst(kind, atr.remark_pass, name, x), true;
+}
+// (" [" << RemarkName << "]" for "OMP..." names) and emit
+atr_remark_end :: (r: *Remark, name: string) {
+    if begins_with(name, "OMP") rem_add_parts(r, .[S(" ["), S(name), S("]")]);
+    rem_emit(r);
+}
+atr_emit_remark_fn :: (kind: Remark_Kind, f: Value_Id, name: string, parts: [] Rem_Part) {
     if !atr.remark_pass.count || !remarks_kind_enabled(kind, atr.remark_pass) return;
     r := rem_at_fn(kind, atr.remark_pass, name, f);
-    rem_add(*r, msg);
-    if begins_with(name, "OMP") rem_add(*r, tprint(" [%]", name));
-    rem_emit(*r);
+    rem_add_parts(*r, parts);
+    atr_remark_end(*r, name);
 }
 // AAUndefinedBehaviorImpl::emitUBRemark
 atr_emit_ub_remark :: (x: Value_Id, info: Ub_Info) {
-    if !atr.remark_pass.count || !remarks_passed_enabled(atr.remark_pass) return;
-    msg: string;
+    r, ok := atr_remark_begin_inst(x, "UndefinedBehavior");
+    if !ok return;
+    tail :: " is undefined behavior; replacing with 'unreachable'.";
     if info.kind == {
         case .NULL_PTR_ACCESS; #through;
         case .UNDEF_PTR_ACCESS;
-            msg = tprint("Memory access through a pointer known to be % is undefined behavior; replacing with 'unreachable'.", rem_value_nv(ub_pointer_operand(x)));
+            rem_add(*r, "Memory access through a pointer known to be ");
+            rem_nv_value(*r, "Pointer", ub_pointer_operand(x));
+            rem_add(*r, tail);
         case .UNDEF_BRANCH_CONDITION;
-            msg = tprint("Branch condition known to be % is undefined behavior; replacing with 'unreachable'.", rem_value_nv(op(x, 0)));
+            rem_add(*r, "Branch condition known to be ");
+            rem_nv_value(*r, "Condition", op(x, 0));
+            rem_add(*r, tail);
         case .UNDEF_RETURN_VALUE; #through;
         case .NULL_RETURN_VIOLATES_NON_NULL;
-            msg = tprint("Value returned known to be % is undefined behavior; replacing with 'unreachable'.", rem_value_nv(op(x, 0)));
+            rem_add(*r, "Value returned known to be ");
+            rem_nv_value(*r, "ReturnValue", op(x, 0));
+            rem_add(*r, tail);
         case .UNDEF_CALL_ARGUMENT; #through;
         case .NULL_ARG_VIOLATES_NON_NULL;
             callee := call_callee(x);
-            msg = tprint("Argument % passed to parameter of % known to be % is undefined behavior; replacing with 'unreachable'.",
-                         info.arg_no, ifx vkind(callee) == .FUNCTION then rem_value_name(callee) else "the callee",
-                         ifx info.kind == .UNDEF_CALL_ARGUMENT then "undef" else "null");
+            rem_add_parts(*r, .[S("Argument "), NV("ArgNo", tprint("%", info.arg_no)), S(" passed to parameter of ")]);
+            if vkind(callee) == .FUNCTION rem_nv_value(*r, "Callee", callee);
+            else rem_add(*r, "the callee");
+            rem_add_parts(*r, .[S(" known to be "), NV("Argument", ifx info.kind == .UNDEF_CALL_ARGUMENT then "undef" else "null"), S(tail)]);
     }
-    atr_emit_remark_inst(x, "UndefinedBehavior", msg);
+    atr_remark_end(*r, "UndefinedBehavior");
 }
 
 // ---------------------------------------------------------------- signature rewrites

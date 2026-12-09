@@ -552,11 +552,12 @@ REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "ins
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "pgo-icall-prom", "pgo-memop-opt",
     "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check", "hardware-loops", "stack-protector",
     "partial-inliner", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token", "select-optimize",
-    "objc-arc", "lower-matrix-intrinsics", "hwasan", "memprof-context-disambiguation", "ctx-instr-lower", "iroutliner"];
+    "objc-arc", "lower-matrix-intrinsics", "hwasan", "memprof-context-disambiguation", "ctx-instr-lower", "iroutliner",
+    "attributor", "attributor-cgscc", "attributor-light", "attributor-light-cgscc", "openmp-opt", "openmp-opt-cgscc", "openmp-opt-postlink"];
 
 // Passes whose remarks only come with rare input (OpenMP): they run with a file requested, and a remark of theirs
 // fails loudly when it is emitted (rem_emit checks REMARK_YAML_NAMES)
-REMARK_YAML_RUNTIME_CHECKED :: string.["openmp-opt", "openmp-opt-cgscc", "openmp-opt-postlink", "annotation-remarks"];
+REMARK_YAML_RUNTIME_CHECKED :: string.["annotation-remarks"];
 // The remark pass names whose remarks are built argument by argument
 REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vplan", "instcombine", "misexpect", "inline", "inline-cost",
     "module-inline", "main-always-inline", "main-cgscc-inline", "main-early-inline", "main-module-inline", "prelink-cgscc-inline",
@@ -565,7 +566,7 @@ REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vpla
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "sample-profile-impl", "sample-profile-inline", "main-sample-profile-inline", "prelink-sample-profile-inline", "postlink-sample-profile-inline",
     "pgo-icall-prom", "pgo-memop-opt", "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check",
     "hardware-loops", "stack-protector", "partial-inlining", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token", "select-optimize",
-    "objc-arc-opts", "lower-matrix-intrinsics", "hwasan", "memprof-context-disambiguation", "ctx-instr-lower", "iroutliner"];
+    "objc-arc-opts", "lower-matrix-intrinsics", "hwasan", "memprof-context-disambiguation", "ctx-instr-lower", "iroutliner", "attributor", "openmp-opt"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here

@@ -578,8 +578,9 @@ ki_change_to_spmd_mode :: (i: u32, changed: *bool) -> bool {
         for nc: k.spmd.set {
             if nc == NONE continue;
             if is_call_base(nc) && table_contains(*omp_ic.rtl_functions, call_called_function(nc)) continue;
-            atr_emit_remark_inst(nc, "OMP121", tconcat("Value has potential side effects preventing SPMD-mode execution",
-                                 ifx is_call_base(nc) then ". Add `[[omp::assume(\"ompx_spmd_amenable\")]]` to the called function to override" else "", "."), .ANALYSIS);
+            if is_call_base(nc) atr_emit_remark_inst(nc, "OMP121", .[S("Value has potential side effects preventing SPMD-mode execution"),
+                                     S(". Add `[[omp::assume(\"ompx_spmd_amenable\")]]` to the called function to override"), S(".")], .ANALYSIS);
+            else atr_emit_remark_inst(nc, "OMP121", .[S("Value has potential side effects preventing SPMD-mode execution"), S(".")], .ANALYSIS);
         }
         return false;
     }
@@ -626,7 +627,7 @@ ki_build_custom_state_machine :: (i: u32, changed: *bool) -> bool {
         atr_emit_remark_inst(k.kernel_init_cb, "OMP132", "Generic-mode kernel is executed with a customized state machine that requires a fallback.", .ANALYSIS);
         for cb: k.unknown_prs.set {
             if cb == NONE continue;
-            atr_emit_remark_inst(cb, "OMP133", "Call may contain unknown parallel regions. Use `[[omp::assume(\"omp_no_parallelism\")]]` to override.", .ANALYSIS);
+            atr_emit_remark_inst(cb, "OMP133", .[S("Call may contain unknown parallel regions. Use "), S("`[[omp::assume(\"omp_no_parallelism\")]]` to override.")], .ANALYSIS);
         }
     }
     kernel := irp_assoc_fn(aa(i).pos);
