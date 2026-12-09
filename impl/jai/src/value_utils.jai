@@ -137,46 +137,14 @@ sv_strip_in_bounds_offsets :: (v_in: Value_Id) -> Value_Id {
     return v;
 }
 
-// Value::stripAndAccumulateConstantOffsets(DL, Offset, AllowNonInbounds) (no invariant groups, no inttoptr)
+// Value::stripAndAccumulateConstantOffsets(DL, Offset, AllowNonInbounds) (no invariant groups, no inttoptr) with the
+// offset as a u64 of `width` bits: the APInt version (value_tracking2.jai strip_and_accumulate_constant_offsets)
 sv_strip_and_accumulate :: (v_in: Value_Id, offset: *u64, width: u32, allow_non_inbounds: bool) -> Value_Id {
-    v := v_in;
-    if !is_ptr_or_ptr_vector(vtype(v)) return v;
+    if !is_ptr_or_ptr_vector(vtype(v_in)) return v_in;
     mask := sv_mask(width);
-    seen: [..] Value_Id; seen.allocator = temp;
-    array_add(*seen, v);
-    while true {
-        o := sv_opcode(v);
-        if o == .GEP {
-            if !allow_non_inbounds && !sv_gep_inbounds(v) return v;
-            gw := dl_index_type_size_bits(vtype(v));
-            go: u64 = 0;
-            if !sv_gep_accumulate_of(v, *go, gw) return v;
-            if gw > width {
-                // getSignificantBits() > BitWidth
-                fatal("SROA: offsets through address spaces with wider indices are not supported yet");
-            }
-            // sextOrTrunc to width
-            if gw < width && gw > 0 && ((go >> (gw - 1)) & 1) go |= ~sv_mask(gw);
-            offset.* = (offset.* + go) & mask;
-            v = op(v, 0);
-        } else if o == .BITCAST {
-            src := op(v, 0);
-            if !is_ptr_or_ptr_vector(vtype(src)) return v;
-            v = src;
-        } else if o == .ADDRSPACECAST {
-            v = op(v, 0);
-        } else if vkind(v) == .ALIAS {
-            fatal("SROA: stripping offsets through a global alias is not supported yet");
-        } else if is_inst(v) && is_call_base(v) {
-            rv := sv_call_returned_arg(v);
-            if rv != NONE v = rv;
-        } else {
-            return v;
-        }
-        for seen if it == v return v;
-        array_add(*seen, v);
-    }
-    return v;
+    base, o := strip_and_accumulate_constant_offsets(v_in, ap_from_u64(width, offset.* & mask), allow_non_inbounds);
+    offset.* = ap_zext_value(o) & mask;
+    return base;
 }
 
 // DataLayout::getIndexedOffsetInType(ElemTy, Indices) with constant i32/i64 indices

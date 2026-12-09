@@ -991,8 +991,7 @@ inline_track_inlined_stores :: (blocks: [] Value_Id, cb: Value_Id) {
         a := call_arg(cb, cast(u32) k);
         if !is_ptr_type(vtype(a)) continue;
         if !is_inst(a) continue;
-        off: u64 = 0;
-        base := sv_strip_and_accumulate(a, *off, dl_index_type_size_bits(vtype(a)), true);
+        base := strip_and_accumulate_constant_offsets(a, ap_zero(dl_index_type_size_bits(vtype(a))), true);
         if !(is_inst(base) && inst_op(base) == .ALLOCA) continue;
         if block_set_contains(seen, base) continue;
         array_add(*seen, base);

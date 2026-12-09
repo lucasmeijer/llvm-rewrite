@@ -308,9 +308,9 @@ at_assignment_info_impl :: (dest: Value_Id, size_bits: u64, scalable: bool) -> A
     r: At_Assignment_Info;
     if scalable return r;
     w := dl_index_type_size_bits(vtype(dest));
-    off: u64 = 0;
-    base := sv_strip_and_accumulate(dest, *off, w, true);
-    if w > 0 && ((off >> (w - 1)) & 1) return r;   // GEPOffset.isNegative()
+    base, gep_offset := strip_and_accumulate_constant_offsets(dest, ap_zero(w), true);
+    if w > 0 && ap_is_negative(gep_offset) return r;   // GEPOffset.isNegative()
+    off := ap_limited(gep_offset);                      // getLimitedValue()
     if off == 0xFFFF_FFFF_FFFF_FFFF return r;
     if !(is_inst(base) && inst_op(base) == .ALLOCA) return r;
     aty := inst(base).ty2;

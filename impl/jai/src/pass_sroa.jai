@@ -2796,18 +2796,8 @@ create_or_replace_fragment :: (m: Md_Id, foff: u64, fsize: u64, bit_extract_off:
 
 Sroa_Fragment :: struct { ai: Value_Id; offset: u64; size: u64; }
 
-// Value::getPointerOffsetFrom (constant-offset case)
-pointer_offset_from :: (a: Value_Id, b: Value_Id) -> (bool, s64) {
-    w := dl_index_type_size_bits(vtype(a));
-    oa: u64 = 0; ob: u64 = 0;
-    ba := sv_strip_and_accumulate(a, *oa, w, true);
-    bb := sv_strip_and_accumulate(b, *ob, w, true);
-    if ba != bb return false, 0;
-    d := (oa - ob) & sv_mask(w);
-    sd := cast,no_check(s64) d;
-    if w < 64 && ((d >> (w - 1)) & 1) sd = cast,no_check(s64)(d | ~sv_mask(w));
-    return true, sd;
-}
+// Value::getPointerOffsetFrom (value_utils.jai, APInt offsets: any index width)
+pointer_offset_from :: (a: Value_Id, b: Value_Id) -> (bool, s64) { ok, d := value_pointer_offset_from(a, b); return ok, d; }
 
 migrate_one :: (pass: *Sroa, ai: Value_Id, r: u32, frags: [] Sroa_Fragment) {
     is_assign := dbgr(r).kind == .ASSIGN;
