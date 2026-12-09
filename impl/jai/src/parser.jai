@@ -2400,12 +2400,15 @@ parse_instruction :: () -> Value_Id, bool {
         if cop == .TRUNC {
             if eat_kw("nuw") flags |= F_NUW;
             if eat_kw("nsw") { flags |= F_NSW; if eat_kw("nuw") flags |= F_NUW; }
-        } else if cop == .ZEXT || cop == .UITOFP {
+        } else if cop == .UITOFP {
+            // LLParser: EatFastMathFlagsIfPresent, then nneg (the printer's order: FMF, then nneg)
+            flags |= parse_fmf();
             if eat_kw("nneg") flags |= F_EXACT;
-        } else if cop == .FPTRUNC || cop == .FPEXT || cop == .UITOFP || cop == .SITOFP {
+        } else if cop == .ZEXT {
+            if eat_kw("nneg") flags |= F_EXACT;
+        } else if cop == .FPTRUNC || cop == .FPEXT || cop == .SITOFP {
             flags |= parse_fmf();
         }
-        if cop == .UITOFP flags |= parse_fmf();
         v := parse_type_and_value();
         expect_kw("to");
         dt := parse_type();
@@ -2580,6 +2583,7 @@ parse_instruction :: () -> Value_Id, bool {
         ty := parse_type();
         vals: [..] Value_Id; vals.allocator = temp;
         bbs: [..] Value_Id; bbs.allocator = temp;
+        extra_comma := false;
         while true {
             expect(.LSQUARE, "'['");
             v := parse_value(ty);
@@ -2591,12 +2595,14 @@ parse_instruction :: () -> Value_Id, bool {
             // ", !md" ends the list
             save := P.lx.pos; savetok := P.tok;
             next();
-            if P.tok.kind == .METADATA_VAR { P.lx.pos = save; P.tok = savetok; break; }
+            if P.tok.kind == .METADATA_VAR { P.lx.pos = save; P.tok = savetok; extra_comma = true; break; }
             P.lx.pos = save; P.tok = savetok;
             next();
         }
         i := new_inst(.PHI, ty, 0);
-        inst(i).flags = fmf;
+        // LLParser's kw_phi case returns parsePHI's result before setFastMathFlags when it is nonzero, and
+        // parsePHI returns InstExtraComma when metadata follows: a phi with attachments loses its flags.
+        if !extra_comma inst(i).flags = fmf;
         grow_ops(i, cast(u32) vals.count);
         for vals add_op(i, it, bbs[it_index]);
         return i, false;
