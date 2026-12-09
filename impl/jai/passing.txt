@@ -24000,6 +24000,8 @@ tests/pass/global-merge-func/cgdata-no-merge-unnamed.ll::opt
 tests/pass/global-merge-func/cgdata-no-merge-unnamed.ll::roundtrip
 tests/pass/global-merge-func/many-params.ll::opt
 tests/pass/global-merge-func/many-params.ll::roundtrip
+tests/pass/indvars/eliminate-iv-comparison-keeps-samesign.ll::opt
+tests/pass/indvars/eliminate-iv-comparison-keeps-samesign.ll::roundtrip
 tests/pass/inline-asm-prepare/callbr.ll::opt
 tests/pass/inline-asm-prepare/callbr.ll::roundtrip
 tests/pass/insert-gcov-profiling/bad-version.ll::error
@@ -24016,6 +24018,8 @@ tests/pass/insert-gcov-profiling/three-element.ll::opt
 tests/pass/insert-gcov-profiling/three-element.ll::roundtrip
 tests/pass/insert-gcov-profiling/version-big-endian.ll::opt
 tests/pass/insert-gcov-profiling/version-big-endian.ll::roundtrip
+tests/pass/instcombine/add-to-worklist-is-push-sink-order.ll::opt
+tests/pass/instcombine/add-to-worklist-is-push-sink-order.ll::roundtrip
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::opt
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::roundtrip
 tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::opt
@@ -24024,10 +24028,14 @@ tests/pass/instcombine/inrange-gep-struct-indices.ll::opt
 tests/pass/instcombine/inrange-gep-struct-indices.ll::roundtrip
 tests/pass/instcombine/memset-load-offset-overflow.ll::opt
 tests/pass/instcombine/memset-load-offset-overflow.ll::roundtrip
+tests/pass/instcombine/negator-select-clone-name-bumps-unique-counter.ll::opt
+tests/pass/instcombine/negator-select-clone-name-bumps-unique-counter.ll::roundtrip
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::opt
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::roundtrip
 tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::opt
 tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::roundtrip
+tests/pass/instcombine/simple-recurrence-binds-first-phi-operand.ll::opt
+tests/pass/instcombine/simple-recurrence-binds-first-phi-operand.ll::roundtrip
 tests/pass/instsimplify/fcmp-ranges-fp80-fp128.ll::opt
 tests/pass/instsimplify/fcmp-ranges-fp80-fp128.ll::roundtrip
 tests/pass/instsimplify/icmp-swap-drops-samesign.ll::opt
@@ -24040,6 +24048,8 @@ tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::opt
 tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::roundtrip
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::opt
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::roundtrip
+tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::opt
+tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::roundtrip
 tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::opt
 tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::roundtrip
 tests/pass/loop-vectorize/histogram-variants.ll::opt
