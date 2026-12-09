@@ -199,7 +199,8 @@ OTHER_TARGET_DIRS = {"AArch64", "ARM", "AMDGPU", "RISCV", "SystemZ", "PowerPC", 
                      "Mips", "LoongArch", "SPIRV", "BPF", "VE", "Lanai", "Sparc", "MSP430", "AVR", "XCore", "CSKY",
                      "Xtensa", "M68k", "DirectX", "ARC"}
 OTHER_TARGET_INTRINSIC = re.compile(r"@llvm\.(aarch64|arm|amdgcn|r600|nvvm|ppc|riscv|s390|wasm|hexagon|mips|loongarch|spv|dx|bpf|ve)\.")
-ALLOWED_REQUIRES = {"x86-registered-target", "x86_64-linux", "x86"}
+# zlib: LLVM 23.1.5's release build (/opt/llvm-23.1.5) has zlib (compressed PGO name blobs, `llvm-profdata merge`)
+ALLOWED_REQUIRES = {"x86-registered-target", "x86_64-linux", "x86", "zlib"}
 
 
 def run_lines(text: str) -> list[str]:
@@ -236,6 +237,8 @@ LEGACY_PASS_FLAGS = {"safe-stack": "safe-stack", "global-merge": "global-merge",
                      "lowerswitch": "lower-switch", "indirectbr-expand": "indirectbr-expand"}
 # A read-only input file of an opt flag, `-sample-profile-file=%S/Inputs/x.prof`: copied next to the test.
 INPUT_FILE_ARG = re.compile(r"^(--?[\w.-]+=)%[pS]/(Inputs/[\w.+-]+)$")
+# A read-only input file named in a pass parameter, `memprof-use<profile-filename=%S/Inputs/x.profdata>`.
+PASS_PARAM_INPUT = re.compile(r"(?<==)%[pS]/(Inputs/[\w.+-]+)(?=[>;])")
 # `-flag=%S/<file>[,%S/<file>...]`: files next to the test (the Instrumentor's JSON configurations)
 SIBLING_FILE = r"%[pS]/([\w.+-]+)"
 SIBLING_FILES_ARG = re.compile(rf"^(--?[\w.-]+=)({SIBLING_FILE}(?:,{SIBLING_FILE})*)$")
@@ -341,6 +344,14 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
         if t in ("%s", "<%s", "-S", "-disable-output", "--disable-output") or t == "2>&1":
             i += 1
             continue
+        if t.startswith(("-passes=", "--passes=")) and inputs is not None and PASS_PARAM_INPUT.search(t):
+            # `-passes='memprof-use<profile-filename=%S/Inputs/x.profdata>'`
+            def sub(m):
+                inputs[m.group(1)] = f"{inputs_rel}/{m.group(1)}"
+                return f"{inputs_rel}/{m.group(1)}"
+            out.append(PASS_PARAM_INPUT.sub(sub, t))
+            i += 1
+            continue
         m = INPUT_FILE_ARG.match(t)
         if m and inputs is not None:
             inputs[m.group(2)] = f"{inputs_rel}/{m.group(2)}"
@@ -388,6 +399,94 @@ def convert_run(run: str, inputs: dict | None = None, inputs_rel: str = "") -> t
     if expect_fail:
         return "error", shlex.join(out), ""
     return ("analysis" if analysis else "opt"), shlex.join(out), ""
+
+
+# `llvm-profdata merge <inputs> [flags] -o %t<suffix>`: opt's profile readers (-pgo-test-profile-file, -profile-file,
+# -memprof-profile-file) only take the indexed format, which tests make from a text profile (.proftext, memprof YAML)
+# or a raw one. The importer runs LLVM's llvm-profdata on the line and stores the indexed profile next to the test
+# (Inputs/<first input's stem>[.<hash of the flags>].profdata); later RUN lines read it instead of the %t file.
+PROFDATA_INPUT = re.compile(r"^(--?[\w.-]+=)?%[pS]/(Inputs/[\w.+-]+)$")
+
+
+_LLVM_PROFDATA: list[str] = []
+
+
+def llvm_profdata() -> str:
+    """LLVM's llvm-profdata, which /opt/llvm-23.1.5 lacks: scripts/ensure-llvm-profdata.sh installs it once."""
+    if not _LLVM_PROFDATA:
+        r = proc.run([str(config.REPO / "scripts" / "ensure-llvm-profdata.sh")], timeout=3600)
+        if not r.ok:
+            raise SystemExit(f"scripts/ensure-llvm-profdata.sh failed:\n{r.err_tail()}")
+        _LLVM_PROFDATA.append(r.out.decode().strip())
+    return _LLVM_PROFDATA[0]
+
+
+def profdata_merge(run: str, src_dir: Path, split: dict[str, Path] | None = None,
+                   prefix: str = "") -> tuple[str, str, bytes] | str | None:
+    """None if `run` is not an llvm-profdata merge, else (%t<suffix>, Inputs/<name>, the indexed profile) or a reason
+    it cannot be used. `split` maps `%t/<part>` to the parts of a split-file test (inputs too, named
+    Inputs/<prefix><part stem>.profdata)."""
+    try:
+        toks = shlex.split(run.split("|", 1)[0].strip())
+    except ValueError:
+        return None
+    if len(toks) < 2 or toks[0] != "llvm-profdata" or toks[1] != "merge":
+        return None
+    cmd, out, inputs, flags = [llvm_profdata(), "merge"], None, [], []
+    k = 2
+    while k < len(toks):
+        t = toks[k]
+        nxt = toks[k + 1] if k + 1 < len(toks) else None
+        if t in ("-o", "--output", "-output") and nxt is not None:
+            out = nxt
+            k += 2
+            continue
+        if t.startswith(("-o=", "--output=", "-output=")):
+            out = t.split("=", 1)[1]
+            k += 1
+            continue
+        if t == "2>&1":
+            k += 1
+            continue
+        m = re.match(r"^(--?[\w.-]+=)?(%t/[\w.+-]+)$", t)
+        if m and split and m.group(2) in split:
+            cmd.append((m.group(1) or "") + str(split[m.group(2)]))
+            if m.group(1) is None and not (flags and flags[-1] in ("--profiled-binary", "-profiled-binary")):
+                inputs.append(prefix + m.group(2)[3:])
+            flags.append((m.group(1) or "") + prefix + m.group(2)[3:])
+            k += 1
+            continue
+        m = PROFDATA_INPUT.match(t)
+        if m:
+            if not (src_dir / m.group(2)).is_file():
+                return f"llvm-profdata input {m.group(2)} does not exist"
+            cmd.append((m.group(1) or "") + str(src_dir / m.group(2)))
+            if m.group(1) is None and not (flags and flags[-1] in ("--profiled-binary", "-profiled-binary")):
+                inputs.append(m.group(2))
+            flags.append((m.group(1) or "") + m.group(2))
+            k += 1
+            continue
+        if "%" in t or not t.startswith("-") or t.startswith((">", "2>")):
+            return f"llvm-profdata argument {t}"
+        cmd.append(t)
+        flags.append(t)
+        k += 1
+    if out is None or not re.fullmatch(r"%t[\w./-]*", out) or not inputs:
+        return "llvm-profdata merge without Inputs/ files and a %t output"
+    extra = [f for f in flags if f not in inputs]
+    stem = Path(inputs[0]).stem
+    name = f"Inputs/{stem}" + (f".{proc.sha(*extra, *inputs)[:8]}" if extra or len(inputs) > 1 else "") + ".profdata"
+    if (src_dir / name).exists():
+        return f"generated profile {name} would shadow an LLVM input"
+    with proc.Workdir() as wd:
+        r = proc.run(cmd + ["-o", str(wd / "out.profdata")], cwd=wd)
+        if not r.ok or not (wd / "out.profdata").is_file():
+            return f"llvm-profdata fails: {r.err_tail(300)}"
+        data = (wd / "out.profdata").read_bytes()
+    return out, name, data
+
+
+LIT_TMP = re.compile(r"%t[\w./-]*")
 
 
 def file_skip_reason(text: str) -> str | None:
@@ -446,12 +545,95 @@ def import_one(src: Path, dst: Path) -> list[str]:
         return [f"- `{name}`: in a {other.pop()} target directory"]
     text = src.read_text(errors="replace")
     reason = file_skip_reason(text)
+    if reason == "uses split-file":
+        return import_split(src, dst, text)
     if reason:
         return [f"- `{name}`: {reason}"]
+    generated: dict[str, bytes] = {}
+    notes, runs = profdata_runs(name, run_lines(text), src.parent, generated)
+    return notes + import_text(src, dst, text, runs, generated)
+
+
+def profdata_runs(name: str, runs: list[str], src_dir: Path, generated: dict[str, bytes],
+                  split: dict[str, Path] | None = None, prefix: str = "") -> tuple[list[str], list[str]]:
+    """Runs the `llvm-profdata merge` RUN lines (profdata_merge; the profiles go to `generated`) and points the later
+    RUN lines at their outputs. Returns (skip notes, the other RUN lines)."""
+    notes, out = [], []
+    tmp_files: dict[str, str] = {}  # %t<suffix> -> %S/Inputs/x.profdata, for the RUN lines after the merge
+    for run in runs:
+        pd = profdata_merge(run, src_dir, split, prefix)
+        if isinstance(pd, tuple):
+            tmp_files[pd[0]] = "%S/" + pd[1]
+            generated[pd[1]] = pd[2]
+            continue
+        if isinstance(pd, str):
+            m = re.search(r"(?:-o\s+|--?output=)(%t[\w./-]*)", run)
+            if m:
+                tmp_files.pop(m.group(1), None)
+            notes.append(f"- `{name}` RUN `{run}`: {pd}")
+            continue
+        if tmp_files:
+            run = LIT_TMP.sub(lambda m: tmp_files.get(m.group(0), m.group(0)), run)
+        out.append(run)
+    return notes, out
+
+
+SPLIT_FILE_RUN = re.compile(r"^(?:rm -rf %t\s*&&\s*)?split-file %s %t$")
+SPLIT_PART = re.compile(r"^(?:;|//|#)--- (\S+)\s*$")
+SPLIT_IR_INPUT = re.compile(r"(?<![\w%])(<\s*)?%t/([\w.+-]+\.ll)(?![\w./-])")
+
+
+def import_split(src: Path, dst: Path, text: str) -> list[str]:
+    """A `split-file %s %t` test: each IR part that RUN lines read (`opt < %t/x.ll`) becomes a test of its own
+    (named like the source when it is the only one, else <source stem>.<part>), the other parts are inputs of
+    llvm-profdata merge lines (profdata_runs)."""
+    name = src.name
+    runs = run_lines(text)
+    if not runs or not SPLIT_FILE_RUN.match(runs[0].strip()):
+        return [f"- `{name}`: uses split-file (not as the first RUN line `split-file %s %t`)"]
+    parts: dict[str, str] = {}
+    cur = None
+    for line in text.splitlines(keepends=True):
+        m = SPLIT_PART.match(line)
+        if m:
+            cur = m.group(1)
+            parts[cur] = ""
+        elif cur is not None:
+            parts[cur] += line
+    if not parts:
+        return [f"- `{name}`: uses split-file without parts"]
+    with proc.Workdir() as wd:
+        split = {}
+        for p, body in parts.items():
+            (wd / p).parent.mkdir(parents=True, exist_ok=True)
+            (wd / p).write_text(body)
+            split[f"%t/{p}"] = wd / p
+        generated: dict[str, bytes] = {}
+        notes, rest = profdata_runs(name, runs[1:], src.parent, generated, split, f"{src.stem}.")
+    by_part: dict[str, list[str]] = {}
+    for run in rest:
+        first = run.split("|", 1)[0]
+        ms = list(SPLIT_IR_INPUT.finditer(first))
+        if len(ms) != 1 or ms[0].group(2) not in parts:
+            notes.append(f"- `{name}` RUN `{run}`: does not read exactly one IR part of the split file")
+            continue
+        m = ms[0]
+        by_part.setdefault(m.group(2), []).append(first[:m.start()] + (m.group(1) or "") + "%s" + first[m.end():]
+                                                  + ("|" + run.split("|", 1)[1] if "|" in run else ""))
+    for p, prs in by_part.items():
+        pdst = dst if len(by_part) == 1 else dst.with_name(f"{src.stem}.{Path(p).stem}.ll")
+        notes += import_text(src, pdst, parts[p], prs, generated, part=p)
+    return notes
+
+
+def import_text(src: Path, dst: Path, text: str, runs: list[str], generated: dict[str, bytes],
+                part: str | None = None) -> list[str]:
+    """Imports `text` (the test file, or one part of a split-file test) with the RUN lines `runs` to dst."""
+    name = src.name if part is None else f"{src.name} ({part})"
     notes, lines = [], {"opt": [], "analysis": [], "error": []}
     inputs: dict[str, str] = {}
     tmp_output_lines = set()  # lines with a `-flag=%t...` output file: only usable as @opt-files lines
-    for run in run_lines(text):
+    for run in runs:
         inputs.pop("%t-outputs", None)
         kind, args, why = convert_run(run, inputs, str(dst.parent.relative_to(config.REPO)))
         if "%t-outputs" in inputs:
@@ -466,14 +648,17 @@ def import_one(src: Path, dst: Path) -> list[str]:
             lines[kind].append(args)
     if not lines["opt"] and not lines["analysis"] and not lines["error"]:
         return notes or [f"- `{name}`: no RUN lines"]
-    origin = src.relative_to(config.LLVM_SRC)
+    origin = str(src.relative_to(config.LLVM_SRC)) + (f" (split-file part {part})" if part else "")
     dst.parent.mkdir(parents=True, exist_ok=True)
     for rel in inputs:
-        if not (src.parent / rel).is_file():
+        if rel not in generated and not (src.parent / rel).is_file():
             return notes + [f"- `{name}`: input file {rel} does not exist"]
         if rel.endswith(".ll"):
             return notes + [f"- `{name}`: input file {rel} is IR (would become a test itself)"]
         (dst.parent / rel).parent.mkdir(parents=True, exist_ok=True)
+        if rel in generated:
+            (dst.parent / rel).write_bytes(generated[rel])
+            continue
         shutil.copyfile(src.parent / rel, dst.parent / rel)
         # a list of further files, one name per line (-instrumentor-read-config-paths-file): copy those too
         try:

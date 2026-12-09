@@ -181,6 +181,17 @@ line is kept only if it becomes an `@opt-files` line whose run really writes the
 creates files in its working directory (GCOVProfiling's `.gcno`, the Instrumentor's runtime stubs) becomes an
 `@opt-files` line (see "Tool runs that write files"; only `Transforms/GCOVProfiling` and
 `Instrumentation/Instrumentor` have been re-imported since this rule exists).
+`llvm-profdata merge <inputs> [flags] -o %t<suffix>` lines (instrumentation, MemProf and sample profiles made from
+text, YAML or raw inputs) are run at import time with LLVM 23.1.5's `llvm-profdata` (not in /opt/llvm-23.1.5:
+`scripts/ensure-llvm-profdata.sh` extracts it once from the official release, whose `opt` is byte-identical to ours),
+and the result is stored next to the test as `Inputs/<first input's stem>[.<hash of the flags>].profdata`; the later
+RUN lines read that file instead of `%t<suffix>` (opt's `-pgo-test-profile-file`, `-profile-file`,
+`memprof-use<profile-filename=...>` accept only the indexed format, never the text one). A `-passes=` pipeline may
+name such inputs in pass parameters (`memprof-use<profile-filename=%S/Inputs/x>`). A test starting with
+`[rm -rf %t &&] split-file %s %t` is cut into its parts: every IR part that RUN lines read (`opt < %t/x.ll`) becomes a
+test (named like the source if it is the only one, else `<source stem>.<part stem>.ll`, `@origin` says which part);
+the other parts can be `llvm-profdata merge` inputs (generated profiles are then named
+`Inputs/<source stem>.<part stem>.profdata`). `REQUIRES: zlib` is accepted (the release build has zlib).
 Lines with `-pass-remarks*` flags are skipped (diagnostic output) unless `import-llvm --remarks` is given: then a line
 that prints remarks to stderr (not `-pass-remarks-output`) becomes an `@analysis` line keeping the remark flags, so
 the check compares the remark text. (Imported so far with only the remark lines kept: the directories with remark
