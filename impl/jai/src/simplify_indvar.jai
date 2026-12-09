@@ -82,7 +82,7 @@ siv_make_iv_comparison_invariant :: (s: *Siv, icmp: Value_Id, iv_operand: Value_
     icmp_loop := li_loop_for(s.li, inst_block(icmp));
     sv := sc_get_scev_at_scope_value(op(icmp, iv_idx), icmp_loop);
     xv := sc_get_scev_at_scope_value(op(icmp, 1 - iv_idx), icmp_loop);
-    lip := sc_get_loop_invariant_predicate(pred, sv, xv, s.l, icmp);
+    lip := sc_get_loop_invariant_predicate(pred, sv, xv, s.l, icmp, (inst(icmp).flags & F_EXACT) != 0);   // getCmpPredicate()
     if !lip.ok return false;
     ph_term := block_terminator(ph);
     if sx_is_high_cost_expansion(s.rw, .[lip.lhs, lip.rhs], s.l, 2 * scev_cheap_expansion_budget, s.tti, ph_term) ||
@@ -108,7 +108,8 @@ siv_eliminate_iv_comparison :: (s: *Siv, icmp: Value_Id, iv_operand: Value_Id) {
     xv := sc_get_scev_at_scope_value(op(icmp, 1 - iv_idx), icmp_loop);
     users := sx_users(icmp);
     cxt := siv_find_common_dominator(users, s.dt);
-    known, ev := sc_evaluate_predicate_at(pred, sv, xv, cxt);
+    // ICmp->getCmpPredicate(): the samesign flag goes along (it lets isImpliedCond match a signed condition)
+    known, ev := sc_evaluate_predicate_at(pred, sv, xv, cxt, (inst(icmp).flags & F_EXACT) != 0);
     if known {
         sc_forget_value(icmp);
         rauw_with_metadata(icmp, const_int(ir.t_i1, ifx ev then cast(u64) 1 else 0));

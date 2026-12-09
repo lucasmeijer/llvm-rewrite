@@ -690,7 +690,8 @@ ivs_create_replacement :: (s: *Ivs, icmp: Value_Id, l: Loop_Id, exiting: Value_I
     if inverted pred = icmp_inverse(pred);
     lhss := sc_get_scev_at_scope_value(lhs, l);
     rhss := sc_get_scev_at_scope_value(rhs, l);
-    known, ev := sc_evaluate_predicate_at(pred, lhss, rhss, bi);
+    // ICmp->getCmpPredicate() (getInverseCmpPredicate keeps samesign)
+    known, ev := sc_evaluate_predicate_at(pred, lhss, rhss, bi, (inst(icmp).flags & F_EXACT) != 0);
     if known return true, ivs_create_folded_exit_cond(s, l, exiting, !ev);
     ar_ty := sc_type(lhss);
     mi_ty := sc_type(max_iter);

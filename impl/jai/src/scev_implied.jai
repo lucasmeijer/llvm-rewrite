@@ -8,9 +8,11 @@
 // IsKnownPredicateViaMinOrMax / ViaAddRecStart, isKnownPredicateExtendIdiom, isKnownViaNonRecursiveReasoning,
 // getPredecessorWithUniqueSuccessorForBB.
 //
-// Predicates are u8 CmpInst predicates. LLVM's CmpPredicate also carries `samesign`; the predicates being proved
-// never have it here (they come from SCEV code, not instructions), so only the found (condition) predicate keeps its
-// samesign flag where LLVM consults it (CmpPredicate::getMatching, dropSameSign).
+// Predicates are u8 CmpInst predicates. LLVM's CmpPredicate also carries `samesign`: the found (condition)
+// predicate keeps its flag where LLVM consults it (CmpPredicate::getMatching, dropSameSign), and so does a predicate
+// being proved that comes from an instruction (SimplifyIndvar's eliminateIVComparison passes
+// ICmp->getCmpPredicate()): `pss` on the evaluatePredicateAt / isKnownPredicate / isBasicBlockEntryGuardedByCond /
+// isImpliedCond chain (false for predicates SCEV makes itself).
 
 icmp_is_le :: (p: u8) -> bool { return p == ICMP_SLE || p == ICMP_ULE; }
 icmp_is_ge :: (p: u8) -> bool { return p == ICMP_SGE || p == ICMP_UGE; }
@@ -232,7 +234,7 @@ split_into_init_and_post_inc :: (l: Loop_Id, s: Scev_Id) -> (Scev_Id, Scev_Id) {
 }
 
 // isKnownViaInduction
-sc_is_known_via_induction :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id) -> bool {
+sc_is_known_via_induction :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, pss := false) -> bool {
     loops_used: [..] Loop_Id; loops_used.allocator = temp;
     sc_get_used_loops(lhs, *loops_used);
     sc_get_used_loops(rhs, *loops_used);
@@ -247,21 +249,21 @@ sc_is_known_via_induction :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id) -> bool {
     rs, rp := split_into_init_and_post_inc(mdl, rhs);
     if rs == SCEV_CNC return false;
     if !sc_is_available_at_loop_entry(ls, mdl) || !sc_is_available_at_loop_entry(rs, mdl) return false;
-    return sc_is_loop_backedge_guarded_by_cond(mdl, pred, lp, rp) && sc_is_loop_entry_guarded_by_cond(mdl, pred, ls, rs);
+    return sc_is_loop_backedge_guarded_by_cond(mdl, pred, lp, rp, pss) && sc_is_loop_entry_guarded_by_cond(mdl, pred, ls, rs, pss);
 }
 
-sc_is_known_predicate :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_Id) -> bool {
+sc_is_known_predicate :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, pss := false) -> bool {
     pred := pred_in; lhs := lhs_in; rhs := rhs_in;
-    ss := false;
+    ss := pss;
     sc_simplify_icmp_operands(*pred, *ss, *lhs, *rhs);
-    if sc_is_known_via_induction(pred, lhs, rhs) return true;
+    if sc_is_known_via_induction(pred, lhs, rhs, ss) return true;
     if sc_is_known_predicate_via_splitting(pred, lhs, rhs) return true;
     return sc_is_known_via_non_recursive_reasoning(pred, lhs, rhs);
 }
 // evaluatePredicate: (known, value)
-sc_evaluate_predicate :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id) -> (bool, bool) {
-    if sc_is_known_predicate(pred, lhs, rhs) return true, true;
-    if sc_is_known_predicate(icmp_inverse(pred), lhs, rhs) return true, false;
+sc_evaluate_predicate :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, pss := false) -> (bool, bool) {
+    if sc_is_known_predicate(pred, lhs, rhs, pss) return true, true;
+    if sc_is_known_predicate(icmp_inverse(pred), lhs, rhs, pss) return true, false;   // getInverseCmpPredicate keeps samesign
     return false, false;
 }
 sc_is_known_predicate_at :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, cxt: Value_Id) -> bool {
@@ -345,13 +347,13 @@ sc_is_implied_via_guard :: (bb: Value_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id) 
 }
 
 // isLoopBackedgeGuardedByCond
-sc_is_loop_backedge_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id) -> bool {
+sc_is_loop_backedge_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id, pss := false) -> bool {
     if l == NONE || !dt_is_reachable_from_entry(se.dt, li_header(se.li, l)) return true;
     if sc_is_known_via_non_recursive_reasoning(pred, lhs, rhs) return true;
     latch := li_loop_latch(se.li, l);
     if latch == NONE return false;
     lcp := block_terminator(latch);
-    if inst_op(lcp) == .CONDBR && sc_is_implied_cond_value(pred, lhs, rhs, op(lcp, 0), get_successor(lcp, 0) != li_header(se.li, l))
+    if inst_op(lcp) == .CONDBR && sc_is_implied_cond_value(pred, lhs, rhs, op(lcp, 0), get_successor(lcp, 0) != li_header(se.li, l), pss = pss)
         return true;
     if se.walking_be_dominating_conds return false;
     se.walking_be_dominating_conds = true;
@@ -362,12 +364,12 @@ sc_is_loop_backedge_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs:
     if latch_be_count != SCEV_CNC {
         ty := sc_type(latch_be_count);
         loop_counter := sc_get_add_rec(sc_get_zero(ty), sc_get_one(ty), l, SF_NUW | SF_NW);
-        if sc_is_implied_cond(pred, lhs, rhs, ICMP_ULT, false, loop_counter, latch_be_count) return true;
+        if sc_is_implied_cond(pred, lhs, rhs, ICMP_ULT, false, loop_counter, latch_be_count, pss = pss) return true;
     }
     if se.ac for ci: ac_assumptions(se.ac).* {
         if vkind(ci) == .DEAD continue;
         if !dt_dominates_inst(se.dt, ci, block_terminator(latch)) continue;
-        if sc_is_implied_cond_value(pred, lhs, rhs, op(ci, 0), false) return true;
+        if sc_is_implied_cond_value(pred, lhs, rhs, op(ci, 0), false, pss = pss) return true;
     }
     if sc_is_implied_via_guard(latch, pred, lhs, rhs) return true;
     bb := latch;
@@ -378,7 +380,7 @@ sc_is_loop_backedge_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs:
         if pbb != NONE {
             cont_br := block_terminator(pbb);
             if inst_op(cont_br) == .CONDBR && get_successor(cont_br, 0) != get_successor(cont_br, 1) {
-                if sc_is_implied_cond_value(pred, lhs, rhs, op(cont_br, 0), bb != get_successor(cont_br, 0)) return true;
+                if sc_is_implied_cond_value(pred, lhs, rhs, op(cont_br, 0), bb != get_successor(cont_br, 0), pss = pss) return true;
             }
         }
         bb = dt_idom_block(se.dt, bb);
@@ -396,14 +398,14 @@ sc_get_predecessor_with_unique_successor :: (bb: Value_Id) -> (Value_Id, Value_I
 }
 
 // isBasicBlockEntryGuardedByCond
-sc_is_basic_block_entry_guarded_by_cond :: (bb: Value_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id) -> bool {
+sc_is_basic_block_entry_guarded_by_cond :: (bb: Value_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id, pss := false) -> bool {
     if !dt_is_reachable_from_entry(se.dt, bb) return true;
     Ctx :: struct {
-        pred: u8; non_strict: u8; lhs: Scev_Id; rhs: Scev_Id; bb: Value_Id;
+        pred: u8; pss: bool; non_strict: u8; lhs: Scev_Id; rhs: Scev_Id; bb: Value_Id;
         proving_strict: bool; proved_non_strict: bool; proved_non_equality: bool;
     }
     c: Ctx;
-    c.pred = pred; c.lhs = lhs; c.rhs = rhs; c.bb = bb;
+    c.pred = pred; c.pss = pss; c.lhs = lhs; c.rhs = rhs; c.bb = bb;
     c.non_strict = icmp_non_strict(pred);
     c.proving_strict = pred != c.non_strict;
     if c.proving_strict {
@@ -413,9 +415,10 @@ sc_is_basic_block_entry_guarded_by_cond :: (bb: Value_Id, pred: u8, lhs: Scev_Id
     }
     prove_via_cond :: (c: *Ctx, condition: Value_Id, inverse: bool) -> bool {
         cxt := block(c.bb).first;
-        if sc_is_implied_cond_value(c.pred, c.lhs, c.rhs, condition, inverse, cxt) return true;
+        if sc_is_implied_cond_value(c.pred, c.lhs, c.rhs, condition, inverse, cxt, c.pss) return true;
         if c.proving_strict {
-            if !c.proved_non_strict c.proved_non_strict = sc_is_implied_cond_value(c.non_strict, c.lhs, c.rhs, condition, inverse, cxt);
+            // getNonStrictCmpPredicate keeps samesign
+            if !c.proved_non_strict c.proved_non_strict = sc_is_implied_cond_value(c.non_strict, c.lhs, c.rhs, condition, inverse, cxt, c.pss);
             if !c.proved_non_equality c.proved_non_equality = sc_is_implied_cond_value(ICMP_NE, c.lhs, c.rhs, condition, inverse, cxt);
             if c.proved_non_strict && c.proved_non_equality return true;
         }
@@ -454,14 +457,14 @@ sc_is_basic_block_entry_guarded_by_cond :: (bb: Value_Id, pred: u8, lhs: Scev_Id
 }
 
 // isLoopEntryGuardedByCond
-sc_is_loop_entry_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id) -> bool {
+sc_is_loop_entry_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs: Scev_Id, pss := false) -> bool {
     if l == NONE return false;
     if sc_is_known_via_non_recursive_reasoning(pred, lhs, rhs) return true;
-    return sc_is_basic_block_entry_guarded_by_cond(li_header(se.li, l), pred, lhs, rhs);
+    return sc_is_basic_block_entry_guarded_by_cond(li_header(se.li, l), pred, lhs, rhs, pss);
 }
 
 // isImpliedCond(Pred, LHS, RHS, FoundCondValue, Inverse, CtxI)
-sc_is_implied_cond_value :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, found_cond: Value_Id, inverse: bool, cxt: Value_Id = NONE) -> bool {
+sc_is_implied_cond_value :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, found_cond: Value_Id, inverse: bool, cxt: Value_Id = NONE, pss := false) -> bool {
     if is_const_int(found_cond) && is_int_type_bits(vtype(found_cond), 1) && ap_is_one(const_ap(found_cond)) == inverse return true;
     if table_contains(*se.pending_loop_predicates, found_cond) return false;
     table_set(*se.pending_loop_predicates, found_cond, true);
@@ -469,9 +472,9 @@ sc_is_implied_cond_value :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, found_cond: V
     ok, is_and, op0, op1 := match_logical_and_or(found_cond);
     if ok {
         if is_and {
-            if !inverse return sc_is_implied_cond_value(pred, lhs, rhs, op0, inverse, cxt) || sc_is_implied_cond_value(pred, lhs, rhs, op1, inverse, cxt);
+            if !inverse return sc_is_implied_cond_value(pred, lhs, rhs, op0, inverse, cxt, pss) || sc_is_implied_cond_value(pred, lhs, rhs, op1, inverse, cxt, pss);
         } else {
-            if inverse return sc_is_implied_cond_value(pred, lhs, rhs, op0, inverse, cxt) || sc_is_implied_cond_value(pred, lhs, rhs, op1, inverse, cxt);
+            if inverse return sc_is_implied_cond_value(pred, lhs, rhs, op0, inverse, cxt, pss) || sc_is_implied_cond_value(pred, lhs, rhs, op1, inverse, cxt, pss);
         }
     }
     ici := found_cond;
@@ -481,11 +484,11 @@ sc_is_implied_cond_value :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, found_cond: V
     if inverse found_pred = icmp_inverse(found_pred);
     found_lhs := sc_get_scev(op(ici, 0));
     found_rhs := sc_get_scev(op(ici, 1));
-    return sc_is_implied_cond(pred, lhs, rhs, found_pred, found_ss, found_lhs, found_rhs, cxt);
+    return sc_is_implied_cond(pred, lhs, rhs, found_pred, found_ss, found_lhs, found_rhs, cxt, pss);
 }
 
 // isImpliedCond(Pred, LHS, RHS, FoundPred, FoundLHS, FoundRHS, CtxI)
-sc_is_implied_cond :: (pred: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, found_pred: u8, found_ss: bool, found_lhs_in: Scev_Id, found_rhs_in: Scev_Id, cxt: Value_Id = NONE) -> bool {
+sc_is_implied_cond :: (pred: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, found_pred: u8, found_ss: bool, found_lhs_in: Scev_Id, found_rhs_in: Scev_Id, cxt: Value_Id = NONE, pss := false) -> bool {
     lhs := lhs_in; rhs := rhs_in; found_lhs := found_lhs_in; found_rhs := found_rhs_in;
     if sc_bits(lhs) < sc_bits(found_lhs) {
         if !icmp_is_signed(found_pred) && !sc_is_ptr(found_lhs) && !sc_is_ptr(found_rhs) {
@@ -497,7 +500,7 @@ sc_is_implied_cond :: (pred: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, found_pred: u
                sc_is_known_via_non_recursive_reasoning(ICMP_ULE, found_rhs, max_value) {
                 trunc_lhs := sc_get_truncate(found_lhs, narrow_type);
                 trunc_rhs := sc_get_truncate(found_rhs, narrow_type);
-                if sc_is_implied_cond_balanced_types(pred, lhs, rhs, found_pred, false, trunc_lhs, trunc_rhs, cxt) return true;
+                if sc_is_implied_cond_balanced_types(pred, lhs, rhs, found_pred, false, trunc_lhs, trunc_rhs, cxt, pss) return true;
             }
         }
         if sc_is_ptr(lhs) || sc_is_ptr(rhs) return false;
@@ -518,15 +521,15 @@ sc_is_implied_cond :: (pred: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, found_pred: u
             found_rhs = sc_get_zero_extend(found_rhs, sc_type(lhs));
         }
     }
-    return sc_is_implied_cond_balanced_types(pred, lhs, rhs, found_pred, found_ss, found_lhs, found_rhs, cxt);
+    return sc_is_implied_cond_balanced_types(pred, lhs, rhs, found_pred, found_ss, found_lhs, found_rhs, cxt, pss);
 }
 
 
 // isImpliedCondBalancedTypes
-sc_is_implied_cond_balanced_types :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, found_pred_in: u8, found_ss_in: bool, found_lhs_in: Scev_Id, found_rhs_in: Scev_Id, cxt: Value_Id) -> bool {
+sc_is_implied_cond_balanced_types :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, found_pred_in: u8, found_ss_in: bool, found_lhs_in: Scev_Id, found_rhs_in: Scev_Id, cxt: Value_Id, pss_in := false) -> bool {
     pred := pred_in; lhs := lhs_in; rhs := rhs_in;
     found_pred := found_pred_in; found_ss := found_ss_in; found_lhs := found_lhs_in; found_rhs := found_rhs_in;
-    pss := false;
+    pss := pss_in;
     if sc_simplify_icmp_operands(*pred, *pss, *lhs, *rhs) {
         if lhs == rhs return icmp_is_true_when_equal(pred);
     }
@@ -543,11 +546,11 @@ sc_is_implied_cond_balanced_types :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev
         }
     }
     {
-        okm, p, pss2 := cmp_get_matching(found_pred, found_ss, pred, false);
+        okm, p, pss2 := cmp_get_matching(found_pred, found_ss, pred, pss);
         if okm return sc_is_implied_cond_operands(p, lhs, rhs, found_lhs, found_rhs, cxt);
     }
     {
-        okm, p, pss2 := cmp_get_matching(icmp_swapped(found_pred), found_ss, pred, false);
+        okm, p, pss2 := cmp_get_matching(icmp_swapped(found_pred), found_ss, pred, pss);
         if okm {
             if !sc_is_const(rhs) && !sc_is_addrec(lhs) return sc_is_implied_cond_operands(icmp_swapped(p), rhs, lhs, found_lhs, found_rhs, cxt);
             if !sc_is_const(found_rhs) && !sc_is_addrec(found_lhs) return sc_is_implied_cond_operands(p, lhs, rhs, found_rhs, found_lhs, cxt);
@@ -976,11 +979,11 @@ sc_is_implied_cond_operands_via_ranges :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id,
 // ---------------------------------------------------------------- loop-invariant predicates (IndVarSimplify)
 
 // evaluatePredicateAt: (known, value)
-sc_evaluate_predicate_at :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, cxt: Value_Id) -> (bool, bool) {
-    known, v := sc_evaluate_predicate(pred, lhs, rhs);
+sc_evaluate_predicate_at :: (pred: u8, lhs: Scev_Id, rhs: Scev_Id, cxt: Value_Id, pss := false) -> (bool, bool) {
+    known, v := sc_evaluate_predicate(pred, lhs, rhs, pss);
     if known return true, v;
-    if sc_is_basic_block_entry_guarded_by_cond(inst_block(cxt), pred, lhs, rhs) return true, true;
-    if sc_is_basic_block_entry_guarded_by_cond(inst_block(cxt), icmp_inverse(pred), lhs, rhs) return true, false;
+    if sc_is_basic_block_entry_guarded_by_cond(inst_block(cxt), pred, lhs, rhs, pss) return true, true;
+    if sc_is_basic_block_entry_guarded_by_cond(inst_block(cxt), icmp_inverse(pred), lhs, rhs, pss) return true, false;
     return false, false;
 }
 
@@ -1004,7 +1007,7 @@ sc_get_monotonic_predicate_type :: (lhs: Scev_Id, pred: u8) -> Monotonic_Kind {
 Loop_Inv_Pred :: struct { ok: bool; pred: u8; lhs: Scev_Id; rhs: Scev_Id; }
 
 // getLoopInvariantPredicate
-sc_get_loop_invariant_predicate :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, l: Loop_Id, cxt: Value_Id) -> Loop_Inv_Pred {
+sc_get_loop_invariant_predicate :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_Id, l: Loop_Id, cxt: Value_Id, pss := false) -> Loop_Inv_Pred {
     pred := pred_in; lhs := lhs_in; rhs := rhs_in;
     if !sc_is_loop_invariant(rhs, l) {
         if !sc_is_loop_invariant(lhs, l) return .{};
@@ -1015,7 +1018,7 @@ sc_get_loop_invariant_predicate :: (pred_in: u8, lhs_in: Scev_Id, rhs_in: Scev_I
     mono := sc_get_monotonic_predicate_type(lhs, pred);
     if mono == .NONE return .{};
     p := ifx mono == .INCREASING then pred else icmp_inverse(pred);
-    if sc_is_loop_backedge_guarded_by_cond(l, p, lhs, rhs) return .{true, pred, sc_start(lhs), rhs};
+    if sc_is_loop_backedge_guarded_by_cond(l, p, lhs, rhs, pss) return .{true, pred, sc_start(lhs), rhs};   // P keeps samesign
     if cxt == NONE return .{};
     if pred == ICMP_ULE || pred == ICMP_ULT {
         sign_flipped := icmp_flipped_signedness(pred);
