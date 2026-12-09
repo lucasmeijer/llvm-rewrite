@@ -12,7 +12,11 @@
 DWT_BASE_TYPE :: 0x24; DWT_POINTER_TYPE :: 0x0f; DWT_MEMBER :: 0x0d; DWT_STRUCTURE_TYPE :: 0x13; DWT_ARRAY_TYPE :: 0x01;
 DWATE_SIGNED :: 0x05; DWATE_FLOAT :: 0x04; DWATE_UNSIGNED_CHAR :: 0x08;
 
-dib_size_md :: (v: u64) -> Md_Id { if v == 0 return NONE; return md_i64(v); }
+// The DIType get(..., uint64_t SizeInBits, ..., uint64_t OffsetInBits) overloads DIBuilder calls always wrap the
+// numbers in ConstantAsMetadata, also 0; the parser leaves an absent `size:` / `offset:` null. Both print the same,
+// but they are different nodes (the coroutine frame's `__resume_fn` pointer type is not the input's identical-looking
+// `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: 64)`).
+dib_size_md :: (v: u64) -> Md_Id { return md_i64(v); }
 
 // DIBuilder::createBasicType(Name, SizeInBits, Encoding, Flags)
 dib_basic_type :: (name: string, size_bits: u64, encoding: u64, flags: u64) -> Md_Id {
@@ -20,7 +24,7 @@ dib_basic_type :: (name: string, size_bits: u64, encoding: u64, flags: u64) -> M
 }
 // DIBuilder::createPointerType(PointeeTy, SizeInBits, AlignInBits, DWARFAddressSpace = none, Name)
 dib_pointer_type :: (pointee: Md_Id, size_bits: u64, align_bits: u64, name: string) -> Md_Id {
-    return di_get(.DERIVED_TYPE, false, .[NONE, NONE, dib_str(name), dib_size_md(size_bits), NONE, pointee, NONE, NONE],
+    return di_get(.DERIVED_TYPE, false, .[NONE, NONE, dib_str(name), dib_size_md(size_bits), dib_size_md(0), pointee, NONE, NONE],
                   .[DWT_POINTER_TYPE, 0, align_bits, 0xFFFF_FFFF, 0, 0, 0, 0, 0, 0]);
 }
 // DIBuilder::createMemberType
@@ -31,13 +35,13 @@ dib_member_type :: (scope: Md_Id, name: string, file: Md_Id, line: u64, size_bit
 }
 // DIBuilder::createStructType(Context, Name, File, Line, SizeInBits, AlignInBits, Flags, nullptr, {})
 dib_struct_type :: (ctx: Md_Id, name: string, file: Md_Id, line: u64, size_bits: u64, align_bits: u64, flags: u64) -> Md_Id {
-    ops := Md_Id.[file, dib_non_cu_scope(ctx), dib_str(name), dib_size_md(size_bits), NONE, NONE, NONE, NONE, NONE,
+    ops := Md_Id.[file, dib_non_cu_scope(ctx), dib_str(name), dib_size_md(size_bits), dib_size_md(0), NONE, NONE, NONE, NONE,
                   NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE];
     return di_get(.COMPOSITE_TYPE, false, ops, .[DWT_STRUCTURE_TYPE, line, 0, align_bits, 0, 0xFFFF_FFFF, flags]);
 }
 // DIBuilder::createArrayType(Size, AlignInBits, Ty, Subscripts)
 dib_array_type :: (size_bits: u64, align_bits: u64, ty: Md_Id, subscripts: Md_Id) -> Md_Id {
-    ops := Md_Id.[NONE, NONE, NONE, dib_size_md(size_bits), NONE, ty, subscripts, NONE, NONE,
+    ops := Md_Id.[NONE, NONE, NONE, dib_size_md(size_bits), dib_size_md(0), ty, subscripts, NONE, NONE,
                   NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE];
     return di_get(.COMPOSITE_TYPE, false, ops, .[DWT_ARRAY_TYPE, 0, 0, align_bits, 0, 0xFFFF_FFFF, 0]);
 }

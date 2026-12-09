@@ -721,7 +721,7 @@ il_get_or_create_region_bitmaps :: (il: *Instr_Lowerer, inc: Value_Id) -> Value_
 // attached to the variable and added to the subprogram's retainedNodes (finalizeSubprogram).
 il_add_correlation_debug_info :: (gv: Value_Id, sp: Md_Id, type_name: string, annots: [] Md_Id) {
     DW_TAG_UNSPECIFIED_TYPE :: 0x3b;
-    ty := di_get(.BASIC_TYPE, false, .[NONE, NONE, md_string(type_name), NONE, NONE], .[DW_TAG_UNSPECIFIED_TYPE, 0, 0, 0, 0, 0, 0]);
+    ty := di_get(.BASIC_TYPE, false, .[NONE, NONE, md_string(type_name), md_i64(0), NONE], .[DW_TAG_UNSPECIFIED_TYPE, 0, 0, 0, 0, 0, 0]);
     name := md_str_or_null(vname(gv));
     file := di_op(sp, 0);
     is_local: u64 = ifx gv_has_local_linkage(gv) then cast(u64) 1 else 0;
