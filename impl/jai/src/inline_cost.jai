@@ -168,11 +168,11 @@ tti_caller_alloca_cost :: (t: *Tti, cb: Value_Id, ai: Value_Id) -> s64 { return 
 tti_inline_call_penalty :: (t: *Tti, f: Value_Id, call: Value_Id, default_penalty: s64) -> s64 { return default_penalty; }
 // getFPOpCost
 tti_fp_op_cost :: (t: *Tti, ty: Type_Id) -> Cost {
-    if t.kind != .X86 return TCC_BASIC;
+    if t.kind != .X86 return C(TCC_BASIC);
     st := *t.xl;
     ok, e := x86_value_type(st, ty, true);
-    if ok && evt_is_simple(e) && is_op_legal_or_custom_or_promote(st, ISD_FADD, e.m) return TCC_BASIC;
-    return TCC_EXPENSIVE;
+    if ok && evt_is_simple(e) && is_op_legal_or_custom_or_promote(st, ISD_FADD, e.m) return C(TCC_BASIC);
+    return C(TCC_EXPENSIVE);
 }
 // getEstimatedNumberOfCaseClusters: (clusters, jump table size)
 tti_estimated_number_of_case_clusters :: (t: *Tti, sw: Value_Id, psi: *Psi = null, bfi: *Bfi = null) -> (u32, u32) {

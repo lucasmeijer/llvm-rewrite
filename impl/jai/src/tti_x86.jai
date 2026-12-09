@@ -42,7 +42,7 @@ x86_evt :: (st: *X86_Lowering, ty: Type_Id) -> Evt { _, e := x86_value_type(st, 
 // BasicTTIImplBase::getTypeLegalizationCost: (cost, legal MVT)
 bt_type_legalization_cost :: (st: *X86_Lowering, ty: Type_Id) -> (Cost, u32) {
     mty := x86_evt(st, ty);
-    c: Cost = 1;
+    c: Cost = C(1);
     while true {
         a, nx := xl_type_conversion(st, mty);
         if a == TA_SCALARIZE_SCALABLE_VECTOR return COST_INVALID, ifx evt_is_simple(mty) then mty.m else MVT_i64;
@@ -296,12 +296,12 @@ isd_of_opcode :: (opc: Opcode) -> u32 {
 
 // The kind's cost of the first entry matching (isd, mvt[, src]): -1 when there is no entry or no cost for the kind.
 xt :: (tbl: [] XCost_Entry, isd: u32, m: u32, kind: s64) -> Cost {
-    for tbl if it.isd == isd && it.dst == m return it.c[kind];
-    return -1;
+    for tbl if it.isd == isd && it.dst == m return C(it.c[kind]);
+    return C(-1);
 }
 xtc :: (tbl: [] XCost_Entry, isd: u32, dst: u32, src: u32, kind: s64) -> Cost {
-    for tbl if it.isd == isd && it.dst == dst && it.src == src return it.c[kind];
-    return -1;
+    for tbl if it.isd == isd && it.dst == dst && it.src == src return C(it.c[kind]);
+    return C(-1);
 }
 
 // ---------------------------------------------------------------- the stubs filled in below
@@ -388,7 +388,7 @@ x86_arith_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, o1: Op_Info, o2
     // the table cascade: the first table (in LLVM's order) with an entry and a cost for this kind wins
     look :: (tbl: [] XCost_Entry, isd: u32, m: u32, kind: s64, ltc: Cost) -> (bool, Cost) {
         c := xt(tbl, isd, m, kind);
-        if c < 0 return false, 0;
+        if c < 0 return false, COST_ZERO;
         return true, cost_mul(ltc, c);
     }
     U :: oi_is_uniform; C :: oi_is_constant;
@@ -483,7 +483,7 @@ bt_arith_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, o1: Op_Info, o2:
     if kind != TCK_RECIP_THROUGHPUT return base_arith_cost(opc, ty, kind, args);
     ltc, ltm := bt_type_legalization_cost(st, ty);
     is_float := is_fp_type(scalar_type(ty));
-    op_cost: Cost = ifx is_float then 2 else 1;
+    op_cost: Cost = C(ifx is_float then 2 else 1);
     if is_op_legal_or_promote(st, isd, ltm) return cost_mul(ltc, op_cost);
     if !is_op_expand(st, isd, ltm) return cost_mul(cost_mul(ltc, 2), op_cost);
     if isd == ISD_UREM || isd == ISD_SREM {
@@ -501,7 +501,7 @@ bt_arith_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, o1: Op_Info, o2:
         c := x86_arith_cost(t, opc, scalar_type(ty), kind, o1, o2, args, cxt);
         tys := NewArray(args.count, Type_Id,, allocator = temp);
         for *tys it.* = ty;
-        return cost_add(bt_scalarization_overhead_args(t, ty, args, tys, kind), cost_mul(cast(Cost) type_count(ty), c));
+        return cost_add(bt_scalarization_overhead_args(t, ty, args, tys, kind), cost_mul(C(cast(s64) type_count(ty)), c));
     }
     return op_cost;
 }
@@ -516,13 +516,13 @@ x86_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kin
         if i != NONE && opc == .SEXT && evt_is_vector(src_e) && !evt_scalable(src_e) && evt_is_simple(evt_elt(src_e)) && evt_elt(src_e).m == MVT_i1 {
             c := op(i, 0);
             if is_inst(c) && (inst_op(c) == .ICMP || inst_op(c) == .FCMP) {
-                if type_bits(scalar_type(vtype(op(c, 0)))) == evt_scalar_bits(dst_e) return TCC_FREE;
+                if type_bits(scalar_type(vtype(op(c, 0)))) == evt_scalar_bits(dst_e) return C(TCC_FREE);
             }
         }
     }
     lookc :: (tbl: [] XCost_Entry, isd: u32, d: u32, s: u32, kind: s64, mul: Cost) -> (bool, Cost) {
         c := xtc(tbl, isd, d, s, kind);
-        if c < 0 return false, 0;
+        if c < 0 return false, COST_ZERO;
         return true, cost_mul(mul, c);
     }
     cascade :: () -> string #expand {
@@ -543,13 +543,13 @@ x86_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kin
 DONE;
     }
     if evt_is_simple(src_e) && evt_is_simple(dst_e) {
-        D := dst_e.m; S := src_e.m; MUL: Cost = 1;
+        D := dst_e.m; S := src_e.m; MUL: Cost = C(1);
         #insert #run cascade();
-        if (isd == ISD_FP_ROUND && D == MVT_f16) || (isd == ISD_FP_EXTEND && S == MVT_f16) return 64;
+        if (isd == ISD_FP_ROUND && D == MVT_f16) || (isd == ISD_FP_EXTEND && S == MVT_f16) return C(64);
     }
     lts_c, lts_m := bt_type_legalization_cost(st, src);
     ltd_c, ltd_m := bt_type_legalization_cost(st, dst);
-    if isd == ISD_TRUNCATE && lts_m == ltd_m return TCC_FREE;
+    if isd == ISD_TRUNCATE && lts_m == ltd_m return C(TCC_FREE);
     {
         D := ltd_m; S := lts_m; MUL := cost_max(lts_c, ltd_c);
         #insert #run cascade();
@@ -558,7 +558,7 @@ DONE;
     if (isd == ISD_SINT_TO_FP || isd == ISD_UINT_TO_FP) && 1 < sbits && sbits < 32 {
         ext_src := type_with_new_bit_width(src, 32);
         ext_opc := ifx isd == ISD_SINT_TO_FP then Opcode.SEXT else .ZEXT;
-        ext: Cost = 0;
+        ext: Cost = COST_ZERO;
         if !(type_kind(src) == .INT && i != NONE && is_inst(op(i, 0)) && inst_op(op(i, 0)) == .LOAD)
             ext = x86_cast_cost(t, ext_opc, ext_src, src, cch, kind);
         return cost_add(ext, x86_cast_cost(t, .SITOFP, dst, ext_src, CCH_NONE, kind));
@@ -569,7 +569,7 @@ DONE;
         return cost_add(x86_cast_cost(t, .FPTOSI, trunc_dst, src, cch, kind), x86_cast_cost(t, .TRUNC, dst, trunc_dst, CCH_NONE, kind));
     }
     c := bt_cast_cost(t, opc, dst, src, cch, kind, i);
-    if kind != TCK_RECIP_THROUGHPUT return ifx c == 0 then 0 else 1;
+    if kind != TCK_RECIP_THROUGHPUT return C(ifx c == 0 then 0 else 1);
     return c;
 }
 
@@ -578,7 +578,7 @@ DONE;
 // BasicTTIImplBase::getCastInstrCost
 bt_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kind: s64, i: Value_Id) -> Cost {
     st := *t.xl;
-    if base_cast_cost(opc, dst, src) == 0 return 0;
+    if base_cast_cost(opc, dst, src) == 0 return COST_ZERO;
     isd := isd_of_opcode(opc);
     s_c, s_m := bt_type_legalization_cost(st, src);
     d_c, d_m := bt_type_legalization_cost(st, dst);
@@ -588,18 +588,18 @@ bt_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kind
     int_src := iop(src); int_dst := iop(dst);
     if opc == {
         case .TRUNC;
-            if mvt_is_int(s_m) && !mvt_is_vec(s_m) && mvt_is_int(d_m) && !mvt_is_vec(d_m) && ssize > dsize return 0;   // isTruncateFree(EVT, EVT)
-            if s_c == d_c && int_src == int_dst && ssize == dsize return 0;
+            if mvt_is_int(s_m) && !mvt_is_vec(s_m) && mvt_is_int(d_m) && !mvt_is_vec(d_m) && ssize > dsize return COST_ZERO;   // isTruncateFree(EVT, EVT)
+            if s_c == d_c && int_src == int_dst && ssize == dsize return COST_ZERO;
         case .BITCAST;
-            if s_c == d_c && int_src == int_dst && ssize == dsize return 0;
+            if s_c == d_c && int_src == int_dst && ssize == dsize return COST_ZERO;
         case .FPEXT;
             // isExtFree(I): isFPExtFree is false on x86, isExtFreeImpl false
         case .ZEXT; #through;
         case .SEXT;
-            if opc == .ZEXT && s_m == MVT_i32 && d_m == MVT_i64 && st_is64Bit(st) return 0;   // isZExtFree(MVT, MVT)
+            if opc == .ZEXT && s_m == MVT_i32 && d_m == MVT_i64 && st_is64Bit(st) return COST_ZERO;   // isZExtFree(MVT, MVT)
             if i != NONE && opc == .ZEXT {   // isExtFree(I): isZExtFree(Type, Type)
                 ft := vtype(op(i, 0)); tt := vtype(i);
-                if type_kind(ft) == .INT && type_int_width(ft) == 32 && type_kind(tt) == .INT && type_int_width(tt) == 64 && st_is64Bit(st) return 0;
+                if type_kind(ft) == .INT && type_int_width(ft) == 32 && type_kind(tt) == .INT && type_int_width(tt) == 64 && st_is64Bit(st) return COST_ZERO;
             }
             if cch == CCH_NORMAL && i != NONE {
                 ext_vt := x86_evt(st, dst);
@@ -607,7 +607,7 @@ bt_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kind
                 ltype := ifx opc == .ZEXT then ISD_ZEXTLOAD else ISD_SEXTLOAD;
                 l := op(i, 0);
                 if is_inst(l) && inst_op(l) == .LOAD {
-                    if d_c == s_c && evt_is_simple(ext_vt) && evt_is_simple(load_vt) && xl_load_ext_action(st, ltype, ext_vt.m, load_vt.m) == LA_LEGAL return 0;
+                    if d_c == s_c && evt_is_simple(ext_vt) && evt_is_simple(load_vt) && xl_load_ext_action(st, ltype, ext_vt.m, load_vt.m) == LA_LEGAL return COST_ZERO;
                 } else if call_iid(l) != NOT_INTRINSIC && iid_name(call_iid(l)) == "llvm.masked.load" {
                     x86_np("getCastInstrCost of an extended masked load");
                 }
@@ -615,13 +615,13 @@ bt_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kind
         case .ADDRSPACECAST;
             sa := ptr_addrspace(src); da := ptr_addrspace(dst);
             // X86TargetLowering::isNoopAddrSpaceCast: TM.getPointerSize uses the target's own DataLayout
-            if x86_tm_pointer_bits(st, sa) == x86_tm_pointer_bits(st, da) && sa < 256 && da < 256 return 0;
+            if x86_tm_pointer_bits(st, sa) == x86_tm_pointer_bits(st, da) && sa < 256 && da < 256 return COST_ZERO;
     }
     sv := is_vector_type(src); dv := is_vector_type(dst);
     if s_c == d_c && is_op_legal_or_promote(st, isd, d_m) return s_c;
     if !sv && !dv {
-        if !is_op_expand(st, isd, d_m) return 1;
-        return 4;
+        if !is_op_expand(st, isd, d_m) return C(1);
+        return C(4);
     }
     if dv && sv {
         if s_c == d_c && ssize == dsize {
@@ -634,22 +634,22 @@ bt_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kind
         if (split_src || split_dst) && type_count(src) % 2 == 0 && type_count(dst) % 2 == 0 {
             hd := type_vector(type_count(dst) / 2, type_elem(dst), type_kind(dst) == .SVECTOR);
             hs := type_vector(type_count(src) / 2, type_elem(src), type_kind(src) == .SVECTOR);
-            split: Cost = ifx !split_src || !split_dst then 1 else 0;   // getVectorSplitCost() == 1
+            split: Cost = C(ifx !split_src || !split_dst then 1 else 0);   // getVectorSplitCost() == 1
             return cost_add(split, cost_mul(2, x86_cast_cost(t, opc, hd, hs, cch, kind, i)));
         }
         if type_kind(dst) == .SVECTOR return COST_INVALID;
         n := type_count(dst);
         c := x86_cast_cost(t, opc, scalar_type(dst), scalar_type(src), cch, kind, i);
-        return cost_add(bt_scalarization_overhead(t, dst, true, true, kind), cost_mul(cast(Cost) n, c));
+        return cost_add(bt_scalarization_overhead(t, dst, true, true, kind), cost_mul(C(cast(s64) n), c));
     }
     if opc == .BITCAST {
-        c: Cost = 0;
+        c: Cost = COST_ZERO;
         if sv c = cost_add(c, bt_scalarization_overhead(t, src, false, true, kind));
         if dv c = cost_add(c, bt_scalarization_overhead(t, dst, true, false, kind));
         return c;
     }
     x86_np("getCastInstrCost: unhandled cast");
-    return 0;
+    return COST_ZERO;
 }
 
 // X86TTIImpl::getCmpSelInstrCost
@@ -659,7 +659,7 @@ x86_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, ve
     if !(sk == .INT || is_fp_kind(sk)) return bt_cmp_sel_cost(t, opc, val_ty, cond_ty, vec_pred, kind, o1, o2, i);
     ltc, mty := bt_type_legalization_cost(st, val_ty);
     isd := isd_of_opcode(opc);
-    extra: Cost = 0;
+    extra: Cost = COST_ZERO;
     if opc == .ICMP || opc == .FCMP {
         if mvt_is_vec(mty) && !((st_hasXOP(st) && (!st_hasAVX2(st) || mvt_bits(mty) == 128)) ||
                                 (st_hasAVX512(st) && 32 <= mvt_scalar_bits(mty)) || st_hasBWI(st)) {
@@ -668,15 +668,15 @@ x86_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, ve
             cmp_const := false;
             if i != NONE && (inst_op(i) == .ICMP || inst_op(i) == .FCMP) cmp_const = is_constant_kind(vkind(op(i, 1)));
             if pred == {
-                case ICMP_NE; extra = ifx cmp_const then 0 else 1;
+                case ICMP_NE; extra = C(ifx cmp_const then 0 else 1);
                 case ICMP_SGE; #through;
-                case ICMP_SLE; extra = ifx cmp_const then 0 else 1;
+                case ICMP_SLE; extra = C(ifx cmp_const then 0 else 1);
                 case ICMP_ULT; #through;
-                case ICMP_UGT; extra = ifx cmp_const then 1 else 2;
+                case ICMP_UGT; extra = C(ifx cmp_const then 1 else 2);
                 case ICMP_ULE; #through;
                 case ICMP_UGE;
-                    if (st_hasSSE41(st) && mvt_scalar_bits(mty) == 32) || (st_hasSSE2(st) && mvt_scalar_bits(mty) < 32) extra = 1;
-                    else extra = ifx cmp_const then 2 else 3;
+                    if (st_hasSSE41(st) && mvt_scalar_bits(mty) == 32) || (st_hasSSE2(st) && mvt_scalar_bits(mty) < 32) extra = C(1);
+                    else extra = C(ifx cmp_const then 2 else 3);
                 case FCMP_ONE; #through;
                 case FCMP_UEQ;
                     if cond_ty != NONE && !st_hasAVX(st)
@@ -684,13 +684,13 @@ x86_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, ve
                                                  x86_cmp_sel_cost(t, opc, val_ty, cond_ty, FCMP_OEQ, kind, o1, o2)),
                                         x86_arith_cost(t, .OR, cond_ty, kind, OI_ANY, OI_ANY));
                 case BAD_ICMP_PREDICATE; #through;
-                case BAD_FCMP_PREDICATE; extra = 3;
+                case BAD_FCMP_PREDICATE; extra = C(3);
             }
         }
     }
     look :: (tbl: [] XCost_Entry, isd: u32, m: u32, kind: s64, ltc: Cost, extra: Cost) -> (bool, Cost) {
         c := xt(tbl, isd, m, kind);
-        if c < 0 return false, 0;
+        if c < 0 return false, COST_ZERO;
         return true, cost_mul(ltc, extra + c);
     }
     #insert -> string {
@@ -706,7 +706,7 @@ x86_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, ve
         }
         return builder_to_string(*sb);
     }
-    if kind == TCK_LATENCY && opc == .SELECT && is_fp_type(scalar_type(val_ty)) return 3;
+    if kind == TCK_LATENCY && opc == .SELECT && is_fp_type(scalar_type(val_ty)) return C(3);
     return bt_cmp_sel_cost(t, opc, val_ty, cond_ty, vec_pred, kind, o1, o2, i);
 }
 
@@ -715,7 +715,7 @@ bt_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, vec
     st := *t.xl;
     isd := isd_of_opcode(opc);
     known, e := x86_value_type(st, val_ty, true);
-    if !known return 1;   // MVT::Other: TargetTransformInfoImplBase
+    if !known return C(1);   // MVT::Other: TargetTransformInfoImplBase
     if isd == ISD_SELECT && cond_ty != NONE && is_vector_type(cond_ty) isd = ISD_VSELECT;
     ltc, ltm := bt_type_legalization_cost(st, val_ty);
     if !(is_vector_type(val_ty) && !mvt_is_vec(ltm)) && !is_op_expand(st, isd, ltm) return ltc;
@@ -723,9 +723,9 @@ bt_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, vec
         if type_kind(val_ty) == .SVECTOR return COST_INVALID;
         n := type_count(val_ty);
         c := x86_cmp_sel_cost(t, opc, scalar_type(val_ty), scalar_type(cond_ty), vec_pred, kind, o1, o2, i);
-        return cost_add(bt_scalarization_overhead(t, val_ty, true, false, kind), cost_mul(cast(Cost) n, c));
+        return cost_add(bt_scalarization_overhead(t, val_ty, true, false, kind), cost_mul(C(cast(s64) n), c));
     }
-    return 1;
+    return C(1);
 }
 
 // X86TTIImpl::getMemoryOpCost
@@ -736,17 +736,17 @@ x86_memory_op_cost :: (t: *Tti, opc: Opcode, src: Type_Id, align: u64, addrspace
         if i != NONE && inst_op(i) == .STORE {
             g := op(i, 1);
             if is_inst(g) && inst_op(g) == .GEP {
-                for k: 1..cast(s64) nops(g) - 1 if !is_constant_kind(vkind(op(g, cast(u32) k))) return TCC_BASIC * 2;
+                for k: 1..cast(s64) nops(g) - 1 if !is_constant_kind(vkind(op(g, cast(u32) k))) return C(TCC_BASIC * 2);
             }
         }
-        return TCC_BASIC;
+        return C(TCC_BASIC);
     }
     known, _ := x86_value_type(st, src, true);
     if !known return bt_memory_op_cost(t, opc, src, align, addrspace, kind, opinfo, i);
     ltc, ltm := bt_type_legalization_cost(st, src);
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     if opc == .STORE && oi_is_constant(opinfo) c = cost_add(c, x86_memory_op_cost(t, .LOAD, src, dl_abi_align(src), 0, kind, opinfo));
-    if type_kind(src) != .VECTOR || !mvt_is_vec(ltm) return cost_add(ifx mvt_is_fp(ltm) && !mvt_is_vec(ltm) then c else 0, ltc);
+    if type_kind(src) != .VECTOR || !mvt_is_vec(ltm) return cost_add(ifx mvt_is_fp(ltm) && !mvt_is_vec(ltm) then c else COST_ZERO, ltc);
     return x86_vector_memory_op_cost(t, opc, src, align, addrspace, kind, opinfo, i, c, ltm);
 }
 
@@ -754,9 +754,9 @@ x86_memory_op_cost :: (t: *Tti, opc: Opcode, src: Type_Id, align: u64, addrspace
 bt_memory_op_cost :: (t: *Tti, opc: Opcode, src: Type_Id, align: u64, addrspace: u32, kind: s64, opinfo: Op_Info, i: Value_Id) -> Cost {
     st := *t.xl;
     known, _ := x86_value_type(st, src, true);
-    if !known return 4;
+    if !known return C(4);
     ltc, ltm := bt_type_legalization_cost(st, src);
-    if opc == .LOAD && kind == TCK_LATENCY return 4;
+    if opc == .LOAD && kind == TCK_LATENCY return C(4);
     c := ltc;
     if kind != TCK_RECIP_THROUGHPUT return c;
     if is_vector_type(src) && dl_type_store_size(src) * 8 < mvt_bits(ltm) {
@@ -826,9 +826,9 @@ x86_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
                 if e_isd == ISD_BSWAP && st_hasMOVBE(st) && xs_has(st, X86FLD_HasFastMOVBE) {
                     ii := ica.inst;
                     if ii != NONE {
-                        if num_uses(ii) == 1 && inst_op(ir.u_user[ir.v_first_use[ii]]) == .STORE return TCC_FREE;
+                        if num_uses(ii) == 1 && inst_op(ir.u_user[ir.v_first_use[ii]]) == .STORE return C(TCC_FREE);
                         l := op(ii, 0);
-                        if is_inst(l) && inst_op(l) == .LOAD && num_uses(l) == 1 return TCC_FREE;
+                        if is_inst(l) && inst_op(l) == .LOAD && num_uses(l) == 1 return C(TCC_FREE);
                     }
                 }
             }
@@ -842,10 +842,10 @@ x86_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         look :: (tbl: [] XCost_Entry, isd: u32, m: u32, kind: s64) -> (bool, Cost, u32) {
             for tbl if it.isd == isd && it.dst == m {
                 c := it.c[kind];
-                if c < 0 return false, 0, 0;
-                return true, c, it.isd;
+                if c < 0 return false, COST_ZERO, 0;
+                return true, C(c), it.isd;
             }
-            return false, 0, 0;
+            return false, COST_ZERO, 0;
         }
         #insert -> string {
             rows :: string.["st_useGLMDivSqrtCosts(st)", "GLMCostTbl", "st_useSLMArithCosts(st)", "SLMCostTbl",
@@ -869,7 +869,7 @@ x86_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         }
         if type_based && (n == "llvm.fshl" || n == "llvm.fshr") {
             cond_ty := type_with_new_bit_width(ret, 1);
-            c: Cost = 0;
+            c: Cost = COST_ZERO;
             for o: Opcode.[.OR, .SUB, .SHL, .LSHR, .AND] c = cost_add(c, x86_arith_cost(t, o, ret, kind, OI_ANY, OI_ANY));
             c = cost_add(c, x86_cmp_sel_cost(t, .ICMP, ret, cond_ty, ICMP_EQ, kind));
             c = cost_add(c, x86_cmp_sel_cost(t, .SELECT, ret, cond_ty, ICMP_EQ, kind));

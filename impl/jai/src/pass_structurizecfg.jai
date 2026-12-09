@@ -79,7 +79,7 @@ scz_alive_phi :: (v: Value_Id) -> bool { return v != NONE && vkind(v) == .INST &
 scz_is_hoistable_instruction :: (s: *Scz, i: Value_Id, bb: Value_Id, hoist_to: Value_Id) -> bool {
     if inst_block(i) != bb || inst_op(i) == .PHI return false;
     cost := tti_instruction_cost(s.tti, i, TCK_LATENCY);
-    cv := ifx cost_valid(cost) then cost else TCC_EXPENSIVE;
+    cv := ifx cost_valid(cost) then cost else C(TCC_EXPENSIVE);
     if cv != 0 return false;
     n := nops(i);
     for k: 0..cast(s64) n - 1 {

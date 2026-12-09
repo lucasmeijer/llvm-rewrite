@@ -1536,7 +1536,7 @@ sx_has_related_existing_expansion :: (x: *Scev_Expander, s: Scev_Id, at: Value_I
 // costAndCollectOperands
 sx_cost_and_collect_operands :: (w: Sx_Operand, tti: *Tti, kind: s64, worklist: *[..] Sx_Operand) -> Cost {
     s := w.s;
-    cost: Cost = 0;
+    cost: Cost = C(0);
     Op_Indices :: struct { opc: Opcode; min_idx: s64; max_idx: s64; }
     operations: [..] Op_Indices; operations.allocator = temp;
     ty := sc_type(s);
@@ -1558,7 +1558,7 @@ sx_cost_and_collect_operands :: (w: Sx_Operand, tti: *Tti, kind: s64, worklist: 
         case .CNC; fatal("Attempt to use a SCEVCouldNotCompute object!");
         case .UNKNOWN; #through;
         case .CONSTANT; #through;
-        case .VSCALE; return 0;
+        case .VSCALE; return COST_ZERO;
         case .PTRTOADDR; cost = cast_cost(.PTRTOADDR, s, tti, kind, *operations);
         case .PTRTOINT; cost = cast_cost(.PTRTOINT, s, tti, kind, *operations);
         case .TRUNC; cost = cast_cost(.TRUNC, s, tti, kind, *operations);
@@ -1649,8 +1649,8 @@ sx_is_high_cost_expansion :: (x: *Scev_Expander, exprs: [] Scev_Id, l: Loop_Id, 
     assert(tti != null && at != NONE);
     worklist: [..] Sx_Operand; worklist.allocator = temp;
     processed: Table(Scev_Id, bool); processed.allocator = temp;
-    cost: Cost = 0;
-    scaled_budget := cast(Cost) budget * TCC_BASIC;
+    cost: Cost = COST_ZERO;
+    scaled_budget := C(cast(s64) budget) * TCC_BASIC;
     for exprs array_add(*worklist, .{.RET, false, -1, it});
     while worklist.count {
         w := pop(*worklist);
@@ -1762,83 +1762,83 @@ sx_expand_code_for_predicate :: (x: *Scev_Expander, pred: u32, ip: Value_Id) -> 
 // TargetTransformInfo::getIntImmCostInst (X86TTIImpl::getIntImmCostInst; NoTTIImpl: TCC_Free). The expander's
 // root work items have no parent opcode (LLVM's ~0U), which takes the default case.
 tti_int_imm_cost_inst :: (t: *Tti, opc: Opcode, has_parent: bool, idx_in: s32, imm: APInt, ty: Type_Id, kind: s64, inst_v: Value_Id = NONE) -> Cost {
-    if !t || t.kind != .X86 return TCC_FREE;
+    if !t || t.kind != .X86 return C(TCC_FREE);
     st := *t.xl;
     idx: u32 = cast,no_check(u32) idx_in;
     bit_size := type_int_width(ty);
     imm_bw := imm.bits;
-    if bit_size == 0 return TCC_FREE;
+    if bit_size == 0 return C(TCC_FREE);
     imm_idx: u32 = 0xFFFF_FFFF;
-    if !has_parent return TCC_FREE;
+    if !has_parent return C(TCC_FREE);
     if opc == {
         case .GEP;
-            if idx == 0 return 2 * TCC_BASIC;
-            return TCC_FREE;
+            if idx == 0 return C(2 * TCC_BASIC);
+            return C(TCC_FREE);
         case .STORE; imm_idx = 0;
         case .ICMP;
             if idx == 1 && imm_bw == 64 {
                 v := ap_zext_value(imm);
-                if v == 0x1_0000_0000 || v == 0xffff_ffff return TCC_FREE;
+                if v == 0x1_0000_0000 || v == 0xffff_ffff return C(TCC_FREE);
                 // an equality compare whose operand is known to have 32 trailing zeros (computeKnownBits(Op0, DL))
                 if inst_v != NONE && is_inst(inst_v) && (inst_op(inst_v) == .ICMP || inst_op(inst_v) == .FCMP) && icmp_is_equality(inst_pred(inst_v)) {
                     q: Simplify_Query;
                     k := known_bits(op(inst_v, 0), q);
-                    if kb_count_min_trailing_zeros(k) >= 32 return TCC_FREE;
+                    if kb_count_min_trailing_zeros(k) >= 32 return C(TCC_FREE);
                 }
             }
             imm_idx = 1;
         case .AND;
-            if idx == 1 && imm_bw == 64 && ap_is_int_n_unsigned(imm, 32) return TCC_FREE;
+            if idx == 1 && imm_bw == 64 && ap_is_int_n_unsigned(imm, 32) return C(TCC_FREE);
             if idx == 1 && imm_bw == 64 && st_is64Bit(st) && st_hasBMI(st) && ap_is_mask(imm)
                 return x86_int_imm_cost_val(ifx st_hasBMI2(st) then 255 else 65535);
             imm_idx = 1;
         case .ADD; #through;
         case .SUB;
-            if idx == 1 && imm_bw == 64 && ap_zext_value(imm) == 0x8000_0000 return TCC_FREE;
+            if idx == 1 && imm_bw == 64 && ap_zext_value(imm) == 0x8000_0000 return C(TCC_FREE);
             imm_idx = 1;
         case .UDIV; #through;
         case .SDIV; #through;
         case .UREM; #through;
-        case .SREM; return TCC_FREE;
+        case .SREM; return C(TCC_FREE);
         case .MUL; #through;
         case .OR; #through;
         case .XOR; imm_idx = 1;
         case .SHL; #through;
         case .LSHR; #through;
-        case .ASHR; if idx == 1 return TCC_FREE;
+        case .ASHR; if idx == 1 return C(TCC_FREE);
         case .TRUNC; case .ZEXT; case .SEXT; case .INTTOPTR; case .PTRTOINT; case .BITCAST; case .PHI; case .CALL;
         case .SELECT; case .RET; case .LOAD;
-        case; return TCC_FREE;
+        case; return C(TCC_FREE);
     }
     if idx == imm_idx {
-        num_constants := cast(Cost)((bit_size + 63) / 64);
+        num_constants := C(cast(s64) ((bit_size + 63) / 64));
         c := x86_int_imm_cost(imm, ty);
-        return ifx c <= num_constants * TCC_BASIC then TCC_FREE else c;
+        return ifx c <= num_constants * TCC_BASIC then C(TCC_FREE) else c;
     }
     return x86_int_imm_cost(imm, ty);
 }
 // X86TTIImpl::getIntImmCost(int64_t)
 x86_int_imm_cost_val :: (v: s64) -> Cost {
-    if v == 0 return TCC_FREE;
-    if v >= -0x8000_0000 && v <= 0x7fff_ffff return TCC_BASIC;
-    return 2 * TCC_BASIC;
+    if v == 0 return C(TCC_FREE);
+    if v >= -0x8000_0000 && v <= 0x7fff_ffff return C(TCC_BASIC);
+    return C(2 * TCC_BASIC);
 }
 // X86TTIImpl::getIntImmCost(const APInt &, Type *, CostKind)
 x86_int_imm_cost :: (imm: APInt, ty: Type_Id) -> Cost {
     bit_size := type_int_width(ty);
-    if bit_size == 0 return 0xFFFF_FFFF;
-    if bit_size > 128 return TCC_FREE;
-    if ap_is_zero(imm) return TCC_FREE;
+    if bit_size == 0 return C(0xFFFF_FFFF);
+    if bit_size > 128 return C(TCC_FREE);
+    if ap_is_zero(imm) return C(TCC_FREE);
     v := imm;
     if bit_size % 64 != 0 v = ap_sext(imm, ((bit_size + 63) / 64) * 64);
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     sh: u32 = 0;
     while sh < bit_size {
         tmp := ap_sext_or_trunc(ap_ashr(v, sh), 64);
         cost += x86_int_imm_cost_val(ap_sext_value(tmp));
         sh += 64;
     }
-    return ifx cost > 1 then cost else 1;
+    return ifx cost > 1 then cost else C(1);
 }
 // APInt::isIntN(N): the value fits in N bits unsigned
 ap_is_int_n_unsigned :: (a: APInt, n: u32) -> bool { return ap_active_bits(a) <= n; }

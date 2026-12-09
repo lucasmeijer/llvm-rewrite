@@ -107,13 +107,13 @@ lv_rt_checks_get_cost :: (c: *Lv_Rt_Checks, lp: *Lv_Planner) -> Lc {
     kind := ifx fn_has_min_size(lp.cm.f) then TCK_CODE_SIZE else TCK_RECIP_THROUGHPUT;
     dbg_cost :: (i: Value_Id, cc: Lc) { if lv_debug_enabled() lv_dbg("  %  for %\n", lc_str(cc), lv_inst_str(i)); }
     t := lp.cm.tti;
-    total: Cost = 0;
+    total: Cost = COST_ZERO;
     if c.scev_block != NONE {
         term := block_terminator(c.scev_block);
         for i: block_insts(c.scev_block) if i != term { cc := lt_instruction_cost(t, i, kind); dbg_cost(i, cc); total = lc_add(total, cc); }
     }
     if c.mem_block != NONE {
-        mc: Cost = 0;
+        mc: Cost = COST_ZERO;
         term := block_terminator(c.mem_block);
         for i: block_insts(c.mem_block) if i != term { cc := lt_instruction_cost(t, i, kind); dbg_cost(i, cc); mc = lc_add(mc, cc); }
         if c.outer_loop != NONE {

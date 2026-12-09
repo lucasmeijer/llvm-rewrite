@@ -650,7 +650,7 @@ li_is_profitable :: (c: *Li_Ctx, inner: Loop_Id, outer: Loop_Id, inner_id: s64, 
                 if !c.cc_done { c.cc = lc_compute(c.li, c.di, c.cc_root); c.cc_done = true; }
                 ii := lc_loop_index(*c.cc, inner);
                 oi := lc_loop_index(*c.cc, outer);
-                if ii >= 0 && oi >= 0 && !lc_eq(lc_loop_cost(*c.cc, outer), lc_loop_cost(*c.cc, inner))
+                if ii >= 0 && oi >= 0 && lc_loop_cost(*c.cc, outer) != lc_loop_cost(*c.cc, inner)
                     should = ifx ii < oi then 1 else 0;
             case .INSTORDER;
                 cost := li_get_instr_order_cost(c, outer, inner);

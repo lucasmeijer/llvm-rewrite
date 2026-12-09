@@ -813,7 +813,7 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
     #if DEBUG_SLP print("DBG try list n=% sz=% minvf=% maxvf=% maxvfonly=% limit=%\n", vl.count, sz, min_vf, max_vf, max_vf_only, limit_to_register_vf);
     changed := false;
     candidate_found := false;
-    min_cost: Cost = slp_cl.threshold;
+    min_cost: Cost = C(slp_cl.threshold);
     next_inst: u64 = 0; max_inst := cast(u64) vl.count;
     vf := max_vf;
     // one buffer for every attempt's operand list (a NewArray per attempt grew temp storage by ~60 MB on
@@ -1563,14 +1563,14 @@ slp_vector_call_costs :: (ci: Value_Id, vec_ty: Type_Id, arg_tys: [] Type_Id) ->
     fmf: u32 = 0;
     if is_fp_math_inst(ci) fmf = inst_fmf(ci);
     SCALAR_LIMIT :: 10000;
-    a := ica_types(id, vec_ty, arg_tys, fmf, NONE, ifx cost_valid(lib_cost) then lib_cost else SCALAR_LIMIT);
+    a := ica_types(id, vec_ty, arg_tys, fmf, NONE, ifx cost_valid(lib_cost) then lib_cost else C(SCALAR_LIMIT));
     ic := tti_intrinsic_cost(slp.tti, *a, TCK_RECIP_THROUGHPUT);
     if cost_valid(lib_cost) {
         if ic > lib_cost ic = COST_INVALID;
     } else if ic > SCALAR_LIMIT {
         args: [..] Value_Id; args.allocator = temp;
         for k: 0..cast(s64) call_num_args(ci) - 1 array_add(*args, call_arg(ci, cast(u32) k));
-        b := ica_types(id, vec_ty, arg_tys, fmf, ifx call_iid(ci) != NOT_INTRINSIC then ci else NONE, SCALAR_LIMIT);
+        b := ica_types(id, vec_ty, arg_tys, fmf, ifx call_iid(ci) != NOT_INTRINSIC then ci else NONE, C(SCALAR_LIMIT));
         b.args = args;
         b.type_based_only = false;
         ic = tti_intrinsic_cost(slp.tti, *b, TCK_RECIP_THROUGHPUT);
@@ -1945,8 +1945,8 @@ slp_can_convert_to_fma :: (vl: [] Value_Id, s: Inst_State) -> Cost {
     if !is_valid(ops_s) return COST_INVALID;
     if is_alt_shuffle(ops_s) || is_opcode(ops_s) != .FMUL return COST_INVALID;
     if !check_contractable(operands[0], s) return COST_INVALID;   // LLVM checks the fmuls against the fadd state S (CheckForContractable captures S)
-    fmul_plus_fadd: Cost = 0;
-    fma_cost: Cost = 0;
+    fmul_plus_fadd: Cost = COST_ZERO;
+    fma_cost: Cost = COST_ZERO;
     fmf: u32 = FMF_ALL;
     for v: vl {
         if !is_inst(v) continue;

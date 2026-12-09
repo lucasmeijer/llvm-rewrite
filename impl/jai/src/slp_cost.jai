@@ -31,9 +31,9 @@ tti_pointers_chain_cost :: (t: *Tti, ptrs: [] Value_Id, base: Value_Id, info: s6
             for k: 1..cast(s64) nops(base) - 1 array_add(*idx, op(base, cast(u32) k));
             return tti_gep_cost(t, gep_source_type(base), op(base, 0), idx, NONE, kind);
         }
-        return TCC_FREE;
+        return C(TCC_FREE);
     }
-    cost: Cost = TCC_FREE;
+    cost: Cost = C(TCC_FREE);
     for v: ptrs {
         if !is_inst(v) || inst_op(v) != .GEP continue;
         if v != base {
@@ -49,20 +49,20 @@ tti_pointers_chain_cost :: (t: *Tti, ptrs: [] Value_Id, base: Value_Id, info: s6
 }
 // TTI::getExtractWithExtendCost (BasicTTIImplBase; X86 does not override it)
 tti_extract_with_extend_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, vec_ty: Type_Id, index: u32, kind := TCK_RECIP_THROUGHPUT) -> Cost {
-    if t.kind != .X86 return 1;
+    if t.kind != .X86 return C(1);
     return cost_add(tti_vector_instr_cost(t, .EXTRACTELEMENT, vec_ty, kind, index),
                     tti_cast_cost(t, opc, dst, type_elem(vec_ty), CCH_NONE, kind));
 }
 // TTI::getCallInstrCost (BasicTTIImplBase: 10; NoTTI: 1)
-tti_call_instr_cost :: (t: *Tti) -> Cost { return ifx t.kind == .X86 then 10 else 1; }
+tti_call_instr_cost :: (t: *Tti) -> Cost { return C(ifx t.kind == .X86 then 10 else 1); }
 // TTI::getAltInstrCost (X86TTIImpl; the base returns Invalid)
 tti_alt_instr_cost :: (t: *Tti, vec_ty: Type_Id, opc0: Opcode, opc1: Opcode, mask: [] bool) -> Cost {
-    if t.kind == .X86 && tti_is_legal_alt_instr(t, vec_ty, opc0, opc1, mask) return TCC_BASIC;
+    if t.kind == .X86 && tti_is_legal_alt_instr(t, vec_ty, opc0, opc1, mask) return C(TCC_BASIC);
     return COST_INVALID;
 }
-tti_register_class_spill_cost :: (t: *Tti, rc: u32) -> Cost { return TCC_BASIC; }
-tti_register_class_reload_cost :: (t: *Tti, rc: u32) -> Cost { return TCC_BASIC; }
-tti_cost_of_keeping_live_over_call :: (t: *Tti, ty: Type_Id) -> Cost { return 0; }
+tti_register_class_spill_cost :: (t: *Tti, rc: u32) -> Cost { return C(TCC_BASIC); }
+tti_register_class_reload_cost :: (t: *Tti, rc: u32) -> Cost { return C(TCC_BASIC); }
+tti_cost_of_keeping_live_over_call :: (t: *Tti, ty: Type_Id) -> Cost { return C(0); }
 
 // ::getVectorInstrCost(TTI, ScalarTy, Opcode, Val, CostKind, Index, Scalar, ScalarUserAndIdx): X86 does not override
 // the ScalarUserAndIdx form, BasicTTI forwards it without the scalar.
@@ -347,7 +347,7 @@ slp_get_gather_cost :: (vl: [] Value_Id, for_poison_src: bool, sty: Type_Id) -> 
     vf := vl.count;
     vec_ty := slp_widened_type(sty, cast(u64) vf);
     dem := NewArray(vf, bool,, temp);
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     csm := new_mask(vf);
     for i: 0..vf-1 csm[i] = cast(s32) i;
     any_dem := false;
@@ -370,7 +370,7 @@ slp_get_gather_cost :: (vl: [] Value_Id, for_poison_src: bool, sty: Type_Id) -> 
 // getGEPCosts(TTI, Ptrs, BasePtr, Opcode, CostKind, ScalarTy, VecTy): (scalar, vector)
 slp_gep_costs :: (ptrs: [] Value_Id, base: Value_Id, opc: Opcode, sty: Type_Id, vec_ty: Type_Id) -> (Cost, Cost) {
     t := slp.tti;
-    scalar: Cost = 0; vec: Cost = 0;
+    scalar: Cost = COST_ZERO; vec: Cost = COST_ZERO;
     if opc == .LOAD || opc == .STORE {
         scalar = tti_pointers_chain_cost(t, ptrs, base, PCI_UNIT_STRIDE, sty, TCK_RECIP_THROUGHPUT);
         retained: [..] Value_Id; retained.allocator = temp;
@@ -378,7 +378,7 @@ slp_gep_costs :: (ptrs: [] Value_Id, base: Value_Id, opc: Opcode, sty: Type_Id, 
             if v == base { array_add(*retained, v); continue; }
             if !(is_inst(v) && inst_op(v) == .GEP) || !has_one_use(v) array_add(*retained, v);
         }
-        if retained.count == ptrs.count return TCC_FREE, TCC_FREE;
+        if retained.count == ptrs.count return C(TCC_FREE), C(TCC_FREE);
         vec = tti_pointers_chain_cost(t, retained, base, PCI_KNOWN_STRIDE, vec_ty, TCK_RECIP_THROUGHPUT);
     } else {
         all_var := true;
@@ -412,7 +412,7 @@ slp_entry_vec_ty :: (te: Te_Id) -> (Type_Id, Type_Id) {
 // getVectorSpillReloadCost(E, ScalarTy, VecTy, FinalVecTy, CostKind)
 slp_vector_spill_reload_cost :: (te: Te_Id, sty: Type_Id, vec_ty: Type_Id, final_vec_ty: Type_Id) -> Cost {
     e := *slp.entries[te];
-    spills: Cost = 0;
+    spills: Cost = C(0);
     if !te_has_state(te) return spills;
     o := te_opcode(te);
     if o == .STORE || o == .EXTRACTELEMENT || o == .EXTRACTVALUE || o == .FREEZE || (o == .LOAD && e.state != TE_SCATTER_VECTORIZE) return spills;
@@ -546,7 +546,7 @@ slp_get_entry_cost :: (te: Te_Id, vectorized_vals: [] Value_Id, checked_extracts
     c.final_vec_ty = slp_widened_type(sty, cast(u64) entry_vf);
     c.spills = slp_vector_spill_reload_cost(te, sty, c.vec_ty, c.final_vec_ty);
     if te_is_gather(te) || table_contains(*slp.transformed_to_gather_nodes, te) {
-        if slp_all_constant(vl) return 0;
+        if slp_all_constant(vl) return COST_ZERO;
         if is_inst(vl[0]) && (inst_op(vl[0]) == .INSERTELEMENT || inst_op(vl[0]) == .INSERTVALUE) return COST_INVALID;
         return cost_add(c.spills, slp_build_vector_cost(te, sty, vectorized_vals, checked_extracts));
     }
@@ -589,7 +589,7 @@ slp_get_entry_cost :: (te: Te_Id, vectorized_vals: [] Value_Id, checked_extracts
     }
     s := c.shuffle_or_op;
     if s == ec_op_s32(.PHI) {
-        scalar: Cost = 0;
+        scalar: Cost = COST_ZERO;
         counted: [..] Te_Id; counted.allocator = temp;
         for v: c.unique_values {
             if !is_inst(v) || inst_op(v) != .PHI continue;
@@ -723,7 +723,7 @@ ec_insert_cost :: (c: *Slp_Ec) -> Cost {
         is_identity &= insert_idx - offset_beg == i;
         mask[insert_idx - offset_beg] = cast(s32) i;
     }
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     insert_vec_ty := slp_widened_type(c.sty, cast(u64) insert_vec_sz);
     if !is_identity cost = cost_add(cost, slp_shuffle_cost(SK_PERMUTE_SINGLE_SRC, insert_vec_ty, mask));
     first_insert: Value_Id = NONE;
@@ -783,7 +783,7 @@ ec_cost_diff :: (c: *Slp_Ec) -> Cost {
     te := c.te;
     e := *slp.entries[te];
     sz := c.unique_values.count;
-    scalar: Cost = 0;
+    scalar: Cost = C(0);
     used := 0;
     for c.used_scalars if it used += 1;
     if is_inst(c.vl0) && (is_cast_op(inst_op(c.vl0)) || inst_op(c.vl0) == .CALL) {
@@ -837,7 +837,7 @@ ec_scalar_elt_cost :: (c: *Slp_Ec, idx: s64) -> Cost {
     s := c.shuffle_or_op;
     uv := c.unique_values[idx];
     if s == ec_op_s32(.EXTRACTVALUE) || s == ec_op_s32(.EXTRACTELEMENT) {
-        if pm_poison(uv) return TCC_FREE;
+        if pm_poison(uv) return C(TCC_FREE);
         if c.src_vec_ty == NONE {
             if s == ec_op_s32(.EXTRACTELEMENT) c.src_vec_ty = vtype(op(uv, 0));
             else {
@@ -856,14 +856,14 @@ ec_scalar_elt_cost :: (c: *Slp_Ec, idx: s64) -> Cost {
         }
         if c.dem.count == 0 c.dem = NewArray(cast(s64) slp_num_elements(c.src_vec_ty), bool,, temp);
         c.dem[eidx] = true;
-        return TCC_FREE;
+        return C(TCC_FREE);
     }
     if ec_is_cast(s) {
         vl0 := c.vl0;
         return tti_cast_cost(t, cast(Opcode) s, vtype(vl0), vtype(op(vl0, 0)), tti_cast_context_hint(vl0), K, vl0);
     }
     if s == ec_op_s32(.ICMP) || s == ec_op_s32(.FCMP) || s == ec_op_s32(.SELECT) {
-        if pm_poison(uv) return TCC_FREE;
+        if pm_poison(uv) return C(TCC_FREE);
         if !is_inst(uv) || inst_op(uv) != .SELECT return tti_instruction_cost(t, uv, K);
         vi := uv;
         bad: u8 = cast(u8) ifx is_fp_type(c.sty) then BAD_FCMP_PREDICATE else BAD_ICMP_PREDICATE;
@@ -896,12 +896,12 @@ ec_scalar_elt_cost :: (c: *Slp_Ec, idx: s64) -> Cost {
     }
     if s == TE_MIN_MAX return ec_min_max_cost(c, c.orig_sty);
     if s == TE_FMULADD {
-        if pm_poison(uv) return TCC_FREE;
+        if pm_poison(uv) return C(TCC_FREE);
         a: [1] Value_Id; a[0] = uv;
         return slp_can_convert_to_fma(a, e.s);
     }
     if s == TE_REDUCED_BITCAST || s == TE_REDUCED_BITCAST_BSWAP || s == TE_REDUCED_BITCAST_LOADS || s == TE_REDUCED_BITCAST_BSWAP_LOADS {
-        if pm_poison(uv) || !is_inst(uv) return TCC_FREE;
+        if pm_poison(uv) || !is_inst(uv) return C(TCC_FREE);
         sc := tti_instruction_cost(t, uv, K);
         zext := op(uv, 0);
         if !is_inst(zext) return sc;
@@ -912,11 +912,11 @@ ec_scalar_elt_cost :: (c: *Slp_Ec, idx: s64) -> Cost {
         return cost_add(sc, tti_instruction_cost(t, ld, K));
     }
     if s == TE_REDUCED_CMP_BITCAST {
-        if pm_poison(uv) || !is_inst(uv) return TCC_FREE;
+        if pm_poison(uv) || !is_inst(uv) return C(TCC_FREE);
         return tti_instruction_cost(t, uv, K);
     }
     if ec_is_arith(s) {
-        if pm_poison(uv) return TCC_FREE;
+        if pm_poison(uv) return C(TCC_FREE);
         lane := c.unique_indexes[idx];
         op1 := e.operands[0][lane];
         op2: Value_Id;
@@ -943,7 +943,7 @@ ec_scalar_elt_cost :: (c: *Slp_Ec, idx: s64) -> Cost {
         ci := uv;
         id := get_vector_intrinsic_id_for_call(ci);
         if id != NOT_INTRINSIC {
-            ica := ica_from_call(ci, false, 1);
+            ica := ica_from_call(ci, false, C(1));
             ica.id = id;
             if call_iid(ci) == NOT_INTRINSIC ica.inst = NONE;
             return tti_intrinsic_cost(t, *ica, K);
@@ -951,7 +951,7 @@ ec_scalar_elt_cost :: (c: *Slp_Ec, idx: s64) -> Cost {
         return tti_call_instr_cost(t);
     }
     if s == EC_SHUFFLE || s == ec_op_s32(.SHUFFLEVECTOR) {
-        if pm_poison(uv) return TCC_FREE;
+        if pm_poison(uv) return C(TCC_FREE);
         return tti_instruction_cost(t, uv, K);
     }
     slp_fail(tprint("getEntryCost of opcode %", s));
@@ -1155,10 +1155,10 @@ ec_vector_cost :: (c: *Slp_Ec, common: Cost) -> Cost {
             }
             i += gsz;
         }
-        return TCC_FREE;
+        return C(TCC_FREE);
     }
     if s == EC_SHUFFLE {
-        vc: Cost = 0;
+        vc: Cost = COST_ZERO;
         main_opc := te_opcode(te);
         alt_opc := inst_op(e.s.alt);
         found_equal := false;

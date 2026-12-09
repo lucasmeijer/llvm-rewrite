@@ -442,8 +442,8 @@ analyze_loop_unroll_cost :: (li: *Loop_Info, l: Loop_Id, trip_count: u32, dt: *D
     exit_worklist: [..] [2] Value_Id; exit_worklist.allocator = temp;   // SmallSetVector of pairs
     simplified_values: Table(Value_Id, Value_Id); simplified_values.allocator = temp;
     simplified_input_values: [..] [2] Value_Id; simplified_input_values.allocator = temp;
-    unrolled_cost: Cost = 0;
-    rolled_dynamic_cost: Cost = 0;
+    unrolled_cost: Cost = COST_ZERO;
+    rolled_dynamic_cost: Cost = COST_ZERO;
     // InstCostMap: (instruction, iteration) -> IsFree | IsCounted << 1
     inst_cost_map: Table(u64, u8); inst_cost_map.allocator = temp;
     cost_worklist: [..] Value_Id; cost_worklist.allocator = temp;
@@ -596,8 +596,8 @@ analyze_loop_unroll_cost :: (li: *Loop_Info, l: Loop_Id, trip_count: u32, dt: *D
         }
     }
     r: Estimated_Unroll_Cost;
-    r.unrolled_cost = cast,trunc(u32) unrolled_cost;
-    r.rolled_dynamic_cost = cast,trunc(u32) rolled_dynamic_cost;
+    r.unrolled_cost = cast,trunc(u32) cost_value(unrolled_cost);
+    r.rolled_dynamic_cost = cast,trunc(u32) cost_value(rolled_dynamic_cost);
     return true, r;
 }
 Cost_Ctx :: struct {
@@ -678,19 +678,19 @@ unroll_cost_estimator :: (li: *Loop_Info, l: Loop_Id, t: *Tti, eph: *Table(Value
     u: Unroll_Cost_Estimator;
     for bb: li_blocks(li, l) cm_analyze_basic_block_loop(*u, t, bb, eph, li, l);
     u.convergence_allows_runtime = (u.convergence != .UNCONTROLLED && li_loop_convergence_heart(li, l) == NONE) || uniform;
-    if u.loop_size != COST_INVALID && u.loop_size < cast(Cost) be_insns + 1 u.loop_size = cast(Cost) be_insns + 1;
+    if cost_valid(u.loop_size) && u.loop_size < C(cast(s64) be_insns) + 1 u.loop_size = C(cast(s64) be_insns) + 1;
     return u;
 }
 uce_can_unroll :: (u: *Unroll_Cost_Estimator) -> bool {
     if u.convergence == .EXTENDED_LOOP return false;
-    if u.loop_size == COST_INVALID return false;
+    if !cost_valid(u.loop_size) return false;
     if u.not_duplicatable return false;
     return true;
 }
-uce_rolled_loop_size :: (u: *Unroll_Cost_Estimator) -> u32 { return cast,trunc(u32) u.loop_size; }
+uce_rolled_loop_size :: (u: *Unroll_Cost_Estimator) -> u32 { return cast,trunc(u32) cost_value(u.loop_size); }
 // getUnrolledLoopSize(UP, CountOverwrite)
 uce_unrolled_loop_size :: (u: *Unroll_Cost_Estimator, up: *Unroll_Prefs, count_overwrite: u32 = 0) -> u64 {
-    ls := cast,trunc(u32) u.loop_size;
+    ls := cast,trunc(u32) cost_value(u.loop_size);
     c := ifx count_overwrite then count_overwrite else up.count;
     return cast(u64) (ls - up.be_insns) * cast(u64) c + up.be_insns;
 }
@@ -954,7 +954,7 @@ try_to_unroll_loop :: (c: *Unroll_Ctx, l: Loop_Id, preserve_lcssa: bool, opt_lev
         // UnrollCostEstimator::canUnroll(ORE if forced): ReportCannotUnroll
         if forced {
             reason := ifx uce.convergence == .EXTENDED_LOOP then "contains convergent operations"
-                      else ifx uce.loop_size == COST_INVALID then "loop size could not be computed" else "contains non-duplicatable instructions";
+                      else ifx !cost_valid(uce.loop_size) then "loop size could not be computed" else "contains non-duplicatable instructions";
             missed(li, l, "CannotUnrollLoop", .[S("unable to unroll loop: "), S(reason)]);
         }
         return .UNMODIFIED;

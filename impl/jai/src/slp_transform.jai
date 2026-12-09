@@ -89,7 +89,7 @@ slp_reorder_gather_node :: (te: Te_Id) {
         }
     }
     if e.reuse_shuffle_indices.count || e.reorder_indices.count == 0 return;
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     sty := vtype(e.scalars[0]);
     vec_ty := slp_widened_type(sty, cast(u64) n);
     for sv: subvecs cost = cost_add(cost, slp_shuffle_cost(SK_INSERT_SUBVECTOR, vec_ty, .[], TCK_RECIP_THROUGHPUT, sv.idx, slp_widened_type(sty, sv.sz)));

@@ -795,7 +795,7 @@ sbv_load_store_vec :: (p: *Sbv_Pass, r: s32) -> bool {
     rg = *sbv_regions[r];
     cost_after := cost_sub(rg.after_cost, rg.before_cost);
     gain := cost_sub(cost_after, cost_before);
-    if !cost_valid(gain) || gain > cast(Cost) sbv_cl.cost_threshold {
+    if !cost_valid(gain) || gain > C(cast(s64) sbv_cl.cost_threshold) {
         sbx_revert();
         return false;
     }

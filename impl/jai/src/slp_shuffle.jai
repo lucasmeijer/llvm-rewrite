@@ -206,17 +206,17 @@ bsa_create_shuffle_cost :: (v1_in: Value_Id, v2_in: Value_Id, mask_in: [] s32, s
         }
         if op1 == op2 && (svm_is_identity(cm1, vfm) ||
                           (svm_is_zero_elt_splat(cm1, vfm) && is_shuffle_inst(op1) && masks_equal(shuffle_mask_s32(op1), cm1)))
-            return TCC_FREE;
+            return C(TCC_FREE);
         // ShuffleCostBuilder::createShuffleVector(V1, V2, Mask)
         n := cast(s64) type_count(vtype(op1));
-        if scb_is_empty_or_identity(cm1, n) return TCC_FREE;
+        if scb_is_empty_or_identity(cm1, n) return C(TCC_FREE);
         return slp_shuffle_cost(SK_PERMUTE_TWO_SRC, vtype(op1), cm1);
     }
-    if pm_poison(v1) return TCC_FREE;
+    if pm_poison(v1) return C(TCC_FREE);
     is_identity := bsa_peek_through_shuffles(*v1, *mask, true);
-    if is_identity return TCC_FREE;
+    if is_identity return C(TCC_FREE);
     n := cast(s64) type_count(vtype(v1));
-    if scb_is_empty_or_identity(mask, n) return TCC_FREE;
+    if scb_is_empty_or_identity(mask, n) return C(TCC_FREE);
     return slp_shuffle_cost(SK_PERMUTE_SINGLE_SRC, vtype(v1), mask, TCK_RECIP_THROUGHPUT, 0, NONE, vl);
 }
 masks_equal :: (a: [] s32, b: [] s32) -> bool {
@@ -245,7 +245,7 @@ sce_all_ones_value :: (ty: Type_Id) -> Value_Id {
 // getBuildVectorCost(VL, Root)
 sce_build_vector_cost :: (b: *Bv_Builder, vl: [] Value_Id, root: Value_Id) -> Cost {
     all_undef := true; for vl if !pm_undef_value(it) { all_undef = false; break; }
-    if (root == NONE && slp_all_constant(vl)) || all_undef return TCC_FREE;
+    if (root == NONE && slp_all_constant(vl)) || all_undef return C(TCC_FREE);
     vec_ty := slp_widened_type(b.sty, cast(u64) vl.count);
     if root == NONE && slp_is_splat(vl) {
         it_idx := 0;
@@ -316,7 +316,7 @@ sce_compute_extract_cost :: (b: *Bv_Builder, vl: [] Value_Id, mask: [] s32, kind
         }
         return kind;
     }
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     for part: 0..cast(s64) num_parts - 1 {
         if kinds[part] == SK_NONE continue;
         ms := array_view(mask, part * epv, cast(s64) slp_num_elems(cast(u64) mask.count, cast(u64) epv, cast(u64) part));
@@ -389,7 +389,7 @@ sce_estimate_nodes_permute_cost :: (b: *Bv_Builder, e1: Te_Id, e2: Te_Id, mask: 
 // GetNodeMinBWAffectedCost(E, VF)
 sce_node_min_bw_cost :: (b: *Bv_Builder, te: Te_Id, vf: s64) -> Cost {
     e := *slp.entries[te];
-    if te_is_gather(te) && slp_all_constant(e.scalars) return TCC_FREE;
+    if te_is_gather(te) && slp_all_constant(e.scalars) return C(TCC_FREE);
     esty := vtype(e.scalars[0]);
     signed := true;
     found, bw := slp_min_bw_of(te);
@@ -400,11 +400,11 @@ sce_node_min_bw_cost :: (b: *Bv_Builder, te: Te_Id, vf: s64) -> Cost {
         if dst_sz > src_sz opc = ifx signed then .SEXT else .ZEXT;
         return tti_cast_cost(slp.tti, opc, slp_widened_type(b.sty, cast(u64) vf), slp_widened_type(esty, cast(u64) vf), CCH_NONE, TCK_RECIP_THROUGHPUT);
     }
-    return TCC_FREE;
+    return C(TCC_FREE);
 }
 // GetValueMinBWAffectedCost(V)
 sce_value_min_bw_cost :: (b: *Bv_Builder, v: Value_Id) -> Cost {
-    if is_const(v) return TCC_FREE;
+    if is_const(v) return C(TCC_FREE);
     vt := vtype(v);
     esty := type_elem(vt);
     if esty != b.sty {
@@ -414,7 +414,7 @@ sce_value_min_bw_cost :: (b: *Bv_Builder, v: Value_Id) -> Cost {
         if dst_sz > src_sz opc = ifx signed then .SEXT else .ZEXT;
         return tti_cast_cost(slp.tti, opc, type_vector(type_count(vt), b.sty, false), vt, CCH_NONE, TCK_RECIP_THROUGHPUT);
     }
-    return TCC_FREE;
+    return C(TCC_FREE);
 }
 
 // ShuffleCostEstimator::createShuffle(P1, P2, Mask, VL)
@@ -422,7 +422,7 @@ sce_create_shuffle :: (b: *Bv_Builder, p1: Pu, p2: Pu, mask: [] s32, vl: [] Valu
     cm := mask_copy(mask);
     v1 := p1.v; v2 := p2.v;
     common_vf := mask.count;
-    extra: Cost = 0;
+    extra: Cost = COST_ZERO;
     sty := b.sty;
     if v1 == NONE && v2 == NONE && !pu_null(p2) {
         e := p1.te; e2 := p2.te;
@@ -630,7 +630,7 @@ sce_reset_for_same_node :: (b: *Bv_Builder) {
     if b.kind == .IR { array_reset_keeping_memory(*b.common_mask); array_reset_keeping_memory(*b.in_vectors); return; }
     array_reset_keeping_memory(*b.common_mask);
     array_reset_keeping_memory(*b.in_vectors);
-    b.cost = 0;
+    b.cost = COST_ZERO;
     array_reset_keeping_memory(*b.vectorized_vals);
     b.same_nodes_estimated = true;
 }

@@ -3,56 +3,20 @@
 // computePredInstDiscount, expectedCost (the scalar loop) and getPredBlockCostDivisor.
 // Ported from llvm/lib/Transforms/Vectorize/LoopVectorize.cpp (LLVM 23.1.5).
 
-// LLVM 23's InstructionCost is fixed point with CostGranularity 4 (divisions by block-frequency divisors give
-// fractions such as 8.5). The loop vectorizer computes in that domain: an `Lc` is 4 * the cost, and COST_INVALID
-// (and above) is still the invalid state. TTI answers are converted with lcv; lc_value is getValue().
+// Costs are tti.jai's Cost (LLVM 23's fixed-point InstructionCost). `Lc` and the lc_* names are kept as the
+// loop vectorizer's spelling of InstructionCost and its operators.
 Lc :: Cost;
-LC_GRANULARITY :: 4;
-LV_COST_MAX : Lc : COST_INVALID - 1;    // InstructionCost::getMax()
-lcv :: (c: Cost) -> Lc {
-    if !cost_valid(c) return COST_INVALID;
-    if c > LV_COST_MAX / LC_GRANULARITY return LV_COST_MAX;
-    if c < -LV_COST_MAX / LC_GRANULARITY return -LV_COST_MAX;
-    return c * LC_GRANULARITY;
-}
-lc_value :: (c: Lc) -> s64 { assert(cost_valid(c)); return c / LC_GRANULARITY; }
-// saturating like InstructionCost's operators; invalid propagates
-lc_add :: (a: Lc, b: Lc) -> Lc {
-    if !cost_valid(a) || !cost_valid(b) return COST_INVALID;
-    r := a + b;
-    if r > LV_COST_MAX return LV_COST_MAX;
-    if r < -LV_COST_MAX return -LV_COST_MAX;
-    return r;
-}
+LV_COST_MAX :: COST_MAX;    // InstructionCost::getMax()
+lcv :: inline (c: Cost) -> Lc { return c; }
+lcv :: inline (n: s64) -> Lc { return C(n); }
+lc_value :: (c: Lc) -> s64 { return cost_value(c); }
+lc_add :: (a: Lc, b: Lc) -> Lc { return a + b; }
 // InstructionCost * CostType
-lc_mul :: (a: Lc, n: s64) -> Lc {
-    if !cost_valid(a) return COST_INVALID;
-    if a != 0 && n != 0 && (a > LV_COST_MAX / n || a < -LV_COST_MAX / n || (n < 0 && a > LV_COST_MAX / -n)) {
-        if (a > 0) == (n > 0) return LV_COST_MAX;
-        return -LV_COST_MAX;
-    }
-    return a * n;
-}
+lc_mul :: (a: Lc, n: s64) -> Lc { return a * n; }
 // InstructionCost / CostType (operator/= on the raw value)
-lc_div :: (a: Lc, n: u64) -> Lc {
-    if !cost_valid(a) return COST_INVALID;
-    return a / cast(s64) n;
-}
-lc_sub :: (a: Lc, b: Lc) -> Lc {
-    if !cost_valid(a) || !cost_valid(b) return COST_INVALID;
-    return lc_add(a, -b);
-}
-// InstructionCost::print
-lc_str :: (c: Lc) -> string {
-    if !cost_valid(c) return "Invalid";
-    a := ifx c < 0 then -c else c;
-    whole := a / LC_GRANULARITY;
-    rem := ((a % LC_GRANULARITY) * 100) / LC_GRANULARITY;
-    while rem % 10 == 0 && rem rem /= 10;
-    sign := ifx c < 0 then "-" else "";
-    if rem return tprint("%1%.%", sign, whole, rem);
-    return tprint("%1%", sign, whole);
-}
+lc_div :: (a: Lc, n: u64) -> Lc { return a / cast(s64) n; }
+lc_sub :: (a: Lc, b: Lc) -> Lc { return a - b; }
+lc_str :: (c: Lc) -> string { return cost_to_string(c); }
 
 lv_debug_enabled :: () -> bool {
     p := vp_getenv("JAI_LV_DEBUG");
@@ -96,12 +60,12 @@ lt_min_max_reduction_cost :: (t: *Tti, id: Intrinsic_Id, ty: Type_Id, fmf: u32, 
 }
 // TTI::getAddressComputationCost(PtrTy, SE, Ptr, CostKind); has_se = false passes a null SE
 lv_tti_address_computation_cost :: (t: *Tti, ptr_ty: Type_Id, has_se: bool, ptr_scev: Scev_Id) -> Lc {
-    if t.kind != .X86 return 0;
+    if t.kind != .X86 return COST_ZERO;
     if is_vector_type(ptr_ty) && has_se && !st_hasAVX2(*t.xl) {
         if ptr_scev == SCEV_NULL || !sc_is_addrec(ptr_scev) return lcv(10);
         if !sc_is_const(sc_step_recurrence(ptr_scev)) return lcv(1);
     }
-    return 0;
+    return COST_ZERO;
 }
 // TTI::getMemIntrinsicInstrCost
 lv_tti_mem_intrinsic_cost :: (t: *Tti, name: string, data_ty: Type_Id, ptr: Value_Id, variable_mask: bool, align: u64, addrspace: u32, kind: s64, i: Value_Id = NONE) -> Lc {
@@ -112,7 +76,7 @@ lv_tti_mem_intrinsic_cost :: (t: *Tti, name: string, data_ty: Type_Id, ptr: Valu
 }
 // TTI::getScalarizationOverhead(Ty, all ones, Insert, Extract, CostKind)
 lv_tti_scalarization_overhead_all :: (t: *Tti, ty: Type_Id, insert: bool, extract: bool, kind: s64) -> Lc {
-    if type_kind(ty) != .VECTOR { if t.kind == .X86 && type_kind(ty) == .SVECTOR return COST_INVALID; return 0; }
+    if type_kind(ty) != .VECTOR { if t.kind == .X86 && type_kind(ty) == .SVECTOR return COST_INVALID; return COST_ZERO; }
     n := type_count(ty);
     dem := NewArray(cast(s64) n, bool,, allocator = temp);
     for * dem it.* = true;
@@ -120,7 +84,7 @@ lv_tti_scalarization_overhead_all :: (t: *Tti, ty: Type_Id, insert: bool, extrac
 }
 // TTI::getOperandsScalarizationOverhead
 lv_tti_operands_scalarization_overhead :: (t: *Tti, tys: [] Type_Id, kind: s64) -> Lc {
-    if t.kind != .X86 return 0;
+    if t.kind != .X86 return COST_ZERO;
     return lcv(bt_operands_scalarization_overhead(t, tys, kind));
 }
 // TTI::getIndexedVectorInstrCostFromEnd
@@ -202,7 +166,7 @@ lv_cm_is_forced_scalar :: (cm: *Lv_Cm, i: Value_Id, vf: Ec) -> bool {
 lv_cm_scalarize_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec) -> Cost {
     st := lv_cm_vf_state(cm, vf);
     for st.insts_to_scalarize if it == i return st.insts_to_scalarize_cost[it_index];
-    return 0;
+    return COST_ZERO;
 }
 lv_cm_min_bw :: (cm: *Lv_Cm, i: Value_Id) -> (bool, u64) {
     if cm.min_bws == null || i == NONE return false, 0;
@@ -263,9 +227,9 @@ lv_inst_operands :: (i: Value_Id, call_args_only: bool) -> [] Value_Id {
 // LoopVectorizationCostModel::getScalarizationOverhead
 lv_cm_scalarization_overhead :: (cm: *Lv_Cm, i: Value_Id, vf: Ec) -> Cost {
     if vf.scalable return COST_INVALID;
-    if ec_is_scalar(vf) return 0;
+    if ec_is_scalar(vf) return COST_ZERO;
     t := cm.tti; kind := cm.cost_kind;
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     ret_ty := lv_to_vectorized_ty(vtype(i), vf);
     o := inst_op(i);
     if type_kind(ret_ty) != .VOID   // (!isa<LoadInst> || !supportsEfficientVectorElementLoadStore): false for X86, base
@@ -327,7 +291,7 @@ lv_cm_consecutive_mem_op_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, w: Lv_Widenin
     vty := lv_to_vector_ty(load_store_type(i), vf);
     as := ptr_addrspace(vtype(load_store_pointer_operand(i)));
     align := load_store_align(i);
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     if lv_cm_is_mask_required(cm, i) {
         name := ifx inst_op(i) == .LOAD then "llvm.masked.load" else "llvm.masked.store";
         c = lc_add(c, lv_tti_mem_intrinsic_cost(t, name, vty, NONE, true, align, as, kind));
@@ -487,7 +451,7 @@ lv_cm_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf_in: Ec) -> Cost {
     if ec_is_vector(vf) && is_vector_type(vec_ty) && lv_tti_number_of_parts(t, vec_ty) == 0 return COST_INVALID;
     o := inst_op(i);
     if o == {
-    case .GEP; return 0;
+    case .GEP; return COST_ZERO;
     case .BR; #through;
     case .CONDBR;
         scalar_pred_bb := false;
@@ -501,7 +465,7 @@ lv_cm_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf_in: Ec) -> Cost {
                           lc_mul(lt_cf_cost(t, .CONDBR, kind), cast(s64) vf.n));
         }
         if inst_block(i) == li_loop_latch(cm.li, cm.l) || ec_is_scalar(vf) return lt_cf_cost(t, .BR, kind);
-        return 0;
+        return COST_ZERO;
     case .SWITCH;
         if ec_is_scalar(vf) return lt_cf_cost(t, .SWITCH, kind);
         cond_ty := vtype(op(i, 0));
@@ -574,7 +538,7 @@ lv_cm_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf_in: Ec) -> Cost {
         }
         return lv_cm_memory_instruction_cost(cm, i, vf);
     case .BITCAST;
-        if type_kind(vtype(i)) == .PTR return 0;
+        if type_kind(vtype(i)) == .PTR return COST_ZERO;
         return lv_cm_cast_instruction_cost(cm, i, vf, vec_ty);
     case .ZEXT; #through; case .SEXT; #through; case .FPTOUI; #through; case .FPTOSI; #through; case .FPEXT; #through;
     case .PTRTOINT; #through; case .INTTOPTR; #through; case .SITOFP; #through; case .UITOFP; #through;
@@ -588,7 +552,7 @@ lv_cm_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf_in: Ec) -> Cost {
         if vf.scalable return COST_INVALID;
         return lt_arith_cost(t, .MUL, ret_ty, kind);
     case .FREEZE;
-        return TCC_FREE;
+        return C(TCC_FREE);
     }
     return lt_arith_cost(t, .MUL, vec_ty, kind);
 }
@@ -613,7 +577,7 @@ lv_cm_arith_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, vec_ty: Type_I
         a := op(i, 0); b := op(i, 1);
         if (li_is_loop_invariant(cm.li, cm.l, a) && sc_is_one(pse_get_scev(cm.pse, a))) ||
            (li_is_loop_invariant(cm.li, cm.l, b) && sc_is_one(pse_get_scev(cm.pse, b)))
-            return 0;
+            return COST_ZERO;
     }
     { ok, rc := lv_cm_reduction_pattern_cost(cm, i, vf, vec_ty); if ok return rc; }
     op2 := op(i, 1);
@@ -630,7 +594,7 @@ lv_cm_arith_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, vec_ty: Type_I
 // VPHistogramRecipe::computeCost): the experimental.vector.histogram.add intrinsic, a multiply unless the increment
 // is 1, and the add/sub itself
 lv_histogram_cost :: (t: *Tti, kind: s64, vf: Ec, addr_ty: Type_Id, inc_ty: Type_Id, opc: Opcode, inc_is_one: bool, vty: Type_Id) -> Lc {
-    mul: Lc = 0;
+    mul: Lc = COST_ZERO;
     if !inc_is_one mul = lt_arith_cost(t, .MUL, vty, kind);
     tys := NewArray(3, Type_Id,, temp);
     tys[0] = lv_to_vector_ty(addr_ty, vf); tys[1] = inc_ty; tys[2] = lv_to_vector_ty(type_int(1), vf);
@@ -672,7 +636,7 @@ lv_cm_cast_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, vec_ty: Type_Id
     if is_inst(op0) && lv_cm_can_truncate_to_minimal_bitwidth(cm, op0, vf) { _, bw := lv_cm_min_bw(cm, op0); src_scalar = type_int(bw); }
     src_vec := ifx is_vector_type(vec_ty) then lv_to_vector_ty(src_scalar, vf) else src_scalar;
     if lv_cm_can_truncate_to_minimal_bitwidth(cm, i, vf) {
-        if type_bits(scalar_type(vec_ty)) <= type_bits(scalar_type(src_vec)) && (o == .ZEXT || o == .SEXT) return 0;
+        if type_bits(scalar_type(vec_ty)) <= type_bits(scalar_type(src_vec)) && (o == .ZEXT || o == .SEXT) return COST_ZERO;
     }
     return lt_cast_cost(t, o, vec_ty, src_vec, cch, kind, i);
 }
@@ -682,7 +646,7 @@ lv_cm_cast_instruction_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, vec_ty: Type_Id
 // computePredInstDiscount: the discount, and the scalar costs of the chain (in visit order)
 lv_cm_compute_pred_inst_discount :: (cm: *Lv_Cm, pred_inst: Value_Id, vf: Ec, keys: *[..] Value_Id, costs: *[..] Cost) -> Cost {
     t := cm.tti; kind := cm.cost_kind;
-    discount: Cost = 0;
+    discount: Cost = C(0);
     wl: [..] Value_Id; wl.allocator = temp;
     can_be_scalarized :: (cm: *Lv_Cm, pred_inst: Value_Id, i: Value_Id, vf: Ec) -> bool {
         if !has_one_use(i) || inst_block(pred_inst) != inst_block(i) || lv_cm_is_scalar_after_vectorization(cm, i, vf) return false;
@@ -756,9 +720,9 @@ lv_cm_collect_insts_to_scalarize :: (cm: *Lv_Cm, vf: Ec) {
 // expectedCost (only for the scalar VF)
 lv_cm_expected_cost :: (cm: *Lv_Cm, vf: Ec) -> Cost {
     assert(ec_is_scalar(vf), "must only be called for scalar VFs");
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     for bb: li_blocks(cm.li, cm.l) {
-        bc: Cost = 0;
+        bc: Cost = COST_ZERO;
         for i: block_insts(bb) {
             if iset_has(*cm.values_to_ignore, i) continue;
             ic := lv_cm_instruction_cost(cm, i, vf);
@@ -811,7 +775,7 @@ lv_cm_interleave_group_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec) -> Lc {
     indices: [..] u32; indices.allocator = temp;
     for k: 0..g.factor - 1 if ig_get_member(g, k) != NONE array_add(*indices, k);
     use_mask_for_gaps := (ig_requires_scalar_epilogue(g) && cm.sel != .ALLOWED) || (inst_op(i) == .STORE && !ig_is_full(g));
-    c := tti_interleaved_memory_op_cost_lc(cm.tti, inst_op(ip), wide, g.factor, indices, g.align, as, cm.cost_kind,
+    c := tti_interleaved_memory_op_cost(cm.tti, inst_op(ip), wide, g.factor, indices, g.align, as, cm.cost_kind,
                                            lv_cm_is_mask_required(cm, i), use_mask_for_gaps);
     if g.reverse c = lc_add(c, lc_mul(lv_tti_shuffle(cm.tti, SK_REVERSE, vty, cm.cost_kind, 0), g.keys.count));
     return c;
@@ -821,18 +785,18 @@ lv_cm_interleave_group_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec) -> Lc {
 
 // LoopVectorizationCostModel::getReductionPatternCost: (true, cost) when I is part of an in-loop reduction pattern
 lv_cm_reduction_pattern_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, ty: Type_Id) -> (bool, Lc) {
-    if !cm.has_in_loop_reductions || ec_is_scalar(vf) || !is_vector_type(ty) return false, 0;
+    if !cm.has_in_loop_reductions || ec_is_scalar(vf) || !is_vector_type(ty) return false, COST_ZERO;
     t := cm.tti; kind := cm.cost_kind;
     is_ext :: (v: Value_Id) -> bool { return is_inst(v) && (inst_op(v) == .ZEXT || inst_op(v) == .SEXT); }
     first_user :: (v: Value_Id) -> Value_Id { return ir.u_user[ir.v_first_use[v]]; }
     ret := i;
     if is_ext(ret) {
-        if !has_one_user(ret) return false, 0;
+        if !has_one_user(ret) return false, COST_ZERO;
         ret = first_user(ret);
     }
     if inst_op(ret) == .MUL && has_one_use(ret) && inst_op(first_user(ret)) == .ADD ret = first_user(ret);
     found, last_chain := table_find(*cm.in_loop_chains, ret);
-    if !found return false, 0;
+    if !found return false, COST_ZERO;
     phi := last_chain;
     while !is_phi(phi) { _, phi = table_find(*cm.in_loop_chains, phi); }
     rd := lvl_find_reduction(cm.lvl, phi);
@@ -867,13 +831,13 @@ lv_cm_reduction_pattern_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, ty: Type_Id) -
         ext2_cost := lt_cast_cost(t, inst_op(red_op), vec_ty, mul_type, CCH_NONE, kind, red_op);
         red_cost := lcv(tti_mul_acc_reduction_cost(t, is_unsigned, rdx_opc, rd.recur_type, ext_type, kind));
         if cost_valid(red_cost) && red_cost < lc_add(lc_add(lc_add(lc_mul(ext_cost, 2), mul_cost), ext2_cost), base)
-            return true, ifx i == ret then red_cost else 0;
+            return true, ifx i == ret then red_cost else COST_ZERO;
     } else if red_op != NONE && is_ext(red_op) && !invariant(cm, red_op) {
         is_unsigned := inst_op(red_op) == .ZEXT;
         ext_type := vector_with_elt(vec_ty, vtype(op(red_op, 0)));
         red_cost := lcv(tti_extended_reduction_cost(t, rdx_opc, is_unsigned, rd.recur_type, ext_type, true, rd.fmf, kind));
         ext_cost := lt_cast_cost(t, inst_op(red_op), vec_ty, ext_type, CCH_NONE, kind, red_op);
-        if cost_valid(red_cost) && red_cost < lc_add(base, ext_cost) return true, ifx i == ret then red_cost else 0;
+        if cost_valid(red_cost) && red_cost < lc_add(base, ext_cost) return true, ifx i == ret then red_cost else COST_ZERO;
     } else if red_op != NONE && rdx_opc == .ADD {
         okm, m0, m1 := is_mul(red_op);
         if okm {
@@ -886,20 +850,20 @@ lv_cm_reduction_pattern_cost :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, ty: Type_Id) -
                 ext1 := lt_cast_cost(t, inst_op(m1), vec_ty, vector_with_elt(vec_ty, t1), CCH_NONE, kind, m1);
                 mul_cost := lt_arith_cost(t, .MUL, vec_ty, kind);
                 red_cost := lcv(tti_mul_acc_reduction_cost(t, is_unsigned, rdx_opc, rd.recur_type, ext_type, kind));
-                extra: Lc = 0;
+                extra: Lc = COST_ZERO;
                 if t0 != largest || t1 != largest {
                     eo := ifx t0 != largest then m0 else m1;
                     extra = lt_cast_cost(t, inst_op(eo), ext_type, vector_with_elt(vec_ty, vtype(op(eo, 0))), CCH_NONE, kind, eo);
                 }
                 if cost_valid(red_cost) && lc_add(red_cost, extra) < lc_add(lc_add(lc_add(ext0, ext1), mul_cost), base)
-                    return true, ifx i == ret then red_cost else 0;
+                    return true, ifx i == ret then red_cost else COST_ZERO;
             } else if !is_ext(i) {
                 mul_cost := lt_arith_cost(t, .MUL, vec_ty, kind);
                 red_cost := lcv(tti_mul_acc_reduction_cost(t, true, rdx_opc, rd.recur_type, vec_ty, kind));
-                if cost_valid(red_cost) && red_cost < lc_add(mul_cost, base) return true, ifx i == ret then red_cost else 0;
+                if cost_valid(red_cost) && red_cost < lc_add(mul_cost, base) return true, ifx i == ret then red_cost else COST_ZERO;
             }
         }
     }
     if i == ret return true, base;
-    return false, 0;
+    return false, COST_ZERO;
 }

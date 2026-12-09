@@ -392,7 +392,7 @@ sbv_run_region_pipeline :: (rpm: [] s32, r: s32) -> bool {
             case .TR_ACCEPT_OR_REVERT;
                 rg := *sbv_regions[r];
                 d := cost_sub(rg.after_cost, rg.before_cost);
-                if cost_valid(d) && d < -cast(Cost) sbv_cl.cost_threshold {
+                if cost_valid(d) && d < -C(cast(s64) sbv_cl.cost_threshold) {
                     has := sbx.changes.count > 0;
                     sbx_accept();
                     changed |= has;

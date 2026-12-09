@@ -45,9 +45,9 @@ vpc_is_free_scalar_intrinsic :: (id: Intrinsic_Id) -> bool {
 }
 // VPCostContext::getScalarizationOverhead
 vpc_scalarization_overhead :: (c: *Vp_Cost_Ctx, result_ty: Type_Id, ops: [] Vp_Val, vf: Ec, always_include_replicating := false) -> Cost {
-    if ec_is_scalar(vf) return 0;
+    if ec_is_scalar(vf) return COST_ZERO;
     assert(!vf.scalable, "Scalarization overhead not supported for scalable vectors");
-    sc: Cost = 0;
+    sc: Cost = COST_ZERO;
     if type_kind(result_ty) != .VOID
         for vt: lv_contained_types(lv_to_vectorized_ty(result_ty, vf))
             sc = lc_add(sc, lv_tti_scalarization_overhead_all(c.tti, vt, true, false, c.kind));
@@ -104,11 +104,11 @@ vp_recipe_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     ui := vp_recipe_cost_instr(r);
     cost: Cost;
     if ui != NONE && vpc_skip(c, ui, ec_is_vector(vf)) {
-        cost = 0;
+        cost = COST_ZERO;
     } else {
         cost = vp_compute_cost(c, r, vf);
         if lv_opts.force_target_instruction_cost.set && cost_valid(cost) {
-            cost = ifx ui != NONE then lv_forced_cost() else 0;
+            cost = ifx ui != NONE then lv_forced_cost() else COST_ZERO;
         }
     }
     lv_dbg("Cost of % for VF %: %\n", lc_str(cost), lv_ec_str(vf), vp_recipe_str(r));
@@ -137,7 +137,7 @@ vp_cost_for_recipe_with_opcode :: (c: *Vp_Cost_Ctx, r: Vp_Rec, opcode: u16, vf: 
         if ctx_i != NONE args = lv_inst_operands(ctx_i, false);
         return lt_arith_cost(t, opc, result_ty, kind, OI_ANY, rhs_info, args, ctx_i);
     case .FREEZE;
-        return TCC_FREE;
+        return C(TCC_FREE);
     case .EXTRACTVALUE;
         return lt_insert_extract_value_cost(t, .EXTRACTVALUE, kind);
     case .ICMP; #through; case .FCMP;
@@ -145,7 +145,7 @@ vp_cost_for_recipe_with_opcode :: (c: *Vp_Cost_Ctx, r: Vp_Rec, opcode: u16, vf: 
         op_ty := ifx ec_is_vector(vf) then lv_to_vector_ty(sop, vf) else sop;
         return lt_cmp_sel_cost(t, opc, op_ty, lv_cmp_result_type(op_ty), vr(r).flags.pred, kind, OI_ANY, OI_ANY, ctx_i);
     case .BITCAST;
-        if type_kind(scalar_ty) == .PTR return 0;
+        if type_kind(scalar_ty) == .PTR return COST_ZERO;
         return vp_cast_recipe_cost(c, r, opc, vf, result_ty);
     case .SEXT; #through; case .ZEXT; #through; case .FPTOUI; #through; case .FPTOSI; #through; case .FPEXT; #through;
     case .PTRTOINT; #through; case .PTRTOADDR; #through; case .INTTOPTR; #through; case .SITOFP; #through;
@@ -268,19 +268,19 @@ vp_compute_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     case .INSTRUCTION;
         if vp_is_instruction_with_type(r) return vp_instruction_with_type_cost(c, r, vf);
         return vp_instruction_cost(c, r, vf);
-    case .IR_INSTRUCTION; return 0;
+    case .IR_INSTRUCTION; return COST_ZERO;
     case .WIDEN; return vp_cost_for_recipe_with_opcode(c, r, vr(r).opcode, vf);
     case .WIDEN_CAST; return vp_cost_for_recipe_with_opcode(c, r, vr(r).opcode, vf);
     case .WIDEN_GEP; #through; case .VECTOR_END_POINTER; #through; case .VECTOR_POINTER; #through;
     case .PRED_INST_PHI; #through; case .EXPAND_SCEV; #through; case .CURRENT_ITERATION_PHI; #through;
     case .WIDEN_CANONICAL_IV; #through; case .BRANCH_ON_MASK;
-        return 0;
+        return COST_ZERO;
     case .WIDEN_INT_OR_FP_INDUCTION; #through; case .WIDEN_POINTER_INDUCTION; #through; case .REDUCTION_PHI; #through;
     case .ACTIVE_LANE_MASK_PHI; #through; case .WIDEN_PHI;
         return lt_cf_cost(t, .PHI, kind);
     case .FIRST_ORDER_RECURRENCE_PHI;
         if ec_is_scalar(vf) return lt_cf_cost(t, .PHI, kind);
-        return 0;
+        return COST_ZERO;
     case .DERIVED_IV; return vp_derived_iv_cost(c, r, vf);
     case .SCALAR_IV_STEPS; return vp_scalar_iv_steps_cost(c, r, vf);
     case .BLEND;
@@ -323,7 +323,7 @@ vp_instruction_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     o := vr(r).opcode;
     first_lane := vp_only_first_lane_used(vr(r).def);
     if vp_is_ir_opcode(o) && is_binary_op(vp_ir_opcode(o)) {
-        if vp_uv(vr(r).def) == NONE && vp_ir_opcode(o) != .FMUL return 0;
+        if vp_uv(vr(r).def) == NONE && vp_ir_opcode(o) != .FMUL return COST_ZERO;
         return vp_cost_for_recipe_with_opcode(c, r, o, ifx first_lane then ec_fixed(1) else vf);
     }
     if o == {
@@ -337,7 +337,7 @@ vp_instruction_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
         return lt_cmp_sel_cost(t, .SELECT, vec_ty, cond_ty, pred, kind);
     case cast(u16) Opcode.EXTRACTELEMENT; #through;
     case VPI_EXTRACT_LANE;
-        if ec_is_scalar(vf) return 0;
+        if ec_is_scalar(vf) return COST_ZERO;
         vty := lv_to_vector_ty(vp_scalar_type(vp_op(r, 0)), vf);
         return lt_vector_instr_cost(t, .EXTRACTELEMENT, vty, kind, U32_NONE);
     case VPI_ANY_OF;
@@ -373,7 +373,7 @@ vp_instruction_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     case VPI_EXPLICIT_VECTOR_LENGTH; vp_unported("EVL costs");
     case VPI_REVERSE;
         ety := vp_scalar_type(vr(r).def);
-        if type_kind(ety) == .INT && type_bits(ety) == 1 return 0;
+        if type_kind(ety) == .INT && type_bits(ety) == 1 return COST_ZERO;
         vty := lv_to_vector_ty(ety, vf);
         return lv_tti_shuffle(t, SK_REVERSE, vty, kind, 0);
     case VPI_EXTRACT_LAST_LANE;
@@ -382,12 +382,12 @@ vp_instruction_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     case VPI_NOT;
         val_ty := vp_scalar_type(vr(r).def);
         u := vp_single_user(vr(r).def);
-        if u != NONE { okb, _ := vpm_branch_on_cond(u); if okb return 0; }
+        if u != NONE { okb, _ := vpm_branch_on_cond(u); if okb return COST_ZERO; }
         if !first_lane val_ty = lv_to_vector_ty(val_ty, vf);
         return lt_arith_cost(t, .XOR, val_ty, kind);
     case VPI_BRANCH_ON_COUNT;
         tc := vp_uv(vpl.trip_count);
-        if tc != NONE && vkind(tc) == .C_INT && ap_ule_u64(const_ap(tc), vf.n) return 0;
+        if tc != NONE && vkind(tc) == .C_INT && ap_ule_u64(const_ap(tc), vf.n) return COST_ZERO;
         vt := vp_scalar_type(vp_op(r, 0));
         return lt_cmp_sel_cost(t, .ICMP, vt, lv_cmp_result_type(vt), ICMP_EQ, kind);
     case cast(u16) Opcode.FCMP; #through; case cast(u16) Opcode.ICMP;
@@ -395,14 +395,14 @@ vp_instruction_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     case VPI_EXTRACT_PENULTIMATE_ELEMENT;
         if vf.scalable && vf.n == 1 return COST_INVALID;
     }
-    return 0;
+    return COST_ZERO;
 }
 
 // VPInstructionWithType::computeCost
 vp_instruction_with_type_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     o := vr(r).opcode;
     if vp_opcode_is_cast(o) return vp_cost_for_recipe_with_opcode(c, r, o, ec_fixed(1));
-    if o == VPI_STEP_VECTOR return 0;
+    if o == VPI_STEP_VECTOR return COST_ZERO;
     if o == VPI_INTRINSIC {
         tys: [..] Type_Id; tys.allocator = temp;
         for k: 0..vp_nops(r) - 2 array_add(*tys, vp_scalar_type(vp_op(r, k)));
@@ -415,14 +415,14 @@ vp_instruction_with_type_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
 
 // VPDerivedIVRecipe::computeCost
 vp_derived_iv_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
-    if vr(r).ind_kind != .INT return 0;
-    if !vp_only_first_lane_used(vr(r).def) return 0;
+    if vr(r).ind_kind != .INT return COST_ZERO;
+    if !vp_only_first_lane_used(vr(r).def) return COST_ZERO;
     t := c.tti; kind := c.kind;
     start := vp_op(r, 0); index := vp_op(r, 1); step := vp_op(r, 2);
     needs_mul := true; needs_add := true; needs_shl := false;
     if vp_is_constant_int(start) needs_add = !vp_is_const_int_zero(start);
     step_ty := vp_scalar_type(step);
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     if vp_is_constant_int(step) {
         a := vp_const_int_value(step);
         if ap_is_one(a) needs_mul = false;
@@ -444,10 +444,10 @@ vp_derived_iv_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
 // VPScalarIVStepsRecipe::computeCost
 vp_scalar_iv_steps_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
     base_ty := vp_scalar_type(vp_op(r, 0));
-    if type_kind(base_ty) != .INT return 0;
+    if type_kind(base_ty) != .INT return COST_ZERO;
     reg := vp_recipe_region(r);
-    if reg != NONE && vp_is_replicator(reg) return 0;
-    if vp_only_first_lane_used(vr(r).def) return 0;
+    if reg != NONE && vp_is_replicator(reg) return COST_ZERO;
+    if vp_only_first_lane_used(vr(r).def) return COST_ZERO;
     return lt_arith_cost(c.tti, .ADD, base_ty, c.kind);
 }
 
@@ -467,7 +467,7 @@ vp_replicate_call_cost :: (c: *Vp_Cost_Ctx, called: Value_Id, result_ty: Type_Id
     tys := NewArray(args.count, Type_Id,, allocator = temp);
     for args tys[it_index] = vp_scalar_type(it);
     id := ifx called != NONE && vkind(called) == .FUNCTION && glob(called).intrinsic then fn_iid(called) else NOT_INTRINSIC;
-    if id != NOT_INTRINSIC && vpc_is_free_scalar_intrinsic(id) return 0;
+    if id != NOT_INTRINSIC && vpc_is_free_scalar_intrinsic(id) return COST_ZERO;
     scalar_call := lv_tti_call_instr_cost(c.tti);
     if single {
         ic := COST_INVALID;
@@ -500,7 +500,7 @@ vp_replicate_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
         case .ALLOCA;
             if vf.scalable return COST_INVALID;
             return lt_arith_cost(t, .MUL, vp_scalar_type(vr(r).def), kind);
-        case .GEP; return 0;
+        case .GEP; return COST_ZERO;
         case .CALL;
             nn := vp_nops(r);
             callee := vp_ir(vp_op(r, nn - 1));
@@ -594,7 +594,7 @@ vp_widen_memory_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
         return lc_add(lv_tti_address_computation_cost(t, ptr_ty, false, SCEV_NULL),
                       lv_tti_mem_intrinsic_cost(t, name, ty, ptr, vr(r).masked, vr(r).align, 0, kind, vr(r).ir_inst));
     }
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     if vr(r).masked {
         name := ifx k == .WIDEN_LOAD then "llvm.masked.load" else "llvm.masked.store";
         cost = lc_add(cost, lv_tti_mem_intrinsic_cost(t, name, ty, NONE, true, vr(r).align, as, kind));
@@ -608,7 +608,7 @@ vp_widen_memory_cost :: (c: *Vp_Cost_Ctx, r: Vp_Rec, vf: Ec) -> Cost {
 // VPWidenIntrinsicRecipe::computeCallCost
 vp_widen_intrinsic_call_cost :: (c: *Vp_Cost_Ctx, id: Intrinsic_Id, ops: [] Vp_Val, r: Vp_Rec, vf: Ec) -> Cost {
     sret := vp_scalar_type(vr(r).def);
-    if id == iidn("llvm.experimental.vp.reverse") && type_kind(sret) == .INT && type_bits(sret) == 1 return 0;
+    if id == iidn("llvm.experimental.vp.reverse") && type_kind(sret) == .INT && type_bits(sret) == 1 return COST_ZERO;
     uv := vp_uv(vr(r).def);
     args: [..] Value_Id; args.allocator = temp;
     for o: ops {
@@ -636,7 +636,7 @@ vp_widen_call_cost :: (c: *Vp_Cost_Ctx, variant: Value_Id) -> Cost { return lv_t
 
 // VPBasicBlock::cost
 vp_basic_block_cost :: (c: *Vp_Cost_Ctx, bb: Vp_Blk, vf: Ec) -> Cost {
-    cost: Cost = 0;
+    cost: Cost = C(0);
     for r: vp_block_recipes(bb) cost = lc_add(cost, vp_recipe_cost(c, r, vf));
     return cost;
 }
@@ -647,7 +647,7 @@ vp_block_cost :: (c: *Vp_Cost_Ctx, b: Vp_Blk, vf: Ec) -> Cost {
 // VPRegionBlock::cost
 vp_region_cost :: (c: *Vp_Cost_Ctx, reg: Vp_Blk, vf: Ec) -> Cost {
     if !vp_is_replicator(reg) {
-        cost: Cost = 0;
+        cost: Cost = COST_ZERO;
         for b: vp_depth_first_shallow(vb(reg).entry) cost = lc_add(cost, vp_block_cost(c, b, vf));
         be := ifx lv_opts.force_target_instruction_cost.set then lv_forced_cost() else lt_cf_cost(c.tti, .BR, c.kind);
         lv_dbg("Cost of % for VF %: vector loop backedge\n", lc_str(be), lv_ec_str(vf));
@@ -684,7 +684,7 @@ lvp_add_fully_unrolled_instructions_to_ignore :: (lp: *Lv_Planner, s: *Iset) {
 // LoopVectorizationPlanner::precomputeCosts
 lvp_precompute_costs :: (lp: *Lv_Planner, vf: Ec, c: *Vp_Cost_Ctx) -> Cost {
     cm := lp.cm;
-    cost: Cost = 0;
+    cost: Cost = C(0);
     latch := li_loop_latch(lp.li, lp.l);
     for *lp.lvl.inductions {
         iv := it.phi;
@@ -776,7 +776,7 @@ lvp_cost :: (lp: *Lv_Planner, plan: *Vp_Plan, vf: Ec, ru: *Vp_Reg_Usage) -> Cost
 }
 // VPRegisterUsage::spillCost
 vp_spill_cost :: (t: *Tti, ru: *Vp_Reg_Usage) -> Cost {
-    cost: Cost = 0;
+    cost: Cost = C(0);
     ov := ifx lv_opts.force_target_num_vector_regs.set then cast(u32) lv_opts.force_target_num_vector_regs.v else 0;
     for ru.max_local_users {
         avail := ifx ov > 0 then ov else tti_number_of_registers(t, it.class);
@@ -984,17 +984,17 @@ vp_calculate_register_usage :: (vfs: [] Ec, t: *Tti, values_to_ignore: *Iset) ->
 
 // LoopVectorizationPlanner::computeBestVF: (factor, plan); plan is null when no plan was built
 lvp_compute_best_vf :: (lp: *Lv_Planner) -> Lv_Vf, *Vp_Plan {
-    disabled := Lv_Vf.{ec_fixed(1), 0, 0, ec_fixed(0)};
+    disabled := Lv_Vf.{ec_fixed(1), COST_ZERO, COST_ZERO, ec_fixed(0)};
     if lp.vplans.count == 0 return disabled, null;
     first := lp.vplans[0];
     if lp.vplans.count == 1 {
         vp_use(first);
-        return Lv_Vf.{vp_single_vf(), 0, 0, ec_fixed(0)}, first;
+        return Lv_Vf.{vp_single_vf(), COST_ZERO, COST_ZERO, ec_fixed(0)}, first;
     }
     user_vf := Ec.{lvh_width(lp.hints), lvh_width_scalable(lp.hints)};
     if lv_opts.epilogue_force_vf.set && lv_opts.epilogue_force_vf.v > 1 && lvp_has_plan_with_vf(lp, user_vf) {
         assert(lp.vplans.count == 2, "Must have exactly 2 VPlans built");
-        return Lv_Vf.{user_vf, 0, 0, ec_fixed(0)}, lp.vplans[1];
+        return Lv_Vf.{user_vf, COST_ZERO, COST_ZERO, ec_fixed(0)}, lp.vplans[1];
     }
     one := ec_fixed(1);
     scalar_cost := lv_cm_expected_cost(lp.cm, one);

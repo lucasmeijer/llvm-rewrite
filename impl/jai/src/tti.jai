@@ -12,22 +12,136 @@
 // (NONE = NoTTIImpl, X86 = X86TTIImpl); there is no virtual dispatch. A query x86 answers with code that is not
 // ported fails loudly.
 //
-// Costs are InstructionCost: s64 with COST_INVALID (and everything above it) as the invalid state, which compares
-// greater than every valid cost like InstructionCost::operator<, and propagates through cost_add / cost_mul.
+// Costs are InstructionCost (llvm/include/llvm/Support/InstructionCost.h, LLVM 23): a fixed-point value with
+// CostGranularity 4 (`value` = 4 * the cost, so a division keeps quarters: 8.5 is 34) and a Valid/Invalid state.
+// Every operator is ported with LLVM's saturation and C truncation: Cost +-* Cost, Cost / Cost (value * 4 / rhs),
+// Cost / s64 (divides the raw value), and every s64 operand is first converted like InstructionCost(CostType)
+// (`C(n)`, value n * 4). Comparisons are lexicographic on (state, value): an invalid cost is greater than every valid
+// one and keeps its value. `cost_value` is getValue() (value / 4, truncated toward zero). Never read `.value` outside
+// this block; print with cost_to_string (InstructionCost::print, also installed as the print hook for Cost).
+Cost :: struct { value: s64; invalid: bool; }
+COST_GRANULARITY :: 4;
+COST_S64_MAX :: 0x7FFF_FFFF_FFFF_FFFF;
+COST_S64_MIN :: -0x7FFF_FFFF_FFFF_FFFF - 1;
+COST_INVALID :: Cost.{0, true};                 // InstructionCost::getInvalid()
+COST_MAX :: Cost.{COST_S64_MAX, false};         // InstructionCost::getMax()
+COST_MIN :: Cost.{COST_S64_MIN, false};         // InstructionCost::getMin()
+COST_ZERO :: Cost.{0, false};
+// InstructionCost(CostType): saturating multiply by CostGranularity
+C :: (n: s64) -> Cost {
+    if n > COST_S64_MAX / COST_GRANULARITY return COST_MAX;
+    if n < COST_S64_MIN / COST_GRANULARITY return COST_MIN;
+    return .{n * COST_GRANULARITY, false};
+}
+cost_invalid :: (n: s64 = 0) -> Cost { c := C(n); c.invalid = true; return c; }   // getInvalid(Val)
+cost_valid :: inline (c: Cost) -> bool { return !c.invalid; }
+// getValue()
+cost_value :: (c: Cost) -> s64 { assert(!c.invalid, "InstructionCost::getValue of an invalid cost"); return c.value / COST_GRANULARITY; }
+// map(F) passes the raw (scaled) value to F; the result is converted again with InstructionCost(CostType)
+cost_raw_for_map :: (c: Cost) -> s64 { return c.value; }
 
-Cost :: s64;
-COST_INVALID : Cost : 0x4000_0000_0000_0000;
-cost_valid :: inline (c: Cost) -> bool { return c < COST_INVALID; }
-cost_add :: (a: Cost, b: Cost) -> Cost {
-    if !cost_valid(a) || !cost_valid(b) return COST_INVALID;
+cost_raw_add_ :: (a: s64, b: s64) -> s64 {
+    if b > 0 && a > COST_S64_MAX - b return COST_S64_MAX;
+    if b < 0 && a < COST_S64_MIN - b return COST_S64_MIN;
     return a + b;
 }
-cost_mul :: (a: Cost, b: Cost) -> Cost {
-    if !cost_valid(a) || !cost_valid(b) return COST_INVALID;
-    return a * b;
+cost_raw_sub_ :: (a: s64, b: s64) -> s64 {
+    if b < 0 && a > COST_S64_MAX + b return COST_S64_MAX;
+    if b > 0 && a < COST_S64_MIN + b return COST_S64_MIN;
+    return a - b;
 }
-cost_max :: (a: Cost, b: Cost) -> Cost { return ifx a > b then a else b; }
-cost_to_string :: (c: Cost) -> string { if !cost_valid(c) return "Invalid"; return tprint("%", c); }
+// MulOverflow; returns the product and whether it overflowed
+cost_raw_mul_overflow_ :: (a: s64, b: s64) -> s64, bool {
+    if a == 0 || b == 0 return 0, false;
+    ov: bool;
+    if a > 0 {
+        if b > 0 ov = a > COST_S64_MAX / b;
+        else     ov = b < COST_S64_MIN / a;
+    } else {
+        if b > 0 ov = a < COST_S64_MIN / b;
+        else     ov = a < COST_S64_MAX / b;
+    }
+    if ov return 0, true;
+    return a * b, false;
+}
+operator + :: (a: Cost, b: Cost) -> Cost { return .{cost_raw_add_(a.value, b.value), a.invalid || b.invalid}; }
+operator - :: (a: Cost, b: Cost) -> Cost { return .{cost_raw_sub_(a.value, b.value), a.invalid || b.invalid}; }
+operator * :: (a: Cost, b: Cost) -> Cost {
+    r, ov := cost_raw_mul_overflow_(a.value, b.value);
+    if ov r = ifx (a.value > 0 && b.value > 0) || (a.value < 0 && b.value < 0) then COST_S64_MAX else COST_S64_MIN;
+    else  r /= COST_GRANULARITY;
+    return .{r, a.invalid || b.invalid};
+}
+operator / :: (a: Cost, b: Cost) -> Cost {
+    r, ov := cost_raw_mul_overflow_(a.value, COST_GRANULARITY);
+    if ov r = ifx a.value > 0 then COST_S64_MAX else COST_S64_MIN;
+    return .{r / b.value, a.invalid || b.invalid};
+}
+// operator/=(CostType): divides the raw value (this is where fractions come from)
+operator / :: (a: Cost, n: s64) -> Cost { return .{a.value / n, a.invalid}; }
+operator + :: (a: Cost, n: s64) -> Cost { return a + C(n); }
+operator + :: (n: s64, a: Cost) -> Cost { return C(n) + a; }
+operator - :: (a: Cost, n: s64) -> Cost { return a - C(n); }
+operator - :: (n: s64, a: Cost) -> Cost { return C(n) - a; }
+operator * :: (a: Cost, n: s64) -> Cost { return a * C(n); }
+operator * :: (n: s64, a: Cost) -> Cost { return C(n) * a; }
+operator / :: (n: s64, a: Cost) -> Cost { return C(n) / a; }
+// unary minus (no such operator in LLVM; 0 - c)
+operator - :: (a: Cost) -> Cost { return COST_ZERO - a; }
+operator < :: (a: Cost, b: Cost) -> bool {
+    if a.invalid != b.invalid return !a.invalid;
+    return a.value < b.value;
+}
+operator == :: (a: Cost, b: Cost) -> bool { return a.invalid == b.invalid && a.value == b.value; }
+operator != :: (a: Cost, b: Cost) -> bool { return !(a == b); }
+operator > :: (a: Cost, b: Cost) -> bool { return b < a; }
+operator <= :: (a: Cost, b: Cost) -> bool { return !(b < a); }
+operator >= :: (a: Cost, b: Cost) -> bool { return !(a < b); }
+operator <  :: (a: Cost, n: s64) -> bool { return a < C(n); }
+operator >  :: (a: Cost, n: s64) -> bool { return a > C(n); }
+operator <= :: (a: Cost, n: s64) -> bool { return a <= C(n); }
+operator >= :: (a: Cost, n: s64) -> bool { return a >= C(n); }
+operator == :: (a: Cost, n: s64) -> bool { return a == C(n); }
+operator != :: (a: Cost, n: s64) -> bool { return a != C(n); }
+operator <  :: (n: s64, a: Cost) -> bool { return C(n) < a; }
+operator >  :: (n: s64, a: Cost) -> bool { return C(n) > a; }
+operator <= :: (n: s64, a: Cost) -> bool { return C(n) <= a; }
+operator >= :: (n: s64, a: Cost) -> bool { return C(n) >= a; }
+operator == :: (n: s64, a: Cost) -> bool { return C(n) == a; }
+operator != :: (n: s64, a: Cost) -> bool { return C(n) != a; }
+
+cost_add :: (a: Cost, b: Cost) -> Cost { return a + b; }
+cost_add :: (a: Cost, b: s64) -> Cost { return a + C(b); }
+cost_add :: (a: s64, b: Cost) -> Cost { return C(a) + b; }
+cost_add :: (a: s64, b: s64) -> Cost { return C(a) + C(b); }
+cost_mul :: (a: Cost, b: Cost) -> Cost { return a * b; }
+cost_mul :: (a: Cost, b: s64) -> Cost { return a * C(b); }
+cost_mul :: (a: s64, b: Cost) -> Cost { return C(a) * b; }
+cost_mul :: (a: s64, b: s64) -> Cost { return C(a) * C(b); }
+// std::max / std::min (operator<)
+cost_max :: (a: Cost, b: Cost) -> Cost { return ifx a < b then b else a; }
+cost_min :: (a: Cost, b: Cost) -> Cost { return ifx b < a then b else a; }
+max :: (a: Cost, b: Cost) -> Cost { return cost_max(a, b); }
+min :: (a: Cost, b: Cost) -> Cost { return cost_min(a, b); }
+// InstructionCost::print
+cost_to_string :: (c: Cost) -> string {
+    if c.invalid return "Invalid";
+    neg := c.value < 0;
+    a := ifx neg then cast,no_check(u64) (0 - c.value) else cast(u64) c.value;
+    if c.value == COST_S64_MIN a = 0x8000_0000_0000_0000;
+    whole := a / COST_GRANULARITY;
+    rem := ((a % COST_GRANULARITY) * 100) / COST_GRANULARITY;
+    while rem % 10 == 0 && rem rem /= 10;
+    sign := ifx neg then "-" else "";
+    if rem return tprint("%1%.%", sign, whole, rem);
+    return tprint("%1%", sign, whole);
+}
+// context.print_style.struct_printer: a Cost formatted with % prints like operator<<(raw_ostream, InstructionCost)
+cost_struct_printer :: (builder: *String_Builder, any: Any, data: *void) -> bool {
+    if any.type != type_info(Cost) return false;
+    append(builder, cost_to_string((cast(*Cost) any.value_pointer).*));
+    return true;
+}
 
 TCK_RECIP_THROUGHPUT :: 0;
 TCK_LATENCY :: 1;
@@ -35,9 +149,10 @@ TCK_CODE_SIZE :: 2;
 TCK_SIZE_AND_LATENCY :: 3;
 
 BAD_FCMP_PREDICATE :: 16;
-TCC_FREE : Cost : 0;
-TCC_BASIC : Cost : 1;
-TCC_EXPENSIVE : Cost : 4;
+// TTI::TargetCostConstants (plain ints, converted like InstructionCost(CostType) where a cost is wanted)
+TCC_FREE :: 0;
+TCC_BASIC :: 1;
+TCC_EXPENSIVE :: 4;
 
 // TTI::OperandValueInfo
 OK_ANY_VALUE :: 0; OK_UNIFORM_VALUE :: 1; OK_UNIFORM_CONSTANT_VALUE :: 2; OK_NON_UNIFORM_CONSTANT_VALUE :: 3;
@@ -382,8 +497,8 @@ tti_predictable_branch_threshold :: (t: *Tti) -> s64 {
     return 99;
 }
 tti_branch_mispredict_penalty :: (t: *Tti) -> Cost {
-    if t.kind == .X86 return 14;
-    return 0;
+    if t.kind == .X86 return C(14);
+    return COST_ZERO;
 }
 tti_is_profitable_to_hoist :: (t: *Tti, i: Value_Id) -> bool { return true; }   // X86TargetLowering doesn't override it
 tti_has_conditional_load_store_for_type :: (t: *Tti, ty: Type_Id, is_store: bool) -> bool {
@@ -664,12 +779,12 @@ tti_arith_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, o1 := OI_ANY, o
 }
 // TargetTransformInfoImplBase::getArithmeticInstrCost
 base_arith_cost :: (opc: Opcode, ty: Type_Id, kind: s64, args: [] Value_Id) -> Cost {
-    if opc == .FDIV || opc == .FREM || opc == .SDIV || opc == .SREM || opc == .UDIV || opc == .UREM return TCC_EXPENSIVE;
+    if opc == .FDIV || opc == .FREM || opc == .SDIV || opc == .SREM || opc == .UDIV || opc == .UREM return C(TCC_EXPENSIVE);
     if opc == .AND || opc == .OR {
-        for args if call_iid(it) != NOT_INTRINSIC && iid_name(call_iid(it)) == "llvm.experimental.widenable.condition" return TCC_FREE;
+        for args if call_iid(it) != NOT_INTRINSIC && iid_name(call_iid(it)) == "llvm.experimental.widenable.condition" return C(TCC_FREE);
     }
-    if kind == TCK_LATENCY && is_fp_type(scalar_type(ty)) return 3;
-    return 1;
+    if kind == TCK_LATENCY && is_fp_type(scalar_type(ty)) return C(3);
+    return C(1);
 }
 
 tti_cast_cost :: (t: *Tti, opc: Opcode, dst: Type_Id, src: Type_Id, cch: u8, kind: s64, i: Value_Id = NONE) -> Cost {
@@ -681,58 +796,58 @@ base_cast_cost :: (opc: Opcode, dst: Type_Id, src: Type_Id) -> Cost {
     if opc == {
         case .INTTOPTR;
             s := type_bits(scalar_type(src));
-            if dl_is_legal_integer(s) && s <= dl_type_size_bits(scalar_type(dst)) return 0;
+            if dl_is_legal_integer(s) && s <= dl_type_size_bits(scalar_type(dst)) return COST_ZERO;
         case .PTRTOADDR;
             d := type_bits(scalar_type(dst));
-            if dl_is_legal_integer(d) return 0;
+            if dl_is_legal_integer(d) return COST_ZERO;
         case .PTRTOINT;
             d := type_bits(scalar_type(dst));
-            if dl_is_legal_integer(d) && d >= dl_type_size_bits(scalar_type(src)) return 0;
+            if dl_is_legal_integer(d) && d >= dl_type_size_bits(scalar_type(src)) return COST_ZERO;
         case .BITCAST;
-            if dst == src || (type_kind(dst) == .PTR && type_kind(src) == .PTR) return 0;
+            if dst == src || (type_kind(dst) == .PTR && type_kind(src) == .PTR) return COST_ZERO;
         case .TRUNC;
-            if type_kind(dst) != .SVECTOR && dl_is_legal_integer(dl_type_size_bits(dst)) return 0;
+            if type_kind(dst) != .SVECTOR && dl_is_legal_integer(dl_type_size_bits(dst)) return COST_ZERO;
     }
-    return 1;
+    return C(1);
 }
 
 tti_cf_cost :: (t: *Tti, opc: Opcode, kind: s64, i: Value_Id = NONE) -> Cost {
     if t.kind == .X86 {
         // X86TTIImpl::getCFInstrCost
-        if kind != TCK_RECIP_THROUGHPUT return ifx opc == .PHI then TCC_FREE else TCC_BASIC;
-        return TCC_FREE;   // branches are assumed to be predicted
+        if kind != TCK_RECIP_THROUGHPUT return C(ifx opc == .PHI then TCC_FREE else TCC_BASIC);
+        return C(TCC_FREE);   // branches are assumed to be predicted
     }
-    if opc == .PHI && kind != TCK_RECIP_THROUGHPUT return 0;
-    return 1;
+    if opc == .PHI && kind != TCK_RECIP_THROUGHPUT return COST_ZERO;
+    return C(1);
 }
 
 tti_cmp_sel_cost :: (t: *Tti, opc: Opcode, val_ty: Type_Id, cond_ty: Type_Id, pred: u8, kind: s64, o1 := OI_ANY, o2 := OI_ANY, i: Value_Id = NONE) -> Cost {
     if t.kind == .X86 return x86_cmp_sel_cost(t, opc, val_ty, cond_ty, pred, kind, o1, o2, i);
-    return 1;
+    return C(1);
 }
 
 tti_memory_op_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, align: u64, addrspace: u32, kind: s64, opinfo := OI_ANY, i: Value_Id = NONE) -> Cost {
     if t.kind == .X86 return x86_memory_op_cost(t, opc, ty, align, addrspace, kind, opinfo, i);
-    return 1;
+    return C(1);
 }
 
 tti_insert_extract_value_cost :: (t: *Tti, opc: Opcode, kind: s64) -> Cost {
-    if opc == .INSERTVALUE && kind != TCK_RECIP_THROUGHPUT return TCC_BASIC;
-    return TCC_FREE;
+    if opc == .INSERTVALUE && kind != TCK_RECIP_THROUGHPUT return C(TCC_BASIC);
+    return C(TCC_FREE);
 }
 
 tti_vector_inst_cost :: (t: *Tti, i: Value_Id, ty: Type_Id, kind: s64, index: u32) -> Cost {
     if t.kind == .X86 return x86_vector_inst_cost(t, inst_op(i), ty, kind, index, i);
-    return 1;
+    return C(1);
 }
 
 tti_shuffle_cost :: (t: *Tti, sk: s64, dst: Type_Id, src: Type_Id, mask: [] s32, kind: s64, index: s64, sub_ty: Type_Id, args: [] Value_Id, cxt: Value_Id) -> Cost {
     if t.kind == .X86 return x86_shuffle_cost(t, sk, dst, src, mask, kind, index, sub_ty, args, cxt);
-    return 1;
+    return C(1);
 }
 tti_replication_shuffle_cost :: (t: *Tti, elt_ty: Type_Id, factor: s64, vf: s64, dem_dst: [] bool, kind: s64) -> Cost {
     if t.kind == .X86 return x86_replication_shuffle_cost(t, elt_ty, factor, vf, dem_dst, kind);
-    return 1;
+    return C(1);
 }
 
 FREE_INTRINSICS :: string.["llvm.allow.runtime.check", "llvm.allow.ubsan.check", "llvm.annotation", "llvm.assume",
@@ -758,14 +873,14 @@ tti_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
 }
 // TargetTransformInfoImplBase::getIntrinsicInstrCost
 base_intrinsic_cost :: (ica: *Ica) -> Cost {
-    if is_free_intrinsic(ica.id) return 0;
+    if is_free_intrinsic(ica.id) return COST_ZERO;
     if ica.id == IID_BSWAP {
         if !is_vector_type(ica.ret) {
             b := dl_type_size_bits(ica.ret);
             if (b & (b - 1)) != 0 return COST_INVALID;
         }
     }
-    return 1;
+    return C(1);
 }
 
 // TargetTransformInfoImplCRTPBase::getGEPCost
@@ -776,7 +891,7 @@ tti_gep_cost :: (t: *Tti, src_ty: Type_Id, ptr: Value_Id, idx: [] Value_Id, acce
     ptr_bits := cast(u32) dl_type_size_bits(vtype(ptr));
     offset := ap_zero(ptr_bits);
     scale: s64 = 0;
-    if idx.count == 0 return ifx base_gv == NONE then TCC_FREE else TCC_BASIC;
+    if idx.count == 0 return C(ifx base_gv == NONE then TCC_FREE else TCC_BASIC);
     cur := src_ty;     // gep_type_begin: the first index steps over the source element type
     target_ty: Type_Id = NONE;
     for v, k: idx {
@@ -800,13 +915,13 @@ tti_gep_cost :: (t: *Tti, src_ty: Type_Id, ptr: Value_Id, idx: [] Value_Id, acce
         } else {
             elt_ty := ifx k == 0 then src_ty else type_elem(cur);
             target_ty = elt_ty;
-            if type_kind(elt_ty) == .SVECTOR return TCC_BASIC;
+            if type_kind(elt_ty) == .SVECTOR return C(TCC_BASIC);
             esize := cast(s64) dl_type_alloc_size(elt_ty);
             if ci != NONE {
                 c := ap_sext_or_trunc(cf_ap(ci), ptr_bits);
                 offset = ap_add(offset, ap_mul(c, ap_from_s64(ptr_bits, esize)));
             } else {
-                if scale != 0 return TCC_BASIC;
+                if scale != 0 return C(TCC_BASIC);
                 scale = esize;
             }
         }
@@ -815,8 +930,8 @@ tti_gep_cost :: (t: *Tti, src_ty: Type_Id, ptr: Value_Id, idx: [] Value_Id, acce
     at := access_ty;
     if at == NONE at = target_ty;
     off := ap_sext_value(ap_sext_or_trunc(offset, 64));
-    if tti_is_legal_addressing_mode(t, at, base_gv, off, has_base_reg, scale, ptr_addrspace(vtype(ptr))) return TCC_FREE;
-    return TCC_BASIC;
+    if tti_is_legal_addressing_mode(t, at, base_gv, off, has_base_reg, scale, ptr_addrspace(vtype(ptr))) return C(TCC_FREE);
+    return C(TCC_BASIC);
 }
 ptr_addrspace :: (t: Type_Id) -> u32 { return cast(u32) ir.types[scalar_type(t)].a; }
 
@@ -862,10 +977,10 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
     if vkind(u) != .C_EXPR && is_call_base(u) && call_iid(u) == NOT_INTRINSIC {
         f := call_called_function(u);
         if f != NONE {
-            if !tti_is_lowered_to_call(f) return TCC_BASIC;
-            return TCC_BASIC * (cast(Cost) func_nparams(glob(f).value_type) + 1);
+            if !tti_is_lowered_to_call(f) return C(TCC_BASIC);
+            return TCC_BASIC * (C(cast(s64) func_nparams(glob(f).value_type)) + 1);
         }
-        return TCC_BASIC * (cast(Cost) call_num_args(u) + 1);
+        return TCC_BASIC * (C(cast(s64) call_num_args(u)) + 1);
     }
     ty := vtype(u);
     // a constant expression keeps its opcode / source element type in ir.cexpr, not ir.insts
@@ -881,10 +996,10 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
         case .PHI; #through;
         case .SWITCH;
             return tti_cf_cost(t, opc, kind, u);
-        case .FREEZE; return TCC_FREE;
+        case .FREEZE; return C(TCC_FREE);
         case .EXTRACTVALUE; #through;
         case .INSERTVALUE; return tti_insert_extract_value_cost(t, opc, kind);
-        case .ALLOCA; if is_static_alloca(u) return TCC_FREE;
+        case .ALLOCA; if is_static_alloca(u) return C(TCC_FREE);
         case .GEP;
             access: Type_Id = NONE;
             // GEP->hasOneUser(): all uses by the same user
@@ -948,7 +1063,7 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
         case .SHUFFLEVECTOR;
             return tti_shuffle_instruction_cost(t, u, uops, kind);
     }
-    return TCC_BASIC;
+    return C(TCC_BASIC);
 }
 
 // the ShuffleVector case of getInstructionCost
@@ -962,14 +1077,14 @@ tti_shuffle_instruction_cost :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: 
     ops := Value_Id.[uops[0], uops[1]];
     all_undef := true;
     for mask if it >= 0 { all_undef = false; break; }
-    if all_undef return TCC_FREE;
+    if all_undef return C(TCC_FREE);
     if mask.count != n {
         increases := mask.count > n;
         if increases {
             // isIdentityWithPadding: isIdentityMaskImpl over the whole mask, then only undef padding
             ok := svm_is_identity_no_checks(mask, n);
             if ok for k: n..mask.count-1 if mask[k] != -1 { ok = false; break; }
-            if ok return TCC_FREE;
+            if ok return C(TCC_FREE);
         }
         is_ext, sub_index := svm_is_extract_subvector(mask, n);
         if is_ext return tti_shuffle_cost(t, SK_EXTRACT_SUBVECTOR, vec_ty, src_ty, mask, kind, sub_index, vec_ty, ops, u);
@@ -994,7 +1109,7 @@ tti_shuffle_instruction_cost :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: 
         for * em it.* = cast(s32) it_index;
         return cost_add(sc, tti_shuffle_cost(t, SK_EXTRACT_SUBVECTOR, vec_ty, src_ty, em, kind, 0, vec_ty, .[], u));
     }
-    if svm_is_identity(mask, n) return TCC_FREE;
+    if svm_is_identity(mask, n) return C(TCC_FREE);
     if svm_is_reverse(mask, n) return tti_shuffle_cost(t, SK_REVERSE, vec_ty, src_ty, mask, kind, 0, NONE, ops, u);
     if svm_is_transpose(mask, n) return tti_shuffle_cost(t, SK_TRANSPOSE, vec_ty, src_ty, mask, kind, 0, NONE, ops, u);
     if svm_is_zero_elt_splat(mask, n) return tti_shuffle_cost(t, SK_BROADCAST, vec_ty, src_ty, mask, kind, 0, NONE, ops, u);

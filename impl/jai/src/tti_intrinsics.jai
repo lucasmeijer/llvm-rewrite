@@ -54,9 +54,9 @@ to_scalarized_ty :: (t: Type_Id) -> Type_Id {
 // BasicTTIImplBase::getIntrinsicInstrCost
 bt_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
     st := *t.xl;
-    if base_intrinsic_cost(ica) == 0 return 0;
+    if base_intrinsic_cost(ica) == 0 return COST_ZERO;
     n := iid_name(ica.id);
-    if begins_with(n, "llvm.x86.") return TCC_BASIC;   // Intrinsic::isTargetIntrinsic
+    if begins_with(n, "llvm.x86.") return C(TCC_BASIC);   // Intrinsic::isTargetIntrinsic
     vi: *Vp_Info = null;   // VPIntrinsic::isVPIntrinsic
     for * VP_INFOS if it.name == n { vi = it; break; }
     if vi {
@@ -156,13 +156,13 @@ bt_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
             }
         case "llvm.cttz";
             // isCheapToSpeculateCttz (X86): BMI, or a CMOV-able scalar
-            if !ret_vector && x86_is_cheap_to_speculate_cttz(st, ret) return TCC_BASIC;
+            if !ret_vector && x86_is_cheap_to_speculate_cttz(st, ret) return C(TCC_BASIC);
         case "llvm.ctlz";
-            if !ret_vector && x86_is_cheap_to_speculate_ctlz(st) return TCC_BASIC;
-        case "llvm.memcpy"; return TCC_EXPENSIVE;   // getMemcpyCost (TargetTransformInfoImplBase)
+            if !ret_vector && x86_is_cheap_to_speculate_ctlz(st) return C(TCC_BASIC);
+        case "llvm.memcpy"; return C(TCC_EXPENSIVE);   // getMemcpyCost (TargetTransformInfoImplBase)
         case "llvm.stepvector";
             if type_kind(ret) == .SVECTOR return base_intrinsic_cost(ica);
-            return TCC_BASIC;
+            return C(TCC_BASIC);
         case "llvm.vector.extract";
             if type_kind(ret) == .SVECTOR return base_intrinsic_cost(ica);
             idx := cast(s64) ap_zext_value(cf_ap(args[1]));
@@ -185,11 +185,11 @@ bt_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         case "llvm.vector.reduce.fmin"; #through; case "llvm.vector.reduce.fmaximum"; #through;
         case "llvm.vector.reduce.fminimum"; #through; case "llvm.vector.reduce.umax"; #through;
         case "llvm.vector.reduce.umin";
-            a := ica_types(ica.id, ret, .[vtype(args[0])], ica.fmf, i, 1);
+            a := ica_types(ica.id, ret, .[vtype(args[0])], ica.fmf, i, C(1));
             return bt_type_based_intrinsic_cost(t, *a, kind);
         case "llvm.vector.reduce.fadd"; #through;
         case "llvm.vector.reduce.fmul";
-            a := ica_types(ica.id, ret, .[vtype(args[0]), vtype(args[1])], ica.fmf, i, 1);
+            a := ica_types(ica.id, ret, .[vtype(args[0]), vtype(args[1])], ica.fmf, i, C(1));
             return bt_type_based_intrinsic_cost(t, *a, kind);
         case "llvm.fshl"; #through;
         case "llvm.fshr";
@@ -255,7 +255,7 @@ bt_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         c = cost_add(c, x86_arith_cost(t, .SUB, nvt, kind, OI_ANY, OI_ANY));
         c = cost_add(c, x86_cast_cost(t, .SEXT, nvt, vtype(args[0]), CCH_NONE, kind));
         c = cost_add(c, x86_arith_cost(t, .AND, nvt, kind, OI_ANY, OI_ANY));
-        ra := ica_types(IID_VECTOR_REDUCE_UMAX, net, .[nvt], ica.fmf, i, 1);
+        ra := ica_types(IID_VECTOR_REDUCE_UMAX, net, .[nvt], ica.fmf, i, C(1));
         c = cost_add(c, bt_type_based_intrinsic_cost(t, *ra, kind));
         return cost_add(c, x86_arith_cost(t, .SUB, net, kind, OI_ANY, OI_ANY));
     }
@@ -268,7 +268,7 @@ bt_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
     if begins_with(n, "llvm.loop.dependence") x86_np(tprint("getIntrinsicInstrCost of %", n));
     scal := COST_INVALID;
     if ret_vector && type_kind(contained_types(ret)[0]) != .SVECTOR {
-        scal = 0;
+        scal = COST_ZERO;
         if type_kind(ret) != .VOID for contained_types(ret) scal = cost_add(scal, bt_scalarization_overhead(t, it, true, false, kind));
         // getOperandsScalarizationOverhead(filterConstantAndDuplicatedOperands(Args, Tys))
         seen: [..] Value_Id; seen.allocator = temp;
@@ -307,7 +307,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         vi := ifx n == "llvm.vector.reduce.fadd" || n == "llvm.vector.reduce.fmul" then 1 else 0;
         if is_vector_type(tys[vi]) vec_op = tys[vi];
     }
-    single_call: Cost = ifx kind == TCK_CODE_SIZE then cast(Cost) 1 else 10;
+    single_call: Cost = ifx kind == TCK_CODE_SIZE then C(1) else C(10);
     isd: u32 = 0;
     any_scalable :: (ret: Type_Id, tys: [] Type_Id) -> bool {
         if type_kind(ret) == .SVECTOR return true;
@@ -361,7 +361,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         case "llvm.fmuladd"; isd = ISD_FMA;
         case "llvm.experimental.constrained.fmuladd"; isd = ISD_STRICT_FMA;
         case "llvm.lifetime.start"; #through; case "llvm.lifetime.end"; #through; case "llvm.sideeffect"; #through;
-        case "llvm.pseudoprobe"; #through; case "llvm.arithmetic.fence"; return 0;
+        case "llvm.pseudoprobe"; #through; case "llvm.arithmetic.fence"; return COST_ZERO;
         case "llvm.masked.store";
             m: Mica; m.id = ica.id; m.data_ty = tys[0]; m.align = dl_abi_align(tys[0]);
             return x86_mem_intrinsic_cost(t, *m, kind);
@@ -394,7 +394,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
             c = cost_add(c, x86_memory_op_cost(t, .LOAD, elt, al, 0, kind));
             c = cost_add(c, x86_arith_cost(t, .ADD, elt, kind, OI_ANY, OI_ANY));
             c = cost_add(c, x86_memory_op_cost(t, .STORE, elt, al, 0, kind));
-            return cost_mul(c, cast(Cost) type_count(ptrs));
+            return cost_mul(c, C(cast(s64) type_count(ptrs)));
         case "llvm.experimental.vector.match"; #through;
         case "llvm.experimental.vector.histogram.uadd.sat"; #through;
         case "llvm.experimental.vector.histogram.umax"; #through; case "llvm.experimental.vector.histogram.umin";
@@ -409,7 +409,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
             return cost_add(c, x86_cmp_sel_cost(t, .ICMP, exp_ret, ret, ICMP_ULT, kind));
         case "llvm.vector.reverse";
             return x86_shuffle_cost(t, SK_REVERSE, ret, tys[0], .[], kind, 0, ret, .[], NONE);
-        case "llvm.experimental.memset.pattern"; return TCC_BASIC * 4;
+        case "llvm.experimental.memset.pattern"; return C(TCC_BASIC * 4);
         case "llvm.abs"; isd = ISD_ABS;
         case "llvm.fshl"; isd = ISD_FSHL;
         case "llvm.fshr"; isd = ISD_FSHR;
@@ -435,7 +435,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
             rc, _ := bt_type_legalization_cost(st, ret);
             if !cost_valid(sc) || !cost_valid(rc) return COST_INVALID;
             isd = ifx n == "llvm.fptosi.sat" then ISD_FP_TO_SINT_SAT else ISD_FP_TO_UINT_SAT;
-        case "llvm.ctpop"; isd = ISD_CTPOP; single_call = TCC_EXPENSIVE;
+        case "llvm.ctpop"; isd = ISD_CTPOP; single_call = C(TCC_EXPENSIVE);
         case "llvm.ctlz"; isd = ISD_CTLZ;
         case "llvm.cttz"; isd = ISD_CTTZ;
         case "llvm.bswap"; isd = ISD_BSWAP;
@@ -462,7 +462,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         case;
             // default: assume the intrinsic is scalarized
             if any_scalable(ret, tys) return COST_INVALID;
-            scal: Cost = ifx skip_scal then scal_passed else 0;
+            scal: Cost = ifx skip_scal then scal_passed else COST_ZERO;
             calls: s64 = 1;
             sret := ret;
             if is_vector_type(ret) {
@@ -480,7 +480,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
                 }
                 stys[it_index] = x;
             }
-            if calls == 1 return 1;
+            if calls == 1 return C(1);
             sa := ica_types(ica.id, sret, stys, fmf);
             return cost_add(cost_mul(calls, x86_intrinsic_cost(t, *sa, kind)), scal);
     }
@@ -610,7 +610,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
                 return cost_add(cost_add(cost_mul(16, mul_c), cost_mul(12, and_c)), cost_add(cost_mul(12, xor_c), cost_mul(3, or_c)));
             per_mul := cost_add(cost_add(and_c, mul_c), xor_c);
             per_bt := cost_add(cost_add(and_c, x86_cmp_sel_cost(t, .SELECT, ret, ret, BAD_ICMP_PREDICATE, kind)), x86_cmp_sel_cost(t, .ICMP, ret, ret, ICMP_NE, kind));
-            return cost_mul(cast(Cost) bw, min(per_mul, per_bt));
+            return cost_mul(C(cast(s64) bw), min(per_mul, per_bt));
     }
     if is_vectorized_ty(ret) {
         rvs := contained_types(ret);
@@ -618,7 +618,7 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
         for tys if type_kind(it) == .SVECTOR return COST_INVALID;
         scal := scal_passed;
         if !skip_scal {
-            scal = 0;
+            scal = COST_ZERO;
             for rvs scal = cost_add(scal, bt_scalarization_overhead(t, it, true, false, kind));
         }
         calls := cast(s64) type_count(rvs[0]);
@@ -639,12 +639,12 @@ bt_type_based_intrinsic_cost :: (t: *Tti, ica: *Ica, kind: s64) -> Cost {
 
 // XCost_Entry rows of a CostTblEntry table keep their single cost in c[0]
 xt1 :: (tbl: [] XCost_Entry, isd: u32, m: u32) -> (bool, Cost) {
-    for tbl if it.isd == isd && it.dst == m return true, it.c[0];
-    return false, 0;
+    for tbl if it.isd == isd && it.dst == m return true, C(it.c[0]);
+    return false, COST_ZERO;
 }
 xtk :: (tbl: [] XCost_Entry, isd: u32, m: u32, kind: s64) -> (bool, Cost) {
-    for tbl if it.isd == isd && it.dst == m { if it.c[kind] < 0 return false, 0; return true, it.c[kind]; }
-    return false, 0;
+    for tbl if it.isd == isd && it.dst == m { if it.c[kind] < 0 return false, C(0); return true, C(it.c[kind]); }
+    return false, COST_ZERO;
 }
 is_pow2_s64 :: (x: s64) -> bool { return x > 0 && (x & (x - 1)) == 0; }
 log2_s64 :: (x: s64) -> s64 { r := 0; v := x; while v > 1 { r += 1; v >>= 1; } return r; }
@@ -660,7 +660,7 @@ bt_tree_reduction_cost :: (t: *Tti, opc: Opcode, ty_in: Type_Id, kind: s64) -> C
         return cost_add(x86_cast_cost(t, .BITCAST, vt, ty, CCH_NONE, kind), x86_cmp_sel_cost(t, .ICMP, vt, type_int(1), BAD_ICMP_PREDICATE, kind));
     }
     levels := log2_s64(ne);
-    arith: Cost = 0; shuf: Cost = 0;
+    arith: Cost = COST_ZERO; shuf: Cost = COST_ZERO;
     _, ltm := bt_type_legalization_cost(*t.xl, ty);
     long := 0;
     mlen := ifx mvt_is_vec(ltm) then cast(s64) mvt_n(ltm) else 1;
@@ -713,7 +713,7 @@ x86_arithmetic_reduction_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, has_fmf: bo
         return cost_add(x86_cast_cost(t, .ZEXT, wide, ty, CCH_NONE, kind), x86_arithmetic_reduction_cost(t, opc, wide, has_fmf, fmf, kind));
     }
     split := ltc != 1 && mvt_is_vec(mty) && cast(s64) mvt_n(mty) < nelts;
-    arith: Cost = 0;
+    arith: Cost = COST_ZERO;
     if split arith = cost_mul(x86_arith_cost(t, opc, xvec(elt, mvt_n(mty)), kind, OI_ANY, OI_ANY), ltc - 1);
     if st_useSLMArithCosts(st) { ok, c := xt1(XT_getArithmeticReductionCost_SLMCostTbl, isd, mty); if ok return cost_add(arith, c); }
     if st_hasAVX(st) { ok, c := xt1(XT_getArithmeticReductionCost_AVX1CostTbl, isd, mty); if ok return cost_add(arith, c); }
@@ -733,7 +733,7 @@ x86_arithmetic_reduction_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, has_fmf: bo
     ne := nelts;
     ssize := cast(s64) ic_primitive_size_bits(elt);
     if !is_pow2_s64(ne) || ssize != cast(s64) mvt_scalar_bits(mty) return bt_arithmetic_reduction_cost(t, opc, ty, has_fmf, fmf, kind);
-    red: Cost = 0;
+    red: Cost = COST_ZERO;
     cur := ty;
     if split {
         cur = xvec(elt, mvt_n(mty));
@@ -746,7 +746,7 @@ x86_arithmetic_reduction_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, has_fmf: bo
 
 // the halving loop shared by getArithmeticReductionCost and getMinMaxReductionCost (`id` != NOT_INTRINSIC: min/max)
 x86_reduction_levels :: (t: *Tti, opc: Opcode, id: Intrinsic_Id, val_ty: Type_Id, elt: Type_Id, ne_in: s64, ssize: s64, kind: s64, fmf: u32, cur: *Type_Id) -> Cost {
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     ne := ne_in;
     // ValVTy->isFloatingPointTy() is false for a vector type, so the integer shuffle types are always used
     while ne > 1 {
@@ -787,7 +787,7 @@ bt_min_max_reduction_cost :: (t: *Tti, id: Intrinsic_Id, ty_in: Type_Id, fmf: u3
     elt := type_elem(ty);
     ne := xvec_n(ty);
     levels := log2_s64(ne);
-    mm: Cost = 0; shuf: Cost = 0;
+    mm: Cost = COST_ZERO; shuf: Cost = COST_ZERO;
     _, ltm := bt_type_legalization_cost(*t.xl, ty);
     long := 0;
     mlen := ifx mvt_is_vec(ltm) then cast(s64) mvt_n(ltm) else 1;
@@ -829,7 +829,7 @@ x86_min_max_reduction_cost :: (t: *Tti, id: Intrinsic_Id, ty: Type_Id, fmf: u32,
     elt := type_elem(ty);
     ne := xvec_n(ty);
     cur := ty;
-    mm: Cost = 0;
+    mm: Cost = COST_ZERO;
     if ltc != 1 && mvt_is_vec(mty) && cast(s64) mvt_n(mty) < ne {
         cur = xvec(elt, mvt_n(mty));
         mm = cost_mul(x86_min_max_cost(t, id, cur, kind, fmf), ltc - 1);
@@ -847,9 +847,9 @@ x86_min_max_reduction_cost :: (t: *Tti, id: Intrinsic_Id, ty: Type_Id, fmf: u32,
 // (RuntimeLibcallsInfo: amd_vrs{4,8,16}_sincosf, amd_vrd{2,4,8}_sincos; none of them takes a mask).
 bt_multiple_result_intrinsic_vector_lib_call_cost :: (t: *Tti, ica: *Ica, kind: s64, call_ret_element: s64) -> (bool, Cost) {
     ret := ica.ret;
-    if type_kind(ret) != .STRUCT || !is_vectorized_ty(ret) return false, 0;
+    if type_kind(ret) != .STRUCT || !is_vectorized_ty(ret) return false, COST_ZERO;
     ty := contained_types(ret)[0];
-    if type_kind(ty) != .VECTOR return false, 0;
+    if type_kind(ty) != .VECTOR return false, COST_ZERO;
     n := iid_name(ica.id);
     elt := type_elem(ty); cnt := type_count(ty);
     available := false;
@@ -857,7 +857,7 @@ bt_multiple_result_intrinsic_vector_lib_call_cost :: (t: *Tti, ica: *Ica, kind: 
         if type_kind(elt) == .FLOAT && (cnt == 4 || cnt == 8 || cnt == 16) available = true;
         if type_kind(elt) == .DOUBLE && (cnt == 2 || cnt == 4 || cnt == 8) available = true;
     }
-    if !available return false, 0;
+    if !available return false, COST_ZERO;
     c := tti_call_instr_cost(t);
     for vt, idx: contained_types(ret) {
         if idx == call_ret_element continue;

@@ -271,7 +271,7 @@ ior_find_corresponding_block_in :: (o: *Ior, rid: u32, other: u32, bb: Value_Id)
 ior_get_benefit :: (o: *Ior, rid: u32) -> Cost {
     s := o.sim;
     t := tti_get(block_fn(o.regions[rid].start_bb));
-    benefit: Cost = 0;
+    benefit: Cost = COST_ZERO;
     for d: irsim_cand_rows(s, o.regions[rid].cand) {
         i := s.data[d].inst;
         op := inst_op(i);
@@ -1191,7 +1191,7 @@ irsim_function :: (s: *Irsim, c: u32) -> Value_Id { return block_fn(irsim_start_
 
 // findBenefitFromAllRegions
 ior_find_benefit_from_all_regions :: (o: *Ior, gid: u32) -> Cost {
-    b: Cost = 0;
+    b: Cost = C(0);
     for rid: o.groups[gid].regions b = cost_add(b, ior_get_benefit(o, rid));
     return b;
 }
@@ -1214,7 +1214,7 @@ ior_find_output_value_in_region :: (o: *Ior, rid: u32, canon_in: u32) -> Value_I
 }
 // findCostOutputReloads
 ior_find_cost_output_reloads :: (o: *Ior, gid: u32) -> Cost {
-    c: Cost = 0;
+    c: Cost = C(0);
     for rid: o.groups[gid].regions {
         t := tti_get(block_fn(o.regions[rid].start_bb));
         for canon: o.regions[rid].gvn_stores {
@@ -1228,7 +1228,7 @@ ior_find_cost_output_reloads :: (o: *Ior, gid: u32) -> Cost {
 ior_find_cost_for_output_blocks :: (o: *Ior, gid: u32, t: *Tti) -> Cost {
     s := o.sim;
     g := *o.groups[gid];
-    cost: Cost = 0;
+    cost: Cost = C(0);
     num_output_branches: u32 = 0;
     first := g.regions[0];
     c := o.regions[first].cand;
@@ -1441,8 +1441,8 @@ ior_do_outline :: (o: *Ior) -> u32 {
         g.regions.count = 0;
         for outlined_regions array_add(*g.regions, it);
         if o.cost_model {
-            g.benefit = 0;
-            g.cost = 0;
+            g.benefit = COST_ZERO;
+            g.cost = COST_ZERO;
             ior_find_cost_benefit(o, gid);
             if ior_cost_ge(g.cost, g.benefit) continue;
         }

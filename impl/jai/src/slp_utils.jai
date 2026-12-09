@@ -253,7 +253,7 @@ tti_number_of_parts :: (t: *Tti, ty: Type_Id) -> u64 {
                 (is_fp_type(elt) && mvt_is_fp(m) && cast(u32) dl_type_size_bits(elt) == mvt_scalar_bits(m));
         if same return divide_ceil(type_count(ty), cast(u64) mvt_n(m));
     }
-    return cast(u64) c;
+    return cast(u64) cost_value(c);
 }
 // getFullVectorNumberOfElements
 slp_full_vector_number_of_elements :: (t: *Tti, ty: Type_Id, sz: u64) -> u64 {

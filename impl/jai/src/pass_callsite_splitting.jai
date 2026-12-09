@@ -72,7 +72,7 @@ css_can_split_call_site :: (cb: Value_Id, tti: *Tti) -> bool {
     block_predecessors(bb, *preds);
     if preds.count != 2 || inst_op(block_terminator(preds[0])) == .INDIRECTBR || inst_op(block_terminator(preds[1])) == .INDIRECTBR return false;
     if !block_can_split_predecessors(bb) || block_is_eh_pad(bb) return false;
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     x := block_first(bb);
     while x != cb {
         cost = cost_add(cost, tti_instruction_cost(tti, x, TCK_CODE_SIZE));

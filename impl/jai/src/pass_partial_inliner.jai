@@ -336,10 +336,11 @@ pi_compute_outlining_cold_regions_info :: (f: Value_Id, psi: *Psi) -> (bool, [..
     }
     bb_profile_count :: (bfi: *Bfi, b: Value_Id) -> u64 { ok, c := bfi_block_profile_count(bfi, b); return ifx ok then c else 0; }
     t := tti_get(f);
-    overall: Cost = 0;
+    overall: Cost = COST_ZERO;
     for b: fn_blocks(f) overall = cost_add(overall, pi_compute_bb_inline_cost(b, t));
     // InstructionCost::map(Cost * MinRegionSizeRatio): float arithmetic, truncated back
-    min_outline_region_cost: Cost = cast(Cost) (cast(float32) overall * pi_cl.min_region_size_ratio);
+    // (F receives the raw fixed-point value: the threshold is 4x the ratio of the printed cost)
+    min_outline_region_cost: Cost = ifx cost_valid(overall) then C(cast(s64) (cast(float32) cost_raw_for_map(overall) * pi_cl.min_region_size_ratio)) else COST_INVALID;
     min_branch_prob := bp_make(cast(u64) cast(s32) (pi_cl.cold_branch_ratio * cast(float32) pi_cl.min_block_execution), cast(u64) pi_cl.min_block_execution);
     found := false;
     dfs: [..] Value_Id; dfs.allocator = temp;
@@ -366,7 +367,7 @@ pi_compute_outlining_cold_regions_info :: (f: Value_Id, psi: *Psi) -> (bool, [..
             if preds.count != 1 continue;   // hasNPredecessors(1)
             exit := is_single_exit(dom);
             if exit == NONE continue;
-            region_cost: Cost = 0;
+            region_cost: Cost = COST_ZERO;
             for b: dom region_cost = cost_add(region_cost, pi_compute_bb_inline_cost(b, tti_get(block_fn(b))));
             if !pi_cl.skip_cost_analysis && region_cost < min_outline_region_cost {
                 if remarks_analysis_enabled("partial-inlining") {
@@ -405,7 +406,7 @@ pi_do_multi_region_function_outlining :: (c: *Pi_Cloner) -> bool {
     outputs: Value_Set; vset_init(*outputs);
     sinks: Value_Set; vset_init(*sinks);
     for r: c.regions {
-        cost: Cost = 0;
+        cost: Cost = COST_ZERO;
         for b: r.region cost = cost_add(cost, pi_compute_bb_inline_cost(b, tti_get(block_fn(b))));
         ce := ce_new(r.region, dt, c.bfi, c.bpi, cached_assumption_cache(block_fn(r.entry)), false, false, "", false);
         // the sets are shared by all regions (declared outside the loop)
@@ -474,7 +475,7 @@ pi_normalize_return_block :: (c: *Pi_Cloner) {
 
 // computeBBInlineCost
 pi_compute_bb_inline_cost :: (bb: Value_Id, t: *Tti) -> Cost {
-    cost: Cost = 0;
+    cost: Cost = C(0);
     instr_cost := ic_opts.instr_cost;
     for i: block_insts(bb) {
         o := inst_op(i);
@@ -543,8 +544,8 @@ pi_extract_failed :: (b: Value_Id) {
 }
 // computeOutliningCosts: (OutliningFuncCallCost, OutliningRuntimeOverhead)
 pi_compute_outlining_costs :: (c: *Pi_Cloner) -> (Cost, Cost) {
-    call_cost: Cost = 0;
-    fn_cost: Cost = 0;
+    call_cost: Cost = C(0);
+    fn_cost: Cost = COST_ZERO;
     for pair: c.outlined {
         t := tti_get(pair[0]);
         call_cost = cost_add(call_cost, pi_compute_bb_inline_cost(pair[1], t));
@@ -628,7 +629,7 @@ pi_try_partial_inline :: (c: *Pi_Cloner, psi: *Psi) -> bool {
     size_cost, non_weighted_rcost := pi_compute_outlining_costs(c);
     // multi-region: BranchProbability(0, 1) (the outlined calls are assumed never executed)
     rel: u32 = ifx c.multi then cast(u32) 0 else pi_outlining_call_bb_relative_freq(c);
-    weighted_rcost := bp_scale(rel, cast,no_check(u64) non_weighted_rcost);
+    weighted_rcost := bp_scale(rel, cast,no_check(u64) cost_value(non_weighted_rcost));
     if pi_debug { print("PI: size_cost=% rcost=% rel=% weighted=% region=%\n", size_cost, non_weighted_rcost, rel, weighted_rcost, c.outlined_region_cost); print("%", print_module_fresh()); }
     if !pi_cl.skip_cost_analysis && c.outlined_region_cost < size_cost {
         if remarks_analysis_enabled("partial-inlining") {

@@ -545,33 +545,21 @@ dfa_is_legal_and_profitable :: (tr: *Dfa_Transform) -> bool {
         return false;
     }
     _, jt_size := tti_estimated_number_of_case_clusters(tr.d.tti, sw);
-    // InstructionCost is fixed point with CostGranularity 4 (quarters): InstructionCost / unsigned keeps the
-    // fraction, and the comparison with the integer threshold is in quarters too
-    cost_q: s64;
+    dup_cost: Cost;
     if jt_size == 0 {
         ns := num_successors(sw);
         cond_branches := cast(s64) (64 - count_leading_zeroes_u64(cast(u64) ns - 1));   // APInt(32, N).ceilLogBase2()
-        cost_q = (m.num_insts * 4) / cond_branches;
+        dup_cost = m.num_insts / cond_branches;
     } else {
-        cost_q = (m.num_insts * 4) / cast(s64) jt_size;
+        dup_cost = m.num_insts / cast(s64) jt_size;
     }
-    if cost_q > dfa_opts.cost_threshold * 4 {
-        dfa_remark(.MISSED, "NotProfitable", sw, .[S("Duplication cost exceeds the cost threshold (cost="), NV("Cost", cost_quarters_to_string(cost_q)),
+    if dup_cost > dfa_opts.cost_threshold {
+        dfa_remark(.MISSED, "NotProfitable", sw, .[S("Duplication cost exceeds the cost threshold (cost="), NV("Cost", cost_to_string(dup_cost)),
                                                     S(", threshold="), NV("Threshold", tprint("%", dfa_opts.cost_threshold)), S(").")]);
         return false;
     }
     dfa_remark(.PASSED, "JumpThreaded", sw, "Switch statement jump-threaded.");
     return true;
-}
-// InstructionCost::print of a value in quarters: "26.5", "3.25", "-1.75"
-cost_quarters_to_string :: (q: s64) -> string {
-    a := ifx q < 0 then -q else q;
-    whole := a / 4;
-    hundreds := ((a % 4) * 100) / 4;
-    while hundreds % 10 == 0 && hundreds != 0 hundreds /= 10;
-    sign := ifx q < 0 then "-" else "";
-    if hundreds return tprint("%1%.%", sign, whole, hundreds);
-    return tprint("%1%", sign, whole);
 }
 dfa_remark :: (kind: Remark_Kind, name: string, sw: Value_Id, msg: string) { dfa_remark(kind, name, sw, .[S(msg)]); }
 dfa_remark :: (kind: Remark_Kind, name: string, sw: Value_Id, parts: [] Rem_Part) {

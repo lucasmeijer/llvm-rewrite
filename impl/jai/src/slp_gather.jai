@@ -578,11 +578,11 @@ slp_is_gather_shuffled_single_register_entry :: (te: Te_Id, vl: [] Value_Id, mas
         vec_ty := slp_widened_type(sty, cast(u64) new_vf);
         mask_vec_ty := slp_widened_type(sty, cast(u64) sub.count);
         get_shuffle_cost :: (m: [] s32, ents: [] Te_Id, vec_ty: Type_Id) -> Cost {
-            if ents.count == 1 && slp.entries[ents[0]].interleave_factor > 0 && svm_is_deinterleave_mask_of_factor(m, slp.entries[ents[0]].interleave_factor) return TCC_FREE;
+            if ents.count == 1 && slp.entries[ents[0]].interleave_factor > 0 && svm_is_deinterleave_mask_of_factor(m, slp.entries[ents[0]].interleave_factor) return C(TCC_FREE);
             return slp_shuffle_cost(ifx ents.count > 1 then SK_PERMUTE_TWO_SRC else SK_PERMUTE_SINGLE_SRC, vec_ty, m, TCK_RECIP_THROUGHPUT);
         }
         shuffle_cost := get_shuffle_cost(sub, entries.*, vec_ty);
-        first_cost: Cost = 0;
+        first_cost: Cost = COST_ZERO;
         first_mask := mask_copy(sub);
         if entries.count == 1 || !te_is_gather(entries.*[0]) {
             first_cost = shuffle_cost;
@@ -596,7 +596,7 @@ slp_is_gather_shuffled_single_register_entry :: (te: Te_Id, vl: [] Value_Id, mas
             if !ident first_cost = get_shuffle_cost(first_mask, .[entries.*[0]], vec_ty);
             first_cost = cost_add(first_cost, slp_get_scalarization_overhead(sty, mask_vec_ty, dem, true, false, TCK_RECIP_THROUGHPUT));
         }
-        second_cost: Cost = 0;
+        second_cost: Cost = COST_ZERO;
         second_mask := mask_copy(sub);
         if entries.count == 1 || !te_is_gather(entries.*[1]) {
             second_cost = shuffle_cost;

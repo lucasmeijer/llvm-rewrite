@@ -99,7 +99,7 @@ svm_is_replication_vf :: (mask: [] s32, vf: s64) -> (bool, s64) {
 // ---------------------------------------------------------------- getVectorInstrCost
 
 // BasicTTIImplBase::getVectorInstrCost = getRegUsageForType(Val->getScalarType())
-bt_vector_instr_cost :: (t: *Tti, ty: Type_Id) -> Cost { return x86_reg_usage_for_type(*t.xl, scalar_type(ty)); }
+bt_vector_instr_cost :: (t: *Tti, ty: Type_Id) -> Cost { return C(x86_reg_usage_for_type(*t.xl, scalar_type(ty))); }
 
 // getVectorInstrCost(const Instruction &I, Val, CostKind, Index): Op0/Op1 from an insertelement
 x86_vector_inst_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, index: u32, i: Value_Id) -> Cost {
@@ -113,7 +113,7 @@ x86_vector_instr_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, index_in
     st := *t.xl;
     if type_kind(ty) == .SVECTOR return COST_INVALID;
     sty := scalar_type(ty);
-    move_cost: Cost = 0;
+    move_cost: Cost = COST_ZERO;
     index := index_in;
     is_ee := opc == .EXTRACTELEMENT; is_ie := opc == .INSERTELEMENT;
     if index == U32_NONE && (is_ee || is_ie) {
@@ -123,9 +123,9 @@ x86_vector_instr_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, index_in
                         x86_memory_op_cost(t, .LOAD, ty, va, 0, kind));
     }
     if index != U32_NONE && (is_ee || is_ie) {
-        if is_ee && dl_type_size_bits(sty) == 1 && xvec_n(ty) > 1 && is_int_type(sty) return 1;
+        if is_ee && dl_type_size_bits(sty) == 1 && xvec_n(ty) > 1 && is_int_type(sty) return C(1);
         ltc, ltm := bt_type_legalization_cost(st, ty);
-        if !mvt_is_vec(ltm) return TCC_FREE;
+        if !mvt_is_vec(ltm) return C(TCC_FREE);
         size_bits := mvt_bits(ltm);
         nelts := mvt_n(ltm);
         sub_n := nelts;
@@ -159,14 +159,14 @@ x86_vector_instr_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, index_in
             for XT_getVectorInstrCost_SLMCostTbl if it.isd == isd && it.dst == ms return cost_add(it.c[0], move_cost);
         }
         if cheap(st, ms, index, is_ie) return 1 + move_cost;
-        shuffle: Cost = 1;
+        shuffle: Cost = C(1);
         if is_ie {
             sub_ty := ty;
             vt := x86_evt(st, ty);
             if !evt_is_simple(evt_elt(vt)) || evt_elt(vt).m != ms || evt_bits(vt) >= 128 sub_ty = xvec(sty, sub_n);
             shuffle = x86_shuffle_cost(t, SK_PERMUTE_TWO_SRC, sub_ty, sub_ty, .[], kind, 0, sub_ty, .[], NONE);
         }
-        int_or_fp: Cost = ifx is_fp_type(sty) then 0 else 1;
+        int_or_fp: Cost = C(ifx is_fp_type(sty) then 0 else 1);
         return cost_add(cost_add(shuffle, int_or_fp), move_cost);
     }
     return cost_add(bt_vector_instr_cost(t, ty), move_cost);
@@ -177,7 +177,7 @@ x86_vector_instr_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, index_in
 // BasicTTIImplBase::getScalarizationOverhead(Ty, DemandedElts, Insert, Extract, CostKind, ForPoisonSrc, VL)
 bt_scalarization_overhead_dem :: (t: *Tti, ty: Type_Id, dem: [] bool, insert: bool, extract: bool, kind: s64, vl: [] Value_Id = .[]) -> Cost {
     if type_kind(ty) == .SVECTOR return COST_INVALID;
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     for k: 0..xvec_n(ty)-1 {
         if !dem[k] continue;
         if insert c = cost_add(c, x86_vector_instr_cost(t, .INSERTELEMENT, ty, kind, cast(u32) k, NONE, ifx vl.count then vl[k] else NONE));
@@ -192,9 +192,9 @@ x86_scalarization_overhead_dem :: (t: *Tti, ty: Type_Id, dem: [] bool, insert: b
     ltc, ltm := bt_type_legalization_cost(st, ty);
     ms := mvt_scalar(ltm);
     legal_bits := mvt_bits(ltm);
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     LANE :: 128;
-    nlegal := ltc;
+    nlegal := cost_value(ltc);   // NumLegalVectors = LT.first.getValue()
     elt := type_elem(ty);
     if insert && !for_poison_src {
         zero := const_null_value(ty);
@@ -243,7 +243,7 @@ x86_scalarization_overhead_dem :: (t: *Tti, ty: Type_Id, dem: [] bool, insert: b
         if !insert && dl_type_size_bits(elt) == 1 && is_int_type(elt) && !st_hasAVX512(st) {
             ne := xvec_n(ty);
             mx: s64 = ifx st_hasAVX2(st) then 32 else 16;
-            return (ne + mx - 1) / mx;
+            return C((ne + mx - 1) / mx);
         }
         if mvt_is_vec(ltm) {
             nlegal_elts := cast(s64) mvt_n(ltm) * nlegal;
@@ -276,7 +276,7 @@ bt_scalarization_overhead :: (t: *Tti, ty: Type_Id, insert: bool, extract: bool,
 }
 // getOperandsScalarizationOverhead(Tys, CostKind)
 bt_operands_scalarization_overhead :: (t: *Tti, tys: [] Type_Id, kind: s64) -> Cost {
-    c: Cost = 0;
+    c: Cost = C(0);
     for ty: tys {
         s := scalar_type(ty);
         if !is_int_type(s) && !is_fp_type(s) && !is_ptr_type(s) continue;
@@ -351,14 +351,14 @@ bt_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s3
             for k: 0..xvec_n(src)-1 c = cost_add(c, x86_vector_instr_cost(t, .INSERTELEMENT, src, kind, cast(u32) k, NONE, NONE));
             return c;
         case SK_EXTRACT_SUBVECTOR;
-            c: Cost = 0;
+            c: Cost = COST_ZERO;
             for k: 0..xvec_n(sub)-1 {
                 c = cost_add(c, x86_vector_instr_cost(t, .EXTRACTELEMENT, src, kind, cast(u32) (k + index), NONE, NONE));
                 c = cost_add(c, x86_vector_instr_cost(t, .INSERTELEMENT, sub, kind, cast(u32) k, NONE, NONE));
             }
             return c;
         case SK_INSERT_SUBVECTOR;
-            c: Cost = 0;
+            c: Cost = COST_ZERO;
             for k: 0..xvec_n(sub)-1 {
                 c = cost_add(c, x86_vector_instr_cost(t, .EXTRACTELEMENT, sub, kind, cast(u32) k, NONE, NONE));
                 c = cost_add(c, x86_vector_instr_cost(t, .INSERTELEMENT, dst, kind, cast(u32) (k + index), NONE, NONE));
@@ -366,7 +366,7 @@ bt_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s3
             return c;
     }
     if !fixed return COST_INVALID;
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     for k: 0..xvec_n(src)-1 {
         c = cost_add(c, x86_vector_instr_cost(t, .INSERTELEMENT, src, kind, cast(u32) k, NONE, NONE));
         c = cost_add(c, x86_vector_instr_cost(t, .EXTRACTELEMENT, src, kind, cast(u32) k, NONE, NONE));
@@ -396,7 +396,7 @@ x86_split_shuffle_cost :: (t: *Tti, mask: [] s32, nsrc: s64, ndst: s64, single_t
         }
         array_add(*res, regs);
     }
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     prev_src: s64 = 0;
     prev_mask: [] s32;
     single :: (t: *Tti, rm: [] s32, src_reg: s64, dst_reg: s64, single_ty: Type_Id, kind: s64, cost: *Cost, prev_src: *s64, prev_mask: *[] s32) {
@@ -465,7 +465,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
     if args.count {
         all_const := true;
         for args if !is_constant_kind(vkind(it)) all_const = false;
-        if all_const return TCC_FREE;
+        if all_const return C(TCC_FREE);
     }
     ns := xvec_n(src);
     elt := type_elem(src);
@@ -475,7 +475,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
     }
     if sk == SK_TRANSPOSE && ltm != MVT_v4f64 && ltm != MVT_v4i64 sk = SK_PERMUTE_TWO_SRC;
     if sk == SK_BROADCAST {
-        ltc = 1;
+        ltc = C(1);
         if args.count {
             a0 := args[0];
             is_load := is_inst(a0) && inst_op(a0) == .LOAD;
@@ -495,7 +495,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
                     u = ir.u_next[u];
                 }
             }
-            if ((is_load && num_uses(a0) == 1) || foldable) && (st_hasAVX2(st) || (st_hasAVX(st) && mvt_scalar_bits(ltm) >= 32)) return TCC_FREE;
+            if ((is_load && num_uses(a0) == 1) || foldable) && (st_hasAVX2(st) || (st_hasAVX(st) && mvt_scalar_bits(ltm) >= 32)) return C(TCC_FREE);
         }
     }
     in_lane := false; single_elt := false;
@@ -513,7 +513,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
     if mvt_is_vec(ltm) && mvt_scalar(ltm) == MVT_bf16 ltm = mvt_vec(MVT_f16, mvt_n(ltm));
     if sk == SK_EXTRACT_SUBVECTOR && mvt_is_vec(ltm) {
         ne := cast(s64) mvt_n(ltm);
-        if index % ne == 0 return TCC_FREE;
+        if index % ne == 0 return C(TCC_FREE);
         subc, subm := bt_type_legalization_cost(st, sub);
         if mvt_is_vec(subm) {
             nse := cast(s64) mvt_n(subm);
@@ -537,17 +537,17 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
         if mvt_is_vec(subm) {
             nse := cast(s64) mvt_n(subm);
             matching := ne == nse && xvec_n(sub) % nse == 0;
-            if index % nse == 0 && ne % nse == 0 return ifx matching then TCC_FREE else subc;
+            if index % nse == 0 && ne % nse == 0 return ifx matching then C(TCC_FREE) else subc;
         }
-        if ltc == 1 && ltm == MVT_v4f32 && subc == 1 && subm == MVT_f32 && (index == 0 || st_hasSSE41(st)) return 1;
+        if ltc == 1 && ltm == MVT_v4f32 && subc == 1 && subm == MVT_f32 && (index == 0 || st_hasSSE41(st)) return C(1);
         sk = ifx index == 0 && ltc == 1 then SK_SELECT else SK_PERMUTE_TWO_SRC;
     }
     vt := x86_evt(st, src);
     isd := sk_table_isd(sk);
     lookup :: (tbl: [] XCost_Entry, isd: u32, m: u32, kind: s64) -> (bool, Cost) {
-        if isd == 0 return false, 0;
-        for tbl if it.isd == isd && it.dst == m { if it.c[kind] < 0 return false, 0; return true, it.c[kind]; }
-        return false, 0;
+        if isd == 0 return false, COST_ZERO;
+        for tbl if it.isd == isd && it.dst == m { if it.c[kind] < 0 return false, COST_ZERO; return true, C(it.c[kind]); }
+        return false, COST_ZERO;
     }
     if evt_is_simple(vt) && mvt_is_vec(vt.m) && mvt_bits(vt.m) < 128 && !st_hasSSSE3(st) {
         if st_hasSSE2(st) { ok, c := lookup(XT_getShuffleCost_SSE2SubVectorShuffleTbl, isd, vt.m, kind); if ok return cost_mul(ltc, c); }
@@ -562,7 +562,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
             single_ty := xvec(elt, mvt_n(lv));
             if mask.count && cost_valid(ndests) {
                 ndc, _ := bt_type_legalization_cost(st, xvec(elt, mask.count));
-                e := ndc;
+                e := cost_value(ndc);
                 nvf := cast(s64) mvt_n(lv) * max(nsrcs, e);
                 nregs := nvf / cast(s64) mvt_n(lv);
                 nm := NewArray(nvf, s32,, temp);
@@ -575,7 +575,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
         }
         return bt_shuffle_cost(t, sk, dst, src, mask, kind, index, sub);
     }
-    if ltc == 1 && in_lane && single_elt return TCC_BASIC;
+    if ltc == 1 && in_lane && single_elt return C(TCC_BASIC);
     m := ltm;
     Row :: struct { cond: bool; tbl: [] XCost_Entry; }
     rows := Row.[
@@ -605,7 +605,7 @@ x86_shuffle_cost :: (t: *Tti, sk_in: s64, dst: Type_Id, src: Type_Id, mask: [] s
     if st_hasSSE1(st) {
         if ltc == 1 && ltm == MVT_v4f32 && mask.count == 4 {
             shufps :: (x: s32, y: s32) -> bool { return x < 0 || y < 0 || (x & 4) == (y & 4); }
-            if shufps(mask[0], mask[1]) && shufps(mask[2], mask[3]) return 1;
+            if shufps(mask[0], mask[1]) && shufps(mask[2], mask[3]) return C(1);
         }
         ok, c := lookup(XT_getShuffleCost_SSE1ShuffleTbl, isd, m, kind);
         if ok return cost_mul(ltc, c);
@@ -800,8 +800,8 @@ x86_is_legal_masked_scatter :: (st: *X86_Lowering, ty: Type_Id) -> bool {
     if !st_hasAVX512(st) || xs_has(st, X86F_TuningPreferNoScatter) return false;
     return x86_is_legal_masked_gather_scatter(ty);
 }
-x86_gather_overhead :: (st: *X86_Lowering) -> Cost { if st_hasAVX512(st) || (st_hasAVX2(st) && xs_has(st, X86FLD_HasFastGather)) return 2; return 1024; }
-x86_scatter_overhead :: (st: *X86_Lowering) -> Cost { if st_hasAVX512(st) return 2; return 1024; }
+x86_gather_overhead :: (st: *X86_Lowering) -> Cost { if st_hasAVX512(st) || (st_hasAVX2(st) && xs_has(st, X86FLD_HasFastGather)) return C(2); return C(1024); }
+x86_scatter_overhead :: (st: *X86_Lowering) -> Cost { if st_hasAVX512(st) return C(2); return C(1024); }
 
 // ---------------------------------------------------------------- getMemIntrinsicInstrCost
 
@@ -820,11 +820,11 @@ Mica :: struct {
 bt_common_masked_memory_op_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, align: u64, variable_mask: bool, gather_scatter: bool, kind: s64, addrspace: u32 = 0) -> Cost {
     if type_kind(ty) == .SVECTOR return COST_INVALID;
     vf := xvec_n(ty);
-    addr: Cost = 0;
+    addr: Cost = COST_ZERO;
     if gather_scatter addr = bt_scalarization_overhead(t, xvec(type_ptr(0), vf), false, true, kind);
     mem := cost_mul(vf, x86_memory_op_cost(t, opc, type_elem(ty), align, addrspace, kind));
     pack := bt_scalarization_overhead(t, ty, opc != .STORE, opc == .STORE, kind);
-    cond: Cost = 0;
+    cond: Cost = COST_ZERO;
     if variable_mask {
         cond = bt_scalarization_overhead(t, xvec(type_int(1), vf), false, true, kind);
         cond = cost_add(cond, cost_mul(vf, cost_add(tti_cf_cost(t, .CONDBR, kind), tti_cf_cost(t, .PHI, kind))));
@@ -848,7 +848,7 @@ bt_mem_intrinsic_cost :: (t: *Tti, m: *Mica, kind: s64) -> Cost {
         case "llvm.masked.compressstore"; return bt_common_masked_memory_op_cost(t, .STORE, m.data_ty, m.align, m.variable_mask, true, kind);
     }
     fatal("getMemIntrinsicInstrCost: unexpected intrinsic %", n);
-    return 0;
+    return COST_ZERO;
 }
 // X86TTIImpl::getMemIntrinsicInstrCost
 x86_mem_intrinsic_cost :: (t: *Tti, m: *Mica, kind: s64) -> Cost {
@@ -879,16 +879,16 @@ x86_masked_memory_op_cost :: (t: *Tti, m: *Mica, kind: s64) -> Cost {
     }
     ltc, lty := bt_type_legalization_cost(st, src);
     vt := x86_evt(st, src);
-    c: Cost = 0;
+    c: Cost = COST_ZERO;
     if lty == MVT_i16 || lty == MVT_i32 || lty == MVT_i64 return cost_add(c, ltc);
     if evt_is_simple(vt) && lty != vt.m && cast(s64) mvt_n(lty) == ne {
         c = cost_add(c, cost_add(x86_shuffle_cost(t, SK_PERMUTE_TWO_SRC, src, src, .[], kind, 0, NONE, .[], NONE),
                                  x86_shuffle_cost(t, SK_PERMUTE_TWO_SRC, mask_ty, mask_ty, .[], kind, 0, NONE, .[], NONE)));
     } else if ltc * cast(s64) mvt_n(lty) > ne {
-        nm := xvec(type_int(8), ltc * cast(s64) mvt_n(lty));
+        nm := xvec(type_int(8), cost_value(ltc) * cast(s64) mvt_n(lty));
         c = cost_add(c, x86_shuffle_cost(t, SK_INSERT_SUBVECTOR, nm, nm, .[], kind, 0, mask_ty, .[], NONE));
     }
-    if !st_hasAVX512(st) return cost_add(c, cost_mul(ltc, ifx is_load then cast(Cost) 2 else 8));
+    if !st_hasAVX512(st) return cost_add(c, cost_mul(ltc, ifx is_load then C(2) else C(8)));
     return cost_add(c, ltc);
 }
 // X86TTIImpl::getGSVectorCost
@@ -915,12 +915,12 @@ x86_gs_vector_cost :: (t: *Tti, opc: Opcode, kind: s64, src: Type_Id, ptr: Value
     ivt := xvec(type_int(isz), vf);
     ic, _ := bt_type_legalization_cost(st, ivt);
     sc, _ := bt_type_legalization_cost(st, src);
-    split := max(ic, sc);
+    split := cost_value(max(ic, sc));   // InstructionCost::CostType SplitFactor
     if split > 1 {
         sst := xvec(type_elem(src), vf / split);
         return cost_mul(split, x86_gs_vector_cost(t, opc, kind, sst, ptr, align, addrspace));
     }
-    if kind == TCK_CODE_SIZE return 1;
+    if kind == TCK_CODE_SIZE return C(1);
     ov := ifx opc == .LOAD then x86_gather_overhead(st) else x86_scatter_overhead(st);
     return cost_add(ov, cost_mul(vf, x86_memory_op_cost(t, opc, type_elem(src), align, addrspace, kind)));
 }

@@ -496,7 +496,7 @@ cgp_gep_sequential_const_indexed :: (g: Value_Id) -> bool {
     return nops(g) == 2 && vkind(op(g, 1)) == .C_INT;   // the first index is always sequential
 }
 // TTI->getIntImmCost(Imm, Ty, TCK_SizeAndLatency) > TCC_Basic
-cgp_imm_cost_above_basic :: (imm: APInt, ty: Type_Id) -> bool { return cast(s64) x86_int_imm_cost(imm, ty) > TCC_BASIC; }
+cgp_imm_cost_above_basic :: (imm: APInt, ty: Type_Id) -> bool { return x86_int_imm_cost(imm, ty) > TCC_BASIC; }
 
 // tryUnmergingGEPsAcrossIndirectBr
 cgp_try_unmerging_geps_across_indirectbr :: (gepi: Value_Id) -> bool {

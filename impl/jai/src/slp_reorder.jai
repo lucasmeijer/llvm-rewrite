@@ -586,7 +586,7 @@ slp_get_reordering_data :: (te: Te_Id, top_to_bottom: bool, ignore_reorder: bool
                 order[pos] = 0;
                 slp_fixup_ordering_indices(order);
                 mask := slp_inverse_permutation(order);
-                permute: Cost = ifx top_to_bottom then 0 else slp_shuffle_cost(SK_PERMUTE_SINGLE_SRC, ty, mask);
+                permute: Cost = ifx top_to_bottom then COST_ZERO else slp_shuffle_cost(SK_PERMUTE_SINGLE_SRC, ty, mask);
                 first := tti_vector_instr_cost(slp.tti, .INSERTELEMENT, ty, TCK_RECIP_THROUGHPUT, 0, const_poison(ty), e.scalars[pos]);
                 at_idx := tti_vector_instr_cost(slp.tti, .INSERTELEMENT, ty, TCK_RECIP_THROUGHPUT, cast(u32) pos, const_poison(ty), e.scalars[pos]);
                 if cost_add(first, permute) < at_idx {

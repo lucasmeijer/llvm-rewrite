@@ -763,8 +763,8 @@ validate_and_cost_required_selects :: (s: *Scfg, bb: Value_Id, then_bb: Value_Id
         have = true;
         oce := vkind(ov) == .C_EXPR; tce := vkind(tv) == .C_EXPR;
         if !oce && !tce continue;
-        oc: Cost = ifx oce then compute_speculation_cost(s, ov) else 0;
-        tc: Cost = ifx tce then compute_speculation_cost(s, tv) else 0;
+        oc: Cost = ifx oce then compute_speculation_cost(s, ov) else COST_ZERO;
+        tc: Cost = ifx tce then compute_speculation_cost(s, tv) else COST_ZERO;
         if cost_add(oc, tc) > 2 * scfg_cl.phi_node_folding_threshold * TCC_BASIC return false;
         spec.* += 1;
         if spec.* > 1 return false;
@@ -831,7 +831,7 @@ speculatively_execute_bb :: (s: *Scfg, bi: Value_Id, then_bb: Value_Id) -> bool 
         if spec > 1 return false;
     }
     convert := spec_store != NONE || cond_ls.count > 0;
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     convert |= validate_and_cost_required_selects(s, bb, then_bb, end_bb, *spec, *cost);
     if !convert || cost > budget return false;
     sel: Value_Id = NONE;
@@ -1125,8 +1125,8 @@ fold_two_entry_phi_node :: (s: *Scfg, pn_in: Value_Id) -> bool {
     for block_insts(bb) { if inst_op(it) != .PHI break; if nphis > 2 return false; nphis += 1; }
     aggressive: [..] Value_Id; aggressive.allocator = temp;
     zero_cost: [..] Value_Id; zero_cost.allocator = temp;
-    cost: Cost = 0;
-    budget := scfg_cl.two_entry_phi_node_folding_threshold * TCC_BASIC;
+    cost: Cost = COST_ZERO;
+    budget := C(scfg_cl.two_entry_phi_node_folding_threshold * TCC_BASIC);
     if s.opts.speculate_unpredictables && unpredictable budget = cost_add(budget, tti_branch_mispredict_penalty(s.tti));
     changed := false;
     ii := block_first(bb);

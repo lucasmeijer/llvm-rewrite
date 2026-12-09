@@ -177,7 +177,7 @@ vpx_try_mul_acc_reduction :: (red: Vp_Rec, c: *Vp_Cost_Ctx, range: *Vf_Range) ->
             mul_acc := lcv(tti_mul_acc_reduction_cost(x.c.tti, is_zext, x.opc, x.red_ty, src_vec_ty, x.c.kind));
             mul_cost := vp_compute_cost(x.c, x.mul, vf);
             red_cost := vp_compute_cost(x.c, x.red, vf);
-            ext_cost: Lc = 0;
+            ext_cost: Lc = COST_ZERO;
             if x.ext0 != NONE ext_cost = lc_add(ext_cost, vp_compute_cost(x.c, x.ext0, vf));
             if x.ext1 != NONE ext_cost = lc_add(ext_cost, vp_compute_cost(x.c, x.ext1, vf));
             if x.outer != NONE ext_cost = lc_add(ext_cost, vp_compute_cost(x.c, x.outer, vf));

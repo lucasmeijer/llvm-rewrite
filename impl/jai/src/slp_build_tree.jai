@@ -520,7 +520,7 @@ slp_try_to_find_duplicates :: (vl: *[..] Value_Id, reuse: *[..] s32, s: Inst_Sta
             has_one_dup := is_opcode(s) != .LOAD && num_uniques + 1 == vl.count;
             mostly_unique := num_uniques * 2 > vl.count;
             is_half := num_uniques * 2 == vl.count && (is_opcode(s) == .GEP || (is_cast_op(inst_op(s.main)) && !is_alt_shuffle(s)));
-            threshold := cast(Cost) num_parts * ifx vl.count > SMALL_VEC_WIDTH then 1 else 2;
+            threshold := C(cast(s64) num_parts) * ifx vl.count > SMALL_VEC_WIDTH then 1 else 2;
             if has_one_dup || ((mostly_unique || is_half) && reuses_cost > threshold) return true, true;
         }
         if is_valid(s) && is_opcode(s) == .LOAD {
@@ -528,11 +528,11 @@ slp_try_to_find_duplicates :: (vl: *[..] Value_Id, reuse: *[..] s32, s: Inst_Sta
             if uv || check_loads(vl, s, false) return true, !uv;
         }
         can_skip_bv := (!build_gather_only && !require_scheduling) || slp_has_same_node(s, vl);
-        inserts_cost: Cost = TCC_FREE;
+        inserts_cost: Cost = C(TCC_FREE);
         if !can_skip_bv inserts_cost = slp_get_scalarization_overhead(sty, vec_ty, dem, true, false, TCK_RECIP_THROUGHPUT, are_all_non_const, vl);
         udem := NewArray(num_uniques, bool,, temp);
         for v, idx: uniques udem[idx] = !slp_is_constant(v);
-        uniques_cost: Cost = TCC_FREE;
+        uniques_cost: Cost = C(TCC_FREE);
         if !can_skip_bv uniques_cost = slp_get_scalarization_overhead(sty, uniq_vec_ty, udem, true, false, TCK_RECIP_THROUGHPUT, are_all_non_const, uniques);
         uniques_cost = cost_add(uniques_cost, reuses_cost);
         if uniques_cost <= inserts_cost return true, false;
@@ -647,7 +647,7 @@ slp_can_build_split_node_full :: (vl: [] Value_Id, ls: Inst_State) -> (bool, [..
         orig_cost := cost_add(orig_ops, slp_shuffle_cost(SK_PERMUTE_TWO_SRC, vec_ty, orig_mask, TCK_RECIP_THROUGHPUT));
         new_ops := cost_add(tti_arith_cost(slp.tti, opc0, op1_vec_ty, TCK_RECIP_THROUGHPUT), tti_arith_cost(slp.tti, opc1, op2_vec_ty, TCK_RECIP_THROUGHPUT));
         store_root := slp.entries.count > 0 && te_has_state(0) && te_opcode(0) == .STORE;
-        new_cost := cost_add(cost_add(new_ops, insert_cost), ifx store_root then new_shuffle_cost else 0);
+        new_cost := cost_add(cost_add(new_ops, insert_cost), ifx store_root then new_shuffle_cost else COST_ZERO);
         if new_cost >= orig_cost return false, op1, op2, reorder;
     }
     return true, op1, op2, reorder;
@@ -800,7 +800,7 @@ slp_check_for_shuffled_loads :: (vl: [] Value_Id, vl0: Value_Id, pointer_ops: []
     else
         vector_gep = cost_add(vector_gep, cost_add(slp_get_scalarization_overhead(ptr_sty, ptr_vec_ty, one_dem(sz), true, false, K),
                                                    slp_shuffle_cost(SK_BROADCAST, ptr_vec_ty, .[])));
-    scalar_loads: Cost = 0;
+    scalar_loads: Cost = COST_ZERO;
     for v: vl scalar_loads = cost_add(scalar_loads, tti_instruction_cost(t, v, K));
     scalar_loads = cost_add(scalar_loads, scalar_gep);
     gather_mica :: (ty: Type_Id, ptr: Value_Id, align: u64) -> Cost {
@@ -808,7 +808,7 @@ slp_check_for_shuffled_loads :: (vl: [] Value_Id, vl0: Value_Id, pointer_ops: []
         m.id = IID_MASKED_GATHER; m.data_ty = ty; m.ptr = ptr; m.variable_mask = false; m.align = align;
         return x86_mem_intrinsic_cost(slp.tti, *m, TCK_RECIP_THROUGHPUT);
     }
-    masked_gather_cost := cost_add(gather_mica(vec_ty, op(vl0, 0), common_align), ifx profitable_gather_pointers then cast(Cost) 0 else vector_gep);
+    masked_gather_cost := cost_add(gather_mica(vec_ty, op(vl0, 0), common_align), ifx profitable_gather_pointers then C(0) else vector_gep);
     gather_cost := cost_add(slp_get_scalarization_overhead(sty, vec_ty, all_dem, true, false, K), scalar_loads);
     LIST_LIMIT :: 4;
     #if DEBUG_SLP print("DBG cfsl n=% mg=% g=% vgep=% sgep=% pgp=%\n", vl.count, masked_gather_cost, gather_cost, vector_gep, scalar_gep, profitable_gather_pointers);
@@ -839,7 +839,7 @@ slp_check_for_shuffled_loads :: (vl: [] Value_Id, vl0: Value_Id, pointer_ops: []
             array_add(*states, .{cnt, ls});
         }
         if all_bits(dem) continue;
-        vec_ld_cost: Cost = 0;
+        vec_ld_cost: Cost = COST_ZERO;
         if any_bits(dem) {
             vec_ld_cost = cost_add(slp_get_scalarization_overhead(sty, vec_ty, dem, true, false, K), scalar_gep);
             for idx: 0..sz-1 if dem[idx] vec_ld_cost = cost_add(vec_ld_cost, tti_instruction_cost(t, vl[idx], K));
@@ -848,7 +848,7 @@ slp_check_for_shuffled_loads :: (vl: [] Value_Id, vl0: Value_Id, pointer_ops: []
             slice_vf := min(cast(s64) vf, sz - st.start);
             sub_vec_ty := slp_widened_type(sty, cast(u64) slice_vf);
             li0 := vl[st.start];
-            vgep: Cost = 0;
+            vgep: Cost = COST_ZERO;
             if !(st.ls == LS_SCATTER && profitable_gather_pointers) {
                 _, gv := slp_gep_costs(array_view(pointer_ops, st.start, slice_vf), op(li0, 0), .LOAD, sty, sub_vec_ty);
                 vgep = gv;
@@ -983,7 +983,7 @@ slp_is_masked_load_compress :: (vl: [] Value_Id, ptrs: [] Value_Id, order: [] u3
     ordered_ptrs := vl_copy(ptrs);
     if order.count slp_reorder_scalars(*ordered_ptrs, mask);
     scalar_gep, vector_gep := slp_gep_costs(ordered_ptrs, ordered_ptrs[0], .LOAD, sty, load_vec_ty);
-    scalar_loads: Cost = 0;
+    scalar_loads: Cost = COST_ZERO;
     for v: vl scalar_loads = cost_add(scalar_loads, tti_instruction_cost(t, v, K));
     scalar_loads = cost_add(scalar_loads, scalar_gep);
     dem := NewArray(sz, bool,, temp);

@@ -148,7 +148,7 @@ fs_cv_can_eliminate_successor :: (v: *Fs_Cost_Visitor, bb: Value_Id, succ: Value
 }
 // estimateBasicBlocks
 fs_cv_estimate_basic_blocks :: (v: *Fs_Cost_Visitor, work: *[..] Value_Id) -> Cost {
-    code_size: Cost = 0;
+    code_size: Cost = C(0);
     while work.count {
         bb := pop(work);
         if table_contains(*v.dead_blocks, bb) continue;
@@ -174,7 +174,7 @@ fs_cv_find_constant_for :: (v: *Fs_Cost_Visitor, x: Value_Id) -> Value_Id {
 }
 // getCodeSizeSavingsFromPendingPHIs
 fs_cv_savings_from_pending_phis :: (v: *Fs_Cost_Visitor) -> Cost {
-    code_size: Cost = 0;
+    code_size: Cost = C(0);
     while v.pending_phis.count {
         phi := pop(*v.pending_phis);
         if fs_cv_is_block_executable(v, inst_block(phi)) code_size = cost_add(code_size, fs_cv_savings_for_user(v, phi, NONE, NONE));
@@ -183,7 +183,7 @@ fs_cv_savings_from_pending_phis :: (v: *Fs_Cost_Visitor) -> Cost {
 }
 // getCodeSizeSavingsForArg
 fs_cv_savings_for_arg :: (v: *Fs_Cost_Visitor, a: Value_Id, c: Value_Id) -> Cost {
-    code_size: Cost = 0;
+    code_size: Cost = C(0);
     users: [..] Value_Id; users.allocator = temp;
     u := ir.v_first_use[a];
     while u != NONE { array_add(*users, ir.u_user[u]); u = ir.u_next[u]; }
@@ -193,29 +193,28 @@ fs_cv_savings_for_arg :: (v: *Fs_Cost_Visitor, a: Value_Id, c: Value_Id) -> Cost
 // getLatencySavingsForKnownConstants
 fs_cv_latency_savings :: (v: *Fs_Cost_Visitor) -> Cost {
     bfi := get_bfi(v.f);
-    total: Cost = 0;
+    total: Cost = COST_ZERO;
     for k: v.known_order {
         if !is_inst(k) continue;
         weight := bfi_get_block_freq(bfi, inst_block(k)) / bfi.entry_freq;
         c := tti_instruction_cost(v.tti, k, TCK_LATENCY);
-        if !cost_valid(c) total = COST_INVALID;
-        else total = cost_add(total, cast,no_check(s64) weight * c);
+        total += cast,no_check(s64) weight * c;
     }
     return total;
 }
 // getCodeSizeSavingsForUser
 fs_cv_savings_for_user :: (v: *Fs_Cost_Visitor, usr: Value_Id, use: Value_Id, c_in: Value_Id) -> Cost {
-    if table_contains(*v.known, usr) return 0;
+    if table_contains(*v.known, usr) return COST_ZERO;
     c := c_in;
     if use != NONE { v.lv_key = use; v.lv_val = fs_cv_known_insert(v, use, c); }
     else { v.lv_key = NONE; v.lv_val = NONE; }
-    code_size: Cost = 0;
+    code_size: Cost = COST_ZERO;
     o := inst_op(usr);
     if o == .SWITCH code_size = fs_cv_estimate_switch(v, usr);
     else if o == .CONDBR code_size = fs_cv_estimate_cond_br(v, usr);
     else {
         c = fs_cv_visit(v, usr);
-        if c == NONE return 0;
+        if c == NONE return COST_ZERO;
     }
     fs_cv_known_insert(v, usr, c);
     code_size = cost_add(code_size, tti_instruction_cost(v.tti, usr, TCK_CODE_SIZE));
@@ -226,9 +225,9 @@ fs_cv_savings_for_user :: (v: *Fs_Cost_Visitor, usr: Value_Id, use: Value_Id, c_
     return code_size;
 }
 fs_cv_estimate_switch :: (v: *Fs_Cost_Visitor, i: Value_Id) -> Cost {
-    if sw_cond(i) != v.lv_key return 0;
+    if sw_cond(i) != v.lv_key return COST_ZERO;
     c := v.lv_val;
-    if !isa_constant_int(c) return 0;
+    if !isa_constant_int(c) return COST_ZERO;
     k := sw_find_case_value(i, c);
     succ := ifx k < 0 then sw_default(i) else sw_case_dest(i, cast(u32) k);
     work: [..] Value_Id; work.allocator = temp;
@@ -240,7 +239,7 @@ fs_cv_estimate_switch :: (v: *Fs_Cost_Visitor, i: Value_Id) -> Cost {
     return fs_cv_estimate_basic_blocks(v, *work);
 }
 fs_cv_estimate_cond_br :: (v: *Fs_Cost_Visitor, i: Value_Id) -> Cost {
-    if op(i, 0) != v.lv_key return 0;
+    if op(i, 0) != v.lv_key return COST_ZERO;
     succ := get_successor(i, ifx is_one_value(v.lv_val) then cast(u32) 1 else 0);
     work: [..] Value_Id; work.allocator = temp;
     if fs_cv_is_block_executable(v, succ) && fs_cv_can_eliminate_successor(v, inst_block(i), succ) array_add(*work, succ);
@@ -519,7 +518,7 @@ fs_find_specializations :: (fs: *Func_Spec, f: Value_Id, func_size: u32, all: *[
             array_add(*all.*[existing].call_sites, cs);
             continue;
         }
-        code_size: Cost = 0;
+        code_size: Cost = COST_ZERO;
         score: u32 = 0;
         vis := fs_cv_new(fs, f);
         for a: sig {
@@ -527,7 +526,7 @@ fs_find_specializations :: (fs: *Func_Spec, f: Value_Id, func_size: u32, all: *[
             score += fs_get_inlining_bonus(fs, a.formal, a.actual);
         }
         code_size = cost_add(code_size, fs_cv_savings_from_pending_phis(*vis));
-        savings := cast,no_check(u32) code_size;
+        savings := cast,no_check(u32) cost_value(code_size);   // getCostValue
         spec_size := func_size - savings;   // unsigned arithmetic, as in LLVM
         profitable := true;
         if !fs_opts.force_specialization {
@@ -536,7 +535,7 @@ fs_find_specializations :: (fs: *Func_Spec, f: Value_Id, func_size: u32, all: *[
             } else if savings < cast,no_check(u32) (fs_opts.min_codesize_savings * func_size / 100) {
                 profitable = false;
             } else {
-                latency := cast,no_check(u32) fs_cv_latency_savings(*vis);
+                latency := cast,no_check(u32) cost_value(fs_cv_latency_savings(*vis));
                 if latency < cast,no_check(u32) (fs_opts.min_latency_savings * func_size / 100) profitable = false;
                 else {
                     _, g := table_find(*fs.growth, f);
@@ -938,7 +937,7 @@ fs_run :: (fs: *Func_Spec) -> bool {
         require_min_size := !fs_opts.force_specialization && (fs_opts.specialize_literal_constant || !fn_has_fn_attr(f, .NoInline));
         if metrics.not_duplicatable || !cost_valid(metrics.num_insts) || (require_min_size && metrics.num_insts < fs_opts.min_function_size) continue;
         if !fs_opts.specialize_literal_constant && !inserted && !metrics.is_recursive continue;
-        func_size := cast(u32) metrics.num_insts;
+        func_size := cast(u32) cost_value(metrics.num_insts);
         if inserted && metrics.is_recursive fs_promote_constant_stack_values(fs, f);
         if !fs_find_specializations(fs, f, func_size, *all, *sm) continue;
         num_candidates += 1;

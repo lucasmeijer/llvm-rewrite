@@ -148,7 +148,7 @@ lvp_select_best_epilogue_plan :: (lp: *Lv_Planner, main_plan: *Vp_Plan, main_vf_
     lv_dbg("LEV: Maximum Trip Count for Epilogue: %\n", max_tc);
     has_tail := !vp_has_tail_folded();
 
-    result := Lv_Vf.{ec_fixed(1), 0, 0, ec_fixed(0)};
+    result := Lv_Vf.{ec_fixed(1), COST_ZERO, COST_ZERO, ec_fixed(0)};
     best: *Vp_Plan = null;
     for next: lp.profitable_vfs {
         if !lvp_has_plan_with_vf(lp, next.width) continue;

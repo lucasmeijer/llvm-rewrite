@@ -336,7 +336,7 @@ ilc_combine :: (il: [] Ilc_Vi) -> bool {
         ilc_set_add(*svis, vi.svi);
     }
     if lis.count < 2 return false;
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     for i: is {
         cost = cost_add(cost, tti_instruction_cost(ilc.t, i, TCK_SIZE_AND_LATENCY));
         if ilc_set_has(svis, i) continue;

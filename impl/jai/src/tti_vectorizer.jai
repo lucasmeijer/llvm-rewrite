@@ -42,7 +42,7 @@ tti_allow_vector_element_indexing_using_gep :: (t: *Tti) -> bool { return true; 
 // getVectorInstrCost(Opcode, Val, CostKind, Index, Op0, Op1); index U32_NONE = unknown (-1)
 tti_vector_instr_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, kind: s64, index: u32, op0: Value_Id = NONE, op1: Value_Id = NONE) -> Cost {
     if t.kind == .X86 return x86_vector_instr_cost(t, opc, ty, kind, index, op0, op1);
-    return 1;
+    return C(1);
 }
 
 // getScalarizationOverhead(Ty, DemandedElts, Insert, Extract, CostKind, ForPoisonSrc, VL)
@@ -51,22 +51,22 @@ tti_scalarization_overhead :: (t: *Tti, ty: Type_Id, dem: [] bool, insert: bool,
         if type_kind(ty) == .SVECTOR return COST_INVALID;
         return x86_scalarization_overhead_dem(t, ty, dem, insert, extract, kind, for_poison_src, vl);
     }
-    return 0;
+    return COST_ZERO;
 }
 
 // getArithmeticReductionCost(Opcode, Ty, FMF, CostKind); has_fmf = false is std::nullopt
 tti_arithmetic_reduction_cost :: (t: *Tti, opc: Opcode, ty: Type_Id, has_fmf: bool, fmf: u32, kind: s64) -> Cost {
     if t.kind == .X86 return x86_arithmetic_reduction_cost(t, opc, ty, has_fmf, fmf, kind);
-    return 1;
+    return C(1);
 }
 // getMinMaxReductionCost(IID, Ty, FMF, CostKind)
 tti_min_max_reduction_cost :: (t: *Tti, id: Intrinsic_Id, ty: Type_Id, fmf: u32, kind: s64) -> Cost {
     if t.kind == .X86 return x86_min_max_reduction_cost(t, id, ty, fmf, kind);
-    return 1;
+    return C(1);
 }
 // getExtendedReductionCost (BasicTTIImplBase; X86 does not override it)
 tti_extended_reduction_cost :: (t: *Tti, opc: Opcode, is_unsigned: bool, res_ty: Type_Id, ty: Type_Id, has_fmf: bool, fmf: u32, kind: s64) -> Cost {
-    if t.kind != .X86 return 1;
+    if t.kind != .X86 return C(1);
     if type_kind(ty) == .VECTOR && is_unsigned && opc == .ADD && type_elem(ty) == type_int(1) {
         it := type_int(cast(u32) type_count(ty));
         a := ica_types(iidn("llvm.ctpop"), it, .[it], ifx has_fmf then fmf else 0);
@@ -79,7 +79,7 @@ tti_extended_reduction_cost :: (t: *Tti, opc: Opcode, is_unsigned: bool, res_ty:
 }
 // getMulAccReductionCost (BasicTTIImplBase; X86 does not override it)
 tti_mul_acc_reduction_cost :: (t: *Tti, is_unsigned: bool, red_opc: Opcode, res_ty: Type_Id, ty: Type_Id, kind: s64) -> Cost {
-    if t.kind != .X86 return 1;
+    if t.kind != .X86 return C(1);
     ext_ty := vector_with_elt(ty, res_ty);
     red := x86_arithmetic_reduction_cost(t, red_opc, ext_ty, false, 0, kind);
     ext := x86_cast_cost(t, ifx is_unsigned then Opcode.ZEXT else .SEXT, ext_ty, ty, CCH_NONE, kind);
@@ -89,7 +89,7 @@ tti_mul_acc_reduction_cost :: (t: *Tti, is_unsigned: bool, red_opc: Opcode, res_
 
 // getAddressComputationCost(PtrTy, SE = nullptr, Ptr = nullptr, CostKind): without a ScalarEvolution X86 and
 // BasicTTI both answer 0.
-tti_address_computation_cost_no_se :: (t: *Tti, ptr_ty: Type_Id, kind: s64) -> Cost { return 0; }
+tti_address_computation_cost_no_se :: (t: *Tti, ptr_ty: Type_Id, kind: s64) -> Cost { return C(0); }
 
 // TargetTransformInfo::commonOperandInfo(X, Y)
 tti_common_operand_info :: (x: Value_Id, y: Value_Id) -> Op_Info {

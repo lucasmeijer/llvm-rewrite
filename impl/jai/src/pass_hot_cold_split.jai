@@ -182,7 +182,7 @@ hcs_is_basic_block_cold :: (bb: Value_Id, cold_prob_thresh: u32, annotated: *Tab
 
 // getOutliningBenefit
 hcs_outlining_benefit :: (region: [] Value_Id, t: *Tti) -> Cost {
-    benefit: Cost = 0;
+    benefit: Cost = C(0);
     for bb: region for i: block_insts(bb) {
         if i == block_terminator(bb) continue;
         benefit = cost_add(benefit, tti_instruction_cost(t, i, TCK_CODE_SIZE));

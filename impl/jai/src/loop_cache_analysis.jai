@@ -2,8 +2,7 @@
 // the print<loop-cache-cost> printer (LoopCachePrinterPass). Used by loop-interchange's `cache` profitability rule.
 //
 // Data layout: one CacheCost at a time; IndexedReference rows (Lc_Ref) hold their subscripts and sizes in temp
-// arrays. CacheCostTy is InstructionCost (Lc_Cost): a valid flag and the raw value in units of 1/4
-// (CostGranularity 4) with LLVM's saturating int64 arithmetic; tti.jai's `Cost` is a different, unscaled model.
+// arrays. CacheCostTy is InstructionCost (tti.jai's Cost).
 // TTI::getCacheLineSize() is 0 for x86-64 and NoTTI (no cache model in the X86 subtarget) unless -cache-line-size.
 
 lc_cl: struct {
@@ -26,56 +25,6 @@ lc_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
 
 // TargetTransformInfo::getCacheLineSize
 lc_cache_line_size :: () -> s64 { return li_cl.cache_line_size; }
-
-// ---------------------------------------------------------------- InstructionCost (CostGranularity 4, saturating)
-
-Lc_Cost :: struct { valid := true; v: s64; }
-LC_MAX :: 0x7fff_ffff_ffff_ffff;
-LC_MIN :: -0x7fff_ffff_ffff_ffff - 1;
-
-lc_mul_ov :: (a: s64, b: s64) -> (s64, bool) {
-    r := cast,no_check(s64) (cast,no_check(u64) a * cast,no_check(u64) b);
-    if a == 0 || b == 0 return 0, false;
-    if (a == -1 && b == LC_MIN) || (b == -1 && a == LC_MIN) return r, true;
-    return r, r / b != a;
-}
-lc_cost :: (v: s64) -> Lc_Cost {
-    r, o := lc_mul_ov(v, 4);
-    if o return .{true, ifx v > 0 then LC_MAX else LC_MIN};
-    return .{true, r};
-}
-LC_INVALID :: Lc_Cost.{false, 0};
-lc_add :: (a: Lc_Cost, b: Lc_Cost) -> Lc_Cost {
-    v: s64;
-    if b.v > 0 && a.v > LC_MAX - b.v v = LC_MAX;
-    else if b.v < 0 && a.v < LC_MIN - b.v v = LC_MIN;
-    else v = a.v + b.v;
-    return .{a.valid && b.valid, v};
-}
-lc_mul :: (a: Lc_Cost, b: Lc_Cost) -> Lc_Cost {
-    r, o := lc_mul_ov(a.v, b.v);
-    v: s64;
-    if o v = ifx (a.v > 0 && b.v > 0) || (a.v < 0 && b.v < 0) then LC_MAX else LC_MIN;
-    else v = r / 4;
-    return .{a.valid && b.valid, v};
-}
-// InstructionCost::operator<: a valid cost is below every invalid one
-lc_lt :: (a: Lc_Cost, b: Lc_Cost) -> bool {
-    if a.valid != b.valid return a.valid;
-    return a.v < b.v;
-}
-lc_eq :: (a: Lc_Cost, b: Lc_Cost) -> bool { return a.valid == b.valid && a.v == b.v; }
-// InstructionCost::print
-lc_cost_to_string :: (c: Lc_Cost) -> string {
-    if !c.valid return "Invalid";
-    neg := c.v < 0;
-    abs := ifx neg then 0 - cast,no_check(u64) c.v else cast(u64) c.v;
-    whole := abs / 4;
-    h := ((abs % 4) * 100) / 4;
-    while h % 10 == 0 && h != 0 h /= 10;
-    if h != 0 return tprint("%1%2.%3", ifx neg then "-" else "", whole, h);
-    return tprint("%1%2", ifx neg then "-" else "", whole);
-}
 
 // ---------------------------------------------------------------- IndexedReference
 
@@ -188,12 +137,12 @@ lc_has_temporal_reuse :: (di: *Da_Info, a: *Lc_Ref, b: *Lc_Ref, max_dist: s64, l
 }
 
 // computeRefCost(L, CLS)
-lc_compute_ref_cost :: (r: *Lc_Ref, l: Loop_Id, cls: s64) -> Lc_Cost {
+lc_compute_ref_cost :: (r: *Lc_Ref, l: Loop_Id, cls: s64) -> Cost {
     // isLoopInvariant(L)
-    if sc_is_loop_invariant(sc_get_scev(lc_ptr_operand(r.inst)), l) return lc_cost(1);
+    if sc_is_loop_invariant(sc_get_scev(lc_ptr_operand(r.inst)), l) return C(1);
     inv := true;
     for r.subs if !lc_coeff_zero_or_invariant(it, l) { inv = false; break; }
-    if inv return lc_cost(1);
+    if inv return C(1);
     es := r.sizes[r.sizes.count - 1];
     tc := lc_compute_trip_count(l, es);
     n := r.subs.count;
@@ -232,10 +181,10 @@ lc_compute_ref_cost :: (r: *Lc_Ref, l: Loop_Id, cls: s64) -> Lc_Cost {
     }
     if sc_is_const(cost) {
         a := sc_ap(cost);
-        if ap_active_bits(a) > 63 return lc_cost(LC_MAX);   // getLimitedValue(INT64_MAX)
-        return lc_cost(cast(s64) ap_zext_value(a));
+        if ap_active_bits(a) > 63 return C(COST_S64_MAX);   // getLimitedValue(INT64_MAX)
+        return C(cast(s64) ap_zext_value(a));
     }
-    return LC_INVALID;
+    return COST_INVALID;
 }
 
 // ---------------------------------------------------------------- CacheCost
@@ -243,13 +192,13 @@ lc_compute_ref_cost :: (r: *Lc_Ref, l: Loop_Id, cls: s64) -> Lc_Cost {
 Lc_Result :: struct {
     ok: bool;                 // the unique_ptr<CacheCost> is non-null
     loops: [..] Loop_Id;      // getLoopCosts() order (sorted, largest cost first)
-    costs: [..] Lc_Cost;
+    costs: [..] Cost;
 }
 
 // CacheCost::getLoopCost: -1 when the loop has no cost
-lc_loop_cost :: (r: *Lc_Result, l: Loop_Id) -> Lc_Cost {
+lc_loop_cost :: (r: *Lc_Result, l: Loop_Id) -> Cost {
     for r.loops if it == l return r.costs[it_index];
-    return lc_cost(-1);
+    return C(-1);
 }
 lc_loop_index :: (r: *Lc_Result, l: Loop_Id) -> s64 {
     for r.loops if it == l return it_index;
@@ -291,10 +240,10 @@ lc_compute :: (li: *Loop_Info, di: *Da_Info, root: Loop_Id) -> Lc_Result {
     }
     if groups.count == 0 return res;
     for l: loops {
-        prod := lc_cost(1);
-        for j: 0..loops.count - 1 if loops[j] != l prod = lc_mul(prod, lc_cost(tcs[j]));
-        c := lc_cost(0);
-        for g: groups c = lc_add(c, lc_mul(lc_compute_ref_cost(g, l, cls), prod));
+        prod := C(1);
+        for j: 0..loops.count - 1 if loops[j] != l prod = prod * C(tcs[j]);
+        c := C(0);
+        for g: groups c = c + lc_compute_ref_cost(g, l, cls) * prod;
         array_add(*res.loops, l);
         array_add(*res.costs, c);
     }
@@ -302,7 +251,7 @@ lc_compute :: (li: *Loop_Info, di: *Da_Info, root: Loop_Id) -> Lc_Result {
     for i: 1..res.loops.count - 1 {
         tl := res.loops[i]; tc := res.costs[i];
         j := i;
-        while j > 0 && lc_lt(res.costs[j - 1], tc) { res.loops[j] = res.loops[j - 1]; res.costs[j] = res.costs[j - 1]; j -= 1; }
+        while j > 0 && res.costs[j - 1] < tc { res.loops[j] = res.loops[j - 1]; res.costs[j] = res.costs[j - 1]; j -= 1; }
         res.loops[j] = tl; res.costs[j] = tc;
     }
     return res;
@@ -320,7 +269,7 @@ loop_cache_printer_run :: (f: Value_Id) -> Preserved {
     for li.top_level {
         r := lc_compute(li, di, it);
         if !r.ok continue;
-        for l, k: r.loops print_to_builder(*sb, "Loop '%' has cost = %\n", li_loop_name(li, l), lc_cost_to_string(r.costs[k]));
+        for l, k: r.loops print_to_builder(*sb, "Loop '%' has cost = %\n", li_loop_name(li, l), cost_to_string(r.costs[k]));
     }
     write_string(builder_to_string(*sb,, allocator = temp), to_standard_error = true);
     return PRESERVE_ALL;

@@ -562,7 +562,7 @@ Rs_Record :: struct {
     remat_vals: [..] Value_Id;
 }
 
-Rs_Remat_Cand :: struct { chain: [..] Value_Id; root: Value_Id; cost: s64; }
+Rs_Remat_Cand :: struct { chain: [..] Value_Id; root: Value_Id; cost: Cost; }
 
 // GetDeoptBundleOperands
 rs_deopt_operands :: (call: Value_Id, out: *[..] Value_Id) {
@@ -624,12 +624,12 @@ rs_find_remat_chain :: (chain: *[..] Value_Id, cur: Value_Id) -> Value_Id {
     return cur;
 }
 // chainToBasePointerCost
-rs_chain_cost :: (chain: [] Value_Id, t: *Tti) -> s64 {
-    cost: s64 = 0;
+rs_chain_cost :: (chain: [] Value_Id, t: *Tti) -> Cost {
+    cost := COST_ZERO;
     for i: chain {
         if rs_is_cast(i) {
             c := tti_cast_cost(t, inst_op(i), vtype(i), vtype(op(i, 0)), tti_cast_context_hint(i), TCK_SIZE_AND_LATENCY, i);
-            cost += cast(s64) c;
+            cost += c;
         } else if inst_op(i) == .GEP {
             // getAddressComputationCost(PtrTy, nullptr, nullptr): 0 for every target without a SCEV
             if !gep_has_all_constant_indices(i) cost += 2;

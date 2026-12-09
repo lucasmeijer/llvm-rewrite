@@ -4,7 +4,7 @@
 
 Lv_Widening :: enum u8 { UNKNOWN; WIDEN; WIDEN_REVERSE; INTERLEAVE; GATHER_SCATTER; SCALARIZE; INVALIDATED; }
 
-Lv_Decision :: struct { w: Lv_Widening; cost: s64; }
+Lv_Decision :: struct { w: Lv_Widening; cost: Lc; }
 
 Lv_Cm_Vf :: struct {
     vf: Ec;
@@ -28,13 +28,13 @@ lv_cm_vf_state :: (cm: *Lv_Cm, vf: Ec, create := false) -> *Lv_Cm_Vf {
 }
 lv_dec_key :: (i: Value_Id, vf: Ec) -> u64 { return ((cast(u64) i) << 32) | vf.n | (ifx vf.scalable then (cast(u64) 1) << 31 else 0); }
 
-lv_cm_set_widening_decision :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, w: Lv_Widening, cost: s64) {
+lv_cm_set_widening_decision :: (cm: *Lv_Cm, i: Value_Id, vf: Ec, w: Lv_Widening, cost: Lc) {
     table_set(*cm.decisions, lv_dec_key(i, vf), .{w, cost});
 }
 // setWideningDecision(const InterleaveGroup *, VF, W, Cost)
 lv_cm_set_group_widening_decision :: (cm: *Lv_Cm, g: *Ig, vf: Ec, w: Lv_Widening, cost: Lc) {
     insert_pos_cost := cost;
-    other_cost: Lc = 0;
+    other_cost: Lc = COST_ZERO;
     if w != .INTERLEAVE { insert_pos_cost = lc_div(cost, cast(u64) g.keys.count); other_cost = insert_pos_cost; }
     for m: ig_members(g) lv_cm_set_widening_decision(cm, m, vf, w, ifx m == g.insert_pos then insert_pos_cost else other_cost);
 }

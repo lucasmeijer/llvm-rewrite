@@ -204,7 +204,7 @@ slp_get_scalarization_overhead :: (sty: Type_Id, ty: Type_Id, dem: [] bool, inse
     if type_kind(sty) == .VECTOR {
         // REVEC: insert / extract whole subvectors
         n := cast(s64) type_count(sty);
-        c: Cost = 0;
+        c: Cost = COST_ZERO;
         for d, k: dem {
             if !d continue;
             if insert c = cost_add(c, slp_shuffle_cost(SK_INSERT_SUBVECTOR, ty, .[], kind, k * n, sty));

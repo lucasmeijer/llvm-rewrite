@@ -469,6 +469,7 @@
 // of argv[0]. Building one binary instead of three makes the optimized build 3x cheaper in time and memory.
 main :: () {
     temp_pages_setup();
+    context.print_style.struct_printer = cost_struct_printer;
     args := get_command_line_arguments();
     exe := ifx args.count then args[0] else "opt";
     slash := find_index_from_right(exe, #char "/");

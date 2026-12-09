@@ -309,7 +309,7 @@ vc_cmp_result_type :: (t: Type_Id) -> Type_Id { return make_cmp_result_type(t); 
 // TTI::getInstructionCost(U, CostKind) for an instruction or a constant (a non-operator constant is TCC_Basic)
 vc_inst_cost :: (v: Value_Id) -> Cost {
     if is_inst(v) || vkind(v) == .C_EXPR return tti_instruction_cost(vc.tti, v, vc.kind);
-    return TCC_BASIC;
+    return C(TCC_BASIC);
 }
 vc_samesign :: (v: Value_Id) -> bool { return inst_op(v) == .ICMP && (inst(v).flags & F_EXACT) != 0; }
 
@@ -454,7 +454,7 @@ vc_is_extract_extract_cheap :: (ext0: Value_Id, ext1: Value_Id, i: Value_Id, pre
     if src0 == src1 && e0 == e1 {
         tax := ifx ext0 == ext1 then !has_n_uses(ext0, 2) else (!value_has_one_use(ext0) || !value_has_one_use(ext1));
         old = cost_add(cheap, scalar_cost);
-        new = cost_add(cost_add(vector_cost, cheap), ifx tax then cheap else 0);
+        new = cost_add(cost_add(vector_cost, cheap), ifx tax then cheap else COST_ZERO);
     } else {
         old = cost_add(cost_add(ec0, ec1), scalar_cost);
         new = cost_add(vector_cost, cheap);
@@ -631,7 +631,7 @@ vc_fold_ins_ext_vector_to_shuffle :: (i: Value_Id) -> bool {
     ins_cost := tti_vector_inst_cost(vc.tti, i, dst_ty, vc.kind, cast(u32) ins_idx);
     ext_cost := tti_vector_inst_cost(vc.tti, e, dst_ty, vc.kind, cast(u32) ext_idx);
     old := cost_add(ext_cost, ins_cost);
-    new: Cost = 0;
+    new: Cost = COST_ZERO;
     ext_to_vec: [..] s32;
     if !need_exp {
         if !svm_is_identity(mask, cast(s64) ns)
@@ -786,7 +786,7 @@ vc_fold_bitcast_shuffle :: (i: Value_Id) -> bool {
     nsrc := src_bits / dest_elt;
     new_shuffle_ty := type_vector(nsrc, type_elem(dest_ty), false);
     old_shuffle_ty := type_vector(cast(u64) mask.count, type_elem(src_ty), false);
-    num_ops: Cost = ifx is_unary then 1 else 2;
+    num_ops: Cost = C(ifx is_unary then 1 else 2);
     sk := ifx is_unary then SK_PERMUTE_SINGLE_SRC else SK_PERMUTE_TWO_SRC;
     new := cost_add(tti_shuffle_cost(vc.tti, sk, dest_ty, new_shuffle_ty, new_mask, vc.kind, 0, NONE, .[], NONE),
                     cost_mul(num_ops, tti_cast_cost(vc.tti, .BITCAST, new_shuffle_ty, src_ty, CCH_NONE, vc.kind)));
@@ -971,7 +971,7 @@ vc_fold_selects_from_bitcast :: (bc: Value_Id) -> bool {
     ssel := tti_cmp_sel_cost(vc.tti, .SELECT, dst_elt, cond_ty, BAD_ICMP_PREDICATE, vc.kind);
     vsel := tti_cmp_sel_cost(vc.tti, .SELECT, src_ty, vec_cond_ty, BAD_ICMP_PREDICATE, vc.kind);
     if !cost_valid(ssel) || ssel == 0 return false;
-    min_selects := vsel / ssel + 1;
+    min_selects := cost_value(vsel) / cost_value(ssel) + 1;
     if !has_n_uses_or_more(bc, min_selects) return false;
     // DenseMap<Value *, SmallVector<SelectInst *>>: iterated in hash order in LLVM
     conds: [..] Value_Id; conds.allocator = temp;
@@ -1064,7 +1064,7 @@ vc_fold_binop_of_reductions :: (i: Value_Id) -> bool {
     if vtype(v1) != vty return false;
     ii0 := op(i, 0); ii1 := op(i, 1);
     red_opc := arithmetic_reduction_instruction(call_iid(ii0));
-    op0c: Cost = 0; r0c: Cost = 0; op1c: Cost = 0; r1c: Cost = 0;
+    op0c: Cost = COST_ZERO; r0c: Cost = COST_ZERO; op1c: Cost = COST_ZERO; r1c: Cost = COST_ZERO;
     vc_analyze_cost_of_vec_reduction(ii0, *op0c, *r0c);
     vc_analyze_cost_of_vec_reduction(ii1, *op1c, *r1c);
     old := cost_add(cost_add(r0c, r1c), tti_instruction_cost(vc.tti, i, vc.kind));
@@ -1206,7 +1206,7 @@ vc_scalarize_load_extract :: (li: Value_Id, vec_ty: Type_Id, ptr: Value_Id) -> b
     need_freeze: [..] Vc_Scalarization; need_freeze.allocator = temp;
     as := vc_as(op(li, 0));
     orig := tti_memory_op_cost(vc.tti, .LOAD, vec_ty, inst(li).align, as, vc.kind);
-    scal: Cost = 0;
+    scal: Cost = COST_ZERO;
     u := ir.v_first_use[li];
     while u != NONE {
         ui := ir.u_user[u];
@@ -1290,7 +1290,7 @@ vc_scalarize_ext_extract :: (i: Value_Id) -> bool {
     sdst := type_elem(dst_ty);
     if dl_type_size_bits(src_ty) != dl_type_size_bits(sdst) return false;
     vector_cost := tti_cast_cost(vc.tti, .ZEXT, dst_ty, src_ty, CCH_NONE, vc.kind, ext);
-    ext_cnt: Cost = 0;
+    ext_cnt: Cost = COST_ZERO;
     ext_lane0 := false;
     u := ir.v_first_use[ext];
     while u != NONE {
@@ -1305,7 +1305,7 @@ vc_scalarize_ext_extract :: (i: Value_Id) -> bool {
     }
     and_c := tti_arith_cost(vc.tti, .AND, sdst, vc.kind, OI_ANY, .{OK_NON_UNIFORM_CONSTANT_VALUE, OP_NONE});
     shr_c := tti_arith_cost(vc.tti, .LSHR, sdst, vc.kind, OI_ANY, .{OK_NON_UNIFORM_CONSTANT_VALUE, OP_NONE});
-    scalar_cost := cost_add(cost_mul(ext_cnt, and_c), cost_mul(ext_cnt - ifx ext_lane0 then cast(Cost) 1 else 0, shr_c));
+    scalar_cost := cost_add(cost_mul(ext_cnt, and_c), cost_mul(ext_cnt - ifx ext_lane0 then C(1) else COST_ZERO, shr_c));
     if scalar_cost > vector_cost return false;
     scalar_v := op(ext, 0);
     if !is_guaranteed_not_to_be_poison(scalar_v, vc.sq.ac, ifx is_inst(scalar_v) then scalar_v else NONE, vc.sq.dt) {
@@ -1380,7 +1380,7 @@ vc_fold_concat_of_bool_masks :: (i: Value_Id) -> bool {
         tt := sh_x; sh_x = sh_y; sh_y = tt;
     }
     diff := sh_y - sh_x;
-    num_shl: Cost = (ifx sh_x > 0 then cast(Cost) 1 else 0) + (ifx sh_y > 0 then cast(Cost) 1 else 0);
+    num_shl: Cost = C((ifx sh_x > 0 then 1 else 0) + (ifx sh_y > 0 then 1 else 0));
     bw := vc_prim_bits(ty);
     mask_ty := vtype(src_x);
     if !vc_is_fixed_vec(mask_ty) || vtype(src_x) != vtype(src_y) || type_elem(mask_ty) != ir.t_i1 ||
@@ -1390,12 +1390,12 @@ vc_fold_concat_of_bool_masks :: (i: Value_Id) -> bool {
     concat_int_ty := type_int(cast(u32) type_count(concat_ty));
     mask_int_ty := type_int(cast(u32) diff);
     cmask := vc_iota(cast(s64) type_count(concat_ty));
-    old: Cost = 0;
+    old: Cost = COST_ZERO;
     old = cost_add(old, tti_arith_cost(vc.tti, .OR, ty, vc.kind));
     old = cost_add(old, cost_mul(num_shl, tti_arith_cost(vc.tti, .SHL, ty, vc.kind)));
     old = cost_add(old, cost_mul(2, tti_cast_cost(vc.tti, .ZEXT, ty, mask_int_ty, CCH_NONE, vc.kind)));
     old = cost_add(old, cost_mul(2, tti_cast_cost(vc.tti, .BITCAST, mask_int_ty, mask_ty, CCH_NONE, vc.kind)));
-    new: Cost = 0;
+    new: Cost = COST_ZERO;
     new = cost_add(new, tti_shuffle_cost(vc.tti, SK_PERMUTE_TWO_SRC, concat_ty, mask_ty, cmask, vc.kind, 0, NONE, .[], NONE));
     new = cost_add(new, tti_cast_cost(vc.tti, .BITCAST, concat_int_ty, concat_ty, CCH_NONE, vc.kind));
     if ty != concat_int_ty new = cost_add(new, tti_cast_cost(vc.tti, .ZEXT, ty, concat_int_ty, CCH_NONE, vc.kind));
@@ -1454,7 +1454,7 @@ vc_fold_permute_of_binops :: (i: Value_Id) -> bool {
     nop := cast(s64) type_count(op0_ty);
     id0 := dst_ty == op0_ty && vc_all_lt(nm0, nop) && svm_is_identity(nm0, nop);
     id1 := dst_ty == op1_ty && vc_all_lt(nm1, nop) && svm_is_identity(nm1, nop);
-    new: Cost = 0;
+    new: Cost = COST_ZERO;
     bin_cost := tti_arith_cost(vc.tti, opc, bin_ty, vc.kind);
     old := cost_add(bin_cost, tti_shuffle_cost(vc.tti, SK_PERMUTE_SINGLE_SRC, dst_ty, bin_ty, outer, vc.kind, 0, NONE, .[bin], i));
     if !value_has_one_use(bin) new = cost_add(new, bin_cost);
@@ -1726,9 +1726,9 @@ vc_fold_shuffle_of_shuffles :: (i: Value_Id) -> bool {
     if new_x == NONE { vc_replace_value(i, const_poison(dst_ty)); return true; }
     if new_y == NONE new_y = const_poison(src_ty);
     if svm_is_identity(new_mask, nsrc) { vc_replace_value(i, new_x); return true; }
-    ic0: Cost = 0;
+    ic0: Cost = COST_ZERO;
     if match0 ic0 = tti_instruction_cost(vc.tti, outer0, vc.kind);
-    ic1: Cost = 0;
+    ic1: Cost = COST_ZERO;
     if match1 ic1 = vc_inst_cost(outer1);   // a PoisonValue for the fake inner shuffle
     oc := tti_instruction_cost(vc.tti, i, vc.kind);
     old := cost_add(cost_add(ic0, ic1), oc);
@@ -1750,7 +1750,7 @@ vc_fold_shuffles_of_length_changing_shuffles :: (i: Value_Id) -> bool {
     chain := 0;
     mask: [..] s32; mask.allocator = temp;
     ymask: [..] s32; ymask.allocator = temp;
-    old: Cost = 0; new: Cost = 0;
+    old: Cost = COST_ZERO; new: Cost = COST_ZERO;
     trunk := i;
     ntrunk := cast(s64) type_count(trunk_ty);
     y: Value_Id = NONE;
@@ -1854,7 +1854,7 @@ vc_fold_shuffle_of_intrinsics :: (i: Value_Id) -> bool {
     }
     old := cost_add(cost_add(cost0, cost1), tti_shuffle_cost(vc.tti, SK_PERMUTE_TWO_SRC, dst_ty, ii0_ty, old_mask, vc.kind, 0, NONE, .[ii0, ii1], i));
     new_tys: [..] Type_Id; new_tys.allocator = temp;
-    new: Cost = 0;
+    new: Cost = COST_ZERO;
     seen: [..] [2] Value_Id; seen.allocator = temp;
     for k: 0..nargs-1 {
         g0 := call_arg(ii0, cast(u32) k); g1 := call_arg(ii1, cast(u32) k);
@@ -1911,7 +1911,7 @@ vc_fold_permute_of_intrinsic :: (i: Value_Id) -> bool {
     icost := tti_intrinsic_cost(vc.tti, *a0, vc.kind);
     old := cost_add(icost, tti_shuffle_cost(vc.tti, SK_PERMUTE_SINGLE_SRC, dst_ty, src_ty, mask, vc.kind, 0, NONE, .[ii0], i));
     new_tys: [..] Type_Id; new_tys.allocator = temp;
-    new: Cost = 0;
+    new: Cost = COST_ZERO;
     nargs := cast(s64) call_num_args(ii0);
     for k: 0..nargs-1 {
         g := call_arg(ii0, cast(u32) k);
@@ -2431,13 +2431,13 @@ vc_fold_shuffle_chains_to_reduce :: (i: Value_Id) -> bool {
     if cut_src == NONE || npop < 2 return false;
     reduced_op := ifx common_call != NOT_INTRINSIC then min_max_reduction_intrinsic_id(common_call) else reduction_for_binop(common_binop);
     if reduced_op == NOT_INTRINSIC return false;
-    orig: Cost = 0;
+    orig: Cost = COST_ZERO;
     for ch.nodes orig = cost_add(orig, tti_instruction_cost(vc.tti, it, vc.kind));
     src_vt := vtype(cut_src);
     partial := !all_true_b(cut_elts);
     red_ty := ifx partial then type_vector(cast(u64) npop, type_elem(fvt), false) else src_vt;
     extract_mask: [..] s32; extract_mask.allocator = temp;
-    new: Cost = 0;
+    new: Cost = COST_ZERO;
     if partial {
         for cut_elts if it array_add(*extract_mask, cast(s32) it_index);
         // APInt::isShiftedMask(MaskIdx, MaskLen)
@@ -2595,7 +2595,7 @@ vc_fold_sign_bit_reduction_cmp :: (i: Value_Id) -> bool {
     else new_iid, new = pick(IID_VECTOR_REDUCE_AND, IID_VECTOR_REDUCE_UMIN, vec_ty);
     if nsrc > 1 {
         copc: Opcode = ifx requires_or then .OR else .AND;
-        new = cost_add(new, cost_mul(tti_arith_cost(vc.tti, copc, vec_ty, vc.kind), cast(Cost) (nsrc - 1)));
+        new = cost_add(new, cost_mul(tti_arith_cost(vc.tti, copc, vec_ty, vc.kind), C(cast(s64) (nsrc - 1))));
     }
     if new > old return false;
     irb_set_before(*vc.b, i);
@@ -2684,7 +2684,7 @@ vc_fold_icmp_eq_zero_vector_reduce :: (i: Value_Id) -> bool {
             newr = tti_min_max_reduction_cost(vc.tti, min_max_reduction_intrinsic_op(id), xty, 0, vc.kind);
         }
         old := cost_add(oldr, ext);
-        new := cost_add(newr, ifx value_has_one_use(inner) then cast(Cost) 0 else ext);
+        new := cost_add(newr, ifx value_has_one_use(inner) then C(0) else ext);
         if new > old return false;
     }
     ty := type_elem(xty);
@@ -2976,7 +2976,7 @@ vc_fold_select_shuffle :: (svi: Value_Id, from_reduction := false) -> bool {
         sc := tti_shuffle_cost(vc.tti, SK_PERMUTE_TWO_SRC, vt, vt, m, vc.kind, 0, NONE, .[], NONE);
         nfull := m.count / max_elts;
         if nfull < 2 return cost_add(c, sc);
-        nunique: Cost = 0;
+        nunique: Cost = COST_ZERO;
         ngroups := m.count / max_elts;
         for g: 0..nfull-1 {
             sub: [..] s32; sub.allocator = temp;
@@ -3080,7 +3080,7 @@ vc_shrink_type :: (i: Value_Id) -> bool {
     }
     zext_cost := tti_cast_cost(vc.tti, .ZEXT, big_ty, small_ty, CCH_NONE, vc.kind);
     current := zext_cost;
-    shrink: Cost = 0;
+    shrink: Cost = COST_ZERO;
     u := ir.v_first_use[zext_operand];
     while u != NONE {
         ui := ir.u_user[u];

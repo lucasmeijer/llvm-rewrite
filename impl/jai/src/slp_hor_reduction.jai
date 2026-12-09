@@ -797,7 +797,7 @@ hr_try_to_reduce :: (h: *Hr_Reduction) -> Value_Id {
             if !h.is_supported_identity_op { array_reset_keeping_memory(*same_keys); array_reset_keeping_memory(*same_cnts); }
             for rdx: vl if slp_has(required_extract, rdx) set_add_v(*local_ext, rdx);
             slp_build_external_uses(local_ext);
-            reduction_cost: Cost = 0;
+            reduction_cost: Cost = COST_ZERO;
             if !(h.rk == HR_ORDERED || slp_is_reduced_bitcast_root() || slp_is_reduced_cmp_bitcast_root())
                 reduction_cost = hr_get_reduction_cost(h, vl, same_keys, same_cnts, is_csmm, rdx_fmf, vvs.count);
             insert_pt := h.root;
@@ -1060,7 +1060,7 @@ hr_get_reduction_cost :: (h: *Hr_Reduction, reduced: [] Value_Id, svc_keys: [] V
     sty := vtype(reduced[0]);
     redux := reduced.count;
     vec_ty := slp_reduction_type();
-    vector_cost: Cost = 0;
+    vector_cost: Cost = COST_ZERO;
     scalar_cost: Cost;
     all_consts := slp_all_constant(reduced);
     svc :: (keys: [] Value_Id, cnts: [] u32, v: Value_Id) -> u32 { for keys if it == v return cnts[it_index]; return 0; }
@@ -1085,7 +1085,7 @@ hr_get_reduction_cost :: (h: *Hr_Reduction, reduced: [] Value_Id, svc_keys: [] V
                               tti_operand_info(op(rdx_op, 0)), tti_operand_info(op(rdx_op, 1)), .[], rdx_op);
     }
     evaluate_scalar_cost :: (h: *Hr_Reduction, reduced: [] Value_Id, svc_keys: [] Value_Id, svc_cnts: [] u32, is_csmm: bool, sty: Type_Id, fmf: u32) -> Cost {
-        cost: Cost = 0;
+        cost: Cost = COST_ZERO;
         cnt := reduced.count;
         for rdx_val: reduced {
             if !is_inst(rdx_val) continue;
@@ -1101,7 +1101,7 @@ hr_get_reduction_cost :: (h: *Hr_Reduction, reduced: [] Value_Id, svc_keys: [] V
                 cost = cost_add(cost, cost_mul(cast(s64) (ifx sv != 0 then sv else 1), gen_cost(h, rdx_op, sty, fmf)));
                 continue;
             }
-            sc: Cost = 0;
+            sc: Cost = COST_ZERO;
             u := ir.v_first_use[rdx_val];
             while u != NONE {
                 ro := ir.u_user[u]; u = ir.u_next[u];

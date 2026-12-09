@@ -296,7 +296,7 @@ slp_collect_values_to_demote :: (te: Te_Id, c: *Demote_Ctx, bit_width: *u64, max
                     array_add(*ops, o0(te));
                     checker := CHK_ABS;
                     if id != IID_ABS { array_add(*ops, o1(te)); checker = CHK_COMP; }
-                    best_cost: Cost = 0x7FFF_FFFF_FFFF_FFFF;
+                    best_cost: Cost = C(0x7FFF_FFFF_FFFF_FFFF);
                     best_bw := bit_width.*;
                     vf := cast(u64) e.scalars.count;
                     // AttemptCheckBitwidth with the cost checker (always false: walks the widths, keeps the cheapest)

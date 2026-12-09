@@ -190,7 +190,7 @@ slp_calculate_tree_cost_and_trim_non_profitable :: (vectorized_vals: [] Value_Id
     n := slp.entries.count;
     for k: 0..n-1 if te_is_gather(cast(Te_Id) k) && type_kind(vtype(slp.entries[k].scalars[0])) == .STRUCT return COST_INVALID;
     #if DEBUG_SLP for slp.entries print("DBG tree te% state=% scalars=% reuse=% reorder=% user=%\n", it_index, it.state, it.scalars, it.reuse_shuffle_indices, it.reorder_indices, it.user_tree_index);
-    NO_COST :: COST_INVALID + 1;   // "not in NodesCosts"
+    NO_COST :: Cost.{COST_S64_MIN + 1, true};   // "not in NodesCosts" (a value no InstructionCost arithmetic here produces)
     nodes_costs := NewArray(n, Cost,, temp);
     for * nodes_costs it.* = NO_COST;
     checked_extracts: [..] Value_Id; checked_extracts.allocator = temp;
@@ -232,17 +232,17 @@ slp_calculate_tree_cost_and_trim_non_profitable :: (vectorized_vals: [] Value_Id
         table_set(cache, v, res);
         return res;
     }
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     entry_to_scale := NewArray(n, u64,, temp);
     prev_scale: u64 = 0;
     prev_vec_parent: Value_Id = NONE;
     for k: 0..n-1 {
         te := cast(Te_Id) k;
         e := *slp.entries[te];
-        if e.state == TE_COMBINED_VECTORIZE { nodes_costs[k] = 0; continue; }
+        if e.state == TE_COMBINED_VECTORIZE { nodes_costs[k] = COST_ZERO; continue; }
         if te_has_state(te) && (te_is_gather(te) || e.state == TE_SPLIT_VECTORIZE) {
             s := slp_get_same_values_tree_entry(e.s.main, e.scalars);
-            if s != TE_NONE && te_vector_factor(s) == te_vector_factor(te) { nodes_costs[k] = 0; #if DEBUG_SLP print("SLP: Adding cost 0 for bundle Idx: %\n", te); continue; }
+            if s != TE_NONE && te_vector_factor(s) == te_vector_factor(te) { nodes_costs[k] = COST_ZERO; #if DEBUG_SLP print("SLP: Adding cost 0 for bundle Idx: %\n", te); continue; }
         }
         c := slp_get_entry_cost(te, vectorized_vals, *checked_extracts);
         #if DEBUG_SLP print("DBG cost te% = %\n", te, cost_to_string(c));
@@ -418,7 +418,7 @@ slp_calculate_tree_cost_and_trim_non_profitable :: (vectorized_vals: [] Value_Id
         }
         has_np2 := false;
         for nodes if !has_single_bit(cast(u64) slp.entries[it].scalars.count) { has_np2 = true; break; }
-        margin: Cost = ifx has_np2 then 1 else 0;
+        margin: Cost = C(ifx has_np2 then 1 else 0);
         if total > cost_add(gather_cost, margin) || is_equal_cost_alt(total, gather_cost, te, nodes) {
             prefer_trimmed |= total == gather_cost;
             if te_has_state(0) && te_opcode(0) == .INSERTELEMENT && te == 1 {
@@ -443,7 +443,7 @@ slp_calculate_tree_cost_and_trim_non_profitable :: (vectorized_vals: [] Value_Id
     }
     if !changed return subtree[0].cost;
     to_delete: [..] Te_Id; to_delete.allocator = temp;
-    loads_extracts: Cost = 0;
+    loads_extracts: Cost = COST_ZERO;
     for te: gathered_loads_nodes {
         if te_dead_or_transformed(te) continue;
         set_add_te(*to_delete, te);
@@ -469,7 +469,7 @@ slp_calculate_tree_cost_and_trim_non_profitable :: (vectorized_vals: [] Value_Id
             if found sty = type_int(cast(u32) bw.bits);
             vec_ty := slp_widened_type(sty, cast(u64) te_vector_factor(te));
             extracts := slp_get_scalarization_overhead(sty, vec_ty, dem, false, true, TCK_RECIP_THROUGHPUT);
-            bv_cost: Cost = 0;
+            bv_cost: Cost = COST_ZERO;
             for bve: bv_keys {
                 bvf := te_vector_factor(bve);
                 bdem := NewArray(bvf, bool,, temp);
@@ -511,7 +511,7 @@ slp_calculate_tree_cost_and_trim_non_profitable :: (vectorized_vals: [] Value_Id
             nodes_costs[k] = cost_scale(c, scale);
         }
     }
-    new_cost: Cost = 0;
+    new_cost: Cost = COST_ZERO;
     for nodes_costs if it != NO_COST new_cost = cost_add(new_cost, it);
     if cost_add(new_cost, loads_extracts) > cost || (!prefer_trimmed && cost_add(new_cost, loads_extracts) == cost) {
         table_reset(*slp.deleted_nodes);
@@ -600,7 +600,7 @@ Te_Mask :: struct { te: Te_Id; mask: [..] s32; }
 Scale_Key :: struct { te: Te_Id; scalar: Value_Id; u: Value_Id; }
 
 // getTreeCost(TreeCost, VectorizedVals, ReductionCost, RdxRoot)
-slp_get_tree_cost :: (tree_cost: Cost, vectorized_vals: [] Value_Id = .[], reduction_cost_in: Cost = 0, rdx_root: Value_Id = NONE) -> Cost {
+slp_get_tree_cost :: (tree_cost: Cost, vectorized_vals: [] Value_Id = .[], reduction_cost_in: Cost = COST_ZERO, rdx_root: Value_Id = NONE) -> Cost {
     reduction_cost := reduction_cost_in;
     n := slp.entries.count;
     t := slp.tti;
@@ -653,7 +653,7 @@ slp_get_tree_cost :: (tree_cost: Cost, vectorized_vals: [] Value_Id = .[], reduc
 
     Extract_Key :: struct { scalar: Value_Id; indices: [] u32; }
     extract_calculated: [..] Extract_Key; extract_calculated.allocator = temp;
-    extract_cost: Cost = 0;
+    extract_cost: Cost = COST_ZERO;
     Shuffled_Inserts :: struct { inserts: [..] Value_Id; vm_keys: [..] Te_Id; vm_masks: [..] [..] s32; }
     shuffled: [..] Shuffled_Inserts; shuffled.allocator = temp;
     demanded: [..] [] bool; demanded.allocator = temp;
@@ -770,7 +770,7 @@ slp_get_tree_cost :: (tree_cost: Cost, vectorized_vals: [] Value_Id = .[], reduc
                 }
             }
         }
-        extra: Cost = TCC_FREE;
+        extra: Cost = C(TCC_FREE);
         sty := vtype(eu.scalar);
         bundle_width := cast(u64) te_vector_factor(eu.te);
         vec_ty := slp_widened_type(sty, bundle_width);
@@ -824,7 +824,7 @@ slp_get_tree_cost :: (tree_cost: Cost, vectorized_vals: [] Value_Id = .[], reduc
             if is_cast_op(inst_op(inst_)) && !can_scalar {
                 o := op(inst_, 0);
                 if is_inst(o) && all_ops_scalar(o, *v2e) {
-                    op_cost: Cost = ifx slp_is_vectorized(o) && !table_contains(*v2e, o) then tti_instruction_cost(t, o, K) else 0;
+                    op_cost: Cost = ifx slp_is_vectorized(o) && !table_contains(*v2e, o) then tti_instruction_cost(t, o, K) else COST_ZERO;
                     if cost_add(scalar_cost, op_cost) <= extra {
                         can_scalar = true; can_scalar_cast = true;
                         scalar_cost = cost_add(scalar_cost, op_cost);
@@ -995,10 +995,10 @@ block_ends_unreachable :: (b: Value_Id) -> bool {
 // performExtractsShuffleAction<const TreeEntry>(ShuffleMask, Base, GetVF, ResizeToVF, EstimateShufflesCost) for
 // getTreeCost: returns the added cost
 slp_estimate_extracts_shuffle_cost :: (sm: [] Te_Mask, base: Value_Id, vf: *s64, keys: *[..] Scale_Key, vals: *[..] u64) -> Cost {
-    cost: Cost = 0;
+    cost: Cost = C(0);
     // ResizeToVF(TE, Mask, ForSingleMask): (TE, identity found)
     resize_to_vf :: (te: Te_Id, mask: [] s32, for_single: bool, cost: *Cost) -> bool {
-        c: Cost = 0;
+        c: Cost = COST_ZERO;
         mvf := mask.count;
         vec_vf := te_vector_factor(te);
         has_large := false; for mask if it >= cast(s32) mvf { has_large = true; break; }
@@ -1110,10 +1110,10 @@ slp_tree_cost_scale :: (c: Cost, te: Te_Id, keys: *[..] Scale_Key, vals: *[..] u
 // ---------------------------------------------------------------- getSpillCost
 
 slp_get_spill_cost :: () -> Cost {
-    if te_is_gather(0) return 0;
+    if te_is_gather(0) return COST_ZERO;
     n := slp.entries.count;
     t := slp.tti;
-    cost: Cost = 0;
+    cost: Cost = COST_ZERO;
     ops_of := NewArray(n, [..] Te_Id,, temp);
     for * ops_of it.allocator = temp;
     last_of := NewArray(n, Value_Id,, temp);

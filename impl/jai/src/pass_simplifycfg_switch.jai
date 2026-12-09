@@ -1917,7 +1917,7 @@ merge_conditional_store_to_address :: (s: *Scfg, ptb: Value_Id, pfb: Value_Id, q
     while x != NONE { if x != ps && may_read_or_write_memory(x) return false; x = inst_next(x); }
     worthwhile :: (s: *Scfg, bb: Value_Id, ps: Value_Id, qs: Value_Id) -> bool {
         if bb == NONE return true;
-        cost: Cost = 0;
+        cost: Cost = COST_ZERO;
         budget := scfg_cl.phi_node_folding_threshold * TCC_BASIC;
         for i: block_insts(bb) {
             if is_terminator(inst_op(i)) continue;

@@ -253,7 +253,7 @@ lf_check_phis :: (fi: *Flatten_Info, li: *Loop_Info) -> bool {
 
 // checkOuterLoopInsts
 lf_check_outer_loop_insts :: (fi: *Flatten_Info, li: *Loop_Info, iteration_instructions: [] Value_Id, tti: *Tti) -> bool {
-    repeated: Cost = 0;
+    repeated: Cost = C(0);
     for b: li_blocks(li, fi.outer_loop) {
         if li_contains(li, fi.inner_loop, b) continue;
         for i: block_insts(b) {

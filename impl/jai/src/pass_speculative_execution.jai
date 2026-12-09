@@ -25,7 +25,7 @@ se_compute_speculation_cost :: (i: Value_Id, tti: *Tti) -> Cost {
 
 se_consider_hoisting_from_to :: (from: Value_Id, to: Value_Id, tti: *Tti) -> bool {
     not_hoisted: Table(Value_Id, bool); not_hoisted.allocator = temp;
-    total: Cost = 0;
+    total: Cost = COST_ZERO;
     not_hoisted_count: s64 = 0;
     for i: block_insts(from) {
         c := se_compute_speculation_cost(i, tti);

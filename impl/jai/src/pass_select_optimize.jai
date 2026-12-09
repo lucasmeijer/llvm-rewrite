@@ -84,7 +84,7 @@ so_op_cost_on_branch :: (s: So_Select_Like, is_true: bool, costs: *Table(Value_I
         return sn_zero();
     }
     cost := tti_arith_cost(so.t, inst_op(s.i), vtype(s.i), TCK_LATENCY, OI_ANY, .{OK_UNIFORM_CONSTANT_VALUE, OP_POWER_OF_2});
-    total := sn_get(cast(u64) cost);
+    total := sn_get(cast(u64) cost_value(cost));
     o := op(s.i, 1 - s.cond_idx);
     if is_inst(o) {
         found, c := table_find(costs, o);
@@ -365,13 +365,13 @@ so_has_expensive_cold_operand :: (g: *So_Group) -> bool {
         if cold_i != NONE && is_inst(cold_i) {
             slice: [..] Value_Id; slice.allocator = temp;
             so_get_excl_backwards_slice(cold_i, *slice, s.i, false);
-            slice_cost: Cost = 0;
+            slice_cost: Cost = COST_ZERO;
             k := slice.count - 1;
             while k >= 0 { slice_cost = cost_add(slice_cost, tti_instruction_cost(so.t, slice[k], TCK_LATENCY)); k -= 1; }
             // divideNearest(SliceCost * HotWeight, TotalWeight)
             adj := slice_cost;
             if cost_valid(adj) adj = (adj * cast(s64) hot + cast(s64) (total / 2)) / cast(s64) total;
-            if adj >= cast(Cost) so_cl.cold_operand_max_cost_multiplier * TCC_EXPENSIVE return true;
+            if adj >= C(cast(s64) so_cl.cold_operand_max_cost_multiplier) * TCC_EXPENSIVE return true;
         }
     }
     return false;
@@ -508,8 +508,8 @@ so_compute_loop_costs :: (l: Loop_Id, groups: [..] So_Group, costs: *Table(Value
                     so_remark(.MISSED, i, "Invalid instruction cost preventing analysis and optimization of the inner-most loop containing this instruction. ");
                     return false;
                 }
-                ipred = sn_add(ipred, sn_get(cast(u64) lat));
-                inonpred = sn_add(inonpred, sn_get(cast(u64) lat));
+                ipred = sn_add(ipred, sn_get(cast(u64) cost_value(lat)));
+                inonpred = sn_add(inonpred, sn_get(cast(u64) cost_value(lat)));
                 found, s := table_find(*si_map, i);
                 if found {
                     _, gi := table_find(*sg_map, i);

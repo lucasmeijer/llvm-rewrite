@@ -163,10 +163,10 @@ ch_find_constant_insertion_point :: (s: *Ch_State, info: *Ch_Info, mat_pts: [] V
 // collectConstantCandidates(ConstCandMap, Inst, Idx, ConstInt)
 ch_collect_const_int :: (s: *Ch_State, map: *Table(Value_Id, s64), i: Value_Id, idx: u32, ci: Value_Id) {
     if is_vector_type(vtype(ci)) return;
-    cost: s64;
+    cost: Cost;
     id := call_iid(i);
     if id != NOT_INTRINSIC cost = ch_int_imm_cost_intrin(s.t, id, idx, const_ap(ci), vtype(ci));
-    else cost = cast(s64) tti_int_imm_cost_inst(s.t, inst_op(i), true, cast(s32) idx, const_ap(ci), vtype(ci), TCK_SIZE_AND_LATENCY, i);
+    else cost = tti_int_imm_cost_inst(s.t, inst_op(i), true, cast(s32) idx, const_ap(ci), vtype(ci), TCK_SIZE_AND_LATENCY, i);
     if cost > TCC_BASIC {
         found, k := table_find(map, ci);
         if !found {
@@ -178,23 +178,23 @@ ch_collect_const_int :: (s: *Ch_State, map: *Table(Value_Id, s64), i: Value_Id, 
             table_set(map, ci, k);
         }
         array_add(*s.cand_vec[k].uses, .{i, idx});
-        s.cand_vec[k].cumulative_cost += cost;
+        s.cand_vec[k].cumulative_cost += cost_value(cost);   // addUser(Inst, Idx, Cost.getValue())
     }
 }
 // X86TTIImpl::getIntImmCostIntrin
-ch_int_imm_cost_intrin :: (t: *Tti, id: Intrinsic_Id, idx: u32, imm: APInt, ty: Type_Id) -> s64 {
-    if t.kind != .X86 return TCC_FREE;
-    if type_bits(ty) == 0 return TCC_FREE;
+ch_int_imm_cost_intrin :: (t: *Tti, id: Intrinsic_Id, idx: u32, imm: APInt, ty: Type_Id) -> Cost {
+    if t.kind != .X86 return C(TCC_FREE);
+    if type_bits(ty) == 0 return C(TCC_FREE);
     n := iid_name(id);
     if n == "llvm.sadd.with.overflow" || n == "llvm.uadd.with.overflow" || n == "llvm.ssub.with.overflow" ||
        n == "llvm.usub.with.overflow" || n == "llvm.smul.with.overflow" || n == "llvm.umul.with.overflow" {
-        if idx == 1 && imm.bits <= 64 && ap_is_signed_int_n(imm, 32) return TCC_FREE;
+        if idx == 1 && imm.bits <= 64 && ap_is_signed_int_n(imm, 32) return C(TCC_FREE);
     } else if n == "llvm.experimental.stackmap" {
-        if idx < 2 || (imm.bits <= 64 && ap_is_signed_int_n(imm, 64)) return TCC_FREE;
+        if idx < 2 || (imm.bits <= 64 && ap_is_signed_int_n(imm, 64)) return C(TCC_FREE);
     } else if n == "llvm.experimental.patchpoint.void" || n == "llvm.experimental.patchpoint" {
-        if idx < 4 || (imm.bits <= 64 && ap_is_signed_int_n(imm, 64)) return TCC_FREE;
-    } else return TCC_FREE;
-    return cast(s64) x86_int_imm_cost(imm, ty);
+        if idx < 4 || (imm.bits <= 64 && ap_is_signed_int_n(imm, 64)) return C(TCC_FREE);
+    } else return C(TCC_FREE);
+    return x86_int_imm_cost(imm, ty);
 }
 
 // collectConstantCandidates(ConstCandMap, Inst, Idx)
@@ -222,7 +222,7 @@ ch_collect_const_gep :: (s: *Ch_State, map: *Table(Value_Id, s64), i: Value_Id, 
     ok, offset := gep_accumulate_constant_offset(ce, ap_zero(type_bits(off_ty)));
     if !ok return;
     if ap_active_bits(offset) > 32 return;   // isIntN(32)
-    cost := cast(s64) tti_int_imm_cost_inst(s.t, .ADD, true, 1, offset, off_ty, TCK_SIZE_AND_LATENCY, i);
+    cost := tti_int_imm_cost_inst(s.t, .ADD, true, 1, offset, off_ty, TCK_SIZE_AND_LATENCY, i);
     g := -1;
     for s.gep_gvs if it == gv { g = it_index; break; }
     if g < 0 {
@@ -243,7 +243,7 @@ ch_collect_const_gep :: (s: *Ch_State, map: *Table(Value_Id, s64), i: Value_Id, 
         table_set(map, ce, k);
     }
     array_add(*vec.*[k].uses, .{i, idx});
-    vec.*[k].cumulative_cost += cost;
+    vec.*[k].cumulative_cost += cost_value(cost);
 }
 
 // maximizeConstantsInRange -> (NumUses, MaxCostItr)
@@ -258,14 +258,14 @@ ch_maximize_constants_in_range :: (s: *Ch_State, cands: *[..] Ch_Cand, b: s64, e
         return num_uses, max_itr;
     }
     // getIntImmCodeSizeCost is TargetTransformInfoImplBase's 0 (X86 does not override it)
-    max_cost: s64 = -1;
+    max_cost := C(-1);
     for k: b..e-1 {
         c := *cands.*[k];
         v := const_ap(c.const_int);
         ty := vtype(c.const_int);
-        cost: s64 = 0;
+        cost := COST_ZERO;
         num_uses += cast(u32) c.uses.count;
-        for u: c.uses cost += cast(s64) tti_int_imm_cost_inst(s.t, inst_op(u.inst), false, cast(s32) u.idx, v, ty, TCK_SIZE_AND_LATENCY);
+        for u: c.uses cost += tti_int_imm_cost_inst(s.t, inst_op(u.inst), false, cast(s32) u.idx, v, ty, TCK_SIZE_AND_LATENCY);
         if cost > max_cost { max_cost = cost; max_itr = k; }
     }
     return num_uses, max_itr;

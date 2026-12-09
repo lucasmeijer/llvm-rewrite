@@ -1619,7 +1619,7 @@ unswitch_nontrivial_invariants :: (l: Loop_Id, ti: Value_Id, invariants: [] Valu
 compute_dom_subtree_cost :: (n: s32, bb_cost: *Table(Value_Id, Cost), dt_cost: *Table(s32, Cost)) -> Cost {
     dt := slu.dt;
     found, c := table_find(bb_cost, dt.nodes[n].block);
-    if !found return 0;
+    if !found return COST_ZERO;
     f2, memo := table_find(dt_cost, n);
     if f2 return memo;
     cost := c;
@@ -2133,9 +2133,9 @@ find_best_non_trivial_unswitch_candidate :: (cands: [] Slu_Candidate, l: Loop_Id
     f := li.fn;
     kind := ifx fn_has_min_size(f) then TCK_CODE_SIZE else TCK_SIZE_AND_LATENCY;
     tti := tti_get(f);
-    loop_cost: Cost = 0;
+    loop_cost: Cost = COST_ZERO;
     for bb: li_blocks(li, l) {
-        c: Cost = 0;
+        c: Cost = COST_ZERO;
         for i: block_insts(bb) {
             if table_contains(*eph, i) continue;
             c = cost_add(c, tti_instruction_cost(tti, i, kind));
@@ -2151,7 +2151,7 @@ find_best_non_trivial_unswitch_candidate :: (cands: [] Slu_Candidate, l: Loop_Id
         if inst_op(ti) == .SELECT return loop_cost;
         bb := inst_block(ti);
         visited: [..] Value_Id; visited.allocator = temp;
-        cost: Cost = 0;
+        cost: Cost = COST_ZERO;
         succs: [..] Value_Id; succs.allocator = temp;
         block_successors(bb, *succs);
         preds: [..] Value_Id; preds.allocator = temp;

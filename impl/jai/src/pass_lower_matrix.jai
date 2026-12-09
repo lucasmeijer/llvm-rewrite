@@ -705,12 +705,12 @@ lm_can_be_flattened :: (v: Value_Id) -> bool {
 // the GetCostForArg lambda
 lm_cost_for_arg :: (s: *Lm, v: Value_Id, n: u32) -> Cost {
     if !lm_has_shape(s, v) return COST_INVALID;
-    if !is_inst(v) return 0;
+    if !is_inst(v) return COST_ZERO;
     vt := vtype(v);
     elt := type_elem(vt);
     e1 := type_vector(1, elt, false);
     if !lm_can_be_flattened(v) {
-        c: Cost = 0;
+        c: Cost = COST_ZERO;
         for 1..cast(s64) n - 1 c = cost_add(c, tti_shuffle_cost(s.tti, SK_SPLICE, e1, e1, .[], TCK_RECIP_THROUGHPUT, 0, NONE, .[], NONE));
         return c;
     }
@@ -720,11 +720,11 @@ lm_cost_for_arg :: (s: *Lm, v: Value_Id, n: u32) -> Cost {
         return lm_cost_sub(nw, orig);
     }
     if call_iid(v) == IID_MATRIX_TRANSPOSE {
-        c: Cost = 0;
+        c: Cost = COST_ZERO;
         for 1..cast(s64) n - 1 c = lm_cost_sub(c, tti_shuffle_cost(s.tti, SK_SPLICE, e1, e1, .[], TCK_RECIP_THROUGHPUT, 0, NONE, .[], NONE));
         return c;
     }
-    if n == 1 return 0;
+    if n == 1 return COST_ZERO;
     return lm_cost_sub(tti_memory_op_cost(s.tti, .LOAD, vt, 1, 0, TCK_RECIP_THROUGHPUT),
                        cost_mul(n, tti_memory_op_cost(s.tti, .LOAD, elt, 1, 0, TCK_RECIP_THROUGHPUT)));
 }
@@ -745,7 +745,7 @@ lm_lower_dot_product :: (s: *Lm, mm: Value_Id, fmf: u32) {
     wl: [..] Value_Id; wl.allocator = temp;
     to_flatten: [..] Value_Id; to_flatten.allocator = temp;
     array_add(*wl, lhs);
-    lhs_cost: Cost = 0;
+    lhs_cost: Cost = COST_ZERO;
     while wl.count {
         v := wl[wl.count - 1]; wl.count -= 1;
         if table_contains(*seen, v) continue;
@@ -761,7 +761,7 @@ lm_lower_dot_product :: (s: *Lm, mm: Value_Id, fmf: u32) {
     mul_opc: Opcode = ifx is_int then .MUL else .FMUL;
     red := cost_add(tti_arithmetic_reduction_cost(s.tti, add_opc, vtype(lhs), !is_int, fmf, TCK_RECIP_THROUGHPUT),
                     tti_arith_cost(s.tti, mul_opc, vtype(lhs), TCK_RECIP_THROUGHPUT));
-    seq := cost_add(cost_mul(tti_arith_cost(s.tti, add_opc, elt, TCK_RECIP_THROUGHPUT), cast(Cost) lsh.cols - 1),
+    seq := cost_add(cost_mul(tti_arith_cost(s.tti, add_opc, elt, TCK_RECIP_THROUGHPUT), C(cast(s64) lsh.cols) - 1),
                     cost_mul(tti_arith_cost(s.tti, mul_opc, elt, TCK_RECIP_THROUGHPUT), lsh.cols));
     if lm_cost_sub(cost_add(lhs_cost, red), seq) > 0 return;
 
