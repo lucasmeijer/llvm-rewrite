@@ -832,7 +832,6 @@ pb_add_coro_wrapper :: (mpm: s32, last: *s32) {
 // buildLTODefaultPipeline(Level, ExportSummary = nullptr)
 build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Level) {
     pb_check_pgo();
-    if pb_sample_use() pb_unsupported("a sample profile (-pgo-kind=pgo-sample-use-pipeline) in the full LTO pipeline");
     pb_phase = .FULL_POST_LINK;
     mpm := pb_node(mpm_outer, last_outer, .MODULE_PM, "module");
     last: s32 = -1;
@@ -847,6 +846,11 @@ build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Leve
         pb_add(mpm, *last, "function(annotation-remarks)");
         return;
     }
+    if pb_sample_use() {
+        // SampleProfileLoaderPass(ProfileFile, RemappingFile, FullLTOPostLink); cache the ProfileSummaryAnalysis
+        pb_add_sample_profile_loader(mpm, *last);
+        pb_add(mpm, *last, "require<profile-summary>");
+    }
     { n := pb_add(mpm, *last, "openmp-opt"); pipeline.nodes[n].omp_post_link = true; }   // OpenMPOptPass(FullLTOPostLink)
     pb_add(mpm, *last, "globaldce<vfe-linkage-unit-visibility>");
     pb_add(mpm, *last, "inferattrs");
@@ -854,7 +858,7 @@ build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Leve
         fa := pb_function_adaptor(mpm, *last, pto.eagerly_invalidate_analyses);
         fl: s32 = -1;
         pb_add(fa, *fl, "callsite-splitting");
-        { n := pb_add(mpm, *last, "pgo-icall-prom"); pipeline.nodes[n].in_lto = true; }   // PGOIndirectCallPromotion(InLTO = true, SampleUse)
+        pb_add_icp(mpm, *last, true, pb_sample_use());   // PGOIndirectCallPromotion(InLTO = true, SampleUse)
         pb_add(mpm, *last, "cgscc(function-attrs,argpromotion,function(sroa<modify-cfg>))");
         pb_add(mpm, *last, "ipsccp");   // AllowFuncSpec = true
         pb_add(mpm, *last, "called-value-propagation");
