@@ -199,6 +199,11 @@
 - `NewArray(n, T,, allocator = temp)` / `alloc_string(n,, allocator = temp)`: the allocator goes through the `,,`
   context syntax, not a parameter.
 - `Hash_Table.table_find` returns `(found: bool, value)` in this beta (bool first).
+- The compiler stops at the first type error. For a type-driven refactor, typecheck directly (~1 s, no build.sh
+  hashing): `jai -quiet build.jai - x64 src/opt.jai opt /tmp/<task>/out/`, and script the loop (the Cost change used
+  an auto-fixer for `Type wanted: Cost; type given: s64`). `#deprecated "tag"` on a procedure or operator overload
+  lists every reachable call site as a warning in one compile (how all `Cost / int` divisions were found).
+- `Value_Id` variables default to 0, not NONE: `c: Value_Id;` followed by a conditional assignment needs `= NONE`.
 - Interning keys are built in shared scratch buffers (`tmp_key` for constants, `type_key`, `md_key`,
   `attr_key_buf`). Never build one key and then call something that interns another kind of thing before the
   lookup (that bug made all `blockaddress` constants of a function the same).
