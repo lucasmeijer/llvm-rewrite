@@ -473,6 +473,46 @@ scripts/fuzz/run.py reduce --bisect /tmp/<task>/f1/c-1087/0 --opt /tmp/<task>/op
 - Turn each distinct root cause into a test (`tests/pass/<pass>/` for one pass, `tests/fuzz/` for a pipeline;
   skill `write-test`) with the reduced input and its `@opt` line.
 
+## Real programs: llvm-test-suite as IR (report only)
+
+The corpus has four whole programs (`tests/perf/compile/`); real code keeps finding bugs that unit tests and random
+programs miss (C++ EH, debug info at scale, big inlining decisions). `scripts/fuzz/testsuite.py` compiles every
+llvm-test-suite program to IR once and sweeps an implementation's opt against LLVM's over it, like `::opt`
+(outputs canonicalized through `llvm-as | llvm-dis`, ours under a CPU limit). The inputs live **outside** the
+repository, in `/persistent/llvm-rewrite/test-suite-ir/` (~3.6 GB; safe to delete, `build` regenerates it in ~10
+minutes at `-j 6`):
+
+```bash
+scripts/fuzz/testsuite.py build                                    # the IR set (skips programs already built)
+scripts/fuzz/testsuite.py sweep --opt /tmp/<task>/opt-copy --out /tmp/<task>/s1 -j 6 \
+    --pipelines O2,O3,thinlto,O2-g,O2-O0g,O2-linked,lto,singles   # ~30000 comparisons, ~25 min (optimized jai build)
+scripts/fuzz/run.py recheck /tmp/<task>/s1 --opt <new copy>       # after a fix: rerun the kept mismatches
+scripts/fuzz/run.py reduce --bisect --opt <copy> /tmp/<task>/s1/<case>/<n>   # narrow to one pass, llvm-reduce
+```
+
+- **Programs**: `scripts/fuzz/testsuite_programs.py` evaluates the test-suite's `CMakeLists.txt` (a small CMake
+  interpreter: if/else with x86-64 Linux clang settings, `list(APPEND CFLAGS ...)`, `llvm_singlesource`,
+  `llvm_multisource`, `set_property(... C_STANDARD)`; every `*.c` of gcc-c-torture is a program). 2130 programs, 3912
+  translation units, C and C++. Programs clang rejects are retried with permissive flags (`-std=gnu89` and
+  `-Wno-error=` for old C, `-std=gnu++98` for old C++) and otherwise dropped; 2084 build (`programs.tsv` lists every
+  program, its status and flags; the dropped ones are 44 gcc-torture tests using GCC extensions and ALAC).
+- **Layout**: `<config>/<program>/<tu>.ll` per translation unit for `pipeline` (`clang -O2 -Xclang
+  -disable-llvm-passes`), `pipeline-g` (plus `-g -fdebug-compilation-dir=.`) and `O0-g` (`-O0 -g -Xclang
+  -disable-O0-optnone`), plus `linked.ll` (llvm-link) for the 153 multi-TU programs; `lto/<program>/linked.ll` =
+  LLVM's `lto-pre-link<O2>` of every TU, linked (the post-link input); `mid/<program>/{mid,prevec}.ll` = LLVM's
+  `-O2` on the program stopped by `-opt-bisect-limit` halfway / just before the first `loop-vectorize` (inputs for
+  single passes).
+- **Pipelines** (`--pipelines`): `O2`, `O3`, `thinlto` (`default<O2>`, `default<O3>`, `thinlto-pre-link<O2>` per
+  pipeline TU), `O2-g`, `O2-O0g` (`default<O2>` on the `-g` TUs), `O2-linked` (whole multi-TU programs), `lto`
+  (`internalize,lto<O2>` with `-internalize-public-api-list=main` on `lto/`), `singles` (`instcombine`, `gvn`,
+  `inline` on `mid.ll`; `loop-vectorize`, `slp-vectorizer` on `prevec.ll`).
+- **Output**: `OUT/results.tsv` (status, input, arguments, group, our CPU s, LLVM's CPU s), `OUT/summary.txt`
+  (counts per pipeline, mismatch and loud-failure groups, timing outliers: our CPU > 5x LLVM's and > 2 s), and the
+  `run.py` layout for every non-identical comparison (`OUT/<input path with ~>/<n>/`). A rerun into the same `OUT`
+  skips comparisons already in `results.tsv`. Use one sweep at a time on the shared machine and run
+  `scripts/prune-oracle-cache.sh` afterwards if you also swept the corpus.
+- Turn each root cause into a `tests/pass/<pass>/` test with the reduced input (skill `write-test`).
+
 ## Performance (compile time; report only)
 
 `./harness/run perf --impl <lang>[,<lang>…]` measures how fast our tools are compared with LLVM's. It never fails and
