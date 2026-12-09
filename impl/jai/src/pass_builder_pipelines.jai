@@ -282,7 +282,8 @@ pb_loop_unroll :: (fpm: s32, last: *s32, level: Opt_Level) {
 // TailCallElimPass(UpdateFunctionEntryCount = isInstrumentedPGOUse()): false without PGO
 pb_tailcallelim :: (fpm: s32, last: *s32) {
     n := pb_add(fpm, last, "tailcallelim");
-    pipeline.nodes[n].no_entry_count_update = true;
+    // isInstrumentedPGOUse(): an IRUse PGOOptions or -use-ctx-profile
+    pipeline.nodes[n].no_entry_count_update = !(pgo_opts.kind == .INSTR_USE || pb_cl.use_ctx_profile.count > 0);
 }
 // The peephole extension point (invokePeepholeEPCallbacks) is empty.
 
@@ -333,7 +334,7 @@ build_function_simplification_pipeline :: (fpm: s32, last: *s32, level: Opt_Leve
     if level.speed == 1 && level.size == 0 { build_o1_function_simplification_pipeline(fpm, last, level); return; }
     pb_add(fpm, last, "sroa<modify-cfg>");
     pb_add(fpm, last, "early-cse<memssa>");
-    if knowledge_retention.enabled pb_unsupported("assume-simplify (-enable-knowledge-retention)");
+    if knowledge_retention.enabled pb_add(fpm, last, "assume-simplify");
     if pb_cl.enable_gvn_hoist pb_add(fpm, last, "gvn-hoist");
     if pb_cl.enable_gvn_sink {
         pb_add(fpm, last, "gvn-sink");
@@ -350,6 +351,8 @@ build_function_simplification_pipeline :: (fpm: s32, last: *s32, level: Opt_Leve
     pb_add(fpm, last, INSTCOMBINE);
     pb_add(fpm, last, "aggressive-instcombine");
     pb_add(fpm, last, "libcalls-shrinkwrap");
+    // PGOMemOPSizeOpt for the instrumentation PGO use pipeline (reached only after pre-link: thinlto<O*>)
+    if pgo_opts.kind == .INSTR_USE pb_add(fpm, last, "pgo-memop-opt");
     pb_tailcallelim(fpm, last);
     pb_add(fpm, last, pb_simplifycfg(SCFG_RANGE));
     pb_add(fpm, last, "reassociate");
@@ -608,7 +611,7 @@ build_module_simplification_pipeline :: (mpm: s32, last: *s32, level: Opt_Level)
         pipeline.nodes[n].sp_file = pgo_opts.cs_profilegen_file;
         pipeline.nodes[n].ip_sampling = pb_cl.enable_sampled_instr;
     }
-    if pb_sample_use() pb_add(mpm, last, "pgo-force-function-attrs");   // PGOForceFunctionAttrsPass(PGOOpt->ColdOptType)
+    if pb_sample_use() || pgo_opts.kind == .INSTR_USE pb_add(mpm, last, "pgo-force-function-attrs");   // PGOForceFunctionAttrsPass(PGOOpt->ColdOptType)
     n := pb_add(mpm, last, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = true)
     _ = n;
     if pb_cl.enable_module_inliner build_module_inliner_pipeline(mpm, last, level);
@@ -745,9 +748,10 @@ add_required_lto_pre_link_passes :: (mpm: s32, last: *s32) {
     pb_add(mpm, last, "assign-guid");
 }
 
-// PGOOptions: only SampleUse (without pseudo probes or debug info for profiling) is ported
+// PGOOptions: SampleUse (without pseudo probes or debug info for profiling) is ported; IRUse only where it reads no
+// profile (the post-link pipelines: PGOInstrumentationUse runs in the pre-link simplification pipeline and at O0,
+// which fail loudly there)
 pb_check_pgo :: () {
-    if pgo_opts.kind == .INSTR_USE pb_unsupported("instrumentation PGO use (-pgo-kind=pgo-instr-use-pipeline; the indexed profile reader)");
     if pgo_opts.cs_kind == .CS_INSTR_USE pb_unsupported("context-sensitive PGO use (-cspgo-kind=cspgo-instr-use-pipeline)");
 }
 pb_sample_use :: () -> bool { return pgo_opts.kind == .SAMPLE_USE; }

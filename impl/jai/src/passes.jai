@@ -1518,7 +1518,6 @@ run_module_pm :: (n: s32) {
     c := pipeline.nodes[n].first_child;
     while c >= 0 {
         node := *pipeline.nodes[c];
-        knowledge_retention_check(node.kind, node.name);
         if time_passes tp_begin(node.name);
         if node.kind == {
             case .MODULE_PM; run_module_pm(c);
@@ -1721,7 +1720,6 @@ run_function_pass :: (node: *Pass_Node, f: Value_Id) -> Preserved {
 }
 
 run_function_pass_inner :: (node: *Pass_Node, f: Value_Id) -> Preserved {
-    knowledge_retention_check(node.kind, node.name);
     if node.kind == {
         case .NO_OP_FUNCTION; return PRESERVE_ALL;
         case .GAP_FUNCTION; return gap_run_function(node, f);   // registry_gaps.jai

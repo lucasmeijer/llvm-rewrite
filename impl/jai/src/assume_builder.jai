@@ -8,60 +8,8 @@ knowledge_retention: struct {
     enabled := false;    // -enable-knowledge-retention
 };
 
-// the passes that honour -enable-knowledge-retention here (the others call salvageKnowledge in ways not ported)
-knowledge_retention_check :: (kind: Pass_Kind, name: string) {
-    if !knowledge_retention.enabled return;
-    // registry_gaps.jai (assume-builder / assume-simplify are this file's; none of the others calls salvageKnowledge)
-    if kind == .GAP_MODULE || kind == .GAP_FUNCTION || kind == .GAP_LOOP || kind == .GAP_CGSCC || kind == .NO_OP_LOOPNEST return;
-    if kind == .VERIFY_FUNCTION || kind == .VERIFY_MODULE || kind == .REQUIRE_VERIFY return;   // the Verifier
-    if kind == .DSE || kind == .EARLY_CSE || kind == .NEWGVN || kind == .SCCP || kind == .IPSCCP || kind == .REQUIRE || kind == .INVALIDATE || kind == .NO_OP_FUNCTION || kind == .NO_OP_MODULE ||
-       kind == .MODULE_PM || kind == .FUNCTION_ADAPTOR || kind == .VERIFY_MEMORYSSA || kind == .PRINT_MEMORYSSA return;
-    // DCE.cpp and LICM.cpp call salvageKnowledge(I) (no AC); the loop adaptor, LoopRotate and InstCombine never do
-    if kind == .DCE || kind == .LICM || kind == .LOOP_ADAPTOR || kind == .LOOP_ROTATE || kind == .INSTCOMBINE || kind == .LOOP_SIMPLIFY || kind == .LCSSA return;
-    // IPO passes that never call salvageKnowledge (GlobalOpt.cpp, GlobalDCE.cpp, ConstantMerge.cpp, ...)
-    if kind == .GLOBAL_OPT || kind == .GLOBAL_DCE || kind == .CONSTANT_MERGE || kind == .STRIP_DEAD_PROTOTYPES ||
-       kind == .ELIM_AVAIL_EXTERN || kind == .INTERNALIZE || kind == .DEAD_ARG_ELIM || kind == .ASSIGN_GUID || kind == .ARG_PROMOTION return;
-    // the CFI / devirtualization passes never call salvageKnowledge (LowerTypeTests.cpp, WholeProgramDevirt.cpp,
-    // CrossDSOCFI.cpp, GlobalSplit.cpp)
-    if kind == .CROSS_DSO_CFI || kind == .GLOBAL_SPLIT || kind == .WHOLE_PROGRAM_DEVIRT || kind == .LOWER_TYPE_TESTS ||
-       kind == .DROP_TYPE_TESTS || kind == .SIMPLIFY_TYPE_TESTS return;
-    // the coroutine passes never call salvageKnowledge (their InlineFunction calls fail loudly in inline_function.jai)
-    if kind == .CORO_EARLY || kind == .CORO_CLEANUP || kind == .CORO_ELIDE || kind == .CORO_SPLIT || kind == .CORO_ANNOTATION_ELIDE || kind == .CORO_COND return;
-    // IROutliner.cpp, IRSimilarityIdentifier.cpp and CodeExtractor.cpp never call salvageKnowledge
-    if kind == .IR_OUTLINER || kind == .PRINT_IR_SIMILARITY return;
-    // the ObjC ARC passes never call salvageKnowledge (lib/Transforms/ObjCARC/*.cpp)
-    if kind == .OBJC_ARC || kind == .OBJC_ARC_CONTRACT || kind == .OBJC_ARC_EXPAND || kind == .PA_EVAL return;
-    // GuardWidening.cpp, LoopPredication.cpp, LowerGuardIntrinsic.cpp, LowerWidenableCondition.cpp,
-    // MakeGuardsExplicit.cpp, Utils/GuardUtils.cpp and InductiveRangeCheckElimination.cpp (+ LoopConstrainer.cpp,
-    // ScalarEvolutionExpander.cpp) never call salvageKnowledge
-    if kind == .GUARD_WIDENING || kind == .GUARD_WIDENING_LOOP || kind == .LOOP_PREDICATION || kind == .LOWER_GUARD_INTRINSIC ||
-       kind == .LOWER_WIDENABLE_CONDITION || kind == .MAKE_GUARDS_EXPLICIT || kind == .IRCE return;
-    // LoopFuse.cpp, LoopFlatten.cpp and what they call (CodeMoverUtils, LoopPeel, SimplifyIndVar, LoopVersioning,
-    // DependenceAnalysis, LoopAccessAnalysis, BasicBlockUtils) never call salvageKnowledge
-    if kind == .LOOP_FUSE || kind == .LOOP_FLATTEN return;
-    // LoopVersioning.cpp, LoopBoundSplit.cpp (+ CloneFunction, LoopSimplify) never call salvageKnowledge
-    if kind == .LOOP_VERSIONING || kind == .LOOP_BOUND_SPLIT || kind == .LOOP_VERSIONING_LICM || kind == .HARDWARE_LOOPS || kind == .LOOP_UNROLL_AND_JAM return;
-    // RewriteStatepointsForGC.cpp never calls salvageKnowledge; PlaceSafepoints only through InlineFunction (which fails
-    // loudly in inline_function.jai under the flag)
-    if kind == .REWRITE_STATEPOINTS || kind == .PLACE_SAFEPOINTS || kind == .VERIFY_SAFEPOINT_IR return;
-    // OpenMPOpt.cpp, Attributor.cpp and OMPIRBuilder.cpp never call salvageKnowledge
-    if kind == .OPENMP_OPT || kind == .OPENMP_OPT_CGSCC return;
-    // jai_extras_d's passes never call salvageKnowledge (LoadStoreVectorizer.cpp, ...)
-    // NaryReassociate.cpp, SeparateConstOffsetFromGEP.cpp and StraightLineStrengthReduce.cpp never call salvageKnowledge
-    if kind == .NARY_REASSOCIATE || kind == .SEPARATE_CONST_OFFSET || kind == .SLSR return;
-    // KCFI.cpp, LowerAllowCheckPass.cpp, BoundsChecking.cpp, AllocToken.cpp, StackProtector.cpp never call salvageKnowledge
-    // (SafeStack.cpp only through InlineFunction, which fails loudly under the flag)
-    if kind == .KCFI || kind == .LOWER_ALLOW_CHECK || kind == .BOUNDS_CHECKING || kind == .ALLOC_TOKEN || kind == .STACK_PROTECTOR || kind == .SAFE_STACK return;
-    // the CGSCC infrastructure and the inliners call salvageKnowledge only through InlineFunction (ported)
-    if kind == .CGSCC_ADAPTOR || kind == .CGSCC_PM || kind == .CGSCC_FN_ADAPTOR || kind == .DEVIRT || kind == .NO_OP_CGSCC ||
-       kind == .INLINE || kind == .ALWAYS_INLINE || kind == .MODULE_INLINE || kind == .INLINER_WRAPPER || kind == .INLINER_WRAPPER_PM return;
-    // Debugify.cpp (and StripDebugInfo, which erases only debug records/intrinsics) never call salvageKnowledge
-    if kind == .DEBUGIFY || kind == .CHECK_DEBUGIFY return;
-    // LowerMatrixIntrinsics.cpp and MatrixUtils.cpp never call salvageKnowledge
-    if kind == .LOWER_MATRIX_INTRINSICS return;
-    if kind == .LOAD_STORE_VECTORIZER || kind == .CONSTHOIST || kind == .LOWER_ATOMIC || kind == .LOWER_INVOKE || kind == .INDIRECTBR_EXPAND || kind == .INTERLEAVED_ACCESS || kind == .INFER_ADDRESS_SPACES || kind == .GLOBAL_MERGE || kind == .EXPAND_IR_INSTS || kind == .SANDBOX_VECTORIZER return;
-    fatal("-enable-knowledge-retention is not supported with pass '%' yet", name);
-}
+// salvageKnowledge's callers in LLVM 23 (grep of lib/): DCE, DeadStoreElimination, EarlyCSE, GVN, LICM, NewGVN,
+// InlineFunction and X86LowerAMXType; all of them call salvage_knowledge here, so every pass honours the flag.
 
 Ab_Knowledge :: struct { kind: Attr_Kind; arg: u64; was_on: Value_Id = NONE; }
 

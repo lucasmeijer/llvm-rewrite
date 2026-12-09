@@ -16,7 +16,7 @@
 // mssa_updater.jai, must_execute.jai (ImplicitControlFlowTracking).
 //
 // Optimization remarks are not ported (never printed without -pass-remarks). salvageKnowledge only acts with
-// --enable-knowledge-retention (not supported, fails at the command line).
+// --enable-knowledge-retention (assume_builder.jai).
 
 IID_FAKE_USE :: #run iid_by_name("llvm.fake.use");
 IID_GC_RELOCATE :: #run iid_by_name("llvm.experimental.gc.relocate");
@@ -1909,6 +1909,7 @@ gvn_icf_remove_users_of :: (g: *Gvn, i: Value_Id) {
 }
 // salvageAndRemoveInstruction
 gvn_salvage_and_remove_instruction :: (g: *Gvn, i: Value_Id) {
+    salvage_knowledge(i, g.ac);
     salvage_debug_info(i);
     gvn_remove_instruction(g, i);
 }
