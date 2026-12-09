@@ -3,6 +3,7 @@
 
     scripts/fuzz/testsuite.py build [--root DIR] [-j 6] [--only GLOB]     make the IR set (idempotent; resumes)
     scripts/fuzz/testsuite.py sweep --out DIR [--pipelines LIST] [--only GLOB] [--opt BIN] [-j 6] [--timeout S]
+    scripts/fuzz/testsuite.py sweep --dir IRDIR --args "ARGS;ARGS" --out DIR ...  any directory of .ll files instead
     scripts/fuzz/testsuite.py summary DIR                                  reprint DIR/summary.txt
 
 The IR set (default /persistent/llvm-rewrite/test-suite-ir, docs/testing.md "Real programs"): every program the
@@ -268,8 +269,14 @@ def cmd_sweep(a):
             c = line.split("\t")
             if len(c) >= 3:
                 done.add((c[1], c[2]))
-    us = [(f, args) for f, args in units(root, a.pipelines.split(","), a.only)
-          if (str(f.relative_to(root)), args) not in done]
+    if a.dir:
+        # any directory of .ll files (e.g. IR compiled with other flags), each under every --args
+        root = Path(a.dir)
+        cand = [(f, args) for f in sorted(root.rglob("*.ll")) if not a.only or fnmatch.fnmatch(str(f.relative_to(root)), a.only)
+                for args in a.args.split(";")]
+    else:
+        cand = list(units(root, a.pipelines.split(","), a.only))
+    us = [(f, args) for f, args in cand if (str(f.relative_to(root)), args) not in done]
     # biggest first, so the long poles start early
     us.sort(key=lambda u: -u[0].stat().st_size)
     print(f"{len(us)} comparisons to run ({len(done)} already in {tsv})", flush=True)
@@ -362,6 +369,9 @@ def main():
     s.add_argument("--out", required=True)
     s.add_argument("--pipelines", default="O2,O3,thinlto,lto,singles")
     s.add_argument("--opt", default="", help="our opt (default impl/jai/bin/opt); use a copy while rebuilding")
+    s.add_argument("--dir", default="", help="sweep every .ll under DIR instead of the IR set (with --args)")
+    s.add_argument("--args", default="-passes='default<O2>';-passes='default<O3>'",
+                   help="with --dir: ';'-separated opt argument strings")
     s.add_argument("--timeout", type=float, default=120, help="CPU seconds per run of our opt")
     a = ap.parse_args()
     if a.cmd == "build":

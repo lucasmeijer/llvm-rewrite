@@ -511,6 +511,8 @@ scripts/fuzz/run.py reduce --bisect --opt <copy> /tmp/<task>/s1/<case>/<n>   # n
   `run.py` layout for every non-identical comparison (`OUT/<input path with ~>/<n>/`). A rerun into the same `OUT`
   skips comparisons already in `results.tsv`. Use one sweep at a time on the shared machine and run
   `scripts/prune-oracle-cache.sh` afterwards if you also swept the corpus.
+- **Other IR**: `sweep --dir IRDIR --args "-passes='default<O2>';-O3"` sweeps every `.ll` under any directory the
+  same way (e.g. the test-suite compiled with other flags by `impl/jai/tools/testsuite_loud.py compile`).
 - Turn each root cause into a `tests/pass/<pass>/` test with the reduced input (skill `write-test`).
 
 ## Performance (compile time; report only)
