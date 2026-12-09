@@ -307,7 +307,12 @@ lower_allow_check_run :: (f: Value_Id, name: string) -> Preserved {
             // emitRemark(II, ORE, ToRemove)
             if (to_remove && remarks_passed_enabled("lower-allow-check")) || (!to_remove && remarks_missed_enabled("lower-allow-check")) {
                 r := rem_at_inst(ifx to_remove then Remark_Kind.PASSED else .MISSED, "lower-allow-check", ifx to_remove then "Removed" else "Allowed", i);
-                rem_add(*r, tprint("% check: Kind=% F=% BB=%", ifx to_remove then "Removed" else "Allowed", rem_value_nv(call_arg(i, 0)), rem_value_name(f), vname(inst_block(i))));
+                rem_add(*r, ifx to_remove then "Removed check: Kind=" else "Allowed check: Kind=");
+                rem_nv_value(*r, "Kind", call_arg(i, 0));
+                rem_add(*r, " F=");
+                rem_nv_value(*r, "Function", f);
+                rem_add(*r, " BB=");
+                rem_nv(*r, "Block", vname(inst_block(i)));
                 rem_emit(*r);
             }
         } else if id == intrinsic_id_by_name("llvm.allow.sanitize.address") array_add(*repl, .{i, fn_has_fn_attr(f, .SanitizeAddress)});
@@ -580,7 +585,9 @@ at_get_token :: (s: *At_State, cb: Value_Id) -> u64 {
             if remarks_passed_enabled("alloc-token") {
                 callee := call_called_function(cb);
                 r := rem_at_inst(.PASSED, "alloc-token", "NoAllocToken", cb);
-                rem_add(*r, tprint("Call to '%' in '%' without source-level type token", ifx callee != NONE then vname(callee) else "<unknown>", rem_value_name(inst_fn(cb))));
+                rem_add_parts(*r, .[S("Call to '"), NV("Callee", ifx callee != NONE then vname(callee) else "<unknown>"), S("' in '")]);
+                rem_nv_value(*r, "Function", inst_fn(cb));
+                rem_add(*r, "' without source-level type token");
                 rem_emit(*r);
             }
             return at_cl.fallback;

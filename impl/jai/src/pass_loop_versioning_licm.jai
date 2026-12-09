@@ -120,14 +120,15 @@ lvlicm_legal_loop_instructions :: (c: *Lv_Licm) -> bool {
         return false;
     }
     if c.lai.rt.checks.count > laa_opts.runtime_memory_check_threshold {
-        lvlicm_missed(c, "RuntimeCheck", tprint("Number of runtime checks % exceeds threshold %", c.lai.rt.checks.count, laa_opts.runtime_memory_check_threshold));
+        lvlicm_missed(c, "RuntimeCheck", .[S("Number of runtime checks "), NV("RuntimeChecks", tprint("%", c.lai.rt.checks.count)), S(" exceeds threshold "),
+                                          NV("Threshold", tprint("%", laa_opts.runtime_memory_check_threshold))]);
         return false;
     }
     if c.invariant_counter == 0 return false;
     if c.is_read_only_loop return false;
     if cast(float32) (c.invariant_counter * 100) < lvlicm_cl.invariant_threshold * cast(float32) c.load_and_store_counter {
-        lvlicm_missed(c, "InvariantThreshold", tprint("Invariant load & store % are less then defined threshold %",
-                      (c.invariant_counter * 100) / c.load_and_store_counter, rem_float_str(lvlicm_cl.invariant_threshold)));
+        lvlicm_missed(c, "InvariantThreshold", .[S("Invariant load & store "), NV("LoadAndStoreCounter", tprint("%", (c.invariant_counter * 100) / c.load_and_store_counter)),
+                      S(" are less then defined threshold "), NV("Threshold", rem_float_str(lvlicm_cl.invariant_threshold))]);
         return false;
     }
     return true;
@@ -148,16 +149,17 @@ lvlicm_is_legal_for_versioning :: (c: *Lv_Licm) -> bool {
     }
     if remarks_passed_enabled("loop-versioning-licm") {
         r := rem_at_loc(.PASSED, "loop-versioning-licm", "IsLegalForVersioning", li_start_loc(c.li, c.l), li_header(c.li, c.l));
-        rem_add(*r, tprint(" Versioned loop for LICM. Number of runtime checks we had to insert %", c.lai.rt.checks.count));
+        rem_add_parts(*r, .[S(" Versioned loop for LICM."), S(" Number of runtime checks we had to insert "), NV("RuntimeChecks", tprint("%", c.lai.rt.checks.count))]);
         rem_emit(*r);
     }
     return true;
 }
 
-lvlicm_missed :: (c: *Lv_Licm, name: string, msg: string) {
+lvlicm_missed :: (c: *Lv_Licm, name: string, msg: string) { lvlicm_missed(c, name, .[S(msg)]); }
+lvlicm_missed :: (c: *Lv_Licm, name: string, parts: [] Rem_Part) {
     if !remarks_missed_enabled("loop-versioning-licm") return;
     r := rem_at_loc(.MISSED, "loop-versioning-licm", name, li_start_loc(c.li, c.l), li_header(c.li, c.l));
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_emit(*r);
 }
 // LoopVersioningLICMPass::run

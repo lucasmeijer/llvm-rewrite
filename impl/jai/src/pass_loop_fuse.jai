@@ -67,7 +67,7 @@ lfu_report_invalid_candidate :: (li: *Loop_Info, l: Loop_Id, name: string, msg: 
         rem_add(*r, "Loop is not a candidate for fusion");
         rem_emit(*r);
         r2 := rem_at_loc(.ANALYSIS, "loop-fusion", name, li_start_loc(li, l), li_header(li, l));
-        rem_add(*r2, tprint("[%]: Loop is not a candidate for fusion: %", vname(li.fn), msg));
+        rem_add_parts(*r2, .[S("["), S(vname(li.fn)), S("]: "), S("Loop is not a candidate for fusion: "), S(msg)]);
         rem_emit(*r2);
     }
     return false;
@@ -76,7 +76,8 @@ lfu_report_invalid_candidate :: (li: *Loop_Info, l: Loop_Id, name: string, msg: 
 lfu_report_loop_fusion :: (li: *Loop_Info, kind: Remark_Kind, fc0: *Fusion_Candidate, fc1: *Fusion_Candidate, name: string, msg: string) {
     if !remarks_kind_enabled(kind, "loop-fusion") return;
     r := rem_at_loc(kind, "loop-fusion", name, li_start_loc(li, fc0.l), fc0.preheader);
-    rem_add(*r, tprint("[%]: % and %: %", vname(block_fn(fc0.preheader)), vname(fc0.preheader), vname(fc1.preheader), msg));
+    rem_add_parts(*r, .[S("["), S(vname(block_fn(fc0.preheader))), S("]: "), NV("Cand1", vname(fc0.preheader)), S(" and "),
+                        NV("Cand2", vname(fc1.preheader)), S(": "), S(msg)]);
     rem_emit(*r);
 }
 lfu_invalidate :: (fc: *Fusion_Candidate) { fc.mem_writes.count = 0; fc.mem_reads.count = 0; fc.valid = false; }

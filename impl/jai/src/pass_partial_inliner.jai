@@ -324,7 +324,7 @@ pi_compute_outlining_cold_regions_info :: (f: Value_Id, psi: *Psi) -> (bool, [..
                 if exit != NONE {
                     if remarks_missed_enabled("partial-inlining") {
                         r := rem_at_inst(.MISSED, "partial-inlining", "MultiExitRegion", block_first(s));
-                        rem_add(*r, tprint("Region dominated by % has more than one region exit edge.", vname(blocks[0])));
+                        rem_add_parts(*r, .[S("Region dominated by "), NV("Block", vname(blocks[0])), S(" has more than one region exit edge.")]);
                         rem_emit(*r);
                     }
                     return NONE;
@@ -371,7 +371,8 @@ pi_compute_outlining_cold_regions_info :: (f: Value_Id, psi: *Psi) -> (bool, [..
             if !pi_cl.skip_cost_analysis && region_cost < min_outline_region_cost {
                 if remarks_analysis_enabled("partial-inlining") {
                     r := rem_at_inst(.ANALYSIS, "partial-inlining", "TooCostly", block_first(si));
-                    rem_add(*r, tprint("% inline cost-savings smaller than %", vname(f), cost_to_string(min_outline_region_cost)));
+                    rem_nv_value(*r, "Callee", f);
+                    rem_add_parts(*r, .[S(" inline cost-savings smaller than "), NV("Cost", cost_to_string(min_outline_region_cost))]);
                     rem_emit(*r);
                 }
                 continue;
@@ -534,7 +535,8 @@ pi_do_single_region_function_outlining :: (c: *Pi_Cloner) -> Value_Id {
 pi_extract_failed :: (b: Value_Id) {
     if !remarks_missed_enabled("partial-inlining") return;
     r := rem_at_inst(.MISSED, "partial-inlining", "ExtractFailed", block_first(b));
-    rem_add(*r, "Failed to extract region at block ");   // ore::NV("Block", BasicBlock *): a block prints as ""
+    rem_add(*r, "Failed to extract region at block ");
+    rem_nv(*r, "Block", "");   // ore::NV("Block", BasicBlock *): a block prints as "", no location
     rem_emit(*r);
 }
 // computeOutliningCosts: (OutliningFuncCallCost, OutliningRuntimeOverhead)
@@ -579,35 +581,42 @@ pi_outlining_call_bb_relative_freq :: (c: *Pi_Cloner) -> u32 {
 pi_should_partial_inline :: (cb: Value_Id, c: *Pi_Cloner, weighted_rcost: u64) -> bool {
     callee := call_called_function(cb);
     if pi_cl.skip_cost_analysis return is_inline_viable(callee).ok;
-    ic := get_inline_cost(cb, get_inline_params(), has_ore = remarks_missed_enabled("partial-inlining"));
-    rem :: (kind: Remark_Kind, name: string, cb: Value_Id, msg: string) {
+    // RemarksEnabled: the DiagHandler's missed filter only (not a remark file)
+    ic := get_inline_cost(cb, get_inline_params(), has_ore = rem_stderr_missed_enabled("partial-inlining"));
+    // NV("Callee", OrigFunc) p1 [NV("Caller", Caller) parts]
+    rem :: (kind: Remark_Kind, name: string, cb: Value_Id, orig: Value_Id, p1: string, with_caller: bool, parts: [] Rem_Part) {
         r := rem_at_inst(kind, "partial-inlining", name, cb);
-        rem_add(*r, msg);
+        rem_nv_value(*r, "Callee", orig);
+        rem_add(*r, p1);
+        if with_caller rem_nv_value(*r, "Caller", inst_fn(cb));
+        rem_add_parts(*r, parts);
         rem_fix_hotness_fresh(*r);   // CallerORE: OptimizationRemarkEmitter(Caller)
         rem_emit(*r);
     }
-    orig := vname(c.orig); caller := vname(inst_fn(cb));
     if ic.cost == IC_ALWAYS_COST {
-        if remarks_analysis_enabled("partial-inlining") rem(.ANALYSIS, "AlwaysInline", cb, tprint("% should always be fully inlined, not partially", orig));
+        if remarks_analysis_enabled("partial-inlining") rem(.ANALYSIS, "AlwaysInline", cb, c.orig, " should always be fully inlined, not partially", false, .[]);
         return false;
     }
     if ic.cost == IC_NEVER_COST {
-        if remarks_missed_enabled("partial-inlining") rem(.MISSED, "NeverInline", cb, tprint("% not partially inlined into % because it should never be inlined (cost=never)", orig, caller));
+        if remarks_missed_enabled("partial-inlining") rem(.MISSED, "NeverInline", cb, c.orig, " not partially inlined into ", true, .[S(" because it should never be inlined (cost=never)")]);
         return false;
     }
     if !(ic.cost < ic.threshold) {
-        if remarks_analysis_enabled("partial-inlining") rem(.ANALYSIS, "TooCostly", cb, tprint("% not partially inlined into % because too costly to inline (cost=%, threshold=%)", orig, caller, ic.cost, ic.threshold));
+        if remarks_analysis_enabled("partial-inlining") rem(.ANALYSIS, "TooCostly", cb, c.orig, " not partially inlined into ", true,
+                .[S(" because too costly to inline (cost="), NV("Cost", tprint("%", ic.cost)), S(", threshold="), NV("Threshold", tprint("%", ic.threshold)), S(")")]);
         return false;
     }
     savings := get_callsite_cost(tti_get(callee), cb);
     if pi_debug print("PI: ic cost=% threshold=% savings=%\n", ic.cost, ic.threshold, savings);
     if cast,no_check(u64) savings < weighted_rcost {
         if remarks_analysis_enabled("partial-inlining")
-            rem(.ANALYSIS, "OutliningCallcostTooHigh", cb, tprint("% not partially inlined into % runtime overhead (overhead=%, savings=%) of making the outlined call is too high",
-                orig, caller, cast,trunc(u32) weighted_rcost, cast,trunc(u32) cast,no_check(u64) savings));
+            rem(.ANALYSIS, "OutliningCallcostTooHigh", cb, c.orig, " not partially inlined into ", true,
+                .[S(" runtime overhead (overhead="), NV("Overhead", tprint("%", cast,trunc(u32) weighted_rcost)), S(", savings="),
+                  NV("Savings", tprint("%", cast,trunc(u32) cast,no_check(u64) savings)), S(")"), S(" of making the outlined call is too high")]);
         return false;
     }
-    if remarks_analysis_enabled("partial-inlining") rem(.ANALYSIS, "CanBePartiallyInlined", cb, tprint("% can be partially inlined into % with cost=% (threshold=%)", orig, caller, ic.cost, ic.threshold));
+    if remarks_analysis_enabled("partial-inlining") rem(.ANALYSIS, "CanBePartiallyInlined", cb, c.orig, " can be partially inlined into ", true,
+                                                                   .[S(" with cost="), NV("Cost", tprint("%", ic.cost)), S(" (threshold="), NV("Threshold", tprint("%", ic.threshold)), S(")")]);
     return true;
 }
 
@@ -624,9 +633,10 @@ pi_try_partial_inline :: (c: *Pi_Cloner, psi: *Psi) -> bool {
             // getOneDebugLoc(ClonedFunc): the call to the clone
             ocb := pi_supported_call_base(pi_fn_users(c.cloned)[0]);
             r := rem_at_loc(.ANALYSIS, "partial-inlining", "OutlineRegionTooSmall", get_metadata(ocb, 0), inst_block(ocb));
-            r.fn = c.orig;
             rem_fix_hotness_fresh(*r, c.orig);   // OrigFuncORE
-            rem_add(*r, tprint("% not partially inlined into callers (Original Size = %, Size of call sequence to outlined function = %)", vname(c.orig), cost_to_string(c.outlined_region_cost), cost_to_string(size_cost)));
+            rem_nv_value(*r, "Function", c.orig);
+            rem_add_parts(*r, .[S(" not partially inlined into callers (Original Size = "), NV("OutlinedRegionOriginalSize", cost_to_string(c.outlined_region_cost)),
+                                S(", Size of call sequence to outlined function = "), NV("NewSize", cost_to_string(size_cost)), S(")")]);
             rem_emit(*r);
         }
         return false;
@@ -646,7 +656,7 @@ pi_try_partial_inline :: (c: *Pi_Cloner, psi: *Psi) -> bool {
         want_or := remarks_passed_enabled("partial-inlining");
         if want_or {
             or_rem = rem_at_inst(.PASSED, "partial-inlining", "PartiallyInlined", cb);
-            rem_add(*or_rem, tprint("% partially inlined into %", vname(c.orig), vname(inst_fn(cb))));
+            rem_add_callee_caller(*or_rem, "", c.orig, " partially inlined into ", inst_fn(cb));
             rem_fix_hotness_fresh(*or_rem);
         }
         ifi: Inline_Function_Info;

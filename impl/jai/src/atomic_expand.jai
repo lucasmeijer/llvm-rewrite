@@ -355,7 +355,7 @@ ae_cas_loop_remark :: (ai: Value_Id) {
     scope := ifx sync == 0 || ir.sync_scopes[sync].count == 0 then "system" else ir.sync_scopes[sync];
     o := inst(ai).ord2;
     r := rem_at_inst(.PASSED, "atomic-expand", "Passed", ai);
-    rem_add(*r, tprint("A compare and swap loop was generated for an atomic % operation at % memory scope", RMW_NAMES[o], scope));
+    rem_add_parts(*r, .[S("A compare and swap loop was generated for an atomic "), S(RMW_NAMES[o]), S(" operation at "), S(scope), S(" memory scope")]);
     rem_fix_hotness_fresh(*r);
     rem_emit(*r);
 }

@@ -359,7 +359,16 @@ hcs_take_single_entry_sub_region :: (r: *Hcs_Region, dt: *Dom_Tree) -> [..] Valu
 hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_Id, entry: Value_Id, ore: *Rem_Fresh_Ore) -> Value_Id {
     want := remarks_passed_enabled("hotcoldsplit");
     out := ce_extract_code_region(ce, cache);
-    if out == NONE return NONE;
+    if out == NONE {
+        if remarks_missed_enabled("hotcoldsplit") {
+            r := rem_at_inst(.MISSED, "hotcoldsplit", "ExtractFailed", block_first(entry));
+            rem_fix_hotness_with(*r, ore);
+            rem_add(*r, "Failed to extract region at block ");
+            rem_nv(*r, "Block", "");   // ore::NV("Block", BasicBlock *): ""
+            rem_emit(*r);
+        }
+        return NONE;
+    }
     // the only user: the call in codeRepl
     ci := ir.u_user[ir.v_first_use[out]];
     // TTI.useColdCCForColdCall: false on X86
@@ -370,7 +379,9 @@ hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_I
     if want {
         r := rem_at_inst(.PASSED, "hotcoldsplit", "HotColdSplit", block_first(entry));
         rem_fix_hotness_with(*r, ore);   // the ORE's BFI was computed before any extraction
-        rem_add(*r, tprint("% split cold code into %", vname(orig), vname(out)));
+        rem_nv_value(*r, "Original", orig);
+        rem_add(*r, " split cold code into ");
+        rem_nv_value(*r, "Split", out);
         rem_emit(*r);
     }
     return out;
@@ -379,7 +390,7 @@ hcs_extract_cold_region :: (ce: *Code_Extractor, cache: *Ce_Cache, orig: Value_I
 // outlineColdRegions
 hcs_outline_cold_regions :: (f: Value_Id, has_profile_summary: bool, psi: *Psi) -> bool {
     ore: Rem_Fresh_Ore;   // GetORE(F): with the hotness requested, its BFI is computed here
-    if remarks_passed_enabled("hotcoldsplit") ore = rem_fresh_ore(f);
+    if remarks_any_enabled("hotcoldsplit") ore = rem_fresh_ore(f);
     defer rem_fresh_ore_free(*ore);
     cold_blocks: Table(Value_Id, bool); cold_blocks.allocator = temp;
     cannot_be_outlined: Table(Value_Id, bool); cannot_be_outlined.allocator = temp;

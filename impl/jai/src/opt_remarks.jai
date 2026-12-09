@@ -550,18 +550,20 @@ REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "ins
     "loop-unroll", "loop-unroll-full", "loop-unroll-and-jam", "loop-deletion", "argpromotion", "deadargelim", "tailcallelim",
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "pgo-icall-prom", "pgo-memop-opt",
-    "wholeprogramdevirt"];
+    "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check", "hardware-loops", "stack-protector",
+    "partial-inliner", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token"];
 
 // Passes whose remarks only come with rare input (OpenMP): they run with a file requested, and a remark of theirs
 // fails loudly when it is emitted (rem_emit checks REMARK_YAML_NAMES)
-REMARK_YAML_RUNTIME_CHECKED :: string.["openmp-opt", "openmp-opt-cgscc", "openmp-opt-postlink", "annotation-remarks", "alloc-token"];
+REMARK_YAML_RUNTIME_CHECKED :: string.["openmp-opt", "openmp-opt-cgscc", "openmp-opt-postlink", "annotation-remarks"];
 // The remark pass names whose remarks are built argument by argument
 REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vplan", "instcombine", "misexpect", "inline", "inline-cost",
     "module-inline", "main-always-inline", "main-cgscc-inline", "main-early-inline", "main-module-inline", "prelink-cgscc-inline",
     "prelink-early-inline", "postlink-cgscc-inline", "postlink-early-inline", "licm", "loop-unroll", "TTI", "loop-unroll-and-jam", "loop-delete", "argpromotion", "deadargelim", "tailcallelim",
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "sample-profile-impl", "sample-profile-inline", "main-sample-profile-inline", "prelink-sample-profile-inline", "postlink-sample-profile-inline",
-    "pgo-icall-prom", "pgo-memop-opt", "wholeprogramdevirt"];
+    "pgo-icall-prom", "pgo-memop-opt", "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check",
+    "hardware-loops", "stack-protector", "partial-inlining", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here

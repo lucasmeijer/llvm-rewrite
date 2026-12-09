@@ -112,7 +112,9 @@ sp_requires_stack_protector :: (f: Value_Id) -> bool {
     remark :: (ore: *Rem_Fresh_Ore, f: Value_Id, name: string, i: Value_Id, why: string) {
         if !remarks_passed_enabled("stack-protector") return;
         r := ifx i == NONE then rem_at_fn(.PASSED, "stack-protector", name, f) else rem_at_inst(.PASSED, "stack-protector", name, i);
-        rem_add(*r, tprint("Stack protection applied to function % due to %", rem_value_name(f), why));
+        rem_add(*r, "Stack protection applied to function ");
+        rem_nv_value(*r, "Function", f);
+        rem_add(*r, tconcat(" due to ", why));
         rem_fix_hotness_with(*r, ore);
         rem_emit(*r);
     }
