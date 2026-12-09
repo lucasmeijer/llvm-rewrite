@@ -33,8 +33,9 @@ gvn_opts: struct {
     max_bb_speculations: s64 = 600;      // -gvn-max-block-speculations
     max_num_visited_insts: s64 = 100;    // -gvn-max-num-visited-insts
     max_num_insns_per_block: s64 = 100;  // -gvn-max-num-insns
+    remarks_guess_address_order := false; // -gvn-remarks-guess-address-order (ours)
 };
-GVN_CL_OPT_COUNT :: 18;
+GVN_CL_OPT_COUNT :: 19;
 add_gvn_cl_opts :: (list: [] Cl_Opt, start: s64) {
     o := *gvn_opts;
     list[start + 0] = .{"enable-scalar-pre", .BOOL, *o.enable_scalar_pre, null, null};
@@ -57,6 +58,7 @@ add_gvn_cl_opts :: (list: [] Cl_Opt, start: s64) {
     list[start + 15] = .{"disable-basic-aa", .IGNORED, null, null, null};
     list[start + 16] = .{"verify-analysis-invalidation", .IGNORED, null, null, null};
     list[start + 17] = .{"capture-tracking-max-uses-to-explore", .INT, null, *capture_tracking_max_uses, null};
+    list[start + 18] = .{"gvn-remarks-guess-address-order", .BOOL, *o.remarks_guess_address_order, null, null};
 }
 
 // ---------------------------------------------------------------- Expression / ValueTable
@@ -892,13 +894,7 @@ gvn_analyze_load_availability :: (g: *Gvn, load: Value_Id, dep: Gvn_Mem_Val, add
                 if off != -1 return true, av_mi(dep_inst, cast(u32) off);
             }
         }
-        // reportMayClobberedLoad (allowExtraAnalysis): the in-favor-of / clobbered-by parts are extra arguments,
-        // which the text format does not print
-        if remarks_any_enabled("gvn") && remarks_missed_enabled("gvn") {
-            r := rem_at_inst(.MISSED, "gvn", "LoadClobbered", load);
-            rem_add(*r, tprint("load of type % not eliminated", type_to_string(vtype(load))));
-            rem_emit(*r);
-        }
+        if remarks_any_enabled("gvn") gvn_report_may_clobbered_load(g, load, dep_inst);
         return false, .{};
     }
     if inst_op(dep_inst) == .ALLOCA || gvn_is_lifetime_start(dep_inst) return true, av_simple(const_undef(vtype(load)));
@@ -922,7 +918,18 @@ gvn_analyze_load_availability :: (g: *Gvn, load: Value_Id, dep: Gvn_Mem_Val, add
 }
 
 // AnalyzeLoadAvailability(Load, Deps, ValuesPerBlock, UnavailableBlocks)
+// The deps of a non-local load come in MemDep's NonLocalDepInfo order, sorted by BasicBlock pointer: the order of
+// their LoadClobbered remarks is the blocks' address order. The YAML file shows it (the text format prints identical
+// lines): two different such remarks fail loudly (-gvn-remarks-guess-address-order keeps creation order).
 gvn_analyze_load_availability_deps :: (g: *Gvn, load: Value_Id, deps: [] Gvn_Mem_Val, vpb: *[..] Gvn_Avb, unavail: *[..] Value_Id) {
+    captured: [..] string; captured.allocator = temp;
+    if remark_yaml.active && deps.count > 1 remark_yaml.capture = *captured;
+    defer if remark_yaml.capture == *captured {
+        remark_yaml.capture = null;
+        for captured if it != captured[0] && !gvn_opts.remarks_guess_address_order
+            fatal("gvn: the LoadClobbered remarks of one load come in MemDep's block address order (use -gvn-remarks-guess-address-order to guess)");
+        for captured rem_yaml_write(it);
+    }
     for dep: deps {
         dep_bb := dep.block;
         if gvn_is_in_dead(g, dep_bb) { array_add(vpb, .{dep_bb, av_undef()}); continue; }
@@ -1040,11 +1047,66 @@ gvn_is_safe_to_speculatively_execute_load :: (g: *Gvn, i: Value_Id, ctx: Value_I
     return is_safe_to_speculatively_execute(i);
 }
 
-// reportLoadElim ("in favor of <value>" is an extra argument: not in the text)
-gvn_report_load_elim :: (load: Value_Id) {
+// reportLoadElim ("in favor of <value>" are extra arguments: not in the text)
+gvn_report_load_elim :: (load: Value_Id, available: Value_Id) {
     if !remarks_passed_enabled("gvn") return;
     r := rem_at_inst(.PASSED, "gvn", "LoadElim", load);
-    rem_add(*r, tprint("load of type % eliminated", type_to_string(vtype(load))));
+    rem_add(*r, "load of type ");
+    rem_nv(*r, "Type", type_to_string(vtype(load)));
+    rem_add(*r, " eliminated");
+    rem_set_extra_args(*r);
+    rem_add(*r, " in favor of ");
+    rem_nv_value(*r, "InfavorOfValue", available);
+    rem_emit(*r);
+}
+
+// liesBetween
+gvn_lies_between :: (g: *Gvn, from: Value_Id, between: Value_Id, to: Value_Id) -> bool {
+    if inst_block(from) == inst_block(between) return dt_dominates_inst(g.dt, from, between);
+    return !is_potentially_reachable_inst(from, to, g.dt, inst_block(between));
+}
+// findMayClobberedPtrAccess
+gvn_find_may_clobbered_ptr_access :: (g: *Gvn, load: Value_Id) -> Value_Id {
+    ptr := op(load, 0);
+    if is_constant_data(ptr) return NONE;   // !hasUseList()
+    users: [..] Value_Id; users.allocator = temp;
+    u := ir.v_first_use[ptr];
+    while u != NONE { array_add(*users, ir.u_user[u]); u = ir.u_next[u]; }
+    f := inst_fn(load);
+    other: Value_Id = NONE;
+    for i: users {
+        if i == load || !is_inst(i) || (inst_op(i) != .LOAD && inst_op(i) != .STORE) continue;
+        if inst_fn(i) == f && dt_dominates_inst(g.dt, i, load) {
+            if other != NONE { if dt_dominates_inst(g.dt, other, i) other = i; }
+            else other = i;
+        }
+    }
+    if other != NONE return other;
+    for i: users {
+        if i == load || !is_inst(i) || (inst_op(i) != .LOAD && inst_op(i) != .STORE) continue;
+        if inst_fn(i) == f && is_potentially_reachable_inst(i, load, g.dt) {
+            if other != NONE {
+                if gvn_lies_between(g, other, i, load) other = i;
+                else if !gvn_lies_between(g, i, other, load) return NONE;
+            } else other = i;
+        }
+    }
+    return other;
+}
+// reportMayClobberedLoad (the in-favor-of / clobbered-by parts are extra arguments: not in the text)
+gvn_report_may_clobbered_load :: (g: *Gvn, load: Value_Id, dep_inst: Value_Id) {
+    r := rem_at_inst(.MISSED, "gvn", "LoadClobbered", load);
+    rem_add(*r, "load of type ");
+    rem_nv(*r, "Type", type_to_string(vtype(load)));
+    rem_add(*r, " not eliminated");
+    rem_set_extra_args(*r);
+    other := gvn_find_may_clobbered_ptr_access(g, load);
+    if other != NONE {
+        rem_add(*r, " in favor of ");
+        rem_nv_value(*r, "OtherAccess", other);
+    }
+    rem_add(*r, " because it is clobbered by ");
+    rem_nv_value(*r, "ClobberedBy", dep_inst);
     rem_emit(*r);
 }
 
@@ -1210,7 +1272,7 @@ gvn_process_non_local_load :: (g: *Gvn, load: Value_Id, deps: [] Gvn_Mem_Val) ->
         if is_inst(v) && inst_op(v) == .PHI ic_take_name(v, load);
         if is_inst(v) && get_metadata(load, 0) != NONE && inst_block(load) == inst_block(v) set_metadata(v, 0, get_metadata(load, 0));
         if g.md && is_ptr_or_ptr_vector(vtype(v)) md_invalidate_cached_pointer_info(g.md, v);
-        gvn_report_load_elim(load);
+        gvn_report_load_elim(load, v);
         gvn_salvage_and_remove_instruction(g, load);
         return true;
     }
@@ -1572,7 +1634,7 @@ gvn_process_load :: (g: *Gvn, l: Value_Id) -> bool {
     gvn_icf_remove_users_of(g, l);
     rauw_with_metadata(l, v);
     if g.mssau mssau_remove_memory_access_inst(g.mssau, l);
-    gvn_report_load_elim(l);
+    gvn_report_load_elim(l, v);
     gvn_salvage_and_remove_instruction(g, l);
     if g.md && is_ptr_or_ptr_vector(vtype(v)) md_invalidate_cached_pointer_info(g.md, v);
     return true;

@@ -21,7 +21,7 @@ lib/Analysis/ScalarEvolution.cpp 0.95  # + PredicatedScalarEvolution, SCEVUnionP
 lib/AsmParser/LLParser.cpp 0.9  # manual: own parser structure; all IR constructs and DI node kinds; summary entries skipped or parsed into an index (summary_parser.jai, 2026-12 jai_thinlto) (heuristic 0.38)
 lib/Analysis/ValueTracking.cpp 0.9
 lib/Transforms/InstCombine/InstCombineCompares.cpp 0.95
-lib/IR/AutoUpgrade.cpp 0.52  # + all x86 (declarations and call rewrites), CFI functions / section attributes / NVVM "kernel" annotations; no other NVVM, AArch64/ARM/AMDGCN upgrades
+lib/IR/AutoUpgrade.cpp 0.53  # + all x86 (declarations and call rewrites), CFI functions / section attributes / NVVM annotations (all keys); no NVVM intrinsics, AArch64/ARM/AMDGCN upgrades
 lib/Target/X86/X86TargetTransformInfo.cpp 0.93  # audit 2026-12: cost tables and queries ported (tti_x86*); areInlineCompatible is in inline_cost.jai; missing areTypesABICompatible, cache-size queries (heuristic 0.98)
 lib/Transforms/Utils/SimplifyCFG.cpp 0.97
 lib/Analysis/InstructionSimplify.cpp 0.95

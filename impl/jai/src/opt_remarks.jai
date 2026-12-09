@@ -9,7 +9,11 @@
 // A remark is built in a `Remark` (the DiagnosticInfoIROptimization fields and the message text the `<<` chain of
 // ore::NV arguments produces) and printed by rem_emit. Remarks never change the IR. Passes whose remarks are not
 // ported fail loudly when a filter would enable them (remarks_check_pipeline_pass, REMARK_PASSES).
-// -pass-remarks-output (YAML) is not supported.
+// -pass-remarks-output=<file> writes every remark (filtered by -pass-remarks-filter only) to a YAML file
+// (llvm/lib/IR/LLVMRemarkStreamer.cpp toRemark, llvm/lib/Remarks/YAMLRemarkSerializer.cpp, the yaml::Output
+// formatting of llvm/lib/Support/YAMLTraits.cpp): `rem_yaml_*`. Only passes in REMARK_YAML_PASSES build their remarks
+// argument by argument as LLVM does (rem_add / rem_nv / rem_nv_value / rem_set_extra_args); a pipeline with another
+// remark-emitting pass fails loudly while the file is requested.
 
 remarks_cl: struct {
     passed: string;  has_passed: bool;   passed_re: Regex;     // -pass-remarks
@@ -52,10 +56,26 @@ remarks_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
             remarks_cl.threshold_auto = false;
             remarks_cl.threshold_opt = cast(u64) v;
             return true;
-        case "pass-remarks-output"; #through;
-        case "pass-remarks-filter"; #through;
+        case "pass-remarks-output";
+            if !has_value fatal(tprint("for the --% option: requires a value!", name));
+            if value == "-" fatal("unsupported option value '-pass-remarks-output=-' (remarks on stdout are not supported)");
+            if !value.count return true;   // empty: no remark file
+            remark_yaml.active = true;
+            remark_yaml.path = copy_string(value);
+            f, ok := file_open(remark_yaml.path, for_writing = true, keep_existing_content = false);
+            if !ok fatal(tprint("could not open remark file '%'", remark_yaml.path));
+            remark_yaml.file = f;
+            return true;
+        case "pass-remarks-filter";
+            if !has_value fatal(tprint("for the --% option: requires a value!", name));
+            remark_yaml.filter = copy_string(value);
+            remark_yaml.has_filter = value.count > 0;
+            if remark_yaml.has_filter remark_yaml.filter_re = re_compile(remark_yaml.filter, "-pass-remarks-filter");
+            return true;
         case "pass-remarks-format";
-            fatal(tprint("unsupported option '-%' (YAML remark files are not supported)", name));
+            if !has_value fatal(tprint("for the --% option: requires a value!", name));
+            if value != "yaml" fatal(tprint("unsupported option value '-pass-remarks-format=%' (only yaml is supported)", value));
+            return true;
     }
     return false;
 }
@@ -162,11 +182,27 @@ remark_unpin_all :: () {
     table_reset(*remark_pinned_by_number);
 }
 
-// DiagnosticHandler::isAnyRemarkEnabled() (OptimizationRemarkEmitter::enabled without a remark streamer)
-remarks_enabled :: () -> bool { return remarks_cl.has_passed || remarks_cl.has_missed || remarks_cl.has_analysis; }
-remarks_passed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_passed && re_match(*remarks_cl.passed_re, pass_name); }
-remarks_missed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_missed && re_match(*remarks_cl.missed_re, pass_name); }
-remarks_analysis_enabled :: (pass_name: string) -> bool { return remarks_cl.has_analysis && re_match(*remarks_cl.analysis_re, pass_name); }
+// The LLVMRemarkStreamer of -pass-remarks-output (YAML serializer)
+remark_yaml: struct {
+    active: bool;
+    path: string;
+    file: File;
+    has_filter: bool;
+    filter: string;
+    filter_re: Regex;
+    capture: *[..] string;   // a pass collecting its remarks' YAML before they are written (rem_yaml_write)
+};
+
+// OptimizationRemarkEmitter::enabled / allowExtraAnalysis: a remark streamer or DiagnosticHandler::isAnyRemarkEnabled.
+// The remarks_*_enabled guards answer "would LLVM build this remark" (a streamer takes every remark); the
+// rem_stderr_*_enabled ones are the DiagnosticHandler filters for printing on stderr.
+remarks_enabled :: () -> bool { return remark_yaml.active || remarks_cl.has_passed || remarks_cl.has_missed || remarks_cl.has_analysis; }
+remarks_passed_enabled :: (pass_name: string) -> bool { return remark_yaml.active || rem_stderr_passed_enabled(pass_name); }
+remarks_missed_enabled :: (pass_name: string) -> bool { return remark_yaml.active || rem_stderr_missed_enabled(pass_name); }
+remarks_analysis_enabled :: (pass_name: string) -> bool { return remark_yaml.active || rem_stderr_analysis_enabled(pass_name); }
+rem_stderr_passed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_passed && re_match(*remarks_cl.passed_re, pass_name); }
+rem_stderr_missed_enabled :: (pass_name: string) -> bool { return remarks_cl.has_missed && re_match(*remarks_cl.missed_re, pass_name); }
+rem_stderr_analysis_enabled :: (pass_name: string) -> bool { return remarks_cl.has_analysis && re_match(*remarks_cl.analysis_re, pass_name); }
 remarks_kind_enabled :: (kind: Remark_Kind, pass_name: string) -> bool {
     if kind == .PASSED return remarks_passed_enabled(pass_name);
     if kind == .MISSED return remarks_missed_enabled(pass_name);
@@ -192,15 +228,21 @@ Remark :: struct {
     region: Value_Id = NONE;   // the code region (hotness)
     verbose: bool;
     msg: String_Builder;
+    args: [..] Rem_Arg;        // the ore::NV / string arguments (YAML `Args`)
+    extra_from: s64 = -1;      // FirstExtraArgIndex (setExtraArgs): later arguments are not in the text
     ore_fn: Value_Id = NONE;   // the function of the ORE when it is not the region's (OREGetter(Callee) for a caller block)
     hot_fixed: bool;           // hotness computed up front (rem_fix_hotness), e.g. before the region is inlined away
     fixed_has_hot: bool;
     fixed_hot: u64;
 }
 
+// DiagnosticInfoOptimizationBase::Argument (Loc: a DiagnosticLocation, valid when it has a file)
+Rem_Arg :: struct { key: string; val: string; has_loc: bool; file: string; line: u64; col: u64; }
+
 rem_new :: (kind: Remark_Kind, pass: string, name: string) -> Remark {
     r: Remark; r.kind = kind; r.pass = pass; r.name = name;
     r.msg.allocator = temp;
+    r.args.allocator = temp;
     return r;
 }
 // DiagnosticLocation(DebugLoc)
@@ -241,7 +283,35 @@ rem_at_fn :: (kind: Remark_Kind, pass: string, name: string, f: Value_Id) -> Rem
     if !is_declaration(f) r.region = fn_entry(f);
     return r;
 }
-rem_add :: (r: *Remark, s: string) { append(*r.msg, s); }
+// `<< "text"`: a "String" argument
+rem_add :: (r: *Remark, s: string) { rem_nv(r, "String", s); }
+// `<< ore::NV(Key, string / number / type ...)` with an optional DebugLoc
+rem_nv :: (r: *Remark, key: string, val: string, dl: Md_Id = NONE) {
+    a: Rem_Arg; a.key = key; a.val = val;
+    if dl != NONE {
+        s := diloc_scope(dl);
+        file := ifx s != NONE then discope_file(s) else NONE;
+        if file != NONE { a.has_loc = true; a.file = md_str_of(di_op(file, 0)); a.line = diloc_line(dl); a.col = diloc_col(dl); }
+    }
+    array_add(*r.args, a);
+    if r.extra_from < 0 append(*r.msg, val);
+}
+// `<< ore::NV(Key, const Value *)`: the value's text, the location of an instruction or a function's subprogram
+rem_nv_value :: (r: *Remark, key: string, v: Value_Id) {
+    rem_nv(r, key, rem_value_nv(v), ifx is_inst(v) then get_metadata(v, 0) else NONE);
+    if vkind(v) == .FUNCTION {
+        sp := get_metadata(v, 0);
+        if sp != NONE && is_di(sp, .SUBPROGRAM) {
+            file := di_op(sp, 0);
+            a := *r.args[r.args.count - 1];
+            if file != NONE { a.has_loc = true; a.file = md_str_of(di_op(file, 0)); a.line = di_int(sp, 1); a.col = 0; }
+        }
+    }
+}
+// `<< ore::NV(Key, DebugLoc)`
+rem_nv_loc :: (r: *Remark, key: string, dl: Md_Id) { rem_nv(r, key, rem_debug_loc_str(dl), dl); }
+// `<< ore::setExtraArgs()`
+rem_set_extra_args :: (r: *Remark) { r.extra_from = r.args.count; }
 // ore::NV(Key, Value *) for an instruction: "call <callee>" for an intrinsic call, else the opcode name
 rem_inst_nv :: (i: Value_Id) -> string {
     if is_call_base(i) {
@@ -289,10 +359,10 @@ rem_value_name :: (v: Value_Id) -> string {
 // DiagnosticInfo::isEnabled for the kind (DiagnosticHandler filters; analysis remarks with the empty "always print"
 // pass name print anyway)
 rem_kind_enabled :: (r: *Remark) -> bool {
-    if r.kind == .PASSED return remarks_passed_enabled(r.pass);
-    if r.kind == .MISSED return remarks_missed_enabled(r.pass);
+    if r.kind == .PASSED return rem_stderr_passed_enabled(r.pass);
+    if r.kind == .MISSED return rem_stderr_missed_enabled(r.pass);
     if r.kind == .FAILURE return true;
-    return remarks_analysis_enabled(r.pass) || r.pass.count == 0;
+    return rem_stderr_analysis_enabled(r.pass) || r.pass.count == 0;
 }
 
 // OptimizationRemarkEmitter::emit + LLVMContext::diagnose
@@ -344,7 +414,7 @@ rem_fix_hotness_fresh :: (r: *Remark, f: Value_Id = NONE) {
     rem_fresh_ore_free(*o);
 }
 rem_emit :: (r: *Remark) {
-    if !rem_kind_enabled(r) return;
+    if !rem_kind_enabled(r) && !remark_yaml.active return;
     has_hot := r.fixed_has_hot;
     hot: u64 = r.fixed_hot;
     if !r.hot_fixed && remark_hotness_requested() && r.region != NONE {
@@ -354,6 +424,9 @@ rem_emit :: (r: *Remark) {
         has_hot, hot = bfi_profile_count_from_freq(b, f, rem_block_freq(f, b, r.region));
     }
     if (ifx has_hot then hot else 0) < remark_threshold() return;
+    // LLVMContext::diagnose: the remark streamer first (no kind filter, no verbose check)
+    if remark_yaml.active && (!remark_yaml.has_filter || re_match(*remark_yaml.filter_re, r.pass)) rem_yaml_emit(r, has_hot, hot);
+    if !rem_kind_enabled(r) return;
     if r.verbose && !has_hot return;   // isDiagnosticEnabled: verbose remarks need hotness
     where := ifx r.has_loc then tprint("%:%:%", r.file, r.line, r.col) else "<unknown>:0:0";
     msg := builder_to_string(*r.msg,, allocator = temp);
@@ -451,6 +524,9 @@ REMARK_PASSES :: Remark_Pass.[
     .{"interleaved-load-combine", .["interleaved-load-combine"], 0, .[]},
 ];
 
+// The passes whose remarks carry LLVM's argument list (keys, values, locations, extra arguments) for the YAML file
+REMARK_YAML_PASSES :: string.["gvn", "transform-warning"];
+
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here
 remarks_check_pipeline_pass :: (pass_name: string) {
@@ -460,6 +536,8 @@ remarks_check_pipeline_pass :: (pass_name: string) {
     if lt >= 0 base = slice(base, 0, lt);
     for rp: REMARK_PASSES {
         if rp.pass != base continue;
+        if remark_yaml.active && !array_find(REMARK_YAML_PASSES, base)
+            fatal(tprint("-pass-remarks-output: the YAML remarks of pass '%' are not ported yet (its remark arguments are not built one by one)", base));
         for n: rp.names {
             bad := "";
             if !(rp.ported & RK_PASSED) && remarks_passed_enabled(n) bad = "passed";
@@ -539,4 +617,142 @@ lv_report_info :: (msg: string, tag: string, li: *Loop_Info, l: Loop_Id, i: Valu
     r := lv_analysis_remark(tag, li, l, i, dl);
     rem_add(*r, msg);
     rem_emit(*r);
+}
+
+// ---------------------------------------------------------------- YAML remark file (YAMLRemarkSerializer + yaml::Output)
+
+// yaml::needsQuotes and isNumeric: summary_yaml_writer.jai
+
+// yaml::escape (EscapePrintable = false), ASCII only
+yaml_escape :: (sb: *String_Builder, s: string) -> s64 {
+    n := 0;
+    for i: 0..s.count-1 {
+        c := s[i];
+        e := "";
+        if c == #char "\\" e = "\\\\";
+        else if c == #char "\"" e = "\\\"";
+        else if c == 0 e = "\\0";
+        else if c == 7 e = "\\a";
+        else if c == 8 e = "\\b";
+        else if c == 9 e = "\\t";
+        else if c == 10 e = "\\n";
+        else if c == 11 e = "\\v";
+        else if c == 12 e = "\\f";
+        else if c == 13 e = "\\r";
+        else if c == 0x1B e = "\\e";
+        else if c < 0x20 e = tprint("\\x%", formatInt(c, base = 16, minimum_digits = 2));
+        else if c & 0x80 fatal("-pass-remarks-output: a remark string with non-ASCII characters is not supported");
+        if e.count { append(sb, e); n += e.count; } else { append(sb, c); n += 1; }
+    }
+    return n;
+}
+
+// Output::output(S, MustQuote): returns the number of columns written
+yaml_scalar :: (sb: *String_Builder, s: string, q: int) -> s64 {
+    if q == 0 { append(sb, s); return s.count; }
+    if q == 2 { append(sb, "\""); n := yaml_escape(sb, s); append(sb, "\""); return n + 2; }
+    append(sb, "'");
+    n := 2;
+    for i: 0..s.count-1 {
+        if s[i] == #char "'" { append(sb, "''"); n += 2; } else { append(sb, s[i]); n += 1; }
+    }
+    append(sb, "'");
+    return n;
+}
+
+// paddedKey + the value (scalarString or, with more than one newline, blockScalarString at `depth` = StateStack size)
+yaml_key_value :: (sb: *String_Builder, col: *s64, key: string, val: string, depth: int) {
+    col.* += yaml_scalar(sb, key, yaml_needs_quotes(key, false));
+    append(sb, ":");
+    col.* += 1;
+    pad := ifx key.count < 16 then 16 - key.count else 1;
+    for 1..pad append(sb, " ");
+    col.* += pad;
+    nl := 0;
+    for i: 0..val.count-1 if val[i] == 10 nl += 1;
+    if nl > 1 {
+        append(sb, " |");
+        rest := val;
+        while rest.count {
+            k := find_index_from_left(rest, #char "\n");
+            line := ifx k < 0 then rest else slice(rest, 0, k);
+            rest = ifx k < 0 then "" else slice(rest, k + 1, rest.count - k - 1);
+            append(sb, "\n");
+            for 1..depth append(sb, "  ");
+            append(sb, line);
+        }
+        col.* = 0;   // not used after a block scalar
+        return;
+    }
+    if val.count == 0 { append(sb, "''"); col.* += 2; return; }
+    col.* += yaml_scalar(sb, val, yaml_needs_quotes(val, true));
+}
+
+// MappingTraits<RemarkLocation> (a flow mapping; yaml::Output wraps a flow mapping past column 70)
+yaml_debug_loc :: (sb: *String_Builder, col_in: s64, file: string, line: u64, c: u64) {
+    col := col_in;
+    append(sb, "DebugLoc:");
+    col += 9;
+    for 1..8 append(sb, " ");
+    col += 8;
+    start := col;
+    append(sb, "{ ");
+    col += 2;
+    flow_key :: (sb: *String_Builder, col: *s64, start: s64, key: string, first: bool) {
+        if !first { append(sb, ", "); col.* += 2; }
+        if col.* > 70 {
+            append(sb, "\n");
+            for 1..start append(sb, " ");
+            append(sb, "  ");
+            col.* = start + 2;
+        }
+        append(sb, key); append(sb, ": ");
+        col.* += key.count + 2;
+    }
+    flow_key(sb, *col, start, "File", true);
+    if file.count == 0 { append(sb, "''"); col += 2; }
+    else col += yaml_scalar(sb, file, yaml_needs_quotes(file, true));
+    flow_key(sb, *col, start, "Line", false);
+    ls := tprint("%", line); append(sb, ls); col += ls.count;
+    flow_key(sb, *col, start, "Column", false);
+    cs := tprint("%", c); append(sb, cs); col += cs.count;
+    append(sb, " }");
+}
+
+rem_yaml_emit :: (r: *Remark, has_hot: bool, hot: u64) {
+    sb: String_Builder; sb.allocator = temp;
+    tag := "";
+    if r.kind == {
+        case .PASSED; tag = "!Passed";
+        case .MISSED; tag = "!Missed";
+        case .ANALYSIS; tag = "!Analysis";
+        case .ANALYSIS_FP_COMMUTE; tag = "!AnalysisFPCommute";
+        case .ANALYSIS_ALIASING; tag = "!AnalysisAliasing";
+        case .FAILURE; tag = "!Failure";
+    }
+    append(*sb, "--- ");
+    append(*sb, tag);
+    col: s64;
+    append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Pass", r.pass, 1);
+    append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Name", r.name, 1);
+    if r.has_loc { append(*sb, "\n"); yaml_debug_loc(*sb, 0, r.file, r.line, r.col); }
+    fname := ifx r.fn != NONE then rem_value_name(r.fn) else "";
+    append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Function", fname, 1);
+    if has_hot { append(*sb, "\n"); col = 0; yaml_key_value(*sb, *col, "Hotness", tprint("%", hot), 1); }
+    if r.args.count {
+        append(*sb, "\nArgs:");
+        for a: r.args {
+            append(*sb, "\n  - "); col = 4;
+            // ScalarTraits<std::string>: a numeric-looking value is quoted like any string
+            yaml_key_value(*sb, *col, a.key, a.val, 3);
+            if a.has_loc { append(*sb, "\n    "); yaml_debug_loc(*sb, 4, a.file, a.line, a.col); }
+        }
+    }
+    append(*sb, "\n...\n");
+    text := builder_to_string(*sb,, allocator = temp);
+    if remark_yaml.capture array_add(remark_yaml.capture, text);
+    else rem_yaml_write(text);
+}
+rem_yaml_write :: (text: string) {
+    if !file_write(*remark_yaml.file, text.data, text.count) fatal(tprint("could not write remark file '%'", remark_yaml.path));
 }

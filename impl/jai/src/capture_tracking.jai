@@ -292,9 +292,11 @@ find_earliest_capture :: (v: Value_Id, f: Value_Id, dt: *Dom_Tree, mask: u8) -> 
 // ---------------------------------------------------------------- CFG.cpp reachability (no LoopInfo / CycleInfo)
 
 // isPotentiallyReachableFromMany(Worklist, StopBB, ExclusionSet = null, DT, LI = null)
-is_potentially_reachable_from_many :: (worklist_in: [] Value_Id, stop_bb: Value_Id, dt_in: *Dom_Tree) -> bool {
+// `excl`: a single-block ExclusionSet (NONE: none)
+is_potentially_reachable_from_many :: (worklist_in: [] Value_Id, stop_bb: Value_Id, dt_in: *Dom_Tree, excl: Value_Id = NONE) -> bool {
     dt := dt_in;
     if dt && !dt_is_reachable_from_entry(dt, stop_bb) dt = null;
+    if excl != NONE dt = null;
     worklist: [..] Value_Id; worklist.allocator = temp;
     array_add_array(*worklist, worklist_in);
     visited: Table(Value_Id, bool); visited.allocator = temp;
@@ -305,6 +307,7 @@ is_potentially_reachable_from_many :: (worklist_in: [] Value_Id, stop_bb: Value_
         if table_find_pointer(*visited, bb) continue;
         table_set(*visited, bb, true);
         if bb == stop_bb return true;
+        if bb == excl continue;
         if dt && dt_dominates(dt, bb, stop_bb) return true;
         limit -= 1;
         if limit == 0 return true;
@@ -316,18 +319,20 @@ is_potentially_reachable_from_many :: (worklist_in: [] Value_Id, stop_bb: Value_
 array_add_array :: (a: *[..] Value_Id, b: [] Value_Id) { for b array_add(a, it); }
 
 // isPotentiallyReachable(BasicBlock *A, BasicBlock *B, null, DT, null)
-is_potentially_reachable_block :: (a: Value_Id, b: Value_Id, dt: *Dom_Tree) -> bool {
+is_potentially_reachable_block :: (a: Value_Id, b: Value_Id, dt: *Dom_Tree, excl: Value_Id = NONE) -> bool {
     if dt {
         if dt_is_reachable_from_entry(dt, a) && !dt_is_reachable_from_entry(dt, b) return false;
         f := block_fn(a);
-        if a == fn_entry(f) && dt_is_reachable_from_entry(dt, b) return true;
-        if b == fn_entry(f) && dt_is_reachable_from_entry(dt, a) return false;
+        if excl == NONE {
+            if a == fn_entry(f) && dt_is_reachable_from_entry(dt, b) return true;
+            if b == fn_entry(f) && dt_is_reachable_from_entry(dt, a) return false;
+        }
     }
-    return is_potentially_reachable_from_many(.[a], b, dt);
+    return is_potentially_reachable_from_many(.[a], b, dt, excl);
 }
 
 // isPotentiallyReachable(Instruction *A, Instruction *B, null, DT, null)
-is_potentially_reachable_inst :: (a: Value_Id, b: Value_Id, dt: *Dom_Tree) -> bool {
+is_potentially_reachable_inst :: (a: Value_Id, b: Value_Id, dt: *Dom_Tree, excl: Value_Id = NONE) -> bool {
     ba := inst_block(a);
     if ba == inst_block(b) {
         if a == b || comes_before(a, b) return true;
@@ -335,9 +340,9 @@ is_potentially_reachable_inst :: (a: Value_Id, b: Value_Id, dt: *Dom_Tree) -> bo
         succs: [..] Value_Id; succs.allocator = temp;
         block_successors(ba, *succs);
         if succs.count == 0 return false;
-        return is_potentially_reachable_from_many(succs, ba, dt);
+        return is_potentially_reachable_from_many(succs, ba, dt, excl);
     }
-    return is_potentially_reachable_block(ba, inst_block(b), dt);
+    return is_potentially_reachable_block(ba, inst_block(b), dt, excl);
 }
 
 // ---------------------------------------------------------------- CFG.cpp reachability with CycleInfo (LI = null)

@@ -1157,55 +1157,6 @@ upgrade_cfi_functions_metadata :: () {
     }
 }
 
-// llvm::UpgradeNVVMAnnotations: entries `!{ptr @gv, !"key", value, ...}` are deduplicated, entries whose first
-// operand is not a global are dropped, and upgradeSingleNVVMAnnotation turns known keys into IR. Only "kernel"
-// (-> ptx_kernel calling convention) is ported; the other keys it upgrades (align, maxntid*, reqntid*, minctasm,
-// maxnreg, cluster_*, grid_constant) fail loudly.
-upgrade_nvvm_annotations :: () {
-    nm: *Named_Md = null;
-    for * ir.named_md if it.name == "nvvm.annotations" { nm = it; break; }
-    if !nm return;
-    new_nodes: [..] Md_Id; new_nodes.allocator = temp;
-    seen: [..] Md_Id; seen.allocator = temp;
-    for md: nm.ops {
-        if array_find(seen, md) continue;
-        array_add(*seen, md);
-        if ir.mds[md].nops == 0 continue;
-        gm := md_op(md, 0);
-        if gm == NONE || ir.mds[gm].kind != .VALUE continue;
-        gv := ir.mds[gm].value;
-        if vkind(gv) != .FUNCTION && vkind(gv) != .GLOBAL_VAR && vkind(gv) != .ALIAS && vkind(gv) != .IFUNC continue;
-        if (ir.mds[md].nops % 2) != 1 fatal("!nvvm.annotations: an entry with an even number of operands (LLVM asserts)");
-        ops: [..] Md_Id; ops.allocator = temp;
-        array_add(*ops, gm);
-        j: u32 = 1;
-        while j < ir.mds[md].nops {
-            km := md_op(md, j); v := md_op(md, j + 1);
-            if km == NONE || ir.mds[km].kind != .STRING fatal("!nvvm.annotations: a key that is not a string (LLVM: cast<MDString> fails)");
-            k := ir.mds[km].str;
-            upgraded := false;
-            if k == "kernel" {
-                ok, c := md_const_int_value(v);
-                if !ok || vkind(gv) != .FUNCTION fatal("!nvvm.annotations: \"kernel\" needs a function and an integer");
-                if c != 0 glob(gv).cc = 71;   // CallingConv::PTX_Kernel
-                upgraded = true;
-            } else if k == "align" || k == "maxclusterrank" || k == "cluster_max_blocks" || k == "minctasm" ||
-                      k == "maxnreg" || k == "grid_constant" || begins_with(k, "maxntid") || begins_with(k, "reqntid") ||
-                      begins_with(k, "cluster_dim_") {
-                rest := k;
-                for pre: string.["maxntid", "reqntid", "cluster_dim_"] if begins_with(k, pre) rest = slice(k, pre.count, k.count - pre.count);
-                if rest == k || rest == "x" || rest == "y" || rest == "z"
-                    fatal("!nvvm.annotations: upgrading \"%\" (upgradeSingleNVVMAnnotation) is not supported", k);
-            }
-            if !upgraded { array_add(*ops, km); array_add(*ops, v); }
-            j += 2;
-        }
-        if ops.count > 1 array_add(*new_nodes, md_tuple(ops, false));
-    }
-    nm.ops.count = 0;
-    for new_nodes array_add(*nm.ops, it);
-}
-
 // llvm::UpgradeSectionAttributes: "__DATA, __objc_catlist, ..." sections lose the spaces around their components.
 upgrade_section_attributes :: () {
     for g: ir.m_globals {
@@ -1299,3 +1250,105 @@ builder_intrinsic :: (b: *Builder, name: string, otys: [] Type_Id, args: [] Valu
 }
 
 // upgradeX86IntrinsicCall: autoupgrade_x86.jai
+
+// ---------------------------------------------------------------- llvm::UpgradeNVVMAnnotations (AutoUpgrade.cpp)
+
+// upgradeNVVMFnVectorAttr: "x[,y[,z]]" with dimension `dim` set to the value
+nvvm_upgrade_fn_vector_attr :: (f: Value_Id, attr: string, dim: s64, v: u64) {
+    vect3: [3] string = .["1", "1", "1"];
+    length := 0;
+    a := fn_find_str_attr(f, attr);
+    if a {
+        s := a.val;
+        while length < 3 && s.count {
+            comma := find_index_from_left(s, #char ",");
+            part := ifx comma < 0 then s else slice(s, 0, comma);
+            s = ifx comma < 0 then "" else slice(s, comma + 1, s.count - comma - 1);
+            vect3[length] = trim(part);
+            length += 1;
+        }
+    }
+    vect3[dim] = tprint("%", v);
+    length = max(length, dim + 1);
+    sb: String_Builder; sb.allocator = temp;
+    for i: 0..length-1 { if i append(*sb, ","); append(*sb, vect3[i]); }
+    fn_add_fn_str_attr(f, attr, copy_string(builder_to_string(*sb,, allocator = temp)));
+}
+
+// upgradeSingleNVVMAnnotation
+nvvm_upgrade_single_annotation :: (gv: Value_Id, key: string, v: Md_Id) -> bool {
+    int_value :: (gv: Value_Id, v: Md_Id) -> u64 {
+        ok, x := md_const_int_value(v);
+        if !ok || vkind(gv) != .FUNCTION fatal("UpgradeNVVMAnnotations: malformed nvvm.annotations entry");
+        return x;
+    }
+    is_xyz :: (s: string) -> bool { return s == "x" || s == "y" || s == "z"; }
+    if key == "kernel" {
+        if int_value(gv, v) != 0 glob(gv).cc = 71;   // CallingConv::PTX_Kernel
+        return true;
+    }
+    if key == "align" {
+        x := int_value(gv, v);
+        idx := cast(u32) (x >> 16);
+        a: Attr; a.kind = .StackAlignment; a.ty = NONE; a.ival = x & 0xFFFF;
+        l := glob(gv).attrs;
+        if idx == 0 fn_set_attr_list(gv, attr_list_get(attr_list_fn(l), attr_set_with(attr_list_ret(l), a), ifx l then ir.attr_lists[l].params else .[]));
+        else fn_add_param_attr(gv, idx - 1, a);
+        return true;
+    }
+    if key == "maxclusterrank" || key == "cluster_max_blocks" { fn_add_fn_str_attr(gv, "nvvm.maxclusterrank", tprint("%", int_value(gv, v))); return true; }
+    if key == "minctasm" { fn_add_fn_str_attr(gv, "nvvm.minctasm", tprint("%", int_value(gv, v))); return true; }
+    if key == "maxnreg" { fn_add_fn_str_attr(gv, "nvvm.maxnreg", tprint("%", int_value(gv, v))); return true; }
+    vector_attr :: (gv: Value_Id, key: string, v: Md_Id, prefix: string, attr: string) -> bool {
+        if !begins_with(key, prefix) return false;
+        rest := slice(key, prefix.count, key.count - prefix.count);
+        if !is_xyz(rest) return false;
+        nvvm_upgrade_fn_vector_attr(gv, attr, rest[0] - #char "x", int_value(gv, v));
+        return true;
+    }
+    if vector_attr(gv, key, v, "maxntid", "nvvm.maxntid") return true;
+    if vector_attr(gv, key, v, "reqntid", "nvvm.reqntid") return true;
+    if vector_attr(gv, key, v, "cluster_dim_", "nvvm.cluster_dim") return true;
+    if key == "grid_constant" {
+        if v == NONE || ir.mds[v].kind != .TUPLE || vkind(gv) != .FUNCTION fatal("UpgradeNVVMAnnotations: malformed grid_constant entry");
+        for j: 0..ir.mds[v].nops-1 {
+            ok, x := md_const_int_value(md_op(v, cast(u32) j));
+            if !ok || x == 0 fatal("UpgradeNVVMAnnotations: malformed grid_constant entry");
+            a: Attr; a.kind = .STRING_ATTR; a.ty = NONE; a.key = "nvvm.grid_constant"; a.val = "";
+            fn_add_param_attr(gv, cast(u32) (x - 1), a);
+        }
+        return true;
+    }
+    return false;
+}
+
+upgrade_nvvm_annotations :: () {
+    nm: *Named_Md = null;
+    for * ir.named_md if it.name == "nvvm.annotations" { nm = it; break; }
+    if !nm return;
+    new_nodes: [..] Md_Id; new_nodes.allocator = temp;
+    seen: [..] Md_Id; seen.allocator = temp;
+    for md: nm.ops {
+        if array_find(seen, md) continue;
+        array_add(*seen, md);
+        if md == NONE || ir.mds[md].kind != .TUPLE || ir.mds[md].nops == 0 continue;
+        op0 := md_op(md, 0);
+        if op0 == NONE || ir.mds[op0].kind != .VALUE || !is_global_value(vkind(ir.mds[op0].value)) continue;
+        gv := ir.mds[op0].value;
+        n := cast(s64) ir.mds[md].nops;
+        if n % 2 != 1 fatal("UpgradeNVVMAnnotations: invalid number of operands");
+        new_ops: [..] Md_Id; new_ops.allocator = temp;
+        array_add(*new_ops, op0);
+        j := 1;
+        while j < n {
+            k := md_op(md, cast(u32) j);
+            if !md_is_string(k) fatal("UpgradeNVVMAnnotations: a key is not an MDString");
+            v := md_op(md, cast(u32) (j + 1));
+            if !nvvm_upgrade_single_annotation(gv, md_str_of(k), v) { array_add(*new_ops, k); array_add(*new_ops, v); }
+            j += 2;
+        }
+        if new_ops.count > 1 array_add(*new_nodes, md_tuple(new_ops, false));
+    }
+    nm.ops.count = 0;
+    for new_nodes array_add(*nm.ops, it);
+}
