@@ -3128,6 +3128,14 @@ without the summary (tests/pass/function-import, tests/pass/memprof-import-summa
   canonicalization (`llvm-as | llvm-dis`) rewrites parts of the summary, so it alone would hide printer bugs.
 - Module asm: CollectAsmSymbols (MC parser + RecordStreamer) is approximated by a text scan (labels, .globl/.global/
   .weak, .symver with flushSymverDirectives' binding rules); `.set`/`.equ`/`.comm`/... and `sym = expr` fail loudly.
+- Later checks (/root/jai_thinlto_r): `-module-summary -S` raw output on all 206 `Inputs/*.ll` of ThinLTO/X86,
+  Transforms/FunctionImport, LTO/X86, LTO/Resolution/X86, tools/gold/X86 and Bitcode/thinlto*: 204 identical, 2
+  rejected by LLVM too (the `%p/Inputs` RUN lines the importer skips). `-thinlto-bc -thinlto-split-lto-unit -S` over
+  ThinLTO/X86 + LTO/X86 found three parser upgrades jai lacked (LLParser::validateEndOfModule): UpgradeCFIFunctionsMetadata
+  (GUID operand), UpgradeSectionAttributes (`__DATA, __objc_catlist`), and `[0 x T] []` being poison; plus
+  UpgradeNVVMAnnotations (only the "kernel" key; other upgraded keys fail loudly), which fixed
+  PhaseOrdering/openmp-opt-module.ll. `require<module-summary>` builds the index only when `-module-summary-dot-file`
+  is given (otherwise nothing depends on it, and without AssignGUID it would read empty GUIDs).
 - `-thinlto-bc` with `-S` only adds the EnableSplitLTOUnit module flag (optdriver.cpp); `-unified-lto` fails loudly
   (it changes PipelineTuningOptions).
 

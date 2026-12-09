@@ -1373,7 +1373,7 @@ parse_constant :: (ty: Type_Id) -> Value_Id {
             expect(.RSQUARE, "']'");
             if elts.count == 0 {
                 if type_kind(ty) != .ARRAY || type_count(ty) != 0 perr("invalid empty array initializer");
-                return const_zero(ty);
+                return const_poison(ty);   // LLParser::convertValIDToValue, ValID::t_EmptyArray
             }
             at := type_array(cast(u64) elts.count, vtype(elts[0]));
             if at != ty perr("constant expression type mismatch: got type '%' but expected '%'", type_to_string(at), type_to_string(ty));
@@ -3275,6 +3275,9 @@ validate_end_of_module :: () {
     }
     if !parse_no_upgrade_debug_info upgrade_debug_info();
     upgrade_module_flags();
+    upgrade_cfi_functions_metadata();
+    upgrade_nvvm_annotations();
+    upgrade_section_attributes();
 }
 
 auto_declare_intrinsic :: (name: string, fw: Value_Id) {

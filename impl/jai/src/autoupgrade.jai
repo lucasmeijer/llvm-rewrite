@@ -1129,6 +1129,98 @@ upgrade_module_flags :: () {
     }
 }
 
+// llvm::UpgradeCFIFunctionsMetadata: `!cfi.functions` entries `!{!"name", i8 linkage, ...}` from before the GUID
+// operand get `i64 getGUIDAssumingExternalLinkage(dropLLVMManglingEscape(name))` as their third operand. Decided by
+// the first entry only (LLVM asserts the formats are not mixed).
+upgrade_cfi_functions_metadata :: () {
+    nm: *Named_Md = null;
+    for * ir.named_md if it.name == "cfi.functions" { nm = it; break; }
+    if !nm || nm.ops.count == 0 return;
+    matches_version :: (op: Md_Id) -> bool {
+        if ir.mds[op].nops < 3 return false;
+        v := md_op(op, 2);
+        return v != NONE && ir.mds[v].kind == .VALUE && vtype(ir.mds[v].value) == ir.t_i64;
+    }
+    if matches_version(nm.ops[0]) return;
+    for i: 0..nm.ops.count-1 {
+        op := nm.ops[i];
+        if matches_version(op) fatal("cfi.functions: a mix of CFIConstant formats (LLVM asserts \"Unexpected mix of CFIConstant formats\")");
+        name_md := md_op(op, 0);
+        if ir.mds[op].nops < 2 || name_md == NONE || ir.mds[name_md].kind != .STRING
+            fatal("cfi.functions: an entry without a name and a linkage type (LLVM asserts / dereferences null here)");
+        elts: [..] Md_Id; elts.allocator = temp;
+        array_add(*elts, name_md);
+        array_add(*elts, md_op(op, 1));
+        array_add(*elts, md_value(const_int(ir.t_i64, guid_of_name(ir.mds[name_md].str))));
+        for j: 2..ir.mds[op].nops-1 array_add(*elts, md_op(op, j));
+        nm.ops[i] = md_tuple(elts, false);
+    }
+}
+
+// llvm::UpgradeNVVMAnnotations: entries `!{ptr @gv, !"key", value, ...}` are deduplicated, entries whose first
+// operand is not a global are dropped, and upgradeSingleNVVMAnnotation turns known keys into IR. Only "kernel"
+// (-> ptx_kernel calling convention) is ported; the other keys it upgrades (align, maxntid*, reqntid*, minctasm,
+// maxnreg, cluster_*, grid_constant) fail loudly.
+upgrade_nvvm_annotations :: () {
+    nm: *Named_Md = null;
+    for * ir.named_md if it.name == "nvvm.annotations" { nm = it; break; }
+    if !nm return;
+    new_nodes: [..] Md_Id; new_nodes.allocator = temp;
+    seen: [..] Md_Id; seen.allocator = temp;
+    for md: nm.ops {
+        if array_find(seen, md) continue;
+        array_add(*seen, md);
+        if ir.mds[md].nops == 0 continue;
+        gm := md_op(md, 0);
+        if gm == NONE || ir.mds[gm].kind != .VALUE continue;
+        gv := ir.mds[gm].value;
+        if vkind(gv) != .FUNCTION && vkind(gv) != .GLOBAL_VAR && vkind(gv) != .ALIAS && vkind(gv) != .IFUNC continue;
+        if (ir.mds[md].nops % 2) != 1 fatal("!nvvm.annotations: an entry with an even number of operands (LLVM asserts)");
+        ops: [..] Md_Id; ops.allocator = temp;
+        array_add(*ops, gm);
+        j: u32 = 1;
+        while j < ir.mds[md].nops {
+            km := md_op(md, j); v := md_op(md, j + 1);
+            if km == NONE || ir.mds[km].kind != .STRING fatal("!nvvm.annotations: a key that is not a string (LLVM: cast<MDString> fails)");
+            k := ir.mds[km].str;
+            upgraded := false;
+            if k == "kernel" {
+                ok, c := md_const_int_value(v);
+                if !ok || vkind(gv) != .FUNCTION fatal("!nvvm.annotations: \"kernel\" needs a function and an integer");
+                if c != 0 glob(gv).cc = 71;   // CallingConv::PTX_Kernel
+                upgraded = true;
+            } else if k == "align" || k == "maxclusterrank" || k == "cluster_max_blocks" || k == "minctasm" ||
+                      k == "maxnreg" || k == "grid_constant" || begins_with(k, "maxntid") || begins_with(k, "reqntid") ||
+                      begins_with(k, "cluster_dim_") {
+                rest := k;
+                for pre: string.["maxntid", "reqntid", "cluster_dim_"] if begins_with(k, pre) rest = slice(k, pre.count, k.count - pre.count);
+                if rest == k || rest == "x" || rest == "y" || rest == "z"
+                    fatal("!nvvm.annotations: upgrading \"%\" (upgradeSingleNVVMAnnotation) is not supported", k);
+            }
+            if !upgraded { array_add(*ops, km); array_add(*ops, v); }
+            j += 2;
+        }
+        if ops.count > 1 array_add(*new_nodes, md_tuple(ops, false));
+    }
+    nm.ops.count = 0;
+    for new_nodes array_add(*nm.ops, it);
+}
+
+// llvm::UpgradeSectionAttributes: "__DATA, __objc_catlist, ..." sections lose the spaces around their components.
+upgrade_section_attributes :: () {
+    for g: ir.m_globals {
+        sec := glob(g).section;
+        if !sec.count || !begins_with(sec, "__DATA, __objc_catlist") continue;
+        parts := split(sec, ",",, allocator = temp);
+        b: String_Builder; b.allocator = temp;
+        for p, k: parts {
+            if k append(*b, ",");
+            append(*b, trim(p));
+        }
+        glob(g).section = intern_str(builder_to_string(*b,, allocator = temp));
+    }
+}
+
 // ---------------------------------------------------------------- IRBuilder with ConstantFolder (for x86 upgrades)
 
 builder_set_fmf :: (b: *Builder, i: Value_Id) {
