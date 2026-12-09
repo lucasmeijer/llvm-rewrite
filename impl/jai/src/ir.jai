@@ -1104,6 +1104,9 @@ remove_from_list :: (list: *[..] Value_Id, v: Value_Id) {
 }
 
 erase_global :: (v: Value_Id) {
+    // ~GlobalValue: removeDeadConstantUsers(), so constant expressions only metadata still refers to (a
+    // ptrtoint of a deleted function in a #dbg_value) are destroyed and their metadata uses become poison
+    remove_dead_constant_users(v);
     k := vkind(v);
     if k == .GLOBAL_VAR remove_from_list(*ir.m_globals, v);
     else if k == .FUNCTION remove_from_list(*ir.m_functions, v);

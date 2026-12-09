@@ -175,6 +175,7 @@ run_cgscc_adaptor :: (n: s32) -> Preserved {
 erase_function :: (f: Value_Id) {
     fam_clear(f);
     fn_drop_all_references(f);
+    remove_dead_constant_users(f);   // ~GlobalValue runs before ~Value's ValueAsMetadata::handleDeletion
     md_global_value_deleted(f);
     erase_global(f);
 }
