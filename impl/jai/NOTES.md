@@ -297,6 +297,24 @@ What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mism
 - LoopVectorize's willGenerateVectors checks `getContainedTypes(WideTy)`: a widened `{iN, i1}` call result is
   costed per element (it failed loudly in getValueType of the struct).
 
+2026-12-09 (seeds 20000-74000, gens c/c2/c3/lto2/lto3/stress, ~16000 inputs): the rate dropped to ~1 silent
+mismatch per 2000 inputs. Root causes fixed, each with a test:
+- InstCombiner::addToWorklist is Worklist.push (immediate, LIFO), not the deferred Worklist.add: 16 call sites used
+  `wl_add`; it decided the order of sinking after a dead edge (add-to-worklist-is-push-sink-order.ll).
+- matchSimpleRecurrence(BinaryOperator) is `m_c_BinOp(m_Phi(P), m_Value())`: P binds to operand 0 if that is a phi,
+  with no retry on operand 1 (simple-recurrence-binds-first-phi-operand.ll).
+- An unlinked instruction that already has a name, inserted by an IRBuilder with an empty name, enters the symbol
+  table (uniqued, bumping LastUnique) before InsertHelper's setName("") drops it (`icb_insert`; the Negator's select
+  clone; negator-select-clone-name-bumps-unique-counter.ll).
+- splitBasicBlockBefore takes the records in front of the split point into the new block (SplitEdge on a
+  single-predecessor successor; last-iteration loop peeling).
+- PartialInliner normalizeReturnBlock splits at getFirstNonPHIIt (head bit).
+- loop-vectorize: VPTransformState::get of lane > 0 of a non-vector value is now a loud failure: LLVM 23.1.5 makes
+  invalid IR there (replicated extractvalue of a widened `{iN, i1}` result) and recovers only through UB
+  (knowledge/llvm/vectorizers.md).
+The llvm-failed outcomes are LLVM's own `instcombine` fixpoint verification on single runs; SINGLE now uses
+`instcombine<no-verify-fixpoint>`.
+
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
 3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), gvn-sink's address-order failure
 (rare). Both other loud groups seen (TTI of a struct type in LoopVectorize, a bounds-check failure costing a
