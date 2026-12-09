@@ -221,3 +221,19 @@ Facts needed to make a parse+print round trip byte-identical. Sources: `llvm/lib
   the double -> float conversion, which would quiet it); constant-folded conversions quiet NaNs.
 - **MetadataAsValue of a forward-referenced local** (`metadata i32 %5` before `%5` is defined) is fixed up when the
   local is defined (ValueAsMetadata::handleRAUW).
+
+## Symbol-table counters and block numbers that passes move (verified in impl/jai, jai_silent2)
+
+- A value removed from its parent (`removeFromParent`, SymbolTableListTraits::removeNodeFromList) leaves the
+  symbol table but keeps its name; inserting it again (`reinsertValue`) re-adds the name and, if another value took
+  it meanwhile, uniques it with `++LastUnique`. Invisible in the IR except through later suffixes. Two cases that
+  mattered: ArgumentPromotion's `Function::Create(..., F->getName())` collides when inserted into the module (before
+  `takeName`), so the module's LastUnique moves (sqlite3.ll default<O3> / lto<O2>: `switch.table.multiSelect.93`);
+  ~BoUpSLP reinserts the instructions SLP removed from their blocks before erasing them (oggenc.ll thinlto<O2>).
+- `Function::splice` from another function calls BasicBlock::setParent on each moved block, which takes the new
+  function's `NextBlockNum++`: the spliced body is numbered 0..n-1 in layout order. Block numbers order
+  PromoteMemToReg's phi placement (`llvm::sort` by getNumber), so they decide `x.0`/`x.1` phi names
+  (tests/pass/pipeline/argpromotion-block-numbers.ll).
+- Finding where a LastUnique counter diverged: gdb on the symbol-carrying release `opt`, a Python breakpoint on
+  `llvm::ValueSymbolTable::makeUniqueName` that prints the base name (`$rdx` is the SmallString: data pointer at
+  +0, size at +8), against the same trace from the implementation; the first extra/missing entry names the pass.

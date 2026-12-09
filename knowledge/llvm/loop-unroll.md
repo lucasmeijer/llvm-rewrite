@@ -93,3 +93,10 @@ round-tripping corpus file, whole-file and `--per-function`, also with `-unroll-
 - Peeling the last iteration with a guard (`SE->isKnownNonZero(BTC)` false): `IRBuilder<> B(PreHeaderBR)` creates
   both the `icmp ne` and the new conditional branch, so the branch also gets the old preheader branch's `!dbg`
   (SPASS @clause_FPrintOtter under debugify).
+
+- simplifyLoopAfterUnroll and UnrollRuntimeLoopRemainder simplify with `SimplifyQuery{DL, nullptr, DT, AC}`: no
+  TargetLibraryInfo, so ConstantFoldCall leaves library calls (`log(992.0)`) alone; with -vector-library the call's
+  vector-variant attribute keeps it alive and later passes see the call, not a constant. LoopSimplify's phi
+  simplification, IndVars' DL-only query, CloneFunction's pruning and InlineFunction's phi do the same.
+  Verified: tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll, LoopVectorize/X86/amdlibm-calls.ll under
+  thinlto<O2> with its test flags.

@@ -7,7 +7,10 @@
 - **`-opt-bisect-limit=N`** prints one stderr line per bisectable pass:
   `BISECT: running pass (N) <pass> on <function|[module]>` or `BISECT: NOT running pass …`. With `-O2` on a small
   module there are about 190 bisectable passes. Required passes (verifier, analyses, printers, `require<>`,
-  `invalidate<>`, pass managers/adaptors) aren't counted. The `<pass>` is the textual pipeline name (`dce`), the IR
+  `invalidate<>`, pass managers/adaptors) aren't counted. The `<pass>` is the class's *first* name in
+  PassRegistry.def (PassInstrumentationCallbacks::addClassToPassName keeps the first), not the name you wrote:
+  `pgo-instr-gen` prints `ctx-instr-gen`, `inliner-wrapper` prints `inliner-ml-advisor-release`,
+  `openmp-opt-postlink` prints `openmp-opt` (tests/pass/pass-manager/opt-bisect-class-names.ll). The IR
   is the function's name. Passes on `optnone` functions are still counted and printed: every shouldRun callback
   runs (`ShouldRun &= C(...)`), OptNone's just vetoes them. Declarations aren't visited at all.
 - **Pipeline wrapping** (`PassBuilder::parsePassPipeline`): if the *first* element isn't a module pass, the whole
@@ -68,3 +71,8 @@ decisions against `-debug-only=SLP` output from this binary.
   InlineCost, InlineAdvisor) and DwarfEHPrepare / SjLjEHPrepare / GCLowering / LowerEmuTLS are
   RequiredPassInfoMixin (run on optnone functions, not counted by -opt-bisect-limit); InvalidateAllAnalysesPass,
   HelloWorld, CountVisits, FlattenCFG, StripGCRelocates, AssumeBuilder/Simplify and the trigger-* passes are not.
+- Also RequiredPassInfoMixin / isRequired (found by running every pass name with `-opt-bisect-limit=0` and looking
+  for its `NOT running` line; impl/jai had them wrong): drop-type-tests (so thinlto<O*> post-link's drop-type-tests
+  is not counted), lowertypetests, name-anon-globals, assign-guid, jmc-instrumenter, replace-with-veclib,
+  lower-matrix-intrinsics, unreachableblockelim, pre-isel-intrinsic-lowering, atomic-expand. Check loop passes by
+  the pass's own line: `function(loop(X))` also prints loop-simplify and lcssa.
