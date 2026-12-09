@@ -731,7 +731,7 @@ cax_simplify_instruction :: (ca: *Call_Analyzer, i: Value_Id) -> bool {
         if c == NONE return false;
         array_add(*cops, c);
     }
-    c := cfo_inst_operands(i, cops);
+    c := cfo_inst_operands_no_tli(i, cops);   // ConstantFoldInstOperands(&I, COps, DL): no TLI
     if c == NONE return false;
     table_set(*ca.simplified, i, c);
     return true;

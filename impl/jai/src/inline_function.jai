@@ -147,7 +147,7 @@ pfc_clone_block :: (p: *Pruning_Cloner, bb: Value_Id, starting: Value_Id, to_clo
         if p.host_strictfp && inst_op(nw) == .CALL call_add_fn_attr(nw, Attr_Kind.StrictFP);
         if inst_op(nw) != .PHI {
             remap_instruction(p.vm, nw, RF_NO_MODULE_LEVEL_CHANGES);
-            v := cfo_instruction(nw);
+            v := cfo_instruction_no_tli(nw);   // ConstantFoldInstruction(NewInst, DL): no TLI
             if v != NONE && is_instruction_trivially_dead(nw) {
                 vmap_set(p.vm, ii, v);
                 erase_inst_with_metadata(nw);
@@ -682,9 +682,9 @@ handle_inlined_landing_pad :: (ii: Value_Id, first_new_block: Value_Id, info: *C
         }
         b = block(b).next;
     }
-    // SmallPtrSet iteration: insertion order is what a small set with these few entries gives; with more than the
-    // inline capacity (16) LLVM iterates in hash order
-    if inlined_lpads.count > 16 fatal("inline: more than 16 inlined landing pads (SmallPtrSet iteration order) is not supported yet");
+    // SmallPtrSet<LandingPadInst *, 16>: above 16 entries LLVM iterates in pointer-hash order, but the order doesn't
+    // matter: each inlined landing pad only gets the outer pad's clauses appended (and its cleanup bit), independently
+    // of the others.
     outer := lp.caller_lpad;
     for il: inlined_lpads {
         on := nops(outer);
@@ -715,6 +715,7 @@ landingpad_add_clause :: (lp: Value_Id, c: Value_Id, is_filter: bool) {
     r.idx = cast(u32) ir.u32_pool.count;
     for k: 0..cast(s64) n - 1 array_add(*ir.u32_pool, ir.u32_pool[old + cast(u32) k]);
     array_add(*ir.u32_pool, ifx is_filter then cast(u32) 1 else 0);
+    r.nidx = n + 1;   // the run's length: cloning the pad (inlining it again) copies nidx kinds
 }
 
 // HandleInlinedEHPad

@@ -891,6 +891,16 @@ cfo_instruction :: (i: Value_Id) -> Value_Id {
 cfo_inst_operands :: (i: Value_Id, ops: [] Value_Id, allow_non_deterministic := true) -> Value_Id {
     return cfo_inst_operands_impl(i, inst_op(i), ops, allow_non_deterministic);
 }
+// ConstantFoldInstruction(I, DL) / ConstantFoldInstOperands(I, Ops, DL): TLI = nullptr, so calls of library
+// functions (sinf, ...) are not folded, only intrinsics.
+cfo_instruction_no_tli :: (i: Value_Id) -> Value_Id {
+    old := cfo_no_tli; cfo_no_tli = true; defer cfo_no_tli = old;
+    return cfo_instruction(i);
+}
+cfo_inst_operands_no_tli :: (i: Value_Id, ops: [] Value_Id) -> Value_Id {
+    old := cfo_no_tli; cfo_no_tli = true; defer cfo_no_tli = old;
+    return cfo_inst_operands(i, ops);
+}
 
 // ConstantFoldCompareInstOperands
 cfo_compare_inst_operands :: (pred_in: u8, ops0_in: Value_Id, ops1_in: Value_Id, i: Value_Id = NONE) -> Value_Id {

@@ -840,7 +840,7 @@ cp_constant_fold :: (i: Value_Id, cp: *Cp) -> Value_Id {
         if a == NONE return NONE;
         array_add(*ops, a);
     }
-    return cfo_inst_operands(i, ops);
+    return cfo_inst_operands_no_tli(i, ops);   // ConstantFoldInstOperands(I, COps, DL): no TLI
 }
 is_special_terminator :: (o: Opcode) -> bool { return o == .CATCHSWITCH || o == .CATCHRET || o == .CLEANUPRET || o == .INVOKE || o == .RESUME || o == .CALLBR; }
 // getCaseResults

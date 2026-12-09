@@ -734,7 +734,7 @@ sc_visit_gep :: (s: *Sccp, i: Value_Id) {
         sc_mark_overdefined(s, i);
         return;
     }
-    c := cfo_inst_operands(i, ops);
+    c := cfo_inst_operands_no_tli(i, ops);   // ConstantFoldInstOperands(&I, Operands, DL): no TLI
     if c != NONE sc_merge_in_value(s, sc_vs(s, i), i, vle_get(c));
     else sc_mark_overdefined(s, i);
 }
