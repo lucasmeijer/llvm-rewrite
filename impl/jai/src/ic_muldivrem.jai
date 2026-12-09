@@ -30,20 +30,22 @@ ic_simplify_value_known_non_zero :: (v: Value_Id, cxt: Value_Id) -> Value_Id {
 
 // foldMulSelectToNegate (integer and FP forms)
 ic_fold_mul_select_to_negate :: (i: Value_Id) -> Value_Id {
-    for side: 0..1 {
+    // four separate m_c_Mul / m_c_FMul matches, in this order: each tries both operand orders before the next
+    // pattern is tried
+    for pat: 0..1 for side: 0..1 {
         sel := op(i, cast(u32) side); other := op(i, cast(u32) (1 - side));
         ok, cond, tv, fv := pm_select(sel);
         if !ok || !has_one_use(sel) continue;
         if inst_op(i) == .MUL {
             any_nw := has_nsw(i) || has_nuw(i);
-            if pm_one(tv) && pm_all_ones(fv) { neg := icb_neg(other, "", any_nw); return icb_select(cond, other, neg); }
-            if pm_all_ones(tv) && pm_one(fv) { neg := icb_neg(other, "", any_nw); return icb_select(cond, neg, other); }
+            if pat == 0 && pm_one(tv) && pm_all_ones(fv) { neg := icb_neg(other, "", any_nw); return icb_select(cond, other, neg); }
+            if pat == 1 && pm_all_ones(tv) && pm_one(fv) { neg := icb_neg(other, "", any_nw); return icb_select(cond, neg, other); }
         } else {
-            if pm_specific_fp(tv, 1.0) && pm_specific_fp(fv, -1.0) {
+            if pat == 0 && pm_specific_fp(tv, 1.0) && pm_specific_fp(fv, -1.0) {
                 saved := ic.b_fmf; ic.b_fmf = get_fmf(i); defer ic.b_fmf = saved;
                 return icb_select(cond, other, icb_fneg(other, "", i));
             }
-            if pm_specific_fp(tv, -1.0) && pm_specific_fp(fv, 1.0) {
+            if pat == 1 && pm_specific_fp(tv, -1.0) && pm_specific_fp(fv, 1.0) {
                 saved := ic.b_fmf; ic.b_fmf = get_fmf(i); defer ic.b_fmf = saved;
                 return icb_select(cond, icb_fneg(other, "", i), other);
             }
@@ -385,12 +387,15 @@ ic_visit_mul :: (i: Value_Id) -> Value_Id {
         okz, x = pmi_cast(op1, .ZEXT);
         if okz && is_int_or_int_vector_n(vtype(x), 1) return ic_create_select_unknown_profile(x, op0, const_null_value(ty));
     }
-    // mul (sext X), Y -> select X, -Y, 0
+    // mul (sext X), Y -> select X, -Y, 0. m_c_Mul(m_OneUse(m_SExt(m_Value(X))), m_Value(Y)) binds the first operand
+    // that is a one-use sext and doesn't backtrack when X then isn't i1 (found by scripts/fuzz)
     for side: 0..1 {
         se := op(i, cast(u32) side); y := op(i, cast(u32) (1 - side));
         oks, x := pmi_cast(se, .SEXT);
-        if oks && has_one_use(se) && is_int_or_int_vector_n(vtype(x), 1)
+        if !oks || !has_one_use(se) continue;
+        if is_int_or_int_vector_n(vtype(x), 1)
             return ic_create_select_unknown_profile(x, icb_neg(y, "", nsw), const_null_value(vtype(op0)));
+        break;
     }
     if pm_imm_constant(op1) {
         oks, x := pmi_cast(op0, .SEXT);
