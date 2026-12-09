@@ -1004,26 +1004,40 @@ cmp_excludes_zero :: (pred: u8, rhs: Value_Id) -> bool {
     return true;
 }
 
-// isEphemeralValueOf
+// isEphemeralValueOf (Visited is a Small_Vec, then a table past 64 entries: this runs for every assume within 15
+// instructions after a context instruction, and temp tables per call added up to gigabytes in avoid-assume-hang.ll)
 is_ephemeral_value_of :: (i: Value_Id, e: Value_Id) -> bool {
     n := nops(i);
     for k: 0..cast(s64) n - 1 if op(i, cast(u32) k) == e return true;
     if !is_inst(e) return false;
     if e == i return true;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
-    work: [..] Value_Id; work.allocator = temp;
-    table_set(*visited, e, true);
-    array_add(*work, e);
+    visited: Small_Vec;
+    big: Table(Value_Id, bool); big.allocator = temp;
+    use_big := false;
+    work: Small_Vec;
+    smallv_add(*visited, e);
+    smallv_add(*work, e);
     reaches := false;
     while work.count {
-        v := pop(*work);
+        v := smallv_pop(*work);
         u := ir.v_first_use[v];
         while u != NONE {
             ui := ir.u_user[u];
             u = ir.u_next[u];
             if ui == i { reaches = true; continue; }
             if may_have_side_effects(ui) || is_terminator(inst_op(ui)) return false;
-            if !table_contains(*visited, ui) { table_set(*visited, ui, true); array_add(*work, ui); }
+            if use_big {
+                if table_contains(*big, ui) continue;
+                table_set(*big, ui, true);
+            } else {
+                if smallv_has(*visited, ui) continue;
+                smallv_add(*visited, ui);
+                if visited.count >= 64 {
+                    use_big = true;
+                    for x: 0..visited.count - 1 table_set(*big, visited.data[x], true);
+                }
+            }
+            smallv_add(*work, ui);
         }
     }
     return reaches;
@@ -1034,6 +1048,13 @@ is_valid_assume_for_context :: (inv: Value_Id, cxt: Value_Id, dt: *Dom_Tree, all
     if inst_block(inv) == inst_block(cxt) {
         if comes_before(inv, cxt) return true;
         if !allow_ephemerals && inv == cxt return false;
+        // isGuaranteedToTransferExecutionToSuccessor(Range, 15) is false whenever the range has 15 or more
+        // instructions, whatever they are: count first (cheap) so that far-away assumes (thousands of them in one
+        // block in avoid-assume-hang.ll) don't ask mayThrow/willReturn of 15 instructions each
+        n := 0;
+        x := cxt;
+        while x != inv && x != NONE && n < 15 { n += 1; x = inst(x).next; }
+        if n >= 15 return false;
         if !is_guaranteed_to_transfer_execution_range(cxt, inv, 15) return false;
         return allow_ephemerals || !is_ephemeral_value_of(inv, cxt);
     }

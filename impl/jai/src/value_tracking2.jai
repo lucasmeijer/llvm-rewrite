@@ -928,6 +928,16 @@ is_implied_cond_icmps :: (lp_in: u8, lss: bool, l0_in: Value_Id, l1_in: Value_Id
             t = r0; r0 = r1; r1 = t; rp = cmp_swapped(rp);
         }
     }
+    // fast path, same result as the constant-range code below: X ==/!= C1 implies X ==/!= C2 for scalar constants
+    // (computeConstantRange of a ConstantInt is its single element; avoid-assume-hang.ll asks this for every pair
+    // of thousands of assumes)
+    if l0 == r0 && !lss && !rss && icmp_is_equality(lp) && icmp_is_equality(rp) && vkind(l1) == .C_INT && vkind(r1) == .C_INT &&
+       type_kind(vtype(l1)) == .INT && type_int_width(vtype(l1)) >= 2 && type_int_width(vtype(l1)) <= 64 {
+        same := const_int_zext(l1) == const_int_zext(r1);
+        if lp == ICMP_EQ return ifx same == (rp == ICMP_EQ) then cast(s8) 1 else 0;
+        if same return ifx rp == ICMP_EQ then cast(s8) 0 else 1;
+        return -1;
+    }
     oka, _ := pm_apint(l1); okb, _ := pm_apint(r1);
     if l0 == r0 && (oka || okb) {
         sq: Simplify_Query;
