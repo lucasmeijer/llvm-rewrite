@@ -56,7 +56,10 @@ the oracle unless noted).
   users over with new indices in their old (ascending) order; RAUW onto a value without one updates the VAM in
   place (users keep their indices). Local -> constant RAUW gives the records the ConstantAsMetadata; a deleted
   value (`~Value`, handleDeletion) gives records `poison` of its type (DebugValueUser::handleChangedValue) and
-  DIArgList arguments poison (DIArgList::handleChangedOperand). DIArgList::handleChangedOperand mutates the list in
+  DIArgList arguments poison (DIArgList::handleChangedOperand). A deleted *global* (inliner's dead linkonce function)
+  is different for MDNodes: every node operand that was its ConstantAsMetadata becomes null and a uniqued node turns
+  distinct (MDNode::handleChangedOperand, "deleted constants"); DI nodes too, e.g. `distinct
+  !DITemplateValueParameter(..., value: null)` (ThinLTO/X86/ditemplatevalueparameter-remap.ll under default<O2>). DIArgList::handleChangedOperand mutates the list in
   place (same object, users keep indices, args re-tracked) unless an equal list already exists, then RAUWs onto it.
   `Value::replaceAllUsesWith` does all this itself (`isUsedByMetadata`); goose: `rauw` and the erase functions call
   dinfo.goose's `vam_handle_rauw` / `vam_handle_deletion`, so passes need no per-pass record lists.

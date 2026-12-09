@@ -186,13 +186,19 @@ md_global_value_deleted :: (v: Value_Id) {
     if !found return;
     defer md_value_deleted(v);   // debug records that use it get poison (DebugValueUser::handleChangedValue)
     for * row, id: ir.mds {
-        if row.kind != .TUPLE || row.nops == 0 continue;
+        // tuples and DI nodes (DITemplateValueParameter's value); a DIArgList is not an MDNode (md_value_deleted)
+        if row.kind != .TUPLE && !(row.kind == .SPECIAL && row.sub != cast(u8) DI_Kind.ARG_LIST) continue;
+        if row.nops == 0 continue;
         uses := false;
         for x: 0..row.nops-1 if ir.md_ops[row.ops + x] == m { uses = true; break; }
         if !uses continue;
         if !row.distinct {
-            key_reset(k); key_u8(k, 2);
-            for x: 0..row.nops-1 key_u32(k, ir.md_ops[row.ops + x]);
+            if row.kind == .TUPLE {
+                key_reset(k); key_u8(k, 2);
+                for x: 0..row.nops-1 key_u32(k, ir.md_ops[row.ops + x]);
+            } else {
+                k = md_special_key(row.sub, array_view(ir.md_ints, row.ints, row.nints), array_view(ir.md_ops, row.ops, row.nops));
+            }
             f2, cur := table_find(*ir.md_map, key_view(k));
             if f2 && cur == cast(Md_Id) id table_remove(*ir.md_map, key_view(k));
             row.distinct = true;
