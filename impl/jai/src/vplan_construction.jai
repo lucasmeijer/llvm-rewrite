@@ -90,7 +90,7 @@ Vp_Cfg_Builder :: struct {
 vpcb_get_or_create_vpbb :: (c: *Vp_Cfg_Builder, bb: Value_Id) -> Vp_Blk {
     found, x := table_find(*c.bb2vpbb, bb);
     if found return x;
-    v := vp_create_basic_block(ir.v_name[bb]);
+    v := vp_create_basic_block(vname(bb));
     table_set(*c.bb2vpbb, bb, v);
     return v;
 }

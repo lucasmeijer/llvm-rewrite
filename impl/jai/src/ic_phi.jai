@@ -901,7 +901,7 @@ ic_visit_phi :: (pn: Value_Id) -> Value_Id {
 // `delete I` of an instruction that was never inserted
 erase_unlinked_inst :: (i: Value_Id) {
     drop_all_references(i);
-    ir.v_name[i] = "";
+    vname_set(i, "");
     ir.v_kind[i] = .DEAD;
 }
 

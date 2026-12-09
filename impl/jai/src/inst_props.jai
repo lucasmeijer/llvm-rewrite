@@ -141,7 +141,15 @@ is_mem_intrinsic_name :: (id: string) -> bool {
 }
 
 // Instruction::isVolatile
-is_volatile :: (i: Value_Id) -> bool {
+is_volatile :: inline (i: Value_Id) -> bool {
+    r := inst(i);
+    o := r.op;
+    if o == .LOAD || o == .STORE || o == .ATOMICRMW || o == .CMPXCHG return (r.flags & F_VOLATILE) != 0;
+    if o != .CALL && o != .INVOKE return false;
+    if call_iid(i) == NOT_INTRINSIC return false;   // (inline answer for every non-intrinsic call)
+    return is_volatile_slow(i);
+}
+is_volatile_slow :: (i: Value_Id) -> bool {
     r := inst(i);
     if r.op == {
         case .ATOMICRMW; #through;

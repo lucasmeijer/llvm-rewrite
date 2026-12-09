@@ -172,7 +172,7 @@ cgp_reinsert_name :: (i: Value_Id) {
     if st < 0 return;
     found, v := table_find(*ir.symtabs[st], n);
     if found && v == i return;
-    ir.v_name[i] = "";
+    vname_set(i, "");
     set_name(i, n);
 }
 
@@ -269,7 +269,7 @@ cgp_delete_removed_insts :: () {
         if vkind(i) == .DEAD continue;
         scev_note_erase(i);
         vh_note_erase(i);
-        if vname(i).count ir.v_name[i] = "";
+        if vname(i).count vname_set(i, "");
         drop_all_references(i);
         ir.v_md[i] = NONE;
         ir.v_kind[i] = .DEAD;

@@ -270,7 +270,9 @@ IR :: struct {
     // values (struct of arrays)
     v_kind:  [..] Value_Kind;
     v_type:  [..] Type_Id;
-    v_name:  [..] string;
+    v_name:  [..] u32;      // slot in name_pool, 0 = no name (vname / vname_set)
+    name_pool: [..] string;
+    name_pool_free: [..] u32;
     v_first_use: [..] Use_Id;
     v_ops:   [..] Use_Id;
     v_nops:  [..] u32;
@@ -530,7 +532,7 @@ new_value :: (kind: Value_Kind, type: Type_Id, nops: u32, aux: u32 = 0) -> Value
     }
     array_add(*ir.v_kind, kind);
     array_add(*ir.v_type, type);
-    array_add(*ir.v_name, "");
+    array_add(*ir.v_name, 0);
     array_add(*ir.v_first_use, NONE);
     start := use_rows_alloc(nops, id);
     array_add(*ir.v_ops, start);
@@ -543,7 +545,23 @@ new_value :: (kind: Value_Kind, type: Type_Id, nops: u32, aux: u32 = 0) -> Value
 
 vkind :: inline (v: Value_Id) -> Value_Kind { return ir.v_kind[v]; }
 vtype :: inline (v: Value_Id) -> Type_Id { return ir.v_type[v]; }
-vname :: inline (v: Value_Id) -> string { return ir.v_name[v]; }
+// Value names: a value's slot in ir.name_pool (0 = no name), 4 bytes per value instead of a 16-byte string
+// (memory: erased values keep their ids, so the value columns get long; most values have no name)
+vname :: inline (v: Value_Id) -> string { ix := ir.v_name[v]; if ix == 0 return ""; return ir.name_pool[ix]; }
+vname_set :: (v: Value_Id, s: string) {
+    ix := ir.v_name[v];
+    if s.count == 0 {
+        if ix != 0 { ir.name_pool[ix] = ""; array_add(*ir.name_pool_free, ix); ir.v_name[v] = 0; }
+        return;
+    }
+    if ix == 0 {
+        if ir.name_pool.count == 0 array_add(*ir.name_pool, "");   // slot 0: no name
+        if ir.name_pool_free.count ix = pop(*ir.name_pool_free);
+        else { ix = cast(u32) ir.name_pool.count; array_add(*ir.name_pool, ""); }
+        ir.v_name[v] = ix;
+    }
+    ir.name_pool[ix] = s;
+}
 nops  :: inline (v: Value_Id) -> u32 { return ir.v_nops[v]; }
 op_use :: inline (v: Value_Id, i: u32) -> Use_Id { return ir.v_ops[v] + i; }
 op :: inline (v: Value_Id, i: u32) -> Value_Id { return ir.u_val[ir.v_ops[v] + i]; }
@@ -803,10 +821,10 @@ set_name :: (v: Value_Id, name_in: string) {
     name := name_in;
     // Value::setNameImpl: getSymTab fails for constants (other than GlobalValues), so their name never changes
     if ir.v_kind[v] >= .C_INT && ir.v_kind[v] <= .INLINE_ASM return;
-    old := ir.v_name[v];
+    old := vname(v);
     if old == name return;
     // Function::HasLLVMReservedName follows the name
-    defer if ir.v_kind[v] == .FUNCTION glob(v).intrinsic = begins_with(ir.v_name[v], "llvm.");
+    defer if ir.v_kind[v] == .FUNCTION glob(v).intrinsic = begins_with(vname(v), "llvm.");
     st := value_symtab(v);
     remove_old :: (old: string, st: s32) {
         if old.count == 0 return;
@@ -828,8 +846,8 @@ set_name :: (v: Value_Id, name_in: string) {
             array_add(*name_free_list, old);
         }
     }
-    if name.count == 0 { remove_old(old, st); ir.v_name[v] = ""; return; }
-    if st == -2 { ir.v_name[v] = intern_str(name); return; }
+    if name.count == 0 { remove_old(old, st); vname_set(v, ""); return; }
+    if st == -2 { vname_set(v, intern_str(name)); return; }
     // ValueSymbolTable::createValueName: a function's table caps names at -non-global-value-max-name-size (1024)
     if st >= 0 && name.count > NON_GLOBAL_VALUE_MAX_NAME_SIZE name = slice(name, 0, NON_GLOBAL_VALUE_MAX_NAME_SIZE);
     // Value::setNameImpl creates the new name while the old one is still in the table (so renaming %bb1 to "bb"
@@ -846,7 +864,7 @@ set_name :: (v: Value_Id, name_in: string) {
     if st == -1 new_name = insert(*ir.m_symtab, *ir.m_last_unique, name, v, st);
     else new_name = insert(*ir.symtabs[st], *ir.symtab_last[st], name, v, st);
     remove_old(old, st);
-    ir.v_name[v] = new_name;
+    vname_set(v, new_name);
 }
 NON_GLOBAL_VALUE_MAX_NAME_SIZE :: 1024;   // Function.cpp -non-global-value-max-name-size
 // Names of local values that left their symbol table (renamed or erased), freed by reset_temporary_storage: they
@@ -1016,7 +1034,7 @@ erase_inst :: (i: Value_Id) {
         inst(nx).records = first;
         inst(i).records = 0;
     }
-    if ir.v_name[i].count set_name(i, "");
+    if vname(i).count set_name(i, "");
     inst_unlink(i);
     drop_all_references(i);
     ir.v_md[i] = NONE;
@@ -1091,7 +1109,7 @@ erase_global :: (v: Value_Id) {
     else if k == .FUNCTION remove_from_list(*ir.m_functions, v);
     else if k == .ALIAS remove_from_list(*ir.m_aliases, v);
     else if k == .IFUNC remove_from_list(*ir.m_ifuncs, v);
-    if ir.v_name[v].count set_name(v, "");
+    if vname(v).count set_name(v, "");
     drop_all_references(v);
     ir.v_kind[v] = .DEAD;
 }

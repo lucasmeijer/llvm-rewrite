@@ -13,7 +13,7 @@ vp_value_str :: (v: Vp_Val) -> string {
     if row.kind == .IR {
         x := row.uv;
         if vkind(x) == .C_INT return tprint("ir<%>", const_int_sext(x));
-        n := ir.v_name[x];
+        n := vname(x);
         if n.count return tprint("ir<%%>", "%", n);
         if is_const(x) return tprint("ir<const#%>", x);
         return tprint("ir<#%>", x);
@@ -24,12 +24,12 @@ vp_value_str :: (v: Vp_Val) -> string {
     if v == vpl.vector_trip_count return ifx row.uv != NONE then tprint("vp<vtc=%>", vp_value_str_ir(row.uv)) else "vp<vector-trip-count>";
     if v == vpl.btc return "vp<BTC>";
     if row.kind == .REGION { if v == vb(row.region).can_iv return "vp<can-iv>"; return "vp<header-mask>"; }
-    if row.uv != NONE && ir.v_name[row.uv].count return tprint("ir<%%>[%]", "%", ir.v_name[row.uv], v);
+    if row.uv != NONE && vname(row.uv).count return tprint("ir<%%>[%]", "%", vname(row.uv), v);
     return tprint("vp<%%>", "%", v);
 }
 vp_value_str_ir :: (x: Value_Id) -> string {
     if vkind(x) == .C_INT return tprint("%", const_int_sext(x));
-    return tprint("%%", "%", ir.v_name[x]);
+    return tprint("%%", "%", vname(x));
 }
 vp_opcode_name :: (o: u16) -> string {
     if vp_is_ir_opcode(o) return tprint("%", vp_ir_opcode(o));

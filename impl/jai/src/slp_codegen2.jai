@@ -9,9 +9,9 @@
 slp_remove_from_parent :: (i: Value_Id) {
     if inst_block(i) == NONE return;
     // the symbol table forgets the name (removeValueName), but the instruction keeps it: ~BoUpSLP reinserts it
-    if ir.v_name[i].count {
+    if vname(i).count {
         st := value_symtab(i);
-        if st >= 0 table_remove(*ir.symtabs[st], ir.v_name[i]);
+        if st >= 0 table_remove(*ir.symtabs[st], vname(i));
     }
     if inst(i).records {
         nx := inst_next(i);
@@ -462,7 +462,7 @@ slp_extract_and_extend :: (scalar: Value_Id, user: Value_Id, vec_in: Value_Id, l
                 } else {
                     c := inst_clone(scalar);
                     insert_at_position(c, inst_block(scalar), scalar, false);   // CloneInst->insertBefore(Inst->getIterator()): adopts Inst's records
-                    if ir.v_name[scalar].count take_name(c, scalar);
+                    if vname(scalar).count take_name(c, scalar);
                     ex = c;
                 }
             } else if is_inst(scalar) && inst_op(scalar) == .EXTRACTELEMENT && is_inst(vec) {
@@ -749,7 +749,7 @@ slp_finish :: () {
             entry := fn_entry(slp.f);
             if inst_op(i) == .PHI insert_at_position(i, entry, block_first_non_phi(entry), true);
             else inst_insert_before(i, block_terminator(entry));
-            kept := ir.v_name[i];
+            kept := vname(i);
             ic_reinsert_name(i);
             if kept.count { name_free_list.allocator = context.default_allocator; array_add(*name_free_list, kept); }
             continue;

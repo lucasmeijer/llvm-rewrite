@@ -1497,24 +1497,26 @@ Still slow / next:
 
 ## Performance, round 4 (jai_perf4, 2026-12): -O2 CPU and RSS
 
-`./harness/run perf --impl jai --instr`, optimized build, ratios to LLVM, before (origin/main 78f43b3c) -> after.
-Instruction counts are exact; CPU ratios are from a machine at load 10-20 (read differences under ~15% as noise).
+`./harness/run perf --impl jai --instr`, optimized build, ratios to LLVM, before (origin/main 78f43b3c) -> after
+part 1 (use rows, SLP arena, fast paths) -> after part 2 (value names, rebased on the day's origin/main, which also
+brought other agents' changes). Instruction counts are exact; CPU ratios are from a machine at load 10-27 (read
+differences under ~15% as noise).
 
 | benchmark | cpu | instr | rss |
 | --- | ---: | ---: | ---: |
-| compile/SPASS.ll -O2 | 1.32x -> 1.45x | 1.84x -> 1.75x | 2.06x -> 1.94x |
-| compile/lua.ll -O2 | 1.53x -> 1.53x | 1.89x -> 1.77x | 1.27x -> 1.20x |
-| compile/oggenc.ll -O2 | 1.28x -> 1.36x | 1.52x -> 1.42x | 2.57x -> 1.88x |
-| compile/sqlite3.ll -O2 | 1.51x -> 1.38x | 1.96x -> 1.84x | 1.84x -> 1.77x |
-| scaling/calls/n8000 -O2 | 1.77x -> 1.31x | 2.09x -> 1.75x | 2.60x -> 2.11x |
-| scaling/calls/n8000 -passes=inline | 2.05x -> 1.51x | 2.46x -> 1.89x | 2.57x -> 1.83x |
-| scaling/diamonds/n8000 -O2 | 1.50x -> 1.26x | 1.73x -> 1.68x | 2.03x -> 1.53x |
-| scaling/allocas/n8000 -O2 | 1.36x -> 1.22x | 1.56x -> 1.51x | 1.80x -> 1.42x |
-| scaling/switch/n32000 -O2 | 1.31x -> 1.02x | 0.79x -> 0.74x | 2.16x -> 1.14x |
-| scaling/loops/n8000 -O2 | 1.37x -> 1.30x | 1.10x -> 1.06x | 2.06x -> 1.98x |
-| scaling/straightline/n64000 -passes=instcombine | 2.18x -> 1.80x | 2.13x -> 1.93x | 1.73x -> 1.69x |
+| compile/SPASS.ll -O2 | 1.32x -> 1.45x -> 1.34x | 1.84x -> 1.75x -> 1.75x | 2.06x -> 1.94x -> 1.86x |
+| compile/lua.ll -O2 | 1.53x -> 1.53x -> 1.38x | 1.89x -> 1.77x -> 1.76x | 1.27x -> 1.20x -> 1.16x |
+| compile/oggenc.ll -O2 | 1.28x -> 1.36x -> 1.31x | 1.52x -> 1.42x -> 1.42x | 2.57x -> 1.88x -> 1.84x |
+| compile/sqlite3.ll -O2 | 1.51x -> 1.38x -> 1.54x | 1.96x -> 1.84x -> 1.84x | 1.84x -> 1.77x -> 1.72x |
+| scaling/calls/n8000 -O2 | 1.77x -> 1.31x -> 1.29x | 2.09x -> 1.75x -> 1.72x | 2.60x -> 2.11x -> 1.91x |
+| scaling/calls/n8000 -passes=inline | 2.05x -> 1.51x -> 1.39x | 2.46x -> 1.89x -> 1.86x | 2.57x -> 1.83x -> 1.72x |
+| scaling/diamonds/n8000 -O2 | 1.50x -> 1.26x -> 1.48x | 1.73x -> 1.68x -> 1.68x | 2.03x -> 1.53x -> 1.51x |
+| scaling/allocas/n8000 -O2 | 1.36x -> 1.22x -> 1.42x | 1.56x -> 1.51x -> 1.52x | 1.80x -> 1.42x -> 1.38x |
+| scaling/switch/n32000 -O2 | 1.31x -> 1.02x -> 1.03x | 0.79x -> 0.74x -> 0.74x | 2.16x -> 1.14x -> 1.14x |
+| scaling/loops/n8000 -O2 | 1.37x -> 1.30x -> 1.33x | 1.10x -> 1.06x -> 1.07x | 2.06x -> 1.98x -> 1.96x |
+| scaling/straightline/n64000 -passes=instcombine | 2.18x -> 1.80x -> 2.01x | 2.13x -> 1.93x -> 1.94x | 1.73x -> 1.69x -> 1.66x |
 
-All 40 rows: geomean instr 0.96x -> 0.94x, cpu 0.80x -> 0.76x, rss 1.23x -> 1.15x. The parse-only rows (`opt`
+All 40 rows: geomean instr 0.96x -> 0.94x -> 0.94x, cpu 0.80x -> 0.76x -> 0.78x, rss 1.23x -> 1.15x -> 1.13x. The parse-only rows (`opt`
 alone) got ~0.5% more instructions (the value columns grow by 1.5x now, so more copies). Not at the goal (CPU <=
 1.0x on -O2): see "Still slow" below.
 
@@ -1559,6 +1561,9 @@ unsupported options):
   `hr_rv_ops` use `find_or_add`; `ap_udivrem` divides two-word values in registers (SCEV's doubled-width ranges
   went through 128 temp APInt steps per division: 1.4% of lua); quick rejects in simplifyXorInst's
   foldAndOrNot and foldLogicOfIsFPClass; the value columns grow by 1.5x instead of 2x past 4096 values.
+- Part 2: a value's name is a u32 slot in `ir.name_pool` (`vname` / `vname_set`; 0 = no name) instead of a
+  16-byte string per value id; `is_volatile` and `is_debug_or_pseudo_inst` are inline with the non-intrinsic case
+  answered without a call.
 - Tooling: `JAI_RSS_TRACE=1` also prints the value / use / instruction-row counts and capacities.
 
 Traps found on the way: a Python search-and-replace that turned `hr_rv_ops_reset`'s body into a call to itself
@@ -1569,9 +1574,10 @@ kernel memory, so wait for other `jai-linux ... optimized` processes before star
 Still slow / next:
 - **Value ids are never reused**: calls/n8000 -O2 ends with 1.44M value ids for ~73K live values; the 9 value
   columns (45 bytes per value) and every dense per-value array of a pass (InstCombine's worklist maps, the
-  verifier's stamps, ADCE) are sized by that: ~130 of its 250 MB. Reusing ids changes every order that follows ids
-  (hash tables keyed by value id, sorts by id); worth trying with the -O2/-O3 sweeps as the judge. Cheaper: `v_name`
-  as a u32 index into a name pool (16 -> 4 bytes per value).
+  verifier's stamps, ADCE) are sized by that: ~110 of its ~235 MB (massif). Reusing ids changes every order that
+  follows ids (hash tables keyed by value id, sorts by id); worth trying with the -O2/-O3 sweeps as the judge. On
+  SPASS the instruction rows (64 bytes, still doubling) and the dense per-value stamp arrays of the verifier and
+  InstCombine (~20 MB) are the next items.
 - CPU is spread over per-call overhead: inline cost analysis (calls/*: CallAnalyzer ~2.5x LLVM's instructions per
   analyzed instruction, ~1100 instructions per call site visited), InstCombine (2-3x: visitXor, SimplifyDemandedBits,
   icmp), known bits (~3x per computeKnownBits call), GVN (~3x), SCCP/BDCE (~2.5x). No single function above ~5%.

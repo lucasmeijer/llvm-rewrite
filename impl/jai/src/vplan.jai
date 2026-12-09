@@ -444,7 +444,7 @@ vp_create_basic_block :: (name: string, r: Vp_Rec = NONE) -> Vp_Blk {
 }
 // VPlan::createEmptyVPIRBasicBlock
 vp_create_empty_ir_basic_block :: (irbb: Value_Id) -> Vp_Blk {
-    b := vp_new_block(.IR_BASIC, tconcat("ir-bb<", ir.v_name[irbb], ">"));
+    b := vp_new_block(.IR_BASIC, tconcat("ir-bb<", vname(irbb), ">"));
     vb(b).irbb = irbb;
     return b;
 }

@@ -771,7 +771,7 @@ lv_cm_expected_cost :: (cm: *Lv_Cm, vf: Ec) -> Cost {
     return c;
 }
 lv_inst_str :: (i: Value_Id) -> string {
-    n := ir.v_name[i];
+    n := vname(i);
     if n.count return tprint("%%= %", "%", n, inst_op(i));
     return tprint("%", inst_op(i));
 }

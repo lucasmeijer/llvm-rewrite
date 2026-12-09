@@ -9,7 +9,7 @@
 // VPBuilder::createSingleScalarOp
 vp_create_single_scalar_op :: (opcode: u16, ops: [] Vp_Val, mask: Vp_Val, flags: Vp_Flags, md: [] Vp_Md, dl: Md_Id, uv: Value_Id) -> Vp_Rec {
     if vp_opcode_is_cast(opcode) {
-        r := vp_new_instruction(opcode, ops, flags, md, dl, ir.v_name[uv], vtype(uv));
+        r := vp_new_instruction(opcode, ops, flags, md, dl, vname(uv), vtype(uv));
         vr(r).with_type = true;
         vp_set_underlying(vr(r).def, uv);
         return r;
@@ -772,7 +772,7 @@ vp_try_to_convert_vp_instructions_to_vp_recipes :: () -> bool {
             nr: Vp_Rec = NONE;
             if vp_is_vp_phi(ing) {
                 nr = vp_new_single_def(.WIDEN_PHI, vr(ing).ops, vp_scalar_type(vpv), NONE, vr(ing).dl);
-                vr(nr).name = ir.v_name[i];
+                vr(nr).name = vname(i);
             } else if vr(ing).kind == .INSTRUCTION {
                 if o == .LOAD {
                     nr = vp_new_widen_load(i, vp_op(ing, 0), NONE, false, vr(ing).md, vr(ing).dl);

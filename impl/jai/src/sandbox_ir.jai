@@ -210,7 +210,7 @@ sbx_delete_removed :: (i: Value_Id) {
     lvi_note_erase(i);
     md_value_deleted(i);   // ~Value: ValueAsMetadata::handleDeletion
     sbv_note_freed(i, ir.v_kind.count);
-    ir.v_name[i] = "";
+    vname_set(i, "");
     ir.v_md[i] = NONE;
     ir.v_kind[i] = .DEAD;
 }

@@ -227,7 +227,7 @@ pfc_clone_block :: (p: *Pruning_Cloner, bb: Value_Id, starting: Value_Id, to_clo
     p.info.contains_dynamic_allocas |= has_static && bb != fn_entry(block_fn(bb));
 }
 // setName on an unlinked instruction (stored; the symbol table sees it when linked)
-set_name_unlinked :: (i: Value_Id, n: string) { ir.v_name[i] = intern_str(n); }
+set_name_unlinked :: (i: Value_Id, n: string) { vname_set(i, intern_str(n)); }
 // CloneAndPruneIntoFromInst(NewFunc, OldFunc, StartingInst = entry, VMap, ModuleLevelChanges = false, Returns, Suffix,
 // CodeInfo)
 clone_and_prune_function_into :: (new_fn: Value_Id, old_fn: Value_Id, vm: *Value_Map, returns: *[..] Value_Id, suffix: string, info: *Cloned_Code_Info) {

@@ -25,7 +25,7 @@ clone_basic_block :: (bb: Value_Id, vm: *Value_Map, suffix: string, f: Value_Id 
     recs: [..] u32; recs.allocator = temp;
     for i: block_insts(bb) {
         c := inst_clone(i);
-        if vname(i).count ir.v_name[c] = intern_str(tconcat(vname(i), suffix));   // setName on an unlinked value
+        if vname(i).count vname_set(c, intern_str(tconcat(vname(i), suffix)));   // setName on an unlinked value
         block_append_inst(nb, c);
         if f != NONE ic_reinsert_name(c);
         if inst(i).records clone_debug_info_from(c, i, inst(i).records, *recs);
@@ -51,7 +51,7 @@ fn_attach_detached_block :: (f: Value_Id, b: Value_Id) {
     note_block_created(f, b);
     for i: block_insts(b) ic_reinsert_name(i);
     n := vname(b);
-    if n.count { ir.v_name[b] = ""; set_name(b, n); }
+    if n.count { vname_set(b, ""); set_name(b, n); }
 }
 
 // F->splice(Before, F, First, F->end()): move the blocks from `first` to the end of f in front of `before`

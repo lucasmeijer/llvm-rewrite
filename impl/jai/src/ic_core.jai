@@ -180,7 +180,7 @@ ic_take_name :: (dst: Value_Id, src: Value_Id) {
 ic_reinsert_name :: (i: Value_Id) {
     n := vname(i);
     if n.count == 0 return;
-    ir.v_name[i] = "";
+    vname_set(i, "");
     set_name(i, n);
 }
 
@@ -456,8 +456,8 @@ icb_insert :: (i_in: Value_Id, name: string = "") -> Value_Id {
     // that already had a name (BinaryOperator::Create(..., "x.sext"), the Negator's select clone) enters the
     // function's symbol table on insertion (uniqued on a collision, which bumps LastUnique: later uniqued names
     // depend on it; found by scripts/fuzz), and an empty Name then drops it
-    unlinked_name := ir.v_name[i];
-    if name.count == 0 && unlinked_name.count ir.v_name[i] = "";
+    unlinked_name := vname(i);
+    if name.count == 0 && unlinked_name.count vname_set(i, "");
     irb_insert(*ic.b, i, name);
     if name.count == 0 && unlinked_name.count && ic.b.bb != NONE { set_name(i, unlinked_name); set_name(i, ""); }
     if negator { array_add(*negator.new_insts, i); return i; }   // the Negator's IRBuilderCallbackInserter
@@ -1076,7 +1076,7 @@ drop_dbg_records :: (i: Value_Id) {
 }
 
 // isDebugOrPseudoInst
-is_debug_or_pseudo_inst :: (i: Value_Id) -> bool {
+is_debug_or_pseudo_inst :: inline (i: Value_Id) -> bool {
     if inst_op(i) != .CALL return false;
     id := call_iid(i);
     if id == NOT_INTRINSIC return false;

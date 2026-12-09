@@ -136,7 +136,7 @@ neg_visit_impl :: (n: *Negator, v: Value_Id, is_nsw_in: bool, depth: u32) -> Val
                 else { drop_poison_generating_flags(tv); drop_poison_generating_flags(fv); }
                 // NewSelect->setName(".neg") on the unlinked clone; Builder.Insert(NewSelect) enters and then drops
                 // it (icb_insert)
-                ir.v_name[ns] = nm;
+                vname_set(ns, nm);
                 icb_insert(ns, "");
                 return ns;
             }

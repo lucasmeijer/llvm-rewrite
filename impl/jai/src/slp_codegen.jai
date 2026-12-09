@@ -1343,7 +1343,7 @@ slp_vectorize_insert :: (te: Te_Id, sty_in: Type_Id, o: Opcode) -> Value_Id {
     for i: 0..num_elts-1 if mask[i] != PME insert_mask[offset + i] = cast(s32) i;
     use_mask := slp_build_use_mask(num_elts, insert_mask, SLP_USE_MASK_UNDEFS_AS_MASK);
     is_first_undef := slp_is_undef_vector(op(first_insert, 0), use_mask);
-    last_name := ir.v_name[e.scalars[e.scalars.count - 1]];
+    last_name := vname(e.scalars[e.scalars.count - 1]);
     if (!is_identity || offset != 0 || !all_bits(is_first_undef)) && num_elts != num_scalars {
         if all_bits(is_first_undef) {
             if !svm_is_identity(insert_mask, num_elts) {

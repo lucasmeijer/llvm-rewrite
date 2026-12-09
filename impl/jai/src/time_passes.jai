@@ -79,7 +79,7 @@ tp_c_getrusage :: (who: s32, buf: *u8) -> s32 #foreign tp_libc "getrusage";
 tp_c_mallinfo2 :: (out: *u64) #foreign tp_libc "mallinfo2";   // struct mallinfo2 (10 size_t) returned via hidden pointer
 tp_rss_last: s64;
 tp_value_col_bytes :: () -> s64 {
-    return size_of(Value_Kind) + size_of(Type_Id) + size_of(string) + size_of(Use_Id) * 2 + 4 * 4;
+    return size_of(Value_Kind) + size_of(Type_Id) + size_of(u32) + size_of(Use_Id) * 2 + 4 * 4;
 }
 tp_rss_on: s64 = -1;
 tp_rss_trace :: (name: string) {

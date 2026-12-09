@@ -61,7 +61,7 @@ vp_add_replicate_regions :: () {
         cur := vr(rep).parent;
         split := vp_split_at(cur, rep);
         orig_bb := inst_block(vp_underlying_instr(rep));
-        if ir.v_name[orig_bb].count { vb(split).name = tprint("%.%", ir.v_name[orig_bb], bbnum); bbnum += 1; }
+        if vname(orig_bb).count { vb(split).name = tprint("%.%", vname(orig_bb), bbnum); bbnum += 1; }
         else vb(split).name = "";
         region := vp_create_replicate_region_for(rep, vb(cur).parent);
         vpbu_insert_on_edge(cur, split, region);

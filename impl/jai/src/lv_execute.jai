@@ -229,7 +229,7 @@ lv_add_diff_runtime_checks :: (loc: Value_Id, checks: [] Rt_Diff_Check, x: *Scev
         if dup continue;
         conflict := isf_icmp(*b, ICMP_ULT, isf_binop(*b, .SUB, diff, one), thr, "diff.check");
         array_add(*seen, .{diff, thr, conflict});
-        if chk.needs_freeze conflict = irb_freeze(*b, conflict, tprint("%.fr", ir.v_name[conflict]));
+        if chk.needs_freeze conflict = irb_freeze(*b, conflict, tprint("%.fr", vname(conflict)));
         if mem_check != NONE conflict = isf_binop(*b, .OR, mem_check, conflict, "conflict.rdx");
         mem_check = conflict;
     }
