@@ -164,7 +164,7 @@ ic_freely_invert_all_users_of :: (v: Value_Id, ignored: Value_Id = NONE) {
                     use_swap(op_use(us, 1), op_use(us, 2));
                     swap_prof_metadata(us);
                 case .CONDBR;
-                    swap_successors(us);
+                    ic_swap_successors(us);
                 case .XOR;
                     ic_replace_inst_uses_with(us, v);
                     wl_push(us);
@@ -255,6 +255,14 @@ icb_bit_or_pointer_cast :: (v: Value_Id, t: Type_Id, name: string = "") -> Value
     return icb_cast(.BITCAST, v, t, name);
 }
 
+// InstCombine's branch inversions: BI->swapSuccessors(), and `if (BPI) BPI->swapSuccEdgesProbabilities(BB)` on the
+// BranchProbabilityInfo cached when the pass started (a stale cached BPI that JumpThreading picks up later otherwise
+// has the probabilities the wrong way round: lto<O2> with a sample profile, SampleProfile/csspgo-inline.ll)
+ic_swap_successors :: (br: Value_Id) {
+    swap_successors(br);
+    bpi := cached_bpi(block_fn(inst_block(br)));
+    if bpi bpi_swap_succ_edges_probabilities(bpi, inst_block(br));
+}
 // CondBrInst::swapSuccessors (+ Instruction::swapProfMetadata)
 swap_successors :: (br: Value_Id) {
     use_swap(op_use(br, 1), op_use(br, 2));
@@ -347,7 +355,7 @@ ic_visit_cond_br :: (i: Value_Id) -> Value_Id {
     cond := op(i, 0);
     okn, x := pm_not(cond);
     if okn && !is_const(x) {
-        swap_successors(i);
+        ic_swap_successors(i);
         return ic_replace_operand(i, 0, x);
     }
     if is_inst(cond) && inst_op(cond) == .SELECT && has_one_use(cond) {
@@ -366,7 +374,7 @@ ic_visit_cond_br :: (i: Value_Id) -> Value_Id {
                         set_branch_weights(or, sw);
                     }
                 }
-                swap_successors(i);
+                ic_swap_successors(i);
                 return ic_replace_operand(i, 0, or);
             }
         }
@@ -376,7 +384,7 @@ ic_visit_cond_br :: (i: Value_Id) -> Value_Id {
     okf, pred, a, b := pm_fcmp(cond);
     if okf && has_one_use(cond) && !is_canonical_predicate(pred) {
         inst(cond).pred = cmp_inverse(pred);
-        swap_successors(i);
+        ic_swap_successors(i);
         wl_push(cond);
         return i;
     }
