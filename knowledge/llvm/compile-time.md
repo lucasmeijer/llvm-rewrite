@@ -21,3 +21,11 @@ times approximate.
   phi in every join block). The `allocas` shape keeps 32 slots for that reason.
 - **Real programs** (`tests/perf/compile/`, pre-pipeline IR from clang): `opt -O2` takes 1–4.6 s and 4.5–17 G
   instructions; `llc -O2` on the optimized IR costs about as much as `opt -O2` itself (0.9–2.8 s).
+- **Many assumes about one value are quadratic in LLVM itself.** Analysis/ScalarEvolution/avoid-assume-hang.ll
+  inlines 3125 `assume(icmp ne %i.ext, C)` into one loop body; every query about `%i.ext` (computeKnownBits,
+  isKnownNonEqual, simplifyICmpWithDominatingAssume, computeConstantRange, SCEV's isLoopBackedgeGuardedByCond) walks
+  all of its assumes. `opt -O2` takes ~19 s CPU (release build): indvars 7.4 s, instcombine 6.1 s, gvn 1.4 s,
+  instsimplify / loop-instsimplify / early-cse 1.2 s each. With 625 assumes (assume4 instead of assume5) it is
+  0.66 s, with 125 0.03 s (k ≈ 2). isValidAssumeForContext's same-block scan
+  (isGuaranteedToTransferExecutionToSuccessor over at most 15 instructions) is false for every assume 15 or more
+  instructions after the context, whatever the instructions are.

@@ -31,6 +31,13 @@ below), and the corpus sweeps `-O0`/`-O1`/`-O2`/`-O3` give 0 differences. impl/j
   alloc-token, lower-comment-string, function(annotation-remarks)`; CoroConditionalWrapper runs its passes only when
   the module declares one of the non-overloaded coroutine intrinsics (Coroutines.cpp NonOverloadedCoroIntrinsics).
 
+- `-enable-knowledge-retention` adds `assume-simplify` right after `early-cse<memssa>` in
+  buildFunctionSimplificationPipeline (O2/O3 and the LTO/ThinLTO simplification pipelines; the O1 pipeline has none),
+  PassBuilderPipelines.cpp:647. Everything else it changes is salvageKnowledge, which LLVM 23 calls only from DCE,
+  DeadStoreElimination, EarlyCSE, GVN (salvageAndRemoveInstruction), LICM, NewGVN, InlineFunction and
+  X86LowerAMXType (grep of lib/). Verified: tests/pass/pipeline/knowledge-retention.ll and the imported
+  `--enable-knowledge-retention` tests under default<O1/O2/O3>, lto<O2>, thinlto<O2> are identical.
+
 ## Analysis state across the pipeline
 
 - **GlobalsAA stays cached** after IR-changing module and CGSCC passes: GlobalsAAResult::invalidate returns true only

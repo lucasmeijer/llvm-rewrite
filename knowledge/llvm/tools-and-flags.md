@@ -76,3 +76,16 @@ decisions against `-debug-only=SLP` output from this binary.
   is not counted), lowertypetests, name-anon-globals, assign-guid, jmc-instrumenter, replace-with-veclib,
   lower-matrix-intrinsics, unreachableblockelim, pre-isel-intrinsic-lowering, atomic-expand. Check loop passes by
   the pass's own line: `function(loop(X))` also prints loop-simplify and lcssa.
+
+## `-code-model` in opt
+
+- opt builds its TargetMachine with `codegen::getExplicitCodeModel()`; X86's getEffectiveX86CodeModel returns it,
+  Small when not given, and rejects `tiny` (`target does not support the tiny CodeModel`). LargeDataThreshold stays 0
+  in opt, so under medium/large every sized global that is not read-only-with-relocations counts as large
+  (TargetMachine::isLargeGlobalValue). IR-level effects: BasicTTIImpl::shouldBuildRelLookupTables is false for
+  medium/large (rel-lookup-table-converter keeps absolute tables), X86 isLegalAddressingMode (no global + offset or
+  scale outside small non-PIC; kernel rejects negative offsets; large accepts any 32-bit offset), and
+  classifyLocalReference/classifyGlobalReference (GOTOFF for large globals in 64-bit ELF PIC; the static large model
+  uses no stubs). Verified: tests/pass/pipeline/code-model-medium.ll, Transforms/RelLookupTableConverter/X86/
+  no_relative_lookup_table.ll.
+

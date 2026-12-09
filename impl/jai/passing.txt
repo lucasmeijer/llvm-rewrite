@@ -3098,6 +3098,7 @@ tests/imported/llvm/Analysis/BasicAA/escape-source-aggregate.ll::analysis
 tests/imported/llvm/Analysis/BasicAA/escape-source-aggregate.ll::roundtrip
 tests/imported/llvm/Analysis/BasicAA/fallback-mayalias.ll::analysis
 tests/imported/llvm/Analysis/BasicAA/fallback-mayalias.ll::roundtrip
+tests/imported/llvm/Analysis/BasicAA/featuretest.ll::opt
 tests/imported/llvm/Analysis/BasicAA/featuretest.ll::roundtrip
 tests/imported/llvm/Analysis/BasicAA/full-store-partial-alias.ll::opt
 tests/imported/llvm/Analysis/BasicAA/full-store-partial-alias.ll::roundtrip
@@ -3758,6 +3759,7 @@ tests/imported/llvm/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/addrspacecast.ll::analysis
 tests/imported/llvm/Analysis/GlobalsModRef/addrspacecast.ll::roundtrip
+tests/imported/llvm/Analysis/GlobalsModRef/aliastest.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/aliastest.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/atomic-instrs.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/atomic-instrs.ll::roundtrip
@@ -3773,6 +3775,7 @@ tests/imported/llvm/Analysis/GlobalsModRef/global-used-by-global.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/global-used-by-global.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/inaccessiblememonly.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/inaccessiblememonly.ll::roundtrip
+tests/imported/llvm/Analysis/GlobalsModRef/indirect-global.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/indirect-global.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/intrinsic_addressnottaken1.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/intrinsic_addressnottaken1.ll::roundtrip
@@ -4044,6 +4047,7 @@ tests/imported/llvm/Analysis/MemoryDependenceAnalysis/InvariantLoad.ll::opt
 tests/imported/llvm/Analysis/MemoryDependenceAnalysis/InvariantLoad.ll::roundtrip
 tests/imported/llvm/Analysis/MemoryDependenceAnalysis/invariant.group-bug.ll::opt
 tests/imported/llvm/Analysis/MemoryDependenceAnalysis/invariant.group-bug.ll::roundtrip
+tests/imported/llvm/Analysis/MemoryDependenceAnalysis/load-size-cache.ll::opt
 tests/imported/llvm/Analysis/MemoryDependenceAnalysis/load-size-cache.ll::roundtrip
 tests/imported/llvm/Analysis/MemoryDependenceAnalysis/memdep-block-scan-limit.ll::opt
 tests/imported/llvm/Analysis/MemoryDependenceAnalysis/memdep-block-scan-limit.ll::roundtrip
@@ -19838,6 +19842,7 @@ tests/imported/llvm/Transforms/Reg2Mem/non-token-test.ll::opt
 tests/imported/llvm/Transforms/Reg2Mem/non-token-test.ll::roundtrip
 tests/imported/llvm/Transforms/RelLookupTableConverter/X86/gnux32.ll::opt
 tests/imported/llvm/Transforms/RelLookupTableConverter/X86/gnux32.ll::roundtrip
+tests/imported/llvm/Transforms/RelLookupTableConverter/X86/no_relative_lookup_table.ll::opt
 tests/imported/llvm/Transforms/RelLookupTableConverter/X86/no_relative_lookup_table.ll::roundtrip
 tests/imported/llvm/Transforms/RelLookupTableConverter/X86/opaque-ptr.ll::opt
 tests/imported/llvm/Transforms/RelLookupTableConverter/X86/opaque-ptr.ll::roundtrip
@@ -23281,6 +23286,7 @@ tests/imported/llvm/Transforms/WholeProgramDevirt/constant-arg.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/constant-arg.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-metadata.ll::opt
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-metadata.ll::roundtrip
+tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-ptrauth.ll::analysis
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-ptrauth.ll::roundtrip
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-relative.ll::analysis
 tests/imported/llvm/Transforms/WholeProgramDevirt/devirt-single-impl-check-relative.ll::roundtrip
@@ -23952,6 +23958,8 @@ tests/lto/split/struct_by_value/main.ll::opt
 tests/lto/split/struct_by_value/main.ll::roundtrip
 tests/lto/split/struct_by_value::link
 tests/lto/split/struct_by_value::opt
+tests/pass/argpromotion/dead-args-not-instructions.ll::opt
+tests/pass/argpromotion/dead-args-not-instructions.ll::roundtrip
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::opt
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::roundtrip
 tests/pass/cfguard/check.ll::opt
@@ -24036,6 +24044,8 @@ tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::opt
 tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::roundtrip
 tests/pass/instcombine/simple-recurrence-binds-first-phi-operand.ll::opt
 tests/pass/instcombine/simple-recurrence-binds-first-phi-operand.ll::roundtrip
+tests/pass/instsimplify/assume-eq-ne-implied.ll::opt
+tests/pass/instsimplify/assume-eq-ne-implied.ll::roundtrip
 tests/pass/instsimplify/fcmp-ranges-fp80-fp128.ll::opt
 tests/pass/instsimplify/fcmp-ranges-fp80-fp128.ll::roundtrip
 tests/pass/instsimplify/icmp-swap-drops-samesign.ll::opt
@@ -24216,17 +24226,27 @@ tests/pass/pipeline/argpromotion-moves-blockaddress.ll::opt
 tests/pass/pipeline/argpromotion-moves-blockaddress.ll::roundtrip
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::opt
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::roundtrip
+tests/pass/pipeline/code-model-medium.ll::opt
+tests/pass/pipeline/code-model-medium.ll::roundtrip
 tests/pass/pipeline/dead-function-di-template-value.ll::opt
 tests/pass/pipeline/dead-function-di-template-value.ll::roundtrip
+tests/pass/pipeline/debug-records-128-bit-index-width.ll::opt
+tests/pass/pipeline/debug-records-128-bit-index-width.ll::roundtrip
 tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::analysis
 tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::opt
 tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::roundtrip
+tests/pass/pipeline/instr-use-post-link.ll::opt
+tests/pass/pipeline/instr-use-post-link.ll::roundtrip
+tests/pass/pipeline/knowledge-retention.ll::opt
+tests/pass/pipeline/knowledge-retention.ll::roundtrip
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::opt
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::roundtrip
 tests/pass/pipeline/sroa-call-site-without-captures.ll::opt
 tests/pass/pipeline/sroa-call-site-without-captures.ll::roundtrip
 tests/pass/pipeline/summary-alias-section.ll::opt
 tests/pass/pipeline/summary-alias-section.ll::roundtrip
+tests/pass/pipeline/wpd-ptrauth-bundle.ll::opt
+tests/pass/pipeline/wpd-ptrauth-bundle.ll::roundtrip
 tests/pass/registry-gaps/pass-manager-names.ll::opt
 tests/pass/registry-gaps/pass-manager-names.ll::roundtrip
 tests/pass/registry-gaps/target-no-ops.ll::opt

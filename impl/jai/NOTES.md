@@ -3374,6 +3374,46 @@ without the summary (tests/pass/function-import, tests/pass/memprof-import-summa
 - `-thinlto-bc` with `-S` only adds the EnableSplitLTOUnit module flag (optdriver.cpp); `-unified-lto` fails loudly
   (it changes PipelineTuningOptions).
 
+## Loose ends from the O2/LTO sweeps (/root/jai_loose_ends, 2026-12-09)
+
+- **avoid-assume-hang.ll** (3125 assumes about one value in one loop body; knowledge/llvm/compile-time.md): LLVM
+  itself is quadratic there, 19.5 s CPU for `-O2`. The call counts of the SCEV part match LLVM's exactly (callgrind on
+  both with 625 assumes: 590,000 isImpliedCond, 397,502 getMinusSCEV), so what was left was constant factors:
+  isValidAssumeForContext now counts the instructions up to the assume first (the 15-instruction scan is false
+  whenever there are 15 or more, so mayThrow/willReturn are only asked for nearby assumes), isImpliedCondICmps has an
+  exact fast path for `X ==/!= C1` vs `X ==/!= C2` with scalar constants of 2..64 bits (computeConstantRange of a
+  ConstantInt is its single element), and isEphemeralValueOf uses a Small_Vec instead of a temp table per call (the
+  tables were ~60 s of page-fault system time). Before / after, CPU user+sys: x64 build 270 s / 207 s, optimized
+  build 62 s / 28 s (LLVM 19.5 s); output identical. The x64 build stays over the sweeps' 60 s limit: it is ~10x
+  slower than the optimized build on this APInt/ConstantRange/SCEV-heavy work (getMinusSCEV ~37K instructions per call
+  in x64 vs ~2.8K in LLVM). Peak temp storage is still ~2 GB (instcombine, indvars) on this file.
+- **ArgumentPromotion's DeadArgs** (FunctionSpecialization/bug55000 under lto<O2>: "Referring to an instruction in
+  another function"): the dead call arguments include constants and arguments; recursively_delete_trivially_dead_
+  instructions read `inst()` of a `ptr null`, whose row number is an index into another table, and erased the
+  module's first instruction. It now skips non-instructions (dyn_cast_or_null<Instruction>). `inst(v)` on a
+  non-instruction silently aliases another row; worth a debug-build kind check some day.
+- **Index widths above 64 bits**: the inliner's escaped-locals walk, assignment tracking's getAssignmentInfo and SROA's
+  getPointerOffsetFrom (debug-record migration) use the APInt stripAndAccumulateConstantOffsets
+  (value_tracking2.jai) / value_pointer_offset_from; `sv_strip_and_accumulate` wraps the APInt version too (aliases,
+  wider GEP indices). SROA's own slice offsets are still u64 (`sv_gep_accumulate` fails loudly above 64 bits).
+- **-enable-knowledge-retention**: every pass honours it now (salvageKnowledge's only callers are DCE, DSE, EarlyCSE,
+  GVN, LICM, NewGVN, the inliner and X86LowerAMXType; GVN's salvageAndRemoveInstruction was missing), and the default
+  pipelines add assume-simplify after early-cse<memssa>.
+- **Options**: `-code-model` (tti_x86.jai x86_code_model: rel lookup tables, isLegalAddressingMode,
+  classifyLocal/GlobalReference with TargetMachine::isLargeGlobalValue and getKindForGlobal's ReadOnlyWithRel),
+  `-enable-unsafe-globalsmodref-alias-results`, `-dom-tree-reachability-max-bbs-to-explore`; `-pgo-kind=pgo-instr-use-
+  pipeline` in the post-link pipelines (thinlto/lto: pgo-force-function-attrs, pgo-memop-opt, TailCallElim's entry
+  count update; the pre-link and O0 pipelines still fail loudly: no indexed profile reader).
+- Sweeps (`--with-test-flags`; loud = failed, silent differs 0 before and after; "before" = origin/main's binary on
+  every file that failed in either sweep): `-O2` 22 -> 3 loud, `lto<O2>` 32 -> 3 loud. Left in both: avoid-assume-
+  hang (timeout), ConstraintElimination/reproducer-remarks.ll (-constraint-elimination-dump-reproducers: needs a
+  second Module printed into a remark), LoopVectorize/outer_loop_scalable.ll (scalable VPlan-native path).
+  `debugify,instcombine` 1 -> 0 loud: -constraint-elimination-dump-reproducers is accepted and fails only when
+  constraint-elimination runs with its remark enabled (without the remark the reproducer module is invisible).
+- **WholeProgramDevirt with a ptrauth bundle**: CallBase::removeOperandBundle makes a new call (named after the old
+  one while it still has the name, so uniqued; only the debug location of the metadata), the old one is erased at the
+  end of the pass (CallsWithPtrAuthBundleRemoved).
+
 ## Remaining work by size (port-progress audit, 2026-12-03; /root/jai_audit)
 
 `scripts/port-progress.py --impl jai` after the audit: passes 85.5% (300703 of 351553 LLVM lines), ir-core 57.0%
