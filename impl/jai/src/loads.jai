@@ -341,7 +341,7 @@ get_available_load_store :: (i: Value_Id, ptr: Value_Id, access_ty: Type_Id, at_
         lenv := const_ap(len);
         lhs := ap_mul(lenv, ap_from_u64(lenv.bits, 8));
         // APInt::ult(uint64_t): the right side is not truncated to the length's width
-        rhs := load_size + cast(u64)(load_off - store_off) * 8;
+        rhs := load_size + cast,no_check(u64)(load_off - store_off) * 8;   // int64 arithmetic wraps (SROA/basictest.ll @test21)
         if ap_active_bits(lhs) <= 64 && ap_zext_value(lhs) < rhs return NONE;
         vv := const_ap(val);
         splat: APInt;
