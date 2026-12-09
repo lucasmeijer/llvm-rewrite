@@ -183,7 +183,7 @@ atr_rewrite_function_signatures :: (modified: *[..] Value_Id) -> bool {
             }
         }
         largest: u64 = 0;
-        for new_types if is_vector_type(it) largest = max(largest, dl_type_size_bits(it));
+        for new_types if is_vector_type(it) largest = max(largest, ic_primitive_size_bits(it));   // getPrimitiveSizeInBits: 0 for <N x ptr>
         old_ty := glob(old_fn).value_type;
         nfty := type_func(func_ret(old_ty), new_types, func_vararg(old_ty));
         new_fn := ipo_fn_create(nfty, glob(old_fn).linkage, glob(old_fn).addrspace);

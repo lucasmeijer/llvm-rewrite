@@ -362,7 +362,7 @@ ap_do_promotion :: (f: Value_Id, to_promote: [] Ap_Promote) -> Value_Id {
     }
     set_metadata(f, MDK_DBG, NONE);   // F->setSubprogram(nullptr)
     largest_vector_width: u64 = 0;
-    for params if is_vector_type(it) largest_vector_width = max(largest_vector_width, dl_type_size_bits(it));
+    for params if is_vector_type(it) largest_vector_width = max(largest_vector_width, ic_primitive_size_bits(it));   // getPrimitiveSizeInBits: 0 for <N x ptr>
     glob(nf).attrs = attr_list_get(attr_list_fn(pal), attr_list_ret(pal), arg_attr_vec);
     {   // remap allocsize
         fa := attr_list_fn(glob(nf).attrs);
