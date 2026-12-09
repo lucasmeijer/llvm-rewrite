@@ -3636,3 +3636,113 @@ unknown-size memcpy/memset loops and memset.pattern; the 10 pre-isel-intrinsic-l
 The largest real remaining pass work with tests is therefore (MemProfContextDisambiguation and Instrumentor are done
 since) strip-nonlinetable-debuginfo and the four Attributor failures; most of the rest is target- or API-specific code
 that no x86 opt test reaches.
+
+## Fail-loudly inventory (/root/jai_loud_audit, 2026-12-09)
+
+`tools/loud_inventory.py` lists every place where jai fails loudly because something is not supported / ported /
+implemented or depends on address order: the `fatal(...)` calls whose message says so plus the calls of the per-pass
+wrappers (`pb_unsupported`, `vp_unported`, `slp_fail`, `x86_np`, `ae_fail`). Of the 1668 `fatal` call sites in src/,
+492 are such sites; the rest are LLVM's own diagnostics (option parsing, verifier, invalid IR) and internal asserts.
+Classes: **a** not reachable by realistic x86-64 IR (`a-target`: other targets, scalable vectors / VP / EVL, GPU address
+spaces, bitcode; `a-flag`: only with a non-default option, a printer or debug output, stdin/stdout, a profile format we
+cannot read; `a-llvm`: LLVM reports the same error itself, or an internal assert), **b** heap / pointer address order
+(keep loud, see "Heap/pointer address order"), **c** reachable by realistic x86 IR (`c-M` medium, `c-L` low likelihood;
+a judgement, recorded as message substrings in the tool's `OV` table: rerun it after porting something).
+
+| Area | sites | a-target | a-flag | a-llvm | b | c-M | c-L |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| driver, options, pipelines, remarks | 69 | 7 | 53 | 1 | 4 | 0 | 4 |
+| IR core, analyses, utilities | 47 | 8 | 5 | 7 | 8 | 1 | 18 |
+| LoopVectorize | 40 | 20 | 2 | 3 | 0 | 0 | 15 |
+| scalar / vector function passes | 39 | 6 | 6 | 4 | 12 | 4 | 7 |
+| IPO / inliner / cloning | 32 | 3 | 3 | 1 | 3 | 1 | 21 |
+| llc IR passes (CGP, AtomicExpand, ...) | 31 | 10 | 3 | 1 | 3 | 1 | 13 |
+| profiling / PGO / memprof | 31 | 5 | 21 | 3 | 1 | 0 | 1 |
+| loop passes / SCEVExpander / LSR | 30 | 8 | 3 | 3 | 4 | 8 | 4 |
+| SLPVectorizer | 30 | 12 | 1 | 1 | 3 | 0 | 13 |
+| sanitizers | 28 | 12 | 2 | 12 | 0 | 0 | 2 |
+| Attributor | 19 | 5 | 4 | 0 | 2 | 0 | 8 |
+| InstCombine / InstSimplify | 19 | 4 | 0 | 2 | 1 | 5 | 7 |
+| GC statepoints / ObjC ARC / OpenMP | 18 | 2 | 1 | 7 | 3 | 0 | 5 |
+| LTO / CFI / WPD / summaries | 17 | 12 | 3 | 0 | 1 | 0 | 1 |
+| X86 TTI cost model | 11 | 6 | 0 | 0 | 0 | 0 | 5 |
+| debug info utilities | 10 | 2 | 0 | 0 | 1 | 2 | 5 |
+| coroutines | 9 | 2 | 0 | 1 | 2 | 1 | 3 |
+| SROA / mem2reg / assignment tracking | 8 | 2 | 0 | 0 | 0 | 5 | 1 |
+| SandboxVectorizer | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+| **total** | **492** | **126** | **107** | **46** | **48** | **28** | **137** |
+
+So a 279 (126 + 107 + 46), b 48, c 165 (28 + 137).
+
+**How likely c really is, measured.** Every .c/.cpp of llvm-test-suite compiled by clang to pre-optimization IR
+(`clang -O2 -Xclang -disable-llvm-passes`, x86_64-linux; 3665 TUs plain, the same with `-g`, and 3646 with
+"distribution" flags `-g -fstack-protector-strong -D_FORTIFY_SOURCE=2 -march=x86-64-v3 -fPIC`), then jai `opt -O2`,
+`-O3`, `-passes=lto-pre-link<O2>`, `llc -O2 -stop-before=x86-isel` on LLVM's `opt -O2` output, and `-passes=lto<O2>` on
+145 MultiSource programs linked after `lto-pre-link<O2>` (`tools/testsuite_loud.py` for the single-TU modes; for LTO each TU went through LLVM's `lto-pre-link<O2>` and `llvm-link` per program by hand).
+Before this audit `llc` failed loudly on 99 (plain), 98 (`-g`) and 7 (distribution flags) TUs and crashed on 15
+(`-g`), `opt -O2` / `-O3` / `lto-pre-link` failed loudly on 20 TUs each and `-O3` crashed on 3. The loud failures came
+from five sites (intrinsic attribute table, isSafeToSpeculativelyExecute of a load, CodeGenPrepare inline asm and
+fortified calls, StackProtector's tail-call return check), all ported now (below), plus one class-b site. After: the
+only loud failure left is `inline: more than 16 inlined landing pads` (SingleSource/UnitTests/Vectorizer/early-exit.cpp,
+class b); the `-O3` crashes were ArgumentPromotion's dead-argument deletion (fixed meanwhile by /root/jai_loose_ends);
+every formerly failing TU now gives output identical to LLVM's (`llc` IR before isel, `opt -O2`). So the c-M / c-L sites below were not reached by any of
+these ~25000 compilations of real code; c-M marks the ones a different code base could plausibly reach (mostly `-g`
+record placement at block ends, C++ EH edge splitting, MemorySSA edge splitting in unswitch).
+
+Ported in this audit (tests in tests/pass/{codegenprepare,atomic-expand,sroa,stack-protector,pipeline}/):
+- Intrinsic attributes for all 2219 intrinsics of Intrinsics.td + IntrinsicsX86.td: `gen/gen_intrinsics.py` now also
+  synthesizes a declaration per intrinsic from its IIT descriptors (`gen/gen_intrinsic_decls.py`, overloaded ones with
+  candidate types i32/float/ptr/<4 x i32>/<4 x float>) and reads the oracle's attributes, so the table no longer stops
+  at the 1326 the corpus declares (`llvm.eh.sjlj.setjmp` for `__builtin_setjmp`, `llvm.set.rounding`, most x86 builtins).
+  Attributes depend on the intrinsic ID and arity only; the corpus declarations stay first and the script still warns
+  when overloads disagree.
+- `isSafeToSpeculativelyExecute` without a context handles loads (CodeGenPrepare's sinkSelectOperand; 70 programs).
+- CodeGenPrepare: `optimizeInlineAsmInst` / `IsOperandAMemoryOperand` with InlineAsm::ParseConstraints,
+  TargetLowering::ParseConstraints / ComputeConstraintToUse and X86 getConstraintType (cgp_ext.jai; still loud:
+  multiple alternatives `|`, tied vector operands of different types); fortified `__*_chk` lowering
+  (FortifiedLibCallSimplifier with OnlyLowerUnknownSize, run on a scratch InstCombine builder state).
+- CodeGenPrepare crash: the instructions TypePromotionTransaction removed are deleted at the end of each iteration
+  in LLVM, which turns debug records still pointing at them into poison; jai kept them and crashed in placeDbgValues.
+- AtomicExpand: X86 `llvm.x86.atomic.{add,sub,or,and,xor}.cc` (getCmpArithCC: a C++ refcount release
+  `fetch_sub(1) == 1`) and `llvm.x86.atomic.bt{s,r,c}[.rm]` (FindSingleBitChange / shouldExpandLogicAtomicRMWInIR).
+- SROA's load speculation through selects / phis uses the full Loads.cpp port (`ld_is_safe_to_load_unconditionally`)
+  instead of a private subset with ten loud sites (call results, !dereferenceable, !align, assumes, ...).
+- StackProtector: `returnTypeIsEligibleForTailCall` for any returned value (slotOnlyDiscardsData / getNoopInput /
+  firstRealType; -fstack-protector-strong builds of sqlite3, SPASS, spectral-norm, ...).
+
+Remaining c-M sites (`tools/loud_inventory.py --list c-M`):
+
+    assignment_tracking.jai:185 [c-M] internal: inserting a debug record after a block's last instruction is not supported yet
+    assignment_tracking.jai:504 [c-M] SROA: a #dbg_assign without a location value is not supported yet
+    bb_utils.jai:196 [c-M] SplitLandingPadPredecessors with a DomTreeUpdater is not implemented yet
+    cgp_misc.jai:490 [c-M] codegenprepare: splitMergedValStore is not supported yet
+    coro_frame.jai:556 [c-M] internal: coroutines: inserting a debug record at the end of a block is not supported
+    ic_andorxor.jai:3603 [c-M] instcombine: getInsertionPointAfterDef of an invoke/callbr is not supported yet
+    ic_core.jai:893 [c-M] instcombine: sinking debug records to the end of a block is not supported yet
+    ic_core.jai:906 [c-M] instcombine: moving an instruction with trailing debug records is not supported yet
+    ic_loadstorealloca.jai:139 [c-M] tryEnforceAlignment of a thread-local global (Module::getMaxTLSAlignment) is not supported yet
+    ic_phi.jai:919 [c-M] combineMetadata: merging two different !% nodes is not supported yet
+    ipo_utils.jai:653 [c-M] IPO: replacing the type of a uniqued DISubprogram is not supported yet
+    lsr_rewrite.jai:197 [c-M] loop-reduce: splitting landing pad predecessors is not supported yet
+    pass_jump_threading.jai:408 [c-M] jump-threading: erasing a terminator with debug records attached is not supported yet
+    pass_jump_threading.jai:1563 [c-M] jump-threading: SplitEdge through splitBlockBefore is not implemented yet
+    pass_jump_threading.jai:1676 [c-M] jump-threading: trailing debug records after duplicating a block are not supported yet
+    pass_loop_deletion.jai:469 [c-M] loop-deletion: SplitEdge through splitBlockBefore is not implemented yet
+    pass_loop_rotate.jai:771 [c-M] loop-rotate: remapping a metadata-as-value operand is not implemented yet
+    pass_loop_simplify.jai:617 [c-M] loop-simplify: foldBranchToCommonDest with bonus instructions is not implemented yet
+    pass_loop_simplify.jai:661 [c-M] foldBranchToCommonDest with !annotation metadata is not implemented yet
+    pass_mem2reg.jai:431 [c-M] mem2reg: a #dbg_assign without a location value is not supported yet
+    pass_reassociate.jai:131 [c-M] reassociate: moving an instruction with trailing debug records is not supported yet
+    pass_simple_loop_unswitch.jai:424 [c-M] simple-loop-unswitch: SplitEdge of a critical edge with MemorySSA is not implemented yet
+    pass_simple_loop_unswitch.jai:425 [c-M] simple-loop-unswitch: SplitEdge into a single-predecessor block with MemorySSA is not implemented yet
+    pass_sroa.jai:2566 [c-M] SROA: debug records without location operands are not supported yet
+    pass_sroa.jai:2718 [c-M] SROA: a #dbg_assign without a location value is not supported yet
+    pass_strip_nonlinetable_debuginfo.jai:234 [c-M] strip-debug-declare: uses of llvm.dbg.declare that are not debug records are not supported
+    salvage_debug.jai:617 [c-M] rewriteDebugUsers: moving a debug record to the end of a block is not supported yet
+    scev_expander.jai:1350 [c-M] SCEVExpander: expansion at the end of a block is not supported
+
+Next steps, most useful first: the `-g` record placement family (debug records moved to or left at the end of a
+block: ic_core, reassociate, jump-threading, salvage_debug, assignment_tracking, sroa/mem2reg `#dbg_assign` without
+a location), then SplitEdge variants (jump-threading / loop-deletion via splitBlockBefore, unswitch with MemorySSA,
+landing-pad predecessors). To look for new loud sites in real code, repeat the test-suite experiment above with more
+flag sets (e.g. `-O3 -march=native`, `-fsanitize=address`, C++20 coroutines) rather than grepping.
