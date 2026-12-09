@@ -304,10 +304,11 @@ so_extract_branch_weights :: (s: So_Select_Like) -> (bool, u64, u64) {
 }
 
 // EmitAndPrintRemark(ORE, OptimizationRemark[Missed](DEBUG_TYPE, "SelectOpti", I) << Msg)
-so_remark :: (kind: Remark_Kind, i: Value_Id, msg: string) {
+so_remark :: (kind: Remark_Kind, i: Value_Id, msg: string) { so_remark(kind, i, .[S(msg)]); }
+so_remark :: (kind: Remark_Kind, i: Value_Id, parts: [] Rem_Part) {
     if !remarks_kind_enabled(kind, "select-optimize") return;
     r := rem_at_inst(kind, "select-optimize", "SelectOpti", i);
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_emit(*r);
 }
 // Scaled64::toString() (DefaultPrecision 10)
@@ -438,10 +439,10 @@ so_find_profitable_groups_inner_loops :: (l: Loop_Id, groups: [..] So_Group, pro
             branch_cost = sn_max(branch_cost, c.non_pred);
         }
         if sn_lt(branch_cost, select_cost) {
-            so_remark(.PASSED, g.selects[0].i, tconcat("Profitable to convert to branch (loop analysis). BranchCost=", so_sn_str(branch_cost), ", SelectCost=", so_sn_str(select_cost), ". "));
+            so_remark(.PASSED, g.selects[0].i, .[S("Profitable to convert to branch (loop analysis). BranchCost="), S(so_sn_str(branch_cost)), S(", SelectCost="), S(so_sn_str(select_cost)), S(". ")]);
             array_add(prof, g);
         } else {
-            so_remark(.MISSED, g.selects[0].i, tconcat("Select is more profitable (loop analysis). BranchCost=", so_sn_str(branch_cost), ", SelectCost=", so_sn_str(select_cost), ". "));
+            so_remark(.MISSED, g.selects[0].i, .[S("Select is more profitable (loop analysis). BranchCost="), S(so_sn_str(branch_cost)), S(", SelectCost="), S(so_sn_str(select_cost)), S(". ")]);
         }
     }
 }
@@ -459,14 +460,14 @@ so_check_loop_heuristics :: (l: Loop_Id, lc: *[2] So_Cost_Info) -> bool {
     if sn_lt(gain1, sn_get(so_cl.gain_cycle_threshold)) || sn_lt(sn_mul(gain1, sn_get(so_cl.gain_relative_threshold)), lc.*[1].pred) {
         if remarks_missed_enabled("select-optimize") {
             relative := sn_div(sn_mul(sn_get(100), gain1), lc.*[1].pred);
-            so_remark(.MISSED, at, tconcat("No select conversion in the loop due to small reduction of loop's critical path. Gain=", so_sn_str(gain1), ", RelativeGain=", so_sn_str(relative), "%. "));
+            so_remark(.MISSED, at, .[S("No select conversion in the loop due to small reduction of loop's critical path. Gain="), S(so_sn_str(gain1)), S(", RelativeGain="), S(so_sn_str(relative)), S("%. ")]);
         }
         return false;
     }
     if sn_lt(gain0, gain1) {
         gradient := sn_div(sn_mul(sn_get(100), sn_sub(gain1, gain0)), sn_sub(lc.*[1].pred, lc.*[0].pred));
         if sn_lt(gradient, sn_get(so_cl.gain_gradient_threshold)) {
-            so_remark(.MISSED, at, tconcat("No select conversion in the loop due to small gradient gain. GradientGain=", so_sn_str(gradient), "%. "));
+            so_remark(.MISSED, at, .[S("No select conversion in the loop due to small gradient gain. GradientGain="), S(so_sn_str(gradient)), S("%. ")]);
             return false;
         }
     } else if sn_lt(gain1, gain0) {

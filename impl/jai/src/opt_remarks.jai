@@ -551,7 +551,8 @@ REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "ins
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "pgo-icall-prom", "pgo-memop-opt",
     "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check", "hardware-loops", "stack-protector",
-    "partial-inliner", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token"];
+    "partial-inliner", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token", "select-optimize",
+    "objc-arc", "lower-matrix-intrinsics"];
 
 // Passes whose remarks only come with rare input (OpenMP): they run with a file requested, and a remark of theirs
 // fails loudly when it is emitted (rem_emit checks REMARK_YAML_NAMES)
@@ -563,7 +564,8 @@ REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vpla
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "sample-profile-impl", "sample-profile-inline", "main-sample-profile-inline", "prelink-sample-profile-inline", "postlink-sample-profile-inline",
     "pgo-icall-prom", "pgo-memop-opt", "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check",
-    "hardware-loops", "stack-protector", "partial-inlining", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token"];
+    "hardware-loops", "stack-protector", "partial-inlining", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token", "select-optimize",
+    "objc-arc-opts", "lower-matrix-intrinsics"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here

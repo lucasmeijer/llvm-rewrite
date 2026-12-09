@@ -1622,14 +1622,18 @@ lm_emit_remarks :: (s: *Lm) {
             counts, shared_counts := lm_sum_op_infos(s, leaf, *reused, exprs, *shared);
             if !remarks_passed_enabled("lower-matrix-intrinsics") continue;
             r := rem_at_loc(.PASSED, "lower-matrix-intrinsics", "matrix-lowered", loc, inst_block(leaf));
-            rem_add(*r, tprint("Lowered with % stores, % loads, % compute ops, % exposed transposes", counts.stores, counts.loads, counts.compute, counts.exposed_transposes));
+            rem_add(*r, "Lowered with ");
+            rem_add_parts(*r, .[NV("NumStores", tprint("%", counts.stores)), S(" stores, "), NV("NumLoads", tprint("%", counts.loads)), S(" loads, "),
+                                NV("NumComputeOps", tprint("%", counts.compute)), S(" compute ops, "),
+                                NV("NumExposedTransposes", tprint("%", counts.exposed_transposes)), S(" exposed transposes")]);
             if shared_counts.stores > 0 || shared_counts.loads > 0 || shared_counts.compute > 0
-                rem_add(*r, tprint(",\nadditionally % stores, % loads, % compute ops are shared with other expressions", shared_counts.stores, shared_counts.loads, shared_counts.compute));
+                rem_add_parts(*r, .[S(",\nadditionally "), NV("NumStores", tprint("%", shared_counts.stores)), S(" stores, "),
+                                    NV("NumLoads", tprint("%", shared_counts.loads)), S(" loads, "), NV("NumFPOps", tprint("%", shared_counts.compute)),
+                                    S(" compute ops"), S(" are shared with other expressions")]);
             lin: Lm_Linearizer;
             lin.s = s; lin.sb.allocator = temp; lin.shared = *shared; lin.exprs = exprs; lin.leaf = leaf; lin.reused.allocator = temp;
             lml_linearize_expr(*lin, leaf, 0, false, false);
-            rem_add(*r, "\n");
-            rem_add(*r, builder_to_string(*lin.sb,, temp));
+            rem_add(*r, tconcat("\n", builder_to_string(*lin.sb,, temp)));
             rem_emit(*r);
         }
     }
