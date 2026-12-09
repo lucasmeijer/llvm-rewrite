@@ -24036,6 +24036,8 @@ tests/pass/instcombine/inrange-gep-struct-indices.ll::opt
 tests/pass/instcombine/inrange-gep-struct-indices.ll::roundtrip
 tests/pass/instcombine/memset-load-offset-overflow.ll::opt
 tests/pass/instcombine/memset-load-offset-overflow.ll::roundtrip
+tests/pass/instcombine/mul-sext-bool-commuted-match-binds-first.ll::opt
+tests/pass/instcombine/mul-sext-bool-commuted-match-binds-first.ll::roundtrip
 tests/pass/instcombine/negator-select-clone-name-bumps-unique-counter.ll::opt
 tests/pass/instcombine/negator-select-clone-name-bumps-unique-counter.ll::roundtrip
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::opt
