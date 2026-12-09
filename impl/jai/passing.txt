@@ -3004,6 +3004,8 @@ tests/function/pipeline/control/switches.ll::roundtrip
 tests/function/pipeline/memory/buffers.ll::isel-ir
 tests/function/pipeline/memory/buffers.ll::opt
 tests/function/pipeline/memory/buffers.ll::roundtrip
+tests/fuzz/extra-unswitch-marker-survives-revisit.ll::opt
+tests/fuzz/extra-unswitch-marker-survives-revisit.ll::roundtrip
 tests/fuzz/gep-constant-inbounds-uniquing.ll::opt
 tests/fuzz/gep-constant-inbounds-uniquing.ll::roundtrip
 tests/fuzz/lv-struct-result-contained-types.ll::opt
@@ -24177,6 +24179,8 @@ tests/pass/openmp-opt/value-simplify-openmp-opt.ll::opt
 tests/pass/openmp-opt/value-simplify-openmp-opt.ll::roundtrip
 tests/pass/openmp-opt/values_in_offload_arrays.ll::opt
 tests/pass/openmp-opt/values_in_offload_arrays.ll::roundtrip
+tests/pass/partial-inliner/normalize-return-block-keeps-dbg-records.ll::opt
+tests/pass/partial-inliner/normalize-return-block-keeps-dbg-records.ll::roundtrip
 tests/pass/pass-manager/bpi-kept-with-cfg.ll::analysis
 tests/pass/pass-manager/bpi-kept-with-cfg.ll::roundtrip
 tests/pass/pass-manager/loopnest-scev-side-effects.ll::opt
