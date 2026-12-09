@@ -19547,6 +19547,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/min_max_loop.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/minmax.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/minmax.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/openmp-opt-module.ll::analysis
+tests/imported/llvm/Transforms/PhaseOrdering/openmp-opt-module.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/partialord-ule.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/partialord-ule.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/phi-protected-field-ptr.ll::opt
