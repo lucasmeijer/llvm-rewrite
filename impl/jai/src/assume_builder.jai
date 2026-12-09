@@ -55,6 +55,8 @@ knowledge_retention_check :: (kind: Pass_Kind, name: string) {
     // the CGSCC infrastructure and the inliners call salvageKnowledge only through InlineFunction (ported)
     if kind == .CGSCC_ADAPTOR || kind == .CGSCC_PM || kind == .CGSCC_FN_ADAPTOR || kind == .DEVIRT || kind == .NO_OP_CGSCC ||
        kind == .INLINE || kind == .ALWAYS_INLINE || kind == .MODULE_INLINE || kind == .INLINER_WRAPPER || kind == .INLINER_WRAPPER_PM return;
+    // Debugify.cpp (and StripDebugInfo, which erases only debug records/intrinsics) never call salvageKnowledge
+    if kind == .DEBUGIFY || kind == .CHECK_DEBUGIFY return;
     // LowerMatrixIntrinsics.cpp and MatrixUtils.cpp never call salvageKnowledge
     if kind == .LOWER_MATRIX_INTRINSICS return;
     if kind == .LOAD_STORE_VECTORIZER || kind == .CONSTHOIST || kind == .LOWER_ATOMIC || kind == .LOWER_INVOKE || kind == .INDIRECTBR_EXPAND || kind == .INTERLEAVED_ACCESS || kind == .INFER_ADDRESS_SPACES || kind == .GLOBAL_MERGE || kind == .EXPAND_IR_INSTS || kind == .SANDBOX_VECTORIZER return;
