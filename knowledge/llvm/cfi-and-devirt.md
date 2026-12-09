@@ -65,3 +65,18 @@ and `tests/imported/llvm/Transforms/WholeProgramDevirt/` (all 33 `::opt` identic
   sites in functions whose `target-features` contain `+retpoline` are rewritten (the funnel is created anyway). The
   funnel gets `!prof !{!"function_entry_count", N}` from the callers' BFI-scaled entry counts when a call was
   rewritten, else `!{!"unknown", !"wholeprogramdevirt"}`.
+- Speculative devirtualization (`-devirtualize-speculatively`, WholeProgramDevirt.cpp; verified with
+  tests/fuzz/wpd-speculative-devirt.ll and sweeps of `wholeprogramdevirt -devirtualize-speculatively` /
+  `-wholeprogramdevirt-check=fallback`, 0 differs): `llvm.public.type.test` + assume users are scanned too (before
+  the plain type tests), vtables of any vcall visibility count, a target that returns void and has at most one
+  instruction (`getInstructionCount() <= 1`, so also a declaration) is skipped as "probably overridden", and only
+  single-implementation devirtualization runs (no VCP, no branch funnels). Each devirtualized call is versioned like
+  `-wholeprogramdevirt-check=fallback`: versionCallSite with `createLikelyBranchWeights` (1048575, 1), the clone
+  gets the direct callee, and `!prof` / `!callees` are dropped from both calls. With `-wholeprogramdevirt-check=trap`
+  as well, the trap block is inserted first, then the call is versioned.
+- `-enable-devirtualize-speculatively` (PassBuilderPipelines.cpp, non-LTO default pipelines only): after
+  rel-lookup-table-converter, `assign-guid`, `WholeProgramDevirtPass(nullptr, nullptr, true)` (which builds an
+  ExportSummary with `buildModuleSummaryIndex(M, nullptr, &PSI)` and so runs the export phase: a local single
+  implementation called from a summarized function is renamed `<name>.llvm.merged`, external, hidden),
+  `drop-type-tests` and a second inliner: `cgscc(inline<only-mandatory>,inline)` with
+  getInlineParamsFromOptLevel(Level), no devirt repetition, or `module-inline` with `-enable-module-inliner`.

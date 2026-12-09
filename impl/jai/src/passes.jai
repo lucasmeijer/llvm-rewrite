@@ -865,6 +865,7 @@ Pass_Node :: struct {
     omp_post_link: bool;           // openmp-opt(-cgscc): OpenMPPostLink (FullLTOPostLink, ThinLTOPostLink, ThinLTOPreLink)
     no_func_spec: bool;            // ipsccp: AllowFuncSpec = !isLTOPreLink(Phase)
     no_cl: bool;                   // lowertypetests / wholeprogramdevirt: built with (summary) arguments, not UseCommandLine
+    wpd_speculative: bool;         // wholeprogramdevirt: WholeProgramDevirtPass(nullptr, nullptr, DevirtSpeculatively = true)
     late_first: s32 = -1;          // INLINER_WRAPPER_PM: the first of its late module passes (not printed)
     sp_file: string;               // sample-profile: SampleProfileLoaderPass(File, RemappingFile, LTOPhase, ...); pgo-instr-use / memprof-use: the profile
     sp_remap_file: string;         // pgo-instr-use: PGOInstrumentationUse(..., ProfileRemappingFile, ...)
@@ -1613,7 +1614,7 @@ run_module_pm :: (n: s32) {
             case .SAMPLE_PROFILE; if should_run_pass(node, NONE) mam_invalidate(sample_profile_run(node.sp_file, node.sp_remap_file, node.sp_phase, node.sp_disable_inlining, node.sp_use_flattened));
             case .CROSS_DSO_CFI; if should_run_pass(node, NONE) mam_invalidate(cross_dso_cfi_run());
             case .GLOBAL_SPLIT; if should_run_pass(node, NONE) mam_invalidate(global_split_run());
-            case .WHOLE_PROGRAM_DEVIRT; if should_run_pass(node, NONE) mam_invalidate(whole_program_devirt_run(!node.no_cl));
+            case .WHOLE_PROGRAM_DEVIRT; if should_run_pass(node, NONE) mam_invalidate(whole_program_devirt_run(!node.no_cl, node.wpd_speculative));
             case .LOWER_TYPE_TESTS; if should_run_pass(node, NONE) mam_invalidate(lower_type_tests_run(!node.no_cl));
             case .DROP_TYPE_TESTS; if should_run_pass(node, NONE) mam_invalidate(drop_type_tests_run());
             case .SIMPLIFY_TYPE_TESTS; if should_run_pass(node, NONE) mam_invalidate(simplify_type_tests_run());

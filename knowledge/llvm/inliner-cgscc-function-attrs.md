@@ -127,3 +127,15 @@ are identical to opt 23.1.5 on every round-tripping corpus file (also with each 
 - propagateMemProfMetadata walks the ValueMap (DenseMap order), but each cloned call is updated independently, so
   the output does not depend on it. MDNode::concatenate dedups operands (SetVector), and CallStackTrie callers are a
   std::map (sorted by stack id).
+- `-cgscc-inline-replay=<file>` (Inliner.cpp, ReplayInlineAdvisor.cpp; verified with tests/fuzz/cgscc-inline-replay.ll
+  and an `inline` sweep with an empty replay file, Module scope, AlwaysInline fallback: 0 differs): the replay
+  advisor wraps the default advisor of a standalone InlinerPass (built on the first SCC) and of the
+  InlineAdvisorAnalysis (`tryCreate`, so also inliner-wrapper and the default pipelines; not module-inline, which
+  passes no replay settings). A call site is looked up as `<callee name><formatCallSiteLocation(DebugLoc, format)>`;
+  outside the scope (Function scope: callers named in the remarks) or on a miss with fallback Original, the default
+  advisor decides. A hit inlines with `InlineCost::getAlways("previously inlined")`, fallback AlwaysInline with
+  `getAlways("AlwaysInline Fallback")` (the remark reason), a negative remark or NeverInline is a DefaultInlineAdvice
+  without cost: not inlined, no remark. The remark pass name with `-annotate-inline-phase` is
+  `main-replay-cgscc-inline` for a standalone pass's replay decisions (and its mandatory advice), else the wrapper's.
+  The file is read with line_iterator(SkipBlanks); an unreadable file or a line without callee / caller / call site
+  is a fatal usage error.

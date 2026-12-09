@@ -9,9 +9,10 @@
 // VirtualCallTarget) and the devirtualization half of llvm/lib/Analysis/TypeMetadataUtils.cpp
 // (findDevirtualizableCallsForTypeTest, findDevirtualizableCallsForTypeCheckedLoad, getFunctionAtVTableOffset;
 // getPointerAtOffset is in pass_global_dce.jai).
+// Speculative devirtualization (-devirtualize-speculatively) and -wholeprogramdevirt-check=fallback version the call
+// site (cp_version_call_site, call_promotion.jai).
 // Not ported (each fails loudly): DevirtIndex (index-only ThinLTO devirtualization; opt never runs it), bitcode
-// summaries (reading, or writing to a .bc file), speculative devirtualization
-// (-devirtualize-speculatively) and -wholeprogramdevirt-check=fallback (both need versionCallSite).
+// summaries (reading, or writing to a .bc file).
 
 // ---------------------------------------------------------------- command line
 
@@ -153,6 +154,7 @@ Wpd_Slot :: struct {
 Wpd_Res_Ref :: struct { tk: s64 = -1; offset: u64; }
 
 Wpd :: struct {
+    speculative: bool;                // DevirtSpeculatively
     remarks: bool;                    // RemarksEnabled (areRemarksEnabled, decided before any change)
     devirt_targets: [..] Value_Id;    // DevirtTargets (std::map by name): the targets of devirtualized slots
     devirt_names: [..] string;
@@ -620,8 +622,17 @@ wpd_apply_single_impl_devirt :: (w: *Wpd, s: *Wpd_Slot, the_fn: Value_Id) -> boo
                 trap := irb_call(*tb, get_or_insert_intrinsic_declaration(IID_DEBUGTRAP), .[]);
                 set_metadata(trap, MDK_DBG, get_metadata(cb, MDK_DBG));
             }
-            if wpd_cl.check_mode == .Fallback || wpd_cl.speculative
-                fatal("wholeprogramdevirt: -wholeprogramdevirt-check=fallback / speculative devirtualization (versionCallSite) is not supported yet");
+            if wpd_cl.check_mode == .Fallback || w.speculative {
+                // version the call site: the direct call if the loaded pointer is the target, else the original
+                ni := cp_version_call_site(cb, callee, create_likely_branch_weights());
+                set_op(ni, nops(ni) - 1, callee);
+                set_metadata(ni, md_fixed("prof"), NONE);
+                set_metadata(ni, md_fixed("callees"), NONE);
+                set_metadata(cb, md_fixed("prof"), NONE);
+                set_metadata(cb, md_fixed("callees"), NONE);
+                wpd_unsafe_done(w, cs);
+                continue;
+            }
             set_op(cb, nops(cb) - 1, callee);
             set_metadata(cb, md_fixed("prof"), NONE);
             set_metadata(cb, md_fixed("callees"), NONE);
@@ -1158,11 +1169,13 @@ wpd_try_find_virtual_call_targets :: (w: *Wpd, targets: *[..] Wpd_Target, member
     for tm: members {
         gv := w.bits[tm.bits].gv;
         if !glob(gv).is_const return false;
-        if !wpd_cl.speculative && wpd_vcall_visibility(gv) == 0 return false;
+        if !w.speculative && wpd_vcall_visibility(gv) == 0 return false;
         fn, c := wpd_function_at_vtable_offset(gv, tm.offset + byte_offset);
         if fn == NONE return false;
         if wpd_skip(vname(fn)) return false;
         if vname(fn) == "__cxa_pure_virtual" continue;
+        // speculatively, an empty void function is taken to be overridden (getInstructionCount: 0 for a declaration)
+        if w.speculative && fn_ret_type(fn) == ir.t_void && fn_instruction_count(fn) <= 1 continue;
         // mustBeUnreachableFunction (with -wholeprogramdevirt-keep-unreachable-function=false; the YAML summaries
         // carry no MustBeUnreachable flags, so a declaration is never known to be unreachable)
         if !wpd_cl.keep_unreachable && !is_declaration(fn) && inst_op(block_terminator(fn_entry(fn))) == .UNREACHABLE continue;
@@ -1180,19 +1193,21 @@ wpd_intrinsic_decl :: (name: string) -> Value_Id {
     return f;
 }
 
-wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Index) -> bool {
+wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Index, speculative: bool) -> bool {
     if (export_summary && export_summary.partially_split) || (import_summary && import_summary.partially_split) return false;
-    if wpd_cl.speculative fatal("wholeprogramdevirt: speculative devirtualization (-devirtualize-speculatively) is not supported yet");
+    // in speculative mode the public type tests count as type tests
+    ptt_fn := ifx speculative then wpd_intrinsic_decl("llvm.public.type.test") else NONE;
     tt_fn := wpd_intrinsic_decl("llvm.type.test");
     tcl_fn := wpd_intrinsic_decl("llvm.type.checked.load");
     tclr_fn := wpd_intrinsic_decl("llvm.type.checked.load.relative");
     assume_fn := wpd_intrinsic_decl("llvm.assume");
     if !export_summary &&
-       ((tt_fn == NONE || !has_uses(tt_fn)) || assume_fn == NONE || !has_uses(assume_fn)) &&
+       (((ptt_fn == NONE || !has_uses(ptt_fn)) && (tt_fn == NONE || !has_uses(tt_fn))) || assume_fn == NONE || !has_uses(assume_fn)) &&
        (tcl_fn == NONE || !has_uses(tcl_fn)) && (tclr_fn == NONE || !has_uses(tclr_fn))
         return false;
 
     w: Wpd;
+    w.speculative = speculative;
     w.export_summary = export_summary;
     w.import_summary = import_summary;
     w.int_ptr_ty = type_int(dl_ptr_spec(0).bits);
@@ -1207,6 +1222,7 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
     for ir.m_functions if !is_declaration(it) { w.remarks = rem_stderr_passed_enabled("wholeprogramdevirt"); break; }   // areRemarksEnabled: DI.isEnabled(), the DiagHandler
 
     wpd_build_type_identifier_map(*w);
+    if ptt_fn != NONE && assume_fn != NONE wpd_scan_type_test_users(*w, ptt_fn);
     if tt_fn != NONE && assume_fn != NONE wpd_scan_type_test_users(*w, tt_fn);
     if tcl_fn != NONE wpd_scan_type_checked_load_users(*w, tcl_fn);
     if tclr_fn != NONE wpd_scan_type_checked_load_users(*w, tclr_fn);
@@ -1269,7 +1285,7 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
         }
         if wpd_try_find_virtual_call_targets(*w, *targets, members, s.byte_offset) {
             single := wpd_try_single_impl_devirt(*w, targets, s, res);
-            if !single {
+            if !single && !w.speculative {
                 if wpd_try_virtual_const_prop(*w, targets, s, res) did_vcp = true;
                 wpd_try_icall_branch_funnel(*w, targets, s, res);
             }
@@ -1314,20 +1330,31 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
 }
 
 // WholeProgramDevirtPass::run (use_cl: named on the command line, DevirtModule::runForTesting)
-whole_program_devirt_run :: (use_cl := true) -> Preserved {
+whole_program_devirt_run :: (use_cl := true, speculative := false) -> Preserved {
     changed: bool;
     if use_cl {
         summary: Summary_Index;
         summary.gv_map.allocator = temp;
         if wpd_cl.read_summary.count read_summary_yaml(wpd_cl.read_summary, *summary, tconcat("-wholeprogramdevirt-read-summary: ", wpd_cl.read_summary));
         changed = wpd_run_module(ifx wpd_cl.summary_action == .Export then *summary else null,
-                                 ifx wpd_cl.summary_action == .Import then *summary else null);
+                                 ifx wpd_cl.summary_action == .Import then *summary else null, wpd_cl.speculative);
         if wpd_cl.write_summary.count {
             if ends_with(wpd_cl.write_summary, ".bc") fatal("-wholeprogramdevirt-write-summary: %: writing a bitcode summary is not supported (jai writes no bitcode)", wpd_cl.write_summary);
             write_summary_yaml(wpd_cl.write_summary, *summary, tconcat("-wholeprogramdevirt-write-summary: ", wpd_cl.write_summary));
         }
     } else {
-        changed = wpd_run_module(null, null);
+        if speculative {
+            // no summaries and DevirtSpeculatively: the ExportSummary is built from the module
+            // (buildModuleSummaryIndex(M, nullptr, &PSI) with a ProfileSummaryInfo of its own, not the MAM's)
+            si: Summary_Index;
+            si.gv_map.allocator = temp;
+            saved_psi_cached := psi_cached;
+            msa_build_index(*si);
+            psi_cached = saved_psi_cached;
+            changed = wpd_run_module(*si, null, true);
+        } else {
+            changed = wpd_run_module(null, null, false);
+        }
     }
     if !changed return PRESERVE_ALL;
     printer_note_ir_changed();

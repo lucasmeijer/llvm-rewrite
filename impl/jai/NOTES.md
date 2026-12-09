@@ -350,7 +350,7 @@ reduction phis, loop_unroll_utils.jai), structurizecfg skip-uniform-regions (no 
 parameter lists (parseSinglePassOption semantics), -coro-elide-branch-ratio (with x86's float -> uint64 conversion
 for ratios outside [0, 1]), -mem-intrinsic-expand-size and -disable-thinlto-funcattrs (no effect in opt: the
 expansion is skipped for the libcall / only the LTO backends read it), -cgscc-inline-replay-{scope,fallback,format}
-(validated; -cgscc-inline-replay=<file> itself still fails loudly), the loop-data-prefetch options (the pass still
+(validated; -cgscc-inline-replay=<file> itself was ported later by jai_small_gaps), the loop-data-prefetch options (the pass still
 does nothing on x86; with both -prefetch-distance and -cache-line-size nonzero it fails loudly: prefetch insertion
 is not ported). Out-of-range values: -slp-max-reg-size / -slp-min-reg-size are `unsigned` in BoUpSLP (-1 =
 0xFFFFFFFF), -hotcoldsplit-cold-probability-denom converts to uint32_t (0 fails loudly; LLVM divides by zero).
@@ -1641,7 +1641,12 @@ Still slow / next:
   CallStackTrie built from existing MIB metadata; also for the profile passes). L2.inline COMPLETE 466/466.
   Sweeps: inline 10923/10923, --with-test-flags 0 differs, --enable-knowledge-retention and
   -memprof-callsite-cold-threshold=50 0 differs.
-- Fail loudly: the replay / ML advisors, the MDNodeMapper, -memprof-report-hinted-sizes messages.
+- Fail loudly: the ML advisors, the MDNodeMapper, -memprof-report-hinted-sizes messages.
+- The CGSCC replay advisor (`-cgscc-inline-replay`, jai_small_gaps 2026-12): `cgscc_replay` (pass_inliner.jai) is a
+  `Replay_Inline` (pass_sample_profile.jai, shared with the sample profile loader's replay: `replay_inline_load`,
+  `replay_inline_advice`, `format_call_site_location`), loaded once at the first inliner run / inliner-wrapper.
+  Sweep `inline` with an empty replay file, Module scope, AlwaysInline fallback (everything inlined): 11981 identical,
+  0 differs, 2 loud (MergeFunc/crash2.ll and functions.ll: exponential inlining, LLVM writes 240 MB; we time out).
 - Trap: InstCombine's transformConstExprCastCall must call `value_is_rauwd(call, new_call)` when the old call has no
   uses: the CGSCC devirt wrapper's WeakVH on the call follows it, otherwise devirt<N> sees a "new" direct call and
   repeats (Inline/inline-indirect-chain.ll).
@@ -2924,8 +2929,13 @@ Facts that decide output: knowledge/llvm/loop-extras.md.
   `-whole-program-visibility`; called in `opt_main` after `source_filename` is set, which the private GUIDs hash).
 - The Evaluator honours `cfo_no_tli` (const_folding_calls.jai): WPD's Evaluator has no TLI, so library calls do not
   fold. `llvm.debugtrap` was added to gen/gen_intrinsics.py's EXTRA_DECLS (trap mode creates it).
-- Fails loudly: `-wholeprogramdevirt-write-summary`, `-devirtualize-speculatively`, `-wholeprogramdevirt-check=fallback`
-  (versionCallSite), devirtualizing a call with a ptrauth bundle. Export mode runs (summary-driven call slots,
+- Fails loudly: `-wholeprogramdevirt-write-summary` to a .bc file, devirtualizing a call with a ptrauth bundle.
+  `-devirtualize-speculatively` and `-wholeprogramdevirt-check=fallback` (cp_version_call_site) and the pipeline's
+  `-enable-devirtualize-speculatively` (assign-guid, WPD with a module summary from msa_build_index, which leaves
+  `psi_cached` as it was: LLVM builds the summary with a ProfileSummaryInfo of its own; drop-type-tests; a second
+  inliner) were added by jai_small_gaps (2026-12): sweeps `wholeprogramdevirt -devirtualize-speculatively` 12022/12022
+  and `-wholeprogramdevirt-check=fallback` 12023/12023 identical, `default<O2> -enable-devirtualize-speculatively` on
+  WholeProgramDevirt, PhaseOrdering, Inline and e2e/pipeline 662/662 identical. Export mode runs (summary-driven call slots,
   `.llvm.merged` promotion, exported `__typeid_*` aliases) but the resolutions it records are never written.
 - Sweeps (whole-file): `wholeprogramdevirt --with-test-flags` 13226 identical / 0 differs, the same with
   `-whole-program-visibility`; on the 92 files with type tests: trap + keep-unreachable=false, export (empty and

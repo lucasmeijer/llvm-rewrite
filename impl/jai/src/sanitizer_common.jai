@@ -295,6 +295,11 @@ create_unlikely_branch_weights :: () -> Md_Id {
     return md_tuple(.[md_string("branch_weights"), md_value(const_int(ir.t_i32, 1)), md_value(const_int(ir.t_i32, 1048575))], false);
 }
 
+// MDBuilder::createLikelyBranchWeights: !{!"branch_weights", i32 1048575, i32 1}
+create_likely_branch_weights :: () -> Md_Id {
+    return md_tuple(.[md_string("branch_weights"), md_value(const_int(ir.t_i32, 1048575)), md_value(const_int(ir.t_i32, 1))], false);
+}
+
 // SplitBlock(Old, SplitPt) without DTU/LoopInfo: the new block is named Old.getName() + ".split"
 sbu_split_block :: (old: Value_Id, split_pt: Value_Id) -> Value_Id {
     at := split_pt;

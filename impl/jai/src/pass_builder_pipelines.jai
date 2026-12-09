@@ -718,7 +718,34 @@ build_module_optimization_pipeline :: (mpm: s32, last: *s32, level: Opt_Level) {
     if pto.merge_functions pb_add(mpm, last, "mergefunc");
     if pto.call_graph_profile && !is_lto_pre_link() pb_add(mpm, last, ifx is_lto_post_link() then "cg-profile<in-lto-post-link>" else "cg-profile");
     if !is_lto_pre_link() pb_add(mpm, last, "rel-lookup-table-converter");
-    if pto.devirtualize_speculatively && pb_phase == .NONE pb_unsupported("wholeprogramdevirt (-enable-devirtualize-speculatively)");
+    if pto.devirtualize_speculatively && pb_phase == .NONE {
+        // speculative devirtualization without LTO, then the inliner again on the devirtualized calls
+        pb_add(mpm, last, "assign-guid");
+        n := pb_add(mpm, last, "wholeprogramdevirt");
+        pipeline.nodes[n].no_cl = true;
+        pipeline.nodes[n].wpd_speculative = true;
+        pb_add(mpm, last, "drop-type-tests");
+        if pb_cl.enable_module_inliner {
+            // ModuleInlinerPass(getInlineParamsFromOptLevel(Level), UseInlineAdvisor, ThinOrFullLTOPhase::None)
+            m := pb_add(mpm, last, "module-inline");
+            pipeline.nodes[m].opt_level = cast(s8) level.speed;
+        } else {
+            // ModuleInlinerWrapperPass(getInlineParamsFromOptLevel(Level), MandatoryFirst = true,
+            // InlineContext{None, CGSCCInliner}): no module passes, no devirt repetition
+            w := pb_node(mpm, last, .INLINER_WRAPPER_PM, "inliner-ml-advisor-release");
+            pipeline.nodes[w].info = lookup_pass("inliner-wrapper");
+            wlast: s32 = -1;
+            ad := pb_node(w, *wlast, .CGSCC_ADAPTOR, "cgscc");
+            adlast: s32 = -1;
+            cg := pb_node(ad, *adlast, .CGSCC_PM, "cgscc");
+            cglast: s32 = -1;
+            for name: string.["inline<only-mandatory>", "inline"] {
+                k := pb_add(cg, *cglast, name);
+                pipeline.nodes[k].opt_level = cast(s8) level.speed;
+                pipeline.nodes[k].inl_context = "main-cgscc-inline";
+            }
+        }
+    }
     pb_add(mpm, last, "lower-comment-string");
 }
 

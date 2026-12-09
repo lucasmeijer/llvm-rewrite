@@ -1696,17 +1696,24 @@ pcg_scc_member_order :: (g: *Pcg, input: [] s32) -> [..] s32 {
 // (llvm/lib/Analysis/ReplayInlineAdvisor.cpp, formatCallSiteLocation from llvm/lib/Analysis/InlineAdvisor.cpp, and
 // SampleProfileLoader::getExternalInlineAdvisorCost / ShouldInline; no original advisor, no remarks)
 
-spl_replay: struct {
+// One ReplayInlineAdvisor: the sample profile loader's (spl_replay) and the CGSCC inliner's (cgscc_replay,
+// pass_inliner.jai). The settings are the ReplayInlinerSettings minus the file.
+Replay_Inline :: struct {
     active: bool;
     sites: Table(string, bool);     // InlineSitesFromRemarks: callee + callsite -> positive remark
     callers: Table(string, bool);   // CallersToReplay
+    scope_module: bool;             // ReplayScope == Module
+    fallback: u8;                   // Original, AlwaysInline, NeverInline
+    format: u8;                     // Line, LineColumn, LineDiscriminator, LineColumnDiscriminator
 }
+spl_replay: Replay_Inline;
 
-spl_replay_load :: (path: string) {
+// ReplayInlineAdvisor::ReplayInlineAdvisor
+replay_inline_load :: (r: *Replay_Inline, path: string, scope_module: bool, fallback: u8, format: u8) {
     text, ok := read_entire_file(path, log_errors = false);
     if !ok fatal(tprint("could not open remarks file: %", path));
-    r := *spl_replay;
     r.sites = .{}; r.callers = .{};
+    r.scope_module = scope_module; r.fallback = fallback; r.format = format;
     for raw: split(text, "\n") {
         line := raw;
         if line.count && line[line.count - 1] == #char "\r" line.count -= 1;
@@ -1724,9 +1731,12 @@ spl_replay_load :: (path: string) {
         call_site, _ := str_split(second, ";");
         if callee.count == 0 || caller.count == 0 || call_site.count == 0 fatal(tprint("invalid remark format: %", line));
         table_set(*r.sites, copy_string(tconcat(callee, call_site)), is_positive);
-        if !sp_opts.inline_replay_scope_module table_set(*r.callers, copy_string(caller), true);
+        if !scope_module table_set(*r.callers, copy_string(caller), true);
     }
     r.active = true;
+}
+spl_replay_load :: (path: string) {
+    replay_inline_load(*spl_replay, path, sp_opts.inline_replay_scope_module, sp_opts.inline_replay_fallback, sp_opts.inline_replay_format);
 }
 // StringRef::split / rsplit: (before, after); not found = (s, "")
 str_split :: (s: string, sep: string) -> (string, string) {
@@ -1741,9 +1751,8 @@ str_rsplit :: (s: string, sep: string) -> (string, string) {
 }
 
 // formatCallSiteLocation(DLoc, Format)
-spl_format_call_site_location :: (dl: Md_Id) -> string {
+format_call_site_location :: (dl: Md_Id, f: u8) -> string {
     sb: String_Builder; sb.allocator = temp;
-    f := sp_opts.inline_replay_format;   // Line, LineColumn, LineDiscriminator, LineColumnDiscriminator
     out_col := f == 1 || f == 3;
     out_disc := f == 2 || f == 3;
     d := dl;
@@ -1762,24 +1771,30 @@ spl_format_call_site_location :: (dl: Md_Id) -> string {
     return builder_to_string(*sb,, temp);
 }
 
+Replay_Decision :: enum u8 { NONE; ORIGINAL; INLINE; INLINE_FALLBACK; NO_INLINE; }   // INLINE_FALLBACK: "AlwaysInline Fallback"
+// ReplayInlineAdvisor::getAdviceImpl: the replayed decision, or ORIGINAL where the original advisor decides
+// (NONE: outside the replay scope)
+replay_inline_advice :: (r: *Replay_Inline, cb: Value_Id) -> Replay_Decision {
+    caller := block_fn(inst_block(cb));
+    if !r.scope_module && !table_contains(*r.callers, vname(caller)) return .NONE;
+    callee := call_called_function(cb);
+    if callee == NONE fatal("inline replay on an indirect call (LLVM dereferences a null callee)");
+    combined := tconcat(vname(callee), format_call_site_location(get_metadata(cb, 0), r.format));
+    found, positive := table_find(*r.sites, combined);
+    if found return ifx positive then .INLINE else .NO_INLINE;
+    if r.fallback == 1 return .INLINE_FALLBACK;
+    if r.fallback == 2 return .NO_INLINE;
+    return .ORIGINAL;
+}
+
 // getExternalInlineAdvisorCost: (has a decision, the cost)
 spl_external_cost :: (cb: Value_Id) -> (bool, Inline_Cost) {
     r := *spl_replay;
     if !r.active return false, .{};
-    // ReplayInlineAdvisor::getAdviceImpl
-    caller := block_fn(inst_block(cb));
-    if !sp_opts.inline_replay_scope_module && !table_contains(*r.callers, vname(caller)) return false, .{};
-    callee := call_called_function(cb);
-    if callee == NONE fatal("sample-profile: inline replay on an indirect call (LLVM dereferences a null callee)");
-    combined := tconcat(vname(callee), spl_format_call_site_location(get_metadata(cb, 0)));
-    found, positive := table_find(*r.sites, combined);
-    recommended: bool;
-    if found recommended = positive;
-    else if sp_opts.inline_replay_fallback == 1 recommended = true;
-    else if sp_opts.inline_replay_fallback == 2 recommended = false;
-    else return false, .{};   // Original: no original advisor
-    if !recommended return true, inline_cost_never("not previously inlined");
-    return true, inline_cost_always("previously inlined");
+    d := replay_inline_advice(r, cb);
+    if d == .INLINE || d == .INLINE_FALLBACK return true, inline_cost_always("previously inlined");
+    if d == .NO_INLINE return true, inline_cost_never("not previously inlined");
+    return false, .{};   // no original advisor
 }
 spl_external_should_inline :: (cb: Value_Id) -> bool {
     has, cost := spl_external_cost(cb);

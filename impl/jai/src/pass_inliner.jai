@@ -9,7 +9,9 @@
 // The advisor's InlineAdvice objects only emit remarks and the inline-remark attribute here (opt prints no remarks
 // without -pass-remarks*), so recordUnsuccessfulInlining is the only record call with an effect.
 //
-// Not ported (fail loudly when used): the replay advisor (-cgscc-inline-replay), the ML / plugin advisors,
+// The replay advisor (-cgscc-inline-replay, ReplayInlineAdvisor.cpp: replay_inline_advice in pass_sample_profile.jai)
+// wraps the default advisor of a standalone InlinerPass and of the InlineAdvisorAnalysis (tryCreate).
+// Not ported (fail loudly when used): the ML / plugin advisors,
 // inliner-wrapper's InlineAdvisorAnalysis printing, InlineOrder / ModuleInliner (module-inline).
 
 inl_opts: struct {
@@ -20,7 +22,17 @@ inl_opts: struct {
     inline_deferral_scale: s64 = 2;        // -inline-deferral-scale
     max_devirt_iterations: s64 = 4;        // -max-devirt-iterations (PassBuilderPipelines.cpp)
     annotate_inline_phase := false;        // -annotate-inline-phase (InlineAdvisor.cpp)
+    replay_file: string;                   // -cgscc-inline-replay
+    replay_scope_module := false;          // -cgscc-inline-replay-scope (Function)
+    replay_fallback: u8 = 0;               // -cgscc-inline-replay-fallback: Original, AlwaysInline, NeverInline
+    replay_format: u8 = 3;                 // -cgscc-inline-replay-format: Line, LineColumn, LineDiscriminator, LineColumnDiscriminator
 };
+// The CGSCC replay advisor (read once: the remarks file and the settings don't change during a run)
+cgscc_replay: Replay_Inline;
+cgscc_replay_ensure_loaded :: () {
+    if !inl_opts.replay_file.count || cgscc_replay.active return;
+    replay_inline_load(*cgscc_replay, inl_opts.replay_file, inl_opts.replay_scope_module, inl_opts.replay_fallback, inl_opts.replay_format);
+}
 
 inliner_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
     int_opt :: (name: string, value: string, has_value: bool) -> s64 {
@@ -50,15 +62,25 @@ inliner_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
             else if value == "ml" io_opts.mode = .ML;
             else fatal("invalid value '%' for option -inline-priority-mode", value);
         case "module-inliner-top-priority-threshold"; io_opts.top_priority_threshold = int_opt(name, value, has_value);
-        // ReplayInlinerSettings of the CGSCC inliner: read only with -cgscc-inline-replay=<file> (not ported, which
-        // stays an unsupported option), so the settings are validated and have no effect
+        // ReplayInlinerSettings of the CGSCC inliner (Inliner.cpp)
+        case "cgscc-inline-replay";
+            if !has_value fatal("option -% needs a value", name);
+            inl_opts.replay_file = copy_string(value);
         case "cgscc-inline-replay-scope";
-            if value != "Function" && value != "Module" fatal("invalid value '%' for option -%", value, name);
+            if value == "Function" inl_opts.replay_scope_module = false;
+            else if value == "Module" inl_opts.replay_scope_module = true;
+            else fatal("invalid value '%' for option -%", value, name);
         case "cgscc-inline-replay-fallback";
-            if value != "Original" && value != "AlwaysInline" && value != "NeverInline" fatal("invalid value '%' for option -%", value, name);
+            if value == "Original" inl_opts.replay_fallback = 0;
+            else if value == "AlwaysInline" inl_opts.replay_fallback = 1;
+            else if value == "NeverInline" inl_opts.replay_fallback = 2;
+            else fatal("invalid value '%' for option -%", value, name);
         case "cgscc-inline-replay-format";
-            if value != "Line" && value != "LineColumn" && value != "LineDiscriminator" && value != "LineColumnDiscriminator"
-                fatal("invalid value '%' for option -%", value, name);
+            if value == "Line" inl_opts.replay_format = 0;
+            else if value == "LineColumn" inl_opts.replay_format = 1;
+            else if value == "LineDiscriminator" inl_opts.replay_format = 2;
+            else if value == "LineColumnDiscriminator" inl_opts.replay_format = 3;
+            else fatal("invalid value '%' for option -%", value, name);
         case; return inline_cost_parse_cl_opt(name, value, has_value);
     }
     return true;
@@ -206,6 +228,13 @@ inliner_run :: (node: *Pass_Node, initial_c: s32, ur: *Cgscc_Ur) -> Preserved {
     if node.name == "inline<only-mandatory>" only_mandatory = true;
     else if node.name != "inline" fatal("invalid inline pass parameter in '%'", node.name);
     params := get_inline_params();
+    // InlinerPass::getAdvisor: the replay advisor wraps the default one (built on the first SCC)
+    cgscc_replay_ensure_loaded();
+    replay_pass_name := inl_annotated_pass_name;
+    // a standalone InlinerPass's replay advisor has InlineContext{LTOPhase, ReplayCGSCCInliner}; under an
+    // InlineAdvisorAnalysis (inliner-wrapper, default pipelines) the replay advisor gets the wrapper's context
+    if cgscc_replay.active && inl_opts.annotate_inline_phase && !inl_in_wrapper && !node.inl_context.count
+        replay_pass_name = "main-replay-cgscc-inline";
     // InlinerPass inside a ModuleInlinerWrapperPass of a default pipeline: the wrapper's InlineAdvisor has
     // getInlineParamsFromOptLevel(Level) (pass_builder_pipelines.jai)
     if node.opt_level >= 0 params = get_inline_params_from_opt_level(cast(u32) node.opt_level);
@@ -288,8 +317,22 @@ inliner_run :: (node: *Pass_Node, initial_c: s32, ur: *Cgscc_Ur) -> Preserved {
                 // a call site that is not inlined releases the temp storage of its cost analysis (sqlite3.ll -O2:
                 // one inliner run over a large SCC kept 42 MB of temp; NOTES.md "Performance, round 3")
                 advice_mark := ptemp_get_mark();
-                ok, ic := default_inline_advice(cb, params);
+                ok: bool; ic: Inline_Cost;
+                replay := Replay_Decision.NONE;
+                if cgscc_replay.active {
+                    // ReplayInlineAdvisor::getAdviceImpl (its ORE result first)
+                    remark_ore_analysis(inst_fn(cb));
+                    replay = replay_inline_advice(*cgscc_replay, cb);
+                }
+                if replay == .INLINE { ok = true; ic = inline_cost_always("previously inlined"); }
+                else if replay == .INLINE_FALLBACK { ok = true; ic = inline_cost_always("AlwaysInline Fallback"); }
+                else if replay == .NO_INLINE ok = false;   // DefaultInlineAdvice without a cost: no remark
+                else ok, ic = default_inline_advice(cb, params);
                 recommended = ok;
+                // the advice's advisor names the remarks: the replay advisor's own decisions in a standalone pass
+                saved_name := inl_annotated_pass_name;
+                defer inl_annotated_pass_name = saved_name;
+                if replay != .NONE && replay != .ORIGINAL inl_annotated_pass_name = replay_pass_name;
                 if !recommended { if !remark_yaml.active ptemp_set_mark(advice_mark); continue; }
                 ifi: Inline_Function_Info;
                 ifi.use_assumption_cache = true;
@@ -299,6 +342,9 @@ inliner_run :: (node: *Pass_Node, initial_c: s32, ur: *Cgscc_Ur) -> Preserved {
                 if !inline_one(cb, callee, callee_n, callee_scc, c, *ifi, ic, ur, *calls, i, *inlined_callees, *dead_functions, *dead_in_comdats, f) continue;
                 did_inline = true;
             } else {
+                saved_name := inl_annotated_pass_name;
+                defer inl_annotated_pass_name = saved_name;
+                inl_annotated_pass_name = replay_pass_name;
                 remark_ore_analysis(inst_fn(cb));   // getMandatoryKind(CB, FAM, getCallerORE(CB))
                 decided, r := get_attribute_based_inlining_decision(cb, callee);
                 recommended = inst_fn(cb) != callee && decided && r.ok;
@@ -752,6 +798,7 @@ module_inliner_run :: () -> Preserved {
 // inline) with the InlineAdvisorAnalysis's DefaultInlineAdvisor (the same advice as the passes' own)
 // ModuleInlinerWrapperPass(getInlineParams(), MandatoryFirst) (inliner-wrapper / inliner-wrapper-no-mandatory-first)
 inliner_wrapper_run :: (mandatory_first := true) {
+    cgscc_replay_ensure_loaded();   // InlineAdvisorAnalysis::Result::tryCreate
     inl_in_wrapper = true;
     defer inl_in_wrapper = false;
     ad := new_node(.CGSCC_ADAPTOR, null, "cgscc");

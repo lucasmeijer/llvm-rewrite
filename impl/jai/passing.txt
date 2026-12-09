@@ -3004,6 +3004,9 @@ tests/function/pipeline/control/switches.ll::roundtrip
 tests/function/pipeline/memory/buffers.ll::isel-ir
 tests/function/pipeline/memory/buffers.ll::opt
 tests/function/pipeline/memory/buffers.ll::roundtrip
+tests/fuzz/cgscc-inline-replay.ll::analysis
+tests/fuzz/cgscc-inline-replay.ll::opt
+tests/fuzz/cgscc-inline-replay.ll::roundtrip
 tests/fuzz/extra-unswitch-marker-survives-revisit.ll::opt
 tests/fuzz/extra-unswitch-marker-survives-revisit.ll::roundtrip
 tests/fuzz/gep-constant-inbounds-uniquing.ll::opt
@@ -3021,8 +3024,13 @@ tests/fuzz/partial-inliner-map-threshold.ll::opt
 tests/fuzz/partial-inliner-map-threshold.ll::roundtrip
 tests/fuzz/slp-negative-reg-size.ll::opt
 tests/fuzz/slp-negative-reg-size.ll::roundtrip
+tests/fuzz/speculative-devirt-then-inliner.ll::opt
+tests/fuzz/speculative-devirt-then-inliner.ll::roundtrip
 tests/fuzz/structurizecfg-skip-uniform-regions.ll::opt
 tests/fuzz/structurizecfg-skip-uniform-regions.ll::roundtrip
+tests/fuzz/wpd-speculative-devirt.ll::analysis
+tests/fuzz/wpd-speculative-devirt.ll::opt
+tests/fuzz/wpd-speculative-devirt.ll::roundtrip
 tests/imported/llvm/Analysis/AliasSet/unknown-inst-tracking.ll::opt
 tests/imported/llvm/Analysis/AliasSet/unknown-inst-tracking.ll::roundtrip
 tests/imported/llvm/Analysis/AssumptionCache/basic.ll::analysis
