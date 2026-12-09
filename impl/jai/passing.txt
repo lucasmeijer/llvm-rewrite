@@ -3006,6 +3006,8 @@ tests/function/pipeline/memory/buffers.ll::opt
 tests/function/pipeline/memory/buffers.ll::roundtrip
 tests/fuzz/gep-constant-inbounds-uniquing.ll::opt
 tests/fuzz/gep-constant-inbounds-uniquing.ll::roundtrip
+tests/fuzz/lv-struct-result-contained-types.ll::opt
+tests/fuzz/lv-struct-result-contained-types.ll::roundtrip
 tests/imported/llvm/Analysis/AliasSet/unknown-inst-tracking.ll::opt
 tests/imported/llvm/Analysis/AliasSet/unknown-inst-tracking.ll::roundtrip
 tests/imported/llvm/Analysis/AssumptionCache/basic.ll::analysis
@@ -24007,6 +24009,8 @@ tests/pass/insert-gcov-profiling/version-big-endian.ll::opt
 tests/pass/insert-gcov-profiling/version-big-endian.ll::roundtrip
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::opt
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::roundtrip
+tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::opt
+tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::roundtrip
 tests/pass/instcombine/inrange-gep-struct-indices.ll::opt
 tests/pass/instcombine/inrange-gep-struct-indices.ll::roundtrip
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::opt
@@ -24218,6 +24222,8 @@ tests/pass/simplifycfg/hoist-nofpclass-disjoint.ll::opt
 tests/pass/simplifycfg/hoist-nofpclass-disjoint.ll::roundtrip
 tests/pass/simplifycfg/speculate-constexpr-gep-cost.ll::opt
 tests/pass/simplifycfg/speculate-constexpr-gep-cost.ll::roundtrip
+tests/pass/simplifycfg/speculate-phi-constant-expr-cost.ll::opt
+tests/pass/simplifycfg/speculate-phi-constant-expr-cost.ll::roundtrip
 tests/pass/sjlj-eh-prepare/call-sites.ll::opt
 tests/pass/sjlj-eh-prepare/call-sites.ll::roundtrip
 tests/pass/sjlj-eh-prepare/spills-phis-args.ll::opt
