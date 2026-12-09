@@ -1886,19 +1886,34 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   and bitstream fail loudly): `rem_yaml_emit` (opt_remarks.jai) writes LLVM's yaml::Output layout (knowledge/llvm/
   optimization-remarks.md "YAML remark files"). A `Remark` keeps the argument list (`args`: key, value, location):
   `rem_add` = `<< "text"`, `rem_nv` / `rem_nv_value` / `rem_nv_loc` = `<< ore::NV(...)`, `rem_set_extra_args`.
-  Only the passes in `REMARK_YAML_PASSES` build their remarks argument by argument (gvn, transform-warning,
-  loop-vectorize with LAA's report, instcombine, lower-expect); with the file requested, any other
-  pass of `REMARK_PASSES` in the pipeline fails loudly. To port one: split every `<<` into its own call (keys
-  from LLVM's `NV`), then sweep (below). The guards `remarks_{passed,missed,analysis}_enabled` are true with a file
-  (LLVM's streamer takes every remark); `rem_stderr_*_enabled` are the -pass-remarks filters (use them where LLVM
-  asks the DiagnosticHandler directly, e.g. the inliner's ORE for getInlineCost).
+  `rem_add_parts(r, .[S("text"), NV("Key", value)])` for a run of them. Every ported remark is built argument by
+  argument: `REMARK_YAML_PASSES` (pipeline passes) and `REMARK_YAML_NAMES` (remark pass names, checked per remark
+  in rem_emit: a name missing there fails loudly) list them; a pipeline pass of `REMARK_PASSES` missing from
+  `REMARK_YAML_PASSES` fails loudly at parse time when a file is requested. Left out: only the passes whose remarks
+  are not ported at all (kernel-info, memprof-use, pgo-instr-use, interleaved-load-combine). To port a new remark:
+  one call per `<<` (an `NV(Key, Value *)` is `rem_nv_value`: it carries the instruction's / subprogram's location),
+  then sweep (below). The guards `remarks_{passed,missed,analysis}_enabled` / `remarks_any_enabled` are true with a
+  file (LLVM's streamer takes every remark); `rem_stderr_*_enabled` are the -pass-remarks filters alone: use them
+  where LLVM asks the DiagnosticHandler directly (the inliner's / partial inliner's / inline-order ORE for
+  getInlineCost, OpenMPOpt::remarksEnabled, WPD's areRemarksEnabled).
+- Pass names LLVM gives remarks that the text form hid: SampleProfileLoaderBaseImpl's AppliedSamples is
+  `sample-profile-impl`; -annotate-inline-phase / -annotate-sample-profile-inline-phase rename the advisor's remarks
+  (`main-cgscc-inline`, `main-always-inline` for inliner-wrapper, `<phase>-early-inline`, `main-module-inline`,
+  `<phase>-sample-profile-inline`; Pass_Node.inl_context for the default pipelines). Remarks without a message have
+  no `Args` (ctx-instr-lower, hwasan's per-access ones). Fixed on the way: the CoroAnnotationElide
+  "caller_presplit=" missed remark and HotColdSplit's ExtractFailed were missing; PartialInliner's
+  OutlineRegionTooSmall belongs to the caller's function.
 - Address order (policy above): GVN's LoadClobbered remarks of one non-local load are emitted in MemDep's block
   pointer order; when two of them differ, gvn fails loudly with a file requested (`-gvn-remarks-guess-address-order`
   writes them in creation order). On the e2e `-g` corpus that is 29 of 241 files for `sroa,gvn`.
-- YAML sweeps (`/tmp` scripts: every `@opt` line of a directory plus `-pass-remarks-output`, comparing the file,
-  stderr and IR): LoopVectorize + InstCombine + LowerExpectIntrinsic + GVN dirs 2610 same, 0 differs, 30 loud (passes
-  not ported for YAML); e2e pipeline-g `loop-vectorize` 241/241, O0-g `sroa,instcombine,loop(loop-rotate),
-  loop-vectorize,lower-expect` 238/238.
+- Tests: `tests/pass/remarks-yaml/` (17 LLVM remark tests' IR and 3 `-O2`/`default<O3>` runs on clang `-g`
+  modules, `@opt-files` lines comparing the file), plus the corpus's own YAML `@opt-files` lines (GVN, LV,
+  transform-warning). YAML sweeps (`/tmp` scripts: every `@opt` line of a directory plus `-pass-remarks-output`,
+  comparing the file, stderr and IR), 2026-12-09: all imported Transforms + Instrumentation `@opt` lines (11195
+  runs) 11167 same, 0 YAML differs, 9 loud (address-order policy incl. 2 GVN LoadClobbered, unsupported
+  -code-model), 13 IR / 1 stderr differences that exist without the file too; e2e pipeline-g `-O1/-O2/-O3/
+  lto-pre-link/thinlto-pre-link` (+ hotness, + all stderr remarks) 218-241/241 same, the rest loud on GVN's
+  address order (23 files at -O2).
 - Also ported on the way: SampleProfile's coverage checks (`-sample-profile-check-*-coverage` warnings), MisExpect
   (lower-expect / sample-profile, `-pgo-warn-misexpect`), isLegalToPromote's failure reasons, UBInfo reasons in
   AAUndefinedBehavior, CodeExtractor numbering the new function's blocks from 0 (LLVM numbers blocks as inserted).

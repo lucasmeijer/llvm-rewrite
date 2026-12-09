@@ -35,7 +35,20 @@ LoopVectorize/memory-dep-remarks.ll, LoopTransformWarning/*, plus ad-hoc sweeps 
 - The streamer also makes `ORE::enabled()` and `allowExtraAnalysis()` true for every pass (extra analysis, LV's
   loop tagging), **but not** the places that ask the DiagnosticHandler directly: the inliner passes an ORE to
   `getInlineCost` only when `isMissedOptRemarkEnabled("inline")` (so the inline-cost remarks and the full cost
-  computation need the stderr flag), likewise the PartialInliner, OpenMPOpt's `isAnyRemarkEnabled`, WPD.
+  computation need the stderr flag), likewise the PartialInliner, InlineOrder, OpenMPOpt's `remarksEnabled()`
+  (`isAnyRemarkEnabled`), WholeProgramDevirt's `areRemarksEnabled` (`DI.isEnabled()`: with only a file, WPD
+  emits no remarks at all).
+- Remark pass names the text filters hide (a regex search matches both): SampleProfileLoaderBaseImpl.h's
+  AppliedSamples remarks are `sample-profile-impl`; with `-annotate-inline-phase` the inline advisor's NotInlined /
+  Inlined remarks are `<main|prelink|postlink>-<cgscc-inline|early-inline|always-inline|module-inline>` (an
+  `inliner-wrapper` from the pass registry has `InlineContext{}` = `main-always-inline`; a standalone `inline`
+  pass owns a `main-cgscc-inline` advisor), mandatory "AlwaysInline" remarks stay `inline`; with
+  `-annotate-sample-profile-inline-phase` the sample loader's are `<phase>-sample-profile-inline`.
+- A remark built without `<<` (ctx-instr-lower's Entrypoint, hwasan's ignoreAccess) has no `Args` key at all.
+  `NV(Key, BasicBlock *)` is an empty value without a location; `NV(Key, bool)` is `true`/`false`; `NV(Key, float)`
+  `%e`; `NV("text")` with one argument is a `String` argument. LoopDistribute's forced "failed explicitly
+  specified" warning goes through `Ctx.diagnose` but is a DiagnosticInfoOptimizationBase: it is in the file with
+  `Pass: ''` and `Name: ''`.
 - The file is created (empty) when opt starts, even if no remark is emitted. Format (`yaml::Output`, wrap column 70):
   one document per remark, `--- !Passed|!Missed|!Analysis|!AnalysisFPCommute|!AnalysisAliasing|!Failure`, then
   `Pass`, `Name`, optional `DebugLoc` (a flow mapping `{ File: f, Line: n, Column: c }`; when the column passes 70
