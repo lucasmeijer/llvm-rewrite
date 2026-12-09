@@ -272,6 +272,9 @@ cgp_run :: (f: Value_Id) -> bool {
         ever_made_change |= made_change;
         table_reset(*cgp.seen_chains_for_sext);
         cgp_sext_uses_clear();
+        // "Really free removed instructions during promotion": ~Value's ValueAsMetadata::handleDeletion turns the
+        // debug records that still refer to them into poison
+        for cgp.removed_insts md_value_deleted(it);
         cgp.removed_insts.count = 0;
         cgp_lgep_clear();
     }

@@ -6,8 +6,8 @@
 // shouldExpandAtomicLoadInIR / StoreInIR / RMWInIR, lowerIdempotentRMWIntoFencedLoad in cg_lowering_passes.jai) and
 // buildAtomicRMWValue from llvm/lib/Transforms/Utils/LowerAtomic.cpp.
 //
-// Not ported (fail loudly): the atomicrmw libcalls (__atomic_fetch_*), x86's bit-test and compare-arithmetic RMW
-// intrinsics (emitBitTestAtomicRMWIntrinsic / emitCmpArithAtomicRMWIntrinsic), Windows' v2i64 i128 libcalls,
+// Also x86's bit-test and compare-arithmetic RMW intrinsics (emitBitTestAtomicRMWIntrinsic /
+// emitCmpArithAtomicRMWIntrinsic). Not ported (fail loudly): the atomicrmw libcalls (__atomic_fetch_*), Windows' v2i64 i128 libcalls,
 // !pcsections on an expanded instruction, strictfp FP RMW loops.
 
 ae_ctx: struct {
@@ -333,16 +333,16 @@ ae_try_expand_rmw :: (ai: Value_Id) -> bool {
         case RMW_XCHG; return false;
         case RMW_ADD; #through;
         case RMW_SUB;
-            if ae_cmp_arith_user(ai) ae_fail(ai, "an atomicrmw whose result is only compared (x86 cc intrinsic)");
+            if ae_get_cmp_arith_cc(ai) != X86_COND_INVALID { ae_emit_cmp_arith_rmw_intrinsic(ai); return true; }
             return false;
         case RMW_OR; #through;
         case RMW_AND; #through;
         case RMW_XOR;
-            if ae_cmp_arith_user(ai) ae_fail(ai, "an atomicrmw whose result is only compared (x86 cc intrinsic)");
-            // shouldExpandLogicAtomicRMWInIR: no uses -> None; the bit-test forms and cmpxchg loops are not ported
+            if ae_get_cmp_arith_cc(ai) != X86_COND_INVALID { ae_emit_cmp_arith_rmw_intrinsic(ai); return true; }
+            // shouldExpandLogicAtomicRMWInIR
             if !has_uses(ai) return false;
             if rop == RMW_XOR && vkind(op(ai, 1)) == .C_INT && ap_is_sign_mask(const_ap(op(ai, 1))) return false;
-            if ae_logic_rmw_bit_test(ai) ae_fail(ai, "an atomic or/and/xor single-bit test (x86 bit-test intrinsic)");
+            if ae_logic_rmw_bit_test(ai) { ae_emit_bit_test_rmw_intrinsic(ai); return true; }
     }
     ae_cas_loop_remark(ai);
     ae_rmw_to_cmpxchg(ai);
@@ -360,26 +360,271 @@ ae_cas_loop_remark :: (ai: Value_Id) {
     rem_emit(*r);
 }
 
-// shouldExpandLogicAtomicRMWInIR after the use_empty / xor-sign-mask checks: true when it may return
-// BitTestIntrinsic (decided exactly for a constant mask; any non-constant FindSingleBitChange candidate is treated as
-// a possible bit test), false for CmpXChg.
+// ---------------------------------------------------------------- X86 bit-test and compare-arithmetic RMW intrinsics
+// X86ISelLowering.cpp: FindSingleBitChange, shouldExpandLogicAtomicRMWInIR, emitBitTestAtomicRMWIntrinsic,
+// matchSignedNewValueCC / matchAddCC / matchSubCC / matchOrCC / matchAndCC / matchXorCC, getCmpArithCC,
+// emitCmpArithAtomicRMWIntrinsic. The builders are IRBuilder<ConstantFolder, IRBuilderCallbackInserter> that copy
+// !pcsections from the atomicrmw onto every new instruction.
+
+X86_COND_E : u8 : 4; X86_COND_NE : u8 : 5; X86_COND_S : u8 : 8; X86_COND_NS : u8 : 9; X86_COND_INVALID : u8 : 255;
+AE_BT_UNDEF : u8 : 0; AE_BT_CONSTANT : u8 : 1; AE_BT_NOT_CONSTANT : u8 : 2; AE_BT_SHIFT : u8 : 3; AE_BT_NOT_SHIFT : u8 : 4;
+
+ae_is_pow2_64 :: (x: u64) -> bool { return x != 0 && (x & (x - 1)) == 0; }
+ae_is_inst_op :: (v: Value_Id, o: Opcode) -> bool { return is_inst(v) && inst_op(v) == o; }
+ae_is_all_ones_int :: (v: Value_Id) -> bool { return vkind(v) == .C_INT && ap_is_all_ones(const_ap(v)); }
+ae_is_zero_int :: (v: Value_Id) -> bool { return vkind(v) == .C_INT && ap_is_zero(const_ap(v)); }
+ae_is_specific_int :: (v: Value_Id, x: u64) -> bool { return vkind(v) == .C_INT && const_ap(v).bits <= 64 && ap_zext_value(const_ap(v)) == x; }
+
+// FindSingleBitChange -> (value, kind)
+ae_find_single_bit_change :: (v: Value_Id) -> Value_Id, u8 {
+    if vkind(v) == .C_INT {
+        c := const_ap(v);
+        if ae_is_pow2_64(ap_zext_value(c)) return v, AE_BT_CONSTANT;
+        if ae_is_pow2_64(ap_zext_value(ap_not(c))) return v, AE_BT_NOT_CONSTANT;
+        return v, AE_BT_UNDEF;
+    }
+    if !is_inst(v) return NONE, AE_BT_UNDEF;
+    i := v;
+    is_not := false;
+    peek: Value_Id = NONE;
+    if ae_is_inst_op(i, .XOR) && ae_is_all_ones_int(op(i, 1)) peek = op(i, 0);        // m_Not
+    else if ae_is_inst_op(i, .XOR) && ae_is_all_ones_int(op(i, 0)) peek = op(i, 1);
+    else if ae_is_inst_op(i, .SUB) && ae_is_all_ones_int(op(i, 0)) peek = op(i, 1);   // m_Sub(m_AllOnes(), X)
+    if peek != NONE {
+        is_not = true;
+        if !is_inst(peek) return NONE, AE_BT_UNDEF;
+        i = peek;
+    }
+    if inst_op(i) == .SHL {
+        sv := op(i, 0);
+        if vkind(sv) != .C_INT return NONE, AE_BT_UNDEF;
+        if !ae_is_specific_int(sv, 1) return NONE, AE_BT_UNDEF;
+        k := ifx is_not then AE_BT_NOT_SHIFT else AE_BT_SHIFT;
+        bit_v := op(i, 1);
+        mask := cast(u64) type_bits(vtype(i)) - 1;
+        if ae_is_inst_op(bit_v, .AND) {   // m_c_And(m_Value(AndOp), m_SpecificInt(ShiftMask))
+            if ae_is_specific_int(op(bit_v, 1), mask) bit_v = op(bit_v, 0);
+            else if ae_is_specific_int(op(bit_v, 0), mask) bit_v = op(bit_v, 1);
+        }
+        return bit_v, k;
+    }
+    return NONE, AE_BT_UNDEF;
+}
+
+// shouldExpandLogicAtomicRMWInIR after the use_empty / xor-sign-mask checks: BitTestIntrinsic (true) or CmpXChg
 ae_logic_rmw_bit_test :: (ai: Value_Id) -> bool {
+    i := ir.u_user[ir.v_first_use[ai]];   // user_back
+    bc_v, bc_k := ae_find_single_bit_change(op(ai, 1));
+    if bc_k == AE_BT_UNDEF || !has_one_use(ai) || inst_op(i) != .AND || type_bits(vtype(ai)) == 8 || inst_block(ai) != inst_block(i)
+        return false;
+    other := ifx op(i, 0) == ai then op(i, 1) else op(i, 0);
+    if ai == other return false;
+    if bc_k == AE_BT_CONSTANT || bc_k == AE_BT_NOT_CONSTANT {
+        c1 := op(ai, 1);
+        if vkind(other) != .C_INT || !ae_is_pow2_64(ap_zext_value(const_ap(other))) return false;
+        if inst(ai).ord2 == RMW_AND return ap_eq(ap_not(const_ap(c1)), const_ap(other));
+        return c1 == other;
+    }
+    bt_v, bt_k := ae_find_single_bit_change(other);
+    if bt_k != AE_BT_SHIFT && bt_k != AE_BT_NOT_SHIFT return false;
+    if bc_v != bt_v return false;
+    if inst(ai).ord2 == RMW_AND return bc_k == AE_BT_NOT_SHIFT && bt_k == AE_BT_SHIFT;
+    return bc_k == AE_BT_SHIFT && bt_k == AE_BT_SHIFT;
+}
+
+// the IRBuilder's insertion with the callback inserter: new instructions get the atomicrmw's !pcsections
+ae_pcs_insert :: (b: *Irb, i: Value_Id, pcs: Md_Id) -> Value_Id {
+    irb_insert(b, i, "");
+    if pcs != NONE set_metadata(i, MDK_PCSECTIONS, pcs);
+    return i;
+}
+ae_pcs_binop :: (b: *Irb, opc: Opcode, l: Value_Id, r: Value_Id, pcs: Md_Id) -> Value_Id {
+    if is_const(l) && is_const(r) { f := simplify_binop(opc, l, r, ae_q()); if f != NONE return f; }   // ConstantFolder
+    i := new_inst(opc, vtype(l), 2);
+    set_op(i, 0, l); set_op(i, 1, r);
+    return ae_pcs_insert(b, i, pcs);
+}
+ae_pcs_cast :: (b: *Irb, opc: Opcode, v: Value_Id, t: Type_Id, pcs: Md_Id) -> Value_Id {
+    if vtype(v) == t return v;
+    if is_const(v) { f := simplify_cast_inst(opc, v, t, ae_q()); if f != NONE return f; }
+    i := new_inst(opc, t, 1);
+    set_op(i, 0, v);
+    return ae_pcs_insert(b, i, pcs);
+}
+ae_pcs_intrinsic :: (b: *Irb, name: string, oty: Type_Id, args: [] Value_Id, pcs: Md_Id) -> Value_Id {
+    f := get_or_insert_intrinsic_declaration(intrinsic_id_by_name(name), .[oty]);
+    c := irb_call(b, f, args, "");
+    if pcs != NONE set_metadata(c, MDK_PCSECTIONS, pcs);
+    return c;
+}
+// CreatePointerCast(Ptr, PointerType::getUnqual(Ctx))
+ae_addr_unqual :: (b: *Irb, p: Value_Id, pcs: Md_Id) -> Value_Id {
+    if vtype(p) == ir.t_ptr return p;
+    return ae_pcs_cast(b, .ADDRSPACECAST, p, ir.t_ptr, pcs);
+}
+
+// emitBitTestAtomicRMWIntrinsic
+ae_emit_bit_test_rmw_intrinsic :: (ai: Value_Id) {
+    pcs := get_metadata(ai, MDK_PCSECTIONS);
+    b := ae_builder(ai);
+    name_c, name_i: string;
+    if inst(ai).ord2 == {
+        case RMW_OR;  name_c = "llvm.x86.atomic.bts"; name_i = "llvm.x86.atomic.bts.rm";
+        case RMW_XOR; name_c = "llvm.x86.atomic.btc"; name_i = "llvm.x86.atomic.btc.rm";
+        case RMW_AND; name_c = "llvm.x86.atomic.btr"; name_i = "llvm.x86.atomic.btr.rm";
+    }
+    i := ir.u_user[ir.v_first_use[ai]];
+    addr := ae_addr_unqual(*b, op(ai, 0), pcs);
+    result: Value_Id;
+    bt_v, bt_k := ae_find_single_bit_change(op(ai, 1));
+    if bt_k == AE_BT_CONSTANT || bt_k == AE_BT_NOT_CONSTANT {
+        c := ifx op(i, 0) == ai then op(i, 1) else op(i, 0);
+        x := ap_zext_value(const_ap(c));
+        imm: u64 = 0;
+        while (x & 1) == 0 { x >>= 1; imm += 1; }
+        result = ae_pcs_intrinsic(*b, name_c, vtype(ai), .[addr, const_int(ir.t_i8, imm)], pcs);
+    } else {
+        si := bt_v;
+        shift_bits := type_bits(vtype(si));
+        bit_pos := ae_pcs_binop(*b, .AND, si, const_int(vtype(si), cast(u64) shift_bits - 1), pcs);
+        result = ae_pcs_intrinsic(*b, name_i, vtype(ai), .[addr, bit_pos], pcs);
+        rt := vtype(ai);
+        result = ae_pcs_cast(*b, ifx type_bits(vtype(result)) < type_bits(rt) then Opcode.ZEXT else .TRUNC, result, rt, pcs);
+        // keep the bit in place unless every user of the AND only compares it with zero
+        u := ir.v_first_use[i];
+        while u != NONE {
+            usr := ir.u_user[u];
+            u = ir.u_next[u];
+            if ae_is_inst_op(usr, .ICMP) && (inst_pred(usr) == ICMP_EQ || inst_pred(usr) == ICMP_NE) {
+                c0 := op(usr, 0); c1 := op(usr, 1);
+                c0i := vkind(c0) == .C_INT; c1i := vkind(c1) == .C_INT;
+                if c0i || c1i {
+                    if ap_is_zero(const_ap(ifx c0i then c0 else c1)) continue;
+                }
+            }
+            result = ae_pcs_binop(*b, .SHL, result, bit_pos, pcs);
+            break;
+        }
+    }
+    replace_all_uses_with(i, result);
+    erase_inst_with_metadata(i);
+    erase_inst_with_metadata(ai);
+}
+
+// matchSignedNewValueCC(I): I's (only) user is icmp slt X, 0 or icmp sgt X, -1
+ae_match_signed_new_value_cc :: (i: Value_Id) -> u8 {
+    u := ir.u_user[ir.v_first_use[i]];
+    if !ae_is_inst_op(u, .ICMP) return X86_COND_INVALID;
+    if inst_pred(u) == ICMP_SLT && ae_is_zero_int(op(u, 1)) return X86_COND_S;
+    if inst_pred(u) == ICMP_SGT && ae_is_all_ones_int(op(u, 1)) return X86_COND_NS;
+    return X86_COND_INVALID;
+}
+// m_c_ICmp(Pred, m_Specific(X), m_Value()) on I: the predicate as seen with X first, or 0
+ae_c_icmp_with :: (i: Value_Id, x: Value_Id) -> u8 {
+    if !ae_is_inst_op(i, .ICMP) return 0;
+    if op(i, 0) == x return inst_pred(i);
+    if op(i, 1) == x return icmp_swapped(inst_pred(i));
+    return 0;
+}
+ae_c_binop_with :: (i: Value_Id, opc: Opcode, x: Value_Id) -> bool {
+    return ae_is_inst_op(i, opc) && (op(i, 0) == x || op(i, 1) == x);
+}
+// the icmp P X, 0 / icmp sgt X, -1 forms of matchOrCC / matchAndCC on I's user
+ae_match_zero_cmp_cc :: (i: Value_Id) -> u8 {
+    u := ir.u_user[ir.v_first_use[i]];
+    if ae_is_inst_op(u, .ICMP) && ae_is_zero_int(op(u, 1)) {
+        p := inst_pred(u);
+        if p == ICMP_EQ return X86_COND_E;
+        if p == ICMP_NE return X86_COND_NE;
+        if p == ICMP_SLT return X86_COND_S;
+    }
+    if ae_is_inst_op(u, .ICMP) && inst_pred(u) == ICMP_SGT && ae_is_all_ones_int(op(u, 1)) return X86_COND_NS;
+    return X86_COND_INVALID;
+}
+
+// getCmpArithCC
+ae_get_cmp_arith_cc :: (ai: Value_Id) -> u8 {
+    if !has_one_use(ai) return X86_COND_INVALID;
+    i := ir.u_user[ir.v_first_use[ai]];
+    if !is_inst(i) return X86_COND_INVALID;
     v := op(ai, 1);
-    u := ir.u_user[ir.v_first_use[ai]];
-    if !has_one_use(ai) || !is_inst(u) || inst_op(u) != .AND || ae_primitive_bits(vtype(ai)) == 8 || inst_block(ai) != inst_block(u) return false;
-    other := ifx op(u, 0) == ai then op(u, 1) else op(u, 0);
-    if other == ai return false;
-    if vkind(v) != .C_INT return is_inst(v);
-    c1 := const_ap(v);
-    bits := ap_zext_value(c1);
-    nbits := ap_zext_value(ap_not(c1));
-    is_pow2 :: (x: u64) -> bool { return x != 0 && (x & (x - 1)) == 0; }
-    if !is_pow2(bits) && !is_pow2(nbits) return false;   // UndefBit
-    if vkind(other) != .C_INT return false;
-    c2 := const_ap(other);
-    if !is_pow2(ap_zext_value(c2)) return false;
-    if inst(ai).ord2 == RMW_AND return ap_eq(ap_not(c1), c2);
-    return v == other;
+    if inst(ai).ord2 == {
+        case RMW_ADD;
+            // m_c_ICmp(Pred, m_Neg(m_Specific(Op)), m_Value())
+            if ae_is_inst_op(i, .ICMP) {
+                for k: 0..1 {
+                    n := op(i, cast(u32) k);
+                    if ae_is_inst_op(n, .SUB) && ae_is_zero_int(op(n, 0)) && op(n, 1) == v {
+                        p := ifx k == 0 then inst_pred(i) else icmp_swapped(inst_pred(i));
+                        if p == ICMP_EQ return X86_COND_E;
+                        if p == ICMP_NE return X86_COND_NE;
+                        break;
+                    }
+                }
+            }
+            if ae_c_binop_with(i, .ADD, v) && has_one_use(i) return ae_match_signed_new_value_cc(i);
+            return X86_COND_INVALID;
+        case RMW_SUB;
+            p := ae_c_icmp_with(i, v);
+            if p == ICMP_EQ return X86_COND_E;
+            if p == ICMP_NE return X86_COND_NE;
+            if ae_is_inst_op(i, .SUB) && op(i, 1) == v && has_one_use(i) return ae_match_signed_new_value_cc(i);
+            return X86_COND_INVALID;
+        case RMW_OR;
+            if !(ae_c_binop_with(i, .OR, v) && has_one_use(i)) return X86_COND_INVALID;
+            return ae_match_zero_cmp_cc(i);
+        case RMW_AND;
+            if ae_c_binop_with(i, .AND, v) && has_one_use(i) return ae_match_zero_cmp_cc(i);
+            if vkind(v) != .C_INT return X86_COND_INVALID;
+            c := const_ap(v);
+            negc := ap_neg(c);
+            if !ap_is_power_of_2(negc) return X86_COND_INVALID;
+            if !ae_is_inst_op(i, .ICMP) return X86_COND_INVALID;
+            p: u8; kv: Value_Id;
+            if op(i, 0) == ai { p = inst_pred(i); kv = op(i, 1); }
+            else if op(i, 1) == ai { p = icmp_swapped(inst_pred(i)); kv = op(i, 0); }
+            else return X86_COND_INVALID;
+            if vkind(kv) != .C_INT return X86_COND_INVALID;
+            k := const_ap(kv);
+            if p == ICMP_ULT && ap_eq(k, negc) return X86_COND_E;
+            if p == ICMP_UGT && ap_eq(k, ap_not(c)) return X86_COND_NE;
+            return X86_COND_INVALID;
+        case RMW_XOR;
+            p := ae_c_icmp_with(i, v);
+            if p == ICMP_EQ return X86_COND_E;
+            if p == ICMP_NE return X86_COND_NE;
+            if ae_c_binop_with(i, .XOR, v) && has_one_use(i) return ae_match_signed_new_value_cc(i);
+            return X86_COND_INVALID;
+    }
+    return X86_COND_INVALID;
+}
+
+// emitCmpArithAtomicRMWIntrinsic
+ae_emit_cmp_arith_rmw_intrinsic :: (ai: Value_Id) {
+    pcs := get_metadata(ai, MDK_PCSECTIONS);
+    b := ae_builder(ai);
+    temp_i: Value_Id = NONE;
+    ici := ir.u_user[ir.v_first_use[ai]];
+    if !ae_is_inst_op(ici, .ICMP) {
+        temp_i = ici;
+        ici = ir.u_user[ir.v_first_use[temp_i]];
+    }
+    cc := ae_get_cmp_arith_cc(ai);
+    name: string;
+    if inst(ai).ord2 == {
+        case RMW_ADD; name = "llvm.x86.atomic.add.cc";
+        case RMW_SUB; name = "llvm.x86.atomic.sub.cc";
+        case RMW_OR;  name = "llvm.x86.atomic.or.cc";
+        case RMW_AND; name = "llvm.x86.atomic.and.cc";
+        case RMW_XOR; name = "llvm.x86.atomic.xor.cc";
+    }
+    addr := ae_addr_unqual(*b, op(ai, 0), pcs);
+    call := ae_pcs_intrinsic(*b, name, vtype(ai), .[addr, op(ai, 1), const_int(ir.t_i32, cc)], pcs);
+    result := ae_pcs_cast(*b, .TRUNC, call, ir.t_i1, pcs);
+    replace_all_uses_with(ici, result);
+    erase_inst_with_metadata(ici);
+    if temp_i != NONE erase_inst_with_metadata(temp_i);
+    erase_inst_with_metadata(ai);
 }
 
 // buildAtomicRMWValue

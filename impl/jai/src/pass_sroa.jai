@@ -938,139 +938,8 @@ merge_two_vectors :: (b: *Irb, v0_in: Value_Id, v1_in: Value_Id, elt: Type_Id) -
     return irb_shuffle(b, v0, v1, mask);
 }
 
-// ---------------------------------------------------------------- Loads.cpp: isSafeToLoadUnconditionally (subset)
-
-// Value::getPointerAlignment
-sroa_pointer_alignment :: (v: Value_Id) -> u64 {
-    k := vkind(v);
-    if k == .GLOBAL_VAR {
-        g := glob(v);
-        if g.align == 0 {
-            t := g.value_type;
-            if type_is_sized(t) {
-                strong := g.has_init && g.linkage != .LINKONCE_ANY && g.linkage != .LINKONCE_ODR && g.linkage != .WEAK_ANY &&
-                          g.linkage != .WEAK_ODR && g.linkage != .COMMON && g.linkage != .EXTERN_WEAK && g.linkage != .AVAILABLE_EXTERNALLY;
-                if strong {
-                    // DataLayout::getPreferredAlign(GV)
-                    a := dl_pref_align(t);
-                    if a < 16 && dl_type_alloc_size(t) * 8 > 128 a = 16;
-                    return a;
-                }
-                return dl_abi_align(t);
-            }
-        }
-        return max(g.align, 1);
-    }
-    if k == .ARGUMENT {
-        f := arg_parent(v);
-        s := attr_list_param(glob(f).attrs, v - glob(f).arg_start);
-        a := attr_set_find(s, .Alignment);
-        if a return a.ival;
-        sr := attr_set_find(s, .StructRet);
-        if sr && sr.ty != NONE && type_is_sized(sr.ty) return dl_abi_align(sr.ty);
-        return 1;
-    }
-    if k == .INST {
-        o := inst_op(v);
-        if o == .ALLOCA return inst(v).align;
-        if is_call_base(v) {
-            a := attr_set_find(attr_list_ret(inst(v).attrs), .Alignment);
-            if a return a.ival;
-            f := call_called_function(v);
-            if f != NONE { a = attr_set_find(attr_list_ret(glob(f).attrs), .Alignment); if a return a.ival; }
-            return 1;
-        }
-        if o == .LOAD {
-            m := get_metadata(v, md_fixed("align"));
-            if m != NONE fatal("SROA: !align metadata is not supported yet");
-        }
-        return 1;
-    }
-    if k == .FUNCTION fatal("SROA: alignment of function pointers is not supported yet");
-    if k == .C_EXPR && cexpr(v).op == .INTTOPTR fatal("SROA: alignment of inttoptr constants is not supported yet");
-    return 1;
-}
-
-// Value::getPointerDereferenceableBytes
-sroa_pointer_dereferenceable_bytes :: (v: Value_Id) -> (bytes: u64, can_be_null: bool) {
-    k := vkind(v);
-    if k == .ARGUMENT {
-        f := arg_parent(v);
-        s := attr_list_param(glob(f).attrs, v - glob(f).arg_start);
-        a := attr_set_find(s, .Dereferenceable);
-        if a return a.ival, false;
-        for kind: Attr_Kind.[.ByVal, .ByRef, .InAlloca, .Preallocated] {
-            x := attr_set_find(s, kind);
-            if x && x.ty != NONE && type_is_sized(x.ty) { n := dl_type_store_size(x.ty); if n return n, false; }
-        }
-        a = attr_set_find(s, .DereferenceableOrNull);
-        if a return a.ival, true;
-        return 0, true;
-    }
-    if k == .INST {
-        o := inst_op(v);
-        if is_call_base(v) {
-            fatal("SROA: dereferenceability of call results is not supported yet");
-        }
-        if o == .LOAD || o == .INTTOPTR {
-            if get_metadata(v, md_fixed("dereferenceable")) != NONE || get_metadata(v, md_fixed("dereferenceable_or_null")) != NONE
-                fatal("SROA: !dereferenceable metadata is not supported yet");
-            return 0, true;
-        }
-        if o == .ALLOCA {
-            ok, sz := sroa_alloca_allocation_size(v);
-            if ok return sz, false;
-        }
-        return 0, false;
-    }
-    if k == .GLOBAL_VAR {
-        g := glob(v);
-        if type_is_sized(g.value_type) && g.linkage != .EXTERN_WEAK return dl_type_store_size(g.value_type), false;
-    }
-    return 0, false;
-}
-
-// isDereferenceableAndAlignedPointer
-deref_and_aligned :: (v: Value_Id, align: u64, size: u64, ctx: Value_Id, visited: *[..] Value_Id, depth: s64) -> bool {
-    if depth == 0 return false;
-    for visited.* if it == v return false;
-    array_add(visited, v);
-    o := sv_opcode(v);
-    if o == .GEP {
-        base := op(v, 0);
-        w := dl_index_type_size_bits(vtype(v));
-        off: u64 = 0;
-        if !sv_gep_accumulate_of(v, *off, w) return false;
-        if (off >> (w - 1)) & 1 return false;   // negative
-        if off % align != 0 return false;
-        return deref_and_aligned(base, align, off + size, ctx, visited, depth - 1);
-    }
-    if o == .BITCAST && is_ptr_type(vtype(op(v, 0))) return deref_and_aligned(op(v, 0), align, size, ctx, visited, depth - 1);
-    if o == .SELECT && vkind(v) == .INST
-        return deref_and_aligned(op(v, 1), align, size, ctx, visited, depth - 1) && deref_and_aligned(op(v, 2), align, size, ctx, visited, depth - 1);
-    bytes, can_be_null := sroa_pointer_dereferenceable_bytes(v);
-    known := size <= bytes;
-    if known && can_be_null {
-        fatal("SROA: isKnownNonZero for dereferenceable_or_null pointers is not supported yet");
-    }
-    if known && is_inst(v) && inst_op(v) != .ALLOCA {
-        fatal("SROA: dereferenceability context checks (isValidAssumeForContext) are not supported yet");
-    }
-    if known return sroa_pointer_alignment(v) >= align;
-    if is_inst(v) && is_call_base(v) {
-        if sv_call_returned_arg(v) != NONE fatal("SROA: dereferenceability through returned arguments is not supported yet");
-        fatal("SROA: getObjectSize of calls is not supported yet");
-    }
-    if o == .ADDRSPACECAST return deref_and_aligned(op(v, 0), align, size, ctx, visited, depth - 1);
-    // isDereferenceableAndAlignedPointerViaAssumption: needs assume operand bundles
-    if ctx != NONE && fn_has_assume_bundles(block_fn(inst(ctx).parent)) fatal("SROA: dereferenceability from assumes is not supported yet");
-    return false;
-}
-
-fn_has_assume_bundles :: (f: Value_Id) -> bool {
-    for b: fn_blocks(f) for i: block_insts(b) if call_intrinsic(i) == "llvm.assume" && call_num_bundles(i) > 0 return true;
-    return false;
-}
+// ---------------------------------------------------------------- Loads.cpp: isSafeToLoadUnconditionally is
+// ld_is_safe_to_load_unconditionally (loads.jai); AreEquivalentAddressValues stays here for the SLP vectorizer
 
 // AreEquivalentAddressValues
 equivalent_address_values :: (a: Value_Id, b: Value_Id) -> bool {
@@ -1090,38 +959,6 @@ inst_identical :: (a: Value_Id, b: Value_Id) -> bool {
     if ra.flags != rb.flags || ra.ty2 != rb.ty2 || ra.align != rb.align || ra.ord1 != rb.ord1 || ra.sync != rb.sync return false;
     if inst_op(a) == .PHI { if n > 0 for k: 0..n-1 if phi_block(a, k) != phi_block(b, k) return false; }
     return true;
-}
-
-// isSafeToLoadUnconditionally(V, Alignment, Size, DL, ScanFrom)
-is_safe_to_load_unconditionally :: (v_in: Value_Id, align: u64, size: u64, scan_from: Value_Id) -> bool {
-    visited: [..] Value_Id; visited.allocator = temp;
-    if deref_and_aligned(v_in, align, size, scan_from, *visited, 16) {
-        // suppressSpeculativeLoadForSanitizers
-        if scan_from == NONE return true;
-        fa := attr_list_fn(glob(block_fn(inst(scan_from).parent)).attrs);
-        if !(attr_set_has(fa, .SanitizeThread) || attr_set_has(fa, .SanitizeAddress) || attr_set_has(fa, .SanitizeHWAddress)) return true;
-    }
-    if scan_from == NONE return false;
-    v := strip_pointer_casts(v_in);
-    x := inst(scan_from).prev;
-    while x != NONE {
-        cur := x;
-        x = inst(x).prev;
-        o := inst_op(cur);
-        if o == .CALL && may_write_to_memory(cur) && !is_lifetime_start_or_end(cur) return false;
-        ptr: Value_Id; ty: Type_Id; al: u64;
-        if o == .LOAD {
-            if inst(cur).flags & F_VOLATILE continue;
-            ptr = op(cur, 0); ty = vtype(cur); al = inst(cur).align;
-        } else if o == .STORE {
-            if inst(cur).flags & F_VOLATILE continue;
-            ptr = op(cur, 1); ty = vtype(op(cur, 0)); al = inst(cur).align;
-        } else continue;
-        if al < align continue;
-        if ptr == v && size <= dl_type_store_size(ty) return true;
-        if equivalent_address_values(strip_pointer_casts(ptr), v) && size <= dl_type_store_size(ty) return true;
-    }
-    return false;
 }
 
 // ---------------------------------------------------------------- PHI / select speculation
@@ -1151,7 +988,7 @@ is_safe_phi_to_speculate :: (pn: Value_Id) -> bool {
         inval := op(pn, k);
         if ti == inval || may_have_side_effects(ti) return false;
         if num_successors(ti) == 1 continue;
-        if is_safe_to_load_unconditionally(inval, max_align, size, ti) continue;
+        if ld_is_safe_to_load_unconditionally(inval, max_align, ap_from_u64(dl_index_type_size_bits(vtype(pn)), size), ti) continue;
         return false;
     }
     return true;
@@ -1313,7 +1150,7 @@ Sroa_Mem_Op :: struct { i: Value_Id; is_store: bool; spec: u8; }
 safe_load_of_select_spec :: (li: Value_Id, si: Value_Id, preserve_cfg: bool) -> u8 {
     spec: u8 = 0;
     for v: Value_Id.[op(si, 1), op(si, 2)] {
-        if is_safe_to_load_unconditionally(v, inst(li).align, dl_type_store_size(vtype(li)), li) {
+        if ld_is_safe_to_load_unconditionally_ty(v, vtype(li), inst(li).align, li) {
             spec |= ifx v == op(si, 1) then cast(u8) SPEC_TRUE else SPEC_FALSE;
         } else if preserve_cfg return spec;
     }

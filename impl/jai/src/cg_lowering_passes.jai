@@ -329,15 +329,3 @@ ae_is_idempotent :: (i: Value_Id) -> bool {
     return ic_rmw_is_idempotent(i);
 }
 
-// getCmpArithCC != COND_INVALID needs the result's only user to be an icmp (possibly through one and/trunc-like
-// instruction); being conservative: any atomicrmw with a single user that is an icmp, or whose single user has a
-// single icmp user, fails loudly.
-ae_cmp_arith_user :: (i: Value_Id) -> bool {
-    if !has_one_use(i) return false;
-    u := ir.u_user[ir.v_first_use[i]];
-    if !is_inst(u) return false;
-    if inst_op(u) == .ICMP return true;
-    if !has_one_use(u) return false;
-    u2 := ir.u_user[ir.v_first_use[u]];
-    return is_inst(u2) && inst_op(u2) == .ICMP;
-}
