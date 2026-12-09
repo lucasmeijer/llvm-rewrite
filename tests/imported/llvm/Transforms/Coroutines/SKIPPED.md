@@ -1,13 +1,12 @@
 # Skipped while importing llvm/test/Transforms/Coroutines (llvmorg-23.1.5)
 
-155 of 168 files imported. Regenerate with `./harness/run import-llvm Transforms/Coroutines`.
+156 of 168 files imported. Regenerate with `./harness/run import-llvm 'Transforms/Coroutines'`.
 
 - `coro-alloca-outside-frame.ll` RUN `opt < %s -passes='cgscc(coro-split),simplifycfg,early-cse' -S -o %t.ll`: writes to a file
 - `coro-alloca-outside-frame.ll` RUN `FileCheck --input-file=%t.ll %s`: not an opt invocation
 - `coro-async-notail-wasm.ll`: REQUIRES webassembly-registered-target
 - `coro-catchswitch.ll`: target triple i686-pc-windows-msvc
 - `coro-elide-stat.ll`: REQUIRES asserts
-- `coro-pgo-setbranchweights.ll`: uses split-file
 - `coro-split-dbg-labels.ll`: REQUIRES object-emission
 - `coro-split-musttail-ppc64le.ll` RUN `opt < %s -passes='cgscc(coro-split),simplifycfg,early-cse' -S -mtriple=powerpc64le-unknown-linux-gnu -mcpu=pwr9 | FileCheck %s`: non-x86_64 target powerpc64le-unknown-linux-gnu
 - `coro-split-musttail-ppc64le.ll` RUN `opt < %s -passes='cgscc(coro-split),simplifycfg,early-cse' -S -mtriple=powerpc64le-unknown-linux-gnu -mcpu=pwr10 --code-model=medium | FileCheck %s`: non-x86_64 target powerpc64le-unknown-linux-gnu

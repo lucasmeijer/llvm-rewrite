@@ -1,6 +1,9 @@
 ; @origin: llvm/test/Transforms/PGOProfile/branch1.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen
 ; @opt: -mtriple=x86_64-apple-darwin -passes=pgo-instr-gen
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/branch1.profdata
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/branch1_large_count.profdata
+; @analysis: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/branch1.profdata -pass-remarks=pgo-instrumentation -pgo-emit-branch-prob
 ; RUN: opt < %s -passes=pgo-instr-gen -S | FileCheck %s --check-prefix=GEN --check-prefix=GEN-COMDAT
 ; RUN: opt < %s -mtriple=x86_64-apple-darwin -passes=pgo-instr-gen -S | FileCheck %s --check-prefix=GEN --check-prefix=GEN-DARWIN-LINKONCE
 

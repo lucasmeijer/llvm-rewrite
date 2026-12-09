@@ -1,5 +1,6 @@
 ; @origin: llvm/test/Transforms/PGOProfile/callbr.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/callbr.profdata
 ; RUN: opt -passes=pgo-instr-gen -S 2>&1 < %s | FileCheck %s
 ;
 ; RUN: llvm-profdata merge %S/Inputs/callbr.proftext -o %t.profdata

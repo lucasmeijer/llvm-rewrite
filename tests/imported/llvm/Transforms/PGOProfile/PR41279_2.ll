@@ -1,5 +1,6 @@
 ; @origin: llvm/test/Transforms/PGOProfile/PR41279_2.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/PR41279_2.profdata
 ; Test that instrumentaiton works fine for the case of catchswitch stmts.
 ; RUN: opt < %s -passes=pgo-instr-gen -S | FileCheck %s --check-prefix=GEN
 ; RUN: llvm-profdata merge %S/Inputs/PR41279_2.proftext -o %t.profdata

@@ -1,6 +1,7 @@
 ; @origin: llvm/test/Transforms/PGOProfile/select1.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen -pgo-instr-select=true
 ; @opt: -passes=pgo-instr-gen -pgo-instr-select=false
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/select1.profdata -pgo-instr-select=true
 ; RUN: opt < %s -passes=pgo-instr-gen -pgo-instr-select=true -S | FileCheck %s --check-prefix=GEN
 ; RUN: opt < %s -passes=pgo-instr-gen -pgo-instr-select=false -S | FileCheck %s --check-prefix=NOSELECT
 ; RUN: llvm-profdata merge %S/Inputs/select1.proftext -o %t.profdata

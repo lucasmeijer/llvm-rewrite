@@ -1,6 +1,8 @@
 ; @origin: llvm/test/Transforms/PGOProfile/branch2.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen -pgo-instrument-entry=false
+; @opt: -passes=pgo-instr-use -pgo-instrument-entry=false -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/branch2.profdata
 ; @opt: -passes=pgo-instr-gen -pgo-instrument-entry=true
+; @opt: -passes=pgo-instr-use -pgo-instrument-entry=true -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/branch2_entry.profdata
 ; RUN: opt < %s -passes=pgo-instr-gen -pgo-instrument-entry=false -S | FileCheck %s --check-prefixes=GEN,NOTENTRY
 ; RUN: llvm-profdata merge %S/Inputs/branch2.proftext -o %t.profdata
 ; RUN: opt < %s -passes=pgo-instr-use -pgo-instrument-entry=false -pgo-test-profile-file=%t.profdata -S | FileCheck %s --check-prefix=USE

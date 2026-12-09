@@ -1,6 +1,7 @@
 ; @origin: llvm/test/Transforms/PGOProfile/instr_entry_bb.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen -pgo-instrument-entry
 ; @opt: -passes=pgo-instr-gen,instrprof -pgo-instrument-entry -atomic-first-counter
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/branch2.profdata -pgo-instrument-entry
 ; RUN: opt < %s -passes=pgo-instr-gen -pgo-instrument-entry -S | FileCheck %s --check-prefix=GEN
 ; RUN: opt < %s -passes=pgo-instr-gen,instrprof -pgo-instrument-entry -atomic-first-counter -S | FileCheck %s --check-prefix=GENA
 

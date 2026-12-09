@@ -1,6 +1,7 @@
 ; @origin: llvm/test/Transforms/PGOProfile/coverage.ll (llvmorg-23.1.5)
 ; @opt: -passes=pgo-instr-gen -pgo-function-entry-coverage
 ; @opt: -passes=pgo-instr-gen -pgo-block-coverage
+; @opt: -passes=pgo-instr-use -pgo-test-profile-file=tests/imported/llvm/Transforms/PGOProfile/Inputs/coverage.profdata
 ; RUN: opt < %s -passes=pgo-instr-gen -pgo-function-entry-coverage -S | FileCheck %s --implicit-check-not="instrprof.cover" --check-prefixes=CHECK,GEN,ENTRY
 ; RUN: opt < %s -passes=pgo-instr-gen -pgo-block-coverage -S | FileCheck %s --implicit-check-not="instrprof.cover" --check-prefixes=CHECK,GEN,BLOCK
 
