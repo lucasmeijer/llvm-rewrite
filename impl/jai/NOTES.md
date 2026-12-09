@@ -290,6 +290,10 @@ What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mism
 - TTI getInstructionCost of a ConstantExpr (SimplifyCFG speculation of a phi's constant) went through the
   instruction path and read the instruction table (fixed on main by fb951ce3: the opcode / source type come from
   ir.cexpr; test speculate-phi-constant-expr-cost.ll).
+- The ShouldRunExtraSimpleLoopUnswitch marker (IndVarSimplify) is stateless: only the ExtraLoopPassManager's
+  abandon drops it, and that only through the enclosing manager's `AM.invalidate(L, PA)`, which a skipped loop
+  (revisitCurrentLoop after a nontrivial unswitch) doesn't get: on the revisit the extra unswitch runs again
+  (loop_pm.jai; test tests/fuzz/extra-unswitch-marker-survives-revisit.ll).
 - LoopVectorize's willGenerateVectors checks `getContainedTypes(WideTy)`: a widened `{iN, i1}` call result is
   costed per element (it failed loudly in getValueType of the struct).
 

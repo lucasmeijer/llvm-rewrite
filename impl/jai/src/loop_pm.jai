@@ -98,7 +98,10 @@ Lpm_Updater :: struct {
     skip_current: bool;
     loop_nest_changed: bool;   // markLoopNestChanged (LoopInterchange)
 }
-lpm_mark_loop_as_deleted :: (u: *Lpm_Updater, l: Loop_Id) { if l == u.current u.skip_current = true; }
+lpm_mark_loop_as_deleted :: (u: *Lpm_Updater, l: Loop_Id) {
+    if l == u.current u.skip_current = true;
+    table_remove(*extra_unswitch_marker, l);   // LAM.clear(L): the deleted loop's analyses go
+}
 lpm_add_child_loops :: (u: *Lpm_Updater, li: *Loop_Info, children: [] Loop_Id) {
     lwl_insert(u.worklist, u.current);
     append_loops_to_worklist(li, children, u.worklist);
@@ -222,10 +225,12 @@ run_loop_pass_inner :: (idx: s32, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Up
         case .GAP_LOOP; return gap_run_loop(node, l, lar);   // registry_gaps.jai
         case .EXTRA_LOOP_UNSWITCH;
             // ExtraLoopPassManager<ShouldRunExtraSimpleLoopUnswitch>::run: the inner passes only when IndVarSimplify
-            // left the marker analysis cached for L; the marker is abandoned either way
+            // left the marker analysis cached for L; the marker is abandoned either way, but the abandon only takes
+            // effect through the enclosing manager's AM.invalidate(L, PA), which a skipped loop (revisitCurrentLoop
+            // after a nontrivial unswitch, deletion) doesn't get
             pa := PRESERVE_ALL;
             if table_contains(*extra_unswitch_marker, l) pa = run_loop_pm(idx, l, lar, u);
-            table_remove(*extra_unswitch_marker, l);
+            if !u.skip_current table_remove(*extra_unswitch_marker, l);
             return pa;
         case .LOOP_INTERCHANGE; return loop_interchange_run(node, l, lar, u);
         case .LOOP_ROTATE; return loop_rotate_run(node, l, lar, u);
@@ -260,8 +265,10 @@ run_loop_pass_inner :: (idx: s32, l: Loop_Id, lar: *Loop_Std_Results, u: *Lpm_Up
     return PRESERVE_NONE;
 }
 
-// ShouldRunExtraSimpleLoopUnswitch: the loops for which IndVarSimplify requested the marker (a loop analysis that
-// lives until the ExtraLoopPassManager right after it abandons it)
+// ShouldRunExtraSimpleLoopUnswitch: the loops for which IndVarSimplify requested the marker. It is a stateless
+// loop analysis (ShouldRunExtraPasses::Result::invalidate = !preservedWhenStateless = abandoned), so other passes'
+// invalidation never drops it: only the ExtraLoopPassManager's abandon (when its loop isn't skipped) or the loop's
+// deletion (LAM.clear(L)) does.
 extra_unswitch_marker: Table(Loop_Id, bool);
 
 // FunctionToLoopPassAdaptor::run. The loop pipeline (the adaptor's children) runs as one LoopPassManager.
