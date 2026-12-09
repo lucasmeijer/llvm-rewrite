@@ -108,11 +108,11 @@ sgb_cmp :: (pred: u8, l: Value_Id, r: Value_Id, name: string = "") -> Value_Id {
     if is_fp_predicate(pred) return sgb_insert(create_fcmp(pred, l, r), name);
     return sgb_insert(create_icmp(pred, l, r), name);
 }
-// CreateSelectWithUnknownProfile(C, True, False, "slp-vectorizer")
+// CreateSelectWithUnknownProfile(C, True, False, DEBUG_TYPE = "SLP")
 sgb_select_unknown_profile :: (c: Value_Id, t: Value_Id, f: Value_Id, name: string = "") -> Value_Id {
     if is_const(c) && is_const(t) && is_const(f) { x := cf_select(c, t, f); if x != NONE return x; }
     i := sgb_insert(create_select(c, t, f), name);
-    set_explicitly_unknown_branch_weights_if_profiled(i, "slp-vectorizer");
+    set_explicitly_unknown_branch_weights_if_profiled(i, "SLP");   // DEBUG_TYPE
     return i;
 }
 // CreateFreeze: never folded

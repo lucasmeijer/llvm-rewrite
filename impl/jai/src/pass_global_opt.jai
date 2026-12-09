@@ -1062,6 +1062,10 @@ go_remove_preallocated :: (f: Value_Id) {
             setup = op(cb, bb);
             // CallBase::Create(CB, OpBundles, CB->getIterator()): the copy is created with CB's name
             new_cb = ic_call_remove_bundle_at(cb, cast(u32) k);
+            // Call/InvokeInst::Create(CB, Bundles) copies only the debug location: no !prof etc.
+            all: [..] Kind_Md; all.allocator = temp;
+            get_all_metadata(new_cb, *all);
+            for all if it.kind != 0 set_metadata(new_cb, it.kind, NONE);
             insert_at_position(new_cb, inst_block(cb), cb, false);
             if vname(cb).count set_name(new_cb, vname(cb));
             break;
