@@ -842,7 +842,9 @@ ic_fold_binop_with_recurrence :: (bo: Value_Id) -> Value_Id {
 // matchSimpleRecurrence(const BinaryOperator *I, PHINode *&P, Value *&Start, Value *&Step)
 match_simple_recurrence_bo :: (i: Value_Id) -> (bool, Value_Id, Value_Id, Value_Id) {
     p0 := op(i, 0); p1 := op(i, 1);
-    if is_phi(p0) { ok, bo, start, step := match_simple_recurrence(p0); if ok && bo == i return true, p0, start, step; }
+    // match(I, m_c_BinOp(m_Phi(P), m_Value())) binds P to operand 0 when that is a phi and doesn't backtrack when
+    // the recurrence check then fails, so operand 1 is only tried when operand 0 isn't a phi (found by scripts/fuzz)
+    if is_phi(p0) { ok, bo, start, step := match_simple_recurrence(p0); if ok && bo == i return true, p0, start, step; return false, NONE, NONE, NONE; }
     if is_phi(p1) { ok, bo, start, step := match_simple_recurrence(p1); if ok && bo == i return true, p1, start, step; }
     return false, NONE, NONE, NONE;
 }
