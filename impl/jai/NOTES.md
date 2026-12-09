@@ -302,8 +302,9 @@ What it found (2026-12-03, seeds 1-4000): llvm-stress inputs gave no silent mism
 - LoopVectorize's willGenerateVectors checks `getContainedTypes(WideTy)`: a widened `{iN, i1}` call result is
   costed per element (it failed loudly in getValueType of the struct).
 
-2026-12-09 (seeds 20000-74000, gens c/c2/c3/lto2/lto3/stress, ~16000 inputs): the rate dropped to ~1 silent
-mismatch per 2000 inputs. Root causes fixed, each with a test:
+2026-12-09 (seeds 20000-109000, gens c/c2/c3/lto2/lto3/stress, ~26600 inputs, ~180000 comparisons): the rate
+dropped to ~1 silent mismatch per 2000 inputs, and the last ~9000 inputs (seeds 90000-109000, ~51000 comparisons)
+gave none. Root causes fixed, each with a test:
 - InstCombiner::addToWorklist is Worklist.push (immediate, LIFO), not the deferred Worklist.add: 16 call sites used
   `wl_add`; it decided the order of sinking after a dead edge (add-to-worklist-is-push-sink-order.ll).
 - matchSimpleRecurrence(BinaryOperator) is `m_c_BinOp(m_Phi(P), m_Value())`: P binds to operand 0 if that is a phi,
@@ -314,6 +315,12 @@ mismatch per 2000 inputs. Root causes fixed, each with a test:
 - splitBasicBlockBefore takes the records in front of the split point into the new block (SplitEdge on a
   single-predecessor successor; last-iteration loop peeling).
 - PartialInliner normalizeReturnBlock splits at getFirstNonPHIIt (head bit).
+- `m_c_Mul(m_OneUse(m_SExt(m_Value(X))), m_Value(Y))` binds the first operand order that matches the pattern and
+  doesn't retry the other when a later check (X is i1) fails; most `for side: 0..1` ports already `break` there,
+  this one didn't (worth keeping in mind when porting any m_c_* match followed by extra conditions).
+- The predicate SCEV is asked to prove keeps samesign when it comes from an instruction (eliminateIVComparison,
+  makeIVComparisonInvariant, createReplacement): getMatching then pairs `samesign ule` with a signed condition
+  (scev_implied.jai `pss`).
 - loop-vectorize: VPTransformState::get of lane > 0 of a non-vector value is now a loud failure: LLVM 23.1.5 makes
   invalid IR there (replicated extractvalue of a widened `{iN, i1}` result) and recovers only through UB
   (knowledge/llvm/vectorizers.md).
