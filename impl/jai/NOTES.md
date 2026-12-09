@@ -3762,3 +3762,23 @@ block: ic_core, reassociate, jump-threading, salvage_debug, assignment_tracking,
 a location), then SplitEdge variants (jump-threading / loop-deletion via splitBlockBefore, unswitch with MemorySSA,
 landing-pad predecessors). To look for new loud sites in real code, repeat the test-suite experiment above with more
 flag sets (e.g. `-O3 -march=native`, `-fsanitize=address`, C++20 coroutines) rather than grepping.
+
+## llvm-test-suite sweeps (scripts/fuzz/testsuite.py; /root/jai_testsuite, 2026-12)
+
+Input set and commands: docs/testing.md "Real programs". Run with the optimized build copied to /tmp (x64 is 5-8x
+slower; whole programs like 7zip/Bullet/tramp3d under lto<O2> need it). First sweep (origin/main 9e3dc556, ~32000
+comparisons over 2084 programs: O2 per TU 3838/3844 identical; O3, thinlto-pre-link, O2 on -g and O0-g TUs, O2 on
+linked programs, lto<O2>, instcombine/gvn/inline on mid-pipeline, loop-vectorize/slp on pre-vectorizer IR) found 32
+silent mismatches, 3 bad-IR outputs and 22 loud failures, from these root causes (all fixed, each with a test):
+- ConstantFoldInstruction/ConstantFoldInstOperands without a TLI (PruningFunctionCloner, SimplifyCFG's
+  switch-to-lookup constantFold, CallAnalyzer::simplifyInstruction, SCCP's generic visit) must not fold library
+  calls; cfo_call folds them unless `cfo_no_tli` is set: use cfo_instruction_no_tli / cfo_inst_operands_no_tli
+  wherever LLVM passes no TLI. This was most of the O2/O3 name-suffix and lookup-table mismatches.
+- landingpad_add_clause must keep `nidx` (the clause-kind run length) in step: inst_clone copies nidx kinds.
+- ~GlobalValue removes dead constant users; erase_global does that now, so constant expressions referenced only
+  from debug records die with the global (else `ptr <badref>`).
+- Value::replaceUsesOutsideBlock includes debug records (replace_uses_outside_block in pass_loop_idiom.jai does it
+  right; InstCombine's replacedSelectWithOperand had its own loop).
+- getPrimitiveSizeInBits is 0 for pointer vectors (ArgumentPromotion/Attributor min-legal-vector-width).
+- Loud, now ported: more than 16 inlined landing pads (order-independent), SplitLandingPadPredecessors with a DTU.
+No timing outliers (our CPU > 5x LLVM's and > 2 s) with the optimized build.
