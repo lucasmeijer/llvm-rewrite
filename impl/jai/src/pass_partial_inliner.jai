@@ -443,7 +443,9 @@ pi_normalize_return_block :: (c: *Pi_Cloner) {
     if first_phi != NONE && inst_op(first_phi) != .PHI first_phi = NONE;
     num_preds_from_entries := c.oi.return_block_preds.count;
     if first_phi == NONE || nops(first_phi) <= cast(u32) num_preds_from_entries + 1 return;
-    c.oi.return_block = split_basic_block(pre_return, block_first_non_phi(pre_return), "");
+    // splitBasicBlock(getFirstNonPHIIt()): the iterator has the head bit, so the debug records in front of the first
+    // non-phi go to the new block with it (found by scripts/fuzz: we left them behind and lost them)
+    c.oi.return_block = split_basic_block(pre_return, block_first_non_phi(pre_return), "", head = true);
     i := block_first(pre_return);
     ins := block_first(c.oi.return_block);
     dead: [..] Value_Id; dead.allocator = temp;
