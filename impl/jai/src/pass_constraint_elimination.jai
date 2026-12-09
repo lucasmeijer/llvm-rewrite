@@ -4,7 +4,7 @@
 // FactOrCheck = `Ce_Fact` (the union is plain fields), ConstraintInfo = `Ce_Info` (unsigned and signed systems),
 // StackEntry = `Ce_Stack_Entry`, ConstraintTy = `Ce_Constraint`, Decomposition = `Ce_Decomp`. CmpPredicate is a
 // predicate plus its samesign bit (`Ce_Pred`). The reproducer (-constraint-elimination-dump-reproducers) and
-// optimization remarks are not ported: the option fails loudly.
+// optimization remarks are not ported: the option fails loudly when the pass runs with remarks enabled.
 
 CE_BAD_PRED :: cast(u8) 42;   // CmpInst::BAD_ICMP_PREDICATE
 
@@ -52,6 +52,7 @@ Ce_Decomp :: struct { offset: s64; vars: [..] Ce_Decomp_Entry; }
 
 ce_cl: struct {
     max_rows: s64 = 500;     // -constraint-elimination-max-rows
+    dump_reproducers := false;   // -constraint-elimination-dump-reproducers
 }
 
 constraint_elimination_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
@@ -63,7 +64,7 @@ constraint_elimination_parse_cl_opt :: (name: string, value: string, has_value: 
         return true;
     }
     if name == "constraint-elimination-dump-reproducers" {
-        if !has_value || value == "true" || value == "1" fatal("opt: -constraint-elimination-dump-reproducers is not supported yet");
+        ce_cl.dump_reproducers = !has_value || value == "true" || value == "1";
         return true;
     }
     return false;
@@ -1279,6 +1280,10 @@ ce_eliminate_constraints :: (f: Value_Id, dt: *Dom_Tree, li: *Loop_Info) -> bool
 }
 
 constraint_elimination_run :: (f: Value_Id) -> Preserved {
+    // The reproducer module only shows in the "Reproducer" remark (generateReproducer builds it in a new Module and
+    // never touches F's): without the remark the option changes nothing.
+    if ce_cl.dump_reproducers && remarks_passed_enabled("constraint-elimination")
+        fatal("constraint-elimination: -constraint-elimination-dump-reproducers with remarks enabled is not supported yet (a second module printed into a remark)");
     dt := get_domtree(f);
     li := get_loop_info(f);
     get_scev(f);
