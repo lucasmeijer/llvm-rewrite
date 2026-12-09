@@ -24022,6 +24022,8 @@ tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::opt
 tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::roundtrip
 tests/pass/instcombine/inrange-gep-struct-indices.ll::opt
 tests/pass/instcombine/inrange-gep-struct-indices.ll::roundtrip
+tests/pass/instcombine/memset-load-offset-overflow.ll::opt
+tests/pass/instcombine/memset-load-offset-overflow.ll::roundtrip
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::opt
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::roundtrip
 tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::opt
@@ -24291,6 +24293,8 @@ tests/pass/slp-vectorizer/reinsert-removed-names.ll::opt
 tests/pass/slp-vectorizer/reinsert-removed-names.ll::roundtrip
 tests/pass/slp-vectorizer/store-distance-overflow.ll::opt
 tests/pass/slp-vectorizer/store-distance-overflow.ll::roundtrip
+tests/pass/thinlto-pre-link/template-value-param-deleted.ll::opt
+tests/pass/thinlto-pre-link/template-value-param-deleted.ll::roundtrip
 tests/pass/typepromotion/aarch64-bitcast.ll::opt
 tests/pass/typepromotion/aarch64-bitcast.ll::roundtrip
 tests/pass/typepromotion/aarch64-convert-utf.ll::opt
