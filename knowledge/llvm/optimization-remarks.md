@@ -1,8 +1,8 @@
 # Optimization remarks (`-pass-remarks*`, LLVM 23.1.5)
 
 Facts verified against `opt` 23.1.5 while porting the remarks in impl/jai (`opt_remarks.jai`); the tests are the
-`@analysis` lines with remark flags (imported with `harness/run import-llvm --remarks`) plus ad-hoc runs of LLVM's
-YAML-only remark tests in text mode.
+`@analysis` lines with remark flags (imported with `harness/run import-llvm --remarks`), the `@opt-files` lines that
+write YAML remark files, plus ad-hoc runs of LLVM's YAML-only remark tests.
 
 ## Text format and filters
 
@@ -21,6 +21,36 @@ YAML-only remark tests in text mode.
 - `-pass-remarks-hotness-threshold=N` drops remarks whose hotness (0 when unknown) is below N; `auto` takes the
   threshold from the ProfileSummaryInfo when one is cached. Verbose remarks (`setIsVerbose`) need a hotness.
 - `ore::setExtraArgs()` arguments (GVN's, LoopIdiom's FromBlock/ToBlock) are not printed in text form.
+
+## YAML remark files (`-pass-remarks-output=<file>`)
+
+Verified byte for byte with impl/jai's writer (`@opt-files` lines of GVN/opt-remarks.ll,
+LoopVectorize/memory-dep-remarks.ll, LoopTransformWarning/*, plus ad-hoc sweeps of whole test directories and the
+`-g` e2e corpus comparing the files).
+- **A remark streamer takes every remark**: `LLVMContext::diagnose` hands each `DiagnosticInfoOptimizationBase` to
+  the streamer *before* the `-pass-remarks*` filters, so the file gets passed/missed/analysis remarks of every
+  pass, and verbose remarks too (the verbose check is in the stderr filter). Only `-pass-remarks-filter` (a regex
+  on the pass name) and the hotness threshold (checked in `ORE::emit`, before diagnose) drop remarks.
+  `DiagnosticInfoMisExpect` warnings are not optimization remarks and never reach the file.
+- The streamer also makes `ORE::enabled()` and `allowExtraAnalysis()` true for every pass (extra analysis, LV's
+  loop tagging), **but not** the places that ask the DiagnosticHandler directly: the inliner passes an ORE to
+  `getInlineCost` only when `isMissedOptRemarkEnabled("inline")` (so the inline-cost remarks and the full cost
+  computation need the stderr flag), likewise the PartialInliner, OpenMPOpt's `isAnyRemarkEnabled`, WPD.
+- The file is created (empty) when opt starts, even if no remark is emitted. Format (`yaml::Output`, wrap column 70):
+  one document per remark, `--- !Passed|!Missed|!Analysis|!AnalysisFPCommute|!AnalysisAliasing|!Failure`, then
+  `Pass`, `Name`, optional `DebugLoc` (a flow mapping `{ File: f, Line: n, Column: c }`; when the column passes 70
+  before `Line`/`Column`, it wraps to a new line indented to the `{` plus two spaces), `Function` (name without the
+  `\1` escape), optional `Hotness`, `Args` (omitted when empty), `...`. Keys are padded to 16 columns (`Pass:` and
+  12 spaces; one space for longer keys). Each argument is `  - <Key>: <value>` with its own optional
+  `    DebugLoc:` (from `NV(Key, Instruction *)`'s DebugLoc, `NV(Key, Function *)`'s DISubprogram scope line with
+  column 0, `NV(Key, DebugLoc)`). Values are quoted by `yaml::needsQuotes`: single quotes for leading/trailing
+  spaces, numbers/bools/null, a leading indicator, any character outside `[A-Za-z0-9_^.,- \t]` (so `/` too);
+  double quotes with `\n`-style escapes for control characters. A value with more than one `\n` is a block scalar.
+- Every `<<` is its own argument: `R << "a" << NV("K", v) << "b"` gives three `Args`; adjacent C string literals are
+  one. A remark built from another (`OptimizationRemarkAnalysis(Pass, Prepend, Orig)`, LV's copy of the LAA report)
+  keeps the original's remark name, location and argument list.
+- GVN's `LoadClobbered` remarks of one non-local load come in MemDep's NonLocalDepInfo order, sorted by
+  `BasicBlock *`: their order in the file (the `ClobberedBy` locations differ) is the blocks' address order.
 
 ## `ore::NV` formatting (DiagnosticInfo.cpp Argument constructors)
 

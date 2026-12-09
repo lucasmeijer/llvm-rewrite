@@ -9368,6 +9368,7 @@ tests/imported/llvm/Transforms/GVN/null-aliases-nothing.ll::roundtrip
 tests/imported/llvm/Transforms/GVN/opaque-ptr.ll::opt
 tests/imported/llvm/Transforms/GVN/opaque-ptr.ll::roundtrip
 tests/imported/llvm/Transforms/GVN/opt-remarks.ll::analysis
+tests/imported/llvm/Transforms/GVN/opt-remarks.ll::opt
 tests/imported/llvm/Transforms/GVN/opt-remarks.ll::roundtrip
 tests/imported/llvm/Transforms/GVN/phi-translate-partial-alias.ll::opt
 tests/imported/llvm/Transforms/GVN/phi-translate-partial-alias.ll::roundtrip
@@ -16561,16 +16562,20 @@ tests/imported/llvm/Transforms/LoopStrengthReduce/rewrite-to-add-neg-1-expansion
 tests/imported/llvm/Transforms/LoopStrengthReduce/scev-after-loopinstsimplify.ll::opt
 tests/imported/llvm/Transforms/LoopStrengthReduce/scev-after-loopinstsimplify.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/distribution-remarks-missed.ll::analysis
+tests/imported/llvm/Transforms/LoopTransformWarning/distribution-remarks-missed.ll::opt
 tests/imported/llvm/Transforms/LoopTransformWarning/distribution-remarks-missed.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/enable_and_isvectorized.ll::analysis
 tests/imported/llvm/Transforms/LoopTransformWarning/enable_and_isvectorized.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/optnone.ll::analysis
 tests/imported/llvm/Transforms/LoopTransformWarning/optnone.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/unrollandjam-remarks-missed.ll::analysis
+tests/imported/llvm/Transforms/LoopTransformWarning/unrollandjam-remarks-missed.ll::opt
 tests/imported/llvm/Transforms/LoopTransformWarning/unrollandjam-remarks-missed.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/unrolling-remarks-missed.ll::analysis
+tests/imported/llvm/Transforms/LoopTransformWarning/unrolling-remarks-missed.ll::opt
 tests/imported/llvm/Transforms/LoopTransformWarning/unrolling-remarks-missed.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorization-remarks-missed.ll::analysis
+tests/imported/llvm/Transforms/LoopTransformWarning/vectorization-remarks-missed.ll::opt
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorization-remarks-missed.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorizer-loop-kind-unroll-warning.ll::analysis
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorizer-loop-kind-unroll-warning.ll::roundtrip
@@ -17395,6 +17400,7 @@ tests/imported/llvm/Transforms/LoopVectorize/memdep-fold-tail.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/memdep.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/memdep.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/memory-dep-remarks.ll::analysis
+tests/imported/llvm/Transforms/LoopVectorize/memory-dep-remarks.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/memory-dep-remarks.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/metadata-unroll.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/metadata-unroll.ll::roundtrip

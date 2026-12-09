@@ -1881,10 +1881,24 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   `inline-order` missed remarks turn on the cost analyzer's ORE = full inline cost in the priorities, as in LLVM),
   pgo-memop-opt, alloc-token, annotation auto-init.
 - Remarks never change our IR except where they change LLVM's: LV's extra analysis / loop tagging and
-  annotation2metadata (adds `!annotation` when `annotation-remarks` remarks are enabled). `-pass-remarks-output`
-  (YAML) is not ported (unknown option): the harness skips those RUN lines; `/tmp`-style ad-hoc runs of LLVM's
-  YAML-only tests in text mode (the RUN line minus the YAML flags, plus `-pass-remarks*='.*'`) all match except the
-  loud cases above.
+  annotation2metadata (adds `!annotation` when `annotation-remarks` remarks are enabled).
+- YAML remark files (`-pass-remarks-output`, `-pass-remarks-filter`, `-pass-remarks-format=yaml`; `=-` (stdout)
+  and bitstream fail loudly): `rem_yaml_emit` (opt_remarks.jai) writes LLVM's yaml::Output layout (knowledge/llvm/
+  optimization-remarks.md "YAML remark files"). A `Remark` keeps the argument list (`args`: key, value, location):
+  `rem_add` = `<< "text"`, `rem_nv` / `rem_nv_value` / `rem_nv_loc` = `<< ore::NV(...)`, `rem_set_extra_args`.
+  Only the passes in `REMARK_YAML_PASSES` build their remarks argument by argument (gvn, transform-warning,
+  loop-vectorize with LAA's report, instcombine, lower-expect); with the file requested, any other
+  pass of `REMARK_PASSES` in the pipeline fails loudly. To port one: split every `<<` into its own call (keys
+  from LLVM's `NV`), then sweep (below). The guards `remarks_{passed,missed,analysis}_enabled` are true with a file
+  (LLVM's streamer takes every remark); `rem_stderr_*_enabled` are the -pass-remarks filters (use them where LLVM
+  asks the DiagnosticHandler directly, e.g. the inliner's ORE for getInlineCost).
+- Address order (policy above): GVN's LoadClobbered remarks of one non-local load are emitted in MemDep's block
+  pointer order; when two of them differ, gvn fails loudly with a file requested (`-gvn-remarks-guess-address-order`
+  writes them in creation order). On the e2e `-g` corpus that is 29 of 241 files for `sroa,gvn`.
+- YAML sweeps (`/tmp` scripts: every `@opt` line of a directory plus `-pass-remarks-output`, comparing the file,
+  stderr and IR): LoopVectorize + InstCombine + LowerExpectIntrinsic + GVN dirs 2610 same, 0 differs, 30 loud (passes
+  not ported for YAML); e2e pipeline-g `loop-vectorize` 241/241, O0-g `sroa,instcombine,loop(loop-rotate),
+  loop-vectorize,lower-expect` 238/238.
 - Also ported on the way: SampleProfile's coverage checks (`-sample-profile-check-*-coverage` warnings), MisExpect
   (lower-expect / sample-profile, `-pgo-warn-misexpect`), isLegalToPromote's failure reasons, UBInfo reasons in
   AAUndefinedBehavior, CodeExtractor numbering the new function's blocks from 0 (LLVM numbers blocks as inserted).
