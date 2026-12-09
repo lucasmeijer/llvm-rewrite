@@ -134,9 +134,9 @@ neg_visit_impl :: (n: *Negator, v: Value_Id, is_nsw_in: bool, depth: u32) -> Val
                 if okt && tn == fv drop_poison_generating_flags(tv);
                 else if okf && fn == tv drop_poison_generating_flags(fv);
                 else { drop_poison_generating_flags(tv); drop_poison_generating_flags(fv); }
-                // Builder.Insert(NewSelect): IRBuilderDefaultInserter::InsertHelper calls setName("") and so drops
-                // the ".neg" name set on the unlinked clone
-                ir.v_name[ns] = "";
+                // NewSelect->setName(".neg") on the unlinked clone; Builder.Insert(NewSelect) enters and then drops
+                // it (icb_insert)
+                ir.v_name[ns] = nm;
                 icb_insert(ns, "");
                 return ns;
             }

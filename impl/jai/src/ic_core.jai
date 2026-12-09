@@ -452,10 +452,14 @@ ic_is_back_edge :: (from: Value_Id, to: Value_Id) -> bool {
 icb_insert :: (i_in: Value_Id, name: string = "") -> Value_Id {
     i := i_in;
     if ic.default_bundles_src != NONE && inst_op(i) == .CALL && inst(i).nidx == 0 i = call_with_default_bundles(i, ic.default_bundles_src);
-    // IRBuilderDefaultInserter::InsertHelper: I->setName(Name), so an empty name drops a name the unlinked
-    // instruction already had (BinaryOperator::Create(..., "x.sext") followed by Builder.Insert(I))
-    if name.count == 0 && ir.v_name[i].count ir.v_name[i] = "";
+    // IRBuilderDefaultInserter::InsertHelper: I->insertInto(...), then I->setName(Name). An unlinked instruction
+    // that already had a name (BinaryOperator::Create(..., "x.sext"), the Negator's select clone) enters the
+    // function's symbol table on insertion (uniqued on a collision, which bumps LastUnique: later uniqued names
+    // depend on it; found by scripts/fuzz), and an empty Name then drops it
+    unlinked_name := ir.v_name[i];
+    if name.count == 0 && unlinked_name.count ir.v_name[i] = "";
     irb_insert(*ic.b, i, name);
+    if name.count == 0 && unlinked_name.count && ic.b.bb != NONE { set_name(i, unlinked_name); set_name(i, ""); }
     if negator { array_add(*negator.new_insts, i); return i; }   // the Negator's IRBuilderCallbackInserter
     wl_add(i);
     if is_intrinsic_call(i, IID_ASSUME) ic_register_assumption(i);
