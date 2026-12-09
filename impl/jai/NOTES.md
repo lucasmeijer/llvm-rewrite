@@ -3040,6 +3040,29 @@ mismatches (differs + bad-ir) / loud failures:
 | `-g` tests `::isel-ir` | - | 423 / 482 pass | 482 / 482 |
 | `default<O1/O2/O3>`, `lto-pre-link<O2>`, `lto<O2>` on the 482 `-g` files | - | - | 482 / 482 identical each |
 
+Re-sweep after resuming (2026-12-09, corpus now 11889 files incl. the new ThinLTO/LTO imports), silent / loud:
+
+| sweep | before (main at resume) | after |
+| --- | --- | --- |
+| `debugify,instcombine` | 0 / 0 | 0 / 0 |
+| `debugify,default<O2>` | 1 / 1 | 0 / 1 (avoid-assume-hang timeout) |
+| `debugify,default<O3>` | 1 / 1 | 0 / 1 (same) |
+| `debugify,lto<O2>` | 2 / 3 | 0 / 3 (unchanged loud: timeout, bug55000, >64-bit index widths) |
+| `--per-function debugify,instcombine` | 0 / 1 (panic, SROA/basictest @test21) | 0 / 0 |
+| `--per-function debugify,default<O2>` | - | 0 / 0 (86936 functions) |
+| `--per-function debugify,default<O3>` | - | 0 / 0 (86936 functions) |
+| `--per-function debugify,lto<O2>` | 0 / 1 (panic, speculate-constexpr-gep-cost @f) | 0 / 0 |
+| `--with-test-flags debugify,instcombine` | 0 / 27 | 0 / 13 (unsupported flags, none debug info) |
+| `--with-test-flags debugify,default<O2>` / `<O3>` / `lto<O2>` | 0 / 28, 0 / 28, 0 / 55 | same (unsupported flags/pipelines, knowledge retention in the default pipelines) |
+| `-g` tests `::opt`, `::isel-ir`, `::roundtrip` | 241, 482, 482 pass | same (`::run` needs codegen) |
+
+Root causes: (1) deleting a global (the inliner's dead linkonce function) nulled its ConstantAsMetadata only in
+tuples; DI nodes (`DITemplateValueParameter(value:)`) kept `ptr poison` and stayed uniqued, LLVM gives `value: null`
+and a distinct node (ThinLTO/X86/ditemplatevalueparameter-remap.ll, dicompositetype-unique2.ll). (2) Loads.cpp's
+memset containment test: `(LoadOffset - StoreOffset) * 8` wraps in int64, the Jai cast bounds check panicked.
+(3) TTI::getInstructionCost of a constant-expression cast passed the constant as the instruction to
+getCastContextHint (read ir.insts, panicked; LLVM passes `dyn_cast<Instruction>(U)`, null). (4) `-enable-knowledge-retention` failed loudly for `debugify` itself (Debugify.cpp never calls salvageKnowledge).
+
 Also 0 differs: `debugify,X` for slp-vectorizer, loop-reduce, div-rem-pairs, dfa-jump-threading, jump-threading,
 simplifycfg, cgscc(inline), licm, loop-unroll, gvn, loop-vectorize, indvars, simple-loop-unswitch<nontrivial>,
 loop-rotate, sroa, loop-simplify.

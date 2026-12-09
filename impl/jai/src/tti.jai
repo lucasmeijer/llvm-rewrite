@@ -901,12 +901,14 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
             o1 := tti_operand_info(uops[0]);
             o2 := OI_ANY;
             if opc != .FNEG o2 = tti_operand_info(uops[1]);
-            return tti_arith_cost(t, opc, ty, kind, o1, o2, uops, u);
+            return tti_arith_cost(t, opc, ty, kind, o1, o2, uops, ifx vkind(u) == .C_EXPR then NONE else u);   // I = dyn_cast<Instruction>(U)
         case .INTTOPTR; #through; case .PTRTOADDR; #through; case .PTRTOINT; #through; case .SITOFP; #through;
         case .UITOFP; #through; case .FPTOUI; #through; case .FPTOSI; #through; case .TRUNC; #through;
         case .FPTRUNC; #through; case .BITCAST; #through; case .FPEXT; #through; case .SEXT; #through;
         case .ZEXT; #through; case .ADDRSPACECAST;
-            return tti_cast_cost(t, opc, ty, vtype(uops[0]), tti_cast_context_hint(u), kind, u);
+            // I = dyn_cast<Instruction>(U): null for a constant expression (getCastContextHint(nullptr) is None)
+            ci := ifx vkind(u) == .C_EXPR then NONE else u;
+            return tti_cast_cost(t, opc, ty, vtype(uops[0]), tti_cast_context_hint(ci), kind, ci);
         case .STORE;
             return tti_memory_op_cost(t, opc, vtype(uops[0]), inst(u).align, ptr_addrspace(vtype(op(u, 1))), kind, tti_operand_info(uops[0]), u);
         case .LOAD;
