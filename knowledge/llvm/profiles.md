@@ -130,6 +130,9 @@ PGOProfile tests and a corpus-wide profile (impl/jai/tools/pgo_use_profile_gen.p
   column. `handleAllocSite` walks a `DenseMap<uint64_t, AllocationInfo *>` keyed by full context id: the MIB context
   size pairs and the remarks come in its bucket order (mix() hash). LocHashToAllocInfo's `std::set` of pointers is
   in record order (the pointers point into one vector).
-- SLPVectorizer's selects with unknown profile get `!{!"unknown", !"SLP"}` (DEBUG_TYPE), not "slp-vectorizer";
-  GlobalOpt's removePreallocated recreates calls with `CallBase::Create`, which copies only the debug location
-  (the invoke's `!prof` from pgo-instr-use is dropped). Both found by the `-pgo-instr-use-pipeline` sweep.
+- SLPVectorizer's selects with unknown profile get `!{!"unknown", !"SLP"}` (DEBUG_TYPE), not "slp-vectorizer".
+  `CallBase::Create(CB, Bundles)` (Call/InvokeInst::Create) copies only the debug location: GlobalOpt's
+  removePreallocated and InlineFunction's funclet-bundle (PropagateOperandBundles) and deopt-bundle rewrites drop the
+  `!prof` that pgo-instr-use put on an invoke. Found by the `-pgo-instr-use-pipeline` / O0 sweeps.
+- `DeprecatedFuncName` (getPGOFuncName, `file:name` for locals) is computed before `renameComdatFunction`, so with
+  `-do-comdat-renaming` the use side finds a profile under the original name (comdat_rename.ll).
