@@ -1328,20 +1328,22 @@ Still slow / next:
 `./harness/run perf --impl jai --instr`, optimized build. Ratios to LLVM before (round 2 / origin/main 4e56f996) ->
 after (this round):
 
-| `opt -O2` on | cpu | instr | rss |
-| --- | ---: | ---: | ---: |
-| compile/SPASS.ll | 1.38x -> 1.34x | 2.22x -> 1.97x | 3.91x -> 2.38x |
-| compile/lua.ll | 1.54x -> 1.42x | 2.19x -> 2.00x | 1.84x -> 1.44x |
-| compile/sqlite3.ll | 1.47x -> 1.42x | -> 2.07x | 3.21x -> 2.33x |
-| compile/oggenc.ll | 1.51x -> 1.50x | -> 1.59x | 3.18x -> 2.64x |
-| scaling/calls/n8000 | 1.69x -> 1.65x | 2.26x -> 2.19x | 5.13x -> 3.88x |
-| scaling/diamonds/n8000 | 2.46x -> 1.69x | 2.25x -> 2.03x | 8.84x -> 2.05x |
-| scaling/allocas/n8000 | 1.53x -> 1.73x | 2.38x -> 2.09x | 2.39x -> 1.92x |
-| scaling/switch/n32000 | 3.01x -> 1.26x | 3.83x -> 0.84x | 2.18x -> 2.18x |
-| scaling/loops/n8000 | 1.48x -> 1.28x | -> 1.11x | 4.46x -> 2.43x |
-| scaling/straightline/n64000 | 1.25x -> 0.98x | 1.37x -> 1.33x | 1.62x -> 1.27x |
+| `opt -O2` on | cpu | instr | rss | part 2 (cpu / instr / rss) |
+| --- | ---: | ---: | ---: | ---: |
+| compile/SPASS.ll | 1.38x -> 1.34x | 2.22x -> 1.97x | 3.91x -> 2.38x | 1.29x / 1.84x / 2.10x |
+| compile/lua.ll | 1.54x -> 1.42x | 2.19x -> 2.00x | 1.84x -> 1.44x | 1.52x / 1.89x / 1.27x |
+| compile/sqlite3.ll | 1.47x -> 1.42x | -> 2.07x | 3.21x -> 2.33x | 1.37x / 1.96x / 1.89x |
+| compile/oggenc.ll | 1.51x -> 1.50x | -> 1.59x | 3.18x -> 2.64x | 1.39x / 1.52x / 2.68x |
+| scaling/calls/n8000 | 1.69x -> 1.65x | 2.26x -> 2.19x | 5.13x -> 3.88x | 1.57x / 2.09x / 2.63x |
+| scaling/diamonds/n8000 | 2.46x -> 1.69x | 2.25x -> 2.03x | 8.84x -> 2.05x | 1.38x / 1.73x / 2.06x |
+| scaling/allocas/n8000 | 1.53x -> 1.73x | 2.38x -> 2.09x | 2.39x -> 1.92x | 1.27x / 1.56x / 1.88x |
+| scaling/switch/n32000 | 3.01x -> 1.26x | 3.83x -> 0.84x | 2.18x -> 2.18x | 1.20x / 0.79x / 2.17x |
+| scaling/loops/n8000 | 1.48x -> 1.28x | -> 1.11x | 4.46x -> 2.43x | 1.37x / 1.10x / 2.11x |
+| scaling/straightline/n64000 | 1.25x -> 0.98x | 1.37x -> 1.33x | 1.62x -> 1.27x | 1.05x / 1.29x / 1.32x |
 
-All rows: geomean cpu 0.74x, instr 0.95x, rss 0.84x (round 2: 0.78x, 0.93x, 0.78x; the geomean includes the
+Part 2 column: `perf --impl jai --instr` at 665fa2b4 (on a machine at load ~120-160: CPU ratios are rough; the
+instruction counts are exact). All rows then: geomean cpu 0.71x, instr 0.89x, rss 0.83x. Before part 2: all rows
+geomean cpu 0.74x, instr 0.95x, rss 0.84x (round 2: 0.78x, 0.93x, 0.78x; the geomean includes the
 parse-only and single-pass rows, where we were already faster than LLVM). CPU numbers are from a loaded 16-core
 machine (other agents' checks): read differences under ~15% as noise; the instruction counts are exact. A few
 round-2 cells were not recorded (`->` alone). Measured at f4b8764e; the commits after it (verifier stamps and pass
@@ -1446,7 +1448,15 @@ Still slow / next:
   instructions each, deep known-bits / range recursion); Jai Hash_Table adds (~4% in all, 150-200 instructions per
   add of a small temp table: first allocation, memset, rehash). Replacing Hash_Table would change iteration orders.
 - SLP on switch/n32000 still takes 167 MB of temp in matchAssociativeReduction attempts (not released: the attempt
-  may query SCEV, whose caches keep temp data); reassociate's pair maps are fixed.
+  may query SCEV, whose caches keep temp data); reassociate's pair maps are fixed. Same on oggenc: one SLP run keeps
+  ~70 MB of temp (tree builds and cost computations of every attempt in the function: convert_to, VLOperands,
+  processBuildVector, isGatherShuffledEntry), which is most of its 2.7x RSS. Releasing it per attempt needs SLP's
+  pass-wide state (entries whose buffers are reused across trees, its tables) and SCEV off temp first.
+- Where the instructions go now (part 2 profiles): calls/* is 45% inline cost analysis (CallAnalyzer visits ~8M
+  instructions on n2000; simplifyBinOp per binop ~700 instructions, ~200 per instruction of loop overhead, call
+  queries: TTI cost, canConstantFoldCallTo, memory effects ~250 each); diamonds/allocas: SLP over 4096-wide lists
+  (the same work as LLVM, ~1.8x its instructions per element) and known-bits / num-sign-bits recursion in
+  visitAdd (~2.5K instructions per known-bits call); SPASS: flat, nothing above 2.7% self.
 
 ## CGSCC, FunctionAttrs, inliner (L2.function-attrs COMPLETE 118/118; L2.inline COMPLETE 466/466)
 
