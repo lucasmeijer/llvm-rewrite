@@ -339,6 +339,57 @@ class Gen:
         self.funcs.append((fn, f"{fn}({o}, {a})", None, None))
         return "\n".join(lines)
 
+    def kernel_recur(self):
+        """First-order recurrences, find-last / any-of / arg-min reductions, gathers, division by constants."""
+        t = self.r.choice(["float", "double", "int32_t", "int16_t", "uint8_t", "int64_t"])
+        fp = self.isfp(t)
+        fn = self.name("rc")
+        a, o = self.array(t), self.array(t)
+        kind = self.r.choice(["recur", "findlast", "anyof", "argmin", "gather", "divc", "recur2"])
+        if kind in ("recur", "recur2"):
+            body = [f"  {t} prev = ({t})1;", f"  {t} prev2 = ({t})2;" if kind == "recur2" else "",
+                    f"  for (int i = 0; i < {N}; i++) {{",
+                    f"    o[i] = a[i] {self.r.choice(['+', '-', '*'])} prev;" if kind == "recur" else
+                    "    o[i] = a[i] + prev - prev2;",
+                    "    prev2 = prev;" if kind == "recur2" else "", "    prev = a[i];", "  }", "  return prev;"]
+            rt = t
+        elif kind == "findlast":
+            body = [f"  {t} r = ({t})-1;", f"  for (int i = 0; i < {N}; i++) if (a[i] > o[i]) r = a[i];", "  return r;"]
+            rt = t
+        elif kind == "anyof":
+            body = ["  int r = 3;", f"  for (int i = 0; i < {N}; i++) if (a[i] {self.r.choice(['>', '==', '<'])} ({t})4) r = 7;",
+                    "  return r;"]
+            rt = "int"
+        elif kind == "argmin":
+            body = [f"  {t} m = a[0]; int idx = 0;",
+                    f"  for (int i = 1; i < {N}; i++) if (a[i] {self.r.choice(['<', '<='])} m) {{ m = a[i]; idx = i; }}",
+                    "  return idx;"]
+            rt = "int"
+        elif kind == "gather":
+            ix = self.array("uint8_t")
+            body = [f"  for (int i = 0; i < {N}; i++) o[i] = a[{ix}[i]] {self.r.choice(['+', '*'])} ({t})3;",
+                    "  return o[1];"]
+            rt = t
+        else:
+            d = self.r.choice([3, 7, 10, -5, 16]) if not fp else self.r.choice([3, 10, 0.5])
+            if not fp and t.startswith("u") and d < 0:
+                d = 5
+            body = [f"  for (int i = 0; i < {N}; i++) o[i] = a[i] {self.r.choice(['/', '%']) if not fp else '/'} ({t}){d};",
+                    "  return o[2];"]
+            rt = t
+        lines = [f"{rt} {fn}({t} *restrict o, const {t} *restrict a) {{"] + [b for b in body if b] + ["}"]
+        self.funcs.append((fn, f"{fn}({o}, {a})", rt, None))
+        return "\n".join(lines)
+
+    def kernel_bf16(self):
+        fn = self.name("bf")
+        o, a = self.array("float"), self.array("float")
+        lines = [f"void {fn}(float *restrict o, const float *restrict a) {{",
+                 f"  for (int i = 0; i < {N}; i++) {{ __bf16 x = (__bf16)a[i]; __bf16 y = x * x + x; o[i] = (float)y; }}",
+                 "}"]
+        self.funcs.append((fn, f"{fn}({o}, {a})", None, None))
+        return "\n".join(lines)
+
     def program(self):
         self.structs = []
         ks = []
@@ -348,7 +399,8 @@ class Gen:
                                                                                    self.kernel_widen, self.kernel_widen,
                                                                                    self.kernel_complex, self.kernel_predicated,
                                                                                    self.kernel_predicated, self.kernel_fpiv,
-                                                                                   self.kernel_nest]
+                                                                                   self.kernel_nest, self.kernel_recur,
+                                                                                   self.kernel_recur, self.kernel_bf16]
         for _ in range(self.r.randint(3, 7)):
             k = self.r.choice(kinds)()
             if k:

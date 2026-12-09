@@ -410,6 +410,18 @@ class Fuzzer:
         src_dir = d
         if run([LLVM / "opt", "-O3", f"-opt-bisect-limit={k}", "-S", "input.ll", "-o", m / "input.ll"], cwd=d).ok:
             src_dir = m
+        if rnd.random() < 0.5:
+            # clang's "target-cpu"/"target-features" attributes win over -mcpu/-mattr: retarget the functions
+            t = (src_dir / "input.ll").read_text()
+            cpu = rnd.choice(cl_opts.CPUS)
+            t = re.sub(r'"target-cpu"="[^"]*"', f'"target-cpu"="{cpu}"', t)
+            if rnd.random() < 0.5:
+                t = re.sub(r' "target-features"="[^"]*"', "", t)
+            r2 = d / "retarget"
+            r2.mkdir(exist_ok=True)
+            (r2 / "input.ll").write_text(t)
+            (d / "config.txt").write_text((d / "config.txt").read_text().strip() + f" singles-retarget={cpu}\n")
+            src_dir = r2
         for p in rnd.sample(self.VEC_SINGLES, self.a.singles):
             args = self.pass_args(rnd, p, True)
             self.record(d, n, "cvec", args, compare(self.opt, src_dir, args, self.a.timeout), src_dir)
