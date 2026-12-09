@@ -24500,6 +24500,8 @@ tests/pass/slp-vectorizer/store-distance-overflow.ll::opt
 tests/pass/slp-vectorizer/store-distance-overflow.ll::roundtrip
 tests/pass/sroa/speculate-loads-dereferenceable.ll::opt
 tests/pass/sroa/speculate-loads-dereferenceable.ll::roundtrip
+tests/pass/stack-protector/tail-call-position-return-slots.ll::opt
+tests/pass/stack-protector/tail-call-position-return-slots.ll::roundtrip
 tests/pass/thinlto-pre-link/template-value-param-deleted.ll::opt
 tests/pass/thinlto-pre-link/template-value-param-deleted.ll::roundtrip
 tests/pass/typepromotion/aarch64-bitcast.ll::opt
