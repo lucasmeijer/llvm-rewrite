@@ -1240,7 +1240,7 @@ ic_combine_function :: (f: Value_Id, icopts: Ic_Options) -> bool {
     ic_aar_state.f = NONE;   // AM.getResult<AAManager>(F) once per run (the cached one may hold freed analyses)
     defer { lcs_psi = null; lcs_bfi = null; }
     // LowerDbgDeclare (-instcombine-lower-dbg-declare)
-    if opts.instcombine_lower_dbg_declare made = lower_dbg_declare(f);
+    if opts.instcombine_lower_dbg_declare != 0 made = lower_dbg_declare(f);
     iteration: u32 = 0;
     dt := get_domtree(f);
     ac := get_assumption_cache(f);

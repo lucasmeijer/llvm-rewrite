@@ -125,8 +125,9 @@ scev_opts: struct {
     max_loop_guard_collection_depth: u64 = 1;      // scalar-evolution-max-loop-guard-collection-depth
     classify_expressions: bool = true;             // scalar-evolution-classify-expressions
     use_expensive_range_sharpening: bool;          // scalar-evolution-use-expensive-range-sharpening
-    max_phi_scc_analysis_size: u64 = 8;            // scalar-evolution-max-scc-analysis-depth
-    use_context_for_no_wrap_flag_inference: bool = true;  // scalar-evolution-use-context-for-no-wrap-flag-inference
+    max_phi_scc_analysis_size: s64 = 8;            // scalar-evolution-max-scc-analysis-depth (unused in LLVM 23 too)
+    use_context_for_no_wrap_flag_inference: bool = true;  // scalar-evolution-use-context-for-no-wrap-flag-strenghening (sic)
+    enable_finite_loop_control: bool = true;       // scalar-evolution-finite-loop
     debug_flags: bool;                             // -scev-debug-flags (ours, for debugging)
 };
 

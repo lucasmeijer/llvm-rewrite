@@ -13,6 +13,13 @@ smisc_int :: (name: string, value: string, has_value: bool) -> s64 {
     return v;
 }
 
+// cl::opt<unsigned>: parser<unsigned> rejects negative values
+smisc_uint :: (name: string, value: string, has_value: bool) -> s64 {
+    v := smisc_int(name, value, has_value);
+    if v < 0 || v > 0xffff_ffff fatal(tprint("opt: invalid unsigned value '%' for -%", value, name));
+    return v;
+}
+
 scalar_misc_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
     if name == {
         case "likely-branch-weight"; le_cl.likely_branch_weight = cast(u32) smisc_int(name, value, has_value);
@@ -31,6 +38,11 @@ scalar_misc_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bo
         case "move-auto-init-threshold"; mai_cl.threshold = smisc_int(name, value, has_value);
         case "cvp-max-functions-per-value"; clv_cl.max_functions_per_value = smisc_int(name, value, has_value);
         case "disable-i2p-p2i-opt"; disable_i2p_p2i_opt = smisc_bool(name, value, has_value);
+        case "dom-conditions-max-uses"; dom_conditions_max_uses = smisc_uint(name, value, has_value);
+        case "instcombine-maxarray-size"; opts.instcombine_maxarray_size = smisc_uint(name, value, has_value);
+        case "instcombine-max-sink-users"; opts.instcombine_max_sink_users = smisc_uint(name, value, has_value);
+        case "scalar-evolution-max-scc-analysis-depth"; scev_opts.max_phi_scc_analysis_size = smisc_uint(name, value, has_value);
+        case "scalar-evolution-finite-loop"; scev_opts.enable_finite_loop_control = smisc_bool(name, value, has_value);
         case "instcombine-code-sinking"; opts.instcombine_code_sinking = smisc_bool(name, value, has_value);
         case "instcombine-simplify-vector-elts-depth"; ic_simplify_demanded_vector_elts_depth_limit = cast(u32) smisc_int(name, value, has_value);
         case "instcombine-verify-known-bits"; ic_verify_known_bits = smisc_bool(name, value, has_value);

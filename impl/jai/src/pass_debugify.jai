@@ -22,7 +22,7 @@ add_dbgify_cl_opts :: (list: [] Cl_Opt, start: s64) {
     list[start + 1] = .{"debugify-atoms", .BOOL, *o.atoms, null, null};
     list[start + 2] = .{"enable-debugify", .BOOL, *o.enable, null, null};
     list[start + 3] = .{"debugify-level", .STRING, null, null, *o.level_text};
-    list[start + 4] = .{"instcombine-lower-dbg-declare", .BOOL, *opts.instcombine_lower_dbg_declare, null, null};
+    list[start + 4] = .{"instcombine-lower-dbg-declare", .INT, null, *opts.instcombine_lower_dbg_declare, null};
     list[start + 5] = .{"instcombine-max-allocsite-removable-users", .INT, null, *ic_cl.max_alloc_site_removable_users, null};
 }
 dbgify_check_level :: () {

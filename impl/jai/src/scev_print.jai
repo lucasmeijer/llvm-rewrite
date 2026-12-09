@@ -319,7 +319,7 @@ add_scev_cl_opts :: (list: [] Cl_Opt, start: s64) {
         .{"scalar-evolution-max-loop-guard-collection-depth", .INT, null, null, null},
         .{"scalar-evolution-classify-expressions", .BOOL, null, null, null},
         .{"scalar-evolution-use-expensive-range-sharpening", .BOOL, null, null, null},
-        .{"scalar-evolution-use-context-for-no-wrap-flag-inference", .BOOL, null, null, null},
+        .{"scalar-evolution-use-context-for-no-wrap-flag-strenghening", .BOOL, null, null, null},
     ];
     for entries list[start + it_index] = it;
     list[start + 0].i = cast(*s64) *o.max_brute_force_iterations;

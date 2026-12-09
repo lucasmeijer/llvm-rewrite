@@ -532,7 +532,7 @@ sc_compute_exit_limit_from_icmp :: (l: Loop_Id, pred_in: u8, samesign_in: bool, 
         case ICMP_ULT;
             for 0..0 {
                 if pred == ICMP_SLE || pred == ICMP_ULE {
-                    if !controlling_finite_loop || !sc_is_loop_invariant(rhs, l) {
+                    if !scev_opts.enable_finite_loop_control || !controlling_finite_loop || !sc_is_loop_invariant(rhs, l) {
                         if !is_int_type(sc_type(lhs)) break;
                         new_type := type_int(type_int_width(sc_type(lhs)) * 2);
                         if icmp_is_signed(pred) {
@@ -555,7 +555,7 @@ sc_compute_exit_limit_from_icmp :: (l: Loop_Id, pred_in: u8, samesign_in: bool, 
         case ICMP_UGT;
             for 0..0 {
                 if pred == ICMP_SGE || pred == ICMP_UGE {
-                    if !controlling_finite_loop || !sc_is_loop_invariant(rhs, l) break;
+                    if !scev_opts.enable_finite_loop_control || !controlling_finite_loop || !sc_is_loop_invariant(rhs, l) break;
                     rhs = sc_get_add2(sc_get_minus_one(sc_type(rhs)), rhs);
                 }
                 is_signed := icmp_is_signed(pred);

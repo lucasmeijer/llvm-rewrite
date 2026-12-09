@@ -9,7 +9,7 @@
 // (width = element count of a fixed vector, else 1). There is no DomConditionCache or CondContext yet (InstSimplify
 // passes neither); they are InstCombine's.
 
-DOM_CONDITIONS_MAX_USES :: 20;   // -dom-conditions-max-uses
+dom_conditions_max_uses: s64 = 20;   // -dom-conditions-max-uses (cl::opt<unsigned>, scalar_misc_cl.jai)
 
 // getBitWidth(Ty, DL)
 vt_bit_width :: inline (t: Type_Id) -> u32 {
@@ -1492,7 +1492,7 @@ is_known_non_null_from_dominating_condition :: (v: Value_Id, cxt: Value_Id, dt: 
     u := ir.v_first_use[v];
     while u != NONE {
         defer u = ir.u_next[u];
-        if explored >= DOM_CONDITIONS_MAX_USES break;
+        if explored >= dom_conditions_max_uses break;
         explored += 1;
         ui := ir.u_user[u];
         if !is_inst(ui) continue;

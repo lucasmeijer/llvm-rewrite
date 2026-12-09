@@ -1279,7 +1279,7 @@ opts: struct {
     disable_simplify_libcalls := false;  // opt -disable-simplify-libcalls (TLII.disableAllFunctions)
     mtriple: string;                     // opt -mtriple
     instcombine_code_sinking := true;    // InstructionCombining.cpp -instcombine-code-sinking
-    instcombine_lower_dbg_declare := true;   // -instcombine-lower-dbg-declare
+    instcombine_lower_dbg_declare: s64 = 1;   // -instcombine-lower-dbg-declare (cl::opt<unsigned>, init(true))
     instcombine_max_sink_users: s64 = 32;    // -instcombine-max-sink-users
     instcombine_maxarray_size: s64 = 1024;   // -instcombine-maxarray-size
     instcombine_negator_enabled := true;     // InstCombineNegator.cpp -instcombine-negator-enabled
