@@ -199,26 +199,160 @@ sp_is_in_tail_call_position :: (call: Value_Id) -> bool {
     if !is_ret || nops(term) == 0 return true;
     rv := op(term, 0);
     if vkind(rv) == .C_UNDEF || vkind(rv) == .C_POISON return true;
-    // attributesPermitTailCall
+    // attributesPermitTailCall (AllowDifferingSizes)
     benign :: Attr_Kind.[.Alignment, .Dereferenceable, .DereferenceableOrNull, .NoAlias, .NonNull, .NoUndef, .Range, .NoFPClass];
     f := inst_fn(call);
     caller := attr_list_ret(glob(f).attrs);
     callee := attr_list_ret(inst(call).attrs);
     for benign { caller = attr_set_remove(caller, it); callee = attr_set_remove(callee, it); }
+    allow_differing_sizes := true;
     if attr_set_has(caller, .ZExt) {
         if !attr_set_has(callee, .ZExt) return false;
+        allow_differing_sizes = false;
         caller = attr_set_remove(caller, .ZExt); callee = attr_set_remove(callee, .ZExt);
     } else if attr_set_has(caller, .SExt) {
         if !attr_set_has(callee, .SExt) return false;
+        allow_differing_sizes = false;
         caller = attr_set_remove(caller, .SExt); callee = attr_set_remove(callee, .SExt);
     }
     if !has_uses(call) { callee = attr_set_remove(callee, .SExt); callee = attr_set_remove(callee, .ZExt); }
     if caller != callee return false;
-    k := type_kind(vtype(rv));
-    if k == .STRUCT || k == .ARRAY fatal("stack-protector: tail-call position of an aggregate return value is not supported yet");
-    if rv == call return true;
-    fatal("stack-protector: tail-call position check of a returned value other than the call is not supported yet");
+    return sp_return_slots_eligible(f, rv, call, allow_differing_sizes);
+}
+
+// ---------------------------------------------------------------- returnTypeIsEligibleForTailCall (CodeGen/Analysis.cpp)
+// after the attribute check, with ReturnsFirstArg = false: every scalar slot of the returned value must come from the
+// same slot of the call's value through no-op instructions (getNoopInput / slotOnlyDiscardsData).
+
+// ExtractValueInst::getIndexedType(T, {Idx}) (NONE when T is not an aggregate or Idx is out of range)
+sp_indexed_type :: (t: Type_Id, idx: u32) -> Type_Id {
+    k := type_kind(t);
+    if k == .ARRAY { if cast(u64) idx >= type_count(t) return NONE; return type_elem(t); }
+    if k == .STRUCT { if idx >= type_nsub(t) return NONE; return type_sub(t, idx); }
+    return NONE;
+}
+sp_index_really_valid :: (t: Type_Id, idx: u32) -> bool {
+    if type_kind(t) == .ARRAY return cast(u64) idx < type_count(t);
+    return idx < type_nsub(t);
+}
+// advanceToNextLeafType
+sp_advance_to_next_leaf_type :: (sub: *[..] Type_Id, path: *[..] u32) -> bool {
+    while path.count && !sp_index_really_valid(sub.*[sub.count - 1], path.*[path.count - 1] + 1) { path.count -= 1; sub.count -= 1; }
+    if path.count == 0 return false;
+    path.*[path.count - 1] += 1;
+    deeper := sp_indexed_type(sub.*[sub.count - 1], path.*[path.count - 1]);
+    while is_aggregate(deeper) {
+        if !sp_index_really_valid(deeper, 0) return true;
+        array_add(sub, deeper); array_add(path, 0);
+        deeper = sp_indexed_type(deeper, 0);
+    }
+    return true;
+}
+// firstRealType
+sp_first_real_type :: (next_in: Type_Id, sub: *[..] Type_Id, path: *[..] u32) -> bool {
+    next := next_in;
+    while true {
+        inner := sp_indexed_type(next, 0);
+        if inner == NONE break;
+        array_add(sub, next); array_add(path, 0);
+        next = inner;
+    }
+    if path.count == 0 return true;
+    while is_aggregate(sp_indexed_type(sub.*[sub.count - 1], path.*[path.count - 1]))
+        if !sp_advance_to_next_leaf_type(sub, path) return false;
+    return true;
+}
+// nextRealType
+sp_next_real_type :: (sub: *[..] Type_Id, path: *[..] u32) -> bool {
+    while true {
+        if !sp_advance_to_next_leaf_type(sub, path) return false;
+        if !is_aggregate(sp_indexed_type(sub.*[sub.count - 1], path.*[path.count - 1])) return true;
+    }
     return false;
+}
+// isNoopBitcast
+sp_is_noop_bitcast :: (t1: Type_Id, t2: Type_Id, tti: *Tti) -> bool {
+    return t1 == t2 || (is_ptr_type(t1) && is_ptr_type(t2)) ||
+           (is_vector_type(t1) && is_vector_type(t2) && tti_is_type_legal(tti, t1) && tti_is_type_legal(tti, t2));
+}
+// getNoopInput: loc holds the reversed index path (ValLoc)
+sp_get_noop_input :: (v_in: Value_Id, loc: *[..] u32, data_bits: *u64, tti: *Tti) -> Value_Id {
+    v := v_in;
+    while true {
+        if !is_inst(v) || nops(v) == 0 return v;
+        noop: Value_Id = NONE;
+        o0 := op(v, 0);
+        o := inst_op(v);
+        if o == .BITCAST {
+            if sp_is_noop_bitcast(vtype(o0), vtype(v), tti) noop = o0;
+        } else if o == .GEP {
+            all_zero := true;
+            for k: 1..cast(s64) nops(v) - 1 { x := op(v, cast(u32) k); if !(vkind(x) == .C_INT && ap_is_zero(const_ap(x))) { all_zero = false; break; } }
+            if all_zero noop = o0;
+        } else if o == .INTTOPTR {
+            if !is_vector_type(vtype(v)) && dl_ptr_size_bits_as(0) == cast(u64) type_int_width(vtype(o0)) noop = o0;
+        } else if o == .PTRTOINT {
+            if !is_vector_type(vtype(v)) && dl_ptr_size_bits_as(0) == cast(u64) type_int_width(vtype(v)) noop = o0;
+        } else if o == .TRUNC && is_int_type(vtype(o0)) && is_int_type(vtype(v)) && tti_is_type_legal(tti, vtype(o0)) {
+            // X86TargetLowering::allowTruncateForTailCall
+            data_bits.* = min(data_bits.*, cast(u64) type_int_width(vtype(v)));
+            noop = o0;
+        } else if is_call_base(v) {
+            r := call_returned_arg(v);
+            if r != NONE && sp_is_noop_bitcast(vtype(r), vtype(v), tti) noop = r;
+        } else if o == .INSERTVALUE {
+            ins := inst_indices(v);
+            matches := loc.count >= ins.count;
+            if matches for k: 0..ins.count - 1 if ins[k] != loc.*[loc.count - 1 - k] { matches = false; break; }
+            if matches { loc.count -= ins.count; noop = op(v, 1); }
+            else noop = o0;
+        } else if o == .EXTRACTVALUE {
+            ex := inst_indices(v);
+            for < k: ex.count - 1..0 array_add(loc, ex[k]);
+            noop = o0;
+        }
+        if noop == NONE return v;
+        v = noop;
+    }
+    return v;
+}
+// slotOnlyDiscardsData
+sp_slot_only_discards_data :: (ret_val_in: Value_Id, call_val_in: Value_Id, ret_idx: *[..] u32, call_idx: *[..] u32, allow_differing_sizes: bool, tti: *Tti) -> bool {
+    bits_required: u64 = 0xFFFF_FFFF;
+    ret_val := sp_get_noop_input(ret_val_in, ret_idx, *bits_required, tti);
+    k := vkind(ret_val);
+    if k == .C_UNDEF || k == .C_POISON return true;
+    bits_provided: u64 = 0xFFFF_FFFF;
+    call_val := sp_get_noop_input(call_val_in, call_idx, *bits_provided, tti);
+    if call_val != ret_val || call_idx.count != ret_idx.count return false;
+    for call_idx.* if it != ret_idx.*[it_index] return false;
+    if bits_provided < bits_required || (!allow_differing_sizes && bits_provided != bits_required) return false;
+    return true;
+}
+sp_return_slots_eligible :: (f: Value_Id, rv: Value_Id, call: Value_Id, allow_differing_sizes: bool) -> bool {
+    tti := tti_get(f);
+    ret_path: [..] u32; ret_path.allocator = temp;
+    call_path: [..] u32; call_path.allocator = temp;
+    ret_sub: [..] Type_Id; ret_sub.allocator = temp;
+    call_sub: [..] Type_Id; call_sub.allocator = temp;
+    ret_empty := !sp_first_real_type(vtype(rv), *ret_sub, *ret_path);
+    call_empty := !sp_first_real_type(vtype(call), *call_sub, *call_path);
+    if ret_empty return true;
+    call_val := call;
+    while true {
+        if call_empty {
+            slot := sp_indexed_type(ret_sub[ret_sub.count - 1], ret_path[ret_path.count - 1]);
+            call_val = const_undef(slot);
+        }
+        tmp_ret: [..] u32; tmp_ret.allocator = temp;
+        tmp_call: [..] u32; tmp_call.allocator = temp;
+        for < ret_path array_add(*tmp_ret, it);
+        for < call_path array_add(*tmp_call, it);
+        if !sp_slot_only_discards_data(rv, call_val, *tmp_ret, *tmp_call, allow_differing_sizes, tti) return false;
+        call_empty = !sp_next_real_type(*call_sub, *call_path);
+        if !sp_next_real_type(*ret_sub, *ret_path) break;
+    }
+    return true;
 }
 CC_TAIL :: 18; CC_SWIFTTAIL :: 20;
 
