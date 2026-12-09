@@ -354,7 +354,11 @@ expansion is skipped for the libcall / only the LTO backends read it), -cgscc-in
 does nothing on x86; with both -prefetch-distance and -cache-line-size nonzero it fails loudly: prefetch insertion
 is not ported). Out-of-range values: -slp-max-reg-size / -slp-min-reg-size are `unsigned` in BoUpSLP (-1 =
 0xFFFFFFFF), -hotcoldsplit-cold-probability-denom converts to uint32_t (0 fails loudly; LLVM divides by zero).
-Still open: -enable-unsafe-globalsmodref-alias-results, -disable-loop-idiom-vectorize-all.
+Also the LoopIdiomVectorize options (no-ops without scalable vectors)
+and -expand-variadics-override. After the Cost change and these (jai_tti_cost, seeds 910000-911999 cvec and
+920000-921499 popt): cvec 9903 comparisons identical, 0 differs, 0 loud; popt 4404 identical, 0 differs, 33 loud
+(expand-variadics-override, since parsed; -devirtualize-speculatively; newgvn address order; the outer-loop
+stress test without the VPlan-native path, now an error instead of an assertion).
 
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
 3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), gvn-sink's address-order failure
