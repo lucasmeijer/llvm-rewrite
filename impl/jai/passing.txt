@@ -24114,6 +24114,8 @@ tests/pass/argpromotion/dead-args-not-instructions.ll::opt
 tests/pass/argpromotion/dead-args-not-instructions.ll::roundtrip
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::opt
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::roundtrip
+tests/pass/argpromotion/promoted-ptr-vector-min-legal-vector-width.ll::opt
+tests/pass/argpromotion/promoted-ptr-vector-min-legal-vector-width.ll::roundtrip
 tests/pass/atomic-expand/x86-cc-and-bit-test-intrinsics.ll::opt
 tests/pass/atomic-expand/x86-cc-and-bit-test-intrinsics.ll::roundtrip
 tests/pass/cfguard/check.ll::opt
@@ -24174,6 +24176,14 @@ tests/pass/indvars/eliminate-iv-comparison-keeps-samesign.ll::opt
 tests/pass/indvars/eliminate-iv-comparison-keeps-samesign.ll::roundtrip
 tests/pass/inline-asm-prepare/callbr.ll::opt
 tests/pass/inline-asm-prepare/callbr.ll::roundtrip
+tests/pass/inline/clone-constant-fold-no-tli-libcall.ll::opt
+tests/pass/inline/clone-constant-fold-no-tli-libcall.ll::roundtrip
+tests/pass/inline/deleted-callee-dbg-value-constexpr.ll::opt
+tests/pass/inline/deleted-callee-dbg-value-constexpr.ll::roundtrip
+tests/pass/inline/invoke-more-than-16-landingpads.ll::opt
+tests/pass/inline/invoke-more-than-16-landingpads.ll::roundtrip
+tests/pass/inline/landingpad-added-clause-recloned.ll::opt
+tests/pass/inline/landingpad-added-clause-recloned.ll::roundtrip
 tests/pass/insert-gcov-profiling/bad-version.ll::error
 tests/pass/insert-gcov-profiling/exit-block.ll::opt
 tests/pass/insert-gcov-profiling/exit-block.ll::roundtrip
@@ -24204,6 +24214,8 @@ tests/pass/instcombine/negator-select-clone-name-bumps-unique-counter.ll::opt
 tests/pass/instcombine/negator-select-clone-name-bumps-unique-counter.ll::roundtrip
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::opt
 tests/pass/instcombine/phi-of-cmps-different-predicates.ll::roundtrip
+tests/pass/instcombine/select-cmp-branch-replace-dbg-uses-outside-block.ll::opt
+tests/pass/instcombine/select-cmp-branch-replace-dbg-uses-outside-block.ll::roundtrip
 tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::opt
 tests/pass/instcombine/sext-trunc-iv-sign-bits-without-instr-info.ll::roundtrip
 tests/pass/instcombine/simple-recurrence-binds-first-phi-operand.ll::opt
@@ -24222,6 +24234,8 @@ tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::opt
 tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::roundtrip
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::opt
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::roundtrip
+tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::opt
+tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::roundtrip
 tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::opt
 tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::roundtrip
 tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::opt
@@ -24490,6 +24504,8 @@ tests/pass/simplifycfg/speculate-constexpr-ptrtoint-cost.ll::opt
 tests/pass/simplifycfg/speculate-constexpr-ptrtoint-cost.ll::roundtrip
 tests/pass/simplifycfg/speculate-phi-constant-expr-cost.ll::opt
 tests/pass/simplifycfg/speculate-phi-constant-expr-cost.ll::roundtrip
+tests/pass/simplifycfg/switch-lookup-no-tli-libcall-fold.ll::opt
+tests/pass/simplifycfg/switch-lookup-no-tli-libcall-fold.ll::roundtrip
 tests/pass/sjlj-eh-prepare/call-sites.ll::opt
 tests/pass/sjlj-eh-prepare/call-sites.ll::roundtrip
 tests/pass/sjlj-eh-prepare/spills-phis-args.ll::opt
