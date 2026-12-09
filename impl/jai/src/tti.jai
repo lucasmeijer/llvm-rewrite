@@ -942,18 +942,20 @@ tti_instruction_cost_ops :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64)
             if is_const_int(c) && ap_active_bits(cf_ap(c)) <= 32 idx = cast(u32) ap_zext_value(cf_ap(c));
             return tti_vector_inst_cost(t, u, vtype(uops[0]), kind, idx);
         case .SHUFFLEVECTOR;
-            return tti_shuffle_instruction_cost(t, u, kind);
+            return tti_shuffle_instruction_cost(t, u, uops, kind);
     }
     return TCC_BASIC;
 }
 
 // the ShuffleVector case of getInstructionCost
-tti_shuffle_instruction_cost :: (t: *Tti, u: Value_Id, kind: s64) -> Cost {
+// (the mask and its shape come from the instruction, the Args and IsUnary from the given operands, which callers
+// like analyzeLoopUnrollCost replace by simplified constants: a shuffle of constants is then free)
+tti_shuffle_instruction_cost :: (t: *Tti, u: Value_Id, uops: [] Value_Id, kind: s64) -> Cost {
     vec_ty := vtype(u);
-    src_ty := vtype(op(u, 0));
+    src_ty := vtype(uops[0]);
     mask := shuffle_mask_s32(u);
     n := cast(s64) type_count(src_ty);
-    ops := Value_Id.[op(u, 0), op(u, 1)];
+    ops := Value_Id.[uops[0], uops[1]];
     all_undef := true;
     for mask if it >= 0 { all_undef = false; break; }
     if all_undef return TCC_FREE;
@@ -975,7 +977,7 @@ tti_shuffle_instruction_cost :: (t: *Tti, u: Value_Id, kind: s64) -> Cost {
             for mask dem[it_index] = it != -1;
             return tti_replication_shuffle_cost(t, type_elem(src_ty), rf, n, dem, kind);
         }
-        unary := is_undef_value(op(u, 1));
+        unary := is_undef_value(uops[1]);
         adj: [..] s32; adj.allocator = temp;
         for mask array_add(*adj, it);
         if increases {
