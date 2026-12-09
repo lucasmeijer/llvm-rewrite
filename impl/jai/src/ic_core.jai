@@ -1078,8 +1078,9 @@ drop_dbg_records :: (i: Value_Id) {
 // isDebugOrPseudoInst
 is_debug_or_pseudo_inst :: (i: Value_Id) -> bool {
     if inst_op(i) != .CALL return false;
-    id := intrinsic_id_of_call(i);
-    return begins_with(id, "llvm.dbg.") || id == "llvm.pseudoprobe";
+    id := call_iid(i);
+    if id == NOT_INTRINSIC return false;
+    return id == IID_DBG_ASSIGN || id == IID_DBG_DECLARE || id == IID_DBG_VALUE || id == IID_DBG_LABEL || id == IID_PSEUDOPROBE;
 }
 
 // AliasScopeTracker

@@ -846,6 +846,9 @@ inst_access_type :: (u: Value_Id) -> Type_Id {
 
 // TargetTransformInfo::getInstructionCost(U, CostKind) (operands = U's operands)
 tti_instruction_cost :: (t: *Tti, u: Value_Id, kind: s64) -> Cost {
+    // a call to a non-intrinsic doesn't read the operand array (tti_instruction_cost_ops' first case): skip building
+    // it (performance: the inline cost analysis asks this for every call site of every callee)
+    if vkind(u) == .INST && is_call_base(u) && call_iid(u) == NOT_INTRINSIC return tti_instruction_cost_ops(t, u, .[], kind);
     // at least 3 entries: callers pass constant expressions too, whose operands the cases below read like op(u, k)
     n := nops(u);
     if !is_inst(u) n = max(n, 3);

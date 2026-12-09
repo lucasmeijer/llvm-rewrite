@@ -58,32 +58,37 @@ slpx: Slp_Extra;
 // BoUpSLP(...)
 slp_init :: (f: Value_Id, tti: *Tti, aar: Aa_Results, li: *Loop_Info, dt: *Dom_Tree, ac: *Assumption_Cache, db: *Demanded_Bits) {
     slp = .{};
+    // BoUpSLP's containers live in the run's arena (ptemp.jai Arena), not in temp: an attempt that vectorizes nothing
+    // releases its temp scratch (slp_attempt_release), and these outlive it. The tree containers keep their memory
+    // across trees (deleteTree resets them), so the arena stays at about one tree's size.
+    arena_release(*slp_arena);
+    slp_arena_alloc = arena_allocator(*slp_arena);
     slp.f = f; slp.tti = tti; slp.dt = dt; slp.li = li; slp.ac = ac;
-    slp.entries.allocator = temp;
-    slp.scalar_to_tree_entries.allocator = temp;
-    slp.deleted_nodes.allocator = temp;
-    slp.transformed_to_gather_nodes.allocator = temp;
-    slp.must_gather.allocator = temp;
-    slp.deleted_instructions.allocator = temp;
-    slp.analyzed_reduction_roots.allocator = temp;
+    slp.entries.allocator = slp_arena_alloc;
+    slp.scalar_to_tree_entries.allocator = slp_arena_alloc;
+    slp.deleted_nodes.allocator = slp_arena_alloc;
+    slp.transformed_to_gather_nodes.allocator = slp_arena_alloc;
+    slp.must_gather.allocator = slp_arena_alloc;
+    slp.deleted_instructions.allocator = slp_arena_alloc;
+    slp.analyzed_reduction_roots.allocator = slp_arena_alloc;
     slpx = .{};
     slpx.f = f; slpx.aar = aar; slpx.db = db;
     slp_pools_reset();
-    slpx.eph_values.allocator = temp;
-    slpx.instr_element_size.allocator = temp;
-    slpx.analyzed_reduction_vals.allocator = temp;
-    slpx.non_scheduled_first.allocator = temp;
-    slpx.block_schedules.allocator = temp; slpx.alias_cache.allocator = temp;
-    slpx.operands_to_tree_entry.allocator = temp; slpx.scalars_in_split_nodes.allocator = temp;
-    slpx.value_to_gather_nodes.allocator = temp; slpx.load_entries_to_vectorize.allocator = temp;
-    slpx.current_loop_nest.allocator = temp; slpx.merged_loop_btcs.allocator = temp;
-    slpx.extra_bitwidth_nodes.allocator = temp; slpx.known_non_vectorizable_loads.allocator = temp;
-    slpx.batch_aa = aa_query_new(*slpx.aar);
-    slpx.entry_to_last_instruction.allocator = temp;
-    slpx.min_bws.allocator = temp; slpx.analyzed_min_bw_vals.allocator = temp;
-    slpx.external_uses.allocator = temp; slpx.external_uses_as_original_scalar.allocator = temp;
-    slpx.external_uses_with_non_users.allocator = temp; slpx.loop_nest_scale_cache.allocator = temp;
-    slpx.compress_data.allocator = temp; slpx.expand_store_ty.allocator = temp;
+    slpx.eph_values.allocator = slp_arena_alloc;
+    slpx.instr_element_size.allocator = slp_arena_alloc;
+    slpx.analyzed_reduction_vals.allocator = slp_arena_alloc;
+    slpx.non_scheduled_first.allocator = slp_arena_alloc;
+    slpx.block_schedules.allocator = slp_arena_alloc; slpx.alias_cache.allocator = slp_arena_alloc;
+    slpx.operands_to_tree_entry.allocator = slp_arena_alloc; slpx.scalars_in_split_nodes.allocator = slp_arena_alloc;
+    slpx.value_to_gather_nodes.allocator = slp_arena_alloc; slpx.load_entries_to_vectorize.allocator = slp_arena_alloc;
+    slpx.current_loop_nest.allocator = slp_arena_alloc; slpx.merged_loop_btcs.allocator = slp_arena_alloc;
+    slpx.extra_bitwidth_nodes.allocator = slp_arena_alloc; slpx.known_non_vectorizable_loads.allocator = slp_arena_alloc;
+    slpx.batch_aa = aa_query_new(*slpx.aar, slp_arena_alloc);
+    slpx.entry_to_last_instruction.allocator = slp_arena_alloc;
+    slpx.min_bws.allocator = slp_arena_alloc; slpx.analyzed_min_bw_vals.allocator = slp_arena_alloc;
+    slpx.external_uses.allocator = slp_arena_alloc; slpx.external_uses_as_original_scalar.allocator = slp_arena_alloc;
+    slpx.external_uses_with_non_users.allocator = slp_arena_alloc; slpx.loop_nest_scale_cache.allocator = slp_arena_alloc;
+    slpx.compress_data.allocator = slp_arena_alloc; slpx.expand_store_ty.allocator = slp_arena_alloc;
     collect_ephemeral_values_fn(f, ac, *slpx.eph_values);
     slp_init_reg_sizes(slp_cl.max_reg_size_given, slp_cl.min_reg_size_given);
     slpg_init();
@@ -112,8 +117,11 @@ slp_are_analyzed_reduction_vals :: (vl: [] Value_Id) -> bool {
     return false;
 }
 slp_analyzed_reduction_vals :: (vl: [] Value_Id) {
-    if !slp_are_analyzed_reduction_vals(vl) array_add(*slpx.analyzed_reduction_vals, slp_vl_key(vl));
+    if !slp_are_analyzed_reduction_vals(vl) array_add(*slpx.analyzed_reduction_vals, copy_string(slp_vl_key(vl),, slp_arena_alloc));
 }
+// The arena of one SLP run (ptemp.jai Arena): state that must outlive a temp mark (see slp_init)
+slp_arena: Arena;
+slp_arena_alloc: Allocator;
 slp_is_any_gathered :: (vals: [] Value_Id) -> bool {
     for vals if table_contains(*slp.must_gather, it) return true;
     return false;
@@ -260,17 +268,18 @@ slp_scratch_pos: Table(Value_Id, s32);
 slp_scratch_seen_busy: bool;
 slp_scratch_pos_busy: bool;
 slp_pools_reset :: () {
-    empty: [..] [..] Te_Id; slp_te_list_pool = empty; slp_te_list_pool.allocator = temp;
+    empty: [..] [..] Te_Id; slp_te_list_pool = empty; slp_te_list_pool.allocator = slp_arena_alloc;
     slp_entries_high_water = 0;
-    slp_scratch_seen = .{}; slp_scratch_seen.allocator = temp; slp_scratch_seen_busy = false;
-    slp_scratch_pos = .{}; slp_scratch_pos.allocator = temp; slp_scratch_pos_busy = false;
+    slp_scratch_seen = .{}; slp_scratch_seen.allocator = slp_arena_alloc; slp_scratch_seen_busy = false;
+    slp_scratch_pos = .{}; slp_scratch_pos.allocator = slp_arena_alloc; slp_scratch_pos_busy = false;
 }
 slp_new_te_list :: () -> [..] Te_Id {
     if slp_te_list_pool.count { l := pop(*slp_te_list_pool); l.count = 0; return l; }
-    l: [..] Te_Id; l.allocator = temp;
+    l: [..] Te_Id; l.allocator = slp_arena_alloc;
     return l;
 }
+// only arena lists are pooled: a list that moved to temp may be released by now
 slp_harvest_te_lists :: (t: *Table(Value_Id, [..] Te_Id)) {
     if t.count == 0 return;
-    for t.* if it.allocated > 0 array_add(*slp_te_list_pool, it);
+    for t.* if it.allocated > 0 && it.allocator.proc == arena_proc array_add(*slp_te_list_pool, it);
 }

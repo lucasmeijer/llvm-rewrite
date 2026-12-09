@@ -406,7 +406,7 @@ table_contains :: (table: *Table, key: table.Key_Type) -> bool {
 // the collision count, which is stored on the table. If we stored it elsewhere
 // this would no longer be necessary (but might be slower?)  - 8 July 2022
 table_find_pointer :: (table: *Table, key: table.Key_Type) -> *table.Value_Type {
-    if !table.allocated  return null;
+    if !table.count  return null;   // (no hash computed for an empty table; also covers !allocated)
 
     Walk_Table(#code {
         entry := *table.entries[index];

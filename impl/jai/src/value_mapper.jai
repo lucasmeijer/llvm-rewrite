@@ -46,8 +46,8 @@ vmap_set :: (vm: *Value_Map, k: Value_Id, v: Value_Id) {
             if p for p.* if it == k { array_unordered_remove_by_index(p, it_index); break; }
         }
         if v != NONE {
-            p := table_find_pointer(*vm.rev, v);
-            if !p { e: [..] Value_Id; e.allocator = temp; table_set(*vm.rev, v, e); p = table_find_pointer(*vm.rev, v); }
+            p, added := find_or_add(*vm.rev, v);   // (one probe walk; the same slot as table_set)
+            if added p.allocator = temp;
             array_add(p, k);
         }
     }

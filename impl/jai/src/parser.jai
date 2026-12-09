@@ -75,6 +75,8 @@ parse_string :: () -> string {
 // ---------------------------------------------------------------- module
 
 parse_module :: (src: string, file: string) {
+    use_rows_recycle_paused += 1;
+    defer use_rows_recycle_paused -= 1;
     P.lx.src = src;
     P.lx.file = file;
     next();
@@ -972,7 +974,7 @@ parse_function_body :: (f: Value_Id) {
 
 // ---------------------------------------------------------------- per-function values
 
-local_symtab :: () -> *Table(string, Value_Id) { return *ir.symtabs[glob(P.fnv).symtab]; }
+local_symtab :: () -> *Local_Symtab { return *ir.symtabs[glob(P.fnv).symtab]; }
 
 get_local_by_name :: (name: string, ty: Type_Id) -> Value_Id {
     found, v := table_find(local_symtab(), name);

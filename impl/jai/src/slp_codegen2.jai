@@ -35,6 +35,7 @@ slp_vectorize_tree :: () { slp_vectorize_tree_full(NONE, .[]); }
 // vectorizeTree(ExternallyUsedValues, ReductionRoot, VectorValuesAndScales); `vector_values` are the vectors of
 // VectorValuesAndScales
 slp_vectorize_tree_full :: (rdx_root: Value_Id, vector_values: [] Value_Id) -> Value_Id {
+    slp_vectorizations += 1;
     table_reset(*slpx.entry_to_last_instruction);
     for slpx.block_schedules bs_schedule_block(it);
     for te: 0..cast(Te_Id) slp.entries.count-1 {

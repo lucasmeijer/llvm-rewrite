@@ -100,10 +100,9 @@ call_has_bundles_other_than :: (i: Value_Id, tags: [] string) -> bool {
 
 // MemoryEffects: 2 bits per location (see parser.jai mem_*); 3 = ModRef. No attribute = unknown (all ModRef).
 MEM_UNKNOWN :: 0xFFF;
-attr_set_memory :: (s: u32) -> u64 {
-    a := attr_set_find(s, .Memory);
-    if a return a.ival;
-    return MEM_UNKNOWN;
+attr_set_memory :: inline (s: u32) -> u64 {
+    if s == 0 return MEM_UNKNOWN;
+    return ir.attr_sets[s].mem;   // (cached when the interned set was made; sets are immutable)
 }
 mem_only_reads :: (me: u64) -> bool { for 0..MEM_LOCS-1 if mem_get(me, it) & 2 return false; return true; }
 mem_only_writes :: (me: u64) -> bool { for 0..MEM_LOCS-1 if mem_get(me, it) & 1 return false; return true; }
@@ -116,7 +115,7 @@ call_memory_effects :: (i: Value_Id) -> u64 {
     if f != NONE {
         fme := attr_set_memory(attr_list_fn(glob(f).attrs));
         if call_num_bundles(i) > 0 {
-            is_assume := intrinsic_id_of_call(i) == "llvm.assume";
+            is_assume := call_iid(i) == IID_ASSUME;
             if !is_assume && call_has_bundles_other_than(i, .["ptrauth", "kcfi", "convergencectrl", "deactivation-symbol"])
                 fme |= mem_all(1);
             if !is_assume && call_has_bundles_other_than(i, .["deopt", "funclet", "ptrauth", "kcfi", "convergencectrl", "deactivation-symbol"])
@@ -151,14 +150,16 @@ is_volatile :: (i: Value_Id) -> bool {
         case .CMPXCHG; return (r.flags & F_VOLATILE) != 0;
         case .CALL; #through;
         case .INVOKE;
-            id := intrinsic_id_of_call(i);
-            if id.count == 0 return false;
-            if is_mem_intrinsic_name(id) {
+            // integer intrinsic ids (same answer as comparing intrinsic_id_of_call's base name; ~90 instructions
+            // less per call, 5M calls from call_memory_effects on calls/n2000)
+            id := call_iid(i);
+            if id == NOT_INTRINSIC return false;
+            if id == IID_MEMCPY || id == IID_MEMMOVE || id == IID_MEMSET || id == IID_MEMCPY_INLINE || id == IID_MEMSET_INLINE {
                 v := call_arg(i, 3);
                 return vkind(v) == .C_INT && !ap_is_zero_words(v);
             }
-            if id == "llvm.matrix.column.major.load" { v := call_arg(i, 2); return vkind(v) == .C_INT && const_int_zext(v) == 1; }
-            if id == "llvm.matrix.column.major.store" { v := call_arg(i, 3); return vkind(v) == .C_INT && const_int_zext(v) == 1; }
+            if id == IID_MATRIX_COLUMN_MAJOR_LOAD { v := call_arg(i, 2); return vkind(v) == .C_INT && const_int_zext(v) == 1; }
+            if id == IID_MATRIX_COLUMN_MAJOR_STORE { v := call_arg(i, 3); return vkind(v) == .C_INT && const_int_zext(v) == 1; }
             return false;
     }
     return false;

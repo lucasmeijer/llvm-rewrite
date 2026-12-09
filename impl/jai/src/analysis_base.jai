@@ -97,7 +97,15 @@ inst_md :: (i: Value_Id, kind_name: string) -> Md_Id {
 // ---------------------------------------------------------------- intrinsics
 
 iid_cache: Table(Value_Id, Intrinsic_Id);
-fn_iid :: (f: Value_Id) -> Intrinsic_Id {
+fn_iid :: inline (f: Value_Id) -> Intrinsic_Id {
+    // (inline: called for every call instruction by many queries; a non-intrinsic callee or a cached id is answered
+    // without the call)
+    if f == NONE || vkind(f) != .FUNCTION || !glob(f).intrinsic return NOT_INTRINSIC;
+    gi := cast(s64) ir.v_aux[f];
+    if gi < iid_dense.count { d := iid_dense[gi]; if d >= 0 return d; }
+    return fn_iid_slow(f);
+}
+fn_iid_slow :: (f: Value_Id) -> Intrinsic_Id {
     if f == NONE || vkind(f) != .FUNCTION || !glob(f).intrinsic return NOT_INTRINSIC;
     // dense front cache (-1: not computed) of the iid_cache results (a hash lookup per query), indexed by the
     // function's row in ir.globals

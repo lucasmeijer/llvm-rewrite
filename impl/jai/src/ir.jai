@@ -245,6 +245,7 @@ Attr_Set_Row :: struct {
     start: u32;     // in ir.attr_pool
     count: u32;
     kinds: [2] u64; // bit k: an attribute of kind k (STRING_ATTR: any string attribute) is in the set (AvailableAttrs)
+    mem: u64 = 0xFFF;   // the memory(...) attribute's value, 0xFFF (MEM_UNKNOWN) without one (attr_set_memory)
 }
 #run assert(cast(s64) Attr_Kind.STRING_ATTR < 128);
 
@@ -314,7 +315,7 @@ IR :: struct {
     sync_scopes: [..] string;
 
     // local symbol tables
-    symtabs:     [..] Table(string, Value_Id);
+    symtabs:     [..] Local_Symtab;
     symtab_last: [..] u32;
 
     // metadata
@@ -519,18 +520,19 @@ words_for_bits :: inline (bits: u32) -> u32 { return (bits + 63) / 64; }
 
 new_value :: (kind: Value_Kind, type: Type_Id, nops: u32, aux: u32 = 0) -> Value_Id {
     id := cast(Value_Id) ir.v_kind.count;
+    if ir.v_kind.count >= ir.v_kind.allocated && ir.v_kind.count >= 4096 {
+        // grow the value columns by 1.5x instead of array_add's 2x (memory only: erased values keep their ids, so
+        // these columns get long, e.g. 1.4M values on calls/n8000 -O2, and the unused half of a doubling is RSS)
+        n := ir.v_kind.count + ir.v_kind.count / 2;
+        array_reserve(*ir.v_kind, n); array_reserve(*ir.v_type, n); array_reserve(*ir.v_name, n);
+        array_reserve(*ir.v_first_use, n); array_reserve(*ir.v_ops, n); array_reserve(*ir.v_nops, n);
+        array_reserve(*ir.v_cap, n); array_reserve(*ir.v_aux, n); array_reserve(*ir.v_md, n);
+    }
     array_add(*ir.v_kind, kind);
     array_add(*ir.v_type, type);
     array_add(*ir.v_name, "");
     array_add(*ir.v_first_use, NONE);
-    start := cast(Use_Id) ir.u_val.count;
-    for 0..cast(s64)nops-1 {
-        array_add(*ir.u_val, NONE);
-        array_add(*ir.u_user, id);
-        array_add(*ir.u_next, NONE);
-        array_add(*ir.u_prev, NONE);
-        array_add(*ir.u_aux, NONE);
-    }
+    start := use_rows_alloc(nops, id);
     array_add(*ir.v_ops, start);
     array_add(*ir.v_nops, nops);
     array_add(*ir.v_cap, nops);
@@ -586,14 +588,8 @@ grow_ops :: (user: Value_Id, cap: u32) {
     if ir.v_cap[user] >= cap return;
     old := ir.v_ops[user];
     n := ir.v_nops[user];
-    start := cast(Use_Id) ir.u_val.count;
-    for 0..cast(s64)cap-1 {
-        array_add(*ir.u_val, NONE);
-        array_add(*ir.u_user, user);
-        array_add(*ir.u_next, NONE);
-        array_add(*ir.u_prev, NONE);
-        array_add(*ir.u_aux, NONE);
-    }
+    old_cap := ir.v_cap[user];
+    start := use_rows_alloc(cap, user);
     for i: 0..cast(s64)n-1 {
         ou := old + cast(u32) i;
         nu := start + cast(u32) i;
@@ -607,6 +603,56 @@ grow_ops :: (user: Value_Id, cap: u32) {
     }
     ir.v_ops[user] = start;
     ir.v_cap[user] = cap;
+    use_rows_release(old, old_cap);
+}
+
+// Use-row recycling (performance: calls/n8000 -O2 creates 2.8M use rows for ~150K live ones, 84 MB of columns).
+// The operand range of an erased instruction, and the old range of grow_ops, are reused for a new value with
+// exactly that many operands, but only after the pass (recycle_erased_inst_rows, at reset_temporary_storage): code
+// may still read an erased instruction's (dropped) operands until then. Use lists are linked lists, so which rows a
+// value gets doesn't change any use-list order; nothing iterates a table keyed by Use_Id or orders uses by id
+// outside the parser, which runs with recycling paused (parse_module; it sorts uses by id = creation order).
+USE_RANGE_RECYCLE_MAX :: 16;
+use_ranges_free: [USE_RANGE_RECYCLE_MAX + 1] [..] Use_Id;
+use_ranges_pending: [..] [2] u32;   // (start, cap) released this pass
+use_rows_recycle_paused := 0;
+use_rows_alloc :: (n: u32, user: Value_Id) -> Use_Id {
+    if n == 0 return cast(Use_Id) ir.u_val.count;
+    if n <= USE_RANGE_RECYCLE_MAX && use_ranges_free[n].count && !use_rows_recycle_paused {
+        start := pop(*use_ranges_free[n]);
+        for 0..cast(s64)n-1 {
+            u := start + cast(u32) it;
+            ir.u_val[u] = NONE; ir.u_user[u] = user; ir.u_next[u] = NONE; ir.u_prev[u] = NONE; ir.u_aux[u] = NONE;
+        }
+        return start;
+    }
+    start := cast(Use_Id) ir.u_val.count;
+    for 0..cast(s64)n-1 {
+        array_add(*ir.u_val, NONE);
+        array_add(*ir.u_user, user);
+        array_add(*ir.u_next, NONE);
+        array_add(*ir.u_prev, NONE);
+        array_add(*ir.u_aux, NONE);
+    }
+    return start;
+}
+use_rows_release :: (start: Use_Id, cap: u32) {
+    if cap == 0 || cap > USE_RANGE_RECYCLE_MAX return;
+    use_ranges_pending.allocator = context.default_allocator;
+    array_add(*use_ranges_pending, .[start, cap]);
+}
+recycle_released_use_rows :: () {
+    for use_ranges_pending {
+        start := it[0]; cap := it[1];
+        // only a range whose rows are all out of every use list (defensive: a row past nops that still holds a
+        // value would be corrupted by reuse)
+        clean := true;
+        for k: 0..cast(s64)cap-1 if ir.u_val[start + cast(u32) k] != NONE { clean = false; break; }
+        if !clean continue;
+        use_ranges_free[cap].allocator = context.default_allocator;
+        array_add(*use_ranges_free[cap], start);
+    }
+    use_ranges_pending.count = 0;
 }
 
 // Append an operand (PHINode::addIncoming, SwitchInst::addCase, IndirectBrInst::addDestination, ...), growing the
@@ -681,8 +727,30 @@ rauw_local_fn :: (v: Value_Id) -> Value_Id {
 
 // ---------------------------------------------------------------- names / symbol tables
 
+// A function's symbol table: only looked up, never iterated (so its slot order doesn't matter), with a word-at-a-time
+// string hash (performance: inlined names grow long, e.g. "a.i.i.i...", and fnv1a hashes them byte by byte).
+Local_Symtab :: Table(string, Value_Id, given_hash_function = symtab_str_hash);
+symtab_str_hash :: (s: string) -> u32 {
+    h: u64 = 0x9E3779B97F4A7C15 ^ cast(u64) s.count;
+    p := s.data;
+    n := s.count;
+    while n >= 8 {
+        w := (cast(*u64) p).*;
+        h = (h ^ w) * 0xFF51AFD7ED558CCD;
+        h ^= h >> 32;
+        p += 8; n -= 8;
+    }
+    if n > 0 {
+        w: u64 = 0;
+        for 0..n-1 w |= (cast(u64) p[it]) << (8 * cast(u64) it);
+        h = (h ^ w) * 0xFF51AFD7ED558CCD;
+        h ^= h >> 32;
+    }
+    h *= 0xC4CEB9FE1A85EC53;
+    return cast,trunc(u32) (h >> 32);
+}
 new_symtab :: () -> s32 {
-    t: Table(string, Value_Id);
+    t: Local_Symtab;
     array_add(*ir.symtabs, t);
     array_add(*ir.symtab_last, 0);
     return cast(s32)(ir.symtabs.count - 1);
@@ -714,7 +782,7 @@ arg_numbers: [..] u32;
 arg_parent :: inline (v: Value_Id) -> Value_Id { return arg_parents[ir.v_aux[v]]; }
 
 // ValueSymbolTable::makeUniqueName
-make_unique_name :: (tab: *Table(string, Value_Id), last: *u32, base_in: string, v: Value_Id, is_global: bool, max_size: s64 = -1) -> string {
+make_unique_name :: (tab: *$T, last: *u32, base_in: string, v: Value_Id, is_global: bool, max_size: s64 = -1) -> string {
     base := base_in;
     while true {
         last.* += 1;
@@ -762,19 +830,21 @@ set_name :: (v: Value_Id, name_in: string) {
     }
     if name.count == 0 { remove_old(old, st); ir.v_name[v] = ""; return; }
     if st == -2 { ir.v_name[v] = intern_str(name); return; }
-    tab := ifx st == -1 then *ir.m_symtab else *ir.symtabs[st];
-    last := ifx st == -1 then *ir.m_last_unique else *ir.symtab_last[st];
     // ValueSymbolTable::createValueName: a function's table caps names at -non-global-value-max-name-size (1024)
     if st >= 0 && name.count > NON_GLOBAL_VALUE_MAX_NAME_SIZE name = slice(name, 0, NON_GLOBAL_VALUE_MAX_NAME_SIZE);
     // Value::setNameImpl creates the new name while the old one is still in the table (so renaming %bb1 to "bb"
     // when "bb" is taken gives "bb2", not "bb1"), then removes the old one
-    new_name: string;
-    if !table_contains(tab, name) {
-        new_name = intern_str(name);
-        table_add(tab, new_name, v);
-    } else {
-        new_name = make_unique_name(tab, last, name, v, st == -1, ifx st >= 0 then NON_GLOBAL_VALUE_MAX_NAME_SIZE else -1);
+    insert :: (tab: *$T, last: *u32, name: string, v: Value_Id, st: s32) -> string {
+        found, entry, hash := find_or_add_slot(tab, name);   // one probe walk for the lookup and the insertion
+        if found return make_unique_name(tab, last, name, v, st == -1, ifx st >= 0 then NON_GLOBAL_VALUE_MAX_NAME_SIZE else -1);
+        new_name := intern_str(name);
+        if !entry { table_add(tab, new_name, v); return new_name; }
+        entry.hash = hash; entry.key = new_name; entry.value = v;
+        return new_name;
     }
+    new_name: string;
+    if st == -1 new_name = insert(*ir.m_symtab, *ir.m_last_unique, name, v, st);
+    else new_name = insert(*ir.symtabs[st], *ir.symtab_last[st], name, v, st);
     remove_old(old, st);
     ir.v_name[v] = new_name;
 }
@@ -827,7 +897,7 @@ inst_rows_pending: [..] Value_Id;
 inst_rows_free: [..] u32;
 inst_dead_row: u32 = NONE;
 recycle_erased_inst_rows :: () {
-    if inst_rows_pending.count == 0 return;
+    if inst_rows_pending.count == 0 { recycle_released_use_rows(); return; }
     if inst_dead_row == NONE {
         row: Inst_Row;
         row.op = .NONE_OP; row.parent = NONE; row.prev = NONE; row.next = NONE; row.ty2 = NONE;
@@ -839,8 +909,12 @@ recycle_erased_inst_rows :: () {
         if ir.v_kind[it] != .DEAD || ir.v_aux[it] == inst_dead_row continue;
         array_add(*inst_rows_free, ir.v_aux[it]);
         ir.v_aux[it] = inst_dead_row;
+        // its operand rows too (the erased value keeps no operands)
+        use_rows_release(ir.v_ops[it], ir.v_cap[it]);
+        ir.v_nops[it] = 0; ir.v_cap[it] = 0;
     }
     inst_rows_pending.count = 0;
+    recycle_released_use_rows();
 }
 dead_row_read :: (v: Value_Id) {
     fatal("internal: instruction %% (erased in an earlier pass) read (DEAD_ROW_CHECK)", "%", v);
@@ -1168,10 +1242,28 @@ const_fp_value :: (v: Value_Id) -> [] u64 {
 }
 
 const_simple :: (kind: Value_Kind, type: Type_Id) -> Value_Id {
+    // dense (kind, type) front cache of const_map (performance: erase_inst asks for the poison of every erased
+    // value's type, ~200 instructions of key building and hashing). A hit is checked to still be that constant
+    // (destroy_constant marks it DEAD); misses go through const_map, so ids are assigned as before.
+    ki := cast(s64) kind - cast(s64) Value_Kind.C_NULL;
+    cache := *const_simple_cache[ki];
+    if type < cast(u32) cache.count {
+        c := cache.*[type];
+        if c != NONE && c < cast(u32) ir.v_kind.count && ir.v_kind[c] == kind && ir.v_type[c] == type return c;
+    }
     k := const_key_begin(kind, type);
     v := const_lookup_or_create(k, kind, type, .[], 0);
+    if type >= cast(u32) cache.count {
+        cache.allocator = context.default_allocator;
+        old := cache.count;
+        array_resize(cache, max(cast(s64) type + 1, 2 * old, 256), initialize = false);
+        for old..cache.count-1 cache.*[it] = NONE;
+    }
+    cache.*[type] = v;
     return v;
 }
+// indexed by kind - C_NULL (C_NULL, C_ZERO, C_TOKEN_NONE, C_UNDEF, C_POISON), then by type
+const_simple_cache: [5] [..] Value_Id;
 const_null  :: (type: Type_Id) -> Value_Id { return const_simple(.C_NULL, type); }
 const_zero  :: (type: Type_Id) -> Value_Id { return const_simple(.C_ZERO, type); }
 const_undef :: (type: Type_Id) -> Value_Id { return const_simple(.C_UNDEF, type); }
@@ -1192,7 +1284,12 @@ const_null_value :: (type: Type_Id) -> Value_Id {
     return const_zero(type);
 }
 
-is_null_value :: (v: Value_Id) -> bool {
+is_null_value :: inline (v: Value_Id) -> bool {
+    k := vkind(v);
+    if !is_constant_kind(k) return false;   // (performance: inline answer for instructions and arguments)
+    return is_null_value_slow(v);
+}
+is_null_value_slow :: (v: Value_Id) -> bool {
     k := vkind(v);
     if k == .C_INT {
         // fast path for the common one-word integer
@@ -1598,7 +1695,9 @@ attr_set_get :: (attrs_in: [] Attr) -> u32 {
         if a.hi.count { hi := NewArray(a.hi.count, u64); for a.hi hi[it_index] = it; a.hi = hi; }
         array_add(*ir.attr_pool, a);
         { k := cast(u32) a.kind; row.kinds[k >> 6] |= (cast(u64) 1) << (k & 63); }
+
     }
+    for attrs if it.kind == .Memory { row.mem = it.ival; break; }   // (attr_set_find's first match)
     id = cast(u32) ir.attr_sets.count;
     array_add(*ir.attr_sets, row);
     table_add(*ir.attr_set_map, key_copy(k), id);

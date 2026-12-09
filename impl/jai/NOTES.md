@@ -1495,6 +1495,89 @@ Still slow / next:
   (the same work as LLVM, ~1.8x its instructions per element) and known-bits / num-sign-bits recursion in
   visitAdd (~2.5K instructions per known-bits call); SPASS: flat, nothing above 2.7% self.
 
+## Performance, round 4 (jai_perf4, 2026-12): -O2 CPU and RSS
+
+`./harness/run perf --impl jai --instr`, optimized build, ratios to LLVM, before (origin/main 78f43b3c) -> after.
+Instruction counts are exact; CPU ratios are from a machine at load 10-20 (read differences under ~15% as noise).
+
+| benchmark | cpu | instr | rss |
+| --- | ---: | ---: | ---: |
+| compile/SPASS.ll -O2 | 1.32x -> 1.45x | 1.84x -> 1.75x | 2.06x -> 1.94x |
+| compile/lua.ll -O2 | 1.53x -> 1.53x | 1.89x -> 1.77x | 1.27x -> 1.20x |
+| compile/oggenc.ll -O2 | 1.28x -> 1.36x | 1.52x -> 1.42x | 2.57x -> 1.88x |
+| compile/sqlite3.ll -O2 | 1.51x -> 1.38x | 1.96x -> 1.84x | 1.84x -> 1.77x |
+| scaling/calls/n8000 -O2 | 1.77x -> 1.31x | 2.09x -> 1.75x | 2.60x -> 2.11x |
+| scaling/calls/n8000 -passes=inline | 2.05x -> 1.51x | 2.46x -> 1.89x | 2.57x -> 1.83x |
+| scaling/diamonds/n8000 -O2 | 1.50x -> 1.26x | 1.73x -> 1.68x | 2.03x -> 1.53x |
+| scaling/allocas/n8000 -O2 | 1.36x -> 1.22x | 1.56x -> 1.51x | 1.80x -> 1.42x |
+| scaling/switch/n32000 -O2 | 1.31x -> 1.02x | 0.79x -> 0.74x | 2.16x -> 1.14x |
+| scaling/loops/n8000 -O2 | 1.37x -> 1.30x | 1.10x -> 1.06x | 2.06x -> 1.98x |
+| scaling/straightline/n64000 -passes=instcombine | 2.18x -> 1.80x | 2.13x -> 1.93x | 1.73x -> 1.69x |
+
+All 40 rows: geomean instr 0.96x -> 0.94x, cpu 0.80x -> 0.76x, rss 1.23x -> 1.15x. The parse-only rows (`opt`
+alone) got ~0.5% more instructions (the value columns grow by 1.5x now, so more copies). Not at the goal (CPU <=
+1.0x on -O2): see "Still slow" below.
+
+How it was found: callgrind of ours and of LLVM's opt (not stripped: `valgrind --tool=callgrind
+/opt/llvm-23.1.5/bin/opt ...` gives LLVM's per-function counts, and `--tree=caller` the call counts) side by side.
+On calls/n2000 both make the same number of simplifyXorInst calls (3.3M) and computeKnownBits calls; ours cost
+5.6x and ~3x per call. So the work is mostly per-call overhead, not algorithms: Jai procedure calls (multiple
+returns go through stack slots, every callee-saved register is pushed, APInt and Known_Bits are 32 / 64 bytes by
+value), not inlined across small helpers. For temp memory: a sampling hack in `ptemp_alloc` (x64 build: print
+`context.stack_trace` every 64 KB allocated, plus the bytes in use and every mark release) and a script that keeps
+the samples no later release freed showed what SLP's peak was made of.
+
+What changed (results identical: full ratchet; sweeps with `JAI_TEMP_POISON=1` of -O1, -O2, -O3, slp-vectorizer,
+inline and instcombine `--with-test-flags`, print<scalar-evolution>: 0 differs, the loud failures are the known
+unsupported options):
+- **Use rows are recycled** (DESIGN.md §4 Erase): an erased instruction's operand range and the range `grow_ops`
+  leaves behind go to a free list per size at the pass boundary; calls/n8000 -O2 had 2.8M use rows for ~140K live.
+- **SLP releases each attempt's temp** (DESIGN.md §5): BoUpSLP's containers, the block schedules (their
+  ScheduleData deps are reused across trees), BatchAA, the te-list pool and the hor-reduction window loop's
+  growing lists live in `slp_arena` (ptemp.jai `Arena`, freed at the end of the run); a tree attempt in
+  tryToVectorizeList / vectorizeStoreChain (also after vectorizing), a reduction window in hr_try_to_reduce and a
+  whole reduction attempt that vectorized nothing release their temp (`slp_attempt_begin/end`). Stale-tree queries
+  between attempts (isVectorized, isGathered, isNotScheduled, deleteTree's harvesting) only read arena containers;
+  the other arrays of a dead tree's entries stay in temp and are never read again. SLP's peak temp: oggenc 63 MB ->
+  1 MB, switch/n8000 41 -> 7 MB, diamonds/n2000 ~20 -> 9 MB. The hor-reduction matcher reuses its per-node lists,
+  and ReducedValsToOps got a hash index (hr_rv_ops was a linear scan).
+- **Inline fast paths** for the matchers and APInt ops that run on every operand: `pm_apint`, `pm_int_pred`,
+  `pm_zero`, `pm_undef`, `is_null_value`, `const_ap`, `fn_iid` and the one-word cases of ap_add/sub/mul/xor/not/
+  neg/shl/lshr/zext/trunc/eq/ult/ctz/cto/popcount/from_u64/all_ones are `inline` procedures that answer the common
+  case (a one-word scalar ConstantInt, a non-constant, a cached id) and call a `*_slow` copy of the original
+  otherwise.
+- Intrinsic checks by id instead of by name: `is_volatile`, `is_debug_or_pseudo_inst`, the assume check in
+  `call_memory_effects` (intrinsic_id_of_call returned the base name string; 5M calls on calls/n2000).
+- Caches: `attr_set_memory` reads a `mem` field computed when the interned attribute set is made (sets are
+  immutable); `const_simple` (null/zero/undef/poison/token none) has a dense (kind, type) front cache (erase_inst
+  asks for the poison of every erased value's type); `tli_get_lib_func` has the name-address cache tli_lookup_name
+  has; `table_find_pointer` returns at once for an empty table (no hash).
+- Local symbol tables use a word-at-a-time string hash (`Local_Symtab`; only looked up, never iterated): inlined
+  names get long ("a.i.i.i..."), and fnv1a hashed them byte by byte; `set_name` inserts with one probe walk
+  (`find_or_add_slot`).
+- Smaller: `tti_instruction_cost` skips building the operand array for non-intrinsic calls; `vmap_set` and
+  `hr_rv_ops` use `find_or_add`; `ap_udivrem` divides two-word values in registers (SCEV's doubled-width ranges
+  went through 128 temp APInt steps per division: 1.4% of lua); quick rejects in simplifyXorInst's
+  foldAndOrNot and foldLogicOfIsFPClass; the value columns grow by 1.5x instead of 2x past 4096 values.
+- Tooling: `JAI_RSS_TRACE=1` also prints the value / use / instruction-row counts and capacities.
+
+Traps found on the way: a Python search-and-replace that turned `hr_rv_ops_reset`'s body into a call to itself
+(infinite recursion, segfault without a Jai stack trace: use gdb); the ratchet caught it. And the optimized compile
+was OOM-killed twice while another agent's optimized build (5.5 GB) ran: the cgroup limit is 12 GB including
+kernel memory, so wait for other `jai-linux ... optimized` processes before starting one.
+
+Still slow / next:
+- **Value ids are never reused**: calls/n8000 -O2 ends with 1.44M value ids for ~73K live values; the 9 value
+  columns (45 bytes per value) and every dense per-value array of a pass (InstCombine's worklist maps, the
+  verifier's stamps, ADCE) are sized by that: ~130 of its 250 MB. Reusing ids changes every order that follows ids
+  (hash tables keyed by value id, sorts by id); worth trying with the -O2/-O3 sweeps as the judge. Cheaper: `v_name`
+  as a u32 index into a name pool (16 -> 4 bytes per value).
+- CPU is spread over per-call overhead: inline cost analysis (calls/*: CallAnalyzer ~2.5x LLVM's instructions per
+  analyzed instruction, ~1100 instructions per call site visited), InstCombine (2-3x: visitXor, SimplifyDemandedBits,
+  icmp), known bits (~3x per computeKnownBits call), GVN (~3x), SCCP/BDCE (~2.5x). No single function above ~5%.
+  Further gains need more inline fast paths in hot matchers, or smaller APInt / Known_Bits (APInt is 32 bytes
+  because of the `w: [] u64` slice; LLVM's is 16).
+
 ## CGSCC, FunctionAttrs, inliner (L2.function-attrs COMPLETE 118/118; L2.inline COMPLETE 466/466)
 
 - Files: `lazy_call_graph.jai` (LazyCallGraph.cpp + print-lcg), `cgscc_pm.jai` (CGSCCPassManager.cpp, the

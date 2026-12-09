@@ -56,7 +56,7 @@ slp_run_impl :: (f: Value_Id, tti: *Tti, aar: Aa_Results, li: *Loop_Info, dt: *D
     sv = .{};
     sv.store_keys.allocator = temp; sv.store_lists.allocator = temp;
     sv.gep_keys.allocator = temp; sv.gep_lists.allocator = temp;
-    sv.attempted.allocator = temp;
+    sv.attempted.allocator = temp;   // (the seed lists grow outside attempts, before any temp mark)
     if tti_number_of_registers(tti, tti_register_class_for_type(tti, true)) == 0 return false;
     if fn_has_fn_attr(f, .NoImplicitFloat) return false;
     slp_init(f, tti, aar, li, dt, ac, db);
@@ -76,6 +76,7 @@ slp_run_impl :: (f: Value_Id, tti: *Tti, aar: Aa_Results, li: *Loop_Info, dt: *D
     }
     if changed slp_optimize_gather_sequence();
     slp_finish();
+    arena_release(*slp_arena);
     return changed;
 }
 
@@ -149,6 +150,8 @@ slp_vectorize_store_chain :: (chain: [] Value_Id, idx: s64, min_vf: u64) -> (boo
             return true, false, size;
         }
     }
+    attempt := slp_attempt_begin();
+    defer slp_attempt_end(attempt, after_vectorize = true);
     slp_build_tree(chain);
     #if DEBUG_SLP for slp.entries print("DBG te% state=% n=% op=% user=%\n", it_index, it.state, it.scalars.count, ifx is_valid(it.s) then inst_op(it.s.main) else .NONE_OP, it.user_tree_index);
     if slp_is_tree_tiny_and_not_fully_vectorizable() {
@@ -840,6 +843,8 @@ slp_try_to_vectorize_list :: (vl: [] Value_Id, max_vf_only := false, limit_to_re
             }
             if idx != actual_vf break;
             #if DEBUG_SLP print("SLP: Analyzing % operations \n", actual_vf);
+            attempt := slp_attempt_begin();
+            defer slp_attempt_end(attempt, after_vectorize = true);
             slp_build_tree(ops);
             #if DEBUG_SLP for slp.entries print("DBG te% state=% n=% op=% user=% reuse=%\n", it_index, it.state, it.scalars.count, ifx is_valid(it.s) then inst_op(it.s.main) else .NONE_OP, it.user_tree_index, it.reuse_shuffle_indices.count);
             if slp_is_tree_tiny_and_not_fully_vectorizable() continue;
@@ -949,9 +954,7 @@ slp_vectorize_hor_reduction :: (p: Value_Id, root: Value_Id, bb: Value_Id, postp
     array_add(*stack, .{select_root, 0});
     visited: Table(Value_Id, bool); visited.allocator = temp;
     res := false;
-    try_to_reduce :: (inst: Value_Id) -> Value_Id {
-        if slp_is_analyzed_reduction_root(inst) return NONE;
-        if !slp_is_reduction_candidate(inst) return NONE;
+    try_to_reduce_impl :: (inst: Value_Id) -> Value_Id {
         hr: Hr_Reduction;
         hr_init(*hr);
         r: Value_Id = NONE;
@@ -975,6 +978,16 @@ slp_vectorize_hor_reduction :: (p: Value_Id, root: Value_Id, bb: Value_Id, postp
                 if red != NONE return red;
             }
         }
+        return r;
+    }
+    try_to_reduce :: (inst: Value_Id) -> Value_Id {
+        if slp_is_analyzed_reduction_root(inst) return NONE;
+        if !slp_is_reduction_candidate(inst) return NONE;
+        // a reduction attempt that vectorized nothing releases its scratch (slp_attempt_end; one small match per
+        // root was 167 MB of temp on switch/n32000)
+        attempt := slp_attempt_begin();
+        r := try_to_reduce_impl(inst);
+        if r == NONE slp_attempt_end(attempt);
         return r;
     }
     while head < stack.count {
@@ -1051,11 +1064,10 @@ slp_try_to_vectorize_inst :: (i: Value_Id, fma_candidates: *[..] Value_Id, allow
         if !slp_is_reduction_candidate(inst) return false;
         ty := vtype(inst);
         if !slp_is_valid_element_type(ty) || is_ptr_type(ty) return false;
-        // the reduction's lists and the cost queries' scratch are dead when this returns before hr_try_to_reduce:
-        // released (performance only: ~120 MB of temp on diamonds/n8000, one small reduction per root pair)
-        temp_mark := ptemp_get_mark();
-        release := true;
-        defer if release ptemp_set_mark(temp_mark);
+        // the reduction's lists and the cost queries' scratch are released when nothing was vectorized
+        // (slp_attempt_end; ~120 MB of temp on diamonds/n8000, one small reduction per root pair)
+        attempt := slp_attempt_begin();
+        defer slp_attempt_end(attempt);
         hr: Hr_Reduction;
         hr_init_for_operands(*hr, inst, ops);
         if !hr_match_reduction_for_operands(*hr) return false;
@@ -1072,7 +1084,6 @@ slp_try_to_vectorize_inst :: (i: Value_Id, fma_candidates: *[..] Value_Id, allow
             red_cost = tti_arithmetic_reduction_cost(slp.tti, inst_op(inst), vec_ty, true, fmf, TCK_RECIP_THROUGHPUT);
         } else return false;
         if red_cost >= scalar_cost return false;
-        release = false;
         return hr_try_to_reduce(*hr) != NONE;
     }
     if cands.count == 1 return try_to_reduce(i, .[op0, op1]) || (!allow_fma && slp_try_to_vectorize_list(.[op0, op1]));

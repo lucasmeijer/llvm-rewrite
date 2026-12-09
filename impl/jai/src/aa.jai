@@ -470,12 +470,12 @@ Aa_Query :: struct {
 }
 
 // A query state (SimpleAAQueryInfo / BatchAAResults' AAQI); everything lives in `temp`.
-aa_query_new :: (aar: *Aa_Results) -> *Aa_Query {
-    q := New(Aa_Query,, allocator = temp);
+aa_query_new :: (aar: *Aa_Results, a := temp) -> *Aa_Query {
+    q := New(Aa_Query,, allocator = a);
     q.aar = aar;
-    q.cache.allocator = temp;
-    q.assumption_based.allocator = temp;
-    q.captured.allocator = temp;
+    q.cache.allocator = a;
+    q.assumption_based.allocator = a;
+    q.captured.allocator = a;
     return q;
 }
 // EarliestEscapeAnalysis-based query state (DSE, MemCpyOpt's BatchAA with EI)

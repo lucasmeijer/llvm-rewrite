@@ -303,11 +303,15 @@ while parsing stays on its global's use list, as in LLVM (until a `removeDeadCon
   blocks; only `parent` and the links change), `set_name` (goes through the symbol table, §6).
 - **Erase**: `erase_inst` unlinks the instruction, drops its operand uses (each removed from its value's list),
   drops attachments, removes the name from the symbol table, and sets `v_kind = DEAD`. Erasing a value that still has
-  uses is an assertion failure, as in LLVM. Value ids and use rows are never reused (ids order things, like LLVM's
-  addresses do); a dead value's columns stay. Only the `Inst_Row` is recycled: at the next pass boundary
+  uses is an assertion failure, as in LLVM. Value ids are never reused (ids order things, like LLVM's addresses
+  do); a dead value's columns stay. The `Inst_Row` and the operand rows are recycled: at the next pass boundary
   (`reset_temporary_storage` -> `recycle_erased_inst_rows`) the erased instruction's row goes to a free list and its
   `v_aux` points at one shared dummy row, so code must not read an instruction erased in an earlier pass
   (`DEAD_ROW_CHECK :: true` in ir.jai makes such a read fatal; the ratchet and the -O1/-O2/-O3 sweeps pass with it).
+  Its operand range (and the old range `grow_ops` leaves behind) goes to a free list per size (1..16 operands,
+  `use_rows_alloc` / `use_rows_release`) and the dead value gets `nops = cap = 0`. Use lists are linked, so which
+  rows a value gets changes no use-list order; nothing orders uses by id except the parser, which runs with the
+  recycling paused.
 - **Phis**: incoming values are operands, incoming blocks the `u_aux` column of the same rows, so
   `removeIncomingValue` keeps them in lockstep. LLVM's removal copies later entries down one slot with `Use::set`,
   which moves those uses to the front of their values' lists; the port must do the same (not patch links).
@@ -327,12 +331,17 @@ cached per function; passes return the preserved set and the pass manager invali
   attempt's scratch, but only where nothing allocated after the mark (a table or list of longer-lived state that
   grows meanwhile, SCEV's caches) outlives it; `JAI_TEMP_POISON=1` overwrites released memory to catch mistakes
   in sweeps. Module-wide solvers and anything that would rehash a big map keep it on the heap and free it.
+- A pass whose long-lived state grows while it releases attempts' scratch keeps that state in an `Arena`
+  (ptemp.jai: a bump arena with its own blocks, `arena_allocator(*a)`, freed whole by `arena_release`). SLP does:
+  BoUpSLP's containers (`slp`, `slpx`, `slpg`, the block schedules, BatchAA, the te-list pool) live in `slp_arena`
+  for one run, and every attempt that vectorizes nothing (or, for a list / store chain, anything) releases its temp
+  (`slp_attempt_begin` / `slp_attempt_end`, slp_build_tree.jai).
 - Hot visited sets use pooled stamp arrays (`bset_acquire` per block number, `vset_acquire` per value / SCEV id;
   release in reverse order, `defer`) or `Small_Vec` (8 inline values) instead of a temp `Table` / `[..]`.
 - What is freed individually: analyses on invalidation (`fam_invalidate`: domtree, loops, SCEV with all its lists,
   ...), and the names of local values that leave their symbol table, at the next pass boundary
   (`free_dropped_names`): don't keep a local value's name string across passes (copy it). IR rows of erased values
-  are never reused.
+  are never reused (instruction and operand rows are, see §4 Erase).
 - Jai may pass struct arguments (a `string` too) by reference to the caller's value (seen with the x64 backend, see
   NOTES.md "Performance, round 3"): don't pass a field of a growing
   table (`ir.mds[m].str`, `ir.v_name[v]`) to code that may append to that table; copy it into a local first.

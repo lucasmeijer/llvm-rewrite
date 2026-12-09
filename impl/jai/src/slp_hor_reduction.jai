@@ -25,6 +25,7 @@ Hr_Reduction :: struct {
     reduced_vals: [..] [..] Value_Id;
     rv_to_ops_keys: [..] Value_Id;          // SmallDenseMap<Value *, SmallVector<Instruction *>> ReducedValsToOps
     rv_to_ops: [..] [..] Value_Id;
+    rv_index: Table(Value_Id, s64);         // rv_to_ops_keys -> index (ours: the linear scan was quadratic)
     root: Value_Id = NONE;                  // WeakTrackingVH ReductionRoot
     kind: Hr_Rdx_Kind;
     is_supported_identity_op: bool;
@@ -34,20 +35,27 @@ Hr_Reduction :: struct {
 
 hr_init :: (h: *Hr_Reduction) {
     h.reduction_ops.allocator = temp; h.reduced_vals.allocator = temp;
-    h.rv_to_ops_keys.allocator = temp; h.rv_to_ops.allocator = temp;
+    h.rv_to_ops_keys.allocator = temp; h.rv_to_ops.allocator = temp; h.rv_index.allocator = temp;
     h.reduction_limit = ifx slp_cl.non_power_of_2 then cast(u32) 3 else 4;
 }
 hr_new_list :: () -> [..] Value_Id { l: [..] Value_Id; l.allocator = temp; return l; }
 vl_copy :: (a: [] Value_Id) -> [..] Value_Id { l: [..] Value_Id; l.allocator = temp; array_add(*l, ..a); return l; }
 hr_rv_ops :: (h: *Hr_Reduction, v: Value_Id) -> *[..] Value_Id {
-    for h.rv_to_ops_keys if it == v return *h.rv_to_ops[it_index];
+    p, added := find_or_add(*h.rv_index, v);
+    if !added return *h.rv_to_ops[p.*];
+    p.* = h.rv_to_ops_keys.count;
     array_add(*h.rv_to_ops_keys, v);
     array_add(*h.rv_to_ops, hr_new_list());
     return *h.rv_to_ops[h.rv_to_ops.count - 1];
 }
 hr_rv_ops_find :: (h: *Hr_Reduction, v: Value_Id) -> *[..] Value_Id {
-    for h.rv_to_ops_keys if it == v return *h.rv_to_ops[it_index];
+    found, k := table_find(*h.rv_index, v);
+    if found return *h.rv_to_ops[k];
     return null;
+}
+hr_rv_ops_reset :: (h: *Hr_Reduction) {
+    array_reset_keeping_memory(*h.rv_to_ops_keys); array_reset_keeping_memory(*h.rv_to_ops);
+    table_reset(*h.rv_index);
 }
 
 // HorizontalReduction(I, Ops)
@@ -353,13 +361,16 @@ hr_match_associative_reduction :: (h: *Hr_Reduction, root: Value_Id) -> bool {
     candidates := hr_new_list();
     adjusted_to_ordered := false;
     visited: Table(Value_Id, bool); visited.allocator = temp;
+    possible_red_vals := hr_new_list();
+    possible_red_ops := hr_new_list();
     while worklist.count {
         top := pop(*worklist);
         tree_n := top.i; level := top.level;
         if table_contains(*visited, tree_n) continue;
         table_set(*visited, tree_n, true);
-        possible_red_vals := hr_new_list();
-        possible_red_ops := hr_new_list();
+        // (reused across the worklist items: a fresh pair per item was most of SLP's temp on switch/n32000)
+        array_reset_keeping_memory(*possible_red_vals);
+        array_reset_keeping_memory(*possible_red_ops);
         // CheckOperands
         {
             fi := cast(s64) hr_first_operand_index(tree_n);
@@ -470,7 +481,7 @@ hr_match_associative_reduction :: (h: *Hr_Reduction, root: Value_Id) -> bool {
 // matchOrderedReduction(R, Root, MatchLHS)
 hr_match_ordered_reduction :: (h: *Hr_Reduction, root: Value_Id, match_lhs: bool) -> bool {
     array_reset_keeping_memory(*h.reduced_vals);
-    array_reset_keeping_memory(*h.rv_to_ops_keys); array_reset_keeping_memory(*h.rv_to_ops);
+    hr_rv_ops_reset(h);
     array_reset_keeping_memory(*h.reduction_ops);
     h.kind = hr_get_rdx_kind(root);
     if h.kind != .FADD return false;
@@ -516,7 +527,7 @@ hr_match_ordered_reduction :: (h: *Hr_Reduction, root: Value_Id, match_lhs: bool
     if !complete || back.count < cast(s64) h.reduction_limit {
         hr_mark_ops_analyzed(h);
         h.reduced_vals.count -= 1;
-        array_reset_keeping_memory(*h.rv_to_ops_keys); array_reset_keeping_memory(*h.rv_to_ops);
+        hr_rv_ops_reset(h);
         array_reset_keeping_memory(*h.reduction_ops);
         return false;
     }
@@ -678,8 +689,9 @@ hr_try_to_reduce :: (h: *Hr_Reduction) -> Value_Id {
         if num_reduced < h.reduction_limit && (num_reduced < 2 || !slp_is_splat(candidates)) continue;
         h.is_supported_identity_op = h.rk == HR_UNORDERED && h.kind != .MUL && h.kind != .FMUL && h.kind != .FMULADD &&
                                      (!slp_cl.revec || !is_vector_type(vtype(candidates[0])));
-        same_keys := hr_new_list();                                 // SmallMapVector<Value *, unsigned> SameValuesCounter
-        same_cnts: [..] u32; same_cnts.allocator = temp;
+        // (same_keys / same_cnts / ignored grow inside the window loop's attempts, whose temp is released: arena)
+        same_keys: [..] Value_Id; same_keys.allocator = slp_arena_alloc;   // SmallMapVector<Value *, unsigned> SameValuesCounter
+        same_cnts: [..] u32; same_cnts.allocator = slp_arena_alloc;
         if h.is_supported_identity_op for v, idx: candidates vv_slot(*same_keys, *same_cnts, tracked_to_orig[idx]).* += 1;
         same_scale := false;
         opt_reused := h.is_supported_identity_op && same_keys.count != candidates.count;
@@ -723,7 +735,7 @@ hr_try_to_reduce :: (h: *Hr_Reduction) -> Value_Id {
             return any_gathered;
         }
         any_vectorized := false;
-        ignored: [..] [2] u64; ignored.allocator = temp;
+        ignored: [..] [2] u64; ignored.allocator = slp_arena_alloc;
         is_ignored :: (l: [] [2] u64, a: u64, b: u64) -> bool { for l if it[0] == a && it[1] == b return true; return false; }
         while pos < num_reduced - redux + 1 && redux >= h.reduction_limit {
             if check_local && prev_redux != redux && start == 0 { check_for_reused = true; break; }
@@ -738,6 +750,10 @@ hr_try_to_reduce :: (h: *Hr_Reduction) -> Value_Id {
             any_del := false;
             for vl if is_inst(it) && slp_is_deleted(it) { any_del = true; break; }
             if any_del break;
+            // one window's tree and costs: released unless it vectorizes (slp_attempt_end; the loop's own state
+            // that grows in here is in the arena)
+            attempt := slp_attempt_begin();
+            defer slp_attempt_end(attempt);
             if h.rk == HR_ORDERED slp_build_tree(vl);
             else slp_build_tree_with_ignore(vl, ignore_list);
             if slp_is_tree_tiny_and_not_fully_vectorizable(h.rk == HR_UNORDERED) {

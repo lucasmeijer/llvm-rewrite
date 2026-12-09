@@ -59,7 +59,21 @@ get_splat_value :: (c: Value_Id, allow_poison := false) -> Value_Id {
 // a scalar ConstantInt (isa<ConstantInt> with a scalar type; vector-typed ConstantInt splats count as ConstantInt too)
 is_const_int :: inline (v: Value_Id) -> bool { return vkind(v) == .C_INT; }
 is_scalar_const_int :: inline (v: Value_Id) -> bool { return vkind(v) == .C_INT && !is_vector_type(vtype(v)); }
-const_ap :: (v: Value_Id) -> APInt {
+// The fast paths below are `inline` wrappers (performance: these matchers run on every operand of every
+// simplify/known-bits query; as calls they cost 30-90 instructions each, mostly call overhead and multiple-return
+// spills): the common cases (a one-word scalar ConstantInt, a non-constant) are answered inline, the rest goes to
+// the *_slow procedure with the original logic.
+const_ap :: inline (v: Value_Id) -> APInt {
+    tr := *ir.types[ir.v_type[v]];
+    if tr.kind == .INT && tr.a <= 64 {
+        r: APInt;
+        r.bits = cast(u32) tr.a;
+        r.v = ir.words[ir.v_aux[v]] & ap_mask64(r.bits);
+        return r;
+    }
+    return const_ap_slow(v);
+}
+const_ap_slow :: (v: Value_Id) -> APInt {
     t := scalar_type(vtype(v));
     tr := *ir.types[t];
     if (tr.kind == .INT || tr.kind == .BYTE) && tr.a <= 64 {
@@ -73,7 +87,15 @@ const_ap :: (v: Value_Id) -> APInt {
 }
 
 // m_APInt / m_APIntAllowPoison
-pm_apint :: (v: Value_Id, allow_poison := false) -> (bool, APInt) {
+pm_apint :: inline (v: Value_Id, allow_poison := false) -> (bool, APInt) {
+    if v == NONE return false, .{};
+    k := vkind(v);
+    if k == .C_INT return true, const_ap(v);
+    if !is_constant_kind(k) return false, .{};
+    ok, a := pm_apint_slow(v, allow_poison);
+    return ok, a;
+}
+pm_apint_slow :: (v: Value_Id, allow_poison := false) -> (bool, APInt) {
     if v == NONE return false, .{};
     k := vkind(v);
     if k == .C_INT return true, const_ap(v);
@@ -99,7 +121,14 @@ pm_constant_int_u64 :: (v: Value_Id) -> (bool, u64) {
 }
 
 // cstval_pred_ty<Predicate, ConstantInt, AllowPoison>::match
-pm_int_pred :: (v: Value_Id, pred: (APInt) -> bool, allow_poison := true) -> bool {
+pm_int_pred :: inline (v: Value_Id, pred: (APInt) -> bool, allow_poison := true) -> bool {
+    if v == NONE return false;
+    k := vkind(v);
+    if k == .C_INT return pred(const_ap(v));
+    if !is_constant_kind(k) return false;
+    return pm_int_pred_slow(v, pred, allow_poison);
+}
+pm_int_pred_slow :: (v: Value_Id, pred: (APInt) -> bool, allow_poison := true) -> bool {
     if v == NONE return false;
     k := vkind(v);
     if k == .C_INT return pred(const_ap(v));
@@ -135,6 +164,11 @@ pm_apint_pred :: (v: Value_Id, pred: (APInt) -> bool) -> (bool, APInt) {
 // m_Zero: any null constant or a vector of zero ints (poison allowed)
 pm_zero :: (v: Value_Id) -> bool {
     if v == NONE return false;
+    if vkind(v) == .C_INT {
+        // one-word scalar int: is_null_value's answer is the whole answer (pm_int_pred would test the same word)
+        t := ir.v_type[v];
+        if ir.types[t].kind == .INT && ir.types[t].a <= 64 return ir.words[ir.v_aux[v]] == 0;
+    }
     if !is_constant_kind(vkind(v)) return false;
     return is_null_value(v) || pm_int_pred(v, ap_is_zero);
 }
@@ -188,7 +222,14 @@ ap_is_same_value :: (a: APInt, b: APInt) -> bool {
 }
 
 // m_Undef: UndefValue (incl. poison) or an aggregate made only of undef/poison
-pm_undef :: (v: Value_Id) -> bool {
+pm_undef :: inline (v: Value_Id) -> bool {
+    if v == NONE return false;
+    k := vkind(v);
+    if k == .C_UNDEF || k == .C_POISON return true;
+    if k == .C_ARRAY || k == .C_STRUCT || k == .C_VECTOR return pm_undef_slow(v);
+    return false;
+}
+pm_undef_slow :: (v: Value_Id) -> bool {
     if v == NONE return false;
     k := vkind(v);
     if k == .C_UNDEF || k == .C_POISON return true;

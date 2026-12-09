@@ -1214,6 +1214,8 @@ simplify_xor_inst :: (op0_in: Value_Id, op1_in: Value_Id, q: Simplify_Query, max
     okn2, nx2 := pm_not(op1);
     if (okn && nx == op1) || (okn2 && nx2 == op0) return cf_all_ones(vtype(op0));
     fold_and_or_not :: (x: Value_Id, y: Value_Id) -> Value_Id {
+        xo := opr_code(x);
+        if xo != .AND && xo != .OR return NONE;   // neither pattern can match (most calls)
         ok, a, b, _ := pm_c_op_not(x, .AND);
         if ok && is_c_op_of(y, .OR, a, b) return a;
         ok2, a2, b2, nota := pm_c_op_not(x, .OR);

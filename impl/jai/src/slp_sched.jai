@@ -70,12 +70,14 @@ uv_key :: (u: Value_Id, v: Value_Id) -> u64 { return ((cast(u64) u) << 32) | cas
 
 slp_block_sched :: (bb: Value_Id) -> *Block_Sched {
     for slpx.block_schedules if it.bb == bb return it;
-    bs := New(Block_Sched,, temp);
+    // (BlockScheduling outlives the trees: the run's arena; per-tree lists stored in its tables stay in temp)
+    bs := New(Block_Sched,, slp_arena_alloc);
     bs.bb = bb;
-    bs.data.allocator = temp; bs.data_map.allocator = temp; bs.bundles.allocator = temp;
-    bs.scheduled_bundles.allocator = temp; bs.ready.allocator = temp;
-    bs.cd_map.allocator = temp; bs.cd_by_inst.allocator = temp; bs.cd_by_inst_user.allocator = temp; bs.cd_by_users.allocator = temp;
-    bs.recalc_copyable.allocator = temp;
+    a := slp_arena_alloc;
+    bs.data.allocator = a; bs.data_map.allocator = a; bs.bundles.allocator = a;
+    bs.scheduled_bundles.allocator = a; bs.ready.allocator = a;
+    bs.cd_map.allocator = a; bs.cd_by_inst.allocator = a; bs.cd_by_inst_user.allocator = a; bs.cd_by_users.allocator = a;
+    bs.recalc_copyable.allocator = a;
     bs.region_size_limit = slp_cl.schedule_budget;
     array_add(*slpx.block_schedules, bs);
     return bs;
@@ -168,7 +170,7 @@ cd_user_scalar :: (ei: Edge_Info, lane_in: s64) -> Value_Id {
 // addScheduleCopyableData(EI, I, SchedulingRegionID, Bundle)
 bs_add_cd :: (bs: *Block_Sched, ei: Edge_Info, i: Value_Id, bundle: s32) -> s32 {
     d: Sched_Data;
-    d.memory_deps.allocator = temp; d.control_deps.allocator = temp;
+    d.memory_deps.allocator = slp_arena_alloc; d.control_deps.allocator = slp_arena_alloc;   // (reused across trees)
     d.inst = i; d.region_id = bs.region_id; d.copyable = true; d.cd_edge = ei; d.cd_bundle = bundle;
     array_add(*bs.data, d);
     cd := cast(s32) (bs.data.count - 1);
@@ -541,7 +543,7 @@ bs_build_bundle :: (bs: *Block_Sched, vl: [] Value_Id, s: Inst_State, ei: Edge_I
 // allocateScheduleDataChunks + ScheduleDataMap[I]
 bs_new_data :: (bs: *Block_Sched, i: Value_Id) -> s32 {
     d: Sched_Data;
-    d.memory_deps.allocator = temp; d.control_deps.allocator = temp;
+    d.memory_deps.allocator = slp_arena_alloc; d.control_deps.allocator = slp_arena_alloc;   // (reused across trees)
     array_add(*bs.data, d);
     sd := cast(s32) (bs.data.count - 1);
     table_set(*bs.data_map, i, sd);

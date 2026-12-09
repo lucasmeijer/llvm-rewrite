@@ -78,6 +78,9 @@ tp_c_getenv :: (name: *u8) -> *u8 #foreign tp_libc "getenv";
 tp_c_getrusage :: (who: s32, buf: *u8) -> s32 #foreign tp_libc "getrusage";
 tp_c_mallinfo2 :: (out: *u64) #foreign tp_libc "mallinfo2";   // struct mallinfo2 (10 size_t) returned via hidden pointer
 tp_rss_last: s64;
+tp_value_col_bytes :: () -> s64 {
+    return size_of(Value_Kind) + size_of(Type_Id) + size_of(string) + size_of(Use_Id) * 2 + 4 * 4;
+}
 tp_rss_on: s64 = -1;
 tp_rss_trace :: (name: string) {
     if tp_rss_on < 0 tp_rss_on = ifx tp_c_getenv("JAI_RSS_TRACE") then 1 else 0;
@@ -91,6 +94,9 @@ tp_rss_trace :: (name: string) {
         MB :: 1024 * 1024;
         print("RSS % MB (+% MB) after %: temp % MB, heap arena % MB, in use % MB, free % MB, mmap % MB\n", rss / MB,
             (rss - tp_rss_last) / MB, name, ptemp_state.bytes / MB, mi[0] / MB, mi[7] / MB, mi[8] / MB, mi[4] / MB, to_standard_error = true);
+        print("    values %/% (% B each), uses %/% (% B each), inst rows %/%\n", ir.v_kind.count, ir.v_kind.allocated,
+            tp_value_col_bytes(), ir.u_val.count, ir.u_val.allocated, 5 * size_of(Value_Id), ir.insts.count, ir.insts.allocated,
+            to_standard_error = true);
         tp_rss_last = rss;
     }
 }

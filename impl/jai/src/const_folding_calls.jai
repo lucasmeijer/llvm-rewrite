@@ -65,9 +65,22 @@ cfc_libfunc_base :: (name: string) -> (base: string, is_f: bool, is_l: bool, fin
 // TargetLibraryInfoImpl::getLibFunc(StringRef): only the math subset above
 cfc_libfunc_set: Table(string, bool);   // CFC_LIBFUNCS as a set, built on first use
 tli_get_lib_func :: (name: string) -> bool {
+    // direct-mapped front cache keyed by the name's address, verified by content (as tli_lookup_name; the string
+    // hash of every callee name was ~1.5% of -O2 on calls/*)
+    h := (((cast(u64) name.data) >> 3) ^ cast(u64) name.count) & 511;
+    e := *cfc_name_cache[h];
+    if e.data == name.data && e.key.count == name.count && name.count > 0 && memcmp(e.key.data, name.data, name.count) == 0
+        return e.found;
     if cfc_libfunc_set.count == 0 for CFC_LIBFUNCS table_set(*cfc_libfunc_set, it, true);
-    return table_contains(*cfc_libfunc_set, name);
+    r := table_contains(*cfc_libfunc_set, name);
+    if name.count == 0 return r;
+    if e.key.count free(e.key.data,, allocator = context.default_allocator);
+    e.key = copy_string(name,, allocator = context.default_allocator);
+    e.data = name.data; e.found = r;
+    return r;
 }
+Cfc_Name_Cache_Entry :: struct { data: *u8; key: string; found: bool; }
+cfc_name_cache: [512] Cfc_Name_Cache_Entry;
 
 // isValidProtoForLibFunc for the subset (TargetLibraryInfo.td signatures; LDbl matches any fp type)
 tli_valid_proto :: (ft: Type_Id, name: string) -> bool {

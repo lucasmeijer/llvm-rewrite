@@ -896,6 +896,9 @@ ic_match_is_fp_class_like_fcmp :: (v: Value_Id) -> (bool, Value_Id, u64) {
 
 // foldLogicOfIsFPClass
 ic_fold_logic_of_is_fp_class :: (bo: Value_Id, op0: Value_Id, op1: Value_Id) -> Value_Id {
+    // both operands must be is.fpclass calls or fcmps (the matchers below); a quick no for everything else
+    maybe :: inline (v: Value_Id) -> bool { if !is_inst(v) return false; o := inst_op(v); return o == .CALL || o == .FCMP; }
+    if !maybe(op0) || !maybe(op1) return NONE;
     match_class :: (v: Value_Id) -> (bool, Value_Id, u64) {
         if !has_one_use(v) return false, NONE, 0;
         ok, cv, mv := pm_intrinsic2(v, IID_IS_FPCLASS);

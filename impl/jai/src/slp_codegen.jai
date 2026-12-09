@@ -24,8 +24,8 @@ slpg: Slp_Gen;
 slpg_init :: () {
     slpg = .{};
     slpg.cb = *slpg.b;
-    slpg.gather_seq.allocator = temp; slpg.gather_seq_set.allocator = temp; slpg.cse_blocks.allocator = temp;
-    slpg.postponed_gathers.allocator = temp; slpg.last_inst_to_pos.allocator = temp; slpg.deleted_list.allocator = temp;
+    slpg.gather_seq.allocator = slp_arena_alloc; slpg.gather_seq_set.allocator = slp_arena_alloc; slpg.cse_blocks.allocator = slp_arena_alloc;
+    slpg.postponed_gathers.allocator = slp_arena_alloc; slpg.last_inst_to_pos.allocator = slp_arena_alloc; slpg.deleted_list.allocator = slp_arena_alloc;
 }
 
 // TreeEntry::VectorizedValue is a WeakTrackingVH

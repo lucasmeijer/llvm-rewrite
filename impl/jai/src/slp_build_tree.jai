@@ -154,12 +154,34 @@ slp_delete_tree :: () {
 }
 
 // buildTree(Roots) / buildTree(Roots, UserIgnoreLst)
+// trees built and vectorized in this run (slp_attempt_*)
+slp_tree_builds: s64;
+slp_vectorizations: s64;
+
+// An attempt (a tree built and costed, or a reduction tried) whose trees were all rejected leaves nothing in temp
+// that is read later: BoUpSLP's containers are in the run's arena (slp_init), the stale tree's remaining arrays
+// (entry operands, bundles' members, ...) are dropped at the next deleteTree, and the attempt's results are scalars.
+// So its temp scratch is released (performance only: SLP's temp grew to 70-170 MB on oggenc, diamonds/n8000 and
+// switch/n32000; LLVM frees the same scratch per attempt). Not after a vectorization (codegen state, new values'
+// bookkeeping), and not with -pass-remarks-output (remark text may live in temp).
+// after_vectorize: also after a vectorization (tryToVectorizeList, vectorizeStoreChain: the codegen state the run
+// keeps is in the arena (slpg), the new IR and value handles on the heap; the attempt's result is a bool).
+Slp_Attempt :: struct { mark: Ptemp_Mark; vectorizations: s64; }
+slp_attempt_begin :: () -> Slp_Attempt {
+    return .{ptemp_get_mark(), slp_vectorizations};
+}
+slp_attempt_end :: (a: Slp_Attempt, after_vectorize := false) {
+    if (slp_vectorizations != a.vectorizations && !after_vectorize) || remark_yaml.active || slp_scratch_top != 0 return;
+    ptemp_set_mark(a.mark);
+}
 slp_build_tree :: (roots: [] Value_Id) {
+    slp_tree_builds += 1;
     slp_delete_tree();
     if !slp_all_same_type(roots) return;
     slp_build_tree_rec(roots, 0, .{});
 }
 slp_build_tree_with_ignore :: (roots: [] Value_Id, ignore_list: [] Value_Id) {
+    slp_tree_builds += 1;
     slp_delete_tree();
     slpx.has_user_ignore_list = true;
     slpx.user_ignore_list = ignore_list;
@@ -185,8 +207,11 @@ slp_new_tree_entry_state :: (vl: [] Value_Id, state: s32, bundle: s32, s: Inst_S
        ei.edge == EDGE_NONE && ei.user == TE_NONE return TE_NONE;
     ne: Tree_Entry;
     // reuse the scalars buffer of the stale entry in this slot (a tree deleted since)
-    if slp.entries.count < slp_entries_high_water { ne.scalars = slp.entries.data[slp.entries.count].scalars; ne.scalars.count = 0; }
-    ne.scalars.allocator = temp; ne.reuse_shuffle_indices.allocator = temp; ne.reorder_indices.allocator = temp;
+    // (only an arena buffer: one that moved to temp may be released by now)
+    if slp.entries.count < slp_entries_high_water && slp.entries.data[slp.entries.count].scalars.allocator.proc == arena_proc {
+        ne.scalars = slp.entries.data[slp.entries.count].scalars; ne.scalars.count = 0;
+    }
+    ne.scalars.allocator = slp_arena_alloc; ne.reuse_shuffle_indices.allocator = temp; ne.reorder_indices.allocator = temp;
     ne.combined_entries_with_indices.allocator = temp; ne.struct_ev_indices.allocator = temp;
     ne.operands.allocator = temp; ne.copyable_elements.allocator = temp; ne.value_to_lane.allocator = temp;
     array_add(*slp.entries, ne);
@@ -688,7 +713,7 @@ slp_are_known_non_vectorizable_loads :: (vl: [] Value_Id) -> bool {
     return false;
 }
 slp_register_non_vectorizable_loads :: (vl: [] Value_Id) {
-    if !slp_are_known_non_vectorizable_loads(vl) array_add(*slpx.known_non_vectorizable_loads, slp_vl_key(vl));
+    if !slp_are_known_non_vectorizable_loads(vl) array_add(*slpx.known_non_vectorizable_loads, copy_string(slp_vl_key(vl),, slp_arena_alloc));
 }
 
 // canVectorizeLoads(VL, VL0, Order, PointerOps, SPtrInfo, BestVF = nullptr, TryRecursiveCheck = true)

@@ -153,3 +153,77 @@ reset_temporary_storage :: () {
     free_dropped_names();
     recycle_erased_inst_rows();
 }
+
+// ---------------------------------------------------------------- pass arenas
+// A bump arena for state that lives for one run of a pass while the pass releases its `temp` scratch more often
+// (SLP: BoUpSLP's containers outlive each vectorization attempt, whose scratch is released with a temp mark).
+// Containers that must survive a temp mark get `allocator = arena_allocator(*the_arena)`; arena_release frees it
+// all at the end of the run. RESIZE grows the most recent allocation in place, otherwise copies (the old block is
+// garbage until the release).
+Arena :: struct {
+    used: *Ptemp_Block;
+    cur: *u8;
+    end: *u8;
+    last: *u8;
+}
+ARENA_BLOCK_SIZE :: 1024 * 1024;
+arena_allocator :: (a: *Arena) -> Allocator { return .{arena_proc, a}; }
+arena_alloc :: (a: *Arena, size_in: s64) -> *void {
+    size := (size_in + 7) & ~7;
+    if size > a.end - a.cur {
+        bsize := max(size, ARENA_BLOCK_SIZE);
+        b := cast(*Ptemp_Block) alloc(bsize + PTEMP_HEADER,, allocator = context.default_allocator);
+        b.size = bsize;
+        b.next = a.used;
+        a.used = b;
+        a.cur = (cast(*u8) b) + PTEMP_HEADER;
+        a.end = a.cur + bsize;
+    }
+    p := a.cur;
+    a.cur += size;
+    a.last = p;
+    return p;
+}
+arena_proc :: (mode: Allocator_Mode, requested_size: s64, old_size: s64, old_memory: *void, allocator_data: *void) -> *void {
+    a := cast(*Arena) allocator_data;
+    if mode == {
+      case .ALLOCATE;
+        return arena_alloc(a, requested_size);
+      case .RESIZE;
+        if old_memory == null return arena_alloc(a, requested_size);
+        old_rounded := (old_size + 7) & ~7;
+        if requested_size <= old_rounded return old_memory;
+        new_rounded := (requested_size + 7) & ~7;
+        if cast(*u8) old_memory == a.last && a.last + new_rounded <= a.end {
+            a.cur = a.last + new_rounded;
+            return old_memory;
+        }
+        p := arena_alloc(a, requested_size);
+        memcpy(p, old_memory, min(old_size, requested_size));
+        return p;
+      case .FREE;
+        if old_memory && cast(*u8) old_memory == a.last { a.cur = a.last; a.last = null; }
+        return null;
+      case .STARTUP; #through;
+      case .SHUTDOWN; #through;
+      case .THREAD_START; #through;
+      case .THREAD_STOP;
+        return null;
+      case .CAPS;
+        if old_memory { (cast(*string) old_memory).* = "arena (impl/jai/src/ptemp.jai)"; }
+        return cast(*void) (Allocator_Caps.FREE | .ACTUALLY_RESIZE);
+    }
+    assert(false, "arena_proc: unsupported allocator mode %", mode);
+    return null;
+}
+arena_release :: (a: *Arena) {
+    if ptemp_poison < 0 ptemp_poison = ifx tp_c_getenv("JAI_TEMP_POISON") then 1 else 0;
+    b := a.used;
+    while b {
+        next := b.next;
+        if ptemp_poison > 0 memset((cast(*u8) b) + PTEMP_HEADER, 0xA5, b.size);
+        free(b,, allocator = context.default_allocator);
+        b = next;
+    }
+    a.* = .{};
+}

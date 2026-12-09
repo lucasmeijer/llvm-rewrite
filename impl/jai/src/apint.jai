@@ -59,7 +59,11 @@ ap_assign :: (dst: *APInt, a: APInt) {
 }
 
 ap_zero :: inline (bits: u32) -> APInt { return ap_alloc(bits); }
-ap_from_u64 :: (bits: u32, v: u64) -> APInt {
+ap_from_u64 :: inline (bits: u32, v: u64) -> APInt {
+    if bits <= 64 { r: APInt; r.bits = bits; r.v = v & ap_mask64(bits); return r; }
+    return ap_from_u64_slow(bits, v);
+}
+ap_from_u64_slow :: (bits: u32, v: u64) -> APInt {
     r := ap_alloc(bits);
     ap_set_word(*r, 0, v);
     ap_normalize(*r);
@@ -84,7 +88,11 @@ ap_copy :: (a: APInt) -> APInt {
     if a.bits <= 64 return a;
     return ap_from_words(a.bits, a.w);
 }
-ap_all_ones :: (bits: u32) -> APInt {
+ap_all_ones :: inline (bits: u32) -> APInt {
+    if bits <= 64 { r: APInt; r.bits = bits; r.v = ap_mask64(bits); return r; }
+    return ap_all_ones_slow(bits);
+}
+ap_all_ones_slow :: (bits: u32) -> APInt {
     r := ap_alloc(bits);
     if bits <= 64 { r.v = ap_mask64(bits); return r; }
     for i: 0..r.w.count-1 r.w[i] = 0xFFFF_FFFF_FFFF_FFFF;
@@ -154,7 +162,11 @@ ap_is_max_signed :: (a: APInt) -> bool { return !ap_is_negative(a) && ap_popcoun
 ap_is_min_value :: (a: APInt) -> bool { return ap_is_zero(a); }
 ap_is_max_value :: (a: APInt) -> bool { return ap_is_all_ones(a); }
 ap_is_sign_mask :: (a: APInt) -> bool { return ap_is_min_signed(a); }
-ap_eq :: (a: APInt, b: APInt) -> bool {
+ap_eq :: inline (a: APInt, b: APInt) -> bool {
+    if a.bits <= 64 return a.v == b.v;
+    return ap_eq_slow(a, b);
+}
+ap_eq_slow :: (a: APInt, b: APInt) -> bool {
     assert(a.bits == b.bits);
     if a.bits <= 64 return a.v == b.v;
     for a.w if it != b.w[it_index] return false;
@@ -199,7 +211,11 @@ ctz64 :: (x: u64) -> u32 {
     return n;
 }
 
-ap_popcount :: (a: APInt) -> u32 {
+ap_popcount :: inline (a: APInt) -> u32 {
+    if a.bits <= 64 return cast(u32) popcount(a.v);
+    return ap_popcount_slow(a);
+}
+ap_popcount_slow :: (a: APInt) -> u32 {
     if a.bits <= 64 return cast(u32) popcount(a.v);
     n: u32 = 0; for a.w n += cast(u32) popcount(it); return n;
 }
@@ -221,7 +237,11 @@ ap_clz :: (a: APInt) -> u32 {
     }
     return a.bits;
 }
-ap_ctz :: (a: APInt) -> u32 {
+ap_ctz :: inline (a: APInt) -> u32 {
+    if a.bits <= 64 return min(ctz64(a.v), a.bits);
+    return ap_ctz_slow(a);
+}
+ap_ctz_slow :: (a: APInt) -> u32 {
     if a.bits <= 64 return min(ctz64(a.v), a.bits);
     n: u32 = 0;
     for a.w { if it != 0 { n += ctz64(it); return min(n, a.bits); } n += 64; }
@@ -234,7 +254,11 @@ ap_clo :: (a: APInt) -> u32 {
     }
     return ap_clz(ap_not(a));
 }
-ap_cto :: (a: APInt) -> u32 {
+ap_cto :: inline (a: APInt) -> u32 {
+    if a.bits <= 64 return min(ctz64(~a.v), a.bits);
+    return ap_cto_slow(a);
+}
+ap_cto_slow :: (a: APInt) -> u32 {
     if a.bits <= 64 return min(ctz64(~a.v), a.bits);
     return ap_ctz(ap_not(a));
 }
@@ -293,7 +317,11 @@ ap_uge_u64 :: (a: APInt, v: u64) -> bool { return !ap_ult_u64(a, v); }
 ap_slt_s64 :: (a: APInt, v: s64) -> bool { if !ap_fits_s64(a) return ap_is_negative(a); return ap_sext_value(a) < v; }
 ap_sgt_s64 :: (a: APInt, v: s64) -> bool { if !ap_fits_s64(a) return !ap_is_negative(a); return ap_sext_value(a) > v; }
 
-ap_not :: (a: APInt) -> APInt {
+ap_not :: inline (a: APInt) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (~a.v) & ap_mask64(a.bits); return r; }
+    return ap_not_slow(a);
+}
+ap_not_slow :: (a: APInt) -> APInt {
     if a.bits <= 64 { r := a; r.v = (~a.v) & ap_mask64(a.bits); return r; }
     r := ap_alloc(a.bits); for a.w r.w[it_index] = ~it; ap_normalize(*r); return r;
 }
@@ -307,7 +335,11 @@ ap_or :: inline (a: APInt, b: APInt) -> APInt {
     if a.bits <= 64 { r := a; r.v = a.v | b.v; return r; }
     r := ap_alloc(a.bits); for a.w r.w[it_index] = it | b.w[it_index]; return r;
 }
-ap_xor :: (a: APInt, b: APInt) -> APInt {
+ap_xor :: inline (a: APInt, b: APInt) -> APInt {
+    if a.bits <= 64 { r := a; r.v = a.v ^ b.v; return r; }
+    return ap_xor_slow(a, b);
+}
+ap_xor_slow :: (a: APInt, b: APInt) -> APInt {
     assert(a.bits == b.bits);
     if a.bits <= 64 { r := a; r.v = a.v ^ b.v; return r; }
     r := ap_alloc(a.bits); for a.w r.w[it_index] = it ^ b.w[it_index]; return r;
@@ -321,7 +353,11 @@ ap_is_subset_of :: (a: APInt, b: APInt) -> bool {
     for a.w if (it & ~b.w[it_index]) != 0 return false; return true;
 }
 
-ap_add :: (a: APInt, b: APInt) -> APInt {
+ap_add :: inline (a: APInt, b: APInt) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (a.v + b.v) & ap_mask64(a.bits); return r; }
+    return ap_add_slow(a, b);
+}
+ap_add_slow :: (a: APInt, b: APInt) -> APInt {
     assert(a.bits == b.bits);
     if a.bits <= 64 { r := a; r.v = (a.v + b.v) & ap_mask64(a.bits); return r; }
     r := ap_alloc(a.bits);
@@ -338,18 +374,36 @@ ap_add :: (a: APInt, b: APInt) -> APInt {
     ap_normalize(*r);
     return r;
 }
-ap_add_u64 :: (a: APInt, v: u64) -> APInt { return ap_add(a, ap_from_u64(a.bits, v)); }
-ap_sub_u64 :: (a: APInt, v: u64) -> APInt { return ap_sub(a, ap_from_u64(a.bits, v)); }
-ap_neg :: (a: APInt) -> APInt {
+ap_add_u64 :: inline (a: APInt, v: u64) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (a.v + v) & ap_mask64(a.bits); return r; }   // (mod 2^bits, as ap_from_u64 + ap_add)
+    return ap_add(a, ap_from_u64(a.bits, v));
+}
+ap_sub_u64 :: inline (a: APInt, v: u64) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (a.v - v) & ap_mask64(a.bits); return r; }
+    return ap_sub(a, ap_from_u64(a.bits, v));
+}
+ap_neg :: inline (a: APInt) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (0 - a.v) & ap_mask64(a.bits); return r; }
+    return ap_neg_slow(a);
+}
+ap_neg_slow :: (a: APInt) -> APInt {
     if a.bits <= 64 { r := a; r.v = (0 - a.v) & ap_mask64(a.bits); return r; }
     return ap_add_u64(ap_not(a), 1);
 }
-ap_sub :: (a: APInt, b: APInt) -> APInt {
+ap_sub :: inline (a: APInt, b: APInt) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (a.v - b.v) & ap_mask64(a.bits); return r; }
+    return ap_sub_slow(a, b);
+}
+ap_sub_slow :: (a: APInt, b: APInt) -> APInt {
     assert(a.bits == b.bits);
     if a.bits <= 64 { r := a; r.v = (a.v - b.v) & ap_mask64(a.bits); return r; }
     return ap_add(a, ap_neg(b));
 }
-ap_mul :: (a: APInt, b: APInt) -> APInt {
+ap_mul :: inline (a: APInt, b: APInt) -> APInt {
+    if a.bits <= 64 { r := a; r.v = (a.v * b.v) & ap_mask64(a.bits); return r; }
+    return ap_mul_slow(a, b);
+}
+ap_mul_slow :: (a: APInt, b: APInt) -> APInt {
     assert(a.bits == b.bits);
     if a.bits <= 64 { r := a; r.v = (a.v * b.v) & ap_mask64(a.bits); return r; }
     r := ap_alloc(a.bits);
@@ -378,7 +432,11 @@ mul_u64 :: (a: u64, b: u64) -> (lo: u64, hi: u64) {
     return lo, hi;
 }
 
-ap_shl :: (a: APInt, s: u32) -> APInt {
+ap_shl :: inline (a: APInt, s: u32) -> APInt {
+    if a.bits <= 64 { r := a; if s >= a.bits r.v = 0; else r.v = (a.v << cast(u64) s) & ap_mask64(a.bits); return r; }
+    return ap_shl_slow(a, s);
+}
+ap_shl_slow :: (a: APInt, s: u32) -> APInt {
     if a.bits <= 64 { r := a; if s >= a.bits r.v = 0; else r.v = (a.v << cast(u64) s) & ap_mask64(a.bits); return r; }
     r := ap_alloc(a.bits);
     if s >= a.bits return r;
@@ -393,7 +451,11 @@ ap_shl :: (a: APInt, s: u32) -> APInt {
     ap_normalize(*r);
     return r;
 }
-ap_lshr :: (a: APInt, s: u32) -> APInt {
+ap_lshr :: inline (a: APInt, s: u32) -> APInt {
+    if a.bits <= 64 { r := a; if s >= a.bits r.v = 0; else r.v = a.v >> cast(u64) s; return r; }
+    return ap_lshr_slow(a, s);
+}
+ap_lshr_slow :: (a: APInt, s: u32) -> APInt {
     if a.bits <= 64 { r := a; if s >= a.bits r.v = 0; else r.v = a.v >> cast(u64) s; return r; }
     r := ap_alloc(a.bits);
     if s >= a.bits return r;
@@ -429,7 +491,11 @@ ap_rotr :: (a: APInt, s: u32) -> APInt {
     return ap_or(ap_lshr(a, s), ap_shl(a, a.bits - s));
 }
 
-ap_zext :: (a: APInt, bits: u32) -> APInt {
+ap_zext :: inline (a: APInt, bits: u32) -> APInt {
+    if bits <= 64 { r := a; r.bits = bits; return r; }
+    return ap_zext_slow(a, bits);
+}
+ap_zext_slow :: (a: APInt, bits: u32) -> APInt {
     assert(bits >= a.bits);
     if bits <= 64 { r := a; r.bits = bits; return r; }
     r := ap_alloc(bits);
@@ -437,7 +503,11 @@ ap_zext :: (a: APInt, bits: u32) -> APInt {
     else for a.w r.w[it_index] = it;
     return r;
 }
-ap_trunc :: (a: APInt, bits: u32) -> APInt {
+ap_trunc :: inline (a: APInt, bits: u32) -> APInt {
+    if bits <= 64 { r: APInt; r.bits = bits; r.v = ap_word(a, 0) & ap_mask64(bits); return r; }
+    return ap_trunc_slow(a, bits);
+}
+ap_trunc_slow :: (a: APInt, bits: u32) -> APInt {
     assert(bits <= a.bits);
     if bits <= 64 { r: APInt; r.bits = bits; r.v = ap_word(a, 0) & ap_mask64(bits); return r; }
     return ap_from_words(bits, a.w);
@@ -482,7 +552,11 @@ ap_byte_swap :: (a: APInt) -> APInt {
     return r;
 }
 
-ap_ult :: (a: APInt, b: APInt) -> bool {
+ap_ult :: inline (a: APInt, b: APInt) -> bool {
+    if a.bits <= 64 return a.v < b.v;
+    return ap_ult_slow(a, b);
+}
+ap_ult_slow :: (a: APInt, b: APInt) -> bool {
     assert(a.bits == b.bits);
     if a.bits <= 64 return a.v < b.v;
     i := a.w.count - 1;
@@ -621,6 +695,31 @@ ap_udivrem :: (a: APInt, b: APInt) -> (q: APInt, r: APInt) {
     small := true;
     for k: 1..a.w.count - 1 if a.w[k] != 0 || b.w[k] != 0 { small = false; break; }
     if small return ap_from_u64(a.bits, a.w[0] / b.w[0]), ap_from_u64(a.bits, a.w[0] % b.w[0]);
+    if a.w.count == 2 {
+        // two words (SCEV's ranges in doubled widths of i64): the same shift-subtract in registers, without the
+        // temp APInt per step (the loop below was ~1.4% of -O2 on lua)
+        ah := a.w[1]; al := a.w[0]; bh := b.w[1]; bl := b.w[0];
+        qh, ql, rh, rl: u64;
+        i := cast(s64) a.bits - 1;
+        while i >= 0 {
+            top := (rh >> 63) != 0;
+            rh = (rh << 1) | (rl >> 63);
+            rl = rl << 1;
+            abit := ifx i >= 64 then (ah >> cast(u64) (i - 64)) & 1 else (al >> cast(u64) i) & 1;
+            rl |= abit;
+            if top || rh > bh || (rh == bh && rl >= bl) {
+                borrow: u64 = ifx rl < bl then cast(u64) 1 else 0;
+                rl -= bl;
+                rh = rh - bh - borrow;
+                if i >= 64 qh |= (cast(u64) 1) << cast(u64) (i - 64); else ql |= (cast(u64) 1) << cast(u64) i;
+            }
+            i -= 1;
+        }
+        q := ap_alloc(a.bits); r := ap_alloc(a.bits);
+        q.w[0] = ql; q.w[1] = qh; r.w[0] = rl; r.w[1] = rh;
+        ap_normalize(*q); ap_normalize(*r);
+        return q, r;
+    }
     q := ap_alloc(a.bits);
     r := ap_alloc(a.bits);
     i := cast(s64) a.bits - 1;
