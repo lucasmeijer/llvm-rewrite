@@ -24048,12 +24048,16 @@ tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::opt
 tests/pass/interleaved-load-combine/interleaved-load-combine-pr90695.ll::roundtrip
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::opt
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::roundtrip
+tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::opt
+tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::roundtrip
 tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::opt
 tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::roundtrip
 tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::opt
 tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::roundtrip
 tests/pass/loop-vectorize/histogram-variants.ll::opt
 tests/pass/loop-vectorize/histogram-variants.ll::roundtrip
+tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll::opt
+tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll::roundtrip
 tests/pass/lower-emutls/globals.ll::opt
 tests/pass/lower-emutls/globals.ll::roundtrip
 tests/pass/mem2reg/phi-dbg-value-order.ll::opt
@@ -24485,6 +24489,8 @@ tests/roundtrip/globals/linkage.ll::roundtrip
 tests/roundtrip/instructions/calls_and_intrinsics.ll::roundtrip
 tests/roundtrip/instructions/casts_and_fp.ll::roundtrip
 tests/roundtrip/instructions/memory_ops.ll::roundtrip
+tests/roundtrip/instructions/phi-fmf-metadata.ll::roundtrip
+tests/roundtrip/instructions/uitofp-fmf-nneg.ll::roundtrip
 tests/roundtrip/intrinsics/pass-created-instrprof.ll::roundtrip
 tests/roundtrip/intrinsics/pass-created-loop-vectorize.ll::roundtrip
 tests/roundtrip/intrinsics/pass-created.ll::roundtrip
