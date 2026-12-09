@@ -21,3 +21,16 @@
 - **What you did instead:** rebuilt and rechecked; ran every pipeline over tests/perf/compile as well; used a gdb
   Python breakpoint on `ValueSymbolTable::makeUniqueName` to find where a name counter diverged (recipe in
   knowledge/llvm/textual-ir.md).
+
+## Resume, 2026-12-09 (jai_silent2_r2)
+
+- The same stale-binary trap again after the resume's rebase: a fuzz-file differ (EarlyCSE + GEP constant uniquing)
+  was already fixed upstream; ~20 min lost before I compared against a fresh build of the current source.
+- `sweep --extra='-passes=thinlto-pre-link<O2> -pgo-kind=...'` is quoted as one opt argument (the harness quotes
+  anything starting with `-passes=`), so LLVM fails on every file and the run reports 11889 `llvm-failed` and 0
+  differs, which reads like success at a glance. The earlier sweep script had the same line. A warning when every
+  file is llvm-failed would have caught it.
+- Publishing under load: one attempt's build was OOM-killed, one ratchet test was SIGKILLed, and origin/main moved
+  during 4 of 5 check runs (~25 min each); each publish took 1-2.5 h of wall time.
+- Another agent landed the identical DI-node fix (md_global_value_deleted) while mine was in a publish queue; the
+  rebase conflict was the first sign. Nothing tells two agents they are on the same mismatch.
