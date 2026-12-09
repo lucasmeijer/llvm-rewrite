@@ -24196,8 +24196,14 @@ tests/pass/pipeline/argpromotion-moves-blockaddress.ll::opt
 tests/pass/pipeline/argpromotion-moves-blockaddress.ll::roundtrip
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::opt
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::roundtrip
+tests/pass/pipeline/dead-function-di-template-value.ll::opt
+tests/pass/pipeline/dead-function-di-template-value.ll::roundtrip
+tests/pass/pipeline/lto-sample-use-indirect-call.ll::opt
+tests/pass/pipeline/lto-sample-use-indirect-call.ll::roundtrip
 tests/pass/pipeline/sroa-call-site-without-captures.ll::opt
 tests/pass/pipeline/sroa-call-site-without-captures.ll::roundtrip
+tests/pass/pipeline/summary-alias-section.ll::opt
+tests/pass/pipeline/summary-alias-section.ll::roundtrip
 tests/pass/registry-gaps/pass-manager-names.ll::opt
 tests/pass/registry-gaps/pass-manager-names.ll::roundtrip
 tests/pass/registry-gaps/target-no-ops.ll::opt
