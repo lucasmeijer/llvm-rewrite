@@ -24279,6 +24279,8 @@ tests/pass/simplifycfg/hoist-nofpclass-disjoint.ll::opt
 tests/pass/simplifycfg/hoist-nofpclass-disjoint.ll::roundtrip
 tests/pass/simplifycfg/speculate-constexpr-gep-cost.ll::opt
 tests/pass/simplifycfg/speculate-constexpr-gep-cost.ll::roundtrip
+tests/pass/simplifycfg/speculate-constexpr-ptrtoint-cost.ll::opt
+tests/pass/simplifycfg/speculate-constexpr-ptrtoint-cost.ll::roundtrip
 tests/pass/simplifycfg/speculate-phi-constant-expr-cost.ll::opt
 tests/pass/simplifycfg/speculate-phi-constant-expr-cost.ll::roundtrip
 tests/pass/sjlj-eh-prepare/call-sites.ll::opt
