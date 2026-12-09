@@ -265,9 +265,15 @@ gap_run_module :: (node: *Pass_Node) {
         case .INLINER_WRAPPER_NO_MANDATORY_FIRST; inliner_wrapper_run(mandatory_first = false);
         case .FUNCTION_IMPORT; mam_invalidate(function_import_run());
         case .MODULE_SUMMARY;
-            // computed once per module until invalidated; the result itself is only printed by -module-summary
-            si: Summary_Index;
-            msa_build_index(*si);
+            // The result itself is only printed by -module-summary; what require<> can make observable is the
+            // -module-summary-dot-file written while it is built. Without that file building it changes nothing,
+            // so it is skipped: without AssignGUIDPass (only -module-summary runs it) LLVM reads an empty
+            // optional GUID for every definition (an assertion; garbage in release builds), and building would
+            // fail loudly on IR whose output does not depend on it.
+            if msa_opts.dot_file.count {
+                si: Summary_Index;
+                msa_build_index(*si);
+            }
         case; fatal("internal: '%' is not a module pass", node.name);
     }
 }

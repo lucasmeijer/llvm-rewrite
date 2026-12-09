@@ -57,5 +57,10 @@ Facts about `^N = ...` summary entries and `opt -module-summary`, verified again
 - `params:` (StackSafety parameter accesses) are computed for every function as soon as one function in the module
   is `sanitize_memtag` (or `-stack-safety-run`); calls inside a param access are sorted by (param, callee GUID).
 - A function's own `funcFlags` are printed only if any flag is set; `readOnly` is `onlyReadsMemory && !readNone`.
+- `-passes='require<module-summary>'` without `-module-summary` builds the index *without* AssignGUIDPass: every
+  definition lacking `!guid` takes `getGUIDIfAssigned`'s last path (`Module::getGUID`, the bitcode GUID table, empty
+  for textual IR) and `getGUID()` dereferences an empty optional (assert; release builds use whatever is in it). The
+  IR is unaffected, so only the `-module-summary-dot-file` written then depends on it (checked: release opt writes a
+  dot file for ThinLTO/X86/funcimport.ll; declarations, aliases and `llvm.*` hash their name and are fine).
 - `-module-summary-dot-file` is written while the index is built (before the `""` module path is added), so the
   cluster is `cluster_0` with an empty label.
