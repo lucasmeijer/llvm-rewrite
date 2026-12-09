@@ -58,6 +58,16 @@ scalar_misc_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bo
                 case "dynamic-no-pic"; reloc_model_cl.model = RELOC_DYNAMIC_NO_PIC;
                 case; fatal(tprint("opt: -relocation-model=% is not supported yet", value));
             }
+        case "dom-tree-reachability-max-bbs-to-explore"; cfg_max_bbs_to_explore = cast(u32) smisc_int(name, value, has_value);   // capture_tracking.jai
+        case "enable-unsafe-globalsmodref-alias-results"; gaa_enable_unsafe_alias_results = smisc_bool(name, value, has_value);   // globals_aa.jai
+        case "code-model";   // codegen::getExplicitCodeModel (tti_x86.jai x86_code_model)
+            if value == {
+                case "small"; code_model_cl.model = CM_SMALL;
+                case "kernel"; code_model_cl.model = CM_KERNEL;
+                case "medium"; code_model_cl.model = CM_MEDIUM;
+                case "large"; code_model_cl.model = CM_LARGE;
+                case; fatal(tprint("opt: -code-model=% is not supported", value));   // tiny: X86 rejects it
+            }
         case; return false;
     }
     return true;
@@ -70,6 +80,7 @@ scalar_misc_takes_value :: (a: string) -> bool {
     for string.["likely-branch-weight", "unlikely-branch-weight", "float2int-max-integer-bw", "spec-exec-max-speculation-cost",
                 "spec-exec-max-not-hoisted", "callsite-splitting-duplication-threshold",
                 "sink-freq-percent-threshold", "max-uses-for-sinking",
-                "jump-table-to-switch-size-threshold", "jump-table-to-switch-function-size-threshold", "move-auto-init-threshold", "cvp-max-functions-per-value"] if n == it return true;
+                "jump-table-to-switch-size-threshold", "jump-table-to-switch-function-size-threshold", "move-auto-init-threshold", "cvp-max-functions-per-value",
+                "relocation-model", "code-model", "dom-tree-reachability-max-bbs-to-explore"] if n == it return true;
     return false;
 }

@@ -474,6 +474,7 @@ globals_aa_alias :: (q: *Aa_Query, a: Mem_Loc, b: Mem_Loc, ctx: Value_Id) -> Ali
         if gv1 != NONE && !table_contains(*g.non_address_taken, gv1) gv1 = NONE;
         if gv2 != NONE && !table_contains(*g.non_address_taken, gv2) gv2 = NONE;
         if gv1 != NONE && gv2 != NONE && gv1 != gv2 return ar(AR_NO);
+        if gaa_enable_unsafe_alias_results && (gv1 != NONE || gv2 != NONE) && gv1 != gv2 return ar(AR_NO);
         if (gv1 != NONE || gv2 != NONE) && gv1 != gv2 {
             gv := ifx gv1 != NONE then gv1 else gv2;
             uv := ifx gv1 != NONE then uv2 else uv1;
@@ -486,8 +487,11 @@ globals_aa_alias :: (q: *Aa_Query, a: Mem_Loc, b: Mem_Loc, ctx: Value_Id) -> Ali
     if gv1 == NONE { found, x := table_find(*g.allocs_for_indirect_globals, uv1); if found gv1 = x; }
     if gv2 == NONE { found, x := table_find(*g.allocs_for_indirect_globals, uv2); if found gv2 = x; }
     if gv1 != NONE && gv2 != NONE && gv1 != gv2 return ar(AR_NO);
+    if gaa_enable_unsafe_alias_results && (gv1 != NONE || gv2 != NONE) && gv1 != gv2 return ar(AR_NO);
     return ar(AR_MAY);
 }
+// -enable-unsafe-globalsmodref-alias-results (EnableUnsafeGlobalsModRefAliasResults)
+gaa_enable_unsafe_alias_results := false;
 
 // getModRefInfoForArgument
 gaa_mod_ref_for_argument :: (q: *Aa_Query, call: Value_Id, gv: Value_Id) -> u8 {

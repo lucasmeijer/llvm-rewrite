@@ -552,7 +552,7 @@ coro_many_reachable_from_many :: (worklist_in: [] Value_Id, stop: *Table(Value_I
     worklist: [..] Value_Id; worklist.allocator = temp;
     for worklist_in array_add(*worklist, it);
     visited: Table(Value_Id, bool); visited.allocator = temp;
-    limit := CFG_MAX_BBS_TO_EXPLORE;
+    limit := cfg_max_bbs_to_explore;
     while worklist.count {
         bb := pop(*worklist);
         if table_contains(*visited, bb) continue;

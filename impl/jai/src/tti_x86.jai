@@ -111,10 +111,113 @@ x86_should_assume_dso_local :: (st: *X86_Lowering, gv: Value_Id) -> bool {
     }
     return false;
 }
-// X86Subtarget::classifyLocalReference (small code model, no tagged globals)
+// opt -code-model (codegen::getExplicitCodeModel), CodeModel::Model order; -1 = not given
+CM_TINY :: 0; CM_SMALL :: 1; CM_KERNEL :: 2; CM_MEDIUM :: 3; CM_LARGE :: 4;
+code_model_cl: struct { model: s64 = -1; };
+// TargetMachine::getCodeModel for X86 (getEffectiveX86CodeModel: Small unless given; opt never creates a JIT target
+// machine; Tiny is rejected when the option is parsed)
+x86_code_model :: () -> s64 { return ifx code_model_cl.model < 0 then CM_SMALL else code_model_cl.model; }
+
+// Constant::getRelocationInfo: 0 NoRelocation, 1 LocalRelocation, 2 GlobalRelocation
+const_relocation_info :: (c: Value_Id) -> s64 {
+    k := vkind(c);
+    if is_global_value(k) return 2;
+    if k == .C_BLOCKADDR return 2;   // BA->getFunction()->getRelocationInfo(): a GlobalValue
+    if k == .C_EXPR && cexpr(c).op == .SUB {
+        lhs := op(c, 0); rhs := op(c, 1);
+        is_p2i :: (v: Value_Id) -> bool { return vkind(v) == .C_EXPR && (cexpr(v).op == .PTRTOINT || cexpr(v).op == .PTRTOADDR); }
+        if is_p2i(lhs) && is_p2i(rhs) {
+            l0 := op(lhs, 0); r0 := op(rhs, 0);
+            if vkind(l0) == .C_BLOCKADDR && vkind(r0) == .C_BLOCKADDR && op(l0, 0) == op(r0, 0) return 0;
+            rgv := strip_in_bounds_constant_offsets(r0);
+            if is_global_value(vkind(rgv)) {
+                l := strip_in_bounds_constant_offsets(l0);
+                if is_global_value(vkind(l)) {
+                    if glob(l).dso_local && glob(rgv).dso_local return 1;
+                } else if vkind(l) == .C_DSO_EQUIV {
+                    if glob(rgv).dso_local return 1;
+                }
+            }
+        }
+    }
+    result: s64 = 0;
+    if k == .C_EXPR || k == .C_ARRAY || k == .C_STRUCT || k == .C_VECTOR || k == .C_DSO_EQUIV || k == .C_NO_CFI || k == .C_PTRAUTH {
+        n := nops(c);
+        for x: 0..cast(s64) n - 1 { o := op(c, cast(u32) x); if o != NONE result = max(result, const_relocation_info(o)); }
+    }
+    return result;
+}
+// containsConstantPtrAuth (TargetLoweringObjectFile.cpp)
+const_contains_ptrauth :: (c: Value_Id) -> bool {
+    k := vkind(c);
+    if k == .C_PTRAUTH return true;
+    if is_global_value(k) return false;
+    if k == .C_EXPR || k == .C_ARRAY || k == .C_STRUCT || k == .C_VECTOR || k == .C_DSO_EQUIV || k == .C_NO_CFI {
+        n := nops(c);
+        for x: 0..cast(s64) n - 1 { o := op(c, cast(u32) x); if o != NONE && const_contains_ptrauth(o) return true; }
+    }
+    return false;
+}
+// TargetLoweringObjectFile::getKindForGlobal(GV, TM).isReadOnlyWithRel() for a global variable definition
+x86_is_read_only_with_rel :: (st: *X86_Lowering, gv: Value_Id) -> bool {
+    if gv_is_thread_local(gv) return false;
+    if glob(gv).linkage == .COMMON return false;
+    if !glob(gv).is_const return false;   // isSuitableForBSS requires a non-constant: constants are never BSS
+    if glob(gv).section.count && get_metadata(gv, md_fixed("exclude")) != NONE && md_nops(get_metadata(gv, md_fixed("exclude"))) == 0 return false;
+    c := gv_initializer(gv);
+    ri := const_relocation_info(c);
+    if ri == 0 return false;
+    if const_contains_ptrauth(c) return true;
+    if x86_reloc_model(st) == RELOC_STATIC || ri != 2 return false;
+    return true;
+}
+// TargetMachine::isLargeGlobalValue
+x86_is_large_global_value :: (st: *X86_Lowering, gval: Value_Id) -> bool {
+    if !st_is64Bit(st) return false;
+    if !st_isTargetELF(st) return x86_code_model() == CM_LARGE;
+    is_prefix :: (name: string, prefix: string) -> bool {
+        if !begins_with(name, prefix) return false;
+        return name.count == prefix.count || name[prefix.count] == #char ".";
+    }
+    go := gv_aliasee_object(gval);
+    if go == NONE return true;
+    if vkind(go) != .GLOBAL_VAR {
+        if glob(go).section.count return is_prefix(glob(go).section, ".ltext");
+        return x86_code_model() == CM_LARGE;
+    }
+    if gv_is_thread_local(go) return false;
+    cm := glob(go).code_model;   // 0 none, 1 tiny, 2 small, 3 kernel, 4 medium, 5 large
+    if cm == 2 return false;
+    if cm == 5 return true;
+    if glob(go).section.count {
+        name := glob(go).section;
+        return is_prefix(name, ".lbss") || is_prefix(name, ".ldata") || is_prefix(name, ".lrodata");
+    }
+    m := x86_code_model();
+    if m == CM_MEDIUM || m == CM_LARGE {
+        vt := glob(go).value_type;
+        if !type_is_sized(vt) return true;
+        if is_declaration(go) {
+            name := vname(go);
+            if name == "__ehdr_start" || begins_with(name, "__start_") || begins_with(name, "__stop_") return true;
+        }
+        if !gv_is_declaration_for_linker(go) && x86_is_read_only_with_rel(st, go) return false;
+        size := dl_type_alloc_size(vt);   // GlobalVariable::getGlobalSize
+        return size == 0 || size > 0;     // > LargeDataThreshold (0: opt never sets it)
+    }
+    return false;
+}
+
+// X86Subtarget::classifyLocalReference (no tagged globals)
 x86_classify_local_reference :: (st: *X86_Lowering, gv: Value_Id) -> s64 {
     if !x86_is_pic(st) return MO_NO_FLAG;
-    if st_is64Bit(st) return MO_NO_FLAG;   // ELF small code model: RIP-relative; others: RIP-rel / movabsq
+    if st_is64Bit(st) {
+        if st_isTargetELF(st) {
+            if x86_code_model() == CM_LARGE return MO_GOTOFF;
+            if gv != NONE return ifx x86_is_large_global_value(st, gv) then MO_GOTOFF else MO_NO_FLAG;
+        }
+        return MO_NO_FLAG;
+    }
     if st_is_coff(st) return MO_NO_FLAG;
     if st_isTargetDarwin(st) {
         l := glob(gv).linkage;
@@ -123,8 +226,9 @@ x86_classify_local_reference :: (st: *X86_Lowering, gv: Value_Id) -> s64 {
     }
     return MO_GOTOFF;
 }
-// X86Subtarget::classifyGlobalReference (small code model)
+// X86Subtarget::classifyGlobalReference
 x86_classify_global_reference :: (st: *X86_Lowering, gv: Value_Id) -> s64 {
+    if x86_code_model() == CM_LARGE && !x86_is_pic(st) return MO_NO_FLAG;   // the static large model never uses stubs
     abs := get_metadata(gv, md_fixed("absolute_symbol"));
     if abs != NONE {
         // getAbsoluteSymbolRange: [lo, hi) from the node; only a full set means "no range"
@@ -144,18 +248,22 @@ x86_classify_global_reference :: (st: *X86_Lowering, gv: Value_Id) -> s64 {
     return MO_GOT;
 }
 
-// X86TargetLowering::isLegalAddressingMode (small code model)
+// X86TargetLowering::isLegalAddressingMode
 x86_is_legal_addressing_mode :: (st: *X86_Lowering, ty: Type_Id, base_gv: Value_Id, offset: s64, has_base_reg: bool, scale: s64, addrspace: u32) -> bool {
-    // isOffsetSuitableForCodeModel(BaseOffs, Small, BaseGV != null)
+    m := x86_code_model();
+    // isOffsetSuitableForCodeModel(BaseOffs, M, BaseGV != null)
     if offset < -0x8000_0000 || offset > 0x7FFF_FFFF return false;
-    if base_gv != NONE && offset >= 16 * 1024 * 1024 return false;
+    if base_gv != NONE {
+        if m == CM_KERNEL { if offset < 0 return false; }
+        else if m != CM_LARGE && offset >= 16 * 1024 * 1024 return false;
+    }
     if base_gv != NONE {
         f := x86_classify_global_reference(st, base_gv);
         // isGlobalStubReference
         if f == MO_DLLIMPORT || f == MO_GOTPCREL || f == MO_GOT || f == MO_DARWIN_NONLAZY_PIC_BASE || f == MO_DARWIN_NONLAZY || f == MO_COFFSTUB return false;
         // isGlobalRelativeToPICBase
         if has_base_reg && (f == MO_GOTOFF || f == MO_GOT || f == MO_PIC_BASE_OFFSET || f == MO_DARWIN_NONLAZY_PIC_BASE) return false;
-        if x86_is_pic(st) && st_is64Bit(st) && (offset != 0 || scale > 1) return false;
+        if (m != CM_SMALL || x86_is_pic(st)) && st_is64Bit(st) && (offset != 0 || scale > 1) return false;
     }
     if scale == 0 || scale == 1 || scale == 2 || scale == 4 || scale == 8 return true;
     if scale == 3 || scale == 5 || scale == 9 return !has_base_reg;

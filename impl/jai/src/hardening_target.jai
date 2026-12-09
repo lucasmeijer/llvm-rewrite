@@ -58,10 +58,10 @@ hd_security_check_cookie_name :: (h: *Hd_Target) -> string {
 }
 hd_safestack_pointer_address_name :: (h: *Hd_Target) -> string { return ifx hd_is_android(h) then "__safestack_pointer_address" else ""; }
 
-// X86TargetLowering::getAddressSpace (the code model is never Kernel here)
+// X86TargetLowering::getAddressSpace (the TargetMachine code model: -code-model, or the "Code Model" module flag)
 hd_address_space :: (h: *Hd_Target) -> u32 {
     if h.is64 {
-        if module_code_model_is_kernel() return X86AS_GS;
+        if x86_code_model() == CM_KERNEL || module_code_model_is_kernel() return X86AS_GS;
         return X86AS_FS;
     }
     return X86AS_GS;

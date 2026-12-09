@@ -8,7 +8,7 @@
 // virtual `captured` callback of LLVM is a switch on that tag.
 
 capture_tracking_max_uses: s64 = 100;   // -capture-tracking-max-uses-to-explore (getDefaultMaxUsesToExploreForCaptureTracking)
-CFG_MAX_BBS_TO_EXPLORE :: 32;       // DefaultMaxBBsToExplore (CFG.cpp)
+cfg_max_bbs_to_explore := 32;       // DefaultMaxBBsToExplore (CFG.cpp), -dom-tree-reachability-max-bbs-to-explore
 
 cc_captures_full_provenance :: inline (cc: u8) -> bool { return (cc & CC_PROVENANCE) == CC_PROVENANCE; }
 cc_captures_read_provenance_only :: inline (cc: u8) -> bool { return (cc & CC_PROVENANCE) == CC_READ_PROVENANCE; }
@@ -301,7 +301,7 @@ is_potentially_reachable_from_many :: (worklist_in: [] Value_Id, stop_bb: Value_
     array_add_array(*worklist, worklist_in);
     visited: Table(Value_Id, bool); visited.allocator = temp;
     succs: [..] Value_Id; succs.allocator = temp;
-    limit := CFG_MAX_BBS_TO_EXPLORE;
+    limit := cfg_max_bbs_to_explore;
     while worklist.count {
         bb := pop(*worklist);
         if table_find_pointer(*visited, bb) continue;
@@ -357,7 +357,7 @@ is_potentially_reachable_from_many_ci :: (worklist_in: [] Value_Id, stop_bb: Val
     array_add_array(*worklist, worklist_in);
     visited: Table(Value_Id, bool); visited.allocator = temp;
     succs: [..] Value_Id; succs.allocator = temp;
-    limit := CFG_MAX_BBS_TO_EXPLORE;
+    limit := cfg_max_bbs_to_explore;
     while worklist.count {
         bb := pop(*worklist);
         if table_find_pointer(*visited, bb) continue;
