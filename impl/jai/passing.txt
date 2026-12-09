@@ -24214,6 +24214,9 @@ tests/pass/pipeline/blockaddress-outlives-its-uses.ll::opt
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::roundtrip
 tests/pass/pipeline/dead-function-di-template-value.ll::opt
 tests/pass/pipeline/dead-function-di-template-value.ll::roundtrip
+tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::analysis
+tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::opt
+tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::roundtrip
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::opt
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::roundtrip
 tests/pass/pipeline/sroa-call-site-without-captures.ll::opt
