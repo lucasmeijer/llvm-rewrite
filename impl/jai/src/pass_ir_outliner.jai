@@ -1412,7 +1412,8 @@ ior_do_outline :: (o: *Ior) -> u32 {
                 // OptimizationRemarkMissed(DEBUG_TYPE, "WouldNotDecreaseSize", C->frontInstruction()), ORE of its function
                 front := irsim_front_inst(s, o.regions[g.regions[0]].cand);
                 r := rem_at_inst(.MISSED, "iroutliner", "WouldNotDecreaseSize", front);
-                rem_add(*r, tprint("did not outline % regions due to estimated increase of % instructions at locations ", g.regions.count, cost_to_string(cost_sub(g.cost, g.benefit))));
+                rem_add_parts(*r, .[S("did not outline "), S(tprint("%", g.regions.count)), S(" regions due to estimated increase of "),
+                                    NV("InstructionIncrease", cost_to_string(cost_sub(g.cost, g.benefit))), S(" instructions at locations ")]);
                 ior_remark_locations(*r, o, g.regions);
                 rem_fix_hotness_fresh(*r);
                 rem_emit(*r);
@@ -1474,7 +1475,8 @@ ior_do_outline :: (o: *Ior) -> u32 {
             // OptimizationRemark(DEBUG_TYPE, "Outlined", C->front()->Inst), ORE of Regions[0]->Call's function
             front := irsim_front_inst(s, o.regions[g.regions[0]].cand);
             r := rem_at_inst(.PASSED, "iroutliner", "Outlined", front);
-            rem_add(*r, tprint("outlined % regions with decrease of % instructions at locations ", g.regions.count, cost_to_string(cost_sub(g.benefit, g.cost))));
+            rem_add_parts(*r, .[S("outlined "), S(tprint("%", g.regions.count)), S(" regions with decrease of "),
+                                NV("Benefit", cost_to_string(cost_sub(g.benefit, g.cost))), S(" instructions at locations ")]);
             ior_remark_locations(*r, o, g.regions);
             rem_fix_hotness_fresh(*r, inst_fn(o.regions[g.regions[0]].call));
             rem_emit(*r);
@@ -1488,7 +1490,7 @@ ior_do_outline :: (o: *Ior) -> u32 {
 ior_remark_locations :: (r: *Remark, o: *Ior, regions: [] u32) {
     for rid: regions {
         if it_index > 0 rem_add(r, " ");
-        rem_add(r, rem_debug_loc_str(get_metadata(irsim_front_inst(o.sim, o.regions[rid].cand), MDK_DBG)));
+        rem_nv_loc(r, "DebugLoc", get_metadata(irsim_front_inst(o.sim, o.regions[rid].cand), MDK_DBG));
     }
 }
 ior_cost_gt :: (a: Cost, b: Cost) -> bool { return ior_cost_ge(a, b) && a != b; }
