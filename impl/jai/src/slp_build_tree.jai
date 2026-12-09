@@ -216,10 +216,9 @@ slp_new_tree_entry_state :: (vl: [] Value_Id, state: s32, bundle: s32, s: Inst_S
         // SmallPtrSet Processed: v was processed by this call iff its list ends with `last` (the newest entry)
         for v: vl {
             if !is_inst(v) continue;
-            p := table_find_pointer(*slpx.scalars_in_split_nodes, v);
-            if !p {
-                l := slp_new_te_list(); array_add(*l, last);
-                table_set(*slpx.scalars_in_split_nodes, v, l);
+            p, added := find_or_add(*slpx.scalars_in_split_nodes, v);
+            if added {
+                p.* = slp_new_te_list(); array_add(p, last);
             } else {
                 if !(p.count > 0 && p.*[p.count - 1] == last) array_add(p, last);
             }
@@ -234,10 +233,9 @@ slp_new_tree_entry_state :: (vl: [] Value_Id, state: s32, bundle: s32, s: Inst_S
         for v: vl {
             if pm_poison(v) continue;
             if is_copyable_element(s, v) { array_add(*e.copyable_elements, v); continue; }
-            p := table_find_pointer(*slp.scalar_to_tree_entries, v);
-            if !p {
-                l := slp_new_te_list(); array_add(*l, last);
-                table_set(*slp.scalar_to_tree_entries, v, l);
+            p, added := find_or_add(*slp.scalar_to_tree_entries, v);
+            if added {
+                p.* = slp_new_te_list(); array_add(p, last);
             } else {
                 if !(p.count > 0 && p.*[p.count - 1] == last) array_add(p, last);
             }
@@ -430,12 +428,13 @@ slp_try_to_find_duplicates :: (vl: *[..] Value_Id, reuse: *[..] s32, s: Inst_Sta
         found := false; p: s32 = -1;
         if vl.count <= 32 {
             for k: 0..npos - 1 if pos_keys[k] == v { found = true; p = pos_vals[k]; break; }
+            if found { array_add(reuse, p); continue; }
+            pos_keys[npos] = v; pos_vals[npos] = cast(s32) uniques.count; npos += 1;
         } else {
-            found, p = table_find(pos, v);
+            pp, added := find_or_add(pos, v);   // (one probe walk for the lookup and the insertion)
+            if !added { array_add(reuse, pp.*); continue; }
+            pp.* = cast(s32) uniques.count;
         }
-        if found { array_add(reuse, p); continue; }
-        if vl.count <= 32 { pos_keys[npos] = v; pos_vals[npos] = cast(s32) uniques.count; npos += 1; }
-        else table_set(pos, v, cast(s32) uniques.count);
         array_add(reuse, cast(s32) uniques.count);
         array_add(*uniques, v);
     }

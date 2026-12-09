@@ -29,7 +29,7 @@ if [ "$MODE" = optimized ]; then
 else
   SRC="$PWD/src"
 fi
-HASH="$( (cat build.sh build.jai modules/Default_Allocator/module.jai; cd "$SRC" && find . -name '*.jai' -print0 | sort -z | xargs -0 cat; "$JAI" -version 2>&1) | sha1sum | cut -c1-16)"
+HASH="$( (cat build.sh build.jai modules/Default_Allocator/module.jai modules/Hash_Table/module.jai; cd "$SRC" && find . -name '*.jai' -print0 | sort -z | xargs -0 cat; "$JAI" -version 2>&1) | sha1sum | cut -c1-16)"
 KEY="$MODE-$HASH"
 installed=1
 for tool in $TOOLS; do [ -x "bin/$tool" ] || installed=0; done

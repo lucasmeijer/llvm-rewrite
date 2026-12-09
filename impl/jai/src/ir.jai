@@ -744,7 +744,16 @@ set_name :: (v: Value_Id, name_in: string) {
         if old.count == 0 return;
         if st == -1 table_remove(*ir.m_symtab, old);
         else if st >= 0 {
-            table_remove(*ir.symtabs[st], old);
+            t := *ir.symtabs[st];
+            table_remove(t, old);
+            // Shrink a function's table that emptied out (Hash_Table never shrinks: on calls/n8000 every function
+            // kept the capacity of its peak during inlining, ~86 MB). Local symbol tables are only looked up, never
+            // iterated, so their slot layout does not matter.
+            if t.allocated > 64 && t.count * 8 < t.allocated {
+                n := 32;
+                while n < t.count * 2 n *= 2;
+                expand(t, n);
+            }
             // a local name (heap, owned by the value and its symbol table entry) is freed at the next pass boundary
             // (code may still hold the string until then, e.g. take_name)
             name_free_list.allocator = context.default_allocator;
@@ -1045,6 +1054,13 @@ norm_words :: (type: Type_Id, words: [] u64) -> [] u64 {
 }
 
 const_int_words :: (type: Type_Id, words_in: [] u64) -> Value_Id {
+    {
+        t := *ir.types[type];
+        if t.kind == .INT && t.a <= 64 return const_int_small(type, ifx words_in.count then words_in[0] else 0);
+    }
+    return const_int_words_slow(type, words_in);
+}
+const_int_words_slow :: (type: Type_Id, words_in: [] u64) -> Value_Id {
     words := norm_words(type, words_in);
     // ConstantInt::get(VectorTy, 0) is ConstantVector::getSplat of a null value: zeroinitializer
     if is_vector_type(type) && type_kind(scalar_type(type)) == .INT {
@@ -1079,7 +1095,33 @@ mask_words :: (words: [] u64, bits: u32) {
     if r != 0 && nw > 0 words[nw - 1] &= ((cast(u64)1) << r) - 1;
 }
 
+// A cache in front of const_map for one-word scalar integer constants (the common case: building and hashing the
+// byte key of const_map was most of ConstantInt::get; ~10% of -passes=inline on calls/*). Only a lookup cache:
+// misses go through const_int_words, so value ids are assigned exactly as before. A hit is checked to be still a
+// C_INT (destroy_constant marks a constant DEAD; C_INT entries are never re-keyed: they have no operands).
+Small_Int_Key :: struct { type: Type_Id; w: u64; }
+small_int_key_hash :: (k: Small_Int_Key) -> u32 {
+    x := k.w ^ ((cast(u64) k.type) << 47) ^ (cast(u64) k.type);
+    return cast(u32) ((x * 11400714819323198485) >> 32);
+}
+small_int_key_eq :: (a: Small_Int_Key, b: Small_Int_Key) -> bool { return a.type == b.type && a.w == b.w; }
+const_int_cache: Table(Small_Int_Key, Value_Id, small_int_key_hash, small_int_key_eq);
+const_int_small :: (type: Type_Id, w: u64) -> Value_Id {
+    key := Small_Int_Key.{type, w};
+    p := table_find_pointer(*const_int_cache, key);
+    if p && ir.v_kind[p.*] == .C_INT return p.*;
+    words: [1] u64; words[0] = w;
+    v := const_int_words_slow(type, words);
+    const_int_cache.allocator = context.default_allocator;   // (a global: never in temp)
+    table_set(*const_int_cache, key, v);
+    return v;
+}
+
 const_int :: (type: Type_Id, value: u64) -> Value_Id {
+    {
+        t := *ir.types[type];
+        if t.kind == .INT && t.a <= 64 { w: u64 = value & ap_mask64(cast(u32) t.a); return const_int_small(type, w); }
+    }
     bits := type_bits(scalar_type(type));
     nw := words_for_bits(bits);
     w: [..] u64; w.allocator = temp;
@@ -1588,11 +1630,20 @@ attr_set_find :: inline (s: u32, kind: Attr_Kind) -> *Attr {
 attr_set_merge :: (a: u32, b: u32) -> u32 {
     if b == 0 return a;
     if a == 0 return b;
+    // memo of (a, b) -> merged set: attribute sets are interned and immutable, and a hit only skips the lookup
+    // attr_set_get would find anyway (the inliner merges the same pair once per inlined call: ~0.5% of SPASS -O2)
+    key := ((cast(u64) a) << 32) | b;
+    p := table_find_pointer(*attr_set_merge_memo, key);
+    if p return p.*;
+    attr_set_merge_memo.allocator = context.default_allocator;   // (a global: never in temp)
     all: [..] Attr; all.allocator = temp;
     for attr_set_items(a) array_add(*all, it);
     for attr_set_items(b) array_add(*all, it);
-    return attr_set_get(all);
+    r := attr_set_get(all);
+    table_set(*attr_set_merge_memo, key, r);
+    return r;
 }
+attr_set_merge_memo: Table(u64, u32);
 
 attr_set_remove :: (s: u32, kind: Attr_Kind) -> u32 {
     if !attr_set_has(s, kind) return s;

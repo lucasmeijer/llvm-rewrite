@@ -1398,6 +1398,40 @@ three passing tests fail on origin/main already (LowerTypeTests/import.ll: fixed
 CodeExtractor/PartialInlineDebug.ll: garbage atomGroup / keyInstructions, an uninitialized read in the debug-info
 cloning, not investigated), so the round-2 claim "full ratchet also under MALLOC_PERTURB_" no longer holds.
 
+Part 2 (jai_perf3_r2, 2026-12-09). Instructions executed (cachegrind, `opt -O2` unless noted), before (origin/main
+with instruction-row recycling) -> after: allocas/n8000 4989M -> 4391M (-12%), calls/n500 9723M -> 8884M (-9%),
+calls/n500 `-passes=inline` 8892M -> 7255M (-18%), diamonds/n2000 3630M -> 3285M (-10%), lua 9060M -> 8590M (-5%),
+switch/n8000 -6%, straightline/n16000 -4%, SPASS 33.0G -> 31.2G (-5%). Peak RSS: calls/n8000 355 -> 297 MB,
+sqlite3 164 -> 147 MB. What changed (all keep results, value ids and every iteration order identical):
+- `impl/jai/modules/Hash_Table`: a copy of the compiler's Hash_Table (first in the import path, like
+  Default_Allocator) whose `expand` reinserts with the stored hash instead of calling table_add (which rehashed and
+  re-checked the load per entry), whose `_internal_resize_memory` doesn't clear the hashes twice, and whose
+  `table_set` / `find_or_add` walk the probe sequence once (`find_or_add_slot`: the slot table_add would fill). The
+  slot layout is the same as the original's, so iteration orders don't change. build.sh hashes the module.
+- ConstantInt::get for one-word scalar ints (`const_int`, `const_int_words`) looks up a (type, word) cache before
+  building and hashing the byte key of const_map (~10% of `-passes=inline` on calls/*: constant folding asks for
+  null / all-ones constants per binop). Misses go through const_map, so ids are assigned as before; a hit is checked
+  to still be C_INT (destroy_constant marks DEAD).
+- `attr_set_merge` memoizes (a, b) -> merged set (interned, immutable sets; the inliner merges the same pair per call).
+- programUndefinedIfUndefOrPoison's undef scan skips, inline, the opcodes that neither have well-defined operands nor
+  can stop execution (`well_defined_ops_or_transfer_matter`): it runs up to 31 instructions per
+  isGuaranteedNotToBeUndefOrPoison recursion level (allocas, diamonds).
+- SLP: scalar_to_tree_entries / scalars_in_split_nodes / tryToFindDuplicates' position map use find_or_add (one
+  walk instead of a find then a set; 16M adds on diamonds/n8000).
+- A function's local symbol table shrinks (expand to a smaller power of two) when its count falls below 1/8 of its
+  capacity: Hash_Table never shrinks, and on calls/n8000 every function kept the capacity of its peak during
+  inlining (86 MB). Local symbol tables are only looked up, never iterated.
+- The inliner releases the temp storage of a call site's cost analysis when it does not inline it (sqlite3: one
+  inliner run over a large SCC kept 42 MB of temp, and temp blocks are kept for reuse, so that was permanent RSS).
+  Not with -pass-remarks-output (remark_yaml can capture remark text in temp).
+- Trap found on the way: `cast(u64) a << 32` is `cast(u64) (a << 32)` in Jai (cast binds looser than the
+  operators), so a u32 shifted by 32 is 0. A memo keyed that way merged the wrong attribute sets (verifier errors,
+  then a 10 GB runaway). Parenthesize: `(cast(u64) a) << 32`.
+- Tried and dropped: LLVM codegen `.AGGRESSIVE` (no measurable change); `target_system_cpu = "x86-64-v3"` was only
+  measured with the broken memo above, not conclusive.
+Verified: full ratchet; -O1/-O2/-O3 sweeps and `inline --with-test-flags` under JAI_TEMP_POISON=1;
+slp-vectorizer, instcombine, inline `--with-test-flags`; the tests/perf files at -O2 byte-identical to LLVM.
+
 Still slow / next:
 - The IR never frees value ids or use rows: the columns of erased values stay (SPASS -O2 creates 773K values for
   182K live; calls/n8000 1.44M for 73K live, and 2.8M use rows). Instruction rows are now recycled at pass

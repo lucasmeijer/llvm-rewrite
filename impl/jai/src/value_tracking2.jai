@@ -1869,6 +1869,18 @@ handle_guaranteed_well_defined_ops :: (i: Value_Id, data: *void, handle: (*void,
     }
     return false;
 }
+// False for the opcodes that handle_guaranteed_well_defined_ops ignores and for which
+// is_guaranteed_to_transfer_execution is true without looking further (its fast path).
+well_defined_ops_or_transfer_matter :: inline (o: Opcode) -> bool {
+    if o == {
+      case .STORE; return true;   case .LOAD; return true;   case .CMPXCHG; return true;   case .ATOMICRMW; return true;
+      case .CALL; return true;    case .INVOKE; return true; case .CALLBR; return true;    case .RET; return true;
+      case .SWITCH; return true;  case .CONDBR; return true; case .RESUME; return true;    case .CLEANUPRET; return true;
+      case .CATCHSWITCH; return true; case .CLEANUPPAD; return true; case .UNREACHABLE; return true;
+      case .CATCHPAD; return true;
+    }
+    return false;
+}
 handle_guaranteed_non_poison_ops :: (i: Value_Id, data: *void, handle: (*void, Value_Id) -> bool) -> bool {
     if handle_guaranteed_well_defined_ops(i, data, handle) return true;
     o := inst_op(i);
@@ -1899,6 +1911,10 @@ program_undefined_if_undef_or_poison :: (v: Value_Id, poison_only: bool) -> bool
         while x != NONE {
             scan_limit -= 1;
             if scan_limit == 0 break;
+            row := inst(x);
+            // (fast path: most instructions have no well-defined operands and always transfer execution; the scan
+            // runs for up to 31 instructions per query, once per isGuaranteedNotToBeUndefOrPoison recursion level)
+            if !well_defined_ops_or_transfer_matter(row.op) { x = row.next; continue; }
             target := v;
             h :: (d: *void, w: Value_Id) -> bool { return w == (cast(*Value_Id) d).*; }
             if handle_guaranteed_well_defined_ops(x, *target, h) return true;

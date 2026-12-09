@@ -276,9 +276,12 @@ inliner_run :: (node: *Pass_Node, initial_c: s32, ur: *Cgscc_Ur) -> Preserved {
             // InlineAdvisor::getAdvice
             recommended: bool;
             if !only_mandatory {
+                // a call site that is not inlined releases the temp storage of its cost analysis (sqlite3.ll -O2:
+                // one inliner run over a large SCC kept 42 MB of temp; NOTES.md "Performance, round 3")
+                advice_mark := ptemp_get_mark();
                 ok, ic := default_inline_advice(cb, params);
                 recommended = ok;
-                if !recommended continue;
+                if !recommended { if !remark_yaml.active ptemp_set_mark(advice_mark); continue; }
                 ifi: Inline_Function_Info;
                 ifi.use_assumption_cache = true;
                 ifi.psi = psi_cached_or_null();
