@@ -23962,10 +23962,14 @@ tests/pass/argpromotion/dead-args-not-instructions.ll::opt
 tests/pass/argpromotion/dead-args-not-instructions.ll::roundtrip
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::opt
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::roundtrip
+tests/pass/atomic-expand/x86-cc-and-bit-test-intrinsics.ll::opt
+tests/pass/atomic-expand/x86-cc-and-bit-test-intrinsics.ll::roundtrip
 tests/pass/cfguard/check.ll::opt
 tests/pass/cfguard/check.ll::roundtrip
 tests/pass/cfguard/dispatch.ll::opt
 tests/pass/cfguard/dispatch.ll::roundtrip
+tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::opt
+tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::roundtrip
 tests/pass/codegenprepare/fortified-unknown-size.ll::opt
 tests/pass/codegenprepare/fortified-unknown-size.ll::roundtrip
 tests/pass/codegenprepare/inline-asm-memory-operands.ll::opt
@@ -24340,6 +24344,8 @@ tests/pass/slp-vectorizer/reinsert-removed-names.ll::opt
 tests/pass/slp-vectorizer/reinsert-removed-names.ll::roundtrip
 tests/pass/slp-vectorizer/store-distance-overflow.ll::opt
 tests/pass/slp-vectorizer/store-distance-overflow.ll::roundtrip
+tests/pass/sroa/speculate-loads-dereferenceable.ll::opt
+tests/pass/sroa/speculate-loads-dereferenceable.ll::roundtrip
 tests/pass/thinlto-pre-link/template-value-param-deleted.ll::opt
 tests/pass/thinlto-pre-link/template-value-param-deleted.ll::roundtrip
 tests/pass/typepromotion/aarch64-bitcast.ll::opt
