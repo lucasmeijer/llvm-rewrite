@@ -11,8 +11,7 @@
 // getPointerAtOffset is in pass_global_dce.jai).
 // Not ported (each fails loudly): DevirtIndex (index-only ThinLTO devirtualization; opt never runs it), bitcode
 // summaries (reading, or writing to a .bc file), speculative devirtualization
-// (-devirtualize-speculatively) and -wholeprogramdevirt-check=fallback (both need versionCallSite), devirtualizing
-// a call with a ptrauth bundle, optimization remarks (-pass-remarks is not an option here).
+// (-devirtualize-speculatively) and -wholeprogramdevirt-check=fallback (both need versionCallSite).
 
 // ---------------------------------------------------------------- command line
 
@@ -626,8 +625,20 @@ wpd_apply_single_impl_devirt :: (w: *Wpd, s: *Wpd_Slot, the_fn: Value_Id) -> boo
             set_op(cb, nops(cb) - 1, callee);
             set_metadata(cb, md_fixed("prof"), NONE);
             set_metadata(cb, md_fixed("callees"), NONE);
-            if call_has_bundle(cb, "ptrauth")
-                fatal("wholeprogramdevirt: devirtualizing a call with a ptrauth bundle is not supported yet");
+            if call_has_bundle(cb, "ptrauth") {
+                // CallBase::removeOperandBundle(&CB, OB_ptrauth, CB.getIterator()): CallInst/InvokeInst::Create(CB,
+                // Bundles, InsertPt) named after CB (uniqued: CB still has the name), with its tail kind, calling
+                // convention, flags, attributes and debug location (no other metadata); CB is erased at the end
+                nc := ic_call_remove_bundle_at(cb, cast(u32) call_bundle_index(cb, "ptrauth"));
+                while call_bundle_index(nc, "ptrauth") >= 0 nc = ic_call_remove_bundle_at(nc, cast(u32) call_bundle_index(nc, "ptrauth"));
+                all: [..] Kind_Md; all.allocator = temp;
+                get_all_metadata(nc, *all);
+                for all if it.kind != 0 set_metadata(nc, it.kind, NONE);
+                inst_insert_before(nc, cb);
+                if vname(cb).count set_name(nc, vname(cb));
+                rauw_with_metadata(cb, nc);
+                array_add(*w.removed_ptrauth, cb);
+            }
             wpd_unsafe_done(w, cs);
         }
         if wpd_csi_is_exported(csi) is_exported.* = true;
@@ -1298,6 +1309,7 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
     wpd_remove_redundant_type_tests(*w);
     if did_vcp for * w.bits wpd_rebuild_global(*w, it);
     for ir.m_globals set_metadata(it, vk, NONE);
+    for w.removed_ptrauth erase_inst_with_metadata(it);   // CallsWithPtrAuthBundleRemoved
     return true;
 }
 
