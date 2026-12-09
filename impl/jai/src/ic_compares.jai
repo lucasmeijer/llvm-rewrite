@@ -3598,15 +3598,8 @@ ic_replaced_select_with_operand :: (si: Value_Id, icmp: Value_Id, si_opd: u32) -
     if ic_is_chain_select_cmp_branch(si) && inst_pred(icmp) == ICMP_EQ {
         succ := get_successor(block_terminator(inst_block(si)), 1);
         if block_single_predecessor(succ) != NONE && ic_dominates_all_uses(si, icmp, succ) {
-            nv := op(si, si_opd);
-            bb := inst_block(si);
-            u := ir.v_first_use[si];
-            while u != NONE {
-                nx := ir.u_next[u];
-                us := ir.u_user[u];
-                if !is_inst(us) || inst_block(us) != bb use_set(u, nv);
-                u = nx;
-            }
+            // SI->replaceUsesOutsideBlock: debug records outside the block are redirected too
+            replace_uses_outside_block(si, op(si, si_opd), inst_block(si));
             return true;
         }
     }
