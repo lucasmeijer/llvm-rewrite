@@ -24253,6 +24253,8 @@ tests/pass/pipeline/intrinsics-outside-the-corpus.ll::opt
 tests/pass/pipeline/intrinsics-outside-the-corpus.ll::roundtrip
 tests/pass/pipeline/knowledge-retention.ll::opt
 tests/pass/pipeline/knowledge-retention.ll::roundtrip
+tests/pass/pipeline/loop-idiom-bytes-written-wraps.ll::opt
+tests/pass/pipeline/loop-idiom-bytes-written-wraps.ll::roundtrip
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::opt
 tests/pass/pipeline/lto-sample-use-indirect-call.ll::roundtrip
 tests/pass/pipeline/sroa-call-site-without-captures.ll::opt
