@@ -590,11 +590,13 @@ build_module_simplification_pipeline :: (mpm: s32, last: *s32, level: Opt_Level)
     is_pgo_instr_use := is_pgo_pre_link && pgo_opts.kind == .INSTR_USE;
     is_ctx_prof_use := pb_cl.use_ctx_profile.count > 0 && pb_phase == .THIN_PRE_LINK;
     is_cold_func_only_instr_gen := pgo_gen_cl.instrument_cold_function_only && is_pgo_pre_link && pb_cl.instrument_cold_func_only_path.count > 0;
-    if is_pgo_instr_use pb_unsupported("instrumentation PGO use (-pgo-kind=pgo-instr-use-pipeline; the indexed profile reader)");
     if is_ctx_prof_use pb_unsupported("contextual profile use (-use-ctx-profile)");
-    if is_pgo_instr_gen || is_ctx_prof_gen || is_cold_func_only_instr_gen pb_add_pre_inliner_passes(mpm, last, level);
+    is_memprof_use := is_pgo_pre_link && pgo_opts.memory_profile_file.count > 0;
+    if is_pgo_instr_gen || is_pgo_instr_use || is_memprof_use || is_ctx_prof_gen || is_cold_func_only_instr_gen pb_add_pre_inliner_passes(mpm, last, level);
     if is_pgo_instr_gen {
         pb_add_pgo_instr_passes(mpm, last, level, false, pgo_opts.profile_file);
+    } else if is_pgo_instr_use {
+        pb_add_pgo_use_passes(mpm, last, false);
     } else if is_ctx_prof_gen {
         pb_add(mpm, last, "ctx-instr-gen");
         pb_add(mpm, last, "noinline-nonprevailing");
@@ -604,12 +606,16 @@ build_module_simplification_pipeline :: (mpm: s32, last: *s32, level: Opt_Level)
     } else if is_cold_func_only_instr_gen {
         pb_add_pgo_instr_passes(mpm, last, level, false, pb_cl.instrument_cold_func_only_path);
     }
-    if is_pgo_instr_gen || is_ctx_prof_gen pb_add_icp(mpm, last, false, false);
+    if is_pgo_instr_gen || is_pgo_instr_use || is_ctx_prof_gen pb_add_icp(mpm, last, false, false);
     if is_pgo_pre_link && pgo_opts.cs_kind == .CS_INSTR_GEN {
         // PGOInstrumentationGenCreateVar(PGOOpt->CSProfileGenFile, EnableSampledInstr) (not a registered pass name)
         n := pb_node(mpm, last, .PGO_INSTR_GEN_CREATE_VAR, "PGOInstrumentationGenCreateVar");
         pipeline.nodes[n].sp_file = pgo_opts.cs_profilegen_file;
         pipeline.nodes[n].ip_sampling = pb_cl.enable_sampled_instr;
+    }
+    if is_memprof_use {
+        n := pb_add(mpm, last, "memprof-use");   // MemProfUsePass(PGOOpt->MemoryProfile)
+        pipeline.nodes[n].sp_file = pgo_opts.memory_profile_file;
     }
     if pb_sample_use() || pgo_opts.kind == .INSTR_USE pb_add(mpm, last, "pgo-force-function-attrs");   // PGOForceFunctionAttrsPass(PGOOpt->ColdOptType)
     n := pb_add(mpm, last, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = true)
@@ -670,7 +676,7 @@ build_module_optimization_pipeline :: (mpm: s32, last: *s32, level: Opt_Level) {
     // the context-sensitive PGO instrumentation after all inlining (not in LTO pre-link)
     if !is_lto_pre_link() && pgo_options_present() {
         if pgo_opts.cs_kind == .CS_INSTR_GEN pb_add_pgo_instr_passes(mpm, last, level, true, pgo_opts.cs_profilegen_file);
-        else if pgo_opts.cs_kind == .CS_INSTR_USE pb_unsupported("context-sensitive PGO use (-cspgo-kind=cspgo-instr-use-pipeline)");
+        else if pgo_opts.cs_kind == .CS_INSTR_USE pb_add_pgo_use_passes(mpm, last, true);
     }
     if pb_cl.enable_global_analyses pb_add(mpm, last, "recompute-globalsaa");
 
@@ -720,7 +726,7 @@ build_o0_default_pipeline :: (mpm: s32, last: *s32) {
     if pb_sample_use() pb_unsupported("a sample profile (-pgo-kind=pgo-sample-use-pipeline) in the O0 pipeline");
     // addPGOInstrPassesForO0
     if pgo_opts.kind == .INSTR_GEN pb_add_pgo_instr_passes(mpm, last, .{}, false, pgo_opts.profile_file, o0 = true);
-    else if pgo_opts.kind == .INSTR_USE pb_unsupported("instrumentation PGO use (-pgo-kind=pgo-instr-use-pipeline) in the O0 pipeline");
+    else if pgo_opts.kind == .INSTR_USE pb_add_pgo_use_passes(mpm, last, false);   // addPGOInstrPassesForO0(RunProfileGen = false)
     pb_add(mpm, last, "function(ee-instrument<>)");
     n := pb_add(mpm, last, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = false)
     pipeline.nodes[n].no_lifetime = true;
@@ -748,11 +754,17 @@ add_required_lto_pre_link_passes :: (mpm: s32, last: *s32) {
     pb_add(mpm, last, "assign-guid");
 }
 
-// PGOOptions: SampleUse (without pseudo probes or debug info for profiling) is ported; IRUse only where it reads no
-// profile (the post-link pipelines: PGOInstrumentationUse runs in the pre-link simplification pipeline and at O0,
-// which fail loudly there)
-pb_check_pgo :: () {
-    if pgo_opts.cs_kind == .CS_INSTR_USE pb_unsupported("context-sensitive PGO use (-cspgo-kind=cspgo-instr-use-pipeline)");
+// PGOOptions: SampleUse (without pseudo probes or debug info for profiling), IRInstr, IRUse, CSIRInstr, CSIRUse and a
+// MemoryProfile are ported
+pb_check_pgo :: () {}
+// addPGOInstrPasses / addPGOInstrPassesForO0 with RunProfileGen = false: PGOInstrumentationUse(ProfileFile,
+// ProfileRemappingFile, IsCS), then RequireAnalysisPass<ProfileSummaryAnalysis>
+pb_add_pgo_use_passes :: (mpm: s32, last: *s32, is_cs: bool) {
+    n := pb_add(mpm, last, "pgo-instr-use");
+    pipeline.nodes[n].sp_file = pgo_opts.profile_file;
+    pipeline.nodes[n].sp_remap_file = pgo_opts.remapping_file;
+    pipeline.nodes[n].pgo_cs = is_cs;
+    pb_add(mpm, last, "require<profile-summary>");
 }
 pb_sample_use :: () -> bool { return pgo_opts.kind == .SAMPLE_USE; }
 // a SampleProfileLoaderPass(PGOOpt->ProfileFile, PGOOpt->ProfileRemappingFile, Phase)
@@ -760,6 +772,7 @@ pb_add_sample_profile_loader :: (mpm: s32, last: *s32) {
     n := pb_add(mpm, last, "sample-profile");
     pipeline.nodes[n].sp_file = pgo_opts.profile_file;
     pipeline.nodes[n].sp_phase = pb_phase;
+    pipeline.nodes[n].sp_remap_file = pgo_opts.remapping_file;
 }
 // PGOIndirectCallPromotion(InLTO, SamplePGO)
 pb_add_icp :: (mpm: s32, last: *s32, in_lto: bool, sample_pgo: bool) {
@@ -922,7 +935,7 @@ build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Leve
     // the context-sensitive PGO passes go to the MPM before this FPM's adaptor
     if pgo_options_present() {
         if pgo_opts.cs_kind == .CS_INSTR_GEN pb_add_pgo_instr_passes(mpm, *last, level, true, pgo_opts.cs_profilegen_file);
-        else if pgo_opts.cs_kind == .CS_INSTR_USE pb_unsupported("context-sensitive PGO use (-cspgo-kind=cspgo-instr-use-pipeline)");
+        else if pgo_opts.cs_kind == .CS_INSTR_USE pb_add_pgo_use_passes(mpm, *last, true);
     }
     {
         fa := pb_function_adaptor(mpm, *last, pto.eagerly_invalidate_analyses);

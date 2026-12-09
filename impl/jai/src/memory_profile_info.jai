@@ -2,8 +2,7 @@
 // existing !memprof MIB metadata (addCallStack(MDNode), buildAndAttachMIBMetadata, buildMIBNodes,
 // saveFilteredNewMIBNodes, createMIBNode, convertHotToNotCold, addSingleAllocTypeAttribute), the memprof cl::opts,
 // getMIBStackNode / getMIBAllocType / buildCallstackMetadata and the "memprof" ambiguous attribute helpers.
-// Used by InlineFunction's propagateMemProfMetadata (inline_function.jai). Optimization remarks are not emitted;
-// -memprof-report-hinted-sizes output on stderr fails loudly.
+// Used by InlineFunction's propagateMemProfMetadata (inline_function.jai) and MemProfUse (pass_memprof_use.jai).
 // Data layout: trie nodes are rows of `Mpi_Trie.nodes`; a node's callers are kept sorted by stack id
 // (std::map<uint64_t, CallStackTrieNode *>).
 
@@ -47,6 +46,24 @@ MPI_NONE :: cast(u8) 0; MPI_NOT_COLD :: cast(u8) 1; MPI_COLD :: cast(u8) 2; MPI_
 
 mpi_metadata_includes_all_context_size_info :: () -> bool {
     return mpi_cl.report_hinted_sizes || mpi_cl.keep_context_size_info || mpi_cl.min_cloned_cold_byte_percent < 100;
+}
+// metadataMayIncludeContextSizeInfo / recordContextSizeInfoForAnalysis
+mpi_metadata_may_include_context_size_info :: () -> bool {
+    return mpi_metadata_includes_all_context_size_info() || mpi_cl.min_percent_max_cold_size < 100;
+}
+mpi_record_context_size_info_for_analysis :: () -> bool {
+    return mpi_metadata_may_include_context_size_info() || mpi_cl.min_callsite_cold_byte_percent < 100;
+}
+// emitIgnoredNonColdContextMessage
+mpi_emit_ignored_non_cold_context_message :: (tag: string, full_stack_id: u64, extra: string, total_size: u64) {
+    print_to_stderr("MemProf hinting: Total size for % non-cold full allocation context hash %%: %\n", tag, full_stack_id, extra, total_size);
+}
+// EmitMessageForRemovedContexts (saveFilteredNewMIBNodes)
+mpi_emit_message_for_removed_contexts :: (mib: Md_Id, tag: string, extra: string) {
+    for k: 2..cast(s64) md_nops(mib) - 1 {
+        pair := md_op(mib, cast(u32) k);
+        mpi_emit_ignored_non_cold_context_message(tag, mpi_md_zext(md_op(pair, 0)), extra, mpi_md_zext(md_op(pair, 1)));
+    }
 }
 
 // getMIBStackNode
@@ -209,9 +226,15 @@ mpi_save_filtered_new_mib_nodes :: (t: *Mpi_Trie, new_nodes: [] Md_Id, saved: *[
     mostly_cold := !t.built_from_existing_metadata && mpi_cl.min_callsite_cold_byte_percent < 100 && cold > 0 &&
                    cold * 100 >= mpi_cl.min_callsite_cold_byte_percent * total;
     if mpi_cl.keep_all_not_cold_contexts && !mostly_cold { for new_nodes array_add(saved, it); return; }
-    if mpi_cl.report_hinted_sizes fatal("memprof: -memprof-report-hinted-sizes messages are not supported yet");
     if mostly_cold {
-        for new_nodes if mpi_mib_alloc_type(it) == MPI_COLD array_add(saved, it);
+        for new_nodes {
+            if mpi_mib_alloc_type(it) == MPI_COLD { array_add(saved, it); continue; }
+            if mpi_cl.report_hinted_sizes {
+                // format(" for %5.2f%% cold bytes", ColdBytes * 100.0 / TotalBytes) (a float)
+                pc := cast(float32) ((cast(float64) cold) * 100.0 / cast(float64) total);
+                mpi_emit_message_for_removed_contexts(it, "discarded", tprint(" for % cold bytes", tprint("%\x1f", formatFloat(cast(float64) pc, width = 5, trailing_width = 2, zero_removal = .NO))));
+            }
+        }
         return;
     }
     longer_kept := false;
@@ -224,6 +247,7 @@ mpi_save_filtered_new_mib_nodes :: (t: *Mpi_Trie, new_nodes: [] Md_Id, saved: *[
         if mpi_mib_alloc_type(it) != MPI_COLD {
             if cast(s64) md_nops(mpi_mib_stack_node(it)) > caller_len { array_add(saved, it); continue; }
             if keep_first { keep_first = false; array_add(saved, it); continue; }
+            if mpi_cl.report_hinted_sizes mpi_emit_message_for_removed_contexts(it, "pruned", "");
             continue;
         }
         array_add(saved, it);
@@ -261,14 +285,17 @@ mpi_build_mib_nodes :: (t: *Mpi_Trie, n: s64, stack: *[..] u64, mib_nodes: *[..]
 }
 
 // addSingleAllocTypeAttribute (with the MemprofAttribute remarks, pass name "memory-profile-info")
-mpi_add_single_alloc_type_attribute :: (t: *Mpi_Trie, cb: Value_Id, at: u8) {
+mpi_add_single_alloc_type_attribute :: (t: *Mpi_Trie, cb: Value_Id, at: u8, descriptor: string) {
     s := mpi_alloc_type_string(at);
     mpi_remove_any_existing_ambiguous_attribute(cb);
     mpi_add_memprof_attr(cb, s);
-    if mpi_cl.report_hinted_sizes fatal("memprof: -memprof-report-hinted-sizes messages are not supported yet");
-    if !t.ore || !remarks_passed_enabled("memory-profile-info") return;
     info: [..] Mpi_Ctx_Size; info.allocator = temp;
     mpi_collect_context_info(t, t.alloc, *info);
+    if mpi_cl.report_hinted_sizes for info {
+        if at != it.alloc_type { mpi_emit_ignored_non_cold_context_message("ignored", it.full_stack_id, "", it.total_size); continue; }
+        print_to_stderr("MemProf hinting: Total size for full allocation context hash % and % alloc type %: %\n", it.full_stack_id, descriptor, s, it.total_size);
+    }
+    if !t.ore || !remarks_passed_enabled("memory-profile-info") return;
     // ore::NV("AllocationCall", CI): an instruction prints as its opcode name
     head := tprint("% in function % marked with memprof allocation attribute %", opcode_name(inst_op(cb)), rem_value_name(inst_fn(cb)), s);
     if info.count == 0 {
@@ -288,13 +315,13 @@ mpi_add_single_alloc_type_attribute :: (t: *Mpi_Trie, cb: Value_Id, at: u8) {
 // buildAndAttachMIBMetadata: true if !memprof was attached, false if an attribute was added instead
 mpi_build_and_attach_mib_metadata :: (t: *Mpi_Trie, cb: Value_Id) -> bool {
     if mpi_has_single_alloc_type(t.nodes[t.alloc].alloc_types) {
-        mpi_add_single_alloc_type_attribute(t, cb, t.nodes[t.alloc].alloc_types);
+        mpi_add_single_alloc_type_attribute(t, cb, t.nodes[t.alloc].alloc_types, "single");
         return false;
     }
     if t.nodes[t.alloc].alloc_types & MPI_HOT {
         mpi_convert_hot_to_not_cold(t, t.alloc);
         if mpi_has_single_alloc_type(t.nodes[t.alloc].alloc_types) {
-            mpi_add_single_alloc_type_attribute(t, cb, t.nodes[t.alloc].alloc_types);
+            mpi_add_single_alloc_type_attribute(t, cb, t.nodes[t.alloc].alloc_types, "single");
             return false;
         }
     }
@@ -307,6 +334,6 @@ mpi_build_and_attach_mib_metadata :: (t: *Mpi_Trie, cb: Value_Id) -> bool {
         mpi_add_ambiguous_attribute(cb);
         return true;
     }
-    mpi_add_single_alloc_type_attribute(t, cb, MPI_NOT_COLD);
+    mpi_add_single_alloc_type_attribute(t, cb, MPI_NOT_COLD, "indistinguishable");
     return false;
 }

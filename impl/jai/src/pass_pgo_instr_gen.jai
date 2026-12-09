@@ -279,12 +279,13 @@ Func_Pgo :: struct {
     function_hash: u64;
     mst: Cfg_Mst;
     has_bci: bool;   // std::optional<BlockCoverageInference> BCI (HasSingleByteCoverage)
+    has_sbc: bool;   // HasSingleByteCoverage (the SelectInstVisitor's too)
     bci: Bci;
 }
 
 // SelectInstVisitor in VM_counting mode
-pgo_count_selects :: (f: Value_Id) -> u32 {
-    if !pgo_gen_cl.instr_select || pgo_gen_cl.function_entry_coverage || pgo_gen_cl.block_coverage return 0;
+pgo_count_selects :: (f: Value_Id, has_sbc: bool) -> u32 {
+    if !pgo_gen_cl.instr_select || pgo_gen_cl.function_entry_coverage || has_sbc return 0;
     n: u32 = 0;
     for b: fn_blocks(f) for i: block_insts(b) if inst_op(i) == .SELECT && !is_vector_type(vtype(op(i, 0))) n += 1;
     return n;
@@ -358,15 +359,16 @@ fpi_rename_comdat_function :: (fp: *Func_Pgo, members: *Table(s32, [..] Value_Id
 }
 
 // FuncPGOInstrumentation::FuncPGOInstrumentation
-fpi_init :: (fp: *Func_Pgo, f: Value_Id, members: *Table(s32, [..] Value_Id), create_global_var: bool, bpi: *Bpi, bfi: *Bfi, li: *Loop_Info, is_cs: bool, instrument_func_entry: bool, instrument_loop_entries: bool) {
+fpi_init :: (fp: *Func_Pgo, f: Value_Id, members: *Table(s32, [..] Value_Id), create_global_var: bool, bpi: *Bpi, bfi: *Bfi, li: *Loop_Info, is_cs: bool, instrument_func_entry: bool, instrument_loop_entries: bool, has_sbc: bool) {
     fp.f = f; fp.is_cs = is_cs;
     for * fp.value_sites it.allocator = temp;
     fp.mst.f = f; fp.mst.bpi = bpi; fp.mst.bfi = bfi; fp.mst.li = li;
     fp.mst.instrument_func_entry = instrument_func_entry;
     fp.mst.instrument_loop_entries = instrument_loop_entries;
     cfg_mst_build(*fp.mst);
-    if pgo_gen_cl.block_coverage { fp.has_bci = true; bci_init(*fp.bci, f, instrument_func_entry); }
-    fp.num_selects = pgo_count_selects(f);
+    fp.has_sbc = has_sbc;
+    if has_sbc { fp.has_bci = true; bci_init(*fp.bci, f, instrument_func_entry); }
+    fp.num_selects = pgo_count_selects(f, has_sbc);
     vp_collect(f, IPVK_MEMOP_SIZE, *fp.value_sites[IPVK_MEMOP_SIZE]);
     if !is_cs {
         vp_collect(f, IPVK_INDIRECT_CALL_TARGET, *fp.value_sites[IPVK_INDIRECT_CALL_TARGET]);
@@ -516,7 +518,7 @@ split_indirectbr_critical_edges :: (f: Value_Id, ignore_blocks_without_phi: bool
 pgo_instrument_function :: (f: Value_Id, members: *Table(s32, [..] Value_Id), bpi: *Bpi, bfi: *Bfi, li: *Loop_Info, is_cs: bool, is_ctx := false) {
     if !pgo_gen_cl.block_coverage split_indirectbr_critical_edges(f, false, bpi, bfi);
     fp: Func_Pgo;
-    fpi_init(*fp, f, members, !is_ctx, bpi, bfi, li, is_cs, pgo_gen_cl.instrument_entry || is_ctx, pgo_gen_cl.instrument_loop_entries);
+    fpi_init(*fp, f, members, !is_ctx, bpi, bfi, li, is_cs, pgo_gen_cl.instrument_entry || is_ctx, pgo_gen_cl.instrument_loop_entries, pgo_gen_cl.block_coverage);
     name := ifx is_ctx then f else fp.func_name_var;
     cfg_hash := const_int(ir.t_i64, fp.function_hash);
     np := ce_pointer_bitcast_or_addrspacecast(name, type_ptr(0));

@@ -1076,10 +1076,10 @@ sp_compute_summary :: () {
 }
 
 // ProfileSummary::getMD (AddPartialField = AddPartialProfileRatioField = true)
-sp_summary_md :: (s: *Sp_Summary) -> Md_Id {
+sp_summary_md :: (s: *Sp_Summary, format := "SampleProfile") -> Md_Id {
     kv :: (k: string, v: u64) -> Md_Id { return md_tuple(.[md_string(k), md_value(const_int(ir.t_i64, v))], false); }
     comps: [..] Md_Id; comps.allocator = temp;
-    array_add(*comps, md_tuple(.[md_string("ProfileFormat"), md_string("SampleProfile")], false));
+    array_add(*comps, md_tuple(.[md_string("ProfileFormat"), md_string(format)], false));
     array_add(*comps, kv("TotalCount", s.total_count));
     array_add(*comps, kv("MaxCount", s.max_count));
     array_add(*comps, kv("MaxInternalCount", s.max_internal_count));

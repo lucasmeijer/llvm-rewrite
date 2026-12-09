@@ -67,6 +67,11 @@
 #load "instrprof_common.jai";
 #load "pass_instrprof.jai";
 #load "pass_pgo_instr_gen.jai";
+#load "pass_pgo_instr_use.jai";
+#load "instrprof_reader.jai";
+#load "memprof_reader.jai";
+#load "pass_memprof_use.jai";
+#load "blake3.jai";
 #load "block_coverage_inference.jai";
 #load "value_prof.jai";
 #load "sample_prof.jai";

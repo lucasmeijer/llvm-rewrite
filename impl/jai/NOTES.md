@@ -2529,8 +2529,28 @@ identical each. The loud failures are unsupported options or constructs (operand
   own InlineParams `inl_preinline`, addPGOInstrPasses, post-PGO loop rotation, instrprof with InstrProfOptions on the
   node: `ip_*`, InstrProfileOutput = `sp_file`), -O0 variant, -profile-context-root (ctx pipeline),
   -cspgo-kind=cspgo-instr-gen-pipeline (PGOInstrumentationGenCreateVar, CS gen + instrprof with UseBFIInPromotion
-  after rpo-function-attrs / in the LTO pipeline). pgo-instr-use / cspgo-instr-use fail loudly (indexed profile
-  reader not ported; the harness skips all `%t.profdata` tests).
+  after rpo-function-attrs / in the LTO pipeline). pgo-instr-use / cspgo-instr-use: see below.
+- **Profile use** (jai_pgo_use): `pgo-instr-use` (pass_pgo_instr_use.jai, PGOInstrumentation.cpp's use side: PGOUseFunc
+  on the gen side's Func_Pgo / Cfg_Mst, select and value-site annotation, coverage profiles, fixFuncEntryCount,
+  verifyFuncBFI remarks, -pgo-emit-branch-prob remarks, the remapper), the indexed reader (instrprof_reader.jai:
+  versions 1-14, summaries, value profiles, InstrProfReaderItaniumRemapper on itanium_canonicalizer.jai's
+  `symbol_remapping_read`), `memprof-use` (pass_memprof_use.jai + memprof_reader.jai: MemProf versions 3 and 4,
+  the radix-tree call stacks, -memprof-salvage-stale-profile's undrift with longestCommonSequence,
+  -memprof-print-match-info, remarks; blake3.jai for the stack ids) and the pipelines (-pgo-kind=pgo-instr-use-pipeline
+  in default / thinlto-pre-link / lto-pre-link / O0, -cspgo-kind=cspgo-instr-use-pipeline, -memory-profile-file,
+  -profile-remapping-file). Loud: MemProf version 2, data access profiles (version 4 with a DAP section,
+  -memprof-annotate-string-literal-section-prefix), -pgo-view-counts / -pgo-view-raw-counts.
+  Tests: PGOProfile 323/323 checks (re-imported with the importer's `llvm-profdata merge` / split-file support,
+  docs/testing.md), Coroutines/coro-pgo-setbranchweights.ll.
+- Sweeping the use side needs profiles that match the corpus: impl/jai/tools/pgo_use_profile_gen.py instruments every
+  file with LLVM's opt (or dumps a pipeline right after its pgo-instr-gen: `--pipeline '-O2
+  -pgo-kind=pgo-instr-gen-pipeline'`) and writes one text profile with random counters and value profiles for all
+  ~65000 functions; merge it with llvm-profdata and sweep with `--extra=-pgo-test-profile-file=...` (records are found
+  by PGO name + CFG hash, so one profile serves the whole corpus). Results (jai_pgo_use): `pgo-instr-use` 11927/11927
+  identical; `-O2 -pgo-kind=pgo-instr-use-pipeline` 28 differs, all outside the pass (SLP's unknown-profile pass
+  name "SLP", GlobalOpt's removePreallocated keeping `!prof`; both fixed).
+- Trap (Jai compiler): `for * l: calls` over a *local* `Table` value made the compiler hang (no error, no CPU); take
+  a pointer first (`cp := *calls; for * l: cp.*`).
 - vtable value profiling (-enable-vtable-value-profiling: VTableProfilingPlugin, __profvt_ data, __llvm_prf_vnm) and
   ICP vtable comparison (-enable-vtable-profile-use; Dm_U64 emulates LLVM 23's SmallDenseMap<uint64_t> bucket order
   for updateVPtrValueProfiles).

@@ -60,8 +60,8 @@ profile_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "do-comdat-renaming"; pgo_gen_cl.do_comdat_renaming = smisc_bool(name, value, has_value);
         case "pgo-instr-select"; pgo_gen_cl.instr_select = smisc_bool(name, value, has_value);
         case "pgo-instr-memop"; pgo_gen_cl.instr_memop = smisc_bool(name, value, has_value);
-        case "pgo-instrument-entry"; pgo_gen_cl.instrument_entry = smisc_bool(name, value, has_value);
-        case "pgo-instrument-loop-entries"; pgo_gen_cl.instrument_loop_entries = smisc_bool(name, value, has_value);
+        case "pgo-instrument-entry"; pgo_gen_cl.instrument_entry = smisc_bool(name, value, has_value); pgo_use_cl.instrument_entry_given = true;
+        case "pgo-instrument-loop-entries"; pgo_gen_cl.instrument_loop_entries = smisc_bool(name, value, has_value); pgo_use_cl.instrument_loop_entries_given = true;
         case "pgo-function-entry-coverage"; pgo_gen_cl.function_entry_coverage = smisc_bool(name, value, has_value);
         case "pgo-block-coverage"; pgo_gen_cl.block_coverage = smisc_bool(name, value, has_value);
         case "pgo-temporal-instrumentation"; pgo_gen_cl.temporal_instrumentation = smisc_bool(name, value, has_value);
@@ -71,7 +71,10 @@ profile_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "pgo-treat-unknown-as-cold"; pgo_gen_cl.treat_unknown_as_cold = smisc_bool(name, value, has_value);
         case "pgo-instrument-cold-function-only"; pgo_gen_cl.instrument_cold_function_only = smisc_bool(name, value, has_value);
         case "pgo-memop-optimize-memcmp-bcmp"; pgo_gen_cl.memop_optimize_memcmp_bcmp = smisc_bool(name, value, has_value);
-        case; return false;
+        case;
+            if pgo_use_parse_cl_opt(name, value, has_value) return true;   // pass_pgo_instr_use.jai
+            if memprof_use_parse_cl_opt(name, value, has_value) return true;   // pass_memprof_use.jai
+            return false;
     }
     return true;
 }
@@ -85,7 +88,7 @@ prof_str :: (name: string, value: string, has_value: bool) -> string {
 profile_takes_value :: (a: string) -> bool {
     n := a;
     if begins_with(n, "--") n = slice(n, 2, n.count - 2); else if begins_with(n, "-") n = slice(n, 1, n.count - 1); else return false;
-    if sp_takes_value(n) || prof_verify_takes_value(n) || icp_takes_value(n) || memop_takes_value(n) || spm_takes_value(n) || chr_takes_value(n) || ctx_prof_takes_value(n) return true;
+    if pgo_use_takes_value(n) || memprof_use_takes_value(n) || sp_takes_value(n) || prof_verify_takes_value(n) || icp_takes_value(n) || memop_takes_value(n) || spm_takes_value(n) || chr_takes_value(n) || ctx_prof_takes_value(n) return true;
     for string.["memprof-memory-access-callback-prefix", "memprof-mapping-scale", "memprof-mapping-granularity",
                 "memprof-debug-func", "memprof-debug-min", "memprof-debug-max", "memprof-runtime-default-options",
                 "static-func-strip-dirname-prefix", "vp-counters-per-site", "max-counter-promotions-per-loop",

@@ -220,6 +220,7 @@ psi_has_large_working_set_size :: (p: *Psi) -> bool { return p.has_large && p.la
 psi_is_hot_count :: (p: *Psi, c: u64) -> bool { return p.has_hot && c >= p.hot; }
 psi_is_cold_count :: (p: *Psi, c: u64) -> bool { return p.has_cold && c <= p.cold; }
 psi_or_comp_hot_count_threshold :: (p: *Psi) -> u64 { return ifx p.has_hot then p.hot else 0xFFFF_FFFF_FFFF_FFFF; }
+psi_or_comp_cold_count_threshold :: (p: *Psi) -> u64 { return ifx p.has_cold then p.cold else 0; }
 // computeThreshold(PercentileCutoff)
 psi_compute_threshold :: (p: *Psi, cutoff: s64) -> (bool, u64) {
     if !p.has_summary return false, 0;

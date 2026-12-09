@@ -365,7 +365,7 @@ Pass_Kind :: enum u16 {
     GLOBAL_OPT; GLOBAL_DCE; CONSTANT_MERGE; STRIP_DEAD_PROTOTYPES; ELIM_AVAIL_EXTERN; INTERNALIZE; DEAD_ARG_ELIM; ARG_PROMOTION; ASSIGN_GUID;
     // L1.scalar-misc (pass_lower_expect.jai, ...; options in scalar_misc_cl.jai)
     // the profile family (pass_add_discriminators.jai, profile_cl.jai, ...)
-    ADD_DISCRIMINATORS; MEMPROF; MEMPROF_MODULE; INSTRPROF; PGO_INSTR_GEN; CTX_INSTR_GEN; CTX_INSTR_LOWER; NOINLINE_NONPREVAILING; PGO_INSTR_GEN_CREATE_VAR; SAMPLE_PROFILE; PSEUDO_PROBE; PSEUDO_PROBE_UPDATE; PROF_INJECT; PROF_VERIFY; PGO_MEMOP_OPT;
+    ADD_DISCRIMINATORS; MEMPROF; MEMPROF_MODULE; INSTRPROF; PGO_INSTR_GEN; PGO_INSTR_USE; MEMPROF_USE; CTX_INSTR_GEN; CTX_INSTR_LOWER; NOINLINE_NONPREVAILING; PGO_INSTR_GEN_CREATE_VAR; SAMPLE_PROFILE; PSEUDO_PROBE; PSEUDO_PROBE_UPDATE; PROF_INJECT; PROF_VERIFY; PGO_MEMOP_OPT;
     LOWER_EXPECT; LOWER_CONSTANT_INTRINSICS; INFER_ALIGNMENT; DIV_REM_PAIRS; FLOAT2INT; SINK; TAILCALLELIM; MLDST_MOTION; SPECULATIVE_EXECUTION; CALLSITE_SPLITTING;
     // the rest of the -O2 pipeline's small passes (pass_coroutines.jai, pass_openmp_opt.jai, pass_remark_only.jai, pass_misc_module.jai, ...)
     CORO_EARLY; CORO_CLEANUP; CORO_ELIDE; CORO_SPLIT; CORO_ANNOTATION_ELIDE; OPENMP_OPT; OPENMP_OPT_CGSCC;
@@ -672,6 +672,8 @@ PASS_TABLE :: Pass_Info.[
     .{"memprof-module", .MODULE, .MEMPROF_MODULE, true, .DOMTREE},
     .{"instrprof", .MODULE, .INSTRPROF, false, .DOMTREE},
     .{"pgo-instr-gen", .MODULE, .PGO_INSTR_GEN, false, .DOMTREE},
+    .{"pgo-instr-use", .MODULE, .PGO_INSTR_USE, false, .DOMTREE},
+    .{"memprof-use", .MODULE, .MEMPROF_USE, false, .DOMTREE},   // also memprof-use<profile-filename=...> (lookup_pass)
     .{"ctx-instr-gen", .MODULE, .CTX_INSTR_GEN, false, .DOMTREE},
     .{"ctx-instr-lower", .MODULE, .CTX_INSTR_LOWER, false, .DOMTREE},
     .{"noinline-nonprevailing", .MODULE, .NOINLINE_NONPREVAILING, false, .DOMTREE},
@@ -804,6 +806,7 @@ lookup_pass :: (name: string) -> *Pass_Info {
     if begins_with(name, "hwasan<") && name[name.count - 1] == #char ">" return lookup_pass("hwasan");
     if begins_with(name, "msan<") && name[name.count - 1] == #char ">" return lookup_pass("msan");
     if begins_with(name, "loop-extract<") && name[name.count - 1] == #char ">" return lookup_pass("loop-extract");
+    if begins_with(name, "memprof-use<") && name[name.count - 1] == #char ">" return lookup_pass("memprof-use");
     if begins_with(name, "lower-allow-check<") && name[name.count - 1] == #char ">" return lookup_pass("lower-allow-check");
     if begins_with(name, "bounds-checking<") && name[name.count - 1] == #char ">" return lookup_pass("bounds-checking");
     if begins_with(name, "alloc-token<") && name[name.count - 1] == #char ">" return lookup_pass("alloc-token");
@@ -857,7 +860,8 @@ Pass_Node :: struct {
     no_func_spec: bool;            // ipsccp: AllowFuncSpec = !isLTOPreLink(Phase)
     no_cl: bool;                   // lowertypetests / wholeprogramdevirt: built with (summary) arguments, not UseCommandLine
     late_first: s32 = -1;          // INLINER_WRAPPER_PM: the first of its late module passes (not printed)
-    sp_file: string;               // sample-profile: SampleProfileLoaderPass(File, RemappingFile, LTOPhase, ...)
+    sp_file: string;               // sample-profile: SampleProfileLoaderPass(File, RemappingFile, LTOPhase, ...); pgo-instr-use / memprof-use: the profile
+    sp_remap_file: string;         // pgo-instr-use: PGOInstrumentationUse(..., ProfileRemappingFile, ...)
     sp_phase: Lto_Phase;
     sp_disable_inlining: bool;
     sp_use_flattened: bool;
@@ -1587,6 +1591,8 @@ run_module_pm :: (n: s32) {
             case .MEMPROF_MODULE; if should_run_pass(node, NONE) mam_invalidate(memprof_module_run());
             case .INSTRPROF; if should_run_pass(node, NONE) mam_invalidate(instrprof_run(node));
             case .PGO_INSTR_GEN; if should_run_pass(node, NONE) mam_invalidate(pgo_instr_gen_run(false, node.pgo_cs));
+            case .PGO_INSTR_USE; if should_run_pass(node, NONE) mam_invalidate(pgo_instr_use_run(node.sp_file, node.sp_remap_file, node.pgo_cs));
+            case .MEMPROF_USE; if should_run_pass(node, NONE) mam_invalidate(memprof_use_run(memprof_use_file_of(node)));
             case .PGO_INSTR_GEN_CREATE_VAR; if should_run_pass(node, NONE) mam_invalidate(pgo_instr_gen_create_var_run(node.sp_file, node.ip_sampling));
             case .CTX_INSTR_GEN; if should_run_pass(node, NONE) mam_invalidate(pgo_instr_gen_run(true));
             case .CTX_INSTR_LOWER; if should_run_pass(node, NONE) mam_invalidate(ctx_instr_lower_run());
@@ -1594,7 +1600,7 @@ run_module_pm :: (n: s32) {
             case .PROF_VERIFY; if should_run_pass(node, NONE) mam_invalidate(prof_verify_run());
             case .PSEUDO_PROBE; if should_run_pass(node, NONE) mam_invalidate(pseudo_probe_run());
             case .PSEUDO_PROBE_UPDATE; if should_run_pass(node, NONE) mam_invalidate(pseudo_probe_update_run());
-            case .SAMPLE_PROFILE; if should_run_pass(node, NONE) mam_invalidate(sample_profile_run(node.sp_file, "", node.sp_phase, node.sp_disable_inlining, node.sp_use_flattened));
+            case .SAMPLE_PROFILE; if should_run_pass(node, NONE) mam_invalidate(sample_profile_run(node.sp_file, node.sp_remap_file, node.sp_phase, node.sp_disable_inlining, node.sp_use_flattened));
             case .CROSS_DSO_CFI; if should_run_pass(node, NONE) mam_invalidate(cross_dso_cfi_run());
             case .GLOBAL_SPLIT; if should_run_pass(node, NONE) mam_invalidate(global_split_run());
             case .WHOLE_PROGRAM_DEVIRT; if should_run_pass(node, NONE) mam_invalidate(whole_program_devirt_run(!node.no_cl));

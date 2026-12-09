@@ -126,14 +126,21 @@ sp_remap: struct {
     name_map: Table(s32, string);   // NameMap: key -> name in the profile
 };
 
-// SampleProfileReaderItaniumRemapper::create + SymbolRemappingReader::read
+// SampleProfileReaderItaniumRemapper::create
 sp_remapper_create :: (file: string) {
-    data, ok := read_entire_file(file);
-    if !ok fatal("%: Could not create remapper: No such file or directory", file);
+    if !file_readable(file) fatal("%: Could not create remapper: No such file or directory", file);
+    err := symbol_remapping_read(file);
+    if err.count fatal("%\nerror: %: Could not create remapper: Malformed sample profile data", err, file);
     sp_remap.file = copy_string(file);
-    report :: (file: string, line: s64, msg: string) {
-        fatal("%:%: %\nerror: %: Could not create remapper: Malformed sample profile data", file, line, msg, file);
-    }
+    sp_reader.remapper_present = true;
+}
+
+// SymbolRemappingReader::read (llvm/lib/ProfileData/SymbolRemappingReader.cpp) into ic_canon. Returns "" or the
+// SymbolRemappingParseError text "<file>:<line>: <message>".
+symbol_remapping_read :: (file: string) -> string {
+    data, ok := read_entire_file(file, log_errors = false);
+    if !ok return tprint("%: No such file or directory", file);
+    report :: (file: string, line: s64, msg: string) -> string { return tprint("%:%: %", file, line, msg); }
     line_no := 0;
     for raw_line: split(data, "\n") {
         line_no += 1;
@@ -144,18 +151,18 @@ sp_remapper_create :: (file: string) {
         if line.count == 0 || line[0] == #char "#" continue;
         parts: [..] string; parts.allocator = temp;
         for split(line, " ") if it.count array_add(*parts, it);
-        if parts.count != 3 report(file, line_no, tprint("Expected 'kind mangled_name mangled_name', found '%'", line));
+        if parts.count != 3 return report(file, line_no, tprint("Expected 'kind mangled_name mangled_name', found '%'", line));
         kind := -1;
         if parts[0] == "name" kind = IC_NAME;
         else if parts[0] == "type" kind = IC_TYPE;
         else if parts[0] == "encoding" kind = IC_ENCODING;
-        if kind < 0 report(file, line_no, tprint("Invalid kind, expected 'name', 'type', or 'encoding', found '%'", parts[0]));
+        if kind < 0 return report(file, line_no, tprint("Invalid kind, expected 'name', 'type', or 'encoding', found '%'", parts[0]));
         r := ic_add_equivalence(*ic_canon, kind, parts[1], parts[2]);
-        if r == IC_ALREADY_USED report(file, line_no, tprint("Manglings '%' and '%' have both been used in prior remappings. Move this remapping earlier in the file.", parts[1], parts[2]));
-        if r == IC_INVALID_FIRST report(file, line_no, tprint("Could not demangle '%' as a <%>; invalid mangling?", parts[1], parts[0]));
-        if r == IC_INVALID_SECOND report(file, line_no, tprint("Could not demangle '%' as a <%>; invalid mangling?", parts[2], parts[0]));
+        if r == IC_ALREADY_USED return report(file, line_no, tprint("Manglings '%' and '%' have both been used in prior remappings. Move this remapping earlier in the file.", parts[1], parts[2]));
+        if r == IC_INVALID_FIRST return report(file, line_no, tprint("Could not demangle '%' as a <%>; invalid mangling?", parts[1], parts[0]));
+        if r == IC_INVALID_SECOND return report(file, line_no, tprint("Could not demangle '%' as a <%>; invalid mangling?", parts[2], parts[0]));
     }
-    sp_reader.remapper_present = true;
+    return "";
 }
 
 // SampleProfileReaderItaniumRemapper::applyRemapping

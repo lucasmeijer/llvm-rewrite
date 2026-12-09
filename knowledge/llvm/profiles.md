@@ -96,3 +96,40 @@ llvm/unittests/ProfileData/ItaniumManglingCanonicalizerTest.cpp.
 - applyRemapping keys every name in the profiles (function, call targets, inlinees); a profile using MD5 names gets
   only a warning and no remapping. A name that does not start with 1-4 underscores and `Z` is keyed as a plain
   NameType, so `encoding 6memcpy 7memmove` can remap C names.
+
+## Instrumentation profile use (pgo-instr-use, cspgo, memprof-use)
+
+Verified by porting PGOInstrumentation.cpp's use side, InstrProfReader.cpp's IndexedInstrProfReader and MemProfUse.cpp
+(impl/jai/src/pass_pgo_instr_use.jai, instrprof_reader.jai, memprof_reader.jai, pass_memprof_use.jai) against the
+PGOProfile tests and a corpus-wide profile (impl/jai/tools/pgo_use_profile_gen.py).
+
+- opt reads only **indexed** profiles: `IndexedInstrProfReader::create` on a `.proftext` fails with
+  `error: <file>: invalid instrumentation profile data (bad magic)` (checked with LLVM 23.1.5's opt). LLVM's tests make
+  the indexed file with `llvm-profdata merge`; /opt/llvm-23.1.5 has no llvm-profdata, the release tarball does
+  (scripts/ensure-llvm-profdata.sh). llvm-profdata 23 writes indexed version 14 (header 72 bytes, bitmap bytes and
+  uniformity bits padded to 8) and MemProf version 3 (radix-tree call stacks, 17-byte frames) by default; its output
+  is deterministic.
+- `PGOInstrumentationGen` prints (and `-print-after=` knows it) as `ctx-instr-gen`: the last name registered for the
+  class. `-print-after=ctx-instr-gen` on `-O2 -pgo-kind=pgo-instr-gen-pipeline` dumps the IR whose CFG hashes the
+  `pgo-instr-use-pipeline` sees (both run the same pre-inliner first).
+- Profile summary: `getMD()` of an instrumentation summary still has `IsPartialProfile` and `PartialProfileRatio`
+  (0, 0.0); `TotalCount` = TotalBlockCount, `NumCounts` = TotalNumBlocks. `PSI->refresh()` keeps an existing summary,
+  so after `cspgo-instr-use` the PSI still has the non-CS summary although the module now has `CSProfileSummary`.
+- `annotateAllFunctions` fixes the entry count from a fresh LoopInfo / BPI (no TLI) / BFI of the annotated function
+  (`-pgo-fix-entry-count`, on by default) with plain double arithmetic: `0.5 + Entry * (SumCount / SumBFICount)`.
+- The fake MST node's unknown in/out edge counters start at 2 before setupBBInfoEdges adds its edges: the fake node
+  never resolves an edge count.
+- Irreducible loop header weights (`!irr_loop`) go on the terminators of BFI's IsIrrLoopHeader blocks (BFI computed
+  *before* annotation, the cached one) and of every indirectbr target.
+- Diagnostics are `DiagnosticInfoPGOProfile`: `warning: <module id>: <msg>` (hash mismatch, missing function with
+  -pgo-warn-missing-function, inconsistent counts / value sites, "partially ignored") or
+  `error: <profile file>: <msg>` (opt prints nothing and exits 1). A hash mismatch also adds
+  `!annotation !{!"instr_prof_hash_mismatch"}` to the function.
+- MemProf stack ids are BLAKE3 (truncated to 8 bytes, little-endian) of the u64 GUID, u32 line offset and u32 column;
+  the full context id hashes every frame. The leaf location's column is ignored (0) unless some profiled frame has a
+  column. `handleAllocSite` walks a `DenseMap<uint64_t, AllocationInfo *>` keyed by full context id: the MIB context
+  size pairs and the remarks come in its bucket order (mix() hash). LocHashToAllocInfo's `std::set` of pointers is
+  in record order (the pointers point into one vector).
+- SLPVectorizer's selects with unknown profile get `!{!"unknown", !"SLP"}` (DEBUG_TYPE), not "slp-vectorizer";
+  GlobalOpt's removePreallocated recreates calls with `CallBase::Create`, which copies only the debug location
+  (the invoke's `!prof` from pgo-instr-use is dropped). Both found by the `-pgo-instr-use-pipeline` sweep.

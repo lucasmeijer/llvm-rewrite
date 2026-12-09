@@ -331,9 +331,12 @@ Bfi :: struct {
     freq: Table(Value_Id, u64);          // Freqs[].Integer per block (incl. blocks added by setBlockFreq)
     scaled: Table(Value_Id, Scaled64);   // Freqs[].Scaled (for printing)
     entry_freq: u64;
+    irr_headers: Table(Value_Id, bool);  // IsIrrLoopHeader (headers of irreducible loops, set while computing mass)
 }
 
-bfi_free :: (b: *Bfi) { deinit(*b.freq); deinit(*b.scaled); free(b); }
+bfi_free :: (b: *Bfi) { deinit(*b.freq); deinit(*b.scaled); deinit(*b.irr_headers); free(b); }
+// BlockFrequencyInfo::isIrrLoopHeader (blocks added later by setBlockFreq have no node: false)
+bfi_is_irr_loop_header :: (b: *Bfi, bb: Value_Id) -> bool { return table_contains(*b.irr_headers, bb); }
 
 // BlockFrequencyInfo::getBlockFreq
 bfi_get_block_freq :: (b: *Bfi, bb: Value_Id) -> u64 { found, f := table_find(*b.freq, bb); return ifx found then f else 0; }
@@ -906,6 +909,7 @@ bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info) -> *Bfi {
         s := c.freqs_scaled[it_index];
         table_set(*b.scaled, bb, s);
         table_set(*b.freq, bb, max(cast(u64) 1, sn_to_int(sn_mul(s, factor))));
+        if table_contains(*c.is_irr_loop_header, cast(u32) it_index) table_set(*b.irr_headers, bb, true);
     }
     b.entry_freq = bfi_get_block_freq(b, c.rpot[0]);
     return b;

@@ -129,6 +129,8 @@ pgo_opts: struct {
     cs_present := false;             // a PGOOptions made only for -cspgo-kind=cspgo-instr-gen-pipeline (NoAction)
     cs_kind: Cspgo_Kind;             // -cspgo-kind: PGOOptions::CSAction
     cs_profilegen_file: string;      // -cs-profilegen-file
+    memory_profile_file: string;     // -memory-profile-file (PGOOptions::MemoryProfile)
+    remapping_file: string;          // -profile-remapping-file (PGOOptions::ProfileRemappingFile)
     cs_kind_flag: Cspgo_Kind;        // the flag itself (NewPMDriver resolves it into cs_kind)
 };
 Cspgo_Kind :: enum u8 { NO_CSPGO; CS_INSTR_GEN; CS_INSTR_USE; }
@@ -188,12 +190,12 @@ pgo_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         return true;
     }
     if name == "cs-profilegen-file" { pgo_opts.cs_profilegen_file = copy_string(prof_str(name, value, has_value)); return true; }
-    if name == "memory-profile-file" || name == "profile-remapping-file"
-        fatal("unsupported option '-%'", name);
+    if name == "memory-profile-file" { pgo_opts.memory_profile_file = copy_string(prof_str(name, value, has_value)); return true; }
+    if name == "profile-remapping-file" { pgo_opts.remapping_file = copy_string(prof_str(name, value, has_value)); return true; }
     return false;
 }
 // Is there a PGOOptions? (only -pgo-kind creates one here; -debug-info-for-profiling and the like are rejected)
-pgo_options_present :: () -> bool { return pgo_opts.kind != .NO_PGO || pgo_opts.cs_present; }
+pgo_options_present :: () -> bool { return pgo_opts.kind != .NO_PGO || pgo_opts.cs_present || pgo_opts.memory_profile_file.count > 0; }
 
 pgo_force_function_attrs_run :: () -> Preserved {
     cold := ifx pgo_opts.kind != .NO_PGO then pgo_opts.cold_opt else .DEFAULT;   // a CS-only PGOOptions has the default
