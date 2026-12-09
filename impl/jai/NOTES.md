@@ -3710,6 +3710,12 @@ Ported in this audit (tests in tests/pass/{codegenprepare,atomic-expand,sroa,sta
 - StackProtector: `returnTypeIsEligibleForTailCall` for any returned value (slotOnlyDiscardsData / getNoopInput /
   firstRealType; -fstack-protector-strong builds of sqlite3, SPASS, spectral-norm, ...).
 
+Sweeps after the ports (whole files, `--with-test-flags` for the target passes): `sroa` 12022/12022 identical (and the
+4 tests/perf/compile programs); `require<profile-summary>,function(codegenprepare)` 6320 of 6334 identical, 0 differs,
+14 loud (`llvm.objectsize` / `llvm.is.constant should have been lowered already`: LLVM's llvm_unreachable, reached only
+when CodeGenPrepare runs on IR that skipped PreISelIntrinsicLowering); `require<libcall-lowering-info>,atomic-expand`
+and `...,stack-protector` 6337/6337 identical each.
+
 Remaining c-M sites (`tools/loud_inventory.py --list c-M`):
 
     assignment_tracking.jai:185 [c-M] internal: inserting a debug record after a block's last instruction is not supported yet
