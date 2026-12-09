@@ -7,5 +7,6 @@ python3 -m http.server 8090 --directory "$out" >/dev/null 2>&1 &
 while true; do
   git -C /work pull -q --ff-only origin main 2>/dev/null
   python3 /work/scripts/status-page/gen.py --out "$out"
+  /work/scripts/prune-oracle-cache.sh 20 >/dev/null 2>&1
   sleep 600
 done
