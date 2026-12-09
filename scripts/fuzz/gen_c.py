@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """A small csmith-like random C program generator, UB-free by construction.
 
-    gen_c.py SEED [--rich] [--lto OUTDIR]   one program on stdout (or two translation units a.c, b.c in OUTDIR)
+    gen_c.py SEED [--rich] [--kernels] [--lto OUTDIR]   one program on stdout (or two translation units in OUTDIR)
 
 --rich adds bit-manipulation builtins (popcount, clz/ctz, bswap), rotate idioms, min/max/abs and saturating
 idioms on leaves, floating point converted back through a clamp, and struct copies (a seed gives another program
-with and without it).
+with and without it). --kernels (implies --rich) adds array kernels over the global arrays, the loops the
+vectorizers, LoopIdiom and IndVars look for: sum/xor/min/max reductions, element-wise updates from another array,
+conditional updates, fills and copies (memset/memcpy idioms), reverse, strided and early-exit search loops, and
+loops with a runtime trip count.
 
 What it generates: global scalars, arrays and structs; functions over the fixed-width integer types with locals,
 pointers to locals and globals, if/else, switch, bounded `for`/`while` loops with break/continue, calls to earlier
@@ -76,10 +79,11 @@ SUFFIX = {"int8_t": "i8", "int16_t": "i16", "int32_t": "i32", "int64_t": "i64"}
 
 
 class Gen:
-    def __init__(self, seed, lto=False, rich=False):
+    def __init__(self, seed, lto=False, rich=False, kernels=False):
         self.r = random.Random(seed)
         self.lto = lto
-        self.rich = rich
+        self.rich = rich or kernels
+        self.kernels = kernels
         self.globals = []   # (name, type) scalars
         self.arrays = []    # (name, elemtype, n) 1-D, or (name, elemtype, (n, m)) 2-D
         self.funcs = []     # dicts: name, ret, params, cheap, static, unit
@@ -353,6 +357,10 @@ class Gen:
             return [f"{I}if ({self.cond(sc, 1)}) {self.ch(['break', 'continue'])};"]
         if r < 0.91 and sc["ret"]:
             return [f"{I}if ({self.cond(sc, 1)}) return {self.expr(sc, sc['ret'], 2)};"]
+        if self.kernels and r >= 0.88 and self.p(0.5):
+            k = self.kernel(sc, ind)
+            if k:
+                return k
         if self.rich and r < 0.93 and self.p(0.4):
             v = self.fresh("s")
             src = self.ch(["g_s0", "g_s1.s", f"g_sa[{self.index(sc, 4)}]"])
@@ -378,6 +386,72 @@ class Gen:
             if c:
                 return [f"{I}{lv} = ({t}){c};"]
         return [f"{I}{lv} = {self.expr(sc, t, 2)};"]
+
+    def kernel(self, sc, ind):
+        """--kernels: one loop over a global 1-D array (see the module docstring)"""
+        arrs = [a for a in self.arrays if not isinstance(a[2], tuple)]
+        if not arrs:
+            return None
+        I = "    " * ind
+        name, et, n = self.ch(arrs)
+        wu = wide_u(et)
+        i = self.fresh("i")
+        k = self.r.random()
+        if self.p(0.25):
+            bound = f"((uint32_t){self.leaf(sc, 'uint32_t')} % {n + 1}u)"   # runtime trip count <= n
+        else:
+            bound = f"{n}u"
+        head = f"{I}for (uint32_t {i} = 0; {i} < {bound}; {i}++)"
+        red_lv, red_lt = self.lhs(sc)   # the reduction's destination and start value, outside the loop
+        red_init = self.leaf(sc, et)
+        sc["ivars"].append(i)
+        try:
+            if k < 0.25:   # reduction
+                acc = self.fresh("r")
+                op = self.r.random()
+                lv, lt = red_lv, red_lt
+                if op < 0.5:
+                    o = self.ch(["+", "^", "|", "&", "*"])
+                    body = f"{acc} = {acc} {o} ({wu}){name}[{i}];"
+                    init = f"{wu} {acc} = ({wu}){red_init};"
+                else:
+                    c = self.ch(["<", ">", "<=", ">="])
+                    body = f"{acc} = ({name}[{i}] {c} {acc}) ? {name}[{i}] : {acc};"
+                    init = f"{et} {acc} = {red_init};"
+                return [f"{I}{{ {init}", f"{head} {body}", f"{I}  {lv} = ({lt}){acc}; }}"]
+            if k < 0.45:   # element-wise update from another (or the same) array
+                name2, et2, n2 = self.ch(arrs)
+                o = self.ch(["+", "-", "^", "|", "&", "*", "<<"])
+                rhs = f"({wu}){name2}[{i} % {n2}u]"
+                if o == "<<":
+                    rhs = f"(({wu}){name2}[{i} % {n2}u] & {BITS[et] - 1}u)"
+                lhs = f"({wu}){name}[{i}]" if self.p(0.6) else f"({wu}){self.leaf(sc, et)}"
+                return [f"{head} {name}[{i}] = ({et})({lhs} {o} {rhs});"]
+            if k < 0.6:   # conditional update
+                c = self.ch(["<", ">", "==", "!="])
+                v = self.const(et)
+                return [f"{head} {{", f"{I}    if ({name}[{i}] {c} {v}) {name}[{i}] = ({et})(({wu}){name}[{i}] + ({wu}){self.leaf(sc, et)});",
+                        f"{I}    else {name}[{i}] = ({et})(({wu}){name}[{i}] ^ {self.r.randint(1, 255)}u);", f"{I}}}"]
+            if k < 0.72:   # fill / copy (memset, memcpy idioms)
+                if self.p(0.5):
+                    return [f"{head} {name}[{i}] = {self.ch([self.const(et), '0', self.leaf(sc, et)])};"]
+                same = [a for a in arrs if a[1] == et and a[0] != name]
+                if same:
+                    name2, _, n2 = self.ch(same)
+                    m = min(n, n2)
+                    return [f"{I}for (uint32_t {i} = 0; {i} < {m}u; {i}++) {name}[{i}] = {name2}[{i}];"]
+                return [f"{I}for (uint32_t {i} = 0; {i} < {n}u; {i}++) {name}[{i}] = ({et}){i};"]
+            if k < 0.82:   # reverse loop with a neighbour read
+                return [f"{I}for (uint32_t {i} = {n}u; {i}-- > 0;) {name}[{i}] = ({et})(({wu}){name}[{i}] + ({wu}){name}[({i} + 1u) % {n}u]);"]
+            if k < 0.9:   # strided
+                st = self.ch([2, 3, 4])
+                return [f"{I}for (uint32_t {i} = {self.r.randint(0, st - 1)}; {i} < {n}u; {i} += {st}u) {name}[{i}] = ({et})(({wu}){name}[{i}] * {self.r.randint(2, 9)}u);"]
+            # early-exit search
+            lv, lt = self.lhs(sc)
+            c = self.ch(["==", ">", "<"])
+            return [f"{head} {{", f"{I}    if ({name}[{i}] {c} {self.leaf(sc, et)}) {{ {lv} = ({lt}){i}; break; }}", f"{I}}}"]
+        finally:
+            sc["ivars"].pop()
 
     def subblock(self, sc, depth, n, ind):
         saved = (len(sc["vars"]), len(sc["ptrs"]), len(sc["addr_ok"]))
@@ -519,15 +593,16 @@ class Gen:
 def main():
     seed = int(sys.argv[1])
     rich = "--rich" in sys.argv
-    args = [x for x in sys.argv if x != "--rich"]
+    kernels = "--kernels" in sys.argv
+    args = [x for x in sys.argv if x not in ("--rich", "--kernels")]
     if len(args) > 3 and args[2] == "--lto":
-        a, b = Gen(seed, lto=True, rich=rich).program()
+        a, b = Gen(seed, lto=True, rich=rich, kernels=kernels).program()
         d = Path(args[3])
         d.mkdir(parents=True, exist_ok=True)
         (d / "a.c").write_text(a)
         (d / "b.c").write_text(b)
     else:
-        sys.stdout.write(Gen(seed, rich=rich).program())
+        sys.stdout.write(Gen(seed, rich=rich, kernels=kernels).program())
 
 
 if __name__ == "__main__":
