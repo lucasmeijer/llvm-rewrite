@@ -193,9 +193,8 @@ split_block_predecessors :: (bb: Value_Id, preds: [] Value_Id, suffix: string, d
                               mssau: *Mssa_Updater = null, preserve_lcssa := false, use_dtu := false) -> Value_Id {
     if !block_can_split_predecessors(bb) return NONE;
     if block_is_landing_pad(bb) {
-        if use_dtu fatal("SplitLandingPadPredecessors with a DomTreeUpdater is not implemented yet");
         nbs: [..] Value_Id; nbs.allocator = temp;
-        split_landing_pad_predecessors(bb, preds, suffix, tconcat(suffix, ".split-lp"), *nbs, dt, li, mssau, preserve_lcssa);
+        split_landing_pad_predecessors(bb, preds, suffix, tconcat(suffix, ".split-lp"), *nbs, dt, li, mssau, preserve_lcssa, use_dtu);
         return nbs[0];
     }
     f := block_fn(bb);
@@ -282,9 +281,9 @@ split_block :: (old: Value_Id, split_pt: Value_Id, dt: *Dom_Tree, li: *Loop_Info
     return nb;
 }
 
-// SplitLandingPadPredecessorsImpl (DT path)
+// SplitLandingPadPredecessorsImpl (the DT path, or the DomTreeUpdater path with use_dtu)
 split_landing_pad_predecessors :: (orig: Value_Id, preds: [] Value_Id, suffix1: string, suffix2: string, out: *[..] Value_Id,
-                                   dt: *Dom_Tree, li: *Loop_Info, mssau: *Mssa_Updater, preserve_lcssa: bool) {
+                                   dt: *Dom_Tree, li: *Loop_Info, mssau: *Mssa_Updater, preserve_lcssa: bool, use_dtu := false) {
     f := block_fn(orig);
     nb1 := create_block(f, tconcat(vname(orig), suffix1), orig);
     array_add(out, nb1);
@@ -296,7 +295,7 @@ split_landing_pad_predecessors :: (orig: Value_Id, preds: [] Value_Id, suffix1: 
         assert(inst_op(t) != .INDIRECTBR, "Cannot split an edge from an IndirectBrInst");
         replace_uses_of_with(t, orig, nb1);
     }
-    hle := update_analysis_information(orig, nb1, preds, dt, li, mssau, preserve_lcssa);
+    hle := update_analysis_information(orig, nb1, preds, dt, li, mssau, preserve_lcssa, use_dtu);
     update_phi_nodes(orig, nb1, preds, bi1, hle);
     rest: [..] Value_Id; rest.allocator = temp;
     {
@@ -312,7 +311,7 @@ split_landing_pad_predecessors :: (orig: Value_Id, preds: [] Value_Id, suffix1: 
         block_append_inst(nb2, bi2);
         copy_debug_loc(bi2, block_first_non_phi(orig));
         for rest replace_uses_of_with(block_terminator(it), orig, nb2);
-        hle2 := update_analysis_information(orig, nb2, rest, dt, li, mssau, preserve_lcssa);
+        hle2 := update_analysis_information(orig, nb2, rest, dt, li, mssau, preserve_lcssa, use_dtu);
         update_phi_nodes(orig, nb2, rest, bi2, hle2);
     }
     lpad := block_first_non_phi(orig);
