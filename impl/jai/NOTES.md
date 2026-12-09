@@ -2287,6 +2287,51 @@ is almost all `unsupported option` for pass cl::opts we don't implement (-sbvec-
   lto<O2>, the sample-use, instr-gen and profile-context-root pipelines 4/4 identical after the ArgumentPromotion
   fixes (default<O3> and lto<O2> differed on sqlite3/SPASS before).
 
+### Pipeline sweeps, 2026-12-09 (jai_silent2_r2)
+
+The silent mismatches listed in the profile-family and analysis-manager notes above (AssumptionCache persistence,
+LoopVectorize's leftover SCEVExpander, LICM/assume.ll under -profile-context-root, BFI on irreducible loops) stay
+fixed. New ones found and fixed:
+- **A deleted global's DI-node users** (DITemplateValueParameter `value:`) become distinct with a null operand, like
+  tuples (MDNode::handleChangedOperand); landed in parallel by another agent, test
+  tests/pass/pipeline/dead-function-di-template-value.ll (inliner deleting a dead linkonce_odr callee).
+- **Module summary of an alias**: isNonRenamableLocal asks GV.hasSection(), and GlobalValue::getSection() of an alias
+  is its aliasee object's section (`gv_section`): InstrProfiling's private `<fn>.local` aliases of a function with a
+  section are notEligibleToImport (gold/X86/global_with_section.ll under the instr-gen pipeline, --with-test-flags).
+- **lto<O*> with a sample profile** was a loud error; now SampleProfileLoaderPass(FullLTOPostLink) +
+  require<profile-summary> after the O0 return, and the LTO ICP in SamplePGO mode (BISECT lists equal LLVM's).
+- **InstCombine's branch inversions swap the cached BPI** (`ic_swap_successors`: BPI->swapSuccEdgesProbabilities).
+  The BPI computed before InstCombine survives it (CFGAnalyses preserved), so JumpThreading later reads it; without
+  the swap its profile updates differed (SampleProfile/csspgo-*.ll under lto<O2> + sample profile). The other
+  `swap_successors` callers (simplifycfg, loop passes, ...) don't touch a BPI in LLVM either, except IRCE (done).
+- Loud crash fixed: loop-idiom's BytesWritten is an optional<int64_t> filled from getZExtValue() (wraps).
+- Trap: `harness/run sweep --extra='-passes=...'` quotes the whole --extra as one argument (llvm-failed on every
+  file); use `--passes '<pipeline>' --extra='<other flags>'`.
+
+Results (every roundtripping file; `-j 4`; differs = 0 everywhere; identical / failed):
+
+| pipeline | plain | --with-test-flags |
+| --- | --- | --- |
+| `default<O2>` | 11926 / 1 | 0 differs (run before the BPI fix) |
+| `default<O3>` | 11925 / 1 | 14923 / 22 |
+| `thinlto-pre-link<O2>` | 11927 / 1 | 14929 / 21 |
+| `thinlto<O2>` | 11927 / 1 | 14925 / 30 |
+| `lto-pre-link<O2>` | 11926 / 1 | 14926 / 22 |
+| `lto<O2>` | 11915 / 2 | 14913 / 32 |
+| `function(sroa,early-cse<memssa>),cgscc(inline,function(instcombine,simplifycfg)),function(loop-mssa(licm),gvn,dse)` | 11891 / 1 | 14894 / 21 |
+| `-O2` + sample profile (inline.prof) | 11926 / 1 | 14928 / 22 |
+| `thinlto-pre-link<O2>` + sample profile | 11927 / 1 | 14933 / 21 |
+| `thinlto<O2>` + sample profile | 11927 / 1 | 14929 / 22 |
+| `lto<O2>` + sample profile | 11915 / 2 | 14917 / 24 |
+| `-O2 -pgo-kind=pgo-instr-gen-pipeline` | 11894 / 14 (10 CPU timeouts under machine load, 1 loop-idiom crash, fixed) | 14906 / 25 |
+| `-O3 -pgo-kind=pgo-instr-gen-pipeline` | 11905 / 3 | 14906 / 25 |
+| `-O2 -profile-context-root=main` | 11783 / 2 | 14758 / 34 |
+
+tests/perf/compile (`--timeout 240`): default<O2>, default<O3>, thinlto-pre-link<O2>, thinlto<O2>, lto<O2>, the
+custom pipeline, -O2 + sample profile, lto<O2> + sample profile, -O2 instr-gen, -O2 -profile-context-root: 4/4
+identical each. The loud failures are unsupported options or constructs (operand bundles in SLP's generateKeySubkey,
+-supports-hot-cold-new, ...).
+
 ## NewGVN (L1.extra.newgvn COMPLETE 296/296; /root/jai_newgvn)
 
 - One file, `pass_newgvn.jai` (NewGVN.cpp + GVNExpression.h + VNCoercion's getConstantValueForLoad /

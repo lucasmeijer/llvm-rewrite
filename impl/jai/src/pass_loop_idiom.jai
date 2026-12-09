@@ -463,12 +463,12 @@ lir_process_loop_strided_store :: (c: *Lir, dest_ptr: Value_Id, size_scev: Scev_
         tc := sx_expand_code_for_at(*x, tcs, idx_ty, block_terminator(preheader));
         reps := (ap_zext_value(sc_ap(size_scev)) * 8) / dl_type_size_bits(vtype(pattern));
         memset_arg = ifx reps == 1 then tc else irb_binop(*b, .MUL, tc, const_int(idx_ty, reps));
-        if vkind(tc) == .C_INT { has_bytes = true; bytes_written = cast(s64) (const_int_zext(tc) * ap_zext_value(sc_ap(size_scev))); }
+        if vkind(tc) == .C_INT { has_bytes = true; bytes_written = cast,no_check(s64) (const_int_zext(tc) * ap_zext_value(sc_ap(size_scev))); }   // uint64_t into optional<int64_t>: wraps
     } else {
         nbs := lir_num_bytes(be_count, idx_ty, size_scev, c.l);
         if !sx_is_safe_to_expand(*x, nbs) return changed;
         memset_arg = sx_expand_code_for_at(*x, nbs, idx_ty, block_terminator(preheader));
-        if vkind(memset_arg) == .C_INT { has_bytes = true; bytes_written = cast(s64) const_int_zext(memset_arg); }
+        if vkind(memset_arg) == .C_INT { has_bytes = true; bytes_written = cast,no_check(s64) const_int_zext(memset_arg); }   // getZExtValue() into optional<int64_t>: wraps
     }
     tags := get_aa_metadata(the_store);
     for stores tags = aa_merge(tags, get_aa_metadata(it));
