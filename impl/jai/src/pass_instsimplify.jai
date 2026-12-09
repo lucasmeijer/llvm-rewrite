@@ -46,7 +46,8 @@ instsimplify_run :: (f: Value_Id) -> Preserved {
 // WeakTrackingVHs, so entries deleted meanwhile (DEAD rows) or no longer trivially dead are skipped.
 recursively_delete_trivially_dead_instructions :: (dead_in: [..] Value_Id) {
     dead: [..] Value_Id; dead.allocator = temp;
-    for dead_in if vkind(it) != .DEAD && is_instruction_trivially_dead(it) array_add(*dead, it);
+    // dyn_cast_or_null<Instruction>: callers (ArgumentPromotion's DeadArgs) pass arguments and constants too
+    for dead_in if vkind(it) != .DEAD && is_inst(it) && is_instruction_trivially_dead(it) array_add(*dead, it);
     if dead.count == 0 return;
     // RecursivelyDeleteTriviallyDeadInstructionsPermissive's loop
     while dead.count {
