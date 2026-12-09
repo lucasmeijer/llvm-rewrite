@@ -466,14 +466,17 @@ icp_try_to_promote_with_vtable_cmp :: (cb: Value_Id, vptr: Value_Id, candidates:
         sink_count := icp_try_to_sink_instructions(orig_bb, inst_block(cb));
         if remarks_passed_enabled("pgo-icall-prom") {
             r := rem_at_inst(.PASSED, "pgo-icall-prom", "Promoted", cb);
-            rem_add(*r, tprint("Promote indirect call to % with count % out of %, sink % instruction(s) and compare % vtable(s): {",
-                               rem_value_name(c.f), c.count, total, sink_count, c.vtable_guid_and_counts.keys.count));
+            rem_add(*r, "Promote indirect call to ");
+            rem_nv_value(*r, "DirectCallee", c.f);
+            rem_add_parts(*r, .[S(" with count "), NV("Count", tprint("%", c.count)), S(" out of "), NV("TotalCount", tprint("%", total)), S(", sink "),
+                                NV("SinkCount", tprint("%", sink_count)), S(" instruction(s) and compare "),
+                                NV("VTable", tprint("%", c.vtable_guid_and_counts.keys.count)), S(" vtable(s): {")]);
             guids := array_copy(c.vtable_guid_and_counts.keys,, temp);   // std::set<uint64_t>: sorted, unique
             quick_sort(guids, (a: u64, b: u64) -> s64 { return ifx a < b then -1 else ifx a > b then 1 else 0; });
             for g: guids {
                 if it_index > 0 && guids[it_index - 1] == g continue;
                 if it_index > 0 rem_add(*r, ", ");
-                rem_add(*r, rem_value_nv(icp_symtab_get_global_variable(g)));
+                rem_nv_value(*r, "VTable", icp_symtab_get_global_variable(g));
             }
             rem_add(*r, "}");
             rem_emit(*r);
@@ -492,24 +495,33 @@ icp_try_to_promote_with_vtable_cmp :: (cb: Value_Id, vptr: Value_Id, candidates:
 // isValidTarget
 icp_is_valid_target :: (target: u64, target_fn: Value_Id, cb: Value_Id, count: u64) -> bool {
     if target_fn == NONE {
-        icp_missed(cb, "UnableToFindTarget", tprint("Cannot promote indirect call: target with md5sum % not found (count=%)", target, count));
+        icp_missed(cb, "UnableToFindTarget", .[S("Cannot promote indirect call: target with md5sum "), NV("target md5sum", tprint("%", target)),
+                                               S(" not found (count="), NV("Count", tprint("%", count)), S(")")]);
         return false;
     }
     if !icp_cl.allow_decls && is_declaration(target_fn) {
-        icp_missed(cb, "NoTargetDef", tprint("Do not promote indirect call: target with md5sum % definition not available (count=%)", target, count));
+        icp_missed(cb, "NoTargetDef", .[S("Do not promote indirect call: target with md5sum "), NV("target md5sum", tprint("%", target)),
+                                        S(" definition not available (count="), NV("Count", tprint("%", count)), S(")")]);
         return false;
     }
     reason := cp_legal_to_promote_reason(cb, target_fn);
     if reason.count {
-        icp_missed(cb, "UnableToPromote", tprint("Cannot promote indirect call to % (count=%): %", rem_value_name(target_fn), count, reason));
+        if remarks_missed_enabled("pgo-icall-prom") {
+            r := rem_at_inst(.MISSED, "pgo-icall-prom", "UnableToPromote", cb);
+            rem_add(*r, "Cannot promote indirect call to ");
+            rem_nv_value(*r, "TargetFunction", target_fn);
+            rem_add_parts(*r, .[S(" (count="), NV("Count", tprint("%", count)), S("): "), S(reason)]);
+            rem_emit(*r);
+        }
         return false;
     }
     return true;
 }
-icp_missed :: (cb: Value_Id, name: string, msg: string) {
+icp_missed :: (cb: Value_Id, name: string, msg: string) { icp_missed(cb, name, .[S(msg)]); }
+icp_missed :: (cb: Value_Id, name: string, parts: [] Rem_Part) {
     if !remarks_missed_enabled("pgo-icall-prom") return;
     r := rem_at_inst(.MISSED, "pgo-icall-prom", name, cb);
-    rem_add(*r, msg);
+    rem_add_parts(*r, parts);
     rem_emit(*r);
 }
 

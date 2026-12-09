@@ -865,6 +865,7 @@ Pass_Node :: struct {
     inl_hot_cs_zero: bool;         // inline in a default pipeline: IP.HotCallSiteThreshold = 0
     inl_pgo: bool;                 // inline in a default pipeline: IP.EnableDeferral = EnablePGOInlineDeferral
     inl_preinline: bool;           // inline in addPreInlinerPasses: its own InlineParams (-preinline-threshold)
+    inl_context: string;           // inline in a default pipeline: AnnotateInlinePassName(the wrapper's InlineContext)
     pgo_cs: bool;                  // pgo-instr-gen: PGOInstrumentationType::CSFDO
     ip_from_pipeline: bool;        // instrprof built by addPGOInstrPasses: InstrProfOptions below (sp_file = InstrProfileOutput)
     ip_cs: bool;                   // instrprof: IsCS

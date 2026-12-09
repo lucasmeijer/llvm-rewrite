@@ -486,7 +486,7 @@ REMARK_PASSES :: Remark_Pass.[
     .{"scc-oz-module-inliner", .["inline", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"module-inline", .["module-inline", "inline", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"partial-inliner", .["partial-inlining", "inline-cost"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
-    .{"sample-profile", .["sample-profile", "sample-profile-inline", "pgo-icall-prom", "misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
+    .{"sample-profile", .["sample-profile", "sample-profile-impl", "sample-profile-inline", "pgo-icall-prom", "misexpect"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"licm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"lnicm", .["licm"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
     .{"gvn", .["gvn"], RK_PASSED | RK_MISSED | RK_ANALYSIS, .[]},
@@ -549,16 +549,19 @@ REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "ins
     "inliner-wrapper", "inliner-wrapper-no-mandatory-first", "scc-oz-module-inliner", "module-inline", "licm", "lnicm",
     "loop-unroll", "loop-unroll-full", "loop-unroll-and-jam", "loop-deletion", "argpromotion", "deadargelim", "tailcallelim",
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
-    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide"];
+    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "pgo-icall-prom", "pgo-memop-opt",
+    "wholeprogramdevirt"];
 
 // Passes whose remarks only come with rare input (OpenMP): they run with a file requested, and a remark of theirs
 // fails loudly when it is emitted (rem_emit checks REMARK_YAML_NAMES)
 REMARK_YAML_RUNTIME_CHECKED :: string.["openmp-opt", "openmp-opt-cgscc", "openmp-opt-postlink", "annotation-remarks", "alloc-token"];
 // The remark pass names whose remarks are built argument by argument
 REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vplan", "instcombine", "misexpect", "inline", "inline-cost",
-    "module-inline", "licm", "loop-unroll", "TTI", "loop-unroll-and-jam", "loop-delete", "argpromotion", "deadargelim", "tailcallelim",
+    "module-inline", "main-always-inline", "main-cgscc-inline", "main-early-inline", "main-module-inline", "prelink-cgscc-inline",
+    "prelink-early-inline", "postlink-cgscc-inline", "postlink-early-inline", "licm", "loop-unroll", "TTI", "loop-unroll-and-jam", "loop-delete", "argpromotion", "deadargelim", "tailcallelim",
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
-    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide"];
+    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "sample-profile-impl", "sample-profile-inline", "main-sample-profile-inline", "prelink-sample-profile-inline", "postlink-sample-profile-inline",
+    "pgo-icall-prom", "pgo-memop-opt", "wholeprogramdevirt"];
 
 // called for every pass of a parsed pipeline (and nested pipeline element): fails loudly if remarks of the pass
 // would be printed by LLVM but are not ported here

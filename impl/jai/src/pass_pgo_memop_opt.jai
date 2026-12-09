@@ -150,7 +150,8 @@ memop_perform :: (f: Value_Id, bfi: *Bfi, mo: Value_Id, is_mi: bool) -> bool {
             name = ifx lf == .memcmp then "memcmp" else "bcmp";
         }
         r := rem_at_inst(.PASSED, "pgo-memop-opt", "memopt-opt", mo);
-        rem_add(*r, tprint("optimized % with count % out of % for % versions", name, total_count - remain_count, total_count, version));
+        rem_add_parts(*r, .[S("optimized "), NV("Memop", name), S(" with count "), NV("Count", tprint("%", total_count - remain_count)), S(" out of "),
+                            NV("Total", tprint("%", total_count)), S(" for "), NV("Versions", tprint("%", version)), S(" versions")]);
         rem_emit(*r);
     }
     return true;

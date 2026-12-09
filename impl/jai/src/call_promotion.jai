@@ -162,7 +162,9 @@ pgo_promote_indirect_call :: (cb: Value_Id, callee: Value_Id, count: u64, total:
     if attach_prof prof_set_fitted_branch_weights(ni, .[count], false);
     if ore && remarks_passed_enabled("pgo-icall-prom") {
         r := rem_at_inst(.PASSED, "pgo-icall-prom", "Promoted", cb);
-        rem_add(*r, tprint("Promote indirect call to % with count % out of %", rem_value_name(callee), count, total));
+        rem_add(*r, "Promote indirect call to ");
+        rem_nv_value(*r, "DirectCallee", callee);
+        rem_add_parts(*r, .[S(" with count "), NV("Count", tprint("%", count)), S(" out of "), NV("TotalCount", tprint("%", total))]);
         rem_emit(*r);
     }
     return ni;

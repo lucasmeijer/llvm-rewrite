@@ -584,7 +584,7 @@ wpd_unsafe_done :: (w: *Wpd, cs: *Wpd_Call_Site) { if cs.unsafe >= 0 w.unsafe_n[
 // VirtualCallSite::emitRemark
 wpd_emit_call_remark :: (cb: Value_Id, opt_name: string, target_name: string) {
     r := rem_at_loc(.PASSED, "wholeprogramdevirt", opt_name, get_metadata(cb, MDK_DBG), inst_block(cb));
-    rem_add(*r, tprint("%: devirtualized a call to %", opt_name, target_name));
+    rem_add_parts(*r, .[NV("Optimization", opt_name), S(": devirtualized a call to "), NV("FunctionName", target_name)]);
     rem_emit(*r);
 }
 // VirtualCallSite::replaceAndErase
@@ -1193,7 +1193,7 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
     w.optimized.allocator = temp;
     w.devirt_targets.allocator = temp; w.devirt_names.allocator = temp;
     // areRemarksEnabled: an OptimizationRemark of the pass for the first function with a body
-    for ir.m_functions if !is_declaration(it) { w.remarks = remarks_passed_enabled("wholeprogramdevirt"); break; }
+    for ir.m_functions if !is_declaration(it) { w.remarks = rem_stderr_passed_enabled("wholeprogramdevirt"); break; }   // areRemarksEnabled: DI.isEnabled(), the DiagHandler
 
     wpd_build_type_identifier_map(*w);
     if tt_fn != NONE && assume_fn != NONE wpd_scan_type_test_users(*w, tt_fn);
@@ -1292,7 +1292,7 @@ wpd_run_module :: (export_summary: *Summary_Index, import_summary: *Summary_Inde
         f := gv;
         if vkind(f) == .ALIAS f = gv_aliasee_object(f);
         r := rem_at_fn(.PASSED, "wholeprogramdevirt", "Devirtualized", f);
-        rem_add(*r, tprint("devirtualized %", w.devirt_names[it_index]));
+        rem_add_parts(*r, .[S("devirtualized "), NV("FunctionName", w.devirt_names[it_index])]);
         rem_emit(*r);
     }
     wpd_remove_redundant_type_tests(*w);

@@ -23,6 +23,15 @@ Opt_Level :: struct { speed: s32; size: s32; }
 // ThinOrFullLTOPhase
 Lto_Phase :: enum u8 { NONE; THIN_PRE_LINK; THIN_POST_LINK; FULL_PRE_LINK; FULL_POST_LINK; }
 pb_phase: Lto_Phase;
+// AnnotateInlinePassName(InlineContext{Phase, CGSCCInliner or EarlyInliner}) (InlineAdvisor.cpp)
+inline_context_name :: (phase: Lto_Phase, early: bool) -> string {
+    if phase == {
+        case .NONE; return ifx early then "main-early-inline" else "main-cgscc-inline";
+        case .THIN_PRE_LINK; #through;
+        case .FULL_PRE_LINK; return ifx early then "prelink-early-inline" else "prelink-cgscc-inline";
+    }
+    return ifx early then "postlink-early-inline" else "postlink-cgscc-inline";
+}
 // OpenMPOpt's PostLink: FullLTOPostLink, ThinLTOPostLink or ThinLTOPreLink
 pb_omp_post_link :: () -> bool { return pb_phase == .FULL_POST_LINK || pb_phase == .THIN_POST_LINK || pb_phase == .THIN_PRE_LINK; }
 is_lto_pre_link :: () -> bool { return pb_phase == .THIN_PRE_LINK || pb_phase == .FULL_PRE_LINK; }
@@ -429,9 +438,11 @@ build_inliner_pipeline :: (mpm: s32, last: *s32, level: Opt_Level) {
     if pb_cl.mandatory_inlining_first {
         n := pb_add(cg, *cglast, "inline<only-mandatory>");
         pipeline.nodes[n].opt_level = cast(s8) level.speed;
+        pipeline.nodes[n].inl_context = inline_context_name(pb_phase, false);
     }
     n := pb_add(cg, *cglast, "inline");
     pipeline.nodes[n].opt_level = cast(s8) level.speed;   // the advisor's getInlineParamsFromOptLevel(Level)
+    pipeline.nodes[n].inl_context = inline_context_name(pb_phase, false);
     // PreLink (Thin or Full) LTO + SamplePGO: IP.HotCallSiteThreshold = 0; any PGOOptions: IP.EnableDeferral
     pipeline.nodes[n].inl_hot_cs_zero = is_lto_pre_link() && pb_sample_use();
     pipeline.nodes[n].inl_pgo = pgo_options_present();
@@ -492,8 +503,10 @@ pb_add_pre_inliner_passes :: (mpm: s32, last: *s32, level: Opt_Level) {
     cglast: s32 = -1;
     n := pb_add(cg, *cglast, "inline<only-mandatory>");
     pipeline.nodes[n].inl_preinline = true;
+    pipeline.nodes[n].inl_context = inline_context_name(pb_phase, true);
     n = pb_add(cg, *cglast, "inline");
     pipeline.nodes[n].inl_preinline = true;
+    pipeline.nodes[n].inl_context = inline_context_name(pb_phase, true);
     fa := pb_node(cg, *cglast, .CGSCC_FN_ADAPTOR, ifx pto.eagerly_invalidate_analyses then "function<eager-inv>" else "function");
     pipeline.nodes[fa].eager_inv = pto.eagerly_invalidate_analyses;
     fl: s32 = -1;
@@ -883,8 +896,10 @@ build_lto_default_pipeline :: (mpm_outer: s32, last_outer: *s32, level: Opt_Leve
         cglast: s32 = -1;
         n := pb_add(cg, *cglast, "inline<only-mandatory>");
         pipeline.nodes[n].opt_level = cast(s8) level.speed;
+        pipeline.nodes[n].inl_context = inline_context_name(.FULL_POST_LINK, false);
         n = pb_add(cg, *cglast, "inline");
         pipeline.nodes[n].opt_level = cast(s8) level.speed;
+        pipeline.nodes[n].inl_context = inline_context_name(.FULL_POST_LINK, false);
     }
     // MemProfContextDisambiguation(nullptr, SampleUse) after inlining (-enable-memprof-context-disambiguation)
     if ccd_cl.enable_in_pipelines pb_add(mpm, *last, "memprof-context-disambiguation");

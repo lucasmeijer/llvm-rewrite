@@ -19,6 +19,7 @@ inl_opts: struct {
     enable_inline_deferral := false;       // -inline-deferral
     inline_deferral_scale: s64 = 2;        // -inline-deferral-scale
     max_devirt_iterations: s64 = 4;        // -max-devirt-iterations (PassBuilderPipelines.cpp)
+    annotate_inline_phase := false;        // -annotate-inline-phase (InlineAdvisor.cpp)
 };
 
 inliner_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
@@ -38,6 +39,7 @@ inliner_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "intra-scc-cost-multiplier"; inl_opts.intra_scc_cost_multiplier = int_opt(name, value, has_value);
         case "inliner-forwarding-scan-limit"; inl_opts.forwarding_scan_limit = cast(u32) int_opt(name, value, has_value);
         case "inline-remark-attribute"; inl_opts.inline_remark_attribute = bool_opt(name, value, has_value);
+        case "annotate-inline-phase"; inl_opts.annotate_inline_phase = bool_opt(name, value, has_value);
         case "inline-deferral"; inl_opts.enable_inline_deferral = bool_opt(name, value, has_value);
         case "inline-deferral-scale"; inl_opts.inline_deferral_scale = int_opt(name, value, has_value);
         case "max-devirt-iterations"; inl_opts.max_devirt_iterations = int_opt(name, value, has_value);
@@ -176,7 +178,21 @@ fn_has_zero_live_uses :: (f: Value_Id) -> bool { return const_has_n_live_uses(f,
 INLINER_NODE_PARAMS :: struct { only_mandatory: bool; }
 
 // InlinerPass::run
+// InlineAdvisor::getAnnotatedInlinePassName: "inline", or with -annotate-inline-phase AnnotateInlinePassName(IC) of the
+// advisor: an inliner-wrapper's (InlineContext{} = main, AlwaysInliner), a default pipeline's (Pass_Node.inl_context),
+// a standalone InlinerPass's own DefaultInlineAdvisor (main, CGSCCInliner), the ModuleInliner's (main, ModuleInliner)
+inl_annotated_pass_name := "inline";
+inl_in_wrapper := false;
+inl_set_annotated_pass_name :: (node: *Pass_Node) {
+    if !inl_opts.annotate_inline_phase { inl_annotated_pass_name = "inline"; return; }
+    if inl_in_wrapper inl_annotated_pass_name = "main-always-inline";
+    else if node && node.inl_context.count inl_annotated_pass_name = node.inl_context;
+    else if node inl_annotated_pass_name = "main-cgscc-inline";
+    else inl_annotated_pass_name = "main-module-inline";
+}
+
 inliner_run :: (node: *Pass_Node, initial_c: s32, ur: *Cgscc_Ur) -> Preserved {
+    inl_set_annotated_pass_name(node);
     only_mandatory := false;
     if node.name == "inline<only-mandatory>" only_mandatory = true;
     else if node.name != "inline" fatal("invalid inline pass parameter in '%'", node.name);
@@ -336,11 +352,11 @@ inline_one :: (cb: Value_Id, callee: Value_Id, callee_n: s32, callee_scc: s32, c
     if !r.ok {
         if mandatory {
             // MandatoryInlineAdvice::recordUnsuccessfulInliningImpl
-            rem_emit_not_inlined("inline", "NotInlined", adv_dl, adv_block, callee, "' is not AlwaysInline into '", caller, "': ", r.reason);
+            rem_emit_not_inlined(inl_annotated_pass_name, "NotInlined", adv_dl, adv_block, callee, "' is not AlwaysInline into '", caller, "': ", r.reason);
         } else {
             // DefaultInlineAdvice::recordUnsuccessfulInliningImpl
             if inl_opts.inline_remark_attribute set_inline_remark(cb, tprint("%; %", r.reason, inline_cost_str(ic)));   // (building the message is costly)
-            rem_emit_not_inlined("inline", "NotInlined", adv_dl, adv_block, callee, "' is not inlined into '", caller, "': ", r.reason);
+            rem_emit_not_inlined(inl_annotated_pass_name, "NotInlined", adv_dl, adv_block, callee, "' is not inlined into '", caller, "': ", r.reason);
         }
         return false;
     }
@@ -348,7 +364,7 @@ inline_one :: (cb: Value_Id, callee: Value_Id, callee_n: s32, callee_scc: s32, c
     // that prints remarks runs in between)
     defer {
         if mandatory rem_emit_inlined_into("inline", adv_dl, adv_block, callee, caller, true, .ALWAYS_ATTRIBUTE);
-        else rem_emit_inlined_into_based_on_cost("inline", adv_dl, adv_block, callee, caller, ic);
+        else rem_emit_inlined_into_based_on_cost(inl_annotated_pass_name, adv_dl, adv_block, callee, caller, ic);
     }
     eph_clear(f);
     found := false;
@@ -643,6 +659,7 @@ io_pop :: (o: *Inline_Order) -> Value_Id {
 
 // ModuleInlinerPass::run
 module_inliner_run :: () -> Preserved {
+    inl_set_annotated_pass_name(null);
     params := get_inline_params();
     changed := false;
     order: Inline_Order;
@@ -688,14 +705,14 @@ module_inliner_run :: () -> Preserved {
         if !r.ok {
             // DefaultInlineAdvice::recordUnsuccessfulInliningImpl
             if inl_opts.inline_remark_attribute set_inline_remark(cb, tprint("%; %", r.reason, inline_cost_str(ic)));   // (building the message is costly)
-            rem_emit_not_inlined("inline", "NotInlined", adv_dl, adv_block, callee, "' is not inlined into '", caller, "': ", r.reason);
+            rem_emit_not_inlined(inl_annotated_pass_name, "NotInlined", adv_dl, adv_block, callee, "' is not inlined into '", caller, "': ", r.reason);
             continue;
         }
         changed = true;
         printer_note_ir_changed();
         // recordInlining / recordInliningWithCalleeDeleted: emitted after the bookkeeping below in LLVM (nothing
         // there prints remarks)
-        defer rem_emit_inlined_into_based_on_cost("inline", adv_dl, adv_block, callee, caller, ic);
+        defer rem_emit_inlined_into_based_on_cost(inl_annotated_pass_name, adv_dl, adv_block, callee, caller, ic);
         for < icb: ifi.inlined_call_sites {
             nc := call_called_function(icb);
             if nc != NONE && !is_declaration(nc) io_push(*order, icb);
@@ -723,6 +740,8 @@ module_inliner_run :: () -> Preserved {
 // inline) with the InlineAdvisorAnalysis's DefaultInlineAdvisor (the same advice as the passes' own)
 // ModuleInlinerWrapperPass(getInlineParams(), MandatoryFirst) (inliner-wrapper / inliner-wrapper-no-mandatory-first)
 inliner_wrapper_run :: (mandatory_first := true) {
+    inl_in_wrapper = true;
+    defer inl_in_wrapper = false;
     ad := new_node(.CGSCC_ADAPTOR, null, "cgscc");
     pm := new_node(.CGSCC_PM, null, "cgscc");
     p := lookup_pass("inline");
