@@ -20,6 +20,36 @@ lsr_cl: struct {
     term_fold := false;                  // -lsr-term-fold (loop-term-fold is a separate pass)
 }
 
+// The cl::opts of LoopStrengthReduce.cpp (-stress-ivchain exists only in +Asserts builds: unknown like in LLVM)
+lsr_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
+    uint_opt :: (name: string, value: string, has_value: bool) -> u64 {
+        if !has_value fatal("option -% needs a value", name);
+        v, ok := parse_c_uint(value);
+        if !ok || v > 0xFFFF_FFFF fatal("for the --% option: '%' value invalid for uint argument!", name, value);
+        return cast(u64) v;
+    }
+    if name == {
+        case "enable-lsr-phielim"; lsr_cl.enable_phi_elim = smisc_bool(name, value, has_value);
+        case "lsr-insns-cost"; lsr_cl.insns_cost = smisc_bool(name, value, has_value); lsr_cl.insns_cost_given = true;
+        case "lsr-exp-narrow"; lsr_cl.exp_narrow = smisc_bool(name, value, has_value);
+        case "lsr-filter-same-scaled-reg"; lsr_cl.filter_same_scaled_reg = smisc_bool(name, value, has_value);
+        case "lsr-complexity-limit"; lsr_cl.complexity_limit = uint_opt(name, value, has_value);
+        case "lsr-setupcost-depth-limit"; lsr_cl.setup_cost_depth_limit = uint_opt(name, value, has_value);
+        case "lsr-drop-solution";   // cl::boolOrDefault
+            lsr_cl.drop_solution = ifx smisc_bool(name, value, has_value) then 1 else 0;
+        case "lsr-enable-vscale-immediates"; lsr_cl.enable_vscale_immediates = smisc_bool(name, value, has_value);
+        case "lsr-drop-scaled-reg-for-vscale"; lsr_cl.drop_scaled_for_vscale = smisc_bool(name, value, has_value);
+        case "lsr-preferred-addressing-mode";
+            // the AMK_PreIndexed / AMK_PostIndexed paths are not ported (X86 prefers none)
+            if value == "none" return true;
+            if value == "preindexed" || value == "postindexed" || value == "all"
+                fatal("loop-reduce: -lsr-preferred-addressing-mode=% (pre/post-indexed addressing) is not supported yet", value);
+            fatal("for the --lsr-preferred-addressing-mode option: Cannot find option named '%'!", value);
+        case; return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- MemAccessTy, Immediate
 
 LSR_UNKNOWN_AS :: 0xFFFF_FFFF;

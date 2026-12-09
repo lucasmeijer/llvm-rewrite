@@ -8,9 +8,27 @@
 // `lvi_value_handles`; erase_inst and replace_all_uses_with call lvi_note_erase / lvi_note_rauw (ir.jai), which
 // erase it from the cache (CallbackVH::deleted / allUsesReplacedWith).
 //
-// Not ported: -lvi-per-pred-ranges (unknown flag, fails loudly), the legacy pass wrapper.
+// -lvi-per-pred-ranges: every block entry also keeps PredecessorLatticeElements (value -> per-predecessor results,
+// first insert wins like DenseMap::insert). Not ported: the legacy pass wrapper.
 
 LVI_MAX_PROCESSED_PER_VALUE :: 500;
+
+lvi_cl: struct { per_pred_ranges: bool; }   // -lvi-per-pred-ranges
+lvi_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
+    if name == "lvi-per-pred-ranges" { lvi_cl.per_pred_ranges = smisc_bool(name, value, has_value); return true; }
+    return false;
+}
+
+// BBLatticeElementMap (SmallDenseMap<BasicBlock *, ValueLatticeElement>): a predecessor's result
+Lvi_Pred_Result :: struct { pred: Value_Id; r: Vle; }
+lvi_pred_map_insert :: (m: *[..] Lvi_Pred_Result, pred: Value_Id, r: Vle) {
+    for m.* if it.pred == pred return;
+    array_add(m, .{pred, r});
+}
+lvi_pred_map_find :: (m: [] Lvi_Pred_Result, pred: Value_Id) -> (bool, Vle) {
+    for m if it.pred == pred return true, it.r;
+    return false, .{};
+}
 
 // LazyValueInfoCache::BlockCacheEntry
 Lvi_Block_Entry :: struct {
@@ -19,6 +37,7 @@ Lvi_Block_Entry :: struct {
     nonnull_computed: bool;              // NonNullPointers has a value
     nonnull: Table(Value_Id, bool);      // NonNullPointers
     order: [..] Value_Id;                // insertion order of OverDefined (DenseSet order is only used for erasing)
+    pred_elements: Table(Value_Id, [..] Lvi_Pred_Result);   // PredecessorLatticeElements (-lvi-per-pred-ranges)
 }
 
 Lvi :: struct {
@@ -47,6 +66,8 @@ lvi_free :: (l: *Lvi) {
 }
 lvi_block_entry_free :: (e: *Lvi_Block_Entry) {
     deinit(*e.lattice); deinit(*e.overdefined); deinit(*e.nonnull); array_free(e.order);
+    for e.pred_elements array_free(it);
+    deinit(*e.pred_elements);
     free(e);
 }
 
@@ -88,6 +109,24 @@ lvi_insert_result :: (l: *Lvi, v: Value_Id, bb: Value_Id, r: Vle) {
     }
     lvi_add_value_handle(l, v);
 }
+// insertPredecessorResults (DenseMap::insert: an existing entry for the value stays)
+lvi_insert_predecessor_results :: (l: *Lvi, v: Value_Id, bb: Value_Id, m: [] Lvi_Pred_Result) {
+    e := lvi_get_or_create_block_entry(l, bb);
+    if !table_contains(*e.pred_elements, v) {
+        copy: [..] Lvi_Pred_Result;
+        for m array_add(*copy, .{it.pred, vle_heap_copy(it.r)});
+        table_set(*e.pred_elements, v, copy);
+    }
+    lvi_add_value_handle(l, v);
+}
+// getCachedPredecessorInfo
+lvi_get_cached_predecessor_info :: (l: *Lvi, v: Value_Id, bb: Value_Id) -> (bool, [] Lvi_Pred_Result) {
+    e := lvi_get_block_entry(l, bb);
+    if !e return false, .[];
+    found, m := table_find(*e.pred_elements, v);
+    if !found return false, .[];
+    return true, m;
+}
 lvi_get_cached_value_info :: (l: *Lvi, v: Value_Id, bb: Value_Id) -> (bool, Vle) {
     e := lvi_get_block_entry(l, bb);
     if !e return false, .{};
@@ -121,6 +160,10 @@ lvi_erase_value :: (l: *Lvi, v: Value_Id) {
         table_remove(*e.lattice, v);
         if table_remove(*e.overdefined, v) array_unordered_remove_by_value(*e.order, v);
         if e.nonnull_computed table_remove(*e.nonnull, v);
+        if lvi_cl.per_pred_ranges {
+            found, m := table_find(*e.pred_elements, v);
+            if found { array_free(m); table_remove(*e.pred_elements, v); }
+        }
     }
     if table_remove(*l.handles, v) {
         found, o := table_find(*lvi_value_handles, v);
@@ -130,6 +173,11 @@ lvi_erase_value :: (l: *Lvi, v: Value_Id) {
 // LazyValueInfoCache::eraseBlock
 lvi_erase_block :: (l: *Lvi, bb: Value_Id) {
     if !l.has_impl return;
+    // "Clear all when a BB is removed."
+    if lvi_cl.per_pred_ranges for be: l.blocks {
+        for be.pred_elements array_free(it);
+        table_reset(*be.pred_elements);
+    }
     e := lvi_get_block_entry(l, bb);
     if !e return;
     table_remove(*l.blocks, bb);
@@ -311,18 +359,22 @@ lvi_solve_block_value_non_local :: (l: *Lvi, v: Value_Id, bb: Value_Id) -> (bool
     }
     preds: [..] Value_Id; preds.allocator = temp;
     block_predecessors(bb, *preds);
+    pred_elements: [..] Lvi_Pred_Result; pred_elements.allocator = temp;
     for pred: preds {
         if pred == bb continue;
         ok, er := lvi_get_edge_value(l, v, pred, bb);
         if !ok return false, .{};
         vle_merge_in(*result, er);
         if result.tag == .OVERDEFINED return true, result;
+        if lvi_cl.per_pred_ranges lvi_pred_map_insert(*pred_elements, pred, er);
     }
+    if lvi_cl.per_pred_ranges lvi_insert_predecessor_results(l, v, bb, pred_elements);
     return true, result;
 }
 
 lvi_solve_block_value_phi :: (l: *Lvi, pn: Value_Id, bb: Value_Id) -> (bool, Vle) {
     result: Vle;
+    pred_elements: [..] Lvi_Pred_Result; pred_elements.allocator = temp;
     n := phi_num_incoming(pn);
     for k: 0..cast(s64) n - 1 {
         phi_bb := phi_block(pn, cast(u32) k);
@@ -331,7 +383,9 @@ lvi_solve_block_value_phi :: (l: *Lvi, pn: Value_Id, bb: Value_Id) -> (bool, Vle
         if !ok return false, .{};
         vle_merge_in(*result, er);
         if result.tag == .OVERDEFINED return true, result;
+        if lvi_cl.per_pred_ranges lvi_pred_map_insert(*pred_elements, phi_bb, er);
     }
+    if lvi_cl.per_pred_ranges lvi_insert_predecessor_results(l, pn, bb, pred_elements);
     return true, result;
 }
 
@@ -465,7 +519,31 @@ lvi_solve_block_value_binary_op_impl :: (l: *Lvi, i: Value_Id, bb: Value_Id, fn:
         ok, r := thread_over_select(l, rhs, rhs_r, lhs, false, fn);
         if ok return true, r;
     }
-    return true, vle_get_range(lvi_binop_apply(fn, lhs_r, rhs_r));
+    merged := vle_get_range(lvi_binop_apply(fn, lhs_r, rhs_r));
+    if !lvi_cl.per_pred_ranges return true, merged;
+    // combine the per-predecessor ranges of both operands, when every predecessor has one
+    okl, lhs_map := lvi_get_cached_predecessor_info(l, lhs, bb);
+    if !okl return true, merged;
+    okr, rhs_map := lvi_get_cached_predecessor_info(l, rhs, bb);
+    if !okr return true, merged;
+    pred_elements: [..] Lvi_Pred_Result; pred_elements.allocator = temp;
+    overall: Vle;
+    preds: [..] Value_Id; preds.allocator = temp;
+    block_predecessors(bb, *preds);
+    for pred: preds {
+        fl, lv := lvi_pred_map_find(lhs_map, pred);
+        if !fl return true, merged;
+        lcr := vle_as_constant_range(lv, vtype(lhs));
+        fr, rv := lvi_pred_map_find(rhs_map, pred);
+        if !fr return true, merged;
+        rcr := vle_as_constant_range(rv, vtype(rhs));
+        pr := vle_get_range(lvi_binop_apply(fn, lcr, rcr));
+        if pr.tag == .OVERDEFINED return true, merged;
+        lvi_pred_map_insert(*pred_elements, pred, pr);
+        vle_merge_in(*overall, pr);
+    }
+    lvi_insert_predecessor_results(l, i, bb, pred_elements);
+    return true, vle_intersect(merged, overall);
 }
 
 lvi_solve_block_value_binary_op :: (l: *Lvi, bo: Value_Id, bb: Value_Id) -> (bool, Vle) {

@@ -321,10 +321,14 @@ passes under random cl::opts/params/-mcpu (popt, corpus) gave no silent mismatch
 - LLParser drops the fast-math flags of a `phi` that has a metadata attachment (parsePHI returns InstExtraComma,
   and the kw_phi case returns before setFastMathFlags); clang -g with fast-math writes `phi nsz ... !dbg`. Test
   tests/roundtrip/instructions/phi-fmf-metadata.ll. Also `uitofp <fmf> nneg` (fmf first) failed to parse.
-- tti.jai's `Cost` is unscaled while LLVM 23's InstructionCost has CostGranularity 4. The one fractional TTI
-  answer is X86's AVX512 interleaved *load* cost (NumOfMoves = InstructionCost / 2): it now comes in Lc units
-  through `tti_interleaved_memory_op_cost_lc` (LoopVectorize/VPlan use it). Any new TTI code that divides an
-  InstructionCost must do the same. Test tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll.
+- tti.jai's `Cost` was unscaled while LLVM 23's InstructionCost has CostGranularity 4 (X86's AVX512 interleaved
+  *load* cost NumOfMoves = InstructionCost / 2 changed a VF choice; test
+  tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll). Fixed for good by jai_tti_cost (2026-12-10):
+  `Cost` is now the fixed-point InstructionCost everywhere (DESIGN.md "Target cost model"); the LV `Lc`, DFA jump
+  threading's quarters and LoopCacheAnalysis' `Lc_Cost` are the same type. The conversion was compiler-driven (a
+  struct type, so every int/cost mix failed to compile and was fixed to match LLVM's types); side effects found on
+  the way: interleaved-load-combine compared a truncated interleaved cost, ConstantHoisting's MaxCost search used
+  ints, PartialInlining's `map` threshold is 4 x ratio x cost (the raw value), RS4GC's remat chain cost is a cost.
 - getInstructionCost(U, Operands) of a shufflevector must use the given Operands (Args, IsUnary), not U's own:
   analyzeLoopUnrollCost passes simplified constants and X86 prices a shuffle of constants as free. Test
   tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll.
@@ -333,6 +337,19 @@ Top loud groups in that run (cl::opts not parsed; each is a gap in what can be f
 results, -coro-elide-branch-ratio, -lsr-* (complexity-limit, setupcost-depth-limit, insns-cost), -prefetch-distance,
 -max-prefetch-iters-ahead, -disable-loop-idiom-vectorize-all; `win-eh-prepare<demote-catchswitch-only>`,
 `drop-type-tests<...>` params; structurizecfg `skip-uniform-regions`; loop-unroll `-unroll-add-parallel-reductions`.
+Closed by jai_tti_cost: -lvi-per-pred-ranges (LVI keeps per-predecessor results, lazy_value_info.jai), every
+LoopStrengthReduce cl::opt (they existed in `lsr_cl` but were never parsed; `-lsr-preferred-addressing-mode` other
+than `none` fails loudly: the pre/post-indexed paths are not ported), -unroll-add-parallel-reductions (parallel
+reduction phis, loop_unroll_utils.jai), structurizecfg skip-uniform-regions (no branch divergence on x86: only the
+`!structurizecfg.uniform` markers of sub-regions decide), the win-eh-prepare / drop-type-tests / structurizecfg
+parameter lists (parseSinglePassOption semantics), -coro-elide-branch-ratio (with x86's float -> uint64 conversion
+for ratios outside [0, 1]), -mem-intrinsic-expand-size and -disable-thinlto-funcattrs (no effect in opt: the
+expansion is skipped for the libcall / only the LTO backends read it), -cgscc-inline-replay-{scope,fallback,format}
+(validated; -cgscc-inline-replay=<file> itself still fails loudly), the loop-data-prefetch options (the pass still
+does nothing on x86; with both -prefetch-distance and -cache-line-size nonzero it fails loudly: prefetch insertion
+is not ported). Out-of-range values: -slp-max-reg-size / -slp-min-reg-size are `unsigned` in BoUpSLP (-1 =
+0xFFFFFFFF), -hotcoldsplit-cold-probability-denom converts to uint32_t (0 fails loudly; LLVM divides by zero).
+Still open: -enable-unsafe-globalsmodref-alias-results, -disable-loop-idiom-vectorize-all.
 
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
 3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), gvn-sink's address-order failure

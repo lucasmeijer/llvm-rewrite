@@ -1229,6 +1229,24 @@ coro_split_run_scc :: (node: *Pass_Node, c: s32, ur: *Cgscc_Ur) -> Preserved {
 // ---------------------------------------------------------------- CoroAnnotationElide
 
 coro_annotation_elide_cl: struct { branch_ratio: float32 = 0.55; };   // -coro-elide-branch-ratio
+coro_annotation_elide_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
+    if name != "coro-elide-branch-ratio" return false;
+    if !has_value fatal("option -% needs a value", name);
+    coro_annotation_elide_cl.branch_ratio = extras_b_float(name, value);
+    return true;
+}
+// static_cast<uint64_t>(float) as clang compiles it for x86-64 (cvttss2si; out of range / NaN: 1 << 63; negative
+// values in range truncate toward zero and wrap): the fuzzer passes ratios outside [0, 1]
+fp32_to_u64_x86 :: (x: float32) -> u64 {
+    TWO63 :: 9223372036854775808.0;
+    cvtt :: (y: float64) -> u64 {
+        if !(y > -TWO63 - 1.0 && y < TWO63) return 0x8000_0000_0000_0000;   // also NaN
+        return cast,no_check(u64) cast(s64) y;
+    }
+    d := cast(float64) x;
+    if d < TWO63 return cvtt(d);
+    return cvtt(d - TWO63) ^ 0x8000_0000_0000_0000;
+}
 
 // allocateFrameInCaller
 coro_allocate_frame_in_caller :: (caller: Value_Id, size: u64, align: u64) -> Value_Id {
@@ -1300,7 +1318,7 @@ coro_annotation_elide_run_scc :: (c: s32, ur: *Cgscc_Ur) -> Preserved {
                 bfi := get_bfi(caller);
                 block_freq := bfi_get_block_freq(bfi, inst_block(cb));
                 entry_freq := bfi.entry_freq;
-                min_freq := cast(u64)(cast(float32) entry_freq * coro_annotation_elide_cl.branch_ratio);
+                min_freq := fp32_to_u64_x86(cast(float32) entry_freq * coro_annotation_elide_cl.branch_ratio);
                 if block_freq < min_freq {
                     if remarks_missed_enabled("coro-annotation-elide") {
                         r := rem_at_fn(.MISSED, "coro-annotation-elide", "CoroAnnotationElideUnlikely", caller);

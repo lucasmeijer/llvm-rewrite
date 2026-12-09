@@ -4,8 +4,9 @@
 // pass_dfa_jump_threading.jai's) and the scc_iterator over the region node subgraph
 // (llvm/include/llvm/ADT/SCCIterator.h). RegionInfo is region_info.jai.
 //
-// Not ported (fails loudly): `structurizecfg<skip-uniform-regions>` / -structurizecfg-skip-uniform-regions
-// (UniformityInfo).
+// `structurizecfg<skip-uniform-regions>` / -structurizecfg-skip-uniform-regions: makeUniformRegion with the
+// UniformityInfo of a target without branch divergence (every x86 / no-target function: nothing is divergent, the
+// analysis is not even computed), so only the sub-region `!structurizecfg.uniform` markers decide.
 //
 // Address order: every DenseMap / SmallPtrSet keyed by pointers is only used for lookups, or iterated where the
 // result does not depend on the order (insertConditions' predicate walk: the parent's entry makes the other
@@ -966,10 +967,19 @@ scz_run_region :: (s: *Scz) -> bool {
 }
 
 structurizecfg_run :: (f: Value_Id, node: *Pass_Node) -> Preserved {
-    skip := node.name == "structurizecfg<skip-uniform-regions>";
+    skip := false;
+    if node.name.count > "structurizecfg<>".count {
+        // parseStructurizeCFGPassOptions = parseSinglePassOption(Params, "skip-uniform-regions")
+        params := slice(node.name, 15, node.name.count - 16);
+        for p: split(params, ";",, allocator = temp) {
+            if p == "skip-uniform-regions" skip = true;
+            else fatal("invalid StructurizeCFG pass parameter '%'", p);
+        }
+    }
     if scz_force_skip_uniform_regions_given skip = scz_force_skip_uniform_regions;
-    if skip
-        fatal("structurizecfg: skip-uniform-regions (UniformityInfo) is not supported yet");
+    a := triple_parse(ir.triple).arch;
+    if skip && (a == .amdgpu || a == .r600 || a == .nvptx || a == .nvptx64 || a == .spirv || a == .spirv32 || a == .spirv64)
+        fatal("structurizecfg: skip-uniform-regions on a target with branch divergence (UniformityInfo) is not supported");
     dt := get_domtree(f);
     ri := ri_get(f);
     tti := tti_get(f);
@@ -988,6 +998,7 @@ structurizecfg_run :: (f: Value_Id, node: *Pass_Node) -> Preserved {
         s.affected_phis.allocator = temp; s.deleted_phis.allocator = temp; s.added_phis.allocator = temp;
         s.predicates.allocator = temp; s.loop_preds.allocator = temp; s.conditions.allocator = temp;
         s.loops.allocator = temp; s.loop_conds.allocator = temp; s.hoisted_values.allocator = temp;
+        if skip && scz_make_uniform_region(ri, r) { changed = true; continue; }   // may have added metadata
         changed |= scz_run_region(*s);
         if scz_trace {
             printer_begin_function(f);
@@ -1005,5 +1016,43 @@ structurizecfg_run :: (f: Value_Id, node: *Pass_Node) -> Preserved {
 }
 scz_force_skip_uniform_regions_given := false;   // -structurizecfg-skip-uniform-regions (getNumOccurrences)
 scz_force_skip_uniform_regions := false;
+scz_relaxed_uniform_regions := true;              // -structurizecfg-relaxed-uniform-regions
+
+// StructurizeCFG::makeUniformRegion with hasOnlyUniformBranches (UA.isDivergentTerminator is false everywhere)
+scz_make_uniform_region :: (ri: *Region_Info, r: Region_Id) -> bool {
+    if ri_is_top_level(ri, r) return false;
+    kind := md_kind_id("structurizecfg.uniform");
+    elems: [..] Rn_Id; elems.allocator = temp;
+    ri_elements(ri, r, *elems);
+    sub_regions_are_uniform := true;
+    conditional_direct_children := 0;
+    blocks: [..] Value_Id; blocks.allocator = temp;
+    for e: elems {
+        if !ri.nodes[e].sub {
+            t := block_terminator(rn_entry(ri, e));
+            if t == NONE || !is_cond_br(t) continue;
+            conditional_direct_children += 1;
+        } else {
+            ri_blocks(ri, ri.nodes[e].region, *blocks);
+            for bb: blocks {
+                t := block_terminator(bb);
+                if t == NONE || !is_cond_br(t) continue;
+                if get_metadata(t, kind) == NONE {
+                    if !scz_relaxed_uniform_regions return false;
+                    sub_regions_are_uniform = false;
+                    break;
+                }
+            }
+        }
+    }
+    if !(sub_regions_are_uniform || conditional_direct_children <= 1) return false;
+    md := md_tuple(.[], false);
+    for e: elems {
+        if ri.nodes[e].sub continue;
+        t := block_terminator(rn_entry(ri, e));
+        if t != NONE set_metadata(t, kind, md);
+    }
+    return true;
+}
 
 scz_trace := false;

@@ -558,7 +558,6 @@ PASS_TABLE :: Pass_Info.[
     .{"unify-loop-exits", .FUNCTION, .UNIFY_LOOP_EXITS, true, .DOMTREE},   // RequiredPassInfoMixin
     .{"fix-irreducible", .FUNCTION, .FIX_IRREDUCIBLE, false, .DOMTREE},
     .{"structurizecfg", .FUNCTION, .STRUCTURIZECFG, true, .DOMTREE},   // RequiredPassInfoMixin
-    .{"structurizecfg<skip-uniform-regions>", .FUNCTION, .STRUCTURIZECFG, true, .DOMTREE},
     .{"print<regions>", .FUNCTION, .PRINT_REGIONS, true, .DOMTREE},
     .{"scalarizer", .FUNCTION, .SCALARIZER, false, .DOMTREE},
     .{"lower-matrix-intrinsics", .FUNCTION, .LOWER_MATRIX_INTRINSICS, true, .DOMTREE},
@@ -799,7 +798,14 @@ lookup_pass :: (name: string) -> *Pass_Info {
     if begins_with(name, "speculative-execution<") && name[name.count - 1] == #char ">" return lookup_pass("speculative-execution");
     if name == "coro-split<reuse-storage>" || name == "coro-split<>" return lookup_pass("coro-split");
     if name == "cg-profile<in-lto-post-link>" || name == "cg-profile<>" return lookup_pass("cg-profile");
-    if name == "drop-type-tests<assume>" || name == "drop-type-tests<all>" return lookup_pass("drop-type-tests");
+    if begins_with(name, "drop-type-tests<") && name[name.count - 1] == #char ">" {
+        // parseDropTypeTestsPassOptions: "all" / "assume" (the kind only feeds an assertion in dropTypeTests)
+        if name.count > "drop-type-tests<>".count for p: split(slice(name, 16, name.count - 17), ";",, allocator = temp)
+            if p != "all" && p != "assume" fatal("invalid DropTypeTestsPass parameter '%'", p);
+        return lookup_pass("drop-type-tests");
+    }
+    if begins_with(name, "structurizecfg<") && name[name.count - 1] == #char ">" return lookup_pass("structurizecfg");   // params: structurizecfg_run
+    if begins_with(name, "win-eh-prepare<") && name[name.count - 1] == #char ">" return lookup_pass("win-eh-prepare");   // params: win_eh_prepare_run
     if begins_with(name, "drop-unnecessary-assumes<") && name[name.count - 1] == #char ">" return lookup_pass("drop-unnecessary-assumes");
     if begins_with(name, "ee-instrument<") && name[name.count - 1] == #char ">" return lookup_pass("ee-instrument");
     if begins_with(name, "asan<") && name[name.count - 1] == #char ">" return lookup_pass("asan");
@@ -1434,6 +1440,10 @@ parse_cl_opt :: (arg: string) -> bool {
     if gmf_parse_cl_opt(name, value, has_value) return true;   // pass_global_merge_func.jai
     if ilc_parse_cl_opt(name, value, has_value) return true;   // pass_interleaved_load_combine.jai
     if amxi_parse_cl_opt(name, value, has_value) return true;  // pass_x86_lower_amx_intrinsics.jai
+    if lvi_parse_cl_opt(name, value, has_value) return true;   // lazy_value_info.jai
+    if pil_parse_cl_opt(name, value, has_value) return true;   // cg_lowering_passes.jai (PreISelIntrinsicLowering)
+    if lsr_parse_cl_opt(name, value, has_value) return true;   // lsr_core.jai
+    if coro_annotation_elide_parse_cl_opt(name, value, has_value) return true;   // pass_coro_split.jai
     for cl_opts() {
         if it.name != name continue;
         if it.kind == .BOOL {
@@ -1798,7 +1808,7 @@ run_function_pass_inner :: (node: *Pass_Node, f: Value_Id) -> Preserved {
         case .REPLACE_WITH_VECLIB; return replace_with_veclib_run(f);
         case .EE_INSTRUMENT; return ee_instrument_run(f, node.name);
         case .TSAN; return tsan_run(f);
-        case .WIN_EH_PREPARE; return win_eh_prepare_run(f);
+        case .WIN_EH_PREPARE; return win_eh_prepare_run(f, node);
         case .OBJC_ARC; return objc_arc_run(f);
         case .OBJC_ARC_CONTRACT; return objc_arc_contract_run(f);
         case .OBJC_ARC_EXPAND; return objc_arc_expand_run(f);

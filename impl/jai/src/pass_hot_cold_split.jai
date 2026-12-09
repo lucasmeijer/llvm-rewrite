@@ -407,7 +407,12 @@ hcs_outline_cold_regions :: (f: Value_Id, has_profile_summary: bool, psi: *Psi) 
     t := tti_get(f);
     ac := cached_assumption_cache(f);
     cold_prob_thresh := bp_compl(bp_make(cast(u64) tti_predictable_branch_threshold(t), 100));
-    if hcs_cl.cold_prob_denom_given cold_prob_thresh = bp_make(1, cast(u64) hcs_cl.cold_prob_denom);
+    if hcs_cl.cold_prob_denom_given {
+        // BranchProbability(1, ColdBranchProbDenom): the int option converts to uint32_t (-1 is 0xFFFFFFFF)
+        d := cast(u64) cast,trunc(u32) hcs_cl.cold_prob_denom;
+        if d == 0 fatal("hotcoldsplit: -hotcoldsplit-cold-probability-denom=0 (BranchProbability with denominator 0; LLVM divides by zero)");
+        cold_prob_thresh = bp_make(1, d);
+    }
 
     outlined_function_id := 1;
     for < bb: po {

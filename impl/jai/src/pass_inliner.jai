@@ -50,6 +50,15 @@ inliner_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
             else if value == "ml" io_opts.mode = .ML;
             else fatal("invalid value '%' for option -inline-priority-mode", value);
         case "module-inliner-top-priority-threshold"; io_opts.top_priority_threshold = int_opt(name, value, has_value);
+        // ReplayInlinerSettings of the CGSCC inliner: read only with -cgscc-inline-replay=<file> (not ported, which
+        // stays an unsupported option), so the settings are validated and have no effect
+        case "cgscc-inline-replay-scope";
+            if value != "Function" && value != "Module" fatal("invalid value '%' for option -%", value, name);
+        case "cgscc-inline-replay-fallback";
+            if value != "Original" && value != "AlwaysInline" && value != "NeverInline" fatal("invalid value '%' for option -%", value, name);
+        case "cgscc-inline-replay-format";
+            if value != "Line" && value != "LineColumn" && value != "LineDiscriminator" && value != "LineColumnDiscriminator"
+                fatal("invalid value '%' for option -%", value, name);
         case; return inline_cost_parse_cl_opt(name, value, has_value);
     }
     return true;

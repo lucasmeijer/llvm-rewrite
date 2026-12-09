@@ -31,6 +31,7 @@ weh_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
 
 Weh :: struct {
     f: Value_Id;
+    demote_catchswitch_only: bool;   // DemoteCatchSwitchPHIOnly || -demote-catchswitch-only
     personality: Eh_Personality;
     // BlockColors: DenseMap<BasicBlock *, ColorVector> (lookups only)
     color_idx: Table(Value_Id, s64);
@@ -61,9 +62,18 @@ weh_funclet :: (w: *Weh, pad: Value_Id) -> s64 {
     return w.funclet_blocks.count - 1;
 }
 
-win_eh_prepare_run :: (f: Value_Id) -> Preserved {
+win_eh_prepare_run :: (f: Value_Id, node: *Pass_Node) -> Preserved {
+    // parseWinEHPrepareOptions = parseSinglePassOption(Params, "demote-catchswitch-only")
+    demote_catchswitch_only := false;
+    if node.name.count > "win-eh-prepare<>".count {
+        for p: split(slice(node.name, 15, node.name.count - 16), ";",, allocator = temp) {
+            if p == "demote-catchswitch-only" demote_catchswitch_only = true;
+            else fatal("invalid WinEHPreparePass pass parameter '%'", p);
+        }
+    }
     if !glob(f).has_personality return PRESERVE_ALL;
     w: Weh;
+    w.demote_catchswitch_only = demote_catchswitch_only || weh_cl.demote_catchswitch_only;
     w.f = f;
     w.color_idx.allocator = temp; w.colors.allocator = temp;
     w.funclet_keys.allocator = temp; w.funclet_idx.allocator = temp; w.funclet_blocks.allocator = temp;
@@ -95,7 +105,7 @@ weh_prepare_explicit_eh :: (w: *Weh) -> bool {
     changed := remove_unreachable_blocks(w.f, null);
     weh_color_funclets(w);
     changed |= weh_clone_common_blocks(w);
-    if !weh_cl.disable_demotion changed |= weh_demote_phis_on_funclets(w, weh_cl.demote_catchswitch_only);
+    if !weh_cl.disable_demotion changed |= weh_demote_phis_on_funclets(w, w.demote_catchswitch_only);
     if !weh_cl.disable_cleanups {
         changed |= weh_remove_implausible_instructions(w);
         changed |= weh_cleanup_prepared_funclets(w);

@@ -66,10 +66,11 @@ Slp_State :: struct {
 }
 slp: Slp_State;
 
+// (MaxVecRegSize/MinVecRegSize are unsigned: an int option of -1 is 0xFFFFFFFF)
 // BoUpSLP(...): MaxVecRegSize / MinVecRegSize (the cl::opts only when given on the command line)
 slp_init_reg_sizes :: (max_given: bool, min_given: bool) {
-    slp.max_vec_reg_size = ifx max_given then cast(u64) slp_cl.max_reg_size else tti_register_bit_width(slp.tti, RGK_FIXED_WIDTH_VECTOR);
-    slp.min_vec_reg_size = ifx min_given then cast(u64) slp_cl.min_reg_size else tti_min_vector_register_bit_width(slp.tti);
+    slp.max_vec_reg_size = ifx max_given then cast(u64) cast,trunc(u32) slp_cl.max_reg_size else tti_register_bit_width(slp.tti, RGK_FIXED_WIDTH_VECTOR);
+    slp.min_vec_reg_size = ifx min_given then cast(u64) cast,trunc(u32) slp_cl.min_reg_size else tti_min_vector_register_bit_width(slp.tti);
 }
 slp_get_min_vf :: (sz: u64) -> u64 { return max(cast(u64) 2, slp.min_vec_reg_size / sz); }
 

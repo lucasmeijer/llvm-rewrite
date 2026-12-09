@@ -328,9 +328,11 @@ gap_run_function :: (node: *Pass_Node, f: Value_Id) -> Preserved {
             write_string(tprint("UniformityInfo for function '%':\n  Uniformity analysis not computed (no branch divergence).\n", vname(f)), to_standard_error = true);
             return PRESERVE_ALL;
         case .LOOP_DATA_PREFETCH;
-            // LoopDataPrefetch::run: nothing unless both the prefetch distance and TTI::getCacheLineSize are set;
-            // the cache line size is 0 for x86 subtargets (MCSubtargetInfo default) and without a target, and
-            // -prefetch-distance is not accepted here
+            // LoopDataPrefetch::run: nothing unless both the prefetch distance (-prefetch-distance, else
+            // TTI::getPrefetchDistance: 0 for x86 subtargets) and TTI::getCacheLineSize (-cache-line-size, else 0)
+            // are nonzero; the prefetching itself is not ported
+            if ldp_cl.prefetch_distance != 0 && li_cl.cache_line_size != 0
+                fatal("loop-data-prefetch: prefetch insertion (-prefetch-distance with -cache-line-size) is not supported yet");
             return PRESERVE_ALL;
         case .COMPLEX_DEINTERLEAVING;
             // ComplexDeinterleaving::runOnFunction: X86TargetLowering::isComplexDeinterleavingSupported() is false
@@ -411,7 +413,51 @@ gap_abort :: () {
 // cl::opts of the registry-gap passes
 gap_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
     if registry_printers_parse_cl_opt(name, value, has_value) return true;
+    if ldp_parse_cl_opt(name, value, has_value) return true;
+    if liv_parse_cl_opt(name, value, has_value) return true;
     return false;
+}
+
+// The cl::opts of LoopIdiomVectorize.cpp: the pass needs scalable vectors (never on x86 or without a target), so
+// they are validated and change nothing
+liv_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
+    if name == {
+        case "disable-loop-idiom-vectorize-all"; #through;
+        case "disable-loop-idiom-vectorize-bytecmp"; #through;
+        case "disable-loop-idiom-vectorize-find-first-byte"; #through;
+        case "loop-idiom-vectorize-verify"; smisc_bool(name, value, has_value);
+        case "loop-idiom-vectorize-style";
+            if value != "masked" && value != "predicated" fatal("for the --% option: Cannot find option named '%'!", name, value);
+        case "loop-idiom-vectorize-bytecmp-vf";
+            v, ok := parse_c_uint(value);
+            if !has_value || !ok || v > 0xFFFF_FFFF fatal("for the --% option: '%' value invalid for uint argument!", name, value);
+        case; return false;
+    }
+    return true;
+}
+
+// The cl::opts of LoopDataPrefetch.cpp (only the prefetch distance decides anything before the pass is ported)
+ldp_cl: struct {
+    prefetch_distance: u64;        // -prefetch-distance (unset: TTI::getPrefetchDistance(), 0 on x86)
+    min_prefetch_stride: u64;      // -min-prefetch-stride
+    max_prefetch_iters_ahead: u64; // -max-prefetch-iters-ahead
+    prefetch_writes: bool;         // -loop-prefetch-writes
+}
+ldp_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
+    uint_opt :: (name: string, value: string, has_value: bool) -> u64 {
+        if !has_value fatal("option -% needs a value", name);
+        v, ok := parse_c_uint(value);
+        if !ok || v > 0xFFFF_FFFF fatal("for the --% option: '%' value invalid for uint argument!", name, value);
+        return cast(u64) v;
+    }
+    if name == {
+        case "prefetch-distance"; ldp_cl.prefetch_distance = uint_opt(name, value, has_value);
+        case "min-prefetch-stride"; ldp_cl.min_prefetch_stride = uint_opt(name, value, has_value);
+        case "max-prefetch-iters-ahead"; ldp_cl.max_prefetch_iters_ahead = uint_opt(name, value, has_value);
+        case "loop-prefetch-writes"; ldp_cl.prefetch_writes = smisc_bool(name, value, has_value);
+        case; return false;
+    }
+    return true;
 }
 
 // the X86PassRegistry.def passes are only registered when opt has an x86 TargetMachine

@@ -417,6 +417,60 @@ Exit_Info :: struct {
     exiting_blocks: [..] Value_Id;
 }
 
+// canParallelizeReductionWhenUnrolling
+can_parallelize_reduction_when_unrolling :: (phi: Value_Id, li: *Loop_Info, l: Loop_Id) -> (bool, Rdx_Desc) {
+    d: Rdx_Desc;
+    d.casts.allocator = temp;
+    if !rdx_is_reduction_phi(phi, li, l, *d, null, null, null, true) return false, d;
+    if d.phi_has_uses_outside_chain return false, d;
+    VALID :: Recur_Kind.[.ADD, .MUL, .OR, .AND, .XOR, .SMIN, .SMAX, .UMIN, .UMAX, .FADD, .FMUL, .FMIN, .FMAX, .FMINNUM,
+                         .FMAXNUM, .FMINIMUM, .FMAXIMUM, .FMINIMUMNUM, .FMAXIMUMNUM, .FMULADD];
+    valid := false;
+    for VALID if it == d.kind valid = true;
+    if !valid return false, d;
+    if d.exact_fp != NONE return false, d;
+    if d.intermediate_store != NONE return false, d;
+    latch := li_loop_latch(li, l);
+    if latch == NONE return false, d;
+    latch_inst := phi_incoming_value_for_block(phi, latch);
+    // constant operands (for calls only the arguments: the callee is a constant too)
+    n := ifx inst_op(latch_inst) == .CALL then call_num_args(latch_inst) else nops(latch_inst);
+    for k: 0..cast(s64) n - 1 if is_constant_kind(vkind(op(latch_inst, cast(u32) k))) return false, d;
+    contained := false;
+    for k: 0..cast(s64) nops(latch_inst) - 1 if op(latch_inst, cast(u32) k) == phi contained = true;
+    if !contained return false, d;
+    return true, d;
+}
+// createMinMaxOp (LoopUtils.cpp) with the builder's FastMathFlags
+unroll_create_min_max_op :: (b: *Irb, rk: Recur_Kind, l: Value_Id, r: Value_Id) -> Value_Id {
+    ty := vtype(l);
+    if type_kind(scalar_type(ty)) == .INT || rk == .FMINNUM || rk == .FMAXNUM || rk == .FMINIMUM || rk == .FMAXIMUM ||
+       rk == .FMINIMUMNUM || rk == .FMAXIMUMNUM {
+        name: string;
+        if rk == {
+            case .UMIN; name = "llvm.umin"; case .UMAX; name = "llvm.umax"; case .SMIN; name = "llvm.smin"; case .SMAX; name = "llvm.smax";
+            case .FMIN; #through; case .FMINNUM; name = "llvm.minnum";
+            case .FMAX; #through; case .FMAXNUM; name = "llvm.maxnum";
+            case .FMINIMUM; name = "llvm.minimum"; case .FMAXIMUM; name = "llvm.maximum";
+            case .FMINIMUMNUM; name = "llvm.minimumnum"; case .FMAXIMUMNUM; name = "llvm.maximumnum";
+        }
+        c := irb_intrinsic(b, name, .[ty], .[l, r]);
+        set_name(c, "rdx.minmax");
+        return c;
+    }
+    pred: u8 = 0;
+    if rk == {
+        case .FMIN; pred = FCMP_OLT; case .FMAX; pred = FCMP_OGT;
+        case; fatal("internal: unknown min/max recurrence kind");
+    }
+    c: Value_Id = NONE;
+    if irb_is_const(l) && irb_is_const(r) c = cf_compare(pred, l, r);
+    if c == NONE c = irb_insert(b, create_fcmp(pred, l, r), "rdx.minmax.cmp");
+    sel := irb_select(b, c, l, r, "rdx.minmax.select");
+    if is_inst(sel) && inst_op(sel) == .SELECT set_explicitly_unknown_branch_weights_if_profiled(sel, "loop-utils");
+    return sel;
+}
+
 unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_in: *Dom_Tree, ac: *Assumption_Cache, t: *Tti,
                 preserve_lcssa: bool, remainder_loop: *Loop_Id, aa: bool, ore := false) -> Loop_Unroll_Result {
     l := l_in;
@@ -522,14 +576,23 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
     orig_phi_node: [..] Value_Id; orig_phi_node.allocator = temp;
     for i: block_insts(header) { if !is_phi(i) break; array_add(*orig_phi_node, i); }
 
-    // Reductions: CanAddAdditionalAccumulators
+    // Reductions: CanAddAdditionalAccumulators (one reduction phi for now, like LLVM; unroll counts <= 4)
+    rdx_phi: Value_Id = NONE;
+    rdx_desc: Rdx_Desc;
     want_acc := ifx lu_cl.unroll_add_parallel_reductions.given then lu_cl.unroll_add_parallel_reductions.v != 0 else ulo.add_additional_accumulators;
     if want_acc && !completely_unroll && li_num_blocks(li, l) == 1 {
         hdr_info := -1;
         for exit_keys if it == header hdr_info = it_index;
-        if ulo.runtime || (hdr_info >= 0 && exit_infos[hdr_info].trip_count != 0 && exit_infos[hdr_info].breakout_trip == 0)
-            if ulo.count <= 4 fatal("loop-unroll: parallel reduction phis (-unroll-add-parallel-reductions) are not implemented yet");
+        if ulo.runtime || (hdr_info >= 0 && exit_infos[hdr_info].trip_count != 0 && exit_infos[hdr_info].breakout_trip == 0) {
+            if ulo.count <= 4 for phi: orig_phi_node {
+                ok, d := can_parallelize_reduction_when_unrolling(phi, li, l);
+                if !ok continue;
+                if rdx_phi != NONE continue;
+                rdx_phi = phi; rdx_desc = d;
+            }
+        }
     }
+    partial_reductions: [..] Value_Id; partial_reductions.allocator = temp;
 
     headers: [..] Value_Id; headers.allocator = temp;
     latches: [..] Value_Id; latches.allocator = temp;
@@ -575,6 +638,16 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
                 for orig_phi: orig_phi_node {
                     new_phi := vmap_get(*vm, orig_phi);
                     in_val := phi_incoming_value_for_block(new_phi, latch_block);
+                    if orig_phi == rdx_phi {
+                        // the cloned phis become parallel phis for partial reductions, combined after the loop
+                        if partial_reductions.count == 0 array_add(*partial_reductions, in_val);
+                        array_add(*partial_reductions, vmap_get(*vm, in_val));
+                        phi_set_incoming_value_for_block(new_phi, li_loop_preheader(li, l),
+                                                         lv_recurrence_identity(rdx_desc.kind, vtype(orig_phi), rdx_desc.fmf));
+                        replace_uses_of_with(new_phi, in_val, vmap_get(*vm, in_val));
+                        inst_move_before_dbg(new_phi, orig_phi);
+                        continue;
+                    }
                     if is_inst(in_val) && it_num > 1 && li_contains_inst(li, l, in_val) in_val = vmap_get(*last_value_map, in_val);
                     vmap_set(*vm, orig_phi, in_val);
                     erase_inst_with_metadata(new_phi);
@@ -627,6 +700,7 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
             rauw_with_metadata(pn, phi_incoming_value_for_block(pn, preheader));
             erase_inst_with_metadata(pn);
         } else if ulo.count > 1 {
+            if pn == rdx_phi continue;
             in_val := phi_remove_incoming_block(pn, latch_block, false);
             if is_inst(in_val) && li_contains_inst(li, l, in_val) in_val = vmap_get(*last_value_map, in_val);
             phi_add_incoming(pn, in_val, latches[latches.count - 1]);
@@ -753,6 +827,34 @@ unroll_loop :: (li: *Loop_Info, l_in: Loop_Id, ulo_in: Unroll_Loop_Options, dt_i
     }
 
     if prob_update_required fix_prob_contradiction(li, l, ulo, original_loop_prob, completely_unroll, iter_counts, cond_latches, cond_latch_nexts, ore);
+
+    // partial reductions: the final result is computed in the exit block and replaces the exit phis' uses
+    if partial_reductions.count {
+        exit_block := li_exit_block(li, l);
+        assert(exit_block != NONE, "Can only introduce parallel reduction phis with single exit block");
+        final_rdx := partial_reductions[partial_reductions.count - 1];
+        rdx_result: Value_Id = NONE;
+        exit_phis: [..] Value_Id; exit_phis.allocator = temp;
+        for i: block_insts(exit_block) { if !is_phi(i) break; array_add(*exit_phis, i); }
+        for phi: exit_phis {
+            if phi_incoming_value_for_block(phi, li_loop_latch(li, l)) != final_rdx continue;
+            if rdx_result == NONE {
+                rdx_result = partial_reductions[0];
+                b: Irb;
+                irb_set_at(*b, exit_block, block_first_non_phi(exit_block), true);
+                b.fmf = rdx_desc.fmf;
+                rk := rdx_desc.kind;
+                for k: 1..partial_reductions.count - 1 {
+                    part := partial_reductions[k];
+                    if rk_is_min_max(rk) rdx_result = unroll_create_min_max_op(*b, rk, rdx_result, part);
+                    else rdx_result = irb_binop(*b, rk_opcode(rk), part, rdx_result, "bin.rdx");
+                }
+                need_to_fix_lcssa = true;
+                for partial_reductions drop_poison_generating_flags(it);
+            }
+            replace_all_uses_with(phi, rdx_result);
+        }
+    }
 
     if use_lazy lazy_dtu_flush(*lazy);
 

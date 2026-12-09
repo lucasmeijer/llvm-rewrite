@@ -537,6 +537,13 @@ a Table, a `Block_Set` or null for its def / live-in sets, and keeps its visited
   `x86_lowering_init` from the generated constructor actions.
 - Types are mapped with `x86_value_type` to `Evt` (simple `MVT` code or an extended (elt, n, scalable) triple);
   `bt_type_legalization_cost` walks `xl_type_conversion` exactly like getTypeLegalizationCost.
+- **Costs are `Cost`** (tti.jai), LLVM's fixed-point InstructionCost: `struct { value: s64; invalid: bool; }` with
+  `value` = 4 x the cost, and operator overloads with LLVM's exact arithmetic (saturation, `*` and `/` rescaling,
+  `/ s64` on the raw value, an `s64` operand converted like `InstructionCost(CostType)` = `C(n)`, lexicographic
+  `(state, value)` comparisons, `max`/`min` overloads). Never read `.value` outside tti.jai; `cost_value` is
+  getValue(), `cost_to_string` is print (also the print hook for `%`). Where LLVM stores `getValue()` in an integer
+  the port does too, so a cost LLVM computes as fractional is fractional here and nowhere else. TCC_* are plain
+  ints (an enum in LLVM). The LV spelling `Lc` / `lc_*` and LoopCacheAnalysis use the same type.
 - Cost tables are `[] XCost_Entry { isd, dst, src, c: [4] s32 }` (one column per cost kind, -1 = no cost for
   that kind; CostTblEntry tables keep their single cost in `c[0]`), looked up first-match like CostTableLookup.
 - Demanded-element sets are `[] bool`; shuffle masks `[] s32` with -1 for poison.
@@ -606,9 +613,8 @@ in flat tables of one `Vp_Plan` struct; every entity is a u32 row index:
   so the behaviour of a recipe kind can be read in one place; VPInstruction::generate is `vpi_generate`, a switch on the
   opcode; VPRecipeBase::computeCost is `vp_compute_cost` (vplan_cost.jai), VPRecipeBase::cost (the skip set and
   -force-target-instruction-cost) is `vp_recipe_cost`.
-- **Costs** (LoopVectorizationCostModel and VPCostContext) are computed in LLVM 23's fixed-point InstructionCost domain:
-  `Lc` = 4 * the cost (lv_cost.jai), so divisions by block-frequency divisors keep their fractions. TTI answers stay
-  plain integers and are converted at the call (`lt_*` wrappers). `Vp_Cost_Ctx` is VPCostContext (the skip set is an
+- **Costs** (LoopVectorizationCostModel and VPCostContext) are tti.jai's `Cost` (fixed-point InstructionCost);
+  `Lc` / `lcv` / `lc_*` (lv_cost.jai) are its LV spellings. `Vp_Cost_Ctx` is VPCostContext (the skip set is an
   Iset; NumPredStores is -1 until computed).
 - **Interleave groups** are referred to by index into the loop's `Iai` (`vr(r).ig`); the `Iai` of the loop being
   vectorized is the global `lv_cur_iai`, like `vpl` for the plan.

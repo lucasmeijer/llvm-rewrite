@@ -10,6 +10,16 @@
 // ---------------------------------------------------------------- PreISelIntrinsicLowering
 
 pil_cl: struct { mem_intrinsic_expand_size: s64 = -1; mem_intrinsic_expand_size_given: bool; }
+// -mem-intrinsic-expand-size (cl::opt<int64_t>): read by shouldExpandMemIntrinsicWithSize, whose expansion the
+// libcall check then skips on x86-64 (see pre_isel_intrinsic_lowering_run), so it changes nothing here
+pil_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
+    if name == "mem-intrinsic-expand-size" {
+        pil_cl.mem_intrinsic_expand_size = smisc_int(name, value, has_value);
+        pil_cl.mem_intrinsic_expand_size_given = true;
+        return true;
+    }
+    return false;
+}
 
 // forEachCall(Intrin, Callback): walk the uses of an intrinsic declaration, revisiting from the last kept use
 pil_for_each_call :: (fn_v: Value_Id, callback: (ci: Value_Id) -> bool) -> bool {

@@ -7,7 +7,7 @@ extras_b_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool 
         case "structurizecfg-skip-uniform-regions";
             scz_force_skip_uniform_regions_given = true;
             scz_force_skip_uniform_regions = smisc_bool(name, value, has_value);
-        case "structurizecfg-relaxed-uniform-regions"; smisc_bool(name, value, has_value);   // read only with skip-uniform-regions
+        case "structurizecfg-relaxed-uniform-regions"; scz_relaxed_uniform_regions = smisc_bool(name, value, has_value);
         case "print-region-style";
             if value == {
                 case "none"; ri_print_style = 0;

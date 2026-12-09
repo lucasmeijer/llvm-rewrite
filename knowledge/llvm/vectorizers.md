@@ -3,6 +3,28 @@
 Facts about LLVM 23.1.5's vector passes that an implementation needs to match `opt` exactly. Verified against the
 source (`llvm/lib/Transforms/Vectorize/*.cpp`) and the imported tests unless stated otherwise.
 
+## InstructionCost (every TTI-driven pass)
+
+Verified from `include/llvm/Support/InstructionCost.h` and `lib/Support/InstructionCost.cpp` (23.1.5), and by jai's
+port (`impl/jai/src/tti.jai` `Cost`): print<cost-model> with every `-cost-kind` and the loop-vectorize, slp-vectorizer,
+simplifycfg and loop-unroll sweeps with test flags are identical.
+- The stored `Value` is 4 x the cost (`CostGranularity = 4`), int64, every operator saturates at INT64_MIN/MAX.
+  `InstructionCost(int)` multiplies by 4; `a * b` is `a.V * b.V / 4` (C truncation); `a / b` (two costs, and also
+  `cost / unsigned`, which converts the integer first) is `a.V * 4 / b.V`; the member `/= CostType` divides `V`
+  directly. So `Cost / 2` keeps the half (prints `8.5`), and so does `Cost * 3 / 4`.
+- Fractions come only from divisions: in 23.1.5 X86's AVX512 interleaved load (`NumOfMoves = NumOfResults *
+  NumOfShufflesPerResult / 2`), LoopVectorize's block-frequency divisors and `Cost / NumMembers` of interleave
+  groups, VPlan's predicated-recipe divisors, VectorCombine's `ShuffleCost * NumUniqueGroups / NumGroups`, the IR
+  outliner's `RegionBenefit / NumRegions`, DFAJumpThreading's `NumInsts / CondBranches`, SelectOptimize's
+  divideNearest and LoopCacheAnalysis. Integer `unsigned` table entries (`CostTblEntry::Cost`) stay integers until
+  converted (`divideCeil(NumMembers * Entry->Cost, Factor)` is unsigned).
+- `getValue()` truncates toward zero (callers that store an `unsigned`: CodeMetrics users, getNumberOfParts,
+  ConstantHoisting's `addUser`, FunctionSpecialization's `getCostValue`, SelectOptimize's `Scaled64::get`).
+- Comparisons are lexicographic on `(State, Value)`: an invalid cost is greater than every valid one, and two
+  invalid costs compare by their values (arithmetic keeps updating the value of an invalid cost).
+- `map(F)` passes the raw value: PartialInlining's `OverallFunctionCost.map(Cost * MinRegionSizeRatio)` gives a
+  threshold of 4 x ratio x the printed cost (float arithmetic, truncated, then converted again).
+
 ## VectorCombine
 
 - **It runs without a target too.** `run()` bails only when `TTI.getNumberOfRegisters(getRegisterClassForType(true))`
