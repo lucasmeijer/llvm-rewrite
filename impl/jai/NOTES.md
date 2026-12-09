@@ -2572,9 +2572,19 @@ identical each. The loud failures are unsupported options or constructs (operand
   file with LLVM's opt (or dumps a pipeline right after its pgo-instr-gen: `--pipeline '-O2
   -pgo-kind=pgo-instr-gen-pipeline'`) and writes one text profile with random counters and value profiles for all
   ~65000 functions; merge it with llvm-profdata and sweep with `--extra=-pgo-test-profile-file=...` (records are found
-  by PGO name + CFG hash, so one profile serves the whole corpus). Results (jai_pgo_use): `pgo-instr-use` 11927/11927
-  identical; `-O2 -pgo-kind=pgo-instr-use-pipeline` 28 differs, all outside the pass (SLP's unknown-profile pass
-  name "SLP", GlobalOpt's removePreallocated keeping `!prof`; both fixed).
+  by PGO name + CFG hash, so one profile serves the whole corpus; `--cs` + a CS gen pipeline for CS records; names
+  starting with `$` are skipped: such a line is a bitmap line in the text format). Results (jai_pgo_use, 0 differs
+  everywhere after the fixes below): `pgo-instr-use` 11927 identical, also `--with-test-flags` (15073 compared) and
+  with an `:entry_first` profile; `-O2 -pgo-kind=pgo-instr-use-pipeline` 12001 identical (2 loud, other passes),
+  plus `-cspgo-kind=cspgo-instr-use-pipeline` 12001, thinlto-pre-link<O2> 12003, lto-pre-link<O2> 12001,
+  default<O0> 11995 (with the raw-IR profile); tests/perf/compile 4/4 for the pass and the O2 pipeline. Bugs found
+  outside the pass and fixed: SLP's unknown-profile selects are tagged "SLP" (DEBUG_TYPE); GlobalOpt's
+  removePreallocated and InlineFunction's funclet / deopt bundle rewrites recreate calls with CallBase::Create,
+  which keeps only the debug location (they kept `!prof`); DeprecatedFuncName is taken before comdat renaming.
+- MemProf: impl/jai/tools/memprof_use_fuzz.py makes random YAML MemProf profiles from the inline chains of real
+  debug-info modules (malloc renamed to _Znwm), merges them with llvm-profdata and compares memprof-use (8 flag sets,
+  incl. -O2 / thinlto-pre-link with -memory-profile-file; stdout IR and stderr) with LLVM: tests/e2e/O0-g 2514,
+  pipeline-g after LLVM -O2 2400, corpus files with operator new 336, all identical.
 - Trap (Jai compiler): `for * l: calls` over a *local* `Table` value made the compiler hang (no error, no CPU); take
   a pointer first (`cp := *calls; for * l: cp.*`).
 - vtable value profiling (-enable-vtable-value-profiling: VTableProfilingPlugin, __profvt_ data, __llvm_prf_vnm) and

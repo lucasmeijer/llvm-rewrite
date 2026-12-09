@@ -867,13 +867,20 @@ propagate_operand_bundles :: (bb: Value_Id, eh_pad: Value_Id) {
         cf := strip_pointer_casts(call_callee(i));
         if vkind(cf) == .FUNCTION && glob(cf).intrinsic && call_does_not_throw(i) && !begins_with(vname(cf), "llvm.objc.") continue;
         ni := call_add_bundle(i, "funclet", .[eh_pad]);
+        drop_non_debug_metadata_of_recreated_call(ni);   // CallBase::Create(I, OpBundles) keeps only the debug location
         insert_at_position(ni, inst_block(i), i, false);   // CallBase::Create(.., I->getIterator()) adopts the records
         take_name(ni, i);
         rauw_with_metadata(i, ni);
         erase_inst_with_metadata(i);
     }
 }
-// CallBase::Create(CB, Bundles + {tag, inputs}) (unlinked)
+// Call/InvokeInst::Create(CB, Bundles) copies the debug location but no other metadata
+drop_non_debug_metadata_of_recreated_call :: (c: Value_Id) {
+    mds: [..] Kind_Md; mds.allocator = temp;
+    get_all_metadata(c, *mds);
+    for mds if it.kind != 0 set_metadata(c, it.kind, NONE);
+}
+// CallBase::Create(CB, Bundles + {tag, inputs}) (unlinked; with all of CB's metadata: callers drop what LLVM does not copy)
 call_add_bundle :: (c: Value_Id, tag: string, inputs: [] Value_Id) -> Value_Id {
     n := nops(c);
     o := inst_op(c);
@@ -1810,6 +1817,7 @@ inline_function_impl :: (cb: Value_Id, ifi: *Inline_Function_Info, merge_attribu
                 ics := vmap_lookup(*info.bundle_calls, orig);
                 if ics == NONE || vkind(ics) != .INST || !is_call_base(ics) continue;
                 ni := call_with_merged_deopt(ics, cb, pbs, pbe);
+                drop_non_debug_metadata_of_recreated_call(ni);   // CallBase::Create(ICS, OpDefs): only the debug location
                 insert_at_position(ni, inst_block(ics), ics, false);   // CallBase::Create(.., ICS->getIterator()) adopts the records
                 if vname(ics).count set_name(ni, vname(ics));   // CallBase::Create(ICS, OpDefs, ICS) takes ICS's name
                 rauw_with_metadata(ics, ni);

@@ -275,6 +275,7 @@ Func_Pgo :: struct {
     value_sites: [IPVK_LAST + 1] [..] Vp_Candidate;
     num_selects: u32;
     func_name: string;
+    deprecated_func_name: string;
     func_name_var: Value_Id = NONE;
     function_hash: u64;
     mst: Cfg_Mst;
@@ -375,6 +376,7 @@ fpi_init :: (fp: *Func_Pgo, f: Value_Id, members: *Table(s32, [..] Value_Id), cr
         if instrprof_cl.enable_vtable_value_profiling vp_collect(f, IPVK_VTABLE_TARGET, *fp.value_sites[IPVK_VTABLE_TARGET]);
     }
     fp.func_name = irpgo_object_name(f);
+    fp.deprecated_func_name = pgo_func_name_legacy(f);   // DeprecatedFuncName (before renameComdatFunction)
     fpi_compute_cfg_hash(fp);
     if members.count fpi_rename_comdat_function(fp, members);
     if create_global_var fp.func_name_var = create_pgo_func_name_var(glob(f).linkage, fp.func_name);

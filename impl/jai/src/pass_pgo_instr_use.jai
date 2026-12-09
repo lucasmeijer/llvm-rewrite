@@ -146,7 +146,7 @@ pgo_annotate_function_with_hash_mismatch :: (f: Value_Id) {
 
 // getRecord
 puf_get_record :: (u: *Pgo_Use_Func, r: *Ipr_Reader) -> bool {
-    rec, e, mismatched := ipr_get_instr_prof_record(r, u.fp.func_name, u.fp.function_hash, pgo_func_name_legacy(u.f));
+    rec, e, mismatched := ipr_get_instr_prof_record(r, u.fp.func_name, u.fp.function_hash, u.fp.deprecated_func_name);
     if e != .SUCCESS {
         puf_handle_error(u, e, mismatched);
         return false;
@@ -584,19 +584,20 @@ pgo_verify_func_bfi :: (u: *Pgo_Use_Func, hot_threshold: u64, cold_threshold: u6
             if diff <= count / 100 * pgo_use_cl.verify_bfi_ratio continue;
         }
         mismatch += 1;
-        r := rem_at_loc(.ANALYSIS, "pgo-instrumentation", "bfi-verify", fn_subprogram(f), bb);
+        r := rem_at_fn(.ANALYSIS, "pgo-instrumentation", "bfi-verify", f);   // DiagnosticLocation(F.getSubprogram())
+        r.region = bb;
         rem_add(*r, "BB ");
         rem_nv(*r, "Block", vname(bb));
         rem_add(*r, " Count=");
         rem_nv(*r, "Count", tprint("%", count));
         rem_add(*r, " BFI_Count=");
         rem_nv(*r, "Count", tprint("%", bfi_count));
-        if msg.count rem_add(*r, tprint(" (%)", msg));
+        if msg.count { rem_add(*r, " ("); rem_add(*r, msg); rem_add(*r, ")"); }
         rem_fix_hotness_fresh(*r, f);
         rem_emit(*r);
     }
     if mismatch {
-        r := rem_at_loc(.ANALYSIS, "pgo-instrumentation", "bfi-verify", fn_subprogram(f), fn_entry(f));
+        r := rem_at_fn(.ANALYSIS, "pgo-instrumentation", "bfi-verify", f);
         rem_add(*r, "In Func ");
         rem_nv(*r, "Function", vname(f));
         rem_add(*r, ": Num_of_BB=");

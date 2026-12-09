@@ -549,7 +549,7 @@ REMARK_YAML_PASSES :: string.["gvn", "transform-warning", "loop-vectorize", "ins
     "inliner-wrapper", "inliner-wrapper-no-mandatory-first", "scc-oz-module-inliner", "module-inline", "licm", "lnicm",
     "loop-unroll", "loop-unroll-full", "loop-unroll-and-jam", "loop-deletion", "argpromotion", "deadargelim", "tailcallelim",
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
-    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "pgo-icall-prom", "pgo-memop-opt",
+    "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "pgo-icall-prom", "pgo-memop-opt", "pgo-instr-use",
     "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check", "hardware-loops", "stack-protector",
     "partial-inliner", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token", "select-optimize",
     "objc-arc", "lower-matrix-intrinsics", "hwasan", "memprof-context-disambiguation", "ctx-instr-lower", "iroutliner",
@@ -564,7 +564,7 @@ REMARK_YAML_NAMES :: string.["gvn", "transform-warning", "loop-vectorize", "vpla
     "prelink-early-inline", "postlink-cgscc-inline", "postlink-early-inline", "licm", "loop-unroll", "TTI", "loop-unroll-and-jam", "loop-delete", "argpromotion", "deadargelim", "tailcallelim",
     "jump-table-to-switch", "constraint-elimination", "chr", "loop-distribute", "loop-idiom", "loop-interchange", "slp-vectorizer",
     "dfa-jump-threading", "coro-split", "coro-elide", "coro-annotation-elide", "sample-profile", "sample-profile-impl", "sample-profile-inline", "main-sample-profile-inline", "prelink-sample-profile-inline", "postlink-sample-profile-inline",
-    "pgo-icall-prom", "pgo-memop-opt", "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check",
+    "pgo-icall-prom", "pgo-memop-opt", "pgo-instrumentation", "wholeprogramdevirt", "loop-fusion", "loop-flatten", "loop-versioning-licm", "lower-allow-check",
     "hardware-loops", "stack-protector", "partial-inlining", "hotcoldsplit", "atomic-expand", "loop-data-prefetch", "alloc-token", "select-optimize",
     "objc-arc-opts", "lower-matrix-intrinsics", "hwasan", "memprof-context-disambiguation", "ctx-instr-lower", "iroutliner", "attributor", "openmp-opt", "annotation-remarks"];
 

@@ -11,7 +11,8 @@ with LLVM's llvm-profdata (scripts/ensure-llvm-profdata.sh) into the indexed pro
   $(scripts/ensure-llvm-profdata.sh) merge /tmp/x/corpus.proftext -o /tmp/x/corpus.profdata
   ./harness/run sweep --impl jai --passes pgo-instr-use --extra=-pgo-test-profile-file=/tmp/x/corpus.profdata
 
-Options: --gen '<passes>', --gen-flags '<flags>' (e.g. -pgo-instrument-entry, then add --entry-first), --pipeline
+Options: --cs (with --pipeline '... -cspgo-kind=cspgo-instr-gen-pipeline -cs-profilegen-file=x': the CS records,
+merged with the non-CS profile by llvm-profdata merge a.proftext b.proftext), --gen '<passes>', --gen-flags '<flags>' (e.g. -pgo-instrument-entry, then add --entry-first), --pipeline
 '<opt args>' (e.g. '-O2 -pgo-kind=pgo-instr-gen-pipeline': the IR after the pipeline's own pgo-instr-gen, so the
 hashes match what the -pgo-instr-use-pipeline's pgo-instr-use sees after the pre-inliner), -j N.
 """
@@ -39,6 +40,14 @@ def unescape(s: str) -> str:
 
 
 def one(path, gen, gen_flags, pipeline):
+    try:
+        return one_inner(path, gen, gen_flags, pipeline)
+    except subprocess.TimeoutExpired:
+        print(f"timeout: {path}", file=sys.stderr)
+        return []
+
+
+def one_inner(path, gen, gen_flags, pipeline):
     if pipeline:
         # a whole pipeline (`-O2 -pgo-kind=pgo-instr-gen-pipeline`): the IR right after its PGOInstrumentationGen
         # (which -print-after knows by the class's last registered name, ctx-instr-gen)
@@ -64,7 +73,8 @@ def one(path, gen, gen_flags, pipeline):
         if var in names and (names[var], h) in funcs:
             vp = funcs[(names[var], h)]["vp"]
             vp[kind] = max(vp.get(kind, 0), idx + 1)
-    targets = sorted({m.group(1).strip('"') for m in FUNC.finditer(text)}) or ["main"]
+    targets = sorted({m.group(1).strip('"') for m in FUNC.finditer(text)} - {""}) or ["main"]
+    targets = [t for t in targets if not t.startswith("$")] or ["main"]
     return [(name, h, d["n"], d["vp"], targets) for (name, h), d in funcs.items()]
 
 
@@ -76,16 +86,18 @@ def main():
     ap.add_argument("--gen-flags", default="")
     ap.add_argument("--pipeline", default="", help="opt arguments of an instrumenting pipeline, e.g. '-O2 -pgo-kind=pgo-instr-gen-pipeline'")
     ap.add_argument("--entry-first", action="store_true")
+    ap.add_argument("--cs", action="store_true", help="a context-sensitive profile (:csir; the records' hashes carry the CS bit)")
     ap.add_argument("-j", type=int, default=6)
     a = ap.parse_args()
     with ThreadPoolExecutor(a.j) as ex:
         results = list(ex.map(lambda f: one(f, a.gen, a.gen_flags, a.pipeline), a.files))
     seen = set()
-    out = [":ir"] + ([":entry_first"] if a.entry_first else [])
+    out = [":csir" if a.cs else ":ir"] + ([":entry_first"] if a.entry_first else [])
     nfun = 0
     for recs in results:
         for name, h, n, vp, targets in recs:
-            if (name, h) in seen or "\n" in name or not name:
+            # a line starting with '$' is a bitmap line in the text format: skip such (Swift) names
+            if (name, h) in seen or "\n" in name or not name or name.startswith("$"):
                 continue
             seen.add((name, h))
             R = random.Random(zlib.crc32(f"{name}/{h}".encode()))
