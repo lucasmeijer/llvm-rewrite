@@ -51,7 +51,11 @@ drop_type_tests_run :: () -> Preserved {
     return PRESERVE_NONE;
 }
 
+// -expand-variadics-override (ExpandVariadicsModeOption): replaces the pass's mode; only Disable matters before the
+// VariadicABIInfo check (x86 has none, so the pass changes nothing there)
+expand_variadics_override := "unspecified";
 expand_variadics_run :: () -> Preserved {
+    if expand_variadics_override == "disable" return PRESERVE_ALL;
     a := triple_parse(ir.triple).arch;
     if a == .amdgpu || a == .r600 || a == .wasm32 || a == .nvptx || a == .nvptx64 || a == .spirv || a == .spirv32 || a == .spirv64
         fatal("expand-variadics: targets with a VariadicABIInfo are not supported");
@@ -187,6 +191,12 @@ pgo_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
             case "cspgo-instr-use-pipeline"; pgo_opts.cs_kind_flag = .CS_INSTR_USE;
             case; fatal("invalid value '%' for option -cspgo-kind", value);
         }
+        return true;
+    }
+    if name == "expand-variadics-override" {
+        if value != "unspecified" && value != "disable" && value != "optimize" && value != "lowering"
+            fatal("for the --expand-variadics-override option: Cannot find option named '%'!", value);
+        expand_variadics_override = copy_string(value);
         return true;
     }
     if name == "cs-profilegen-file" { pgo_opts.cs_profilegen_file = copy_string(prof_str(name, value, has_value)); return true; }

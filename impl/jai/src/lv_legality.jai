@@ -861,7 +861,8 @@ lvl_can_vectorize :: (v: *Lvl, use_vplan_native_path: bool) -> bool {
     result := true;
     if !lvl_can_vectorize_loop_nest_cfg(v, v.l) { if !extra return false; result = false; }
     if !li_is_innermost(v.li, v.l) {
-        assert(use_vplan_native_path, "VPlan-native path is not enabled.");
+        // an assertion in LLVM (release builds go on): -vplan-build-outerloop-stress-test without -enable-vplan-native-path
+        if !use_vplan_native_path fatal("loop-vectorize: an outer loop without the VPlan-native path (-vplan-build-outerloop-stress-test without -enable-vplan-native-path) is not supported");
         if !lvl_can_vectorize_outer_loop(v) {
             lv_report_failure("Unsupported outer loop", "UnsupportedOuterLoop", v.li, v.l);
             return false;
