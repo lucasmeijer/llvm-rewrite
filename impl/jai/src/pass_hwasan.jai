@@ -323,7 +323,10 @@ hwasan_ignore_access :: (h: *Hwasan, i: Value_Id, ptr: Value_Id) -> bool {
 hwasan_remark :: (kind: Remark_Kind, name: string, i: Value_Id, f: Value_Id = NONE, msg := "") {
     if !remarks_kind_enabled(kind, "hwasan") return;
     r := ifx f != NONE then rem_at_fn(kind, "hwasan", name, f) else rem_at_inst(kind, "hwasan", name, i);
-    rem_add(*r, msg);
+    if msg.count {   // "Skipped: F=" / "Sanitized: F=" << NV("Function", &F)
+        rem_add(*r, msg);
+        rem_nv_value(*r, "Function", f);
+    }
     rem_emit(*r);
 }
 // ignoreAccessWithoutRemark
@@ -910,8 +913,8 @@ hwasan_should_skip :: (h: *Hwasan, f: Value_Id) -> bool {
     if hwasan_cl.has_random_keep_rate fatal("hwasan: -hwasan-random-rate (Module::createRNG) is not supported");
     skip := hwasan_should_skip_hot(h, f);
     // emitRemark(F, ORE, Skip)
-    if skip hwasan_remark(.PASSED, "Skip", NONE, f, tprint("Skipped: F=%", rem_value_name(f)));
-    else hwasan_remark(.MISSED, "Sanitize", NONE, f, tprint("Sanitized: F=%", rem_value_name(f)));
+    if skip hwasan_remark(.PASSED, "Skip", NONE, f, "Skipped: F=");
+    else hwasan_remark(.MISSED, "Sanitize", NONE, f, "Sanitized: F=");
     return skip;
 }
 hwasan_should_skip_hot :: (h: *Hwasan, f: Value_Id) -> bool {

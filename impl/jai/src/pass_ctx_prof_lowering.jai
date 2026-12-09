@@ -109,7 +109,7 @@ md_const_int_op_value :: (m: Md_Id, k: u32) -> Value_Id {
 ctx_remark :: (kind: Remark_Kind, name: string, f: Value_Id, msg: string) {
     if !remarks_kind_enabled(kind, "ctx-instr-lower") return;
     r := rem_at_fn(kind, "ctx-instr-lower", name, f);
-    rem_add(*r, msg);
+    if msg.count rem_add(*r, msg);   // (Entrypoint / RegularFunction have no arguments)
     rem_emit(*r);
 }
 // CtxInstrumentationLowerer::lowerFunction

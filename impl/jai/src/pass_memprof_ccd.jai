@@ -1837,7 +1837,10 @@ ccd_update_allocation_call :: (c: Ccd_Call, at: u8) {
     mpi_add_memprof_attr(c.call, s);
     if remarks_passed_enabled("memprof-context-disambiguation") {
         r := rem_at_inst(.PASSED, "memprof-context-disambiguation", "MemprofAttribute", c.call);
-        rem_add(*r, tprint("% in clone % marked with memprof allocation attribute %", rem_value_nv(c.call), rem_value_name(inst_fn(c.call)), s));
+        rem_nv_value(*r, "AllocationCall", c.call);
+        rem_add(*r, " in clone ");
+        rem_nv_value(*r, "Caller", inst_fn(c.call));
+        rem_add_parts(*r, .[S(" marked with memprof allocation attribute "), NV("Attribute", s)]);
         rem_emit(*r);
     }
 }
@@ -1856,7 +1859,11 @@ ccd_update_call :: (c: Ccd_Call, callee: Ccd_Func_Info) {
     if callee.clone_no > 0 call_set_called_function(c.call, callee.func);
     if remarks_passed_enabled("memprof-context-disambiguation") {
         r := rem_at_inst(.PASSED, "memprof-context-disambiguation", "MemprofCall", c.call);
-        rem_add(*r, tprint("% in clone % assigned to call function clone %", rem_value_nv(c.call), rem_value_name(inst_fn(c.call)), rem_value_name(callee.func)));
+        rem_nv_value(*r, "Call", c.call);
+        rem_add(*r, " in clone ");
+        rem_nv_value(*r, "Caller", inst_fn(c.call));
+        rem_add(*r, " assigned to call function clone ");
+        rem_nv_value(*r, "Callee", callee.func);
         rem_emit(*r);
     }
 }
@@ -1876,7 +1883,8 @@ ccd_clone_function_for_callsite :: (f: Ccd_Func_Info, calls: [] Ccd_Call, clone_
     }
     if remarks_passed_enabled("memprof-context-disambiguation") {
         r := rem_at_fn(.PASSED, "memprof-context-disambiguation", "MemprofClone", f.func);
-        rem_add(*r, tprint("created clone %", rem_value_name(nf)));
+        rem_add(*r, "created clone ");
+        rem_nv_value(*r, "NewFunction", nf);
         rem_emit(*r);
     }
     return .{nf, clone_no}, cm;
