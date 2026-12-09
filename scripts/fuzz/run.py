@@ -15,6 +15,14 @@ Inputs (--gen, a comma list; each input takes the next seed):
   c2, lto2  the same with gen_c.py --rich (builtins, rotates, min/max/abs, saturation, floating point, struct copies)
   c3, lto3  the same with gen_c.py --kernels (--rich plus array kernels: reductions, element-wise and conditional
           updates, fills/copies, reverse, strided and early-exit loops, runtime trip counts)
+  popt    (cl_opts.py) llvm-stress input like `stress`, each of --singles comparisons one random pass the Jai opt
+          supports with random textual parameters, random values for 0-4 of its cl::opts (from the pass's LLVM
+          sources) and, on x86 inputs of target-dependent passes, a random -mcpu/-mattr.
+  corpus  (cl_opts.py) a random `::opt` test the implementation passes (its passing.txt), one of its @opt lines,
+          plus random cl::opts of the passes it names (and -mcpu/-mattr): the corpus under changed thresholds.
+  cvec    gen_vec.py (vector/floating point loops: reductions, SIMD-style element-wise kernels, fast-math
+          flags varied on clang's command line), compiled like `c`; compared under -O2, -O3 and 3 random singles
+          from the vectorizer neighbourhood with random cl::opts and -mcpu/-mattr.
   lto     two translation units from gen_c.py --lto: each compared under lto-pre-link<O2> (LLVM's output kept), the
           two LLVM outputs llvm-link'ed, then `internalize,lto<O2>` -internalize-public-api-list=main compared.
 
@@ -46,6 +54,9 @@ from lrh import proc  # noqa: E402
 LLVM = Path("/opt/llvm-23.1.5/bin")
 STRESS = Path("/persistent/llvm-rewrite/llvm-23.1.5-assert/bin/llvm-stress")
 GEN_C = Path(__file__).resolve().parent / "gen_c.py"
+GEN_VEC = Path(__file__).resolve().parent / "gen_vec.py"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cl_opts  # noqa: E402
 CFLAGS = ["-w"]
 C_CONFIGS = {
     "pipeline": ["-O2", "-Xclang", "-disable-llvm-passes"],
@@ -246,6 +257,163 @@ class Fuzzer:
             return d
         args = "-passes='internalize,lto<O2>' -internalize-public-api-list=main"
         self.record(d, n, "lto" + variant, args, compare(self.opt, d, args, self.a.timeout))
+        return d
+
+    def supported(self):
+        """The passes of PassRegistry.def our opt accepts on a trivial module (cached in OUT/supported.txt)."""
+        with self.lock:
+            if getattr(self, "_supported", None) is not None:
+                return self._supported
+            f = self.out / "supported.txt"
+            if not f.exists():
+                t = cl_opts.table()
+                ok = []
+                with proc.Workdir() as wd:
+                    (wd / "input.ll").write_text("define i32 @f(i32 %x) {\n  ret i32 %x\n}\n")
+                    for name, p in sorted(t.items()):
+                        if p.kind not in ("module", "function", "loop", "cgscc") or cl_opts.SKIP.search(name):
+                            continue
+                        if re.search(r"^(trigger-|invalidate|require|no-op|instrprof|.*san|.*-instr-|pgo|memprof|"
+                                     r"ctx-|sample-|function-import|extract-blocks|module-inline|"
+                                     r"default|thinlto|lto|fatlto|.*-pre-link)", name):
+                            continue
+                        w = {"loop": f"loop({name})", "cgscc": f"cgscc({name})"}.get(p.kind, name)
+                        r = proc.run_limited([self.opt, f"-passes={w}", "-S", "input.ll", "-o", "-"], cwd=wd,
+                                             cpu_limit=20)
+                        if r.ok:
+                            ok.append(name)
+                f.write_text("\n".join(ok) + "\n")
+            self._supported = f.read_text().split()
+            return self._supported
+
+    def pass_args(self, rnd: random.Random, name: str, x86: bool, extra_passes=()):
+        t = cl_opts.table()
+        p = t[name]
+        text = cl_opts.random_params(rnd, p)
+        if p.kind == "loop":
+            text = f"loop-mssa({text})" if name in ("licm", "lnicm", "loop-sink") or rnd.random() < 0.3 else \
+                f"loop({text})"
+        elif p.kind == "cgscc":
+            text = f"cgscc({text})"
+        argv = cl_opts.random_opts(rnd, [name, *extra_passes])
+        if x86 and name in cl_opts.TTI and rnd.random() < 0.6:
+            argv += cl_opts.random_target(rnd)
+        return " ".join([shlex.quote(f"-passes={text}"), *argv])
+
+    def case_popt(self, seed: int):
+        rnd = random.Random(seed * 15485863 + 5)
+        d = self.out / f"popt-{seed}"
+        d.mkdir(parents=True, exist_ok=True)
+        size = rnd.choice([20, 50, 100, 200, 400])
+        r = run([STRESS, f"-seed={seed}", f"-size={size}", "-o", "-"])
+        if not r.ok:
+            return d
+        text = r.out.decode()
+        x86 = rnd.random() < 0.7
+        if x86:
+            text = text.replace('source_filename = "/tmp/autogen.bc"\n',
+                                'source_filename = "/tmp/autogen.bc"\n' + X86_HEADER)
+        (d / "input.ll").write_text(text)
+        sup = self.supported()
+        n = 0
+        for _ in range(self.a.singles):
+            args = self.pass_args(rnd, rnd.choice(sup), x86)
+            self.record(d, n, "popt", args, compare(self.opt, d, args, self.a.timeout))
+            n += 1
+        return d
+
+    def corpus_tests(self):
+        with self.lock:
+            if getattr(self, "_corpus", None) is None:
+                lines = (REPO / "impl" / self.a.impl / "passing.txt").read_text().split()
+                self._corpus = sorted({l[:-5] for l in lines if l.endswith("::opt") and "/perf/" not in l})
+            return self._corpus
+
+    def case_corpus(self, seed: int):
+        rnd = random.Random(seed * 32452843 + 7)
+        d = self.out / f"corpus-{seed}"
+        d.mkdir(parents=True, exist_ok=True)
+        t = cl_opts.table()
+        tests = self.corpus_tests()
+        test = REPO / rnd.choice(tests)
+        txt = test.read_text(errors="replace")
+        lines = re.findall(r"^; @opt: (.*)$", txt, re.M)
+        if not lines:
+            return d
+        (d / "test.txt").write_text(str(test.relative_to(REPO)) + "\n")
+        x86 = "x86_64" in txt or "target triple" not in txt
+        retarget = x86 and '"target-cpu"=' in txt and rnd.random() < 0.5
+        if retarget:
+            # the functions' own target: -mcpu doesn't override a "target-cpu" attribute, so rewrite it
+            cpu = rnd.choice(cl_opts.CPUS)
+            txt = re.sub(r'"target-cpu"="[^"]*"', f'"target-cpu"="{cpu}"', txt)
+            (d / "test.txt").write_text(f"{test.relative_to(REPO)} with target-cpu={cpu}\n")
+        (d / "input.ll").write_text(txt)
+        n = 0
+        seen = set()
+        for _ in range(self.a.singles):
+            base = rnd.choice(lines).strip()
+            names = [w for w in re.findall(r"[a-z][a-z0-9-]*", base) if w in t]
+            if base.startswith("-O") or "default<" in base or "lto<" in base or "pre-link" in base:
+                names = rnd.sample(sorted(cl_opts.EXTRA), 4)
+            argv = cl_opts.random_opts(rnd, names)
+            if x86 and (any(w in cl_opts.TTI for w in names) or base.startswith("-O")) and rnd.random() < 0.5:
+                argv += cl_opts.random_target(rnd)
+            if retarget and rnd.random() < 0.5:
+                argv = []
+            if not argv and not retarget:
+                continue
+            args = " ".join([base, *argv])
+            if args in seen:
+                continue
+            seen.add(args)
+            self.record(d, n, "corpus", args, compare(self.opt, d, args, self.a.timeout))
+            n += 1
+        return d
+
+    VEC_SINGLES = ["loop-vectorize", "slp-vectorizer", "vector-combine", "instcombine", "loop-unroll",
+                   "loop-unroll-full", "load-store-vectorizer", "simplifycfg", "loop-idiom", "licm", "indvars",
+                   "reassociate", "early-cse", "gvn", "loop-rotate", "aggressive-instcombine", "float2int",
+                   "loop-load-elim", "loop-distribute", "instsimplify", "sccp", "dse"]
+
+    def case_cvec(self, seed: int):
+        rnd = random.Random(seed * 49979687 + 11)
+        d = self.out / f"cvec-{seed}"
+        d.mkdir(parents=True, exist_ok=True)
+        src = subprocess.run([sys.executable, GEN_VEC, str(seed)], capture_output=True, text=True,
+                             check=True).stdout
+        (d / "prog.c").write_text(src)
+        fm = rnd.choice([[], [], ["-ffast-math"], ["-fno-math-errno"], ["-ffp-contract=fast"],
+                         ["-fno-signed-zeros", "-freciprocal-math"], ["-fassociative-math", "-fno-signed-zeros",
+                         "-fno-trapping-math"], ["-ffinite-math-only"], ["-ffast-math", "-fno-finite-math-only"]])
+        tgt = rnd.choice([[], ["-march=x86-64-v3"], ["-march=x86-64-v4"], ["-mavx2", "-mfma"],
+                          ["-march=skylake-avx512"], ["-march=znver4"], ["-msse4.2"], ["-march=sapphirerapids"],
+                          ["-march=sapphirerapids", "-mprefer-vector-width=512"], ["-mavx512fp16", "-mavx512vl"],
+                          ["-march=x86-64-v4", "-mprefer-vector-width=512"], ["-march=alderlake"],
+                          ["-march=btver2"], ["-march=atom"], ["-march=icelake-server"], ["-march=znver3"],
+                          ["-march=znver5"], ["-march=haswell"], ["-mavx", "-mno-avx2"], ["-march=goldmont"]])
+        cfg = rnd.choice(["pipeline", "pipeline", "pipeline-g", "O0"])
+        r = run([LLVM / "clang", *CFLAGS, *C_CONFIGS[cfg], *fm, *tgt, "-S", "-emit-llvm", "prog.c", "-o",
+                 "input.ll"], cwd=d)
+        if not r.ok:
+            print(f"  clang failed on cvec-{seed}: {r.err_tail(300)}", flush=True)
+            return d
+        (d / "config.txt").write_text(" ".join([cfg, *fm, *tgt]) + "\n")
+        n = 0
+        for o in ["-O2", "-O3"]:
+            self.record(d, n, "cvec", o, compare(self.opt, d, o, self.a.timeout))
+            n += 1
+        # singles on a mid-pipeline input, the vectorizer neighbourhood with random options
+        m = d / "mid"
+        m.mkdir(exist_ok=True)
+        k = rnd.randint(5, 600)
+        src_dir = d
+        if run([LLVM / "opt", "-O3", f"-opt-bisect-limit={k}", "-S", "input.ll", "-o", m / "input.ll"], cwd=d).ok:
+            src_dir = m
+        for p in rnd.sample(self.VEC_SINGLES, self.a.singles):
+            args = self.pass_args(rnd, p, True)
+            self.record(d, n, "cvec", args, compare(self.opt, src_dir, args, self.a.timeout), src_dir)
+            n += 1
         return d
 
     def one(self, gen: str, seed: int):
