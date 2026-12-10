@@ -732,23 +732,54 @@ sp_get_samples_for_name :: (name_in: string) -> *Fs {
 }
 sp_get_samples_for :: (f: Value_Id) -> *Fs { return sp_get_samples_for_name(sp_canonical_fn_name_of(f)); }
 
+// Errors (doInitialization): LLVM reports a reader error as DiagnosticInfoSampleProfile, an error diagnostic printed
+// as `error: <file>[:<line>]: <msg>`, and the loader gives up (opt carries on with the pipeline and exits 1 at the end
+// without output). We print the same diagnostics and exit at once: a later pass of the pipeline could only add its
+// own stderr output (only diagnostics then differ).
+// SampleProfileReader::create's errors (opening, readHeader) are "Could not open profile: <EC>", read()'s are
+// "profile reading failed: <EC>"; `sp_in_header` tells which one is running.
+sp_in_header: bool;
+sp_diag_error :: (file: string, line: s64, msg: string) {
+    if file.count {
+        if line > 0 print_to_stderr("error: %:%: %\n", file, line, msg);
+        else print_to_stderr("error: %: %\n", file, msg);
+    } else print_to_stderr("error: %\n", msg);
+}
+// returning EC from create() / read()
+sp_fail :: (ec_msg: string) {
+    if sp_in_header sp_diag_error(sp_reader.file, 0, tprint("Could not open profile: %", ec_msg));
+    else sp_diag_error(sp_reader.file, 0, tprint("profile reading failed: %", ec_msg));
+    exit(1);
+}
+SP_ERR_MALFORMED :: "Malformed sample profile data";
+SP_ERR_TRUNCATED :: "Truncated profile data";
+// reportError(LineNumber, Msg) and `return sampleprof_error::malformed`
 sp_report_error :: (line: s64, msg: string) {
-    fatal("%:%: %", sp_reader.file, line, msg);
+    sp_diag_error(sp_reader.file, line, msg);
+    sp_fail(SP_ERR_MALFORMED);
 }
 
 // SampleProfileReader::create + read
 sp_reader_open :: (file: string, remap_file: string) {
     r := *sp_reader;
     r.file = file;
-    data, ok := read_entire_file(file);
-    if !ok fatal("%: Could not open profile: No such file or directory", file);
+    sp_in_header = true;
+    data, ok := read_entire_file(file, log_errors = false);
+    if !ok sp_fail("No such file or directory");
     r.buffer = data;
     if sp_raw_binary_has_format(data) r.format = .RAW_BINARY;
     else if sp_ext_binary_has_format(data) r.format = .EXT_BINARY;
     else if sp_gcc_has_format(data) r.format = .GCC;
     else if sp_text_has_format(data) r.format = .TEXT;
-    else fatal("%: Could not open profile: Unrecognized sample profile encoding format", file);
+    else sp_fail("Unrecognized sample profile encoding format");
     if remap_file.count sp_remapper_create(remap_file);
+    // readHeader
+    if r.format == {
+        case .RAW_BINARY; sp_raw_binary_read_header();
+        case .EXT_BINARY; sp_ext_binary_read_header();
+        case .GCC; sp_gcc_read_header();
+    }
+    sp_in_header = false;
 }
 sp_reader_read :: () {
     r := *sp_reader;
@@ -929,6 +960,7 @@ sp_text_read :: () {
     depth_metadata: u32 = 0;
     flat_samples: [..] *Fs; flat_samples.allocator = temp;
     cs_profile_count := 0;
+    overflow := false;   // mergeSampleProfErrors(Result, ...): counter_overflow
     r.is_fs = sp_opts.profile_isfs;
     sp_flags.fs = r.is_fs;
     while !it.eof {
@@ -946,8 +978,8 @@ sp_text_read :: () {
                 cs_profile_count += 1;
             } else c.func = fid_of(fname);
             fs := sp_profiles_create(r, c);
-            fs_add_total(fs, ns);
-            fs_add_head(fs, nh);
+            if fs_add_total(fs, ns) overflow = true;
+            if fs_add_head(fs, nh) overflow = true;
             inline_stack.count = 0;
             array_add(*inline_stack, fs);
         } else {
@@ -966,13 +998,13 @@ sp_text_read :: () {
                 cs := fs_function_samples_at(inline_stack[inline_stack.count - 1], .{p.line_offset, p.disc});
                 f := cs_at(cs, fid_of(p.callee));
                 fs_set_function(f, fid_of(p.callee));
-                fs_add_total(f, p.num_samples);
+                if fs_add_total(f, p.num_samples) overflow = true;
                 array_add(*inline_stack, f);
                 depth_metadata = 0;
               case .BODY;
                 fs := inline_stack[inline_stack.count - 1];
-                for p.targets fs_add_called_target_samples(fs, p.line_offset, p.disc, fid_of(it.name), it.count);
-                fs_add_body_samples(fs, p.line_offset, p.disc, p.num_samples);
+                for p.targets if fs_add_called_target_samples(fs, p.line_offset, p.disc, fid_of(it.name), it.count) overflow = true;
+                if fs_add_body_samples(fs, p.line_offset, p.disc, p.num_samples) overflow = true;
               case .METADATA;
                 fs := inline_stack[inline_stack.count - 1];
                 if p.function_hash {
@@ -982,7 +1014,10 @@ sp_text_read :: () {
                 fs.ctx.attrs = p.attributes;
                 if p.attributes & CTX_SHOULD_BE_INLINED r.is_preinlined = true;
                 depth_metadata = p.depth;
-                if p.is_flat && p.depth == 1 array_add(*flat_samples, fs);
+                if p.is_flat {
+                    if p.depth == 1 array_add(*flat_samples, fs);
+                    else print_to_stderr("warning: %:%: !Flat may only be used at top level function.\n", r.file, it.line_number);
+                }
               case; fatal("sample-profile: vtable type profiles are not supported");
             }
         }
@@ -993,6 +1028,7 @@ sp_text_read :: () {
     sp_flags.probe_based = r.is_probe_based;
     sp_flags.cs = r.is_cs;
     sp_flags.preinlined = r.is_preinlined;
+    if overflow sp_fail("Counter overflow");
     sp_compute_summary();
 }
 

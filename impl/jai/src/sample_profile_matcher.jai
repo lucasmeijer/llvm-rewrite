@@ -400,12 +400,14 @@ spm_run_on_function :: (f: Value_Id) {
         spm_record_callsite_match_states(f, ir_anchors, prof_anchors, map);
 }
 
-// SampleProfileReader::read(FuncsToUse): the text reader has no partial reading (not_implemented)
+// SampleProfileReader::read(FuncsToUse): only the ext-binary reader reads more profiles; the others return
+// not_implemented. The names that already have a profile are left out.
 spm_reader_read :: (names: [] string) -> bool {
-    if sp_reader.format == .TEXT return false;
-    if sp_reader.format == .EXT_BINARY { spb_read_named_profiles(names); return true; }
-    fatal("sample-profile: reading more profiles of a % profile for stale profile matching is not implemented yet", sp_reader.format);
-    return false;
+    s: [..] string; s.allocator = temp;
+    for names if !sp_profiles_find_name(*sp_reader, it) array_add(*s, it);
+    if sp_reader.format != .EXT_BINARY return false;
+    spb_read_named_profiles(s);
+    return true;
 }
 
 // functionMatchesProfileHelper

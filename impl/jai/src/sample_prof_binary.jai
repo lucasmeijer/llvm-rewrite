@@ -33,10 +33,10 @@ Spb :: struct {
 }
 spb: Spb;
 
-spb_error :: (msg: string) {
-    // reportError(0, EC.message()) / "profile reading failed: <message>"
-    fatal("%: profile reading failed: %", sp_reader.file, msg);
-}
+// an error code returned up to create() / read()
+spb_error :: (msg: string) { sp_fail(msg); }
+// readNumber / readString / readUnencodedNumber: reportError(0, EC.message()), then the error code
+spb_report :: (msg: string) { sp_diag_error(sp_reader.file, 0, msg); sp_fail(msg); }
 
 // readNumber<T>
 spb_read_number :: (max: u64 = 0xFFFF_FFFF_FFFF_FFFF) -> u64 {
@@ -44,15 +44,22 @@ spb_read_number :: (max: u64 = 0xFFFF_FFFF_FFFF_FFFF) -> u64 {
     v: u64 = 0; shift: u64 = 0;
     p := b.pos;
     while true {
-        if p >= b.end spb_error("Truncated profile data");
+        // decodeULEB128 without an end pointer: reading on past End is only detected afterwards (the buffer is
+        // NUL-terminated in LLVM, so it stops at the end of the file)
+        if p >= b.data.count { p += 1; break; }
         c := cast(u64) b.data[p];
-        p += 1;
-        if shift < 64 v |= (c & 0x7f) << shift;
-        else if (c & 0x7f) != 0 spb_error("Malformed sample profile data");
+        slice_ := c & 0x7f;
+        if shift >= 63 && ((shift == 63 && ((slice_ << 63) >> 63) != slice_) || (shift > 63 && slice_ != 0)) {
+            v = 0;   // "uleb128 too big for uint64": Value = 0, the bytes up to here are consumed
+            break;
+        }
+        if shift < 64 v += slice_ << shift;
         shift += 7;
+        p += 1;
         if (c & 0x80) == 0 break;
     }
-    if v > max spb_error("Malformed sample profile data");
+    if v > max spb_report(SP_ERR_MALFORMED);
+    if p > b.end spb_report(SP_ERR_TRUNCATED);
     b.pos = p;
     return v;
 }
@@ -61,8 +68,8 @@ spb_read_u32 :: () -> u32 { return cast(u32) spb_read_number(0xFFFF_FFFF); }
 spb_read_string :: () -> string {
     b := *spb;
     p := b.pos;
-    while p < b.end && b.data[p] != 0 p += 1;
-    if p >= b.end spb_error("Truncated profile data");
+    while p < b.data.count && b.data[p] != 0 p += 1;
+    if p + 1 > b.end spb_report(SP_ERR_TRUNCATED);
     s := slice(b.data, b.pos, p - b.pos);
     b.pos = p + 1;
     return s;
@@ -70,7 +77,7 @@ spb_read_string :: () -> string {
 // readUnencodedNumber<uint64_t> (little endian)
 spb_read_u64_le :: () -> u64 {
     b := *spb;
-    if b.pos + 8 > b.end spb_error("Truncated profile data");
+    if b.pos + 8 > b.end spb_report(SP_ERR_TRUNCATED);
     v: u64 = 0;
     for k: 0..7 v |= (cast(u64) b.data[b.pos + k]) << (cast(u64) k * 8);
     b.pos += 8;
@@ -81,7 +88,7 @@ spb_is_offset_legal :: (l: u64) -> bool { return (l & 0xFFFF) == l; }
 // readStringFromTable
 spb_read_string_from_table :: () -> (Fid, s64) {
     idx := spb_read_number();
-    if idx >= cast(u64) sp_reader.name_table.count spb_error("Function name table is truncated");
+    if idx >= cast(u64) sp_reader.name_table.count spb_error("Truncated function name table");
     return sp_reader.name_table[idx], cast(s64) idx;
 }
 // readSampleContextFromTable
@@ -90,7 +97,7 @@ spb_read_sample_context_from_table :: () -> (Sample_Context, u64) {
     idx: s64;
     if sp_reader.is_cs {
         k := spb_read_number();
-        if k >= cast(u64) spb.cs_name_table.count spb_error("Function name table is truncated");
+        if k >= cast(u64) spb.cs_name_table.count spb_error("Truncated function name table");
         idx = cast(s64) k;
         ctx_set_context(*c, spb.cs_name_table[idx]);
     } else {
@@ -107,8 +114,18 @@ spb_read_sample_context_from_table :: () -> (Sample_Context, u64) {
 }
 // SampleContext::getHashCode
 sp_ctx_hash_code :: (c: *Sample_Context) -> u64 {
-    if ctx_has_context(c) fatal("sample-profile: hashing a full (CS) context is not implemented yet");
+    if ctx_has_context(c) return sp_ctx_frames_hash(c.frames);
     return fid_hash(c.func);
+}
+// hash_value(ArrayRef<SampleContextFrame>) = hash_combine_range: xxh3 of the frames' SampleContextFrame::getHashCode
+// (as size_t, little endian) XOR the release build's execution seed (llvm/include/llvm/ADT/Hashing.h)
+sp_ctx_frames_hash :: (frames: [] Ctx_Frame) -> u64 {
+    buf := NewArray(frames.count * 8, u8,, allocator = temp);
+    for frames {
+        h := sp_call_site_hash(it.func, it.loc);
+        for k: 0..7 buf[it_index * 8 + k] = cast,no_check(u8) (h >> (cast(u64) k * 8));
+    }
+    return xxh3_64bits(buf) ^ 0xff51afd7ed558ccd;
 }
 
 // readProfile
@@ -244,16 +261,20 @@ spb_read_magic_ident :: (expected: u64) {
     m := spb_read_number();
     if m != expected spb_error("Invalid sample profile data (bad magic)");
     v := spb_read_number();
-    if v != SP_FORMAT_VERSION fatal("%: Could not open profile: Unsupported sample profile format version", sp_reader.file);
+    if v != SP_FORMAT_VERSION spb_error("Unsupported sample profile format version");
 }
 
-// SampleProfileReaderRawBinary: readHeader + readImpl
-sp_raw_binary_read :: () {
+// SampleProfileReaderBinary::readHeader (raw binary)
+sp_raw_binary_read_header :: () {
     r := *sp_reader;
     spb.data = r.buffer; spb.pos = 0; spb.end = r.buffer.count;
     spb_read_magic_ident(sp_magic(0xff));
     spb_read_summary();
     spb_read_name_table();
+}
+// SampleProfileReaderBinary::readImpl
+sp_raw_binary_read :: () {
+    r := *sp_reader;
     r.is_fs = sp_opts.profile_isfs;   // ProfileIsFSDisciminator
     sp_flags.fs = r.is_fs;
     while spb.pos < spb.end spb_read_func_profile(spb.pos);
@@ -285,23 +306,61 @@ spb_read_func_offset_table :: () {
         else table_set(*spb.func_offset_table, h, off);   // DenseMap insert: the first offset of a hash stays
     }
 }
-// readFuncProfiles(FuncsToUse, Profiles): the module's canonical function names
-spb_read_func_profiles_for_module :: () {
+// SampleContext::isPrefixOf
+ctx_is_prefix_of :: (a: *Sample_Context, b: *Sample_Context) -> bool {
+    x := a.frames; y := b.frames;
+    if y.count < x.count return false;
+    if !fid_eq(x[x.count - 1].func, y[x.count - 1].func) return false;
+    for k: 0..x.count - 2 if !fid_eq(x[k].func, y[k].func) || !loc_eq(x[k].loc, y[k].loc) return false;
+    return true;
+}
+// readFuncProfiles(FuncsToUse, Profiles). FuncsToUse is a DenseSet<StringRef>: the MD5 and plain branches read the
+// profiles in its hash order, but each profile is keyed by its own hash and the order of the profile map is not
+// observable here; the CS and remapper branches walk the function offset list in file order.
+spb_read_func_profiles :: (funcs: [] string) {
     r := *sp_reader;
     start := spb.pos;
-    if r.remapper_present fatal("sample-profile: an ext-binary profile with -sample-profile-remapping-file is not implemented yet");
-    if r.is_cs fatal("sample-profile: context-sensitive ext-binary profiles are not implemented yet");
-    if !spb.has_func_offset_table fatal("sample-profile: an ext-binary profile without a function offset table is not supported");
-    // FuncsToUse is a DenseSet<StringRef>: the profiles are read in hash order, but each profile is keyed by its
-    // own hash and the order of the profile map is not observable here (no observable effect of the order)
-    seen: Table(string, bool); seen.allocator = temp;
+    if r.remapper_present for funcs ic_key(*ic_canon, it, true);   // Remapper->insert(Name)
+    in_funcs :: (funcs: [] string, s: string) -> bool { for funcs if it == s return true; return false; }
+    if r.is_cs {
+        guids: Table(u64, bool); guids.allocator = temp;
+        if r.use_md5 for funcs table_set(*guids, md5_hash_u64(it), true);
+        common := -1;
+        for * no: spb.func_offset_list {
+            fname := no.ctx.func;
+            hit: bool;
+            if r.use_md5 hit = table_contains(*guids, fid_hash(fname));
+            else hit = in_funcs(funcs, fname.s) || (r.remapper_present && ic_key(*ic_canon, fname.s, false) != 0);
+            if hit {
+                if common < 0 || !ctx_is_prefix_of(*spb.func_offset_list[common].ctx, *no.ctx) common = it_index;
+            }
+            if common == it_index || (common >= 0 && ctx_is_prefix_of(*spb.func_offset_list[common].ctx, *no.ctx))
+                spb_read_func_profile(start + cast(s64) no.offset);
+        }
+    } else if r.use_md5 || !r.remapper_present {
+        if !spb.has_func_offset_table fatal("sample-profile: an ext-binary profile without a function offset table is not supported");
+        for name: funcs {
+            found, off := table_find(*spb.func_offset_table, md5_hash_u64(name));
+            if found spb_read_func_profile(start + cast(s64) off);
+        }
+    } else {
+        for no: spb.func_offset_list {
+            fname := no.ctx.func.s;
+            if !in_funcs(funcs, fname) && ic_key(*ic_canon, fname, false) == 0 continue;
+            spb_read_func_profile(start + cast(s64) no.offset);
+        }
+    }
+}
+// readFuncProfiles(): the module is set, so only the functions it uses are read (collectFuncsFromModule)
+spb_read_func_profiles_for_module :: () {
+    funcs: [..] string; funcs.allocator = temp;
     for f: ir.m_functions {
         name := sp_canonical_fn_name_of(f);
-        if table_contains(*seen, name) continue;
-        table_set(*seen, name, true);
-        found, off := table_find(*spb.func_offset_table, md5_hash_u64(name));
-        if found spb_read_func_profile(start + cast(s64) off);
+        found := false;
+        for funcs if it == name { found = true; break; }
+        if !found array_add(*funcs, name);
     }
+    spb_read_func_profiles(funcs);
 }
 // readFuncMetadata(ProfileHasAttribute, FProfile)
 spb_read_func_metadata_one :: (fs: *Fs) {
@@ -342,10 +401,22 @@ spb_read_func_metadata :: () {
 spb_read_profile_symbol_list :: () {
     r := *sp_reader;
     r.has_psl = true;
-    while spb.pos < spb.end {
-        s := spb_read_string();
-        table_set(*r.psl, s, true);
+    // StringRef(ListStart + Size): up to the next NUL, which may lie past the list
+    cutoff := sp_opts.profile_symbol_list_cutoff;
+    start := spb.pos;
+    size: u64 = 0;
+    list_size := cast(u64) (spb.end - start);
+    num: u64 = 0;
+    while size < list_size && num < cutoff {
+        p := start + cast(s64) size;
+        q := p;
+        while q < spb.data.count && spb.data[q] != 0 q += 1;
+        table_set(*r.psl, slice(spb.data, p, q - p), true);
+        size += cast(u64) (q - p) + 1;
+        num += 1;
     }
+    if size != list_size && num != cutoff spb_error(SP_ERR_MALFORMED);
+    spb.pos = spb.end;
 }
 
 // readOneSection
@@ -391,17 +462,17 @@ spb_read_one_section :: (e: Sp_Sec_Hdr) {
 spb_read_named_profiles :: (names: [] string) {
     r := *sp_reader;
     if names.count == 0 return;
-    if r.remapper_present || r.is_cs fatal("sample-profile: reading more ext-binary profiles with a remapper or a CS profile is not implemented yet");
-    if !spb.has_func_offset_table fatal("sample-profile: an ext-binary profile without a function offset table is not supported");
     saved := spb;
-    spb.data = spb.profile_sec_data; spb.end = spb.profile_sec_end;
-    for name: names {
-        found, off := table_find(*spb.func_offset_table, md5_hash_u64(name));
-        if found spb_read_func_profile(spb.profile_sec_start + cast(s64) off);
-    }
+    spb.data = spb.profile_sec_data; spb.pos = spb.profile_sec_start; spb.end = spb.profile_sec_end;
+    spb_read_func_profiles(names);
+    if spb.func_metadata_index.count == 0 { spb.data = saved.data; spb.pos = saved.pos; spb.end = saved.end; return; }
+    // DenseSet<FunctionSamples *> ProfilesToReadMetadata: each profile's metadata is read once (in pointer order in
+    // LLVM; reading one profile's metadata does not depend on the others)
+    done: Table(*Fs, bool); done.allocator = temp;
     for name: names {
         fs := sp_profiles_find_name(r, name);
-        if !fs continue;
+        if !fs || table_contains(*done, fs) continue;
+        table_set(*done, fs, true);
         found, e := table_find(*spb.func_metadata_index, sp_ctx_hash_code(*fs.ctx));
         if !found continue;
         spb.data = e.data; spb.pos = e.start; spb.end = e.end;
@@ -412,8 +483,8 @@ spb_read_named_profiles :: (names: [] string) {
 
 zlib_uncompress :: (dest: *u8, dest_len: *u64, source: *u8, source_len: u64) -> s32 #foreign libz "uncompress";
 
-// SampleProfileReaderExtBinaryBase: readHeader + readImpl
-sp_ext_binary_read :: () {
+// SampleProfileReaderExtBinaryBase::readHeader
+sp_ext_binary_read_header :: () {
     r := *sp_reader;
     spb.data = r.buffer; spb.pos = 0; spb.end = r.buffer.count;
     spb_read_magic_ident(sp_magic(0x4));
@@ -423,6 +494,10 @@ sp_ext_binary_read :: () {
         e.type = spb_read_u64_le(); e.flags = spb_read_u64_le(); e.offset = spb_read_u64_le(); e.size = spb_read_u64_le();
         array_add(*spb.sec_hdrs, e);
     }
+}
+// SampleProfileReaderExtBinaryBase::readImpl
+sp_ext_binary_read :: () {
+    r := *sp_reader;
     for e: spb.sec_hdrs {
         if e.size == 0 continue;
         if r.skip_flat_prof && spb_has_flag(e, 1 << 1, common = true) continue;

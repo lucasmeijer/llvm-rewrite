@@ -53,6 +53,8 @@ sp_opts: struct {
     use_profi := false; use_profi_given := false;   // -sample-profile-use-profi
     // SampleProfReader.cpp
     profile_isfs := false;
+    // SampleProf.cpp
+    profile_symbol_list_cutoff: u64 = 0xFFFF_FFFF_FFFF_FFFF;   // -profile-symbol-list-cutoff (cl::init(-1))
     // ProfileSummaryBuilder.cpp
     contextless_summary := false; contextless_summary_given := false;   // -profile-summary-contextless
     // SampleProfileInference.cpp
@@ -133,6 +135,7 @@ sp_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "no-warn-sample-unused"; o.no_warn_sample_unused = b();
         case "sample-profile-use-profi"; o.use_profi = b(); o.use_profi_given = true;
         case "profile-isfs"; o.profile_isfs = b();
+        case "profile-symbol-list-cutoff"; o.profile_symbol_list_cutoff = cast,no_check(u64) smisc_int(name, value, has_value);
         case "profile-summary-contextless"; o.contextless_summary = b(); o.contextless_summary_given = true;
         case "sample-profile-even-flow-distribution"; o.profi_even_flow_distribution = b();
         case "sample-profile-rebalance-unknown"; o.profi_rebalance_unknown = b();
@@ -164,7 +167,7 @@ sp_takes_value :: (n: string) -> bool {
     for string.["sample-profile-file", "sample-profile-remapping-file", "sample-profile-inline-replay",
                 "sample-profile-icp-max-prom", "sample-profile-inline-growth-limit", "sample-profile-inline-limit-min",
                 "sample-profile-inline-limit-max", "sample-profile-hot-inline-threshold", "sample-profile-cold-inline-threshold",
-                "sample-profile-max-propagate-iterations", "min-functions-for-staleness-error"] if n == it return true;
+                "sample-profile-max-propagate-iterations", "min-functions-for-staleness-error", "profile-symbol-list-cutoff"] if n == it return true;
     return false;
 }
 

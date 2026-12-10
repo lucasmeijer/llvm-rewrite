@@ -22,8 +22,8 @@ sp_gcc_has_format :: (data: string) -> bool {
     return slice(data, 0, n) == "adcg*704";
 }
 
-spg_truncated :: () { fatal("%: profile reading failed: Truncated profile data", sp_reader.file); }
-spg_malformed :: () { fatal("%: profile reading failed: Malformed sample profile data", sp_reader.file); }
+spg_truncated :: () { sp_fail(SP_ERR_TRUNCATED); }
+spg_malformed :: () { sp_fail(SP_ERR_MALFORMED); }
 
 // GCOVBuffer::readInt
 spg_read_int :: () -> u32 {
@@ -105,18 +105,18 @@ spg_read_one_function_profile :: (stack: [] *Fs, update_in: bool, offset: u32) {
     }
 }
 
-// SampleProfileReaderGCC: readHeader + readImpl
-sp_gcc_read :: () {
+// SampleProfileReaderGCC::readHeader
+sp_gcc_read_header :: () {
     r := *sp_reader;
     buf := r.buffer;
     magic := slice(buf, 0, 4);
     if magic == "gcda" spg.little = false;
     else if magic == "adcg" spg.little = true;
-    else fatal("%: Could not open profile: Unrecognized sample profile encoding format", r.file);
+    else sp_fail("Unrecognized sample profile encoding format");
     spg.data = slice(buf, 4, buf.count - 4);
     spg.pos = 0;
     // readGCOVVersion
-    if spg.data.count < 4 fatal("%: Could not open profile: Unrecognized sample profile encoding format", r.file);
+    if spg.data.count < 4 sp_fail("Unrecognized sample profile encoding format");
     v: [4] u8;
     for k: 0..3 v[k] = spg.data[k];
     if spg.little { t := v[0]; v[0] = v[3]; v[3] = t; t = v[1]; v[1] = v[2]; v[2] = t; }
@@ -124,8 +124,11 @@ sp_gcc_read :: () {
     ver: s64;
     if v[0] >= #char "A" ver = (cast(s64) v[0] - #char "A") * 100 + (cast(s64) v[1] - #char "0") * 10 + cast(s64) v[2] - #char "0";
     else ver = (cast(s64) v[0] - #char "0") * 10 + cast(s64) v[2] - #char "0";
-    if ver < 47 || ver >= 48 fatal("%: Could not open profile: Unsupported sample profile format version", r.file);   // only GCOV::V407
+    if ver < 47 || ver >= 48 sp_fail("Unsupported sample profile format version");   // only GCOV::V407
     spg_read_int();   // skipNextWord
+}
+// SampleProfileReaderGCC::readImpl
+sp_gcc_read :: () {
     // readNameTable
     spg_read_section_tag(SP_GCOV_TAG_AFDO_FILE_NAMES);
     n := spg_read_int();

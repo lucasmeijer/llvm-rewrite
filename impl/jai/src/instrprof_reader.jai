@@ -410,8 +410,8 @@ ipr_extract_name :: (name: string) -> string {
 
 // InstrProfReaderItaniumRemapper::populateRemappings (SymbolRemappingReader::read, then every key of the table)
 ipr_populate_remappings :: (r: *Ipr_Reader, remap_file: string) -> string {
-    err := symbol_remapping_read(remap_file);
-    if err.count return err;
+    err, line := symbol_remapping_read(remap_file);
+    if err.count return ifx line > 0 then tprint("%:%: %", remap_file, line, err) else err;
     for name: ipr_keys(r) {
         real := ipr_extract_name(name);
         key := ic_key(*ic_canon, real, true);
