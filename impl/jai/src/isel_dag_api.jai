@@ -26,7 +26,14 @@ isel_pointer_ty :: inline (st: *Isel_State) -> MVT { return .i64; }   // x86-64 
 isel_use_empty :: inline (dag: *Sel_Dag, n: u32) -> bool { return sd_use_empty(dag, n); }
 isel_value_has_one_use :: inline (dag: *Sel_Dag, v: SDValue) -> bool { return sd_value_has_one_use(dag, v); }
 // The distinct user nodes of n (SDNode::users(), with repeats as LLVM iterates uses)
-isel_users :: (dag: *Sel_Dag, n: u32) -> [] u32 { return sd_users(dag, n); }
+isel_users :: (dag: *Sel_Dag, n: u32) -> [] u32 {
+    // handles (HandleSDNode) are use rows owned by no node: skip them
+    out: [..] u32;
+    out.allocator = temp;
+    u := dag.n_first_use[n];
+    while u != SD_NULL_NODE { if dag.u_user[u] != SD_NULL_NODE array_add(*out, dag.u_user[u]); u = dag.u_next[u]; }
+    return out;
+}
 // More than one use of a non-chain value of n (CheckFoldableChainNode)
 isel_num_non_chain_uses_exceeds_one :: (dag: *Sel_Dag, n: u32) -> bool {
     k := 0;
