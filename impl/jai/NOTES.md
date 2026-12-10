@@ -3915,3 +3915,17 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Sweeps (0 differs, 0 loud): `loop-data-prefetch -cache-line-size=64 -prefetch-distance=200 -loop-prefetch-writes`
   12034/12034; `--with-test-flags` with `-cache-line-size=32 -prefetch-distance=2000 -min-prefetch-stride=8`
   15158/15158; `sroa,loop-data-prefetch` on tests/perf/compile 4/4. Test tests/fuzz/loop-data-prefetch.ll.
+
+## Backend tables (cgt_*, gen/gen_x86_cg*.py)
+
+- Regenerate with `impl/jai/gen/gen_x86_cg.py` (~20 s). It needs llvm-tblgen (default
+  `/persistent/llvm-rewrite/llvm-assert-src/build/bin/llvm-tblgen`, `--tblgen`), clang++ and an LLVM 23 build's
+  `include/llvm/Config` (for the matcher-table dump; `BUILD_INC` in gen_x86_cg_isel.py). The .inc files (50 MB) go to
+  /tmp/jai_cg_tables/inc and are reused if present (delete them after changing the tblgen).
+- cgt_x86_cc.jai is not in cgt_all.jai: it uses xl_cc.jai's CCState API, so xl_cc.jai loads it.
+- The big literals (matcher table 627 KB, MCInstrDesc 22369 rows) add a few seconds to the x64 build.
+- Jai names that cannot be constants: `Any` (MVT.Any_ via `jn()` in the generator), `is_constant` (a builtin; the
+  register desc field is `constant`).
+- Not ported yet: printVecCompareInstr (CMPPS/VCMP/VPCMP immediate-mnemonic forms fatal), the address-size flag,
+  EmitAnyX86InstComments; X86::isCCMPCC/isCTESTCC are approximated by opcode-name prefix; x86_reg_aliases returns
+  MCRegAliasIterator's set in ascending order, not its iteration order.

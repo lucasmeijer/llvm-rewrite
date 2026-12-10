@@ -874,3 +874,32 @@ extra state lives in tables.
   InstrMaps are two tables keyed by Value_Id.
 - Address-ordered containers in LLVM (DenseSet/DenseMap of pointers) are replaced by insertion-ordered lists, and
   every place where their order can change the output fails loudly (NOTES.md "SandboxVectorizer").
+
+## Backend
+
+The backend is a straight port of LLVM's SelectionDAG code generator (docs/plan.md decision 14). Each layer has a
+file prefix and a subsection here.
+
+### TableGen'd X86 tables (cgt_*.jai, gen/gen_x86_cg*.py)
+
+`gen/gen_x86_cg.py` runs llvm-tblgen on `lib/Target/X86/X86.td` as LLVM's build does (`-gen-register-info`,
+`-gen-instr-info`, `-gen-asm-writer`, `-gen-dag-isel`, `-gen-callingconv`, `-gen-sd-node-info`) and on
+`ValueTypes.td` (`-gen-vt`), and turns the `.inc` files into Jai. Everything keeps **LLVM's numbering**, so raw
+table bytes (the DAG-ISel matcher table, register masks) need no translation. Namespaces are structs of constants
+(plain integers, not enum types): `X86.EAX`, `X86.MOV32rr`, `X86.GR32RegClassID`, `X86.sub_8bit`, `X86.COND_E`,
+`ISD.ADD`, `ISD.SETEQ`, `X86ISD.CMP`, `CallingConv.Fast`, `MCID.Call`, `OPC.SwitchOpcode`; `MVT` is an `enum u16`
+(`MVT.i32`; `MVT::Any` is `MVT.Any_`, Jai reserves `Any`).
+
+| file | from | contents |
+| --- | --- | --- |
+| cgt_vt.jai | GenVT.inc | `MVT`, `MVT_ATTRS`, mvt_* queries, `LLVM_MVT_TO_TTI_MVT` (bridge to the older TTI encoding `MVT_i32` of x86_lowering.jai) |
+| cgt_isd.jai | ISDOpcodes.h, X86GenSDNodeInfo.inc, SelectionDAGDumper.cpp, CallingConv.h | `ISD`, `X86ISD`, `isd_node_name`, `CallingConv` |
+| cgt_x86_enums.jai | RegisterInfoEnums, InstrInfo enum, X86BaseInfo.h | the `X86` namespace |
+| cgt_x86_regs.jai + cgt_x86_reg_api.jai | RegisterInfo MC/TargetDesc | register descriptions (diff lists decoded into plain lists), classes, sub-register tables, alt orders, CSR save lists / reg masks; `x86_reg_*`, `x86_rc_*` |
+| cgt_x86_instrs.jai + cgt_x86_instr_api.jai | InstrInfo MC desc | `X86_INSTR_DESCS` (MCInstrDesc), operand infos, implicit regs; `x86_desc`, `mcid_*`, `mcoi_*` |
+| cgt_x86_cc.jai | CallingConv.inc | every CCAssignFn translated statement by statement; the CCState API it calls is xl_cc.jai's (which loads it) |
+| cgt_x86_isel.jai + cgt_x86_isel_api.jai | DAGISel.inc | `X86_MATCHER_TABLE`, `X86_MATCHER_OPERAND_LISTS` (bytes dumped by compiling the .inc initializers with clang++), `OPC`, `OPFL`, `x86_check_pattern_predicate` (translated), node predicate / complex pattern / xform lists with their C++ in comments (implemented by isel_*) |
+| cgt_x86_asm.jai + cgt_x86_asm_printer.jai | AsmWriter.inc | mnemonic / register-name blobs, generated `x86att_print_instruction`; `Mc_Inst`, `x86_att_print_inst` (X86ATTInstPrinter port) |
+
+Generated files are never edited by hand; the hand-written accessors live in the `*_api.jai` / `*_printer.jai`
+files. `jai-cgt-dump` (bin/opt under that name) prints the tables for checking against LLVM.
