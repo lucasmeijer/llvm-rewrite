@@ -1,6 +1,4 @@
-// The target queries the machine IR layer (mi_*) needs, in one place. STUB until jai_cg_tables' cgt_x86_*.jai
-// land: these wrappers will forward to x86_opcode_name, x86_desc/mcid_has, X86_REG_CLASSES, ... Keep every
-// target-table access of mi_*.jai behind these procedures.
+// The target queries the machine IR layer (mi_*) needs, in one place (forwarding to jai_cg_tables' cgt_x86_*).
 
 // TargetOpcode values (llvm/Support/TargetOpcodes.def order; X86's opcode enum starts with them)
 MI_TARGET_PHI              :: cast(u32) 0;
@@ -25,38 +23,35 @@ MI_TARGET_DBG_LABEL        :: cast(u32) 18;
 MI_TARGET_REG_SEQUENCE     :: cast(u32) 19;
 MI_TARGET_COPY             :: cast(u32) 20;
 
-// STUB: instruction names (TII->getName)
-mi_target_opcode_name :: (opcode: u32) -> string {
-    if opcode == {
-        case MI_TARGET_PHI; return "PHI";
-        case MI_TARGET_KILL; return "KILL";
-        case MI_TARGET_IMPLICIT_DEF; return "IMPLICIT_DEF";
-        case MI_TARGET_COPY; return "COPY";
-        case MI_TARGET_SUBREG_TO_REG; return "SUBREG_TO_REG";
-        case MI_TARGET_INSERT_SUBREG; return "INSERT_SUBREG";
-        case MI_TARGET_REG_SEQUENCE; return "REG_SEQUENCE";
-        case MI_TARGET_COPY_TO_REGCLASS; return "COPY_TO_REGCLASS";
+// TII->getName
+mi_target_opcode_name :: (opcode: u32) -> string { return x86_opcode_name(opcode); }
+
+// MCID::Terminator
+mi_target_is_terminator :: (opcode: u32) -> bool { return mcid_is_terminator(opcode); }
+
+// TRI->getName(reg) (LLVM's register name, e.g. "EFLAGS"); MIR prints it lower-cased
+mi_target_reg_name :: (reg: Mreg) -> string { return x86_reg_name(reg); }
+
+// TRI->getRegClassName(rc); MIR prints it lower-cased ("gr32")
+mi_target_reg_class_name :: (rc: u32) -> string { return x86_rc_name(rc); }
+
+// TRI->getSubRegIndexName(idx) ("sub_32bit")
+mi_target_sub_reg_index_name :: (idx: u16) -> string { return x86_sub_reg_idx_name(idx); }
+
+// TRI->getNumRegs()
+mi_target_num_regs :: () -> s64 { return X86.NUM_TARGET_REGS; }
+
+// TRI->getRegMasks()/getRegMaskNames(): the name of a named call-preserved mask ("CSR_64"), "" when custom
+mi_target_reg_mask_name :: (mask: [] u32) -> string {
+    for name, k: X86_REG_MASK_NAMES {
+        m := x86_reg_mask_by_index(k);
+        if m.count != mask.count continue;
+        same := true;
+        for m if it != mask[it_index] { same = false; break; }
+        if same return name;
     }
-    return tprint("OPCODE%", opcode);
+    return "";
 }
-
-// STUB: MCID::Terminator
-mi_target_is_terminator :: (opcode: u32) -> bool { return false; }
-
-// STUB: TRI->getName(reg) (LLVM's register name, e.g. "EFLAGS"); MIR prints it lower-cased
-mi_target_reg_name :: (reg: Mreg) -> string { return tprint("R%", reg); }
-
-// STUB: TRI->getRegClassName(rc) lower-cased ("gr32")
-mi_target_reg_class_name :: (rc: u32) -> string { return tprint("rc%", rc); }
-
-// STUB: TRI->getSubRegIndexName(idx) ("sub_32bit")
-mi_target_sub_reg_index_name :: (idx: u16) -> string { return tprint("subreg%", idx); }
-
-// STUB: TRI->getNumRegs()
-mi_target_num_regs :: () -> s64 { return 300; }
-
-// STUB: TRI->getRegMasks()/getRegMaskNames(): the named call-preserved masks ("csr_64"); -1 when custom
-mi_target_reg_mask_name :: (mask: [] u32) -> string { return ""; }
 
 // X86 operand target flags (X86BaseInfo.h X86II::MO_*) and their MIR names (X86InstrInfo::
 // getSerializableDirectMachineOperandTargetFlags)
