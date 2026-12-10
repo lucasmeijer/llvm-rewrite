@@ -3013,6 +3013,9 @@ tests/fuzz/gep-constant-inbounds-uniquing.ll::opt
 tests/fuzz/gep-constant-inbounds-uniquing.ll::roundtrip
 tests/fuzz/hotcoldsplit-negative-options.ll::opt
 tests/fuzz/hotcoldsplit-negative-options.ll::roundtrip
+tests/fuzz/loop-data-prefetch.ll::analysis
+tests/fuzz/loop-data-prefetch.ll::opt
+tests/fuzz/loop-data-prefetch.ll::roundtrip
 tests/fuzz/lsr-cl-opts.ll::opt
 tests/fuzz/lsr-cl-opts.ll::roundtrip
 tests/fuzz/lv-struct-result-contained-types.ll::opt
