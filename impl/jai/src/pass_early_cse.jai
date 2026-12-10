@@ -898,6 +898,11 @@ early_cse_run :: (f: Value_Id, name: string) -> Preserved {
         }
     }
     if !changed return PRESERVE_ALL;
-    // PA.preserveSet<CFGAnalyses>() (+ MemorySSA, which is invalidated anyway since AAManager is not preserved)
-    return preserved_cfg();
+    // PA.preserveSet<CFGAnalyses>(); PA.preserve<MemorySSAAnalysis>() with MemorySSA. The AAManager survives (BasicAA
+    // depends on the AssumptionCache and TLI, which are never invalidated, and the preserved DominatorTree), so the
+    // MemorySSA built here, with the uses EarlyCSE optimized against the IR before its changes, reaches the next
+    // MemorySSA user (LICM): llvm-test-suite espresso/pair.c and TimberWolfMC/bellman.c at -O1.
+    pa := preserved_cfg();
+    if use_mssa preserve(*pa, .MEMORYSSA);
+    return pa;
 }
