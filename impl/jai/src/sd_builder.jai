@@ -16,7 +16,7 @@ Sd_Builder :: struct {
     node_map: Table(Value_Id, SDValue);   // NodeMap
     pending_loads: [..] SDValue;
     pending_exports: [..] SDValue;
-    sdnode_order: u32;                    // SDNodeOrder
+    sdnode_order: u32 = 1;                // SDNodeOrder (LowestSDNodeOrder = 1)
     cur_inst: Value_Id = NONE;
 }
 
@@ -30,6 +30,7 @@ sdb_clear :: (b: *Sd_Builder) {
     b.pending_loads.count = 0;
     b.pending_exports.count = 0;
     b.cur_inst = NONE;
+    b.sdnode_order = 1;   // SDNodeOrder = LowestSDNodeOrder
 }
 
 sdb_cur_loc :: inline (b: *Sd_Builder) { b.dag.cur_order = b.sdnode_order; }
@@ -1018,30 +1019,44 @@ sd_arg_used_outside_entry :: (arg: Value_Id) -> bool {
 
 // ---------------------------------------------------------------- driver (-jai-dump-sdag)
 
+// Entry points for SelectionDAGISel::SelectAllBasicBlocks (jai_cg_isel):
+//   fli: Sd_Fli; fli_set(*fli, f, xl);  b: Sd_Builder; sdb_function_begin(*b, *fli, xl);
+//   for bb: sd_function_rpo(f) { sdb_build_block_dag(*b, bb); <CodeGenAndEmitDAG on b.dag>; <FinishBasicBlock with
+//   fli.phi_nodes_to_update>; fli.phi_nodes_to_update.count = 0; }
+sdb_function_begin :: (b: *Sd_Builder, fli: *Sd_Fli, xl: *X86_Lowering) {
+    b.fli = fli;
+    b.dag.xl = xl;
+}
+// SelectAllBasicBlocks' per-block part up to CodeGenAndEmitDAG: a fresh DAG, LowerArguments for the entry block,
+// SelectBasicBlock (visit every non-PHI instruction), root = getControlRoot()
+sdb_build_block_dag :: (b: *Sd_Builder, bb: Value_Id) {
+    sdb_clear(b);
+    b.fli.mbb = fli_get_mbb(b.fli, bb);
+    if bb == fn_entry(b.fli.fn) sdb_lower_arguments(b);
+    for i: block_insts(bb) {
+        if inst_op(i) == .PHI continue;
+        sdb_visit(b, i);
+    }
+    b.dag.root = sdb_get_control_root(b);
+}
+
 // Builds the initial DAG of every block of every defined function (SelectAllBasicBlocks order) and prints it as
 // llc -debug-only=isel does ("Initial selection DAG: %bb.N 'f:bb'").
 sd_dump_initial_dags :: (sb: *String_Builder) {
     for f: ir.m_functions {
         if is_declaration(f) continue;
+        xl := *tti_get(f).xl;
         fli: Sd_Fli;
-        fli_set(*fli, f, *tti_get(f).xl);
+        fli_set(*fli, f, xl);
         b: Sd_Builder;
-        b.fli = *fli;
-        b.dag.xl = *tti_get(f).xl;   // MF.getSubtarget<X86Subtarget>() + its TargetLowering
+        sdb_function_begin(*b, *fli, xl);
         for bb: sd_function_rpo(f) {
-            sdb_clear(*b);
-            fli.mbb = fli_get_mbb(*fli, bb);
-            if bb == fn_entry(f) sdb_lower_arguments(*b);
-            for i: block_insts(bb) {
-                if inst_op(i) == .PHI continue;
-                sdb_visit(*b, i);
-            }
-            b.dag.root = sdb_get_control_root(*b);
-            name := vname(bb);
-            print_to_builder(sb, "Initial selection DAG: %1bb.%2 '%3:%4'\n", "%", fli.mbb, vname(f), name);
+            sdb_build_block_dag(*b, bb);
+            print_to_builder(sb, "Initial selection DAG: %1bb.%2 '%3:%4'\n", "%", fli.mbb, vname(f), vname(bb));
             sd_dump(sb, *b.dag);
             sd_assign_topological_order(*b.dag);
             sd_remove_dead_nodes(*b.dag);
+            fli.phi_nodes_to_update.count = 0;
         }
     }
 }
