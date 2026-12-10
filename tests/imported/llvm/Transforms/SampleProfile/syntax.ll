@@ -1,5 +1,11 @@
 ; @origin: llvm/test/Transforms/SampleProfile/syntax.ll (llvmorg-23.1.5)
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/syntax.prof
+; @error: -passes=sample-profile -sample-profile-file=missing.prof
+; @error: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/bad_fn_header.prof
+; @error: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/bad_sample_line.prof
+; @error: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/bad_line_values.prof
+; @error: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/bad_discriminator_value.prof
+; @error: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/bad_samples.prof
 
 ; RUN: opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/syntax.prof 2>&1 | FileCheck -check-prefix=NO-DEBUG %s
 ; RUN: not opt < %s -passes=sample-profile -sample-profile-file=missing.prof 2>&1 | FileCheck -check-prefix=MISSING-FILE %s

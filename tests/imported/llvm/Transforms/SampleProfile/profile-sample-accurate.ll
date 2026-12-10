@@ -1,5 +1,8 @@
 ; @origin: llvm/test/Transforms/SampleProfile/profile-sample-accurate.ll (llvmorg-23.1.5)
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profsampleacc.extbinary.afdo -profile-summary-cutoff-hot=900000 -profile-sample-accurate
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profsampleacc.extbinary.28df649c.profdata -profile-summary-cutoff-hot=600000 -profile-accurate-for-symsinlist
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profsampleacc.extbinary.28df649c.profdata -profile-accurate-for-symsinlist -profile-symbol-list-cutoff=2
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profsampleacc.extbinary.28df649c.profdata -profile-accurate-for-symsinlist -profile-symbol-list-cutoff=3
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profsampleacc.extbinary.afdo -profile-summary-cutoff-hot=900000 -profile-sample-accurate -profile-accurate-for-symsinlist
 ; RUN: opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/profsampleacc.extbinary.afdo -profile-summary-cutoff-hot=900000 -profile-sample-accurate -S | FileCheck %s --check-prefix=CALL_SUM_IS_HOT
 

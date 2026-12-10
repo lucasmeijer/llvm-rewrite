@@ -3,6 +3,7 @@
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/inline.extbinary.afdo
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/inline.md5extbinary.afdo
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/inline.fixlenmd5.extbinary.afdo
+; @error: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/bad.extbinary.afdo
 ; RUN: opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/inline.prof -S | FileCheck %s
 ; RUN: opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/inline.extbinary.afdo -S | FileCheck %s
 ; RUN: opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/inline.md5extbinary.afdo -S | FileCheck %s

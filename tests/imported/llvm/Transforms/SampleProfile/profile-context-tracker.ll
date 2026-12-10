@@ -1,8 +1,12 @@
 ; @origin: llvm/test/Transforms/SampleProfile/profile-context-tracker.ll (llvmorg-23.1.5)
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.prof -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -sample-profile-even-flow-distribution=0
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.5a57ba0d.profdata -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -sample-profile-even-flow-distribution=0
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.prof -sample-profile-inline-size -sample-profile-cold-inline-threshold=200 -profile-sample-accurate -sample-profile-even-flow-distribution=0
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.5a57ba0d.profdata -sample-profile-inline-size -sample-profile-cold-inline-threshold=200 -profile-sample-accurate -sample-profile-even-flow-distribution=0
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.prof -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -disable-sample-loader-inlining
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.5a57ba0d.profdata -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -disable-sample-loader-inlining
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.prof -sample-profile-inline-size -sample-profile-cold-inline-threshold=200 -profile-sample-accurate -disable-sample-loader-inlining
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.5a57ba0d.profdata -sample-profile-inline-size -sample-profile-cold-inline-threshold=200 -profile-sample-accurate -disable-sample-loader-inlining
 ; Test for CSSPGO's SampleContextTracker to make sure context profile tree is promoted and merged properly
 ; based on inline decision, so post inline counts are accurate.
 

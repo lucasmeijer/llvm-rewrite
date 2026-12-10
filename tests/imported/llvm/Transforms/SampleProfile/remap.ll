@@ -1,5 +1,6 @@
 ; @origin: llvm/test/Transforms/SampleProfile/remap.ll (llvmorg-23.1.5)
 ; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remap.prof -sample-profile-remapping-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remap.map
+; @opt: -passes=sample-profile -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remap.b3b5622c.profdata -sample-profile-remapping-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remap.map
 ; RUN: opt %s -passes=sample-profile -sample-profile-file=%S/Inputs/remap.prof -sample-profile-remapping-file=%S/Inputs/remap.map | opt -passes='print<branch-prob>' -disable-output 2>&1 | FileCheck %s
 ;
 ; Check whether profile remapping work with loading profile on demand used by extbinary format profile.

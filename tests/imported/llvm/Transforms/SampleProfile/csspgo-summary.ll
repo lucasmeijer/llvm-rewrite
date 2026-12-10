@@ -1,5 +1,6 @@
 ; @origin: llvm/test/Transforms/SampleProfile/csspgo-summary.ll (llvmorg-23.1.5)
 ; @analysis: -passes=sample-profile,print-profile-summary -sample-profile-use-profi=0 -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.prof -profile-summary-cutoff-hot=999900 -profile-sample-accurate -profile-summary-contextless=0
+; @analysis: -passes=sample-profile,print-profile-summary -sample-profile-use-profi=0 -sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/profile-context-tracker.prof -profile-summary-cutoff-hot=999900 -profile-sample-accurate -profile-summary-contextless=1
 ; Test for CSSPGO's profile summary computation with and without pre-merging context profiles
 
 ; RUN: opt < %s -passes=sample-profile,print-profile-summary -sample-profile-use-profi=0 -sample-profile-file=%S/Inputs/profile-context-tracker.prof -profile-summary-cutoff-hot=999900 -profile-sample-accurate -profile-summary-contextless=0 -S -o /dev/null 2>&1 | FileCheck %s --check-prefix=SUMMARY-UNMERGED

@@ -1,28 +1,14 @@
 # Skipped while importing llvm/test/Transforms/SampleProfile (llvmorg-23.1.5)
 
-91 of 134 files imported. Regenerate with `./harness/run import-llvm Transforms/SampleProfile`.
+92 of 134 files imported. Regenerate with `./harness/run import-llvm 'Transforms/SampleProfile'`.
 
 - `profile-symbol-list.ll`: no RUN lines
-- `compressed-profile-symbol-list.ll`: REQUIRES zlib
+- `compressed-profile-symbol-list.ll` RUN `opt < %S/Inputs/profile-symbol-list.ll -passes=sample-profile -profile-accurate-for-symsinlist -sample-profile-file=%S/Inputs/inline.80854ef0.profdata -S | FileCheck %S/Inputs/profile-symbol-list.ll`: uses lit substitution %S/Inputs/profile-symbol-list.ll
 - `coverage-warning.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/coverage-warning.prof -sample-profile-check-record-coverage=90 -sample-profile-check-sample-coverage=100 -o /dev/null 2>&1 | FileCheck %s`: writes to a file
-- `csspgo-import-list.ll` RUN `llvm-profdata merge --sample --extbinary %S/Inputs/csspgo-import-list.prof -o %t.prof`: not an opt invocation
-- `csspgo-import-list.ll` RUN `llvm-profdata show --sample -show-sec-info-only %t.prof | FileCheck %s --check-prefix=CHECK-ORDERED`: not an opt invocation
-- `csspgo-import-list.ll` RUN `llvm-profdata merge --sample --extbinary --use-md5 %S/Inputs/csspgo-import-list.prof -o %t.md5`: not an opt invocation
-- `csspgo-import-list.ll` RUN `llvm-profdata show --sample -show-sec-info-only %t.md5 | FileCheck %s --check-prefix=CHECK-ORDERED`: not an opt invocation
-- `csspgo-import-list.ll` @opt `'-passes=thinlto-pre-link<O2>' -pgo-kind=pgo-sample-use-pipeline -sample-profile-file=lit-tmp.prof --sample-profile-even-flow-distribution=0`: its %t file is not written by the run
-- `csspgo-import-list.ll` @opt `'-passes=thinlto-pre-link<O2>' -pgo-kind=pgo-sample-use-pipeline -sample-profile-file=lit-tmp.md5 --sample-profile-even-flow-distribution=0`: its %t file is not written by the run
+- `csspgo-import-list.ll` RUN `llvm-profdata show --sample -show-sec-info-only %S/Inputs/csspgo-import-list.94ff611a.profdata | FileCheck %s --check-prefix=CHECK-ORDERED`: not an opt invocation
+- `csspgo-import-list.ll` RUN `llvm-profdata show --sample -show-sec-info-only %S/Inputs/csspgo-import-list.02497c90.profdata | FileCheck %s --check-prefix=CHECK-ORDERED`: not an opt invocation
 - `csspgo-inline-debug.ll`: REQUIRES asserts
-- `csspgo-inline-icall.ll` RUN `llvm-profdata merge --sample --extbinary --use-md5 %S/Inputs/indirect-call-csspgo.prof -o %t.md5`: not an opt invocation
-- `csspgo-inline-icall.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%t.md5 -sample-profile-icp-relative-hotness=1  -pass-remarks=sample-profile -sample-profile-inline-size=0 -S -o /dev/null 2>&1 | FileCheck -check-prefix=ICP-HOT %s`: writes a %t file but is not an IR (@opt) line
-- `csspgo-inline.ll` RUN `llvm-profdata merge --sample --extbinary --use-md5 %S/Inputs/profile-context-tracker.prof -o %t.md5`: not an opt invocation
-- `csspgo-inline.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%t.md5 -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -S -pass-remarks=inline -o /dev/null 2>&1 | FileCheck %s --check-prefix=INLINE-BASE`: writes a %t file but is not an IR (@opt) line
-- `csspgo-inline.ll` RUN `llvm-profdata merge --sample --text --convert-sample-profile-layout=nest  %S/Inputs/profile-context-tracker.prof -o %t.prof`: not an opt invocation
-- `csspgo-inline.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%t.prof -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -S -pass-remarks=inline -o /dev/null 2>&1 | FileCheck %s --check-prefix=INLINE-BASE`: writes a %t file but is not an IR (@opt) line
-- `csspgo-inline.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%t.prof -sample-profile-prioritized-inline -sample-profile-inline-size -profile-sample-accurate -S -pass-remarks=inline -o /dev/null 2>&1 | FileCheck %s --check-prefix=INLINE-NEW`: writes a %t file but is not an IR (@opt) line
 - `csspgo-profile-checksum-mismatch-attr.ll`: REQUIRES asserts
-- `csspgo-use-preinliner.ll` RUN `llvm-profdata merge --sample --text --convert-sample-profile-layout=nest  -generate-merged-base-profiles=0 %S/Inputs/csspgo-use-preinliner.prof -o %t.prof`: not an opt invocation
-- `csspgo-use-preinliner.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%t.prof -pass-remarks=inline -sample-profile-prioritized-inline -profile-sample-accurate -sample-profile-use-preinliner=0 -S 2>&1 | FileCheck %s --check-prefix=DEFAULT`: writes a %t file but is not an IR (@opt) line
-- `csspgo-use-preinliner.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%t.prof -pass-remarks=inline -sample-profile-prioritized-inline -profile-sample-accurate -sample-profile-use-preinliner=1 -S 2>&1 | FileCheck %s --check-prefix=PREINLINE`: writes a %t file but is not an IR (@opt) line
 - `inline-replay.ll` RUN `not opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/inline-topdown.prof -sample-profile-inline-replay=%S/non-existent-dummy.txt -sample-profile-merge-inlinee -sample-profile-top-down-load -pass-remarks=inline --disable-output 2>&1 | FileCheck -check-prefix=REPLAY-ERROR %s`: diagnostic output flag -pass-remarks=inline
 - `inline-replay.ll` RUN `not opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/inline-topdown.prof -sample-profile-inline-replay=%S/Inputs/inline-replay.txt -sample-profile-inline-replay-scope=function -sample-profile-merge-inlinee -sample-profile-top-down-load -pass-remarks=inline --disable-output 2>&1 | FileCheck -check-prefix=REPLAY-ERROR-SCOPE %s`: diagnostic output flag -pass-remarks=inline
 - `inline-replay.ll` RUN `not opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/inline-topdown.prof -sample-profile-inline-replay=%S/Inputs/inline-replay.txt -sample-profile-inline-replay-fallback=original -sample-profile-merge-inlinee -sample-profile-top-down-load -pass-remarks=inline --disable-output 2>&1 | FileCheck -check-prefix=REPLAY-ERROR-FALLBACK %s`: diagnostic output flag -pass-remarks=inline
@@ -31,12 +17,6 @@
 - `inline-stats.ll`: REQUIRES asserts
 - `non-probe-stale-profile-matching.ll`: REQUIRES asserts
 - `profile-context-tracker-debug.ll`: REQUIRES asserts
-- `profile-context-tracker.ll` RUN `llvm-profdata merge --sample --extbinary %S/Inputs/profile-context-tracker.prof -o %t`: not an opt invocation
-- `profile-context-tracker.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -sample-profile-even-flow-distribution=0`: its %t file is not written by the run
-- `profile-context-tracker.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp -sample-profile-inline-size -sample-profile-cold-inline-threshold=200 -profile-sample-accurate -sample-profile-even-flow-distribution=0`: its %t file is not written by the run
-- `profile-context-tracker.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp -sample-profile-inline-size -sample-profile-prioritized-inline=0 -profile-sample-accurate -disable-sample-loader-inlining`: its %t file is not written by the run
-- `profile-context-tracker.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp -sample-profile-inline-size -sample-profile-cold-inline-threshold=200 -profile-sample-accurate -disable-sample-loader-inlining`: its %t file is not written by the run
-- `profile-format-compress.ll`: REQUIRES zlib
 - `profile-format.ll`: has @error lines; its 4 passing RUN line(s) are dropped
 - `profile-inference-islands.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile -sample-profile-use-profi -sample-profile-file=%S/Inputs/profile-inference-islands.prof -S -o %t`: writes to a file
 - `profile-inference-islands.ll` RUN `FileCheck %s < %t -check-prefix=CHECK-ENTRY-COUNT`: not an opt invocation
@@ -47,10 +27,6 @@
 - `profile-mismatch.ll` RUN `llc < %t.ll -filetype=obj -o %t.obj`: not an opt invocation
 - `profile-mismatch.ll` RUN `llvm-objdump --section-headers %t.obj | FileCheck %s --check-prefix=CHECK-OBJ`: not an opt invocation
 - `profile-mismatch.ll` RUN `llc < %t.ll -filetype=asm -o - | FileCheck %s --check-prefix=CHECK-ASM`: not an opt invocation
-- `profile-sample-accurate.ll` RUN `llvm-profdata merge -sample -extbinary -prof-sym-list=%S/Inputs/profile-symbol-list.text %S/Inputs/profsampleacc.extbinary.afdo -o %t.symlist.afdo`: not an opt invocation
-- `profile-sample-accurate.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp.symlist.afdo -profile-summary-cutoff-hot=600000 -profile-accurate-for-symsinlist`: its %t file is not written by the run
-- `profile-sample-accurate.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp.symlist.afdo -profile-accurate-for-symsinlist -profile-symbol-list-cutoff=2`: its %t file is not written by the run
-- `profile-sample-accurate.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp.symlist.afdo -profile-accurate-for-symsinlist -profile-symbol-list-cutoff=3`: its %t file is not written by the run
 - `pseudo-probe-callee-profile-mismatch.ll`: REQUIRES asserts
 - `pseudo-probe-coro-debug-fix.ll` RUN `opt < %s -passes='pseudo-probe,cgscc(coro-split),coro-cleanup,always-inline' -mtriple=x86_64 -pass-remarks=inline -S -o %t.ll`: writes to a file
 - `pseudo-probe-coro-debug-fix.ll` RUN `llc -mtriple=x86_64 -stop-after=pseudo-probe-inserter < %t.ll --filetype=asm -o - | FileCheck -check-prefix=MIR %s`: not an opt invocation
@@ -105,12 +81,11 @@
 - `pseudo-probe-emit.ll` RUN `llvm-readobj -Ss %t3 | FileCheck %s --check-prefix=CHECK-SEC-COFF`: not an opt invocation
 - `pseudo-probe-inline.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile  -sample-profile-file=%S/Inputs/pseudo-probe-inline.prof -S -pass-remarks=sample-profile -sample-profile-prioritized-inline=0 -pass-remarks-output=%t.opt.yaml 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=sample-profile
 - `pseudo-probe-inline.ll` RUN `FileCheck %s -check-prefixes=YAML,YAML-NO-ANNOTATE < %t.opt.yaml`: not an opt invocation
-- `pseudo-probe-inline.ll` RUN `llvm-profdata merge --sample --extbinary %S/Inputs/pseudo-probe-inline.prof -o %t2`: not an opt invocation
-- `pseudo-probe-inline.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile  -sample-profile-file=%t2 -S -pass-remarks=sample-profile -sample-profile-prioritized-inline=0 -pass-remarks-output=%t2.opt.yaml 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=sample-profile
+- `pseudo-probe-inline.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile  -sample-profile-file=%S/Inputs/pseudo-probe-inline.5fce007b.profdata -S -pass-remarks=sample-profile -sample-profile-prioritized-inline=0 -pass-remarks-output=%t2.opt.yaml 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=sample-profile
 - `pseudo-probe-inline.ll` RUN `FileCheck %s -check-prefixes=YAML,YAML-NO-ANNOTATE < %t2.opt.yaml`: not an opt invocation
 - `pseudo-probe-inline.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile -annotate-sample-profile-inline-phase=true -sample-profile-file=%S/Inputs/pseudo-probe-inline.prof -S -pass-remarks=sample-profile -sample-profile-prioritized-inline=0 -pass-remarks-output=%t3.opt.yaml 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=sample-profile
 - `pseudo-probe-inline.ll` RUN `FileCheck %s -check-prefixes=YAML,YAML-ANNOTATE < %t3.opt.yaml`: not an opt invocation
-- `pseudo-probe-inline.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile -annotate-sample-profile-inline-phase=true -sample-profile-file=%t2 -S -pass-remarks=sample-profile -sample-profile-prioritized-inline=0 -pass-remarks-output=%t4.opt.yaml 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=sample-profile
+- `pseudo-probe-inline.ll` RUN `opt < %s -passes=pseudo-probe,sample-profile -annotate-sample-profile-inline-phase=true -sample-profile-file=%S/Inputs/pseudo-probe-inline.5fce007b.profdata -S -pass-remarks=sample-profile -sample-profile-prioritized-inline=0 -pass-remarks-output=%t4.opt.yaml 2>&1 | FileCheck %s`: diagnostic output flag -pass-remarks=sample-profile
 - `pseudo-probe-inline.ll` RUN `FileCheck %s -check-prefixes=YAML,YAML-ANNOTATE < %t4.opt.yaml`: not an opt invocation
 - `pseudo-probe-instsched.ll` RUN `llc < %s -mcpu=generic -mtriple=x86_64-unknown-linux-gnu -O3 | FileCheck %s`: not an opt invocation
 - `pseudo-probe-instsched.ll` RUN `llc < %s -mcpu=generic -mtriple=x86_64-unknown-windows-msvc -O3 | FileCheck %s`: not an opt invocation
@@ -151,8 +126,6 @@
 - `pseudo-probe-twoaddr.ll` RUN `llc -stop-after=twoaddressinstruction -mtriple=x86_64-- -o - %s | FileCheck %s`: not an opt invocation
 - `pseudo-probe-verify.ll` RUN `opt < %s -passes='pseudo-probe,loop-unroll-full' -verify-pseudo-probe -S -o %t 2>&1 | FileCheck %s --check-prefix=VERIFY`: writes to a file
 - `pseudo-probe-verify.ll` RUN `FileCheck %s < %t`: not an opt invocation
-- `remap.ll` RUN `llvm-profdata merge -sample -extbinary %S/Inputs/remap.prof -o %t.extbinary.afdo`: not an opt invocation
-- `remap.ll` @opt `-passes=sample-profile -sample-profile-file=lit-tmp.extbinary.afdo -sample-profile-remapping-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remap.map`: its %t file is not written by the run
 - `remarks-hotness.ll` RUN `rm -f %t.yaml %t.hot.yaml`: not an opt invocation
 - `remarks-hotness.ll` RUN `opt %s --passes='sample-profile,cgscc(inline)' --sample-profile-file=%S/Inputs/remarks-hotness.prof -S --pass-remarks-filter=inline --pass-remarks-output=%t.yaml -pass-remarks-with-hotness --disable-output`: diagnostic output flag -pass-remarks-with-hotness
 - `remarks-hotness.ll` RUN `FileCheck %s -check-prefix=YAML-PASS < %t.yaml`: not an opt invocation
@@ -165,5 +138,4 @@
 - `remarks.ll` RUN `FileCheck %s -check-prefixes=YAML,YAML-ANNOTATE < %t.opt.yaml`: not an opt invocation
 - `syntax.ll` RUN `opt < %s -passes=sample-profile -sample-profile-file=%S/Inputs/bad_mangle.prof 2>&1 >/dev/null`: redirects or chains commands
 - `syntax.ll`: has @error lines; its 1 passing RUN line(s) are dropped
-- `uncompressed-profile-symbol-list.ll` RUN `llvm-profdata merge --sample --prof-sym-list=%S/Inputs/profile-symbol-list.text --compress-all-sections=false --extbinary %S/Inputs/inline.prof --output=%t.profdata`: not an opt invocation
-- `uncompressed-profile-symbol-list.ll` RUN `opt < %S/Inputs/profile-symbol-list.ll -passes=sample-profile -profile-accurate-for-symsinlist -sample-profile-file=%t.profdata -S | FileCheck %S/Inputs/profile-symbol-list.ll`: uses lit substitution %S/Inputs/profile-symbol-list.ll
+- `uncompressed-profile-symbol-list.ll` RUN `opt < %S/Inputs/profile-symbol-list.ll -passes=sample-profile -profile-accurate-for-symsinlist -sample-profile-file=%S/Inputs/inline.270bf6e0.profdata -S | FileCheck %S/Inputs/profile-symbol-list.ll`: uses lit substitution %S/Inputs/profile-symbol-list.ll

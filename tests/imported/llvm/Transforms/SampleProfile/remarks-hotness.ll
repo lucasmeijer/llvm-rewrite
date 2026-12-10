@@ -1,4 +1,5 @@
 ; @origin: llvm/test/Transforms/SampleProfile/remarks-hotness.ll (llvmorg-23.1.5)
+; @opt-files: '--passes=sample-profile,cgscc(inline)' --sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remarks-hotness.prof --pass-remarks-filter=inline --pass-remarks-output=lit-tmp.hot.yaml --pass-remarks-with-hotness --pass-remarks-hotness-threshold=auto
 ; @analysis: '--passes=sample-profile,cgscc(inline)' --sample-profile-file=tests/imported/llvm/Transforms/SampleProfile/Inputs/remarks-hotness.prof --pass-remarks=inline --pass-remarks-missed=inline --pass-remarks-analysis=inline --pass-remarks-with-hotness --pass-remarks-hotness-threshold=auto
 ;; This test verifies 'auto' hotness threshold when profile file is provided.
 ;;
