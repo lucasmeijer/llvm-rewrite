@@ -505,7 +505,9 @@ scripts/fuzz/run.py reduce --bisect --opt <copy> /tmp/<task>/s1/<case>/<n>   # n
 - **Pipelines** (`--pipelines`): `O2`, `O3`, `thinlto` (`default<O2>`, `default<O3>`, `thinlto-pre-link<O2>` per
   pipeline TU), `O2-g`, `O2-O0g` (`default<O2>` on the `-g` TUs), `O2-linked` (whole multi-TU programs), `lto`
   (`internalize,lto<O2>` with `-internalize-public-api-list=main` on `lto/`), `singles` (`instcombine`, `gvn`,
-  `inline` on `mid.ll`; `loop-vectorize`, `slp-vectorizer` on `prevec.ll`).
+  `inline` on `mid.ll`; `loop-vectorize`, `slp-vectorizer` on `prevec.ll`), `O1` (per pipeline TU; LLVM 23 rejects `default<Os>`/`<Oz>`),
+  `singles2` (21 more passes of the -O2 pipeline on `mid.ll`: sroa, simplifycfg, early-cse, jump-threading, licm,
+  indvars, loop-unroll, unswitch, dse, memcpyopt, sccp, ipsccp, globalopt, function-attrs, newgvn, ...).
 - **Output**: `OUT/results.tsv` (status, input, arguments, group, our CPU s, LLVM's CPU s), `OUT/summary.txt`
   (counts per pipeline, mismatch and loud-failure groups, timing outliers: our CPU > 5x LLVM's and > 2 s), and the
   `run.py` layout for every non-identical comparison (`OUT/<input path with ~>/<n>/`). A rerun into the same `OUT`

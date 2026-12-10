@@ -31,6 +31,8 @@ llvm-dis), our opt under a CPU limit. Pipelines (--pipelines, comma list of name
   O2-linked             default<O2> on linked.ll of multi-TU programs
   lto                   internalize,lto<O2> -internalize-public-api-list=main on lto/<program>/linked.ll
   singles               instcombine<no-verify-fixpoint>, gvn, inline on mid.ll; loop-vectorize, slp-vectorizer on prevec.ll
+  O1                    default<O1> on every pipeline TU (LLVM 23 rejects default<Os>/<Oz>)
+  singles2              21 more single passes of the -O2 pipeline (sroa, simplifycfg, licm, indvars, unroll, ...) on mid.ll
 Results: OUT/results.tsv (status, input, args, group, our cpu, llvm cpu), OUT/<case>/<n>/ for every non-identical
 comparison (the layout of run.py, so `run.py reduce` and `run.py recheck` work on it), OUT/summary.txt with counts,
 mismatch and failure groups and the timing outliers (ours > 5x LLVM and > 2 s). Rerunning with the same OUT skips
@@ -65,6 +67,13 @@ CONFIGS = {
 LTO_POST = "-passes='internalize,lto<O2>' -internalize-public-api-list=main"
 SINGLES_MID = ["-passes='instcombine<no-verify-fixpoint>'", "-passes=gvn", "-passes=inline"]
 SINGLES_PREVEC = ["-passes=loop-vectorize", "-passes=slp-vectorizer"]
+# singles2: more of the -O2 pipeline's passes on mid.ll
+SINGLES2_MID = ["-passes=sroa", "-passes=simplifycfg", "-passes='early-cse<memssa>'", "-passes=jump-threading",
+                "-passes=correlated-propagation", "-passes=reassociate", "-passes='loop-mssa(licm)'",
+                "-passes='loop(indvars)'", "-passes='loop-unroll<O2>'", "-passes='simple-loop-unswitch<nontrivial>'",
+                "-passes=dse", "-passes=memcpyopt", "-passes=sccp", "-passes=ipsccp", "-passes=globalopt",
+                "-passes=function-attrs", "-passes=newgvn", "-passes='loop(loop-idiom)'", "-passes=vector-combine",
+                "-passes=constraint-elimination", "-passes=aggressive-instcombine"]
 
 
 def tu_name(src: str) -> str:
@@ -208,9 +217,9 @@ def units(root: Path, pipelines, only):
         if only and not fnmatch.fnmatch(name, only):
             continue
         for pl in pipelines:
-            if pl in ("O2", "O3", "thinlto", "O2-g", "O2-O0g"):
+            if pl in ("O2", "O3", "thinlto", "O2-g", "O2-O0g", "O1"):
                 cfg = {"O2-g": "pipeline-g", "O2-O0g": "O0-g"}.get(pl, "pipeline")
-                args = {"O3": "-passes='default<O3>'", "thinlto": "-passes='thinlto-pre-link<O2>'"}.get(pl, "-passes='default<O2>'")
+                args = {"O3": "-passes='default<O3>'", "thinlto": "-passes='thinlto-pre-link<O2>'", "O1": "-passes='default<O1>'"}.get(pl, "-passes='default<O2>'")
                 for f in sorted((root / cfg / name).glob("*.ll")):
                     if f.name != "linked.ll":
                         yield f, args
@@ -218,6 +227,10 @@ def units(root: Path, pipelines, only):
                 yield root / "pipeline" / name / "linked.ll", "-passes='default<O2>'"
             elif pl == "lto":
                 yield root / "lto" / name / "linked.ll", LTO_POST
+            elif pl == "singles2":
+                if (root / "mid" / name / "mid.ll").exists():
+                    for args in SINGLES2_MID:
+                        yield root / "mid" / name / "mid.ll", args
             elif pl == "singles":
                 for f, lst in [("mid.ll", SINGLES_MID), ("prevec.ll", SINGLES_PREVEC)]:
                     if (root / "mid" / name / f).exists():
