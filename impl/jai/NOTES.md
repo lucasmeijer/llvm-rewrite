@@ -2692,8 +2692,10 @@ identical each. The loud failures are unsupported options or constructs (operand
     converted by llvm-profdata to text / binary / ext-binary (MD5, compressed, symbol list, split, partial), compared
     under six `sample-profile` flag sets and the default / thinlto-pre-link / thinlto SampleUse pipelines.
     Whole corpus (12023 modules, text profiles in random formats, with the pipelines): 98291 identical, 0 differs
-    after the fixes below, 290 loud (the SymbolMap order below; SLP's operand bundles); CS and probe modes on 2000
-    modules (+ pipelines on 1000, 2 seeds): 0 differs. Found and fixed on the way: the profile map order (above),
+    after the fixes below, 290 loud (the SymbolMap order below; SLP's operand bundles); whole corpus, CS mode:
+    65270 identical, 0 differs, 190 loud (SymbolMap order); probe mode: 65312 identical, 0 differs, 190 loud
+    (SymbolMap order) + 6 (an indirectbr without destinations: `0..ns - 1` with a u32 ns, fixed); CS and probe with
+    the pipelines on 1000 modules, 2 seeds: 0 differs. Found and fixed on the way: the profile map order (above),
     DenseSet order of FuncsToUse, matchNonCallsiteLocs' uint32 wrap (a bounds-check panic), InstCombine's kcfi
     bundle removal kept `!prof` (`ic_call_remove_bundle_at` now copies only the debug location, like
     CallBase::Create; KCFI and StripConvergenceIntrinsics copy the rest themselves), and **block numbers**: a

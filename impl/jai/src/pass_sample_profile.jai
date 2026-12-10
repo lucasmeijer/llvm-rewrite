@@ -1037,7 +1037,7 @@ spl_generate_md_prof_metadata :: (f: Value_Id) {
             array_add(m, .{b, 0});
             return *m.*[m.count - 1];
         }
-        if sp_opts.use_profi {
+        if sp_opts.use_profi && ns > 0 {   // ns is a u32: an indirectbr without destinations has none
             for k: 0..ns - 1 {
                 s := get_successor(ti, k);
                 e := mult_of(*mult, s);
@@ -1045,7 +1045,7 @@ spl_generate_md_prof_metadata :: (f: Value_Id) {
                 e.n += 1;
             }
         }
-        for k: 0..ns - 1 {
+        if ns > 0 for k: 0..ns - 1 {
             s := get_successor(ti, k);
             weight := spl_ew(bb, s);
             if weight > 0xFFFF_FFFF weight = 0xFFFF_FFFF;
