@@ -473,6 +473,7 @@
 #load "mi_llc.jai";
 #load "mi_asm.jai";
 #load "mi_mc_lower.jai";
+#load "isel.jai";   // instruction selection (backend, jai_cg_isel)
 
 // One binary for all three tools (build.sh copies bin/opt to bin/llc and bin/llvm-link): the tool is the base name
 // of argv[0]. Building one binary instead of three makes the optimized build 3x cheaper in time and memory.
@@ -487,6 +488,7 @@ main :: () {
     else if exe == "llvm-link" llvm_link_main();
     else if exe == "jai-demangle" demangle_lines_main(args);
     else if exe == "jai-cgt-dump" cgt_dump_main(args);
+    else if exe == "jai-isel-selftest" isel_selftest_main(args);
     else opt_main();
 }
 
