@@ -4028,3 +4028,24 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Not ported yet (fail loudly): varargs callee (va_start / register save area), byval call operands, x87 returns
   (FP0/FP1), tail calls, i128 shifts/multiplies/compares (ExpandIntRes_Shift/MUL, ExpandIntOp_SETCC), soft-float
   f128, ConstantFP / ConstantPool lowering, all vector legalization, DAGCombiner combines (skeleton only).
+
+## Backend -O0 machine passes (ra_*, /root/jai_cg_ra, 2026-12-10)
+
+- Status (checked with the MIR driver, see DESIGN.md "-O0 machine passes"): on llc's own finalize-isel MIR of the 58
+  tests/e2e/O0 files, our phi-node-elimination / twoaddressinstruction / regallocfast / x86-fp-stackifier /
+  prolog-epilog / postrapseudos / x86-expand-pseudo output equals llc's (`-stop-after`, bodies, memory operands
+  stripped) except: varargs.ll (only the order of the XMM live-ins of the two blocks VASTART_SAVE_XMM_REGS creates)
+  and printer-side differences. Through mi_asm (end to end, linked and run): 38/58 run identically to llc -O0; the
+  rest failed in the AsmPrinter/table printer at the time (constant pools / jump tables not filled by the MIR
+  driver, negative immediates, blockaddress).
+- Scratch scripts used: `/tmp/jai_cg_ra/cmp.sh file.ll <pass>` (MIR diff) and `e2e.sh` — not in the repo; rebuild
+  them from the driver usage line in DESIGN.md if needed.
+- Not ported yet: DBG_VALUE handling in RegAllocFast (handleDebugValue, spill/dangling debug values: the 5 O0-g files
+  with DBG_VALUE/DBG_LABEL fail loudly), EdgeBundles in the FP stackifier (no FP values live across blocks at -O0),
+  X86 DynAlloca Expander, EFLAGS copy lowering, finalize-isel's custom inserters (X86ISelLowering's
+  EmitInstrWithCustomInserter belongs to the lowering layer), the MIR driver's `constants:` / `jumpTable:` sections
+  and debug locations.
+- The MIR driver parses `%subreg.X`, tied operands from the MCInstrDesc when the MIR has no `(tied-def N)`
+  annotations (MIParser does the same), and keeps the printed block numbers (isel can lay blocks out out of order).
+- Building under the shared 12 GB cgroup: the x64 build can take minutes when other agents' builds run; a hung-looking
+  build.sh is usually just waiting for memory.

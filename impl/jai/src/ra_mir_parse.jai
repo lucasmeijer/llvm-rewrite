@@ -171,7 +171,9 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
     mm := find_index_from_left(l, " :: ");
     if mm >= 0 l = slice(l, 0, mm);
     dl := find_index_from_left(l, ", debug-location");
+    if dl < 0 dl = find_index_from_left(l, " debug-location ");
     if dl >= 0 l = slice(l, 0, dl);
+    if begins_with(trim(l), "DBG_") ra_fatal("unsupported: debug instructions in the MIR test driver");
     c := Ra_Scan.{s = l};
     Op :: struct { mo: Mach_Operand; tied_def: s64 = -1; vclass: u32 = NONE; }
     defs: [..] Op; defs.allocator = temp;
