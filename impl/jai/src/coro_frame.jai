@@ -654,7 +654,7 @@ coro_insert_spills :: (fd: *Frame_Data, shape: *Coro_Shape) {
     split_basic_block(spill_block, block_first(spill_block), "PostSpill");
     shape.alloca_spill_block = spill_block;
     if shape.abi == .RETCON || shape.abi == .RETCON_ONCE || shape.abi == .ASYNC {
-        irb_set_at(*b, spill_block, block_first(spill_block), false);
+        irb_set_at(*b, spill_block, block_first(spill_block), true);   // SetInsertPoint(SpillBlock, SpillBlock->begin()): head bit, before the records
         for p: fd.allocas.* {
             ai := p.alloca;
             g := coro_create_gep_to_frame_pointer(fd, *b, shape, ai);
@@ -665,7 +665,7 @@ coro_insert_spills :: (fd: *Frame_Data, shape: *Coro_Shape) {
         }
         return;
     }
-    irb_set_at(*b, spill_block, block_first(spill_block), false);
+    irb_set_at(*b, spill_block, block_first(spill_block), true);   // SetInsertPoint(SpillBlock, SpillBlock->begin()): head bit, before the records
     to_update: [..] Value_Id; to_update.allocator = temp;
     users: [..] u32; users.allocator = temp;
     for a: fd.allocas.* {
