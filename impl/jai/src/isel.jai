@@ -9,6 +9,7 @@
 #load "isel_sched.jai";
 #load "isel_emit.jai";
 #load "isel_driver.jai";
+#load "isel_function.jai";
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-isel-selftest; `-trace` prints the matcher's
 // steps): selects, schedules and emits hand-built DAGs (isel_driver.jai). It also keeps this layer type-checked

@@ -118,7 +118,10 @@ mi_run_machine_pass :: (p: Mi_Pass) {
     }
     if p == {
         // TODO(jai_cg_isel / jai_cg_sdag / jai_cg_lower): SelectionDAGISel::runOnMachineFunction
-        case .X86_ISEL; fatal("unsupported: instruction selection is not implemented yet (function '%')", mfn.name);
+        case .X86_ISEL;
+            // SelectionDAGISel (isel_function.jai): FunctionLoweringInfo, SelectionDAGBuilder, legalizers, matcher
+            ctx: X86_Pattern_Pred_Ctx; ctx.st = *tti_get(mfn.ir_func).xl;
+            isel_select_all_basic_blocks(mfn.ir_func, *ctx, 0);
         // TODO(jai_cg_ra): the -O0 machine passes
         case; fatal("unsupported: machine pass % is not implemented yet", mi_pass_name(p));
     }

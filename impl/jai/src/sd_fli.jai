@@ -29,7 +29,7 @@ Sd_Fli :: struct {
 
 // SD_USE_MIR: vregs, frame objects and MBBs live in jai_cg_mir's MachineFunction (`mfn`, mi_core.jai). Flip to
 // true once mi_core.jai is on main; until then the marked STUB tables in Sd_Fli are used.
-SD_USE_MIR :: false;
+SD_USE_MIR :: true;
 
 // X86TargetLowering::getRegClassFor (the addRegisterClass calls of the X86TargetLowering constructor, scalars)
 sd_reg_class_for :: (xl: *X86_Lowering, vt: MVT) -> u32 {
