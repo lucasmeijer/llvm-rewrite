@@ -435,6 +435,7 @@
 #load "pass_cfi_misc.jai";
 #load "pass_merge_functions.jai";
 #load "codegen_pipeline.jai";
+#load "cgt_all.jai";
 #load "cg_misc_passes.jai";
 #load "cg_lowering_passes.jai";
 #load "atomic_expand.jai";
@@ -478,6 +479,7 @@ main :: () {
     if exe == "llc" llc_main();
     else if exe == "llvm-link" llvm_link_main();
     else if exe == "jai-demangle" demangle_lines_main(args);
+    else if exe == "jai-cgt-dump" cgt_dump_main(args);
     else opt_main();
 }
 
