@@ -194,7 +194,10 @@ lsr_rewrite_for_phi :: (pn: Value_Id, lu: *Lsr_Use, lf: *Lsr_Fixup, f: *Lsr_Form
                     for s: 0..cast(s64) num_successors(term) - 1 if get_successor(term, cast(u32) s) == parent { succ_idx = cast(u32) s; break; }
                     new_bb = split_critical_edge(term, succ_idx, *o);
                 } else {
-                    fatal("loop-reduce: splitting landing pad predecessors is not supported yet");
+                    // SplitLandingPadPredecessors(Parent, BB, "", "", NewBBs, &DTU (eager), &LI)
+                    nbs: [..] Value_Id; nbs.allocator = temp;
+                    split_landing_pad_predecessors(parent, .[bb], "", "", *nbs, lsr.dt, lsr.li, null, false, true);
+                    new_bb = nbs[0];
                 }
                 if new_bb != NONE {
                     if li_contains(lsr.li, lsr.l, bb) && !li_contains_inst(lsr.li, lsr.l, pn) block_move_before(new_bb, inst_block(pn));
