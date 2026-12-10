@@ -3795,42 +3795,73 @@ Sweeps after the ports (whole files, `--with-test-flags` for the target passes):
 when CodeGenPrepare runs on IR that skipped PreISelIntrinsicLowering); `require<libcall-lowering-info>,atomic-expand`
 and `...,stack-protector` 6337/6337 identical each.
 
-Remaining c-M sites (`tools/loud_inventory.py --list c-M`):
+### The 28 c-M sites, second round (/root/jai_loud_audit2, 2026-12-10)
 
-    assignment_tracking.jai:185 [c-M] internal: inserting a debug record after a block's last instruction is not supported yet
-    assignment_tracking.jai:504 [c-M] SROA: a #dbg_assign without a location value is not supported yet
-    bb_utils.jai:196 [c-M] SplitLandingPadPredecessors with a DomTreeUpdater is not implemented yet
-    cgp_misc.jai:490 [c-M] codegenprepare: splitMergedValStore is not supported yet
-    coro_frame.jai:556 [c-M] internal: coroutines: inserting a debug record at the end of a block is not supported
-    ic_andorxor.jai:3603 [c-M] instcombine: getInsertionPointAfterDef of an invoke/callbr is not supported yet
-    ic_core.jai:893 [c-M] instcombine: sinking debug records to the end of a block is not supported yet
-    ic_core.jai:906 [c-M] instcombine: moving an instruction with trailing debug records is not supported yet
-    ic_loadstorealloca.jai:139 [c-M] tryEnforceAlignment of a thread-local global (Module::getMaxTLSAlignment) is not supported yet
-    ic_phi.jai:919 [c-M] combineMetadata: merging two different !% nodes is not supported yet
-    ipo_utils.jai:653 [c-M] IPO: replacing the type of a uniqued DISubprogram is not supported yet
-    lsr_rewrite.jai:197 [c-M] loop-reduce: splitting landing pad predecessors is not supported yet
-    pass_jump_threading.jai:408 [c-M] jump-threading: erasing a terminator with debug records attached is not supported yet
-    pass_jump_threading.jai:1563 [c-M] jump-threading: SplitEdge through splitBlockBefore is not implemented yet
-    pass_jump_threading.jai:1676 [c-M] jump-threading: trailing debug records after duplicating a block are not supported yet
-    pass_loop_deletion.jai:469 [c-M] loop-deletion: SplitEdge through splitBlockBefore is not implemented yet
-    pass_loop_rotate.jai:771 [c-M] loop-rotate: remapping a metadata-as-value operand is not implemented yet
-    pass_loop_simplify.jai:617 [c-M] loop-simplify: foldBranchToCommonDest with bonus instructions is not implemented yet
-    pass_loop_simplify.jai:661 [c-M] foldBranchToCommonDest with !annotation metadata is not implemented yet
-    pass_mem2reg.jai:431 [c-M] mem2reg: a #dbg_assign without a location value is not supported yet
-    pass_reassociate.jai:131 [c-M] reassociate: moving an instruction with trailing debug records is not supported yet
-    pass_simple_loop_unswitch.jai:424 [c-M] simple-loop-unswitch: SplitEdge of a critical edge with MemorySSA is not implemented yet
-    pass_simple_loop_unswitch.jai:425 [c-M] simple-loop-unswitch: SplitEdge into a single-predecessor block with MemorySSA is not implemented yet
-    pass_sroa.jai:2566 [c-M] SROA: debug records without location operands are not supported yet
-    pass_sroa.jai:2718 [c-M] SROA: a #dbg_assign without a location value is not supported yet
-    pass_strip_nonlinetable_debuginfo.jai:234 [c-M] strip-debug-declare: uses of llvm.dbg.declare that are not debug records are not supported
-    salvage_debug.jai:617 [c-M] rewriteDebugUsers: moving a debug record to the end of a block is not supported yet
-    scev_expander.jai:1350 [c-M] SCEVExpander: expansion at the end of a block is not supported
+Each site was read against the LLVM source. Ported (each with a test that LLVM's opt reaches; all 6 failed loudly
+before): CodeGenPrepare `splitMergedValStore` (tests/pass/codegenprepare/split-merged-val-store.ll),
+tryEnforceAlignment's `MaxTLSAlign` cap for thread-local globals (InferAlignment / InstCombine;
+tests/pass/infer-alignment/), `isKillLocation` of a record without location operands (an empty `!DIArgList()`;
+tests/pass/sroa/empty-arglist-record.ll), LoopRotate remapping a `metadata <local>` call operand
+(tests/pass/loop-rotate/), LoopSimplify's foldBranchToCommonDest copying the branch's `!annotation` onto `.not` /
+`or.cond` (tests/pass/loop-simplify/), LSR splitting a landing pad's predecessors (tests/pass/loop-reduce/; uses
+/root/jai_testsuite's SplitLandingPadPredecessors with a DomTreeUpdater, which also covers bb_utils.jai:196). Ported
+without a reachable trigger: getInsertionPointAfterDef of an invoke in InstCombine's freelyInvert (an invoke is never
+free to invert), coroutine salvageDebugInfo leaving a `#dbg_declare` in place when the storage has no insertion point
+(LLVM's nullopt), JumpThreading's SplitEdge through splitBlockBefore (`split_block_before`, see below); the dead
+`generic` helper in combineMetadataForCSE was removed (every kind was already merged).
 
-Next steps, most useful first: the `-g` record placement family (debug records moved to or left at the end of a
-block: ic_core, reassociate, jump-threading, salvage_debug, assignment_tracking, sroa/mem2reg `#dbg_assign` without
-a location), then SplitEdge variants (jump-threading / loop-deletion via splitBlockBefore, unswitch with MemorySSA,
-landing-pad predecessors). To look for new loud sites in real code, repeat the test-suite experiment above with more
-flag sets (e.g. `-O3 -march=native`, `-fsanitize=address`, C++20 coroutines) rather than grepping.
+Not reachable, now `internal:` asserts (out of the inventory), with the reason in the message:
+- InstCombine sinking (ic_core): tryToSinkInstruction rejects terminators and catchswitch destination blocks, so the
+  insertion point and the moved instruction's successor always exist. Reassociate only moves binary operators and
+  negations. rewriteDebugUsers: every replaceAllDbgUsesWith caller's DomPoint is a cast, phi, alloca or widened use.
+- JumpThreading: a branch created at a terminator's iterator adopts its records before the terminator is erased; in
+  duplicateCondBranchOnPHIIntoPred the cloned conditional branch (simplifyInstruction never folds a terminator) adopts
+  whatever collected on OldPredBranch. Its SplitEdge goes to splitBlockBefore only when BB has a single predecessor,
+  which processBranchOnXOR (it rewrites the xor instead) and threadGuard (two predecessors) never pass.
+- Loop deletion, SimpleLoopUnswitch with MemorySSA: SplitEdge(preheader, header) / (latch, header) where the header
+  of a loop with a preheader has at least two predecessors and the preheader one successor: always SplitBlock.
+- LoopSimplify: foldBranchToCommonDest runs only after every other instruction of the exiting block was hoisted.
+- IPO nocall type replacement: definitions carry distinct DISubprograms (verifier). strip-debug-declare: the parser
+  upgrades every llvm.dbg.declare call and an intrinsic's address cannot be taken. SCEVExpander at end(): LLVM
+  dereferences the iterator. Assignment markers are inserted after stores / memory intrinsics, never terminators.
+- `#dbg_assign` with a `!{}` location in mem2reg / SROA: LLVM crashes too (ValueAsMetadata::get(nullptr); checked
+  with opt -passes=mem2reg) — class a-llvm now (`OV` entry 'LLVM crashes').
+
+Inventory after: 463 sites (other agents' work meanwhile removed a few a-flag/b sites): a-target 126, a-flag 104,
+a-llvm 49, b 47, **c-M 0**, c-L 137.
+
+### More flag sets on llvm-test-suite (/root/jai_loud_audit2, 2026-12-10)
+
+`tools/testsuite_loud.py` now also records the pipeline clang itself runs for a flag set (`-mllvm
+-print-pipeline-passes`, file pipeline-{c,cxx}.txt; the ThinLTO bitcode writer at the end is dropped) and runs jai
+`opt -passes=<that>` (MODE `clang`) and jai `llc -O2 -stop-before=x86-isel` on LLVM's output of it (`llc-clang`), on
+the `-disable-llvm-passes` IR. That puts the sanitizer / instrumentation passes clang adds (asan<use-after-scope>,
+tsan + tsan-module, msan<eager-checks>, instrprof, pgo instrumentation, sancov-module, lower-allow-check) and the
+ThinLTO pre-link pipeline in the run. Results with jai at origin/main 2026-12-10 01:00 (x64 build, ~3665 TUs each):
+
+| flag set | clang flags | opt (clang pipeline) | llc-clang |
+| --- | --- | --- | --- |
+| v4 | -O3 -march=x86-64-v4 | 1 loud | 0 |
+| asan | -fsanitize=address | 1 loud | 0 |
+| ubsan | -fsanitize=undefined | 0 | - |
+| tsan | -fsanitize=thread | 1 loud | 0 |
+| fastmath | -ffast-math | 1 loud | 0 |
+| profgen | -fprofile-instr-generate | 1 loud | 0 |
+| thin | -flto=thin | 1 loud | - |
+| coro | -std=c++20 -g, 8 hand-written coroutine programs (generators, symmetric-transfer tasks, exceptions, early destroy, custom operator new) | 0 (also -O2/-O3/lto-pre-link) | 0 |
+SWEEP4
+
+The one loud failure everywhere is `inline: more than 16 inlined landing pads` (SingleSource/UnitTests/Vectorizer/
+early-exit.cpp), which /root/jai_testsuite made order-independent meanwhile. The only other failure was a crash:
+CoroEarly's `coro.promise` lowering cast the negative from-promise offset to u64 (bounds check in the x64 build) on
+every coroutine program, fixed (tests/pass/coro-early/). Silent differences were not looked for here except on the
+coroutine programs: identical without -g; with -g CoroFrame's frame type got a pointer type uniqued with a parsed one
+(handed to /root/jai_testsuite, fixed in coro_debug.jai; the harness's reparse hides it).
+
+What remains loud for real code: nothing found in these ~40000 compilations. The c-L sites (137) are the next
+candidates; reaching them needs shapes these flag sets do not produce (other targets' intrinsics, unusual metadata,
+huge cost-model corners). Flag sets not tried: -fsanitize=cfi / whole-program devirtualization (need LTO linking),
+-fprofile-use (needs profiles), -fopenmp offloading, -m32.
 
 ## llvm-test-suite sweeps (scripts/fuzz/testsuite.py; /root/jai_testsuite, 2026-12)
 

@@ -6,7 +6,7 @@
                                                OUT/FLAGSET/, and record the pipeline clang itself would run for these
                                                flags (-mllvm -print-pipeline-passes) in OUT/FLAGSET/pipeline-{c,cxx}.txt.
                                                FLAGSET: see FLAGS (plain, g, distro, v4, asan, ubsan, tsan, fastmath,
-                                               profgen, thin, coro). Files clang rejects are skipped.
+                                               profgen, thin, coro, msan, irpgo, harden). Files clang rejects are skipped.
   testsuite_loud.py run OUT FLAGSET MODE BIN   run BIN (impl/jai/bin/opt or llc; the optimized build is 5-8x faster) on
                                                every file, MODE O2 | O3 | lto-pre-link (opt), clang (opt -passes=<the
                                                recorded clang pipeline>: sanitizer / instrprof passes, -O3, ThinLTO
@@ -28,7 +28,10 @@ FLAGS = {'plain': [], 'g': ['-g'],
          'v4': ['-O3', '-march=x86-64-v4'],
          'asan': ['-fsanitize=address'], 'ubsan': ['-fsanitize=undefined'], 'tsan': ['-fsanitize=thread'],
          'fastmath': ['-ffast-math'], 'profgen': ['-fprofile-instr-generate'], 'thin': ['-flto=thin'],
-         'coro': ['-std=c++20', '-g']}
+         'coro': ['-std=c++20', '-g'],
+         'msan': ['-fsanitize=memory'], 'irpgo': ['-fprofile-generate'],
+         'harden': ['-ftrivial-auto-var-init=pattern', '-fstack-protector-all', '-fcf-protection=full',
+                    '-fsanitize-coverage=trace-pc-guard,trace-cmp', '-g']}
 
 
 def base_cmd(src, flagset, root):
@@ -53,7 +56,11 @@ def compile_all(out, flagset, root=ROOT):
         r = subprocess.run(base_cmd(src, flagset, root) + ['-c', src, '-o', '/dev/null', '-mllvm', '-print-pipeline-passes'],
                            capture_output=True, text=True)
         os.remove(src)
-        open(os.path.join(od, 'pipeline-%s.txt' % lang), 'w').write(r.stdout.strip().splitlines()[-1] + '\n')
+        pipe = r.stdout.strip().splitlines()[-1]
+        # the bitcode writer clang appends (-flto=thin) is no registered pass: opt -S stands in for it
+        for w in (',ThinLTOBitcodeWriterPass', ',BitcodeWriterPass'):
+            pipe = pipe[:-len(w)] if pipe.endswith(w) else pipe
+        open(os.path.join(od, 'pipeline-%s.txt' % lang), 'w').write(pipe + '\n')
 
     def one(src):
         dst = os.path.join(od, os.path.relpath(src, root).replace('/', '__') + '.ll')

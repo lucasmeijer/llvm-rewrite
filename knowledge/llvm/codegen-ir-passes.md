@@ -100,6 +100,17 @@ diffing our output against `llc -stop-before=x86-isel` (the `::isel-ir` check) o
   (simple) integer type: on x86 i8..i64 with GFNI, i128 with SSSE3 (X86ISelLowering.cpp constructor). It reuses
   `recognizeBSwapOrBitReverseIdiom(I, false, true)` from Local.cpp.
 
+- **CodeGenPrepare splitMergedValStore** (CodeGenPrepare.cpp:8569): a simple store of `or (zext L), (shl (zext H),
+  half)` (either operand order, every link one use) where L and H are integers of at most half the width becomes two
+  half-width stores (`zext` to iN, the upper half through `getelementptr iN, ptr, i32 1` with
+  `commonAlignment(align, half/8)`); a bitcast L/H defined in another block is re-created before the store. On x86
+  only when one side is floating point *before* its bitcast and the other integer (isMultiStoresCheaperThanBitsMerge);
+  int/int pairs stay. A `{float, int}` returned in one register and stored by the caller has this shape.
+  Verified: tests/pass/codegenprepare/split-merged-val-store.ll.
+- **LSR** rewriting a phi operand in a landing pad block (not a loop header) uses SplitLandingPadPredecessors(Parent,
+  BB, "", "", NewBBs, &DTU (eager), &LI) instead of SplitCriticalEdge: the new pads are `<name>1`, `<name>2` with
+  landingpads `lpad<n>` and an `lpad.phi`, and LCSSA phis appear in them (tests/pass/loop-reduce/landing-pad-phi-operand.ll).
+
 ## WinEHPrepare (`opt -passes=win-eh-prepare`)
 
 - Only functions with a scoped personality (MSVC C++/SEH, CoreCLR, Wasm C++) are touched. The IR work is

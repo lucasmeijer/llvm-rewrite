@@ -153,6 +153,16 @@ the oracle unless noted).
   SLPVectorizer/X86/horizontal-list.ll @bar); with a cast (PhaseOrdering/minmax.ll) the cast moves and the extract
   keeps them.
 
+- `DbgVariableRecord::isKillLocation` is true for an MDNode location (`!{}`), for **no location operands** (an empty
+  `!DIArgList()`) unless the expression is complex, and when any operand is undef/poison (DebugProgramInstruction.cpp:386;
+  tests/pass/sroa/empty-arglist-record.ll). A `#dbg_assign` with an MDNode location (`!{}`) crashes LLVM's mem2reg and
+  SROA (`DbgAssign->getValue()` is null, then ValueAsMetadata::get(nullptr)); verified with opt 23.1.5 -passes=mem2reg.
+- Many "record at the end of a block" cases cannot occur: InstCombine never sinks into a catchswitch block and never
+  moves a terminator, rewriteDebugUsers' DomPoint is never a terminator (its callers pass casts, phis, allocas and
+  widened uses), JumpThreading's new branches are inserted at the old terminator's iterator (no head bit) and adopt its
+  records, and in duplicateCondBranchOnPHIIntoPred the cloned conditional branch (never simplified) adopts everything
+  that collected on OldPredBranch. Assignment markers follow stores / memory intrinsics, never terminators.
+
 ## Salvaging (lib/Transforms/Utils/Local.cpp, lib/IR/DIExpressionOptimizer.cpp)
 
 - Who salvages: ADCE (every dead instruction, reverse order, before dropAllReferences), BDCE (reverse worklist),
