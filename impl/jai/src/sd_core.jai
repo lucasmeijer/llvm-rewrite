@@ -381,7 +381,7 @@ sd_get_node_raw :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u
     if !sd_do_not_cse(dag, opc, vts) {
         k := sd_key_build(dag, opc, vts, ops, 0, 0, 0, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
         e := sd_cse_find(dag, k);
-        if e != SD_NULL_NODE { sd_intersect_flags(dag, e, flags); return e; }
+        if e != SD_NULL_NODE { sd_update_loc_on_merge(dag, e); sd_intersect_flags(dag, e, flags); return e; }
         n := sd_new_node(dag, opc, vts, ops);
         dag.n_flags[n] = flags;
         k = sd_key_build(dag, opc, vts, ops, 0, 0, 0, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
@@ -393,12 +393,18 @@ sd_get_node_raw :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u
     return n;
 }
 
-// a node with payload: CSE'd on (opc, vts, ops, payload)
-sd_get_leaf :: (dag: *Sel_Dag, opc: u32, vt: MVT, aux: u64, aux2: u64 = 0, sub: u8 = 0) -> u32 {
+// UpdateSDLocOnMergeSDNode (via FindNodeOrInsertPos(ID, DL, IP)): a CSE hit keeps the smaller IROrder
+sd_update_loc_on_merge :: inline (dag: *Sel_Dag, e: u32) {
+    if dag.n_order[e] > dag.cur_order dag.n_order[e] = dag.cur_order;
+}
+
+// a node with payload: CSE'd on (opc, vts, ops, payload). with_loc: the constructor passes its SDLoc to
+// FindNodeOrInsertPos (getConstant, getConstantFP, getGlobalAddress), so a hit takes the smaller IROrder.
+sd_get_leaf :: (dag: *Sel_Dag, opc: u32, vt: MVT, aux: u64, aux2: u64 = 0, sub: u8 = 0, with_loc := false) -> u32 {
     vts := sd_get_vt_list(dag, vt);
     k := sd_key_build(dag, opc, vts, .[], aux, aux2, sub, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
     e := sd_cse_find(dag, k);
-    if e != SD_NULL_NODE return e;
+    if e != SD_NULL_NODE { if with_loc sd_update_loc_on_merge(dag, e); return e; }
     n := sd_new_node(dag, opc, vts, .[]);
     dag.n_aux[n] = aux; dag.n_aux2[n] = aux2; dag.n_sub[n] = sub;
     k = sd_key_build(dag, opc, vts, .[], aux, aux2, sub, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
@@ -424,7 +430,7 @@ sd_get_constant :: (dag: *Sel_Dag, val: u64, vt: MVT, is_target := false, is_opa
     if bits > 64 h = sd_trunc_to_bits(hi, bits - 64);
     opc: u32 = ISD.Constant; if is_target opc = ISD.TargetConstant;
     sub: u8 = 0; if is_opaque sub = SUB_OPAQUE;
-    return .{ sd_get_leaf(dag, opc, vt, v, h, sub), 0 };
+    return .{ sd_get_leaf(dag, opc, vt, v, h, sub, with_loc = true), 0 };
 }
 sd_get_target_constant :: (dag: *Sel_Dag, val: s64, vt: MVT, is_opaque := false) -> SDValue {
     hi: u64 = 0; if val < 0 hi = 0xFFFF_FFFF_FFFF_FFFF;
@@ -452,7 +458,7 @@ sd_get_bool_constant :: (dag: *Sel_Dag, v: bool, vt: MVT, op_vt: MVT) -> SDValue
 // getConstantFP(const ConstantFP &V, ...): payload = the IR ConstantFP (interned, so CSE on it is exact)
 sd_get_constant_fp :: (dag: *Sel_Dag, cv: Value_Id, vt: MVT, is_target := false) -> SDValue {
     opc: u32 = ISD.ConstantFP; if is_target opc = ISD.TargetConstantFP;
-    return .{ sd_get_leaf(dag, opc, vt, cv), 0 };
+    return .{ sd_get_leaf(dag, opc, vt, cv, with_loc = true), 0 };
 }
 sd_const_fp_value :: inline (dag: *Sel_Dag, n: u32) -> Value_Id { return cast(Value_Id) dag.n_aux[n]; }
 
@@ -486,7 +492,7 @@ sd_get_global_address :: (dag: *Sel_Dag, gv: Value_Id, vt: MVT, offset: s64 = 0,
     tls := ir.v_kind[gv] == .GLOBAL_VAR && sd_global_is_tls(gv);
     if tls { opc = ISD.GlobalTLSAddress; if is_target opc = ISD.TargetGlobalTLSAddress; }
     else { opc = ISD.GlobalAddress; if is_target opc = ISD.TargetGlobalAddress; }
-    return .{ sd_get_leaf(dag, opc, vt, gv, cast,no_check(u64) offset, tflags), 0 };
+    return .{ sd_get_leaf(dag, opc, vt, gv, cast,no_check(u64) offset, tflags, with_loc = true), 0 };
 }
 sd_global_is_tls :: (gv: Value_Id) -> bool {
     return ir.globals[ir.v_aux[gv]].tls != 0;
@@ -604,10 +610,63 @@ sd_fold_binary :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, n2: SDValue, f
       case ISD.SHL; #through;
       case ISD.SRA; #through;
       case ISD.SRL;
-        // getNode: if (N2CV && N2CV->isZero()) return N1; (shift by zero) -- after the i1 and undef checks
+        // simplifyShift(N1, N2)
+        o1 := dag.n_opc[n1.node]; o2 := dag.n_opc[n2.node];
+        if o1 == ISD.UNDEF || o1 == ISD.POISON return sd_get_constant(dag, 0, vt);
+        if o2 == ISD.UNDEF || o2 == ISD.POISON return sd_get_undef(dag, vt);
+        if (sd_is_constant(dag, n1) && sd_const_is_zero(dag, n1.node)) || (sd_is_constant(dag, n2) && sd_const_is_zero(dag, n2.node)) return n1;
+        if !sd_is_constant(dag, n2) || dag.n_aux2[n2.node] != 0 || dag.n_aux[n2.node] >= sd_scalar_bits(vt) {
+            if sd_is_constant(dag, n2) return sd_get_undef(dag, vt);
+        }
+        if sd_scalar_vt(vt) == .i1 return n1;
+        // (ROTL/ROTR/...): if (VT == MVT::i1) return N1; if (N2CV && N2CV->isZero()) return N1;
         if n2cv != SD_NULL_NODE && sd_const_is_zero(dag, n2cv) return n1;
+      case ISD.SADDSAT; #through;
+      case ISD.UADDSAT;
+        if sd_scalar_vt(vt) == .i1 return sd_get_node(dag, ISD.OR, vt, n1, n2);
+      case ISD.SSUBSAT; #through;
+      case ISD.USUBSAT;
+        if sd_scalar_vt(vt) == .i1 return sd_get_node(dag, ISD.AND, vt, n1, sd_get_not(dag, n2, vt));
+      case ISD.ABDS; #through;
+      case ISD.ABDU;
+        if sd_scalar_vt(vt) == .i1 return sd_get_node(dag, ISD.XOR, vt, n1, n2);
+      case ISD.SMIN; #through;
+      case ISD.UMAX;
+        if sd_scalar_vt(vt) == .i1 return sd_get_node(dag, ISD.OR, vt, n1, n2);
+      case ISD.SMAX; #through;
+      case ISD.UMIN;
+        if sd_scalar_vt(vt) == .i1 return sd_get_node(dag, ISD.AND, vt, n1, n2);
       case ISD.SETCC;
         // handled by sd_get_setcc (FoldSetCC is called there)
+    }
+    // Canonicalize an UNDEF to the RHS, even over a constant; fold undef operands
+    m1 := n1; m2 := n2;
+    if dag.n_opc[m1.node] == ISD.UNDEF && dag.n_opc[m2.node] != ISD.UNDEF {
+        if sd_is_commutative_binop(opc) { t := m1; m1 = m2; m2 = t; }
+        else if opc == {
+            case ISD.PTRADD; #through;
+            case ISD.SUB; return m1;
+            case ISD.SIGN_EXTEND_INREG; #through;
+            case ISD.UDIV; #through; case ISD.SDIV; #through; case ISD.UREM; #through; case ISD.SREM; #through;
+            case ISD.SSUBSAT; #through; case ISD.USUBSAT; return sd_get_constant(dag, 0, vt);
+        }
+    }
+    if dag.n_opc[m2.node] == ISD.UNDEF {
+        u1 := dag.n_opc[m1.node] == ISD.UNDEF;
+        if opc == {
+            case ISD.XOR; if u1 return sd_get_constant(dag, 0, vt); return m2;
+            case ISD.ADD; #through; case ISD.PTRADD; #through; case ISD.SUB; return m2;
+            case ISD.UDIV; #through; case ISD.SDIV; #through; case ISD.UREM; #through; case ISD.SREM; return sd_get_poison(dag, vt);
+            case ISD.MUL; #through; case ISD.AND; #through; case ISD.SSUBSAT; #through; case ISD.USUBSAT; #through; case ISD.UMIN;
+                if u1 return m2; return sd_get_constant(dag, 0, vt);
+            case ISD.OR; #through; case ISD.SADDSAT; #through; case ISD.UADDSAT; #through; case ISD.UMAX;
+                if u1 return m2; return sd_get_all_ones_constant(dag, vt);
+        }
+    }
+    if m1 != n1 {
+        // the swapped undef operand order is what gets CSE'd
+        tmp: [2] SDValue; tmp[0] = m1; tmp[1] = m2;
+        return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), tmp, flags), 0 };
     }
     // FoldConstantArithmetic(Opcode, DL, VT, {N1, N2}, Flags): both scalar integer constants (not opaque)
     if sd_is_plain_const(dag, n1) && sd_is_plain_const(dag, n2) && !mvt_is_vector(vt) && mvt_is_integer(vt) && mvt_size_in_bits(vt) <= 64 {
@@ -878,6 +937,7 @@ sd_get_mem_node :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, mem_vt: 
     k := sd_key_build(dag, opc, vts, ops, 0, 0, sub, mem_vt, sd_mmo_key(dag, opc, mmo), 0);
     e := sd_cse_find(dag, k);
     if e != SD_NULL_NODE {
+        sd_update_loc_on_merge(dag, e);
         // cast<LoadSDNode>(E)->refineAlignment(MMO) etc.
         if dag.n_mmo[e] != NONE && dag.mmos[mmo].align > dag.mmos[dag.n_mmo[e]].align
             dag.mmos[dag.n_mmo[e]].align = dag.mmos[mmo].align;
