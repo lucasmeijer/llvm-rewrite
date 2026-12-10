@@ -3966,4 +3966,3 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   no `$local` aliases, no PIC TLS sequences (TLS_addr64 etc. fail loudly).
 - X86MCInstLower's encoding optimizations (optimizeMOV, shift-by-one, INC/DEC, VEX3->VEX2) are not ported: the
   instruction text can differ from llc's (e.g. `shll $1, %eax` vs `shll %eax`), behaviour can't.
-- MIR printer: `mi_has_complex_register_ties` is a stub returning false (no `(tied-def N)` annotations).

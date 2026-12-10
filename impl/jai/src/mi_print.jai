@@ -291,10 +291,19 @@ mi_print_offset :: (sb: *String_Builder, off: s64) {
     if off < 0 print_to_builder(sb, " - %", -off); else print_to_builder(sb, " + %", off);
 }
 
-// MachineInstr::hasComplexRegisterTies: a tie that isn't the trivial def i <-> use where the instruction
-// description would infer it. Without the description we print ties whenever a use is tied to a def that is not
-// the description's tie (STUB: assume descriptions tie them, as two-address instructions do).
-mi_has_complex_register_ties :: (i: Mi) -> bool { return false; }
+// MachineInstr::hasComplexRegisterTies: a use whose tie differs from the description's TIED_TO constraint
+mi_has_complex_register_ties :: (i: Mi) -> bool {
+    opc := mi(i).opcode;
+    if opc == X86.STATEPOINT return true;
+    for k: 0..mi_num_operands(i)-1 {
+        o := mi_op(i, k);
+        if o.kind != .REGISTER || (o.flags & MO_DEF) continue;
+        expected := mcid_tied_to(opc, cast(u32) k);
+        tied := ifx o.tied_to != 0 then cast(s32) o.tied_to - 1 else -1;
+        if expected != tied return true;
+    }
+    return false;
+}
 
 mi_print_mem_operand :: (sb: *String_Builder, m: *Mach_Mem_Operand) {
     append(sb, "(");
