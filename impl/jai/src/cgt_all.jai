@@ -71,6 +71,29 @@ cgt_dump_main :: (args: [] string) {
         show(X86.CDQ);
         show(X86.JMP_1, E(".LBB0_3"));
         show(X86.MOV64ri, R(X86.RAX), I(0x123456789));
+      case "mc";
+        // jai-cgt-dump mc FILE: one MCInst per line, "opcode<TAB>op<TAB>op...", op = R<reg> | I<imm> | E<expr>;
+        // prints x86_att_print_inst of each, one per line (gen/check_asm_printer.py compares with llvm-mc).
+        text, ok := read_entire_file(args[2]);
+        if !ok fatal("cannot read %", args[2]);
+        for line: split(text, "\n") {
+            if !line.count continue;
+            f := split(line, "\t");
+            mi: Mc_Inst;
+            mi.opcode = cast(u32) string_to_int(f[0]);
+            for k: 1..f.count - 1 {
+                o: Mc_Operand;
+                v := slice(f[k], 1, f[k].count - 1);
+                if f[k][0] == #char "R" { o.kind = .REG; o.reg = cast(u32) string_to_int(v); }
+                else if f[k][0] == #char "I" { o.kind = .IMM; o.imm = string_to_int(v); }
+                else { o.kind = .EXPR; o.expr = v; }
+                array_add(*mi.ops, o);
+            }
+            sb: String_Builder;
+            x86_att_print_inst(*sb, *mi);
+            print("%\n", builder_to_string(*sb));
+            reset_temporary_storage();
+        }
       case "regs";
         for r: 1..X86.NUM_TARGET_REGS - 1 {
             rr := cast(u32) r;

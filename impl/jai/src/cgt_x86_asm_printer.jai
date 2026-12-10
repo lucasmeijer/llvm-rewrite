@@ -124,7 +124,7 @@ x86att_printOperand :: (p: *X86_Att_Printer, op_no: s64) {
             h: string;
             if imm == cast(s64) cast,trunc(s16) imm h = tprint("%", formatInt(cast,trunc(u16) imm, base = 16));
             else if imm == cast(s64) cast,trunc(s32) imm h = tprint("%", formatInt(cast,trunc(u32) imm, base = 16));
-            else h = tprint("%", formatInt(cast(u64) imm, base = 16));
+            else h = tprint("%", formatInt(cast,no_check(u64) imm, base = 16));
             for 0..h.count - 1 if h[it] >= #char "a" && h[it] <= #char "f" h[it] -= 32;
             print_to_builder(p.comments, "imm = 0x%\n", h);
         }
