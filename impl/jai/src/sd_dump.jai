@@ -233,6 +233,9 @@ sd_dump :: (sb: *String_Builder, dag: *Sel_Dag) {
     append(sb, "\n\n");
 }
 
-// STUB (jai_cg_sdag) until cgt_x86_regs.jai / cgt_x86_instrs.jai are on main: x86_reg_name, x86_opcode_name
-sd_phys_reg_name :: (r: u32) -> string { return tprint("physreg%", r); }
-sd_machine_opcode_name :: (opc: u32) -> string { return tprint("<<Unknown Machine Node #%>>", opc); }
+// printReg: physical registers print as the lower-cased TableGen name
+sd_phys_reg_name :: (r: u32) -> string { return to_lower_copy(x86_reg_name(r),, temp); }
+sd_machine_opcode_name :: (opc: u32) -> string {
+    if opc >= X86.INSTRUCTION_LIST_END return tprint("<<Unknown Machine Node #%>>", ~opc);
+    return x86_opcode_name(opc);
+}
