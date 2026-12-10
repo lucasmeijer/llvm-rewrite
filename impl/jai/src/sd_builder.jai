@@ -142,11 +142,11 @@ sdb_copy_to_parts :: (b: *Sd_Builder, val: SDValue, part_vt: MVT, nparts: u32, e
 }
 
 // CopyValueToVirtualRegister(V, Reg): RegsForValue::getCopyToRegs from the entry node, pushed to PendingExports
-sdb_copy_value_to_virtual_register :: (b: *Sd_Builder, v: Value_Id, first_reg: u32) {
+sdb_copy_value_to_virtual_register :: (b: *Sd_Builder, v: Value_Id, first_reg: u32, ext_in: u32 = ISD.ANY_EXTEND) {
     dag := *b.dag;
     op := sdb_get_value(b, v);
     sdb_cur_loc(b);
-    ext: u32 = ISD.ANY_EXTEND;
+    ext := ext_in;
     found, pref := table_find(*b.fli.preferred_extend, v);
     if found ext = pref;
     vts: [..] MVT; vts.allocator = temp;
@@ -527,8 +527,66 @@ sd_stub_lower_return :: (dag: *Sel_Dag, chain_in: SDValue, vals: [] SDValue) -> 
     return .{ sd_get_node_raw(dag, X86ISD.RET_GLUE, sd_get_vt_list(dag, .Other), ops), 0 };
 }
 
+// HandlePHINodesInSuccessorBlocks: copy the PHI inputs of every successor into vregs before the terminator
+sdb_handle_phi_nodes_in_successor_blocks :: (b: *Sd_Builder, bb: Value_Id) {
+    t := block_terminator(bb);
+    handled: [..] Value_Id; handled.allocator = temp;
+    constants_out: Table(Value_Id, u32); constants_out.allocator = temp;
+    for si: 0..cast(s64) num_successors(t) - 1 {
+        succ := get_successor(t, cast(u32) si);
+        first := block_first(succ);
+        if first == NONE || inst_op(first) != .PHI continue;
+        dup := false;
+        for handled if it == succ { dup = true; break; }
+        if dup continue;
+        array_add(*handled, succ);
+        for pn: block_insts(succ) {
+            if inst_op(pn) != .PHI break;
+            if !has_uses(pn) continue;
+            in_v := sd_phi_incoming_for_block(pn, bb);
+            reg: u32;
+            if is_constant_kind(vkind(in_v)) {
+                found, r := table_find(*constants_out, in_v);
+                if !found {
+                    r = fli_create_regs(b.fli, vtype(pn));
+                    table_set(*constants_out, in_v, r);
+                    ext: u32 = ISD.ANY_EXTEND;
+                    if vkind(in_v) == .C_INT ext = ISD.ZERO_EXTEND;   // TLI.signExtendConstant is false on X86
+                    sdb_copy_value_to_virtual_register(b, in_v, r, ext);
+                }
+                reg = r;
+            } else {
+                found, r := table_find(*b.fli.value_map, in_v);
+                if !found {
+                    assert(vkind(in_v) == .INST && inst_op(in_v) == .ALLOCA, "Didn't codegen value into a register!??");
+                    r = fli_create_regs(b.fli, vtype(pn));
+                    sdb_copy_value_to_virtual_register(b, in_v, r);
+                }
+                reg = r;
+            }
+            vts: [..] MVT; vts.allocator = temp;
+            sd_compute_value_vts(vtype(pn), *vts);
+            part: u32 = 0;
+            for vt: vts {
+                for 1..sd_num_registers(vt) {
+                    array_add(*b.fli.phi_nodes_to_update, .{ pn, part, reg });
+                    part += 1; reg += 1;
+                }
+            }
+        }
+    }
+}
+sd_phi_incoming_for_block :: (pn: Value_Id, bb: Value_Id) -> Value_Id {
+    for k: 0..cast(s64) nops(pn) - 1 {
+        if ir.u_aux[ir.v_ops[pn] + cast(u32) k] == bb return op(pn, cast(u32) k);
+    }
+    fatal("PHI has no incoming value for its predecessor");
+    return NONE;
+}
+
 // visit(I)
 sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
+    if is_terminator(inst_op(i)) sdb_handle_phi_nodes_in_successor_blocks(b, inst_block(i));
     b.sdnode_order += 1;
     b.cur_inst = i;
     o := inst_op(i);

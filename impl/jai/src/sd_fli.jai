@@ -16,6 +16,8 @@ Sd_Fli :: struct {
     mbb_blocks: [..] Value_Id;               // MBB number -> IR block
     preferred_extend: Table(Value_Id, u32);  // PreferredExtendType (only at -O1+)
     can_lower_return := true;
+    // PHINodesToUpdate: (PHI, register index within the PHI's registers) gets `reg` as the input from the current MBB
+    phi_nodes_to_update: [..] struct { phi: Value_Id; part: u32; reg: u32; };
     mbb: u32;                                // the current MBB
 
     // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
@@ -98,6 +100,7 @@ sd_num_registers :: (vt: MVT) -> u32 {
 
 // isUsedOutsideOfDefiningBlock
 sd_is_used_outside_of_defining_block :: (i: Value_Id) -> bool {
+    if !has_uses(i) return false;
     if inst_op(i) == .PHI return true;
     bb := inst_block(i);
     u := ir.v_first_use[i];
@@ -156,10 +159,8 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id) {
         n := cast(u32) fli.mbb_blocks.count;
         array_add(*fli.mbb_blocks, b);
         table_set(*fli.mbb_of, b, n);
-        for i: block_insts(b) {
-            if inst_op(i) != .PHI break;
-            if has_uses(i) fatal("unsupported: PHI nodes in the SelectionDAG builder");
-        }
+        // the PHI MachineInstrs (BuildMI(MBB, DL, TII->get(TargetOpcode::PHI), PHIReg + i)) are created by the
+        // MachineFunction layer from ValueMap; their operands come from phi_nodes_to_update after each block
     }
 }
 
