@@ -103,13 +103,17 @@ sdb_regs_copy_from :: (b: *Sd_Builder, first_reg: u32, t: Type_Id, chain_in: SDV
 }
 
 // getCopyFromParts: assemble a value of ValueVT from parts of PartVT
-sdb_copy_from_parts :: (b: *Sd_Builder, parts: [] SDValue, part_vt: MVT, value_vt: MVT) -> SDValue {
+sdb_copy_from_parts :: (b: *Sd_Builder, parts: [] SDValue, part_vt: MVT, value_vt: MVT, assert_op: u32 = 0) -> SDValue {
     dag := *b.dag;
     if parts.count == 1 {
         v := parts[0];
         if part_vt == value_vt return v;
-        if mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) < mvt_size_in_bits(part_vt)
+        if mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) < mvt_size_in_bits(part_vt) {
+            // For a truncate, see if we have any information to indicate whether the truncated bits will
+            // always be zero or sign-extension.
+            if assert_op v = sd_get_node(dag, assert_op, part_vt, v, sd_get_value_type(dag, value_vt));
             return sd_get_node(dag, ISD.TRUNCATE, value_vt, v);
+        }
         fatal("unsupported: getCopyFromParts % from %", mvt_name(value_vt), mvt_name(part_vt));
     }
     if parts.count == 2 && mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) == 2 * mvt_size_in_bits(part_vt)
@@ -469,7 +473,7 @@ sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
 
 // visitRet. The outgoing values are lowered by TargetLowering::LowerReturn (jai_cg_lower); until that is wired
 // this builds the parts (getCopyToParts with the signext/zeroext extension) and hands them to sd_stub_lower_return.
-sdb_visit_ret :: (b: *Sd_Builder, i: Value_Id) {
+sdb_visit_ret_stub :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
     chain := sdb_get_control_root(b);
     out_vals: [..] SDValue; out_vals.allocator = temp;
@@ -630,6 +634,155 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
     b.cur_inst = NONE;
 }
 
+// SD_USE_XL: the real LowerArguments / LowerReturn path through jai_cg_lower's X86 lowering (xl_lower.jai).
+// Flip to true once xl_lower.jai is on main; until then the marked stubs below are used.
+SD_USE_XL :: false;
+
+#if SD_USE_XL {
+// TargetLowering::getABIAlignmentForCallingConv = DataLayout::getABITypeAlign
+sd_arg_flags_for :: (ty: Type_Id, attrs: u32) -> Isd_Arg_Flags {
+    f: Isd_Arg_Flags;
+    if type_kind(ty) == .PTR { f.bits |= ARGF_POINTER; f.pointer_addr_space = cast(u32) ir.types[ty].a; }
+    if attr_set_has(attrs, .ZExt) f.bits |= ARGF_ZEXT;
+    if attr_set_has(attrs, .SExt) f.bits |= ARGF_SEXT;
+    if attr_set_has(attrs, .InReg) f.bits |= ARGF_INREG;
+    if attr_set_has(attrs, .StructRet) f.bits |= ARGF_SRET;
+    if attr_set_has(attrs, .ByVal) || attr_set_has(attrs, .ByRef) || attr_set_has(attrs, .InAlloca) || attr_set_has(attrs, .Preallocated)
+        fatal("unsupported: byval/byref/inalloca/preallocated arguments in the SelectionDAG builder");
+    if attr_set_has(attrs, .Nest) f.bits |= ARGF_NEST;
+    if attr_set_has(attrs, .Returned) f.bits |= ARGF_RETURNED;
+    a := cast(s64) dl_alignment(ty, true);
+    isd_arg_flags_set_orig_align(*f, a);
+    isd_arg_flags_set_mem_align(*f, a);
+    return f;
+}
+
+// SelectionDAGISel::LowerArguments (SelectionDAGBuilder.cpp): Ins, LowerFormalArguments, getCopyFromParts per argument
+sdb_lower_arguments :: (b: *Sd_Builder) {
+    dag := *b.dag;
+    f := b.fli.fn;
+    cc := glob(f).cc;
+    is_var_arg := (ir.types[glob(f).value_type].flags & TYF_VARARG) != 0;
+    if fn_has_fn_attr(f, .Naked) return;
+    if !b.fli.can_lower_return fatal("unsupported: sret-demoted return values (CanLowerReturn false)");
+    ins: [..] Isd_Input_Arg; ins.allocator = temp;
+    nargs := cast(s64) glob(f).nargs;
+    for a: 0..nargs - 1 {
+        arg := fn_arg(f, cast(u32) a);
+        attrs := attr_list_param(glob(f).attrs, cast(u32) a);
+        vts: [..] MVT; vts.allocator = temp;
+        sd_compute_value_vts(vtype(arg), *vts);
+        used := has_uses(arg);
+        for vt: vts {
+            flags := sd_arg_flags_for(vtype(arg), attrs);
+            rvt := xl_get_register_type_for_calling_conv(dag, cc, vt);
+            nregs := xl_get_num_registers_for_calling_conv(dag, cc, vt);
+            for i: 0..cast(s64) nregs - 1 {
+                in: Isd_Input_Arg;
+                in.flags = flags; in.vt = rvt; in.arg_vt = vt; in.orig_ty = vtype(arg); in.used = used;
+                in.orig_arg_index = cast(u32) a; in.part_offset = cast(u32) (i * (mvt_size_in_bits(rvt) + 7) / 8);
+                if nregs > 1 && i == 0 in.flags.bits |= ARGF_SPLIT;
+                else if i > 0 {
+                    isd_arg_flags_set_orig_align(*in.flags, 1);
+                    if i == nregs - 1 in.flags.bits |= ARGF_SPLIT_END;
+                }
+                array_add(*ins, in);
+            }
+        }
+    }
+    in_vals: [..] SDValue; in_vals.allocator = temp;
+    sdb_cur_loc(b);
+    new_root := xl_lower_formal_arguments(dag, dag.root, cc, is_var_arg, ins, *in_vals);
+    assert(in_vals.count == ins.count, "LowerFormalArguments didn't emit the correct number of values!");
+    dag.root = new_root;
+    i := 0;
+    for a: 0..nargs - 1 {
+        arg := fn_arg(f, cast(u32) a);
+        attrs := attr_list_param(glob(f).attrs, cast(u32) a);
+        vts: [..] MVT; vts.allocator = temp;
+        sd_compute_value_vts(vtype(arg), *vts);
+        if vts.count == 0 continue;
+        has := has_uses(arg);
+        arg_values: [..] SDValue; arg_values.allocator = temp;
+        for vt: vts {
+            pvt := xl_get_register_type_for_calling_conv(dag, cc, vt);
+            nparts := cast(s64) xl_get_num_registers_for_calling_conv(dag, cc, vt);
+            if has {
+                assert_op: u32 = 0;
+                if attr_set_has(attrs, .SExt) assert_op = ISD.AssertSext;
+                else if attr_set_has(attrs, .ZExt) assert_op = ISD.AssertZext;
+                parts: [] SDValue; parts.data = in_vals.data + i; parts.count = nparts;
+                array_add(*arg_values, sdb_copy_from_parts(b, parts, pvt, vt, assert_op));
+            }
+            i += nparts;
+        }
+        if arg_values.count == 0 continue;   // (setUnusedArgValue: only for debug info)
+        res := sd_get_merge_values(dag, arg_values);
+        sdb_set_value(b, arg, res);
+        if sd_vopc(dag, res) == ISD.AssertZext res = sd_op(dag, res.node, 0);
+        if sd_vopc(dag, res) == ISD.CopyFromReg {
+            reg := sd_reg(dag, sd_op(dag, res.node, 1).node);
+            if reg & SD_VREG_FLAG { table_set(*b.fli.value_map, arg, reg); continue; }
+        }
+        if sd_arg_used_outside_entry(arg) {
+            fli_initialize_reg_for_value(b.fli, arg);
+            sdb_copy_to_export_regs_if_needed(b, arg);
+        }
+    }
+    // Finally, if the target has anything special to do, allow it to do so (EmitFunctionEntryCode: nothing on X86)
+}
+
+// visitRet through TargetLowering::LowerReturn
+sdb_visit_ret :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    chain := sdb_get_control_root(b);
+    f := b.fli.fn;
+    cc := glob(f).cc;
+    outs: [..] Isd_Output_Arg; outs.allocator = temp;
+    out_vals: [..] SDValue; out_vals.allocator = temp;
+    if !b.fli.can_lower_return fatal("unsupported: sret-demoted return values (CanLowerReturn false)");
+    if nops(i) > 0 {
+        rt := vtype(op(i, 0));
+        vts: [..] MVT; vts.allocator = temp;
+        sd_compute_value_vts(rt, *vts);
+        if vts.count {
+            rv := sdb_get_value(b, op(i, 0));
+            sdb_cur_loc(b);
+            ret_attrs := attr_list_ret(glob(f).attrs);
+            ext: u32 = ISD.ANY_EXTEND;
+            if attr_set_has(ret_attrs, .SExt) ext = ISD.SIGN_EXTEND;
+            else if attr_set_has(ret_attrs, .ZExt) ext = ISD.ZERO_EXTEND;
+            for vt0: vts {
+                vt := vt0;
+                // X86TargetLowering::getTypeForExtReturn: i1/i8/i16 widen to the register type of i8
+                if ext != ISD.ANY_EXTEND && mvt_is_integer(vt) && mvt_size_in_bits(vt) < 8 vt = .i8;
+                nparts := xl_get_num_registers_for_calling_conv(dag, cc, vt);
+                pvt := xl_get_register_type_for_calling_conv(dag, cc, vt);
+                parts: [..] SDValue; parts.allocator = temp;
+                sdb_copy_to_parts(b, .{ rv.node, rv.res + cast(u32) it_index }, pvt, nparts, ext, *parts);
+                flags: Isd_Arg_Flags;
+                if attr_set_has(ret_attrs, .InReg) flags.bits |= ARGF_INREG;
+                if type_kind(rt) == .PTR { flags.bits |= ARGF_POINTER; flags.pointer_addr_space = cast(u32) ir.types[rt].a; }
+                if ext == ISD.SIGN_EXTEND flags.bits |= ARGF_SEXT;
+                else if ext == ISD.ZERO_EXTEND flags.bits |= ARGF_ZEXT;
+                else if attr_set_has(ret_attrs, .NoExt) flags.bits |= ARGF_NOEXT;
+                for parts {
+                    o: Isd_Output_Arg;
+                    o.flags = flags; o.vt = sd_vt(dag, it); o.arg_vt = vt; o.orig_ty = rt; o.is_fixed = true;
+                    array_add(*outs, o);
+                    array_add(*out_vals, it);
+                }
+            }
+        }
+    }
+    is_var_arg := (ir.types[glob(f).value_type].flags & TYF_VARARG) != 0;
+    sdb_cur_loc(b);
+    chain = xl_lower_return(dag, chain, cc, is_var_arg, outs, out_vals);
+    dag.root = chain;
+}
+
+} else {
+
 // STUB (jai_cg_sdag) for SelectionDAGISel::LowerArguments -> X86TargetLowering::LowerFormalArguments (jai_cg_lower):
 // each integer/pointer argument becomes CopyFromReg of a fresh vreg (what X86 produces for register arguments,
 // minus the AssertZext/AssertSext and stack arguments).
@@ -654,6 +807,11 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
     // the stub's CopyFromRegs hang off the entry node; LowerArguments makes the returned chain the root
     dag.root = sdb_get_control_root(b);
 }
+// STUB visitRet (see sd_stub_lower_return)
+sdb_visit_ret :: (b: *Sd_Builder, i: Value_Id) { sdb_visit_ret_stub(b, i); }
+
+}   // #if SD_USE_XL
+
 sd_arg_used_outside_entry :: (arg: Value_Id) -> bool {
     entry := fn_entry(arg_parent(arg));
     u := ir.v_first_use[arg];
