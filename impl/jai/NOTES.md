@@ -3811,6 +3811,14 @@ silent mismatches, 3 bad-IR outputs and 22 loud failures, from these root causes
 - getPrimitiveSizeInBits is 0 for pointer vectors (ArgumentPromotion/Attributor min-legal-vector-width).
 - Loud, now ported: more than 16 inlined landing pads (order-independent), SplitLandingPadPredecessors with a DTU.
 No timing outliers (our CPU > 5x LLVM's and > 2 s) with the optimized build.
+Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 loud, 2 differs (gcc-torture
+20000113-1 -g, fixed since: a changed DIArgList must be able to merge into a live list no record uses any more,
+`equal_arg_list_in_fn`). Total CPU of our optimized opt 1344 s vs LLVM's 1162 s; no outliers.
+- Other IR: `sweep --dir` over /root/jai_loud_audit2's test-suite IR compiled with `-O2 -march=x86-64-v4`
+  (7334 comparisons, O2 and O3): 2 differs, one cause: Loop::getName() is "<unnamed loop>" for an unnamed header
+  (LoopIdiomRecognize names values after the loop). C++20 coroutines with -g: CoroFrame's DIBuilder types differ
+  from parsed ones only in a hidden ConstantAsMetadata(0) offset (raw text only; dib_size_md no longer maps 0 to
+  null).
 
 ## LoopDataPrefetch (jai_small_gaps, 2026-12)
 
