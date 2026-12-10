@@ -36,7 +36,8 @@ mi_llc: struct {
     fast_isel := -1;            // -fast-isel=<bool> (-1 = default: on at -O0)
     global_isel := -1;          // -global-isel=<bool>
     mir_selftest: bool;         // -jai-mir-selftest: build a placeholder MachineFunction per function, print MIR
-    mir_text: String_Builder;   // MIR output being built (-stop-after)
+    mir_text: String_Builder;
+    asm_selftest: bool;         // -jai-asm-selftest: every function becomes `return 42` (exercises the AsmPrinter)   // MIR output being built (-stop-after)
 };
 
 // llc option parsing for the backend switches; returns true when `a` was consumed
@@ -56,6 +57,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-global-isel" { mi_llc.global_isel = 1; return true; }
     if begins_with(b, "-global-isel=") { mi_llc.global_isel = parse_bool(value_of(b), "global-isel"); return true; }
     if b == "-jai-mir-selftest" { mi_llc.mir_selftest = true; return true; }
+    if b == "-jai-asm-selftest" { mi_llc.asm_selftest = true; return true; }
     if begins_with(b, "-filetype=") {
         if value_of(b) != "asm" fatal("-filetype=% is not supported (only asm)", value_of(b));
         return true;
@@ -101,6 +103,19 @@ mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
 }
 
 mi_run_machine_pass :: (p: Mi_Pass) {
+    if mi_llc.asm_selftest {
+        if p != .X86_ISEL return;
+        // a post-RA function body: movl $42, %eax; retq (with a frame-less CFI-free body)
+        b := mbb_create(ir.globals[ir.v_aux[mfn.ir_func]].first_block);
+        mf_push_block(b);
+        m := mi_build(b, MI_NONE, X86.MOV32ri);
+        mi_add_reg(m, X86.EAX, MO_DEF);
+        mi_add_imm(m, 42);
+        r := mi_build(b, MI_NONE, X86.RET64);
+        mi_add_reg(r, X86.EAX, MO_IMPLICIT);
+        mfn.properties = MFP_NO_VREGS | MFP_NO_PHIS | MFP_TRACKS_LIVENESS;
+        return;
+    }
     if p == {
         // TODO(jai_cg_isel / jai_cg_sdag / jai_cg_lower): SelectionDAGISel::runOnMachineFunction
         case .X86_ISEL; fatal("unsupported: instruction selection is not implemented yet (function '%')", mfn.name);

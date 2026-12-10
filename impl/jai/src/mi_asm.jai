@@ -58,7 +58,9 @@ asm_blank_line :: () { append(*A.sb, "\n"); }
 asm_switch_section :: (directive: string) {
     if A.section == directive return;
     A.section = copy_string(directive);
-    asm_line(directive);
+    // MCAsmStreamer::changeSection prints straight to the stream: pending comments stay for the next line
+    append(*A.sb, directive);
+    append(*A.sb, "\n");
 }
 
 // ---------------------------------------------------------------- symbols (Mangler::getNameWithPrefix)
@@ -849,12 +851,6 @@ asm_emit_cfi :: (c: *Mc_Cfi) {
         case .GNU_ARGS_SIZE; asm_directive(".cfi_escape", tprint("0x2e, 0x%", formatInt(c.offset, base = 16, minimum_digits = 2)));
         case; fatal("unsupported: CFI instruction %", c.op);
     }
-}
-
-// X86AsmPrinter::emitInstruction: MCInstLower + the AT&T instruction printer. STUB until jai_cg_tables'
-// x86_att_print_inst lands (mi_mc_lower.jai will lower operands to Mc_Inst).
-asm_emit_target_instruction :: (i: Mi) {
-    fatal("unsupported: emitting % (the X86 instruction printer is not wired yet)", mi_target_opcode_name(mi(i).opcode));
 }
 
 // llc without -stop-*: the whole module's assembly (functions must already be lowered by the caller)

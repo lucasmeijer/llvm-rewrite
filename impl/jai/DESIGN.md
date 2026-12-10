@@ -943,3 +943,33 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
   MBB numbers in function order); sd_builder.jai is SelectionDAGBuilder + the per-block driver (blocks in RPO).
   MachineRegisterInfo/MachineFrameInfo, LowerFormalArguments and LowerReturn are marked STUBs until the mir/lower
   layers provide them. `llc -jai-dump-sdag -stop-before=x86-isel` prints every initial DAG to stderr.
+
+### Machine IR, MIR printer, AsmPrinter, llc driver (mi_*.jai)
+
+- **One machine function at a time**: the global `mfn: Machine_Function` (`mf` is MergeFunctions' state), reset per
+  function by `mf_reset`. Flat tables in it: `blocks` (Mach_Block: number, IR block, first/last instr, layout
+  prev/next, succs/succ_probs/preds/live_ins), `instrs` (Mach_Instr: opcode = cgt's `X86.*`, parent, prev/next,
+  `ops_start/num_ops/ops_cap` into `operands`, MIF_* flags, mem operand ids), `operands` (Mach_Operand: `kind:
+  Mo_Kind` in MachineOperandType order + the fields of every kind), `mem_operands`, `vregs` (MRI: class, name, hint,
+  use-list ends), `frame` (MachineFrameInfo; fixed objects first, FI = index − num_fixed_objects like LLVM),
+  `constant_pool`, `jump_tables`, `frame_insts` (CFI), `x86` (X86MachineFunctionInfo). Ids are u32 (`MI_NONE`);
+  erased rows stay (flag `erased`). Registers are `Mreg` (u32, vreg = 0x8000_0000|index, LLVM's convention).
+- **Use/def lists** are doubly linked through operand rows (`reg_prev/reg_next`), heads/tails per vreg and per
+  physreg, in LLVM's order (defs pushed at the front, uses at the back) because passes iterate them. Operand arrays
+  of an instruction are contiguous; growing one relocates it to the end of `operands` and fixes the list links
+  (`mo_move`), as MachineInstr::addOperand/moveOperands do. Explicit operands are inserted before implicit ones.
+- **API** (LLVM names → ours): BuildMI → `mi_build(b, before, opc)`, addReg/Imm/... → `mi_add_*`, setReg →
+  `mo_set_reg`, tieOperands → `mi_tie_operands`, createVirtualRegister → `mri_create_vreg`, CreateStackObject /
+  CreateFixedObject → `mfi_create_*` (alignments are log2 everywhere).
+- **Target queries** go through mi_target.jai (forwarders to cgt_*), so the printers have one place to change.
+- **MIR printer** (mi_print.jai): MIRPrinter + MachineOperand::print + the bits of yaml::Output the text depends
+  on (paddedKey to column 17, flow mappings wrapped after column 70, needsQuotes), SimplifyMIR off like llc.
+- **AsmPrinter** (mi_asm.jai, mi_mc_lower.jai): a text streamer (`A`) with MCAsmStreamer's comment layout
+  (formatted_raw_ostream columns, comments at 40) and section tracking; module begin/end, functions, globals
+  (getKindForGlobal + ELF section selection, static relocation model), constants (emitGlobalConstantImpl), aliases,
+  ctors/dtors, CFI, constant pools, jump tables; instructions via X86MCInstLower → `Mc_Inst` → cgt's
+  `x86_att_print_inst`.
+- **llc driver** (mi_llc.jai): after the IR pipeline (codegen_pipeline.jai) `mi_llc_codegen` runs, per defined
+  function, the machine pipeline `Mi_Pass` (an enum list dispatched by a switch; -stop-after=<pass> prints MIR) and
+  then the AsmPrinter. `-stop-before=x86-isel` keeps the old IR-only path. FastISel is not ported: -O0 output
+  corresponds to `llc -O0 -fast-isel=false`.

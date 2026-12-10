@@ -3946,3 +3946,24 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   arguments, vectors, dynamic allocas, atomics; getNode folds that need known bits (MaskedValueIsZero,
   ComputeNumSignBits) are skipped; MachineMemOperand flags omit `dereferenceable` (needs
   isDereferenceableAndAlignedPointer).
+
+## Backend: machine IR, MIR printer, AsmPrinter, llc driver (mi_*.jai; /root/jai_cg_mir, 2026-12-10)
+
+- The machine-function global is `mfn` (`mf` was already MergeFunctions' state struct; a global named `mf` silently
+  resolved to that struct in other files).
+- Jai only type-checks reachable code: the mi_* layer is reachable through `llc` (mi_llc_codegen), and two test
+  flags keep it exercised before isel exists: `-jai-mir-selftest` (placeholder COPYs per IR block, printed as MIR)
+  and `-jai-asm-selftest` (every function becomes `movl $42, %eax; retq`, emitted through the real AsmPrinter and
+  instruction printer; the .s links and runs).
+- llc without -stop-before=x86-isel now runs mi_llc_codegen: modules without function definitions get full,
+  llc-identical assembly for their globals (verified on a 30-global sample against llc -O0: identical except the FP
+  value comments, which print APFloat's e6 form "1.500000e+00" instead of toString's shortest "1.5" — no port of
+  APFloat::toString(0, 3, true) yet). With definitions it fails loudly in the X86_ISEL machine pass until isel lands.
+- MCAsmStreamer column rules (verified against llc output): a tab advances to the next multiple of 8 *and does not
+  move at all at a multiple of 8* (formatted_raw_ostream), comments start at column 40 (one space if past it);
+  section switches are printed raw, so a pending comment ("-- Begin function") lands on the next directive.
+- Static relocation model only (llc's default for x86_64-linux): read-only data with relocations goes to .rodata,
+  no `$local` aliases, no PIC TLS sequences (TLS_addr64 etc. fail loudly).
+- X86MCInstLower's encoding optimizations (optimizeMOV, shift-by-one, INC/DEC, VEX3->VEX2) are not ported: the
+  instruction text can differ from llc's (e.g. `shll $1, %eax` vs `shll %eax`), behaviour can't.
+- MIR printer: `mi_has_complex_register_ties` is a stub returning false (no `(tied-def N)` annotations).
