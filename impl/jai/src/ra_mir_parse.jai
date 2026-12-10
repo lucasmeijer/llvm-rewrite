@@ -1,0 +1,514 @@
+// A test driver for the -O0 machine passes (not an LLVM tool): reads the MIR that
+// `llc -O0 -fast-isel=false -stop-after=finalize-isel` prints for the same .ll file, builds `mfn` from it, runs our
+// passes up to -stop-after=<pass> and prints MIR. Comparing that with llc's own -stop-after output checks this layer
+// independently of instruction selection. Subset of llvm/lib/CodeGen/MIRParser (MIParser.cpp): registers, liveins,
+// frameInfo flags, fixedStack/stack objects, blocks (successors, liveins), instructions with register flags,
+// immediates, frame indices, blocks, globals, external symbols, target flags, regmasks and tied defs. Memory
+// operands are skipped (the comparison strips them).
+//
+//   llc -O0 in.ll -jai-ra-mir=<finalize-isel output> -stop-after=<pass> -o -
+
+ra_llc: struct {
+    mir_file: string;
+}
+
+ra_llc_parse_option :: (a: string) -> bool {
+    b := a;
+    if begins_with(b, "--") b = slice(b, 1, b.count - 1);
+    if begins_with(b, "-jai-ra-mir=") { ra_llc.mir_file = slice(b, 12, b.count - 12); return true; }
+    return false;
+}
+
+// returns true when the -jai-ra-mir test driver handled the output
+ra_llc_codegen :: (output: string, stop_after: string) -> bool {
+    if !ra_llc.mir_file.count return false;
+    text, ok := read_entire_file(ra_llc.mir_file);
+    if !ok ra_fatal(tprint("could not read '%'", ra_llc.mir_file));
+    docs := split(text, "\n---\n");
+    sb: String_Builder;
+    mi_print_module_header(*sb);
+    fn_number: s32 = 0;
+    for d, di: docs {
+        if di == 0 continue;   // the IR module
+        doc := d;
+        e := find_index_from_left(doc, "\n...");
+        if e >= 0 doc = slice(doc, 0, e + 1);
+        ra_mir_parse_function(doc, fn_number);
+        fn_number += 1;
+        ra_run_o0_machine_passes(stop_after);
+        mi_print_function(*sb);
+    }
+    text_out := builder_to_string(*sb);
+    if output == "-" write_string(text_out);
+    else if !write_entire_file(output, text_out) ra_fatal(tprint("could not write '%'", output));
+    return true;
+}
+
+// ---------------------------------------------------------------- lookups
+ra_lookup_reg :: (name: string) -> u32 {
+    if name == "noreg" return 0;
+    for r: 1..X86.NUM_TARGET_REGS-1 if equal_nocase(x86_reg_name(cast(u32) r), name) return cast(u32) r;
+    ra_fatal(tprint("MIR: unknown register $%", name));
+    return 0;
+}
+ra_lookup_rc :: (name: string) -> u32 {
+    for c: 0..X86.NUM_REG_CLASSES-1 if equal_nocase(x86_rc_name(cast(u32) c), name) return cast(u32) c;
+    ra_fatal(tprint("MIR: unknown register class %", name));
+    return 0;
+}
+ra_lookup_opcode :: (name: string) -> u32 {
+    for X86_INSTR_NAMES if it == name return cast(u32) it_index;
+    ra_fatal(tprint("MIR: unknown opcode %", name));
+    return 0;
+}
+ra_lookup_subreg :: (name: string) -> u32 {
+    for i: 1..X86.NUM_TARGET_SUBREGS-1 if x86_sub_reg_idx_name(cast(u32) i) == name return cast(u32) i;
+    ra_fatal(tprint("MIR: unknown subregister index %", name));
+    return 0;
+}
+ra_lookup_target_flag :: (name: string) -> u32 {
+    for f: 1..30 if mi_target_flag_name(cast(u32) f) == name return cast(u32) f;
+    ra_fatal(tprint("MIR: unknown target flag %", name));
+    return 0;
+}
+ra_lookup_regmask :: (name: string) -> s64 {
+    for X86_REG_MASK_NAMES if equal_nocase(it, name) return mf_add_reg_mask(x86_reg_mask_by_index(it_index));
+    ra_fatal(tprint("MIR: unknown register mask %", name));
+    return 0;
+}
+
+// ---------------------------------------------------------------- a tiny scanner over one instruction line
+Ra_Scan :: struct { s: string; p: s64; }
+ra_skip_ws :: (c: *Ra_Scan) { while c.p < c.s.count && (c.s[c.p] == #char " " || c.s[c.p] == #char "\t") c.p += 1; }
+ra_at_end :: (c: *Ra_Scan) -> bool { ra_skip_ws(c); return c.p >= c.s.count; }
+ra_peek :: (c: *Ra_Scan) -> u8 { ra_skip_ws(c); return ifx c.p < c.s.count then c.s[c.p] else 0; }
+ra_is_word_char :: (ch: u8) -> bool {
+    return (ch >= #char "a" && ch <= #char "z") || (ch >= #char "A" && ch <= #char "Z") || (ch >= #char "0" && ch <= #char "9") ||
+           ch == #char "_" || ch == #char "." || ch == #char "-" || ch == #char "$" || ch == #char "%" || ch == #char "@" || ch == #char "&";
+}
+ra_word :: (c: *Ra_Scan) -> string {
+    ra_skip_ws(c);
+    st := c.p;
+    if c.p < c.s.count && c.s[c.p] == #char "@" && c.p + 1 < c.s.count && c.s[c.p + 1] == #char "\"" {
+        c.p += 2;
+        while c.p < c.s.count && c.s[c.p] != #char "\"" c.p += 1;
+        c.p += 1;
+        return slice(c.s, st, c.p - st);
+    }
+    while c.p < c.s.count && ra_is_word_char(c.s[c.p]) c.p += 1;
+    return slice(c.s, st, c.p - st);
+}
+ra_expect :: (c: *Ra_Scan, ch: u8) {
+    if ra_peek(c) != ch ra_fatal(tprint("MIR: expected '%' at '%'", string.{1, *ch}, slice(c.s, c.p, c.s.count - c.p)));
+    c.p += 1;
+}
+ra_accept :: (c: *Ra_Scan, ch: u8) -> bool {
+    if ra_peek(c) != ch return false;
+    c.p += 1;
+    return true;
+}
+
+ra_parse_int :: (w: string) -> s64 {
+    v, ok := string_to_int(w, 10, s64);
+    if !ok ra_fatal(tprint("MIR: bad integer %", w));
+    return v;
+}
+
+// %N / %name -> virtual register (created on first sight with no class)
+ra_vreg_by_name :: (names: *Table(string, Mreg), w: string) -> Mreg {
+    s := slice(w, 1, w.count - 1);
+    idx, ok := string_to_int(s, 10, s64);
+    if ok {
+        while mfn.vregs.count <= idx mri_create_vreg(NONE);
+        return mreg_from_virt_index(cast(u32) idx);
+    }
+    found, r := table_find(names, s);
+    if found return r;
+    r = mri_create_vreg(NONE, copy_string(s));
+    table_add(names, copy_string(s), r);
+    return r;
+}
+
+ra_block_by_number :: (n: s64) -> Mbb {
+    for b, i: mfn.blocks if b.number == n return cast(Mbb) i;
+    ra_fatal(tprint("MIR: unknown block %bb.%", n));
+    return MI_NONE;
+}
+
+ra_fi_from_ref :: (w: string) -> s32 {
+    // %stack.N[.name] / %fixed-stack.N
+    if begins_with(w, "%stack.") {
+        rest := slice(w, 7, w.count - 7);
+        e := find_index_from_left(rest, #char ".");
+        if e >= 0 rest = slice(rest, 0, e);
+        return cast(s32) ra_parse_int(rest);
+    }
+    if begins_with(w, "%fixed-stack.") {
+        id := ra_parse_int(slice(w, 13, w.count - 13));
+        return cast(s32) (id - mfn.frame.num_fixed_objects);
+    }
+    ra_fatal(tprint("MIR: bad frame index %", w));
+    return 0;
+}
+
+ra_find_global :: (name: string) -> Value_Id {
+    n := name;
+    if n.count >= 2 && n[0] == #char "\"" n = slice(n, 1, n.count - 2);
+    for ir.m_functions if vname(it) == n return it;
+    for ir.m_globals if vname(it) == n return it;
+    ra_fatal(tprint("MIR: unknown global @%", n));
+    return NONE;
+}
+
+// ---------------------------------------------------------------- one instruction
+ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
+    // strip memory operands and debug locations
+    l := line;
+    mm := find_index_from_left(l, " :: ");
+    if mm >= 0 l = slice(l, 0, mm);
+    dl := find_index_from_left(l, ", debug-location");
+    if dl >= 0 l = slice(l, 0, dl);
+    c := Ra_Scan.{s = l};
+    Op :: struct { mo: Mach_Operand; tied_def: s64 = -1; vclass: u32 = NONE; }
+    defs: [..] Op; defs.allocator = temp;
+    uses: [..] Op; uses.allocator = temp;
+    eq := find_index_from_left(l, " = ");
+    parse_operand :: (c: *Ra_Scan, names: *Table(string, Mreg), is_def_list: bool) -> Op {
+        o: Op;
+        o.mo.kind = .REGISTER;
+        flags: u16 = 0;
+        if is_def_list flags |= MO_DEF;
+        tf: u32 = 0;
+        while true {
+            save := c.p;
+            w := ra_word(c);
+            if w == "implicit" { flags |= MO_IMPLICIT; continue; }
+            if w == "implicit-def" { flags |= MO_IMPLICIT | MO_DEF; continue; }
+            if w == "def" { flags |= MO_DEF; continue; }
+            if w == "dead" { flags |= MO_DEAD; continue; }
+            if w == "killed" { flags |= MO_KILL; continue; }
+            if w == "undef" { flags |= MO_UNDEF; continue; }
+            if w == "internal" { flags |= MO_INTERNAL_READ; continue; }
+            if w == "early-clobber" { flags |= MO_EARLY_CLOBBER; continue; }
+            if w == "debug-use" { flags |= MO_DEBUG; continue; }
+            if w == "renamable" { flags |= MO_RENAMABLE; continue; }
+            if w == "target-flags" {
+                ra_expect(c, #char "(");
+                tf = ra_lookup_target_flag(ra_word(c));
+                ra_expect(c, #char ")");
+                continue;
+            }
+            c.p = save;
+            break;
+        }
+        w := ra_word(c);
+        if w.count == 0 && ra_peek(c) == #char "-" { c.p += 1; w = tprint("-%", ra_word(c)); }
+        o.mo.target_flags = tf;
+        if begins_with(w, "$") {
+            o.mo.reg = ra_lookup_reg(slice(w, 1, w.count - 1));
+            o.mo.flags = flags;
+        } else if begins_with(w, "%stack.") || begins_with(w, "%fixed-stack.") {
+            o.mo.kind = .FRAME_INDEX; o.mo.index = ra_fi_from_ref(w);
+        } else if begins_with(w, "%bb.") {
+            o.mo.kind = .MBB; o.mo.index = ra_block_by_number(ra_parse_int(slice(w, 4, w.count - 4)));
+        } else if begins_with(w, "%const.") {
+            o.mo.kind = .CONSTANT_POOL_INDEX; o.mo.index = ra_parse_int(slice(w, 7, w.count - 7));
+        } else if begins_with(w, "%jump-table.") {
+            o.mo.kind = .JUMP_TABLE_INDEX; o.mo.index = ra_parse_int(slice(w, 12, w.count - 12));
+        } else if begins_with(w, "%subreg.") {
+            o.mo.kind = .IMMEDIATE; o.mo.imm = ra_lookup_subreg(slice(w, 8, w.count - 8));
+        } else if begins_with(w, "%") {
+            // virtual register, maybe .subreg and :class
+            name := w;
+            sub: u32 = 0;
+            dot := find_index_from_left(slice(w, 1, w.count - 1), #char ".");
+            if dot >= 0 {
+                name = slice(w, 0, dot + 1);
+                sub = ra_lookup_subreg(slice(w, dot + 2, w.count - dot - 2));
+            }
+            o.mo.reg = ra_vreg_by_name(names, name);
+            o.mo.sub_reg = cast(u16) sub;
+            o.mo.flags = flags;
+            if ra_accept(c, #char ":") o.vclass = ra_lookup_rc(ra_word(c));
+        } else if begins_with(w, "@") {
+            o.mo.kind = .GLOBAL_ADDRESS; o.mo.value = ra_find_global(slice(w, 1, w.count - 1));
+        } else if begins_with(w, "&") {
+            o.mo.kind = .EXTERNAL_SYMBOL; o.mo.sym = copy_string(slice(w, 1, w.count - 1));
+        } else if w.count && (w[0] == #char "-" || (w[0] >= #char "0" && w[0] <= #char "9")) {
+            o.mo.kind = .IMMEDIATE; o.mo.imm = ra_parse_int(w);
+        } else if begins_with(w, "csr_") || begins_with(w, "CSR_") {
+            o.mo.kind = .REGISTER_MASK; o.mo.index = ra_lookup_regmask(w);
+        } else {
+            ra_fatal(tprint("MIR: unsupported operand '%' in '%'", w, c.s));
+        }
+        // offsets of globals / symbols: " + N" / " - N"
+        if o.mo.kind == .GLOBAL_ADDRESS || o.mo.kind == .EXTERNAL_SYMBOL || o.mo.kind == .CONSTANT_POOL_INDEX {
+            save := c.p;
+            if ra_accept(c, #char "+") o.mo.imm = ra_parse_int(ra_word(c));
+            else if ra_accept(c, #char "-") o.mo.imm = -ra_parse_int(ra_word(c));
+            else c.p = save;
+        }
+        if o.mo.kind == .REGISTER && ra_peek(c) == #char "(" {
+            c.p += 1;
+            w2 := ra_word(c);
+            if w2 == "tied-def" o.tied_def = ra_parse_int(ra_word(c));
+            ra_expect(c, #char ")");
+        }
+        return o;
+    }
+    if eq >= 0 {
+        while c.p < eq {
+            array_add(*defs, parse_operand(*c, names, true));
+            if !ra_accept(*c, #char ",") break;
+        }
+        ra_skip_ws(*c);
+        ra_expect(*c, #char "=");
+    }
+    // instruction flags, then the opcode
+    iflags: u32 = 0;
+    opc_name: string;
+    while true {
+        w := ra_word(*c);
+        if w == {
+            case "frame-setup"; iflags |= MIF_FRAME_SETUP;
+            case "frame-destroy"; iflags |= MIF_FRAME_DESTROY;
+            case "nnan"; iflags |= MIF_FM_NO_NANS;
+            case "ninf"; iflags |= MIF_FM_NO_INFS;
+            case "nsz"; iflags |= MIF_FM_NSZ;
+            case "arcp"; iflags |= MIF_FM_ARCP;
+            case "contract"; iflags |= MIF_FM_CONTRACT;
+            case "afn"; iflags |= MIF_FM_AFN;
+            case "reassoc"; iflags |= MIF_FM_REASSOC;
+            case "nuw"; iflags |= MIF_NO_UWRAP;
+            case "nsw"; iflags |= MIF_NO_SWRAP;
+            case "exact"; iflags |= MIF_IS_EXACT;
+            case "nofpexcept"; iflags |= MIF_NO_FP_EXCEPT;
+            case "nomerge"; iflags |= MIF_NO_MERGE;
+            case "unpredictable"; iflags |= MIF_UNPREDICTABLE;
+            case "noconvergent"; iflags |= MIF_NO_CONVERGENT;
+            case "nneg"; iflags |= MIF_NON_NEG;
+            case "disjoint"; iflags |= MIF_DISJOINT;
+            case "samesign"; iflags |= MIF_SAME_SIGN;
+            case "inbounds"; iflags |= MIF_IN_BOUNDS;
+            case; opc_name = w; break;
+        }
+    }
+    opc := ra_lookup_opcode(opc_name);
+    while !ra_at_end(*c) {
+        array_add(*uses, parse_operand(*c, names, false));
+        if !ra_accept(*c, #char ",") break;
+    }
+    i := mi_build(b, MI_NONE, opc);
+    mi(i).flags = iflags;
+    all: [..] Op; all.allocator = temp;
+    for defs array_add(*all, it);
+    for uses array_add(*all, it);
+    for all {
+        if it.vclass != NONE && mreg_is_virtual(it.mo.reg) mri_set_reg_class(it.mo.reg, it.vclass);
+        // operands are appended in order (mi_add_operand would move explicit operands before implicit ones, which
+        // the printed order already respects)
+        mi_add_operand(i, it.mo);
+    }
+    any_tied := false;
+    for all if it.tied_def >= 0 { mi_tie_operands(i, it.tied_def, it_index); any_tied = true; }
+    // MIParser::assignRegisterTies: without explicit annotations the MCInstrDesc's TIED_TO constraints apply
+    if !any_tied {
+        nd := mcid_operands(opc).count;
+        for k: 0..min(nd, all.count)-1 {
+            t := mcid_tied_to(opc, cast(u32) k);
+            if t >= 0 && mf_op_is_reg(i, k) && mf_op_is_reg(i, t) mi_tie_operands(i, t, k);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- one function document
+ra_yaml_field :: (item: string, key: string) -> string {
+    k := tprint("% ", key);
+    p := find_index_from_left(item, tprint("%:", key));
+    while p > 0 && ra_is_word_char(item[p - 1]) p = find_index_from_left(item, tprint("%:", key), p + 1);
+    if p < 0 return "";
+    v := slice(item, p + key.count + 1, item.count - p - key.count - 1);
+    v = trim_left(v);
+    e := 0;
+    if v.count && v[0] == #char "'" {
+        e = find_index_from_left(slice(v, 1, v.count - 1), #char "'");
+        return slice(v, 1, e);
+    }
+    while e < v.count && v[e] != #char "," && v[e] != #char "}" e += 1;
+    return trim(slice(v, 0, e));
+}
+
+ra_mir_parse_function :: (doc: string, fn_number: s32) {
+    lines := split(doc, "\n");
+    name := "";
+    for lines if begins_with(it, "name:") { name = trim(slice(it, 5, it.count - 5)); break; }
+    f := ra_find_global(name);
+    mf_reset(f, vname(f), fn_number);
+    mfn.properties = MFP_IS_SSA | MFP_TRACKS_LIVENESS;
+    names: Table(string, Mreg);
+    names.allocator = temp;
+    section := "";
+    item: String_Builder; item.allocator = temp;
+    fixed_items: [..] string; fixed_items.allocator = temp;
+    flush_item :: (section: string, it_text: string) #expand {
+        if !it_text.count return;
+        if section == "registers" {
+            id := ra_parse_int(ra_yaml_field(it_text, "id"));
+            while mfn.vregs.count <= id mri_create_vreg(NONE);
+            cls := ra_yaml_field(it_text, "class");
+            if cls != "_" mri_set_reg_class(mreg_from_virt_index(cast(u32) id), ra_lookup_rc(cls));
+        } else if section == "liveins" {
+            r := ra_yaml_field(it_text, "reg");
+            v := ra_yaml_field(it_text, "virtual-reg");
+            vr: Mreg = 0;
+            if v.count vr = mreg_from_virt_index(cast(u32) ra_parse_int(slice(v, 1, v.count - 1)));
+            mri_add_live_in(ra_lookup_reg(slice(r, 1, r.count - 1)), vr);
+        } else if section == "fixedStack" {
+            array_add(*fixed_items, copy_string(it_text,, allocator = temp));
+        } else if section == "fixedStackCreate" {
+            size := ra_parse_int(ra_yaml_field(it_text, "size"));
+            off := ra_parse_int(ra_yaml_field(it_text, "offset"));
+            immutable := ra_yaml_field(it_text, "isImmutable") == "true";
+            aliased := ra_yaml_field(it_text, "isAliased") == "true";
+            t := ra_yaml_field(it_text, "type");
+            fi: s32;
+            if t == "spill-slot" fi = mfi_create_fixed_spill_stack_object(size, off, immutable);
+            else fi = mfi_create_fixed_object(size, off, immutable, aliased);
+            mfi_object(fi).align_log2 = log2_of_align(cast(u64) ra_parse_int(ra_yaml_field(it_text, "alignment")));
+        } else if section == "stack" {
+            sz := ra_yaml_field(it_text, "size");
+            size := ifx sz.count then ra_parse_int(sz) else 0;
+            al := log2_of_align(cast(u64) ra_parse_int(ra_yaml_field(it_text, "alignment")));
+            t := ra_yaml_field(it_text, "type");
+            nm := ra_yaml_field(it_text, "name");
+            alloca: Value_Id = NONE;
+            if nm.count for blk: fn_blocks(mfn.ir_func) for inst: block_insts(blk) if vname(inst) == nm alloca = inst;
+            fi: s32;
+            if t == "spill-slot" fi = mfi_create_spill_stack_object(size, al);
+            else if t == "variable-sized" fi = mfi_create_variable_sized_object(al, alloca);
+            else fi = mfi_create_stack_object(size, al, false, alloca);
+            mfi_object(fi).alloca = alloca;
+        }
+    }
+    li := 0;
+    while li < lines.count {
+        line := lines[li];
+        li += 1;
+        if begins_with(line, "body:") break;
+        if line.count && line[0] != #char " " {
+            flush_item(section, builder_to_string(*item,, allocator = temp));
+            colon := find_index_from_left(line, #char ":");
+            section = ifx colon > 0 then slice(line, 0, colon) else "";
+            continue;
+        }
+        t := trim(line);
+        if section == "frameInfo" {
+            k := find_index_from_left(t, #char ":");
+            if k < 0 continue;
+            key := slice(t, 0, k); val := trim(slice(t, k + 1, t.count - k - 1));
+            if key == "adjustsStack" mfn.frame.adjusts_stack = val == "true";
+            else if key == "hasCalls" mfn.frame.has_calls = val == "true";
+            else if key == "isFrameAddressTaken" mfn.frame.frame_address_taken = val == "true";
+            else if key == "isReturnAddressTaken" mfn.frame.return_address_taken = val == "true";
+            else if key == "hasOpaqueSPAdjustment" mfn.frame.has_opaque_sp_adjustment = val == "true";
+            else if key == "hasVAStart" mfn.frame.has_va_start = val == "true";
+            else if key == "hasTailCall" mfn.frame.has_tail_call = val == "true";
+            else if key == "maxCallFrameSize" mfn.frame.max_call_frame_size = cast(u32) ra_parse_int(val);
+            continue;
+        }
+        if begins_with(t, "- ") {
+            flush_item(section, builder_to_string(*item,, allocator = temp));
+            append(*item, slice(t, 2, t.count - 2));
+        } else {
+            append(*item, " ");
+            append(*item, t);
+        }
+    }
+    flush_item(section, builder_to_string(*item,, allocator = temp));
+    // fixed objects: yaml id k is FI k - n; CreateFixedObject numbers -1, -2, ... so create them last id first
+    i := fixed_items.count - 1;
+    while i >= 0 { flush_item("fixedStackCreate", fixed_items[i]); i -= 1; }
+    // body: first pass creates the blocks, second pass the instructions
+    body_start := li;
+    for k: body_start..lines.count-1 {
+        t := trim(lines[k]);
+        if begins_with(t, "bb.") && t[t.count - 1] == #char ":" {
+            b := mbb_create();
+            mf_push_block(b);
+            num_end := 3;
+            while num_end < t.count && t[num_end] >= #char "0" && t[num_end] <= #char "9" num_end += 1;
+            mbb(b).number = cast(s32) ra_parse_int(slice(t, 3, num_end - 3));
+            mbb(b).ir_block = ra_find_ir_block(slice(t, num_end, t.count - num_end - 1));
+        }
+    }
+    // keep the printed numbers (isel can lay blocks out out of number order)
+    mfn.numbering.count = 0;
+    for b, bi: mfn.blocks {
+        while mfn.numbering.count <= b.number array_add(*mfn.numbering, MI_NONE);
+        mfn.numbering[b.number] = cast(Mbb) bi;
+    }
+    cur := MI_NONE;
+    for k: body_start..lines.count-1 {
+        t := trim(lines[k]);
+        if !t.count || t == "..." continue;
+        if begins_with(t, "bb.") && t[t.count - 1] == #char ":" {
+            num_end := 3;
+            while num_end < t.count && t[num_end] >= #char "0" && t[num_end] <= #char "9" num_end += 1;
+            cur = ra_block_by_number(ra_parse_int(slice(t, 3, num_end - 3)));
+            continue;
+        }
+        if begins_with(t, "successors:") {
+            c := Ra_Scan.{s = slice(t, 11, t.count - 11)};
+            while !ra_at_end(*c) {
+                w := ra_word(*c);
+                s := ra_block_by_number(ra_parse_int(slice(w, 4, w.count - 4)));
+                prob := MBB_PROB_UNKNOWN;
+                if ra_accept(*c, #char "(") {
+                    pw := ra_word(*c);
+                    v, ok := string_to_int(slice(pw, 2, pw.count - 2), 16, s64);
+                    prob = cast(u32) v;
+                    ra_expect(*c, #char ")");
+                }
+                mbb_add_successor(cur, s, prob);
+                if !ra_accept(*c, #char ",") break;
+            }
+            continue;
+        }
+        if begins_with(t, "liveins:") {
+            for w: split(slice(t, 8, t.count - 8), ",") {
+                n := trim(w);
+                if n.count mbb_add_live_in(cur, ra_lookup_reg(slice(n, 1, n.count - 1)));
+            }
+            continue;
+        }
+        if t[0] == #char ";" continue;
+        ra_mir_parse_instr(t, cur, *names);
+    }
+}
+
+// " (%ir-block.N)" / ".name" after the block number
+ra_find_ir_block :: (s: string) -> Value_Id {
+    f := mfn.ir_func;
+    if begins_with(s, ".") {
+        n := slice(s, 1, s.count - 1);
+        sp := find_index_from_left(n, #char " ");
+        if sp >= 0 n = slice(n, 0, sp);
+        for fn_blocks(f) if vname(it) == n return it;
+        return NONE;
+    }
+    p := find_index_from_left(s, "%ir-block.");
+    if p < 0 return NONE;
+    rest := slice(s, p + 10, s.count - p - 10);
+    e := 0;
+    while e < rest.count && ra_is_word_char(rest[e]) && rest[e] != #char "." e += 1;
+    rest = slice(rest, 0, e);
+    num, ok := string_to_int(rest, 10, s64);
+    printer_begin_function(f);
+    for fn_blocks(f) {
+        if ok && !vname(it).count && it < W.fslot.count && W.fslot[it] == num return it;
+        if !ok && vname(it) == rest return it;
+    }
+    return NONE;
+}
+
+mf_op_is_reg :: (i: Mi, k: s64) -> bool { return k < mi_num_operands(i) && mi_op(i, k).kind == .REGISTER; }

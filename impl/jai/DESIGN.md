@@ -903,3 +903,23 @@ table bytes (the DAG-ISel matcher table, register masks) need no translation. Na
 
 Generated files are never edited by hand; the hand-written accessors live in the `*_api.jai` / `*_printer.jai`
 files. `jai-cgt-dump` (bin/opt under that name) prints the tables for checking against LLVM.
+
+### -O0 machine passes (ra_*.jai)
+
+The machine passes llc -O0 runs between instruction selection and the AsmPrinter, ported over the mi_core tables
+(`mfn`, Mi/Mo/Mbb ids): `ra_phi_two_addr.jai` (PHIElimination, TwoAddressInstructionPass at CodeGenOptLevel::None),
+`ra_regalloc_fast.jai` (RegAllocFast + RegisterClassInfo's allocation order), `ra_pei.jai` (PrologEpilogInserter with
+X86FrameLowering / X86RegisterInfo::eliminateFrameIndex folded in as plain procedures), `ra_post_ra.jai`
+(X86InstrInfo copyPhysReg / spill opcodes / expandPostRAPseudo, ExpandPostRAPseudos, X86ExpandPseudo incl.
+VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_run_o0_machine_passes(stop_after)`.
+- Every MIR access goes through the small `ra_mir.jai` accessor layer (`ra_op(mi, k)` returns an operand id, re-read
+  after any operand insertion because operand arrays can move); MachineInstr helpers mi_core lacks
+  (addRegisterKilled/Dead/Defined, readsRegister, constrainRegClass, getReservedRegs) live there too.
+- Pass state is a local struct (`Ra_Fast`, `Ra_Pei`, `Ra_Phi_Elim`) passed by pointer; LLVM's DenseMaps/SparseSets
+  become arrays indexed by vreg index / register unit. Iteration orders that leak into output (LiveVirtRegs,
+  LivePhysRegs) are SparseSets with LLVM's erase-by-swap, so reload/live-in order matches.
+- Subtarget assumptions: x86-64 SysV, SSE2, no AVX/AVX-512/APX; Win64, funclets, stack realignment, stack probes,
+  tail-call return-address deltas, inline asm, DBG_VALUEs and the x87 FP stackifier fail loudly ("unsupported: ...").
+- Test driver: `llc -O0 in.ll -jai-ra-mir=<llc -O0 -fast-isel=false -stop-after=finalize-isel output>
+  -stop-after=<pass>` (`ra_mir_parse.jai`, a MIParser subset) runs our passes on LLVM's own isel output, so this
+  layer is diffed against `llc -stop-after=<pass>` independently of our instruction selection.
