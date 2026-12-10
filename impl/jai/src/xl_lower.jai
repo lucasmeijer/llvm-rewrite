@@ -207,14 +207,14 @@ xl_lower_return :: (dag: *Sel_Dag, chain_in: SDValue, cc: u32, is_var_arg: bool,
     array_add(*ret_ops, chain);
     array_add(*ret_ops, sd_get_target_constant(dag, xl_mf_bytes_to_pop_on_return(), .i32));
     for ret_vals {
-        chain = sd_get_copy_to_reg(dag, chain, it.reg, it.val, glue);
+        chain = sd_get_copy_to_reg_glued(dag, chain, it.reg, it.val, glue);
         glue = SDValue.{chain.node, 1};
         array_add(*ret_ops, sd_get_register(dag, it.reg, sd_vt(dag, it.val)));
     }
     if xl_mf_sret_return_reg() != 0 {
         val := sd_get_copy_from_reg(dag, ret_ops[0], xl_mf_sret_return_reg(), xl_ptr_vt(dag));
         ret_reg := cast(u32) X86.RAX;
-        chain = sd_get_copy_to_reg(dag, chain, ret_reg, val, glue);
+        chain = sd_get_copy_to_reg_glued(dag, chain, ret_reg, val, glue);
         glue = SDValue.{chain.node, 1};
         array_add(*ret_ops, sd_get_register(dag, ret_reg, xl_ptr_vt(dag)));
     }
@@ -398,7 +398,7 @@ xl_lower_call :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, in_vals: *[..] SDValu
 
     in_glue := SD_NULL;
     for regs_to_pass {
-        chain = sd_get_copy_to_reg(dag, chain, it.reg, it.val, in_glue);
+        chain = sd_get_copy_to_reg_glued(dag, chain, it.reg, it.val, in_glue);
         in_glue = SDValue.{chain.node, 1};
     }
 
