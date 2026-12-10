@@ -7,6 +7,7 @@
 #load "cgt_x86_reg_api.jai";
 #load "cgt_x86_instrs.jai";
 #load "cgt_x86_instr_api.jai";
+// cgt_x86_cc.jai (the CCAssignFns) is loaded by xl_cc.jai, which defines the CCState API it uses.
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-cgt-dump): prints the generated tables.
 //   jai-cgt-dump mvt | isd

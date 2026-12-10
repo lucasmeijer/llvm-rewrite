@@ -535,3 +535,6 @@ if __name__ == '__main__':
     regs, rcs, subs, ops = gen_enums()
     gen_regs(regs, rcs, subs)
     gen_instrs(regs, rcs, ops)
+    sys.path.insert(0, HERE)
+    import gen_x86_cg_cc
+    gen_x86_cg_cc.gen_cc()
