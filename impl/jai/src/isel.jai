@@ -10,12 +10,11 @@
 #load "isel_emit.jai";
 #load "isel_driver.jai";
 
-// Not wired into llc yet: `llc -jai-isel-compile-check` only makes the compiler type-check this layer (Jai only
-// checks reachable code). Remove once CodeGenAndEmitDAG is called from the llc driver.
-isel_compile_check :: () {
-    st: Isel_State;
-    if st.dag == null return;
-    isel_do_instruction_selection(*st);
-    s := isel_schedule(*st);
-    isel_emit_schedule(s, 0, MI_NONE);
+// A test driver, not an LLVM tool (run bin/opt under the name jai-isel-selftest; `-trace` prints the matcher's
+// steps): selects, schedules and emits hand-built DAGs (isel_driver.jai). It also keeps this layer type-checked
+// until the llc driver calls it.
+isel_selftest_main :: (args: [] string) {
+    tool_name = "jai-isel-selftest";
+    for args if it == "-trace" isel_trace = true;
+    isel_selftest();
 }
