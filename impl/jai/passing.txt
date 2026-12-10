@@ -24162,6 +24162,8 @@ tests/pass/codegenprepare/split-merged-val-store.ll::opt
 tests/pass/codegenprepare/split-merged-val-store.ll::roundtrip
 tests/pass/coro-early/promise-from-promise.ll::opt
 tests/pass/coro-early/promise-from-promise.ll::roundtrip
+tests/pass/coro-split/alloca-spill-gep-before-records.ll::opt
+tests/pass/coro-split/alloca-spill-gep-before-records.ll::roundtrip
 tests/pass/declare-runtime-libcalls/existing-declarations.ll::opt
 tests/pass/declare-runtime-libcalls/existing-declarations.ll::roundtrip
 tests/pass/declare-runtime-libcalls/sincos_stret.ll::opt
