@@ -24172,6 +24172,8 @@ tests/pass/dwarf-eh-prepare/dwarf-eh-prepare.ll::opt
 tests/pass/dwarf-eh-prepare/dwarf-eh-prepare.ll::roundtrip
 tests/pass/dwarf-eh-prepare/dwarf_eh_resume.ll::opt
 tests/pass/dwarf-eh-prepare/dwarf_eh_resume.ll::roundtrip
+tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::opt
+tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::roundtrip
 tests/pass/function-import/missing-summary-file.ll::error
 tests/pass/function-import/textual-summary-file.ll::analysis
 tests/pass/function-import/textual-summary-file.ll::opt
@@ -24423,6 +24425,7 @@ tests/pass/pass-manager/bpi-kept-with-cfg.ll::analysis
 tests/pass/pass-manager/bpi-kept-with-cfg.ll::roundtrip
 tests/pass/pass-manager/loopnest-scev-side-effects.ll::opt
 tests/pass/pass-manager/loopnest-scev-side-effects.ll::roundtrip
+tests/pass/pass-manager/mssa-cached-across-adaptors.ll::analysis
 tests/pass/pass-manager/mssa-cached-across-adaptors.ll::roundtrip
 tests/pass/pass-manager/opt-bisect-class-names.ll::analysis
 tests/pass/pass-manager/opt-bisect-class-names.ll::roundtrip
