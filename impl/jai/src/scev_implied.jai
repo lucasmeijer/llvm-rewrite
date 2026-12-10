@@ -374,7 +374,12 @@ sc_is_loop_backedge_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs:
     if sc_is_implied_via_guard(latch, pred, lhs, rhs) return true;
     bb := latch;
     header := li_header(se.li, l);
+    // Each query's scratch memory is released when it returns: it answers a bool, and what SCEV caches is on the
+    // heap (ranges and constant multiples are heap copies, the backedge-taken infos and the other tables are heap
+    // allocated). Without this a long dominator chain kept gigabytes of temp (LoopUnroll/pr77842.ll: one query per
+    // IV user over ~2048 dominating branches; JAI_TEMP_POISON=1 checks the claim).
     while bb != header {
+        temp_mark := ptemp_get_mark();
         if sc_is_implied_via_guard(bb, pred, lhs, rhs) return true;
         pbb := block_single_predecessor(bb);
         if pbb != NONE {
@@ -383,6 +388,7 @@ sc_is_loop_backedge_guarded_by_cond :: (l: Loop_Id, pred: u8, lhs: Scev_Id, rhs:
                 if sc_is_implied_cond_value(pred, lhs, rhs, op(cont_br, 0), bb != get_successor(cont_br, 0), pss = pss) return true;
             }
         }
+        ptemp_set_mark(temp_mark);
         bb = dt_idom_block(se.dt, bb);
     }
     return false;
@@ -430,10 +436,12 @@ sc_is_basic_block_entry_guarded_by_cond :: (bb: Value_Id, pred: u8, lhs: Scev_Id
     else pred_bb = block_single_predecessor(bb);
     first := pred_bb; second := bb;
     while first != NONE {
+        temp_mark := ptemp_get_mark();   // as in sc_is_loop_backedge_guarded_by_cond's walk
         t := block_terminator(first);
         if inst_op(t) == .CONDBR {
             if prove_via_cond(*c, op(t, 0), get_successor(t, 0) != second) return true;
         }
+        ptemp_set_mark(temp_mark);
         first, second = sc_get_predecessor_with_unique_successor(first);
     }
     if se.ac for ci: ac_assumptions(se.ac).* {
