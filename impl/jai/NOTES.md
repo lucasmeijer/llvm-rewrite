@@ -3926,7 +3926,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - The big literals (matcher table 627 KB, MCInstrDesc 22369 rows) add a few seconds to the x64 build.
 - Jai names that cannot be constants: `Any` (MVT.Any_ via `jn()` in the generator), `is_constant` (a builtin; the
   register desc field is `constant`).
-- Not ported yet: printVecCompareInstr (CMPPS/VCMP/VPCMP immediate-mnemonic forms fatal), the address-size flag,
+- `gen/check_asm_printer.py [N]` checks the printer: llc -O0/-O2 on N e2e tests, llvm-mc -show-inst parses the
+  output into MCInsts, `jai-cgt-dump mc` prints them. All 363846 instructions of the 1165 e2e tests match, except
+  `lock`/`rep` prefixes (llvm-mc keeps them in MCInst flags, which -show-inst does not print).
+- Not ported yet: printVecCompareInstr for AVX-512 VCMP and VPCMP/VPCOM (fatal), the address-size flag,
   EmitAnyX86InstComments; X86::isCCMPCC/isCTESTCC are approximated by opcode-name prefix; x86_reg_aliases returns
   MCRegAliasIterator's set in ascending order, not its iteration order.
 

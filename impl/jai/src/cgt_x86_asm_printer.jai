@@ -87,14 +87,56 @@ x86att_print_alias_instr :: (p: *X86_Att_Printer) -> bool {
     return false;
 }
 
-// printVecCompareInstr: only detects the cases it would handle.
+// printVecCompareInstr: the SSE CMPPS/PD/SS/SD and VEX VCMP* forms whose immediate is folded into the mnemonic
+// ("cmpeqss"). EVEX (AVX-512) compares and VPCMP / VPCOM are not ported yet: fatal.
 x86att_print_vec_compare_instr :: (p: *X86_Att_Printer) -> bool {
-    n := x86_opcode_name(p.mi.opcode);
-    if begins_with(n, "CMPP") || begins_with(n, "CMPS") || begins_with(n, "VCMP") || begins_with(n, "VPCMP") || begins_with(n, "VPCOM") {
-        if n != "CMPSB" && n != "CMPSW" && n != "CMPSL" && n != "CMPSQ"
-            fatal("x86_att_print_inst: vector compare % is not supported yet (printVecCompareInstr)", n);
+    mi := p.mi;
+    if mi.ops.count == 0 || mi.ops[mi.ops.count - 1].kind != .IMM return false;
+    imm := mi.ops[mi.ops.count - 1].imm;
+    n := x86_opcode_name(mi.opcode);
+    is_vcmp := begins_with(n, "VCMP");
+    is_cmp := begins_with(n, "CMPPD") || begins_with(n, "CMPPS") || begins_with(n, "CMPSD") || begins_with(n, "CMPSS");
+    if !is_cmp && !is_vcmp {
+        if begins_with(n, "VPCMP") || begins_with(n, "VPCOM") fatal("x86_att_print_inst: % is not supported yet (printVecCompareInstr)", n);
+        return false;
     }
-    return false;
+    sfx := slice(n, ifx is_vcmp then 4 else 3, 2);
+    if sfx != "PD" && sfx != "PS" && sfx != "SD" && sfx != "SS" {
+        if is_vcmp fatal("x86_att_print_inst: % is not supported yet (printVecCompareInstr)", n);
+        return false;
+    }
+    if !(ends_with(n, "rri") || ends_with(n, "rmi") || ends_with(n, "rri_Int") || ends_with(n, "rmi_Int")) {
+        if is_vcmp fatal("x86_att_print_inst: % is not supported yet (printVecCompareInstr)", n);
+        return false;
+    }
+    ts := mcid_ts_flags(mi.opcode);
+    if is_vcmp && (contains(n, "Z") || (ts & X86II.EVEX_K) || (ts & X86II.EVEX_B))
+        fatal("x86_att_print_inst: AVX-512 compare % is not supported yet (printVecCompareInstr)", n);
+    if is_vcmp { if imm < 0 || imm > 31 return false; }
+    else { if imm < 0 || imm > 7 return false; }
+    append(p.sb, "\t");
+    append(p.sb, ifx is_vcmp then "vcmp" else "cmp");
+    SSECC :: string.["eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord", "eq_uq", "nge", "ngt", "false", "neq_oq", "ge",
+                     "gt", "true", "eq_os", "lt_oq", "le_oq", "unord_s", "neq_us", "nlt_uq", "nle_uq", "ord_s", "eq_us",
+                     "nge_uq", "ngt_uq", "false_os", "neq_os", "ge_oq", "gt_oq", "true_us"];
+    append(p.sb, SSECC[imm]);
+    append(p.sb, ifx sfx == "PD" then "pd\t" else ifx sfx == "PS" then "ps\t" else ifx sfx == "SD" then "sd\t" else "ss\t");
+    mem := (ts & X86II.FormMask) == X86II.MRMSrcMem;
+    if !is_vcmp {
+        if mem x86att_printMemReference(p, 2);
+        else x86att_printOperand(p, 2);
+        append(p.sb, ", ");
+        x86att_printOperand(p, 0);
+        return true;
+    }
+    cur := 2;
+    if mem { x86att_printMemReference(p, cur); cur -= 1; }
+    else { x86att_printOperand(p, cur); cur -= 1; }
+    append(p.sb, ", ");
+    x86att_printOperand(p, cur);
+    append(p.sb, ", ");
+    x86att_printOperand(p, 0);
+    return true;
 }
 
 x86att_op :: (p: *X86_Att_Printer, i: s64) -> *Mc_Operand {
