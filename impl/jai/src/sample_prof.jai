@@ -640,13 +640,180 @@ Sp_Summary :: struct {
     detailed: [..] Psi_Entry;
 }
 
+// SampleProfileMap is a HashKeyMap over std::unordered_map<uint64_t, FunctionSamples> keyed by
+// SampleContext::getHashCode. Its iteration order is observable (flattening merges profiles in that order, the
+// context trie and the profiled call graph are built in it, ...), so the map is modelled on libstdc++'s
+// _Hashtable with std::hash<uint64_t> (the key itself; bucket = key % bucket count) and _Prime_rehash_policy (max
+// load factor 1.0; first allocation 13 buckets, then the next prime of the library's __prime_list at or after
+// max(needed + 1, 2 * buckets)). Nodes form one singly linked list, each bucket's nodes contiguous; a new node goes to
+// the front of its bucket, or to the front of the list when its bucket is empty; rehashing reinserts in list order.
+// Checked against std::unordered_map of the system libstdc++ (the one LLVM's opt links) with random inserts/erases.
+SP_UM_NIL :: -1;
+SP_UM_BB :: -2;   // &_M_before_begin
+Sp_Um_Node :: struct { key: u64; next: s32; fs: *Fs; }
+Sp_Umap :: struct {
+    bucket_count: u64 = 1;
+    next_resize: u64;
+    buckets: [..] s32;
+    head: s32 = SP_UM_NIL;        // _M_before_begin._M_nxt
+    nodes: [..] Sp_Um_Node;
+    index: Table(u64, s32);
+    count: s64;
+    list: [..] *Fs;               // the iteration order, rebuilt when dirty
+    dirty: bool;
+}
+
+// libstdc++'s __prime_list for 64-bit size_t (src/c++11/hashtable-aux.cc, read from the system's libstdc++.so),
+// without its sentinel
+SP_PRIMES :: u64.[
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 103, 109, 113,
+    127, 137, 139, 149, 157, 167, 179, 193, 199, 211, 227, 241, 257, 277, 293, 313, 337, 359, 383, 409, 439, 467,
+    503, 541, 577, 619, 661, 709, 761, 823, 887, 953, 1031, 1109, 1193, 1289, 1381, 1493, 1613, 1741, 1879, 2029,
+    2179, 2357, 2549, 2753, 2971, 3209, 3469, 3739, 4027, 4349, 4703, 5087, 5503, 5953, 6427, 6949, 7517, 8123, 8783,
+    9497, 10273, 11113, 12011, 12983, 14033, 15173, 16411, 17749, 19183, 20753, 22447, 24281, 26267, 28411, 30727,
+    33223, 35933, 38873, 42043, 45481, 49201, 53201, 57557, 62233, 67307, 72817, 78779, 85229, 92203, 99733, 107897,
+    116731, 126271, 136607, 147793, 159871, 172933, 187091, 202409, 218971, 236897, 256279, 277261, 299951, 324503,
+    351061, 379787, 410857, 444487, 480881, 520241, 562841, 608903, 658753, 712697, 771049, 834181, 902483, 976369,
+    1056323, 1142821, 1236397, 1337629, 1447153, 1565659, 1693859, 1832561, 1982627, 2144977, 2320627, 2510653,
+    2716249, 2938679, 3179303, 3439651, 3721303, 4026031, 4355707, 4712381, 5098259, 5515729, 5967347, 6456007,
+    6984629, 7556579, 8175383, 8844859, 9569143, 10352717, 11200489, 12117689, 13109983, 14183539, 15345007,
+    16601593, 17961079, 19431899, 21023161, 22744717, 24607243, 26622317, 28802401, 31160981, 33712729, 36473443,
+    39460231, 42691603, 46187573, 49969847, 54061849, 58488943, 63278561, 68460391, 74066549, 80131819, 86693767,
+    93793069, 101473717, 109783337, 118773397, 128499677, 139022417, 150406843, 162723577, 176048909, 190465427,
+    206062531, 222936881, 241193053, 260944219, 282312799, 305431229, 330442829, 357502601, 386778277, 418451333,
+    452718089, 489790921, 529899637, 573292817, 620239453, 671030513, 725980837, 785430967, 849749479, 919334987,
+    994618837, 1076067617, 1164186217, 1259520799, 1362662261, 1474249943, 1594975441, 1725587117, 1866894511,
+    2019773507, 2185171673, 2364114217, 2557710269, 2767159799, 2993761039, 3238918481, 3504151727, 3791104843,
+    4101556399, 4294967291, 6442450933, 8589934583, 12884901857, 17179869143, 25769803693, 34359738337, 51539607367,
+    68719476731, 103079215087, 137438953447, 206158430123, 274877906899, 412316860387, 549755813881, 824633720731,
+    1099511627689, 1649267441579, 2199023255531, 3298534883309, 4398046511093, 6597069766607, 8796093022151,
+    13194139533241, 17592186044399, 26388279066581, 35184372088777, 52776558133177, 70368744177643, 105553116266399,
+    140737488355213, 211106232532861, 281474976710597, 562949953421231, 1125899906842597, 2251799813685119,
+    4503599627370449, 9007199254740881, 18014398509481951, 36028797018963913, 72057594037927931, 144115188075855859,
+    288230376151711717, 576460752303423433, 1152921504606846883, 2305843009213693951, 4611686018427387847,
+    9223372036854775783, 18446744073709551557];
+
+// _Prime_rehash_policy::_M_next_bkt
+sp_um_next_bkt :: (m: *Sp_Umap, n: u64) -> u64 {
+    FAST :: u64.[2, 2, 2, 3, 5, 5, 7, 7, 11, 11, 11, 11, 13, 13];
+    if n < FAST.count {
+        if n == 0 return 1;
+        m.next_resize = FAST[n];
+        return FAST[n];
+    }
+    // lower_bound(__prime_list + 6, __last_prime, n)
+    lo := 6; hi := SP_PRIMES.count - 1;   // __last_prime is excluded
+    while lo < hi { mid := (lo + hi) / 2; if SP_PRIMES[mid] < n lo = mid + 1; else hi = mid; }
+    m.next_resize = ifx lo == SP_PRIMES.count - 1 then 0xFFFF_FFFF_FFFF_FFFF else SP_PRIMES[lo];
+    return SP_PRIMES[lo];
+}
+// _Prime_rehash_policy::_M_need_rehash(n_bkt, n_elt, 1): 0 = no rehash
+sp_um_need_rehash :: (m: *Sp_Umap) -> u64 {
+    n := cast(u64) m.count + 1;
+    if n <= m.next_resize return 0;
+    min_bkts := max(n, ifx m.next_resize then cast(u64) 0 else 11);   // / max_load_factor 1.0
+    if min_bkts >= m.bucket_count return sp_um_next_bkt(m, max(min_bkts + 1, m.bucket_count * 2));
+    m.next_resize = m.bucket_count;
+    return 0;
+}
+sp_um_next_of :: inline (m: *Sp_Umap, n: s32) -> s32 { return ifx n == SP_UM_BB then m.head else m.nodes[n].next; }
+sp_um_set_next :: inline (m: *Sp_Umap, n: s32, v: s32) { if n == SP_UM_BB m.head = v; else m.nodes[n].next = v; }
+sp_um_bkt :: inline (m: *Sp_Umap, n: s32) -> s64 { return cast(s64) (m.nodes[n].key % m.bucket_count); }
+// _M_rehash_aux(n, true_type)
+sp_um_rehash :: (m: *Sp_Umap, nb: u64) {
+    array_resize(*m.buckets, cast(s64) nb, initialize = false);
+    for * m.buckets it.* = SP_UM_NIL;
+    m.bucket_count = nb;
+    p := m.head;
+    m.head = SP_UM_NIL;
+    bbegin_bkt: s64 = 0;
+    while p != SP_UM_NIL {
+        next := m.nodes[p].next;
+        b := sp_um_bkt(m, p);
+        if m.buckets[b] == SP_UM_NIL {
+            m.nodes[p].next = m.head;
+            m.head = p;
+            m.buckets[b] = SP_UM_BB;
+            if m.nodes[p].next != SP_UM_NIL m.buckets[bbegin_bkt] = p;
+            bbegin_bkt = b;
+        } else {
+            m.nodes[p].next = sp_um_next_of(m, m.buckets[b]);
+            sp_um_set_next(m, m.buckets[b], p);
+        }
+        p = next;
+    }
+}
+// _M_insert_unique_node
+sp_um_insert :: (m: *Sp_Umap, key: u64, fs: *Fs) {
+    nb := sp_um_need_rehash(m);
+    if nb sp_um_rehash(m, nb);
+    if m.buckets.count == 0 { array_resize(*m.buckets, 1, initialize = false); m.buckets[0] = SP_UM_NIL; }
+    array_add(*m.nodes, .{key, SP_UM_NIL, fs});
+    n := cast(s32) m.nodes.count - 1;
+    b := sp_um_bkt(m, n);
+    // _M_insert_bucket_begin
+    if m.buckets[b] != SP_UM_NIL {
+        m.nodes[n].next = sp_um_next_of(m, m.buckets[b]);
+        sp_um_set_next(m, m.buckets[b], n);
+    } else {
+        m.nodes[n].next = m.head;
+        m.head = n;
+        if m.nodes[n].next != SP_UM_NIL m.buckets[sp_um_bkt(m, m.nodes[n].next)] = n;
+        m.buckets[b] = SP_UM_BB;
+    }
+    m.count += 1;
+    table_set(*m.index, key, n);
+    m.dirty = true;
+}
+// _M_erase(bkt, prev, n)
+sp_um_erase :: (m: *Sp_Umap, key: u64) {
+    found, n := table_find(*m.index, key);
+    if !found return;
+    b := sp_um_bkt(m, n);
+    prev := m.buckets[b];
+    while sp_um_next_of(m, prev) != n prev = sp_um_next_of(m, prev);
+    next := m.nodes[n].next;
+    if prev == m.buckets[b] {
+        // _M_remove_bucket_begin
+        next_bkt := ifx next != SP_UM_NIL then sp_um_bkt(m, next) else 0;
+        if next == SP_UM_NIL || next_bkt != b {
+            if next != SP_UM_NIL m.buckets[next_bkt] = m.buckets[b];
+            if m.buckets[b] == SP_UM_BB m.head = next;
+            m.buckets[b] = SP_UM_NIL;
+        }
+    } else if next != SP_UM_NIL {
+        next_bkt := sp_um_bkt(m, next);
+        if next_bkt != b m.buckets[next_bkt] = prev;
+    }
+    sp_um_set_next(m, prev, next);
+    table_remove(*m.index, key);
+    m.count -= 1;
+    m.dirty = true;
+}
+sp_um_find :: (m: *Sp_Umap, key: u64) -> *Fs {
+    found, n := table_find(*m.index, key);
+    if found return m.nodes[n].fs;
+    return null;
+}
+// the profiles in the map's iteration order
+sp_profiles :: (r: *Sp_Reader) -> [] *Fs {
+    m := *r.map;
+    if m.dirty {
+        // a new array: a loop over an earlier list stays valid when the map changes under it
+        list: [..] *Fs;
+        p := m.head;
+        while p != SP_UM_NIL { array_add(*list, m.nodes[p].fs); p = m.nodes[p].next; }
+        m.list = list;
+        m.dirty = false;
+    }
+    return m.list;
+}
+
 Sp_Reader :: struct {
     format: Sp_Format;
     file: string;
     buffer: string;
-    profiles: [..] *Fs;            // SampleProfileMap, in insertion order
-    by_hash: Table(u64, *Fs);      // keyed by the MD5 of the name (non-CS)
-    by_ctx: Table(string, *Fs);    // keyed by the full context (CS)
+    map: Sp_Umap;                  // SampleProfileMap (iterate with sp_profiles)
     is_cs: bool;
     is_probe_based: bool;
     is_preinlined: bool;
@@ -664,50 +831,29 @@ Sp_Reader :: struct {
 }
 sp_reader: Sp_Reader;
 
-sp_profile_key_hash :: (c: *Sample_Context) -> u64 { return fid_hash(c.func); }
+// SampleContext::getHashCode: the key of SampleProfileMap (HashKeyMap)
+sp_profile_key_hash :: (c: *Sample_Context) -> u64 { return sp_ctx_hash_code(c); }
 
-// SampleProfileMap::create(Ctx)
+// SampleProfileMap::create(Ctx) / try_emplace(Ctx, FunctionSamples())
 sp_profiles_create :: (r: *Sp_Reader, c: Sample_Context) -> *Fs {
     cc := c;
-    if ctx_has_context(*cc) {
-        key := ctx_key(*cc);
-        found, fs := table_find(*r.by_ctx, key);
-        if found return fs;
-        fs = fs_new();
-        fs.ctx = cc;
-        table_add(*r.by_ctx, copy_string(key), fs);
-        array_add(*r.profiles, fs);
-        return fs;
-    }
     h := sp_profile_key_hash(*cc);
-    found, fs := table_find(*r.by_hash, h);
-    if found return fs;
+    fs := sp_um_find(*r.map, h);
+    if fs return fs;
     fs = fs_new();
     fs.ctx = cc;
-    table_add(*r.by_hash, h, fs);
-    array_add(*r.profiles, fs);
+    sp_um_insert(*r.map, h, fs);
     return fs;
 }
 sp_profiles_erase :: (r: *Sp_Reader, fs: *Fs) {
-    if ctx_has_context(*fs.ctx) table_remove(*r.by_ctx, ctx_key(*fs.ctx));
-    else table_remove(*r.by_hash, sp_profile_key_hash(*fs.ctx));
-    for r.profiles if it == fs { array_ordered_remove_by_index(*r.profiles, it_index); break; }
+    sp_um_erase(*r.map, sp_profile_key_hash(*fs.ctx));
 }
 // Profiles.find(FunctionId(Name))
 sp_profiles_find_name :: (r: *Sp_Reader, name: string) -> *Fs {
-    found, fs := table_find(*r.by_hash, md5_hash_u64(name));
-    if found return fs;
-    return null;
+    return sp_um_find(*r.map, md5_hash_u64(name));
 }
 sp_profiles_find_ctx :: (r: *Sp_Reader, c: *Sample_Context) -> *Fs {
-    if ctx_has_context(c) {
-        found, fs := table_find(*r.by_ctx, ctx_key(c));
-        if found return fs;
-        return null;
-    }
-    found, fs := table_find(*r.by_hash, sp_profile_key_hash(c));
-    if found return fs;
-    return null;
+    return sp_um_find(*r.map, sp_profile_key_hash(c));
 }
 
 // SampleProfileReader::getSamplesFor(StringRef)
@@ -1102,10 +1248,10 @@ sp_compute_summary :: () {
     b: Sp_Summary_Builder;
     b.counts.allocator = temp;
     if sp_opts.contextless_summary || (sp_flags.cs && !sp_opts.contextless_summary_given) {
-        flat := sp_flatten_profiles_copy(r.profiles, true);
+        flat := sp_flatten_profiles_copy(sp_profiles(r), true);
         for flat sp_sb_add_record(*b, it);
     } else {
-        for r.profiles sp_sb_add_record(*b, it);
+        for sp_profiles(r) sp_sb_add_record(*b, it);
     }
     sp_sb_compute_detailed(*b);
     r.summary = b.s;

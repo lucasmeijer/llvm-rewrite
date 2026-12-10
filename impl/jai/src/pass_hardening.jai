@@ -152,6 +152,7 @@ kcfi_run :: (f: Value_Id) -> Preserved {
         s, e := call_bundle_range(ci, cast(u32) k);
         expected := cast(u32) const_int_zext(op(ci, s));
         call := ic_call_remove_bundle_at(ci, cast(u32) k);
+        copy_metadata(call, ci);   // Call->copyMetadata(*CI)
         insert_at_position(call, inst_block(ci), ci, false);
         if vname(ci).count set_name(call, vname(ci));
         rauw_with_metadata(ci, call);

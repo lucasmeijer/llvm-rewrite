@@ -45,15 +45,13 @@ sp_flatten_to :: (input: [] *Fs, is_cs: bool) -> *Sp_Reader {
 // the flattened copy of the profiles (computeSummaryForProfiles)
 sp_flatten_profiles_copy :: (input: [] *Fs, is_cs: bool) -> [] *Fs {
     out := sp_flatten_to(input, is_cs);
-    return out.profiles;
+    return sp_profiles(out);
 }
 // ProfileConverter::flattenProfile(Reader->getProfiles(), Reader->profileIsCS())
 sp_flatten_profiles_in_place :: () {
     r := *sp_reader;
-    out := sp_flatten_to(r.profiles, r.is_cs);
-    r.profiles = out.profiles;
-    r.by_hash = out.by_hash;
-    r.by_ctx = out.by_ctx;
+    out := sp_flatten_to(sp_profiles(r), r.is_cs);
+    r.map = out.map;   // ProfileMap = std::move(TmpProfiles)
 }
 
 // ProfileSymbolList::contains

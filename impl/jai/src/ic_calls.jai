@@ -1171,7 +1171,9 @@ ic_call_remove_bundle_at :: (i: Value_Id, drop: u32) -> Value_Id {
         if x > drop { bb -= e - b; ee -= e - b; }
         array_add(*ir.u32_pool, t); array_add(*ir.u32_pool, bb); array_add(*ir.u32_pool, ee);
     }
-    copy_metadata(c, i);
+    // CallInst/InvokeInst::Create(CB, Bundles) copies the debug location and no other metadata (callers that want
+    // it call copyMetadata themselves: KCFI, StripConvergenceIntrinsics)
+    set_metadata(c, 0, get_metadata(i, 0));
     return c;
 }
 // CreateAssumption(true, {Bundle(tag, vals)})

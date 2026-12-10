@@ -179,7 +179,7 @@ sp_remapper_apply :: () {
         print_to_stderr("warning: %: Profile data remapping cannot be applied to profile data using MD5 names (original mangled names are not available).\n", sp_reader.file);
         return;
     }
-    for fs: sp_reader.profiles {
+    for fs: sp_profiles(*sp_reader) {
         names: [..] Fid; names.allocator = temp;
         fs_find_all_names(fs, *names);
         for names {

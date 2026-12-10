@@ -142,7 +142,7 @@ sp_context_tracker_init :: () {
     sp_ctx.profile_to_node = .{};
     sp_ctx.func_to_profiles = .{};
     sp_ctx.root = ctn_new(-1, .{}, null, .{});
-    for fs: sp_reader.profiles {
+    for fs: sp_profiles(*sp_reader) {
         n := sp_ctx_get_or_create_context_path(fs.ctx.frames, true);
         if ctn(n).fs fatal("sample-profile: two CS profiles of one context (LLVM asserts)");
         ctn(n).fs = fs;
@@ -373,9 +373,9 @@ sp_ctx_find_external_inline_candidate :: (samples: *Fs, s: *[..] u64, threshold:
         if !cs continue;
         pre_inline := sp_opts.use_preinliner && (cs.ctx.attrs & CTX_SHOULD_BE_INLINED) != 0;
         if !pre_inline && fs_head_samples_estimate(cs) < threshold continue;
-        if is_decl(spl_symbol_lookup(cs.ctx.func)) sp_guid_set_add(s, fs_guid(cs));
+        if is_decl(spl_symbol_lookup(cs.ctx.func, .IS_DECL)) sp_guid_set_add(s, fs_guid(cs));
         for cs.body for t: it.rec.targets {
-            if t.count > threshold && is_decl(spl_symbol_lookup(t.f)) sp_guid_set_add(s, fid_hash(t.f));
+            if t.count > threshold && is_decl(spl_symbol_lookup(t.f, .IS_DECL)) sp_guid_set_add(s, fid_hash(t.f));
         }
         for ctn(n).children array_add(*queue, it.node);
     }

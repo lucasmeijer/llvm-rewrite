@@ -19,6 +19,44 @@ llvm/lib/Transforms/Instrumentation/, llvm/lib/Transforms/Utils/ProfileVerify.cp
 - Ext-binary profiles: the loader sets the module before reading, so only the profiles of the module's functions
   (canonical names, looked up by MD5 in the function offset table) are read. `FuncOffsetTable::lookup` returns
   `std::optional<uint64_t>`: offset 0 is a hit.
+- **SampleProfileMap iteration order is observable.** It is a `HashKeyMap<std::unordered_map, SampleContext,
+  FunctionSamples>`: an `unordered_map<uint64_t, ...>` keyed by `SampleContext::getHashCode()`, iterated in
+  libstdc++ `_Hashtable` order (std::hash<uint64_t> = the key, bucket = key % bucket count; one singly linked list,
+  a new node goes to the front of its bucket's group, or to the front of the list when the bucket is empty;
+  rehash reinserts in list order; `_Prime_rehash_policy` with max load 1.0: 13 buckets at the first insert, then
+  the first `__prime_list` entry >= max(needed + 1, 2 * buckets)). Example: `flattenNestedProfile` copies the
+  *first* profile of a function it meets (checksum included), so with a top-level `main` (checksum A) and a `main`
+  inlined into `patatino` (checksum B) the flattened `main` has A or B depending on which comes first, and the
+  stale-profile matcher runs on `main` or not (found by impl/jai/tools/sample_profile_fuzz.py, probe mode,
+  Transforms/MetaRenamer/main.ll; modelled in sample_prof.jai and checked against the system libstdc++).
+- The insertion order therefore matters too: the ext-binary reader with a module reads (inserts) the profiles in
+  the iteration order of `FuncsToUse`, a `DenseSet<StringRef>` filled with the canonical names of the module's
+  functions in module order (DenseMapInfo<StringRef> hash = xxh3 ^ the release execution seed, 64 buckets at
+  first, linear probing). The CS and the remapper branches walk the function offset list in file order instead.
+- `SampleContext::getHashCode()` of a CS context is `hash_combine_range` over the frames' `getHashCode()`
+  (`NameHash + (LocId << 5) + LocId`, NameHash = libstdc++ `std::hash<std::string>` of a string name or the MD5 of
+  an MD5 name, LocId = disc << 32 | line): LLVM 23's Hashing.h makes that `xxh3_64bits` of the 8-byte values XOR
+  the execution seed 0xff51afd7ed558ccd (release builds).
+- Ext-binary CS profiles: `readFuncProfiles` keeps the farthest ancestor context of a module function
+  (`CommonContext`, `SampleContext::isPrefixOf` compares the leaf function and the leading frames with locations,
+  not the leaf location) and loads every context in the ordered offset list that it is a prefix of.
+- `-profile-symbol-list-cutoff=N` (SampleProf.cpp) reads only the first N names of the profile symbol list (the
+  list is then not malformed even if bytes remain).
+- Reader errors (doInitialization): failures of `SampleProfileReader::create` (opening, format, remapper, the
+  binary formats' `readHeader`: magic, version, summary and name table of raw binary, the section table of
+  ext-binary, the gcov header) print `error: <file>: Could not open profile: <msg>`; failures of `read()` print
+  `error: <file>: profile reading failed: <msg>`. `readNumber` / `readString` / `readUnencodedNumber` first print
+  `error: <file>: <msg>` themselves (reportError with line 0), the text reader `error: <file>:<line>: <msg>` and then
+  "Malformed sample profile data"; a remapping file error prints its own line, then
+  `error: <remap file>: Could not create remapper: ...`, then the "Could not open profile" line. A bad name index
+  is "Truncated function name table". The text reader's counter overflows only surface at the end ("Counter
+  overflow", no summary). opt carries on and exits 1 without output (checked with syntax.ll / profile-format.ll).
+- `SampleProfileMatcher::matchNonCallsiteLocs` computes offsets in `uint32_t` (`Candidate.LineOffset -
+  Loc.LineOffset` stored in an int32_t): a negative delta wraps.
+- The loader's SymbolMap conflict (a function `f` and another whose canonical name is `f`): the entry is `f` or
+  nullptr depending on the value symbol table order, but many lookups treat a declaration (or a function without
+  `use-sample-profile`, or an indirect-call target that fails the promotion checks) like nullptr, so the order only
+  matters when `f` would be used.
 - `SampleProfileReaderGCC::hasFormat` compares the buffer *as a C string* with `"adcg*704"` (the version word
   follows, then NUL bytes). GCOV version `*704` read little-endian is `407*`, i.e. V407, the only one accepted.
 - `setProbeDistributionFactor` computes `IntFactor *= Factor` with `IntFactor = UINT64_MAX` in float:
@@ -133,6 +171,8 @@ PGOProfile tests and a corpus-wide profile (impl/jai/tools/pgo_use_profile_gen.p
 - SLPVectorizer's selects with unknown profile get `!{!"unknown", !"SLP"}` (DEBUG_TYPE), not "slp-vectorizer".
   `CallBase::Create(CB, Bundles)` (Call/InvokeInst::Create) copies only the debug location: GlobalOpt's
   removePreallocated and InlineFunction's funclet-bundle (PropagateOperandBundles) and deopt-bundle rewrites drop the
-  `!prof` that pgo-instr-use put on an invoke. Found by the `-pgo-instr-use-pipeline` / O0 sweeps.
+  `!prof` that pgo-instr-use put on an invoke. So does InstCombine's removal of a `kcfi` bundle from a call that
+  became direct (`CallBase::removeOperandBundle`; the combiner adds back only `!annotation`): a sample-profile
+  `!prof` on such a call disappears in `-O2` (found by impl/jai/tools/sample_profile_fuzz.py). Found by the `-pgo-instr-use-pipeline` / O0 sweeps.
 - `DeprecatedFuncName` (getPGOFuncName, `file:name` for locals) is computed before `renameComdatFunction`, so with
   `-do-comdat-renaming` the use side finds a profile under the original name (comdat_rename.ll).

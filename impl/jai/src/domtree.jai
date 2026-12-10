@@ -49,6 +49,7 @@ Dom_Tree :: struct {
 // Numbers live in Block_Row.number (assigned once, like the table they replaced) and the counter in
 // Global_Row.next_block_num (-1 = the function was never numbered).
 BLOCK_NUMBER_NONE :: 0xFFFF_FFFF;
+BLOCK_NUMBER_PENDING :: 0xFFFF_FFFE;   // note_block_created: skipped by the replay
 
 ensure_block_numbers :: (f: Value_Id) {
     if glob(f).next_block_num >= 0 return;
@@ -74,8 +75,15 @@ ensure_block_numbers :: (f: Value_Id) {
 }
 note_block_created :: (f: Value_Id, b: Value_Id) {
     g := glob(f);
-    // not numbered yet: the lazy numbering numbers it (a block moved from another function drops its old number)
-    if g.next_block_num < 0 { block(b).number = BLOCK_NUMBER_NONE; return; }
+    if g.next_block_num < 0 {
+        // not numbered yet: number the blocks it had (the parser's order) first, so that this one comes after
+        // them like in LLVM (numbering lazily later put the new blocks at their layout position: the sample
+        // loader's inlining gave mem2reg's phis other version numbers). A block moved from another function
+        // drops its old number.
+        block(b).number = BLOCK_NUMBER_PENDING;
+        ensure_block_numbers(f);
+        g = glob(f);
+    }
     block(b).number = cast(u32) g.next_block_num;
     g.next_block_num += 1;
 }

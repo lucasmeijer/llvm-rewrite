@@ -2664,6 +2664,33 @@ identical each. The loud failures are unsupported options or constructs (operand
     visible without full unrolling). The printed SampleUse pipelines equal LLVM's (`-jai-print-pipeline`).
   - SampleUse implies `DebugInfoForProfiling` (PGOOptions constructor): `function(add-discriminators)` after
     forceattrs in the per-module and ThinLTO pre-link pipelines.
+  - jai_sample_profile2 (2026-12): Transforms/SampleProfile re-imported with the llvm-profdata importer (CS / MD5 /
+    remapped ext-binary profiles, -profile-symbol-list-cutoff, the reader error lines): 82/82 opt, 12/12 analysis,
+    2/2 error. Ported: CS context hashing (`sp_ctx_frames_hash`), readFuncProfiles' CS and remapper branches
+    (`spb_read_func_profiles`), reading more ext-binary profiles for the matcher with CS / remapper / filtering
+    (`spm_reader_read`), matchFunctionsWithoutProfileByBasename, LLVM's error diagnostics (`sp_fail`,
+    `sp_in_header`: create vs read; opt exits right after them instead of finishing the pipeline, so only a later
+    pass's own stderr could differ). **SampleProfileMap is now a model of libstdc++'s unordered_map** (`Sp_Umap`,
+    iterate with `sp_profiles(r)`, never keep the list across inserts): insertion order was wrong whenever two
+    profiles of one function were merged by flattening (checksums, see knowledge/llvm/profiles.md). The ext-binary
+    reader inserts in the DenseSet<StringRef> order of FuncsToUse (`dense_set_str_order`, json.jai's model).
+  - impl/jai/tools/sample_profile_fuzz.py: random text / CS / probe profiles for any corpus module (prepared by
+    LLVM's opt: forceattrs use-sample-profile via a CSV, debugify when there is no debug info, pseudo-probe),
+    converted by llvm-profdata to text / binary / ext-binary (MD5, compressed, symbol list, split, partial), compared
+    under six `sample-profile` flag sets and the default / thinlto-pre-link / thinlto SampleUse pipelines.
+    Whole corpus (12023 modules, text profiles in random formats, with the pipelines): 98291 identical, 0 differs
+    after the fixes below, 290 loud (the SymbolMap order below; SLP's operand bundles); CS and probe modes on 2000
+    modules (+ pipelines on 1000, 2 seeds): 0 differs. Found and fixed on the way: the profile map order (above),
+    DenseSet order of FuncsToUse, matchNonCallsiteLocs' uint32 wrap (a bounds-check panic), InstCombine's kcfi
+    bundle removal kept `!prof` (`ic_call_remove_bundle_at` now copies only the debug location, like
+    CallBase::Create; KCFI and StripConvergenceIntrinsics copy the rest themselves), and **block numbers**: a
+    function that was never numbered got its first new block numbered lazily at its layout position, so blocks the
+    sample loader's inliner added were numbered among the old ones and mem2reg named its phis differently
+    (`note_block_created` now numbers the old blocks first; sweep `function(loop-simplify,mem2reg)` 12023/12023).
+  - Still loud: the SymbolMap conflict when the order of the value symbol table decides and the function would be
+    used (a profiled definition `f` next to `f.x`): reproducing it needs the module's symbol-table insertion
+    history (StringMap with quadratic probing and tombstones). Found by the fuzz on ~1% of corpus modules because
+    it forces `use-sample-profile` on every function.
 - Jai trap: an untyped constant `0xFFFF_FFFF_FFFF_FFFF :: ` is an s64 -1 in arithmetic (`X / 1000` = 0); give
   such constants an explicit `: u64 :` type.
 

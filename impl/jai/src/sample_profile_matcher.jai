@@ -260,14 +260,14 @@ spm_match_non_callsite_locs :: (matched: *Loc_Map, ir_anchors: [] Spm_Anchor, ma
         found, cand := table_find(matched, loc_hash(loc));
         if found {
             update(loc, cand);
-            delta = cast(s32) cand.line - cast(s32) loc.line;
+            delta = cast,no_check(s32) (cand.line - loc.line);   // uint32_t arithmetic, then int32_t
             for k: (last.count + 1) / 2..last.count - 1 {
                 l := last[k];
-                update(l, Line_Loc.{cast(u32) (cast(s32) l.line + delta), l.disc});
+                update(l, Line_Loc.{l.line + cast,no_check(u32) delta, l.disc});
             }
             last.count = 0;
         } else {
-            update(loc, Line_Loc.{cast(u32) (cast(s32) loc.line + delta), loc.disc});
+            update(loc, Line_Loc.{loc.line + cast,no_check(u32) delta, loc.disc});
             array_add(*last, loc);
         }
     }
@@ -402,11 +402,15 @@ spm_run_on_function :: (f: Value_Id) {
 
 // SampleProfileReader::read(FuncsToUse): only the ext-binary reader reads more profiles; the others return
 // not_implemented. The names that already have a profile are left out.
+// `names` are the elements of the caller's DenseSet<StringRef> in its insertion order; S is filled while iterating it.
 spm_reader_read :: (names: [] string) -> bool {
+    distinct: [..] string; distinct.allocator = temp;
+    seen: Table(string, bool); seen.allocator = temp;
+    for names if !table_contains(*seen, it) { table_set(*seen, it, true); array_add(*distinct, it); }
     s: [..] string; s.allocator = temp;
-    for names if !sp_profiles_find_name(*sp_reader, it) array_add(*s, it);
+    for dense_set_str_order(distinct) if !sp_profiles_find_name(*sp_reader, it) array_add(*s, it);
     if sp_reader.format != .EXT_BINARY return false;
-    spb_read_named_profiles(s);
+    spb_read_named_profiles(dense_set_str_order(s));
     return true;
 }
 
@@ -425,8 +429,8 @@ spm_function_matches_profile_helper :: (ir_func: Value_Id, prof: Fid) -> bool {
             t := sp_profiles_create(tmp, c);
             fs_merge(t, fsm);
             if sp_flags.cs {
-                for tmp.profiles { cc: Sample_Context; cc.func = fs_func(it); x := sp_profiles_create(spm.flattened, cc); fs_merge(x, it, 1); }
-            } else for tmp.profiles sp_flatten_nested(spm.flattened, it);
+                for sp_profiles(tmp) { cc: Sample_Context; cc.func = fs_func(it); x := sp_profiles_create(spm.flattened, cc); fs_merge(x, it, 1); }
+            } else for sp_profiles(tmp) sp_flatten_nested(spm.flattened, it);
             fsm = spm_get_flattened_samples_for_id(prof);
         }
     }
@@ -477,10 +481,53 @@ spm_find_functions_without_profile :: () {
 spm_match_functions_without_profile_by_basename :: () {
     if spm.without_profile.count == 0 || !spm_cl.load_func_profile_for_cg_matching return;
     if sp_reader.name_table.count == 0 return;
-    any := false;
-    for f: spm.without_profile if spm_demangled_base_name(vname(f)).count any = true;
-    // every base name is empty (no mangled names): OrphansByBaseName is empty
-    if any fatal("internal: demangled base names");
+    // OrphansByBaseName: base names of exactly one function without a profile (the result does not depend on the
+    // order of FunctionsWithoutProfile)
+    orphans: Table(string, Value_Id); orphans.allocator = temp;
+    ambiguous: Table(string, bool); ambiguous.allocator = temp;
+    for f: spm.without_profile {
+        base := spm_demangled_base_name(vname(f));
+        if base.count == 0 || table_contains(*ambiguous, base) continue;
+        if table_contains(*orphans, base) { table_remove(*orphans, base); table_set(*ambiguous, base, true); }
+        else table_set(*orphans, base, f);
+    }
+    if orphans.count == 0 return;
+    // CandidateByBaseName: one profile name per base name. It is a StringMap; the loop below only fills
+    // FuncToProfileNameMap / MatchedAnchorCache (one distinct function and profile name per base name) and merges
+    // profiles, so its order is not observable: name table order here.
+    Cand :: struct { base: string; id: Fid; }
+    cands: [..] Cand; cands.allocator = temp;
+    for id: sp_reader.name_table {
+        if id.md5 || id.s.count == 0 continue;   // FunctionId::stringRef() of an MD5 name is empty
+        base := spm_demangled_base_name(id.s);
+        if base.count == 0 || !table_contains(*orphans, base) continue;
+        if table_contains(*ambiguous, base) continue;
+        k := -1;
+        for cands if it.base == base { k = it_index; break; }
+        if k >= 0 { array_ordered_remove_by_index(*cands, k); table_set(*ambiguous, base, true); }
+        else array_add(*cands, .{base, id});
+    }
+    if cands.count == 0 return;
+    to_load: [..] string; to_load.allocator = temp;
+    for cands array_add(*to_load, it.id.s);
+    spm_reader_read(to_load);
+    newly := New(Sp_Reader,, allocator = temp);   // NewlyLoadedProfiles
+    for cands {
+        if !spm_is_profile_unused(it.id) continue;
+        found, orphan := table_find(*orphans, it.base);
+        if !found || orphan == NONE continue;
+        spm_ftpn_set(orphan, it.id);
+        table_set(*spm.matched_anchor_cache, fid_hash(it.id), orphan);
+        fs := sp_get_samples_for_name(it.id.s);
+        if fs {
+            c: Sample_Context; c.func = fs_func(fs);
+            fs_merge(sp_profiles_create(newly, c), fs);
+        }
+    }
+    // ProfileConverter::flattenProfile(NewlyLoadedProfiles, FlattenedProfiles, ProfileIsCS)
+    if sp_flags.cs {
+        for sp_profiles(newly) { cc: Sample_Context; cc.func = fs_func(it); fs_merge(sp_profiles_create(spm.flattened, cc), it, 1); }
+    } else for sp_profiles(newly) sp_flatten_nested(spm.flattened, it);
 }
 
 // UpdateWithSalvagedProfiles
@@ -620,7 +667,7 @@ sp_matcher_init :: () {
 
 // runOnModule
 sp_matcher_run_on_module :: () {
-    spm.flattened = sp_flatten_to(sp_reader.profiles, sp_flags.cs);
+    spm.flattened = sp_flatten_to(sp_profiles(*sp_reader), sp_flags.cs);
     spm.salvage_unused = sp_opts.salvage_unused_profile && cast(u64) ir.m_functions.count < spm_cl.salvage_unused_profile_max_functions;
     if spm.salvage_unused {
         spm_find_functions_without_profile();
@@ -642,6 +689,6 @@ sp_matcher_run_on_module :: () {
         spm_run_on_function(f);
     }
     if spm.salvage_unused spm_update_with_salvaged_profiles();
-    if sp_opts.salvage_stale_profile for sp_reader.profiles spm_distribute(it);
+    if sp_opts.salvage_stale_profile for sp_profiles(*sp_reader) spm_distribute(it);
     spm_compute_and_report_profile_staleness();
 }

@@ -314,9 +314,9 @@ ctx_is_prefix_of :: (a: *Sample_Context, b: *Sample_Context) -> bool {
     for k: 0..x.count - 2 if !fid_eq(x[k].func, y[k].func) || !loc_eq(x[k].loc, y[k].loc) return false;
     return true;
 }
-// readFuncProfiles(FuncsToUse, Profiles). FuncsToUse is a DenseSet<StringRef>: the MD5 and plain branches read the
-// profiles in its hash order, but each profile is keyed by its own hash and the order of the profile map is not
-// observable here; the CS and remapper branches walk the function offset list in file order.
+// readFuncProfiles(FuncsToUse, Profiles). `funcs` is FuncsToUse in its iteration order: the MD5 and plain branches
+// read (insert) the profiles in that order, which shapes the profile map's iteration order; the CS and remapper
+// branches walk the function offset list in file order.
 spb_read_func_profiles :: (funcs: [] string) {
     r := *sp_reader;
     start := spb.pos;
@@ -351,16 +351,25 @@ spb_read_func_profiles :: (funcs: [] string) {
         }
     }
 }
-// readFuncProfiles(): the module is set, so only the functions it uses are read (collectFuncsFromModule)
+// readFuncProfiles(): the module is set, so only the functions it uses are read (collectFuncsFromModule: a
+// DenseSet<StringRef> filled in module order)
 spb_read_func_profiles_for_module :: () {
     funcs: [..] string; funcs.allocator = temp;
+    seen: Table(string, bool); seen.allocator = temp;
     for f: ir.m_functions {
         name := sp_canonical_fn_name_of(f);
-        found := false;
-        for funcs if it == name { found = true; break; }
-        if !found array_add(*funcs, name);
+        if table_contains(*seen, name) continue;
+        table_set(*seen, name, true);
+        array_add(*funcs, name);
     }
-    spb_read_func_profiles(funcs);
+    spb_read_func_profiles(dense_set_str_order(funcs));
+}
+// The iteration order of a DenseSet<StringRef> filled with the distinct `names` in this order (json.jai's model of
+// LLVM 23's DenseMap)
+dense_set_str_order :: (names: [] string) -> [] string {
+    out := NewArray(names.count, string,, allocator = temp);
+    for dense_map_str_order(names) out[it_index] = names[it];
+    return out;
 }
 // readFuncMetadata(ProfileHasAttribute, FProfile)
 spb_read_func_metadata_one :: (fs: *Fs) {

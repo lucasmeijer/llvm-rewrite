@@ -393,12 +393,13 @@ spl_run_on_module :: (psi: *Psi) -> bool {
             // SymbolMap[stripped] ends up as the other function or nullptr depending on the order of the value
             // symbol table (a StringMap): a lookup of that name fails loudly
             if found && other != f {
+                // SymbolMap[stripped] stays `other` (the entry of its own name) or becomes nullptr: keep `other`
+                // and mark the key (spl_symbol_lookup)
                 table_set(*spl.symbol_order_dependent, g, sprint("the stripped name '%' of '%' is also the name of a function", nn, orig));
-                orig = nn;
-                continue;
+            } else {
+                ex := table_find_pointer(*spl.symbol_map, g);
+                if ex ex.* = NONE; else table_set(*spl.symbol_map, g, f);
             }
-            ex := table_find_pointer(*spl.symbol_map, g);
-            if ex ex.* = NONE; else table_set(*spl.symbol_map, g, f);
             orig = nn;
         }
         if r.remapper_present {
@@ -434,7 +435,7 @@ psi_refresh :: () {
 spl_reject_high_staleness_profile :: () -> bool {
     total_hot: u64 = 0;
     mismatched: u64 = 0;
-    for fs: sp_reader.profiles {
+    for fs: sp_profiles(*sp_reader) {
         found, hash := table_find(*spl.probe_desc, fs_guid(fs));
         if !found continue;
         if !psi_is_hot_count_nth_percentile(spl.psi, sp_opts.hot_func_cutoff_for_staleness_error, fs.total) continue;
@@ -1431,20 +1432,29 @@ spl_find_external_inline_candidate :: (cb: Value_Id, samples: *Fs, inlined_guids
     sp_ctx_find_external_inline_candidate(samples, inlined_guids, threshold);
 }
 sp_guid_set_add :: (s: *[..] u64, g: u64) { for s.* if it == g return; array_add(s, g); }
-spl_symbol_lookup :: (f: Fid) -> Value_Id {
-    od, why := table_find(*spl.symbol_order_dependent, fid_hash(f));
-    if od fatal("sample-profile: % (the result depends on the symbol table's hash order)", why);
+// SymbolMap.lookup. For a key whose entry depends on the value symbol table's hash order the entry is either the
+// function of that name or nullptr: `use` says how the caller tests the result, and when the function would be
+// treated like nullptr anyway the order does not matter; otherwise this fails loudly.
+Spl_Lookup_Use :: enum u8 { ANY; IS_DECL; PROFILED; ICP; }
+spl_symbol_lookup :: (f: Fid, use := Spl_Lookup_Use.ANY, caller: Value_Id = NONE, ci: Value_Id = NONE) -> Value_Id {
     found, v := table_find(*spl.symbol_map, fid_hash(f));
-    if found return v;
-    return NONE;
+    if !found v = NONE;
+    od, why := table_find(*spl.symbol_order_dependent, fid_hash(f));
+    if od && v != NONE {
+        same := (use == .IS_DECL && is_declaration(v)) || (use == .PROFILED && sp_skip_profile_for_function(v)) ||
+                (use == .ICP && !spl_icp_target_ok(caller, ci, v));
+        if !same fatal("sample-profile: % (the result depends on the symbol table's hash order)", why);
+        return NONE;
+    }
+    return v;
 }
 // FunctionSamples::findInlinedFunctions
 sp_find_inlined_functions :: (fs: *Fs, s: *[..] u64, threshold: u64) {
     if fs.total <= threshold return;
     is_decl :: (f: Value_Id) -> bool { return f == NONE || is_declaration(f); }
-    if is_decl(spl_symbol_lookup(fs.ctx.func)) sp_guid_set_add(s, fs_guid(fs));
+    if is_decl(spl_symbol_lookup(fs.ctx.func, .IS_DECL)) sp_guid_set_add(s, fs_guid(fs));
     for fs.body for t: it.rec.targets {
-        if t.count > threshold && is_decl(spl_symbol_lookup(t.f)) sp_guid_set_add(s, fid_hash(t.f));
+        if t.count > threshold && is_decl(spl_symbol_lookup(t.f, .IS_DECL)) sp_guid_set_add(s, fid_hash(t.f));
     }
     for cs: fs.callsites for cs.callees sp_find_inlined_functions(it.fs, s, threshold);
 }
@@ -1453,11 +1463,10 @@ sp_find_inlined_functions :: (fs: *Fs, s: *[..] u64, threshold: u64) {
 spl_try_promote_and_inline_candidate :: (f: Value_Id, c: *Spl_Inline_Candidate, sum_origin: u64, sum: *u64, inlined_call_sites: *[..] Value_Id = null) -> bool {
     if spl.disable_inlining return false;
     if sp_opts.icp_max_prom == 0 return false;
-    target := spl_symbol_lookup(fs_func(c.callee_samples));
-    if target == NONE return false;
     ci := c.call;
-    if !sp_does_history_allow_icp(ci, vname(target)) return false;
-    if !is_declaration(target) && fn_subprogram(target) != NONE && fn_has_str_attr(target, "use-sample-profile") && target != f && cp_is_legal_to_promote(ci, target) {
+    target := spl_symbol_lookup(fs_func(c.callee_samples), .ICP, f, ci);
+    if target == NONE return false;
+    if spl_icp_target_ok(f, ci, target) {
         sp_update_idt_metadata(ci, .[.{sp_fn_guid(vname(target)), NOMORE_ICP_MAGICNUM}], 0);
         di := pgo_promote_indirect_call(ci, target, c.callsite_count, sum.*, false, ore = true);
         if di != NONE {
@@ -1471,6 +1480,12 @@ spl_try_promote_and_inline_candidate :: (f: Value_Id, c: *Spl_Inline_Candidate, 
         }
     }
     return false;
+}
+
+// the checks tryPromoteAndInlineCandidate makes before promoting (none has side effects)
+spl_icp_target_ok :: (f: Value_Id, ci: Value_Id, target: Value_Id) -> bool {
+    if !sp_does_history_allow_icp(ci, vname(target)) return false;
+    return !is_declaration(target) && fn_subprogram(target) != NONE && fn_has_str_attr(target, "use-sample-profile") && target != f && cp_is_legal_to_promote(ci, target);
 }
 
 // doesHistoryAllowICP
@@ -1506,7 +1521,7 @@ spl_build_function_order :: () -> [..] Value_Id {
             range := scc;
             if sp_opts.sort_profiled_scc range = pcg_scc_member_order(pcg, scc);
             for n: range {
-                fn := spl_symbol_lookup(pcg.nodes[n].name);
+                fn := spl_symbol_lookup(pcg.nodes[n].name, .PROFILED);
                 if fn != NONE && !sp_skip_profile_for_function(fn) array_add(*order, fn);
             }
         }
@@ -1584,7 +1599,7 @@ sp_build_profiled_call_graph :: () -> *Pcg {
     root: Pcg_Node;
     array_add(*g.nodes, root);
     if sp_flags.cs sp_ctx_add_profiled_calls(g);
-    else for sp_reader.profiles pcg_add_calls(g, it);
+    else for sp_profiles(*sp_reader) pcg_add_calls(g, it);
     for f: ir.m_functions {
         if sp_skip_profile_for_function(f) continue;
         pcg_add_function(g, fid_rep_in_format(sp_canonical_fn_name_of(f)));
