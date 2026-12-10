@@ -17,6 +17,7 @@ Sd_Builder :: struct {
     pending_loads: [..] SDValue;
     pending_exports: [..] SDValue;
     sdnode_order: u32 = 1;                // SDNodeOrder (LowestSDNodeOrder = 1)
+    switch_cases: [..] Sd_Case_Block;     // SL->SwitchCases: lowered by FinishBasicBlock after the block's DAG
     cur_inst: Value_Id = NONE;
 }
 
@@ -465,27 +466,191 @@ sdb_visit_br :: (b: *Sd_Builder, i: Value_Id) {
     dag.root = br;
 }
 
-// visitCondBr -> CaseBlock(SETEQ, Cond, true) -> visitSwitchCase
+// SwitchCG::CaseBlock
+Sd_Case_Block :: struct {
+    cc: u32;
+    lhs: Value_Id;            // CmpLHS
+    rhs: Value_Id;            // CmpRHS
+    mhs: Value_Id = NONE;     // CmpMHS (ranges: Low <= MHS <= High)
+    true_bb: u32;
+    false_bb: u32;
+    this_bb: u32;
+    order: u32;               // SDLoc IROrder
+}
+
+// visitCondBr -> CaseBlock(SETEQ, Cond, true) -> visitSwitchCase (FindMergedConditions is not ported: and/or
+// conditions are lowered as one CaseBlock)
 sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
+    cb: Sd_Case_Block;
+    cb.cc = ISD.SETEQ;
+    cb.lhs = op(i, 0);
+    cb.rhs = const_int(ir.t_i1, 1);
+    cb.true_bb = fli_get_mbb(b.fli, op(i, 1));
+    cb.false_bb = fli_get_mbb(b.fli, op(i, 2));
+    cb.this_bb = b.fli.mbb;
+    cb.order = b.sdnode_order;
+    sdb_visit_switch_case(b, *cb, b.fli.mbb);
+}
+
+// visitSwitchCase(CB, SwitchBB)
+sdb_visit_switch_case :: (b: *Sd_Builder, cb: *Sd_Case_Block, switch_bb: u32) {
     dag := *b.dag;
-    true_bb := fli_get_mbb(b.fli, op(i, 1));
-    false_bb := fli_get_mbb(b.fli, op(i, 2));
-    cond := sdb_get_value(b, op(i, 0));
-    sdb_cur_loc(b);
+    cond_lhs := sdb_get_value(b, cb.lhs);
+    dag.cur_order = cb.order;
+    if cb.cc == ISD.SETTRUE {
+        fli_add_successor(b.fli, switch_bb, cb.true_bb);
+        if cb.true_bb != fli_next_block(b.fli, switch_bb) {
+            chain := sdb_get_control_root(b);
+            dag.cur_order = cb.order;
+            dag.root = sd_get_node(dag, ISD.BR, .Other, chain, sd_get_basic_block(dag, cb.true_bb));
+        }
+        return;
+    }
+    cond: SDValue;
+    if cb.mhs == NONE {
+        is_true := vkind(cb.rhs) == .C_INT && vtype(cb.rhs) == ir.t_i1 && const_int_zext(cb.rhs) == 1;
+        is_false := vkind(cb.rhs) == .C_INT && vtype(cb.rhs) == ir.t_i1 && const_int_zext(cb.rhs) == 0;
+        if is_true && cb.cc == ISD.SETEQ cond = cond_lhs;
+        else if is_false && cb.cc == ISD.SETEQ {
+            vt := sd_vt(dag, cond_lhs);
+            cond = sd_get_node(dag, ISD.XOR, vt, cond_lhs, sd_get_constant(dag, 1, vt));
+        } else {
+            cond_rhs := sdb_get_value(b, cb.rhs);
+            dag.cur_order = cb.order;
+            // (getPtrExtOrTrunc to the memory VT: a no-op on x86-64)
+            cond = sd_get_setcc(dag, .i1, cond_lhs, cond_rhs, cb.cc);
+        }
+    } else {
+        assert(cb.cc == ISD.SETLE, "Can handle only LE ranges now");
+        cmp_op := sdb_get_value(b, cb.mhs);
+        dag.cur_order = cb.order;
+        vt := sd_vt(dag, cmp_op);
+        bits := mvt_size_in_bits(vt);
+        low := const_int_zext(cb.lhs); high := const_int_zext(cb.rhs);
+        if bits > 64 fatal("unsupported: switch on integers wider than 64 bits");
+        min_signed := sd_trunc_to_bits(cast(u64) 1 << (bits - 1), bits);
+        if low == min_signed {
+            cond = sd_get_setcc(dag, .i1, cmp_op, sd_get_constant(dag, high, vt), ISD.SETLE);
+        } else {
+            sub := sd_get_node(dag, ISD.SUB, vt, cmp_op, sd_get_constant(dag, low, vt));
+            cond = sd_get_setcc(dag, .i1, sub, sd_get_constant(dag, high - low, vt), ISD.SETULE);
+        }
+    }
     // addSuccessorWithProb(SwitchBB, CB.TrueBB); if (CB.TrueBB != CB.FalseBB) addSuccessorWithProb(SwitchBB, CB.FalseBB)
-    fli_add_successor(b.fli, b.fli.mbb, true_bb);
-    if true_bb != false_bb fli_add_successor(b.fli, b.fli.mbb, false_bb);
-    // if (CB.TrueBB == NextBlock(SwitchBB)): swap and invert (NextBlock = the next MBB in function order)
-    if true_bb == fli_next_block(b.fli, b.fli.mbb) {
+    fli_add_successor(b.fli, switch_bb, cb.true_bb);
+    if cb.true_bb != cb.false_bb fli_add_successor(b.fli, switch_bb, cb.false_bb);
+    true_bb := cb.true_bb; false_bb := cb.false_bb;
+    // If the lhs block is the next block, invert the condition so that we can fall through to the lhs instead of
+    // the rhs block.
+    if true_bb == fli_next_block(b.fli, switch_bb) {
         t := true_bb; true_bb = false_bb; false_bb = t;
-        cond = sd_get_node(dag, ISD.XOR, sd_vt(dag, cond), cond, sd_get_constant(dag, 1, sd_vt(dag, cond)));
+        cvt := sd_vt(dag, cond);
+        cond = sd_get_node(dag, ISD.XOR, cvt, cond, sd_get_constant(dag, 1, cvt));
     }
     chain := sdb_get_control_root(b);
-    sdb_cur_loc(b);
+    dag.cur_order = cb.order;
     brcond := sd_get_node(dag, ISD.BRCOND, .Other, chain, cond, sd_get_basic_block(dag, true_bb));
-    sdb_set_value(b, i, brcond);
+    if b.cur_inst != NONE sdb_set_value(b, b.cur_inst, brcond);
     br := sd_get_node(dag, ISD.BR, .Other, brcond, sd_get_basic_block(dag, false_bb));
     dag.root = br;
+}
+
+// ExportFromCurrentBlock(V)
+sdb_export_from_current_block :: (b: *Sd_Builder, v: Value_Id) {
+    if vkind(v) != .INST && vkind(v) != .ARGUMENT return;
+    if table_find_pointer(*b.fli.value_map, v) return;   // FuncInfo.isExportedInst(V)
+    reg := fli_initialize_reg_for_value(b.fli, v);
+    sdb_copy_value_to_virtual_register(b, v, reg);
+}
+
+// SwitchCG::CaseCluster (CC_Range only: no jump tables or bit tests at -O0)
+Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; }
+
+// visitSwitch at -O0: sortAndRangeify, then one lowerWorkItem over all clusters (no splitting, no peeling).
+// The CaseBlocks after the first go to b.switch_cases, which SelectionDAGISel::FinishBasicBlock lowers in their
+// own blocks (sdb_visit_switch_case).
+sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
+    dag := *b.dag;
+    clusters: [..] Sd_Case_Cluster; clusters.allocator = temp;
+    for k: 2..cast(s64) nops(si) - 1 {
+        u := ir.v_ops[si] + cast(u32) k;
+        array_add(*clusters, .{ ir.u_aux[u], ir.u_aux[u], fli_get_mbb(b.fli, op(si, cast(u32) k)) });
+    }
+    default_mbb := fli_get_mbb(b.fli, op(si, 1));
+    // sortAndRangeify
+    less :: (a: Sd_Case_Cluster, c: Sd_Case_Cluster) -> bool { return const_int_sext(a.low) < const_int_sext(c.low); }
+    for i: 1..clusters.count - 1 {   // insertion sort: case values are distinct
+        x := clusters[i]; j := i - 1;
+        while j >= 0 && less(x, clusters[j]) { clusters[j + 1] = clusters[j]; j -= 1; }
+        clusters[j + 1] = x;
+    }
+    dst := 0;
+    for src: 0..clusters.count - 1 {
+        cc := clusters[src];
+        bits := type_bits(vtype(cc.low));
+        if dst != 0 && clusters[dst - 1].mbb == cc.mbb &&
+           sd_trunc_to_bits(const_int_zext(cc.low) - const_int_zext(clusters[dst - 1].high), bits) == 1 {
+            clusters[dst - 1].high = cc.low;
+        } else {
+            clusters[dst] = cc; dst += 1;
+        }
+    }
+    clusters.count = dst;
+    switch_mbb := b.fli.mbb;
+    if clusters.count == 0 {
+        fli_add_successor(b.fli, switch_mbb, default_mbb);
+        if default_mbb != fli_next_block(b.fli, switch_mbb) {
+            chain := sdb_get_control_root(b);
+            sdb_cur_loc(b);
+            dag.root = sd_get_node(dag, ISD.BR, .Other, chain, sd_get_basic_block(dag, default_mbb));
+        }
+        return;
+    }
+    cond := op(si, 0);
+    // lowerWorkItem(W = {SwitchMBB, all clusters}, Cond, SwitchMBB, DefaultMBB)
+    if clusters.count == 2 {
+        small := clusters[0]; big := clusters[1];
+        if small.low == small.high && big.low == big.high && small.mbb == big.mbb {
+            bits := type_bits(vtype(small.low));
+            common := const_int_zext(big.low) ^ const_int_zext(small.low);
+            if common != 0 && (common & (common - 1)) == 0 {
+                cond_lhs := sdb_get_value(b, cond);
+                sdb_cur_loc(b);
+                vt := sd_vt(dag, cond_lhs);
+                orv := sd_get_node(dag, ISD.OR, vt, cond_lhs, sd_get_constant(dag, common, vt));
+                c := sd_get_setcc(dag, .i1, orv, sd_get_constant(dag, const_int_zext(big.low) | const_int_zext(small.low), vt), ISD.SETEQ);
+                fli_add_successor(b.fli, switch_mbb, small.mbb);
+                fli_add_successor(b.fli, switch_mbb, default_mbb);
+                chain := sdb_get_control_root(b);
+                sdb_cur_loc(b);
+                brc := sd_get_node(dag, ISD.BRCOND, .Other, chain, c, sd_get_basic_block(dag, small.mbb));
+                dag.root = sd_get_node(dag, ISD.BR, .Other, brc, sd_get_basic_block(dag, default_mbb));
+                return;
+            }
+        }
+    }
+    cur_mbb := switch_mbb;
+    insert_before := fli_next_block(b.fli, switch_mbb);   // BBI: the block after W.MBB
+    default_bb := op(si, 1);
+    for cl, ci: clusters {
+        fallthrough: u32;
+        fallthrough_unreachable := false;
+        if ci == clusters.count - 1 {
+            fallthrough = default_mbb;
+            fallthrough_unreachable = inst_op(block_first_non_phi(default_bb)) == .UNREACHABLE;
+        } else {
+            fallthrough = fli_insert_new_mbb(b.fli, inst_block(si), insert_before);
+            sdb_export_from_current_block(b, cond);
+        }
+        cb: Sd_Case_Block;
+        if cl.low == cl.high { cb.cc = ISD.SETEQ; cb.lhs = cond; cb.rhs = cl.low; }
+        else { cb.cc = ISD.SETLE; cb.lhs = cl.low; cb.mhs = cond; cb.rhs = cl.high; }
+        if fallthrough_unreachable cb.cc = ISD.SETTRUE;
+        cb.true_bb = cl.mbb; cb.false_bb = fallthrough; cb.this_bb = cur_mbb; cb.order = b.sdnode_order;
+        if cur_mbb == switch_mbb sdb_visit_switch_case(b, *cb, switch_mbb);
+        else array_add(*b.switch_cases, cb);
+        cur_mbb = fallthrough;
+    }
 }
 
 // visitRet. The outgoing values are lowered by TargetLowering::LowerReturn (jai_cg_lower); until that is wired
@@ -617,6 +782,7 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .RET; sdb_visit_ret(b, i);
         case .BR; sdb_visit_br(b, i);
         case .CONDBR; sdb_visit_condbr(b, i);
+        case .SWITCH; sdb_visit_switch(b, i);
         case .UNREACHABLE; // no TrapUnreachable on x86-64 ELF
         case .ADD; sdb_visit_binary(b, i, ISD.ADD);
         case .SUB; sdb_visit_binary(b, i, ISD.SUB);
@@ -1058,6 +1224,17 @@ sdb_build_block_dag :: (b: *Sd_Builder, bb: Value_Id) {
     b.dag.root = sdb_get_control_root(b);
 }
 
+// FinishBasicBlock's switch part: the DAG for b.switch_cases[idx] in its own MBB (visitSwitchCase; root =
+// getRoot()). The caller runs CodeGenAndEmitDAG, adds the PHI inputs of the case's successors, and clears
+// b.switch_cases when all are done.
+sdb_build_switch_case_dag :: (b: *Sd_Builder, idx: s64) {
+    sdb_clear(b);
+    cb := b.switch_cases[idx];
+    b.fli.mbb = cb.this_bb;
+    sdb_visit_switch_case(b, *cb, cb.this_bb);
+    b.dag.root = sdb_get_root(b);
+}
+
 // Builds the initial DAG of every block of every defined function (SelectAllBasicBlocks order) and prints it as
 // llc -debug-only=isel does ("Initial selection DAG: %bb.N 'f:bb'").
 sd_dump_initial_dags :: (sb: *String_Builder) {
@@ -1074,6 +1251,12 @@ sd_dump_initial_dags :: (sb: *String_Builder) {
             sd_dump(sb, *b.dag);
             sd_assign_topological_order(*b.dag);
             sd_remove_dead_nodes(*b.dag);
+            for k: 0..b.switch_cases.count - 1 {
+                sdb_build_switch_case_dag(*b, k);
+                print_to_builder(sb, "Initial selection DAG: %1bb.%2 '%3:%4' (switch case)\n", "%", fli.mbb, vname(f), vname(bb));
+                sd_dump(sb, *b.dag);
+            }
+            b.switch_cases.count = 0;
             fli.phi_nodes_to_update.count = 0;
         }
     }

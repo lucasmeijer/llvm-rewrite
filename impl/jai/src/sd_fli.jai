@@ -60,6 +60,12 @@ fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {
     mi_add_reg(phi, reg, MO_DEF);
 }
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return mbb(m).first; }
+// MF->CreateMachineBasicBlock(BB) + MF->insert(BBI, MBB) (before = SD_NULL_NODE: at the end)
+fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
+    m := mbb_create(ir_block);
+    mf_insert_block(ifx before == SD_NULL_NODE then MI_NONE else before, m);
+    return m;
+}
 // MachineBasicBlock::addSuccessor(Dst) / addSuccessorWithoutProb (BPI is null at -O0)
 fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) { mbb_add_successor(src, dst); }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { if i == MI_NONE return MI_NONE; return mi(i).next; }
@@ -77,6 +83,10 @@ fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_I
     return cast(s32) (fli.frame_objects.count - 1);
 }
 fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {}
+fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
+    fatal("unsupported: switch lowering needs the MachineFunction layer (SD_USE_MIR)");
+    return 0;
+}
 fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) {}
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return NONE; }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { return NONE; }
