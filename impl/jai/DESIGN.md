@@ -1005,3 +1005,25 @@ SelectionDAGISel, X86DAGToDAGISel, the -O0 scheduler and InstrEmitter, loaded by
 - **Driver** (isel_driver.jai): `isel_init_function`, `isel_select_schedule_emit(st, mbb, insert_pos)`
   (DoInstructionSelection + schedule + EmitSchedule for one block's legalized DAG); `llc -jai-isel-selftest`
   selects hand-built DAGs and prints the MachineInstrs.
+
+### X86 lowering and legalization (xl_*.jai)
+
+The TargetLowering side of the SelectionDAG pipeline, in LLVM's numbering (`ISD.*`, `X86ISD.*`, `MVT`, `X86.*` from
+cgt_*.jai). One file per LLVM unit, all procedures `xl_*` / `cc_*`, no vtables:
+
+- `xl_cc.jai`: CCState (`Cc_State`, `cc_allocate_reg/stack`, `cc_analyze_*`), CCValAssign (`CC_Val_Assign`, a kind
+  enum instead of a variant), ISD::ArgFlagsTy (`Isd_Arg_Flags`, a bit set), ISD::InputArg/OutputArg, and the CCCustom
+  handlers of X86CallingConv.cpp. The CCAssignFns are generated (cgt_x86_cc.jai); `Cc_Assign_Fn` is an enum and
+  `xl_cc_assign` the one switch where LLVM calls through a CCAssignFn pointer.
+- `xl_actions.jai` + generated `xl_gen_bridge.jai` (gen/gen_xl_bridge.py): getOperationAction & co. in LLVM
+  numbering, answered from the action tables x86_lowering.jai builds for the cost model (their private ISD_/MVT_
+  encoding is bridged by table, so there is one copy of the X86TargetLowering constructor).
+- `xl_lower.jai`: LowerFormalArguments / LowerReturn / LowerCall / LowerCallResult / CanLowerReturn and
+  LowerGlobalOrExternal for SysV x86-64. Frame objects, vregs and X86MachineFunctionInfo live in jai_cg_mir's `mfn`.
+- `xl_lower_ops.jai`: LowerOperation (SETCC, BRCOND, SELECT, GlobalAddress, ExternalSymbol so far).
+- `xl_legalize_types.jai` (DAGTypeLegalizer: promote / expand integers), `xl_legalize_dag.jai` (SelectionDAGLegalize),
+  `xl_combine.jai` (DAGCombiner skeleton + the legalization sequence of CodeGenAndEmitDAG). The legalizers iterate
+  "visit all nodes in topological order until nothing changes" instead of LLVM's NodeId worklist states; only the
+  post-isel behaviour has to match LLVM. Anything not ported fails with `unsupported: ...`.
+- `jai-xl-check` (bin/opt under that name): prints calling-convention assignments and action tables for comparison
+  with LLVM (`jai-xl-check cc i32 double i128 ...`, `jai-xl-check actions`).

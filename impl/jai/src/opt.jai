@@ -437,6 +437,7 @@
 #load "codegen_pipeline.jai";
 #load "cgt_all.jai";
 #load "sd.jai";   // SelectionDAG (backend, jai_cg_sdag)
+#load "xl.jai";   // X86 lowering + legalizers (backend, jai_cg_lower)
 #load "cg_misc_passes.jai";
 #load "cg_lowering_passes.jai";
 #load "atomic_expand.jai";
@@ -489,6 +490,7 @@ main :: () {
     else if exe == "jai-demangle" demangle_lines_main(args);
     else if exe == "jai-cgt-dump" cgt_dump_main(args);
     else if exe == "jai-isel-selftest" isel_selftest_main(args);
+    else if exe == "jai-xl-check" xl_check_main(args);
     else opt_main();
 }
 

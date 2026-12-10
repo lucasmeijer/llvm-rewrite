@@ -4008,3 +4008,20 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (matchBitExtract, shrinkAndImmediate, CMP->TEST, load folding is off at -O0 anyway).
 - Building: the full x64 compile with the 627 KB matcher table needs ~3.5 GB; with six agents compiling, the OOM
   killer took several attempts (retry with a pause).
+
+## Backend: X86 lowering and legalizers (xl_*.jai; /root/jai_cg_lower, 2026-12-10)
+
+- Two numberings coexist: the cost model's action tables (x86_lowering.jai, gen_x86_lowering.jai) use a private
+  ISD_*/MVT_* encoding; the codegen uses LLVM's (cgt_isd.jai, cgt_vt.jai). xl_actions.jai bridges through
+  LLVM_MVT_TO_TTI_MVT (jai_cg_tables) and XL_ISD_TO_TTI / XL_CC_TO_TTI / XL_LOADEXT_TO_TTI (gen/gen_xl_bridge.py,
+  which runs `cpp` over ISDOpcodes.h's enum to get LLVM's numbers). Regenerate the bridge whenever
+  gen_x86_lowering.jai or gen_x86_tti.jai gains ISD names. An ISD op without a TTI number was never mentioned by
+  initActions / the X86TargetLowering constructor, so it is Legal.
+- `jai-xl-check cc|ret <types>` matches llc's CC_X86/RetCC_X86 assignment (checked by hand against
+  X86CallingConv.td: i128 as an RDI..R9 pair or a 16-byte aligned stack slot, x86_fp80 in a 16-byte slot, i1/i8/i16
+  promoted to i32 with the ext flags, pointers ZExt to i64).
+- The legalizers' drivers re-scan the whole DAG after every change (quadratic); fine for -O0 test sizes, revisit if
+  `perf` shows it.
+- Not ported yet (fail loudly): varargs callee (va_start / register save area), byval call operands, x87 returns
+  (FP0/FP1), tail calls, i128 shifts/multiplies/compares (ExpandIntRes_Shift/MUL, ExpandIntOp_SETCC), soft-float
+  f128, ConstantFP / ConstantPool lowering, all vector legalization, DAGCombiner combines (skeleton only).
