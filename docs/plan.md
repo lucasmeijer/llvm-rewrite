@@ -57,9 +57,20 @@ different languages, all data-oriented, so they can be compared.
     whose fitted growth exponent exposes worse algorithms early. No ceiling and no ratchet; a history in
     `/persistent` shows trends. The speed of the *generated code* is a later unit (L5).
 
+14. **Backend = a straight port of LLVM's SelectionDAG pipeline** (decided 2026-12-10, Jai first; Goose paused). We
+    port LLVM's own codegen faithfully, the same way the middle end was ported: SelectionDAGBuilder (IR → DAG),
+    the SelectionDAG data structure and getNode folding, DAGCombiner, LegalizeTypes / LegalizeDAG /
+    LegalizeVectorOps, X86ISelLowering, SelectionDAGISel with the TableGen'd X86 matcher table (generated with the
+    real `llvm-tblgen`, built in /persistent/llvm-rewrite/llvm-assert-src/build/bin), the ScheduleDAG linearizer,
+    InstrEmitter → MachineInstrs, then the -O0 machine pipeline (fast register allocator, PrologEpilogInserter,
+    X86FrameLowering, calling conventions from X86CallingConv.td) and the AsmPrinter writing AT&T `.s` via the
+    TableGen'd X86 asm writer. All data-oriented (DAG nodes, MachineInstrs and operands in flat tables, node kinds
+    and opcodes as enums + switches). The run check only requires identical *behaviour*, but following LLVM's
+    algorithms means we can also diff our MIR/assembly against llc's (`-stop-after=<pass>`, `-print-after`) to
+    localise bugs. Order: -O0 first (L3), then the -O2 machine pipeline (L4).
+
 ## Not decided yet (later lplan rounds)
 
-- Instruction-selection architecture for L3–L5 (SelectionDAG-like, GlobalISel-like, or our own).
 - Measuring the speed of generated programs (`L5.harness-perf`). (Multi-module LTO tests: decided in `L2.lto`, see
   docs/testing.md "Multi-module (LTO) tests".)
 - Whether compile-time performance should ever block a push (a ratchet on instruction counts is possible).
