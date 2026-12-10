@@ -1,0 +1,200 @@
+// FunctionLoweringInfo: port of llvm/lib/CodeGen/SelectionDAG/FunctionLoweringInfo.cpp (set, InitializeRegForValue,
+// CreateReg(s), isUsedOutsideOfDefiningBlock) and the value-type part of llvm/lib/CodeGen/Analysis.cpp
+// (ComputeValueVTs) / TargetLowering::getValueType, getRegisterType, getNumRegisters for x86-64 scalars.
+//
+// MachineBasicBlocks are numbered in function order (MF.CreateMachineBasicBlock + push_back); `mbb_of[block row]`.
+// Virtual registers and frame objects belong to jai_cg_mir's MachineRegisterInfo / MachineFrameInfo; until those
+// exist they are the marked STUB tables below (vreg = 0x8000_0000 | index, as Register::index2VirtReg).
+
+SD_VREG_FLAG :: 0x8000_0000;
+
+Sd_Fli :: struct {
+    fn: Value_Id;
+    value_map: Table(Value_Id, u32);         // ValueMap: Value -> first vreg
+    static_alloca_map: Table(Value_Id, s32); // StaticAllocaMap: alloca -> frame index
+    mbb_of: Table(Value_Id, u32);            // MBBMap: IR block -> MBB number
+    mbb_blocks: [..] Value_Id;               // MBB number -> IR block
+    preferred_extend: Table(Value_Id, u32);  // PreferredExtendType (only at -O1+)
+    can_lower_return := true;
+    mbb: u32;                                // the current MBB
+
+    // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
+    vreg_vts: [..] MVT;
+    frame_objects: [..] struct { size: u64; align: u64; alloca: Value_Id; };
+}
+
+// STUB MachineRegisterInfo::createVirtualRegister(TLI->getRegClassFor(VT))
+fli_create_vreg :: (fli: *Sd_Fli, vt: MVT) -> u32 {
+    array_add(*fli.vreg_vts, vt);
+    return SD_VREG_FLAG | cast(u32) (fli.vreg_vts.count - 1);
+}
+// STUB MachineFrameInfo::CreateStackObject
+fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_Id) -> s32 {
+    array_add(*fli.frame_objects, .{ size, align, alloca });
+    return cast(s32) (fli.frame_objects.count - 1);
+}
+
+// ---------------------------------------------------------------- value types (x86-64)
+
+// TargetLowering::getValueType for a first-class scalar IR type (EVTs that are not simple are unsupported)
+sd_value_type :: (t: Type_Id) -> MVT {
+    k := type_kind(t);
+    if k == {
+        case .INT;
+            vt := mvt_get_integer_vt(type_bits(t));
+            if vt == .INVALID_SIMPLE_VALUE_TYPE fatal("unsupported: integer type i% in the SelectionDAG (extended EVT)", type_bits(t));
+            return vt;
+        case .PTR; return .i64;
+        case .HALF; return .f16;
+        case .BFLOAT; return .bf16;
+        case .FLOAT; return .f32;
+        case .DOUBLE; return .f64;
+        case .X86_FP80; return .f80;
+        case .FP128; return .f128;
+    }
+    fatal("unsupported: IR type kind % in the SelectionDAG builder", k);
+    return .INVALID_SIMPLE_VALUE_TYPE;
+}
+
+// ComputeValueVTs (scalars, structs, arrays)
+sd_compute_value_vts :: (t: Type_Id, out: *[..] MVT) {
+    k := type_kind(t);
+    if k == .VOID return;
+    if k == .STRUCT {
+        row := *ir.types[t];
+        for i: 0..cast(s64) row.nsub - 1 sd_compute_value_vts(ir.type_list[row.sub + cast(u32) i], out);
+        return;
+    }
+    if k == .ARRAY {
+        row := *ir.types[t];
+        elt := ir.type_list[row.sub];
+        for 1..row.a sd_compute_value_vts(elt, out);
+        return;
+    }
+    if k == .VECTOR || k == .SVECTOR fatal("unsupported: vector types in the SelectionDAG builder");
+    array_add(out, sd_value_type(t));
+}
+
+// TargetLowering::getRegisterType / getNumRegisters for scalar VTs on x86-64 with SSE2 (legal: i8 i16 i32 i64
+// f32 f64 f80 f128; i1 promotes to i8; i128 expands to 2 x i64; f16 is promoted to f32 in registers but X86
+// passes it in xmm as f16 -- unsupported here for now)
+sd_register_type :: (vt: MVT) -> MVT {
+    if vt == {
+        case .i1; return .i8;
+        case .i8; #through; case .i16; #through; case .i32; #through; case .i64; #through;
+        case .f32; #through; case .f64; #through; case .f80; #through; case .f128; return vt;
+        case .i128; return .i64;
+    }
+    fatal("unsupported: value type % in registers (getRegisterType)", mvt_name(vt));
+    return vt;
+}
+sd_num_registers :: (vt: MVT) -> u32 {
+    if vt == .i128 return 2;
+    sd_register_type(vt);
+    return 1;
+}
+
+// ---------------------------------------------------------------- FunctionLoweringInfo::set
+
+// isUsedOutsideOfDefiningBlock
+sd_is_used_outside_of_defining_block :: (i: Value_Id) -> bool {
+    if inst_op(i) == .PHI return true;
+    bb := inst_block(i);
+    u := ir.v_first_use[i];
+    while u != NONE {
+        user := ir.u_user[u];
+        if vkind(user) != .INST || inst_block(user) != bb || inst_op(user) == .PHI return true;
+        u = ir.u_next[u];
+    }
+    return false;
+}
+
+// CreateRegs(V) / InitializeRegForValue: one vreg per register of each value VT, consecutive
+fli_create_regs :: (fli: *Sd_Fli, t: Type_Id) -> u32 {
+    vts: [..] MVT; vts.allocator = temp;
+    sd_compute_value_vts(t, *vts);
+    first: u32 = 0;
+    for vt: vts {
+        rvt := sd_register_type(vt);
+        for 1..sd_num_registers(vt) {
+            r := fli_create_vreg(fli, rvt);
+            if first == 0 first = r;
+        }
+    }
+    return first;
+}
+fli_initialize_reg_for_value :: (fli: *Sd_Fli, v: Value_Id) -> u32 {
+    found, r := table_find(*fli.value_map, v);
+    if found return r;   // (LLVM asserts the value has no register yet)
+    r = fli_create_regs(fli, vtype(v));
+    table_set(*fli.value_map, v, r);
+    return r;
+}
+
+fli_set :: (fli: *Sd_Fli, f: Value_Id) {
+    fli.fn = f;
+    for b: fn_blocks(f) {
+        for i: block_insts(b) {
+            if inst_op(i) == .ALLOCA {
+                // X86FrameLowering: the stack is realignable, so every static alloca gets a fixed frame object
+                if is_static_alloca(i) {
+                    size := dl_type_alloc_size(inst(i).ty2) * const_int_zext(op(i, 0));
+                    if size == 0 size = 1;   // Don't create zero-sized stack objects.
+                    fi := fli_create_stack_object(fli, size, inst(i).align, i);
+                    table_set(*fli.static_alloca_map, i, fi);
+                } else {
+                    fatal("unsupported: dynamic alloca in the SelectionDAG builder");
+                }
+            }
+            if sd_is_used_outside_of_defining_block(i) {
+                is_static := inst_op(i) == .ALLOCA && table_find_pointer(*fli.static_alloca_map, i) != null;
+                if !is_static && vtype(i) != ir.t_void fli_initialize_reg_for_value(fli, i);
+            }
+        }
+    }
+    for b: fn_blocks(f) {
+        n := cast(u32) fli.mbb_blocks.count;
+        array_add(*fli.mbb_blocks, b);
+        table_set(*fli.mbb_of, b, n);
+        for i: block_insts(b) {
+            if inst_op(i) != .PHI break;
+            if has_uses(i) fatal("unsupported: PHI nodes in the SelectionDAG builder");
+        }
+    }
+}
+
+fli_get_mbb :: (fli: *Sd_Fli, b: Value_Id) -> u32 {
+    found, n := table_find(*fli.mbb_of, b);
+    assert(found);
+    return n;
+}
+
+// ReversePostOrderTraversal<const Function *>: successors in order, iterative DFS
+sd_function_rpo :: (f: Value_Id) -> [] Value_Id {
+    po: [..] Value_Id; po.allocator = temp;
+    visited: Table(Value_Id, bool); visited.allocator = temp;
+    Frame :: struct { b: Value_Id; next: u32; }
+    stack: [..] Frame; stack.allocator = temp;
+    entry := fn_entry(f);
+    table_set(*visited, entry, true);
+    array_add(*stack, .{ entry, 0 });
+    while stack.count {
+        top := *stack[stack.count - 1];
+        t := block_terminator(top.b);
+        ns: u32 = ifx t == NONE then cast(u32) 0 else num_successors(t);
+        if top.next < ns {
+            s := get_successor(t, top.next);
+            top.next += 1;
+            if !table_find_pointer(*visited, s) {
+                table_set(*visited, s, true);
+                array_add(*stack, .{ s, 0 });
+            }
+        } else {
+            array_add(*po, top.b);
+            stack.count -= 1;
+        }
+    }
+    rpo := NewArray(po.count, Value_Id,, allocator = temp);
+    for po rpo[po.count - 1 - it_index] = it;
+    return rpo;
+}

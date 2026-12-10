@@ -923,3 +923,23 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
 - Test driver: `llc -O0 in.ll -jai-ra-mir=<llc -O0 -fast-isel=false -stop-after=finalize-isel output>
   -stop-after=<pass>` (`ra_mir_parse.jai`, a MIParser subset) runs our passes on LLVM's own isel output, so this
   layer is diffed against `llc -stop-after=<pass>` independently of our instruction selection.
+
+### SelectionDAG (sd_*.jai, loaded by sd.jai)
+
+- `Sel_Dag` (sd_core.jai) holds one block's DAG as struct-of-arrays: node rows `n_*` (opcode u32 = `ISD.*` /
+  `X86ISD.*` with LLVM's numbers from cgt_isd.jai, machine opcode stored as `~opc`; interned VT list id; first
+  operand use row; NodeId; IROrder; SDNodeFlags; per-kind payload `n_aux`/`n_aux2`/`n_sub`; memory operand and
+  memory VT) and use rows `u_*` (operand `i` of node `n` is row `n_ops[n] + i`; every row is also in the used node's
+  use list, new uses at the front like SDUse::addToList). `SDValue :: struct { node; res; }`, `SD_NULL`. AllNodes is
+  the linked list `n_prev/n_next`; node rows are never reused, so a node's row is its PersistentId (`tN` in dumps).
+- CSE: one `Table(string, u32)` keyed by (opcode, VT list, operands, payload, memory info) replaces LLVM's FoldingSet
+  plus the per-kind maps; `n_key` remembers a node's key for RemoveNodeFromCSEMaps. Glue-producing nodes are not
+  CSE'd (doNotCSE).
+- No listeners: NodeDeleted events go to `dag.deleted_log`, the ISel position is `dag.isel_pos`; a HandleSDNode is
+  a use row owned by no node (`sd_make_handle`). No SDLoc: new nodes take `dag.cur_order` as IROrder.
+- `sd_get_node*` runs getNode's canonicalisation and folds (commutative constant to the RHS, trivial identities,
+  FoldConstantArithmetic / FoldSetCC for scalar integers <= 64 bits) before CSE.
+- sd_fli.jai is FunctionLoweringInfo (static allocas -> frame indices, vregs for values used outside their block,
+  MBB numbers in function order); sd_builder.jai is SelectionDAGBuilder + the per-block driver (blocks in RPO).
+  MachineRegisterInfo/MachineFrameInfo, LowerFormalArguments and LowerReturn are marked STUBs until the mir/lower
+  layers provide them. `llc -jai-dump-sdag -stop-before=x86-isel` prints every initial DAG to stderr.

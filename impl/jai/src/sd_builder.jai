@@ -1,0 +1,637 @@
+// SelectionDAGBuilder: IR -> SelectionDAG for one basic block at a time. Port of the -O0 subset of
+// llvm/lib/CodeGen/SelectionDAG/SelectionDAGBuilder.cpp (visit, getValue/getValueImpl, getRoot/getControlRoot/
+// updateRoot, CopyValueToVirtualRegister/CopyToExportRegsIfNeeded, RegsForValue::getCopyToRegs/getCopyFromRegs with
+// getCopyToParts/getCopyFromParts for the promoted (i1) and expanded (i128) scalar cases, visitRet, visitBr/
+// visitSwitchCase (the plain CaseBlock path), visitBinary/visitShift/visitICmp/visitFCmp, visitLoad/visitStore,
+// visitAlloca (static allocas), visitGetElementPtr, casts, select) and of the per-block driver in
+// SelectionDAGISel.cpp (SelectAllBasicBlocks: blocks in reverse post order, LowerArguments for the entry block).
+//
+// Not yet: PHIs (HandlePHINodesInSuccessorBlocks), switch lowering, FindMergedConditions (and/or branch
+// conditions are lowered as one CaseBlock), calls (LowerCallTo, jai_cg_lower), intrinsics, debug info, vectors,
+// aggregates beyond ComputeValueVTs. They fail loudly.
+
+Sd_Builder :: struct {
+    dag: Sel_Dag;
+    fli: *Sd_Fli;
+    node_map: Table(Value_Id, SDValue);   // NodeMap
+    pending_loads: [..] SDValue;
+    pending_exports: [..] SDValue;
+    sdnode_order: u32;                    // SDNodeOrder
+    cur_inst: Value_Id = NONE;
+}
+
+// SelectionDAG::clear + SelectionDAGBuilder::clear: a fresh DAG for the next block
+sdb_clear :: (b: *Sd_Builder) {
+    xl := b.dag.xl; mf := b.dag.mf;
+    b.dag = .{};
+    b.dag.xl = xl; b.dag.mf = mf;
+    sd_init(*b.dag);
+    table_reset(*b.node_map);
+    b.pending_loads.count = 0;
+    b.pending_exports.count = 0;
+    b.cur_inst = NONE;
+}
+
+sdb_cur_loc :: inline (b: *Sd_Builder) { b.dag.cur_order = b.sdnode_order; }
+
+// ---------------------------------------------------------------- roots
+
+// updateRoot(Pending)
+sdb_update_root :: (b: *Sd_Builder, pending: *[..] SDValue) -> SDValue {
+    dag := *b.dag;
+    root := dag.root;
+    if pending.count == 0 return root;
+    if sd_vopc(dag, root) != ISD.EntryToken {
+        found := false;
+        for pending.* if sd_op(dag, it.node, 0) == root { found = true; break; }
+        if !found array_add(pending, root);
+    }
+    if pending.count == 1 root = pending.*[0];
+    else { sdb_cur_loc(b); root = sd_get_token_factor(dag, pending.*); }
+    dag.root = root;
+    pending.count = 0;
+    return root;
+}
+sdb_get_memory_root :: (b: *Sd_Builder) -> SDValue { return sdb_update_root(b, *b.pending_loads); }
+sdb_get_root :: (b: *Sd_Builder) -> SDValue { return sdb_get_memory_root(b); }
+sdb_get_control_root :: (b: *Sd_Builder) -> SDValue { return sdb_update_root(b, *b.pending_exports); }
+
+// ---------------------------------------------------------------- values
+
+sdb_set_value :: (b: *Sd_Builder, v: Value_Id, n: SDValue) { table_set(*b.node_map, v, n); }
+
+// getValue
+sdb_get_value :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
+    found, n := table_find(*b.node_map, v);
+    if found return n;
+    r := sdb_get_copy_from_regs(b, v, vtype(v));
+    if !sd_is_null(r) return r;
+    val := sdb_get_value_impl(b, v);
+    table_set(*b.node_map, v, val);
+    return val;
+}
+
+// getCopyFromRegs(V, Ty): the value lives in a vreg (exported from another block)
+sdb_get_copy_from_regs :: (b: *Sd_Builder, v: Value_Id, t: Type_Id) -> SDValue {
+    found, reg := table_find(*b.fli.value_map, v);
+    if !found return SD_NULL;
+    sdb_cur_loc(b);
+    return sdb_regs_copy_from(b, reg, t, b.dag.entry);
+}
+
+// RegsForValue::getCopyFromRegs + getCopyFromParts (scalar subset)
+sdb_regs_copy_from :: (b: *Sd_Builder, first_reg: u32, t: Type_Id, chain_in: SDValue) -> SDValue {
+    dag := *b.dag;
+    vts: [..] MVT; vts.allocator = temp;
+    sd_compute_value_vts(t, *vts);
+    values: [..] SDValue; values.allocator = temp;
+    chain := chain_in;
+    reg := first_reg;
+    for vt: vts {
+        rvt := sd_register_type(vt);
+        nregs := sd_num_registers(vt);
+        parts: [..] SDValue; parts.allocator = temp;
+        for 1..nregs {
+            p := sd_get_copy_from_reg(dag, chain, reg, rvt);
+            chain = .{ p.node, 1 };
+            array_add(*parts, p);
+            reg += 1;
+        }
+        array_add(*values, sdb_copy_from_parts(b, parts, rvt, vt));
+    }
+    return sd_get_merge_values(dag, values);
+}
+
+// getCopyFromParts: assemble a value of ValueVT from parts of PartVT
+sdb_copy_from_parts :: (b: *Sd_Builder, parts: [] SDValue, part_vt: MVT, value_vt: MVT) -> SDValue {
+    dag := *b.dag;
+    if parts.count == 1 {
+        v := parts[0];
+        if part_vt == value_vt return v;
+        if mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) < mvt_size_in_bits(part_vt)
+            return sd_get_node(dag, ISD.TRUNCATE, value_vt, v);
+        fatal("unsupported: getCopyFromParts % from %", mvt_name(value_vt), mvt_name(part_vt));
+    }
+    if parts.count == 2 && mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) == 2 * mvt_size_in_bits(part_vt)
+        return sd_get_node(dag, ISD.BUILD_PAIR, value_vt, parts[0], parts[1]);
+    fatal("unsupported: getCopyFromParts with % parts", parts.count);
+    return SD_NULL;
+}
+
+// getCopyToParts: split/extend Val into NumParts parts of PartVT
+sdb_copy_to_parts :: (b: *Sd_Builder, val: SDValue, part_vt: MVT, nparts: u32, ext: u32, out: *[..] SDValue) {
+    dag := *b.dag;
+    vvt := sd_vt(dag, val);
+    if nparts == 1 {
+        v := val;
+        if vvt != part_vt {
+            if mvt_is_integer(vvt) && mvt_size_in_bits(part_vt) > mvt_size_in_bits(vvt) v = sd_get_node(dag, ext, part_vt, v);
+            else fatal("unsupported: getCopyToParts % to %", mvt_name(vvt), mvt_name(part_vt));
+        }
+        array_add(out, v);
+        return;
+    }
+    if nparts == 2 && mvt_is_integer(vvt) && mvt_size_in_bits(vvt) == 2 * mvt_size_in_bits(part_vt) {
+        // the expanded halves: EXTRACT_ELEMENT(Val, 0/1) with a pointer-typed index (getIntPtrConstant)
+        lo := sd_get_node(dag, ISD.EXTRACT_ELEMENT, part_vt, val, sd_get_int_ptr_constant(dag, 0));
+        hi := sd_get_node(dag, ISD.EXTRACT_ELEMENT, part_vt, val, sd_get_int_ptr_constant(dag, 1));
+        array_add(out, lo, hi);
+        return;
+    }
+    fatal("unsupported: getCopyToParts with % parts", nparts);
+}
+
+// CopyValueToVirtualRegister(V, Reg): RegsForValue::getCopyToRegs from the entry node, pushed to PendingExports
+sdb_copy_value_to_virtual_register :: (b: *Sd_Builder, v: Value_Id, first_reg: u32) {
+    dag := *b.dag;
+    op := sdb_get_value(b, v);
+    sdb_cur_loc(b);
+    ext: u32 = ISD.ANY_EXTEND;
+    found, pref := table_find(*b.fli.preferred_extend, v);
+    if found ext = pref;
+    vts: [..] MVT; vts.allocator = temp;
+    sd_compute_value_vts(vtype(v), *vts);
+    parts: [..] SDValue; parts.allocator = temp;
+    for vt: vts {
+        val := SDValue.{ op.node, op.res + cast(u32) it_index };
+        sdb_copy_to_parts(b, val, sd_register_type(vt), sd_num_registers(vt), ext, *parts);
+    }
+    chains: [..] SDValue; chains.allocator = temp;
+    for parts array_add(*chains, sd_get_copy_to_reg(dag, dag.entry, first_reg + cast(u32) it_index, it));
+    chain: SDValue;
+    if chains.count == 1 chain = chains[0];
+    else chain = .{ sd_get_node_raw(dag, ISD.TokenFactor, sd_get_vt_list(dag, MVT.Other), chains), 0 };
+    array_add(*b.pending_exports, chain);
+}
+
+// CopyToExportRegsIfNeeded
+sdb_copy_to_export_regs_if_needed :: (b: *Sd_Builder, v: Value_Id) {
+    if vtype(v) == ir.t_void return;
+    found, reg := table_find(*b.fli.value_map, v);
+    if found sdb_copy_value_to_virtual_register(b, v, reg);
+}
+
+// getValueImpl: constants, static allocas
+sdb_get_value_impl :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
+    dag := *b.dag;
+    sdb_cur_loc(b);
+    k := vkind(v);
+    if k == {
+      case .C_INT;
+        vt := sd_value_type(vtype(v));
+        bits := type_bits(vtype(v));
+        if bits > 128 fatal("unsupported: integer constant wider than 128 bits");
+        lo := ir.words[ir.v_aux[v]];
+        hi: u64 = 0;
+        if bits > 64 hi = ir.words[ir.v_aux[v] + 1];
+        return sd_get_constant(dag, lo, vt, false, false, hi);
+      case .C_NULL; #through;
+      case .C_ZERO;
+        t := vtype(v);
+        if type_kind(t) == .INT || type_kind(t) == .PTR return sd_get_constant(dag, 0, sd_value_type(t));
+        if type_kind(t) == .FLOAT || type_kind(t) == .DOUBLE return sd_get_constant_fp(dag, v, sd_value_type(t));
+        fatal("unsupported: zero constant of this type in the SelectionDAG builder");
+      case .C_UNDEF;
+        return sd_get_undef(dag, sd_value_type(vtype(v)));
+      case .C_POISON;
+        return sd_get_poison(dag, sd_value_type(vtype(v)));
+      case .C_FP;
+        return sd_get_constant_fp(dag, v, sd_value_type(vtype(v)));
+      case .GLOBAL_VAR; #through;
+      case .FUNCTION; #through;
+      case .ALIAS;
+        return sd_get_global_address(dag, v, sd_value_type(vtype(v)));
+      case .INST;
+        if inst_op(v) == .ALLOCA {
+            found, fi := table_find(*b.fli.static_alloca_map, v);
+            if found return sd_get_frame_index(dag, fi, sd_value_type(vtype(v)));
+        }
+    }
+    fatal("unsupported: SelectionDAG value of kind % (getValueImpl)", k);
+    return SD_NULL;
+}
+
+// ---------------------------------------------------------------- instructions
+
+sd_icmp_cond_code :: (pred: u8) -> u32 {
+    if pred == {
+        case 32; return ISD.SETEQ; case 33; return ISD.SETNE; case 34; return ISD.SETUGT; case 35; return ISD.SETUGE;
+        case 36; return ISD.SETULT; case 37; return ISD.SETULE; case 38; return ISD.SETGT; case 39; return ISD.SETGE;
+        case 40; return ISD.SETLT; case 41; return ISD.SETLE;
+    }
+    fatal("bad icmp predicate %", pred);
+    return 0;
+}
+// getFCmpCondCode
+sd_fcmp_cond_code :: (pred: u8) -> u32 {
+    if pred == {
+        case 0; return ISD.SETFALSE; case 1; return ISD.SETOEQ; case 2; return ISD.SETOGT; case 3; return ISD.SETOGE;
+        case 4; return ISD.SETOLT; case 5; return ISD.SETOLE; case 6; return ISD.SETONE; case 7; return ISD.SETO;
+        case 8; return ISD.SETUO; case 9; return ISD.SETUEQ; case 10; return ISD.SETUGT; case 11; return ISD.SETUGE;
+        case 12; return ISD.SETULT; case 13; return ISD.SETULE; case 14; return ISD.SETUNE; case 15; return ISD.SETTRUE;
+    }
+    fatal("bad fcmp predicate %", pred);
+    return 0;
+}
+
+sdb_ir_flags :: (i: Value_Id) -> u32 {
+    f := inst(i).flags;
+    r: u32 = 0;
+    op := inst_op(i);
+    if op == .ADD || op == .SUB || op == .MUL || op == .SHL {
+        if f & F_NUW r |= SDF_NUW;
+        if f & F_NSW r |= SDF_NSW;
+    }
+    if (op == .UDIV || op == .SDIV || op == .LSHR || op == .ASHR) && (f & F_EXACT) r |= SDF_EXACT;
+    if op == .OR && (f & F_EXACT) r |= SDF_DISJOINT;
+    fmf := (f >> FMF_SHIFT) & FMF_ALL;
+    if fmf & FMF_NNAN r |= SDF_NNAN;
+    if fmf & FMF_NINF r |= SDF_NINF;
+    if fmf & FMF_NSZ r |= SDF_NSZ;
+    if fmf & FMF_ARCP r |= SDF_ARCP;
+    if fmf & FMF_CONTRACT r |= SDF_CONTRACT;
+    if fmf & FMF_AFN r |= SDF_AFN;
+    if fmf & FMF_REASSOC r |= SDF_REASSOC;
+    return r;
+}
+
+sdb_visit_binary :: (b: *Sd_Builder, i: Value_Id, opc: u32) {
+    o1 := sdb_get_value(b, op(i, 0));
+    o2 := sdb_get_value(b, op(i, 1));
+    sdb_cur_loc(b);
+    tmp: [2] SDValue; tmp[0] = o1; tmp[1] = o2;
+    sdb_set_value(b, i, sd_get_node_flags(*b.dag, opc, sd_vt(*b.dag, o1), tmp, sdb_ir_flags(i)));
+}
+
+sdb_visit_shift :: (b: *Sd_Builder, i: Value_Id, opc: u32) {
+    dag := *b.dag;
+    o1 := sdb_get_value(b, op(i, 0));
+    o2 := sdb_get_value(b, op(i, 1));
+    sdb_cur_loc(b);
+    // X86TargetLowering::getScalarShiftAmountTy = i8
+    shift_ty := MVT.i8;
+    if mvt_size_in_bits(shift_ty) < sd_log2_ceil(mvt_size_in_bits(sd_vt(dag, o1))) shift_ty = .i32;
+    if sd_vt(dag, o2) != shift_ty o2 = sd_get_zext_or_trunc(dag, o2, shift_ty);
+    tmp: [2] SDValue; tmp[0] = o1; tmp[1] = o2;
+    sdb_set_value(b, i, sd_get_node_flags(dag, opc, sd_vt(dag, o1), tmp, sdb_ir_flags(i)));
+}
+sd_log2_ceil :: (x: u32) -> u32 { r: u32 = 0; while (cast(u64) 1 << r) < x r += 1; return r; }
+
+sdb_visit_icmp :: (b: *Sd_Builder, i: Value_Id) {
+    o1 := sdb_get_value(b, op(i, 0));
+    o2 := sdb_get_value(b, op(i, 1));
+    sdb_cur_loc(b);
+    cc := sd_icmp_cond_code(inst(i).pred);
+    flags: u32 = 0;
+    if inst(i).flags & F_EXACT flags |= SDF_SAMESIGN;
+    sdb_set_value(b, i, sd_get_setcc(*b.dag, sd_value_type(vtype(i)), o1, o2, cc, flags));
+}
+sdb_visit_fcmp :: (b: *Sd_Builder, i: Value_Id) {
+    o1 := sdb_get_value(b, op(i, 0));
+    o2 := sdb_get_value(b, op(i, 1));
+    sdb_cur_loc(b);
+    cc := sd_fcmp_cond_code(inst(i).pred);
+    sdb_set_value(b, i, sd_get_setcc(*b.dag, sd_value_type(vtype(i)), o1, o2, cc, sdb_ir_flags(i)));
+}
+
+sdb_visit_cast :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    n := sdb_get_value(b, op(i, 0));
+    sdb_cur_loc(b);
+    dvt := sd_value_type(vtype(i));
+    opc: u32;
+    if inst_op(i) == {
+        case .TRUNC; opc = ISD.TRUNCATE;
+        case .ZEXT;
+            flags: u32 = 0;
+            if inst(i).flags & F_EXACT flags = SDF_NONNEG;
+            tmp: [1] SDValue; tmp[0] = n;
+            sdb_set_value(b, i, sd_get_node_flags(dag, ISD.ZERO_EXTEND, dvt, tmp, flags));
+            return;
+        case .SEXT; opc = ISD.SIGN_EXTEND;
+        case .FPTRUNC;
+            sdb_set_value(b, i, sd_get_node(dag, ISD.FP_ROUND, dvt, n, sd_get_int_ptr_constant(dag, 0, true)));
+            return;
+        case .FPEXT; opc = ISD.FP_EXTEND;
+        case .FPTOUI; opc = ISD.FP_TO_UINT;
+        case .FPTOSI; opc = ISD.FP_TO_SINT;
+        case .UITOFP; opc = ISD.UINT_TO_FP;
+        case .SITOFP; opc = ISD.SINT_TO_FP;
+        case .PTRTOINT; #through;
+        case .PTRTOADDR; #through;
+        case .INTTOPTR;
+            sdb_set_value(b, i, sd_get_zext_or_trunc(dag, n, dvt));
+            return;
+        case .BITCAST;
+            if dvt == sd_vt(dag, n) { sdb_set_value(b, i, n); return; }
+            opc = ISD.BITCAST;
+        case;
+            fatal("unsupported cast % in the SelectionDAG builder", opcode_name(inst_op(i)));
+    }
+    sdb_set_value(b, i, sd_get_node(dag, opc, dvt, n));
+}
+
+// getMemBasePlusOffset(Base, Offset)
+sdb_base_plus_offset :: (b: *Sd_Builder, base: SDValue, offset: s64, flags: u32 = 0) -> SDValue {
+    dag := *b.dag;
+    vt := sd_vt(dag, base);
+    tmp: [2] SDValue; tmp[0] = base; tmp[1] = sd_get_constant(dag, cast,no_check(u64) offset, vt);
+    return sd_get_node_flags(dag, ISD.ADD, vt, tmp, flags);
+}
+
+// visitGetElementPtr (scalar indices)
+sdb_visit_gep :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    n := sdb_get_value(b, op(i, 0));
+    sdb_cur_loc(b);
+    ptr_vt := sd_vt(dag, n);
+    ty := inst(i).ty2;
+    for k: 1..cast(s64) nops(i) - 1 {
+        idx := op(i, cast(u32) k);
+        if k > 1 && type_kind(ty) == .STRUCT {
+            field := const_int_zext(idx);
+            if field {
+                off := dl_struct_offset(ty, cast(u32) field);
+                n = sdb_base_plus_offset(b, n, cast(s64) off);
+            }
+            ty = ir.type_list[ir.types[ty].sub + cast(u32) field];
+            continue;
+        }
+        elt_ty := ty;
+        if k > 1 elt_ty = ir.type_list[ir.types[ty].sub];   // array element (vectors unsupported)
+        if k > 1 && type_kind(ty) != .ARRAY fatal("unsupported: GEP through % in the SelectionDAG builder", type_kind(ty));
+        esize := dl_type_alloc_size(elt_ty);
+        ty = elt_ty;
+        if vkind(idx) == .C_INT {
+            c := const_int_sext(idx);
+            if c == 0 continue;
+            n = sdb_base_plus_offset(b, n, c * cast(s64) esize);
+            continue;
+        }
+        idxn := sdb_get_value(b, idx);
+        sdb_cur_loc(b);
+        idxn = sd_get_sext_or_trunc(dag, idxn, ptr_vt);
+        if esize != 1 {
+            if (esize & (esize - 1)) == 0 {
+                amt: u64 = 0; while (cast(u64) 1 << amt) < esize amt += 1;
+                idxn = sd_get_node(dag, ISD.SHL, ptr_vt, idxn, sd_get_constant(dag, amt, .i8));
+            } else {
+                idxn = sd_get_node(dag, ISD.MUL, ptr_vt, idxn, sd_get_constant(dag, esize, ptr_vt));
+            }
+        }
+        n = sd_get_node(dag, ISD.ADD, ptr_vt, n, idxn);
+    }
+    sdb_set_value(b, i, n);
+}
+
+sdb_mmo :: (b: *Sd_Builder, ptr: Value_Id, ty: Type_Id, align: u64, flags: u32) -> u32 {
+    m: Sd_Mem_Operand;
+    m.ptr = ptr;
+    m.flags = flags;
+    m.size = dl_type_store_size(ty);
+    m.align = align;
+    return sd_new_mmo(*b.dag, m);
+}
+
+sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    if inst(i).ord1 != 0 fatal("unsupported: atomic load in the SelectionDAG builder");
+    ptr := sdb_get_value(b, op(i, 0));
+    sdb_cur_loc(b);
+    volatile := (inst(i).flags & F_VOLATILE) != 0;
+    root: SDValue;
+    if volatile root = sdb_get_root(b);
+    else root = dag.root;
+    vt := sd_value_type(vtype(i));
+    flags: u32 = SD_MMO_LOAD;
+    if volatile flags |= SD_MMO_VOLATILE;
+    mmo := sdb_mmo(b, op(i, 0), vtype(i), inst(i).align, flags);
+    l := sd_get_load(dag, vt, root, ptr, mmo);
+    chain := SDValue.{ l.node, 1 };
+    if volatile dag.root = chain;
+    else array_add(*b.pending_loads, chain);
+    sdb_set_value(b, i, l);
+}
+
+sdb_visit_store :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    if inst(i).ord1 != 0 fatal("unsupported: atomic store in the SelectionDAG builder");
+    src := sdb_get_value(b, op(i, 0));
+    ptr := sdb_get_value(b, op(i, 1));
+    root := sdb_get_root(b);
+    sdb_cur_loc(b);
+    flags: u32 = SD_MMO_STORE;
+    if inst(i).flags & F_VOLATILE flags |= SD_MMO_VOLATILE;
+    mmo := sdb_mmo(b, op(i, 1), vtype(op(i, 0)), inst(i).align, flags);
+    st := sd_get_store(dag, root, src, ptr, mmo);
+    dag.root = st;
+}
+
+sdb_visit_select :: (b: *Sd_Builder, i: Value_Id) {
+    c := sdb_get_value(b, op(i, 0));
+    t := sdb_get_value(b, op(i, 1));
+    f := sdb_get_value(b, op(i, 2));
+    sdb_cur_loc(b);
+    tmp: [3] SDValue; tmp[0] = c; tmp[1] = t; tmp[2] = f;
+    sdb_set_value(b, i, sd_get_node_flags(*b.dag, ISD.SELECT, sd_vt(*b.dag, t), tmp, sdb_ir_flags(i)));
+}
+
+// visitUncondBr: at -O0 the branch is always emitted
+sdb_visit_br :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    succ := fli_get_mbb(b.fli, op(i, 0));
+    chain := sdb_get_control_root(b);
+    sdb_cur_loc(b);
+    br := sd_get_node(dag, ISD.BR, .Other, chain, sd_get_basic_block(dag, succ));
+    sdb_set_value(b, i, br);
+    dag.root = br;
+}
+
+// visitCondBr -> CaseBlock(SETEQ, Cond, true) -> visitSwitchCase
+sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    true_bb := fli_get_mbb(b.fli, op(i, 1));
+    false_bb := fli_get_mbb(b.fli, op(i, 2));
+    cond := sdb_get_value(b, op(i, 0));
+    sdb_cur_loc(b);
+    // if (CB.TrueBB == NextBlock(SwitchBB)): swap and invert (NextBlock = the next MBB in function order)
+    if true_bb == b.fli.mbb + 1 {
+        t := true_bb; true_bb = false_bb; false_bb = t;
+        cond = sd_get_node(dag, ISD.XOR, sd_vt(dag, cond), cond, sd_get_constant(dag, 1, sd_vt(dag, cond)));
+    }
+    chain := sdb_get_control_root(b);
+    sdb_cur_loc(b);
+    brcond := sd_get_node(dag, ISD.BRCOND, .Other, chain, cond, sd_get_basic_block(dag, true_bb));
+    sdb_set_value(b, i, brcond);
+    br := sd_get_node(dag, ISD.BR, .Other, brcond, sd_get_basic_block(dag, false_bb));
+    dag.root = br;
+}
+
+// visitRet. The outgoing values are lowered by TargetLowering::LowerReturn (jai_cg_lower); until that is wired
+// this builds the parts (getCopyToParts with the signext/zeroext extension) and hands them to sd_stub_lower_return.
+sdb_visit_ret :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    chain := sdb_get_control_root(b);
+    out_vals: [..] SDValue; out_vals.allocator = temp;
+    if nops(i) > 0 {
+        rv := sdb_get_value(b, op(i, 0));
+        sdb_cur_loc(b);
+        vts: [..] MVT; vts.allocator = temp;
+        sd_compute_value_vts(vtype(op(i, 0)), *vts);
+        f := b.fli.fn;
+        ret_attrs := attr_list_ret(glob(f).attrs);
+        ext: u32 = ISD.ANY_EXTEND;
+        if attr_set_has(ret_attrs, .SExt) ext = ISD.SIGN_EXTEND;
+        else if attr_set_has(ret_attrs, .ZExt) ext = ISD.ZERO_EXTEND;
+        for vt: vts {
+            v := vt;
+            // X86TargetLowering::getTypeForExtReturn: at least i8
+            if ext != ISD.ANY_EXTEND && mvt_is_integer(v) && mvt_size_in_bits(v) < 8 v = .i8;
+            val := SDValue.{ rv.node, rv.res + cast(u32) it_index };
+            sdb_copy_to_parts(b, val, sd_register_type(v), sd_num_registers(v), ext, *out_vals);
+        }
+    }
+    sdb_cur_loc(b);
+    chain = sd_stub_lower_return(dag, chain, out_vals);
+    dag.root = chain;
+}
+
+// STUB (jai_cg_sdag) for X86TargetLowering::LowerReturn (jai_cg_lower): CopyToReg of each part into the
+// SysV return registers (glued) and X86ISD::RET_GLUE. Physical register numbers come from cgt_x86_enums.jai.
+sd_stub_lower_return :: (dag: *Sel_Dag, chain_in: SDValue, vals: [] SDValue) -> SDValue {
+    chain := chain_in;
+    glue := SD_NULL;
+    ops: [..] SDValue; ops.allocator = temp;
+    array_add(*ops, chain, sd_get_target_constant(dag, 0, .i32));
+    gpr := u32.[X86.EAX, X86.EDX];
+    gpr64 := u32.[X86.RAX, X86.RDX];
+    ngpr := 0;
+    for vals {
+        vt := sd_vt(dag, it);
+        reg: u32;
+        v := it;
+        if mvt_is_integer(vt) {
+            if ngpr >= 2 fatal("unsupported: more than two integer return registers");
+            if vt == .i64 reg = gpr64[ngpr];
+            else { reg = gpr[ngpr]; if vt != .i32 v = sd_get_node(dag, ISD.ANY_EXTEND, .i32, v); }
+            ngpr += 1;
+        } else {
+            fatal("unsupported: floating-point return values (LowerReturn stub)");
+        }
+        c := sd_get_copy_to_reg_glued(dag, chain, reg, v, glue);
+        chain = c; glue = .{ c.node, 1 };
+        array_add(*ops, sd_get_register(dag, reg, sd_vt(dag, v)));
+    }
+    ops[0] = chain;
+    if !sd_is_null(glue) array_add(*ops, glue);
+    return .{ sd_get_node_raw(dag, X86ISD.RET_GLUE, sd_get_vt_list(dag, .Other), ops), 0 };
+}
+
+// visit(I)
+sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
+    b.sdnode_order += 1;
+    b.cur_inst = i;
+    o := inst_op(i);
+    if o == {
+        case .RET; sdb_visit_ret(b, i);
+        case .BR; sdb_visit_br(b, i);
+        case .CONDBR; sdb_visit_condbr(b, i);
+        case .UNREACHABLE; // no TrapUnreachable on x86-64 ELF
+        case .ADD; sdb_visit_binary(b, i, ISD.ADD);
+        case .SUB; sdb_visit_binary(b, i, ISD.SUB);
+        case .MUL; sdb_visit_binary(b, i, ISD.MUL);
+        case .UDIV; sdb_visit_binary(b, i, ISD.UDIV);
+        case .SDIV; sdb_visit_binary(b, i, ISD.SDIV);
+        case .UREM; sdb_visit_binary(b, i, ISD.UREM);
+        case .SREM; sdb_visit_binary(b, i, ISD.SREM);
+        case .AND; sdb_visit_binary(b, i, ISD.AND);
+        case .OR; sdb_visit_binary(b, i, ISD.OR);
+        case .XOR; sdb_visit_binary(b, i, ISD.XOR);
+        case .FADD; sdb_visit_binary(b, i, ISD.FADD);
+        case .FSUB; sdb_visit_binary(b, i, ISD.FSUB);
+        case .FMUL; sdb_visit_binary(b, i, ISD.FMUL);
+        case .FDIV; sdb_visit_binary(b, i, ISD.FDIV);
+        case .FREM; sdb_visit_binary(b, i, ISD.FREM);
+        case .SHL; sdb_visit_shift(b, i, ISD.SHL);
+        case .LSHR; sdb_visit_shift(b, i, ISD.SRL);
+        case .ASHR; sdb_visit_shift(b, i, ISD.SRA);
+        case .ICMP; sdb_visit_icmp(b, i);
+        case .FCMP; sdb_visit_fcmp(b, i);
+        case .ALLOCA;
+            if !table_find_pointer(*b.fli.static_alloca_map, i) fatal("unsupported: dynamic alloca");
+        case .LOAD; sdb_visit_load(b, i);
+        case .STORE; sdb_visit_store(b, i);
+        case .GEP; sdb_visit_gep(b, i);
+        case .SELECT; sdb_visit_select(b, i);
+        case .FREEZE; sdb_set_value(b, i, sdb_get_value(b, op(i, 0)));   // scalar freeze: the value itself (pre-isel)
+        case;
+            if is_cast_op(o) sdb_visit_cast(b, i);
+            else fatal("unsupported: % in the SelectionDAG builder", opcode_name(o));
+    }
+    if !is_terminator(o) sdb_copy_to_export_regs_if_needed(b, i);
+    b.cur_inst = NONE;
+}
+
+// STUB (jai_cg_sdag) for SelectionDAGISel::LowerArguments -> X86TargetLowering::LowerFormalArguments (jai_cg_lower):
+// each integer/pointer argument becomes CopyFromReg of a fresh vreg (what X86 produces for register arguments,
+// minus the AssertZext/AssertSext and stack arguments).
+sdb_lower_arguments :: (b: *Sd_Builder) {
+    dag := *b.dag;
+    f := b.fli.fn;
+    for a: 0..cast(s64) glob(f).nargs - 1 {
+        arg := fn_arg(f, cast(u32) a);
+        vt := sd_value_type(vtype(arg));
+        if !mvt_is_integer(vt) || mvt_size_in_bits(vt) > 64 fatal("unsupported: argument of type % (LowerFormalArguments stub)", mvt_name(vt));
+        rvt := sd_register_type(vt);
+        reg := fli_create_vreg(b.fli, rvt);
+        v := sd_get_copy_from_reg(dag, dag.entry, reg, rvt);
+        if rvt != vt v = sd_get_node(dag, ISD.TRUNCATE, vt, v);
+        sdb_set_value(b, arg, v);
+        if sd_vopc(dag, v) == ISD.CopyFromReg { table_set(*b.fli.value_map, arg, reg); continue; }
+        if sd_arg_used_outside_entry(arg) {
+            fli_initialize_reg_for_value(b.fli, arg);
+            sdb_copy_to_export_regs_if_needed(b, arg);
+        }
+    }
+    // the stub's CopyFromRegs hang off the entry node; LowerArguments makes the returned chain the root
+    dag.root = sdb_get_control_root(b);
+}
+sd_arg_used_outside_entry :: (arg: Value_Id) -> bool {
+    entry := fn_entry(arg_parent(arg));
+    u := ir.v_first_use[arg];
+    while u != NONE {
+        user := ir.u_user[u];
+        if vkind(user) != .INST || inst_block(user) != entry return true;
+        u = ir.u_next[u];
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- driver (-jai-dump-sdag)
+
+// Builds the initial DAG of every block of every defined function (SelectAllBasicBlocks order) and prints it as
+// llc -debug-only=isel does ("Initial selection DAG: %bb.N 'f:bb'").
+sd_dump_initial_dags :: (sb: *String_Builder) {
+    for f: ir.m_functions {
+        if is_declaration(f) continue;
+        fli: Sd_Fli;
+        fli_set(*fli, f);
+        b: Sd_Builder;
+        b.fli = *fli;
+        for bb: sd_function_rpo(f) {
+            sdb_clear(*b);
+            fli.mbb = fli_get_mbb(*fli, bb);
+            if bb == fn_entry(f) sdb_lower_arguments(*b);
+            for i: block_insts(bb) {
+                if inst_op(i) == .PHI continue;
+                sdb_visit(*b, i);
+            }
+            b.dag.root = sdb_get_control_root(*b);
+            name := vname(bb);
+            print_to_builder(sb, "Initial selection DAG: %1bb.%2 '%3:%4'\n", "%", fli.mbb, vname(f), name);
+            sd_dump(sb, *b.dag);
+            sd_assign_topological_order(*b.dag);
+            sd_remove_dead_nodes(*b.dag);
+        }
+    }
+}

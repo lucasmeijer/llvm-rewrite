@@ -47,6 +47,7 @@ llc_opts: struct {
     disable_expand_reductions: bool;  // -disable-expand-reductions
     disable_replace_with_veclib: bool;   // -disable-replace-with-veclib
     disable_interleaved_access: bool;  // -lower-interleaved-accesses=false
+    jai_dump_sdag: bool;     // -jai-dump-sdag: print the initial SelectionDAGs to stderr (sd_builder.jai)
 }
 
 // The pass list of TargetPassConfig::addISelPasses for X86 up to (not including) x86-isel.
@@ -273,6 +274,12 @@ llc_main :: () {
     passes: [..] Cg_Pass;
     cg_build_pipeline(*passes);
     cg_run_pipeline(passes);
+    if llc_opts.jai_dump_sdag {
+        // debugging aid (jai_cg_sdag): the initial SelectionDAG of every block, as -debug-only=isel prints it
+        sb: String_Builder;
+        sd_dump_initial_dags(*sb);
+        write_string(builder_to_string(*sb), to_standard_error = true);
+    }
     text := print_module_fresh();
     if output == "-" write_string(text);
     else if !write_entire_file(output, text) fatal("could not write '%'", output);
@@ -334,6 +341,7 @@ cg_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "disable-cgp-delete-phis"; bool_opt(*cgp_cl.disable_delete_phis);
         case "codegen-opt-level"; uint_opt(*cg_tm_opt_level);
         case "disable-lsr"; bool_opt(*llc_opts.disable_lsr);
+        case "jai-dump-sdag"; bool_opt(*llc_opts.jai_dump_sdag);
         case "disable-cgp"; bool_opt(*llc_opts.disable_cgp);
         case "disable-constant-hoisting"; bool_opt(*llc_opts.disable_consthoist);
         case "disable-partial-libcall-inlining"; bool_opt(*llc_opts.disable_partial_libcall_inlining);
