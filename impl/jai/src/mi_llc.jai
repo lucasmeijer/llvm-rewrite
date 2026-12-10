@@ -51,6 +51,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     }
     b := a;
     if begins_with(b, "--") b = slice(b, 1, b.count - 1);
+    if ra_llc_parse_option(b) return true;   // the -O0 machine passes' test driver (ra_*.jai)
     if begins_with(b, "-stop-after=") { mi_llc.stop_after = value_of(b); return true; }
     if b == "-fast-isel" { mi_llc.fast_isel = 1; return true; }
     if begins_with(b, "-fast-isel=") { mi_llc.fast_isel = parse_bool(value_of(b), "fast-isel"); return true; }
@@ -67,6 +68,7 @@ mi_llc_parse_option :: (a: string) -> bool {
 
 // After the IR pipeline: code generation of the whole module, written to `output` ("-" = stdout).
 mi_llc_codegen :: (output: string) {
+    if ra_llc_codegen(output, mi_llc.stop_after) return;   // -jai-ra-mir=<file>: MIR input driver (ra_*.jai)
     if mi_llc.global_isel == 1 fatal("unsupported: -global-isel (only SelectionDAG instruction selection)");
     if mi_llc.mir_selftest { mi_llc_selftest(output); return; }
     // The SelectionDAG path is the only one: -O0's FastISel is not ported, so -O0 output corresponds to
