@@ -3819,6 +3819,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (LoopIdiomRecognize names values after the loop). C++20 coroutines with -g: CoroFrame's DIBuilder types differ
   from parsed ones only in a hidden ConstantAsMetadata(0) offset (raw text only; dib_size_md no longer maps 0 to
   null).
+- `-ffast-math` IR (7328 comparisons, O2/O3): 2 differs, wrong code: InstCombine's factorizeLerp is m_c_FAdd only,
+  jai also applied it to fsub. Hardening flags, MSan, -fprofile-instr-generate and IR PGO IR (14660 comparisons,
+  O2, copied to /tmp/jai_testsuite/ts2 from /root/jai_loud_audit2): all identical, no outliers.
 
 ## LoopDataPrefetch (jai_small_gaps, 2026-12)
 
