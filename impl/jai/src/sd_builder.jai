@@ -693,3 +693,44 @@ sd_dump_initial_dags :: (sb: *String_Builder) {
         }
     }
 }
+
+// -jai-sdag-selftest: exercises CSE, folding, RAUW with CSE merging, MorphNodeTo, deletion and topological order
+sd_selftest :: (sb: *String_Builder) {
+    dag: Sel_Dag;
+    sd_init(*dag);
+    a := sd_get_copy_from_reg(*dag, dag.entry, SD_VREG_FLAG | 0, .i32);
+    b := sd_get_copy_from_reg(*dag, dag.entry, SD_VREG_FLAG | 1, .i32);
+    c5 := sd_get_constant(*dag, 5, .i32);
+    x1 := sd_get_node(*dag, ISD.ADD, .i32, c5, a);       // canonicalized to add a, 5
+    x2 := sd_get_node(*dag, ISD.ADD, .i32, a, c5);
+    assert(x1 == x2, "CSE / canonicalization");
+    assert(sd_op(*dag, x1.node, 1) == c5);
+    k := sd_get_node(*dag, ISD.MUL, .i32, sd_get_constant(*dag, 6, .i32), sd_get_constant(*dag, 7, .i32));
+    assert(sd_is_constant(*dag, k) && sd_const_zext(*dag, k.node) == 42, "constant folding");
+    y := sd_get_node(*dag, ISD.ADD, .i32, b, c5);
+    m1 := sd_get_node(*dag, ISD.MUL, .i32, x1, x1);
+    m2 := sd_get_node(*dag, ISD.MUL, .i32, y, y);
+    s := sd_get_node(*dag, ISD.SUB, .i32, m1, m2);
+    ret := sd_get_copy_to_reg(*dag, dag.entry, SD_VREG_FLAG | 2, s);
+    dag.root = ret;
+    // RAUW b -> a: y becomes add a, 5 == x1 (merged, deleted), then m2 == m1 (merged)
+    before := dag.deleted_log.count;
+    sd_replace_all_uses_with(*dag, b, a);
+    assert(sd_op(*dag, s.node, 0) == sd_op(*dag, s.node, 1), "RAUW merged users");
+    assert(dag.deleted_log.count == before + 2, "deleted log");
+    sd_remove_dead_nodes(*dag);
+    n := sd_assign_topological_order(*dag);
+    assert(n == dag.num_nodes);
+    assert(dag.first == dag.entry.node, "entry first");
+    // every operand precedes its user
+    it := dag.first;
+    while it != SD_NULL_NODE {
+        for i: 0..cast(s64) sd_nops(*dag, it) - 1 assert(dag.n_id[sd_op(*dag, it, cast(u32) i).node] < dag.n_id[it], "topological order");
+        it = dag.n_next[it];
+    }
+    // MorphNodeTo / SelectNodeTo into a machine node
+    mn := sd_select_node_to(*dag, s.node, 1234, sd_get_vt_list(*dag, .i32), .[sd_op(*dag, s.node, 0), sd_op(*dag, s.node, 1)]);
+    assert(mn == s.node && sd_is_machine_opcode(dag.n_opc[mn]) && sd_machine_opcode(*dag, mn) == 1234, "SelectNodeTo");
+    sd_dump(sb, *dag);
+    append(sb, "sdag selftest: ok\n");
+}

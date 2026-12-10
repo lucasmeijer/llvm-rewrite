@@ -542,15 +542,8 @@ sd_get_node_vts :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u
 
 // TargetLoweringBase::isCommutativeBinOp
 sd_is_commutative_binop :: (opc: u32) -> bool {
-    if opc == {
-        case ISD.ADD; case ISD.SMIN; case ISD.SMAX; case ISD.UMIN; case ISD.UMAX; case ISD.MUL; case ISD.MULHU;
-        case ISD.MULHS; case ISD.SMUL_LOHI; case ISD.UMUL_LOHI; case ISD.FADD; case ISD.FMUL; case ISD.AND;
-        case ISD.OR; case ISD.XOR; case ISD.SADDO; case ISD.UADDO; case ISD.ADDC; case ISD.ADDE; case ISD.SADDSAT;
-        case ISD.UADDSAT; case ISD.FMINNUM; case ISD.FMAXNUM; case ISD.FMINNUM_IEEE; case ISD.FMAXNUM_IEEE;
-        case ISD.FMINIMUM; case ISD.FMAXIMUM; case ISD.FMINIMUMNUM; case ISD.FMAXIMUMNUM; case ISD.AVGFLOORS;
-        case ISD.AVGFLOORU; case ISD.AVGCEILS; case ISD.AVGCEILU; case ISD.ABDS; case ISD.ABDU;
-            return true;
-    }
+    COMMUTATIVE :: u32.[ISD.ADD, ISD.SMIN, ISD.SMAX, ISD.UMIN, ISD.UMAX, ISD.MUL, ISD.MULHU, ISD.MULHS, ISD.SMUL_LOHI, ISD.UMUL_LOHI, ISD.FADD, ISD.FMUL, ISD.AND, ISD.OR, ISD.XOR, ISD.SADDO, ISD.UADDO, ISD.ADDC, ISD.ADDE, ISD.SADDSAT, ISD.UADDSAT, ISD.FMINNUM, ISD.FMAXNUM, ISD.FMINNUM_IEEE, ISD.FMAXNUM_IEEE, ISD.FMINIMUM, ISD.FMAXIMUM, ISD.FMINIMUMNUM, ISD.FMAXIMUMNUM, ISD.AVGFLOORS, ISD.AVGFLOORU, ISD.AVGCEILS, ISD.AVGCEILU, ISD.ABDS, ISD.ABDU];
+    for COMMUTATIVE if opc == it return true;
     // X86TargetLowering::isCommutativeBinOp adds PCMPEQ, PMULDQ, PMULUDQ, FMAXC, FMINC, FAND, FOR, FXOR
     if opc == X86ISD.PCMPEQ || opc == X86ISD.PMULDQ || opc == X86ISD.PMULUDQ || opc == X86ISD.FMAXC
         || opc == X86ISD.FMINC || opc == X86ISD.FAND || opc == X86ISD.FOR || opc == X86ISD.FXOR return true;
@@ -665,11 +658,13 @@ sd_fold_int_binop :: (opc: u32, a: u64, b: u64, bits: u32) -> bool, u64 {
     return true, sd_trunc_to_bits(r, bits);
 }
 
-// the unary getNode folds that apply to scalar integer constants (getNode(Opcode, DL, VT, N1, Flags))
+// getNode(Opcode, DL, VT, N1, Flags): FoldConstantArithmetic on scalar integer constants, then the per-opcode
+// simplifications. Not ported yet: the ComputeNumSignBits / MaskedValueIsZero cases of sext/zext(truncate x)
+// (they only fire with known-bits facts; skipping them keeps the node, which is correct but not identical).
 sd_fold_unary :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, flags: u32) -> SDValue {
     opvt := sd_vt(dag, n1);
-    if sd_is_plain_const(dag, n1) && !mvt_is_vector(vt) && mvt_size_in_bits(opvt) <= 64 && mvt_is_integer(vt) {
-        x := dag.n_aux[n1.node]; ob := mvt_size_in_bits(opvt); b := mvt_size_in_bits(vt);
+    if sd_is_plain_const(dag, n1) && !mvt_is_vector(vt) && mvt_is_integer(vt) && mvt_is_integer(opvt) && mvt_size_in_bits(opvt) <= 64 {
+        x := dag.n_aux[n1.node]; ob := mvt_size_in_bits(opvt);
         if opc == {
             case ISD.SIGN_EXTEND;
                 s := sd_sext_bits(x, ob);
@@ -681,25 +676,73 @@ sd_fold_unary :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, flags: u32) -> 
                 return sd_get_constant(dag, x, vt);
         }
     }
+    op_opc := dag.n_opc[n1.node];
+    is_undef := op_opc == ISD.UNDEF || op_opc == ISD.POISON;
+    op0 :: () -> SDValue #expand { return sd_op(`dag, `n1.node, 0); }
     if opc == {
-        case ISD.TRUNCATE; #through;
-        case ISD.ZERO_EXTEND; #through;
-        case ISD.SIGN_EXTEND; #through;
-        case ISD.ANY_EXTEND; #through;
-        case ISD.BITCAST;
-            if opvt == vt return n1;   // noop conversion
-        case ISD.MERGE_VALUES; #through;
-        case ISD.TokenFactor; #through;
-        case ISD.CONCAT_VECTORS;
-            return n1;   // Factor, merge or concat of one node? No need.
-    }
-    if opc == ISD.TRUNCATE || opc == ISD.ZERO_EXTEND || opc == ISD.SIGN_EXTEND || opc == ISD.ANY_EXTEND {
-        o := dag.n_opc[n1.node];
-        if opc == ISD.ZERO_EXTEND && o == ISD.ZERO_EXTEND return sd_get_node_flags(dag, ISD.ZERO_EXTEND, vt, .[sd_op(dag, n1.node, 0)], flags & SDF_NONNEG);
-        if opc == ISD.SIGN_EXTEND && (o == ISD.SIGN_EXTEND || o == ISD.ZERO_EXTEND) return sd_get_node(dag, o, vt, sd_op(dag, n1.node, 0));
-        if opc == ISD.ANY_EXTEND && (o == ISD.ZERO_EXTEND || o == ISD.SIGN_EXTEND || o == ISD.ANY_EXTEND) return sd_get_node(dag, o, vt, sd_op(dag, n1.node, 0));
-        if o == ISD.UNDEF && opc != ISD.ZERO_EXTEND && opc != ISD.SIGN_EXTEND return sd_get_undef(dag, vt);
-        if opc == ISD.TRUNCATE && o == ISD.TRUNCATE return sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n1.node, 0));
+      case ISD.TokenFactor; #through;
+      case ISD.MERGE_VALUES; #through;
+      case ISD.CONCAT_VECTORS;
+        return n1;   // Factor, merge or concat of one node?  No need.
+      case ISD.FP_EXTEND;
+        if opvt == vt return n1;
+        if is_undef return sd_get_undef(dag, vt);
+      case ISD.FP_TO_SINT; #through;
+      case ISD.FP_TO_UINT;
+        if is_undef return sd_get_undef(dag, vt);
+      case ISD.SIGN_EXTEND;
+        if opvt == vt return n1;
+        if op_opc == ISD.SIGN_EXTEND || op_opc == ISD.ZERO_EXTEND {
+            f: u32 = 0;
+            if op_opc == ISD.ZERO_EXTEND f = dag.n_flags[n1.node] & SDF_NONNEG;
+            return sd_get_node_flags(dag, op_opc, vt, .[op0()], f);
+        }
+        if op_opc == ISD.POISON return sd_get_poison(dag, vt);
+        if is_undef return sd_get_constant(dag, 0, vt);
+      case ISD.ZERO_EXTEND;
+        if opvt == vt return n1;
+        if op_opc == ISD.ZERO_EXTEND return sd_get_node_flags(dag, ISD.ZERO_EXTEND, vt, .[op0()], dag.n_flags[n1.node] & SDF_NONNEG);
+        if op_opc == ISD.POISON return sd_get_poison(dag, vt);
+        if is_undef return sd_get_constant(dag, 0, vt);
+      case ISD.ANY_EXTEND;
+        if opvt == vt return n1;
+        if op_opc == ISD.ZERO_EXTEND || op_opc == ISD.SIGN_EXTEND || op_opc == ISD.ANY_EXTEND {
+            f: u32 = 0;
+            if op_opc == ISD.ZERO_EXTEND f = dag.n_flags[n1.node] & SDF_NONNEG;
+            return sd_get_node_flags(dag, op_opc, vt, .[op0()], f);
+        }
+        if is_undef return sd_get_undef(dag, vt);
+        if op_opc == ISD.TRUNCATE && sd_vt(dag, op0()) == vt return op0();
+      case ISD.TRUNCATE;
+        if opvt == vt return n1;
+        if op_opc == ISD.TRUNCATE return sd_get_node(dag, ISD.TRUNCATE, vt, op0());
+        if op_opc == ISD.ZERO_EXTEND || op_opc == ISD.SIGN_EXTEND || op_opc == ISD.ANY_EXTEND {
+            src := sd_vt(dag, op0());
+            if sd_scalar_bits(src) < sd_scalar_bits(vt) {
+                f: u32 = 0;
+                if op_opc == ISD.ZERO_EXTEND f = dag.n_flags[n1.node] & SDF_NONNEG;
+                return sd_get_node_flags(dag, op_opc, vt, .[op0()], f);
+            }
+            if mvt_size_in_bits(src) > mvt_size_in_bits(vt) return sd_get_node(dag, ISD.TRUNCATE, vt, op0());
+            return op0();
+        }
+        if is_undef return sd_get_undef(dag, vt);
+      case ISD.BSWAP;
+        if is_undef return sd_get_undef(dag, vt);
+        if op_opc == ISD.BSWAP return op0();
+      case ISD.BITREVERSE;
+        if is_undef return sd_get_undef(dag, vt);
+      case ISD.BITCAST;
+        if vt == opvt return n1;
+        if op_opc == ISD.BITCAST return sd_get_node(dag, ISD.BITCAST, vt, op0());
+        if is_undef return sd_get_undef(dag, vt);
+      case ISD.FNEG;
+        if is_undef return sd_get_undef(dag, vt);
+        if op_opc == ISD.FNEG return op0();
+      case ISD.FABS;
+        if op_opc == ISD.FNEG return sd_get_node(dag, ISD.FABS, vt, op0());
+      case ISD.CTPOP;
+        if sd_scalar_vt(opvt) == .i1 return n1;
     }
     return SD_NULL;
 }
