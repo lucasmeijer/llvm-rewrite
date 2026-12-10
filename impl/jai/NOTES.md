@@ -3862,6 +3862,11 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - `-ffast-math` IR (7328 comparisons, O2/O3): 2 differs, wrong code: InstCombine's factorizeLerp is m_c_FAdd only,
   jai also applied it to fsub. Hardening flags, MSan, -fprofile-instr-generate and IR PGO IR (14660 comparisons,
   O2, copied to /tmp/jai_testsuite/ts2 from /root/jai_loud_audit2): all identical, no outliers.
+- `default<O1>` per TU plus `singles2` (21 more -O2 passes on mid-pipeline IR: sroa, simplifycfg, early-cse, jump
+  threading, CVP, reassociate, licm, indvars, unroll, unswitch, dse, memcpyopt, sccp, ipsccp, globalopt,
+  function-attrs, newgvn, loop-idiom, vector-combine, constraint-elimination, aggressive-instcombine): 47608
+  comparisons, 2 differs (O1), one cause: early-cse<memssa> must preserve MemorySSA (the AAManager survives it), so
+  LICM sees EarlyCSE's stale optimized uses like LLVM. (LLVM 23 rejects `default<Os>`/`<Oz>`.)
 
 ## LoopDataPrefetch (jai_small_gaps, 2026-12)
 
