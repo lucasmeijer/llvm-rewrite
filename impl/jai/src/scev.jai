@@ -210,12 +210,42 @@ sc_is_commutative :: inline (s: Scev_Id) -> bool { k := se.nodes[s].kind; return
 
 sc_ap :: (s: Scev_Id) -> APInt {
     v := se.nodes[s].val;
-    return ap_from_words(type_int_width(vtype(v)), const_int_value(v));
+    bits := type_int_width(vtype(v));
+    if bits <= 64 {
+        // (a constant's words are normalized: no allocation, no copy)
+        r: APInt;
+        r.bits = bits;
+        r.v = ir.words[ir.v_aux[v]];
+        return r;
+    }
+    return ap_from_words(bits, const_int_value(v));
 }
-sc_const_is_zero :: (s: Scev_Id) -> bool { return sc_is_const(s) && ap_is_zero(sc_ap(s)); }
+// The low word of a constant of at most 64 bits (sc_const_small)
+sc_const_small :: inline (s: Scev_Id) -> (bool, u64, u32) {
+    v := se.nodes[s].val;
+    bits := type_int_width(vtype(v));
+    if bits > 64 return false, 0, bits;
+    return true, ir.words[ir.v_aux[v]], bits;
+}
+sc_const_is_zero :: (s: Scev_Id) -> bool {
+    if !sc_is_const(s) return false;
+    small, w := sc_const_small(s);
+    if small return w == 0;
+    return ap_is_zero(sc_ap(s));
+}
 sc_is_zero :: inline (s: Scev_Id) -> bool { return sc_const_is_zero(s); }
-sc_is_one :: (s: Scev_Id) -> bool { return sc_is_const(s) && ap_is_one(sc_ap(s)); }
-sc_is_all_ones :: (s: Scev_Id) -> bool { return sc_is_const(s) && ap_is_all_ones(sc_ap(s)); }
+sc_is_one :: (s: Scev_Id) -> bool {
+    if !sc_is_const(s) return false;
+    small, w := sc_const_small(s);
+    if small return w == 1;
+    return ap_is_one(sc_ap(s));
+}
+sc_is_all_ones :: (s: Scev_Id) -> bool {
+    if !sc_is_const(s) return false;
+    small, w, bits := sc_const_small(s);
+    if small return w == ap_mask64(bits);
+    return ap_is_all_ones(sc_ap(s));
+}
 // SCEV::isNonConstantNegative
 sc_is_non_constant_negative :: (s: Scev_Id) -> bool {
     if !sc_is_mul(s) return false;
@@ -234,6 +264,7 @@ sc_operands :: (s: Scev_Id) -> [..] Scev_Id {
 sc_list :: (items: .. Scev_Id) -> [..] Scev_Id {
     r: [..] Scev_Id;
     r.allocator = temp;
+    array_reserve(*r, items.count);
     for items array_add(*r, it);
     return r;
 }
@@ -293,12 +324,14 @@ sc_hash_mix :: inline (h: u64, x: u64) -> u64 {
 // The FoldingSetNodeID of a node: kind, operands, then the type (casts, vscale), value (constant, unknown) and loop
 // (addrec). Fields not in LLVM's ID are always equal for equal IDs here (e.g. a ptrtoint's type).
 sc_key_hash :: (kind: Scev_Kind, ops: [] Scev_Id, type: Type_Id, val: Value_Id, l: Loop_Id) -> u64 {
+    // sc_hash_mix written out (the x64 backend calls it otherwise)
     h: u64 = 0xcbf29ce484222325;
-    h = sc_hash_mix(h, cast(u64) kind);
-    for ops h = sc_hash_mix(h, cast(u64) it + 0x9e37);
-    h = sc_hash_mix(h, cast(u64) type);
-    h = sc_hash_mix(h, cast(u64) val);
-    h = sc_hash_mix(h, cast(u64) l);
+    r: u64;
+    r = (h ^ cast(u64) kind) * 0x100000001b3; h = r ^ (r >> 29);
+    for ops { r = (h ^ (cast(u64) it + 0x9e37)) * 0x100000001b3; h = r ^ (r >> 29); }
+    r = (h ^ cast(u64) type) * 0x100000001b3; h = r ^ (r >> 29);
+    r = (h ^ cast(u64) val) * 0x100000001b3; h = r ^ (r >> 29);
+    r = (h ^ cast(u64) l) * 0x100000001b3; h = r ^ (r >> 29);
     return h;
 }
 sc_key_type :: (kind: Scev_Kind, type: Type_Id) -> Type_Id {
@@ -306,7 +339,8 @@ sc_key_type :: (kind: Scev_Kind, type: Type_Id) -> Type_Id {
     return NONE;
 }
 sc_find :: (kind: Scev_Kind, ops: [] Scev_Id, type: Type_Id = NONE, val: Value_Id = NONE, l: Loop_Id = NONE) -> Scev_Id {
-    kt := sc_key_type(kind, type);
+    typed := kind == .TRUNC || kind == .ZEXT || kind == .SEXT || kind == .VSCALE || kind == .PTRTOADDR || kind == .PTRTOINT;
+    kt := ifx typed then type else NONE;   // sc_key_type
     h := sc_key_hash(kind, ops, kt, val, l);
     found, head := table_find(*se.unique, h);
     if !found return SCEV_CNC;
@@ -314,7 +348,7 @@ sc_find :: (kind: Scev_Kind, ops: [] Scev_Id, type: Type_Id = NONE, val: Value_I
     while s != 0 {
         r := *se.nodes[s];
         if r.hash == h && r.kind == kind && r.nops == ops.count && r.val == val && r.loop == l &&
-           sc_key_type(kind, r.type) == kt {
+           (!typed || r.type == kt) {
             same := true;
             for ops if se.ops[r.ops + it_index] != it { same = false; break; }
             if same return s;
