@@ -24216,6 +24216,8 @@ tests/pass/insert-gcov-profiling/version-big-endian.ll::opt
 tests/pass/insert-gcov-profiling/version-big-endian.ll::roundtrip
 tests/pass/instcombine/add-to-worklist-is-push-sink-order.ll::opt
 tests/pass/instcombine/add-to-worklist-is-push-sink-order.ll::roundtrip
+tests/pass/instcombine/dbg-arglist-merge-into-unused-list-order.ll::opt
+tests/pass/instcombine/dbg-arglist-merge-into-unused-list-order.ll::roundtrip
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::opt
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::roundtrip
 tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::opt
@@ -24252,6 +24254,8 @@ tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::opt
 tests/pass/interleaved-load-combine/new-load-requires-renaming-in-mssa.ll::roundtrip
 tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::opt
 tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::roundtrip
+tests/pass/loop-idiom/unnamed-loop-header-name.ll::opt
+tests/pass/loop-idiom/unnamed-loop-header-name.ll::roundtrip
 tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::opt
 tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::roundtrip
 tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::opt
