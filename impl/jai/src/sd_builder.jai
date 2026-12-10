@@ -625,6 +625,7 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .STORE; sdb_visit_store(b, i);
         case .GEP; sdb_visit_gep(b, i);
         case .SELECT; sdb_visit_select(b, i);
+        case .CALL; sdb_visit_call(b, i);
         case .FREEZE; sdb_set_value(b, i, sdb_get_value(b, op(i, 0)));   // scalar freeze: the value itself (pre-isel)
         case;
             if is_cast_op(o) sdb_visit_cast(b, i);
@@ -781,7 +782,199 @@ sdb_visit_ret :: (b: *Sd_Builder, i: Value_Id) {
     dag.root = chain;
 }
 
+// GetReturnInfo (TargetLoweringBase.cpp): the return value parts as OutputArgs
+sd_get_return_info :: (dag: *Sel_Dag, cc: u32, ret_ty: Type_Id, sext: bool, zext: bool, inreg: bool, noext: bool, outs: *[..] Isd_Output_Arg) {
+    vts: [..] MVT; vts.allocator = temp;
+    sd_compute_value_vts(ret_ty, *vts);
+    for vt0: vts {
+        vt := vt0;
+        ext: u32 = ISD.ANY_EXTEND;
+        if sext ext = ISD.SIGN_EXTEND; else if zext ext = ISD.ZERO_EXTEND;
+        if ext != ISD.ANY_EXTEND && mvt_is_integer(vt) && mvt_size_in_bits(vt) < 8 vt = .i8;   // getTypeForExtReturn
+        nparts := xl_get_num_registers_for_calling_conv(dag, cc, vt);
+        pvt := xl_get_register_type_for_calling_conv(dag, cc, vt);
+        flags: Isd_Arg_Flags;
+        if inreg flags.bits |= ARGF_INREG;
+        if ext == ISD.SIGN_EXTEND flags.bits |= ARGF_SEXT;
+        else if ext == ISD.ZERO_EXTEND flags.bits |= ARGF_ZEXT;
+        else if noext flags.bits |= ARGF_NOEXT;
+        for 1..nparts {
+            o: Isd_Output_Arg;
+            o.flags = flags; o.vt = pvt; o.arg_vt = vt; o.orig_ty = ret_ty; o.is_fixed = true;
+            array_add(outs, o);
+        }
+    }
+}
+
+// TargetLowering::ArgListEntry
+Sd_Arg_List_Entry :: struct {
+    node: SDValue;
+    ty: Type_Id;
+    is_sext, is_zext, is_noext, is_inreg, is_sret, is_nest, is_byval, is_preallocated, is_inalloca, is_returned: bool;
+    is_swift_self, is_swift_async, is_swift_error: bool;
+    alignment: u64;        // 0 = none
+}
+
+// SelectionDAGBuilder::visitCall + LowerCallTo + lowerInvokable (no EH pad)
+sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    f := called_function(i);
+    if call_iid(i) != NOT_INTRINSIC
+        fatal("unsupported: intrinsic call % in the SelectionDAG builder", vname(f));
+    callee_v := callee_operand(i);
+    if vkind(callee_v) == .INLINE_ASM fatal("unsupported: inline asm in the SelectionDAG builder");
+    if inst(i).nidx != 0 fatal("unsupported: operand bundles on calls in the SelectionDAG builder");
+    callee := sdb_get_value(b, callee_v);
+    sdb_cur_loc(b);
+    fty := inst(i).ty2;
+    args: [..] Sd_Arg_List_Entry; args.allocator = temp;
+    nargs := call_arg_count(i);
+    for a: 0..cast(s64) nargs - 1 {
+        v := op(i, cast(u32) a);
+        vts: [..] MVT; vts.allocator = temp;
+        sd_compute_value_vts(vtype(v), *vts);
+        if vts.count == 0 continue;
+        e: Sd_Arg_List_Entry;
+        e.node = sdb_get_value(b, v);
+        e.ty = vtype(v);
+        k := cast(u32) a;
+        e.is_sext = call_param_has_attr(i, k, .SExt);
+        e.is_zext = call_param_has_attr(i, k, .ZExt);
+        e.is_noext = call_param_has_attr(i, k, .NoExt);
+        e.is_inreg = call_param_has_attr(i, k, .InReg);
+        e.is_sret = call_param_has_attr(i, k, .StructRet);
+        e.is_nest = call_param_has_attr(i, k, .Nest);
+        e.is_byval = call_param_has_attr(i, k, .ByVal);
+        e.is_preallocated = call_param_has_attr(i, k, .Preallocated);
+        e.is_inalloca = call_param_has_attr(i, k, .InAlloca);
+        e.is_returned = call_param_has_attr(i, k, .Returned);
+        e.is_swift_self = call_param_has_attr(i, k, .SwiftSelf);
+        e.is_swift_async = call_param_has_attr(i, k, .SwiftAsync);
+        e.is_swift_error = call_param_has_attr(i, k, .SwiftError);
+        if e.is_byval || e.is_preallocated || e.is_inalloca fatal("unsupported: byval/inalloca/preallocated call arguments");
+        array_add(*args, e);
+    }
+    cli: Call_Lowering_Info;
+    sdb_cur_loc(b);
+    cli.chain = sdb_get_root(b);
+    cli.ret_ty = vtype(i);
+    cli.callee = callee;
+    cli.cc = inst(i).cc;
+    cli.is_var_arg = (ir.types[fty].flags & TYF_VARARG) != 0;
+    // canTailCall / isInTailCallPosition: not ported; X86 at -O0 only honours musttail
+    tail := (inst(i).flags >> TAIL_SHIFT) & 3;
+    cli.is_must_tail = tail == 2;
+    cli.is_tail_call = false;
+    if cli.is_must_tail fatal("unsupported: musttail calls in the SelectionDAG builder");
+    nx := inst_next(i);
+    cli.does_not_return = call_does_not_return(i) || (nx != NONE && inst_op(nx) == .UNREACHABLE);
+    cli.is_indirect = called_function(i) == NONE;
+    cli.cb = i;
+    ret_sext := call_has_ret_attr(i, .SExt);
+    ret_zext := call_has_ret_attr(i, .ZExt);
+    nfixed := cast(s64) ir.types[fty].nsub - 1;   // FTy->getNumParams()
+    res, chain := sd_target_lower_call_to(b, *cli, args, nfixed, ret_sext, ret_zext, call_has_ret_attr(i, .InReg), has_uses(i));
+    // lowerInvokable: a tail call returns a null chain
+    if sd_is_null(chain) { b.pending_exports.count = 0; }
+    else dag.root = chain;
+    if !sd_is_null(res) sdb_set_value(b, i, res);   // (lowerRangeToAssertZExt: !range only at -O1+ inputs)
+}
+
+// TargetLowering::LowerCallTo
+sd_target_lower_call_to :: (b: *Sd_Builder, cli: *Call_Lowering_Info, args: [] Sd_Arg_List_Entry, nfixed: s64, ret_sext: bool, ret_zext: bool, ret_inreg: bool, ret_used: bool) -> (SDValue, SDValue) {
+    dag := *b.dag;
+    ret_vts: [..] MVT; ret_vts.allocator = temp;
+    sd_compute_value_vts(cli.ret_ty, *ret_vts);
+    outs_ret: [..] Isd_Output_Arg; outs_ret.allocator = temp;
+    sd_get_return_info(dag, cli.cc, cli.ret_ty, ret_sext, ret_zext, ret_inreg, false, *outs_ret);
+    if !xl_can_lower_return(dag, cli.cc, cli.is_var_arg, outs_ret) fatal("unsupported: sret-demoted call results (CanLowerReturn false)");
+    cli.ins.count = 0;
+    for vt: ret_vts {
+        rvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);
+        n := xl_get_num_registers_for_calling_conv(dag, cli.cc, vt);
+        for 1..n {
+            r: Isd_Input_Arg;
+            r.vt = rvt; r.arg_vt = vt; r.orig_ty = cli.ret_ty; r.used = ret_used;
+            if type_kind(cli.ret_ty) == .PTR { r.flags.bits |= ARGF_POINTER; r.flags.pointer_addr_space = cast(u32) ir.types[cli.ret_ty].a; }
+            if ret_sext r.flags.bits |= ARGF_SEXT;
+            if ret_zext r.flags.bits |= ARGF_ZEXT;
+            if ret_inreg r.flags.bits |= ARGF_INREG;
+            array_add(*cli.ins, r);
+        }
+    }
+    cli.outs.count = 0; cli.out_vals.count = 0;
+    for arg, ai: args {
+        vts: [..] MVT; vts.allocator = temp;
+        sd_compute_value_vts(arg.ty, *vts);
+        for vt, value: vts {
+            op := SDValue.{ arg.node.node, arg.node.res + cast(u32) value };
+            flags: Isd_Arg_Flags;
+            orig_align := cast(s64) dl_alignment(arg.ty, true);   // getABIAlignmentForCallingConv
+            isd_arg_flags_set_orig_align(*flags, orig_align);
+            if ai >= nfixed flags.bits |= ARGF_VARARG;
+            if type_kind(arg.ty) == .PTR { flags.bits |= ARGF_POINTER; flags.pointer_addr_space = cast(u32) ir.types[arg.ty].a; }
+            if arg.is_zext flags.bits |= ARGF_ZEXT;
+            if arg.is_sext flags.bits |= ARGF_SEXT;
+            if arg.is_noext flags.bits |= ARGF_NOEXT;
+            if arg.is_inreg flags.bits |= ARGF_INREG;
+            if arg.is_sret flags.bits |= ARGF_SRET;
+            if arg.is_swift_self flags.bits |= ARGF_SWIFT_SELF;
+            if arg.is_swift_async flags.bits |= ARGF_SWIFT_ASYNC;
+            if arg.is_swift_error flags.bits |= ARGF_SWIFT_ERROR;
+            mem_align := orig_align;
+            if arg.alignment mem_align = cast(s64) arg.alignment;
+            isd_arg_flags_set_mem_align(*flags, mem_align);
+            if arg.is_nest flags.bits |= ARGF_NEST;
+            pvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);
+            nparts := xl_get_num_registers_for_calling_conv(dag, cli.cc, vt);
+            ext: u32 = ISD.ANY_EXTEND;
+            if arg.is_sext ext = ISD.SIGN_EXTEND; else if arg.is_zext ext = ISD.ZERO_EXTEND;
+            if arg.is_returned && !mvt_is_vector(sd_vt(dag, op)) {
+                if nparts * mvt_size_in_bits(pvt) == mvt_size_in_bits(vt) || (ext != ISD.ANY_EXTEND && ret_sext == arg.is_sext && ret_zext == arg.is_zext)
+                    flags.bits |= ARGF_RETURNED;
+            }
+            parts: [..] SDValue; parts.allocator = temp;
+            sdb_copy_to_parts(b, op, pvt, nparts, ext, *parts);
+            for part, j: parts {
+                o: Isd_Output_Arg;
+                o.flags = flags; o.vt = sd_vt(dag, part); o.arg_vt = vt; o.orig_ty = arg.ty;
+                o.is_fixed = ai < nfixed; o.orig_arg_index = cast(u32) ai;
+                o.part_offset = cast(u32) (j * (mvt_size_in_bits(o.vt) + 7) / 8);
+                if nparts > 1 && j == 0 o.flags.bits |= ARGF_SPLIT;
+                else if j != 0 {
+                    isd_arg_flags_set_orig_align(*o.flags, 1);
+                    if j == nparts - 1 o.flags.bits |= ARGF_SPLIT_END;
+                }
+                array_add(*cli.outs, o);
+                array_add(*cli.out_vals, part);
+            }
+        }
+    }
+    in_vals: [..] SDValue; in_vals.allocator = temp;
+    cli.chain = xl_lower_call(dag, cli, *in_vals);
+    if cli.is_tail_call { dag.root = cli.chain; return SD_NULL, SD_NULL; }
+    assert(in_vals.count == cli.ins.count, "LowerCall didn't emit the correct number of values!");
+    assert_op: u32 = 0;
+    if ret_sext assert_op = ISD.AssertSext; else if ret_zext assert_op = ISD.AssertZext;
+    ret_values: [..] SDValue; ret_values.allocator = temp;
+    cur := 0;
+    for vt: ret_vts {
+        rvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);
+        n := cast(s64) xl_get_num_registers_for_calling_conv(dag, cli.cc, vt);
+        parts: [] SDValue; parts.data = in_vals.data + cur; parts.count = n;
+        array_add(*ret_values, sdb_copy_from_parts(b, parts, rvt, vt, assert_op));
+        cur += n;
+    }
+    if ret_values.count == 0 return SD_NULL, cli.chain;
+    vtl := sd_get_vt_list_arr(dag, ret_vts);
+    return sd_get_node_vts(dag, ISD.MERGE_VALUES, vtl, ret_values), cli.chain;
+}
+
 } else {
+
+sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
+    fatal("unsupported: calls in the SelectionDAG builder (needs jai_cg_lower's LowerCall: SD_USE_XL)");
+}
 
 // STUB (jai_cg_sdag) for SelectionDAGISel::LowerArguments -> X86TargetLowering::LowerFormalArguments (jai_cg_lower):
 // each integer/pointer argument becomes CopyFromReg of a fresh vreg (what X86 produces for register arguments,
@@ -834,6 +1027,7 @@ sd_dump_initial_dags :: (sb: *String_Builder) {
         fli_set(*fli, f);
         b: Sd_Builder;
         b.fli = *fli;
+        b.dag.xl = *tti_get(f).xl;   // MF.getSubtarget<X86Subtarget>() + its TargetLowering
         for bb: sd_function_rpo(f) {
             sdb_clear(*b);
             fli.mbb = fli_get_mbb(*fli, bb);
