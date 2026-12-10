@@ -17,11 +17,33 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         isel_init_function(*st, *b.dag, ctx, opt_level);
         isel_select_schedule_emit(*st, mbb, MI_NONE);
         // FinishBasicBlock: update PHI nodes in successors with the registers live out of this block.
-        for fli.phi_nodes_to_update {
-            assert(it.mi != NONE, "PHI MachineInstr missing (fli_set)");
-            mi_add_reg(it.mi, it.reg);
-            mi_add_mbb(it.mi, mbb);
+        if b.switch_cases.count == 0 {
+            for fli.phi_nodes_to_update {
+                assert(it.mi != NONE, "PHI MachineInstr missing (fli_set)");
+                mi_add_reg(it.mi, it.reg);
+                mi_add_mbb(it.mi, mbb);
+            }
+        } else {
+            // With switch cases, a PHI gets this block only if this block is still its predecessor.
+            for fli.phi_nodes_to_update if mbb_is_successor(mbb, mi(it.mi).parent) { mi_add_reg(it.mi, it.reg); mi_add_mbb(it.mi, mbb); }
         }
+        // FinishBasicBlock: the -O0 switch lowering's case blocks (SwitchCases), each its own DAG.
+        for k: 0..b.switch_cases.count - 1 {
+            sdb_build_switch_case_dag(*b, k);
+            case_mbb := cast(Mbb) b.switch_cases[k].this_bb;
+            xl_legalize_and_combine(*b.dag, xl);
+            cst: Isel_State;
+            isel_init_function(*cst, *b.dag, ctx, opt_level);
+            isel_select_schedule_emit(*cst, case_mbb, MI_NONE);
+            // PHIs in the case's successors get (reg, this case block) when this block is their predecessor.
+            for e: fli.phi_nodes_to_update {
+                phi_mbb := mi(e.mi).parent;
+                if phi_mbb == cast(Mbb) b.switch_cases[k].true_bb || phi_mbb == cast(Mbb) b.switch_cases[k].false_bb {
+                    if mbb_is_successor(case_mbb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, case_mbb); }
+                }
+            }
+        }
+        b.switch_cases.count = 0;
         fli.phi_nodes_to_update.count = 0;
     }
 }
