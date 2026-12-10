@@ -124,7 +124,14 @@ mi_run_machine_pass :: (p: Mi_Pass) {
             // SelectionDAGISel (isel_function.jai): FunctionLoweringInfo, SelectionDAGBuilder, legalizers, matcher
             ctx: X86_Pattern_Pred_Ctx; ctx.st = *tti_get(mfn.ir_func).xl;
             isel_select_all_basic_blocks(mfn.ir_func, *ctx, 0);
-        // TODO(jai_cg_ra): the -O0 machine passes
+        // the -O0 machine passes (ra_*.jai)
+        case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; ra_finalize_isel_run();
+        case .PHI_ELIM; ra_phi_elimination_run();
+        case .TWO_ADDRESS; ra_two_address_run();
+        case .REG_ALLOC_FAST; ra_regalloc_fast_run(); ra_fp_stackifier_run();   // + X86 FP Stackifier
+        case .PROLOG_EPILOG; ra_pei_run();
+        case .POST_RA_PSEUDO; ra_expand_post_ra_pseudos_run();
+        case .X86_PSEUDO; ra_x86_expand_pseudo_run();
         case; fatal("unsupported: machine pass % is not implemented yet", mi_pass_name(p));
     }
 }
