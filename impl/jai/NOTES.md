@@ -357,9 +357,9 @@ reduction phis, loop_unroll_utils.jai), structurizecfg skip-uniform-regions (no 
 parameter lists (parseSinglePassOption semantics), -coro-elide-branch-ratio (with x86's float -> uint64 conversion
 for ratios outside [0, 1]), -mem-intrinsic-expand-size and -disable-thinlto-funcattrs (no effect in opt: the
 expansion is skipped for the libcall / only the LTO backends read it), -cgscc-inline-replay-{scope,fallback,format}
-(validated; -cgscc-inline-replay=<file> itself was ported later by jai_small_gaps), the loop-data-prefetch options (the pass still
-does nothing on x86; with both -prefetch-distance and -cache-line-size nonzero it fails loudly: prefetch insertion
-is not ported). Out-of-range values: -slp-max-reg-size / -slp-min-reg-size are `unsigned` in BoUpSLP (-1 =
+(validated; -cgscc-inline-replay=<file> itself was ported later by jai_small_gaps), the loop-data-prefetch options (prefetch
+insertion with both -prefetch-distance and -cache-line-size nonzero was ported later by jai_small_gaps:
+pass_loop_data_prefetch.jai). Out-of-range values: -slp-max-reg-size / -slp-min-reg-size are `unsigned` in BoUpSLP (-1 =
 0xFFFFFFFF), -hotcoldsplit-cold-probability-denom converts to uint32_t (0 fails loudly; LLVM divides by zero).
 Also the LoopIdiomVectorize options (no-ops without scalable vectors)
 and -expand-variadics-override. After the Cost change and these (jai_tti_cost, seeds 910000-911999 cvec and
@@ -1140,6 +1140,17 @@ call, not an interface with subclasses: PatternMatch predicates (`pm_int_pred`, 
   the same superlinear path as indvars) and SimplifyIndVar's SCEV queries after partial unrolling; the unroller
   itself is linear. pr77842.ll (an unroll-by-2048 pragma) takes LLVM 6 s and us > 60 s (simplifyLoopIVs on the
   unrolled body); IndVarSimplify/eliminate-exit.ll with -unroll-count=3 takes LLVM 31 s.
+  pr77842 profiled by jai_small_gaps (2026-12, callgrind of both tools with `-pragma-unroll-threshold=2048`, 1/8 of
+  the work): **no algorithmic hot spot**. The call counts are LLVM's to the call (evaluatePredicateAt 257,
+  isImpliedCond 197,898, getMinusSCEV 197,898, getAddExpr 201,509, getAddRecExpr 201,244, getRangeRef 207,222):
+  isLoopBackedgeGuardedByCond walks the ~2048 dominating conditions of the unrolled body for each of ~2048 IV users
+  in LLVM too (98% of LLVM's time). Every SCEV function costs ~12-13x LLVM's instructions in the x64 build (the
+  backend; the optimized build is ~1.8x), uniformly: getAddExpr 23k vs 2k instructions per call,
+  CollectAddOperandsWithScales 3.8k vs 294. Constant-factor fixes made (-10% instructions): sc_ap / sc_is_zero /
+  sc_is_one / sc_is_all_ones read a <= 64-bit constant's word directly (no APInt copy), sc_find / sc_key_hash
+  without helper calls, sc_list reserves. Still ~68 s CPU on the x64 build (sweep limit 60 s) and 4.8 GB of temp:
+  SCEV's caches can hold temp memory (wide APInts in ranges, Exit_Limit preds), so temp can't be reset inside the
+  dominator walk; bounding it needs those caches moved off temp first.
 
 ## SimpleLoopUnswitch (L1.unswitch 130/134: roundtrip 67/67, opt 63/67)
 
@@ -2088,7 +2099,7 @@ the thresholds: knowledge/llvm/optimization-remarks.md); `regex_ere.jai` is a PO
   sub-expression whose other leaf has no debug location fails loudly: LLVM dereferences the null DebugLoc and
   crashes). Not ported (loud): interleaved-load-combine (registry gap), memprof-use, kernel-info,
   pgo-instr-use. Since ported too: select-optimize ("SelectOpti", Scaled64 costs via sn_to_string; the
-  RelativeGain string is only built when missed remarks are on, as in LLVM), loop-data-prefetch (a no-op on x86),
+  RelativeGain string is only built when missed remarks are on, as in LLVM), loop-data-prefetch (a no-op on x86 unless -prefetch-distance and -cache-line-size; pass_loop_data_prefetch.jai),
   memprof-context-disambiguation, hwasan, ctx-instr-lower, module-inline (NoDefinition, the advisor's remarks,
   `inline-order` missed remarks turn on the cost analyzer's ORE = full inline cost in the priorities, as in LLVM),
   pgo-memop-opt, alloc-token, annotation auto-init.
@@ -3394,7 +3405,8 @@ that prefixes `name<`.
 - llc's codegen IR passes as opt passes: x86-partial-reduction (full port, cg_x86_partial_reduction.jai),
   x86-lower-amx-type (full port since the second round, below).
 - Passes that are provably no-ops on x86-64 and without a target, registered with the reason in a comment:
-  loop-data-prefetch (TTI cache line size 0), loop-idiom-vectorize (needs scalable vectors), complex-deinterleaving
+  loop-data-prefetch (TTI cache line size and prefetch distance 0; ported for the cl::opts that set them),
+  loop-idiom-vectorize (needs scalable vectors), complex-deinterleaving
   (X86TargetLowering doesn't support it), x86-lower-amx-intrinsics (-enable-x86-scalar-amx off), rewrite-symbols
   (no -rewrite-map-file), static-data-annotator (loud with a profile summary). x86-winehstate was a guard here; it is
   a full port since the second round (below).
@@ -3799,3 +3811,13 @@ silent mismatches, 3 bad-IR outputs and 22 loud failures, from these root causes
 - getPrimitiveSizeInBits is 0 for pointer vectors (ArgumentPromotion/Attributor min-legal-vector-width).
 - Loud, now ported: more than 16 inlined landing pads (order-independent), SplitLandingPadPredecessors with a DTU.
 No timing outliers (our CPU > 5x LLVM's and > 2 s) with the optimized build.
+
+## LoopDataPrefetch (jai_small_gaps, 2026-12)
+
+- `pass_loop_data_prefetch.jai` ports LoopDataPrefetch.cpp; its cl::opts moved there from registry_gaps.jai (with
+  "given" flags: -max-prefetch-iters-ahead / -min-prefetch-stride / -loop-prefetch-writes override the TTI answer
+  only when given). The pass returns before computing any analysis when the distance or the cache line size is 0
+  (LLVM computes DT, LI, SE, AC, ORE, TTI first; nothing observable).
+- Sweeps (0 differs, 0 loud): `loop-data-prefetch -cache-line-size=64 -prefetch-distance=200 -loop-prefetch-writes`
+  12034/12034; `--with-test-flags` with `-cache-line-size=32 -prefetch-distance=2000 -min-prefetch-stride=8`
+  15158/15158; `sroa,loop-data-prefetch` on tests/perf/compile 4/4. Test tests/fuzz/loop-data-prefetch.ll.

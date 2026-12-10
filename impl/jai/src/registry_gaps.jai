@@ -327,13 +327,7 @@ gap_run_function :: (node: *Pass_Node, f: Value_Id) -> Preserved {
             // UniformityInfoPrinterPass::run: no target we support has branch divergence (TTI::hasBranchDivergence)
             write_string(tprint("UniformityInfo for function '%':\n  Uniformity analysis not computed (no branch divergence).\n", vname(f)), to_standard_error = true);
             return PRESERVE_ALL;
-        case .LOOP_DATA_PREFETCH;
-            // LoopDataPrefetch::run: nothing unless both the prefetch distance (-prefetch-distance, else
-            // TTI::getPrefetchDistance: 0 for x86 subtargets) and TTI::getCacheLineSize (-cache-line-size, else 0)
-            // are nonzero; the prefetching itself is not ported
-            if ldp_cl.prefetch_distance != 0 && li_cl.cache_line_size != 0
-                fatal("loop-data-prefetch: prefetch insertion (-prefetch-distance with -cache-line-size) is not supported yet");
-            return PRESERVE_ALL;
+        case .LOOP_DATA_PREFETCH; return loop_data_prefetch_run(f);   // pass_loop_data_prefetch.jai
         case .COMPLEX_DEINTERLEAVING;
             // ComplexDeinterleaving::runOnFunction: X86TargetLowering::isComplexDeinterleavingSupported() is false
             gap_require_x86_target(node.name);
@@ -431,30 +425,6 @@ liv_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "loop-idiom-vectorize-bytecmp-vf";
             v, ok := parse_c_uint(value);
             if !has_value || !ok || v > 0xFFFF_FFFF fatal("for the --% option: '%' value invalid for uint argument!", name, value);
-        case; return false;
-    }
-    return true;
-}
-
-// The cl::opts of LoopDataPrefetch.cpp (only the prefetch distance decides anything before the pass is ported)
-ldp_cl: struct {
-    prefetch_distance: u64;        // -prefetch-distance (unset: TTI::getPrefetchDistance(), 0 on x86)
-    min_prefetch_stride: u64;      // -min-prefetch-stride
-    max_prefetch_iters_ahead: u64; // -max-prefetch-iters-ahead
-    prefetch_writes: bool;         // -loop-prefetch-writes
-}
-ldp_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
-    uint_opt :: (name: string, value: string, has_value: bool) -> u64 {
-        if !has_value fatal("option -% needs a value", name);
-        v, ok := parse_c_uint(value);
-        if !ok || v > 0xFFFF_FFFF fatal("for the --% option: '%' value invalid for uint argument!", name, value);
-        return cast(u64) v;
-    }
-    if name == {
-        case "prefetch-distance"; ldp_cl.prefetch_distance = uint_opt(name, value, has_value);
-        case "min-prefetch-stride"; ldp_cl.min_prefetch_stride = uint_opt(name, value, has_value);
-        case "max-prefetch-iters-ahead"; ldp_cl.max_prefetch_iters_ahead = uint_opt(name, value, has_value);
-        case "loop-prefetch-writes"; ldp_cl.prefetch_writes = smisc_bool(name, value, has_value);
         case; return false;
     }
     return true;

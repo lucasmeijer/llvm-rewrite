@@ -450,6 +450,7 @@
 #load "pass_consthoist.jai";
 #load "pass_partially_inline_libcalls.jai";
 #load "registry_gaps.jai";
+#load "pass_loop_data_prefetch.jai";
 #load "registry_printers.jai";
 #load "registry_small_passes.jai";
 #load "debug_info_finder.jai";

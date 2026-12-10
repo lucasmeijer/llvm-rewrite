@@ -90,3 +90,17 @@ whole-corpus sweeps.
 - SLSR's maps (SCEVToInsts is a SmallSetVector, DependencyGraph a MapVector) all iterate in insertion order; the
   others are lookups only. Without a target triple NoTTI says no addressing mode with a scale or offset is legal,
   so `isFoldable` is false for every Add candidate.
+
+## LoopDataPrefetch (`loop-data-prefetch`)
+
+- Target-independent once `-prefetch-distance` and `-cache-line-size` are both nonzero (x86 subtargets and NoTTI
+  answer 0 for both, min stride 1, max iterations ahead UINT_MAX, no write prefetching, address space 0 only).
+  Verified on the inputs of llvm/test/Transforms/LoopDataPrefetch/* retargeted to x86-64 and a corpus sweep
+  (tests/fuzz/loop-data-prefetch.ll).
+- Order: top-level loops in LoopInfo order (reverse program order), each nest depth-first; only innermost loops; a
+  loop that already calls `llvm.prefetch` is left alone. ItersAhead = distance / CodeMetrics size (ephemeral values
+  excluded, at least 1); skipped when the small constant max trip count is below ItersAhead + 1.
+- Accesses within one cache line of an earlier candidate (constant `getMinusSCEV` of the addrecs) share its
+  prefetch; the insertion point moves to the terminator of the nearest common dominator block when they are in
+  different blocks. A new SCEVExpander ("prefaddr") per prefetch expands `addrec + ItersAhead * step` as a `ptr`, then
+  `call void @llvm.prefetch.p0(ptr, i32 <write>, i32 3, i32 1)` before the insertion point.
