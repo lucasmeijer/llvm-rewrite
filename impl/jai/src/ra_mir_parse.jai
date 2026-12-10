@@ -25,8 +25,11 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
     text, ok := read_entire_file(ra_llc.mir_file);
     if !ok ra_fatal(tprint("could not read '%'", ra_llc.mir_file));
     docs := split(text, "\n---\n");
+    // without -stop-after: the whole -O0 machine pipeline, then the AsmPrinter (an end-to-end check)
+    emit_asm := stop_after.count == 0;
     sb: String_Builder;
-    mi_print_module_header(*sb);
+    if emit_asm asm_begin_module();
+    else mi_print_module_header(*sb);
     fn_number: s32 = 0;
     for d, di: docs {
         if di == 0 continue;   // the IR module
@@ -36,9 +39,10 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
         ra_mir_parse_function(doc, fn_number);
         fn_number += 1;
         ra_run_o0_machine_passes(stop_after);
-        mi_print_function(*sb);
+        if emit_asm asm_emit_function();
+        else mi_print_function(*sb);
     }
-    text_out := builder_to_string(*sb);
+    text_out := ifx emit_asm then asm_end_module() else builder_to_string(*sb);
     if output == "-" write_string(text_out);
     else if !write_entire_file(output, text_out) ra_fatal(tprint("could not write '%'", output));
     return true;
