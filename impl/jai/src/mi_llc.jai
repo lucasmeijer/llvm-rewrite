@@ -1,0 +1,141 @@
+// llc's code generation driver after the IR pipeline: per function, instruction selection -> machine passes ->
+// AsmPrinter, or MIR output for -stop-after / -stop-before of a machine pass. (llc.cpp compileModule +
+// TargetPassConfig/CodeGenTargetMachineImpl::addPassesToEmitFile; the pass order is X86PassConfig's, see
+// codegen_pipeline.jai for the IR part.)
+//
+// The machine pass list is data (Mi_Pass), dispatched by a switch in mi_run_machine_pass.
+
+Mi_Pass :: enum u8 {
+    X86_ISEL;               // "x86-isel"            X86 DAG->DAG Instruction Selection (+ FunctionLoweringInfo)
+    FINALIZE_ISEL;          // "finalize-isel"
+    PHI_ELIM;               // "phi-node-elimination"
+    TWO_ADDRESS;            // "twoaddressinstruction"
+    REG_ALLOC_FAST;         // "regallocfast"
+    PROLOG_EPILOG;          // "prologepilog"
+    POST_RA_PSEUDO;         // "postrapseudos"
+    X86_PSEUDO;             // "x86-pseudo"
+}
+
+mi_pass_name :: (p: Mi_Pass) -> string {
+    if p == {
+        case .X86_ISEL; return "x86-isel";
+        case .FINALIZE_ISEL; return "finalize-isel";
+        case .PHI_ELIM; return "phi-node-elimination";
+        case .TWO_ADDRESS; return "twoaddressinstruction";
+        case .REG_ALLOC_FAST; return "regallocfast";
+        case .PROLOG_EPILOG; return "prologepilog";
+        case .POST_RA_PSEUDO; return "postrapseudos";
+        case .X86_PSEUDO; return "x86-pseudo";
+    }
+    return "";
+}
+
+mi_llc: struct {
+    stop_after: string;         // -stop-after=<pass> (a machine pass): print MIR after it
+    stop_before: string;        // -stop-before=<pass> other than x86-isel
+    fast_isel := -1;            // -fast-isel=<bool> (-1 = default: on at -O0)
+    global_isel := -1;          // -global-isel=<bool>
+    mir_selftest: bool;         // -jai-mir-selftest: build a placeholder MachineFunction per function, print MIR
+};
+
+// llc option parsing for the backend switches; returns true when `a` was consumed
+mi_llc_parse_option :: (a: string) -> bool {
+    value_of :: (a: string) -> string { e := find_index_from_left(a, #char "="); return slice(a, e + 1, a.count - e - 1); }
+    parse_bool :: (v: string, name: string) -> s32 {
+        if v == "true" || v == "1" || v == "TRUE" || v == "True" return 1;
+        if v == "false" || v == "0" || v == "FALSE" || v == "False" return 0;
+        fatal("invalid boolean value '%' for option -%", v, name);
+        return 0;
+    }
+    b := a;
+    if begins_with(b, "--") b = slice(b, 1, b.count - 1);
+    if begins_with(b, "-stop-after=") { mi_llc.stop_after = value_of(b); return true; }
+    if b == "-fast-isel" { mi_llc.fast_isel = 1; return true; }
+    if begins_with(b, "-fast-isel=") { mi_llc.fast_isel = parse_bool(value_of(b), "fast-isel"); return true; }
+    if b == "-global-isel" { mi_llc.global_isel = 1; return true; }
+    if begins_with(b, "-global-isel=") { mi_llc.global_isel = parse_bool(value_of(b), "global-isel"); return true; }
+    if b == "-jai-mir-selftest" { mi_llc.mir_selftest = true; return true; }
+    if begins_with(b, "-filetype=") {
+        if value_of(b) != "asm" fatal("-filetype=% is not supported (only asm)", value_of(b));
+        return true;
+    }
+    return false;
+}
+
+// After the IR pipeline: code generation of the whole module, written to `output` ("-" = stdout).
+mi_llc_codegen :: (output: string) {
+    if mi_llc.global_isel == 1 fatal("unsupported: -global-isel (only SelectionDAG instruction selection)");
+    if mi_llc.mir_selftest { mi_llc_selftest(output); return; }
+    // The SelectionDAG path is the only one: -O0's FastISel is not ported, so -O0 output corresponds to
+    // `llc -O0 -fast-isel=false` (FastISel falls back to SelectionDAG block by block anyway).
+    stop_after_pass := -1;
+    if mi_llc.stop_after.count {
+        for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == mi_llc.stop_after stop_after_pass = p;
+        if stop_after_pass < 0 fatal("-stop-after=% is not supported", mi_llc.stop_after);
+    }
+    has_definitions := false;
+    for f: ir.m_functions if !is_declaration(f) { has_definitions = true; break; }
+    if has_definitions {
+        // TODO(jai_cg_*): instruction selection and the machine passes are being ported; until they are wired here
+        // every function definition fails loudly.
+        fatal("unsupported: code generation of function definitions is not implemented yet");
+    }
+    if stop_after_pass >= 0 {
+        // a module without function definitions: the IR block only
+        sb: String_Builder;
+        mi_print_module_header(*sb);
+        mi_write_output(output, builder_to_string(*sb));
+        return;
+    }
+    text := asm_print_module();
+    mi_write_output(output, text);
+}
+
+mi_write_output :: (output: string, text: string) {
+    if output == "-" write_string(text);
+    else if !write_entire_file(output, text) fatal("could not write '%'", output);
+}
+
+// -jai-mir-selftest: one machine block per IR block holding placeholder instructions that exercise the tables and
+// the MIR printer (a compile check for the mi_* layer until instruction selection produces real MachineFunctions).
+mi_llc_selftest :: (output: string) {
+    sb: String_Builder;
+    mi_print_module_header(*sb);
+    fn_number: s32 = 0;
+    for f: ir.m_functions {
+        if is_declaration(f) continue;
+        mf_reset(f, vname(f), fn_number);
+        fn_number += 1;
+        map: Table(Value_Id, Mbb);
+        map.allocator = temp;
+        for blk: fn_blocks(f) {
+            b := mbb_create(blk);
+            mf_push_block(b);
+            table_add(*map, blk, b);
+        }
+        for blk: fn_blocks(f) {
+            found, b := table_find(*map, blk);
+            prev := MREG_NONE;
+            for inst: block_insts(blk) {
+                if vtype(inst) == ir.t_void continue;
+                r := mri_create_vreg(0);
+                m := mi_build(b, MI_NONE, MI_TARGET_COPY);
+                mi_add_reg(m, r, MO_DEF);
+                if prev mi_add_reg(m, prev, MO_KILL);
+                else mi_add_imm(m, 0);
+                prev = r;
+            }
+            t := block_terminator(blk);
+            if t != NONE {
+                for s: 0..cast(s64) num_successors(t)-1 {
+                    found2, sb2 := table_find(*map, get_successor(t, cast(u32) s));
+                    mbb_add_successor(b, sb2);
+                }
+            }
+        }
+        fi := mfi_create_stack_object(4, 2);
+        _ = fi;
+        mi_print_function(*sb);
+    }
+    mi_write_output(output, builder_to_string(*sb));
+}

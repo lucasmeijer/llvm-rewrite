@@ -240,15 +240,13 @@ llc_main :: () {
         }
         if a == "-mtriple" || a == "--mtriple" { if i >= args.count fatal("-mtriple needs a value"); opts.mtriple = args[i]; i += 1; continue; }
         if begins_with(a, "-") && a != "-" {
+            if mi_llc_parse_option(a) continue;   // backend switches (mi_llc.jai)
             if parse_cl_opt(a) continue;
             fatal("unsupported option '%'", a);
         }
         input = a;
     }
-    if stop_before != "x86-isel" {
-        if stop_before.count fatal("-stop-before=% is not supported (only -stop-before=x86-isel)", stop_before);
-        fatal("code generation (assembly output) is not implemented; only -stop-before=x86-isel is supported");
-    }
+    if stop_before.count && stop_before != "x86-isel" fatal("-stop-before=% is not supported (only -stop-before=x86-isel)", stop_before);
     if input.count == 0 fatal("no input file");
     if input == "-" fatal("reading from stdin is not supported");
     src, ok := read_entire_file(input);
@@ -282,6 +280,7 @@ llc_main :: () {
         if llc_opts.jai_dump_sdag_selftest sd_selftest(*sb);
         write_string(builder_to_string(*sb), to_standard_error = true);
     }
+    if stop_before != "x86-isel" { mi_llc_codegen(output); return; }   // mi_llc.jai
     text := print_module_fresh();
     if output == "-" write_string(text);
     else if !write_entire_file(output, text) fatal("could not write '%'", output);
