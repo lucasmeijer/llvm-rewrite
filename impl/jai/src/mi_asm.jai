@@ -23,6 +23,8 @@ Asm_State :: struct {
     fn_number: s32;               // MachineFunction::getFunctionNumber of the next function
     anon_ids: Table(Value_Id, s64);
     next_anon: s64;
+    addr_labels: Table(Value_Id, string);   // IR block -> its blockaddress symbol (MMI AddrLabelSymbols)
+    tmp_counter: s64;                       // MCContext temp symbol numbering (.Ltmp<N>)
 }
 
 A: Asm_State;
@@ -641,7 +643,7 @@ asm_lower_constant :: (c: Value_Id) -> string {
     if k == .C_INT return tprint("%", const_int_sext(c));
     if is_global_value(k) return asm_symbol_name(c);
     if k == .C_DSO_EQUIV || k == .C_NO_CFI return asm_symbol_name(op(c, 0));
-    if k == .C_BLOCKADDR fatal("unsupported: blockaddress in a global initializer");
+    if k == .C_BLOCKADDR return asm_block_address_symbol(op(c, 1));
     if k != .C_EXPR fatal("unsupported: constant in a global initializer");
     e := cexpr(c);
     if e.op == {
@@ -723,6 +725,11 @@ asm_needs_cfi :: (f: Value_Id) -> bool { return true; }
 asm_emit_block_start :: (b: Mbb) {
     bb := mbb(b);
     if bb.align_log2 asm_directive(".p2align", tprint("%", bb.align_log2));
+    if bb.address_taken_ir_block != NONE {
+        // the block's blockaddress label (AsmPrinter::emitBasicBlockStart, isIRBlockAddressTaken)
+        asm_comment("Block address taken");
+        asm_line(tprint("%:", asm_block_address_symbol(bb.address_taken_ir_block)));
+    }
     if bb.ir_block != NONE && vname(bb.ir_block).count asm_comment(tprint("%%", PCT, mi_ir_name_without_prefix(vname(bb.ir_block))));
     if bb.preds.count == 0 || (asm_only_reachable_by_fallthrough(b) && !bb.label_must_be_emitted) {
         if A.comments.count || true asm_line(tprint("# %bb.%:", PCT, bb.number));
@@ -924,4 +931,14 @@ fp_to_string_default :: (k: Type_Kind, w: [] u64) -> string {
     }
     while i < nd { append(*sb, buffer[nd - i - 1]); i += 1; }
     return builder_to_string(*sb,, allocator = temp);
+}
+
+// AsmPrinter::GetBlockAddressSymbol: one temporary label per address-taken IR block, created on first use
+asm_block_address_symbol :: (blk: Value_Id) -> string {
+    found, s := table_find(*A.addr_labels, blk);
+    if found return s;
+    s = copy_string(tprint(".Ltmp%", A.tmp_counter));
+    A.tmp_counter += 1;
+    table_add(*A.addr_labels, blk, s);
+    return s;
 }

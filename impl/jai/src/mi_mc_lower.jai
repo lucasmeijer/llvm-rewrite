@@ -50,7 +50,7 @@ mc_lower_operand :: (i: Mi, k: s64) -> bool, Mc_Operand {
         case .MC_SYMBOL; r.kind = .EXPR; r.expr = mc_symbol_expr(o, o.sym);
         case .JUMP_TABLE_INDEX; r.kind = .EXPR; r.expr = mc_symbol_expr(o, tprint(".LJTI%_%", mfn.function_number, o.index));
         case .CONSTANT_POOL_INDEX; r.kind = .EXPR; r.expr = mc_symbol_expr(o, tprint(".LCPI%_%", mfn.function_number, o.index));
-        case .BLOCK_ADDRESS; fatal("unsupported: blockaddress operands in the asm printer");
+        case .BLOCK_ADDRESS; r.kind = .EXPR; r.expr = mc_symbol_expr(o, asm_block_address_symbol(ir.u_val[ir.v_ops[o.value] + 1]));
         case .REGISTER_MASK; return false, r;
         case; fatal("unsupported: % operand in the asm printer (%)", o.kind, mi_target_opcode_name(mi(i).opcode));
     }
