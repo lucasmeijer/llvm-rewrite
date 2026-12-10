@@ -356,6 +356,7 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
     section := "";
     item: String_Builder; item.allocator = temp;
     fixed_items: [..] string; fixed_items.allocator = temp;
+    jt_lines: [..] string; jt_lines.allocator = temp;
     flush_item :: (section: string, it_text: string) #expand {
         if !it_text.count return;
         if section == "registers" {
@@ -381,6 +382,13 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             if t == "spill-slot" fi = mfi_create_fixed_spill_stack_object(size, off, immutable);
             else fi = mfi_create_fixed_object(size, off, immutable, aliased);
             mfi_object(fi).align_log2 = log2_of_align(cast(u64) ra_parse_int(ra_yaml_field(it_text, "alignment")));
+        } else if section == "constants" {
+            v := ra_yaml_field(it_text, "value");
+            cut := find_index_from_left(v, " alignment:");
+            if cut >= 0 v = slice(v, 0, cut);
+            al := log2_of_align(cast(u64) ra_parse_int(ra_yaml_field(it_text, "alignment")));
+            c := ra_parse_fp_constant(v);
+            array_add(*mfn.constant_pool, .{c, al});
         } else if section == "stack" {
             sz := ra_yaml_field(it_text, "size");
             size := ifx sz.count then ra_parse_int(sz) else 0;
@@ -408,6 +416,7 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             continue;
         }
         t := trim(line);
+        if section == "jumpTable" { array_add(*jt_lines, t); continue; }
         if section == "frameInfo" {
             k := find_index_from_left(t, #char ":");
             if k < 0 continue;
@@ -452,6 +461,28 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
     for b, bi: mfn.blocks {
         while mfn.numbering.count <= b.number array_add(*mfn.numbering, MI_NONE);
         mfn.numbering[b.number] = cast(Mbb) bi;
+    }
+    // jump tables: "kind: block-address", entries "- id: N" / "blocks: [ '%bb.1', ... ]" (possibly wrapped)
+    if jt_lines.count {
+        all := join(..jt_lines, " ",, allocator = temp);
+        if find_index_from_left(all, "kind: block-address") < 0 && find_index_from_left(all, "kind:            block-address") < 0
+            ra_fatal("unsupported: jump table kind in the MIR driver");
+        mfn.jt_entry_kind = .BLOCK_ADDRESS;
+        p := 0;
+        while true {
+            q := find_index_from_left(all, "blocks:", p);
+            if q < 0 break;
+            lb := find_index_from_left(all, "[", q);
+            rb := find_index_from_left(all, "]", lb);
+            blocks: [..] Mbb; blocks.allocator = temp;
+            for w: split(slice(all, lb + 1, rb - lb - 1), ",") {
+                n := trim(trim(w), "'");
+                if n.count blocks.count += 0;
+                if n.count array_add(*blocks, ra_block_by_number(ra_parse_int(slice(n, 4, n.count - 4))));
+            }
+            mf_create_jump_table(blocks);
+            p = rb;
+        }
     }
     cur := MI_NONE;
     for k: body_start..lines.count-1 {
@@ -518,3 +549,42 @@ ra_find_ir_block :: (s: string) -> Value_Id {
 }
 
 mf_op_is_reg :: (i: Mi, k: s64) -> bool { return k < mi_num_operands(i) && mi_op(i, k).kind == .REGISTER; }
+
+// a constant-pool value as MIR prints it: "<type> <literal>" (decimal, or hex bits with an f0x / 0x prefix;
+// x86_fp80 as f0x / 0xK + 20 hex digits)
+ra_parse_fp_constant :: (v: string) -> Value_Id {
+    sp := find_index_from_left(v, #char " ");
+    if sp < 0 ra_fatal(tprint("MIR: bad constant '%'", v));
+    ty := slice(v, 0, sp);
+    lit := trim(slice(v, sp + 1, v.count - sp - 1));
+    hex := "";
+    if begins_with(lit, "f0x") hex = slice(lit, 3, lit.count - 3);
+    else if begins_with(lit, "0xK") hex = slice(lit, 3, lit.count - 3);
+    else if begins_with(lit, "0x") hex = slice(lit, 2, lit.count - 2);
+    hexval :: (h: string) -> u64 { r: u64 = 0; for c: cast([] u8) h { d: u64 = ifx c <= #char "9" then cast(u64) (c - #char "0") else cast(u64) ((c | 0x20) - #char "a" + 10); r = (r << 4) | d; } return r; }
+    if ty == {
+        case "double";
+            bits: u64;
+            if hex.count bits = hexval(hex);
+            else { d, ok := string_to_float64(lit); if !ok ra_fatal(tprint("MIR: bad constant '%'", v)); bits = (cast(*u64) *d).*; }
+            return const_fp_words(type_simple(.DOUBLE), .[bits]);
+        case "float";
+            bits: u64;
+            if hex.count == 8 bits = hexval(hex);
+            else {
+                d: float64;
+                if hex.count { b64 := hexval(hex); d = (cast(*float64) *b64).*; }
+                else { ok: bool; d, ok = string_to_float64(lit); if !ok ra_fatal(tprint("MIR: bad constant '%'", v)); }
+                f := cast(float32) d;
+                bits = (cast(*u32) *f).*;
+            }
+            return const_fp_words(type_simple(.FLOAT), .[bits]);
+        case "x86_fp80";
+            if hex.count != 20 ra_fatal(tprint("MIR: bad x86_fp80 constant '%'", v));
+            se := hexval(slice(hex, 0, 4));
+            mant := hexval(slice(hex, 4, 16));
+            return const_fp_words(type_simple(.X86_FP80), .[mant, se]);
+    }
+    ra_fatal(tprint("unsupported: constant '%' in the MIR driver", v));
+    return NONE;
+}
