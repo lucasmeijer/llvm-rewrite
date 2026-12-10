@@ -973,3 +973,55 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
   function, the machine pipeline `Mi_Pass` (an enum list dispatched by a switch; -stop-after=<pass> prints MIR) and
   then the AsmPrinter. `-stop-before=x86-isel` keeps the old IR-only path. FastISel is not ported: -O0 output
   corresponds to `llc -O0 -fast-isel=false`.
+
+
+
+### SelectionDAG (sd_*.jai, loaded by sd.jai)
+
+- `Sel_Dag` (sd_core.jai) holds one block's DAG as struct-of-arrays: node rows `n_*` (opcode u32 = `ISD.*` /
+  `X86ISD.*` with LLVM's numbers from cgt_isd.jai, machine opcode stored as `~opc`; interned VT list id; first
+  operand use row; NodeId; IROrder; SDNodeFlags; per-kind payload `n_aux`/`n_aux2`/`n_sub`; memory operand and
+  memory VT) and use rows `u_*` (operand `i` of node `n` is row `n_ops[n] + i`; every row is also in the used node's
+  use list, new uses at the front like SDUse::addToList). `SDValue :: struct { node; res; }`, `SD_NULL`. AllNodes is
+  the linked list `n_prev/n_next`; node rows are never reused, so a node's row is its PersistentId (`tN` in dumps).
+- CSE: one `Table(string, u32)` keyed by (opcode, VT list, operands, payload, memory info) replaces LLVM's FoldingSet
+  plus the per-kind maps; `n_key` remembers a node's key for RemoveNodeFromCSEMaps. Glue-producing nodes are not
+  CSE'd (doNotCSE).
+- No listeners: NodeDeleted events go to `dag.deleted_log`, the ISel position is `dag.isel_pos`; a HandleSDNode is
+  a use row owned by no node (`sd_make_handle`). No SDLoc: new nodes take `dag.cur_order` as IROrder.
+- `sd_get_node*` runs getNode's canonicalisation and folds (commutative constant to the RHS, trivial identities,
+  FoldConstantArithmetic / FoldSetCC for scalar integers <= 64 bits) before CSE.
+- sd_fli.jai is FunctionLoweringInfo (static allocas -> frame indices, vregs for values used outside their block,
+  MBB numbers in function order); sd_builder.jai is SelectionDAGBuilder + the per-block driver (blocks in RPO).
+  MachineRegisterInfo/MachineFrameInfo, LowerFormalArguments and LowerReturn are marked STUBs until the mir/lower
+  layers provide them. `llc -jai-dump-sdag -stop-before=x86-isel` prints every initial DAG to stderr.
+
+### Instruction selection (isel_*.jai; jai_cg_isel)
+
+SelectionDAGISel, X86DAGToDAGISel, the -O0 scheduler and InstrEmitter, loaded by `isel.jai`.
+
+- **Matcher** (isel_matcher.jai): `isel_select_code_common` interprets the TableGen'd `X86_MATCHER_TABLE` /
+  `X86_MATCHER_OPERAND_LISTS` (cgt_x86_isel.jai, LLVM's bytes unchanged: opcodes, MVTs, cond codes and registers
+  are LLVM numbers, and so are the DAG's) exactly like `SelectCodeCommon`, including `IsPredicateKnownToFail`,
+  the OpcodeOffset cache, scopes (`Isel_Match_Scope`, temp arrays), `MorphNode`, `UpdateChains`,
+  `HandleMergeInputChains`. The target hooks the table calls are plain procedures in isel_x86*.jai:
+  `x86_isel_check_node_predicate(st, op, pred_no)`, `x86_isel_check_complex_pattern`, `x86_isel_run_sdnode_xform`
+  (switches on the number, bodies ported from the .inc), pattern predicates via cgt's generated
+  `x86_check_pattern_predicate(ctx, n)`. Unported numbers (vector/AVX-512 forms) fail loudly.
+- **DAG adaptor** (isel_dag_api.jai): every DAG access is an `isel_*` wrapper over sd_core.jai, so the layout of
+  `Sel_Dag` is visible in one file. DAGUpdateListeners are replaced by the DAG's append-only `deleted_log`:
+  take `isel_deleted_mark`, do the operation, scan `isel_deleted_since` (MatchStateUpdater, the NodeDeleted
+  lambdas of UpdateChains/MorphNode); `dag.isel_pos` is ISelUpdater.
+- **X86 selector** (isel_x86.jai predicates/xforms, isel_x86_addr.jai address modes, isel_x86_select.jai
+  `x86_isel_select` = X86DAGToDAGISel::Select's custom cases + Pre/PostprocessISelDAG). `X86_Addr_Mode` is
+  X86ISelAddressMode by value (copied for backups like LLVM).
+- **Scheduler** (isel_sched.jai): -O0 uses createSourceListDAGScheduler = ScheduleDAGRRList bottom-up with
+  src_ls_rr_sort. SUnits are rows of `Isel_SUnit` (glued groups, NodeId = SUnit index as in LLVM), preds/succs are
+  per-SUnit temp arrays, the available queue is a flat array scanned with the comparator. Simplifications in
+  NOTES.md "Backend: instruction selection".
+- **InstrEmitter** (isel_emit.jai): `isel_emit_schedule` walks the sequence and emits each SUnit's glued nodes
+  top-down into mi_core.jai's tables; `VRBaseMap` is a Table keyed by (node << 32 | res). MachineInstrs are built
+  like BuildMI(MF, MCID): implicit defs/uses first, explicit operands inserted before them.
+- **Driver** (isel_driver.jai): `isel_init_function`, `isel_select_schedule_emit(st, mbb, insert_pos)`
+  (DoInstructionSelection + schedule + EmitSchedule for one block's legalized DAG); `llc -jai-isel-selftest`
+  selects hand-built DAGs and prints the MachineInstrs.

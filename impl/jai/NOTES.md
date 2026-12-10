@@ -3966,3 +3966,45 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   no `$local` aliases, no PIC TLS sequences (TLS_addr64 etc. fail loudly).
 - X86MCInstLower's encoding optimizations (optimizeMOV, shift-by-one, INC/DEC, VEX3->VEX2) are not ported: the
   instruction text can differ from llc's (e.g. `shll $1, %eax` vs `shll %eax`), behaviour can't.
+
+
+
+## Backend: SelectionDAG layer (sd_*.jai; jai_cg_sdag, 2026-12-10)
+
+- No oracle for DAG dumps: the installed llc has no assertions, so `-debug-only=isel` is unavailable. Our
+  `llc -jai-dump-sdag -stop-before=x86-isel` prints the initial DAG of every block in the same format; it was checked
+  by reading SelectionDAGBuilder/SelectionDAG.cpp, not by diffing. `-jai-sdag-selftest` (with -jai-dump-sdag)
+  exercises CSE, folding, RAUW-with-CSE-merge, MorphNodeTo and AssignTopologicalOrder.
+- Jai trap hit here: `if x == { case A; case B; return true; }` does NOT fall through: only B returns true. Use
+  `#through` or a constant array.
+- `SD_USE_XL` (sd_builder.jai) and `SD_USE_MIR` (sd_fli.jai) switch from the marked stubs to jai_cg_lower's
+  LowerFormalArguments/LowerReturn/LowerCall and jai_cg_mir's MachineFunction (vregs, frame objects, MBBs, PHI MIs).
+  Both paths were trial-compiled against those layers' worktrees; flip them when xl_lower.jai / mi_core.jai land.
+- Not ported yet (fail loudly): switch lowering (SwitchLoweringUtils, needs MBB creation), FindMergedConditions
+  (and/or branch conditions are lowered as one CaseBlock: correct, different shape), intrinsics, inline asm, byval
+  arguments, vectors, dynamic allocas, atomics; getNode folds that need known bits (MaskedValueIsZero,
+  ComputeNumSignBits) are skipped; MachineMemOperand flags omit `dereferenceable` (needs
+  isDereferenceableAndAlignedPointer).
+
+## Backend: instruction selection (isel_*.jai; /root/jai_cg_isel, 2026-12-10)
+
+- Oracle: compare against `llc -O0 -fast-isel=false -global-isel=false -stop-after=finalize-isel` (plain -O0
+  uses FastISel). At -O0 the DAG scheduler is the *source* list scheduler (createDefaultScheduler returns
+  createSourceListDAGScheduler for OptLevel None), not ScheduleDAGFast/linearize.
+- **Jai trap: `cast(T) a OP b` casts the whole `a OP b`.** `cast(u32) t[i+1] << 8` is computed in u8 (high byte
+  lost: opcode 571 became 59 and the matcher started in the wrong case), and `0..cast(s64) n - 1` with `n: u32 = 0`
+  wraps. Always parenthesize: `(cast(u32) x) << 8`.
+- Scheduler simplifications (order only, never correctness): unit latencies, no hazard recognizer (same as the
+  X86 source scheduler), BURRSort's tie-break after IR order reduced to "TokenFactors low, then queue order"
+  (no Sethi-Ullman numbers/heights), no ClusterNeighboringLoads, no backtracking/copy insertion when every
+  available node interferes with a live physreg (fails loudly instead).
+- Conservative answers until computeKnownBits exists on the DAG: CheckAndMask/CheckOrMask accept exact masks only,
+  isUnneededShiftMask ignores known-zero bits, or_disjoint uses only the flag, SDIVREM assumes the sign bit is
+  unknown (CDQ instead of a zeroed EDX), hasNoCarryFlagUses is false through CopyToReg(EFLAGS), onlyUsesZeroFlag is
+  false. All of these only pick a less optimal (still correct) instruction.
+- Not ported (fail loudly): x87 FP_ROUND/FP_EXTEND through memory (PreprocessISelDAG), vector rewrites, inline
+  asm, stackmaps/patchpoints, constant-pool/jump-table/blockaddress displacements, TLS segment loads, MachineMemOperand
+  copying (FIXME in isel_copy_mem_refs: nothing at -O0 reads them for codegen), X86 Select optimizations
+  (matchBitExtract, shrinkAndImmediate, CMP->TEST, load folding is off at -O0 anyway).
+- Building: the full x64 compile with the 627 KB matcher table needs ~3.5 GB; with six agents compiling, the OOM
+  killer took several attempts (retry with a pause).
