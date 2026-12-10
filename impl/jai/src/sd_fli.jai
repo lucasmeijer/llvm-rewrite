@@ -60,6 +60,8 @@ fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {
     mi_add_reg(phi, reg, MO_DEF);
 }
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return mbb(m).first; }
+// a fresh MachineFunction for the -jai-dump-sdag driver (the llc codegen loop does this itself)
+sd_debug_mf_reset :: (f: Value_Id, n: s32) { mf_reset(f, vname(f), n); }
 // MF->CreateMachineBasicBlock(BB) + MF->insert(BBI, MBB) (before = SD_NULL_NODE: at the end)
 fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
     m := mbb_create(ir_block);
@@ -83,6 +85,7 @@ fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_I
     return cast(s32) (fli.frame_objects.count - 1);
 }
 fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {}
+sd_debug_mf_reset :: (f: Value_Id, n: s32) {}
 fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
     fatal("unsupported: switch lowering needs the MachineFunction layer (SD_USE_MIR)");
     return 0;

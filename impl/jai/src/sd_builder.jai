@@ -1241,6 +1241,7 @@ sd_dump_initial_dags :: (sb: *String_Builder) {
     for f: ir.m_functions {
         if is_declaration(f) continue;
         xl := *tti_get(f).xl;
+        sd_debug_mf_reset(f, cast(s32) it_index);
         fli: Sd_Fli;
         fli_set(*fli, f, xl);
         b: Sd_Builder;
