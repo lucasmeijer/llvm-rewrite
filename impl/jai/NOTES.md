@@ -3903,6 +3903,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   function-attrs, newgvn, loop-idiom, vector-combine, constraint-elimination, aggressive-instcombine): 47608
   comparisons, 2 differs (O1), one cause: early-cse<memssa> must preserve MemorySSA (the AAManager survives it), so
   LICM sees EarlyCSE's stale optimized uses like LLVM. (LLVM 23 rejects `default<Os>`/`<Oz>`.)
+- `-flto=thin` IR under thinlto-pre-link<O2> (3665): all identical. C++20 coroutines with -g (8 programs, O2/O3):
+  4 differs, one cause: coro-split's AllocaSpillBB insert point has the head bit.
 
 ## LoopDataPrefetch (jai_small_gaps, 2026-12)
 
