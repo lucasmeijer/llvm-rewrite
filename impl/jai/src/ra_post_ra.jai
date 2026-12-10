@@ -467,6 +467,8 @@ ra_run_o0_machine_passes :: (stop_after: string = "") -> bool {
     if stop_after == "twoaddressinstruction" return false;
     ra_regalloc_fast_run();
     if stop_after == "regallocfast" return false;
+    ra_fp_stackifier_run();
+    if stop_after == "x86-fp-stackifier" return false;
     ra_pei_run();
     if stop_after == "prologepilog" || stop_after == "prolog-epilog" return false;
     ra_expand_post_ra_pseudos_run();

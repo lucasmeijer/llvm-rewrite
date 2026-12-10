@@ -6,3 +6,4 @@
 #load "ra_pei.jai";
 #load "ra_post_ra.jai";
 #load "ra_mir_parse.jai";
+#load "ra_fp_stackifier.jai";
