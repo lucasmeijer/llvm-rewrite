@@ -433,7 +433,7 @@ asm_hex_padded :: (v: u64, bytes: u64) -> string {
 // emitGlobalConstantFP: the comment, then the bits in little-endian 8-byte chunks
 asm_emit_fp :: (t: Type_Id, words: [] u64) {
     k := type_kind(t);
-    asm_comment(tprint("% %", asm_type_name(t), fp_to_string_e6(k, words)));
+    asm_comment(tprint("% %", asm_type_name(t), fp_to_string_default(k, words)));
     if k == {
         case .HALF; #through; case .BFLOAT; asm_directive(".short", asm_hex_padded(words[0] & 0xFFFF, 2));
         case .FLOAT; asm_directive(".long", asm_hex_padded(words[0] & 0xFFFF_FFFF, 4));
@@ -857,4 +857,71 @@ asm_emit_cfi :: (c: *Mc_Cfi) {
 asm_print_module :: () -> string {
     asm_begin_module();
     return asm_end_module();
+}
+
+// APFloat::toString(Str) with its defaults (FormatPrecision 0, FormatMaxPadding 3, TruncateZero true): the value
+// text of AsmPrinter's FP data comments. IEEEFloat::toString + toStringImpl (APFloat.cpp), on apfloat.jai's
+// decoding and big-integer helpers.
+fp_to_string_default :: (k: Type_Kind, w: [] u64) -> string {
+    d := fp_decode(k, w);
+    sb: String_Builder; sb.allocator = temp;
+    if d.cat == .INF return ifx d.neg then "-Inf" else "+Inf";
+    if d.cat == .NAN return "NaN";
+    if d.neg append(*sb, "-");
+    if d.cat == .ZERO { append(*sb, "0"); return builder_to_string(*sb,, allocator = temp); }
+    p, emax, emin, bits := fp_semantics(k);
+    prec := 2 + p * 59 / 196;
+    max_padding := 3;
+    exp := d.exp - (p - 1);
+    sig := big_copy(d.sig);
+    tz := 0;
+    while !big_bit(sig, tz) tz += 1;
+    exp += tz;
+    sig = big_shr(sig, tz);
+    if exp > 0 { sig = big_shl(sig, exp); exp = 0; }
+    else if exp < 0 { sig = big_mul(sig, big_pow(5, -exp)); }
+    adjust_to_precision_big(*sig, *exp, prec);
+    buffer: [..] u8; buffer.allocator = temp;
+    in_trail := true;
+    while !big_is_zero(sig) {
+        dg := big_divmod_small(*sig, 10);
+        if in_trail && dg == 0 exp += 1;
+        else { array_add(*buffer, cast(u8)(#char "0" + dg)); in_trail = false; }
+    }
+    adjust_to_precision_digits(*buffer, *exp, prec);
+    nd := buffer.count;
+    scientific: bool;
+    if exp >= 0 scientific = exp > max_padding || nd + exp > prec;
+    else {
+        msd := exp + nd - 1;
+        scientific = ifx msd >= 0 then false else -msd > max_padding;
+    }
+    if scientific {
+        exp += nd - 1;
+        append(*sb, buffer[nd - 1]);
+        append(*sb, #char ".");
+        if nd == 1 append(*sb, #char "0");
+        else for i: 1..nd-1 append(*sb, buffer[nd - 1 - i]);
+        append(*sb, #char "E");
+        append(*sb, ifx exp >= 0 then "+" else "-");
+        if exp < 0 exp = -exp;
+        append_u64(*sb, cast(u64) exp);
+        return builder_to_string(*sb,, allocator = temp);
+    }
+    if exp >= 0 {
+        for i: 0..nd-1 append(*sb, buffer[nd - 1 - i]);
+        for 1..exp append(*sb, #char "0");
+        return builder_to_string(*sb,, allocator = temp);
+    }
+    whole := exp + nd;
+    i := 0;
+    if whole > 0 {
+        while i < whole { append(*sb, buffer[nd - i - 1]); i += 1; }
+        append(*sb, #char ".");
+    } else {
+        append(*sb, "0.");
+        for 1..-whole append(*sb, #char "0");
+    }
+    while i < nd { append(*sb, buffer[nd - i - 1]); i += 1; }
+    return builder_to_string(*sb,, allocator = temp);
 }

@@ -472,6 +472,7 @@
 #load "mi_print.jai";
 #load "mi_llc.jai";
 #load "mi_asm.jai";
+#load "mi_asm_stub.jai";   // -> mi_mc_lower.jai once cgt_x86_asm_printer.jai is loaded
 
 // One binary for all three tools (build.sh copies bin/opt to bin/llc and bin/llvm-link): the tool is the base name
 // of argv[0]. Building one binary instead of three makes the optimized build 3x cheaper in time and memory.
