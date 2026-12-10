@@ -3,7 +3,7 @@
 
     scripts/fuzz/testsuite.py build [--root DIR] [-j 6] [--only GLOB]     make the IR set (idempotent; resumes)
     scripts/fuzz/testsuite.py sweep --out DIR [--pipelines LIST] [--only GLOB] [--opt BIN] [-j 6] [--timeout S]
-    scripts/fuzz/testsuite.py sweep --dir IRDIR --args "ARGS;ARGS" --out DIR ...  any directory of .ll files instead
+    scripts/fuzz/testsuite.py sweep --dir IRDIR --args="ARGS;ARGS" --out DIR ...  any directory of .ll files instead
     scripts/fuzz/testsuite.py summary DIR                                  reprint DIR/summary.txt
 
 The IR set (default /persistent/llvm-rewrite/test-suite-ir, docs/testing.md "Real programs"): every program the
