@@ -1,0 +1,557 @@
+// DAGTypeLegalizer: rewrite the DAG so every value has a legal type.
+// Ports (a subset of) llvm/lib/CodeGen/SelectionDAG/LegalizeTypes.cpp (run, the promoted/expanded value maps,
+// GetPromotedInteger/SExtPromotedInteger/ZExtPromotedInteger, PromoteTargetBoolean, SplitInteger, JoinIntegers) and
+// LegalizeIntegerTypes.cpp (PromoteIntegerResult / PromoteIntegerOperand / ExpandIntegerResult /
+// ExpandIntegerOperand for the node kinds below).
+//
+// Driver: LLVM keeps a worklist with NodeId states (ReadyToProcess / NewNode / Unanalyzed / Processed). We iterate:
+// assign a topological order, visit every node, legalize the first illegal result (or, if all results are legal,
+// the first illegal operand), and repeat until a sweep changes nothing. Values whose result got promoted/expanded
+// are remembered in `promoted` / `expanded` (keyed by node and result number) and read by their users when those
+// are visited; a node whose results were all replaced becomes dead and is removed at the end, as in LLVM.
+// Only the DAG after legalization has to behave like LLVM's, so node creation order may differ.
+
+Xl_Type_Legalizer :: struct {
+    dag: *Sel_Dag;
+    st: *X86_Lowering;
+    promoted: Table(u64, SDValue);
+    expanded_lo: Table(u64, SDValue);
+    expanded_hi: Table(u64, SDValue);
+    changed: bool;
+}
+
+xl_vkey :: inline (v: SDValue) -> u64 { return ((cast(u64) v.node) << 32) | v.res; }
+
+// MVT.Other / Glue / Untyped and friends are always legal for the type legalizer.
+xl_tl_type_action :: (tl: *Xl_Type_Legalizer, vt: MVT) -> s64 {
+    if vt == .Other || vt == .Glue || vt == .Untyped || vt == .isVoid return TA_LEGAL;
+    return xl_type_action_mvt(tl.st, vt);
+}
+xl_tl_is_legal :: (tl: *Xl_Type_Legalizer, vt: MVT) -> bool { return xl_tl_type_action(tl, vt) == TA_LEGAL; }
+xl_tl_nvt :: (tl: *Xl_Type_Legalizer, vt: MVT) -> MVT { return xl_type_to_transform_to_mvt(tl.st, vt); }
+
+// X86TargetLowering::getSetCCResultType for scalars (vectors: AVX-512 masks / same-width integer vectors)
+xl_setcc_result_type :: (st: *X86_Lowering, vt: MVT) -> MVT {
+    if !mvt_is_vector(vt) return .i8;
+    xl_fatal("unsupported: vector setcc result type");
+    return .i8;
+}
+
+// GetPromotedInteger
+xl_get_promoted :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    found, p := table_find(*tl.promoted, xl_vkey(v));
+    if !found xl_fatal(tprint("type legalizer: operand % of % was not promoted", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
+    return p;
+}
+// SExtPromotedInteger / ZExtPromotedInteger
+xl_sext_promoted :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    old_vt := sd_vt(tl.dag, v);
+    p := xl_get_promoted(tl, v);
+    return sd_get_node(tl.dag, ISD.SIGN_EXTEND_INREG, sd_vt(tl.dag, p), p, sd_get_value_type(tl.dag, old_vt));
+}
+xl_zext_promoted :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    old_vt := sd_vt(tl.dag, v);
+    p := xl_get_promoted(tl, v);
+    return xl_get_zero_extend_in_reg(tl.dag, p, old_vt);
+}
+// SelectionDAG::getZeroExtendInReg: AND with the low-bits mask
+xl_get_zero_extend_in_reg :: (dag: *Sel_Dag, v: SDValue, vt: MVT) -> SDValue {
+    op_vt := sd_vt(dag, v);
+    if op_vt == vt return v;
+    bits := mvt_size_in_bits(vt);
+    mask: u64 = ifx bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << bits) - 1;
+    return sd_get_node(dag, ISD.AND, op_vt, v, sd_get_constant(dag, mask, op_vt));
+}
+// TargetLowering::promoteTargetBoolean (x86 scalar booleans: ZeroOrOneBooleanContent -> ZERO_EXTEND)
+xl_promote_target_boolean :: (tl: *Xl_Type_Legalizer, b: SDValue, val_vt: MVT) -> SDValue {
+    bool_vt := xl_setcc_result_type(tl.st, val_vt);
+    return sd_get_node(tl.dag, ISD.ZERO_EXTEND, bool_vt, b);
+}
+
+xl_set_promoted :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
+    table_set(*tl.promoted, xl_vkey(from), to);
+    tl.changed = true;
+}
+xl_set_expanded :: (tl: *Xl_Type_Legalizer, from: SDValue, lo: SDValue, hi: SDValue) {
+    table_set(*tl.expanded_lo, xl_vkey(from), lo);
+    table_set(*tl.expanded_hi, xl_vkey(from), hi);
+    tl.changed = true;
+}
+xl_get_expanded :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue, SDValue {
+    f1, lo := table_find(*tl.expanded_lo, xl_vkey(v));
+    f2, hi := table_find(*tl.expanded_hi, xl_vkey(v));
+    if !f1 || !f2 xl_fatal(tprint("type legalizer: operand % of % was not expanded", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
+    return lo, hi;
+}
+// ReplaceValueWith
+xl_replace_value :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
+    if from.node == to.node && from.res == to.res return;
+    sd_replace_all_uses_with(tl.dag, from, to);
+    tl.changed = true;
+}
+
+// DAGTypeLegalizer::run
+xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
+    tl: Xl_Type_Legalizer;
+    tl.dag = dag; tl.st = st;
+    any := false;
+    handled: Table(u32, bool);   // nodes already legalized (their illegal values live in the maps)
+    for iter: 0..1_000_000 {
+        if iter == 1_000_000 xl_fatal("type legalization did not converge");
+        tl.changed = false;
+        sd_assign_topological_order(dag);
+        order := sd_all_nodes(dag);
+        for n: order {
+            if table_contains(*handled, n) continue;
+            if sd_is_machine_opcode(sd_opc(dag, n)) continue;
+            if sd_use_empty(dag, n) && n != dag.root.node continue;   // dead (replaced): removed at the end
+            done := false;
+            for r_: 0..cast(s64) sd_nvals(dag, n) - 1 {
+                r := cast(u32) r_;
+                vt := sd_node_vt(dag, n, r);
+                a := xl_tl_type_action(*tl, vt);
+                if a == TA_LEGAL continue;
+                if a == {
+                    case TA_PROMOTE_INTEGER; xl_promote_integer_result(*tl, n, r);
+                    case TA_EXPAND_INTEGER;  xl_expand_integer_result(*tl, n, r);
+                    case; xl_fatal(tprint("unsupported: type legalization action % for % (%)", a, mvt_name(vt), isd_node_name(sd_opc(dag, n))));
+                }
+                table_set(*handled, n, true);
+                done = true;
+                break;
+            }
+            if done continue;
+            for i: 0..cast(s64) sd_nops(dag, n) - 1 {
+                op := sd_op(dag, n, cast(u32) i);
+                if !table_contains(*handled, op.node) continue;
+                vt := sd_vt(dag, op);
+                a := xl_tl_type_action(*tl, vt);
+                if a == TA_LEGAL continue;
+                if a == {
+                    case TA_PROMOTE_INTEGER; xl_promote_integer_operand(*tl, n, cast(u32) i);
+                    case TA_EXPAND_INTEGER;  xl_expand_integer_operand(*tl, n, cast(u32) i);
+                    case; xl_fatal(tprint("unsupported: type legalization action % for operand of %", a, isd_node_name(sd_opc(dag, n))));
+                }
+                done = true;
+                break;
+            }
+            if done break;   // the DAG changed: recompute the order
+        }
+        if !tl.changed break;
+        any = true;
+    }
+    sd_remove_dead_nodes(dag);
+    return any;
+}
+
+// ---------------------------------------------------------------- PromoteIntegerResult
+
+xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, r);
+    nvt := xl_tl_nvt(tl, vt);
+    res: SDValue;
+    if opc == {
+        case ISD.Constant;
+            // PromoteIntRes_Constant: sign- or zero-extend per isSExtCheaperThanZExt (x86: zero-extend)
+            v := sd_const_zext(dag, n);
+            ext := ISD.ZERO_EXTEND;
+            if ext == ISD.SIGN_EXTEND v = cast,no_check(u64) sd_const_sext(dag, n);
+            res = sd_get_constant(dag, v, nvt, sd_opc(dag, n) == ISD.TargetConstant, sd_is_opaque(dag, n));
+        case ISD.UNDEF; res = sd_get_undef(dag, nvt);
+        case ISD.POISON; res = sd_get_poison(dag, nvt);
+        case ISD.SETCC;
+            // PromoteIntRes_SETCC
+            in_vt := sd_vt(dag, sd_op(dag, n, 0));
+            svt := xl_setcc_result_type(tl.st, in_vt);
+            if xl_tl_type_action(tl, svt) == TA_PROMOTE_INTEGER svt = nvt;
+            setcc := sd_get_node_flags(dag, ISD.SETCC, svt, sd_node_ops(dag, n), dag.n_flags[n]);
+            res = sd_get_sext_or_trunc(dag, setcc, nvt);
+        case ISD.TRUNCATE;
+            // PromoteIntRes_TRUNCATE
+            in_op := sd_op(dag, n, 0);
+            a := xl_tl_type_action(tl, sd_vt(dag, in_op));
+            if a == TA_PROMOTE_INTEGER res = sd_get_node(dag, ISD.TRUNCATE, nvt, xl_get_promoted(tl, in_op));
+            else if a == TA_EXPAND_INTEGER { lo, hi := xl_get_expanded(tl, in_op); res = sd_get_node(dag, ISD.TRUNCATE, nvt, lo); }
+            else res = sd_get_node(dag, ISD.TRUNCATE, nvt, in_op);
+        case ISD.ZERO_EXTEND; #through;
+        case ISD.SIGN_EXTEND; #through;
+        case ISD.ANY_EXTEND;
+            // PromoteIntRes_INT_EXTEND
+            in_op := sd_op(dag, n, 0);
+            if xl_tl_type_action(tl, sd_vt(dag, in_op)) == TA_PROMOTE_INTEGER {
+                p := xl_get_promoted(tl, in_op);
+                if opc == ISD.SIGN_EXTEND p = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, sd_vt(dag, p), p, sd_get_value_type(dag, sd_vt(dag, in_op)));
+                else if opc == ISD.ZERO_EXTEND p = xl_get_zero_extend_in_reg(dag, p, sd_vt(dag, in_op));
+                res = sd_get_any_ext_or_trunc(dag, p, nvt);
+                if opc != ISD.ANY_EXTEND res = ifx mvt_size_in_bits(sd_vt(dag, p)) < mvt_size_in_bits(nvt) then sd_get_node(dag, opc, nvt, p) else res;
+            } else {
+                res = sd_get_node(dag, opc, nvt, in_op);
+            }
+        case ISD.AssertZext; #through;
+        case ISD.AssertSext;
+            // PromoteIntRes_AssertSext/Zext: assert on the promoted value
+            p := xl_get_promoted(tl, sd_op(dag, n, 0));
+            if opc == ISD.AssertSext p = xl_sext_promoted(tl, sd_op(dag, n, 0));
+            res = sd_get_node(dag, opc, nvt, p, sd_op(dag, n, 1));
+        case ISD.LOAD;
+            // PromoteIntRes_LOAD: an extending load to the promoted type
+            ext := sd_load_ext_type(dag, n);
+            if ext == ISD.NON_EXTLOAD ext = ISD.EXTLOAD;
+            ld := sd_get_ext_load(dag, ext, nvt, sd_op(dag, n, 0), sd_op(dag, n, 1), dag.n_mem_vt[n], dag.n_mmo[n]);
+            xl_set_promoted(tl, .{n, 0}, ld);
+            xl_replace_value(tl, .{n, 1}, .{ld.node, 1});
+            return;
+        case ISD.AND; #through;
+        case ISD.OR; #through;
+        case ISD.XOR; #through;
+        case ISD.ADD; #through;
+        case ISD.SUB; #through;
+        case ISD.MUL;
+            // PromoteIntRes_SimpleIntBinOp: any-extended operands
+            a := xl_get_promoted(tl, sd_op(dag, n, 0));
+            b := xl_get_promoted(tl, sd_op(dag, n, 1));
+            res = sd_get_node_flags(dag, opc, nvt, .[a, b], dag.n_flags[n] & ~cast(u32) (SDF_NUW | SDF_NSW));
+        case ISD.SDIV; #through;
+        case ISD.SREM;
+            a := xl_sext_promoted(tl, sd_op(dag, n, 0));
+            b := xl_sext_promoted(tl, sd_op(dag, n, 1));
+            res = sd_get_node(dag, opc, nvt, a, b);
+        case ISD.UDIV; #through;
+        case ISD.UREM;
+            a := xl_zext_promoted(tl, sd_op(dag, n, 0));
+            b := xl_zext_promoted(tl, sd_op(dag, n, 1));
+            res = sd_get_node(dag, opc, nvt, a, b);
+        case ISD.SHL;
+            a := xl_get_promoted(tl, sd_op(dag, n, 0));
+            res = sd_get_node(dag, opc, nvt, a, xl_promoted_shift_amount(tl, sd_op(dag, n, 1)));
+        case ISD.SRA;
+            a := xl_sext_promoted(tl, sd_op(dag, n, 0));
+            res = sd_get_node(dag, opc, nvt, a, xl_promoted_shift_amount(tl, sd_op(dag, n, 1)));
+        case ISD.SRL;
+            a := xl_zext_promoted(tl, sd_op(dag, n, 0));
+            res = sd_get_node(dag, opc, nvt, a, xl_promoted_shift_amount(tl, sd_op(dag, n, 1)));
+        case ISD.SELECT;
+            // PromoteIntRes_SELECT: the condition stays (operand promotion handles an illegal i1)
+            a := xl_get_promoted(tl, sd_op(dag, n, 1));
+            b := xl_get_promoted(tl, sd_op(dag, n, 2));
+            res = sd_get_node(dag, ISD.SELECT, nvt, sd_op(dag, n, 0), a, b);
+        case ISD.CopyFromReg;
+            xl_fatal("unsupported: CopyFromReg of an illegal type");
+        case ISD.FREEZE;
+            res = sd_get_node(dag, ISD.FREEZE, nvt, xl_get_promoted(tl, sd_op(dag, n, 0)));
+        case ISD.FP_TO_SINT; #through;
+        case ISD.FP_TO_UINT;
+            // PromoteIntRes_FP_TO_XINT: FP_TO_SINT to the wider type (FP_TO_UINT -> FP_TO_SINT when legal) + assert
+            new_opc := opc;
+            if opc == ISD.FP_TO_UINT && !xl_is_operation_legal_or_custom(tl.st, ISD.FP_TO_UINT, nvt) && xl_is_operation_legal_or_custom(tl.st, ISD.FP_TO_SINT, nvt) new_opc = ISD.FP_TO_SINT;
+            r0 := sd_get_node(dag, new_opc, nvt, sd_op(dag, n, 0));
+            res = sd_get_node(dag, cast(u32) ifx opc == ISD.FP_TO_UINT then ISD.AssertZext else ISD.AssertSext, nvt, r0, sd_get_value_type(dag, vt));
+        case;
+            xl_fatal(tprint("unsupported: promoting the result of % (%)", isd_node_name(opc), mvt_name(vt)));
+    }
+    xl_set_promoted(tl, .{n, r}, res);
+}
+
+// The shift amount of a promoted shift: ZExtPromotedInteger when the amount itself was promoted.
+xl_promoted_shift_amount :: (tl: *Xl_Type_Legalizer, amt: SDValue) -> SDValue {
+    if xl_tl_type_action(tl, sd_vt(tl.dag, amt)) == TA_PROMOTE_INTEGER return xl_zext_promoted(tl, amt);
+    return amt;
+}
+
+// ---------------------------------------------------------------- PromoteIntegerOperand
+
+xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    res: SDValue;
+    ops := sd_node_ops(dag, n);
+    if opc == {
+        case ISD.BRCOND;
+            // PromoteIntOp_BRCOND
+            new_ops := SDValue.[ops[0], xl_promote_target_boolean(tl, ops[1], .Other), ops[2]];
+            nn := sd_update_node_operands(dag, n, new_ops);
+            tl.changed = true;
+            if nn != n xl_replace_value(tl, .{n, 0}, .{nn, 0});   // CSE'd into an existing node
+            return;
+        case ISD.STORE;
+            // PromoteIntOp_STORE: truncating store of the promoted value
+            assert(op_no == 1);
+            val := xl_get_promoted(tl, ops[1]);
+            st := sd_get_trunc_store(dag, ops[0], val, ops[2], dag.n_mem_vt[n], dag.n_mmo[n]);
+            xl_replace_value(tl, .{n, 0}, st);
+            return;
+        case ISD.ZERO_EXTEND;
+            p := xl_get_promoted(tl, ops[0]);
+            p = sd_get_any_ext_or_trunc(dag, p, sd_node_vt(dag, n, 0));
+            res = xl_get_zero_extend_in_reg(dag, p, sd_vt(dag, ops[0]));
+        case ISD.SIGN_EXTEND;
+            p := xl_get_promoted(tl, ops[0]);
+            p = sd_get_any_ext_or_trunc(dag, p, sd_node_vt(dag, n, 0));
+            res = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, sd_node_vt(dag, n, 0), p, sd_get_value_type(dag, sd_vt(dag, ops[0])));
+        case ISD.ANY_EXTEND;
+            res = sd_get_any_ext_or_trunc(dag, xl_get_promoted(tl, ops[0]), sd_node_vt(dag, n, 0));
+        case ISD.TRUNCATE;
+            res = sd_get_node(dag, ISD.TRUNCATE, sd_node_vt(dag, n, 0), xl_get_promoted(tl, ops[0]));
+        case ISD.SELECT;
+            // PromoteIntOp_SELECT: the i1 condition becomes a promoted target boolean
+            assert(op_no == 0);
+            cond := xl_promote_target_boolean(tl, ops[0], sd_vt(dag, ops[1]));
+            res = sd_get_node(dag, ISD.SELECT, sd_node_vt(dag, n, 0), cond, ops[1], ops[2]);
+        case ISD.SETCC;
+            // PromoteIntOp_SETCC: PromoteSetCCOperands (signed predicates sign-extend, the rest zero-extend)
+            cc := sd_cond_code(dag, ops[2]);
+            a, b: SDValue;
+            if sd_cc_is_signed(cc) { a = xl_sext_promoted(tl, ops[0]); b = xl_sext_promoted(tl, ops[1]); }
+            else { a = xl_zext_promoted(tl, ops[0]); b = xl_zext_promoted(tl, ops[1]); }
+            res = sd_get_node_flags(dag, ISD.SETCC, sd_node_vt(dag, n, 0), .[a, b, ops[2]], dag.n_flags[n]);
+        case ISD.SHL; #through;
+        case ISD.SRA; #through;
+        case ISD.SRL;
+            assert(op_no == 1);
+            res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), ops[0], xl_zext_promoted(tl, ops[1]));
+        case ISD.CopyToReg;
+            xl_fatal("unsupported: CopyToReg of an illegal type");
+        case ISD.SINT_TO_FP;
+            res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), xl_sext_promoted(tl, ops[0]));
+        case ISD.UINT_TO_FP;
+            res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), xl_zext_promoted(tl, ops[0]));
+        case;
+            xl_fatal(tprint("unsupported: promoting operand % of %", op_no, isd_node_name(opc)));
+    }
+    xl_replace_value(tl, .{n, 0}, res);
+}
+
+// ---------------------------------------------------------------- ExpandIntegerResult / ExpandIntegerOperand
+
+xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, r);
+    nvt := xl_tl_nvt(tl, vt);
+    nbits := mvt_size_in_bits(nvt);
+    lo, hi: SDValue;
+    if opc == {
+        case ISD.Constant;
+            // ExpandIntRes_Constant
+            if nbits != 64 xl_fatal("unsupported: expanding a constant wider than 128 bits");
+            is_target := opc == ISD.TargetConstant;
+            lo = sd_get_constant(dag, dag.n_aux[n], nvt, is_target, sd_is_opaque(dag, n));
+            hi = sd_get_constant(dag, dag.n_aux2[n], nvt, is_target, sd_is_opaque(dag, n));
+        case ISD.UNDEF;
+            lo = sd_get_undef(dag, nvt); hi = lo;
+        case ISD.AND; #through;
+        case ISD.OR; #through;
+        case ISD.XOR;
+            // ExpandIntRes_Logical
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
+            rl, rh := xl_get_expanded(tl, sd_op(dag, n, 1));
+            lo = sd_get_node(dag, opc, nvt, ll, rl);
+            hi = sd_get_node(dag, opc, nvt, lh, rh);
+        case ISD.ADD; #through;
+        case ISD.SUB;
+            // ExpandIntRes_ADDSUB: UADDO/USUBO + UADDO_CARRY/USUBO_CARRY (legal or custom on x86)
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
+            rl, rh := xl_get_expanded(tl, sd_op(dag, n, 1));
+            vts := sd_get_vt_list(dag, nvt, xl_setcc_result_type(tl.st, nvt));
+            if opc == ISD.ADD {
+                lo = sd_get_node_vts(dag, ISD.UADDO, vts, .[ll, rl]);
+                hi = sd_get_node_vts(dag, ISD.UADDO_CARRY, vts, .[lh, rh, .{lo.node, 1}]);
+            } else {
+                lo = sd_get_node_vts(dag, ISD.USUBO, vts, .[ll, rl]);
+                hi = sd_get_node_vts(dag, ISD.USUBO_CARRY, vts, .[lh, rh, .{lo.node, 1}]);
+            }
+            hi.res = 0;
+        case ISD.ZERO_EXTEND; #through;
+        case ISD.ANY_EXTEND; #through;
+        case ISD.SIGN_EXTEND;
+            // ExpandIntRes_{ZERO,ANY,SIGN}_EXTEND (operand narrower than the half type)
+            in_op := sd_op(dag, n, 0);
+            if mvt_size_in_bits(sd_vt(dag, in_op)) > nbits xl_fatal("unsupported: extend from a type wider than the half");
+            lo = sd_get_node(dag, opc, nvt, in_op);
+            if lo.node == in_op.node && sd_vt(dag, in_op) == nvt lo = in_op;
+            if opc == ISD.ZERO_EXTEND hi = sd_get_constant(dag, 0, nvt);
+            else if opc == ISD.ANY_EXTEND hi = sd_get_undef(dag, nvt);
+            else hi = sd_get_node(dag, ISD.SRA, nvt, lo, sd_get_constant(dag, nbits - 1, xl_shift_amount_ty(nvt)));
+        case ISD.TRUNCATE;
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
+            xl_fatal("unsupported: truncate to an expanded type");
+        case ISD.LOAD;
+            // ExpandIntRes_LOAD (non-extending, unindexed)
+            if sd_load_ext_type(dag, n) != ISD.NON_EXTLOAD xl_fatal("unsupported: expanding an extending load");
+            chain := sd_op(dag, n, 0); ptr := sd_op(dag, n, 1);
+            m := dag.mmos[dag.n_mmo[n]];
+            mlo := m; mlo.size = nbits / 8;
+            lo = sd_get_load(dag, nvt, chain, ptr, sd_new_mmo(dag, mlo));
+            ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, nbits / 8, sd_vt(dag, ptr)));
+            mhi := m; mhi.size = nbits / 8; mhi.offset += nbits / 8;
+            if mhi.align > nbits / 8 mhi.align = nbits / 8;
+            hi = sd_get_load(dag, nvt, chain, ptr_hi, sd_new_mmo(dag, mhi));
+            ch := sd_get_token_factor(dag, .[SDValue.{lo.node, 1}, SDValue.{hi.node, 1}]);
+            xl_replace_value(tl, .{n, 1}, ch);
+        case ISD.BUILD_PAIR;
+            lo = sd_op(dag, n, 0); hi = sd_op(dag, n, 1);
+        case ISD.SELECT;
+            // ExpandIntRes_SELECT
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 1));
+            rl, rh := xl_get_expanded(tl, sd_op(dag, n, 2));
+            c := sd_op(dag, n, 0);
+            lo = sd_get_node(dag, ISD.SELECT, nvt, c, ll, rl);
+            hi = sd_get_node(dag, ISD.SELECT, nvt, c, lh, rh);
+        case ISD.MUL;
+            // ExpandIntRes_MUL with a legal UMUL_LOHI on the half type:
+            // lo:hi = umul_lohi(ll, rl); hi += ll*rh + lh*rl
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
+            rl, rh := xl_get_expanded(tl, sd_op(dag, n, 1));
+            if !xl_is_operation_legal_or_custom(tl.st, ISD.UMUL_LOHI, nvt) xl_fatal("unsupported: i128 multiply without UMUL_LOHI");
+            m := sd_get_node_vts(dag, ISD.UMUL_LOHI, sd_get_vt_list(dag, nvt, nvt), .[ll, rl]);
+            lo = .{m.node, 0};
+            hi = .{m.node, 1};
+            hi = sd_get_node(dag, ISD.ADD, nvt, hi, sd_get_node(dag, ISD.MUL, nvt, ll, rh));
+            hi = sd_get_node(dag, ISD.ADD, nvt, hi, sd_get_node(dag, ISD.MUL, nvt, lh, rl));
+        case ISD.SHL; #through;
+        case ISD.SRL; #through;
+        case ISD.SRA;
+            lo, hi = xl_expand_shift(tl, n, nvt);
+        case ISD.SIGN_EXTEND_INREG;
+            // ExpandIntRes_SIGN_EXTEND_INREG (inner type no wider than the half)
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
+            evt := cast(MVT) dag.n_aux[sd_op(dag, n, 1).node];
+            if mvt_size_in_bits(evt) > nbits xl_fatal("unsupported: sign_extend_inreg wider than the half type");
+            lo = ll;
+            if evt != nvt lo = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, nvt, ll, sd_op(dag, n, 1));
+            hi = sd_get_node(dag, ISD.SRA, nvt, lo, sd_get_constant(dag, nbits - 1, xl_shift_amount_ty(nvt)));
+        case;
+            xl_fatal(tprint("unsupported: expanding the result of % (%)", isd_node_name(opc), mvt_name(vt)));
+    }
+    xl_set_expanded(tl, .{n, r}, lo, hi);
+}
+
+xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    ops := sd_node_ops(dag, n);
+    res: SDValue;
+    if opc == {
+        case ISD.STORE;
+            // ExpandIntOp_STORE (non-truncating)
+            if sd_is_trunc_store(dag, n) xl_fatal("unsupported: expanding a truncating store");
+            lo, hi := xl_get_expanded(tl, ops[1]);
+            nvt := sd_vt(dag, lo);
+            nbytes := mvt_size_in_bits(nvt) / 8;
+            ptr := ops[2];
+            m := dag.mmos[dag.n_mmo[n]];
+            mlo := m; mlo.size = nbytes;
+            s0 := sd_get_store(dag, ops[0], lo, ptr, sd_new_mmo(dag, mlo));
+            ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, nbytes, sd_vt(dag, ptr)));
+            mhi := m; mhi.size = nbytes; mhi.offset += nbytes;
+            if mhi.align > nbytes mhi.align = nbytes;
+            s1 := sd_get_store(dag, ops[0], hi, ptr_hi, sd_new_mmo(dag, mhi));
+            res = sd_get_token_factor(dag, .[s0, s1]);
+        case ISD.TRUNCATE;
+            // ExpandIntOp_TRUNCATE
+            lo, hi := xl_get_expanded(tl, ops[0]);
+            res = sd_get_any_ext_or_trunc(dag, lo, sd_node_vt(dag, n, 0));
+        case ISD.EXTRACT_ELEMENT;
+            // ExpandIntOp_EXTRACT_ELEMENT
+            lo, hi := xl_get_expanded(tl, ops[0]);
+            res = ifx sd_const_zext(dag, ops[1].node) != 0 then hi else lo;
+        case ISD.SETCC;
+            // ExpandIntOp_SETCC via IntegerExpandSetCCOperands (the select form; no SETCCCARRY)
+            res = xl_expand_setcc(tl, ops[0], ops[1], sd_cond_code(dag, ops[2]), sd_node_vt(dag, n, 0));
+        case ISD.SHL; #through;
+        case ISD.SRA; #through;
+        case ISD.SRL;
+            // an expanded shift amount: only its low half matters
+            lo, hi := xl_get_expanded(tl, ops[1]);
+            res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), ops[0], sd_get_zext_or_trunc(dag, lo, xl_shift_amount_ty(sd_node_vt(dag, n, 0))));
+        case ISD.CopyToReg;
+            xl_fatal("unsupported: CopyToReg of an expanded type");
+        case;
+            xl_fatal(tprint("unsupported: expanding operand % of %", op_no, isd_node_name(opc)));
+    }
+    xl_replace_value(tl, .{n, 0}, res);
+}
+
+// X86TargetLowering::getScalarShiftAmountTy: i8
+xl_shift_amount_ty :: (vt: MVT) -> MVT { return .i8; }
+
+// IntegerExpandSetCCOperands, as a value: eq/ne via xor/or, otherwise select(hi == hi', lo cmp_u lo', hi cmp hi')
+xl_expand_setcc :: (tl: *Xl_Type_Legalizer, a: SDValue, b: SDValue, cc: u32, res_vt: MVT) -> SDValue {
+    dag := tl.dag;
+    al, ah := xl_get_expanded(tl, a);
+    bl, bh := xl_get_expanded(tl, b);
+    nvt := sd_vt(dag, al);
+    if cc == ISD.SETEQ || cc == ISD.SETNE {
+        x := sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.XOR, nvt, al, bl), sd_get_node(dag, ISD.XOR, nvt, ah, bh));
+        return sd_get_setcc(dag, res_vt, x, sd_get_constant(dag, 0, nvt), cc);
+    }
+    ucc := cc;
+    if cc == {
+        case ISD.SETLT; ucc = ISD.SETULT; case ISD.SETGT; ucc = ISD.SETUGT;
+        case ISD.SETLE; ucc = ISD.SETULE; case ISD.SETGE; ucc = ISD.SETUGE;
+    }
+    lo_cmp := sd_get_setcc(dag, res_vt, al, bl, ucc);
+    hi_cmp := sd_get_setcc(dag, res_vt, ah, bh, cc);
+    hi_eq := sd_get_setcc(dag, res_vt, ah, bh, ISD.SETEQ);
+    return sd_get_node(dag, ISD.SELECT, res_vt, hi_eq, lo_cmp, hi_cmp);
+}
+
+// ExpandIntRes_Shift: ExpandShiftByConstant for constant amounts, else the expandShiftParts shape written without
+// FSHL/FSHR (the funnel shift as (x << s) | ((y >> 1) >> (s ^ (n-1)))).
+xl_expand_shift :: (tl: *Xl_Type_Legalizer, n: u32, nvt: MVT) -> SDValue, SDValue {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    in_l, in_h := xl_get_expanded(tl, sd_op(dag, n, 0));
+    amt := sd_op(dag, n, 1);
+    if xl_tl_type_action(tl, sd_vt(dag, amt)) == TA_EXPAND_INTEGER { lo_a, hi_a := xl_get_expanded(tl, amt); amt = lo_a; }
+    else if xl_tl_type_action(tl, sd_vt(dag, amt)) == TA_PROMOTE_INTEGER amt = xl_zext_promoted(tl, amt);
+    sat := xl_shift_amount_ty(nvt);
+    nbits := mvt_size_in_bits(nvt);
+    k :: (dag: *Sel_Dag, v: u64, vt: MVT) -> SDValue { return sd_get_constant(dag, v, vt); }
+    zero := k(dag, 0, nvt);
+    if sd_vopc(dag, amt) == ISD.Constant {
+        a := sd_const_zext(dag, amt.node);
+        vbits := cast(u64) nbits * 2;
+        if opc == ISD.SHL {
+            if a >= vbits return zero, zero;
+            if a > nbits return zero, sd_get_node(dag, ISD.SHL, nvt, in_l, k(dag, a - nbits, sat));
+            if a == nbits return zero, in_l;
+            if a == 0 return in_l, in_h;
+            return sd_get_node(dag, ISD.SHL, nvt, in_l, k(dag, a, sat)),
+                   sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.SHL, nvt, in_h, k(dag, a, sat)), sd_get_node(dag, ISD.SRL, nvt, in_l, k(dag, nbits - a, sat)));
+        }
+        if opc == ISD.SRL {
+            if a >= vbits return zero, zero;
+            if a > nbits return sd_get_node(dag, ISD.SRL, nvt, in_h, k(dag, a - nbits, sat)), zero;
+            if a == nbits return in_h, zero;
+            if a == 0 return in_l, in_h;
+            return sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.SRL, nvt, in_l, k(dag, a, sat)), sd_get_node(dag, ISD.SHL, nvt, in_h, k(dag, nbits - a, sat))),
+                   sd_get_node(dag, ISD.SRL, nvt, in_h, k(dag, a, sat));
+        }
+        sign := sd_get_node(dag, ISD.SRA, nvt, in_h, k(dag, nbits - 1, sat));
+        if a >= vbits return sign, sign;
+        if a > nbits return sd_get_node(dag, ISD.SRA, nvt, in_h, k(dag, a - nbits, sat)), sign;
+        if a == nbits return in_h, sign;
+        if a == 0 return in_l, in_h;
+        return sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.SRL, nvt, in_l, k(dag, a, sat)), sd_get_node(dag, ISD.SHL, nvt, in_h, k(dag, nbits - a, sat))),
+               sd_get_node(dag, ISD.SRA, nvt, in_h, k(dag, a, sat));
+    }
+    s := sd_get_zext_or_trunc(dag, amt, sat);
+    safe := sd_get_node(dag, ISD.AND, sat, s, k(dag, nbits - 1, sat));
+    inv := sd_get_node(dag, ISD.XOR, sat, safe, k(dag, nbits - 1, sat));
+    one := k(dag, 1, sat);
+    big := sd_get_setcc(dag, .i8, sd_get_node(dag, ISD.AND, sat, s, k(dag, nbits, sat)), k(dag, 0, sat), ISD.SETNE);
+    if opc == ISD.SHL {
+        funnel := sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.SHL, nvt, in_h, safe),
+                              sd_get_node(dag, ISD.SRL, nvt, sd_get_node(dag, ISD.SRL, nvt, in_l, one), inv));
+        lo_sh := sd_get_node(dag, ISD.SHL, nvt, in_l, safe);
+        return sd_get_node(dag, ISD.SELECT, nvt, big, zero, lo_sh), sd_get_node(dag, ISD.SELECT, nvt, big, lo_sh, funnel);
+    }
+    funnel := sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.SRL, nvt, in_l, safe),
+                          sd_get_node(dag, ISD.SHL, nvt, sd_get_node(dag, ISD.SHL, nvt, in_h, one), inv));
+    hi_sh := sd_get_node(dag, opc, nvt, in_h, safe);
+    fill := ifx opc == ISD.SRA then sd_get_node(dag, ISD.SRA, nvt, in_h, k(dag, nbits - 1, sat)) else zero;
+    return sd_get_node(dag, ISD.SELECT, nvt, big, hi_sh, funnel), sd_get_node(dag, ISD.SELECT, nvt, big, fill, hi_sh);
+}

@@ -1,15 +1,23 @@
 // The X86 lowering layer of the backend (DESIGN.md "X86 lowering and legalization"): calling conventions
-// (xl_cc.jai), TargetLowering queries in LLVM numbering (xl_actions.jai, xl_gen_bridge.jai). The DAG lowering and the
-// legalizers (xl_lower*.jai, xl_legalize_*.jai, xl_combine.jai) are loaded once the SelectionDAG is on main.
+// (xl_cc.jai), TargetLowering queries in LLVM numbering (xl_actions.jai, xl_gen_bridge.jai), argument/return/call
+// lowering (xl_lower.jai), LowerOperation (xl_lower_ops.jai), the legalizers (xl_legalize_types.jai,
+// xl_legalize_dag.jai) and the DAGCombiner skeleton (xl_combine.jai).
 #load "xl_gen_bridge.jai";
 #load "xl_cc.jai";
 #load "xl_actions.jai";
+#load "xl_lower.jai";
+#load "xl_lower_ops.jai";
+#load "xl_legalize_types.jai";
+#load "xl_legalize_dag.jai";
+#load "xl_combine.jai";
+#load "xl_check_dag.jai";
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-xl-check):
 //   jai-xl-check cc <types...>   prints CC_X86 locations for formal arguments of the given types
 //                                 (i8s = signext i8, i8z = zeroext i8, ptr, i32, i64, i128, float, double, ...)
 //   jai-xl-check ret <types...>  prints RetCC_X86 locations
 //   jai-xl-check actions         prints a few operation / type actions
+//   jai-xl-check dagtest|dagtest2  hand-built DAGs before / after legalization (xl_check_dag.jai)
 xl_check_main :: (args: [] string) {
     tool_name = "jai-xl-check";
     st: X86_Lowering;
@@ -53,6 +61,9 @@ xl_check_main :: (args: [] string) {
         print("stack size %\n", cc_get_stack_size(*s));
         return;
     }
+    if what == "refs" { xl_compile_refs(); return; }
+    if what == "dagtest" { xl_dag_smoke(); return; }
+    if what == "dagtest2" { xl_dag_smoke2(); return; }
     if what == "actions" {
         OPS :: string.["ADD", "SDIV", "SDIVREM", "SETCC", "BRCOND", "BR_CC", "SELECT", "GlobalAddress", "SHL", "CTPOP", "MUL", "UMUL_LOHI", "MULHU", "SHL_PARTS", "UADDO", "UADDO_CARRY", "ConstantFP", "SIGN_EXTEND_INREG", "MERGE_VALUES"];
         OPC :: u32.[ISD.ADD, ISD.SDIV, ISD.SDIVREM, ISD.SETCC, ISD.BRCOND, ISD.BR_CC, ISD.SELECT, ISD.GlobalAddress, ISD.SHL, ISD.CTPOP, ISD.MUL, ISD.UMUL_LOHI, ISD.MULHU, ISD.SHL_PARTS, ISD.UADDO, ISD.UADDO_CARRY, ISD.ConstantFP, ISD.SIGN_EXTEND_INREG, ISD.MERGE_VALUES];

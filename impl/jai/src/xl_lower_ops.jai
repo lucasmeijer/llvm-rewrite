@@ -1,0 +1,307 @@
+// X86TargetLowering::LowerOperation: the custom lowerings LegalizeDAG asks for.
+// Ports from llvm/lib/Target/X86/X86ISelLowering.cpp: LowerOperation (dispatch), TranslateIntegerX86CC,
+// TranslateX86CC, EmitTest (the CMP-with-0 fallback only), EmitCmp (the X86ISD::SUB form), emitFlagsForSetcc
+// (SETCC-of-SETCC reuse + the generic path), LowerSETCC, LowerConditionalBranch (BRCOND), LowerSELECT (integer and
+// FP CMOV, i8 widened to i32), LowerGlobalAddress / LowerExternalSymbol (xl_lower.jai), GetOppositeBranchCondition.
+//
+// Simplifications (they only change the shape of the selected code, not its behaviour): EmitTest never reuses the
+// flags of an arithmetic op, EmitCmp never narrows i64 compares or turns `0 - x == y` into ADD, no BT formation,
+// no FP SELECT via FSETCC/blend (FP selects use CMOV pseudos).
+
+xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    opc := sd_opc(dag, n);
+    saved := dag.cur_order;
+    dag.cur_order = dag.n_order[n];
+    defer dag.cur_order = saved;
+    if opc == {
+        case ISD.GlobalAddress;  return xl_lower_global_or_external(dag, op, false);
+        case ISD.ExternalSymbol; return xl_lower_global_or_external(dag, op, false);
+        case ISD.SETCC;          return xl_lower_setcc(dag, st, op);
+        case ISD.BRCOND;         return xl_lower_conditional_branch(dag, st, op);
+        case ISD.SELECT;         return xl_lower_select(dag, st, op);
+        case ISD.UADDO; #through;
+        case ISD.USUBO; #through;
+        case ISD.SADDO; #through;
+        case ISD.SSUBO;          return xl_lower_xaluo(dag, st, op);
+        case ISD.UADDO_CARRY; #through;
+        case ISD.USUBO_CARRY; #through;
+        case ISD.SADDO_CARRY; #through;
+        case ISD.SSUBO_CARRY;    return xl_lower_addsubo_carry(dag, st, op);
+    }
+    xl_fatal(tprint("unsupported: custom lowering of % (%)", isd_node_name(opc), mvt_name(sd_node_vt(dag, n, 0))));
+    return SD_NULL;
+}
+
+xl_is_null_constant :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    o := sd_vopc(dag, v);
+    return (o == ISD.Constant || o == ISD.TargetConstant) && sd_const_zext(dag, v.node) == 0 && dag.n_aux2[v.node] == 0;
+}
+xl_is_one_constant :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    o := sd_vopc(dag, v);
+    return (o == ISD.Constant || o == ISD.TargetConstant) && sd_const_zext(dag, v.node) == 1 && dag.n_aux2[v.node] == 0;
+}
+xl_is_all_ones_constant :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    o := sd_vopc(dag, v);
+    if o != ISD.Constant && o != ISD.TargetConstant return false;
+    bits := mvt_size_in_bits(sd_vt(dag, v));
+    mask: u64 = ifx bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << bits) - 1;
+    return (sd_const_zext(dag, v.node) & mask) == mask;
+}
+
+// X86::GetOppositeBranchCondition
+xl_opposite_cc :: (cc: s64) -> s64 {
+    if cc == {
+        case X86.COND_E;  return X86.COND_NE;  case X86.COND_NE; return X86.COND_E;
+        case X86.COND_L;  return X86.COND_GE;  case X86.COND_LE; return X86.COND_G;
+        case X86.COND_G;  return X86.COND_LE;  case X86.COND_GE; return X86.COND_L;
+        case X86.COND_B;  return X86.COND_AE;  case X86.COND_BE; return X86.COND_A;
+        case X86.COND_A;  return X86.COND_BE;  case X86.COND_AE; return X86.COND_B;
+        case X86.COND_S;  return X86.COND_NS;  case X86.COND_NS; return X86.COND_S;
+        case X86.COND_P;  return X86.COND_NP;  case X86.COND_NP; return X86.COND_P;
+        case X86.COND_O;  return X86.COND_NO;  case X86.COND_NO; return X86.COND_O;
+    }
+    xl_fatal("Illegal condition code!");
+    return 0;
+}
+
+// TranslateIntegerX86CC
+xl_translate_integer_x86cc :: (cc: u32) -> s64 {
+    if cc == {
+        case ISD.SETEQ;  return X86.COND_E;  case ISD.SETGT;  return X86.COND_G;
+        case ISD.SETGE;  return X86.COND_GE; case ISD.SETLT;  return X86.COND_L;
+        case ISD.SETLE;  return X86.COND_LE; case ISD.SETNE;  return X86.COND_NE;
+        case ISD.SETULT; return X86.COND_B;  case ISD.SETUGT; return X86.COND_A;
+        case ISD.SETULE; return X86.COND_BE; case ISD.SETUGE; return X86.COND_AE;
+    }
+    xl_fatal("Invalid integer condition!");
+    return 0;
+}
+
+// TranslateX86CC (may rewrite lhs/rhs)
+xl_translate_x86cc :: (dag: *Sel_Dag, cc_in: u32, is_fp: bool, lhs: *SDValue, rhs: *SDValue) -> s64 {
+    cc := cc_in;
+    if !is_fp {
+        if sd_vopc(dag, rhs.*) == ISD.Constant {
+            if cc == ISD.SETGT && xl_is_all_ones_constant(dag, rhs.*) { rhs.* = sd_get_constant(dag, 0, sd_vt(dag, rhs.*)); return X86.COND_NS; }
+            if cc == ISD.SETLT && xl_is_null_constant(dag, rhs.*) return X86.COND_S;
+            if cc == ISD.SETGE && xl_is_null_constant(dag, rhs.*) return X86.COND_NS;
+            if cc == ISD.SETLT && xl_is_one_constant(dag, rhs.*) { rhs.* = sd_get_constant(dag, 0, sd_vt(dag, rhs.*)); return X86.COND_LE; }
+        }
+        return xl_translate_integer_x86cc(cc);
+    }
+    // First determine if it is required or is profitable to flip the operands.
+    is_plain_load :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_vopc(dag, v) == ISD.LOAD && sd_load_ext_type(dag, v.node) == ISD.NON_EXTLOAD && sd_indexed_mode(dag, v.node) == ISD.UNINDEXED; }
+    if is_plain_load(dag, lhs.*) && !is_plain_load(dag, rhs.*) {
+        cc = sd_cc_swapped(cc);
+        t := lhs.*; lhs.* = rhs.*; rhs.* = t;
+    }
+    if cc == ISD.SETOLT || cc == ISD.SETOLE || cc == ISD.SETUGT || cc == ISD.SETUGE {
+        t := lhs.*; lhs.* = rhs.*; rhs.* = t;
+    }
+    if cc == {
+        case ISD.SETUEQ; #through; case ISD.SETEQ; return X86.COND_E;
+        case ISD.SETOLT; #through; case ISD.SETOGT; #through; case ISD.SETGT; return X86.COND_A;
+        case ISD.SETOLE; #through; case ISD.SETOGE; #through; case ISD.SETGE; return X86.COND_AE;
+        case ISD.SETUGT; #through; case ISD.SETULT; #through; case ISD.SETLT; return X86.COND_B;
+        case ISD.SETUGE; #through; case ISD.SETULE; #through; case ISD.SETLE; return X86.COND_BE;
+        case ISD.SETONE; #through; case ISD.SETNE; return X86.COND_NE;
+        case ISD.SETUO; return X86.COND_P;
+        case ISD.SETO;  return X86.COND_NP;
+        case ISD.SETOEQ; #through; case ISD.SETUNE; return X86.COND_INVALID;
+    }
+    xl_fatal("Condcode should be pre-legalized away");
+    return 0;
+}
+
+xl_cc_const :: (dag: *Sel_Dag, cc: s64) -> SDValue { return sd_get_target_constant(dag, cc, .i8); }
+
+// EmitTest: flags for `op` compared with zero (always the CMP form here)
+xl_emit_test :: (dag: *Sel_Dag, op: SDValue, x86cc: s64) -> SDValue {
+    return sd_get_node(dag, X86ISD.CMP, .i32, op, sd_get_constant(dag, 0, sd_vt(dag, op)));
+}
+
+// EmitCmp
+xl_emit_cmp :: (dag: *Sel_Dag, op0: SDValue, op1: SDValue, x86cc: s64) -> SDValue {
+    if xl_is_null_constant(dag, op1) return xl_emit_test(dag, op0, x86cc);
+    cmp_vt := sd_vt(dag, op0);
+    if cmp_vt != .i8 && cmp_vt != .i16 && cmp_vt != .i32 && cmp_vt != .i64 xl_fatal(tprint("unsupported: compare of %", mvt_name(cmp_vt)));
+    // Use SUB instead of CMP to enable CSE between SUB and CMP.
+    vts := sd_get_vt_list(dag, cmp_vt, .i32);
+    sub := sd_get_node_vts(dag, X86ISD.SUB, vts, .[op0, op1]);
+    return .{sub.node, 1};
+}
+
+// emitFlagsForSetcc: returns (EFLAGS, X86CC target constant)
+xl_emit_flags_for_setcc :: (dag: *Sel_Dag, st: *X86_Lowering, op0_in: SDValue, op1_in: SDValue, cc: u32) -> SDValue, SDValue {
+    op0 := op0_in; op1 := op1_in;
+    if cc == ISD.SETEQ || cc == ISD.SETNE {
+        // Try to use the flags of an X86ISD::SETCC being compared with 0 or 1
+        if (xl_is_one_constant(dag, op1) || xl_is_null_constant(dag, op1)) && sd_vopc(dag, op0) == X86ISD.SETCC {
+            invert := (cc == ISD.SETNE) != xl_is_null_constant(dag, op1);
+            x86cc := sd_op(dag, op0.node, 0);
+            if invert x86cc = xl_cc_const(dag, xl_opposite_cc(cast(s64) sd_const_zext(dag, x86cc.node)));
+            return sd_op(dag, op0.node, 1), x86cc;
+        }
+    }
+    code := xl_translate_x86cc(dag, cc, false, *op0, *op1);
+    flags := xl_emit_cmp(dag, op0, op1, code);
+    return flags, xl_cc_const(dag, code);
+}
+
+// LowerSETCC (scalar)
+xl_lower_setcc :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) xl_fatal("unsupported: vector setcc");
+    op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1);
+    cc := sd_cond_code(dag, sd_op(dag, n, 2));
+    if sd_vt(dag, op0) == .f128 xl_fatal("unsupported: fp128 compare (softenSetCCOperands)");
+    if mvt_is_integer(sd_vt(dag, op0)) {
+        if sd_vopc(dag, op1) == ISD.Constant && !xl_is_null_constant(dag, op1) {
+            // X > C -> X >= C+1 when the new immediate is no larger
+            bits := mvt_size_in_bits(sd_vt(dag, op1));
+            v := sd_const_sext(dag, op1.node);
+            uv := sd_const_zext(dag, op1.node);
+            max_signed: s64 = ifx bits >= 64 then 0x7FFF_FFFF_FFFF_FFFF else ((cast(s64) 1) << (bits - 1)) - 1;
+            max_u: u64 = ifx bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << bits) - 1;
+            if (cc == ISD.SETGT && v != max_signed) || (cc == ISD.SETUGT && uv != max_u) {
+                // Op1ValPlusOne as an APInt of `bits`, read signed
+                plus := cast,no_check(s64) (uv + 1);
+                if bits < 64 { sh := 64 - bits; plus = (plus << sh) >> sh; }
+                fits8 :: (x: s64) -> bool { return x >= -128 && x <= 127; }
+                if plus >= -0x8000_0000 && plus <= 0x7FFF_FFFF && (!fits8(v) || fits8(plus)) {
+                    op1 = sd_get_constant(dag, uv + 1, sd_vt(dag, op0));
+                    cc = ifx cc == ISD.SETGT then cast(u32) ISD.SETGE else cast(u32) ISD.SETUGE;
+                }
+            }
+        }
+        flags, x86cc := xl_emit_flags_for_setcc(dag, st, op0, op1, cc);
+        return sd_get_node(dag, X86ISD.SETCC, .i8, x86cc, flags);
+    }
+    code := xl_translate_x86cc(dag, cc, true, *op0, *op1);
+    if code == X86.COND_INVALID return SD_NULL;   // SETOEQ / SETUNE: expanded by LegalizeDAG
+    flags := sd_get_node(dag, X86ISD.FCMP, .i32, op0, op1);
+    return sd_get_node(dag, X86ISD.SETCC, .i8, xl_cc_const(dag, code), flags);
+}
+
+// LowerConditionalBranch (BRCOND)
+xl_lower_conditional_branch :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    chain := sd_op(dag, n, 0);
+    cond := sd_op(dag, n, 1);
+    dest := sd_op(dag, n, 2);
+    lowered :: (dag: *Sel_Dag, chain: SDValue, dest: SDValue, cc: SDValue, flags: SDValue, nflags: u32) -> SDValue {
+        return sd_get_node_flags(dag, X86ISD.BRCOND, .Other, .[chain, dest, cc, flags], nflags);
+    }
+    nflags := dag.n_flags[n];
+    if sd_vopc(dag, cond) == ISD.SETCC && sd_vt(dag, sd_op(dag, cond.node, 0)) != .f128 {
+        lhs := sd_op(dag, cond.node, 0); rhs := sd_op(dag, cond.node, 1);
+        cc := sd_cond_code(dag, sd_op(dag, cond.node, 2));
+        if mvt_is_integer(sd_vt(dag, lhs)) {
+            flags, ccv := xl_emit_flags_for_setcc(dag, st, lhs, rhs, cc);
+            return lowered(dag, chain, dest, ccv, flags, nflags);
+        }
+        if cc == ISD.SETOEQ {
+            // jne false; jp false; (needs the BR user to be retargeted)
+            users := sd_users(dag, n);
+            if users.count == 1 && sd_opc(dag, users[0]) == ISD.BR {
+                user := users[0];
+                false_bb := sd_op(dag, user, 1);
+                sd_update_node_operands(dag, user, .[sd_op(dag, user, 0), dest]);
+                cmp := sd_get_node(dag, X86ISD.FCMP, .i32, lhs, rhs);
+                c1 := lowered(dag, chain, false_bb, xl_cc_const(dag, X86.COND_NE), cmp, nflags);
+                return lowered(dag, c1, false_bb, xl_cc_const(dag, X86.COND_P), cmp, nflags);
+            }
+        } else if cc == ISD.SETUNE {
+            cmp := sd_get_node(dag, X86ISD.FCMP, .i32, lhs, rhs);
+            c1 := lowered(dag, chain, dest, xl_cc_const(dag, X86.COND_NE), cmp, nflags);
+            return lowered(dag, c1, dest, xl_cc_const(dag, X86.COND_P), cmp, nflags);
+        } else {
+            code := xl_translate_x86cc(dag, cc, true, *lhs, *rhs);
+            cmp := sd_get_node(dag, X86ISD.FCMP, .i32, lhs, rhs);
+            return lowered(dag, chain, dest, xl_cc_const(dag, code), cmp, nflags);
+        }
+    }
+    // Look past the truncate if the high bits are known zero (isTruncWithZeroHighBitsInput): not modelled.
+    cond_vt := sd_vt(dag, cond);
+    if !(sd_vopc(dag, cond) == ISD.AND && xl_is_one_constant(dag, sd_op(dag, cond.node, 1)))
+        cond = sd_get_node(dag, ISD.AND, cond_vt, cond, sd_get_constant(dag, 1, cond_vt));
+    flags, ccv := xl_emit_flags_for_setcc(dag, st, cond, sd_get_constant(dag, 0, cond_vt), ISD.SETNE);
+    return lowered(dag, chain, dest, ccv, flags, nflags);
+}
+
+// LowerSELECT (scalar integer / FP via CMOV)
+xl_lower_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    cond := sd_op(dag, n, 0);
+    op1 := sd_op(dag, n, 1);
+    op2 := sd_op(dag, n, 2);
+    vt := sd_vt(dag, op1);
+    if mvt_is_vector(vt) xl_fatal("unsupported: vector select");
+    cc, flags: SDValue;
+    if sd_vopc(dag, cond) == ISD.SETCC {
+        // lower the setcc first, then reuse its flags
+        lowered := xl_lower_setcc(dag, st, cond);
+        if !sd_is_null(lowered) cond = lowered;
+    }
+    if sd_vopc(dag, cond) == X86ISD.SETCC {
+        cc = sd_op(dag, cond.node, 0);
+        flags = sd_op(dag, cond.node, 1);
+    } else {
+        // test the low bit of the condition
+        cvt := sd_vt(dag, cond);
+        c := cond;
+        if !(sd_vopc(dag, c) == ISD.AND && xl_is_one_constant(dag, sd_op(dag, c.node, 1)))
+            c = sd_get_node(dag, ISD.AND, cvt, c, sd_get_constant(dag, 1, cvt));
+        flags = xl_emit_test(dag, c, X86.COND_NE);
+        cc = xl_cc_const(dag, X86.COND_NE);
+    }
+    // X86 doesn't have an i8 cmov: widen to i32 and truncate
+    if vt == .i8 {
+        a := sd_get_node(dag, ISD.ANY_EXTEND, .i32, op1);
+        b := sd_get_node(dag, ISD.ANY_EXTEND, .i32, op2);
+        cmov := sd_get_node(dag, X86ISD.CMOV, .i32, b, a, cc, flags);
+        return sd_get_node(dag, ISD.TRUNCATE, .i8, cmov);
+    }
+    return sd_get_node(dag, X86ISD.CMOV, vt, op2, op1, cc, flags);
+}
+
+// getSETCC
+xl_get_setcc :: (dag: *Sel_Dag, cc: s64, flags: SDValue) -> SDValue {
+    return sd_get_node(dag, X86ISD.SETCC, .i8, xl_cc_const(dag, cc), flags);
+}
+
+// LowerXALUO via getX86XALUOOp ([SU]ADDO / [SU]SUBO; the MUL forms are not done yet)
+xl_lower_xaluo :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, 0);
+    x86_opc: u32; cc: s64;
+    if opc == {
+        case ISD.SADDO; x86_opc = X86ISD.ADD; cc = X86.COND_O;
+        case ISD.UADDO; x86_opc = X86ISD.ADD; cc = X86.COND_B;   // (isOneConstant(RHS): INC / COND_E is an optimization)
+        case ISD.SSUBO; x86_opc = X86ISD.SUB; cc = X86.COND_O;
+        case ISD.USUBO; x86_opc = X86ISD.SUB; cc = X86.COND_B;
+    }
+    v := sd_get_node_vts(dag, x86_opc, sd_get_vt_list(dag, vt, .i32), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
+    setcc := xl_get_setcc(dag, cc, .{v.node, 1});
+    return sd_get_node_vts(dag, ISD.MERGE_VALUES, dag.n_vts[n], .[SDValue.{v.node, 0}, setcc]);
+}
+
+// LowerADDSUBO_CARRY
+xl_lower_addsubo_carry :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, 0);
+    carry := sd_op(dag, n, 2);
+    carry_vt := sd_vt(dag, carry);
+    // Set the carry flag: carry + all-ones overflows iff carry != 0
+    c := sd_get_node_vts(dag, X86ISD.ADD, sd_get_vt_list(dag, carry_vt, .i32), .[carry, sd_get_all_ones_constant(dag, carry_vt)]);
+    is_add := opc == ISD.UADDO_CARRY || opc == ISD.SADDO_CARRY;
+    sum := sd_get_node_vts(dag, ifx is_add then cast(u32) X86ISD.ADC else cast(u32) X86ISD.SBB, sd_get_vt_list(dag, vt, .i32),
+                           .[sd_op(dag, n, 0), sd_op(dag, n, 1), SDValue.{c.node, 1}]);
+    is_signed := opc == ISD.SADDO_CARRY || opc == ISD.SSUBO_CARRY;
+    setcc := xl_get_setcc(dag, ifx is_signed then X86.COND_O else X86.COND_B, .{sum.node, 1});
+    return sd_get_node_vts(dag, ISD.MERGE_VALUES, dag.n_vts[n], .[SDValue.{sum.node, 0}, setcc]);
+}

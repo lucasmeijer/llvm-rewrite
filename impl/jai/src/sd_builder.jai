@@ -822,7 +822,7 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
 
 // SD_USE_XL: the real LowerArguments / LowerReturn path through jai_cg_lower's X86 lowering (xl_lower.jai).
 // Flip to true once xl_lower.jai is on main; until then the marked stubs below are used.
-SD_USE_XL :: false;
+SD_USE_XL :: true;
 
 #if SD_USE_XL {
 // TargetLowering::getABIAlignmentForCallingConv = DataLayout::getABITypeAlign
