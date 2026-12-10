@@ -9,6 +9,8 @@
 #load "cgt_x86_instr_api.jai";
 #load "cgt_x86_isel.jai";
 #load "cgt_x86_isel_api.jai";
+#load "cgt_x86_asm.jai";
+#load "cgt_x86_asm_printer.jai";
 // cgt_x86_cc.jai (the CCAssignFns) is loaded by xl_cc.jai, which defines the CCState API it uses.
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-cgt-dump): prints the generated tables.
@@ -32,6 +34,43 @@ cgt_dump_main :: (args: [] string) {
         c: X86_Pattern_Pred_Ctx;
         c.st = st;
         for 0..X86_NUM_PATTERN_PREDICATES - 1 if x86_check_pattern_predicate(*c, cast(u32) it) print("pp % true\n", it);
+      case "asm";
+        // jai-cgt-dump asm: prints a few hand-built MCInsts with x86_att_print_inst
+        R :: (r: u32) -> Mc_Operand { o: Mc_Operand; o.kind = .REG; o.reg = r; return o; }
+        I :: (v: s64) -> Mc_Operand { o: Mc_Operand; o.kind = .IMM; o.imm = v; return o; }
+        E :: (s: string) -> Mc_Operand { o: Mc_Operand; o.kind = .EXPR; o.expr = s; return o; }
+        show :: (opc: u32, ops: ..Mc_Operand) {
+            mi: Mc_Inst;
+            mi.opcode = opc;
+            for ops array_add(*mi.ops, it);
+            sb: String_Builder;
+            cm: String_Builder;
+            x86_att_print_inst(*sb, *mi, comments = *cm);
+            c := builder_to_string(*cm);
+            print("%", builder_to_string(*sb));
+            if c.count print("  # %", c); else print("\n");
+        }
+        show(X86.MOV32rr, R(X86.EAX), R(X86.EDI));
+        show(X86.ADD32rr, R(X86.EAX), R(X86.EAX), R(X86.ESI));
+        show(X86.MOV32rm, R(X86.EAX), R(X86.RBP), I(1), R(0), I(-4), R(0));
+        show(X86.MOV64mr, R(X86.RSP), I(4), R(X86.RCX), I(16), R(0), R(X86.RAX));
+        show(X86.MOV32mi, R(X86.RBP), I(1), R(0), I(-8), R(0), I(1000));
+        show(X86.LEA64r, R(X86.RAX), R(X86.RIP), I(1), R(0), E(".L.str"), R(0));
+        show(X86.CALL64pcrel32, E("printf@PLT"));
+        show(X86.JCC_1, E(".LBB0_2"), I(X86.COND_NE));
+        show(X86.SETCCr, R(X86.AL), I(X86.COND_L));
+        show(X86.CMOV32rr, R(X86.EAX), R(X86.EAX), R(X86.ECX), I(X86.COND_G));
+        show(X86.RET64);
+        show(X86.PUSH64r, R(X86.RBP));
+        show(X86.SUB64ri32, R(X86.RSP), R(X86.RSP), I(16));
+        show(X86.MOVSDrm, R(X86.XMM0), R(X86.RIP), I(1), R(0), E(".LCPI0_0"), R(0));
+        show(X86.CVTSI2SDrr, R(X86.XMM0), R(X86.EAX));
+        show(X86.MOVZX32rr8, R(X86.EAX), R(X86.AL));
+        show(X86.SHL32rCL, R(X86.EAX), R(X86.EAX));
+        show(X86.IDIV32r, R(X86.ECX));
+        show(X86.CDQ);
+        show(X86.JMP_1, E(".LBB0_3"));
+        show(X86.MOV64ri, R(X86.RAX), I(0x123456789));
       case "regs";
         for r: 1..X86.NUM_TARGET_REGS - 1 {
             rr := cast(u32) r;

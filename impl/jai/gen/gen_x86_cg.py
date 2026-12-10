@@ -547,5 +547,7 @@ if __name__ == '__main__':
     sys.path.insert(0, HERE)
     import gen_x86_cg_cc
     gen_x86_cg_cc.gen_cc()
+    import gen_x86_cg_asm
+    gen_x86_cg_asm.gen_asm()
     import gen_x86_cg_isel
     print('x86pp hooks:', gen_x86_cg_isel.gen_isel())
