@@ -18,7 +18,8 @@ Sd_Fli :: struct {
     preferred_extend: Table(Value_Id, u32);  // PreferredExtendType (only at -O1+)
     can_lower_return := true;
     // PHINodesToUpdate: (PHI, register index within the PHI's registers) gets `reg` as the input from the current MBB
-    phi_nodes_to_update: [..] struct { phi: Value_Id; part: u32; reg: u32; };
+    // (mi = the PHI MachineInstr when the MachineFunction layer is in use, NONE with the stubs)
+    phi_nodes_to_update: [..] struct { phi: Value_Id; part: u32; reg: u32; mi: u32 = NONE; };
     mbb: u32;                                // the current MBB
 
     // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
@@ -54,6 +55,12 @@ fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_I
 }
 // MF.CreateMachineBasicBlock(&BB) + MF->push_back(MBB)
 fli_create_mbb :: (fli: *Sd_Fli, b: Value_Id) -> u32 { m := mbb_create(b); mf_push_block(m); return m; }
+fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {
+    phi := mi_build(m, MI_NONE, X86.PHI);
+    mi_add_reg(phi, reg, MO_DEF);
+}
+fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return mbb(m).first; }
+fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { if i == MI_NONE return MI_NONE; return mi(i).next; }
 // SelectionDAGBuilder::NextBlock: the next MBB in layout order (SD_NULL_NODE = none)
 fli_next_block :: (fli: *Sd_Fli, m: u32) -> u32 { n := mbb(m).next; if n == MI_NONE return SD_NULL_NODE; return n; }
 } else {
@@ -67,6 +74,9 @@ fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_I
     array_add(*fli.frame_objects, .{ size, align, alloca });
     return cast(s32) (fli.frame_objects.count - 1);
 }
+fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {}
+fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return NONE; }
+fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { return NONE; }
 // STUB MBBs: numbered in function order
 fli_create_mbb :: (fli: *Sd_Fli, b: Value_Id) -> u32 { return cast(u32) fli.mbb_blocks.count; }
 fli_next_block :: (fli: *Sd_Fli, m: u32) -> u32 { if m + 1 >= fli.mbb_blocks.count return SD_NULL_NODE; return m + 1; }
@@ -197,8 +207,22 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
         n := fli_create_mbb(fli, b);
         array_add(*fli.mbb_blocks, b);
         table_set(*fli.mbb_of, b, n);
-        // the PHI MachineInstrs (BuildMI(MBB, DL, TII->get(TargetOpcode::PHI), PHIReg + i)) are created by the
-        // MachineFunction layer from ValueMap; their operands come from phi_nodes_to_update after each block
+        // BuildMI(MBB, DL, TII->get(TargetOpcode::PHI), PHIReg + i) for every register of every used PHI
+        for i: block_insts(b) {
+            if inst_op(i) != .PHI break;
+            if !has_uses(i) continue;
+            vts: [..] MVT; vts.allocator = temp;
+            sd_compute_value_vts(vtype(i), *vts);
+            if vts.count == 0 continue;
+            found, reg := table_find(*fli.value_map, i);
+            assert(found, "PHI node does not have an assigned virtual register!");
+            for vt: vts {
+                for 1..sd_num_registers(vt) {
+                    fli_build_phi(fli, n, reg);
+                    reg += 1;
+                }
+            }
+        }
     }
 }
 

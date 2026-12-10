@@ -545,6 +545,7 @@ sdb_handle_phi_nodes_in_successor_blocks :: (b: *Sd_Builder, bb: Value_Id) {
         for handled if it == succ { dup = true; break; }
         if dup continue;
         array_add(*handled, succ);
+        mbbi := fli_first_instr(b.fli, fli_get_mbb(b.fli, succ));
         for pn: block_insts(succ) {
             if inst_op(pn) != .PHI break;
             if !has_uses(pn) continue;
@@ -574,7 +575,8 @@ sdb_handle_phi_nodes_in_successor_blocks :: (b: *Sd_Builder, bb: Value_Id) {
             part: u32 = 0;
             for vt: vts {
                 for 1..sd_num_registers(vt) {
-                    array_add(*b.fli.phi_nodes_to_update, .{ pn, part, reg });
+                    array_add(*b.fli.phi_nodes_to_update, .{ pn, part, reg, mbbi });
+                    mbbi = fli_next_instr(b.fli, mbbi);
                     part += 1; reg += 1;
                 }
             }
