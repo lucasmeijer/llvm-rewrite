@@ -92,3 +92,20 @@ mi_target_flag_name :: (tf: u32) -> string {
     }
     return "";
 }
+
+// X86-64 DWARF register numbers -> X86 registers (X86RegisterInfo.td DwarfRegNum, flavour 0 = x86-64);
+// 0 = unknown
+mi_target_dwarf_to_reg :: (dwarf: u32) -> Mreg {
+    gprs :: u32.[X86.RAX, X86.RDX, X86.RCX, X86.RBX, X86.RSI, X86.RDI, X86.RBP, X86.RSP,
+                 X86.R8, X86.R9, X86.R10, X86.R11, X86.R12, X86.R13, X86.R14, X86.R15, X86.RIP];
+    if dwarf < 17 return gprs[dwarf];
+    if dwarf >= 17 && dwarf <= 32 return X86.XMM0 + (dwarf - 17);
+    if dwarf >= 33 && dwarf <= 40 return X86.ST0 + (dwarf - 33);
+    if dwarf >= 41 && dwarf <= 48 return X86.MM0 + (dwarf - 41);
+    if dwarf == 49 return X86.EFLAGS;
+    return 0;
+}
+mi_target_reg_to_dwarf :: (reg: Mreg) -> s64 {
+    for d: 0..49 if mi_target_dwarf_to_reg(cast(u32) d) == reg return d;
+    return -1;
+}

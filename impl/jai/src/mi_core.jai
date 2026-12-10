@@ -940,7 +940,7 @@ mfi_create_fixed_object :: (size: s64, sp_offset: s64, is_immutable: bool, is_al
     if sp_offset != 0 {
         // commonAlignment: largest power of two dividing both
         tz: u8 = 0;
-        v := cast(u64) sp_offset;
+        v := cast,no_check(u64) sp_offset;
         while tz < a && ((v >> tz) & 1) == 0 tz += 1;
         a = tz;
     }

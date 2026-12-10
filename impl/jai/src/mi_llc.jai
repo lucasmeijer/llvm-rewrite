@@ -11,7 +11,7 @@ Mi_Pass :: enum u8 {
     PHI_ELIM;               // "phi-node-elimination"
     TWO_ADDRESS;            // "twoaddressinstruction"
     REG_ALLOC_FAST;         // "regallocfast"
-    PROLOG_EPILOG;          // "prologepilog"
+    PROLOG_EPILOG;          // "prolog-epilog"
     POST_RA_PSEUDO;         // "postrapseudos"
     X86_PSEUDO;             // "x86-pseudo"
 }
@@ -23,7 +23,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .PHI_ELIM; return "phi-node-elimination";
         case .TWO_ADDRESS; return "twoaddressinstruction";
         case .REG_ALLOC_FAST; return "regallocfast";
-        case .PROLOG_EPILOG; return "prologepilog";
+        case .PROLOG_EPILOG; return "prolog-epilog";
         case .POST_RA_PSEUDO; return "postrapseudos";
         case .X86_PSEUDO; return "x86-pseudo";
     }
@@ -36,6 +36,7 @@ mi_llc: struct {
     fast_isel := -1;            // -fast-isel=<bool> (-1 = default: on at -O0)
     global_isel := -1;          // -global-isel=<bool>
     mir_selftest: bool;         // -jai-mir-selftest: build a placeholder MachineFunction per function, print MIR
+    mir_text: String_Builder;   // MIR output being built (-stop-after)
 };
 
 // llc option parsing for the backend switches; returns true when `a` was consumed
@@ -73,22 +74,39 @@ mi_llc_codegen :: (output: string) {
         for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == mi_llc.stop_after stop_after_pass = p;
         if stop_after_pass < 0 fatal("-stop-after=% is not supported", mi_llc.stop_after);
     }
-    has_definitions := false;
-    for f: ir.m_functions if !is_declaration(f) { has_definitions = true; break; }
-    if has_definitions {
-        // TODO(jai_cg_*): instruction selection and the machine passes are being ported; until they are wired here
-        // every function definition fails loudly.
-        fatal("unsupported: code generation of function definitions is not implemented yet");
+    if stop_after_pass >= 0 { sb: String_Builder; mi_print_module_header(*sb); mi_llc.mir_text = sb; }
+    else asm_begin_module();
+    fn_number: s32 = 0;
+    for f: ir.m_functions {
+        if is_declaration(f) || glob(f).linkage == .AVAILABLE_EXTERNALLY continue;
+        mf_reset(f, vname(f), fn_number);
+        fn_number += 1;
+        stopped := mi_run_machine_pipeline(cast(Mi_Pass) ifx stop_after_pass >= 0 then stop_after_pass else 255);
+        if stopped { mi_print_function(*mi_llc.mir_text); continue; }
+        asm_emit_function();
     }
-    if stop_after_pass >= 0 {
-        // a module without function definitions: the IR block only
-        sb: String_Builder;
-        mi_print_module_header(*sb);
-        mi_write_output(output, builder_to_string(*sb));
-        return;
+    if stop_after_pass >= 0 { mi_write_output(output, builder_to_string(*mi_llc.mir_text)); return; }
+    mi_write_output(output, asm_end_module());
+}
+
+// The per-function machine pipeline (TargetPassConfig order at -O0); returns true when it stopped after
+// `stop_after` (then mfn is printed as MIR instead of emitted).
+mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
+    for p: enum_values_as_s64(Mi_Pass) {
+        pass := cast(Mi_Pass) p;
+        mi_run_machine_pass(pass);
+        if pass == stop_after return true;
     }
-    text := asm_print_module();
-    mi_write_output(output, text);
+    return false;
+}
+
+mi_run_machine_pass :: (p: Mi_Pass) {
+    if p == {
+        // TODO(jai_cg_isel / jai_cg_sdag / jai_cg_lower): SelectionDAGISel::runOnMachineFunction
+        case .X86_ISEL; fatal("unsupported: instruction selection is not implemented yet (function '%')", mfn.name);
+        // TODO(jai_cg_ra): the -O0 machine passes
+        case; fatal("unsupported: machine pass % is not implemented yet", mi_pass_name(p));
+    }
 }
 
 mi_write_output :: (output: string, text: string) {

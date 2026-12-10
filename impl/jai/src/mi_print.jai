@@ -232,7 +232,9 @@ mi_print_operand :: (sb: *String_Builder, i: Mi, k: s64, print_def: bool, print_
                 if !print_def || def_empty print_to_builder(sb, ":%", mi_reg_class_name(op.reg));
             }
             if print_ties && op.tied_to != 0 && !(op.flags & MO_DEF) print_to_builder(sb, "(tied-def %)", op.tied_to - 1);
-        case .IMMEDIATE; print_to_builder(sb, "%", op.imm);
+        case .IMMEDIATE;
+            if mi_is_operand_subreg_idx(i, k) print_to_builder(sb, "%subreg.%", PCT, mi_target_sub_reg_index_name(cast(u16) op.imm));
+            else print_to_builder(sb, "%", op.imm);
         case .CIMMEDIATE; append(sb, value_as_operand_typed(op.value));
         case .FP_IMMEDIATE; append(sb, value_as_operand_typed(op.value));
         case .MBB; append(sb, mi_mbb_ref(cast(Mbb) op.index));
@@ -268,7 +270,7 @@ mi_print_operand :: (sb: *String_Builder, i: Mi, k: s64, print_def: bool, print_
         case .REGISTER_LIVE_OUT; append(sb, "liveout(<unknown>)");
         case .METADATA; append(sb, mi_md_as_operand(op.value));
         case .MC_SYMBOL; print_to_builder(sb, "<mcsymbol %>", op.sym);
-        case .CFI_INDEX; print_to_builder(sb, "<cfi-index %>", op.index);
+        case .CFI_INDEX; mi_print_cfi(sb, *mfn.frame_insts[op.index]);
         case .INTRINSIC_ID; print_to_builder(sb, "intrinsic(%)", op.index);
         case .PREDICATE; print_to_builder(sb, "%", op.index);
         case .SHUFFLE_MASK; append(sb, "shufflemask(<unknown>)");
@@ -422,8 +424,8 @@ mi_print_block :: (sb: *String_Builder, b: Mbb) {
     append(sb, mi_mbb_name(b));
     append(sb, ":\n");
     has_line_attrs := false;
-    if bb.succs.count {
-        append(sb, "  successors: ");
+    if bb.succs.count || !mi_can_predict_successors(b) {
+        append(sb, ifx bb.succs.count then "  successors: " else "  successors:");
         for bb.succs {
             if it_index > 0 append(sb, ", ");
             append(sb, mi_mbb_ref(it));
@@ -704,3 +706,79 @@ mi_print_module_header :: (sb: *String_Builder) {
     append(sb, "...\n");
 }
 PCT :: "%";
+
+// MachineOperand.cpp printCFI
+mi_print_cfi :: (sb: *String_Builder, c: *Mc_Cfi) {
+    reg :: (r: u32) -> string {
+        m := mi_target_dwarf_to_reg(r);
+        if m == 0 return tprint("%%dwarfreg.%", PCT, r);
+        return mi_reg_to_string(m);
+    }
+    label :: () #expand { if `c.label.count print_to_builder(`sb, "<mcsymbol %> ", `c.label); }
+    if c.op == {
+        case .SAME_VALUE; append(sb, "same_value "); label(); append(sb, reg(c.reg));
+        case .REMEMBER_STATE; append(sb, "remember_state "); label();
+        case .RESTORE_STATE; append(sb, "restore_state "); label();
+        case .OFFSET; append(sb, "offset "); label(); print_to_builder(sb, "%, %", reg(c.reg), c.offset);
+        case .DEF_CFA_REGISTER; append(sb, "def_cfa_register "); label(); append(sb, reg(c.reg));
+        case .DEF_CFA_OFFSET; append(sb, "def_cfa_offset "); label(); print_to_builder(sb, "%", c.offset);
+        case .DEF_CFA; append(sb, "def_cfa "); label(); print_to_builder(sb, "%, %", reg(c.reg), c.offset);
+        case .LLVM_DEF_ASPACE_CFA; append(sb, "llvm_def_aspace_cfa "); label(); print_to_builder(sb, "%, %, %", reg(c.reg), c.offset, c.address_space);
+        case .REL_OFFSET; append(sb, "rel_offset "); label(); print_to_builder(sb, "%, %", reg(c.reg), c.offset);
+        case .ADJUST_CFA_OFFSET; append(sb, "adjust_cfa_offset "); label(); print_to_builder(sb, "%", c.offset);
+        case .RESTORE; append(sb, "restore "); label(); append(sb, reg(c.reg));
+        case .ESCAPE;
+            append(sb, "escape ");
+            label();
+            for i: 0..c.values.count-1 {
+                if i > 0 append(sb, ", ");
+                print_to_builder(sb, "0x%", formatInt(c.values[i], base = 16, minimum_digits = 2));
+            }
+        case .UNDEFINED; append(sb, "undefined "); label(); append(sb, reg(c.reg));
+        case .REGISTER; append(sb, "register "); label(); print_to_builder(sb, "%, %", reg(c.reg), reg(c.reg2));
+        case .WINDOW_SAVE; append(sb, "window_save "); label();
+        case .NEGATE_RA_STATE; append(sb, "negate_ra_sign_state "); label();
+        case; append(sb, "<unsupported cfi>");
+    }
+}
+
+// MachineInstr::isOperandSubregIdx
+mi_is_operand_subreg_idx :: (i: Mi, k: s64) -> bool {
+    opc := mi(i).opcode;
+    if opc == MI_TARGET_EXTRACT_SUBREG && k == 2 return true;
+    if opc == MI_TARGET_INSERT_SUBREG && k == 3 return true;
+    if opc == MI_TARGET_REG_SEQUENCE && k > 1 && (k % 2) == 0 return true;
+    if opc == MI_TARGET_SUBREG_TO_REG && k == 2 return true;
+    return false;
+}
+
+// MIRPrinter.cpp guessSuccessors + canPredictSuccessors
+mi_can_predict_successors :: (b: Mbb) -> bool {
+    guessed: [..] Mbb;
+    guessed.allocator = temp;
+    bb := mbb(b);
+    i := bb.first;
+    last_non_debug := MI_NONE;
+    while i != MI_NONE {
+        if mi(i).opcode != MI_TARGET_PHI {
+            for k: 0..mi_num_operands(i)-1 {
+                o := mi_op(i, k);
+                if o.kind != .MBB continue;
+                seen := false;
+                for guessed if it == cast(Mbb) o.index seen = true;
+                if !seen array_add(*guessed, cast(Mbb) o.index);
+            }
+        }
+        if !mi_is_debug_instr(i) last_non_debug = i;
+        i = mi(i).next;
+    }
+    fallthrough := last_non_debug == MI_NONE || !mcid_is_barrier(mi(last_non_debug).opcode);
+    if fallthrough && bb.next != MI_NONE {
+        seen := false;
+        for guessed if it == bb.next seen = true;
+        if !seen array_add(*guessed, bb.next);
+    }
+    if guessed.count != bb.succs.count return false;
+    for guessed if it != bb.succs[it_index] return false;
+    return true;
+}
