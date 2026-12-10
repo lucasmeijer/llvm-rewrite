@@ -360,6 +360,7 @@ ic_visit_fsub :: (i: Value_Id) -> Value_Id {
 
 // factorizeLerp / factorizeFAddFSub
 ic_factorize_lerp :: (i: Value_Id) -> Value_Id {
+    if inst_op(i) != .FADD return NONE;   // m_c_FAdd: factorizeFAddFSub also runs on fsub
     for side: 0..1 {
         m1 := op(i, cast(u32) side); m2 := op(i, cast(u32) (1 - side));
         if !has_one_use(m1) || !has_one_use(m2) continue;
