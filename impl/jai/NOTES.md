@@ -3929,3 +3929,20 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Not ported yet: printVecCompareInstr (CMPPS/VCMP/VPCMP immediate-mnemonic forms fatal), the address-size flag,
   EmitAnyX86InstComments; X86::isCCMPCC/isCTESTCC are approximated by opcode-name prefix; x86_reg_aliases returns
   MCRegAliasIterator's set in ascending order, not its iteration order.
+
+## Backend: SelectionDAG layer (sd_*.jai; jai_cg_sdag, 2026-12-10)
+
+- No oracle for DAG dumps: the installed llc has no assertions, so `-debug-only=isel` is unavailable. Our
+  `llc -jai-dump-sdag -stop-before=x86-isel` prints the initial DAG of every block in the same format; it was checked
+  by reading SelectionDAGBuilder/SelectionDAG.cpp, not by diffing. `-jai-sdag-selftest` (with -jai-dump-sdag)
+  exercises CSE, folding, RAUW-with-CSE-merge, MorphNodeTo and AssignTopologicalOrder.
+- Jai trap hit here: `if x == { case A; case B; return true; }` does NOT fall through: only B returns true. Use
+  `#through` or a constant array.
+- `SD_USE_XL` (sd_builder.jai) and `SD_USE_MIR` (sd_fli.jai) switch from the marked stubs to jai_cg_lower's
+  LowerFormalArguments/LowerReturn/LowerCall and jai_cg_mir's MachineFunction (vregs, frame objects, MBBs, PHI MIs).
+  Both paths were trial-compiled against those layers' worktrees; flip them when xl_lower.jai / mi_core.jai land.
+- Not ported yet (fail loudly): switch lowering (SwitchLoweringUtils, needs MBB creation), FindMergedConditions
+  (and/or branch conditions are lowered as one CaseBlock: correct, different shape), intrinsics, inline asm, byval
+  arguments, vectors, dynamic allocas, atomics; getNode folds that need known bits (MaskedValueIsZero,
+  ComputeNumSignBits) are skipped; MachineMemOperand flags omit `dereferenceable` (needs
+  isDereferenceableAndAlignedPointer).
