@@ -24220,6 +24220,8 @@ tests/pass/instcombine/dbg-arglist-merge-into-unused-list-order.ll::opt
 tests/pass/instcombine/dbg-arglist-merge-into-unused-list-order.ll::roundtrip
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::opt
 tests/pass/instcombine/dbg-records-equal-arglists-share-order.ll::roundtrip
+tests/pass/instcombine/factorize-lerp-only-fadd.ll::opt
+tests/pass/instcombine/factorize-lerp-only-fadd.ll::roundtrip
 tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::opt
 tests/pass/instcombine/fbinop-of-int-casts-sign-bits-without-instr-info.ll::roundtrip
 tests/pass/instcombine/inrange-gep-struct-indices.ll::opt
