@@ -3849,16 +3849,19 @@ ThinLTO pre-link pipeline in the run. Results with jai at origin/main 2026-12-10
 | profgen | -fprofile-instr-generate | 1 loud | 0 |
 | thin | -flto=thin | 1 loud | - |
 | coro | -std=c++20 -g, 8 hand-written coroutine programs (generators, symmetric-transfer tasks, exceptions, early destroy, custom operator new) | 0 (also -O2/-O3/lto-pre-link) | 0 |
-SWEEP4
+| msan | -fsanitize=memory | 0 | 0 |
+| harden | -ftrivial-auto-var-init=pattern -fstack-protector-all -fcf-protection=full -fsanitize-coverage=trace-pc-guard,trace-cmp -g | 1 loud, 1 timeout (tramp3d-v4 > 900 s in the x64 build) | 0 |
+| irpgo | -fprofile-generate | not usable: the printed pipeline lacks the PGO options clang gives the PassBuilder, so LLVM's own opt segfaults in instrprof on it (jai: `the name operand of llvm.instrprof.increment is not a global variable`, 3606 TUs) | - |
 
 The one loud failure everywhere is `inline: more than 16 inlined landing pads` (SingleSource/UnitTests/Vectorizer/
 early-exit.cpp), which /root/jai_testsuite made order-independent meanwhile. The only other failure was a crash:
 CoroEarly's `coro.promise` lowering cast the negative from-promise offset to u64 (bounds check in the x64 build) on
-every coroutine program, fixed (tests/pass/coro-early/). Silent differences were not looked for here except on the
+every coroutine program, fixed (tests/pass/coro-early/). Silent differences were left to /root/jai_testsuite, who swept this IR
+(found: loop-idiom `<unnamed loop>` names under v4, InstCombine factorizeLerp applied to fsub under -ffast-math) and the
 coroutine programs: identical without -g; with -g CoroFrame's frame type got a pointer type uniqued with a parsed one
 (handed to /root/jai_testsuite, fixed in coro_debug.jai; the harness's reparse hides it).
 
-What remains loud for real code: nothing found in these ~40000 compilations. The c-L sites (137) are the next
+What remains loud for real code: nothing found in these ~60000 compilations. The c-L sites (137) are the next
 candidates; reaching them needs shapes these flag sets do not produce (other targets' intrinsics, unusual metadata,
 huge cost-model corners). Flag sets not tried: -fsanitize=cfi / whole-program devirtualization (need LTO linking),
 -fprofile-use (needs profiles), -fopenmp offloading, -m32.

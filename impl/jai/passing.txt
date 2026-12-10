@@ -24158,6 +24158,10 @@ tests/pass/codegenprepare/inline-asm-memory-operands.ll::opt
 tests/pass/codegenprepare/inline-asm-memory-operands.ll::roundtrip
 tests/pass/codegenprepare/select-load-operand.ll::opt
 tests/pass/codegenprepare/select-load-operand.ll::roundtrip
+tests/pass/codegenprepare/split-merged-val-store.ll::opt
+tests/pass/codegenprepare/split-merged-val-store.ll::roundtrip
+tests/pass/coro-early/promise-from-promise.ll::opt
+tests/pass/coro-early/promise-from-promise.ll::roundtrip
 tests/pass/declare-runtime-libcalls/existing-declarations.ll::opt
 tests/pass/declare-runtime-libcalls/existing-declarations.ll::roundtrip
 tests/pass/declare-runtime-libcalls/sincos_stret.ll::opt
@@ -24204,6 +24208,10 @@ tests/pass/global-merge-func/many-params.ll::opt
 tests/pass/global-merge-func/many-params.ll::roundtrip
 tests/pass/indvars/eliminate-iv-comparison-keeps-samesign.ll::opt
 tests/pass/indvars/eliminate-iv-comparison-keeps-samesign.ll::roundtrip
+tests/pass/infer-alignment/thread-local-max-align.ll::opt
+tests/pass/infer-alignment/thread-local-max-align.ll::roundtrip
+tests/pass/infer-alignment/thread-local-no-max-align.ll::opt
+tests/pass/infer-alignment/thread-local-no-max-align.ll::roundtrip
 tests/pass/inline-asm-prepare/callbr.ll::opt
 tests/pass/inline-asm-prepare/callbr.ll::roundtrip
 tests/pass/inline/clone-constant-fold-no-tli-libcall.ll::opt
@@ -24272,6 +24280,12 @@ tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::opt
 tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::roundtrip
 tests/pass/loop-idiom/unnamed-loop-header-name.ll::opt
 tests/pass/loop-idiom/unnamed-loop-header-name.ll::roundtrip
+tests/pass/loop-reduce/landing-pad-phi-operand.ll::opt
+tests/pass/loop-reduce/landing-pad-phi-operand.ll::roundtrip
+tests/pass/loop-rotate/metadata-as-value-operand.ll::opt
+tests/pass/loop-rotate/metadata-as-value-operand.ll::roundtrip
+tests/pass/loop-simplify/fold-branch-annotation.ll::opt
+tests/pass/loop-simplify/fold-branch-annotation.ll::roundtrip
 tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::opt
 tests/pass/loop-unroll/full-unroll-shuffle-of-simplified-constants.ll::roundtrip
 tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::opt
@@ -24551,6 +24565,8 @@ tests/pass/slp-vectorizer/reinsert-removed-names.ll::opt
 tests/pass/slp-vectorizer/reinsert-removed-names.ll::roundtrip
 tests/pass/slp-vectorizer/store-distance-overflow.ll::opt
 tests/pass/slp-vectorizer/store-distance-overflow.ll::roundtrip
+tests/pass/sroa/empty-arglist-record.ll::opt
+tests/pass/sroa/empty-arglist-record.ll::roundtrip
 tests/pass/sroa/speculate-loads-dereferenceable.ll::opt
 tests/pass/sroa/speculate-loads-dereferenceable.ll::roundtrip
 tests/pass/stack-protector/tail-call-position-return-slots.ll::opt
