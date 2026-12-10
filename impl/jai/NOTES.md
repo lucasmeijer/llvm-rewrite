@@ -351,7 +351,7 @@ results, -coro-elide-branch-ratio, -lsr-* (complexity-limit, setupcost-depth-lim
 `drop-type-tests<...>` params; structurizecfg `skip-uniform-regions`; loop-unroll `-unroll-add-parallel-reductions`.
 Closed by jai_tti_cost: -lvi-per-pred-ranges (LVI keeps per-predecessor results, lazy_value_info.jai), every
 LoopStrengthReduce cl::opt (they existed in `lsr_cl` but were never parsed; `-lsr-preferred-addressing-mode` other
-than `none` fails loudly: the pre/post-indexed paths are not ported), -unroll-add-parallel-reductions (parallel
+than `none` failed loudly until jai_small_gaps ported the pre/post-indexed paths that matter on x86), -unroll-add-parallel-reductions (parallel
 reduction phis, loop_unroll_utils.jai), structurizecfg skip-uniform-regions (no branch divergence on x86: only the
 `!structurizecfg.uniform` markers of sub-regions decide), the win-eh-prepare / drop-type-tests / structurizecfg
 parameter lists (parseSinglePassOption semantics), -coro-elide-branch-ratio (with x86's float -> uint64 conversion
@@ -366,6 +366,16 @@ and -expand-variadics-override. After the Cost change and these (jai_tti_cost, s
 920000-921499 popt): cvec 9903 comparisons identical, 0 differs, 0 loud; popt 4404 identical, 0 differs, 33 loud
 (expand-variadics-override, since parsed; -devirtualize-speculatively; newgvn address order; the outer-loop
 stress test without the VPlan-native path, now an error instead of an assertion).
+
+Option-space fuzzing round 3 (jai_small_gaps, 2026-12; seeds 940000-941499 popt, 950000-952999 popt+corpus, -j 3-4):
+12502 identical, 0 differs, 40 loud. Fixed loud groups: `-avail-extern-to-local` (convertToLocalCopy:
+pass_elim_avail_extern.jai), `-lsr-preferred-addressing-mode=preindexed|postindexed|all` (the paths that matter
+without indexed loads/stores; lsr_cl.amk), `-lower-interleaved-accesses` and `-bbsections-guided-section-prefix`
+(parsed: no effect under opt's new PM), loop-vectorize's `assert(MaxInterleaveCount > 0)` with
+`-force-target-max-vector-interleave=0` (release semantics; an interleave count of 0 reaching the transform fails
+loudly), prof-inject's cast of a negative `-profcheck-default-function-entry-count`. Tests in tests/fuzz/. Left:
+newgvn's address-order failure (the only popt loud group in 4429 comparisons) and the outer-loop stress test
+without the VPlan-native path.
 
 Loud failures fuzzing hits (not fixed, by frequency): newgvn's address-order failure on llvm-stress inputs (~1 in
 3 newgvn runs), loop-simplifycfg's address-order failure (>2 dead successors), gvn-sink's address-order failure
@@ -1148,9 +1158,12 @@ call, not an interface with subclasses: PatternMatch predicates (`pm_int_pred`, 
   backend; the optimized build is ~1.8x), uniformly: getAddExpr 23k vs 2k instructions per call,
   CollectAddOperandsWithScales 3.8k vs 294. Constant-factor fixes made (-10% instructions): sc_ap / sc_is_zero /
   sc_is_one / sc_is_all_ones read a <= 64-bit constant's word directly (no APInt copy), sc_find / sc_key_hash
-  without helper calls, sc_list reserves. Still ~68 s CPU on the x64 build (sweep limit 60 s) and 4.8 GB of temp:
-  SCEV's caches can hold temp memory (wide APInts in ranges, Exit_Limit preds), so temp can't be reset inside the
-  dominator walk; bounding it needs those caches moved off temp first.
+  without helper calls, sc_list reserves. The walks of isLoopBackedgeGuardedByCond and
+  isBasicBlockEntryGuardedByCond release each query's temp (ptemp mark) when it returns false: everything SCEV
+  caches is on the heap (cr_heap ranges, heap constant multiples, heap BTI entries and tables), so a query's
+  scratch is garbage once it answers; checked with JAI_TEMP_POISON=1 on the full ratchet and loop-unroll,
+  loop(indvars) and licm/idiom/deletion/unroll-full sweeps (0 differs). pr77842: 5.3 GB -> 36 MB of temp,
+  74.5 -> ~65 s CPU on the x64 build: still over the sweep's 60 s (the optimized build is far below).
 
 ## SimpleLoopUnswitch (L1.unswitch 130/134: roundtrip 67/67, opt 63/67)
 
@@ -1951,7 +1964,7 @@ Still slow / next:
   operands become `!{}`, MDTuple operands null). Module lists are plain arrays: `list_index_of_hint` keeps the
   early-inc loops linear.
 - `-f` and `-emulated-tls` are accepted and ignored by opt_main (they don't change IR passes).
-- Fail loudly: `-avail-extern-to-local` (convertToLocalCopy of functions), X86 areTypesABICompatible for extended
+- Fail loudly: X86 areTypesABICompatible for extended
   value types / AVX-512 masks / bf16 across subtargets, rewriting callbr call sites, replacing the type of a uniqued
   DISubprogram.
 - Perf (optimized build): `-passes=globalopt` on scaling/globals 0.73-0.87x LLVM's CPU, k = 1.00 (LLVM 1.09);

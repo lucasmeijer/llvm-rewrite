@@ -159,7 +159,15 @@ lsr_generate_constant_offsets_impl :: (lu_idx: s64, base: *Lsr_Formula, worklist
         }
     }
     g := ifx is_scaled_reg then base.scaled_reg else base.base_regs[idx];
-    // AMK_PreIndexed: never on X86
+    // (AMK & AMK_PreIndexed) on an address use: the offsets minus the step too, so a pre-indexed access could become
+    // the base of the others
+    if (lsr_cl.amk & 1) && lsr.uses[lu_idx].kind == .ADDRESS {
+        if sc_is_addrec(g) && sc_is_affine(g) && sc_is_const(sc_op(g, 1)) {
+            step_ap := sc_ap(sc_op(g, 1));
+            step := ifx ap_is_negative(step_ap) then ap_sext_value(step_ap) else cast,no_check(s64) ap_zext_value(step_ap);
+            for worklist if !it.scalable generate_offset(lu_idx, base, g, imm_fixed(cast,no_check(s64) (cast,no_check(u64) it.v - cast,no_check(u64) step)), idx, is_scaled_reg);
+        }
+    }
     for worklist generate_offset(lu_idx, base, g, it, idx, is_scaled_reg);
     imm := lsr_extract_immediate(*g);
     if sc_is_zero(g) || imm_is_zero(imm) || !imm_compatible(base.base_offset, imm) return;
@@ -832,14 +840,16 @@ lsr_solve_recurse :: (sv: *Lsr_Solver, cur_cost: Lsr_Cost, cur_regs: [] Scev_Id)
     for cur_regs if lsr_set_contains(lu.regs, it) lsr_set_insert(*req_regs, it);
     new_regs: [..] Scev_Id; new_regs.allocator = temp;
     for * f, fi: lu.formulae {
-        num_req := min(lf_num_regs(f), req_regs.count);
-        for reg: req_regs {
-            if (f.scaled_reg != SCEV_NULL && f.scaled_reg == reg) || lsr_set_contains(f.base_regs, reg) {
-                num_req -= 1;
-                if num_req == 0 break;
+        if !(lsr_cl.amk & 2) || lu.kind != .ADDRESS {   // !(AMK & AMK_PostIndexed) || not an address use
+            num_req := min(lf_num_regs(f), req_regs.count);
+            for reg: req_regs {
+                if (f.scaled_reg != SCEV_NULL && f.scaled_reg == reg) || lsr_set_contains(f.base_regs, reg) {
+                    num_req -= 1;
+                    if num_req == 0 break;
+                }
             }
+            if num_req != 0 continue;
         }
-        if num_req != 0 continue;
         new_cost := cur_cost;
         new_regs.count = 0;
         for cur_regs array_add(*new_regs, it);

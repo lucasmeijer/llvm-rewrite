@@ -1113,7 +1113,9 @@ lvp_select_interleave_count :: (lp: *Lv_Planner, plan: *Vp_Plan, vf: Ec, loop_co
             max_ic = cast(u64) lb;
         }
     }
-    assert(max_ic > 0, "Maximum interleave count must be greater than 0");
+    // assert(MaxInterleaveCount > 0) in LLVM: only -force-target-max-{scalar,vector}-interleave=0 breaks it; a
+    // release build goes on with an interleave count of 0, which only matters when the user forces no count
+    // (lvp_process_best_plan fails loudly then)
     if ic > max_ic ic = max_ic;
     else ic = max(cast(u64) 1, ic);
     if ec_is_vector(vf) && has_rdx return ic;

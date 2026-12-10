@@ -189,3 +189,12 @@ to x86 under `tests/pass/<pass>/`.
 - **x86-winehstate** runs for any x86 triple (llc adds it only for 32-bit x86). The state numbering is
   WinEHPrepare's calculateWinCXXEHStateNumbers / calculateSEHStateNumbers (recursion over EH-pad predecessors in
   use-list order); `__ehhandler$<fn>` thunks are appended to the module and inherit the comdat.
+- LoopStrengthReduce `-lsr-preferred-addressing-mode` on x86 (and NoTTI), where isIndexedLoadLegal /
+  isIndexedStoreLegal are false (verified: corpus sweeps with each mode, 0 differs; tests/fuzz/lsr-addressing-mode-*.ll):
+  PostIndexed (or All) makes an existing phi addrec of another loop cost a register in RateRegister and drops the
+  solver's required-register check for address uses; exactly PostIndexed skips CollectLoopInvariantFixupsAndFormulae;
+  PreIndexed (or All) adds `offset - step` formulae for address uses with a constant-step affine addrec in
+  GenerateConstantOffsetsImpl. mayUsePostIncMode, NarrowSearchSpaceByFilterPostInc and the RateRegister index
+  discount are dead without indexed modes.
+- `-lower-interleaved-accesses` is read only by the legacy InterleavedAccess pass; `-bbsections-guided-section-prefix`
+  only with a cached basic-block-sections profile reader: both change nothing in `opt -passes=...`.

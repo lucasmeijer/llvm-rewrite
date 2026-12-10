@@ -309,6 +309,7 @@ lvp_process_best_plan :: (lp: *Lv_Planner, vf_in: Lv_Vf, plan: *Vp_Plan, user_ic
     }
     if before_ee && ee_se ic = 1;
     if !vectorize_loop && !interleave_loop { lv_rt_checks_destroy(*checks); return false; }
+    if ic == 0 fatal("loop-vectorize: an interleave count of 0 (-force-target-max-scalar-interleave=0 / -force-target-max-vector-interleave=0: an assertion in LLVM)");
     // Report the vectorization decision
     if remarks_passed_enabled("loop-vectorize") {
         loc := li_start_loc(lp.li, lp.l);

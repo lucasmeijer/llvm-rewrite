@@ -60,7 +60,7 @@ prof_inject_run :: (f: Value_Id) -> Preserved {
     if pv_is_asm_only(f) return PRESERVE_ALL;
     bpi := get_bpi(f);
     has, ec := fn_entry_count(f);
-    if !has { fn_set_entry_count(f, cast(u64) prof_verify_cl.default_function_entry_count); has, ec = fn_entry_count(f); }
+    if !has { fn_set_entry_count(f, cast,no_check(u64) prof_verify_cl.default_function_entry_count); has, ec = fn_entry_count(f); }
     if has && ec == 0 return PRESERVE_ALL;
     changed := false;
     weights_for_test_offset: u32 = 0;

@@ -18,6 +18,14 @@ lsr_cl: struct {
     enable_vscale_immediates := true;
     drop_scaled_for_vscale := true;
     term_fold := false;                  // -lsr-term-fold (loop-term-fold is a separate pass)
+    // -lsr-preferred-addressing-mode (TTI::AddressingModeKind: 1 PreIndexed, 2 PostIndexed, 3 All; unset: X86's and
+    // NoTTI's getPreferredAddressingMode, None). The indexed loads/stores are illegal on X86 and NoTTI
+    // (isIndexedLoadLegal / isIndexedStoreLegal), so what remains of the pre/post-indexed paths is: an existing
+    // phi addrec of another loop is not free with PostIndexed (RateRegister), no loop-invariant fixups with exactly
+    // PostIndexed, extra `offset - step` formulae for address uses with PreIndexed (GenerateConstantOffsetsImpl),
+    // and no required-register check for address uses with PostIndexed (SolveRecurse); mayUsePostIncMode,
+    // NarrowSearchSpaceByFilterPostInc and the RateRegister pre/post index discount need the indexed modes.
+    amk: u8 = 0;
 }
 
 // The cl::opts of LoopStrengthReduce.cpp (-stress-ivchain exists only in +Asserts builds: unknown like in LLVM)
@@ -40,11 +48,13 @@ lsr_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "lsr-enable-vscale-immediates"; lsr_cl.enable_vscale_immediates = smisc_bool(name, value, has_value);
         case "lsr-drop-scaled-reg-for-vscale"; lsr_cl.drop_scaled_for_vscale = smisc_bool(name, value, has_value);
         case "lsr-preferred-addressing-mode";
-            // the AMK_PreIndexed / AMK_PostIndexed paths are not ported (X86 prefers none)
-            if value == "none" return true;
-            if value == "preindexed" || value == "postindexed" || value == "all"
-                fatal("loop-reduce: -lsr-preferred-addressing-mode=% (pre/post-indexed addressing) is not supported yet", value);
-            fatal("for the --lsr-preferred-addressing-mode option: Cannot find option named '%'!", value);
+            if value == {
+                case "none"; lsr_cl.amk = 0;
+                case "preindexed"; lsr_cl.amk = 1;
+                case "postindexed"; lsr_cl.amk = 2;
+                case "all"; lsr_cl.amk = 3;
+                case; fatal("for the --lsr-preferred-addressing-mode option: Cannot find option named '%'!", value);
+            }
         case; return false;
     }
     return true;

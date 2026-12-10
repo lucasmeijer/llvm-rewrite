@@ -31,6 +31,42 @@ get_unique_module_id :: () -> string {
     return tconcat(".", md5_hex(r));
 }
 
+// convertToLocalCopy(M, F): a local copy for the direct calls (any call user), a declaration under the old name for
+// every other use; without a call user the body is just dropped
+eae_convert_to_local_copy :: (f: Value_Id) {
+    has_call_user := false;
+    u := ir.v_first_use[f];
+    while u != NONE { usr := ir.u_user[u]; if is_inst(usr) && is_call_base(usr) { has_call_user = true; break; } u = ir.u_next[u]; }
+    if !has_call_user { fn_delete_body(f); return; }
+    orig_name := copy_string(vname(f),, temp);
+    new_name := tconcat(orig_name, ".__uniq", get_unique_module_id());
+    set_name(f, new_name);
+    sp := get_metadata(f, MDK_DBG);
+    if sp != NONE && is_di(sp, .SUBPROGRAM) ir.md_ops[ir.mds[sp].ops + 3] = md_string(vname(f));   // replaceLinkageName
+    gv_set_linkage(f, .INTERNAL);
+    // Function::Create(F.getFunctionType(), ExternalLinkage, F.getAddressSpace(), OrigName, M)
+    decl := new_function(glob(f).value_type, orig_name, glob(f).addrspace);
+    array_add(*ir.m_functions, decl);
+    // F.replaceUsesWithIf(Decl, not a call): constant users are re-uniqued after the walk, last seen first
+    consts: [..] Value_Id; consts.allocator = temp;
+    u = ir.v_first_use[f];
+    while u != NONE {
+        nx := ir.u_next[u];
+        usr := ir.u_user[u];
+        if !(is_inst(usr) && is_call_base(usr)) && vkind(usr) != .MD_VALUE {
+            if is_constant_kind(vkind(usr)) && !is_global_value(vkind(usr)) {
+                found := false;
+                for consts if it == usr { found = true; break; }
+                if !found array_add(*consts, usr);
+            } else {
+                use_set(u, decl);
+            }
+        }
+        u = nx;
+    }
+    while consts.count { c := pop(*consts); constant_handle_operand_change(c, f, decl); }
+}
+
 elim_avail_extern_run :: () -> Preserved {
     changed := false;
     for gv: ir.m_globals {
@@ -56,8 +92,8 @@ elim_avail_extern_run :: () -> Preserved {
         f := ir.m_functions[i];
         i += 1;
         if is_declaration(f) || glob(f).linkage != .AVAILABLE_EXTERNALLY continue;
-        if eae_opts.convert_to_local fatal("elim-avail-extern: -avail-extern-to-local is not supported yet");
-        fn_delete_body(f);
+        if eae_opts.convert_to_local eae_convert_to_local_copy(f);
+        else fn_delete_body(f);
         remove_dead_constant_users(f);
         changed = true;
     }

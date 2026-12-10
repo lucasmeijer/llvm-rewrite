@@ -136,8 +136,7 @@ lsr_get_setup_cost :: (reg: Scev_Id, depth: u64) -> u32 {
 cost_rate_register :: (c: *Lsr_Cost, f: *Lsr_Formula, reg: Scev_Id, regs: *[..] Scev_Id, lu: *Lsr_Use) {
     if sc_kind(reg) == .ADDREC {
         if sc_loop(reg) != lsr.l {
-            // AMK & AMK_PostIndexed: the preferred addressing mode is AMK_None on X86
-            if lsr_is_existing_phi(reg) return;
+            if lsr_is_existing_phi(reg) && !(lsr_cl.amk & 2) return;   // !(AMK & AMK_PostIndexed)
             if !li_contains_loop(lsr.li, sc_loop(reg), lsr.l) { cost_lose(c); return; }
             c.num_regs += 1;
             return;

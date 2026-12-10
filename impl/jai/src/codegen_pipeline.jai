@@ -316,6 +316,12 @@ cg_parse_cl_opt :: (name: string, value: string, has_value: bool) -> bool {
         case "disable-complex-addr-modes"; bool_opt(*cgp_cl.disable_complex_addr_modes);
         case "addr-sink-new-phis"; bool_opt(*cgp_cl.addr_sink_new_phis);
         case "addr-sink-new-select"; bool_opt(*cgp_cl.addr_sink_new_selects);
+        // read only with a basic-block-sections profile reader (a cached bb-sections-profile-reader result, which
+        // opt never has: the TargetMachine's BBSectionsFuncListBuf is empty and we register no such analysis)
+        case "bbsections-guided-section-prefix"; dummy: bool; bool_opt(*dummy);
+        // InterleavedAccessPass.cpp: read by the legacy pass only (the new pass manager's interleaved-access
+        // always lowers)
+        case "lower-interleaved-accesses"; dummy: bool; bool_opt(*dummy);
         case "addr-sink-combine-base-reg"; bool_opt(*cgp_cl.addr_sink_combine_base_reg);
         case "addr-sink-combine-base-gv"; bool_opt(*cgp_cl.addr_sink_combine_base_gv);
         case "addr-sink-combine-base-offs"; bool_opt(*cgp_cl.addr_sink_combine_base_offs);

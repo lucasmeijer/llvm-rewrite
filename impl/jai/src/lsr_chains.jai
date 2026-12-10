@@ -434,7 +434,7 @@ lsr_collect_loop_invariant_fixups_and_formulae :: () {
     worklist: [..] Scev_Id; worklist.allocator = temp;
     for lsr.reg_uses.sequence array_add(*worklist, it);
     visited: Table(Scev_Id, bool); visited.allocator = temp;
-    // AMK == AMK_PostIndexed: never on X86
+    if lsr_cl.amk == 2 return;   // AMK == AMK_PostIndexed: the loop's own uses matter more
     header := li_header(lsr.li, lsr.l);
     f := block_fn(header);
     while worklist.count {

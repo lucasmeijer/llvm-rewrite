@@ -82,3 +82,8 @@ impl/jai with a faithful port, so every claim below has tests behind it).
 
 - `verify` is both a module and a function pass name, so `-passes=verify,forceattrs,verify` is a *module* pipeline
   (a pipeline whose first element is a function pass is wrapped into one `function(...)` instead).
+- `elim-avail-extern -avail-extern-to-local` (ElimAvailExtern.cpp convertToLocalCopy; tests/fuzz/elim-avail-extern-to-local.ll,
+  sweep 0 differs): an available_externally function with at least one CallBase user (callee or argument) is renamed
+  `<name>.__uniq<getUniqueModuleId>` (the DISubprogram's linkageName too) and made internal; a new external
+  declaration under the old name is appended to the module and takes every non-call use (constant users re-uniqued
+  after the walk, last collected first; metadata uses stay). Without a call user the body is just deleted.
