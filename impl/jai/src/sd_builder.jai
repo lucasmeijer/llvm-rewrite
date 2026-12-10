@@ -459,7 +459,7 @@ sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
     cond := sdb_get_value(b, op(i, 0));
     sdb_cur_loc(b);
     // if (CB.TrueBB == NextBlock(SwitchBB)): swap and invert (NextBlock = the next MBB in function order)
-    if true_bb == b.fli.mbb + 1 {
+    if true_bb == fli_next_block(b.fli, b.fli.mbb) {
         t := true_bb; true_bb = false_bb; false_bb = t;
         cond = sd_get_node(dag, ISD.XOR, sd_vt(dag, cond), cond, sd_get_constant(dag, 1, sd_vt(dag, cond)));
     }
@@ -1024,7 +1024,7 @@ sd_dump_initial_dags :: (sb: *String_Builder) {
     for f: ir.m_functions {
         if is_declaration(f) continue;
         fli: Sd_Fli;
-        fli_set(*fli, f);
+        fli_set(*fli, f, *tti_get(f).xl);
         b: Sd_Builder;
         b.fli = *fli;
         b.dag.xl = *tti_get(f).xl;   // MF.getSubtarget<X86Subtarget>() + its TargetLowering

@@ -10,6 +10,7 @@ SD_VREG_FLAG :: 0x8000_0000;
 
 Sd_Fli :: struct {
     fn: Value_Id;
+    xl: *X86_Lowering;
     value_map: Table(Value_Id, u32);         // ValueMap: Value -> first vreg
     static_alloca_map: Table(Value_Id, s32); // StaticAllocaMap: alloca -> frame index
     mbb_of: Table(Value_Id, u32);            // MBBMap: IR block -> MBB number
@@ -25,6 +26,37 @@ Sd_Fli :: struct {
     frame_objects: [..] struct { size: u64; align: u64; alloca: Value_Id; };
 }
 
+// SD_USE_MIR: vregs, frame objects and MBBs live in jai_cg_mir's MachineFunction (`mfn`, mi_core.jai). Flip to
+// true once mi_core.jai is on main; until then the marked STUB tables in Sd_Fli are used.
+SD_USE_MIR :: false;
+
+// X86TargetLowering::getRegClassFor (the addRegisterClass calls of the X86TargetLowering constructor, scalars)
+sd_reg_class_for :: (xl: *X86_Lowering, vt: MVT) -> u32 {
+    avx512 := xl != null && st_hasAVX512(xl);
+    if vt == {
+        case .i8; return X86.GR8RegClassID;
+        case .i16; return X86.GR16RegClassID;
+        case .i32; return X86.GR32RegClassID;
+        case .i64; return X86.GR64RegClassID;
+        case .f32; return ifx avx512 then cast(u32) X86.FR32XRegClassID else X86.FR32RegClassID;
+        case .f64; return ifx avx512 then cast(u32) X86.FR64XRegClassID else X86.FR64RegClassID;
+        case .f80; return X86.RFP80RegClassID;
+        case .f128; return ifx avx512 then cast(u32) X86.VR128XRegClassID else X86.VR128RegClassID;
+    }
+    fatal("unsupported: no register class for % (getRegClassFor)", mvt_name(vt));
+    return 0;
+}
+
+#if SD_USE_MIR {
+fli_create_vreg :: (fli: *Sd_Fli, vt: MVT) -> u32 { return mri_create_vreg(sd_reg_class_for(fli.xl, vt)); }
+fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_Id) -> s32 {
+    return mfi_create_stack_object(cast(s64) size, sd_log2(align), false, alloca);
+}
+// MF.CreateMachineBasicBlock(&BB) + MF->push_back(MBB)
+fli_create_mbb :: (fli: *Sd_Fli, b: Value_Id) -> u32 { m := mbb_create(b); mf_push_block(m); return m; }
+// SelectionDAGBuilder::NextBlock: the next MBB in layout order (SD_NULL_NODE = none)
+fli_next_block :: (fli: *Sd_Fli, m: u32) -> u32 { n := mbb(m).next; if n == MI_NONE return SD_NULL_NODE; return n; }
+} else {
 // STUB MachineRegisterInfo::createVirtualRegister(TLI->getRegClassFor(VT))
 fli_create_vreg :: (fli: *Sd_Fli, vt: MVT) -> u32 {
     array_add(*fli.vreg_vts, vt);
@@ -35,6 +67,11 @@ fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_I
     array_add(*fli.frame_objects, .{ size, align, alloca });
     return cast(s32) (fli.frame_objects.count - 1);
 }
+// STUB MBBs: numbered in function order
+fli_create_mbb :: (fli: *Sd_Fli, b: Value_Id) -> u32 { return cast(u32) fli.mbb_blocks.count; }
+fli_next_block :: (fli: *Sd_Fli, m: u32) -> u32 { if m + 1 >= fli.mbb_blocks.count return SD_NULL_NODE; return m + 1; }
+}
+sd_log2 :: (x: u64) -> u8 { r: u8 = 0; while (cast(u64) 1 << (r + 1)) <= x r += 1; return r; }
 
 // ---------------------------------------------------------------- value types (x86-64)
 
@@ -134,8 +171,9 @@ fli_initialize_reg_for_value :: (fli: *Sd_Fli, v: Value_Id) -> u32 {
     return r;
 }
 
-fli_set :: (fli: *Sd_Fli, f: Value_Id) {
+fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
     fli.fn = f;
+    fli.xl = xl;
     for b: fn_blocks(f) {
         for i: block_insts(b) {
             if inst_op(i) == .ALLOCA {
@@ -156,7 +194,7 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id) {
         }
     }
     for b: fn_blocks(f) {
-        n := cast(u32) fli.mbb_blocks.count;
+        n := fli_create_mbb(fli, b);
         array_add(*fli.mbb_blocks, b);
         table_set(*fli.mbb_of, b, n);
         // the PHI MachineInstrs (BuildMI(MBB, DL, TII->get(TargetOpcode::PHI), PHIReg + i)) are created by the
