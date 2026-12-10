@@ -206,7 +206,7 @@ md_value_replace :: (old: Value_Id, new: Value_Id) {
     if have_index && dbg_index.fn == fo for moved dbgr_index_add(new, it);
 }
 
-// Another DIArgList than l, used by a record of function f, with the same arguments (by value)
+// Another live DIArgList than l with the same arguments (by value); f is no longer used
 equal_arg_list_in_fn :: (l: Md_Id, f: Value_Id) -> Md_Id {
     if f == NONE return NONE;
     same :: (a: Md_Id, b: Md_Id) -> bool {
@@ -219,16 +219,24 @@ equal_arg_list_in_fn :: (l: Md_Id, f: Value_Id) -> Md_Id {
         }
         return true;
     }
-    for b: fn_blocks(f) for i: block_insts(b) {
-        x := inst(i).records;
-        while x != 0 {
-            m := dbgr(x).loc;
-            if m != l && is_di(m, .ARG_LIST) && same(l, m) return m;
-            x = dbgr(x).next;
-        }
+    // LLVMContext keeps every DIArgList (uniqued) until it is merged into another one, also lists no record uses
+    // any more (llvm-test-suite gcc-c-torture 20000113-1 -g: a list dropped by an earlier salvage absorbs a changed
+    // one, which decides findDbgUsers' order later). Our lists are not uniqued: look through all of them.
+    while arg_list_scan_pos < ir.mds.count {
+        row := *ir.mds[arg_list_scan_pos];
+        if row.kind == .SPECIAL && row.sub == cast(u8) DI_Kind.ARG_LIST array_add(*all_arg_lists, cast(Md_Id) arg_list_scan_pos);
+        arg_list_scan_pos += 1;
+    }
+    for m: all_arg_lists {
+        if m == l || ir.mds[m].nops != ir.mds[l].nops || table_contains(*merged_arg_lists, m) continue;
+        if same(l, m) { table_set(*merged_arg_lists, l, true); return m; }
     }
     return NONE;
 }
+// every DIArgList node (scanned incrementally: ir.mds only grows) and the ones merged into another (deleted in LLVM)
+all_arg_lists: [..] Md_Id;
+arg_list_scan_pos: s64;
+merged_arg_lists: Table(Md_Id, bool);
 
 // ValueAsMetadata::handleDeletion + DebugValueUser::handleChangedValue: records that refer to an erased value
 // refer to poison instead.
