@@ -22068,6 +22068,8 @@ tests/imported/llvm/Transforms/SampleProfile/inline-coverage.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/inline-coverage.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-hot-callsite-threshold.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/inline-hot-callsite-threshold.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/inline-mergeprof-dup.ll::opt
+tests/imported/llvm/Transforms/SampleProfile/inline-mergeprof-dup.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-mergeprof.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/inline-mergeprof.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-noduplicate.ll::opt
@@ -22107,8 +22109,10 @@ tests/imported/llvm/Transforms/SampleProfile/profile-context-tracker.ll::roundtr
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/profile-format-compress.ll::opt
+tests/imported/llvm/Transforms/SampleProfile/profile-format-compress.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/profile-format.ll::error
 tests/imported/llvm/Transforms/SampleProfile/profile-format.ll::opt
-tests/imported/llvm/Transforms/SampleProfile/profile-format.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/profile-inference-even-count-distribution.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-inference-even-count-distribution.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/profile-inference-noprobes.ll::opt
@@ -22166,13 +22170,14 @@ tests/imported/llvm/Transforms/SampleProfile/remap-unmatched.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/remap.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/remap.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/remarks-hotness.ll::analysis
+tests/imported/llvm/Transforms/SampleProfile/remarks-hotness.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/remarks-hotness.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/section-accurate-samplepgo.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/section-accurate-samplepgo.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/summary.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/summary.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/syntax.ll::error
 tests/imported/llvm/Transforms/SampleProfile/syntax.ll::opt
-tests/imported/llvm/Transforms/SampleProfile/syntax.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/uniqname.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/uniqname.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/use-sample-profile-attr.ll::opt
