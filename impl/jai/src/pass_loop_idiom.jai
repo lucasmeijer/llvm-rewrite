@@ -1320,7 +1320,7 @@ lir_recognize_shift_until_bit_test :: (c: *Lir) -> bool {
     nlz := lir_intrinsic(*b, IID_CTLZ, .[ty], .[x_masked, const_int(ir.t_i1, 1)], tprint("%.numleadingzeros", vname(x_masked)));
     nab := irb_binop(*b, .SUB, const_int(ty, bw), nlz, tprint("%.numactivebits", vname(x_masked)), F_NUW | lir_fl(bw != 2, F_NSW));
     lop := irb_binop(*b, .ADD, nab, const_all_ones_of(ty), tprint("%.leadingonepos", vname(x_masked)), lir_fl(bw > 2, F_NSW));
-    lname := vname(header);
+    lname := ifx vname(header).count then vname(header) else "<unnamed loop>";   // CurLoop->getName()
     btc := irb_binop(*b, .SUB, bit_pos, lop, tprint("%.backedgetakencount", lname), F_NUW | F_NSW);
     tc := irb_binop(*b, .ADD, btc, const_int(ty, 1), tprint("%.tripcount", lname), F_NUW | lir_fl(bw != 2, F_NSW));
     new_x := irb_binop(*b, .SHL, x, btc);
@@ -1431,7 +1431,7 @@ lir_recognize_shift_until_zero :: (c: *Lir) -> bool {
     extra := sx_expand_code_for(*x, extra_expr);
     nabo := irb_binop(*b, .ADD, nab, extra, tprint("%.offset", vname(nab)), lir_fl(offset_is_zero, F_NUW) | F_NSW);
     iv_final := lir_intrinsic(*b, IID_SMAX, .[ty], .[nabo, start], "iv.final");
-    lname := vname(header);
+    lname := ifx vname(header).count then vname(header) else "<unnamed loop>";   // CurLoop->getName()
     btc := irb_binop(*b, .SUB, iv_final, start, tprint("%.backedgetakencount", lname), lir_fl(offset_is_zero, F_NUW) | F_NSW);
     tc := irb_binop(*b, .ADD, btc, const_int(ty, 1), tprint("%.tripcount", lname), F_NUW | lir_fl(bw != 2, F_NSW));
     replace_uses_outside_block(iv, iv_final, header);
