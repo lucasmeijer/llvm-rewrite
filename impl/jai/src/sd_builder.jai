@@ -1104,6 +1104,14 @@ sd_selftest :: (sb: *String_Builder) {
     // MorphNodeTo / SelectNodeTo into a machine node
     mn := sd_select_node_to(*dag, s.node, 1234, sd_get_vt_list(*dag, .i32), .[sd_op(*dag, s.node, 0), sd_op(*dag, s.node, 1)]);
     assert(mn == s.node && sd_is_machine_opcode(dag.n_opc[mn]) && sd_machine_opcode(*dag, mn) == 1234, "SelectNodeTo");
+    // value RAUW on a multi-result node: replace a load's chain, keep its value uses
+    p := sd_get_copy_from_reg(*dag, dag.entry, SD_VREG_FLAG | 3, .i64);
+    mmo := sd_mmo_unknown(*dag, .i32);
+    ld := sd_get_load(*dag, .i32, dag.entry, p, mmo);
+    use_v := sd_get_node(*dag, ISD.ADD, .i32, ld, ld);
+    st := sd_get_store(*dag, .{ ld.node, 1 }, use_v, p, sd_mmo_unknown(*dag, .i32, SD_MMO_STORE));
+    sd_replace_all_uses_with(*dag, .{ ld.node, 1 }, dag.entry);
+    assert(sd_op(*dag, st.node, 0) == dag.entry && sd_op(*dag, use_v.node, 0) == ld, "multi-result RAUW");
     sd_dump(sb, *dag);
     append(sb, "sdag selftest: ok\n");
 }

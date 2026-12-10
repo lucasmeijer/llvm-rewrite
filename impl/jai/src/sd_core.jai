@@ -1119,42 +1119,28 @@ sd_add_modified_node_to_cse :: (dag: *Sel_Dag, n: u32) {
     }
 }
 
-// ReplaceAllUsesWith(SDValue From, SDValue To)
+// ReplaceAllUsesWith(SDValue From, SDValue To): every use of result From.res of From.node, one user at a time (all
+// of that user's uses at once, as LLVM's use-list walk does), re-CSE'ing each modified user
 sd_replace_all_uses_with :: (dag: *Sel_Dag, from: SDValue, to: SDValue) {
     if from == to return;
     n := from.node;
-    while !sd_use_empty(dag, n) {
+    while true {
         u := dag.n_first_use[n];
+        while u != SD_NULL_NODE && dag.u_res[u] != from.res u = dag.u_next[u];
+        if u == SD_NULL_NODE break;
         user := dag.u_user[u];
-        if user == SD_NULL_NODE {
-            // a handle (root keeper): just move it
-            if dag.u_res[u] == from.res sd_use_set(dag, u, to);
-            else { sd_rauw_skip_handle(dag, n); if sd_all_remaining_handles(dag, n, from.res) break; }
-            continue;
-        }
+        if user == SD_NULL_NODE { sd_use_set(dag, u, to); continue; }   // a handle
         sd_remove_from_cse(dag, user);
-        // a user can appear several times in a row in the use list
-        any := false;
         uu := dag.n_first_use[n];
         while uu != SD_NULL_NODE {
             nx := dag.u_next[uu];
-            if dag.u_user[uu] == user && dag.u_res[uu] == from.res { sd_use_set(dag, uu, to); any = true; }
+            if dag.u_user[uu] == user && dag.u_res[uu] == from.res sd_use_set(dag, uu, to);
             uu = nx;
         }
         sd_add_modified_node_to_cse(dag, user);
-        if !any && sd_only_other_results(dag, n, from.res) break;
     }
     if dag.root == from dag.root = to;
 }
-// helper loops for value RAUW when other results of N keep uses: we stop when every remaining use is of another
-// result (LLVM iterates the use list once; here the list is re-read after every user because users can merge)
-sd_only_other_results :: (dag: *Sel_Dag, n: u32, res: u32) -> bool {
-    u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { if dag.u_res[u] == res return false; u = dag.u_next[u]; }
-    return true;
-}
-sd_all_remaining_handles :: (dag: *Sel_Dag, n: u32, res: u32) -> bool { return sd_only_other_results(dag, n, res); }
-sd_rauw_skip_handle :: (dag: *Sel_Dag, n: u32) {}
 
 // ReplaceAllUsesWith(SDNode *From, SDNode *To): every result i of From becomes result i of To
 sd_rauw_node :: (dag: *Sel_Dag, from: u32, to: u32) {
