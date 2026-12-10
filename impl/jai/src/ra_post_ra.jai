@@ -453,14 +453,46 @@ ra_expand_vastart_save_xmm_regs :: (entry: Mbb, pseudo: Mi) {
     ra_mi_erase(pseudo);
 }
 
+// ---------------------------------------------------------------- finalize-isel
+// FinalizeISel.cpp runImpl: AdjustsStack for call-frame pseudos, and the custom inserters of pseudos with
+// usesCustomInserter (X86TargetLowering::EmitInstrWithCustomInserter, owned by the lowering layer xl_*).
+// TargetLoweringBase::finalizeLowering (freezeReservedRegs) has nothing to record in our tables.
+ra_finalize_isel_run :: () {
+    b := ra_mf_first_block();
+    while b != MBB_NONE {
+        i := ra_mbb_first(b);
+        while i != MI_NONE {
+            nxt := ra_mi_next(i);
+            opc := ra_mi_opcode(i);
+            if ra_is_frame_instr(i) mfn.frame.adjusts_stack = true;
+            if opc == X86.INLINEASM || opc == X86.INLINEASM_BR ra_fatal("unsupported: inline asm in finalize-isel");
+            if mcid_has(opc, MCID.UsesCustomInserter) {
+                nb := ra_emit_instr_with_custom_inserter(i, b);
+                if nb != b { b = nb; nxt = ra_mbb_first(nb); }
+            }
+            i = nxt;
+        }
+        b = ra_mbb_next(b);
+    }
+}
+
+// Hook for X86TargetLowering::EmitInstrWithCustomInserter (jai_cg_lower): replace the body with the call once
+// xl_* has it. Returns the block in which expansion continues.
+ra_emit_instr_with_custom_inserter :: (i: Mi, b: Mbb) -> Mbb {
+    ra_fatal(tprint("unsupported: custom inserter for % (X86TargetLowering::EmitInstrWithCustomInserter)", x86_opcode_name(ra_mi_opcode(i))));
+    return b;
+}
+
 // ---------------------------------------------------------------- the -O0 machine pipeline after isel
 // TargetPassConfig::addMachinePasses at -O0 for X86 (llc -O0 -debug-pass=Structure), the passes that change
 // MIR for our inputs: finalize-isel (custom inserters: owned by X86ISelLowering, run by the isel layer),
 // phi-node-elimination, twoaddressinstruction, regallocfast, prolog-epilog, postrapseudos, x86-pseudo.
 // The other passes in that list are no-ops on our inputs (AMX, FP stackifier on code without x87, KCFI, ...);
 // the FP stackifier is required for x86_fp80 and is not ported yet.
-ra_run_o0_machine_passes :: (stop_after: string = "") -> bool {
+ra_run_o0_machine_passes :: (stop_after: string = "", run_finalize_isel := false) -> bool {
     ra_used_phys_reg_mask.count = 0;
+    if run_finalize_isel ra_finalize_isel_run();
+    if stop_after == "finalize-isel" return false;
     ra_phi_elimination_run();
     if stop_after == "phi-node-elimination" return false;
     ra_two_address_run();
