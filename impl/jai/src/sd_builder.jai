@@ -395,6 +395,7 @@ sdb_mmo :: (b: *Sd_Builder, ptr: Value_Id, ty: Type_Id, align: u64, flags: u32) 
     m.flags = flags;
     m.size = dl_type_store_size(ty);
     m.align = align;
+    m.aa_tbaa = get_metadata(b.cur_inst, md_fixed("tbaa"));   // I.getAAMetadata() (tbaa part)
     return sd_new_mmo(*b.dag, m);
 }
 
@@ -406,11 +407,20 @@ sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
     volatile := (inst(i).flags & F_VOLATILE) != 0;
     root: SDValue;
     if volatile root = sdb_get_root(b);
-    else root = dag.root;
+    else root = dag.root;   // (AA->pointsToConstantMemory: no AA at -O0)
     vt := sd_value_type(vtype(i));
+    // TargetLoweringBase::getLoadMemOperandFlags
     flags: u32 = SD_MMO_LOAD;
     if volatile flags |= SD_MMO_VOLATILE;
+    if get_metadata(i, md_fixed("nontemporal")) != NONE flags |= SD_MMO_NONTEMPORAL;
+    if get_metadata(i, md_fixed("invariant.load")) != NONE flags |= SD_MMO_INVARIANT;
+    if llc_opts.opt_level != 0 {
+        q: Simplify_Query; q.cxt = i; q.dt = null;
+        if is_dereferenceable_and_aligned_pointer_ty(op(i, 0), vtype(i), inst(i).align, q) flags |= SD_MMO_DEREFERENCEABLE;
+        else if get_metadata(i, md_fixed("dereferenceable")) != NONE flags |= SD_MMO_DEREFERENCEABLE;
+    } else if get_metadata(i, md_fixed("dereferenceable")) != NONE flags |= SD_MMO_DEREFERENCEABLE;
     mmo := sdb_mmo(b, op(i, 0), vtype(i), inst(i).align, flags);
+    dag.mmos[mmo].ranges = get_metadata(i, md_fixed("range"));
     l := sd_get_load(dag, vt, root, ptr, mmo);
     chain := SDValue.{ l.node, 1 };
     if volatile dag.root = chain;
@@ -425,8 +435,10 @@ sdb_visit_store :: (b: *Sd_Builder, i: Value_Id) {
     ptr := sdb_get_value(b, op(i, 1));
     root := sdb_get_root(b);
     sdb_cur_loc(b);
+    // TargetLoweringBase::getStoreMemOperandFlags
     flags: u32 = SD_MMO_STORE;
     if inst(i).flags & F_VOLATILE flags |= SD_MMO_VOLATILE;
+    if get_metadata(i, md_fixed("nontemporal")) != NONE flags |= SD_MMO_NONTEMPORAL;
     mmo := sdb_mmo(b, op(i, 1), vtype(op(i, 0)), inst(i).align, flags);
     st := sd_get_store(dag, root, src, ptr, mmo);
     dag.root = st;
