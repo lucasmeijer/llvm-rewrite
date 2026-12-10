@@ -149,6 +149,7 @@ def gen_vt():
     o.append('''mvt_size_in_bits :: (m: MVT) -> u32 { return MVT_ATTRS[cast(u16) m].size_bits; }
 mvt_is_integer :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_int != 0; }
 mvt_is_floating_point :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_fp != 0; }
+mvt_is_float :: mvt_is_floating_point;
 mvt_is_vector :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_vec != 0; }
 mvt_is_scalable_vector :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].scalable != 0; }
 mvt_is_scalar_integer :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_int == 3; }
@@ -270,8 +271,267 @@ def gen_enums():
     write('cgt_x86_enums.jai', ''.join(o))
     return dict(regs), dict(rcs), dict(subs), ops
 
+
+# ------------------------------------------------------------------------------------------------ registers
+def c_array(text, name):
+    """Body of a C array initializer `... name[...] = { ... };` (comments stripped)."""
+    m = re.search(r'\b' + re.escape(name) + r'(\[[^\]]*\])*\s*=\s*\{', text)
+    if not m: raise Exception('no array ' + name)
+    i = m.end()
+    depth = 1
+    j = i
+    while depth:
+        c = text[j]
+        if c == '{': depth += 1
+        elif c == '}': depth -= 1
+        j += 1
+    return strip_comments(text[i:j - 1])
+
+def ints(body, env=None):
+    out = []
+    for tok in re.split(r'[,\s{}]+', body):
+        if not tok: continue
+        tok = tok.replace('X86::', '')
+        if env and tok in env: out.append(env[tok])
+        elif tok == 'InvalidRegClassID': out.append(0xFFFF)
+        else: out.append(int(tok, 0))
+    return out
+
+def split_braces(body):
+    """Top-level {...} groups of an initializer body -> list of inner strings."""
+    out = []
+    depth = 0
+    start = 0
+    for k, c in enumerate(body):
+        if c == '{':
+            if depth == 0: start = k + 1
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0: out.append(body[start:k])
+    return out
+
+def gen_regs(regs, rcs, subs):
+    md = rd('X86GenRegisterInfoMCDesc.inc')
+    td = rd('X86GenRegisterInfoTargetDesc.inc')
+    env = dict(regs); env.update(rcs); env.update(subs)
+    regname = {v: n for n, v in regs.items()}
+    rcname = {v: n[:-len('RegClassID')] for n, v in rcs.items()}
+    nregs = regs['NUM_TARGET_REGS']
+    diff = ints(c_array(md, 'X86RegDiffLists'))
+    idxl = ints(c_array(md, 'X86SubRegIdxLists'))
+    descs = [ints(g) for g in split_braces(c_array(md, 'X86RegDesc'))]
+    assert len(descs) == nregs
+    def difflist(val, off):
+        out = [val]
+        while True:
+            d = diff[off]; off += 1
+            if d >= 0x8000: d -= 0x10000
+            if d == 0: break
+            val += d
+            out.append(val)
+        return out
+    rows = []
+    pool = []
+    def put(lst):
+        off = len(pool); pool.extend(lst); return off, len(lst)
+    for r, d in enumerate(descs):
+        name, sub, sup, subidx, ru, lm, const, art = d
+        subl = difflist(r, sub)[1:] if r else []
+        supl = difflist(r, sup)[1:] if r else []
+        units = difflist(ru & 0xFFF, ru >> 12) if r else []
+        idxs = idxl[subidx:subidx + len(subl)]
+        rows.append((put(subl), put(idxs), put(supl), put(units), const, art))
+    # register classes (MCRegisterClassStorage)
+    st = c_array(md, 'X86MCRegisterClassStorage')
+    groups = split_braces(st)
+    classes_txt, regs_txt, bits_txt, scm_txt, sris_txt, supc_txt = groups
+    cls = []
+    for g in split_braces(classes_txt):
+        f = [x.strip() for x in re.split(r',(?![^()]*\))', g)]
+        f = [x for x in f if x != '']
+        idx = lambda x: int(re.search(r'\[(\d+)\]', x).group(1))
+        cls.append(dict(regs=idx(f[0]), name_idx=int(f[2]), bits=int(f[3]), nregs=int(f[4]), id=env[f[6].replace('X86::', '')],
+                        copy_cost=int(f[7]), alloc=f[8] == 'true', base=f[9] == 'true', scm=idx(f[10]), sris=idx(f[11]),
+                        lanemask=int(re.search(r'0x[0-9a-fA-F]+', f[12]).group(0), 16), prio=int(f[13]),
+                        tsflags=int(f[15], 0), supc=idx(f[19]), nsupc=int(f[20])))
+    allregs = ints(regs_txt, env)
+    scm = ints(scm_txt)
+    supc = ints(supc_txt, env)
+    sris = ints(sris_txt, env)
+    nrc = len(cls)
+    words = (nrc + 31) // 32
+    infos = [ints(g) for g in split_braces(c_array(td, 'X86RegClassInfos'))][:nrc]   # mode 0
+    vtl_txt = c_array(td, 'X86VTLists')
+    vtl = [x.strip().replace('MVT::', '') for x in vtl_txt.split(',') if x.strip()]
+    # alternative allocation orders
+    alt = {}
+    for m in re.finditer(r'static inline unsigned (\w+)AltOrderSelect\(const MachineFunction &MF, bool Rev\) \{\s*return ([^;]*);', td):
+        alt[m.group(1)] = [m.group(2)]
+    for m in re.finditer(r'static ArrayRef<MCPhysReg> (\w+)GetRawAllocationOrder[^{]*\{(.*?)\n\}', td, re.S):
+        orders = re.findall(r'AltOrder\d+\[\] = \{([^}]*)\}', m.group(2))
+        alt[m.group(1)].append([ints(o, env) for o in orders])
+    def tbl2(fn):
+        i = td.index(fn)
+        body = c_array(td[i:], 'Table')
+        return [ints(g) for g in split_braces(body)]
+    sub_with = tbl2('X86GenRegisterInfo::getSubClassWithSubReg')
+    sub_rc = tbl2('X86GenRegisterInfo::getSubRegisterClass')
+    compose = ints(c_array(td[td.index('composeSubRegIndicesImpl'):], 'Rows'), env)
+    ranges = [ints(g) for g in split_braces(c_array(td, 'X86SubRegIdxRangeTable'))]
+    minimal = ints(c_array(td[td.index('getMinimalPhysRegClass'):], 'Mapping'), env)
+    csr = []
+    for m in re.finditer(r'static const MCPhysReg (\w+)_SaveList\[\] = \{([^}]*)\};\s*static const uint32_t \1_RegMask\[\] = \{([^}]*)\};', td):
+        csr.append((m.group(1), ints(m.group(2), env)[:-1], ints(m.group(3))))
+    # also RegMask-only entries (no save list)
+    have = {c[0] for c in csr}
+    for m in re.finditer(r'static const uint32_t (\w+)_RegMask\[\] = \{([^}]*)\};', td):
+        if m.group(1) not in have: csr.append((m.group(1), None, ints(m.group(2))))
+    maskorder = re.findall(r'^    (\w+)_RegMask,$', td[td.index('getRegMasks()'):td.index('getRegMaskNames()')], re.M)
+    gp = re.findall(r'X86::(\w+)RegClass\.contains', td[td.index('isGeneralPurposeRegister('):td.index('isGeneralPurposeRegisterClass(')])
+    fixed = re.findall(r'X86::(\w+)RegClass\.contains', td[td.index('isFixedRegister('):td.index('isArgumentRegister(')])
+    o = [HEADER % 'X86GenRegisterInfo*.inc']
+    o.append('// TargetRegisterInfo / MCRegisterInfo data of X86 (decoded: lists are expanded, not diff-encoded).\n\n')
+    o.append('X86_Reg_Desc :: struct { subregs_off: u16; subregs_n: u16; subidx_off: u16; subidx_n: u16; superregs_off: u16; superregs_n: u16; units_off: u16; units_n: u16; constant: bool; artificial: bool; }\n')
+    o.append('// Per register: sub-registers (MCSubRegIterator order, without self), their sub-register indices (parallel),\n// super-registers (MCSuperRegIterator order), register units. Offsets into X86_REG_POOL.\n')
+    o.append('X86_REG_DESCS :: X86_Reg_Desc.[\n')
+    for r, row in enumerate(rows):
+        (a, b), (c, dd), (e, f2), (g, h), const, art = row
+        o.append('    .{%d, %d, %d, %d, %d, %d, %d, %d, %s, %s}, // %s\n' % (a, b, c, dd, e, f2, g, h, 'true' if const else 'false', 'true' if art else 'false', regname[r]))
+    o.append('];\n')
+    o.append('X86_REG_POOL :: ' + arr('u16', pool) + ';\n')
+    o.append('X86_REG_NAMES :: string.[\n' + ''.join('    "%s",\n' % (regname[r] if r else 'NoRegister') for r in range(nregs)) + '];\n')
+    o.append('X86_NUM_REG_UNITS :: %d;\n\n' % (max(max(ints(g) if False else [0]) for g in ['0']) if False else (max(pool[rows[r][3][0]:rows[r][3][0] + rows[r][3][1]][-1] for r in range(1, nregs) if rows[r][3][1]) + 1)))
+    # register classes
+    o.append('Reg_Class_Info :: struct {\n    id: u16; name: string; regs_off: u16; regs_n: u16; reg_size_bits: u16; spill_size_bits: u16; spill_align_bits: u16;\n')
+    o.append('    copy_cost: s8; allocatable: bool; base_class: bool; allocation_priority: u8; tsflags: u8; lane_mask: u64;\n')
+    o.append('    vts_off: u16; super_classes_off: u16; super_classes_n: u16; sub_class_mask_off: u16; super_reg_idx_off: u16;\n}\n')
+    o.append('// Indexed by X86.<Name>RegClassID. regs = MCRegisterClass order (= the default raw allocation order).\n')
+    o.append('X86_REG_CLASSES :: Reg_Class_Info.[\n')
+    for k, c in enumerate(cls):
+        assert c['id'] == k
+        inf = infos[k]
+        o.append('    .{%d, "%s", %d, %d, %d, %d, %d, %d, %s, %s, %d, %d, 0x%x, %d, %d, %d, %d, %d},\n' % (
+            k, rcname[k], c['regs'], c['nregs'], inf[0], inf[1], inf[2], c['copy_cost'] if c['copy_cost'] < 128 else c['copy_cost'] - 256,
+            'true' if c['alloc'] else 'false', 'true' if c['base'] else 'false', c['prio'], c['tsflags'], c['lanemask'],
+            inf[3], c['supc'], c['nsupc'], c['scm'], c['sris']))
+    o.append('];\n')
+    o.append('X86_RC_REGS :: ' + arr('u16', allregs) + ';\n')
+    o.append('// Super classes of each class (offset/count in Reg_Class_Info), sorted by id.\nX86_RC_SUPER_CLASSES :: ' + arr('u16', supc) + ';\n')
+    o.append('// Sub-class masks (%d words per class; bit k = class k is a sub-class (eq) of this one), then the masks per\n// super-register index (SuperRegIdxSeqs) for getMatchingSuperRegClass.\nX86_RC_SUB_CLASS_MASKS :: %s;\n' % (words, arr('u32', ['0x%08x' % x for x in scm], 12)))
+    o.append('X86_RC_SUPER_REG_IDX_SEQS :: ' + arr('u16', sris) + ';\n')
+    o.append('X86_RC_VT_LISTS :: MVT.[' + ', '.join('.' + jn(v) for v in vtl) + '];\n')
+    o.append('X86_RC_WORDS :: %d;\n\n' % words)
+    o.append('// getSubClassWithSubReg / getSubRegisterClass: [rc * %d + idx - 1] = class id + 1 (0 = none).\n' % (len(sub_with[0])))
+    o.append('X86_RC_SUB_CLASS_WITH_SUB_REG :: ' + arr('u8', [x for row in sub_with for x in row]) + ';\n')
+    o.append('X86_RC_SUB_REGISTER_CLASS :: ' + arr('u8', [x for row in sub_rc for x in row]) + ';\n')
+    o.append('X86_COMPOSE_SUB_REG_ROWS :: ' + arr('u8', compose) + ';\n')
+    o.append('// SubRegIdxRangeTable: (offset, size) in bits per sub-register index; 0xFFFF_FFFF = unknown.\n')
+    o.append('X86_SUB_REG_IDX_RANGES :: ' + arr('u32', [x for r in ranges for x in r]) + ';\n')
+    o.append('X86_SUB_REG_IDX_NAMES :: string.[' + ', '.join('"%s"' % n for n, v in sorted(subs.items(), key=lambda t: t[1]) if n != 'NUM_TARGET_SUBREGS') + '];\n')
+    o.append('// getMinimalPhysRegClass(Reg) (the generated, VT-less form): class id, 0xFFFF = none.\n')
+    o.append('X86_MINIMAL_PHYS_REG_CLASS :: ' + arr('u16', minimal) + ';\n\n')
+    # alternative orders
+    o.append('// TargetRegisterInfo::getRawAllocationOrder (X86GenRegisterInfo): the AltOrderSelect functions, ported.\n')
+    o.append('// Selectors in LLVM 23: ' + '; '.join('%s: %s' % (k, v[0]) for k, v in sorted(alt.items())) + '\n')
+    altpool = []
+    for k, v in sorted(alt.items()):
+        o.append('X86_ALT_ORDER_%s :: %s;\n' % (k, arr('u16', v[1][0])))
+    o.append('x86_rc_raw_allocation_order :: (rc: u32, is_64bit: bool, rev := false) -> [] u16 {\n    if rc == {\n')
+    for k, v in sorted(alt.items()):
+        sel = v[0]
+        if sel == 'MF.getSubtarget<X86Subtarget>().is64Bit()': cond = 'is_64bit'
+        elif sel == 'Rev': cond = 'rev'
+        else: raise Exception('unknown AltOrderSelect ' + sel)
+        o.append('      case X86.%sRegClassID; if %s return X86_ALT_ORDER_%s;\n' % (k, cond, k))
+    o.append('    }\n    return x86_rc_regs(rc);\n}\n\n')
+    # CSRs
+    o.append('// Callee-saved register lists (<name>_SaveList, without the 0 terminator) and register masks (<name>_RegMask).\n')
+    for n, sl, mk in csr:
+        if sl is not None: o.append('X86_%s_SAVE_LIST :: %s;\n' % (n, arr('u16', sl)))
+        o.append('X86_%s_REG_MASK :: %s;\n' % (n, arr('u32', ['0x%08x' % x for x in mk], 13)))
+    o.append('// getRegMasks() / getRegMaskNames() order (MIR prints regmasks by these names).\n')
+    o.append('X86_REG_MASK_NAMES :: string.[' + ', '.join('"%s"' % n for n in maskorder) + '];\n')
+    o.append('x86_reg_mask_by_index :: (i: s64) -> [] u32 {\n    if i == {\n')
+    for k, n in enumerate(maskorder): o.append('      case %d; return X86_%s_REG_MASK;\n' % (k, n))
+    o.append('    }\n    return .[];\n}\n')
+    o.append('X86_GENERAL_PURPOSE_REG_CLASSES :: u16.[' + ', '.join('X86.%sRegClassID' % n for n in gp) + '];\n')
+    o.append('X86_FIXED_REG_CLASSES :: u16.[' + ', '.join('X86.%sRegClassID' % n for n in fixed) + '];\n')
+    write('cgt_x86_regs.jai', ''.join(o))
+
+# ------------------------------------------------------------------------------------------------ instructions
+def gen_instrs(regs, rcs, ops):
+    ii = rd('X86GenInstrInfo.inc')
+    env = dict(regs); env.update(rcs)
+    h = open(LLVM + '/include/llvm/MC/MCInstrDesc.h').read()
+    mcid = parse_enum(enum_body(h, r'\nenum Flag \{'))
+    mcoi_flags = parse_enum(enum_body(h, r'\nenum OperandFlags \{'))
+    mcoi_types = parse_enum(enum_body(h, r'\nenum OperandType \{'))
+    hw = parse_enum(enum_body(section(ii, 'GET_INSTRINFO_ENUM'), r'enum RegClassByHwModeUses : uint16_t \{'))
+    hwenv = dict(hw)
+    mcoi_t = dict(mcoi_types)
+    bi = open(LLVM + '/lib/Target/X86/MCTargetDesc/X86BaseInfo.h').read()
+    x86ot = dict(parse_enum(enum_body(bi, r'\nenum OperandType : unsigned \{'), mcoi_t))
+    i = ii.index('extern const X86InstrTable X86Descs = {')
+    body = c_array(ii[i:], 'X86Descs')
+    gs = split_braces(body)
+    insts_txt, implicit_txt, opinfo_txt = gs[0], gs[1], gs[-1]
+    flagbit = dict(mcid)
+    descs = {}
+    for g in split_braces(insts_txt):
+        f = [x.strip() for x in g.split(',')]
+        opc = int(f[0])
+        fl = 0
+        for m in re.finditer(r'MCID::(\w+)', f[9]): fl |= 1 << flagbit[m.group(1)]
+        descs[opc] = (opc, int(f[1]), int(f[2]), int(f[3]), int(f[4]), int(f[5]), int(f[6]),
+                      int(f[7].replace('X86OpInfoBase + ', '')), int(f[8]), fl, int(f[10].replace('ULL', ''), 0))
+    implicit = ints(implicit_txt, env)
+    opinfo = []
+    for g in split_braces(opinfo_txt):
+        f = [x.strip() for x in g.split(',')]
+        rc = f[0].replace('X86::', '')
+        rcv = int(rc) if re.match(r'-?\d+$', rc) else (rcs[rc] if rc in rcs else hwenv[rc])
+        fl = 0
+        for m in re.finditer(r'MCOI::(\w+)', f[1]): fl |= 1 << dict(mcoi_flags)[m.group(1)]
+        ty = mcoi_t[f[2].replace('MCOI::', '')] if f[2].startswith('MCOI::') else x86ot[f[2].replace('X86::', '')]
+        cons = 0
+        m = re.match(r'MCOI_TIED_TO\((\d+)\)', f[3])
+        if m: cons = 1 | (int(m.group(1)) << 4)
+        elif f[3] == 'MCOI_EARLY_CLOBBER': cons = 2
+        elif f[3] != '0': raise Exception('constraint ' + f[3])
+        opinfo.append((rcv, fl, ty, cons))
+    hwt = [ints(g, env) for g in split_braces(c_array(ii, 'X86RegClassByHwModeTables'))]
+    n = len(ops) - 1
+    assert len(descs) == n
+    o = [HEADER % 'X86GenInstrInfo.inc; include/llvm/MC/MCInstrDesc.h']
+    o.append('// MCInstrDesc of every X86 opcode (indexed by opcode), MCOperandInfo rows, implicit register lists.\n\n')
+    o.append('// MCID::Flag bit numbers (Mc_Instr_Desc.flags bit k = 1 << MCID.<Flag>).\nMCID :: struct {\n' + ''.join('    %s :: %d;\n' % (k, v) for k, v in mcid) + '}\n')
+    o.append('// MCOI::OperandConstraint (TIED_TO, EARLY_CLOBBER), OperandFlags (bit numbers), OperandType.\nMCOI :: struct {\n    TIED_TO :: 0;\n    EARLY_CLOBBER :: 1;\n')
+    for k, v in mcoi_flags: o.append('    %s :: %d;\n' % (k, v))
+    for k, v in mcoi_types: o.append('    %s :: %d;\n' % (k, v))
+    o.append('    // X86::OperandType (X86BaseInfo.h)\n')
+    for k, v in x86ot.items(): o.append('    X86_%s :: %d;\n' % (k, v))
+    o.append('}\n')
+    o.append('// X86::RegClassByHwModeUses: an operand with flag LookupRegClassByHwMode has one of these as reg_class;\n// X86_REG_CLASS_BY_HW_MODE[mode * X86_NUM_HW_RC + k] is the class (mode 0 = default/32-bit, 1 = X86_64, 2 = X86_64_X32).\nX86_HW_RC :: struct {\n')
+    for k, v in hw: o.append('    %s :: %d;\n' % (k, v))
+    o.append('}\nX86_NUM_HW_RC :: %d;\nX86_REG_CLASS_BY_HW_MODE :: s16.[\n' % len(hw) + ''.join('    ' + ', '.join(str(x) for x in r) + ',\n' for r in hwt) + '];\n\n')
+    o.append('Mc_Instr_Desc :: struct {\n    opcode: u32; num_operands: u16; num_defs: u8; size: u8; sched_class: u16; num_implicit_uses: u8; num_implicit_defs: u8;\n')
+    o.append('    op_info_offset: u16; implicit_offset: u16; flags: u64; ts_flags: u64;\n}\n')
+    o.append('Mc_Operand_Info :: struct { reg_class: s16; flags: u8; operand_type: u8; constraints: u16; }\n\n')
+    o.append('X86_INSTR_DESCS :: Mc_Instr_Desc.[\n')
+    for opc in range(n):
+        d = descs[opc]
+        o.append('    .{%d, %d, %d, %d, %d, %d, %d, %d, %d, 0x%x, 0x%x},\n' % d)
+    o.append('];\n')
+    o.append('X86_OPERAND_INFOS :: Mc_Operand_Info.[\n' + ''.join('    .{%d, %d, %d, %d},\n' % x for x in opinfo) + '];\n')
+    o.append('X86_IMPLICIT_OPS :: ' + arr('u16', implicit) + ';\n')
+    o.append('X86_INSTR_NAMES :: string.[\n' + ''.join('    "%s",\n' % name for name, v in ops if name != 'INSTRUCTION_LIST_END') + '];\n')
+    write('cgt_x86_instrs.jai', ''.join(o))
+
 if __name__ == '__main__':
     tblgen()
     gen_vt()
     gen_isd()
-    gen_enums()
+    regs, rcs, subs, ops = gen_enums()
+    gen_regs(regs, rcs, subs)
+    gen_instrs(regs, rcs, ops)

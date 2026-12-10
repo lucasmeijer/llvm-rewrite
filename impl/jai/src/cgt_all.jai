@@ -3,6 +3,10 @@
 #load "cgt_vt.jai";
 #load "cgt_isd.jai";
 #load "cgt_x86_enums.jai";
+#load "cgt_x86_regs.jai";
+#load "cgt_x86_reg_api.jai";
+#load "cgt_x86_instrs.jai";
+#load "cgt_x86_instr_api.jai";
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-cgt-dump): prints the generated tables.
 //   jai-cgt-dump mvt | isd
@@ -14,7 +18,47 @@ cgt_dump_main :: (args: [] string) {
         for MVT_ATTRS print("% % bits=% elt=% n=%\n", it_index, it.name, it.size_bits, mvt_name(it.elt), it.nelem);
       case "isd";
         for 0..X86ISD.GENERATED_OPCODE_END - 1 print("% %\n", it, isd_node_name(cast(u32) it));
+      case "regs";
+        for r: 1..X86.NUM_TARGET_REGS - 1 {
+            rr := cast(u32) r;
+            print("% %: subs", r, x86_reg_name(rr));
+            idx := x86_reg_subreg_indices(rr);
+            for x86_reg_subregs(rr) print(" %:%", x86_reg_name(it), x86_sub_reg_idx_name(idx[it_index]));
+            print(" supers"); for x86_reg_superregs(rr) print(" %", x86_reg_name(it));
+            print(" units"); for x86_reg_regunits(rr) print(" %", it);
+            mc := x86_min_phys_reg_class(rr);
+            print(" min %\n", ifx mc >= 0 then x86_rc_name(cast(u32) mc) else "-");
+        }
+      case "rcs";
+        for c: 0..X86.NUM_REG_CLASSES - 1 {
+            rc := cast(u32) c;
+            print("% % size=% spill=%/% alloc=% cost=% vt0=% regs", rc, x86_rc_name(rc), x86_rc_reg_size_bits(rc), x86_rc_spill_size(rc), x86_rc_spill_align(rc), x86_rc_is_allocatable(rc), x86_rc_copy_cost(rc), mvt_name(x86_rc_first_vt(rc)));
+            for x86_rc_regs(rc) print(" %", x86_reg_name(it));
+            print(" supers"); for x86_rc_super_classes(rc) print(" %", x86_rc_name(it));
+            print("\n");
+        }
+        print("GR32 sub_8bit -> %\n", x86_rc_sub_class_with_sub_reg(X86.GR32RegClassID, X86.sub_8bit));
+        print("getMatchingSuperReg(AL, sub_8bit, GR64) = %\n", x86_reg_name(x86_get_matching_super_reg(X86.AL, X86.sub_8bit, X86.GR64RegClassID)));
+        print("getSubReg(RAX, sub_32bit) = %\n", x86_reg_name(x86_get_sub_reg(X86.RAX, X86.sub_32bit)));
+        print("common(GR32, GR32_NOSP) = %\n", x86_rc_name(cast(u32) x86_rc_common_sub_class(X86.GR32RegClassID, X86.GR32_NOSPRegClassID)));
+        print("CSR_64 preserves RBX % RAX %\n", reg_mask_preserves(X86_CSR_64_REG_MASK, X86.RBX), reg_mask_preserves(X86_CSR_64_REG_MASK, X86.RAX));
+      case "instr";
+        // jai-cgt-dump instr NAME...: the MCInstrDesc of the named opcodes
+        for k: 2..args.count - 1 {
+            opc: u32 = 0xFFFF_FFFF;
+            for X86_INSTR_NAMES if it == args[k] opc = cast(u32) it_index;
+            if opc == 0xFFFF_FFFF { print("% ?\n", args[k]); continue; }
+            d := x86_desc(opc);
+            print("% #% ops=% defs=% size=% flags=0x% ts=0x%:", x86_opcode_name(opc), opc, d.num_operands, d.num_defs, d.size, formatInt(d.flags, base = 16), formatInt(d.ts_flags, base = 16));
+            for oi: mcid_operands(opc) {
+                rc := mcoi_reg_class(oi, 1);
+                print(" [%/t%/tied%%]", ifx rc >= 0 then x86_rc_name(cast(u32) rc) else "-", oi.operand_type, mcoi_tied_to(oi), ifx mcoi_early_clobber(oi) then "/ec" else "");
+            }
+            print(" uses"); for mcid_implicit_uses(opc) print(" %", x86_reg_name(it));
+            print(" defs"); for mcid_implicit_defs(opc) print(" %", x86_reg_name(it));
+            print("\n");
+        }
       case;
-        fatal("usage: jai-cgt-dump mvt|isd");
+        fatal("usage: jai-cgt-dump mvt|isd|regs|rcs|instr NAME...");
     }
 }

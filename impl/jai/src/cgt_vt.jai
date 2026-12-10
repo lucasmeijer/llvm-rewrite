@@ -610,6 +610,7 @@ LLVM_MVT_TO_TTI_MVT :: u32.[
 mvt_size_in_bits :: (m: MVT) -> u32 { return MVT_ATTRS[cast(u16) m].size_bits; }
 mvt_is_integer :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_int != 0; }
 mvt_is_floating_point :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_fp != 0; }
+mvt_is_float :: mvt_is_floating_point;
 mvt_is_vector :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_vec != 0; }
 mvt_is_scalable_vector :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].scalable != 0; }
 mvt_is_scalar_integer :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_int == 3; }
