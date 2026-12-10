@@ -7,6 +7,8 @@
 #load "cgt_x86_reg_api.jai";
 #load "cgt_x86_instrs.jai";
 #load "cgt_x86_instr_api.jai";
+#load "cgt_x86_isel.jai";
+#load "cgt_x86_isel_api.jai";
 // cgt_x86_cc.jai (the CCAssignFns) is loaded by xl_cc.jai, which defines the CCState API it uses.
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-cgt-dump): prints the generated tables.
@@ -19,6 +21,17 @@ cgt_dump_main :: (args: [] string) {
         for MVT_ATTRS print("% % bits=% elt=% n=%\n", it_index, it.name, it.size_bits, mvt_name(it.elt), it.nelem);
       case "isd";
         for 0..X86ISD.GENERATED_OPCODE_END - 1 print("% %\n", it, isd_node_name(cast(u32) it));
+      case "isel";
+        // jai-cgt-dump isel [cpu features...]: table sizes and every pattern predicate on a default x86-64 subtarget
+        print("matcher table % bytes, operand lists % bytes, % pattern predicates, % node predicates, % complex patterns, % xforms\n",
+              X86_MATCHER_TABLE.count, X86_MATCHER_OPERAND_LISTS.count, X86_NUM_PATTERN_PREDICATES, X86_NODE_PREDICATE_NAMES.count,
+              X86_COMPLEX_PATTERNS.count, X86_SDNODE_XFORM_NAMES.count);
+        print("first bytes:"); for 0..15 print(" %", X86_MATCHER_TABLE[it]); print("\n");
+        st := New(X86_Lowering);
+        st.triple = "x86_64-unknown-linux-gnu";
+        c: X86_Pattern_Pred_Ctx;
+        c.st = st;
+        for 0..X86_NUM_PATTERN_PREDICATES - 1 if x86_check_pattern_predicate(*c, cast(u32) it) print("pp % true\n", it);
       case "regs";
         for r: 1..X86.NUM_TARGET_REGS - 1 {
             rr := cast(u32) r;

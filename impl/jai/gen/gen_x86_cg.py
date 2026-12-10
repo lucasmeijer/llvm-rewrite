@@ -217,8 +217,13 @@ def gen_isd():
     body = cpp(re.sub(r'^\s*#include "llvm/(?!IR/VPIntrinsics)[^\n]*', '', d[i:j], flags=re.M))
     names = {}
     pending = []
-    for m in re.finditer(r'case ISD::(\w+):|return "([^"]*)";|return ([^;]*);', body):
-        if m.group(1): pending.append(m.group(1))
+    skip = False   # `if (...) return "Opaque..."; return "Constant";`: the unconditional return names the opcode
+    for m in re.finditer(r'case ISD::(\w+):|\bif \(|return "([^"]*)";|return ([^;]*);', body):
+        if m.group(0).startswith('if ('):
+            if pending: skip = True
+        elif m.group(1): pending.append(m.group(1))
+        elif m.group(3) is not None: pending = []; skip = False
+        elif skip: skip = False
         elif m.group(2) is not None:
             for p in pending: names.setdefault(p, m.group(2))
             pending = []
@@ -240,6 +245,10 @@ isd_node_name :: (opc: u32) -> string {
     return "";
 }
 ''')
+    cch = open(LLVM + '/include/llvm/IR/CallingConv.h').read()
+    o.append('\n// namespace CallingConv (include/llvm/IR/CallingConv.h)\nCallingConv :: struct {\n')
+    for n, v in parse_enum(enum_body(cch, r'\n  enum \{')): o.append('    %s :: %d;\n' % (n, v))
+    o.append('}\n')
     write('cgt_isd.jai', ''.join(o))
     return nodeval
 
@@ -538,3 +547,5 @@ if __name__ == '__main__':
     sys.path.insert(0, HERE)
     import gen_x86_cg_cc
     gen_x86_cg_cc.gen_cc()
+    import gen_x86_cg_isel
+    print('x86pp hooks:', gen_x86_cg_isel.gen_isel())

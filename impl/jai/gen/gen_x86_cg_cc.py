@@ -66,12 +66,9 @@ def gen_cc():
 // cc_allocate_reg, cc_add_loc, ...), the ArgFlags accessors and the CCCustom functions of X86CallingConv.cpp
 // (CC_X86_64_Pointer, CC_X86_64_I128, ...: arguments by pointer, as LLVM passes them by reference) are in xl_cc.jai.
 // The subtarget queries are cc_subtarget_<snake name>(State).
+// (CallingConv.* is in cgt_isd.jai.)
 
-// namespace CallingConv (include/llvm/IR/CallingConv.h)
-CallingConv :: struct {
 """)
-    for n, v in ccs: o.append('    %s :: %d;\n' % (n, v))
-    o.append('}\n\n')
     for name, body in funcs:
         o.append('%s :: (ValNo_: u32, ValVT_: MVT, LocVT_: MVT, LocInfo_: CC_Loc_Info, ArgFlags_: Isd_Arg_Flags, OrigTy: Type_Id, State: *Cc_State) -> bool {\n' % name)
         o.append('    ValNo := ValNo_; ValVT := ValVT_; LocVT := LocVT_; LocInfo := LocInfo_; ArgFlags := ArgFlags_;\n')
