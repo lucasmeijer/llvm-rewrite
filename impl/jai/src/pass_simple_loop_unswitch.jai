@@ -421,8 +421,10 @@ slu_split_edge :: (bb: Value_Id, succ: Value_Id) -> Value_Id {
     succ_num: u32 = 0;
     while get_successor(t, succ_num) != succ succ_num += 1;
     o: Crit_Edge_Options;
-    if is_critical_edge(t, succ_num, o.merge_identical_edges) fatal("simple-loop-unswitch: SplitEdge of a critical edge with MemorySSA is not implemented yet");
-    if block_single_predecessor(succ) != NONE fatal("simple-loop-unswitch: SplitEdge into a single-predecessor block with MemorySSA is not implemented yet");
+    // every caller splits the preheader -> header edge: the preheader has one successor and the header at least two
+    // predecessors, so SplitEdge always splits the preheader at its terminator
+    if is_critical_edge(t, succ_num, o.merge_identical_edges) || block_single_predecessor(succ) != NONE
+        fatal("internal: simple-loop-unswitch: SplitEdge of an edge other than preheader -> header");
     return split_block(bb, t, slu.dt, slu.li, slu.mssau);
 }
 

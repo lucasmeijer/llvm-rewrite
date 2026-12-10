@@ -1347,7 +1347,7 @@ sx_expand :: (x: *Scev_Expander, s: Scev_Id) -> Value_Id {
     defer sx_guard_pop(x, g);
     irb_set_at(*x.b, insert_pt.bb, insert_pt.pt, insert_pt.head);
     drops: [..] Value_Id; drops.allocator = temp;
-    if insert_pt.pt == NONE fatal("SCEVExpander: expansion at the end of a block is not supported");
+    if insert_pt.pt == NONE fatal("internal: SCEVExpander: expansion at a block's end() (LLVM dereferences the iterator)");
     v := sx_find_value_in_expr_value_map(x, s, insert_pt.pt, *drops);
     if v == NONE {
         v = sx_visit(x, s);

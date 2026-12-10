@@ -182,7 +182,7 @@ dbgr_move_before_record :: (nr: u32, before: u32) {
 // BasicBlock::insertDbgRecordAfter(DR, I): at the head of the marker of the instruction after I
 dbgr_insert_after_inst :: (nr: u32, i: Value_Id) {
     nx := inst(i).next;
-    if nx == NONE fatal("internal: inserting a debug record after a block's last instruction is not supported yet");
+    if nx == NONE fatal("internal: inserting a debug record after a terminator (assignment markers follow stores and memory intrinsics)");
     dbgr(nr).owner = nx;
     dbgr(nr).next = inst(nx).records;
     inst(nx).records = nr;
@@ -501,7 +501,7 @@ sroa_migrate_debug_info :: (old_ai: Value_Id, is_split: bool, off_bits: u64, siz
         na: u32;
         if is_split {
             nv := ifx value != NONE then value else dbgr_value(a);
-            if nv == NONE fatal("SROA: a #dbg_assign without a location value is not supported yet");
+            if nv == NONE fatal("SROA: a #dbg_assign without a location value is not supported (LLVM crashes: ValueAsMetadata::get(nullptr))");
             na = dbgr_new_assign(md_value(nv), dbgr(a).var, expr, new_id, md_value(dest), diexpr_get(.[]), dbgr(a).dbg);
             // DIB.insertDbgAssign after Inst, then moveBefore(DbgAssign)
             dbgr_insert_before_record(na, a);

@@ -552,8 +552,10 @@ coro_salvage_debug_info :: (arg_to_alloca: *Table(Value_Id, Value_Id), r: u32, u
         } else if vkind(storage) == .ARGUMENT {
             has_pt = true; pt = block_first(fn_entry(f)); head = false;
         }
+        // getInsertionPointAfterDef is nullopt for a callbr and when the block has no insertion point (catchswitch):
+        // the record stays where it is
+        if has_pt && pt == NONE has_pt = false;
         if has_pt {
-            if pt == NONE fatal("internal: coroutines: inserting a debug record at the end of a block is not supported");
             coro_dbgr_remove_from_parent(r);
             if kind == .DECLARE_VALUE {
                 loc := dbgr(r).loc;

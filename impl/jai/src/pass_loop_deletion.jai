@@ -466,7 +466,7 @@ break_loop_backedge :: (l: Loop_Id, dt: *Dom_Tree, li: *Loop_Info, mssa: *Memory
             backedge_bb = split_known_critical_edge(bi, succ, *o);
             if backedge_bb == NONE fatal("loop-deletion: could not split the backedge");
         } else if block_single_predecessor(header) != NONE {
-            fatal("loop-deletion: SplitEdge through splitBlockBefore is not implemented yet");
+            fatal("internal: loop-deletion: the header of a loop with a preheader has a single predecessor");
         } else {
             // the latch has a single successor: split it at the bottom
             backedge_bb = split_block(latch, bi, dt, li, mssau);

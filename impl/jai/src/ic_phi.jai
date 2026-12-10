@@ -905,20 +905,13 @@ erase_unlinked_inst :: (i: Value_Id) {
     ir.v_kind[i] = .DEAD;
 }
 
-// combineMetadataForCSE (Transforms/Utils/Local.cpp combineMetadata, AAOnly = false). The merges that need
-// MDNode::getMostGeneric* of two *different* non-null nodes (other than TBAA) fail loudly.
+// combineMetadataForCSE (Transforms/Utils/Local.cpp combineMetadata, AAOnly = false)
 combine_metadata_for_cse :: (k: Value_Id, j: Value_Id, does_k_move: bool) {
     all: [..] Kind_Md; all.allocator = temp;
     get_all_metadata(k, *all);
     kid :: (n: string) -> u32 { found, id := table_find(*ir.md_kind_map, n); if found return id; return NONE; }
     nu := kid("noundef");
     has_noundef := nu != NONE && get_metadata(k, nu) != NONE;
-    generic :: (kmd: Md_Id, jmd: Md_Id, what: string) -> Md_Id {
-        if kmd == jmd return kmd;
-        if kmd == NONE || jmd == NONE return NONE;
-        fatal(tprint("combineMetadata: merging two different !% nodes is not supported yet", what));
-        return NONE;
-    }
     for all {
         kind := it.kind; kmd := it.md;
         if kind == 0 continue;

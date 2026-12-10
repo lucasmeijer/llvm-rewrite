@@ -216,7 +216,7 @@ unit yet.
 
 ### L1.loop-canonical — LoopSimplify, LCSSA, LoopRotate
 - deps: L1.simplifycfg
-- exit: tests/imported/llvm/Transforms/LoopSimplify/*::roundtrip, tests/imported/llvm/Transforms/LCSSA/*::roundtrip, tests/imported/llvm/Transforms/LoopRotate/*::roundtrip, tests/imported/llvm/Transforms/LoopSimplify/*::opt, tests/imported/llvm/Transforms/LCSSA/*::opt, tests/imported/llvm/Transforms/LoopRotate/*::opt
+- exit: tests/imported/llvm/Transforms/LoopSimplify/*::roundtrip, tests/imported/llvm/Transforms/LCSSA/*::roundtrip, tests/imported/llvm/Transforms/LoopRotate/*::roundtrip, tests/imported/llvm/Transforms/LoopSimplify/*::opt, tests/imported/llvm/Transforms/LCSSA/*::opt, tests/imported/llvm/Transforms/LoopRotate/*::opt, tests/pass/loop-simplify/*::roundtrip, tests/pass/loop-simplify/*::opt, tests/pass/loop-rotate/*::roundtrip, tests/pass/loop-rotate/*::opt
 
 ### L1.licm — LICM
 - deps: L1.loop-canonical
@@ -280,7 +280,7 @@ unit yet.
 
 ### L1.scalar-misc — The remaining small scalar passes in the O2 pipeline
 - deps: L1.instsimplify
-- exit: tests/imported/llvm/Transforms/TailCallElim/*::roundtrip, tests/imported/llvm/Transforms/Float2Int/*::roundtrip, tests/imported/llvm/Transforms/DivRemPairs/*::roundtrip, tests/imported/llvm/Transforms/SpeculativeExecution/*::roundtrip, tests/imported/llvm/Transforms/MergedLoadStoreMotion/*::roundtrip, tests/imported/llvm/Transforms/Sink/*::roundtrip, tests/imported/llvm/Transforms/LowerExpectIntrinsic/*::roundtrip, tests/imported/llvm/Transforms/LowerConstantIntrinsics/*::roundtrip, tests/imported/llvm/Transforms/InferAlignment/*::roundtrip, tests/imported/llvm/Transforms/CallSiteSplitting/*::roundtrip, tests/imported/llvm/Transforms/TailCallElim/*::opt, tests/imported/llvm/Transforms/Float2Int/*::opt, tests/imported/llvm/Transforms/DivRemPairs/*::opt, tests/imported/llvm/Transforms/SpeculativeExecution/*::opt, tests/imported/llvm/Transforms/MergedLoadStoreMotion/*::opt, tests/imported/llvm/Transforms/Sink/*::opt, tests/imported/llvm/Transforms/LowerExpectIntrinsic/*::opt, tests/imported/llvm/Transforms/LowerConstantIntrinsics/*::opt, tests/imported/llvm/Transforms/InferAlignment/*::opt, tests/imported/llvm/Transforms/CallSiteSplitting/*::opt
+- exit: tests/imported/llvm/Transforms/TailCallElim/*::roundtrip, tests/imported/llvm/Transforms/Float2Int/*::roundtrip, tests/imported/llvm/Transforms/DivRemPairs/*::roundtrip, tests/imported/llvm/Transforms/SpeculativeExecution/*::roundtrip, tests/imported/llvm/Transforms/MergedLoadStoreMotion/*::roundtrip, tests/imported/llvm/Transforms/Sink/*::roundtrip, tests/imported/llvm/Transforms/LowerExpectIntrinsic/*::roundtrip, tests/imported/llvm/Transforms/LowerConstantIntrinsics/*::roundtrip, tests/imported/llvm/Transforms/InferAlignment/*::roundtrip, tests/imported/llvm/Transforms/CallSiteSplitting/*::roundtrip, tests/imported/llvm/Transforms/TailCallElim/*::opt, tests/imported/llvm/Transforms/Float2Int/*::opt, tests/imported/llvm/Transforms/DivRemPairs/*::opt, tests/imported/llvm/Transforms/SpeculativeExecution/*::opt, tests/imported/llvm/Transforms/MergedLoadStoreMotion/*::opt, tests/imported/llvm/Transforms/Sink/*::opt, tests/imported/llvm/Transforms/LowerExpectIntrinsic/*::opt, tests/imported/llvm/Transforms/LowerConstantIntrinsics/*::opt, tests/imported/llvm/Transforms/InferAlignment/*::opt, tests/imported/llvm/Transforms/CallSiteSplitting/*::opt, tests/pass/infer-alignment/*::roundtrip, tests/pass/infer-alignment/*::opt
 
 ### L1.o2-gaps — MergeICmps, DFAJumpThreading, LoopInterchange with DependenceAnalysis and Delinearization (the last default<O2> passes outside codegen)
 - deps: L1.scalar-misc
@@ -315,7 +315,7 @@ copy under the test directory's `Inputs/` by a path relative to the repository (
 
 ### L1.extra.coroutines — Coroutine lowering: coro-early, coro-split, coro-elide, coro-cleanup, coro-annotation-elide
 - deps: L1.sroa, L1.simplifycfg, L2.inline
-- exit: tests/imported/llvm/Transforms/Coroutines/*::roundtrip, tests/imported/llvm/Transforms/Coroutines/*::opt
+- exit: tests/imported/llvm/Transforms/Coroutines/*::roundtrip, tests/imported/llvm/Transforms/Coroutines/*::opt, tests/pass/coro-early/*::roundtrip, tests/pass/coro-early/*::opt
 
 ### L1.extra.newgvn — NewGVN (MemorySSA-based global value numbering)
 - deps: L1.analysis.memoryssa, L1.instsimplify

@@ -487,8 +487,30 @@ cgp_split_merged_val_store :: (si: Value_Id) -> bool {
     lfp := is_fp_type(scalar_type(low_ty)); hfp := is_fp_type(scalar_type(high_ty));
     lint := type_kind(scalar_type(low_ty)) == .INT; hint := type_kind(scalar_type(high_ty)) == .INT;
     if !cgp_cl.force_split_store && !((lfp && hint) || (lint && hfp)) return false;
-    fatal("codegenprepare: splitMergedValStore is not supported yet");
-    return false;
+    // start to split the store: IRBuilder at SI (its debug location)
+    b: Irb; irb_set_before(*b, si);
+    // a bitcast in another block is recreated here, so the DAG combiner may merge it with the split stores
+    if lbc != NONE && inst_block(lbc) != inst_block(si) lvalue = irb_bitcast(*b, op(lbc, 0), vtype(lbc));
+    if hbc != NONE && inst_block(hbc) != inst_block(si) hvalue = irb_bitcast(*b, op(hbc, 0), vtype(hbc));
+    create_split_store :: (b: *Irb, si: Value_Id, v_in: Value_Id, upper: bool, split_ty: Type_Id, half: u32) {
+        // CreateZExtOrBitCast (little-endian: the upper half is the offset store)
+        v := v_in;
+        if vtype(v) != split_ty {
+            opc: Opcode = ifx type_bits(vtype(v)) == type_bits(split_ty) then .BITCAST else .ZEXT;
+            v = irb_cast(b, opc, v, split_ty);
+        }
+        addr := op(si, 1);
+        align := inst(si).align;
+        if upper {
+            addr = irb_gep(b, split_ty, addr, .[const_int(ir.t_i32, 1)]);
+            align = common_alignment(align, cast(u64) (half / 8));
+        }
+        irb_store(b, v, addr, align);
+    }
+    create_split_store(*b, si, lvalue, false, split_ty, half);
+    create_split_store(*b, si, hvalue, true, split_ty, half);
+    erase_inst_with_metadata(si);
+    return true;
 }
 
 // GEPSequentialConstIndexed

@@ -403,9 +403,9 @@ jt_br_before :: (dest: Value_Id, term: Value_Id) -> Value_Id {
     return br;
 }
 
-// Erase a terminator; its debug records (none after jt_br_before adopted them) must not be lost
+// Erase a terminator whose debug records the branch jt_br_before inserted in front of it adopted
 jt_erase_terminator :: (t: Value_Id) {
-    if inst(t).records fatal("jump-threading: erasing a terminator with debug records attached is not supported yet");
+    if inst(t).records fatal("internal: jump-threading: a replaced terminator still has debug records");
     erase_inst_with_metadata(t);
 }
 
@@ -1559,8 +1559,10 @@ jt_split_edge :: (bb: Value_Id, succ: Value_Id) -> Value_Id {
     sp := block_single_predecessor(succ);
     if sp != NONE {
         assert(sp == bb, "CFG broken");
-        // splitBlockBefore(Succ, &Succ->front(), &DTU (no tree), LI, MSSAU, BBName)
-        fatal("jump-threading: SplitEdge through splitBlockBefore is not implemented yet");
+        // splitBlockBefore(Succ, &Succ->front(), &DTU (no tree), LI, MSSAU, BBName). Not reachable from JumpThreading
+        // today: duplicateCondBranchOnPHIIntoPred never folds into the only predecessor of BB (processBranchOnXOR
+        // then rewrites the xor instead) and threadGuard's block has two predecessors.
+        return split_block_before(succ, block_first(succ), null, null);
     }
     assert(num_successors(t) == 1, "Should have a single succ!");
     return split_block(bb, t, null, null);
@@ -1670,10 +1672,10 @@ jt_clone_debug_info_to_head :: (to: Value_Id, from: Value_Id) {
     while y != 0 { if dbg_index.fn != NONE dbgr_index_record(y); y = dbgr(y).next; }
 }
 
-// OldPredBranch->eraseFromParent() where it is the block's last instruction: its records become trailing records
-// of the block. The duplicated terminator now precedes it; trailing records at a block end are not modelled.
+// OldPredBranch->eraseFromParent(): the cloned conditional branch was inserted in front of it last (a terminator
+// never simplifies) and adopted every record that had collected on it, so it has none left.
 jt_erase_terminator_keep_records :: (t: Value_Id) {
-    if inst(t).records fatal("jump-threading: trailing debug records after duplicating a block are not supported yet");
+    if inst(t).records fatal("internal: jump-threading: the old predecessor branch kept debug records");
     erase_inst_with_metadata(t);
 }
 

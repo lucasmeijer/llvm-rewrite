@@ -128,7 +128,7 @@ may_have_non_def_use_dependency :: (i: Value_Id) -> bool {
 ra_move_before :: (i: Value_Id, bb: Value_Id, pos: Value_Id, head: bool) {
     if inst(i).records && (pos != i || head) {
         nx := inst_next(i);
-        if nx == NONE fatal("reassociate: moving an instruction with trailing debug records is not supported yet");
+        if nx == NONE fatal("internal: reassociate: moving a terminator (only binary operators and negations move)");
         records_prepend(nx, records_take(i));
     }
     if pos != i {

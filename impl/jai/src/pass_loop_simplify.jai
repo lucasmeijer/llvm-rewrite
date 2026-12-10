@@ -614,7 +614,7 @@ ls_fold_branch_to_common_dest :: (bi: Value_Id, mssau: *Mssa_Updater) -> bool {
         if i == c continue;
         if inst_op(i) == .BR || inst_op(i) == .CONDBR continue;
         if call_iid(i) == IID_PSEUDOPROBE continue;
-        fatal("loop-simplify: foldBranchToCommonDest with bonus instructions is not implemented yet");
+        fatal("internal: loop-simplify: foldBranchToCommonDest found an instruction that was not hoisted");
     }
     return perform_branch_to_common_dest_folding(bi, block_terminator(chosen[0]), mssau);
 }
@@ -657,8 +657,7 @@ perform_branch_to_common_dest_folding :: (bi: Value_Id, pbi: Value_Id, mssau: *M
     _, common, opc, invert := should_fold_cond_branches_to_common_destination(bi, pbi);
     b: Irb;
     irb_set_before(*b, pbi);
-    annotation := get_metadata(block_terminator(bb), md_fixed("annotation"));
-    if annotation != NONE fatal("foldBranchToCommonDest with !annotation metadata is not implemented yet");
+    // the builder's inserter copies BB's terminator's !annotation onto every instruction it creates
     if invert {
         // InvertBranch(PBI, Builder)
         nc := op(pbi, 0);
@@ -667,6 +666,7 @@ perform_branch_to_common_dest_folding :: (bi: Value_Id, pbi: Value_Id, mssau: *M
         } else {
             assert(type_kind(vtype(nc)) == .INT && type_int_width(vtype(nc)) == 1);
             nc = irb_binop(*b, .XOR, nc, const_int(vtype(nc), 1), tprint("%.not", vname(nc)));   // CreateNot
+            copy_annotation_from(nc, bi);
         }
         set_op(pbi, 0, nc);
         condbr_swap_successors(pbi);
@@ -755,10 +755,7 @@ perform_branch_to_common_dest_folding :: (bi: Value_Id, pbi: Value_Id, mssau: *M
     if !found bic = op(bi, 0);
     // createLogicalOp(Builder, Opc, PBI->getCondition(), BICond, "or.cond")
     lhs := op(pbi, 0);
-    nc: Value_Id;
-    if implies_poison(bic, lhs) nc = irb_binop(*b, opc, lhs, bic, "or.cond");
-    else if opc == .AND nc = irb_select(*b, lhs, bic, const_int(vtype(lhs), 0), "or.cond");
-    else nc = irb_select(*b, lhs, const_int(vtype(lhs), 1), bic, "or.cond");
+    nc := create_logical_op(*b, opc, lhs, bic, "or.cond", bi);
     set_op(pbi, 0, nc);
     if have_weights && is_inst(nc) && inst_op(nc) == .SELECT set_fitted_branch_weights(nc, md_weights);
     return true;

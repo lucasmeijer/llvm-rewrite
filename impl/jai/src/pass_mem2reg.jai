@@ -428,7 +428,7 @@ m2r_at_update_for_deleted_store :: (m: *M2r, at_assigns: [] u32, si: Value_Id) {
         if !dup array_add(*m.assigns_to_delete, a);
         // createDebugValue(DIB, DbgAssign->getValue(), ...) before the dbg_assign
         v := dbgr_value(a);
-        if v == NONE fatal("mem2reg: a #dbg_assign without a location value is not supported yet");
+        if v == NONE fatal("mem2reg: a #dbg_assign without a location value is not supported (LLVM crashes: ValueAsMetadata::get(nullptr))");
         nr: Dbg_Record;
         nr.kind = .VALUE; nr.loc = md_value(v); nr.var = dbgr(a).var; nr.expr = dbgr(a).expr; nr.dbg = dbgr(a).dbg;
         array_add(*ir.dbg_records, nr);

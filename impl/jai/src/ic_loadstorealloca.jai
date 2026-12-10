@@ -136,7 +136,11 @@ try_enforce_alignment :: (v_in: Value_Id, pref_in: u64) -> u64 {
         cur := pointer_alignment(v);
         if pref <= cur return cur;
         if !gv_can_increase_alignment(v) return cur;
-        if glob(v).tls != 0 fatal("tryEnforceAlignment of a thread-local global (Module::getMaxTLSAlignment) is not supported yet");
+        if glob(v).tls != 0 {
+            // Module::getMaxTLSAlignment: the "MaxTLSAlign" module flag, in bits (0: no limit)
+            max_tls := cast(u64) module_flag_int("MaxTLSAlign", 0) / 8;
+            if max_tls != 0 && pref > max_tls pref = max_tls;
+        }
         glob(v).align = pref;
         return pref;
     }

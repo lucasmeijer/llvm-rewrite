@@ -2563,7 +2563,7 @@ dbgr_is_kill_location :: (r: u32) -> bool {
     if ir.mds[loc].kind != .VALUE && !is_di(loc, .ARG_LIST) return true;   // an MDNode location
     vals: [..] Value_Id; vals.allocator = temp;
     dbgr_values_of_loc(loc, *vals);
-    if vals.count == 0 fatal("SROA: debug records without location operands are not supported yet");
+    if vals.count == 0 return !lsr_diexpr_is_complex(rec.expr);   // no location operands (an empty DIArgList)
     for vals { k := vkind(it); if k == .C_UNDEF || k == .C_POISON return true; }
     return false;
 }
@@ -2715,7 +2715,7 @@ migrate_one :: (pass: *Sroa, ai: Value_Id, r: u32, frags: [] Sroa_Fragment) {
             k_assign := md_fixed("DIAssignID");
             if get_metadata(fr.ai, k_assign) == NONE set_metadata(fr.ai, k_assign, at_new_id());
             v := dbgr_value(r);
-            if v == NONE fatal("SROA: a #dbg_assign without a location value is not supported yet");
+            if v == NONE fatal("SROA: a #dbg_assign without a location value is not supported (LLVM crashes: ValueAsMetadata::get(nullptr))");
             at_create_linked_assign(fr.ai, v, rec.var, fe, fr.ai, new_expr, rec.dbg);
             continue;
         }

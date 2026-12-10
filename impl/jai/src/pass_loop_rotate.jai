@@ -767,8 +767,12 @@ lr_rotate_loop :: (lr: *Loop_Rotate, l: Loop_Id, simplified_latch: bool) -> bool
             if o == NONE continue;
             if vkind(o) == .MD_VALUE {
                 m := ir.v_aux[o];
-                if m != NONE && ir.mds[m].kind == .VALUE && table_contains(*vm, ir.mds[m].value)
-                    fatal("loop-rotate: remapping a metadata-as-value operand is not implemented yet");
+                // Mapper::mapValue of a LocalAsMetadata: MetadataAsValue(ValueAsMetadata(mapped value)); unmapped locals
+                // stay (RF_IgnoreMissingLocals), constants and other metadata too (RF_NoModuleLevelChanges)
+                if m != NONE && ir.mds[m].kind == .VALUE && !is_constant_kind(vkind(ir.mds[m].value)) {
+                    found, nv := table_find(*vm, ir.mds[m].value);
+                    if found && nv != NONE && nv != ir.mds[m].value set_op(c, k, md_as_value(md_value(nv)));
+                }
                 continue;
             }
             found, nv := table_find(*vm, o);

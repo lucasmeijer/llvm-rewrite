@@ -614,7 +614,7 @@ rewrite_debug_users :: (from: Value_Id, to: Value_Id, dom_point: Value_Id, dt: *
                 // removeFromParent + insertDbgRecordAfter(DVR, DomPoint): head of the next instruction's records
                 dbgr_erase(r);
                 nx := inst(dom_point).next;
-                if nx == NONE fatal("rewriteDebugUsers: moving a debug record to the end of a block is not supported yet");
+                if nx == NONE fatal("internal: rewriteDebugUsers with a terminator as DomPoint (every replaceAllDbgUsesWith caller passes a cast, phi, alloca or widened use)");
                 dbgr(r).next = inst(nx).records;
                 dbgr(r).owner = nx;
                 inst(nx).records = r;

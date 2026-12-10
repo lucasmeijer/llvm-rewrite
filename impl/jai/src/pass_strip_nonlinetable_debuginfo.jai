@@ -231,7 +231,7 @@ strip_nonlinetable_debuginfo_run :: () -> Preserved {
 strip_debug_declare_run :: () -> Preserved {
     decl := module_get_function("llvm.dbg.declare");
     if decl != NONE {
-        if ir.v_first_use[decl] != NONE fatal("strip-debug-declare: uses of llvm.dbg.declare that are not debug records are not supported");
+        if ir.v_first_use[decl] != NONE fatal("internal: strip-debug-declare: llvm.dbg.declare still has uses (the parser upgrades every call; an intrinsic's address cannot be taken)");
         erase_function(decl);
         printer_note_ir_changed();
     }

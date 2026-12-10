@@ -650,6 +650,6 @@ ipo_mark_subprogram_nocall :: (f: Value_Id) {
     for k: 0..cast(s64) r.nints - 1 ints[k] = di_int(ty, cast(u32) k);
     ints[1] = 0x03;   // cc: DW_CC_nocall
     nt := di_get(.SUBROUTINE_TYPE, false, ops, ints);   // MDNode::replaceWithPermanent: uniqued
-    if !ir.mds[sp].distinct fatal("IPO: replacing the type of a uniqued DISubprogram is not supported yet");
+    if !ir.mds[sp].distinct fatal("internal: IPO: a function definition with a uniqued DISubprogram (the verifier requires distinct)");
     ir.md_ops[ir.mds[sp].ops + 4] = nt;
 }

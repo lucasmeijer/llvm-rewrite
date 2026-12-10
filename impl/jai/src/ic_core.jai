@@ -890,7 +890,7 @@ ic_try_to_sink_inst_dbg_variable_records :: (i: Value_Id, pos: Value_Id, src_blo
     }
     if clones.count == 0 return;
     salvage_debug_info_for_dbg_values(i, to_salvage);
-    if pos == NONE fatal("instcombine: sinking debug records to the end of a block is not supported yet");
+    if pos == NONE fatal("internal: instcombine: sinking into a block without an insertion point (tryToSinkInstruction skips catchswitch blocks)");
     for c: clones {
         dbgr(c).owner = pos;
         dbgr(c).next = inst(pos).records;
@@ -903,7 +903,7 @@ ic_try_to_sink_inst_dbg_variable_records :: (i: Value_Id, pos: Value_Id, src_blo
 ic_move_inst :: (i: Value_Id, bb: Value_Id, pos: Value_Id, head: bool) {
     if inst(i).records {
         nx := inst(i).next;
-        if nx == NONE fatal("instcombine: moving an instruction with trailing debug records is not supported yet");
+        if nx == NONE fatal("internal: instcombine: sinking a terminator (tryToSinkInstruction rejects them)");
         first := inst(i).records;
         x := first;
         ir.dbg_records[x - 1].owner = nx;

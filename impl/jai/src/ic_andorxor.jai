@@ -3600,10 +3600,10 @@ ic_set_insert_point_after_def :: (i: Value_Id) {
         irb_set_at(*ic.b, b, pt, true);
         return;
     }
-    if o == .INVOKE || o == .CALLBR fatal("instcombine: getInsertionPointAfterDef of an invoke/callbr is not supported yet");
-    nx := inst(i).next;
-    if nx == NONE fatal("internal: getInsertionPointAfterDef: no insertion point");
-    irb_set_at(*ic.b, inst(i).parent, nx, true);   // the iterator after the def has the head bit set
+    // an invoke's: the normal destination's first insertion point; a callbr has none (LLVM dereferences nullopt)
+    pt, b, head := inst_insertion_point_after_def(i);
+    if pt == NONE fatal("internal: getInsertionPointAfterDef: no insertion point");
+    irb_set_at(*ic.b, b, pt, head);   // the iterator after the def has the head bit set
 }
 
 // freelyInvert

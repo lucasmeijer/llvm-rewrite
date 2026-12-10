@@ -27,6 +27,7 @@ A_F = r'\(-|^-| -[a-z]|option|stdin|stdout|\'-\'|dot graph|dump|view-|YAML|yaml|
 A_L = r'llvm_unreachable|LLVM reads|LLVM builds invalid|division by zero in LLVM|LLVM writes past|reads freed memory|Unsupported value!|Unimplemented support|Landing Pad is unimplemented|repeat safepoint|gcroot|unsupported GC|Unsupported GC|Unsupported triple for JMC|ModuleAddressSanitizer not implemented|Unsupported terminator for Reg2Mem|fix-irreducible only supports|handling for other EHPads|ControlFlowHub: unsupported terminator|unify-loop-exits: unsupported block terminator|^internal|Unsupported opcode|Unsupported sample profile format|unsupported instruction type during rematerialization|unsupported addrspacecast|Unexpected|unsupported architecture|unsupported operating system|Intrinsic has|65534|more than 6[23] loop levels|Unsupported binary op|unsupported cast in expansion|not supported as a constant expression|unsupported binary op|unsupported block terminator|datalayout: unsupported pointer'
 # OVERRIDES: message-substring -> class override (a-target / a-flag / a-llvm / b / c-H / c-M / c-L)
 OV = [
+ ('LLVM crashes', 'a-llvm'),
  ('GPU', 'a-target'),
  ('AAAddressSpace', 'a-target'), ('AANoAliasAddrSpace', 'a-target'),
  ('attributor: -attributor-', 'a-flag'),
