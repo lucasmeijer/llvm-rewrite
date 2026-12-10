@@ -17,7 +17,7 @@ coro_early_lower_coro_promise :: (intrin: Value_Id) {
     offset := cast(s64) align_to(dl_struct_offset(sample, 2), max(alignment, 1));
     if coro_const_is_one(call_arg(intrin, 2)) offset = -offset;
     b: Irb; irb_set_before(*b, intrin);
-    repl := irb_gep(*b, ir.t_i8, operand, .[const_int(ir.t_i32, cast(u64) offset)], "", F_INBOUNDS);
+    repl := irb_gep(*b, ir.t_i8, operand, .[const_int(ir.t_i32, cast,no_check(u64) offset)], "", F_INBOUNDS);
     coro_rauw(intrin, repl);
     coro_erase(intrin);
 }
