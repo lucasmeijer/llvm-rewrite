@@ -445,6 +445,7 @@ sdb_visit_select :: (b: *Sd_Builder, i: Value_Id) {
 sdb_visit_br :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
     succ := fli_get_mbb(b.fli, op(i, 0));
+    fli_add_successor(b.fli, b.fli.mbb, succ);   // BrMBB->addSuccessor(Succ0MBB)
     chain := sdb_get_control_root(b);
     sdb_cur_loc(b);
     br := sd_get_node(dag, ISD.BR, .Other, chain, sd_get_basic_block(dag, succ));
@@ -459,6 +460,9 @@ sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
     false_bb := fli_get_mbb(b.fli, op(i, 2));
     cond := sdb_get_value(b, op(i, 0));
     sdb_cur_loc(b);
+    // addSuccessorWithProb(SwitchBB, CB.TrueBB); if (CB.TrueBB != CB.FalseBB) addSuccessorWithProb(SwitchBB, CB.FalseBB)
+    fli_add_successor(b.fli, b.fli.mbb, true_bb);
+    if true_bb != false_bb fli_add_successor(b.fli, b.fli.mbb, false_bb);
     // if (CB.TrueBB == NextBlock(SwitchBB)): swap and invert (NextBlock = the next MBB in function order)
     if true_bb == fli_next_block(b.fli, b.fli.mbb) {
         t := true_bb; true_bb = false_bb; false_bb = t;

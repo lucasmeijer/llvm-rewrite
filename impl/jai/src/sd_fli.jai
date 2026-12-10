@@ -60,6 +60,8 @@ fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {
     mi_add_reg(phi, reg, MO_DEF);
 }
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return mbb(m).first; }
+// MachineBasicBlock::addSuccessor(Dst) / addSuccessorWithoutProb (BPI is null at -O0)
+fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) { mbb_add_successor(src, dst); }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { if i == MI_NONE return MI_NONE; return mi(i).next; }
 // SelectionDAGBuilder::NextBlock: the next MBB in layout order (SD_NULL_NODE = none)
 fli_next_block :: (fli: *Sd_Fli, m: u32) -> u32 { n := mbb(m).next; if n == MI_NONE return SD_NULL_NODE; return n; }
@@ -75,6 +77,7 @@ fli_create_stack_object :: (fli: *Sd_Fli, size: u64, align: u64, alloca: Value_I
     return cast(s32) (fli.frame_objects.count - 1);
 }
 fli_build_phi :: (fli: *Sd_Fli, m: u32, reg: u32) {}
+fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) {}
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return NONE; }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { return NONE; }
 // STUB MBBs: numbered in function order
