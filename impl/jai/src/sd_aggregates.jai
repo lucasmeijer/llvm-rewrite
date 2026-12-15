@@ -174,7 +174,7 @@ sd_compute_value_vts_offsets :: (t: Type_Id, base: u64, vts: *[..] MVT, offs: *[
         for e: 0..cast(s64) row.a - 1 sd_compute_value_vts_offsets(elt, base + cast(u64) e * esz, vts, offs);
         return;
     }
-    if k == .VECTOR || k == .SVECTOR fatal("unsupported: vector types in the SelectionDAG builder");
+    if k == .SVECTOR fatal("unsupported: scalable vector types in the SelectionDAG builder");   // a fixed vector is a leaf
     array_add(vts, sd_value_type(t));
     array_add(offs, base);
 }
