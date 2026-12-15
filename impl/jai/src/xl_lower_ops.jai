@@ -38,6 +38,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.CTPOP;          return xl_lower_ctpop(dag, st, op);
         case ISD.FSHL; #through;
         case ISD.FSHR;           return xl_lower_funnel_shift(dag, st, op);
+        case ISD.SSUBSAT;        return xl_lower_ssubsat(dag, st, op);
     }
     fp_res, fp_handled := xl_lower_operation_fp(dag, st, op);
     if fp_handled return fp_res;

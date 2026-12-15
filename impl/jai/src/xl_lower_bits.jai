@@ -237,6 +237,43 @@ xl_expand_funnel_shift :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue 
     return sd_get_node_flags(dag, ISD.OR, vt, tmp, SDF_DISJOINT);
 }
 
+// LowerADDSAT_SUBSAT, scalar SSUBSAT (the only scalar Custom one): ssubo, then saturate by the sign of the result
+xl_lower_ssubsat :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) xl_fatal("unsupported: vector saturating arithmetic");
+    bits := mvt_size_in_bits(vt);
+    bool_vt := xl_setcc_result_type(st, vt);
+    r := sd_get_node_vts(dag, ISD.SSUBO, sd_get_vt_list(dag, vt, bool_vt), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
+    sum := SDValue.{ r.node, 0 }; ovf := SDValue.{ r.node, 1 };
+    min := sd_get_constant(dag, (cast(u64) 1) << (bits - 1), vt);
+    max := sd_get_constant(dag, ((cast(u64) 1) << (bits - 1)) - 1, vt);
+    neg := sd_get_setcc(dag, bool_vt, sum, sd_get_constant(dag, 0, vt), ISD.SETLT);
+    sat := sd_get_node(dag, ISD.SELECT, vt, neg, max, min);
+    return sd_get_node(dag, ISD.SELECT, vt, ovf, sat, sum);
+}
+
+// TargetLowering::expandAddSubSat (scalar, no legal min/max): the overflow op, then select the saturated value
+xl_expand_add_sub_sat :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) xl_fatal("unsupported: vector saturating arithmetic");
+    bits := mvt_size_in_bits(vt);
+    ov: u32;
+    if opc == {
+        case ISD.SADDSAT; ov = ISD.SADDO; case ISD.UADDSAT; ov = ISD.UADDO;
+        case ISD.SSUBSAT; ov = ISD.SSUBO; case ISD.USUBSAT; ov = ISD.USUBO;
+    }
+    bool_vt := xl_setcc_result_type(st, vt);
+    r := sd_get_node_vts(dag, ov, sd_get_vt_list(dag, vt, bool_vt), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
+    sum := SDValue.{ r.node, 0 }; ovf := SDValue.{ r.node, 1 };
+    if opc == ISD.UADDSAT return sd_get_node(dag, ISD.SELECT, vt, ovf, sd_get_all_ones_constant(dag, vt), sum);
+    if opc == ISD.USUBSAT return sd_get_node(dag, ISD.SELECT, vt, ovf, sd_get_constant(dag, 0, vt), sum);
+    sat_min := sd_get_constant(dag, (cast(u64) 1) << (bits - 1), vt);
+    shift := sd_get_node(dag, ISD.SRA, vt, sum, sd_get_constant(dag, bits - 1, xl_shift_amount_ty(vt)));
+    return sd_get_node(dag, ISD.SELECT, vt, ovf, sd_get_node(dag, ISD.XOR, vt, shift, sat_min), sum);
+}
+
 // ExpandNode cases owned by this file (SD_NULL = not handled here)
 xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
@@ -246,6 +283,8 @@ xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
       case ISD.BITREVERSE; return xl_expand_bitreverse(dag, st, n);
       case ISD.SCMP; #through; case ISD.UCMP; return xl_expand_cmp(dag, st, n);
       case ISD.FSHL; #through; case ISD.FSHR; return xl_expand_funnel_shift(dag, st, n);
+      case ISD.SADDSAT; #through; case ISD.UADDSAT; #through; case ISD.SSUBSAT; #through; case ISD.USUBSAT;
+        return xl_expand_add_sub_sat(dag, st, n);
       case ISD.BSWAP;
         if vt == .i16 return sd_get_node(dag, ISD.ROTL, vt, sd_op(dag, n, 0), sd_get_constant(dag, 8, xl_shift_amount_ty(vt)));
       case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;
