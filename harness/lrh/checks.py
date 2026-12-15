@@ -154,9 +154,9 @@ def llc_link_run(llc_bin, t: TestFile, ir: Path, wd: Path) -> dict:
     r = proc.run(link + ["-lm", "-o", str(wd / "prog")])
     if not r.ok:
         return {"ok": False, "stage": "link", "msg": r.err_tail()}
-    r = proc.run([str(wd / "prog")], cwd=wd, timeout=config.RUN_TIMEOUT)
+    r = proc.run([str(wd / "prog")], cwd=wd, timeout=config.RUN_CHECK_TIMEOUT)
     if r.timed_out:
-        return {"ok": False, "stage": "run", "msg": f"timed out after {config.RUN_TIMEOUT}s"}
+        return {"ok": False, "stage": "run", "msg": f"timed out after {config.RUN_CHECK_TIMEOUT}s"}
     return {"ok": True, "stage": "run", "rc": r.rc, "stdout": r.out.decode(errors="replace"), "msg": ""}
 
 

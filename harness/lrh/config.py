@@ -31,7 +31,10 @@ TOOL_WALL_FACTOR = 4
 # Machine-wide job slots shared by every harness process (proc.job_slot; LRH_MAX_JOBS sets how many, default nproc).
 # /tmp, not /persistent: the limit is per machine, and /persistent is shared between workspaces on other machines.
 JOBS_DIR = Path(os.environ.get("LRH_JOBS_DIR", "/tmp/lrh-jobs"))
-RUN_TIMEOUT = 10  # seconds, for running a compiled test program
+RUN_TIMEOUT = 10  # seconds, for running a compiled test program when generating tests (UB/speed filter)
+# The ::run check allows more: test-suite benchmarks take ~8-10 s at -O0 even when built by LLVM, and load on a shared
+# machine made them flaky at 10 s.
+RUN_CHECK_TIMEOUT = int(os.environ.get("LRH_RUN_TIMEOUT", "60"))
 
 # The impl named "llvm" is LLVM itself; used to self-test the harness and corpus.
 REFERENCE_IMPL = "llvm"
