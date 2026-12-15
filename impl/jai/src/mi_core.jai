@@ -684,7 +684,19 @@ mi_add_operand :: (i: Mi, op: Mach_Operand) -> Mo {
     mfn.operands[o].reg_prev = MI_NONE;
     mfn.operands[o].reg_next = MI_NONE;
     m.num_ops += 1;
-    if op.kind == .REGISTER && m.parent != MI_NONE mri_add_to_use_list(o);
+    if op.kind == .REGISTER {
+        mfn.operands[o].tied_to = 0;   // existing ties are not copied
+        if m.parent != MI_NONE mri_add_to_use_list(o);
+        // The MCInstrDesc ties uses to defs (TIED_TO) and marks early-clobber defs, for explicit operands.
+        if !is_implicit {
+            if !(op.flags & MO_DEF) {
+                def_idx := mcid_tied_to(m.opcode, cast(u32) pos);
+                if def_idx != -1 && def_idx < cast(s64) pos mi_tie_operands(i, def_idx, cast(s64) pos);
+            }
+            if pos < mcid_num_operands(m.opcode) && mcoi_early_clobber(mcid_operands(m.opcode)[pos]) mfn.operands[o].flags |= MO_EARLY_CLOBBER;
+        }
+        if !(op.flags & MO_DEF) && mi_is_debug_instr(i) mfn.operands[o].flags |= MO_DEBUG;
+    }
     return o;
 }
 
