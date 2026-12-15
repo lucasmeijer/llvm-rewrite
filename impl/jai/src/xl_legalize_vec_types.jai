@@ -145,7 +145,10 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             if opc == ISD.FP_ROUND res = sd_get_node(dag, opc, wvt, w, sd_op(dag, n, 1));
             else res = sd_get_node_flags(dag, opc, wvt, .[w], dag.n_flags[n]);
         } else {
-            if in_a != TA_LEGAL xl_fatal(tprint("unsupported: widening % with an illegal % input", isd_node_name(opc), mvt_name(in_vt)));
+            // (LLVM first tries widening/concatenating the input to a matching element count; unrolling into
+            // scalar ops on the elements of the legal / split input gives the same values)
+            if in_a != TA_LEGAL && in_a != TA_SPLIT_VECTOR && in_a != TA_WIDEN_VECTOR
+                xl_fatal(tprint("unsupported: widening % with a % input (type action %)", isd_node_name(opc), mvt_name(in_vt), in_a));
             res = xl_unroll_vector_op(tl, n, wne);
         }
     } else if opc == ISD.SETCC {
