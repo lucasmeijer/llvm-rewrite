@@ -738,6 +738,9 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
         case ISD.INSERT_VECTOR_ELT; return xl_lower_insert_vector_elt(dag, st, op), true;
         case ISD.SCALAR_TO_VECTOR; return xl_lower_scalar_to_vector(dag, st, op), true;
         case ISD.VSELECT; return SD_NULL, true;   // LowerVSELECT: no blends before SSE4.1 -> expand
+        case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;
+            // LowerMINMAX: the known-bits narrowing is skipped (no computeKnownBits/ComputeNumSignBits): expand
+            if mvt_is_vector(sd_node_vt(dag, op.node, 0)) return SD_NULL, true;
     }
     vt := sd_node_vt(dag, op.node, 0);
     if opc == ISD.SETCC && mvt_is_vector(sd_vt(dag, sd_op(dag, op.node, 0)))
@@ -808,6 +811,29 @@ xl_expand_vector_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
         case ISD.INSERT_VECTOR_ELT; return xl_expand_insert_vector_elt(dag, n);
         case ISD.CONCAT_VECTORS; return xl_expand_build_through_stack(dag, n);
         case ISD.VSELECT; return xl_expand_vselect(dag, n);
+        case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;
+            vt := sd_node_vt(dag, n, 0);
+            if !mvt_is_vector(vt) return SD_NULL;
+            // TargetLowering::expandIntMINMAX for vectors (the SignBitIsZero and umax(x,1) folds need known bits)
+            a := sd_op(dag, n, 0); b := sd_op(dag, n, 1);
+            if opc == ISD.UMIN && xl_is_operation_legal(st, ISD.USUBSAT, vt)
+                return sd_get_node(dag, ISD.SUB, vt, a, sd_get_node(dag, ISD.USUBSAT, vt, a, b));
+            if opc == ISD.UMAX && xl_is_operation_legal(st, ISD.USUBSAT, vt)
+                return sd_get_node(dag, ISD.ADD, vt, a, sd_get_node(dag, ISD.USUBSAT, vt, b, a));
+            if !xl_is_operation_legal_or_custom(st, ISD.VSELECT, vt) return sd_unroll_vector_op(dag, n, 0);
+            cc: u32;
+            if opc == { case ISD.SMAX; cc = ISD.SETGT; case ISD.SMIN; cc = ISD.SETLT; case ISD.UMAX; cc = ISD.SETUGT; case ISD.UMIN; cc = ISD.SETULT; }
+            c := sd_get_setcc(dag, xl_vector_setcc_result_type(vt), a, b, cc);
+            return sd_get_node(dag, ISD.VSELECT, vt, c, a, b);
+        case;
+            // VectorLegalizer::Expand's default: "Otherwise go ahead and unroll" (element-wise ops with no vector
+            // expansion: integer division, FP_TO_SINT v2i64, ...)
+            vt := sd_node_vt(dag, n, 0);
+            // (restricted to division and conversions: other element-wise ops have dedicated expansions in their
+            // owners' files, which run after this hook)
+            if mvt_is_vector(vt) && sd_nvals(dag, n) == 1 &&
+               (xl_is_conversion(opc) || opc == ISD.SDIV || opc == ISD.UDIV || opc == ISD.SREM || opc == ISD.UREM || opc == ISD.FREM)
+                return sd_unroll_vector_op(dag, n, 0);
         case ISD.SCALAR_TO_VECTOR;
             // ExpandSCALAR_TO_VECTOR: store the scalar to a stack slot and load the vector
             vt := sd_node_vt(dag, n, 0);

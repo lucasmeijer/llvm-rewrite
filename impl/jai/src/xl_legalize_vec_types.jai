@@ -39,8 +39,7 @@ xl_is_conversion :: (opc: u32) -> bool {
 }
 
 // SelectionDAG::UnrollVectorOp: scalarize a one-result vector node into ResNE elements (undef padding)
-xl_unroll_vector_op :: (tl: *Xl_Type_Legalizer, n: u32, res_ne: u32) -> SDValue {
-    dag := tl.dag;
+sd_unroll_vector_op :: (dag: *Sel_Dag, n: u32, res_ne: u32) -> SDValue {
     vt := sd_node_vt(dag, n, 0);
     ne := mvt_vector_num_elements(vt);
     evt := mvt_vector_element_type(vt);
@@ -132,7 +131,7 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         b := xl_get_widened(tl, sd_op(dag, n, 1));
         res = sd_get_node_flags(dag, opc, wvt, .[a, b], dag.n_flags[n]);
     } else if opc == ISD.SDIV || opc == ISD.UDIV || opc == ISD.SREM || opc == ISD.UREM {
-        res = xl_unroll_vector_op(tl, n, wne);   // WidenVecRes_BinaryCanTrap: no wider safe op -> unroll
+        res = sd_unroll_vector_op(tl.dag, n, wne);   // WidenVecRes_BinaryCanTrap: no wider safe op -> unroll
     } else if xl_is_elementwise_unop(opc) {
         res = sd_get_node_flags(dag, opc, wvt, .[xl_get_widened(tl, sd_op(dag, n, 0))], dag.n_flags[n]);
     } else if xl_is_conversion(opc) {
@@ -149,7 +148,7 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             // scalar ops on the elements of the legal / split input gives the same values)
             if in_a != TA_LEGAL && in_a != TA_SPLIT_VECTOR && in_a != TA_WIDEN_VECTOR
                 xl_fatal(tprint("unsupported: widening % with a % input (type action %)", isd_node_name(opc), mvt_name(in_vt), in_a));
-            res = xl_unroll_vector_op(tl, n, wne);
+            res = sd_unroll_vector_op(tl.dag, n, wne);
         }
     } else if opc == ISD.SETCC {
         // WidenVecRes_SETCC: compare the widened operands (they must widen to the same element count)
@@ -175,7 +174,7 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             mvt := xl_setcc_result_type(tl.st, sd_vt(dag, a));
             mask = sd_get_setcc(dag, mvt, a, b, sd_cond_code(dag, sd_op(dag, c.node, 2)), dag.n_flags[c.node]);
         }
-        if sd_is_null(mask) res = xl_unroll_vector_op(tl, n, wne);   // (ModifyToType of a promoted mask: unrolled instead)
+        if sd_is_null(mask) res = sd_unroll_vector_op(tl.dag, n, wne);   // (ModifyToType of a promoted mask: unrolled instead)
         else res = sd_get_node(dag, ISD.VSELECT, wvt, mask, xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2)));
     } else if opc == ISD.SELECT {
         res = sd_get_node(dag, ISD.SELECT, wvt, sd_op(dag, n, 0), xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2)));
@@ -239,7 +238,7 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         assert(op_no == 1);
         if sd_is_trunc_store(dag, n) xl_fatal("unsupported: widening a truncating vector store");
         bits := mvt_size_in_bits(vt);
-        if bits != 64 && bits != 32 xl_fatal(tprint("unsupported: widening a % store", mvt_name(vt)));
+        if bits != 64 && bits != 32 && bits != 16 xl_fatal(tprint("unsupported: widening a % store", mvt_name(vt)));
         svt := mvt_get_integer_vt(bits);
         ivt := mvt_get_vector_vt(svt, 128 / bits);
         e := sd_get_extract_vector_elt(dag, svt, xl_bitcast(dag, ivt, w), 0);
@@ -289,7 +288,7 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         // WidenVecOp_Convert / the generic fallback: unroll (the result type is legal)
         rvt := sd_node_vt(dag, n, 0);
         if opc == ISD.SETCC xl_fatal("unsupported: SETCC with widened vector operands");
-        res = xl_unroll_vector_op(tl, n, 0);
+        res = sd_unroll_vector_op(tl.dag, n, 0);
         if sd_vt(dag, res) != rvt xl_fatal("unsupported: unrolled vector op type mismatch");
     } else if opc == ISD.CopyToReg {
         xl_fatal("unsupported: CopyToReg of an illegal vector type");
@@ -367,7 +366,7 @@ xl_split_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         hi = sd_get_load(dag, hvt, ch, p2, sd_new_mmo(dag, m2));
         tf := sd_get_token_factor(dag, .[SDValue.{lo.node, 1}, SDValue.{hi.node, 1}]);
         xl_replace_value(tl, .{n, 1}, tf);
-    } else if xl_is_elementwise_binop(opc) {
+    } else if xl_is_elementwise_binop(opc) || opc == ISD.SDIV || opc == ISD.UDIV || opc == ISD.SREM || opc == ISD.UREM {
         al, ah := xl_split_any(tl, sd_op(dag, n, 0), hvt);
         bl, bh := xl_split_any(tl, sd_op(dag, n, 1), hvt);
         lo = sd_get_node_flags(dag, opc, hvt, .[al, bl], dag.n_flags[n]);
@@ -502,5 +501,116 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         xl_fatal(tprint("unsupported: splitting operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }
     _ = evt;
+    xl_replace_value(tl, .{n, 0}, res);
+}
+
+// ---------------------------------------------------------------- scalarizing (v1 types; LegalizeVectorTypes.cpp
+// ScalarizeVectorResult / ScalarizeVectorOperand, the common node kinds)
+
+xl_get_scalarized :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    found, w := table_find(*tl.scalarized, xl_vkey(v));
+    if !found xl_fatal(tprint("type legalizer: operand % of % was not scalarized", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
+    return w;
+}
+// GetScalarizedVector for an operand that may also be a legal vector (then element 0 is extracted)
+xl_scalar_of :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    vt := sd_vt(tl.dag, v);
+    if xl_tl_type_action(tl, vt) == TA_SCALARIZE_VECTOR return xl_get_scalarized(tl, v);
+    return sd_get_extract_vector_elt(tl.dag, mvt_vector_element_type(vt), v, 0);
+}
+
+xl_scalarize_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, r);
+    evt := mvt_vector_element_type(vt);
+    res: SDValue;
+    if opc == ISD.MERGE_VALUES {
+        for j: 0..sd_nvals(dag, n) - 1 if j != r xl_replace_value(tl, .{n, j}, sd_op(dag, n, j));
+        table_set(*tl.scalarized, xl_vkey(.{n, r}), xl_scalar_of(tl, sd_op(dag, n, r)));
+        tl.changed = true;
+        return;
+    }
+    if opc == ISD.UNDEF || opc == ISD.POISON res = sd_get_undef(dag, evt);
+    else if opc == ISD.BUILD_VECTOR {
+        res = sd_op(dag, n, 0);
+        if sd_vt(dag, res) != evt res = sd_get_any_ext_or_trunc(dag, res, evt);   // (an implicitly truncated element)
+    } else if opc == ISD.SCALAR_TO_VECTOR res = sd_op(dag, n, 0);
+    else if opc == ISD.INSERT_VECTOR_ELT {
+        res = sd_op(dag, n, 1);
+        if sd_vt(dag, res) != evt res = sd_get_any_ext_or_trunc(dag, res, evt);
+    } else if opc == ISD.EXTRACT_SUBVECTOR {
+        res = sd_get_extract_vector_elt(dag, evt, sd_op(dag, n, 0), dag.n_aux[sd_op(dag, n, 1).node]);
+    } else if opc == ISD.VECTOR_SHUFFLE {
+        m := sd_shuffle_mask(dag, n)[0];
+        if m < 0 res = sd_get_undef(dag, evt);
+        else res = xl_scalar_of(tl, sd_op(dag, n, ifx m == 0 then cast(u32) 0 else 1));
+    } else if opc == ISD.LOAD {
+        if sd_load_ext_type(dag, n) != ISD.NON_EXTLOAD || sd_indexed_mode(dag, n) != 0 xl_fatal("unsupported: scalarizing an extending/indexed load");
+        l := sd_get_load(dag, evt, sd_op(dag, n, 0), sd_op(dag, n, 1), dag.n_mmo[n]);
+        xl_replace_value(tl, .{n, 1}, .{l.node, 1});
+        res = l;
+    } else if xl_is_elementwise_binop(opc) || opc == ISD.SDIV || opc == ISD.UDIV || opc == ISD.SREM || opc == ISD.UREM {
+        a := xl_scalar_of(tl, sd_op(dag, n, 0)); b := xl_scalar_of(tl, sd_op(dag, n, 1));
+        if (opc == ISD.SHL || opc == ISD.SRA || opc == ISD.SRL) && sd_vt(dag, b) != xl_shift_amount_ty(evt) b = sd_get_zext_or_trunc(dag, b, xl_shift_amount_ty(evt));
+        res = sd_get_node_flags(dag, opc, evt, .[a, b], dag.n_flags[n]);
+    } else if xl_is_elementwise_unop(opc) || xl_is_conversion(opc) {
+        a := xl_scalar_of(tl, sd_op(dag, n, 0));
+        if opc == ISD.FP_ROUND res = sd_get_node(dag, opc, evt, a, sd_op(dag, n, 1));
+        else res = sd_get_node_flags(dag, opc, evt, .[a], dag.n_flags[n]);
+    } else if opc == ISD.BITCAST {
+        in_op := sd_op(dag, n, 0);
+        in_vt := sd_vt(dag, in_op);
+        src := ifx mvt_is_vector(in_vt) && mvt_vector_num_elements(in_vt) == 1 then xl_scalar_of(tl, in_op) else in_op;
+        if mvt_size_in_bits(sd_vt(dag, src)) != mvt_size_in_bits(evt) xl_fatal("unsupported: scalarizing a BITCAST of a multi-element vector");
+        res = xl_bitcast(dag, evt, src);
+    } else if opc == ISD.SETCC {
+        a := xl_scalar_of(tl, sd_op(dag, n, 0)); b := xl_scalar_of(tl, sd_op(dag, n, 1));
+        // ScalarizeVecRes_SETCC: the scalar setcc in the target boolean type, then extended to the element type
+        svt := xl_setcc_result_type(tl.st, sd_vt(dag, a));
+        c := sd_get_setcc(dag, svt, a, b, sd_cond_code(dag, sd_op(dag, n, 2)), dag.n_flags[n]);
+        res = sd_get_any_ext_or_trunc(dag, c, evt);
+    } else if opc == ISD.VSELECT || opc == ISD.SELECT {
+        c := sd_op(dag, n, 0);
+        if mvt_is_vector(sd_vt(dag, c)) c = xl_scalar_of(tl, c);
+        res = sd_get_node(dag, ISD.SELECT, evt, c, xl_scalar_of(tl, sd_op(dag, n, 1)), xl_scalar_of(tl, sd_op(dag, n, 2)));
+    } else {
+        xl_fatal(tprint("unsupported: scalarizing the % result of % (vector type legalization)", mvt_name(vt), isd_node_name(opc)));
+    }
+    table_set(*tl.scalarized, xl_vkey(.{n, r}), res);
+    tl.changed = true;
+}
+
+xl_scalarize_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+    dag := tl.dag;
+    opc := sd_opc(dag, n);
+    ops := sd_node_ops(dag, n);
+    s := xl_get_scalarized(tl, ops[op_no]);
+    res: SDValue;
+    if opc == ISD.STORE {
+        if sd_is_trunc_store(dag, n) || sd_indexed_mode(dag, n) != 0 xl_fatal("unsupported: scalarizing a truncating/indexed store");
+        res = sd_get_store(dag, ops[0], s, ops[2], dag.n_mmo[n]);
+    } else if opc == ISD.EXTRACT_VECTOR_ELT {
+        res = s;
+        rvt := sd_node_vt(dag, n, 0);
+        if sd_vt(dag, res) != rvt res = sd_get_any_ext_or_trunc(dag, res, rvt);
+    } else if opc == ISD.CONCAT_VECTORS {
+        elts := NewArray(ops.count, SDValue,, allocator = temp);
+        for o, j: ops elts[j] = xl_scalar_of(tl, o);
+        res = sd_get_build_vector(dag, sd_node_vt(dag, n, 0), elts);
+    } else if opc == ISD.BITCAST {
+        res = xl_bitcast(dag, sd_node_vt(dag, n, 0), s);
+    } else if xl_is_conversion(opc) || xl_is_elementwise_unop(opc) {
+        rvt := sd_node_vt(dag, n, 0);
+        if !mvt_is_vector(rvt) || mvt_vector_num_elements(rvt) != 1 xl_fatal("unsupported: scalarizing a conversion operand");
+        e: SDValue;
+        if opc == ISD.FP_ROUND e = sd_get_node(dag, opc, mvt_vector_element_type(rvt), s, ops[1]);
+        else e = sd_get_node(dag, opc, mvt_vector_element_type(rvt), s);
+        res = sd_get_node(dag, ISD.SCALAR_TO_VECTOR, rvt, e);
+    } else if opc == ISD.INSERT_SUBVECTOR || opc == ISD.CONCAT_VECTORS {
+        xl_fatal("unsupported: INSERT_SUBVECTOR of a v1 vector");
+    } else {
+        xl_fatal(tprint("unsupported: scalarizing operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
+    }
     xl_replace_value(tl, .{n, 0}, res);
 }

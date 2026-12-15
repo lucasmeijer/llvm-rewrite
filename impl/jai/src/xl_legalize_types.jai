@@ -18,6 +18,7 @@ Xl_Type_Legalizer :: struct {
     expanded_lo: Table(u64, SDValue);
     expanded_hi: Table(u64, SDValue);   // (also the SplitVectors halves)
     widened: Table(u64, SDValue);       // WidenedVectors (xl_legalize_vec_types.jai)
+    scalarized: Table(u64, SDValue);    // ScalarizedVectors (v1 types)
     changed: bool;
 }
 
@@ -119,6 +120,7 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                     case TA_EXPAND_INTEGER;  xl_expand_integer_result(*tl, n, r);
                     case TA_WIDEN_VECTOR;    xl_widen_vector_result(*tl, n, r);
                     case TA_SPLIT_VECTOR;    xl_split_vector_result(*tl, n, r);
+                    case TA_SCALARIZE_VECTOR; xl_scalarize_vector_result(*tl, n, r);
                     case; xl_fatal(tprint("unsupported: type legalization action % for % (%)", a, mvt_name(vt), isd_node_name(sd_opc(dag, n))));
                 }
                 table_set(*handled, n, true);
@@ -137,6 +139,7 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                     case TA_EXPAND_INTEGER;  xl_expand_integer_operand(*tl, n, cast(u32) i);
                     case TA_WIDEN_VECTOR;    xl_widen_vector_operand(*tl, n, cast(u32) i);
                     case TA_SPLIT_VECTOR;    xl_split_vector_operand(*tl, n, cast(u32) i);
+                    case TA_SCALARIZE_VECTOR; xl_scalarize_vector_operand(*tl, n, cast(u32) i);
                     case; xl_fatal(tprint("unsupported: type legalization action % for operand of %", a, isd_node_name(sd_opc(dag, n))));
                 }
                 done = true;
@@ -173,6 +176,9 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             v0 := xl_get_promoted(tl, sd_op(dag, n, 0));
             elt := sd_get_node(dag, ISD.ANY_EXTEND, mvt_vector_element_type(nvt), sd_op(dag, n, 1));
             res = sd_get_node(dag, ISD.INSERT_VECTOR_ELT, nvt, v0, elt, sd_op(dag, n, 2));
+        case ISD.VSELECT;
+            // PromoteIntRes_VSELECT: select between the promoted operands (the mask is promoted as an operand)
+            res = sd_get_node(dag, ISD.VSELECT, nvt, sd_op(dag, n, 0), xl_get_promoted(tl, sd_op(dag, n, 1)), xl_get_promoted(tl, sd_op(dag, n, 2)));
         case ISD.VECTOR_SHUFFLE;
             // PromoteIntRes_VECTOR_SHUFFLE: the same shuffle of the promoted operands
             v1 := xl_get_promoted(tl, sd_op(dag, n, 0));

@@ -304,6 +304,11 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
     opc := sd_opc(dag, n);
     vt := sd_node_vt(dag, n, 0);
     res: SDValue;
+    if mvt_is_vector(vt) {
+        // the vector expansions (VectorLegalizer::Expand / ExpandNode's vector cases, xl_vector.jai)
+        res = xl_expand_vector_node(dag, st, n);
+        if !sd_is_null(res) { xl_ld_replace(lz, .{n, 0}, res); return true; }
+    }
     if opc == {
         case ISD.SDIV; #through;
         case ISD.UDIV; #through;
