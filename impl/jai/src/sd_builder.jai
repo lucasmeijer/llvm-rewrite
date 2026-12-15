@@ -1781,9 +1781,11 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
                     isd_arg_flags_set_orig_align(*in.flags, 1);
                     if i == nregs - 1 in.flags.bits |= ARGF_SPLIT_END;
                 }
+                if sd_needs_consecutive_registers(vtype(arg)) in.flags.bits |= ARGF_IN_CONSECUTIVE_REGS;
                 array_add(*ins, in);
             }
         }
+        if vts.count && sd_needs_consecutive_registers(vtype(arg)) ins[ins.count - 1].flags.bits |= ARGF_IN_CONSECUTIVE_REGS_LAST;
     }
     in_vals: [..] SDValue; in_vals.allocator = temp;
     sdb_cur_loc(b);
@@ -1899,6 +1901,10 @@ sd_get_return_info :: (dag: *Sel_Dag, cc: u32, ret_ty: Type_Id, sext: bool, zext
         }
     }
 }
+
+// X86TargetLowering::functionArgumentNeedsConsecutiveRegisters (x86-64): i128 goes in two consecutive GPRs or
+// entirely on the stack (CC_X86_64_I128), never split between r9 and the stack.
+sd_needs_consecutive_registers :: (t: Type_Id) -> bool { return t != NONE && type_kind(t) == .INT && type_bits(t) == 128; }
 
 // TargetLowering::ArgListEntry
 Sd_Arg_List_Entry :: struct {
@@ -2062,6 +2068,7 @@ sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args: [] Sd_Arg_Li
             } else if arg.alignment mem_align = cast(s64) arg.alignment;
             isd_arg_flags_set_mem_align(*flags, mem_align);
             if arg.is_nest flags.bits |= ARGF_NEST;
+            if sd_needs_consecutive_registers(ifx arg.is_byval then arg.indirect_type else arg.ty) flags.bits |= ARGF_IN_CONSECUTIVE_REGS;
             pvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);
             nparts := xl_get_num_registers_for_calling_conv(dag, cli.cc, vt);
             ext: u32 = ISD.ANY_EXTEND;
@@ -2085,6 +2092,8 @@ sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args: [] Sd_Arg_Li
                 array_add(*cli.outs, o);
                 array_add(*cli.out_vals, part);
             }
+            if value == vts.count - 1 && cli.outs.count && isd_arg_flags_is_in_consecutive_regs(flags)
+                cli.outs[cli.outs.count - 1].flags.bits |= ARGF_IN_CONSECUTIVE_REGS_LAST;
         }
     }
     in_vals: [..] SDValue; in_vals.allocator = temp;
