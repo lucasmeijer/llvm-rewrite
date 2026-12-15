@@ -4051,9 +4051,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (gp_offset and overflow area), va_copy, byval struct calls and callee, sret.
 - Next steps: FP varargs / FP stack args need jai_l3_float's ConstantFP + fp_extend; struct returns need
   extractvalue/insertvalue (jai_l3_misc); `<2 x float>` arguments (struct {float,float}) need vector type
-  legalization (v2f32 widened to v4f32); copy elision of stack arguments (tryToElideArgumentCopy) is not ported,
-  so the frame layout differs from llc's (behaviour doesn't); musttail / tail calls, inalloca, preallocated fail
-  loudly.
+  legalization (v2f32 widened to v4f32; checked: jai_l4's vector helpers already pass it correctly); musttail /
+  tail calls, inalloca, preallocated fail loudly.
+- i128 arguments carry InConsecutiveRegs(/Last) (X86's functionArgumentNeedsConsecutiveRegisters): without the flag
+  CC_X86_64_I128 never runs and an i128 gets split between r9 and the stack, while clang puts it entirely on the
+  stack (found by tests/function/*/abi/int128).
+- Argument copy elision (findArgumentCopyElisionCandidates / tryToElideArgumentCopy) is ported: a stack argument
+  stored whole into a static alloca uses the fixed object as the alloca. The dead loads of elided arguments stay in
+  the MIR (LLVM's DAGCombiner deletes loads whose value is unused; ours doesn't yet). dbg.declare frame indices are
+  not remapped (ArgCopyElisionFrameIndexMap) since debug info isn't lowered yet.
 
 ## Backend: atomics, TLS, aggregates, constant expressions (/root/jai_l3_misc, 2026-12-15)
 
