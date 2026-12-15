@@ -4012,6 +4012,23 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Building: the full x64 compile with the 627 KB matcher table needs ~3.5 GB; with six agents compiling, the OOM
   killer took several attempts (retry with a pause).
 
+## Backend: memory, aggregates, intrinsics (sd_intrinsics, sd_aggregates, xl_lower_mem, xl_lower_bits; /root/jai_l3_mem, 2026-12-15)
+
+- Status: L3.memory 5/7, L3.intrinsics 5/7, L3.structs 1/4; every remaining failure is in another layer's area
+  (ConstantFP/sint_to_fp lowering, C_EXPR operands, byval arguments, the non-zero v16i8 splat for `memset` with
+  vector stores, which needs jai_l4's BUILD_VECTOR constant-pool lowering).
+- Checked beyond the corpus with `noimplicitfloat` added to the attributes (forces i64 memops, avoids the vector
+  path): tests/e2e/src/memory/memops_sizes.c, intrinsics/bits_sizes.c, structs/bitfields_unions.c,
+  memory/vla_stack.c all run identically to clang.
+- Not ported (fail loudly): AVX memop types (v32i8), memset of a non-zero byte with v16i8 stores, minsize/ERMSB
+  `rep movsb`, REP MOVS/STOS with variable-sized objects (isBaseRegConflictPossible), dynamic allocas with
+  "probe-stack"/split stacks, stack realignment (alignas > 16: the PEI fails loudly), vector CTLZ/CTTZ/CTPOP/ABS,
+  BITREVERSE wider than 64 bits, FSHL/FSHR on i8/i16 (LowerFunnelShift), [SU]ADDSAT/SSUBSAT/SCMP/UCMP
+  legalization, PARITY, computeKnownBits in LowerCTPOP (only constants are recognised; unknown inputs take
+  LLVM's same path), isKnownNeverZero in LowerCTTZ (constants only).
+- Debugging trick: a local `sd_dump` of the DAG after xl_legalize_and_combine and after isel (env-var gated) was
+  the quickest way to find bad operands; `-jai-dump-sdag` only shows the initial DAG and omits nothing else.
+
 ## Backend: X86 lowering and legalizers (xl_*.jai; /root/jai_cg_lower, 2026-12-10)
 
 - Two numberings coexist: the cost model's action tables (x86_lowering.jai, gen_x86_lowering.jai) use a private

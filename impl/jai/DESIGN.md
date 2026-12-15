@@ -943,6 +943,13 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
   MBB numbers in function order); sd_builder.jai is SelectionDAGBuilder + the per-block driver (blocks in RPO).
   MachineRegisterInfo/MachineFrameInfo, LowerFormalArguments and LowerReturn are marked STUBs until the mir/lower
   layers provide them. `llc -jai-dump-sdag -stop-before=x86-isel` prints every initial DAG to stderr.
+- sd_intrinsics.jai is visitIntrinsicCall (one `if iid == {` switch; other layers add their cases there) plus the
+  memory intrinsics: `sd_get_memcpy/memmove/memset(dag, ...)` port getMemcpy & co. (findOptimalMemOpLowering with
+  X86's getOptimalMemOpType, the stack-object alignment raise, constant-source memcpys as immediate stores, REP
+  MOVS/STOS) and take only the DAG, returning SD_NULL where LLVM emits the libcall; `sdb_get_mem*` add the libcall
+  through LowerCallTo. Dynamic allocas (visitAlloca's DYNAMIC_STACKALLOC) live there too.
+- sd_aggregates.jai: extractvalue/insertvalue (ComputeLinearIndex), aggregate constants as MERGE_VALUES of their
+  leaves, first-class aggregate loads/stores split per leaf (ComputeValueVTs offsets).
 
 ### Machine IR, MIR printer, AsmPrinter, llc driver (mi_*.jai)
 
