@@ -4053,6 +4053,14 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   extractvalue/insertvalue (jai_l3_misc); `<2 x float>` arguments (struct {float,float}) need vector type
   legalization (v2f32 widened to v4f32; checked: jai_l4's vector helpers already pass it correctly); musttail /
   tail calls, inalloca, preallocated fail loudly.
+- Sibling calls (-O2 input): the builder's canTailCall (tail/musttail marker, isInTailCallPosition reused from
+  pass_stack_protector.jai, disable-tail-calls, swifterror) + X86 isEligibleForSiblingCallOpt; a tail call ends the
+  block (HasTailCall, the ret is not lowered), LowerCall returns X86ISD::TC_RETURN (no CALLSEQ, no stack stores),
+  X86ExpandPseudo turns TCRETURNdi64/ri64/mi64 into TAILJMP* (printed `jmp f # TAILCALL`). On all compiling
+  tests/*/O2 files the number of TAILCALLs equals llc's. Not ported: guaranteed TCO (-tailcallopt, tailcc /
+  swifttailcc: rejected by xl_unsupported_cc) and musttail calls that are not sibling calls (fail loudly);
+  MatchingStackOffset answers false for arguments reaching the call through a vreg (loaded in another block) and
+  for sign/zero-extended stack arguments (MFI SExt/ZExt object flags not modelled): such calls stay normal calls.
 - i128 arguments carry InConsecutiveRegs(/Last) (X86's functionArgumentNeedsConsecutiveRegisters): without the flag
   CC_X86_64_I128 never runs and an i128 gets split between r9 and the stack, while clang puts it entirely on the
   stack (found by tests/function/*/abi/int128).
