@@ -174,6 +174,69 @@ xl_expand_cmp :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     return sd_get_sext_or_trunc(dag, sd_get_node(dag, ISD.SUB, bool_vt, gt, lt), res_vt);
 }
 
+// LowerFunnelShift, scalar: i8 with a variable amount through an i32 double-width shift; i16 -> X86ISD::FSHL/FSHR
+// with the amount taken modulo 16; i32/i64 stay (SHLD/SHRD) unless SHLD is slow (then expand)
+xl_lower_funnel_shift :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) xl_fatal("unsupported: vector funnel shifts");
+    is_fshr := sd_opc(dag, n) == ISD.FSHR;
+    op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1); amt := sd_op(dag, n, 2);
+    bits := cast(u64) mvt_size_in_bits(vt);
+    opt_size := fn_has_fn_attr(mfn.ir_func, .OptimizeForSize) || fn_has_fn_attr(mfn.ir_func, .MinSize);
+    expand := !opt_size && st_isSHLDSlow(st);
+    avt := sd_vt(dag, amt);
+    if (vt == .i8 || (expand && vt == .i16)) && sd_vopc(dag, amt) != ISD.Constant {
+        mask := sd_get_constant(dag, bits - 1, avt);
+        hi := sd_get_constant(dag, bits, avt);
+        a := sd_get_any_ext_or_trunc(dag, op0, .i32);
+        b := sd_get_zext_or_trunc(dag, op1, .i32);
+        amt = sd_get_node(dag, ISD.AND, avt, amt, mask);
+        r := sd_get_node(dag, ISD.OR, .i32, sd_get_node(dag, ISD.SHL, .i32, a, hi), b);
+        if is_fshr r = sd_get_node(dag, ISD.SRL, .i32, r, amt);
+        else r = sd_get_node(dag, ISD.SRL, .i32, sd_get_node(dag, ISD.SHL, .i32, r, amt), hi);
+        return sd_get_zext_or_trunc(dag, r, vt);
+    }
+    if vt == .i8 || expand return SD_NULL;
+    if vt == .i16 {
+        amt = sd_get_node(dag, ISD.AND, avt, amt, sd_get_constant(dag, 15, avt));
+        return sd_get_node(dag, ifx is_fshr then cast(u32) X86ISD.FSHR else X86ISD.FSHL, vt, op0, op1, amt);
+    }
+    return op;
+}
+
+// TargetLowering::expandFunnelShift (scalar, power-of-two widths)
+xl_expand_funnel_shift :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    vt := sd_node_vt(dag, n, 0);
+    is_fshl := sd_opc(dag, n) == ISD.FSHL;
+    x := sd_op(dag, n, 0); y := sd_op(dag, n, 1); z := sd_op(dag, n, 2);
+    bw := cast(u64) mvt_size_in_bits(vt);
+    shvt := sd_vt(dag, z);
+    sh_x, sh_y: SDValue;
+    if sd_vopc(dag, z) == ISD.Constant && (sd_const_zext(dag, z.node) % bw) != 0 {
+        // fshl: X << C | Y >> (BW - C);  fshr: X << (BW - C) | Y >> C
+        c := sd_const_zext(dag, z.node) % bw;
+        inv := bw - c;
+        sh_x = sd_get_node(dag, ISD.SHL, vt, x, sd_get_constant(dag, ifx is_fshl then c else inv, shvt));
+        sh_y = sd_get_node(dag, ISD.SRL, vt, y, sd_get_constant(dag, ifx is_fshl then inv else c, shvt));
+    } else {
+        if (bw & (bw - 1)) != 0 xl_fatal("unsupported: funnel shift of a non-power-of-two width");
+        mask := sd_get_constant(dag, bw - 1, shvt);
+        sh_amt := sd_get_node(dag, ISD.AND, shvt, z, mask);
+        inv := sd_get_node(dag, ISD.AND, shvt, sd_get_not(dag, z, shvt), mask);
+        one := sd_get_constant(dag, 1, shvt);
+        if is_fshl {
+            sh_x = sd_get_node(dag, ISD.SHL, vt, x, sh_amt);
+            sh_y = sd_get_node(dag, ISD.SRL, vt, sd_get_node(dag, ISD.SRL, vt, y, one), inv);
+        } else {
+            sh_x = sd_get_node(dag, ISD.SHL, vt, sd_get_node(dag, ISD.SHL, vt, x, one), inv);
+            sh_y = sd_get_node(dag, ISD.SRL, vt, y, sh_amt);
+        }
+    }
+    tmp: [2] SDValue; tmp[0] = sh_x; tmp[1] = sh_y;
+    return sd_get_node_flags(dag, ISD.OR, vt, tmp, SDF_DISJOINT);
+}
+
 // ExpandNode cases owned by this file (SD_NULL = not handled here)
 xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
@@ -182,6 +245,7 @@ xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
       case ISD.CTPOP; return xl_expand_ctpop(dag, st, n);
       case ISD.BITREVERSE; return xl_expand_bitreverse(dag, st, n);
       case ISD.SCMP; #through; case ISD.UCMP; return xl_expand_cmp(dag, st, n);
+      case ISD.FSHL; #through; case ISD.FSHR; return xl_expand_funnel_shift(dag, st, n);
       case ISD.BSWAP;
         if vt == .i16 return sd_get_node(dag, ISD.ROTL, vt, sd_op(dag, n, 0), sd_get_constant(dag, 8, xl_shift_amount_ty(vt)));
       case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;

@@ -110,6 +110,16 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
                 lz.changed = true;
             }
         }
+        if opc == ISD.FSHL || opc == ISD.FSHR {
+            // the funnel shift amount (operand 2) in the shift amount type too
+            a := sd_op(dag, n, 0); b := sd_op(dag, n, 1); c := sd_op(dag, n, 2);
+            if !mvt_is_vector(sd_vt(dag, c)) && sd_vt(dag, c) != xl_shift_amount_ty(sd_vt(dag, a)) {
+                sao := sd_get_zext_or_trunc(dag, c, xl_shift_amount_ty(sd_vt(dag, a)));
+                nn := sd_update_node_operands(dag, n, .[a, b, sao]);
+                if nn != n { xl_ld_replace(lz, .{n, 0}, .{nn, 0}); return; }
+                lz.changed = true;
+            }
+        }
         if action == {
             case LA_LEGAL; return;
             case LA_CUSTOM;
