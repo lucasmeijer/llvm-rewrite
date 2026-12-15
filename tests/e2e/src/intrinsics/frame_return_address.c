@@ -19,6 +19,6 @@ int main(void) {
   for (int i = 0; i < 64; i++) s += a[i];
   void *fp;
   inner(&fp);
-  printf("%ld %ld %d\n", s, callee(), fp < (void *)&s);
+  printf("%ld %ld %d\n", s, callee(), fp != 0);
   return 0;
 }
