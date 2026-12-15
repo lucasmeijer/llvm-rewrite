@@ -410,7 +410,6 @@ sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
     root: SDValue;
     if volatile root = sdb_get_root(b);
     else root = dag.root;   // (AA->pointsToConstantMemory: no AA at -O0)
-    vt := sd_value_type(vtype(i));
     // TargetLoweringBase::getLoadMemOperandFlags
     flags: u32 = SD_MMO_LOAD;
     if volatile flags |= SD_MMO_VOLATILE;
@@ -421,6 +420,8 @@ sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
         if is_dereferenceable_and_aligned_pointer_ty(op(i, 0), vtype(i), inst(i).align, q) flags |= SD_MMO_DEREFERENCEABLE;
         else if get_metadata(i, md_fixed("dereferenceable")) != NONE flags |= SD_MMO_DEREFERENCEABLE;
     } else if get_metadata(i, md_fixed("dereferenceable")) != NONE flags |= SD_MMO_DEREFERENCEABLE;
+    if sd_is_aggregate_type(vtype(i)) { sdb_visit_load_aggregate(b, i, flags); return; }   // sd_aggregates.jai
+    vt := sd_value_type(vtype(i));
     mmo := sdb_mmo(b, op(i, 0), vtype(i), inst(i).align, flags);
     dag.mmos[mmo].ranges = get_metadata(i, md_fixed("range"));
     l := sd_get_load(dag, vt, root, ptr, mmo);
@@ -441,6 +442,7 @@ sdb_visit_store :: (b: *Sd_Builder, i: Value_Id) {
     flags: u32 = SD_MMO_STORE;
     if inst(i).flags & F_VOLATILE flags |= SD_MMO_VOLATILE;
     if get_metadata(i, md_fixed("nontemporal")) != NONE flags |= SD_MMO_NONTEMPORAL;
+    if sd_is_aggregate_type(vtype(op(i, 0))) { sdb_visit_store_aggregate(b, i, flags); return; }   // sd_aggregates.jai
     mmo := sdb_mmo(b, op(i, 1), vtype(op(i, 0)), inst(i).align, flags);
     st := sd_get_store(dag, root, src, ptr, mmo);
     dag.root = st;
