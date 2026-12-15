@@ -171,6 +171,24 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             v0 := xl_get_promoted(tl, sd_op(dag, n, 0));
             elt := sd_get_node(dag, ISD.ANY_EXTEND, mvt_vector_element_type(nvt), sd_op(dag, n, 1));
             res = sd_get_node(dag, ISD.INSERT_VECTOR_ELT, nvt, v0, elt, sd_op(dag, n, 2));
+        case ISD.VECTOR_SHUFFLE;
+            // PromoteIntRes_VECTOR_SHUFFLE: the same shuffle of the promoted operands
+            v1 := xl_get_promoted(tl, sd_op(dag, n, 0));
+            v2 := xl_get_promoted(tl, sd_op(dag, n, 1));
+            res = sd_get_vector_shuffle(dag, nvt, v1, v2, sd_shuffle_mask(dag, n));
+        case ISD.CONCAT_VECTORS;
+            // PromoteIntRes_CONCAT_VECTORS (element-wise: extract, any-extend, rebuild)
+            evt := mvt_vector_element_type(nvt);
+            ops: [..] SDValue; ops.allocator = temp;
+            for j: 0..sd_nops(dag, n) - 1 {
+                o := sd_op(dag, n, j);
+                ovt := sd_vt(dag, o);
+                for k: 0..mvt_vector_num_elements(ovt) - 1 {
+                    e := sd_get_extract_vector_elt(dag, mvt_vector_element_type(ovt), o, k);
+                    array_add(*ops, sd_get_node(dag, ISD.ANY_EXTEND, evt, e));
+                }
+            }
+            res = sd_get_build_vector(dag, nvt, ops);
         case ISD.EXTRACT_SUBVECTOR;
             // PromoteIntRes_EXTRACT_SUBVECTOR (the general path: extract the elements, any-extend, rebuild)
             in_op := sd_op(dag, n, 0);
