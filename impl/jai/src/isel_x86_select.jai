@@ -304,6 +304,8 @@ isel_select_divrem :: (st: *Isel_State, node: u32, opcode: u32, nvt: MVT) {
 
 // PreprocessISelDAG: of its rewrites only the x87 FP_ROUND/FP_EXTEND-through-memory one matters for scalar
 // SSE2 code; it is not ported yet, so those nodes stop with an error here instead of being mis-selected.
+// (A 128-bit vector LOAD is only rewritten when a 256/512-bit load of the same pointer and chain exists: never
+// without AVX, so it passes.)
 x86_isel_preprocess_dag :: (st: *Isel_State) {
     dag := st.dag;
     for n: sd_all_nodes(dag) {
@@ -312,7 +314,7 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
         vt := isel_node_vt(dag, n, 0);
         if mvt_is_vector(vt) {
             if o == ISD.FP_ROUND || o == ISD.FP_TO_SINT || o == ISD.FP_TO_UINT || o == ISD.SHL || o == ISD.SRA ||
-               o == ISD.SRL || o == ISD.ANY_EXTEND || o == ISD.VSELECT || o == ISD.LOAD || o == X86ISD.VBROADCAST ||
+               o == ISD.SRL || o == ISD.ANY_EXTEND || o == ISD.VSELECT || (o == ISD.LOAD && mvt_size_in_bits(vt) > 128) || o == X86ISD.VBROADCAST ||
                o == X86ISD.VBROADCAST_LOAD
                 isel_fatal("unsupported: vector PreprocessISelDAG rewrites");
         }
