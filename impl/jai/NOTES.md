@@ -4167,6 +4167,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   directly in the lowering (`xl_fp_logic_as_int`); with the DAGCombiner driver now in xl_combine.jai these X86 combines could move there.
 - SelectionDAGLegalize must visit users before operands (LLVM iterates AllNodes backwards): OptimizeFloatStore turns
   `store float C` into an integer store only if the store is legalized before its ConstantFP operand.
+- FP selects of an FP setcc use LowerSELECT's SSE form (CMPSD + AND/ANDN/OR, `xl_lower_fp_select`); scalar FAND/FOR/
+  FXOR/FANDN are widened to integer vector ops in PreprocessISelDAG like LLVM. combineSelect's MINSD/MAXSD
+  formation (select(olt a,b),a,b -> FMIN) is not ported (same values).
 - canUseCMOV is hasCMOV || hasSSE1 || is64Bit: default-CPU modules (no target-cpu attribute, "generic" has no CMOV)
   still use FUCOMI for x87 compares.
 - Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, lrint/llrint/lround intrinsics (X86 LowerLRINT_LLRINT, FIST for f80),
