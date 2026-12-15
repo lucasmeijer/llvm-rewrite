@@ -508,6 +508,11 @@ sd_get_global_address :: (dag: *Sel_Dag, gv: Value_Id, vt: MVT, offset: s64 = 0,
     else { opc = ISD.GlobalAddress; if is_target opc = ISD.TargetGlobalAddress; }
     return .{ sd_get_leaf(dag, opc, vt, gv, cast,no_check(u64) offset, tflags, with_loc = true), 0 };
 }
+// getJumpTable / getTargetJumpTable: n_aux = the jump table index
+sd_get_jump_table :: (dag: *Sel_Dag, jti: s32, vt: MVT, is_target := false, tflags: u8 = 0) -> SDValue {
+    opc: u32 = ISD.JumpTable; if is_target opc = ISD.TargetJumpTable;
+    return .{ sd_get_leaf(dag, opc, vt, cast(u64) jti, 0, tflags), 0 };
+}
 // getBlockAddress / getTargetBlockAddress: n_aux = the blockaddress constant, n_aux2 = offset
 sd_get_block_address :: (dag: *Sel_Dag, ba: Value_Id, vt: MVT, offset: s64 = 0, is_target := false, tflags: u8 = 0) -> SDValue {
     opc: u32 = ISD.BlockAddress; if is_target opc = ISD.TargetBlockAddress;

@@ -123,6 +123,13 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .X86_ISEL;
             // SelectionDAGISel (isel_function.jai): FunctionLoweringInfo, SelectionDAGBuilder, legalizers, matcher
             ctx: X86_Pattern_Pred_Ctx; ctx.st = *tti_get(mfn.ir_func).xl;
+            // the TargetMachine/MachineFunction facts the pattern predicates read (x86_64 ELF, small code model)
+            ctx.code_model = CodeModel.Small;
+            ctx.position_independent = xl_reloc_model != .Static;
+            ctx.reloc_static = xl_reloc_model == .Static;
+            ctx.min_size = fn_has_fn_attr(mfn.ir_func, .MinSize);
+            ctx.opt_for_size = ctx.min_size || fn_has_fn_attr(mfn.ir_func, .OptimizeForSize);
+            ctx.calling_conv = cast(u32) glob(mfn.ir_func).cc;
             isel_select_all_basic_blocks(mfn.ir_func, *ctx, 0);
         // the -O0 machine passes (ra_*.jai)
         case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; ra_finalize_isel_run();

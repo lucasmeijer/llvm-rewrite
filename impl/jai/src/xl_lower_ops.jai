@@ -18,6 +18,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.GlobalAddress;  return xl_lower_global_or_external(dag, op, false);
         case ISD.ExternalSymbol; return xl_lower_global_or_external(dag, op, false);
         case ISD.BlockAddress;   return xl_lower_block_address(dag, st, op);
+        case ISD.JumpTable;      return xl_lower_jump_table(dag, st, op);
         case ISD.SETCC;          return xl_lower_setcc(dag, st, op);
         case ISD.BRCOND;         return xl_lower_conditional_branch(dag, st, op);
         case ISD.SELECT;         return xl_lower_select(dag, st, op);
@@ -53,6 +54,14 @@ xl_lower_block_address :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDV
     n := op.node;
     ptr_vt := sd_vt(dag, op);
     r := sd_get_block_address(dag, cast(Value_Id) dag.n_aux[n], ptr_vt, cast,no_check(s64) dag.n_aux2[n], true, 0);
+    return sd_get_node(dag, xl_global_wrapper_kind(xl_reloc_model, 0), ptr_vt, r);
+}
+
+// LowerJumpTable (classifyLocalReference(nullptr): no flags in the static relocation model)
+xl_lower_jump_table :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    if xl_reloc_model != .Static xl_fatal("unsupported: jump tables outside the static relocation model");
+    ptr_vt := sd_vt(dag, op);
+    r := sd_get_jump_table(dag, cast(s32) dag.n_aux[op.node], ptr_vt, true, 0);
     return sd_get_node(dag, xl_global_wrapper_kind(xl_reloc_model, 0), ptr_vt, r);
 }
 

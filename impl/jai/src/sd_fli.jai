@@ -68,6 +68,11 @@ fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
     mf_insert_block(ifx before == SD_NULL_NODE then MI_NONE else before, m);
     return m;
 }
+// MF->CreateMachineBasicBlock(BB) without inserting it; fli_insert_mbb inserts it before `before` (or at the end)
+fli_create_detached_mbb :: (fli: *Sd_Fli, ir_block: Value_Id) -> u32 { return mbb_create(ir_block); }
+fli_insert_mbb :: (fli: *Sd_Fli, m: u32, before: u32) { mf_insert_block(ifx before == SD_NULL_NODE then MI_NONE else before, m); }
+// MachineJumpTableInfo::createJumpTableIndex (EK_BlockAddress: the static relocation model)
+fli_create_jump_table :: (fli: *Sd_Fli, blocks: [] u32) -> s32 { return mf_create_jump_table(blocks); }
 // MachineBasicBlock::addSuccessor(Dst) / addSuccessorWithoutProb (BPI is null at -O0)
 fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) { mbb_add_successor(src, dst); }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { if i == MI_NONE return MI_NONE; return mi(i).next; }
@@ -91,6 +96,9 @@ fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
     return 0;
 }
 fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) {}
+fli_create_detached_mbb :: (fli: *Sd_Fli, ir_block: Value_Id) -> u32 { fatal("unsupported: jump tables need SD_USE_MIR"); return 0; }
+fli_insert_mbb :: (fli: *Sd_Fli, m: u32, before: u32) {}
+fli_create_jump_table :: (fli: *Sd_Fli, blocks: [] u32) -> s32 { return 0; }
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return NONE; }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { return NONE; }
 // STUB MBBs: numbered in function order

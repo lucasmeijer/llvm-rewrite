@@ -409,8 +409,8 @@ x86_get_address_operands :: (st: *Isel_State, am: *X86_Addr_Mode, at_node: u32, 
     else if am.cp != NONE disp = sd_get_constant_pool(dag, am.cp, .i32, cast(u8) am.cp_align, am.disp, is_target = true, tflags = am.symbol_flags);
     else if am.has_es { assert(am.disp == 0, "Non-zero displacement is ignored with ES."); disp = sd_get_target_external_symbol(dag, am.es, .i32, am.symbol_flags); }
     else if am.has_mc_sym isel_fatal("unsupported: MCSymbol displacement");
-    else if am.jt != -1 isel_fatal("unsupported: jump table displacement");
-    else if am.block_addr != NONE isel_fatal("unsupported: blockaddress displacement");
+    else if am.jt != -1 disp = sd_get_jump_table(dag, am.jt, .i32, true, am.symbol_flags);
+    else if am.block_addr != NONE disp = sd_get_block_address(dag, am.block_addr, .i32, am.disp, true, am.symbol_flags);
     else disp = isel_get_signed_target_constant(dag, am.disp, at_node, .i32);
     segment: SDValue;
     if !isel_is_null(am.segment) segment = am.segment;

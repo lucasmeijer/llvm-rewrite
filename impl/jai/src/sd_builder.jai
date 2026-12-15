@@ -18,6 +18,7 @@ Sd_Builder :: struct {
     pending_exports: [..] SDValue;
     sdnode_order: u32 = 1;                // SDNodeOrder (LowestSDNodeOrder = 1)
     switch_cases: [..] Sd_Case_Block;     // SL->SwitchCases: lowered by FinishBasicBlock after the block's DAG
+    jt_cases: [..] Sd_Jt_Case;            // SL->JTCases (JumpTableHeader + JumpTable)
     cur_inst: Value_Id = NONE;
 }
 
@@ -589,8 +590,140 @@ sdb_export_from_current_block :: (b: *Sd_Builder, v: Value_Id) {
     sdb_copy_value_to_virtual_register(b, v, reg);
 }
 
-// SwitchCG::CaseCluster (CC_Range only: no jump tables or bit tests at -O0)
-Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; }
+// SwitchCG::CaseCluster: CC_Range or CC_JumpTable (no bit tests at -O0)
+Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; is_jt: bool; jt_index: s64; }
+
+// SwitchCG::JumpTableHeader + SwitchCG::JumpTable
+Sd_Jt_Case :: struct {
+    first, last: u64;          // JTH.First / JTH.Last (case values, zero-extended from the condition width)
+    svalue: Value_Id;          // the switch condition
+    header_bb: u32;
+    emitted: bool;
+    fallthrough_unreachable: bool;
+    reg: u32;                  // JT.Reg: the index vreg (set by the header)
+    jti: s32;
+    mbb: u32;                  // the block that loads from the table and jumps
+    default_mbb: u32;          // JT.Default: where the range check goes
+    order: u32;                // JT.SL
+}
+
+// SwitchLowering::findJumpTables at -O0: only the "whole range is one table" case (the partitioning below it is
+// not run at -O0). Returns true when clusters became one CC_JumpTable cluster.
+sdb_find_jump_tables :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, si: Value_Id, default_mbb: u32) -> bool {
+    f := b.fli.fn;
+    // areJTsAllowed: "no-jump-tables", BR_JT or BRIND legal/custom (BRIND is legal on x86)
+    if fn_str_attr_bool(f, "no-jump-tables") return false;
+    MIN_JUMP_TABLE_ENTRIES :: 4;   // -min-jump-table-entries
+    n := clusters.count;
+    if n < 2 || n < MIN_JUMP_TABLE_ENTRIES return false;
+    bits := type_bits(vtype(clusters.*[0].low));
+    if bits > 64 return false;   // wider switches keep the comparison chain (APInt values not ported)
+    limited :: (x: u64, lim: u64) -> u64 { return ifx x > lim then lim else x; }
+    num_cases: u64 = 0;
+    for clusters.* num_cases += sd_trunc_to_bits(const_int_zext(it.high) - const_int_zext(it.low), cast(u32) bits) + 1;
+    // getJumpTableRange
+    range := limited(sd_trunc_to_bits(const_int_zext(clusters.*[n - 1].high) - const_int_zext(clusters.*[0].low), cast(u32) bits), (0xFFFF_FFFF_FFFF_FFFF - 1) / 100) + 1;
+    // isSuitableForJumpTable (shouldOptimizeForSize: the function's optsize/minsize; no PSI/BFI at -O0)
+    opt_for_size := fn_has_fn_attr(f, .OptimizeForSize) || fn_has_fn_attr(f, .MinSize);
+    min_density: u64 = ifx opt_for_size then cast(u64) 40 else 10;
+    if !((opt_for_size || range <= 0xFFFF_FFFF) && num_cases * 100 >= range * min_density) return false;
+    // buildJumpTable(Clusters, 0, N - 1)
+    table: [..] u32; table.allocator = temp;
+    Dest :: struct { bb: Value_Id; cmps: u32; }
+    dests: [..] Dest; dests.allocator = temp;
+    for cl, i: clusters.* {
+        num_cmp: u32 = ifx cl.low == cl.high then cast(u32) 1 else 2;
+        bb := mbb(cl.mbb).ir_block;
+        found := false;
+        for * dests if it.bb == bb { it.cmps += num_cmp; found = true; break; }
+        if !found array_add(*dests, .{bb, num_cmp});
+        if i != 0 {
+            gap := sd_trunc_to_bits(const_int_zext(cl.low) - const_int_zext(clusters.*[i - 1].high), cast(u32) bits) - 1;
+            for 1..gap array_add(*table, default_mbb);
+        }
+        size := sd_trunc_to_bits(const_int_zext(cl.high) - const_int_zext(cl.low), cast(u32) bits) + 1;
+        for 1..size array_add(*table, cl.mbb);
+    }
+    // isSuitableForBitTests: such ranges are left to bit tests (not built at -O0: the comparison chain stays)
+    {
+        fits := sd_trunc_to_bits(const_int_zext(clusters.*[n - 1].high) - const_int_zext(clusters.*[0].low), cast(u32) bits) < 64;
+        if fits {
+            num_dests := dests.count;
+            num_cmps: u32 = 0; max_entry: u32 = 0;
+            for dests { num_cmps += it.cmps; if it.cmps > max_entry max_entry = it.cmps; }
+            MIN_BIT_TEST_CMPS :: 2;
+            if max_entry >= MIN_BIT_TEST_CMPS &&
+               ((num_dests == 1 && num_cmps >= 3) || (num_dests == 2 && num_cmps >= 5) || (num_dests == 3 && num_cmps >= 6))
+                return false;
+        }
+    }
+    // The MBB that will load from and jump through the table (created here, inserted by lowerWorkItem).
+    jump_mbb := fli_create_detached_mbb(b.fli, inst_block(si));
+    done: [..] u32; done.allocator = temp;
+    for succ: table {
+        if array_find(done, succ) continue;
+        fli_add_successor(b.fli, jump_mbb, succ);
+        array_add(*done, succ);
+    }
+    jt: Sd_Jt_Case;
+    jt.jti = fli_create_jump_table(b.fli, table);
+    jt.mbb = jump_mbb;
+    jt.first = const_int_zext(clusters.*[0].low);
+    jt.last = const_int_zext(clusters.*[n - 1].high);
+    jt.svalue = op(si, 0);
+    jt.order = b.sdnode_order;
+    array_add(*b.jt_cases, jt);
+    c: Sd_Case_Cluster;
+    c.low = clusters.*[0].low; c.high = clusters.*[n - 1].high; c.is_jt = true; c.jt_index = b.jt_cases.count - 1;
+    clusters.*[0] = c;
+    clusters.count = 1;
+    return true;
+}
+
+// visitJumpTableHeader: index = zext/trunc(cond - First) into a vreg, range check to the default block
+sdb_visit_jump_table_header :: (b: *Sd_Builder, jt: *Sd_Jt_Case, switch_bb: u32) {
+    dag := *b.dag;
+    switch_op := sdb_get_value(b, jt.svalue);
+    dag.cur_order = jt.order;
+    vt := sd_vt(dag, switch_op);
+    sub := sd_get_node(dag, ISD.SUB, vt, switch_op, sd_get_constant(dag, jt.first, vt));
+    pty := xl_ptr_vt(dag);   // getJumpTableRegTy
+    idx := sd_get_zext_or_trunc(dag, sub, pty);
+    jt.reg = fli_create_vreg(b.fli, pty);
+    copy_to := sd_get_copy_to_reg(dag, sdb_get_control_root(b), jt.reg, idx);
+    dag.cur_order = jt.order;
+    if !jt.fallthrough_unreachable {
+        bits := mvt_size_in_bits(vt);
+        cmp := sd_get_setcc(dag, xl_setcc_result_type(dag.xl, vt), sub, sd_get_constant(dag, sd_trunc_to_bits(jt.last - jt.first, cast(u32) bits), vt), ISD.SETUGT);
+        br := sd_get_node(dag, ISD.BRCOND, .Other, copy_to, cmp, sd_get_basic_block(dag, jt.default_mbb));
+        if jt.mbb != fli_next_block(b.fli, switch_bb) br = sd_get_node(dag, ISD.BR, .Other, br, sd_get_basic_block(dag, jt.mbb));
+        dag.root = br;
+    } else {
+        if jt.mbb != fli_next_block(b.fli, switch_bb) dag.root = sd_get_node(dag, ISD.BR, .Other, copy_to, sd_get_basic_block(dag, jt.mbb));
+        else dag.root = copy_to;
+    }
+}
+
+// visitJumpTable: BR_JT(CopyFromReg(index), JumpTable)
+sdb_visit_jump_table :: (b: *Sd_Builder, jt: *Sd_Jt_Case) {
+    dag := *b.dag;
+    pty := xl_ptr_vt(dag);
+    dag.cur_order = jt.order;
+    index := sd_get_copy_from_reg(dag, sdb_get_control_root(b), jt.reg, pty);
+    table := sd_get_jump_table(dag, jt.jti, pty);
+    dag.root = sd_get_node(dag, ISD.BR_JT, .Other, SDValue.{index.node, 1}, table, index);
+}
+
+// FinishBasicBlock's jump-table part: the DAG of b.jt_cases[idx]'s jump block (the header was emitted with the
+// switch block at -O0).
+sdb_build_jump_table_dag :: (b: *Sd_Builder, idx: s64) {
+    sdb_clear(b);
+    jt := *b.jt_cases[idx];
+    if !jt.emitted fatal("unsupported: jump table header outside the switch block");
+    b.fli.mbb = jt.mbb;
+    sdb_visit_jump_table(b, jt);
+    b.dag.root = sdb_get_root(b);
+}
 
 // visitSwitch at -O0: sortAndRangeify, then one lowerWorkItem over all clusters (no splitting, no peeling).
 // The CaseBlocks after the first go to b.switch_cases, which SelectionDAGISel::FinishBasicBlock lowers in their
@@ -600,7 +733,7 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
     clusters: [..] Sd_Case_Cluster; clusters.allocator = temp;
     for k: 2..cast(s64) nops(si) - 1 {
         u := ir.v_ops[si] + cast(u32) k;
-        array_add(*clusters, .{ ir.u_aux[u], ir.u_aux[u], fli_get_mbb(b.fli, op(si, cast(u32) k)) });
+        array_add(*clusters, .{ low = ir.u_aux[u], high = ir.u_aux[u], mbb = fli_get_mbb(b.fli, op(si, cast(u32) k)) });
     }
     default_mbb := fli_get_mbb(b.fli, op(si, 1));
     // sortAndRangeify
@@ -633,10 +766,12 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
         return;
     }
     cond := op(si, 0);
+    sdb_cur_loc(b);
+    sdb_find_jump_tables(b, *clusters, si, default_mbb);
     // lowerWorkItem(W = {SwitchMBB, all clusters}, Cond, SwitchMBB, DefaultMBB)
     if clusters.count == 2 {
         small := clusters[0]; big := clusters[1];
-        if small.low == small.high && big.low == big.high && small.mbb == big.mbb {
+        if !small.is_jt && !big.is_jt && small.low == small.high && big.low == big.high && small.mbb == big.mbb {
             bits := type_bits(vtype(small.low));
             common := const_int_zext(big.low) ^ const_int_zext(small.low);
             if common != 0 && (common & (common - 1)) == 0 {
@@ -667,6 +802,21 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
         } else {
             fallthrough = fli_insert_new_mbb(b.fli, inst_block(si), insert_before);
             sdb_export_from_current_block(b, cond);
+        }
+        if cl.is_jt {
+            jt := *b.jt_cases[cl.jt_index];
+            // The jump block hasn't been inserted yet; insert it here.
+            fli_insert_mbb(b.fli, jt.mbb, insert_before);
+            if fallthrough_unreachable && !fn_has_str_attr(b.fli.fn, "branch-target-enforcement") jt.fallthrough_unreachable = true;
+            if !jt.fallthrough_unreachable fli_add_successor(b.fli, cur_mbb, fallthrough);
+            fli_add_successor(b.fli, cur_mbb, jt.mbb);
+            // The jump table header will be inserted in our current block, do the range check, and fall through to
+            // our fallthrough block.
+            jt.header_bb = cur_mbb;
+            jt.default_mbb = fallthrough;
+            if cur_mbb == switch_mbb { sdb_visit_jump_table_header(b, jt, switch_mbb); jt.emitted = true; }
+            cur_mbb = fallthrough;
+            continue;
         }
         cb: Sd_Case_Block;
         if cl.low == cl.high { cb.cc = ISD.SETEQ; cb.lhs = cond; cb.rhs = cl.low; }

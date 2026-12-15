@@ -290,6 +290,18 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             setcc_vt := xl_setcc_result_type(st, sd_vt(dag, sd_op(dag, n, 0)));
             c := sd_get_node(dag, ISD.SETCC, setcc_vt, sd_op(dag, n, 0), sd_op(dag, n, 1), sd_op(dag, n, 4));
             res = sd_get_node(dag, ISD.SELECT, vt, c, sd_op(dag, n, 2), sd_op(dag, n, 3));
+        case ISD.BR_JT;
+            // load the (EK_BlockAddress, 8-byte) entry at Table + Index * 8, then BRIND
+            // (expandIndirectJTBranch: no CodeView JUMP_TABLE_DEBUG_INFO on ELF, no cf-protection NT_BRIND)
+            if module_flag("cf-protection-branch") != NONE xl_fatal("unsupported: jump tables with cf-protection-branch (NT_BRIND)");
+            chain := sd_op(dag, n, 0); table := sd_op(dag, n, 1); index := sd_op(dag, n, 2);
+            pty := xl_ptr_vt(dag);
+            entry_size: u64 = 8;
+            ivt := sd_vt(dag, index);
+            index = sd_get_node(dag, ISD.SHL, ivt, index, sd_get_constant(dag, 3, ivt));
+            addr := sd_get_node(dag, ISD.ADD, pty, table, index);   // getMemBasePlusOffset
+            ld := sd_get_ext_load(dag, ISD.SEXTLOAD, pty, chain, addr, .i64, sd_mmo_unknown(dag, .i64));   // (MachinePointerInfo::getJumpTable)
+            res = sd_get_node(dag, ISD.BRIND, .Other, SDValue.{ld.node, 1}, ld);
         case ISD.MERGE_VALUES;
             for i: 0..cast(s64) sd_nvals(dag, n) - 1 xl_ld_replace(lz, .{n, cast(u32) i}, sd_op(dag, n, cast(u32) i));
             return true;

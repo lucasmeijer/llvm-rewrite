@@ -16,17 +16,32 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         st: Isel_State;
         isel_init_function(*st, *b.dag, ctx, opt_level);
         isel_select_schedule_emit(*st, mbb, MI_NONE);
-        // FinishBasicBlock: update PHI nodes in successors with the registers live out of this block.
-        if b.switch_cases.count == 0 {
-            for fli.phi_nodes_to_update {
-                assert(it.mi != NONE, "PHI MachineInstr missing (fli_set)");
-                mi_add_reg(it.mi, it.reg);
-                mi_add_mbb(it.mi, mbb);
-            }
-        } else {
-            // With switch cases, a PHI gets this block only if this block is still its predecessor.
-            for fli.phi_nodes_to_update if mbb_is_successor(mbb, mi(it.mi).parent) { mi_add_reg(it.mi, it.reg); mi_add_mbb(it.mi, mbb); }
+        // FinishBasicBlock: now that we know what the last MBB the IR block expanded is, update PHI nodes in
+        // successors.
+        for fli.phi_nodes_to_update {
+            assert(it.mi != NONE, "PHI MachineInstr missing (fli_set)");
+            if !mbb_is_successor(mbb, mi(it.mi).parent) continue;
+            mi_add_reg(it.mi, it.reg);
+            mi_add_mbb(it.mi, mbb);
         }
+        // FinishBasicBlock: the jump tables (their headers were emitted with the switch block at -O0).
+        for k: 0..b.jt_cases.count - 1 {
+            sdb_build_jump_table_dag(*b, k);
+            jt := *b.jt_cases[k];
+            jmbb := cast(Mbb) jt.mbb;
+            xl_legalize_and_combine(*b.dag, xl);
+            jst: Isel_State;
+            isel_init_function(*jst, *b.dag, ctx, opt_level);
+            isel_select_schedule_emit(*jst, jmbb, MI_NONE);
+            for e: fli.phi_nodes_to_update {
+                phi_mbb := mi(e.mi).parent;
+                // "default" BB. We can go there only from header BB.
+                if phi_mbb == cast(Mbb) jt.default_mbb { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) jt.header_bb); }
+                // JT BB. Just iterate over successors here
+                if mbb_is_successor(jmbb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, jmbb); }
+            }
+        }
+        b.jt_cases.count = 0;
         // FinishBasicBlock: the -O0 switch lowering's case blocks (SwitchCases), each its own DAG.
         for k: 0..b.switch_cases.count - 1 {
             sdb_build_switch_case_dag(*b, k);
