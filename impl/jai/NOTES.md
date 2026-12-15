@@ -4086,22 +4086,30 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   several SETCCs reading one CSE'd CMP with EFLAGS-clobbering nodes in between schedule like LLVM (clone of the
   CMP). Heights are "the cycle the node was scheduled at"; they only choose the backtrack target. Cross-class
   copies (EFLAGS -> GR64, InsertCopiesAndMoveSuccs) and TryUnfoldSU still fail loudly.
-- Switch lowering at -O0: findJumpTables' whole-range case (MinJumpTableEntries 4, density 10/40, bit-test
-  suitability check: such ranges stay a comparison chain at -O0 like LLVM), buildJumpTable,
-  visitJumpTableHeader/visitJumpTable, BR_JT expansion (shl 3 + sextload + BRIND), LowerJumpTable; FinishBasicBlock
-  updates PHIs for jump tables. -O1+ partitioning, binary trees and bit tests are not ported (the comparison chain
-  is used: correct, slower).
+- Switch lowering (sd_builder.jai): sortAndRangeify with BranchProbability(1, NumCases+1) per case (no BPI in
+  the builder, at any level), findJumpTables (whole range; at -O1+ the DP partitioning), findBitTestClusters /
+  buildBitTests (-O1+), lowerWorkItem (probability order + fallthrough rearrangement at -O1+), splitWorkItem
+  binary trees (-O1+, not with minsize), visitJumpTableHeader/visitJumpTable, visitBitTestHeader/visitBitTestCase,
+  BR_JT expansion, LowerJumpTable, FinishBasicBlock (bit tests, jump tables, case blocks, PHIs). Without BPI the
+  -O1+ trees/orders differ from llc's (correct, different shape); peelDominantCaseCluster needs BPI (LLVM skips it
+  without BPI too). The X86 combine that turns `(and (shl 1, x), mask) != 0` into BT is not ported.
+- Jai trap (cost a crash): an integer expression of hex literals is folded as s64:
+  `(0xFFFF_FFFF_FFFF_FFFF - 1) / 100` is 0 and `0xFFFF_FFFF_FFFF_FFFF >> k` is an arithmetic shift. Use a
+  decimal literal or `~cast(u64) 0`. Also `a - ifx c then x else y` does not parse as intended: use `if`.
 - indirectbr/blockaddress: visitIndirectBr, BlockAddress values (n_aux = the C_BLOCKADDR constant),
   LowerBlockAddress, address-taken MBBs in fli_set, blockaddress / jump-table displacements in isel addressing.
 - FindMergedConditions + ShouldEmitAsBranches + X86's merging params and shouldKeepJumpConditionsTogether (TTI
   latency costs). At -O1+ the likely/unlikely biases need BPI, which the builder doesn't have: there it keeps
   conditions together (except the or-of-two-eq case, which never needs BPI).
-- DAGCombiner (xl_combine.jai): LLVM's Run worklist (reverse topological add, pruning list, recursive deletion,
-  commuted-CSE check) with visitXOR (not-setcc), visitMUL (0, 1, -1, ±pow2) and SimplifySetCC's constant
-  canonicalizations. Not run after LegalizeDAG (LLVM re-legalizes combined nodes there). Next folds worth porting
-  for -O0 MIR identity: visitADD/OR disjoint -> LEA (needs computeKnownBits), visitSELECT on i1 (select c, true, x
-  -> or), BuildSDIV/BuildUDIV (division by constants: LLVM does it at -O0 too), zext(sub) narrowing in switch headers,
-  X86 PerformDAGCombine.
+- DAGCombiner (xl_combine.jai, xl_combine_div.jai): LLVM's Run worklist (reverse topological add, pruning list,
+  recursive deletion, commuted-CSE check) with visitXOR (not-setcc), visitMUL (0, 1, -1, ±pow2), SimplifySetCC's
+  constant canonicalizations, visitSDIV/UDIV/REM (BuildSDIV/BuildUDIV magic numbers, X86's CMOV sdiv-by-pow2,
+  udiv/urem by pow2), visitMULHS/MULHU/[SU]MUL_LOHI widening, (sext/zext (load)) -> extload, and visitAND with a
+  small computeKnownBits (`xl_known_zero`). The AND fold is what turns brcond(and(setcc,1)) into brcond(setcc),
+  so LowerBRCOND emits CMP+JCC like llc. Not run after LegalizeDAG (LLVM re-legalizes combined nodes there).
+  Remaining big MIR differences at -O0: the scheduler's BURRSort tie-breaks (Sethi-Ullman numbers, heights:
+  call sequences are ordered differently), visitADD/OR disjoint -> LEA, srl/trunc narrowing, X86
+  PerformDAGCombine.
 - Pattern-predicate context (mi_llc.jai): code_model = Small, static relocation, size attributes. It was Tiny
   before, so NearData patterns (MOV64mi32 of a global address) never matched.
 - Scratch scripts used (not in the repo): e2e run (llc vs our llc, link with /opt/llvm-23.1.5/bin/clang — the
