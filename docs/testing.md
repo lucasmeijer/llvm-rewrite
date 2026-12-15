@@ -587,3 +587,9 @@ llvm-link <args> -S <a.ll> <b.ll> ... -o <out.ll>   # ::link, ::run of LTO tests
 `-mtriple=…`, `-mattr=…`, and occasionally pass-specific `cl::opt` flags. An implementation that doesn't support a
 flag must exit nonzero with a clear message. The working directory is the repository root, and `<in.ll>` is a
 repo-relative path (it shows up in `; ModuleID = '…'`).
+
+### Stalls
+
+`check` runs every check as its own future in a worker pool. If no check finishes for `LRH_STALL_SECONDS` (default 900)
+the pool counts as hung (seen once: every worker idle in a futex wait): its workers are killed and the unfinished
+checks rerun once in a fresh pool; a second stall aborts with an error instead of hanging.

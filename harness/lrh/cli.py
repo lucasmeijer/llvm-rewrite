@@ -84,22 +84,62 @@ def run_one_check(job) -> checks.Outcome:
         return checks.Outcome(f"{t.path}::{ch}", checks.FAIL, f"[harness exception] {type(e).__name__}: {e}")
 
 
+STALL_SECONDS = int(os.environ.get("LRH_STALL_SECONDS", "900"))
+
+
+def _run_pool(pool, jobs, items, results, progress, n):
+    """Run items [(index, job)] in a fresh pool, filling results[index]. Returns the unfinished items if no check
+    finished for STALL_SECONDS (a hung pool; its workers are killed), else []."""
+    import concurrent.futures as cf
+    ex = pool(max_workers=jobs)
+    stalled = False
+    try:
+        fut = {ex.submit(run_one_check, job): i for i, job in items}
+        pending = set(fut)
+        while pending:
+            done, pending = cf.wait(pending, timeout=STALL_SECONDS, return_when=cf.FIRST_COMPLETED)
+            if not done:
+                stalled = True
+                return [(i, job) for i, job in items if i not in results]
+            for f in done:
+                results[fut[f]] = f.result()
+            if progress and TTY:
+                print(f"\r{c(DIM, f'{len(results)}/{n}')}", end="", flush=True)
+        return []
+    finally:
+        procs = list((getattr(ex, "_processes", None) or {}).values())
+        if stalled:
+            for p in procs:  # don't wait for hung workers
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+        ex.shutdown(wait=not stalled, cancel_futures=True)
+
+
 def run_checks(impl, pairs, jobs, progress=True) -> list[checks.Outcome]:
-    out = []
     n = len(pairs)
     # Each check is a few process spawns plus cache reads (hashing and JSON-decoding whole files): in threads that
     # Python work serializes on the GIL and was the bottleneck of a warm ratchet, so use worker processes. Small runs
     # stay in threads (a process pool costs ~0.1-0.2 s to start).
     pool = ProcessPoolExecutor if n >= 64 and jobs > 1 else ThreadPoolExecutor
-    with pool(max_workers=jobs) as ex:
-        kw = {"chunksize": max(1, min(16, n // (jobs * 8)))} if pool is ProcessPoolExecutor else {}
-        for i, o in enumerate(ex.map(run_one_check, [(impl, t, ch) for t, ch in pairs], **kw), 1):
-            out.append(o)
-            if progress and TTY:
-                print(f"\r{c(DIM, f'{i}/{n}')}", end="", flush=True)
+    items = list(enumerate((impl, t, ch) for t, ch in pairs))
+    results: dict[int, checks.Outcome] = {}
+    # A worker pool has been seen to hang forever (all processes idle in futex waits, no check finishing). Detect a
+    # stall (no check finished for LRH_STALL_SECONDS, default 900) and rerun the unfinished checks once in a fresh
+    # pool; a second stall aborts loudly instead of hanging.
+    for attempt in (1, 2):
+        left = _run_pool(pool, jobs, items, results, progress, n)
+        if not left:
+            break
+        print(c(YELLOW, f"\nharness: no check finished for {STALL_SECONDS}s; restarting the worker pool for the "
+                        f"{len(left)} unfinished checks (attempt {attempt})"), file=sys.stderr, flush=True)
+        items = left
+    else:
+        raise SystemExit(f"harness: worker pool stalled twice ({len(items)} checks unfinished); aborting")
     if progress and TTY:
         print("\r" + " " * 20 + "\r", end="")
-    return out
+    return [results[i] for i in range(n)]
 
 
 def write_artifacts(impl, outcomes):

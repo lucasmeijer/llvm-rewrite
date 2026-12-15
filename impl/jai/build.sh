@@ -45,7 +45,8 @@ if [ ! -f "$CACHE/.complete" ]; then
   # retry a killed compile (a compile error fails at once).
   for attempt in 1 2 3; do
     rc=0
-    "$JAI" -quiet build.jai - "$MODE" "$SRC/opt.jai" opt "$CACHE/" || rc=$?
+    # Several agents share one 12 GB cgroup and an x64 compile peaks at ~4 GB: serialize compiles machine-wide.
+    flock /tmp/jai-build.lock "$JAI" -quiet build.jai - "$MODE" "$SRC/opt.jai" opt "$CACHE/" || rc=$?
     [ "$rc" = 137 ] && [ "$attempt" != 3 ] && { echo "build.sh: the $MODE compile was killed (out of memory?); retrying" >&2; rm -rf "$CACHE/.build"; continue; }
     [ "$rc" = 0 ] || exit "$rc"
     break
