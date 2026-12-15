@@ -382,9 +382,53 @@ xl_lower_fp_to_int :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     return xl_fp_to_int_helper(dag, st, op, is_signed);
 }
 
+// X86TargetLowering::FP_TO_INTHelper: FIST into a stack slot (FP_TO_INT_IN_MEM), then load the integer
 xl_fp_to_int_helper :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue, is_signed: bool) -> SDValue {
-    xl_fatal("unsupported: x87 FP_TO_INT (FP_TO_INTHelper)");
-    return SD_NULL;
+    n := op.node;
+    orig_vt := sd_node_vt(dag, n, 0);
+    dst_ty := orig_vt;
+    value := sd_op(dag, n, 0);
+    the_vt := sd_vt(dag, value);
+    ptr_vt := xl_ptr_vt(dag);
+    if the_vt != .f32 && the_vt != .f64 && the_vt != .f80 xl_fatal(tprint("unsupported: FP_TO_INT from %", mvt_name(the_vt)));
+    unsigned_fixup := !is_signed && dst_ty == .i64;
+    if !is_signed && dst_ty != .i64 {
+        if dst_ty != .i32 xl_fatal("Unexpected FP_TO_UINT");
+        dst_ty = .i64;   // fp-to-sint64 FIST; the low 32 bits are the uint32 result
+    }
+    if dst_ty != .i16 && dst_ty != .i32 && dst_ty != .i64 xl_fatal("Unknown FP_TO_INT to lower!");
+    mem_size := xl_store_size(dst_ty);
+    ssfi := xl_mfi_create_stack_object(cast(s64) mem_size, cast(u8) xl_log2(cast(s64) mem_size));
+    slot := sd_get_frame_index(dag, ssfi, ptr_vt);
+    chain := dag.entry;
+    adjust: SDValue;
+    if unsigned_fixup {
+        thresh: Value_Id;
+        if the_vt == .f32 thresh = const_fp_words(type_simple(.FLOAT), .[0x5F00_0000]);
+        else if the_vt == .f64 thresh = const_fp_words(type_simple(.DOUBLE), .[0x43E0_0000_0000_0000]);
+        else thresh = const_fp_words(type_simple(.X86_FP80), .[0x8000_0000_0000_0000, 0x403E]);
+        thresh_val := sd_get_constant_fp(dag, thresh, the_vt);
+        res_vt := xl_setcc_result_type(st, the_vt);
+        cmp := sd_get_setcc(dag, res_vt, value, thresh_val, ISD.SETGE);
+        zext := sd_get_node(dag, ISD.ZERO_EXTEND, .i64, cmp);
+        adjust = sd_get_node(dag, ISD.SHL, .i64, zext, sd_get_constant(dag, 63, .i8));
+        zero := sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(the_vt), .[0, 0]), the_vt);
+        flt_ofs := sd_get_node(dag, ISD.SELECT, the_vt, cmp, thresh_val, zero);
+        value = sd_get_node(dag, ISD.FSUB, the_vt, value, flt_ofs);
+    }
+    if xl_is_scalar_fp_in_sse_reg(st, the_vt) {
+        if dst_ty != .i64 xl_fatal("Invalid FP_TO_SINT to lower!");
+        chain = sd_get_store(dag, chain, value, slot, xl_mmo_fixed_stack_al(dag, ssfi, 0, the_vt, true, mem_size));
+        fld_size := xl_store_size(the_vt);
+        ops: [2] SDValue; ops[0] = chain; ops[1] = slot;
+        value = SDValue.{sd_get_mem_node(dag, X86ISD.FLD, sd_get_vt_list(dag, .f80, .Other), ops, the_vt, xl_mmo_fixed_stack_al(dag, ssfi, 0, the_vt, false, fld_size), 0), 0};
+        chain = SDValue.{value.node, 1};
+    }
+    fops: [3] SDValue; fops[0] = chain; fops[1] = value; fops[2] = slot;
+    fist := SDValue.{sd_get_mem_node(dag, X86ISD.FP_TO_INT_IN_MEM, sd_get_vt_list(dag, .Other), fops, dst_ty, xl_mmo_fixed_stack_al(dag, ssfi, 0, dst_ty, true, mem_size), 0), 0};
+    res := sd_get_load(dag, orig_vt, fist, slot, xl_mmo_fixed_stack(dag, ssfi, 0, orig_vt, false));
+    if unsigned_fixup res = sd_get_node(dag, ISD.XOR, .i64, res, adjust);
+    return res;
 }
 
 // SelectionDAGLegalize::PromoteLegalINT_TO_FP / PromoteLegalFP_TO_INT
@@ -420,4 +464,71 @@ xl_promote_fp_int_conversion :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SD
     }
     operation := sd_get_node(dag, op_to_use, new_out, legal_op);
     return sd_get_node(dag, ISD.TRUNCATE, vt, operation);
+}
+
+// ISD::getSetCCInverse(Op, Type): integer-like types flip the result bits (^ 7), FP ones flip ordered/unordered too
+xl_cc_inverse :: (cc: u32, vt: MVT) -> u32 {
+    if mvt_is_integer(vt) return cc ^ 7;
+    return cc ^ 15;
+}
+
+// The SETCC case of SelectionDAGLegalize::ExpandNode with TargetLowering::LegalizeSetCCCondCode (non-VP, non-strict).
+xl_expand_setcc :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    vt := sd_node_vt(dag, n, 0);
+    lhs := sd_op(dag, n, 0); rhs := sd_op(dag, n, 1);
+    cc := sd_cond_code(dag, sd_op(dag, n, 2));
+    op_vt := sd_vt(dag, lhs);
+    flags := dag.n_flags[n];
+    legal_or_custom :: (st: *X86_Lowering, c: u32, t: MVT) -> bool { a := xl_cond_code_action(st, c, t); return a == LA_LEGAL || a == LA_CUSTOM; }
+    a := xl_cond_code_action(st, cc, op_vt);
+    if a == LA_LEGAL xl_fatal("unsupported: expanding a SETCC whose condition code is legal (SELECT_CC form)");
+    if a != LA_EXPAND xl_fatal(tprint("unsupported: condition code action %", a));
+    remake :: (dag: *Sel_Dag, vt: MVT, l: SDValue, r: SDValue, c: u32, flags: u32) -> SDValue {
+        ops: [3] SDValue; ops[0] = l; ops[1] = r; ops[2] = sd_get_cond_code(dag, c);
+        return sd_get_node_flags(dag, ISD.SETCC, vt, ops, flags);
+    }
+    not :: (dag: *Sel_Dag, v: SDValue, vt: MVT) -> SDValue {   // getLogicalNOT (ZeroOrOneBooleanContent)
+        return sd_get_node(dag, ISD.XOR, vt, v, sd_get_constant(dag, 1, vt));
+    }
+    inv := sd_cc_swapped(cc);
+    if legal_or_custom(st, inv, op_vt) return remake(dag, vt, rhs, lhs, inv, flags);
+    need_swap := false;
+    inv = xl_cc_inverse(cc, op_vt);
+    if !legal_or_custom(st, inv, op_vt) { inv = sd_cc_swapped(inv); need_swap = true; }
+    if legal_or_custom(st, inv, op_vt) {
+        r := ifx need_swap then remake(dag, vt, rhs, lhs, inv, flags) else remake(dag, vt, lhs, rhs, inv, flags);
+        return not(dag, r, vt);
+    }
+    if mvt_is_integer(op_vt) xl_fatal("unsupported: expanding an integer condition code");
+    cc1, cc2, opc: u32;
+    need_invert := false;
+    if cc == ISD.SETUO || cc == ISD.SETO {
+        if cc == ISD.SETUO && xl_cond_code_action(st, ISD.SETUNE, op_vt) == LA_LEGAL { cc1 = ISD.SETUNE; cc2 = ISD.SETUNE; opc = ISD.OR; }
+        else { if cc == ISD.SETUO need_invert = true; cc1 = ISD.SETOEQ; cc2 = ISD.SETOEQ; opc = ISD.AND; }
+    } else {
+        handled := false;
+        if cc == ISD.SETONE || cc == ISD.SETUEQ {
+            cc2 = ifx (cc & 8) != 0 then cast(u32) ISD.SETUO else ISD.SETO;
+            if xl_cond_code_action(st, cc2, op_vt) != LA_LEGAL &&
+               (xl_cond_code_action(st, ISD.SETOGT, op_vt) == LA_LEGAL || xl_cond_code_action(st, ISD.SETOLT, op_vt) == LA_LEGAL) {
+                cc1 = ISD.SETOGT; cc2 = ISD.SETOLT; opc = ISD.OR; need_invert = (cc & 8) != 0; handled = true;
+            }
+        }
+        if !handled {
+            cc2 = ifx (cc & 8) != 0 then cast(u32) ISD.SETUO else ISD.SETO;
+            opc = ifx (cc & 8) != 0 then cast(u32) ISD.OR else ISD.AND;
+            cc1 = (cc & 7) | 0x10;
+        }
+    }
+    s1, s2: SDValue;
+    if cc != ISD.SETO && cc != ISD.SETUO {
+        s1 = sd_get_setcc(dag, vt, lhs, rhs, cc1);
+        s2 = sd_get_setcc(dag, vt, lhs, rhs, cc2);
+    } else {
+        s1 = sd_get_setcc(dag, vt, lhs, lhs, cc1);
+        s2 = sd_get_setcc(dag, vt, rhs, rhs, cc2);
+    }
+    res := sd_get_node(dag, opc, vt, s1, s2);
+    if need_invert res = not(dag, res, vt);
+    return res;
 }

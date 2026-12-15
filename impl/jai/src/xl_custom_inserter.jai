@@ -8,6 +8,8 @@
 xl_emit_instr_with_custom_inserter :: (i: Mi, b: Mbb) -> Mbb {
     opc := ra_mi_opcode(i);
     if xl_is_cmov_pseudo(opc) return xl_emit_lowered_select(i, b);
+    ist := xl_fp_to_int_in_mem_opcode(opc);
+    if ist != 0 return xl_emit_fp_to_int_in_mem(i, b, ist);
     ra_fatal(tprint("unsupported: custom inserter for % (X86TargetLowering::EmitInstrWithCustomInserter)", x86_opcode_name(opc)));
     return b;
 }
@@ -192,4 +194,70 @@ xl_emit_lowered_select :: (first_cmov: Mi, this_mbb: Mbb) -> Mbb {
     m = first_cmov;
     while true { nm := ra_mi_next(m); last := m == last_cmov; ra_mi_erase(m); if last break; m = nm; }
     return sink_mbb;
+}
+
+// FP{32,64,80}_TO_INT{16,32,64}_IN_MEM -> the IST_Fp* instruction
+xl_fp_to_int_in_mem_opcode :: (opc: u32) -> u32 {
+    if opc == {
+        case X86.FP32_TO_INT16_IN_MEM; return X86.IST_Fp16m32;
+        case X86.FP32_TO_INT32_IN_MEM; return X86.IST_Fp32m32;
+        case X86.FP32_TO_INT64_IN_MEM; return X86.IST_Fp64m32;
+        case X86.FP64_TO_INT16_IN_MEM; return X86.IST_Fp16m64;
+        case X86.FP64_TO_INT32_IN_MEM; return X86.IST_Fp32m64;
+        case X86.FP64_TO_INT64_IN_MEM; return X86.IST_Fp64m64;
+        case X86.FP80_TO_INT16_IN_MEM; return X86.IST_Fp16m80;
+        case X86.FP80_TO_INT32_IN_MEM; return X86.IST_Fp32m80;
+        case X86.FP80_TO_INT64_IN_MEM; return X86.IST_Fp64m80;
+    }
+    return 0;
+}
+
+// EmitInstrWithCustomInserter, case FP*_TO_INT*_IN_MEM: switch the x87 control word to round-toward-zero around
+// the FIST
+xl_emit_fp_to_int_in_mem :: (i: Mi, b: Mbb, ist_opc: u32) -> Mbb {
+    orig_cw := mfi_create_stack_object(2, 1);
+    m := ra_build_mi(b, i, X86.FNSTCW16m);
+    ra_add_frame_reference(m, orig_cw);
+    ra_add_implicit_defs_uses(m);
+
+    old_cw := ra_mri_create_vreg(X86.GR32RegClassID);
+    m = ra_build_mi(b, i, X86.MOVZX32rm16);
+    ra_add_reg(m, old_cw, MO_DEF);
+    ra_add_frame_reference(m, orig_cw);
+    ra_add_implicit_defs_uses(m);
+
+    new_cw := ra_mri_create_vreg(X86.GR32RegClassID);
+    m = ra_build_mi(b, i, X86.OR32ri);
+    ra_add_reg(m, new_cw, MO_DEF);
+    ra_add_reg(m, old_cw, MO_KILL);
+    ra_add_imm(m, 0xC00);
+    ra_add_implicit_defs_uses(m);
+    mi_tie_operands(m, 0, 1);
+
+    new_cw16 := ra_mri_create_vreg(X86.GR16RegClassID);
+    m = ra_build_mi(b, i, X86.COPY);
+    ra_add_reg(m, new_cw16, MO_DEF);
+    ra_add_reg(m, new_cw, MO_KILL, X86.sub_16bit);
+
+    new_cw_fi := mfi_create_stack_object(2, 1);
+    m = ra_build_mi(b, i, X86.MOV16mr);
+    ra_add_frame_reference(m, new_cw_fi);
+    ra_add_reg(m, new_cw16, MO_KILL);
+    ra_add_implicit_defs_uses(m);
+
+    m = ra_build_mi(b, i, X86.FLDCW16m);
+    ra_add_frame_reference(m, new_cw_fi);
+    ra_add_implicit_defs_uses(m);
+
+    m = ra_build_mi(b, i, ist_opc);
+    for k: 0..4 ra_add_copy_of_operand(m, ra_op(i, cast(u32) k));
+    ra_add_reg(m, ra_mo_reg(ra_op(i, 5)), 0);
+    ra_add_implicit_defs_uses(m);
+
+    m = ra_build_mi(b, i, X86.FLDCW16m);
+    ra_add_frame_reference(m, orig_cw);
+    ra_add_implicit_defs_uses(m);
+
+    ra_mi_erase(i);
+    return b;
 }

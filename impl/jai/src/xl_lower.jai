@@ -195,7 +195,14 @@ xl_lower_return :: (dag: *Sel_Dag, chain_in: SDValue, cc: u32, is_var_arg: bool,
             case .AExt; val = sd_get_node(dag, ISD.ANY_EXTEND, va.loc_vt, val);
             case .BCvt; val = sd_get_bitcast(dag, va.loc_vt, val);
         }
-        if va.reg == X86.FP0 || va.reg == X86.FP1 xl_fatal("unsupported: x87 return value");
+        if va.reg == X86.FP0 || va.reg == X86.FP1 {
+            // Returns in ST0/ST1 are operands of the RET (the FP stackifier handles them); an SSE-class value is
+            // FP_EXTENDed to the FP stack register class first.
+            if xl_is_scalar_fp_in_sse_reg(st, va.val_vt) val = sd_get_node(dag, ISD.FP_EXTEND, .f80, val);
+            array_add(*ret_vals, .{va.reg, val});
+            outs_index += 1;
+            continue;
+        }
         if va.is_custom xl_fatal("unsupported: v64i1 return");
         array_add(*ret_vals, .{va.reg, val});
         outs_index += 1;
@@ -207,6 +214,7 @@ xl_lower_return :: (dag: *Sel_Dag, chain_in: SDValue, cc: u32, is_var_arg: bool,
     array_add(*ret_ops, chain);
     array_add(*ret_ops, sd_get_target_constant(dag, xl_mf_bytes_to_pop_on_return(), .i32));
     for ret_vals {
+        if it.reg == X86.FP0 || it.reg == X86.FP1 { array_add(*ret_ops, it.val); continue; }   // no copytoreg
         chain = sd_get_copy_to_reg_glued(dag, chain, it.reg, it.val, glue);
         glue = SDValue.{chain.node, 1};
         array_add(*ret_ops, sd_get_register(dag, it.reg, sd_vt(dag, it.val)));
@@ -438,13 +446,20 @@ xl_lower_call_result :: (dag: *Sel_Dag, chain_in: SDValue, in_glue_in: SDValue, 
     cc_analyze_call_result(*s, ins, .RetCC_X86);
     for va: rv_locs {
         copy_vt := va.loc_vt;
-        if va.reg == X86.FP0 || va.reg == X86.FP1 xl_fatal("unsupported: x87 call result");
+        // An x87 result that we prefer in an xmm register: copy it out as f80, then FP_ROUND it.
+        round_after_copy := false;
+        x87_result := va.reg == X86.FP0 || va.reg == X86.FP1;
+        if x87_result && xl_is_scalar_fp_in_sse_reg(st, va.val_vt) {
+            copy_vt = .f80;
+            round_after_copy = copy_vt != va.loc_vt;
+        }
         if va.is_custom xl_fatal("unsupported: v64i1 call result");
         chain = SDValue.{sd_get_copy_from_reg(dag, chain, va.reg, copy_vt, in_glue).node, 1};
         val := SDValue.{chain.node, 0};
         in_glue = SDValue.{chain.node, 2};
         if cc_is_extend(va) val = sd_get_node(dag, ISD.TRUNCATE, va.val_vt, val);
         if va.loc_info == .BCvt val = sd_get_bitcast(dag, va.val_vt, val);
+        if round_after_copy val = sd_get_node(dag, ISD.FP_ROUND, va.val_vt, val, sd_get_int_ptr_constant(dag, 1, true));
         array_add(in_vals, val);
     }
     return chain;

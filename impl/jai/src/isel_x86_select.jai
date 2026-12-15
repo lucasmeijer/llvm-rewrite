@@ -7,7 +7,8 @@
 // the matcher table selects those nodes correctly. Vector/AVX-512/AMX/intrinsic cases stop with "unsupported".
 
 isel_has_sse_unaligned_mem :: (st: *Isel_State) -> bool { return xs_has(st.sub.st, X86F_FeatureSSEUnalignedMem); }
-isel_can_use_cmov :: (st: *Isel_State) -> bool { return xs_has(st.sub.st, X86F_FeatureCMOV); }   // 64-bit: always
+// X86Subtarget::canUseCMOV: hasCMOV() || hasSSE1() || is64Bit()
+isel_can_use_cmov :: (st: *Isel_State) -> bool { return st_canUseCMOV(st.sub.st); }
 isel_has_sbb_dep_breaking :: (st: *Isel_State) -> bool { return xs_has(st.sub.st, X86F_TuningSBBDepBreaking); }
 
 isel_copy_from_reg :: (st: *Isel_State, chain: SDValue, at: u32, reg: u32, vt: MVT, glue: SDValue) -> SDValue {
@@ -306,6 +307,8 @@ isel_select_divrem :: (st: *Isel_State, node: u32, opcode: u32, nvt: MVT) {
 // SSE2 code; it is not ported yet, so those nodes stop with an error here instead of being mis-selected.
 x86_isel_preprocess_dag :: (st: *Isel_State) {
     dag := st.dag;
+    made_change := false;
+    defer if made_change sd_remove_dead_nodes(dag);
     for n: sd_all_nodes(dag) {
         if isel_use_empty(dag, n) continue;
         o := isel_opcode(dag, n);
@@ -325,10 +328,32 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
         }
         if o == ISD.FCEIL || o == ISD.FFLOOR || o == ISD.FTRUNC || o == ISD.FROUNDEVEN || o == ISD.FNEARBYINT || o == ISD.FRINT
             isel_fatal("unsupported: FP rounding nodes in PreprocessISelDAG");
-        if o == ISD.FP_ROUND || o == ISD.FP_EXTEND || o == ISD.STRICT_FP_ROUND || o == ISD.STRICT_FP_EXTEND {
-            // x87 <-> SSE conversions go through a stack temporary (X86 PreprocessISelDAG); f80 is x87.
-            src_vt := isel_value_type(dag, isel_operand(dag, n, ifx o == ISD.STRICT_FP_ROUND || o == ISD.STRICT_FP_EXTEND then cast(u32) 1 else 0));
-            if src_vt == .f80 || vt == .f80 isel_fatal("unsupported: x87 FP_ROUND/FP_EXTEND (PreprocessISelDAG)");
+        if o == ISD.STRICT_FP_ROUND || o == ISD.STRICT_FP_EXTEND {
+            src_vt := isel_value_type(dag, isel_operand(dag, n, 1));
+            if src_vt == .f80 || vt == .f80 isel_fatal("unsupported: x87 STRICT_FP_ROUND/STRICT_FP_EXTEND (PreprocessISelDAG)");
+        }
+        if o == ISD.FP_ROUND || o == ISD.FP_EXTEND {
+            // FP stack <-> SSE conversions (and FP stack truncations) go through a stack temporary
+            src_vt := isel_value_type(dag, isel_operand(dag, n, 0));
+            dst_vt := vt;
+            if mvt_is_vector(src_vt) || mvt_is_vector(dst_vt) continue;
+            sub := st.sub.st;
+            src_sse := xl_is_scalar_fp_in_sse_reg(sub, src_vt);
+            dst_sse := xl_is_scalar_fp_in_sse_reg(sub, dst_vt);
+            if src_sse && dst_sse continue;
+            if !src_sse && !dst_sse {
+                if o == ISD.FP_EXTEND continue;   // an FPStack extension is a noop
+                if sd_const_zext(dag, isel_operand(dag, n, 1).node) != 0 continue;   // value-preserving truncation
+            }
+            mem_vt := ifx o == ISD.FP_ROUND then dst_vt else src_vt;
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n];
+            tmp := xl_create_stack_temporary(dag, mem_vt);
+            fi := sd_frame_index(dag, tmp.node);
+            store := sd_get_trunc_store(dag, isel_entry_node(dag), isel_operand(dag, n, 0), tmp, mem_vt, xl_mmo_fixed_stack(dag, fi, 0, mem_vt, true));
+            result := sd_get_ext_load(dag, ISD.EXTLOAD, dst_vt, store, tmp, mem_vt, xl_mmo_fixed_stack(dag, fi, 0, mem_vt, false));
+            dag.cur_order = saved;
+            sd_replace_all_uses_with(dag, SDValue.{n, 0}, result);
+            made_change = true;
         }
     }
 }
