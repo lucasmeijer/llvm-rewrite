@@ -665,16 +665,18 @@ sd_x86_emit_rep :: (dag: *Sel_Dag, chain_in: SDValue, opc: u32, regs: [] u32, va
     return sd_get_node_vts(dag, opc, sd_get_vt_list(dag, .Other, .Glue), .[chain, sd_get_value_type(dag, avt), glue]);
 }
 
-// X86SelectionDAGInfo::isBaseRegConflictPossible: only with variable-sized objects / opaque SP adjustments
+// X86SelectionDAGInfo::isBaseRegConflictPossible: only with variable-sized objects / opaque SP adjustments, and
+// only if the base register (RBX on x86-64) is in the clobber set {RCX, RAX, RDI, ECX, EAX, EDI}: never here.
 sd_x86_base_reg_conflict_possible :: () -> bool {
-    return ra_mfi_has_var_sized_objects() || mfn.frame.has_opaque_sp_adjustment;
+    if !ra_mfi_has_var_sized_objects() && !mfn.frame.has_opaque_sp_adjustment return false;
+    return false;
 }
 
 // X86SelectionDAGInfo::EmitTargetCodeForMemcpy (emitConstantSizeRepmov; no ERMSB, not minsize)
 sd_x86_emit_target_code_for_memcpy :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
     if dst_v != NONE && cast(u32) ir.types[vtype(dst_v)].a >= 256 return SD_NULL;
     if src_v != NONE && cast(u32) ir.types[vtype(src_v)].a >= 256 return SD_NULL;
-    if sd_x86_base_reg_conflict_possible() fatal("unsupported: REP MOVS with variable-sized objects (base register conflict check)");
+    if sd_x86_base_reg_conflict_possible() return SD_NULL;
     if sd_vopc(dag, size) != ISD.Constant return SD_NULL;
     if fn_has_fn_attr(mfn.ir_func, .MinSize) fatal("unsupported: memcpy in minsize functions (rep movsb)");
     sz := sd_const_zext(dag, size.node);
@@ -707,7 +709,7 @@ sd_x86_emit_target_code_for_memcpy :: (dag: *Sel_Dag, chain: SDValue, dst: SDVal
 // X86SelectionDAGInfo::EmitTargetCodeForMemset (emitConstantSizeRepstos; not minsize)
 sd_x86_emit_target_code_for_memset :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, val: SDValue, size: SDValue, align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
     if dst_v != NONE && cast(u32) ir.types[vtype(dst_v)].a >= 256 return SD_NULL;
-    if sd_x86_base_reg_conflict_possible() fatal("unsupported: REP STOS with variable-sized objects (base register conflict check)");
+    if sd_x86_base_reg_conflict_possible() return SD_NULL;
     if sd_vopc(dag, size) != ISD.Constant return SD_NULL;
     if fn_has_fn_attr(mfn.ir_func, .MinSize) fatal("unsupported: memset in minsize functions (rep stosb)");
     sz := sd_const_zext(dag, size.node);
