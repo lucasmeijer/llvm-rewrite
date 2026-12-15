@@ -19,6 +19,7 @@ Sd_Builder :: struct {
     sdnode_order: u32 = 1;                // SDNodeOrder (LowestSDNodeOrder = 1)
     switch_cases: [..] Sd_Case_Block;     // SL->SwitchCases: lowered by FinishBasicBlock after the block's DAG
     jt_cases: [..] Sd_Jt_Case;            // SL->JTCases (JumpTableHeader + JumpTable)
+    bt_cases: [..] Sd_Bt_Block;           // SL->BitTestCases
     cur_inst: Value_Id = NONE;
 }
 
@@ -860,7 +861,26 @@ sdb_export_from_current_block :: (b: *Sd_Builder, v: Value_Id) {
 }
 
 // SwitchCG::CaseCluster: CC_Range or CC_JumpTable (no bit tests at -O0)
-Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; is_jt: bool; jt_index: s64; prob: u32; }
+Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; is_jt: bool; jt_index: s64; prob: u32; is_bt: bool; bt_index: s64; }
+
+// SwitchCG::BitTestCase / BitTestBlock
+Sd_Bt_Case :: struct { mask: u64; this_bb: u32; target_bb: u32; extra_prob: u32; }
+Sd_Bt_Block :: struct {
+    first: u64;                 // LowBound
+    range: u64;                 // CmpRange
+    svalue: Value_Id;
+    reg: u32;
+    reg_vt: MVT;
+    emitted: bool;
+    contiguous_range: bool;
+    parent: u32;
+    default_mbb: u32;
+    cases: [..] Sd_Bt_Case;
+    prob: u32;
+    default_prob: u32;
+    fallthrough_unreachable: bool;
+    order: u32;
+}
 
 // SwitchCG::JumpTableHeader + SwitchCG::JumpTable
 Sd_Jt_Case :: struct {
@@ -1012,6 +1032,205 @@ sdb_build_jump_table :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s6
     return true, c;
 }
 
+// SwitchLowering::findBitTestClusters (-O1+): partition into word-sized ranges with at most 3 destinations
+sdb_find_bit_test_clusters :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, si: Value_Id) {
+    if llc_opts.opt_level == 0 return;   // The algorithm below is not suitable for -O0.
+    // (SHL is legal on the pointer type)
+    BIT_WIDTH :: 64;
+    n := clusters.count;
+    if n == 0 return;
+    bits := cast(u32) type_bits(vtype(clusters.*[0].low));
+    if bits > 64 return;
+    fits :: (lo: Value_Id, hi: Value_Id, bits: u32) -> bool { return sd_trunc_to_bits(const_int_zext(hi) - const_int_zext(lo), bits) < 64; }   // rangeFitsInWord
+    min_partitions: [..] u32; min_partitions.allocator = temp; array_resize(*min_partitions, n);
+    last_element: [..] s64; last_element.allocator = temp; array_resize(*last_element, n);
+    min_partitions[n - 1] = 1; last_element[n - 1] = n - 1;
+    i := n - 2;
+    while i >= 0 {
+        min_partitions[i] = min_partitions[i + 1] + 1;
+        last_element[i] = i;
+        j := min(n - 1, i + BIT_WIDTH - 1);
+        while j > i {
+            defer j -= 1;
+            if !fits(clusters.*[i].low, clusters.*[j].high, bits) continue;
+            ranges_only := true;
+            dests: [..] u32; dests.allocator = temp;
+            for k: i..j {
+                if clusters.*[k].is_jt || clusters.*[k].is_bt { ranges_only = false; break; }
+                if !array_find(dests, clusters.*[k].mbb) array_add(*dests, clusters.*[k].mbb);
+            }
+            if !ranges_only || dests.count > 3 break;
+            np: u32 = 1;
+            if j != n - 1 np += min_partitions[j + 1];
+            if np < min_partitions[i] { min_partitions[i] = np; last_element[i] = j; }
+        }
+        i -= 1;
+    }
+    out: [..] Sd_Case_Cluster; out.allocator = temp;
+    first := 0;
+    while first < n {
+        last := last_element[first];
+        ok, bt := sdb_build_bit_tests(b, clusters.*, first, last, si);
+        if ok array_add(*out, bt);
+        else for k: first..last array_add(*out, clusters.*[k]);
+        first = last + 1;
+    }
+    clusters.count = 0;
+    for out array_add(clusters, it);
+}
+
+// SwitchLowering::buildBitTests
+sdb_build_bit_tests :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s64, last: s64, si: Value_Id) -> (bool, Sd_Case_Cluster) {
+    if first == last return false, .{};
+    for k: first..last if clusters[k].is_jt || clusters[k].is_bt return false, .{};
+    bits := cast(u32) type_bits(vtype(clusters[first].low));
+    Dest :: struct { bb: Value_Id; cmps: u32; }
+    dests: [..] Dest; dests.allocator = temp;
+    for k: first..last {
+        cl := clusters[k];
+        num_cmp: u32 = ifx cl.low == cl.high then cast(u32) 1 else 2;
+        bb := mbb(cl.mbb).ir_block;
+        found := false;
+        for * dests if it.bb == bb { it.cmps += num_cmp; found = true; break; }
+        if !found array_add(*dests, .{bb, num_cmp});
+    }
+    low := const_int_zext(clusters[first].low);
+    high := const_int_zext(clusters[last].high);
+    // isSuitableForBitTests
+    if sd_trunc_to_bits(high - low, bits) >= 64 return false, .{};
+    {
+        num_dests := dests.count; num_cmps: u32 = 0; max_entry: u32 = 0;
+        for dests { num_cmps += it.cmps; if it.cmps > max_entry max_entry = it.cmps; }
+        MIN_BIT_TEST_CMPS :: 2;
+        if max_entry < MIN_BIT_TEST_CMPS return false, .{};
+        if !((num_dests == 1 && num_cmps >= 3) || (num_dests == 2 && num_cmps >= 5) || (num_dests == 3 && num_cmps >= 6)) return false, .{};
+    }
+    BIT_WIDTH :: 64;
+    contiguous := true;
+    for k: first + 1..last
+        if const_int_zext(clusters[k].low) != sd_trunc_to_bits(const_int_zext(clusters[k - 1].high) + 1, bits) { contiguous = false; break; }
+    low_s := sd_sext_bits(low, bits); high_s := sd_sext_bits(high, bits);
+    low_bound, cmp_range: u64;
+    if low_s > 0 && high_s < BIT_WIDTH {
+        // all the case values fit in a word without subtracting minValue
+        low_bound = 0; cmp_range = high; contiguous = false;
+    } else {
+        low_bound = low; cmp_range = sd_trunc_to_bits(high - low, bits);
+    }
+    Case_Bits :: struct { mask: u64; bb: u32; bits: u32; extra_prob: u32; }
+    cbv: [..] Case_Bits; cbv.allocator = temp;
+    total_prob: u32 = 0;
+    for k: first..last {
+        cl := clusters[k];
+        j := 0;
+        while j < cbv.count && cbv[j].bb != cl.mbb j += 1;
+        if j == cbv.count array_add(*cbv, .{0, cl.mbb, 0, 0});
+        lo := sd_trunc_to_bits(const_int_zext(cl.low) - low_bound, bits);
+        hi := sd_trunc_to_bits(const_int_zext(cl.high) - low_bound, bits);
+        all_ones: u64 = ~cast(u64) 0;
+        cbv[j].mask |= (all_ones >> (63 - (hi - lo))) << lo;
+        cbv[j].bits += cast(u32) (hi - lo + 1);
+        cbv[j].extra_prob = bp_add(cbv[j].extra_prob, cl.prob);
+        total_prob = bp_add(total_prob, cl.prob);
+    }
+    // Sort by probability first, number of bits second, bit mask third.
+    before :: (a: Case_Bits, c: Case_Bits) -> bool {
+        if a.extra_prob != c.extra_prob return a.extra_prob > c.extra_prob;
+        if a.bits != c.bits return a.bits > c.bits;
+        return a.mask < c.mask;
+    }
+    for x: 1..cbv.count - 1 {
+        v := cbv[x]; y := x - 1;
+        while y >= 0 && before(v, cbv[y]) { cbv[y + 1] = cbv[y]; y -= 1; }
+        cbv[y + 1] = v;
+    }
+    btb: Sd_Bt_Block;
+    btb.first = low_bound; btb.range = cmp_range; btb.svalue = op(si, 0);
+    btb.reg_vt = .Other; btb.contiguous_range = contiguous; btb.prob = total_prob;
+    btb.order = b.sdnode_order;
+    for cbv array_add(*btb.cases, .{ mask = it.mask, this_bb = fli_create_detached_mbb(b.fli, inst_block(si)), target_bb = it.bb, extra_prob = it.extra_prob });
+    array_add(*b.bt_cases, btb);
+    c: Sd_Case_Cluster;
+    c.low = clusters[first].low; c.high = clusters[last].high; c.is_bt = true; c.bt_index = b.bt_cases.count - 1; c.prob = total_prob;
+    return true, c;
+}
+
+// visitBitTestHeader
+sdb_visit_bit_test_header :: (b: *Sd_Builder, btb: *Sd_Bt_Block, switch_bb: u32) {
+    dag := *b.dag;
+    switch_op := sdb_get_value(b, btb.svalue);
+    dag.cur_order = btb.order;
+    vt := sd_vt(dag, switch_op);
+    range_sub := sd_get_node(dag, ISD.SUB, vt, switch_op, sd_get_constant(dag, btb.first, vt));
+    // Determine the type of the test operands.
+    use_ptr := !xl_is_type_legal(dag.xl, vt);
+    if !use_ptr for btb.cases {
+        w := mvt_size_in_bits(vt);
+        if w < 64 && (it.mask >> cast(u64) w) != 0 { use_ptr = true; break; }   // !isUIntN
+    }
+    sub := range_sub;
+    if use_ptr { vt = xl_ptr_vt(dag); sub = sd_get_zext_or_trunc(dag, sub, vt); }
+    btb.reg_vt = vt;
+    btb.reg = fli_create_vreg(b.fli, vt);
+    copy_to := sd_get_copy_to_reg(dag, sdb_get_control_root(b), btb.reg, sub);
+    dag.cur_order = btb.order;
+    m := btb.cases[0].this_bb;
+    if !btb.fallthrough_unreachable fli_add_successor(b.fli, switch_bb, btb.default_mbb);
+    fli_add_successor(b.fli, switch_bb, m);
+    root := copy_to;
+    if !btb.fallthrough_unreachable {
+        rvt := sd_vt(dag, range_sub);
+        cmp := sd_get_setcc(dag, xl_setcc_result_type(dag.xl, rvt), range_sub, sd_get_constant(dag, btb.range, rvt), ISD.SETUGT);
+        root = sd_get_node(dag, ISD.BRCOND, .Other, root, cmp, sd_get_basic_block(dag, btb.default_mbb));
+    }
+    if m != fli_next_block(b.fli, switch_bb) root = sd_get_node(dag, ISD.BR, .Other, root, sd_get_basic_block(dag, m));
+    dag.root = root;
+}
+
+// visitBitTestCase
+sdb_visit_bit_test_case :: (b: *Sd_Builder, btb: *Sd_Bt_Block, next_mbb: u32, reg: u32, bt: *Sd_Bt_Case, switch_bb: u32) {
+    dag := *b.dag;
+    dag.cur_order = btb.order;
+    vt := btb.reg_vt;
+    shift_op := sd_get_copy_from_reg(dag, sdb_get_control_root(b), reg, vt);
+    pop := 0; for 0..63 if (bt.mask >> cast(u64) it) & 1 pop += 1;
+    ccvt := xl_setcc_result_type(dag.xl, vt);
+    cmp: SDValue;
+    if pop == 1 {
+        tz: u64 = 0; while ((bt.mask >> tz) & 1) == 0 tz += 1;
+        cmp = sd_get_setcc(dag, ccvt, shift_op, sd_get_constant(dag, tz, vt), ISD.SETEQ);
+    } else if cast(u64) pop == btb.range {
+        to: u64 = 0; while ((bt.mask >> to) & 1) == 1 to += 1;
+        cmp = sd_get_setcc(dag, ccvt, shift_op, sd_get_constant(dag, to, vt), ISD.SETNE);
+    } else {
+        switch_val := sd_get_node(dag, ISD.SHL, vt, sd_get_constant(dag, 1, vt), shift_op);
+        and_op := sd_get_node(dag, ISD.AND, vt, switch_val, sd_get_constant(dag, bt.mask, vt));
+        cmp = sd_get_setcc(dag, ccvt, and_op, sd_get_constant(dag, 0, vt), ISD.SETNE);
+    }
+    fli_add_successor(b.fli, switch_bb, bt.target_bb);
+    fli_add_successor(b.fli, switch_bb, next_mbb);
+    br := sd_get_node(dag, ISD.BRCOND, .Other, sdb_get_control_root(b), cmp, sd_get_basic_block(dag, bt.target_bb));
+    if next_mbb != fli_next_block(b.fli, switch_bb) br = sd_get_node(dag, ISD.BR, .Other, br, sd_get_basic_block(dag, next_mbb));
+    dag.root = br;
+}
+
+// FinishBasicBlock's bit-test part: header DAG (when not emitted with the switch block) and case DAGs
+sdb_build_bit_test_header_dag :: (b: *Sd_Builder, idx: s64) {
+    sdb_clear(b);
+    btb := *b.bt_cases[idx];
+    b.fli.mbb = btb.parent;
+    sdb_visit_bit_test_header(b, btb, btb.parent);
+    btb.emitted = true;
+    b.dag.root = sdb_get_root(b);
+}
+sdb_build_bit_test_case_dag :: (b: *Sd_Builder, idx: s64, j: s64, next_mbb: u32) {
+    sdb_clear(b);
+    btb := *b.bt_cases[idx];
+    b.fli.mbb = btb.cases[j].this_bb;
+    sdb_visit_bit_test_case(b, btb, next_mbb, btb.reg, *btb.cases[j], b.fli.mbb);
+    b.dag.root = sdb_get_root(b);
+}
+
 // visitJumpTableHeader: index = zext/trunc(cond - First) into a vreg, range check to the default block
 sdb_visit_jump_table_header :: (b: *Sd_Builder, jt: *Sd_Jt_Case, switch_bb: u32) {
     dag := *b.dag;
@@ -1113,7 +1332,8 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
     cond := op(si, 0);
     sdb_cur_loc(b);
     sdb_find_jump_tables(b, *clusters, si, default_mbb);
-    // (findBitTestClusters: not ported, the clusters stay ranges; peelDominantCaseCluster needs BPI)
+    sdb_find_bit_test_clusters(b, *clusters, si);
+    // (peelDominantCaseCluster needs BPI: without it LLVM doesn't peel either)
     // DefaultProb = getEdgeProbability(SwitchMBB, DefaultMBB): 1 / succ_size without BPI
     default_prob := bp_make(1, cast(u64) num_successors(si));
     work: [..] Sd_Switch_Work; work.allocator = temp;
@@ -1143,7 +1363,7 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
         // If any two of the cases has the same destination, and if one value is the same as the other, but has one
         // bit unset that the other has set, use bit manipulation to do two compares at once.
         small := clusters.*[w.first]; big := clusters.*[w.last];
-        if !small.is_jt && !big.is_jt && small.low == small.high && big.low == big.high && small.mbb == big.mbb {
+        if !small.is_jt && !big.is_jt && !small.is_bt && !big.is_bt && small.low == small.high && big.low == big.high && small.mbb == big.mbb {
             common := const_int_zext(big.low) ^ const_int_zext(small.low);
             if type_bits(vtype(small.low)) <= 64 && common != 0 && (common & (common - 1)) == 0 {
                 cond_lhs := sdb_get_value(b, cond);
@@ -1178,7 +1398,7 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
         while i > w.first {
             i -= 1;
             if clusters.*[i].prob > clusters.*[w.last].prob break;
-            if !clusters.*[i].is_jt && clusters.*[i].mbb == next_mbb {
+            if !clusters.*[i].is_jt && !clusters.*[i].is_bt && clusters.*[i].mbb == next_mbb {
                 t := clusters.*[i]; clusters.*[i] = clusters.*[w.last]; clusters.*[w.last] = t;
                 break;
             }
@@ -1198,6 +1418,17 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
             fallthrough = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, cur_mbb), next_mbb);
             // Put Cond in a virtual register to make it available from the new blocks.
             sdb_export_from_current_block(b, cond);
+        }
+        if cl.is_bt {
+            btb := *b.bt_cases[cl.bt_index];
+            // The bit test blocks haven't been inserted yet; insert them here.
+            for btb.cases fli_insert_mbb(b.fli, it.this_bb, next_mbb);
+            btb.parent = cur_mbb;
+            btb.default_mbb = fallthrough;
+            if fallthrough_unreachable btb.fallthrough_unreachable = true;
+            if cur_mbb == switch_mbb { sdb_visit_bit_test_header(b, btb, switch_mbb); btb.emitted = true; }
+            cur_mbb = fallthrough;
+            continue;
         }
         if cl.is_jt {
             jt := *b.jt_cases[cl.jt_index];
@@ -1269,7 +1500,7 @@ sdb_split_work_item :: (b: *Sd_Builder, work: *[..] Sd_Switch_Work, clusters: *[
     // destination itself.
     left_mbb: u32;
     fl := cl[w.first];
-    if last_left == w.first && !fl.is_jt && fl.low == w.ge && sd_trunc_to_bits(const_int_zext(fl.high) + 1, bits) == const_int_zext(pivot) {
+    if last_left == w.first && !fl.is_jt && !fl.is_bt && fl.low == w.ge && sd_trunc_to_bits(const_int_zext(fl.high) + 1, bits) == const_int_zext(pivot) {
         left_mbb = fl.mbb;
     } else {
         left_mbb = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, w.mbb), next);
@@ -1279,7 +1510,7 @@ sdb_split_work_item :: (b: *Sd_Builder, work: *[..] Sd_Switch_Work, clusters: *[
     // Similarly, branch to the RHS if Value >= Pivot.
     right_mbb: u32;
     fr := cl[first_right];
-    if first_right == w.last && !fr.is_jt && w.lt != NONE && sd_trunc_to_bits(const_int_zext(fr.high) + 1, bits) == const_int_zext(w.lt) {
+    if first_right == w.last && !fr.is_jt && !fr.is_bt && w.lt != NONE && sd_trunc_to_bits(const_int_zext(fr.high) + 1, bits) == const_int_zext(w.lt) {
         right_mbb = fr.mbb;
     } else {
         right_mbb = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, w.mbb), next);

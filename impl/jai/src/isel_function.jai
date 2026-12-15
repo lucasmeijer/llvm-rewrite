@@ -25,6 +25,43 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
             mi_add_reg(it.mi, it.reg);
             mi_add_mbb(it.mi, mbb);
         }
+        // FinishBasicBlock: the bit test blocks.
+        for k: 0..b.bt_cases.count - 1 {
+            if !b.bt_cases[k].emitted {
+                sdb_build_bit_test_header_dag(*b, k);
+                xl_legalize_and_combine(*b.dag, xl);
+                hst: Isel_State;
+                isel_init_function(*hst, *b.dag, ctx, opt_level);
+                isel_select_schedule_emit(*hst, cast(Mbb) b.bt_cases[k].parent, MI_NONE);
+            }
+            btb := *b.bt_cases[k];
+            ej := btb.cases.count;
+            j := 0;
+            while j < ej {
+                next_mbb: u32;
+                last_skipped := (btb.contiguous_range || btb.fallthrough_unreachable) && j + 2 == ej;
+                if last_skipped next_mbb = btb.cases[j + 1].target_bb;   // fall through to the final test's target
+                else if j + 1 == ej next_mbb = btb.default_mbb;
+                else next_mbb = btb.cases[j + 1].this_bb;
+                sdb_build_bit_test_case_dag(*b, k, j, next_mbb);
+                xl_legalize_and_combine(*b.dag, xl);
+                cst: Isel_State;
+                isel_init_function(*cst, *b.dag, ctx, opt_level);
+                isel_select_schedule_emit(*cst, cast(Mbb) btb.cases[j].this_bb, MI_NONE);
+                if last_skipped { btb.cases.count -= 1; break; }   // the final bit test is not used
+                j += 1;
+            }
+            for e: fli.phi_nodes_to_update {
+                phi_mbb := mi(e.mi).parent;
+                // "default" BB: from the header and, unless skipped, from the last case
+                if phi_mbb == cast(Mbb) btb.default_mbb {
+                    mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) btb.parent);
+                    if !btb.contiguous_range { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) btb.cases[btb.cases.count - 1].this_bb); }
+                }
+                for bt: btb.cases if mbb_is_successor(cast(Mbb) bt.this_bb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) bt.this_bb); }
+            }
+        }
+        b.bt_cases.count = 0;
         // FinishBasicBlock: the jump tables (their headers were emitted with the switch block at -O0).
         for k: 0..b.jt_cases.count - 1 {
             if !b.jt_cases[k].emitted {
