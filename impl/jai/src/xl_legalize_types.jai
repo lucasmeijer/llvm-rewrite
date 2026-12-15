@@ -171,6 +171,18 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             v0 := xl_get_promoted(tl, sd_op(dag, n, 0));
             elt := sd_get_node(dag, ISD.ANY_EXTEND, mvt_vector_element_type(nvt), sd_op(dag, n, 1));
             res = sd_get_node(dag, ISD.INSERT_VECTOR_ELT, nvt, v0, elt, sd_op(dag, n, 2));
+        case ISD.EXTRACT_SUBVECTOR;
+            // PromoteIntRes_EXTRACT_SUBVECTOR (the general path: extract the elements, any-extend, rebuild)
+            in_op := sd_op(dag, n, 0);
+            base := dag.n_aux[sd_op(dag, n, 1).node];
+            evt := mvt_vector_element_type(nvt);
+            ine := mvt_vector_element_type(sd_vt(dag, in_op));
+            ops := NewArray(mvt_vector_num_elements(nvt), SDValue,, allocator = temp);
+            for i: 0..ops.count - 1 {
+                e := sd_get_extract_vector_elt(dag, ine, in_op, base + cast(u64) i);
+                ops[i] = sd_get_node(dag, ISD.ANY_EXTEND, evt, e);
+            }
+            res = sd_get_build_vector(dag, nvt, ops);
         case ISD.BUILD_VECTOR;
             // PromoteIntRes_BUILD_VECTOR: any-extend every element to the promoted element type
             evt := mvt_vector_element_type(nvt);

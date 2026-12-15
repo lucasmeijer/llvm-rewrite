@@ -382,7 +382,10 @@ xl_lower_build_vector :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
     if mvt_size_in_bits(vt) != 128 xl_fatal(tprint("unsupported: % BUILD_VECTOR (only 128-bit SSE vectors)", mvt_name(vt)));
     // materializeVectorConstant: all zeros / all ones are legal as they are
     if xl_is_build_vector_all_zeros(dag, op) return op;
-    if mvt_is_integer(vt) && xl_is_build_vector_all_ones(dag, op) return op;
+    if mvt_is_integer(vt) && xl_is_build_vector_all_ones(dag, op) {
+        if vt == .v4i32 return op;
+        return xl_bitcast(dag, vt, sd_get_all_ones_constant(dag, .v4i32));   // getOnesVector
+    }
     ebits := mvt_size_in_bits(evt);
     num_undef := 0; num_zero := 0; num_nonzero := 0; num_constants := ne;
     nonzero_first: s32 = -1;
@@ -741,6 +744,33 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
     if opc == {
         case ISD.MUL;
             if vt == .v4i32 && !st_hasSSE41(st) return xl_lower_mul_v4i32(dag, st, op), true;
+            if vt == .v2i64 && !st_hasAVX512(st) {
+                // LowerMUL v2i64: PMULUDQ of the 32-bit halves (known-zero halves are not skipped: no known bits)
+                a := sd_op(dag, op.node, 0); b := sd_op(dag, op.node, 1);
+                imm32 := xl_imm8(dag, 32);
+                alo_blo := sd_get_node(dag, X86ISD.PMULUDQ, vt, a, b);
+                alo_bhi := sd_get_node(dag, X86ISD.PMULUDQ, vt, a, sd_get_node(dag, X86ISD.VSRLI, vt, b, imm32));
+                ahi_blo := sd_get_node(dag, X86ISD.PMULUDQ, vt, sd_get_node(dag, X86ISD.VSRLI, vt, a, imm32), b);
+                hi := sd_get_node(dag, ISD.ADD, vt, alo_bhi, ahi_blo);
+                hi = sd_get_node(dag, X86ISD.VSHLI, vt, hi, imm32);
+                return sd_get_node(dag, ISD.ADD, vt, alo_blo, hi), true;
+            }
+            if vt == .v16i8 && !st_hasAVX2(st) {
+                // LowerMUL v16i8: unpack to v8i16 halves, PMULLW, mask the low bytes and PACKUS (getPack)
+                a := sd_op(dag, op.node, 0); b := sd_op(dag, op.node, 1);
+                u := sd_get_undef(dag, vt);
+                lo := xl_unpack_mask(16, true); hi := xl_unpack_mask(16, false);
+                alo := xl_bitcast(dag, .v8i16, sd_get_vector_shuffle(dag, vt, a, u, lo));
+                ahi := xl_bitcast(dag, .v8i16, sd_get_vector_shuffle(dag, vt, a, u, hi));
+                blo := xl_bitcast(dag, .v8i16, sd_get_vector_shuffle(dag, vt, b, u, lo));
+                bhi := xl_bitcast(dag, .v8i16, sd_get_vector_shuffle(dag, vt, b, u, hi));
+                rlo := sd_get_node(dag, ISD.MUL, .v8i16, alo, blo);
+                rhi := sd_get_node(dag, ISD.MUL, .v8i16, ahi, bhi);
+                m := sd_get_constant(dag, 0xFF, .v8i16);
+                rlo = sd_get_node(dag, ISD.AND, .v8i16, rlo, m);
+                rhi = sd_get_node(dag, ISD.AND, .v8i16, rhi, m);
+                return sd_get_node(dag, X86ISD.PACKUS, vt, rlo, rhi), true;
+            }
             xl_fatal(tprint("unsupported: vector MUL of %", mvt_name(vt)));
         case ISD.SHL; #through; case ISD.SRL; #through; case ISD.SRA;
             return xl_lower_vector_shift(dag, st, op), true;
@@ -856,7 +886,6 @@ xl_lower_vsetcc :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     // integer
     if vt != op_vt xl_fatal(tprint("unsupported: vector integer compare % -> %", mvt_name(op_vt), mvt_name(vt)));
     evt := mvt_vector_element_type(vt);
-    if evt == .i64 xl_fatal("unsupported: v2i64 compares (no PCMPEQQ/PCMPGTQ before SSE4.1/4.2)");
     // translate: EQ/NE -> PCMPEQ (+invert); signed/unsigned orderings -> PCMPGT (+swap, +invert, +flip signs)
     opc: u32; swap := false; invert := false; flip := false;
     if cc == {
@@ -874,6 +903,32 @@ xl_lower_vsetcc :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     }
     a := op0; b := op1;
     if swap { t := a; a = b; b = t; }
+    if evt == .i64 {
+        if st_hasSSE41(st) xl_fatal("unsupported: v2i64 compares with SSE4.1+");
+        a = xl_bitcast(dag, .v2i64, a); b = xl_bitcast(dag, .v2i64, b);
+        result: SDValue;
+        if opc == X86ISD.PCMPGT {
+            // emulate PCMPGTQ: (hi1 > hi2) | ((hi1 == hi2) & (lo1 >u lo2))
+            sb := sd_get_constant(dag, ifx flip then cast(u64) 0x8000_0000_8000_0000 else 0x0000_0000_8000_0000, .v2i64);
+            a = xl_bitcast(dag, .v4i32, sd_get_node(dag, ISD.XOR, .v2i64, a, sb));
+            b = xl_bitcast(dag, .v4i32, sd_get_node(dag, ISD.XOR, .v2i64, b, sb));
+            gt := sd_get_node(dag, X86ISD.PCMPGT, .v4i32, a, b);
+            eq := sd_get_node(dag, X86ISD.PCMPEQ, .v4i32, a, b);
+            mhi: [4] s32 = .[1, 1, 3, 3];
+            mlo: [4] s32 = .[0, 0, 2, 2];
+            eqhi := sd_get_vector_shuffle(dag, .v4i32, eq, eq, mhi);
+            gtlo := sd_get_vector_shuffle(dag, .v4i32, gt, gt, mlo);
+            gthi := sd_get_vector_shuffle(dag, .v4i32, gt, gt, mhi);
+            result = sd_get_node(dag, ISD.OR, .v4i32, sd_get_node(dag, ISD.AND, .v4i32, eqhi, gtlo), gthi);
+        } else {
+            // emulate PCMPEQQ: PCMPEQD and both halves
+            r := sd_get_node(dag, X86ISD.PCMPEQ, .v4i32, xl_bitcast(dag, .v4i32, a), xl_bitcast(dag, .v4i32, b));
+            m: [4] s32 = .[1, 0, 3, 2];
+            result = sd_get_node(dag, ISD.AND, .v4i32, r, sd_get_vector_shuffle(dag, .v4i32, r, r, m));
+        }
+        if invert result = sd_get_node(dag, ISD.XOR, .v4i32, result, sd_get_all_ones_constant(dag, .v4i32));
+        return xl_bitcast(dag, vt, result);
+    }
     if flip {
         sb := sd_get_constant(dag, (cast(u64) 1) << (mvt_size_in_bits(evt) - 1), vt);
         a = sd_get_node(dag, ISD.XOR, vt, a, sb);
@@ -910,7 +965,24 @@ xl_lower_vector_shift :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
     if dag.n_opc[amt.node] == ISD.BUILD_VECTOR splat = sd_build_vector_splat_value(dag, amt.node, *undefs);
     if sd_is_null(splat) || dag.n_opc[splat.node] != ISD.Constant xl_fatal("unsupported: vector shift by a non-uniform or variable amount");
     c := dag.n_aux[splat.node];
-    if evt == .i8 xl_fatal("unsupported: v16i8 shifts");
+    if vt == .v16i8 {
+        if c >= 8 {
+            if opc != ISD.SRA return sd_get_constant(dag, 0, vt);
+            c = 7;
+        }
+        // (shl by 1 as add(freeze(R), freeze(R)) is an optimization: the general path below is used)
+        if opc == ISD.SRA && c == 7 return sd_get_node(dag, X86ISD.PCMPGT, vt, sd_get_constant(dag, 0, vt), r);
+        if opc == ISD.SHL || opc == ISD.SRL {
+            w := sd_get_node(dag, ifx opc == ISD.SHL then cast(u32) X86ISD.VSHLI else X86ISD.VSRLI, .v8i16, xl_bitcast(dag, .v8i16, r), xl_imm8(dag, c));
+            m: u64 = ifx opc == ISD.SHL then ((cast(u64) 0xFF) << c) & 0xFF else (cast(u64) 0xFF) >> c;
+            return sd_get_node(dag, ISD.AND, vt, xl_bitcast(dag, vt, w), sd_get_constant(dag, m, vt));
+        }
+        // ashr(R, Amt) === sub(xor(lshr(R, Amt), Mask), Mask)
+        res := sd_get_node(dag, ISD.SRL, vt, r, amt);
+        mask := sd_get_constant(dag, (cast(u64) 128) >> c, vt);
+        res = sd_get_node(dag, ISD.XOR, vt, res, mask);
+        return sd_get_node(dag, ISD.SUB, vt, res, mask);
+    }
     if c >= ebits {
         // out of range: shl/srl give 0 (poison in IR), sra fills with the sign
         if opc != ISD.SRA return sd_get_constant(dag, 0, vt);
