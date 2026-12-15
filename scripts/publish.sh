@@ -32,6 +32,12 @@ if [ ! -d "$pub" ]; then git -C /work worktree add -q --detach "$pub" "$commit" 
 cd "$pub" || exit 2
 git checkout -q --detach "$commit" || exit 2
 
+# One publish at a time per machine: concurrent publishes kept invalidating each other's 20-minute checks (each push
+# moves origin/main and forces every other publish to start over). Waiting in this queue is cheaper.
+exec 8>/tmp/publish-queue.lock
+echo "publish: waiting for the publish queue (/tmp/publish-queue.lock)..."
+flock 8
+echo "publish: got the publish queue"
 for i in $(seq 1 "$tries"); do
   echo "publish: attempt $i/$tries"
   git fetch -q origin
