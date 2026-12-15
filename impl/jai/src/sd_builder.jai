@@ -1886,6 +1886,9 @@ Sd_Arg_List_Entry :: struct {
 }
 
 // SelectionDAGBuilder::visitCall + LowerCallTo + lowerInvokable (no EH pad)
+SDB_IID_VASTART :: #run iid_by_name("llvm.va_start");
+SDB_IID_VAEND :: #run iid_by_name("llvm.va_end");
+SDB_IID_VACOPY :: #run iid_by_name("llvm.va_copy");
 sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
     f := called_function(i);
@@ -1947,6 +1950,30 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     if sd_is_null(chain) { b.pending_exports.count = 0; }
     else dag.root = chain;
     if !sd_is_null(res) sdb_set_value(b, i, res);   // (lowerRangeToAssertZExt: !range only at -O1+ inputs)
+}
+
+// SelectionDAGBuilder::visitVAStart / visitVAEnd / visitVACopy
+sdb_visit_va_start :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    sdb_cur_loc(b);
+    root := sdb_get_root(b);
+    p := sdb_get_value(b, op(i, 0));
+    dag.root = sd_get_node(dag, ISD.VASTART, .Other, root, p, sd_get_src_value(dag, op(i, 0)));
+}
+sdb_visit_va_end :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    sdb_cur_loc(b);
+    root := sdb_get_root(b);
+    p := sdb_get_value(b, op(i, 0));
+    dag.root = sd_get_node(dag, ISD.VAEND, .Other, root, p, sd_get_src_value(dag, op(i, 0)));
+}
+sdb_visit_va_copy :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    sdb_cur_loc(b);
+    root := sdb_get_root(b);
+    d := sdb_get_value(b, op(i, 0));
+    s := sdb_get_value(b, op(i, 1));
+    dag.root = sd_get_node(dag, ISD.VACOPY, .Other, root, d, s, sd_get_src_value(dag, op(i, 0)), sd_get_src_value(dag, op(i, 1)));
 }
 
 // TargetLowering::LowerCallTo

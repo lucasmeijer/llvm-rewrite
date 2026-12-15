@@ -227,6 +227,7 @@ fli_initialize_reg_for_value :: (fli: *Sd_Fli, v: Value_Id) -> u32 {
 
 // the current function's TargetLowering, for the vector register breakdown in sd_register_type / sd_num_registers
 sd_cur_xl: *X86_Lowering;
+FLI_IID_VASTART :: #run iid_by_name("llvm.va_start");
 
 fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
     sd_cur_xl = xl;
@@ -247,6 +248,9 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
                     mfi_create_variable_sized_object(ifx a <= 16 then cast(u8) 0 else log2_of_align(a), i);
                 }
             }
+            // Look for calls to the @llvm.va_start intrinsic (FunctionLoweringInfo::set): the varargs prologue
+            // (register save area) is only emitted when the function calls va_start.
+            #if SD_USE_MIR { if call_iid(i) == FLI_IID_VASTART mfn.frame.has_va_start = true; }
             if sd_is_used_outside_of_defining_block(i) {
                 is_static := inst_op(i) == .ALLOCA && table_find_pointer(*fli.static_alloca_map, i) != null;
                 if !is_static && vtype(i) != ir.t_void fli_initialize_reg_for_value(fli, i);

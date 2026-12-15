@@ -336,6 +336,8 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             res = xl_expand_constant_fp(dag, st, n);
         case ISD.UNDEF;
             return false;
+        case ISD.VAEND;
+            res = sd_op(dag, n, 0);   // nothing to do on x86-64
         case;
             res = xl_expand_vector_node(dag, st, n);   // the vector cases (xl_vector.jai)
             if sd_is_null(res) return xl_expand_node_mem(lz, n);   // xl_lower_mem.jai

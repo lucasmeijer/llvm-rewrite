@@ -551,6 +551,8 @@ sd_get_external_symbol :: (dag: *Sel_Dag, name: string, vt: MVT, is_target := fa
     opc: u32 = ISD.ExternalSymbol; if is_target opc = ISD.TargetExternalSymbol;
     return .{ sd_get_leaf(dag, opc, vt, id, 0, tflags), 0 };
 }
+// getSrcValue(V): the IR pointer a va_* node's memory accesses refer to
+sd_get_src_value :: (dag: *Sel_Dag, v: Value_Id) -> SDValue { return .{ sd_get_leaf(dag, ISD.SRCVALUE, .Other, cast(u64) v), 0 }; }
 sd_get_undef :: (dag: *Sel_Dag, vt: MVT) -> SDValue { return sd_get_node(dag, ISD.UNDEF, vt); }
 sd_get_poison :: (dag: *Sel_Dag, vt: MVT) -> SDValue { return sd_get_node(dag, ISD.POISON, vt); }
 

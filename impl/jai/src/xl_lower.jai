@@ -313,10 +313,122 @@ xl_lower_formal_arguments :: (dag: *Sel_Dag, chain_in: SDValue, cc: u32, is_var_
     }
 
     stack_size := cc_get_stack_size(*s);
-    if is_var_arg xl_fatal("unsupported: varargs function definition (va_start lowering)");
+    if is_var_arg xl_lower_var_args_parameters(dag, *s, cc, *chain, stack_size);
     xl_mf_set_bytes_to_pop_on_return(0);
     xl_mf_set_arg_area_size(stack_size);
     return chain;
+}
+
+// ---------------------------------------------------------------- varargs callee (VarArgsLoweringHelper)
+
+XL_ARG_GPRS_64 :: u16.[X86.RDI, X86.RSI, X86.RDX, X86.RCX, X86.R8, X86.R9];
+XL_ARG_XMMS_64 :: u16.[X86.XMM0, X86.XMM1, X86.XMM2, X86.XMM3, X86.XMM4, X86.XMM5, X86.XMM6, X86.XMM7];
+
+// get64BitArgumentXMMs (SysV): none without SSE1, with soft-float or noimplicitfloat
+xl_arg_xmms_64 :: (st: *X86_Lowering) -> [] u16 {
+    if !st_hasSSE1(st) return .[];
+    #if SD_USE_MIR { if mfn.ir_func != NONE && fn_has_fn_attr(mfn.ir_func, .NoImplicitFloat) return .[]; }
+    return XL_ARG_XMMS_64;
+}
+
+// VarArgsLoweringHelper::lowerVarArgsParameters (SysV x86-64; musttail forwarding fails loudly)
+xl_lower_var_args_parameters :: (dag: *Sel_Dag, s: *Cc_State, cc: u32, chain: *SDValue, stack_size: s64) {
+    #if SD_USE_MIR {
+        mfn.x86.varargs_frame_index = 0xAAAAAAA;
+        mfn.x86.reg_save_frame_index = 0xAAAAAAA;
+        if mfn.frame.has_va_start xl_create_var_arg_area_and_store_registers(dag, s, cc, chain, stack_size);
+        if mfn.frame.has_must_tail_in_var_arg_func xl_fatal("unsupported: musttail call in a varargs function");
+    } else xl_no_mf();
+}
+
+// VarArgsLoweringHelper::createVarArgAreaAndStoreRegisters (64-bit SysV)
+xl_create_var_arg_area_and_store_registers :: (dag: *Sel_Dag, s: *Cc_State, cc: u32, chain: *SDValue, stack_size: s64) {
+  #if SD_USE_MIR {
+    st := dag.xl;
+    ptr_vt := xl_ptr_vt(dag);
+    mfn.x86.varargs_frame_index = xl_mfi_create_fixed_object(1, stack_size, true);
+    arg_gprs := XL_ARG_GPRS_64;
+    arg_xmms := xl_arg_xmms_64(st);
+    num_int_regs := cc_get_first_unallocated(s, arg_gprs);
+    num_xmm_regs := cc_get_first_unallocated(s, arg_xmms);
+    mfn.x86.varargs_gp_offset = cast(u32) (num_int_regs * 8);
+    mfn.x86.varargs_fp_offset = cast(u32) (arg_gprs.count * 8 + num_xmm_regs * 16);
+    mfn.x86.reg_save_frame_index = xl_mfi_create_stack_object(arg_gprs.count * 8 + arg_xmms.count * 16, 4);
+
+    live_gprs: [..] SDValue; live_gprs.allocator = temp;
+    live_xmms: [..] SDValue; live_xmms.allocator = temp;
+    al_val := SD_NULL;
+    for k: num_int_regs..arg_gprs.count - 1 {
+        gpr := xl_mf_add_live_in(arg_gprs[k], X86.GR64RegClassID);
+        array_add(*live_gprs, sd_get_copy_from_reg(dag, chain.*, gpr, .i64));
+    }
+    if num_xmm_regs < arg_xmms.count {
+        al := xl_mf_add_live_in(X86.AL, X86.GR8RegClassID);
+        al_val = sd_get_copy_from_reg(dag, chain.*, al, .i8);
+        for k: num_xmm_regs..arg_xmms.count - 1 {
+            // FastRegisterAllocator spills virtual registers at block boundaries; VASTART_SAVE_XMM_REGS takes the
+            // physical registers so the xmm uses stay behind the %al check.
+            xl_mri_add_live_in(arg_xmms[k], 0);
+            array_add(*live_xmms, sd_get_register(dag, arg_xmms[k], .v4f32));
+        }
+    }
+
+    mem_ops: [..] SDValue; mem_ops.allocator = temp;
+    rsfi := mfn.x86.reg_save_frame_index;
+    rsfin := sd_get_frame_index(dag, rsfi, ptr_vt);
+    offset := cast(s64) mfn.x86.varargs_gp_offset;
+    for val: live_gprs {
+        fin := sd_get_node(dag, ISD.ADD, ptr_vt, rsfin, sd_get_int_ptr_constant(dag, cast(u64) offset));
+        store := sd_get_store(dag, SDValue.{val.node, 1}, val, fin, xl_mmo_fixed_stack(dag, rsfi, offset, .i64, is_store = true));
+        array_add(*mem_ops, store);
+        offset += 8;
+    }
+    if live_xmms.count {
+        ops: [..] SDValue; ops.allocator = temp;
+        array_add(*ops, chain.*);
+        array_add(*ops, al_val);
+        array_add(*ops, rsfin);
+        array_add(*ops, sd_get_target_constant(dag, cast(s64) mfn.x86.varargs_fp_offset, .i32));
+        for live_xmms array_add(*ops, it);
+        m: Sd_Mem_Operand;
+        m.fi = rsfi; m.offset = offset; m.flags = SD_MMO_STORE; m.size = 128; m.align = 16;
+        mmo := sd_new_mmo(dag, m);
+        n := sd_get_mem_node(dag, X86ISD.VASTART_SAVE_XMM_REGS, sd_get_vt_list(dag, .Other), ops, .i8, mmo, 0);
+        array_add(*mem_ops, SDValue.{n, 0});
+    }
+    if mem_ops.count chain.* = sd_get_token_factor(dag, mem_ops);
+  } else xl_no_mf();
+}
+
+// X86TargetLowering::LowerVASTART (SysV x86-64: fill in the __va_list_tag)
+xl_lower_vastart :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+  #if SD_USE_MIR {
+    n := op.node;
+    chain := sd_op(dag, n, 0);
+    ptr := sd_op(dag, n, 1);
+    ptr_vt := sd_vt(dag, ptr);
+    sv := xl_sd_src_value(dag, sd_op(dag, n, 2).node);
+    if st_isTargetWin64(st) xl_fatal("unsupported: Win64 va_start");
+    mmo_sv :: (dag: *Sel_Dag, sv: Value_Id, offset: s64, vt: MVT) -> u32 {
+        m: Sd_Mem_Operand;
+        m.ptr = sv; m.offset = offset; m.flags = SD_MMO_STORE; m.size = xl_store_size(vt);
+        // MachinePointerInfo(SV, Off) with no alignment given: getStore uses getEVTAlign(VT)
+        m.align = xl_abi_align(vt);
+        return sd_new_mmo(dag, m);
+    }
+    mem_ops: [4] SDValue;
+    fin := ptr;
+    mem_ops[0] = sd_get_store(dag, chain, sd_get_constant(dag, mfn.x86.varargs_gp_offset, .i32), fin, mmo_sv(dag, sv, 0, .i32));
+    fin = sd_get_node(dag, ISD.ADD, ptr_vt, fin, sd_get_constant(dag, 4, ptr_vt));   // getMemBasePlusOffset
+    mem_ops[1] = sd_get_store(dag, chain, sd_get_constant(dag, mfn.x86.varargs_fp_offset, .i32), fin, mmo_sv(dag, sv, 4, .i32));
+    fin = sd_get_node(dag, ISD.ADD, ptr_vt, fin, sd_get_int_ptr_constant(dag, 4));
+    ovfin := sd_get_frame_index(dag, mfn.x86.varargs_frame_index, ptr_vt);
+    mem_ops[2] = sd_get_store(dag, chain, ovfin, fin, mmo_sv(dag, sv, 8, ptr_vt));
+    fin = sd_get_node(dag, ISD.ADD, ptr_vt, fin, sd_get_int_ptr_constant(dag, 8));
+    rsfin := sd_get_frame_index(dag, mfn.x86.reg_save_frame_index, ptr_vt);
+    mem_ops[3] = sd_get_store(dag, chain, rsfin, fin, mmo_sv(dag, sv, 16, ptr_vt));
+    return sd_get_token_factor(dag, mem_ops);
+  } else { xl_no_mf(); return SD_NULL; }
 }
 
 // ---------------------------------------------------------------- LowerCall
@@ -527,6 +639,7 @@ xl_create_stack_temporary :: (dag: *Sel_Dag, vt: MVT) -> SDValue {
 // GlobalAddressSDNode / ExternalSymbolSDNode payloads
 xl_sd_global :: (dag: *Sel_Dag, n: u32) -> Value_Id { return cast(Value_Id) dag.n_aux[n]; }
 xl_sd_global_offset :: (dag: *Sel_Dag, n: u32) -> s64 { return cast,no_check(s64) dag.n_aux2[n]; }
+xl_sd_src_value :: (dag: *Sel_Dag, n: u32) -> Value_Id { return cast(Value_Id) dag.n_aux[n]; }   // SrcValueSDNode
 xl_sd_symbol :: (dag: *Sel_Dag, n: u32) -> string { return dag.symbols[dag.n_aux[n]]; }
 
 // ---------------------------------------------------------------- MachineFunction access (jai_cg_mir's `mfn`)
