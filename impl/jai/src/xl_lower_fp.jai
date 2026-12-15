@@ -577,7 +577,7 @@ xl_convert_fp_node_to_libcall :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> S
             return SD_NULL;
         case; return SD_NULL;
     }
-    if mvt_is_vector(vt) xl_fatal(tprint("unsupported: vector % libcall", isd_node_name(opc)));
+    if mvt_is_vector(vt) return xl_unroll_vector_op(dag, n);   // VectorLegalizer::Expand -> UnrollVectorOp
     name: string;
     if vt == {
         case .f32; name = tprint("%f", base);
@@ -972,4 +972,45 @@ xl_lower_fp_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     and_n := sd_get_node(dag, X86ISD.FANDN, vt, cmp, op2);
     and := sd_get_node(dag, X86ISD.FAND, vt, cmp, op1);
     return sd_get_node(dag, X86ISD.FOR, vt, and_n, and);
+}
+
+// SelectionDAG::UnrollVectorOp (result count = the vector's element count): one scalar node per element, rebuilt
+// with BUILD_VECTOR; the scalar nodes are legalized afterwards (libcalls for FFLOOR & co.)
+xl_unroll_vector_op :: (dag: *Sel_Dag, n: u32) -> SDValue {
+    vt := sd_node_vt(dag, n, 0);
+    evt := mvt_vector_element_type(vt);
+    ne := mvt_vector_num_elements(vt);
+    nops := sd_nops(dag, n);
+    scalars := NewArray(ne, SDValue,, allocator = temp);
+    ops := NewArray(nops, SDValue,, allocator = temp);
+    for i: 0..ne - 1 {
+        for j: 0..nops - 1 {
+            o := sd_op(dag, n, j);
+            ovt := sd_vt(dag, o);
+            if mvt_is_vector(ovt) ops[j] = sd_get_extract_vector_elt(dag, mvt_vector_element_type(ovt), o, cast(u64) i);
+            else ops[j] = o;
+        }
+        scalars[i] = sd_get_node_flags(dag, sd_opc(dag, n), evt, ops, dag.n_flags[n]);
+    }
+    return sd_get_build_vector(dag, vt, scalars);
+}
+
+// The vector FP cases of LowerOperation (called from xl_lower_vector_operation's fallthrough)
+xl_lower_vector_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue, bool {
+    n := op.node;
+    if sd_opc(dag, n) == ISD.FCOPYSIGN {
+        // LowerFCOPYSIGN, vector form: (mag & ~signmask) | (sign & signmask) as integer logic ops
+        vt := sd_node_vt(dag, n, 0);
+        if vt != .v2f64 && vt != .v4f32 xl_fatal(tprint("unsupported: FCOPYSIGN of %", mvt_name(vt)));
+        mag := sd_op(dag, n, 0); sign := sd_op(dag, n, 1);
+        if sd_vt(dag, sign) != vt xl_fatal("unsupported: vector FCOPYSIGN with a different sign type");
+        bits := mvt_size_in_bits(mvt_vector_element_type(vt));
+        sign_bit: u64 = (cast(u64) 1) << (bits - 1);
+        sign_mask := xl_get_fp_splat_constant_load(dag, .[sign_bit], vt);
+        mag_mask := xl_get_fp_splat_constant_load(dag, .[sign_bit - 1], vt);
+        sign_bits := xl_fp_logic_as_int(dag, st, X86ISD.FAND, vt, sign, sign_mask);
+        mag_bits := xl_fp_logic_as_int(dag, st, X86ISD.FAND, vt, mag, mag_mask);
+        return xl_fp_logic_as_int(dag, st, X86ISD.FOR, vt, mag_bits, sign_bits), true;
+    }
+    return SD_NULL, false;
 }

@@ -789,6 +789,8 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
             if vt == .v4f32 && src_vt == .v4i32 return op, true;
             xl_fatal(tprint("unsupported: vector sint_to_fp % -> %", mvt_name(src_vt), mvt_name(vt)));
     }
+    fr, fh := xl_lower_vector_operation_fp(dag, st, op);   // the vector FP cases (xl_lower_fp.jai)
+    if fh return fr, true;
     xl_fatal(tprint("unsupported: custom lowering of vector % (%)", isd_node_name(opc), mvt_name(vt)));
     return SD_NULL, false;
 }
