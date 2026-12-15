@@ -4104,5 +4104,5 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   still use FUCOMI for x87 compares.
 - Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, lrint/llrint/lround intrinsics (X86 LowerLRINT_LLRINT, FIST for f80),
   ldexp/frexp, f128 (soft-float libcalls: everything fails loudly today), strict FP (constrained intrinsics),
-  EmitLoweredCascadedSelect (fails loudly), x87 f80 is.fpclass integer expansion (i80), MIR-identical shapes for the
+  EmitLoweredCascadedSelect (ported but not exercised by any test yet: our SELECT lowering never feeds two CMOVs the same flags), x87 f80 is.fpclass integer expansion (i80), MIR-identical shapes for the
   deviations above.
