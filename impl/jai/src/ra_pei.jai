@@ -6,9 +6,10 @@
 // eliminateCallFramePseudoInstr, emitCalleeSavedFrameMoves), llvm/lib/Target/X86/X86RegisterInfo.cpp
 // (eliminateFrameIndex, findDeadCallerSavedReg) and X86InstrInfo::getSPAdjust.
 //
-// Subtarget: x86-64 SysV LP64 (SlotSize 8, stack alignment 16, DWARF CFI). Win64 prologues, funclets, swift async
-// contexts, stack realignment, base pointers, stack probes, segmented stacks and guaranteed tail calls with a return
-// address delta fail loudly ("unsupported: ...").
+// Subtarget: x86-64 SysV LP64 (SlotSize 8, stack alignment 16, DWARF CFI). Stack realignment (objects aligned above
+// 16: AND of RSP after the callee-saved pushes, locals addressed from RSP) and the base pointer (RBX, realignment plus
+// variable-sized objects) are ported. Win64 prologues, funclets, swift async contexts, the "stackrealign" attribute,
+// stack probes, segmented stacks and guaranteed tail calls with a return address delta fail loudly.
 
 RA_SLOT_SIZE :: 8;
 RA_STACK_ALIGN :: 16;
@@ -55,18 +56,25 @@ ra_tfl_has_fp :: () -> bool {
            f.has_stack_map || f.has_patch_point;
 }
 
+// X86RegisterInfo::hasBasePointer: a preallocated call, or stack realignment (can't use FP) plus var-sized objects /
+// opaque SP adjustments (can't use SP). The base register is RBX (LP64).
 ra_tfl_has_base_pointer :: () -> bool {
-    // X86RegisterInfo::hasBasePointer: only with stack realignment plus var-sized objects / opaque SP adjustments
-    return false;
+    if mfn.x86.has_preallocated_call return true;
+    return ra_has_stack_realignment() && (ra_mfi_has_var_sized_objects() || mfn.frame.has_opaque_sp_adjustment);
 }
+RA_BASE_PTR :: X86.RBX;
 
-// TargetRegisterInfo::hasStackRealignment = shouldRealignStack && canRealignStack. We fail loudly instead of
-// realigning (no over-aligned objects at -O0 for the baseline subtarget).
+// TargetRegisterInfo::hasStackRealignment = shouldRealignStack && canRealignStack. shouldRealignStack: the
+// "stackrealign" attribute (unsupported) or MaxAlign above the 16-byte stack alignment; canRealignStack: no
+// "no-realign-stack" attribute (X86: the frame pointer and, when needed, the base pointer can still be reserved: at
+// -O0 the reserved set is computed after isel, so they always can).
 ra_has_stack_realignment :: () -> bool {
     if ra_fn_str_attr("stackrealign") != "" ra_fatal("unsupported: stackrealign");
-    if mfn.frame.max_align_log2 > 4 ra_fatal("unsupported: stack realignment (object alignment above 16)");
-    return false;
+    if mfn.frame.max_align_log2 <= 4 return false;
+    return !fn_has_str_attr(mfn.ir_func, "no-realign-stack");
 }
+// MFI.getMaxAlign() in bytes
+ra_max_align :: () -> s64 { return cast(s64) 1 << mfn.frame.max_align_log2; }
 
 ra_mfi_has_var_sized_objects :: () -> bool {
     for mfn.frame.objects if it.is_variable_sized return true;
@@ -420,6 +428,8 @@ ra_spill_callee_saved_regs :: (pei: *Ra_Pei) {
     array_resize(*saved, X86.NUM_TARGET_REGS);
     if !fn_has_fn_attr(mfn.ir_func, .Naked) {
         for csregs if mfn.calls_unwind_init || ra_reg_is_modified(it) saved[it] = true;
+        // X86FrameLowering::determineCalleeSaves: spill the BasePtr if it's used.
+        if ra_tfl_has_base_pointer() saved[RA_BASE_PTR] = true;
     }
     // assignCalleeSavedSpillSlots (generic part)
     csi: [..] Callee_Saved_Info;
@@ -575,7 +585,9 @@ ra_emit_prologue :: (pei: *Ra_Pei, b: Mbb) {
     if ra_fn_str_attr("probe-stack") != "" ra_fatal("unsupported: probe-stack");
     if mfn.ir_func != NONE && glob(mfn.ir_func).cc == 83 /* CallingConv::X86_INTR */ ra_fatal("unsupported: x86_intrcc");
     // red zone
-    if ra_has_red_zone() && !ra_mfi_has_var_sized_objects() && !mfn.frame.adjusts_stack && !mfn.frame.has_copy_implicit_def {
+    realign := ra_has_stack_realignment();
+    max_align := ra_max_align();
+    if ra_has_red_zone() && !realign && !ra_mfi_has_var_sized_objects() && !mfn.frame.adjusts_stack && !mfn.frame.has_copy_implicit_def {
         min_size := cast(s64) mfn.x86.callee_saved_frame_size - mfn.x86.tc_return_addr_delta;
         if has_fp min_size += RA_SLOT_SIZE;
         mfn.x86.uses_red_zone = min_size > 0 || stack_size > 0;
@@ -587,6 +599,8 @@ ra_emit_prologue :: (pei: *Ra_Pei, b: Mbb) {
     if has_fp {
         frame_size := stack_size - RA_SLOT_SIZE;
         num_bytes = frame_size - mfn.x86.callee_saved_frame_size;
+        // Callee-saved registers are pushed on stack before the stack is realigned.
+        if realign num_bytes = ra_align_to(num_bytes, max_align);
         p := ra_build_full(b, pos, X86.PUSH64r);
         ra_add_reg(p, X86.RBP, RA_KILL);
         ra_mi_set_flag(p, MIF_FRAME_SETUP);
@@ -602,7 +616,7 @@ ra_emit_prologue :: (pei: *Ra_Pei, b: Mbb) {
     } else {
         num_bytes = stack_size - mfn.x86.callee_saved_frame_size;
     }
-    mfn.frame.offset_adjustment = -stack_size;
+    mfn.frame.offset_adjustment = ifx has_fp && realign then -num_bytes else -stack_size;
     pushed_regs := false;
     stack_offset := 2 * stack_growth;
     while pos != MI_NONE && ra_mi_has_flag(pos, MIF_FRAME_SETUP) && ra_mi_opcode(pos) == X86.PUSH64r {
@@ -613,12 +627,31 @@ ra_emit_prologue :: (pei: *Ra_Pei, b: Mbb) {
             stack_offset += stack_growth;
         }
     }
+    // Realign stack after we pushed callee-saved registers (so that we'll be able to calculate their offsets from
+    // the frame pointer): BuildStackAlignAND
+    if realign {
+        assert(has_fp, "There should be a frame pointer if stack is realigned.");
+        a := ra_build_full(b, pos, X86.AND64ri32);
+        ra_add_reg(a, X86.RSP, RA_DEFINE);
+        ra_add_reg(a, X86.RSP, 0);
+        ra_add_imm(a, -max_align);
+        ra_mi_set_flag(a, MIF_FRAME_SETUP);
+        ra_mo_set_dead(ra_op(a, 3), true);   // The EFLAGS implicit def is dead.
+    }
     // mergeSPUpdates with the previous instruction (doMergeWithPrevious = true): NumBytes - Offset
     merged, new_pos := ra_merge_sp_updates_sub(b, pos, num_bytes);
     num_bytes = merged; pos = new_pos;
     if num_bytes ra_emit_sp_update(pei, b, pos, -num_bytes, false);
     // skip the remaining frame-setup instructions
     while pos != MI_NONE && ra_mi_has_flag(pos, MIF_FRAME_SETUP) pos = ra_mi_next(pos);
+    // If we need a base pointer, set it up here: whatever the value of the stack pointer is at this point. Any
+    // variable size objects will be allocated after this, so we can still use the base pointer to reference locals.
+    if ra_tfl_has_base_pointer() {
+        m := ra_build_full(b, pos, X86.MOV64rr);
+        ra_add_reg(m, RA_BASE_PTR, RA_DEFINE);
+        ra_add_reg(m, X86.RSP, 0);
+        ra_mi_set_flag(m, MIF_FRAME_SETUP);
+    }
     if ((!has_fp && num_bytes) || pushed_regs) && needs_cfi {
         if !has_fp && num_bytes ra_build_cfi(b, pos, ra_cfi_def_cfa_offset(stack_size - stack_growth), MIF_FRAME_SETUP);
         // emitCalleeSavedFrameMoves(IsPrologue = true)
@@ -641,8 +674,12 @@ ra_emit_epilogue :: (pei: *Ra_Pei, b: Mbb) {
     has_fp := pei.has_fp;
     needs_cfi := pei.needs_dwarf_cfi;
     num_bytes: s64;
-    if has_fp num_bytes = stack_size - RA_SLOT_SIZE - cs_size;
-    else num_bytes = stack_size - cs_size;
+    realign := ra_has_stack_realignment();
+    if has_fp {
+        num_bytes = stack_size - RA_SLOT_SIZE - cs_size;
+        // Callee-saved registers were pushed on stack before the stack was realigned.
+        if realign num_bytes = ra_align_to(stack_size - RA_SLOT_SIZE, ra_max_align());
+    } else num_bytes = stack_size - cs_size;
     after_pop := pos;
     if has_fp {
         p := ra_build_full(b, pos, X86.POP64r);
@@ -677,7 +714,8 @@ ra_emit_epilogue :: (pei: *Ra_Pei, b: Mbb) {
     if num_bytes || ra_mfi_has_var_sized_objects() {
         num_bytes, pos = ra_merge_sp_updates(b, pos, num_bytes, true);
     }
-    if ra_mfi_has_var_sized_objects() {
+    if realign || ra_mfi_has_var_sized_objects() {
+        if realign pos = first_cs_pop;
         lea_amount := -cs_size;
         if lea_amount != 0 {
             i := ra_build_full(b, pos, X86.LEA64r);
@@ -711,9 +749,14 @@ ra_emit_epilogue :: (pei: *Ra_Pei, b: Mbb) {
 }
 
 // ---------------------------------------------------------------- frame index elimination
-// X86FrameLowering::getFrameIndexReference (no realignment, no base pointer, not Win64)
+// X86FrameLowering::getFrameIndexReference (not Win64). We can't calculate offsets from the frame pointer if the
+// stack is realigned: locals then go through the stack or base pointer (fixed objects still through RBP).
 ra_get_frame_index_reference :: (pei: *Ra_Pei, fi: s64) -> s64, u32 {
-    frame_reg := cast(u32) ifx pei.has_fp then X86.RBP else X86.RSP;
+    is_fixed := mfi_is_fixed(fi);
+    frame_reg: u32;
+    if ra_tfl_has_base_pointer() frame_reg = ifx is_fixed then cast(u32) X86.RBP else RA_BASE_PTR;
+    else if ra_has_stack_realignment() frame_reg = ifx is_fixed then cast(u32) X86.RBP else X86.RSP;
+    else frame_reg = ifx pei.has_fp then cast(u32) X86.RBP else X86.RSP;
     offset := mfi_object(fi).sp_offset - RA_LOCAL_AREA_OFFSET;
     if frame_reg == X86.RBP {
         offset += RA_SLOT_SIZE;

@@ -313,7 +313,7 @@ ra_mfi_create_spill_stack_object :: (size: s64, align: s64) -> s32 {
 // X86RegisterInfo::getCalleeSavedRegs for the C calling convention on x86-64 SysV (CSR_64_SaveList)
 ra_callee_saved_regs :: () -> [] u16 { return X86_CSR_64_SAVE_LIST; }
 
-// X86RegisterInfo::getReservedRegs (x86-64, no AVX-512, no APX, no user-reserved registers, no base pointer)
+// X86RegisterInfo::getReservedRegs (x86-64, no AVX-512, no APX, no user-reserved registers)
 ra_init_reserved :: (reserved: *[..] bool) {
     array_resize(reserved, X86.NUM_TARGET_REGS);
     set_with_subs :: (reserved: *[..] bool, r: u32) {
@@ -327,7 +327,7 @@ ra_init_reserved :: (reserved: *[..] bool) {
     reserved.*[X86.SSP] = true;
     set_with_subs(reserved, X86.RIP);
     if ra_tfl_has_fp() set_with_subs(reserved, X86.RBP);
-    if ra_tfl_has_base_pointer() ra_fatal("unsupported: base pointer (stack realignment with dynamic allocas)");
+    if ra_tfl_has_base_pointer() set_with_subs(reserved, RA_BASE_PTR);   // Set the base-pointer register and its aliases as reserved
     for r: u32.[X86.CS, X86.SS, X86.DS, X86.ES, X86.FS, X86.GS] reserved.*[r] = true;
     for n: 0..7 reserved.*[X86.ST0 + cast(u32) n] = true;
     // !hasAVX512: XMM16-31 and their aliases (YMM/ZMM16-31)

@@ -4003,12 +4003,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Checked beyond the corpus with `noimplicitfloat` added to the attributes (forces i64 memops, avoids the vector
   path): tests/e2e/src/memory/memops_sizes.c, intrinsics/bits_sizes.c, structs/bitfields_unions.c,
   memory/vla_stack.c all run identically to clang.
-- Not ported (fail loudly): AVX memop types (v32i8), memset of a non-zero byte with v16i8 stores, minsize/ERMSB
-  `rep movsb`, REP MOVS/STOS with variable-sized objects (isBaseRegConflictPossible), dynamic allocas with
-  "probe-stack"/split stacks, stack realignment (alignas > 16: the PEI fails loudly), vector CTLZ/CTTZ/CTPOP/ABS,
-  BITREVERSE wider than 64 bits, FSHL/FSHR on i8/i16 (LowerFunnelShift), [SU]ADDSAT/SSUBSAT/SCMP/UCMP
-  legalization, PARITY, computeKnownBits in LowerCTPOP (only constants are recognised; unknown inputs take
-  LLVM's same path), isKnownNeverZero in LowerCTTZ (constants only).
+- Stack realignment (objects aligned above 16) and the RBX base pointer (realignment + VLAs) are ported in ra_pei
+  (prologue AND, realigned NumBytes, RSP/RBX-relative locals, LEA/MOV epilogue, RBX reserved and saved); checked
+  instruction-for-instruction with `-jai-ra-mir` on llc's isel output (tests/e2e/src/memory/stack_realign.c).
+  The MIR driver itself crashes on functions with stack-passed arguments (fixedStack parsing; pre-existing).
+- Not ported (fail loudly): AVX memop types (v32i8), minsize/ERMSB `rep movsb`, dynamic allocas with
+  "probe-stack"/split stacks, the "stackrealign" attribute, vector CTLZ/CTTZ/CTPOP/ABS, BITREVERSE wider than 64
+  bits, PARITY, computeKnownBits in LowerCTPOP (only constants are recognised; unknown inputs take LLVM's same
+  path), isKnownNeverZero in LowerCTTZ (constants only), SelectionDAGBuilder's libc special cases
+  (visitMemCmpBCmpCall, sin/cos/sqrt/... as nodes: the calls stay calls, same behaviour).
 - Debugging trick: a local `sd_dump` of the DAG after xl_legalize_and_combine and after isel (env-var gated) was
   the quickest way to find bad operands; `-jai-dump-sdag` only shows the initial DAG and omits nothing else.
 
