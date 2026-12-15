@@ -4029,6 +4029,25 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (FP0/FP1), tail calls, soft-float f128, all vector legalization. The DAGCombiner has a subset of folds (see
   "Backend: arithmetic, control flow" below).
 
+## Backend: atomics, TLS, aggregates, constant expressions (/root/jai_l3_misc, 2026-12-15)
+
+- sd_atomics.jai: atomicrmw / cmpxchg / fence / atomic load+store (builder), X86 LowerATOMIC_FENCE,
+  LowerCMP_SWAP, lowerAtomicArith(+WithLOCK), LowerATOMIC_STORE, PromoteIntRes_AtomicCmpSwap; also
+  visitExtractValue / visitInsertValue (ComputeLinearIndex + MERGE_VALUES). Orderings use LLVM's AtomicOrdering
+  numbers (our IR's ord1/ord2); SyncScope ids are LLVM's (SingleThread 0, System 1; ours: sync 0 = system).
+- The x86-64 generic tuning has TuningAvoidMFENCE: a seq_cst fence is `lock orl $0, -64(%rsp)` (emitLockedStackOp),
+  not MFENCE (checked against llc -O0 output).
+- Not done (fail loudly): i128 cmpxchg (CMPXCHG16B), FP atomics (ATOMIC_LOAD/STORE f32/f64 are Promote),
+  emitLockedStackOp in 32-bit mode, the DAG combines on atomics (combineAtomicLoad, LSUB->LADD flag tricks).
+- xl_tls.jai: getTLSModel + LowerToTLSExecModel (local-exec `%fs:x@TPOFF`, initial-exec `x@GOTTPOFF(%rip)` load).
+  The fs base load carries a `ptr addrspace(257)` null pointer as its MachinePointerInfo value, which is how
+  matchLoadInAddress (isel_x86_addr.jai) finds the segment. General/local-dynamic (PIC shared libraries,
+  `thread_local(localdynamic)`) fail loudly.
+- Constant expressions in getValueImpl run the instruction visitors on the ConstantExpr row (`sdb_row`/`sdb_opc`
+  in sd_builder.jai return the Inst_Row of an instruction or of a C_EXPR), as LLVM's visit(CE->getOpcode(), *CE).
+- Jai trap (fixed in ra_*): `for k: 0..ra_nops(i)-1` with a u32 count of 0 wraps to 0xFFFFFFFF (MEMBARRIER has no
+  operands). Guard such loops (`if ra_nops(i) for ...`) or cast the count to s64.
+
 ## Backend -O0 machine passes (ra_*, /root/jai_cg_ra, 2026-12-10)
 
 - Status (checked with the MIR driver, see DESIGN.md "-O0 machine passes"): on llc's own finalize-isel MIR of the 58
