@@ -648,3 +648,69 @@ xl_visit_ext :: (c: *Xl_Combiner, n: u32) -> SDValue {
     }
     return .{n, 0};   // Return N so it doesn't get rechecked!
 }
+
+// ---------------------------------------------------------------- known bits (a small computeKnownBits)
+
+// SelectionDAG::computeKnownBits, the Zero half only, for scalar integers up to 64 bits and the node kinds below
+// (depth limit 6 like LLVM's MaxRecursionDepth). Unknown nodes know nothing.
+xl_known_zero :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u64 {
+    vt := sd_vt(dag, v);
+    if !mvt_is_integer(vt) || mvt_is_vector(vt) return 0;
+    bits := mvt_size_in_bits(vt);
+    if bits > 64 return 0;
+    m := xl_mask(bits);
+    o := sd_vopc(dag, v);
+    if o == ISD.Constant || o == ISD.TargetConstant return ~dag.n_aux[v.node] & m;
+    if depth >= 6 return 0;
+    n := v.node;
+    if o == {
+        case ISD.SETCC;
+            // ZeroOrOneBooleanContent (x86 scalars)
+            if v.res == 0 && bits > 1 return m & ~cast(u64) 1;
+        case X86ISD.SETCC;
+            if bits > 1 return m & ~cast(u64) 1;
+        case ISD.AND;
+            return xl_known_zero(dag, sd_op(dag, n, 0), depth + 1) | xl_known_zero(dag, sd_op(dag, n, 1), depth + 1);
+        case ISD.OR; #through;
+        case ISD.XOR;
+            return xl_known_zero(dag, sd_op(dag, n, 0), depth + 1) & xl_known_zero(dag, sd_op(dag, n, 1), depth + 1);
+        case ISD.ZERO_EXTEND;
+            src := sd_op(dag, n, 0);
+            sb := mvt_size_in_bits(sd_vt(dag, src));
+            return (xl_known_zero(dag, src, depth + 1) | (m & ~xl_mask(sb))) & m;
+        case ISD.AssertZext;
+            ab := mvt_size_in_bits(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
+            return (xl_known_zero(dag, sd_op(dag, n, 0), depth + 1) | (m & ~xl_mask(ab))) & m;
+        case ISD.LOAD;
+            if v.res == 0 && sd_load_ext_type(dag, n) == ISD.ZEXTLOAD {
+                mb := mvt_size_in_bits(dag.n_mem_vt[n]);
+                return m & ~xl_mask(mb);
+            }
+        case ISD.TRUNCATE;
+            return xl_known_zero(dag, sd_op(dag, n, 0), depth + 1) & m;
+        case ISD.SRL;
+            ok, c := xl_const_val(dag, sd_op(dag, n, 1));
+            if ok && c < cast(u64) bits return ((xl_known_zero(dag, sd_op(dag, n, 0), depth + 1) >> c) | (m & ~(m >> c))) & m;
+        case ISD.SHL;
+            ok, c := xl_const_val(dag, sd_op(dag, n, 1));
+            if ok && c < cast(u64) bits return ((xl_known_zero(dag, sd_op(dag, n, 0), depth + 1) << c) | xl_mask(cast(s64) c)) & m;
+    }
+    return 0;
+}
+
+// visitAND: (and x, c) -> x when the bits c clears are known zero in x (what SimplifyDemandedBits concludes for an
+// AND whose demanded bits are all known: "all of the demanded bits are known one on one side")
+xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) || !mvt_is_integer(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
+    m := xl_mask(mvt_size_in_bits(vt));
+    ok, k := xl_const_val(dag, n1);
+    if !ok return SD_NULL;
+    // fold (and x, 0) -> 0, (and x, -1) -> x (getNode does these too)
+    if k == 0 return n1;
+    if k == m return n0;
+    if (xl_known_zero(dag, n0) | k) & m == m return n0;
+    return SD_NULL;
+}
