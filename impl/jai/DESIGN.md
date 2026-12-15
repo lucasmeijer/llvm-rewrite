@@ -1029,7 +1029,9 @@ cgt_*.jai). One file per LLVM unit, all procedures `xl_*` / `cc_*`, no vtables:
   LowerGlobalOrExternal for SysV x86-64. Frame objects, vregs and X86MachineFunctionInfo live in jai_cg_mir's `mfn`.
 - `xl_lower_ops.jai`: LowerOperation (SETCC, BRCOND, SELECT, GlobalAddress, ExternalSymbol so far).
 - `xl_legalize_types.jai` (DAGTypeLegalizer: promote / expand integers), `xl_legalize_dag.jai` (SelectionDAGLegalize),
-  `xl_combine.jai` (DAGCombiner skeleton + the legalization sequence of CodeGenAndEmitDAG). The legalizers iterate
+  `xl_combine.jai` (DAGCombiner: LLVM's worklist driver with a per-node worklist-index array, folds dispatched
+  by opcode in `xl_combine_visit` — add vector folds as further cases in their own file — plus the legalization
+  sequence of CodeGenAndEmitDAG). The legalizers iterate
   "visit all nodes in topological order until nothing changes" instead of LLVM's NodeId worklist states; only the
   post-isel behaviour has to match LLVM. Anything not ported fails with `unsupported: ...`.
 - `jai-xl-check` (bin/opt under that name): prints calling-convention assignments and action tables for comparison

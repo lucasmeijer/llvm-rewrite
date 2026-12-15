@@ -3944,8 +3944,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - `SD_USE_XL` (sd_builder.jai) and `SD_USE_MIR` (sd_fli.jai) switch from the marked stubs to jai_cg_lower's
   LowerFormalArguments/LowerReturn/LowerCall and jai_cg_mir's MachineFunction (vregs, frame objects, MBBs, PHI MIs).
   Both paths were trial-compiled against those layers' worktrees; flip them when xl_lower.jai / mi_core.jai land.
-- Not ported yet (fail loudly): switch lowering (SwitchLoweringUtils, needs MBB creation), FindMergedConditions
-  (and/or branch conditions are lowered as one CaseBlock: correct, different shape), intrinsics, inline asm, byval
+- Not ported yet (fail loudly): bit-test switch clusters and the -O1+ jump-table partitioning / binary-tree
+  splitting (SwitchLoweringUtils: only the -O0 paths exist), intrinsics, inline asm, byval
   arguments, vectors, dynamic allocas, atomics; getNode folds that need known bits (MaskedValueIsZero,
   ComputeNumSignBits) are skipped; MachineMemOperand flags omit `dereferenceable` (needs
   isDereferenceableAndAlignedPointer).
@@ -3972,23 +3972,6 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 
 
 
-## Backend: SelectionDAG layer (sd_*.jai; jai_cg_sdag, 2026-12-10)
-
-- No oracle for DAG dumps: the installed llc has no assertions, so `-debug-only=isel` is unavailable. Our
-  `llc -jai-dump-sdag -stop-before=x86-isel` prints the initial DAG of every block in the same format; it was checked
-  by reading SelectionDAGBuilder/SelectionDAG.cpp, not by diffing. `-jai-sdag-selftest` (with -jai-dump-sdag)
-  exercises CSE, folding, RAUW-with-CSE-merge, MorphNodeTo and AssignTopologicalOrder.
-- Jai trap hit here: `if x == { case A; case B; return true; }` does NOT fall through: only B returns true. Use
-  `#through` or a constant array.
-- `SD_USE_XL` (sd_builder.jai) and `SD_USE_MIR` (sd_fli.jai) switch from the marked stubs to jai_cg_lower's
-  LowerFormalArguments/LowerReturn/LowerCall and jai_cg_mir's MachineFunction (vregs, frame objects, MBBs, PHI MIs).
-  Both paths were trial-compiled against those layers' worktrees; flip them when xl_lower.jai / mi_core.jai land.
-- Not ported yet (fail loudly): switch lowering (SwitchLoweringUtils, needs MBB creation), FindMergedConditions
-  (and/or branch conditions are lowered as one CaseBlock: correct, different shape), intrinsics, inline asm, byval
-  arguments, vectors, dynamic allocas, atomics; getNode folds that need known bits (MaskedValueIsZero,
-  ComputeNumSignBits) are skipped; MachineMemOperand flags omit `dereferenceable` (needs
-  isDereferenceableAndAlignedPointer).
-
 ## Backend: instruction selection (isel_*.jai; /root/jai_cg_isel, 2026-12-10)
 
 - Oracle: compare against `llc -O0 -fast-isel=false -global-isel=false -stop-after=finalize-isel` (plain -O0
@@ -3999,7 +3982,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   wraps. Always parenthesize: `(cast(u32) x) << 8`.
 - Scheduler simplifications (order only, never correctness): unit latencies, no hazard recognizer (same as the
   X86 source scheduler), BURRSort's tie-break after IR order reduced to "TokenFactors low, then queue order"
-  (no Sethi-Ullman numbers/heights), no ClusterNeighboringLoads, no backtracking/copy insertion when every
+  (no Sethi-Ullman numbers/heights), no ClusterNeighboringLoads, no cross-class copies (InsertCopiesAndMoveSuccs) when every
   available node interferes with a live physreg (fails loudly instead).
 - Conservative answers until computeKnownBits exists on the DAG: CheckAndMask/CheckOrMask accept exact masks only,
   isUnneededShiftMask ignores known-zero bits, or_disjoint uses only the flag, SDIVREM assumes the sign bit is
@@ -4043,8 +4026,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - The legalizers' drivers re-scan the whole DAG after every change (quadratic); fine for -O0 test sizes, revisit if
   `perf` shows it.
 - Not ported yet (fail loudly): varargs callee (va_start / register save area), byval call operands, x87 returns
-  (FP0/FP1), tail calls, i128 shifts/multiplies/compares (ExpandIntRes_Shift/MUL, ExpandIntOp_SETCC), soft-float
-  f128, ConstantFP / ConstantPool lowering, all vector legalization, DAGCombiner combines (skeleton only).
+  (FP0/FP1), tail calls, soft-float f128, all vector legalization. The DAGCombiner has a subset of folds (see
+  "Backend: arithmetic, control flow" below).
 
 ## Backend -O0 machine passes (ra_*, /root/jai_cg_ra, 2026-12-10)
 
@@ -4066,3 +4049,39 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   annotations (MIParser does the same), and keeps the printed block numbers (isel can lay blocks out out of order).
 - Building under the shared 12 GB cgroup: the x64 build can take minutes when other agents' builds run; a hung-looking
   build.sh is usually just waiting for memory.
+
+## Backend: arithmetic, control flow (/root/jai_l3_arith, 2026-12-15)
+
+- Fixed: MRI::EmitLiveInCopies was missing (argument registers never copied into their vregs: every function that
+  used a parameter read garbage), and MachineInstr::addOperand did not tie uses to defs from the MCInstrDesc
+  (TwoAddressInstruction then did nothing: `andl/orl/xorl` overwrote each other). Both in shared files
+  (isel_function.jai, mi_core.jai mi_add_operand).
+- Libcalls: `xl_make_lib_call(dag, name, ret_vt, ops, is_signed, in_chain, ret_used)` = TargetLowering::makeLibCall,
+  built on `sd_lower_call_to` (the DAG-only body of LowerCallTo; sd_target_lower_call_to wraps it for the
+  builder). i128 [su]div/[su]rem use it (__divti3 & co.); expandDIVREMByConstant (udiv/urem i128 by a constant
+  without a call) is not ported — same values, different code.
+- Scheduler (isel_sched.jai): BacktrackBottomUp / UnscheduleNodeBottomUp / CopyAndMoveSuccessors are ported, so
+  several SETCCs reading one CSE'd CMP with EFLAGS-clobbering nodes in between schedule like LLVM (clone of the
+  CMP). Heights are "the cycle the node was scheduled at"; they only choose the backtrack target. Cross-class
+  copies (EFLAGS -> GR64, InsertCopiesAndMoveSuccs) and TryUnfoldSU still fail loudly.
+- Switch lowering at -O0: findJumpTables' whole-range case (MinJumpTableEntries 4, density 10/40, bit-test
+  suitability check: such ranges stay a comparison chain at -O0 like LLVM), buildJumpTable,
+  visitJumpTableHeader/visitJumpTable, BR_JT expansion (shl 3 + sextload + BRIND), LowerJumpTable; FinishBasicBlock
+  updates PHIs for jump tables. -O1+ partitioning, binary trees and bit tests are not ported (the comparison chain
+  is used: correct, slower).
+- indirectbr/blockaddress: visitIndirectBr, BlockAddress values (n_aux = the C_BLOCKADDR constant),
+  LowerBlockAddress, address-taken MBBs in fli_set, blockaddress / jump-table displacements in isel addressing.
+- FindMergedConditions + ShouldEmitAsBranches + X86's merging params and shouldKeepJumpConditionsTogether (TTI
+  latency costs). At -O1+ the likely/unlikely biases need BPI, which the builder doesn't have: there it keeps
+  conditions together (except the or-of-two-eq case, which never needs BPI).
+- DAGCombiner (xl_combine.jai): LLVM's Run worklist (reverse topological add, pruning list, recursive deletion,
+  commuted-CSE check) with visitXOR (not-setcc), visitMUL (0, 1, -1, ±pow2) and SimplifySetCC's constant
+  canonicalizations. Not run after LegalizeDAG (LLVM re-legalizes combined nodes there). Next folds worth porting
+  for -O0 MIR identity: visitADD/OR disjoint -> LEA (needs computeKnownBits), visitSELECT on i1 (select c, true, x
+  -> or), BuildSDIV/BuildUDIV (division by constants: LLVM does it at -O0 too), zext(sub) narrowing in switch headers,
+  X86 PerformDAGCombine.
+- Pattern-predicate context (mi_llc.jai): code_model = Small, static relocation, size attributes. It was Tiny
+  before, so NearData patterns (MOV64mi32 of a global address) never matched.
+- Scratch scripts used (not in the repo): e2e run (llc vs our llc, link with /opt/llvm-23.1.5/bin/clang — the
+  system clang rejects `.prefalign`) and a MIR body diff at -stop-after=finalize-isel.
+
