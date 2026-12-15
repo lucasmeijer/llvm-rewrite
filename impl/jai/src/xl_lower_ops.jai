@@ -23,12 +23,19 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.UADDO; #through;
         case ISD.USUBO; #through;
         case ISD.SADDO; #through;
-        case ISD.SSUBO;          return xl_lower_xaluo(dag, st, op);
+        case ISD.SSUBO; #through;
+        case ISD.SMULO; #through;
+        case ISD.UMULO;          return xl_lower_xaluo(dag, st, op);
         case ISD.UADDO_CARRY; #through;
         case ISD.USUBO_CARRY; #through;
         case ISD.SADDO_CARRY; #through;
         case ISD.SSUBO_CARRY;    return xl_lower_addsubo_carry(dag, st, op);
         case ISD.DYNAMIC_STACKALLOC; return xl_lower_dynamic_stackalloc(dag, st, op);   // xl_lower_mem.jai
+        case ISD.CTLZ; #through;
+        case ISD.CTLZ_ZERO_POISON; return xl_lower_ctlz(dag, st, op);   // xl_lower_bits.jai
+        case ISD.CTTZ;           return xl_lower_cttz(dag, st, op);
+        case ISD.ABS;            return xl_lower_abs(dag, st, op);
+        case ISD.CTPOP;          return xl_lower_ctpop(dag, st, op);
     }
     xl_fatal(tprint("unsupported: custom lowering of % (%)", isd_node_name(opc), mvt_name(sd_node_vt(dag, n, 0))));
     return SD_NULL;
@@ -281,9 +288,11 @@ xl_lower_xaluo :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     x86_opc: u32; cc: s64;
     if opc == {
         case ISD.SADDO; x86_opc = X86ISD.ADD; cc = X86.COND_O;
-        case ISD.UADDO; x86_opc = X86ISD.ADD; cc = X86.COND_B;   // (isOneConstant(RHS): INC / COND_E is an optimization)
+        case ISD.UADDO; x86_opc = X86ISD.ADD; cc = ifx xl_is_one_constant(dag, sd_op(dag, n, 1)) then X86.COND_E else X86.COND_B;
         case ISD.SSUBO; x86_opc = X86ISD.SUB; cc = X86.COND_O;
         case ISD.USUBO; x86_opc = X86ISD.SUB; cc = X86.COND_B;
+        case ISD.SMULO; x86_opc = X86ISD.SMUL; cc = X86.COND_O;
+        case ISD.UMULO; x86_opc = X86ISD.UMUL; cc = X86.COND_O;
     }
     v := sd_get_node_vts(dag, x86_opc, sd_get_vt_list(dag, vt, .i32), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
     setcc := xl_get_setcc(dag, cc, .{v.node, 1});

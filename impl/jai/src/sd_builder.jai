@@ -182,6 +182,7 @@ sdb_get_value_impl :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
     dag := *b.dag;
     sdb_cur_loc(b);
     k := vkind(v);
+    if is_constant_kind(k) && sd_is_aggregate_type(vtype(v)) return sdb_get_aggregate_constant(b, v);   // sd_aggregates.jai
     if k == {
       case .C_INT;
         vt := sd_value_type(vtype(v));
@@ -811,6 +812,8 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .GEP; sdb_visit_gep(b, i);
         case .SELECT; sdb_visit_select(b, i);
         case .CALL; sdb_visit_call(b, i);
+        case .EXTRACTVALUE; sdb_visit_extract_value(b, i);   // sd_aggregates.jai
+        case .INSERTVALUE; sdb_visit_insert_value(b, i);
         case .FREEZE; sdb_set_value(b, i, sdb_get_value(b, op(i, 0)));   // scalar freeze: the value itself (pre-isel)
         case;
             if is_cast_op(o) sdb_visit_cast(b, i);
