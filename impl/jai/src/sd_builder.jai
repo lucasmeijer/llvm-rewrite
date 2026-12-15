@@ -1004,8 +1004,7 @@ Sd_Arg_List_Entry :: struct {
 sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
     f := called_function(i);
-    if call_iid(i) != NOT_INTRINSIC
-        fatal("unsupported: intrinsic call % in the SelectionDAG builder", vname(f));
+    if call_iid(i) != NOT_INTRINSIC && is_declaration(f) { sdb_visit_intrinsic_call(b, i, call_iid(i)); return; }   // sd_intrinsics.jai
     callee_v := callee_operand(i);
     if vkind(callee_v) == .INLINE_ASM fatal("unsupported: inline asm in the SelectionDAG builder");
     if inst(i).nidx != 0 fatal("unsupported: operand bundles on calls in the SelectionDAG builder");
