@@ -46,4 +46,25 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         b.switch_cases.count = 0;
         fli.phi_nodes_to_update.count = 0;
     }
+    // runOnMachineFunction: copy the live-in argument registers into their vregs at the top of the entry block.
+    mri_emit_live_in_copies(mfn.first_block);
+}
+
+// MachineRegisterInfo::EmitLiveInCopies (MachineRegisterInfo.cpp)
+mri_emit_live_in_copies :: (entry: Mbb) {
+    i := 0;
+    while i < mfn.live_ins.count {
+        li := mfn.live_ins[i];
+        if li.virt {
+            if mri_use_empty(li.virt) {   // no non-debug uses: drop it
+                array_ordered_remove_by_index(*mfn.live_ins, i);
+                continue;
+            }
+            m := mi_build(entry, mbb(entry).first, MI_TARGET_COPY);
+            mi_add_reg(m, li.virt, MO_DEF);
+            mi_add_reg(m, li.phys);
+        }
+        mbb_add_live_in(entry, li.phys);
+        i += 1;
+    }
 }
