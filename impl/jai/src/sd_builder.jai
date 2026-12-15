@@ -106,7 +106,9 @@ sdb_regs_copy_from :: (b: *Sd_Builder, first_reg: u32, t: Type_Id, chain_in: SDV
 
 // getCopyFromParts: assemble a value of ValueVT from parts of PartVT
 sdb_copy_from_parts :: (b: *Sd_Builder, parts: [] SDValue, part_vt: MVT, value_vt: MVT, assert_op: u32 = 0) -> SDValue {
-    dag := *b.dag;
+    return sd_copy_from_parts(*b.dag, parts, part_vt, value_vt, assert_op);
+}
+sd_copy_from_parts :: (dag: *Sel_Dag, parts: [] SDValue, part_vt: MVT, value_vt: MVT, assert_op: u32 = 0) -> SDValue {
     if parts.count == 1 {
         v := parts[0];
         if part_vt == value_vt return v;
@@ -126,7 +128,9 @@ sdb_copy_from_parts :: (b: *Sd_Builder, parts: [] SDValue, part_vt: MVT, value_v
 
 // getCopyToParts: split/extend Val into NumParts parts of PartVT
 sdb_copy_to_parts :: (b: *Sd_Builder, val: SDValue, part_vt: MVT, nparts: u32, ext: u32, out: *[..] SDValue) {
-    dag := *b.dag;
+    sd_copy_to_parts(*b.dag, val, part_vt, nparts, ext, out);
+}
+sd_copy_to_parts :: (dag: *Sel_Dag, val: SDValue, part_vt: MVT, nparts: u32, ext: u32, out: *[..] SDValue) {
     vvt := sd_vt(dag, val);
     if nparts == 1 {
         v := val;
@@ -1076,7 +1080,11 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
 
 // TargetLowering::LowerCallTo
 sd_target_lower_call_to :: (b: *Sd_Builder, cli: *Call_Lowering_Info, args: [] Sd_Arg_List_Entry, nfixed: s64, ret_sext: bool, ret_zext: bool, ret_inreg: bool, ret_used: bool) -> (SDValue, SDValue) {
-    dag := *b.dag;
+    res, chain := sd_lower_call_to(*b.dag, cli, args, nfixed, ret_sext, ret_zext, ret_inreg, ret_used);
+    return res, chain;
+}
+// (the DAG-only body, also used by makeLibCall in the legalizers)
+sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args: [] Sd_Arg_List_Entry, nfixed: s64, ret_sext: bool, ret_zext: bool, ret_inreg: bool, ret_used: bool) -> (SDValue, SDValue) {
     ret_vts: [..] MVT; ret_vts.allocator = temp;
     sd_compute_value_vts(cli.ret_ty, *ret_vts);
     outs_ret: [..] Isd_Output_Arg; outs_ret.allocator = temp;
@@ -1128,7 +1136,7 @@ sd_target_lower_call_to :: (b: *Sd_Builder, cli: *Call_Lowering_Info, args: [] S
                     flags.bits |= ARGF_RETURNED;
             }
             parts: [..] SDValue; parts.allocator = temp;
-            sdb_copy_to_parts(b, op, pvt, nparts, ext, *parts);
+            sd_copy_to_parts(dag, op, pvt, nparts, ext, *parts);
             for part, j: parts {
                 o: Isd_Output_Arg;
                 o.flags = flags; o.vt = sd_vt(dag, part); o.arg_vt = vt; o.orig_ty = arg.ty;
@@ -1156,7 +1164,7 @@ sd_target_lower_call_to :: (b: *Sd_Builder, cli: *Call_Lowering_Info, args: [] S
         rvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);
         n := cast(s64) xl_get_num_registers_for_calling_conv(dag, cli.cc, vt);
         parts: [] SDValue; parts.data = in_vals.data + cur; parts.count = n;
-        array_add(*ret_values, sdb_copy_from_parts(b, parts, rvt, vt, assert_op));
+        array_add(*ret_values, sd_copy_from_parts(dag, parts, rvt, vt, assert_op));
         cur += n;
     }
     if ret_values.count == 0 return SD_NULL, cli.chain;

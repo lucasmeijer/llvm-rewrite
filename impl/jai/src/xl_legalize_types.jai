@@ -425,6 +425,18 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         case ISD.SRL; #through;
         case ISD.SRA;
             lo, hi = xl_expand_shift(tl, n, nvt);
+        case ISD.SDIV; #through;
+        case ISD.UDIV; #through;
+        case ISD.SREM; #through;
+        case ISD.UREM;
+            // ExpandIntRes_SDIV/UDIV/SREM/UREM: [SU]DIVREM is not Custom for scalars on x86-64 SysV, so a libcall.
+            // (ExpandIntRes_UDIV/UREM's expandDIVREMByConstant is not ported: the libcall computes the same value.)
+            is_signed := opc == ISD.SDIV || opc == ISD.SREM;
+            divrem: u32 = ifx is_signed then cast(u32) ISD.SDIVREM else cast(u32) ISD.UDIVREM;
+            if xl_operation_action(tl.st, divrem, vt) == LA_CUSTOM xl_fatal("unsupported: custom [SU]DIVREM expansion");
+            name := xl_divrem_libcall_name(opc, vt);
+            res, _ := xl_make_lib_call(dag, name, vt, .[sd_op(dag, n, 0), sd_op(dag, n, 1)], is_signed);
+            lo, hi = xl_split_integer(tl, res);
         case ISD.SIGN_EXTEND_INREG;
             // ExpandIntRes_SIGN_EXTEND_INREG (inner type no wider than the half)
             ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
@@ -483,6 +495,75 @@ xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             xl_fatal(tprint("unsupported: expanding operand % of %", op_no, isd_node_name(opc)));
     }
     xl_replace_value(tl, .{n, 0}, res);
+}
+
+// RTLIB::getSDIV/getUDIV/getSREM/getUREM for the integer types the type legalizer expands (x86-64 Linux names)
+xl_divrem_libcall_name :: (opc: u32, vt: MVT) -> string {
+    if vt != .i128 xl_fatal(tprint("unsupported: % libcall for %", isd_node_name(opc), mvt_name(vt)));
+    if opc == {
+        case ISD.SDIV; return "__divti3";
+        case ISD.UDIV; return "__udivti3";
+        case ISD.SREM; return "__modti3";
+        case ISD.UREM; return "__umodti3";
+    }
+    return "";
+}
+
+// DAGTypeLegalizer::SplitInteger: lo = trunc(v), hi = trunc(srl(v, half)).
+xl_split_integer :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue, SDValue {
+    dag := tl.dag;
+    vt := sd_vt(dag, v);
+    half := xl_tl_nvt(tl, vt);
+    hbits := mvt_size_in_bits(half);
+    sat := xl_shift_amount_ty(vt);
+    if mvt_size_in_bits(vt) > 256 sat = .i16;   // ReqShiftAmountInBits > 8
+    lo := sd_get_node(dag, ISD.TRUNCATE, half, v);
+    hi := sd_get_node(dag, ISD.TRUNCATE, half, sd_get_node(dag, ISD.SRL, vt, v, sd_get_constant(dag, cast(u64) hbits, sat)));
+    return lo, hi;
+}
+
+// TargetLowering::makeLibCall (no softening): a C call of the external symbol `name` with the operands' types,
+// chained to the entry node. Returns (result, chain).
+xl_make_lib_call :: (dag: *Sel_Dag, name: string, ret_vt: MVT, ops: [] SDValue, is_signed: bool, in_chain := SD_NULL, ret_used := true) -> SDValue, SDValue {
+    args: [..] Sd_Arg_List_Entry; args.allocator = temp;
+    for ops {
+        e: Sd_Arg_List_Entry;
+        e.node = it;
+        e.ty = xl_mvt_ir_type(sd_vt(dag, it));
+        // shouldSignExtendTypeInLibCall: the default (X86 doesn't override it) = IsSigned
+        e.is_sext = is_signed;
+        e.is_zext = !is_signed;
+        array_add(*args, e);
+    }
+    cli: Call_Lowering_Info;
+    cli.chain = ifx sd_is_null(in_chain) then dag.entry else in_chain;
+    cli.ret_ty = xl_mvt_ir_type(ret_vt);
+    cli.callee = sd_get_external_symbol(dag, name, xl_ptr_vt(dag));
+    cli.cc = CallingConv.C;   // getLibcallImplCallingConv
+    cli.is_indirect = false;
+    cli.cb = NONE;
+    res, chain := sd_lower_call_to(dag, *cli, args, args.count, is_signed, !is_signed, false, ret_used);
+    if !sd_is_null(res) && sd_opc(dag, res.node) == ISD.MERGE_VALUES && sd_nops(dag, res.node) == 1 res = sd_op(dag, res.node, 0);
+    return res, chain;
+}
+
+// EVT::getTypeForEVT for the scalar types libcalls use
+xl_mvt_ir_type :: (vt: MVT) -> Type_Id {
+    if vt == {
+        case .i1; return type_int(1);
+        case .i8; return type_int(8);
+        case .i16; return type_int(16);
+        case .i32; return type_int(32);
+        case .i64; return type_int(64);
+        case .i128; return type_int(128);
+        case .f32; return type_simple(.FLOAT);
+        case .f64; return type_simple(.DOUBLE);
+        case .f80; return type_simple(.X86_FP80);
+        case .f128; return type_simple(.FP128);
+        case .isVoid; return ir.t_void;
+    }
+    xl_fatal(tprint("unsupported: libcall type %", mvt_name(vt)));
+    return NONE;
 }
 
 // X86TargetLowering::getScalarShiftAmountTy: i8
