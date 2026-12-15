@@ -225,7 +225,10 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             in_op := sd_op(dag, n, 0);
             a := xl_tl_type_action(tl, sd_vt(dag, in_op));
             if a == TA_PROMOTE_INTEGER res = sd_get_node(dag, ISD.TRUNCATE, nvt, xl_get_promoted(tl, in_op));
-            else if a == TA_EXPAND_INTEGER { lo, hi := xl_get_expanded(tl, in_op); res = sd_get_node(dag, ISD.TRUNCATE, nvt, lo); }
+            else if a == TA_EXPAND_INTEGER {
+                // the truncate operates on the (still unexpanded) input: a no-op when it already has the promoted type
+                res = ifx sd_vt(dag, in_op) == nvt then in_op else sd_get_node(dag, ISD.TRUNCATE, nvt, in_op);
+            }
             else res = sd_get_node(dag, ISD.TRUNCATE, nvt, in_op);
         case ISD.ZERO_EXTEND; #through;
         case ISD.SIGN_EXTEND; #through;
@@ -449,7 +452,26 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         case ISD.SIGN_EXTEND;
             // ExpandIntRes_{ZERO,ANY,SIGN}_EXTEND (operand narrower than the half type)
             in_op := sd_op(dag, n, 0);
-            if mvt_size_in_bits(sd_vt(dag, in_op)) > nbits xl_fatal("unsupported: extend from a type wider than the half");
+            in_bits := mvt_size_in_bits(sd_vt(dag, in_op));
+            if in_bits > nbits {
+                // For example, extension of an i48 to an i64: the operand promotes to the result type; split the
+                // promoted value and fix up the excess bits of the high half.
+                if xl_tl_type_action(tl, sd_vt(dag, in_op)) != TA_PROMOTE_INTEGER xl_fatal("unsupported: extend from a type wider than the half that is not promoted");
+                p := xl_get_promoted(tl, in_op);
+                if sd_vt(dag, p) != vt xl_fatal("unsupported: extend operand over-promoted");
+                lo, hi = xl_split_integer(tl, p);
+                excess := in_bits - nbits;
+                if opc == ISD.ZERO_EXTEND {
+                    mask: u64 = ifx excess >= 64 then ~cast(u64) 0 else ((cast(u64) 1) << cast(u64) excess) - 1;
+                    hi = sd_get_node(dag, ISD.AND, nvt, hi, sd_get_constant(dag, mask, nvt));
+                } else if opc == ISD.SIGN_EXTEND {
+                    evt := mvt_get_integer_vt(cast(u32) excess);
+                    if evt == .INVALID_SIMPLE_VALUE_TYPE xl_fatal(tprint("unsupported: sign_extend_inreg from extended type i%", excess));
+                    hi = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, nvt, hi, sd_get_value_type(dag, evt));
+                }
+                xl_set_expanded(tl, .{n, r}, lo, hi);
+                return;
+            }
             lo = sd_get_node(dag, opc, nvt, in_op);
             if lo.node == in_op.node && sd_vt(dag, in_op) == nvt lo = in_op;
             if opc == ISD.ZERO_EXTEND hi = sd_get_constant(dag, 0, nvt);
