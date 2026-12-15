@@ -322,6 +322,10 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             res = xl_expand_setcc(dag, st, n);
         case ISD.FCOPYSIGN;
             res = xl_expand_fcopysign(dag, st, n);
+        case ISD.FMINNUM; #through;
+        case ISD.FMAXNUM;
+            res = xl_combine_fminnum_fmaxnum(dag, st, n);   // X86 combine; else the libcall
+            if sd_is_null(res) return false;
         case ISD.ConstantFP;
             // If this is a legal constant, turn it into a TargetConstantFP node (isel does that).
             if xl_is_fp_imm_legal(sd_const_fp_value(dag, n), vt) return true;

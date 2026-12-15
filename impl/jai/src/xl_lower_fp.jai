@@ -897,3 +897,34 @@ xl_promote_xint_to_fp :: (dag: *Sel_Dag, op: SDValue) -> SDValue {
     cvt := sd_get_node(dag, sd_opc(dag, n), .f32, sd_op(dag, n, 0));
     return sd_get_node(dag, ISD.FP_ROUND, vt, cvt, sd_get_int_ptr_constant(dag, 0, true));
 }
+
+// SelectionDAG::isKnownNeverNaN, the cheap cases (nnan flag, non-NaN ConstantFP)
+xl_is_known_never_nan :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    if (dag.n_flags[v.node] & SDF_NNAN) != 0 return true;
+    if sd_vopc(dag, v) == ISD.ConstantFP {
+        c := sd_const_fp_value(dag, v.node);
+        k := type_kind(vtype(c));
+        return fp_decode(k, const_fp_value(c)).cat != .NAN;
+    }
+    return false;
+}
+
+// combineFMinNumFMaxNum (an X86 DAG combine that runs at every opt level, before legalization; done here when the
+// FMINNUM/FMAXNUM node is legalized): x86 min/max with the NaN input selected away. SD_NULL = no change.
+xl_combine_fminnum_fmaxnum :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    vt := sd_node_vt(dag, n, 0);
+    if !((st_hasSSE1(st) && vt == .f32) || (st_hasSSE2(st) && vt == .f64)) return SD_NULL;
+    op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1);
+    flags := dag.n_flags[n];
+    min_max: u32 = ifx sd_opc(dag, n) == ISD.FMAXNUM then cast(u32) ISD.PSEUDO_FMAX else ISD.PSEUDO_FMIN;
+    two :: (dag: *Sel_Dag, opc: u32, vt: MVT, a: SDValue, b: SDValue, f: u32) -> SDValue {
+        ops: [2] SDValue; ops[0] = a; ops[1] = b; return sd_get_node_flags(dag, opc, vt, ops, f);
+    }
+    if (flags & SDF_NNAN) != 0 return two(dag, min_max, vt, op0, op1, flags);
+    if xl_is_known_never_nan(dag, op1) return two(dag, min_max, vt, op0, op1, flags);
+    if xl_is_known_never_nan(dag, op0) return two(dag, min_max, vt, op1, op0, flags);
+    if fn_has_fn_attr(mfn.ir_func, .MinSize) return SD_NULL;
+    min_or_max := sd_get_node(dag, min_max, vt, op1, op0);
+    is_op0_nan := sd_get_setcc(dag, xl_setcc_result_type(st, vt), op0, op0, ISD.SETUO);
+    return sd_get_node(dag, ISD.SELECT, vt, is_op0_nan, op1, min_or_max);
+}
