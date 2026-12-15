@@ -404,15 +404,16 @@ sd_memset_string_val :: (dag: *Sel_Dag, vt: MVT, slice: Const_Data_Slice) -> SDV
     return sd_get_constant(dag, val, vt);
 }
 
-// getConstant(0, VT) for a vector VT: the splat BUILD_VECTOR of zero elements
-sd_zero_vector_constant :: (dag: *Sel_Dag, vt: MVT) -> SDValue {
+// getConstant(Val, VT, isTarget, isOpaque) for a vector VT: the splat BUILD_VECTOR of the element constant
+sd_splat_vector_constant :: (dag: *Sel_Dag, vt: MVT, val: u64, is_opaque: bool) -> SDValue {
     evt := mvt_vector_element_type(vt);
-    if !mvt_is_integer(evt) fatal("unsupported: zero vector of %", mvt_name(vt));
-    z := sd_get_constant(dag, 0, evt, false, true);   // opaque (getMemsetValue: wider than 64 bits)
+    if !mvt_is_integer(evt) fatal("unsupported: constant vector of %", mvt_name(vt));
+    z := sd_get_constant(dag, val, evt, false, is_opaque);
     ops: [..] SDValue; ops.allocator = temp;
     for 1..mvt_vector_num_elements(vt) array_add(*ops, z);
     return sd_get_node_vts(dag, ISD.BUILD_VECTOR, sd_get_vt_list(dag, vt), ops);
 }
+sd_zero_vector_constant :: (dag: *Sel_Dag, vt: MVT) -> SDValue { return sd_splat_vector_constant(dag, vt, 0, false); }
 
 // getMemcpyLoadsAndStores
 sd_get_memcpy_loads_and_stores :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size_in: u64, dst_align_in: u64, src_align_in: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
@@ -553,10 +554,8 @@ sd_get_memset_value :: (dag: *Sel_Dag, value: SDValue, vt: MVT) -> SDValue {
         k: u32 = 0;
         while k < nbits && k < 64 { val |= c << k; k += 8; }
         if mvt_is_integer(vt) {
-            if mvt_is_vector(vt) {
-                if c == 0 return sd_zero_vector_constant(dag, vt);
-                fatal("unsupported: memset of a non-zero byte with vector stores (constant splat BUILD_VECTOR)");
-            }
+            // (a vector VT is wider than 64 bits: opaque)
+            if mvt_is_vector(vt) return sd_splat_vector_constant(dag, vt, val, true);
             // IsOpaque = wider than 64 bits || !isLegalStoreImmediate (X86: any 32-bit signed immediate; the
             // sign-extended i8 always is)
             return sd_get_constant(dag, val, vt, false, mvt_size_in_bits(vt) > 64);
