@@ -1,0 +1,49 @@
+# SelectionDAG (x86-64): integer arithmetic, control flow, combiner and scheduler facts
+
+Verified against `/opt/llvm-23.1.5/bin/llc -O0 -fast-isel=false -global-isel=false -stop-after=finalize-isel`
+(MIR diffs of the Jai port on tests/e2e/O0 and scratch programs) and by reading the cited sources.
+
+## -O0 still runs much of the SelectionDAG machinery
+
+- Plain `llc -O0` uses **FastISel**; `-fast-isel=false` gives the SelectionDAG path, which is what the Jai port
+  mirrors. Runtime of -O0 programs differs between the two (e.g. Shootout/sieve: FastISel 4.0 s user, DAG path
+  5.9 s), so a DAG-path -O0 binary near the harness's 10 s run limit can time out where FastISel's doesn't.
+- The **DAGCombiner runs at -O0** (CodeGenAndEmitDAG calls Combine at every level). Visible effects: `x * 2^k`
+  becomes a shift, `x / c` and `x % c` become multiply-by-magic sequences (BuildSDIV/BuildUDIV; X86
+  `isIntDivCheap` is only true with minsize), `(sext/zext (load))` becomes an extending load,
+  `xor (setcc), 1` becomes the inverted setcc, `setcc x, C, ge` becomes `gt C-1`, and
+  `brcond (and (setcc), 1)` loses the AND through SimplifyDemandedBits, so X86 LowerBRCOND sees the SETCC and
+  emits `CMP; JCC` instead of `SETCC; TEST; JCC`.
+- **Switch lowering at -O0** (SwitchLoweringUtils.cpp): the *whole-range* jump table is tried (min 4 clusters,
+  density ≥ 10 %, range ≤ UINT_MAX); the partitioning, bit tests, binary trees and dominant-case peeling are
+  skipped (`OptLevel == None` returns). `buildJumpTable` still declines ranges that `isSuitableForBitTests`, which
+  then stay a comparison chain.
+- **FindMergedConditions runs at -O0**: `br (and/or i1 a, b)` is split into branches unless X86's
+  `getJumpConditionMergingParams` + `shouldKeepJumpConditionsTogether` keep them (base cost 2, +1 for and-of-two-eq;
+  or-of-two-eq always splits). Without BPI (-O0) the likely/unlikely biases never apply.
+
+## Scheduler (ScheduleDAGRRList, source order at -O0)
+
+- `createSourceListDAGScheduler` = bottom-up RR list scheduling with `src_ls_rr_sort`: IR order first, then
+  BURRSort. Unit latencies (`forceUnitLatencies`), TokenFactor latency 0, no hazard recognizer, no ready filter.
+- `RegReductionPQBase::getNodePriority` compares `getOpcode()` with `TargetOpcode::EXTRACT_SUBREG` /
+  `SUBREG_TO_REG` / `INSERT_SUBREG`, but machine nodes' `getOpcode()` is `~MachineOpcode`, so that early return
+  never fires (ScheduleDAGRRList.cpp getNodePriority).
+- Several SETCCs reading one CSE'd compare with EFLAGS-clobbering nodes between them need **backtracking or
+  cloning** (`PickNodeToScheduleBottomUp` → `BacktrackBottomUp` / `CopyAndMoveSuccessors`); EFLAGS'
+  cross-copy class (GR64) differs from CCR, so the CMP is duplicated rather than copied.
+
+## Type legalization
+
+- i128 `sdiv/udiv/srem/urem` are libcalls `__divti3/__udivti3/__modti3/__umodti3` (makeLibCall from
+  ExpandIntRes_*), chained to the entry node; the result is SplitInteger'd (`trunc`, `trunc (srl 64)`).
+- `PromoteIntRes_TRUNCATE` with an *expanded* operand truncates the unexpanded value (a no-op when it already has
+  the promoted type) — LSR at -O2 creates i65 IVs (`zext i64 to i65`, `mul i65`) that exercise this and
+  `ExpandIntRes_*_EXTEND` from a promoted type wider than the half.
+
+## Misc
+
+- `SelectionDAGISel::runOnMachineFunction` emits the argument live-in COPYs at the top of the entry block after
+  selecting all blocks (`MachineRegisterInfo::EmitLiveInCopies`, last-added first).
+- `MachineInstr::addOperand` ties explicit uses to defs from the MCInstrDesc `TIED_TO` constraints; without that
+  TwoAddressInstruction does nothing.
