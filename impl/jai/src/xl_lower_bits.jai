@@ -161,6 +161,19 @@ xl_expand_bitreverse :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     return t;
 }
 
+// TargetLowering::expandCMP (scalar; ZeroOrOne booleans): sext/trunc(sub(a > b, a < b))
+xl_expand_cmp :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    opc := sd_opc(dag, n);
+    a := sd_op(dag, n, 0); b := sd_op(dag, n, 1);
+    vt := sd_vt(dag, a);
+    res_vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) xl_fatal("unsupported: vector SCMP/UCMP");
+    bool_vt := xl_setcc_result_type(st, vt);
+    lt := sd_get_setcc(dag, bool_vt, a, b, ifx opc == ISD.UCMP then cast(u32) ISD.SETULT else ISD.SETLT);
+    gt := sd_get_setcc(dag, bool_vt, a, b, ifx opc == ISD.UCMP then cast(u32) ISD.SETUGT else ISD.SETGT);
+    return sd_get_sext_or_trunc(dag, sd_get_node(dag, ISD.SUB, bool_vt, gt, lt), res_vt);
+}
+
 // ExpandNode cases owned by this file (SD_NULL = not handled here)
 xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
@@ -168,6 +181,7 @@ xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     if opc == {
       case ISD.CTPOP; return xl_expand_ctpop(dag, st, n);
       case ISD.BITREVERSE; return xl_expand_bitreverse(dag, st, n);
+      case ISD.SCMP; #through; case ISD.UCMP; return xl_expand_cmp(dag, st, n);
       case ISD.BSWAP;
         if vt == .i16 return sd_get_node(dag, ISD.ROTL, vt, sd_op(dag, n, 0), sd_get_constant(dag, 8, xl_shift_amount_ty(vt)));
       case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;
