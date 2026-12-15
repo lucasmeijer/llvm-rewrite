@@ -215,6 +215,21 @@ sdb_get_value_impl :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
         return sd_get_global_address(dag, v, sd_value_type(vtype(v)));
       case .C_BLOCKADDR;
         return sd_get_block_address(dag, v, sd_value_type(vtype(v)));
+      case .C_EXPR;
+        // visit(CE->getOpcode(), *CE); the visitors fill the NodeMap
+        o := cexpr(v).op;
+        if o == {
+            case .ADD; sdb_visit_binary(b, v, ISD.ADD);
+            case .SUB; sdb_visit_binary(b, v, ISD.SUB);
+            case .XOR; sdb_visit_binary(b, v, ISD.XOR);
+            case .GEP; sdb_visit_gep(b, v);
+            case;
+                if !is_cast_op(o) fatal("unsupported: constant expression % in the SelectionDAG builder", opcode_name(o));
+                sdb_visit_cast(b, v);
+        }
+        found, n := table_find(*b.node_map, v);
+        assert(found, "visit didn't populate the NodeMap!");
+        return n;
       case .INST;
         if inst_op(v) == .ALLOCA {
             found, fi := table_find(*b.fli.static_alloca_map, v);
@@ -248,10 +263,15 @@ sd_fcmp_cond_code :: (pred: u8) -> u32 {
     return 0;
 }
 
+// An instruction's row, or a constant expression's (visit(CE->getOpcode(), *CE) runs the instruction visitors on
+// ConstantExprs as Users).
+sdb_row :: inline (v: Value_Id) -> *Inst_Row { if vkind(v) == .C_EXPR return cexpr(v); return inst(v); }
+sdb_opc :: inline (v: Value_Id) -> Opcode { return sdb_row(v).op; }
+
 sdb_ir_flags :: (i: Value_Id) -> u32 {
-    f := inst(i).flags;
+    f := sdb_row(i).flags;
     r: u32 = 0;
-    op := inst_op(i);
+    op := sdb_opc(i);
     if op == .ADD || op == .SUB || op == .MUL || op == .SHL {
         if f & F_NUW r |= SDF_NUW;
         if f & F_NSW r |= SDF_NSW;
@@ -295,16 +315,16 @@ sdb_visit_icmp :: (b: *Sd_Builder, i: Value_Id) {
     o1 := sdb_get_value(b, op(i, 0));
     o2 := sdb_get_value(b, op(i, 1));
     sdb_cur_loc(b);
-    cc := sd_icmp_cond_code(inst(i).pred);
+    cc := sd_icmp_cond_code(sdb_row(i).pred);
     flags: u32 = 0;
-    if inst(i).flags & F_EXACT flags |= SDF_SAMESIGN;
+    if sdb_row(i).flags & F_EXACT flags |= SDF_SAMESIGN;
     sdb_set_value(b, i, sd_get_setcc(*b.dag, sd_value_type(vtype(i)), o1, o2, cc, flags));
 }
 sdb_visit_fcmp :: (b: *Sd_Builder, i: Value_Id) {
     o1 := sdb_get_value(b, op(i, 0));
     o2 := sdb_get_value(b, op(i, 1));
     sdb_cur_loc(b);
-    cc := sd_fcmp_cond_code(inst(i).pred);
+    cc := sd_fcmp_cond_code(sdb_row(i).pred);
     sdb_set_value(b, i, sd_get_setcc(*b.dag, sd_value_type(vtype(i)), o1, o2, cc, sdb_ir_flags(i)));
 }
 
@@ -314,11 +334,11 @@ sdb_visit_cast :: (b: *Sd_Builder, i: Value_Id) {
     sdb_cur_loc(b);
     dvt := sd_value_type(vtype(i));
     opc: u32;
-    if inst_op(i) == {
+    if sdb_opc(i) == {
         case .TRUNC; opc = ISD.TRUNCATE;
         case .ZEXT;
             flags: u32 = 0;
-            if inst(i).flags & F_EXACT flags = SDF_NONNEG;
+            if sdb_row(i).flags & F_EXACT flags = SDF_NONNEG;
             tmp: [1] SDValue; tmp[0] = n;
             sdb_set_value(b, i, sd_get_node_flags(dag, ISD.ZERO_EXTEND, dvt, tmp, flags));
             return;
@@ -340,7 +360,7 @@ sdb_visit_cast :: (b: *Sd_Builder, i: Value_Id) {
             if dvt == sd_vt(dag, n) { sdb_set_value(b, i, n); return; }
             opc = ISD.BITCAST;
         case;
-            fatal("unsupported cast % in the SelectionDAG builder", opcode_name(inst_op(i)));
+            fatal("unsupported cast % in the SelectionDAG builder", opcode_name(sdb_opc(i)));
     }
     sdb_set_value(b, i, sd_get_node(dag, opc, dvt, n));
 }
@@ -359,7 +379,7 @@ sdb_visit_gep :: (b: *Sd_Builder, i: Value_Id) {
     n := sdb_get_value(b, op(i, 0));
     sdb_cur_loc(b);
     ptr_vt := sd_vt(dag, n);
-    ty := inst(i).ty2;
+    ty := sdb_row(i).ty2;
     for k: 1..cast(s64) nops(i) - 1 {
         idx := op(i, cast(u32) k);
         if k > 1 && type_kind(ty) == .STRUCT {
