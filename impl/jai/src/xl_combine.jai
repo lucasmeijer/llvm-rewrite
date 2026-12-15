@@ -1,15 +1,332 @@
-// DAGCombiner skeleton and the legalization sequence of SelectionDAGISel::CodeGenAndEmitDAG.
-// Ports the driver shape of llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp (Run: worklist over all nodes, dead-node
-// removal) — no combines are ported yet. llc -O0 runs the combiner with OptLevel None, which still folds; at -O0
-// our output only has to *behave* like LLVM's after instruction selection, so a missing combine costs code quality,
-// never correctness. Combines that LLVM relies on for correctness (none known at -O0) must be added here.
+// DAGCombiner and the legalization sequence of SelectionDAGISel::CodeGenAndEmitDAG.
+// Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp (Run, getNextWorklistEntry, AddToWorklist,
+// recursivelyDeleteUnusedNodes, combine, and the visit* folds listed below) and TargetLowering::SimplifySetCC
+// (TargetLowering.cpp; the constant-RHS canonicalizations).
+//
+// llc -O0 runs the combiner too (OptLevel None only disables a few folds), so these folds shape the -O0 MIR.
+// Only a subset of the folds is ported; each ported fold is a faithful copy of LLVM's (same conditions, same
+// order inside its visit procedure). A missing fold costs code quality and MIR identity, never correctness.
+// Folds ported:
+//   visitXOR:   undef operands, fold !(setcc x, y, cc) -> setcc x, y, !cc
+//   visitMUL:   undef, x*0, x*1, x*-1 -> 0-x, x*(1<<c) -> x<<c, x*-(1<<c) -> -(x<<c)
+//   visitSETCC: SimplifySetCC: constant folding / commuting (FoldSetCC), constant to the RHS, and the
+//               GE/LE/LT/GT-with-constant canonicalizations
+//   combine():  the commuted-CSE check for commutative binary nodes
+// Not run after LegalizeDAG (LLVM re-legalizes the nodes it combines there; we stop combining instead).
+// The target combines (X86TargetLowering::PerformDAGCombine) and the PromoteIntBinOp family are not ported.
+//
+// Data layout: the worklist and the per-node worklist index (CombinerWorklistIndex: -1 not queued, -2 combined)
+// are arrays indexed by node row (rows are never reused). Vector folds belong in a separate file that adds cases
+// to xl_combine_visit.
 
 // CombineLevel
 Xl_Combine_Level :: enum u8 { BeforeLegalizeTypes; AfterLegalizeTypes; AfterLegalizeVectorOps; AfterLegalizeDAG; }
 
+Xl_Combiner :: struct {
+    dag: *Sel_Dag;
+    st: *X86_Lowering;
+    level: Xl_Combine_Level;
+    legal_operations: bool;
+    legal_types: bool;
+    worklist: [..] u32;        // SD_NULL_NODE = removed entry
+    wl_index: [..] s32;        // CombinerWorklistIndex per node row
+    pruning: [..] u32;         // PruningList (insertion order, unique)
+}
+
+xl_cmb_index :: (c: *Xl_Combiner, n: u32) -> *s32 {
+    while c.wl_index.count <= cast(s64) n array_add(*c.wl_index, -1);
+    return *c.wl_index[n];
+}
+
+// AddToWorklist
+xl_cmb_add :: (c: *Xl_Combiner, n: u32, candidate_for_pruning := true, skip_if_combined_before := false) {
+    if c.dag.n_opc[n] == ISD.DELETED_NODE return;
+    idx := xl_cmb_index(c, n);
+    if skip_if_combined_before && idx.* == -2 return;
+    if candidate_for_pruning && !array_find(c.pruning, n) array_add(*c.pruning, n);
+    if idx.* < 0 {
+        idx.* = cast(s32) c.worklist.count;
+        array_add(*c.worklist, n);
+    }
+}
+
+// removeFromWorklist
+xl_cmb_remove :: (c: *Xl_Combiner, n: u32) {
+    for c.pruning if it == n { array_ordered_remove_by_index(*c.pruning, it_index); break; }
+    idx := xl_cmb_index(c, n);
+    if idx.* >= 0 c.worklist[idx.*] = SD_NULL_NODE;
+    idx.* = -2;   // (LLVM sets -1 after erasing; a deleted node is never re-added)
+}
+
+// AddToWorklistWithUsers
+xl_cmb_add_with_users :: (c: *Xl_Combiner, n: u32) {
+    xl_cmb_add(c, n);
+    for sd_users(c.dag, n) if it != SD_NULL_NODE xl_cmb_add(c, it);
+}
+
+// recursivelyDeleteUnusedNodes
+xl_cmb_delete_unused :: (c: *Xl_Combiner, n_in: u32) -> bool {
+    dag := c.dag;
+    if !sd_use_empty(dag, n_in) || n_in == dag.root.node return false;
+    nodes: [..] u32; nodes.allocator = temp;   // SmallSetVector
+    array_add(*nodes, n_in);
+    while nodes.count {
+        n := pop(*nodes);
+        if dag.n_opc[n] == ISD.DELETED_NODE continue;
+        if sd_use_empty(dag, n) && n != dag.root.node {
+            for i: 0..cast(s64) sd_nops(dag, n) - 1 {
+                o := sd_op(dag, n, cast(u32) i).node;
+                if !array_find(nodes, o) array_add(*nodes, o);
+            }
+            xl_cmb_remove(c, n);
+            sd_delete_node(dag, n);
+        } else {
+            xl_cmb_add(c, n);
+        }
+    }
+    return true;
+}
+
+// getNextWorklistEntry (with clearAddedDanglingWorklistEntries)
+xl_cmb_next :: (c: *Xl_Combiner) -> u32 {
+    while c.pruning.count {
+        n := pop(*c.pruning);
+        if c.dag.n_opc[n] != ISD.DELETED_NODE && sd_use_empty(c.dag, n) xl_cmb_delete_unused(c, n);
+    }
+    n: u32 = SD_NULL_NODE;
+    while n == SD_NULL_NODE && c.worklist.count n = pop(*c.worklist);
+    if n != SD_NULL_NODE xl_cmb_index(c, n).* = -2;
+    return n;
+}
+
+// SelectionDAG::Combine -> DAGCombiner::Run
 xl_dag_combine :: (dag: *Sel_Dag, st: *X86_Lowering, level: Xl_Combine_Level) {
-    // DAGCombiner::Run: visit every node (combine(N)); nothing to combine yet. Dead nodes go away as in LLVM.
+    if level >= .AfterLegalizeDAG { sd_remove_dead_nodes(dag); return; }   // see the header comment
+    c: Xl_Combiner;
+    c.dag = dag; c.st = st; c.level = level;
+    c.legal_operations = level >= .AfterLegalizeVectorOps;
+    c.legal_types = level >= .AfterLegalizeTypes;
+    c.worklist.allocator = temp; c.wl_index.allocator = temp; c.pruning.allocator = temp;
+    // X86 useTopologicalSorting() is true: AssignTopologicalOrder, then add all nodes in reverse.
+    sd_assign_topological_order(dag);
+    all := sd_all_nodes(dag);
+    for < all xl_cmb_add(*c, it, sd_use_empty(dag, it));
+    h := sd_handle_begin(dag, dag.root);   // the Dummy HandleSDNode keeping the root alive
+    while true {
+        n := xl_cmb_next(*c);
+        if n == SD_NULL_NODE break;
+        if dag.n_opc[n] == ISD.DELETED_NODE continue;
+        dag.root = sd_handle_value(dag, h);
+        if xl_cmb_delete_unused(*c, n) continue;
+        // Add any operands of the new node which have not yet been combined to the worklist as well.
+        for i: 0..cast(s64) sd_nops(dag, n) - 1 xl_cmb_add(*c, sd_op(dag, n, cast(u32) i).node, true, true);
+        mark := dag.deleted_log.count;
+        rv := xl_combine_node(*c, n);
+        if sd_is_null(rv) continue;
+        if rv.node == n continue;
+        if dag.n_opc[n] == ISD.DELETED_NODE continue;
+        saved := dag.cur_order;
+        if sd_nvals(dag, n) == sd_nvals(dag, rv.node) sd_rauw_node(dag, n, rv.node);
+        else sd_replace_all_uses_with(dag, .{n, 0}, rv);
+        dag.cur_order = saved;
+        // nodes merged away by the RAUW's re-CSE are gone
+        for k: mark..dag.deleted_log.count - 1 xl_cmb_remove(*c, dag.deleted_log[k].n);
+        if sd_opc(dag, rv.node) != ISD.EntryToken && dag.n_opc[rv.node] != ISD.DELETED_NODE xl_cmb_add_with_users(*c, rv.node);
+        if dag.n_opc[n] != ISD.DELETED_NODE xl_cmb_delete_unused(*c, n);
+    }
+    dag.root = sd_handle_end(dag, h);
     sd_remove_dead_nodes(dag);
+}
+
+// DAGCombiner::combine
+xl_combine_node :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    saved := dag.cur_order;
+    dag.cur_order = dag.n_order[n];   // SDLoc(N)
+    defer dag.cur_order = saved;
+    rv := xl_combine_visit(c, n);
+    // (TLI.PerformDAGCombine and PromoteIntBinOp/PromoteIntShiftOp/PromoteExtend/PromoteLoad: not ported)
+    // If N is a commutative binary node, try to eliminate it if the commuted version is already present.
+    opc := sd_opc(dag, n);
+    if sd_is_null(rv) && sd_is_commutative_binop(opc) && sd_nops(dag, n) == 2 {
+        n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+        if n0 != n1 && (xl_is_constant_node(dag, n0) || !xl_is_constant_node(dag, n1)) {
+            e := sd_get_node_if_exists(dag, opc, dag.n_vts[n], .[n1, n0], dag.n_flags[n]);
+            if e != SD_NULL_NODE return .{e, 0};
+        }
+    }
+    return rv;
+}
+
+xl_is_constant_node :: (dag: *Sel_Dag, v: SDValue) -> bool { o := sd_vopc(dag, v); return o == ISD.Constant || o == ISD.TargetConstant; }
+xl_is_undef :: (dag: *Sel_Dag, v: SDValue) -> bool { o := sd_vopc(dag, v); return o == ISD.UNDEF || o == ISD.POISON; }
+
+// DAGCombiner::visit (the ported cases)
+xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    opc := sd_opc(c.dag, n);
+    if opc == {
+        case ISD.XOR;   return xl_visit_xor(c, n);
+        case ISD.MUL;   return xl_visit_mul(c, n);
+        case ISD.SETCC; return xl_visit_setcc(c, n);
+    }
+    return SD_NULL;
+}
+
+// ISD::getSetCCInverse
+xl_setcc_inverse :: (cc: u32, op_vt: MVT) -> u32 {
+    op := cc;
+    if mvt_is_integer(op_vt) op ^= 7;   // Flip L, G, E bits, but not U.
+    else op ^= 15;                      // Flip all of the condition bits.
+    if op > ISD.SETTRUE2 op &= ~cast(u32) 8;   // Don't let N and U bits get set.
+    return op;
+}
+
+// visitXOR
+xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    vt := sd_vt(dag, n0);
+    if mvt_is_vector(vt) return SD_NULL;
+    // fold (xor undef, undef) -> 0. This is a common idiom (misuse).
+    if xl_is_undef(dag, n0) && xl_is_undef(dag, n1) return sd_get_constant(dag, 0, vt);
+    // fold (xor x, undef) -> undef
+    if xl_is_undef(dag, n0) return n0;
+    if xl_is_undef(dag, n1) return n1;
+    // (constant folding, constant to the RHS and xor x, 0 happen in getNode; foldBinOpIntoSelect, reassociation,
+    //  the no-common-bits and add-like folds need known bits: not ported)
+    // fold not (setcc x, y, cc) -> setcc x y !cc
+    if xl_is_const_true_val(dag, n1) && sd_vopc(dag, n0) == ISD.SETCC {
+        lhs := sd_op(dag, n0.node, 0); rhs := sd_op(dag, n0.node, 1);
+        cc := sd_cond_code(dag, sd_op(dag, n0.node, 2));
+        not_cc := xl_setcc_inverse(cc, sd_vt(dag, lhs));
+        if !c.legal_operations || xl_is_cond_code_legal(c.st, not_cc, sd_vt(dag, lhs)) {
+            saved := dag.cur_order;
+            dag.cur_order = dag.n_order[n0.node];   // SDLoc(N0)
+            r := sd_get_setcc(dag, vt, lhs, rhs, not_cc, dag.n_flags[n0.node]);
+            dag.cur_order = saved;
+            return r;
+        }
+    }
+    return SD_NULL;
+}
+
+// TargetLowering::isConstTrueVal (scalar; X86 booleans are ZeroOrOneBooleanContent)
+xl_is_const_true_val :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    if sd_vopc(dag, v) != ISD.Constant return false;
+    bits := mvt_size_in_bits(sd_vt(dag, v));
+    if bits > 64 return dag.n_aux[v.node] == 1 && dag.n_aux2[v.node] == 0;
+    return sd_trunc_to_bits(dag.n_aux[v.node], cast(u32) bits) == 1;
+}
+
+// visitMUL (scalar)
+xl_visit_mul :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    vt := sd_vt(dag, n0);
+    if mvt_is_vector(vt) return SD_NULL;
+    bits := mvt_size_in_bits(vt);
+    // fold (mul x, undef) -> 0
+    if xl_is_undef(dag, n0) || xl_is_undef(dag, n1) return sd_get_constant(dag, 0, vt);
+    // (constant folding and the canonicalization happen in getNode)
+    if sd_vopc(dag, n1) != ISD.Constant || bits > 64 return SD_NULL;
+    k := sd_trunc_to_bits(dag.n_aux[n1.node], cast(u32) bits);
+    opaque := sd_is_opaque(dag, n1.node);
+    all_ones := sd_trunc_to_bits(0xFFFF_FFFF_FFFF_FFFF, cast(u32) bits);
+    // fold (mul x, 0) -> 0
+    if k == 0 return n1;
+    // fold (mul x, 1) -> x
+    if k == 1 return n0;
+    // (foldBinOpIntoSelect: not ported)
+    // fold (mul x, -1) -> 0-x
+    if k == all_ones return sd_get_node(dag, ISD.SUB, vt, sd_get_constant(dag, 0, vt), n0);
+    is_pow2 :: (x: u64) -> bool { return x != 0 && (x & (x - 1)) == 0; }
+    log2 :: (x: u64) -> u64 { r: u64 = 0; y := x; while y > 1 { y >>= 1; r += 1; } return r; }
+    // fold (mul x, (1 << c)) -> x << c  (BuildLogBase2: a power-of-2 non-opaque constant)
+    if !opaque && is_pow2(k) {
+        lg := log2(k);
+        flags: u32 = 0;
+        if dag.n_flags[n] & SDF_NUW flags |= SDF_NUW;
+        // Preserve nsw when the shift amount is strictly less than BitWidth - 1.
+        if (dag.n_flags[n] & SDF_NSW) && lg < cast(u64) bits - 1 flags |= SDF_NSW;
+        amt := sd_get_constant(dag, lg, xl_shift_amount_ty(vt));
+        return sd_get_node_flags(dag, ISD.SHL, vt, .[n0, amt], flags);
+    }
+    // fold (mul x, -(1 << c)) -> -(x << c)
+    neg := sd_trunc_to_bits(0 - k, cast(u32) bits);
+    if !opaque && is_pow2(neg) {
+        lg := log2(neg);
+        shl := sd_get_node(dag, ISD.SHL, vt, n0, sd_get_constant(dag, lg, xl_shift_amount_ty(vt)));
+        return sd_get_node(dag, ISD.SUB, vt, sd_get_constant(dag, 0, vt), shl);
+    }
+    return SD_NULL;
+}
+
+// visitSETCC -> SimplifySetCC (the scalar integer constant subset)
+xl_visit_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    cond := sd_cond_code(dag, sd_op(dag, n, 2));
+    op_vt := sd_vt(dag, n0);
+    if mvt_is_vector(vt) || mvt_is_vector(op_vt) || !mvt_is_integer(op_vt) return SD_NULL;
+    bits := mvt_size_in_bits(op_vt);
+    if bits > 64 return SD_NULL;
+    before_legalize_ops := !c.legal_operations;
+    // Constant fold or commute setcc.
+    f := sd_fold_setcc(dag, vt, n0, n1, cond);
+    if !sd_is_null(f) return f;
+    n0c := xl_is_constant_node(dag, n0);
+    n1c := xl_is_constant_node(dag, n1);
+    // Canonicalize toward having the constant on the RHS.
+    swapped := sd_cc_swapped(cond);
+    if n0c && !n1c && (before_legalize_ops || xl_is_cond_code_legal(c.st, swapped, op_vt))
+        return sd_get_setcc(dag, vt, n1, n0, swapped);
+    // (sub-with-reversed-operands commuting, rotate/funnel/ctpop/... folds: not ported)
+    if !n1c return SD_NULL;
+    c1 := sd_trunc_to_bits(dag.n_aux[n1.node], cast(u32) bits);
+    opaque := sd_is_opaque(dag, n1.node);
+    signed := sd_cc_is_signed(cond);
+    sign_bit := (cast(u64) 1) << cast(u64) (bits - 1);
+    all := sd_trunc_to_bits(0xFFFF_FFFF_FFFF_FFFF, cast(u32) bits);
+    min_val := ifx signed then sign_bit else 0;
+    max_val := ifx signed then all ^ sign_bit else all;
+    k :: (dag: *Sel_Dag, v: u64, vt: MVT) -> SDValue { return sd_get_constant(dag, v, vt); }
+    // isLegalICmpImmediate (X86: a sign-extended 32-bit immediate)
+    legal_imm :: (v: u64, bits: s64) -> bool { s := sd_sext_bits(v, cast(u32) bits); return s >= -0x8000_0000 && s <= 0x7FFF_FFFF; }
+    // Canonicalize GE/LE comparisons to use GT/LT comparisons.
+    if cond == ISD.SETGE || cond == ISD.SETUGE {
+        // X >= MIN --> true
+        if c1 == min_val return sd_get_bool_constant(dag, true, vt, op_vt);
+        // X >= C0 --> X > (C0 - 1)
+        cm := sd_trunc_to_bits(c1 - 1, cast(u32) bits);
+        new_cc: u32 = ifx cond == ISD.SETGE then cast(u32) ISD.SETGT else ISD.SETUGT;
+        if (before_legalize_ops || xl_is_cond_code_legal(c.st, new_cc, op_vt)) && (!opaque || legal_imm(cm, bits))
+            return sd_get_setcc(dag, vt, n0, k(dag, cm, op_vt), new_cc);
+    }
+    if cond == ISD.SETLE || cond == ISD.SETULE {
+        // X <= MAX --> true
+        if c1 == max_val return sd_get_bool_constant(dag, true, vt, op_vt);
+        // X <= C0 --> X < (C0 + 1)
+        cp := sd_trunc_to_bits(c1 + 1, cast(u32) bits);
+        new_cc: u32 = ifx cond == ISD.SETLE then cast(u32) ISD.SETLT else ISD.SETULT;
+        if (before_legalize_ops || xl_is_cond_code_legal(c.st, new_cc, op_vt)) && (!opaque || legal_imm(cp, bits))
+            return sd_get_setcc(dag, vt, n0, k(dag, cp, op_vt), new_cc);
+    }
+    if cond == ISD.SETLT || cond == ISD.SETULT {
+        if c1 == min_val return sd_get_bool_constant(dag, false, vt, op_vt);   // X < MIN --> false
+        // Canonicalize setlt X, Max --> setne X, Max
+        if c1 == max_val return sd_get_setcc(dag, vt, n0, n1, ISD.SETNE);
+        // If we have setult X, 1, turn it into seteq X, 0
+        if c1 == sd_trunc_to_bits(min_val + 1, cast(u32) bits) return sd_get_setcc(dag, vt, n0, k(dag, min_val, op_vt), ISD.SETEQ);
+    }
+    if cond == ISD.SETGT || cond == ISD.SETUGT {
+        if c1 == max_val return sd_get_bool_constant(dag, false, vt, op_vt);   // X > MAX --> false
+        // Canonicalize setgt X, Min --> setne X, Min
+        if c1 == min_val return sd_get_setcc(dag, vt, n0, n1, ISD.SETNE);
+        // If we have setugt X, Max-1, turn it into seteq X, Max
+        if c1 == sd_trunc_to_bits(max_val - 1, cast(u32) bits) return sd_get_setcc(dag, vt, n0, k(dag, max_val, op_vt), ISD.SETEQ);
+    }
+    return SD_NULL;
 }
 
 // The legalization part of SelectionDAGISel::CodeGenAndEmitDAG (no LegalizeVectorOps yet: vectors fail loudly in

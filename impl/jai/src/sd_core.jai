@@ -393,6 +393,15 @@ sd_get_node_raw :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u
     return n;
 }
 
+// getNodeIfExists: the CSE'd node for (opc, vts, ops), or SD_NULL_NODE; a hit intersects the flags
+sd_get_node_if_exists :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u32 = 0) -> u32 {
+    if sd_do_not_cse(dag, opc, vts) return SD_NULL_NODE;
+    k := sd_key_build(dag, opc, vts, ops, 0, 0, 0, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
+    e := sd_cse_find(dag, k);
+    if e != SD_NULL_NODE sd_intersect_flags(dag, e, flags);
+    return e;
+}
+
 // UpdateSDLocOnMergeSDNode (via FindNodeOrInsertPos(ID, DL, IP)): a CSE hit keeps the smaller IROrder
 sd_update_loc_on_merge :: inline (dag: *Sel_Dag, e: u32) {
     if dag.n_order[e] > dag.cur_order dag.n_order[e] = dag.cur_order;
