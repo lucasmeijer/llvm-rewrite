@@ -4097,7 +4097,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   masks (fneg/fabs/copysign) are loaded straight from the constant pool (`xl_get_fp_splat_constant_load`, what
   ExpandBUILD_VECTOR produces) instead of going through BUILD_VECTOR lowering; combineFMinNumFMaxNum (an X86 DAG combine) runs when
   FMINNUM/FMAXNUM are legalized; the DAG-combine lowerX86FPLogicOp (vector FP logic -> integer logic) is done
-  directly in the lowering (`xl_fp_logic_as_int`), since the combiner is a skeleton.
+  directly in the lowering (`xl_fp_logic_as_int`); with the DAGCombiner driver now in xl_combine.jai these X86 combines could move there.
 - SelectionDAGLegalize must visit users before operands (LLVM iterates AllNodes backwards): OptimizeFloatStore turns
   `store float C` into an integer store only if the store is legalized before its ConstantFP operand.
 - canUseCMOV is hasCMOV || hasSSE1 || is64Bit: default-CPU modules (no target-cpu attribute, "generic" has no CMOV)
