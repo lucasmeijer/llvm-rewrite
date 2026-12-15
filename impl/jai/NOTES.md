@@ -4225,6 +4225,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (SETCC result = same-width integer vector, EXTRACT_VECTOR_ELT of a promoted mask, VSELECT conditions).
   There is no separate LegalizeVectorOps pass: vector ops go through LegalizeDAG's action dispatch, which is
   equivalent for the ops ported here.
-- Not ported yet (fail loudly): calling-convention copies of vector arguments/returns (jai_l3_calls is on it),
-  bitcasts of vXi1 to integers (movmsk), v2i64 compares, vector integer division widening, vector shifts by
-  variable amounts, AVX paths (st_hasAVX fatals in the shuffle lowering), unsigned/other vector conversions.
+- Also ported: v2i64 compares (PCMPEQD/PCMPGTD emulation), v2i64 / v16i8 MUL, v16i8 and v2i64-SRA shifts by
+  constants, combineBitcastvxi1 (bitcast vXi1 -> iN via MOVMSK, in the DAGCombiner before type legalization; v8i1
+  sources are not handled), vXi1 promotion of INSERT/EXTRACT_VECTOR_ELT, BUILD_VECTOR, VECTOR_SHUFFLE,
+  CONCAT_VECTORS, EXTRACT_SUBVECTOR, VSELECT widening with SETCC masks (WidenVSELECTMask) or by unrolling.
+- Not ported yet (fail loudly): v8i16/v16i8 shuffles beyond shifts/unpacks/duplication (jai_l3_misc is porting
+  them, plus vector BITREVERSE/BSWAP/CTPOP), vector integer division widening, vector shifts by variable amounts,
+  AVX paths (st_hasAVX fatals in the shuffle lowering), unsigned/other vector conversions (jai_l3_float).
+- **Testing vectors:** `impl/jai/gen/fuzz_llc_vectors.py FIRST LAST [--keep DIR]` generates random straight-line
+  vector programs (legal and illegal types, shuffles, inserts/extracts, compares+selects, splat shifts), compiles
+  them with LLVM's and our llc -O2, runs both and compares the output (poison-free by construction). 250 seeds: 0
+  WRONG; the remaining failures are the unported v8i16/v16i8 shuffles. Debug a failure with `llvm-reduce
+  --test=<script grepping our llc's error>` and `llc -jai-dump-sdag` (prints the initial and the legalized DAG).
