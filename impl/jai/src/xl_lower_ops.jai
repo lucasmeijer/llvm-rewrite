@@ -28,6 +28,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.USUBO_CARRY; #through;
         case ISD.SADDO_CARRY; #through;
         case ISD.SSUBO_CARRY;    return xl_lower_addsubo_carry(dag, st, op);
+        case ISD.DYNAMIC_STACKALLOC; return xl_lower_dynamic_stackalloc(dag, st, op);   // xl_lower_mem.jai
     }
     xl_fatal(tprint("unsupported: custom lowering of % (%)", isd_node_name(opc), mvt_name(sd_node_vt(dag, n, 0))));
     return SD_NULL;

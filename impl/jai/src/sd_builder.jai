@@ -805,7 +805,7 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .ICMP; sdb_visit_icmp(b, i);
         case .FCMP; sdb_visit_fcmp(b, i);
         case .ALLOCA;
-            if !table_find_pointer(*b.fli.static_alloca_map, i) fatal("unsupported: dynamic alloca");
+            if !table_find_pointer(*b.fli.static_alloca_map, i) sdb_visit_dynamic_alloca(b, i);   // sd_intrinsics.jai
         case .LOAD; sdb_visit_load(b, i);
         case .STORE; sdb_visit_store(b, i);
         case .GEP; sdb_visit_gep(b, i);

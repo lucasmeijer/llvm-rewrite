@@ -1,0 +1,42 @@
+// Memory-related lowering of the X86 backend: X86TargetLowering::LowerDYNAMIC_STACKALLOC (X86ISelLowering.cpp, the
+// non-Windows, no-split-stack, no-probe path) and the SelectionDAGLegalize::ExpandNode cases for STACKSAVE /
+// STACKRESTORE (LegalizeDAG.cpp: CopyFromReg / CopyToReg of getStackPointerRegisterToSaveRestore() = RSP).
+
+// X86TargetLowering::LowerDYNAMIC_STACKALLOC
+xl_lower_dynamic_stackalloc :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    f := mfn.ir_func;
+    if fn_has_str_attr(f, "probe-stack") || fn_has_str_attr(f, "split-stack")
+        xl_fatal("unsupported: dynamic alloca with stack probes / split stacks");
+    chain := sd_op(dag, n, 0);
+    size := sd_op(dag, n, 1);
+    align := sd_const_zext(dag, sd_op(dag, n, 2).node);
+    vt := sd_node_vt(dag, n, 0);
+    // Chain the dynamic stack allocation so that it doesn't modify the stack pointer when other instructions are
+    // using the stack.
+    chain = sd_get_callseq_start(dag, chain, 0, 0);
+    sp := sd_get_copy_from_reg(dag, chain, X86.RSP, vt);
+    chain = .{ sp.node, 1 };
+    result := sd_get_node(dag, ISD.SUB, vt, sp, size);
+    if align && align > 16 result = sd_get_node(dag, ISD.AND, vt, result, sd_get_signed_constant(dag, -cast(s64) align, vt));
+    chain = sd_get_copy_to_reg(dag, chain, X86.RSP, result);
+    chain = sd_get_callseq_end(dag, chain, 0, 0, SD_NULL);
+    return sd_get_merge_values(dag, .[result, chain]);
+}
+
+// ExpandNode cases owned by this file; false = no expansion here
+xl_expand_node_mem :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
+    dag := lz.dag;
+    opc := sd_opc(dag, n);
+    if opc == {
+      case ISD.STACKSAVE;
+        r := sd_get_copy_from_reg(dag, sd_op(dag, n, 0), X86.RSP, sd_node_vt(dag, n, 0));
+        xl_ld_replace(lz, .{ n, 0 }, r);
+        xl_ld_replace(lz, .{ n, 1 }, .{ r.node, 1 });
+        return true;
+      case ISD.STACKRESTORE;
+        xl_ld_replace(lz, .{ n, 0 }, sd_get_copy_to_reg(dag, sd_op(dag, n, 0), X86.RSP, sd_op(dag, n, 1)));
+        return true;
+    }
+    return false;
+}
