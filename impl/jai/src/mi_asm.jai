@@ -418,7 +418,7 @@ asm_int_directive :: (size: u64) -> string {
 
 asm_emit_int :: (v: u64, size: u64, comment := true) {
     if comment asm_comment(tprint("0x%", formatInt(v, base = 16)));
-    asm_directive(asm_int_directive(size), tprint("%", cast(s64) v));
+    asm_directive(asm_int_directive(size), tprint("%", cast,no_check(s64) v));
 }
 
 asm_emit_zeros :: (n: u64) { if n asm_directive(".zero", tprint("%", n)); }
