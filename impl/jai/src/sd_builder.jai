@@ -212,6 +212,8 @@ sdb_get_value_impl :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
       case .FUNCTION; #through;
       case .ALIAS;
         return sd_get_global_address(dag, v, sd_value_type(vtype(v)));
+      case .C_BLOCKADDR;
+        return sd_get_block_address(dag, v, sd_value_type(vtype(v)));
       case .INST;
         if inst_op(v) == .ALLOCA {
             found, fi := table_find(*b.fli.static_alloca_map, v);
@@ -471,6 +473,23 @@ sdb_visit_br :: (b: *Sd_Builder, i: Value_Id) {
     br := sd_get_node(dag, ISD.BR, .Other, chain, sd_get_basic_block(dag, succ));
     sdb_set_value(b, i, br);
     dag.root = br;
+}
+
+// visitIndirectBr: machine-CFG edges to the unique successors, then BRIND of the address
+sdb_visit_indirect_br :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    ibr_mbb := b.fli.mbb;
+    done: [..] Value_Id; done.allocator = temp;
+    for k: 0..cast(s64) num_successors(i) - 1 {
+        bb := get_successor(i, cast(u32) k);
+        if array_find(done, bb) continue;
+        array_add(*done, bb);
+        fli_add_successor(b.fli, ibr_mbb, fli_get_mbb(b.fli, bb));
+    }
+    addr := sdb_get_value(b, op(i, 0));
+    chain := sdb_get_control_root(b);
+    sdb_cur_loc(b);
+    dag.root = sd_get_node(dag, ISD.BRIND, .Other, chain, addr);
 }
 
 // SwitchCG::CaseBlock
@@ -790,6 +809,7 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .BR; sdb_visit_br(b, i);
         case .CONDBR; sdb_visit_condbr(b, i);
         case .SWITCH; sdb_visit_switch(b, i);
+        case .INDIRECTBR; sdb_visit_indirect_br(b, i);
         case .UNREACHABLE; // no TrapUnreachable on x86-64 ELF
         case .ADD; sdb_visit_binary(b, i, ISD.ADD);
         case .SUB; sdb_visit_binary(b, i, ISD.SUB);

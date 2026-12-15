@@ -508,6 +508,11 @@ sd_get_global_address :: (dag: *Sel_Dag, gv: Value_Id, vt: MVT, offset: s64 = 0,
     else { opc = ISD.GlobalAddress; if is_target opc = ISD.TargetGlobalAddress; }
     return .{ sd_get_leaf(dag, opc, vt, gv, cast,no_check(u64) offset, tflags, with_loc = true), 0 };
 }
+// getBlockAddress / getTargetBlockAddress: n_aux = the blockaddress constant, n_aux2 = offset
+sd_get_block_address :: (dag: *Sel_Dag, ba: Value_Id, vt: MVT, offset: s64 = 0, is_target := false, tflags: u8 = 0) -> SDValue {
+    opc: u32 = ISD.BlockAddress; if is_target opc = ISD.TargetBlockAddress;
+    return .{ sd_get_leaf(dag, opc, vt, ba, cast,no_check(u64) offset, tflags), 0 };
+}
 sd_global_is_tls :: (gv: Value_Id) -> bool {
     return ir.globals[ir.v_aux[gv]].tls != 0;
 }

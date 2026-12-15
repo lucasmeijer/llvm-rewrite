@@ -223,6 +223,8 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
     }
     for b: fn_blocks(f) {
         n := fli_create_mbb(fli, b);
+        // Transfer the address-taken flag (only the MBB of the IR block itself is the address-taken one).
+        #if SD_USE_MIR { if block_has_address_taken(b) mbb(n).address_taken_ir_block = b; }
         array_add(*fli.mbb_blocks, b);
         table_set(*fli.mbb_of, b, n);
         // BuildMI(MBB, DL, TII->get(TargetOpcode::PHI), PHIReg + i) for every register of every used PHI

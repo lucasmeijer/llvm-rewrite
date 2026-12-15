@@ -17,6 +17,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     if opc == {
         case ISD.GlobalAddress;  return xl_lower_global_or_external(dag, op, false);
         case ISD.ExternalSymbol; return xl_lower_global_or_external(dag, op, false);
+        case ISD.BlockAddress;   return xl_lower_block_address(dag, st, op);
         case ISD.SETCC;          return xl_lower_setcc(dag, st, op);
         case ISD.BRCOND;         return xl_lower_conditional_branch(dag, st, op);
         case ISD.SELECT;         return xl_lower_select(dag, st, op);
@@ -44,6 +45,15 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     if fp_handled return fp_res;
     xl_fatal(tprint("unsupported: custom lowering of % (%)", isd_node_name(opc), mvt_name(sd_node_vt(dag, n, 0))));
     return SD_NULL;
+}
+
+// LowerBlockAddress (classifyBlockAddressReference: no flags in the static relocation model)
+xl_lower_block_address :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    if xl_reloc_model != .Static xl_fatal("unsupported: blockaddress outside the static relocation model");
+    n := op.node;
+    ptr_vt := sd_vt(dag, op);
+    r := sd_get_block_address(dag, cast(Value_Id) dag.n_aux[n], ptr_vt, cast,no_check(s64) dag.n_aux2[n], true, 0);
+    return sd_get_node(dag, xl_global_wrapper_kind(xl_reloc_model, 0), ptr_vt, r);
 }
 
 xl_is_null_constant :: (dag: *Sel_Dag, v: SDValue) -> bool {
