@@ -336,6 +336,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::run
@@ -380,6 +381,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::run
@@ -394,6 +396,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundt
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::run
@@ -429,11 +432,13 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/hello.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/hello.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/random.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/random.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/random.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
@@ -1042,6 +1047,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::run
@@ -1086,6 +1092,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::run
@@ -1100,6 +1107,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtri
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::run
@@ -1135,11 +1143,13 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/hello.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/hello.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/random.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/random.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/random.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
