@@ -59,6 +59,10 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
         case ISD.INTRINSIC_VOID; #through;
         case ISD.STACKSAVE;
             action = xl_operation_action(st, opc, .Other);
+        case ISD.LROUND; #through;
+        case ISD.LLROUND; #through;
+        case ISD.LRINT; #through;
+        case ISD.LLRINT; #through;
         case ISD.SINT_TO_FP; #through;
         case ISD.UINT_TO_FP; #through;
         case ISD.FP_TO_FP16; #through;

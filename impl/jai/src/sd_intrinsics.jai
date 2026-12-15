@@ -202,6 +202,15 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         mul := sd_get_node_flags(dag, ISD.FMUL, vt, t2, fl);
         t2[0] = mul; t2[1] = c;
         sdb_set_value(b, i, sd_get_node_flags(dag, ISD.FADD, vt, t2, fl));
+      case IID_LRINT; #through; case IID_LLRINT; #through; case IID_LROUND; #through; case IID_LLROUND;
+        // getNode(Opcode, RetVT, Arg0)
+        opc: u32;
+        if iid == IID_LRINT opc = ISD.LRINT; else if iid == IID_LLRINT opc = ISD.LLRINT;
+        else if iid == IID_LROUND opc = ISD.LROUND; else opc = ISD.LLROUND;
+        a := sdb_get_value(b, call_arg(i, 0));
+        sdb_cur_loc(b);
+        if mvt_is_vector(sd_vt(dag, a)) fatal("unsupported: vector lrint/lround");
+        sdb_set_value(b, i, sd_get_node(dag, opc, sd_value_type(vtype(i)), a));
       case IID_IS_FPCLASS;
         sdb_visit_is_fpclass(b, i);
 

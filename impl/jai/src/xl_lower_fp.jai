@@ -160,6 +160,13 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
             if vt == .bf16 || mvt_is_vector(vt) xl_fatal(tprint("unsupported: FP_ROUND to %", mvt_name(vt)));
             return op, true;
         case ISD.FCOPYSIGN; return xl_lower_fcopysign(dag, st, op), true;
+        case ISD.LRINT; #through;
+        case ISD.LLRINT;
+            // LowerLRINT_LLRINT: legal from an SSE register (CVTSS2SI/CVTSD2SI), else FIST through memory
+            src := sd_vt(dag, sd_op(dag, n, 0));
+            if mvt_is_vector(src) || src == .f16 xl_fatal(tprint("unsupported: LRINT from %", mvt_name(src)));
+            if xl_is_scalar_fp_in_sse_reg(st, src) return op, true;
+            return xl_lrint_llrint_helper(dag, st, n), true;
         case ISD.FABS; #through;
         case ISD.FNEG;
             return xl_lower_fabs_or_fneg(dag, st, op), true;
@@ -566,6 +573,16 @@ xl_convert_fp_node_to_libcall :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> S
         case ISD.FP_TO_SINT; #through; case ISD.FP_TO_UINT;
             if mvt_is_vector(vt) return xl_unroll_vector_op(dag, n);   // no vector instruction: per element
             return SD_NULL;
+        case ISD.LROUND; #through; case ISD.LLROUND; #through; case ISD.LRINT; #through; case ISD.LLRINT;
+            // ExpandArgFPLibCall: the name follows the argument type
+            src := sd_vt(dag, sd_op(dag, n, 0));
+            b := ifx opc == ISD.LROUND then "lround" else ifx opc == ISD.LLROUND then "llround" else ifx opc == ISD.LRINT then "lrint" else "llrint";
+            nm: string;
+            if src == .f32 nm = tprint("%f", b); else if src == .f64 nm = b; else if src == .f80 nm = tprint("%l", b);
+            else xl_fatal(tprint("unsupported: % libcall from %", b, mvt_name(src)));
+            ops: [1] SDValue; ops[0] = sd_op(dag, n, 0);
+            res, chain := xl_make_lib_call(dag, nm, vt, ops, false);
+            return res;
         case ISD.FP_EXTEND; #through;
         case ISD.FP_ROUND;
             // RTLIB::getFPEXT / getFPROUND: the half conversions
@@ -1018,4 +1035,17 @@ xl_lower_vector_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) 
         return xl_fp_logic_as_int(dag, st, X86ISD.FOR, vt, mag_bits, sign_bits), true;
     }
     return SD_NULL, false;
+}
+
+// X86TargetLowering::LRINT_LLRINTHelper (x87 source): FIST (current rounding mode) into a stack slot, reload
+xl_lrint_llrint_helper :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    dst_vt := sd_node_vt(dag, n, 0);
+    src := sd_op(dag, n, 0);
+    src_vt := sd_vt(dag, src);
+    if src_vt != .f80 xl_fatal(tprint("unsupported: LRINT_LLRINTHelper from %", mvt_name(src_vt)));
+    tmp := xl_create_stack_temporary(dag, dst_vt);
+    fi := sd_frame_index(dag, tmp.node);
+    ops: [3] SDValue; ops[0] = dag.entry; ops[1] = src; ops[2] = tmp;
+    chain := SDValue.{sd_get_mem_node(dag, X86ISD.FIST, sd_get_vt_list(dag, .Other), ops, dst_vt, xl_mmo_fixed_stack(dag, fi, 0, dst_vt, true), 0), 0};
+    return sd_get_load(dag, dst_vt, chain, tmp, xl_mmo_fixed_stack(dag, fi, 0, dst_vt, false));
 }
