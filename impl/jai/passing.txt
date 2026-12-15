@@ -201,6 +201,9 @@ tests/e2e/O0-g/intrinsics/bits_sizes.ll::run
 tests/e2e/O0-g/intrinsics/builtins.ll::isel-ir
 tests/e2e/O0-g/intrinsics/builtins.ll::roundtrip
 tests/e2e/O0-g/intrinsics/builtins.ll::run
+tests/e2e/O0-g/intrinsics/frame_return_address.ll::isel-ir
+tests/e2e/O0-g/intrinsics/frame_return_address.ll::roundtrip
+tests/e2e/O0-g/intrinsics/frame_return_address.ll::run
 tests/e2e/O0-g/intrinsics/funnel_shifts.ll::isel-ir
 tests/e2e/O0-g/intrinsics/funnel_shifts.ll::roundtrip
 tests/e2e/O0-g/intrinsics/funnel_shifts.ll::run
@@ -212,6 +215,7 @@ tests/e2e/O0-g/intrinsics/saturating.ll::roundtrip
 tests/e2e/O0-g/intrinsics/saturating.ll::run
 tests/e2e/O0-g/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/O0-g/intrinsics/struct_copy_memset.ll::roundtrip
+tests/e2e/O0-g/intrinsics/struct_copy_memset.ll::run
 tests/e2e/O0-g/libc/hello_puts.ll::isel-ir
 tests/e2e/O0-g/libc/hello_puts.ll::roundtrip
 tests/e2e/O0-g/libc/hello_puts.ll::run
@@ -241,6 +245,9 @@ tests/e2e/O0-g/memory/memops_sizes.ll::roundtrip
 tests/e2e/O0-g/memory/pointers.ll::isel-ir
 tests/e2e/O0-g/memory/pointers.ll::roundtrip
 tests/e2e/O0-g/memory/pointers.ll::run
+tests/e2e/O0-g/memory/stack_realign.ll::isel-ir
+tests/e2e/O0-g/memory/stack_realign.ll::roundtrip
+tests/e2e/O0-g/memory/stack_realign.ll::run
 tests/e2e/O0-g/memory/static_local_volatile.ll::isel-ir
 tests/e2e/O0-g/memory/static_local_volatile.ll::roundtrip
 tests/e2e/O0-g/memory/static_local_volatile.ll::run
@@ -900,6 +907,9 @@ tests/e2e/O0/intrinsics/bits_sizes.ll::run
 tests/e2e/O0/intrinsics/builtins.ll::isel-ir
 tests/e2e/O0/intrinsics/builtins.ll::roundtrip
 tests/e2e/O0/intrinsics/builtins.ll::run
+tests/e2e/O0/intrinsics/frame_return_address.ll::isel-ir
+tests/e2e/O0/intrinsics/frame_return_address.ll::roundtrip
+tests/e2e/O0/intrinsics/frame_return_address.ll::run
 tests/e2e/O0/intrinsics/funnel_shifts.ll::isel-ir
 tests/e2e/O0/intrinsics/funnel_shifts.ll::roundtrip
 tests/e2e/O0/intrinsics/funnel_shifts.ll::run
@@ -911,6 +921,7 @@ tests/e2e/O0/intrinsics/saturating.ll::roundtrip
 tests/e2e/O0/intrinsics/saturating.ll::run
 tests/e2e/O0/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/O0/intrinsics/struct_copy_memset.ll::roundtrip
+tests/e2e/O0/intrinsics/struct_copy_memset.ll::run
 tests/e2e/O0/libc/hello_puts.ll::isel-ir
 tests/e2e/O0/libc/hello_puts.ll::roundtrip
 tests/e2e/O0/libc/hello_puts.ll::run
@@ -940,6 +951,9 @@ tests/e2e/O0/memory/memops_sizes.ll::roundtrip
 tests/e2e/O0/memory/pointers.ll::isel-ir
 tests/e2e/O0/memory/pointers.ll::roundtrip
 tests/e2e/O0/memory/pointers.ll::run
+tests/e2e/O0/memory/stack_realign.ll::isel-ir
+tests/e2e/O0/memory/stack_realign.ll::roundtrip
+tests/e2e/O0/memory/stack_realign.ll::run
 tests/e2e/O0/memory/static_local_volatile.ll::isel-ir
 tests/e2e/O0/memory/static_local_volatile.ll::roundtrip
 tests/e2e/O0/memory/static_local_volatile.ll::run
@@ -1599,6 +1613,9 @@ tests/e2e/O2/intrinsics/bits_sizes.ll::run
 tests/e2e/O2/intrinsics/builtins.ll::isel-ir
 tests/e2e/O2/intrinsics/builtins.ll::roundtrip
 tests/e2e/O2/intrinsics/builtins.ll::run
+tests/e2e/O2/intrinsics/frame_return_address.ll::isel-ir
+tests/e2e/O2/intrinsics/frame_return_address.ll::roundtrip
+tests/e2e/O2/intrinsics/frame_return_address.ll::run
 tests/e2e/O2/intrinsics/funnel_shifts.ll::isel-ir
 tests/e2e/O2/intrinsics/funnel_shifts.ll::roundtrip
 tests/e2e/O2/intrinsics/funnel_shifts.ll::run
@@ -1610,6 +1627,7 @@ tests/e2e/O2/intrinsics/saturating.ll::roundtrip
 tests/e2e/O2/intrinsics/saturating.ll::run
 tests/e2e/O2/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/O2/intrinsics/struct_copy_memset.ll::roundtrip
+tests/e2e/O2/intrinsics/struct_copy_memset.ll::run
 tests/e2e/O2/libc/hello_puts.ll::isel-ir
 tests/e2e/O2/libc/hello_puts.ll::roundtrip
 tests/e2e/O2/libc/hello_puts.ll::run
@@ -1639,6 +1657,9 @@ tests/e2e/O2/memory/memops_sizes.ll::roundtrip
 tests/e2e/O2/memory/pointers.ll::isel-ir
 tests/e2e/O2/memory/pointers.ll::roundtrip
 tests/e2e/O2/memory/pointers.ll::run
+tests/e2e/O2/memory/stack_realign.ll::isel-ir
+tests/e2e/O2/memory/stack_realign.ll::roundtrip
+tests/e2e/O2/memory/stack_realign.ll::run
 tests/e2e/O2/memory/static_local_volatile.ll::isel-ir
 tests/e2e/O2/memory/static_local_volatile.ll::roundtrip
 tests/e2e/O2/memory/static_local_volatile.ll::run
@@ -2322,6 +2343,10 @@ tests/e2e/pipeline-g/intrinsics/builtins.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/builtins.ll::opt
 tests/e2e/pipeline-g/intrinsics/builtins.ll::roundtrip
 tests/e2e/pipeline-g/intrinsics/builtins.ll::run
+tests/e2e/pipeline-g/intrinsics/frame_return_address.ll::isel-ir
+tests/e2e/pipeline-g/intrinsics/frame_return_address.ll::opt
+tests/e2e/pipeline-g/intrinsics/frame_return_address.ll::roundtrip
+tests/e2e/pipeline-g/intrinsics/frame_return_address.ll::run
 tests/e2e/pipeline-g/intrinsics/funnel_shifts.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/funnel_shifts.ll::opt
 tests/e2e/pipeline-g/intrinsics/funnel_shifts.ll::roundtrip
@@ -2337,6 +2362,7 @@ tests/e2e/pipeline-g/intrinsics/saturating.ll::run
 tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::opt
 tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::roundtrip
+tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::run
 tests/e2e/pipeline-g/libc/hello_puts.ll::isel-ir
 tests/e2e/pipeline-g/libc/hello_puts.ll::opt
 tests/e2e/pipeline-g/libc/hello_puts.ll::roundtrip
@@ -2376,6 +2402,10 @@ tests/e2e/pipeline-g/memory/pointers.ll::isel-ir
 tests/e2e/pipeline-g/memory/pointers.ll::opt
 tests/e2e/pipeline-g/memory/pointers.ll::roundtrip
 tests/e2e/pipeline-g/memory/pointers.ll::run
+tests/e2e/pipeline-g/memory/stack_realign.ll::isel-ir
+tests/e2e/pipeline-g/memory/stack_realign.ll::opt
+tests/e2e/pipeline-g/memory/stack_realign.ll::roundtrip
+tests/e2e/pipeline-g/memory/stack_realign.ll::run
 tests/e2e/pipeline-g/memory/static_local_volatile.ll::isel-ir
 tests/e2e/pipeline-g/memory/static_local_volatile.ll::opt
 tests/e2e/pipeline-g/memory/static_local_volatile.ll::roundtrip
@@ -3254,6 +3284,10 @@ tests/e2e/pipeline/intrinsics/builtins.ll::isel-ir
 tests/e2e/pipeline/intrinsics/builtins.ll::opt
 tests/e2e/pipeline/intrinsics/builtins.ll::roundtrip
 tests/e2e/pipeline/intrinsics/builtins.ll::run
+tests/e2e/pipeline/intrinsics/frame_return_address.ll::isel-ir
+tests/e2e/pipeline/intrinsics/frame_return_address.ll::opt
+tests/e2e/pipeline/intrinsics/frame_return_address.ll::roundtrip
+tests/e2e/pipeline/intrinsics/frame_return_address.ll::run
 tests/e2e/pipeline/intrinsics/funnel_shifts.ll::isel-ir
 tests/e2e/pipeline/intrinsics/funnel_shifts.ll::opt
 tests/e2e/pipeline/intrinsics/funnel_shifts.ll::roundtrip
@@ -3269,6 +3303,7 @@ tests/e2e/pipeline/intrinsics/saturating.ll::run
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::opt
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::roundtrip
+tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::run
 tests/e2e/pipeline/libc/hello_puts.ll::isel-ir
 tests/e2e/pipeline/libc/hello_puts.ll::opt
 tests/e2e/pipeline/libc/hello_puts.ll::roundtrip
@@ -3308,6 +3343,10 @@ tests/e2e/pipeline/memory/pointers.ll::isel-ir
 tests/e2e/pipeline/memory/pointers.ll::opt
 tests/e2e/pipeline/memory/pointers.ll::roundtrip
 tests/e2e/pipeline/memory/pointers.ll::run
+tests/e2e/pipeline/memory/stack_realign.ll::isel-ir
+tests/e2e/pipeline/memory/stack_realign.ll::opt
+tests/e2e/pipeline/memory/stack_realign.ll::roundtrip
+tests/e2e/pipeline/memory/stack_realign.ll::run
 tests/e2e/pipeline/memory/static_local_volatile.ll::isel-ir
 tests/e2e/pipeline/memory/static_local_volatile.ll::opt
 tests/e2e/pipeline/memory/static_local_volatile.ll::roundtrip
