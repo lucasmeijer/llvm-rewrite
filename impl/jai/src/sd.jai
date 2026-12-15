@@ -4,3 +4,4 @@
 #load "sd_dump.jai";
 #load "sd_fli.jai";
 #load "sd_builder.jai";
+#load "sd_intrinsics.jai";
