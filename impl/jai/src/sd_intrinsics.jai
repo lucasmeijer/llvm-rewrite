@@ -10,6 +10,10 @@
 
 // ---------------------------------------------------------------- dispatch
 
+SDM_IID_RETURNADDRESS :: #run iid_by_name("llvm.returnaddress");
+SDM_IID_FRAMEADDRESS :: #run iid_by_name("llvm.frameaddress");
+SDM_IID_PREFETCH :: #run iid_by_name("llvm.prefetch");
+
 sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
     dag := *b.dag;
     if iid == {
@@ -128,6 +132,26 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_cur_loc(b);
         dag.root = sd_get_node(dag, ISD.STACKRESTORE, .Other, root, res);
 
+      case SDM_IID_RETURNADDRESS; #through;
+      case SDM_IID_FRAMEADDRESS;
+        sdb_cur_loc(b);
+        vt := sd_value_type(vtype(i));
+        depth := sd_get_target_constant(dag, cast(s64) const_int_zext(call_arg(i, 0)), .i32);
+        sdb_set_value(b, i, sd_get_node(dag, ifx iid == SDM_IID_RETURNADDRESS then cast(u32) ISD.RETURNADDR else ISD.FRAMEADDR, vt, depth));
+      case SDM_IID_PREFETCH;
+        addr := sdb_get_value(b, call_arg(i, 0));
+        sdb_cur_loc(b);
+        rw := const_int_zext(call_arg(i, 1));
+        m: Sd_Mem_Operand;
+        m.ptr = call_arg(i, 0); m.flags = ifx rw == 0 then cast(u32) SD_MMO_LOAD else SD_MMO_STORE; m.size = 1; m.align = 1;
+        ops: [5] SDValue;
+        ops[0] = dag.root; ops[1] = addr;
+        for k: 1..3 ops[k + 1] = sd_get_target_constant(dag, cast(s64) const_int_zext(call_arg(i, cast(u32) k)), .i32);
+        // getMemIntrinsicNode(ISD::PREFETCH, {Other}, Ops, i8, PtrInfo(addr), align 1 (default), Flags)
+        res := SDValue.{ sd_get_mem_node(dag, ISD.PREFETCH, sd_get_vt_list(dag, .Other), ops, .i8, sd_new_mmo(dag, m), 0), 0 };
+        // Chain the prefetch in parallel with any pending loads, to stay out of the way of later optimizations.
+        array_add(*b.pending_loads, res);
+        dag.root = sdb_get_root(b);
       case IID_TRAP; #through;
       case IID_DEBUGTRAP;
         if call_has_fn_str_attr(i, "trap-func-name") fatal("unsupported: trap-func-name on llvm.trap");

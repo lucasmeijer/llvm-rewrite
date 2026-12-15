@@ -42,3 +42,38 @@ xl_expand_node_mem :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
     if !sd_is_null(r) { xl_ld_replace(lz, .{ n, 0 }, r); return true; }
     return false;
 }
+
+// X86TargetLowering::LowerFRAMEADDR (ELF: the frame register is RBP)
+xl_lower_frameaddr :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    mfn.frame.frame_address_taken = true;
+    vt := sd_node_vt(dag, op.node, 0);
+    depth := sd_const_zext(dag, sd_op(dag, op.node, 0).node);
+    fa := sd_get_copy_from_reg(dag, dag.entry, X86.RBP, vt);
+    while depth > 0 {
+        fa = sd_get_load(dag, vt, dag.entry, fa, sd_mmo_unknown(dag, vt));
+        depth -= 1;
+    }
+    return fa;
+}
+
+// X86TargetLowering::LowerRETURNADDR / getReturnAddressFrameIndex
+xl_lower_returnaddr :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    mfn.frame.return_address_taken = true;
+    vt := SD_PTR_VT;
+    depth := sd_const_zext(dag, sd_op(dag, op.node, 0).node);
+    if depth > 0 {
+        fa := xl_lower_frameaddr(dag, st, op);
+        a := sd_get_node(dag, ISD.ADD, vt, fa, sd_get_constant(dag, 8, vt));
+        return sd_get_load(dag, vt, dag.entry, a, sd_mmo_unknown(dag, vt));
+    }
+    if mfn.x86.return_addr_index == 0 mfn.x86.return_addr_index = mfi_create_fixed_object(8, -8, false);
+    fi := sd_get_frame_index(dag, mfn.x86.return_addr_index, vt);
+    return sd_get_load(dag, vt, dag.entry, fi, sd_mmo_unknown(dag, vt));
+}
+
+// LowerPREFETCH: an instruction prefetch without PREFETCHI only keeps the chain
+xl_lower_prefetch :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    is_data := sd_const_zext(dag, sd_op(dag, op.node, 4).node);
+    if !is_data && !xs_has(st, X86FLD_HasPREFETCHI) return sd_op(dag, op.node, 0);
+    return op;
+}

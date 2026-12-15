@@ -35,6 +35,9 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.SADDO_CARRY; #through;
         case ISD.SSUBO_CARRY;    return xl_lower_addsubo_carry(dag, st, op);
         case ISD.DYNAMIC_STACKALLOC; return xl_lower_dynamic_stackalloc(dag, st, op);   // xl_lower_mem.jai
+        case ISD.FRAMEADDR;      return xl_lower_frameaddr(dag, st, op);
+        case ISD.RETURNADDR;     return xl_lower_returnaddr(dag, st, op);
+        case ISD.PREFETCH;       return xl_lower_prefetch(dag, st, op);
         case ISD.CTLZ; #through;
         case ISD.CTLZ_ZERO_POISON; return xl_lower_ctlz(dag, st, op);   // xl_lower_bits.jai
         case ISD.CTTZ;           return xl_lower_cttz(dag, st, op);
