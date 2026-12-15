@@ -465,8 +465,11 @@ sd_get_bool_constant :: (dag: *Sel_Dag, v: bool, vt: MVT, op_vt: MVT) -> SDValue
 }
 
 // getConstantFP(const ConstantFP &V, ...): payload = the IR ConstantFP (interned, so CSE on it is exact)
-sd_get_constant_fp :: (dag: *Sel_Dag, cv: Value_Id, vt: MVT, is_target := false) -> SDValue {
+sd_get_constant_fp :: (dag: *Sel_Dag, cv_in: Value_Id, vt: MVT, is_target := false) -> SDValue {
     opc: u32 = ISD.ConstantFP; if is_target opc = ISD.TargetConstantFP;
+    // a zeroinitializer FP constant (C_ZERO) has no words: use the C_FP +0.0, as the ConstantFP LLVM would have
+    cv := cv_in;
+    if vkind(cv) == .C_ZERO cv = const_null_value(vtype(cv));
     return .{ sd_get_leaf(dag, opc, vt, cv, with_loc = true), 0 };
 }
 sd_const_fp_value :: inline (dag: *Sel_Dag, n: u32) -> Value_Id { return cast(Value_Id) dag.n_aux[n]; }

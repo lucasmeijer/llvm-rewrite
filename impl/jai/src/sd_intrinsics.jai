@@ -832,6 +832,8 @@ sdb_visit_dynamic_alloca :: (b: *Sd_Builder, i: Value_Id) {
     dsa := sd_get_node_vts(dag, ISD.DYNAMIC_STACKALLOC, sd_get_vt_list(dag, int_ptr, .Other), .[root, alloc_size, sd_get_constant(dag, align, int_ptr)]);
     sdb_set_value(b, i, dsa);
     dag.root = .{ dsa.node, 1 };
+}
+
 // visitIntrinsicCall, case is_fpclass: IS_FPCLASS is not legal/custom on X86 (without AVX-512 FP16), so it is
 // expanded right away with TargetLowering::expandIS_FPCLASS (xl_expand_is_fpclass in xl_lower_fp.jai).
 sdb_visit_is_fpclass :: (b: *Sd_Builder, i: Value_Id) {
