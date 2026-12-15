@@ -12,6 +12,7 @@
 #load "xl_tls.jai";
 #load "xl_vector.jai";
 #load "xl_vector_i8i16.jai";
+#load "xl_vecreduce.jai";
 #load "xl_legalize_types.jai";
 #load "xl_legalize_vec_types.jai";
 #load "xl_legalize_dag.jai";

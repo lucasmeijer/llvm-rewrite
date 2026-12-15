@@ -84,6 +84,7 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
       case IID_THREADLOCAL_ADDRESS;
         sdb_set_value(b, i, sdb_get_value(b, call_arg(i, 0)));
 
+      case IID_EXPERIMENTAL_CTTZ_ELTS; sdb_visit_cttz_elts(b, i);   // xl_vecreduce.jai
       case IID_BITREVERSE; sdb_intrinsic_unary(b, i, ISD.BITREVERSE);
       case IID_BSWAP; sdb_intrinsic_unary(b, i, ISD.BSWAP);
       case IID_CTPOP; sdb_intrinsic_unary(b, i, ISD.CTPOP);

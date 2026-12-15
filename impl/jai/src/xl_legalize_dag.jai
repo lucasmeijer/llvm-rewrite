@@ -68,6 +68,12 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
         case ISD.FP_TO_FP16; #through;
         case ISD.EXTRACT_VECTOR_ELT;
             action = xl_operation_action(st, opc, sd_vt(dag, sd_op(dag, n, 0)));
+        case ISD.CTTZ_ELTS; #through; case ISD.CTTZ_ELTS_ZERO_POISON; #through;
+        case ISD.VECREDUCE_SMAX; #through; case ISD.VECREDUCE_SMIN; #through;
+        case ISD.VECREDUCE_UMAX; #through; case ISD.VECREDUCE_UMIN; #through;
+        case ISD.VECREDUCE_ADD; #through; case ISD.VECREDUCE_MUL; #through;
+        case ISD.VECREDUCE_AND; #through; case ISD.VECREDUCE_OR; #through; case ISD.VECREDUCE_XOR;
+            action = xl_operation_action(st, opc, sd_vt(dag, sd_op(dag, n, 0)));
         case ISD.ATOMIC_STORE;
             action = xl_operation_action(st, opc, sd_vt(dag, sd_op(dag, n, 1)));
         case ISD.SIGN_EXTEND_INREG;

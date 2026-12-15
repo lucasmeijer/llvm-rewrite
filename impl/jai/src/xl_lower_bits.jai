@@ -113,7 +113,7 @@ xl_expand_ctpop :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
 xl_expand_int_minmax :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
     vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) xl_fatal("unsupported: vector integer min/max expansion");
+    if mvt_is_vector(vt) return xl_expand_vector_int_minmax(dag, st, n);   // xl_vecreduce.jai
     a := sd_op(dag, n, 0); b := sd_op(dag, n, 1);
     cc: u32;
     if opc == {
@@ -279,6 +279,7 @@ xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) && (opc == ISD.BITREVERSE || opc == ISD.BSWAP) return xl_expand_vector_bits(dag, st, n);   // xl_vector_i8i16.jai
+    if opc == ISD.CTTZ_ELTS || opc == ISD.CTTZ_ELTS_ZERO_POISON return xl_expand_cttz_elts(dag, st, n);   // xl_vecreduce.jai
     if opc == {
       case ISD.CTPOP; return xl_expand_ctpop(dag, st, n);
       case ISD.BITREVERSE; return xl_expand_bitreverse(dag, st, n);

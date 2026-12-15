@@ -409,6 +409,10 @@ xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), xl_sext_promoted(tl, ops[0]));
         case ISD.UINT_TO_FP;
             res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), xl_zext_promoted(tl, ops[0]));
+        case ISD.CTTZ_ELTS; #through;
+        case ISD.CTTZ_ELTS_ZERO_POISON;
+            // PromoteIntOp_UnaryBooleanVectorOp: vector booleans are 0 / -1 on x86 (sign-extend)
+            res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), xl_sext_promoted(tl, ops[0]));
         case;
             xl_fatal(tprint("unsupported: promoting operand % of %", op_no, isd_node_name(opc)));
     }

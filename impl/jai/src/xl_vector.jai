@@ -781,6 +781,9 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
             return xl_lower_vector_shift(dag, st, op), true;
         case ISD.FABS; #through; case ISD.FNEG;
             return xl_lower_vector_fabs_fneg(dag, st, op), true;
+        case ISD.SMAX; #through; case ISD.SMIN; #through; case ISD.UMAX; #through; case ISD.UMIN;
+            // LowerMINMAX: the known-bits narrowing is not ported; default to expand (xl_vecreduce.jai)
+            return SD_NULL, true;
         case ISD.FP_TO_SINT; #through; case ISD.FP_TO_UINT;
             // LowerFP_TO_INT: isLegalConversion (v4i32 signed from v4f32 with SSE2)
             src_vt := sd_vt(dag, sd_op(dag, op.node, 0));
