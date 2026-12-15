@@ -157,7 +157,7 @@ sd_copy_to_parts :: (dag: *Sel_Dag, val: SDValue, part_vt: MVT, nparts: u32, ext
     if nparts == 2 && mvt_is_integer(vvt) && mvt_size_in_bits(vvt) < 2 * mvt_size_in_bits(part_vt) && mvt_size_in_bits(vvt) > mvt_size_in_bits(part_vt) {
         // "If the parts cover more bits than the value has, promote the value" (i72 -> i128)
         wide := sd_get_node(dag, ext, evt_get_integer_vt(2 * mvt_size_in_bits(part_vt)), val);
-        sdb_copy_to_parts(b, wide, part_vt, nparts, ext, out);
+        sd_copy_to_parts(dag, wide, part_vt, nparts, ext, out);
         return;
     }
     if nparts == 2 && mvt_is_integer(vvt) && mvt_size_in_bits(vvt) == 2 * mvt_size_in_bits(part_vt) {
