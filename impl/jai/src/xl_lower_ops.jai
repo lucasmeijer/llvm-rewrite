@@ -28,6 +28,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.USUBO_CARRY; #through;
         case ISD.SADDO_CARRY; #through;
         case ISD.SSUBO_CARRY;    return xl_lower_addsubo_carry(dag, st, op);
+        case ISD.DYNAMIC_STACKALLOC; return xl_lower_dynamic_stackalloc(dag, st, op);   // xl_lower_mem.jai
     }
     fp_res, fp_handled := xl_lower_operation_fp(dag, st, op);
     if fp_handled return fp_res;

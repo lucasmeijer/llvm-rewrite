@@ -210,7 +210,9 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
                     fi := fli_create_stack_object(fli, size, inst(i).align, i);
                     table_set(*fli.static_alloca_map, i, fi);
                 } else {
-                    fatal("unsupported: dynamic alloca in the SelectionDAG builder");
+                    // Inform the Frame Information that we have variable-sized objects.
+                    a := inst(i).align;
+                    mfi_create_variable_sized_object(ifx a <= 16 then cast(u8) 0 else log2_of_align(a), i);
                 }
             }
             if sd_is_used_outside_of_defining_block(i) {

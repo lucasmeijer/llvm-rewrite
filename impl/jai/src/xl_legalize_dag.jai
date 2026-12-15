@@ -290,7 +290,7 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
         case ISD.UNDEF;
             return false;
         case;
-            return false;
+            return xl_expand_node_mem(lz, n);   // xl_lower_mem.jai
     }
     xl_ld_replace(lz, .{n, 0}, res);
     return true;

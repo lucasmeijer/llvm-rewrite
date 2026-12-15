@@ -756,3 +756,29 @@ sdb_get_memset :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, s
     if !sd_is_null(r) return r;
     return sd_mem_libcall(b, chain, "memset", .[dst, src, size], .[ir.t_ptr, type_int(sd_scalar_bits(sd_vt(*b.dag, src))), ir.t_i64], ir.t_ptr);
 }
+
+// ---------------------------------------------------------------- dynamic allocas
+
+// visitAlloca for an alloca that is not in StaticAllocaMap: DYNAMIC_STACKALLOC of the size rounded up to the stack
+// alignment (16); an alignment above the stack alignment goes into the node
+sdb_visit_dynamic_alloca :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    ty := inst(i).ty2;
+    ty_size := dl_type_alloc_size(ty);
+    align := inst(i).align;
+    alloc_size := sdb_get_value(b, op(i, 0));
+    sdb_cur_loc(b);
+    int_ptr := SD_PTR_VT;
+    if sd_vt(dag, alloc_size) != int_ptr alloc_size = sd_get_zext_or_trunc(dag, alloc_size, int_ptr);
+    alloc_size = sd_get_node(dag, ISD.MUL, int_ptr, alloc_size, sd_get_constant(dag, ty_size, int_ptr));
+    stack_align: u64 = 16;
+    if align <= stack_align align = 0;
+    tmp: [2] SDValue; tmp[0] = alloc_size; tmp[1] = sd_get_constant(dag, stack_align - 1, int_ptr);
+    alloc_size = sd_get_node_flags(dag, ISD.ADD, int_ptr, tmp, SDF_NUW);
+    alloc_size = sd_get_node(dag, ISD.AND, int_ptr, alloc_size, sd_get_signed_constant(dag, -cast(s64) stack_align, int_ptr));
+    root := sdb_get_root(b);
+    sdb_cur_loc(b);
+    dsa := sd_get_node_vts(dag, ISD.DYNAMIC_STACKALLOC, sd_get_vt_list(dag, int_ptr, .Other), .[root, alloc_size, sd_get_constant(dag, align, int_ptr)]);
+    sdb_set_value(b, i, dsa);
+    dag.root = .{ dsa.node, 1 };
+}
