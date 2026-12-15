@@ -586,14 +586,20 @@ sd_get_memset_value :: (dag: *Sel_Dag, value: SDValue, vt: MVT) -> SDValue {
         }
         fatal("unsupported: getMemsetValue for %", mvt_name(vt));
     }
-    if mvt_is_vector(vt) fatal("unsupported: memset of a variable byte with vector stores");
-    int_vt := vt;
+    int_vt := sd_scalar_vt(vt);
+    if !mvt_is_integer(int_vt) fatal("unsupported: memset value of type %", mvt_name(vt));
     v := sd_get_node(dag, ISD.ZERO_EXTEND, int_vt, value);
     if nbits > 8 {
         magic: u64 = 0;
         k: u32 = 0;
         while k < nbits && k < 64 { magic |= (cast(u64) 1) << k; k += 8; }
         v = sd_get_node(dag, ISD.MUL, int_vt, v, sd_get_constant(dag, magic, int_vt));
+    }
+    if vt != int_vt {
+        // getSplatBuildVector
+        ops: [..] SDValue; ops.allocator = temp;
+        for 1..mvt_vector_num_elements(vt) array_add(*ops, v);
+        v = sd_get_node_vts(dag, ISD.BUILD_VECTOR, sd_get_vt_list(dag, vt), ops);
     }
     return v;
 }
