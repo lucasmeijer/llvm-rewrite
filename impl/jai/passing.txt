@@ -224,6 +224,7 @@ tests/e2e/O0-g/libc/qsort_strings.ll::roundtrip
 tests/e2e/O0-g/libc/qsort_strings.ll::run
 tests/e2e/O0-g/memory/globals.ll::isel-ir
 tests/e2e/O0-g/memory/globals.ll::roundtrip
+tests/e2e/O0-g/memory/globals.ll::run
 tests/e2e/O0-g/memory/heap.ll::isel-ir
 tests/e2e/O0-g/memory/heap.ll::roundtrip
 tests/e2e/O0-g/memory/heap.ll::run
@@ -232,6 +233,7 @@ tests/e2e/O0-g/memory/local_array.ll::roundtrip
 tests/e2e/O0-g/memory/local_array.ll::run
 tests/e2e/O0-g/memory/matrix.ll::isel-ir
 tests/e2e/O0-g/memory/matrix.ll::roundtrip
+tests/e2e/O0-g/memory/matrix.ll::run
 tests/e2e/O0-g/memory/memops_sizes.ll::isel-ir
 tests/e2e/O0-g/memory/memops_sizes.ll::roundtrip
 tests/e2e/O0-g/memory/pointers.ll::isel-ir
@@ -265,6 +267,7 @@ tests/e2e/O0-g/misc/sieve.ll::roundtrip
 tests/e2e/O0-g/misc/sieve.ll::run
 tests/e2e/O0-g/misc/thread_local_atomics.ll::isel-ir
 tests/e2e/O0-g/misc/thread_local_atomics.ll::roundtrip
+tests/e2e/O0-g/misc/thread_local_atomics.ll::run
 tests/e2e/O0-g/misc/vectors.ll::isel-ir
 tests/e2e/O0-g/misc/vectors.ll::roundtrip
 tests/e2e/O0-g/return/ret0.ll::isel-ir
@@ -314,8 +317,10 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::roundt
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
@@ -326,15 +331,19 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/McGill/queens.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/McGill/queens.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::run
@@ -366,6 +375,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::run
@@ -385,6 +395,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::ro
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::run
@@ -415,6 +426,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::run
@@ -429,11 +441,13 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::run
@@ -515,8 +529,10 @@ tests/e2e/O0-g/test-suite/SingleSource/Regression/C/float16-smoke.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/float16-smoke.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/globalrefs.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/globalrefs.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Regression/C/globalrefs.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/matrixTranspose.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/matrixTranspose.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Regression/C/matrixTranspose.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::run
@@ -554,6 +570,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-02-CastTest3.ll::roundt
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-02-CastTest3.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-02-ManyArguments.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-02-ManyArguments.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-02-ManyArguments.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-03-NotTest.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-03-NotTest.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2002-05-03-NotTest.ll::run
@@ -632,6 +649,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.l
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::run
@@ -649,6 +667,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::round
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::run
@@ -686,6 +705,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll::rou
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2010-05-24-BitfieldTest.ll::isel-ir
@@ -713,6 +733,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll::rou
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::run
@@ -721,6 +742,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll::rou
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/FloatPrecision.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/FloatPrecision.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/FloatPrecision.ll::run
@@ -746,8 +768,10 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::roundt
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::run
@@ -765,6 +789,7 @@ tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll::rou
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::run
@@ -891,6 +916,7 @@ tests/e2e/O0/libc/qsort_strings.ll::roundtrip
 tests/e2e/O0/libc/qsort_strings.ll::run
 tests/e2e/O0/memory/globals.ll::isel-ir
 tests/e2e/O0/memory/globals.ll::roundtrip
+tests/e2e/O0/memory/globals.ll::run
 tests/e2e/O0/memory/heap.ll::isel-ir
 tests/e2e/O0/memory/heap.ll::roundtrip
 tests/e2e/O0/memory/heap.ll::run
@@ -899,6 +925,7 @@ tests/e2e/O0/memory/local_array.ll::roundtrip
 tests/e2e/O0/memory/local_array.ll::run
 tests/e2e/O0/memory/matrix.ll::isel-ir
 tests/e2e/O0/memory/matrix.ll::roundtrip
+tests/e2e/O0/memory/matrix.ll::run
 tests/e2e/O0/memory/memops_sizes.ll::isel-ir
 tests/e2e/O0/memory/memops_sizes.ll::roundtrip
 tests/e2e/O0/memory/pointers.ll::isel-ir
@@ -932,6 +959,7 @@ tests/e2e/O0/misc/sieve.ll::roundtrip
 tests/e2e/O0/misc/sieve.ll::run
 tests/e2e/O0/misc/thread_local_atomics.ll::isel-ir
 tests/e2e/O0/misc/thread_local_atomics.ll::roundtrip
+tests/e2e/O0/misc/thread_local_atomics.ll::run
 tests/e2e/O0/misc/vectors.ll::isel-ir
 tests/e2e/O0/misc/vectors.ll::roundtrip
 tests/e2e/O0/return/ret0.ll::isel-ir
@@ -978,10 +1006,13 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/CoyoteBench/almabench.ll::roundt
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/CoyoteBench/almabench.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
@@ -992,15 +1023,19 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/McGill/queens.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/McGill/queens.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::run
@@ -1032,6 +1067,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::run
@@ -1051,6 +1087,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::roun
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::run
@@ -1081,6 +1118,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::run
@@ -1095,11 +1133,13 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::run
@@ -1181,8 +1221,10 @@ tests/e2e/O0/test-suite/SingleSource/Regression/C/float16-smoke.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Regression/C/float16-smoke.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/globalrefs.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/globalrefs.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Regression/C/globalrefs.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/matrixTranspose.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/matrixTranspose.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Regression/C/matrixTranspose.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::run
@@ -1220,6 +1262,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-02-CastTest3.ll::roundtri
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-02-CastTest3.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-02-ManyArguments.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-02-ManyArguments.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-02-ManyArguments.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-03-NotTest.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-03-NotTest.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2002-05-03-NotTest.ll::run
@@ -1298,6 +1341,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.ll:
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::run
@@ -1315,6 +1359,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::roundtr
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::run
@@ -1352,6 +1397,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll::round
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2010-05-24-BitfieldTest.ll::isel-ir
@@ -1379,6 +1425,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll::round
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::run
@@ -1387,6 +1434,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll::round
 tests/e2e/O0/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/AtomicOps.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/AtomicOps.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/AtomicOps.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/FloatPrecision.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/FloatPrecision.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/FloatPrecision.ll::run
@@ -1412,8 +1460,10 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::roundtri
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::run
@@ -1431,6 +1481,7 @@ tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll::round
 tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::run
 tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::run
@@ -1558,6 +1609,7 @@ tests/e2e/O2/libc/qsort_strings.ll::roundtrip
 tests/e2e/O2/libc/qsort_strings.ll::run
 tests/e2e/O2/memory/globals.ll::isel-ir
 tests/e2e/O2/memory/globals.ll::roundtrip
+tests/e2e/O2/memory/globals.ll::run
 tests/e2e/O2/memory/heap.ll::isel-ir
 tests/e2e/O2/memory/heap.ll::roundtrip
 tests/e2e/O2/memory/heap.ll::run
@@ -1588,6 +1640,7 @@ tests/e2e/O2/misc/crc32.ll::isel-ir
 tests/e2e/O2/misc/crc32.ll::roundtrip
 tests/e2e/O2/misc/hash_table.ll::isel-ir
 tests/e2e/O2/misc/hash_table.ll::roundtrip
+tests/e2e/O2/misc/hash_table.ll::run
 tests/e2e/O2/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/O2/misc/setjmp_longjmp.ll::roundtrip
 tests/e2e/O2/misc/setjmp_longjmp.ll::run
@@ -1596,6 +1649,7 @@ tests/e2e/O2/misc/sieve.ll::roundtrip
 tests/e2e/O2/misc/sieve.ll::run
 tests/e2e/O2/misc/thread_local_atomics.ll::isel-ir
 tests/e2e/O2/misc/thread_local_atomics.ll::roundtrip
+tests/e2e/O2/misc/thread_local_atomics.ll::run
 tests/e2e/O2/misc/vectors.ll::isel-ir
 tests/e2e/O2/misc/vectors.ll::roundtrip
 tests/e2e/O2/misc/vectors.ll::run
@@ -1613,6 +1667,7 @@ tests/e2e/O2/return/ret_param_use.ll::roundtrip
 tests/e2e/O2/return/ret_param_use.ll::run
 tests/e2e/O2/structs/array_of_structs.ll::isel-ir
 tests/e2e/O2/structs/array_of_structs.ll::roundtrip
+tests/e2e/O2/structs/array_of_structs.ll::run
 tests/e2e/O2/structs/bitfields_unions.ll::isel-ir
 tests/e2e/O2/structs/bitfields_unions.ll::roundtrip
 tests/e2e/O2/structs/bitfields_unions.ll::run
@@ -1642,6 +1697,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
@@ -1686,6 +1742,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::isel-ir
@@ -1726,13 +1783,16 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/random.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/random.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Oscar.ll::isel-ir
@@ -1746,10 +1806,13 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::run
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::run
@@ -1823,6 +1886,7 @@ tests/e2e/O2/test-suite/SingleSource/Regression/C/float16-smoke.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Regression/C/float16-smoke.ll::run
 tests/e2e/O2/test-suite/SingleSource/Regression/C/globalrefs.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Regression/C/globalrefs.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Regression/C/globalrefs.ll::run
 tests/e2e/O2/test-suite/SingleSource/Regression/C/matrixTranspose.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Regression/C/matrixTranspose.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Regression/C/pointer_arithmetic.ll::isel-ir
@@ -1937,6 +2001,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.ll:
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::run
@@ -1954,6 +2019,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::roundtr
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::run
@@ -1989,6 +2055,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll::round
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2010-05-24-BitfieldTest.ll::isel-ir
@@ -2016,6 +2083,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll::round
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::run
@@ -2024,6 +2092,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll::round
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/AtomicOps.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/AtomicOps.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/AtomicOps.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/FloatPrecision.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/FloatPrecision.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/FloatPrecision.ll::run
@@ -2049,8 +2118,10 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::roundtri
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::run
@@ -2068,6 +2139,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll::round
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::run
@@ -2081,6 +2153,7 @@ tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/vla.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/vla.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/UnitTests/vla.ll::run
 tests/e2e/pipeline-g/arith/add_sub.ll::isel-ir
 tests/e2e/pipeline-g/arith/add_sub.ll::opt
 tests/e2e/pipeline-g/arith/add_sub.ll::roundtrip
@@ -2233,6 +2306,7 @@ tests/e2e/pipeline-g/libc/qsort_strings.ll::run
 tests/e2e/pipeline-g/memory/globals.ll::isel-ir
 tests/e2e/pipeline-g/memory/globals.ll::opt
 tests/e2e/pipeline-g/memory/globals.ll::roundtrip
+tests/e2e/pipeline-g/memory/globals.ll::run
 tests/e2e/pipeline-g/memory/heap.ll::isel-ir
 tests/e2e/pipeline-g/memory/heap.ll::opt
 tests/e2e/pipeline-g/memory/heap.ll::roundtrip
@@ -2275,6 +2349,7 @@ tests/e2e/pipeline-g/misc/crc32.ll::roundtrip
 tests/e2e/pipeline-g/misc/hash_table.ll::isel-ir
 tests/e2e/pipeline-g/misc/hash_table.ll::opt
 tests/e2e/pipeline-g/misc/hash_table.ll::roundtrip
+tests/e2e/pipeline-g/misc/hash_table.ll::run
 tests/e2e/pipeline-g/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/pipeline-g/misc/setjmp_longjmp.ll::opt
 tests/e2e/pipeline-g/misc/setjmp_longjmp.ll::roundtrip
@@ -2286,6 +2361,7 @@ tests/e2e/pipeline-g/misc/sieve.ll::run
 tests/e2e/pipeline-g/misc/thread_local_atomics.ll::isel-ir
 tests/e2e/pipeline-g/misc/thread_local_atomics.ll::opt
 tests/e2e/pipeline-g/misc/thread_local_atomics.ll::roundtrip
+tests/e2e/pipeline-g/misc/thread_local_atomics.ll::run
 tests/e2e/pipeline-g/misc/vectors.ll::isel-ir
 tests/e2e/pipeline-g/misc/vectors.ll::opt
 tests/e2e/pipeline-g/misc/vectors.ll::roundtrip
@@ -2309,6 +2385,7 @@ tests/e2e/pipeline-g/return/ret_param_use.ll::run
 tests/e2e/pipeline-g/structs/array_of_structs.ll::isel-ir
 tests/e2e/pipeline-g/structs/array_of_structs.ll::opt
 tests/e2e/pipeline-g/structs/array_of_structs.ll::roundtrip
+tests/e2e/pipeline-g/structs/array_of_structs.ll::run
 tests/e2e/pipeline-g/structs/bitfields_unions.ll::isel-ir
 tests/e2e/pipeline-g/structs/bitfields_unions.ll::opt
 tests/e2e/pipeline-g/structs/bitfields_unions.ll::roundtrip
@@ -2350,6 +2427,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
@@ -2414,6 +2492,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtrip
@@ -2470,6 +2549,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/random.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
@@ -2477,9 +2557,11 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::roundtrip
@@ -2499,12 +2581,15 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::roundtrip
@@ -2604,6 +2689,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/float16-smoke.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/globalrefs.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/globalrefs.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/globalrefs.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/globalrefs.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/matrixTranspose.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/matrixTranspose.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/matrixTranspose.ll::roundtrip
@@ -2759,6 +2845,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfield
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::roundtrip
@@ -2782,6 +2869,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll:
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::roundtrip
@@ -2830,6 +2918,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.l
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::roundtrip
@@ -2867,6 +2956,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.l
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::roundtrip
@@ -2878,6 +2968,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.l
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/AtomicOps.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/FloatPrecision.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/FloatPrecision.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/FloatPrecision.ll::roundtrip
@@ -2912,9 +3003,11 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::roundtrip
@@ -2938,6 +3031,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.l
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::roundtrip
@@ -2956,6 +3050,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/vla.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/vla.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/vla.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/vla.ll::run
 tests/e2e/pipeline/arith/add_sub.ll::isel-ir
 tests/e2e/pipeline/arith/add_sub.ll::opt
 tests/e2e/pipeline/arith/add_sub.ll::roundtrip
@@ -3108,6 +3203,7 @@ tests/e2e/pipeline/libc/qsort_strings.ll::run
 tests/e2e/pipeline/memory/globals.ll::isel-ir
 tests/e2e/pipeline/memory/globals.ll::opt
 tests/e2e/pipeline/memory/globals.ll::roundtrip
+tests/e2e/pipeline/memory/globals.ll::run
 tests/e2e/pipeline/memory/heap.ll::isel-ir
 tests/e2e/pipeline/memory/heap.ll::opt
 tests/e2e/pipeline/memory/heap.ll::roundtrip
@@ -3150,6 +3246,7 @@ tests/e2e/pipeline/misc/crc32.ll::roundtrip
 tests/e2e/pipeline/misc/hash_table.ll::isel-ir
 tests/e2e/pipeline/misc/hash_table.ll::opt
 tests/e2e/pipeline/misc/hash_table.ll::roundtrip
+tests/e2e/pipeline/misc/hash_table.ll::run
 tests/e2e/pipeline/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/pipeline/misc/setjmp_longjmp.ll::opt
 tests/e2e/pipeline/misc/setjmp_longjmp.ll::roundtrip
@@ -3161,6 +3258,7 @@ tests/e2e/pipeline/misc/sieve.ll::run
 tests/e2e/pipeline/misc/thread_local_atomics.ll::isel-ir
 tests/e2e/pipeline/misc/thread_local_atomics.ll::opt
 tests/e2e/pipeline/misc/thread_local_atomics.ll::roundtrip
+tests/e2e/pipeline/misc/thread_local_atomics.ll::run
 tests/e2e/pipeline/misc/vectors.ll::isel-ir
 tests/e2e/pipeline/misc/vectors.ll::opt
 tests/e2e/pipeline/misc/vectors.ll::roundtrip
@@ -3184,6 +3282,7 @@ tests/e2e/pipeline/return/ret_param_use.ll::run
 tests/e2e/pipeline/structs/array_of_structs.ll::isel-ir
 tests/e2e/pipeline/structs/array_of_structs.ll::opt
 tests/e2e/pipeline/structs/array_of_structs.ll::roundtrip
+tests/e2e/pipeline/structs/array_of_structs.ll::run
 tests/e2e/pipeline/structs/bitfields_unions.ll::isel-ir
 tests/e2e/pipeline/structs/bitfields_unions.ll::opt
 tests/e2e/pipeline/structs/bitfields_unions.ll::roundtrip
@@ -3225,6 +3324,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::ro
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
@@ -3289,6 +3389,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/mandel-2.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtrip
@@ -3345,6 +3446,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/random.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/sieve.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::roundtrip
@@ -3352,9 +3454,11 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/strcat.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Bubblesort.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/FloatMM.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::roundtrip
@@ -3374,12 +3478,15 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Quicksort.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/RealMM.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Towers.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2003-05-14-initialize-string.ll::roundtrip
@@ -3479,6 +3586,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Regression/C/float16-smoke.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/globalrefs.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/globalrefs.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/globalrefs.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Regression/C/globalrefs.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/matrixTranspose.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/matrixTranspose.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/matrixTranspose.ll::roundtrip
@@ -3634,6 +3742,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldIn
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::roundtrip
@@ -3657,6 +3766,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-11-29-LongSwitch.ll::r
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-23-UnionInit.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2006-01-29-SimpleIndirectCall.ll::roundtrip
@@ -3705,6 +3815,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2008-07-13-InlineSetjmp.ll:
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-04-16-BitfieldInitialization.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2009-12-07-StructReturn.ll::roundtrip
@@ -3742,6 +3853,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-007.ll:
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-008.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-009.ll::roundtrip
@@ -3753,6 +3865,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2020-01-06-coverage-010.ll:
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/AtomicOps.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/AtomicOps.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/AtomicOps.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/AtomicOps.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/FloatPrecision.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/FloatPrecision.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/FloatPrecision.ll::roundtrip
@@ -3787,9 +3900,11 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-1.ll::ru
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init-1.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield-init.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/ms_struct-bitfield.ll::roundtrip
@@ -3813,6 +3928,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-CGExprConstant.ll:
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Expr-1.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-ExprConstant-1.ll::roundtrip
@@ -3831,6 +3947,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::run
 tests/function/O0-g/abi/callbacks.ll::isel-ir
 tests/function/O0-g/abi/callbacks.ll::roundtrip
 tests/function/O0-g/abi/callbacks.ll::run
@@ -25081,6 +25198,7 @@ tests/lto/split/hash_table/table.ll::opt
 tests/lto/split/hash_table/table.ll::roundtrip
 tests/lto/split/hash_table::link
 tests/lto/split/hash_table::opt
+tests/lto/split/hash_table::run
 tests/lto/split/qsort_strings/cmp.ll::opt
 tests/lto/split/qsort_strings/cmp.ll::roundtrip
 tests/lto/split/qsort_strings/main.ll::opt
