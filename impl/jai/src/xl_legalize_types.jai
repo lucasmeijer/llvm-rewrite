@@ -390,8 +390,20 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             xl_fatal("unsupported: truncate to an expanded type");
         case ISD.LOAD;
             // ExpandIntRes_LOAD (non-extending, unindexed)
-            if sd_load_ext_type(dag, n) != ISD.NON_EXTLOAD xl_fatal("unsupported: expanding an extending load");
             chain := sd_op(dag, n, 0); ptr := sd_op(dag, n, 1);
+            ext := sd_load_ext_type(dag, n);
+            if ext != ISD.NON_EXTLOAD {
+                // the memory type fits in the low half: extload the low half, then the high half from it
+                mem_vt := dag.n_mem_vt[n];
+                if mvt_size_in_bits(mem_vt) > nbits xl_fatal("unsupported: expanding an extending load wider than the half type");
+                lo = sd_get_ext_load(dag, ext, nvt, chain, ptr, mem_vt, dag.n_mmo[n]);
+                if ext == ISD.SEXTLOAD hi = sd_get_node(dag, ISD.SRA, nvt, lo, sd_get_constant(dag, nbits - 1, xl_shift_amount_ty(nvt)));
+                else if ext == ISD.ZEXTLOAD hi = sd_get_constant(dag, 0, nvt);
+                else hi = sd_get_undef(dag, nvt);
+                xl_replace_value(tl, .{n, 1}, .{lo.node, 1});
+                xl_set_expanded(tl, .{n, r}, lo, hi);
+                return;
+            }
             m := dag.mmos[dag.n_mmo[n]];
             mlo := m; mlo.size = nbits / 8;
             lo = sd_get_load(dag, nvt, chain, ptr, sd_new_mmo(dag, mlo));

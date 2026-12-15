@@ -176,6 +176,8 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.MULHU; return xl_visit_mulh(c, n);
         case ISD.SMUL_LOHI; #through;
         case ISD.UMUL_LOHI; return xl_visit_mul_lohi(c, n);
+        case ISD.SIGN_EXTEND; #through;
+        case ISD.ZERO_EXTEND; return xl_visit_ext(c, n);
     }
     return SD_NULL;
 }
