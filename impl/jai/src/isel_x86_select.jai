@@ -312,9 +312,12 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
         vt := isel_node_vt(dag, n, 0);
         if mvt_is_vector(vt) {
             if o == ISD.FP_ROUND || o == ISD.FP_TO_SINT || o == ISD.FP_TO_UINT || o == ISD.SHL || o == ISD.SRA ||
-               o == ISD.SRL || o == ISD.ANY_EXTEND || o == ISD.VSELECT || o == ISD.LOAD || o == X86ISD.VBROADCAST ||
+               o == ISD.SRL || o == ISD.ANY_EXTEND || o == ISD.VSELECT || o == X86ISD.VBROADCAST ||
                o == X86ISD.VBROADCAST_LOAD
-                isel_fatal("unsupported: vector PreprocessISelDAG rewrites");
+                isel_fatal(tprint("unsupported: vector PreprocessISelDAG rewrites (%)", isd_node_name(o)));
+            // LOAD: a 128/256-bit load sharing its address with a wider load becomes an EXTRACT_SUBVECTOR of it;
+            // wider loads only exist with AVX, so 128-bit loads are left alone here.
+            if o == ISD.LOAD && mvt_size_in_bits(vt) > 128 isel_fatal("unsupported: vector PreprocessISelDAG rewrites (wide loads)");
         }
         if o == X86ISD.FAND || o == X86ISD.FOR || o == X86ISD.FXOR || o == X86ISD.FANDN {
             // Without SSE2 these are integer ops on XMM registers (only reached on SSE1 targets).

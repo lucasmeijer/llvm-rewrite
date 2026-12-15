@@ -462,6 +462,20 @@ sd_get_constant_fp :: (dag: *Sel_Dag, cv: Value_Id, vt: MVT, is_target := false)
 }
 sd_const_fp_value :: inline (dag: *Sel_Dag, n: u32) -> Value_Id { return cast(Value_Id) dag.n_aux[n]; }
 
+// getConstantPool / getTargetConstantPool (ConstantPoolSDNode: the IR constant, offset, alignment, target flags).
+// align_log2 = NONE_U8: the data layout's preferred alignment of the constant's type (the Align default).
+// Payload: n_aux = Value_Id; n_aux2 = offset (low 56 bits, signed) | align_log2 << 56; n_sub = target flags.
+sd_get_constant_pool :: (dag: *Sel_Dag, c: Value_Id, vt: MVT, align_log2: u8 = 0xFF, offset: s64 = 0, is_target := false, tflags: u8 = 0) -> SDValue {
+    a := align_log2;
+    if a == 0xFF { p := dl_pref_align(vtype(c)); a = 0; while (cast(u64) 1 << a) < p a += 1; }
+    opc: u32 = ISD.ConstantPool; if is_target opc = ISD.TargetConstantPool;
+    aux2 := ((cast,no_check(u64) offset) & 0x00FF_FFFF_FFFF_FFFF) | ((cast(u64) a) << 56);
+    return .{ sd_get_leaf(dag, opc, vt, cast(u64) c, aux2, tflags), 0 };
+}
+sd_cp_value :: inline (dag: *Sel_Dag, n: u32) -> Value_Id { return cast(Value_Id) dag.n_aux[n]; }
+sd_cp_offset :: (dag: *Sel_Dag, n: u32) -> s64 { return (cast,no_check(s64) (dag.n_aux2[n] << 8)) >> 8; }
+sd_cp_align_log2 :: (dag: *Sel_Dag, n: u32) -> u8 { return cast(u8) (dag.n_aux2[n] >> 56); }
+
 sd_get_register :: (dag: *Sel_Dag, reg: u32, vt: MVT) -> SDValue {
     return .{ sd_get_leaf(dag, ISD.Register, vt, reg), 0 };
 }

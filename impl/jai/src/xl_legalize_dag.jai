@@ -27,7 +27,8 @@ xl_legalize_dag :: (dag: *Sel_Dag, st: *X86_Lowering) {
     while true {
         lz.changed = false;
         sd_assign_topological_order(dag);
-        for n: sd_all_nodes(dag) {
+        // SelectionDAG::Legalize walks AllNodes backwards (users before their operands)
+        for < n: sd_all_nodes(dag) {
             if table_contains(*lz.legalized, n) continue;
             if sd_use_empty(dag, n) && n != dag.root.node continue;   // dead: removed below
             table_set(*lz.legalized, n, true);
@@ -128,6 +129,10 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
             case LA_LIBCALL;
                 xl_fatal(tprint("unsupported: libcall for % (%)", isd_node_name(opc), mvt_name(vt0)));
             case LA_PROMOTE;
+                if opc == ISD.SINT_TO_FP || opc == ISD.UINT_TO_FP || opc == ISD.FP_TO_SINT || opc == ISD.FP_TO_UINT {
+                    xl_ld_replace(lz, .{n, 0}, xl_promote_fp_int_conversion(dag, st, n));
+                    return;
+                }
                 xl_fatal(tprint("unsupported: promoting % (%)", isd_node_name(opc), mvt_name(vt0)));
         }
         return;
@@ -198,6 +203,8 @@ xl_legalize_store_ops :: (lz: *Xl_Dag_Legalizer, n: u32) {
     chain := sd_op(dag, n, 0); val := sd_op(dag, n, 1); ptr := sd_op(dag, n, 2);
     vt := sd_vt(dag, val);
     if !sd_is_trunc_store(dag, n) {
+        opt := xl_optimize_float_store(dag, st, n);
+        if !sd_is_null(opt) { xl_ld_replace(lz, .{n, 0}, opt); return; }
         a := xl_operation_action(st, ISD.STORE, vt);
         if a == LA_LEGAL return;
         if a == LA_CUSTOM {
@@ -274,6 +281,12 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
         case ISD.MERGE_VALUES;
             for i: 0..cast(s64) sd_nvals(dag, n) - 1 xl_ld_replace(lz, .{n, cast(u32) i}, sd_op(dag, n, cast(u32) i));
             return true;
+        case ISD.UINT_TO_FP;
+            res = xl_expand_legal_uint_to_fp(dag, st, n);
+        case ISD.ConstantFP;
+            // If this is a legal constant, turn it into a TargetConstantFP node (isel does that).
+            if xl_is_fp_imm_legal(sd_const_fp_value(dag, n), vt) return true;
+            res = xl_expand_constant_fp(dag, st, n);
         case ISD.UNDEF;
             return false;
         case;

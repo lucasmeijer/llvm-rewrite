@@ -479,8 +479,7 @@ ra_finalize_isel_run :: () {
 // Hook for X86TargetLowering::EmitInstrWithCustomInserter (jai_cg_lower): replace the body with the call once
 // xl_* has it. Returns the block in which expansion continues.
 ra_emit_instr_with_custom_inserter :: (i: Mi, b: Mbb) -> Mbb {
-    ra_fatal(tprint("unsupported: custom inserter for % (X86TargetLowering::EmitInstrWithCustomInserter)", x86_opcode_name(ra_mi_opcode(i))));
-    return b;
+    return xl_emit_instr_with_custom_inserter(i, b);   // xl_custom_inserter.jai
 }
 
 // ---------------------------------------------------------------- the -O0 machine pipeline after isel

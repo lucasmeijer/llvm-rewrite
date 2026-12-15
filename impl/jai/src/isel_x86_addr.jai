@@ -98,11 +98,10 @@ x86_match_wrapper :: (st: *Isel_State, n: SDValue, am: *X86_Addr_Mode) -> bool {
         am.symbol_flags = sd_target_flags(dag, n0);
         offset = sd_global_offset(dag, n0);
     } else if o == ISD.TargetConstantPool || o == ISD.ConstantPool {
-        am.cp = cast(Value_Id) dag.n_aux[n0];
-        am.cp_align = 0;   // FIXME: constant pool alignment (getTargetConstantPool not available yet)
+        am.cp = sd_cp_value(dag, n0);
+        am.cp_align = sd_cp_align_log2(dag, n0);   // log2
         am.symbol_flags = sd_target_flags(dag, n0);
-        offset = cast,no_check(s64) dag.n_aux2[n0];
-        isel_fatal("unsupported: constant pool addresses in instruction selection");
+        offset = sd_cp_offset(dag, n0);
     } else if o == ISD.TargetExternalSymbol || o == ISD.ExternalSymbol {
         am.es = sd_symbol(dag, n0);
         am.has_es = true;
@@ -407,7 +406,7 @@ x86_get_address_operands :: (st: *Isel_State, am: *X86_Addr_Mode, at_node: u32, 
     // These are 32-bit even in 64-bit mode since RIP-relative offset is 32-bit.
     disp: SDValue;
     if am.gv != NONE disp = sd_get_global_address(dag, am.gv, .i32, am.disp, is_target = true, tflags = am.symbol_flags);
-    else if am.cp != NONE isel_fatal("unsupported: constant pool displacement");
+    else if am.cp != NONE disp = sd_get_constant_pool(dag, am.cp, .i32, cast(u8) am.cp_align, am.disp, is_target = true, tflags = am.symbol_flags);
     else if am.has_es { assert(am.disp == 0, "Non-zero displacement is ignored with ES."); disp = sd_get_target_external_symbol(dag, am.es, .i32, am.symbol_flags); }
     else if am.has_mc_sym isel_fatal("unsupported: MCSymbol displacement");
     else if am.jt != -1 isel_fatal("unsupported: jump table displacement");

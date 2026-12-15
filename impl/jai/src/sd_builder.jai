@@ -799,6 +799,11 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .FMUL; sdb_visit_binary(b, i, ISD.FMUL);
         case .FDIV; sdb_visit_binary(b, i, ISD.FDIV);
         case .FREM; sdb_visit_binary(b, i, ISD.FREM);
+        case .FNEG;   // visitFNeg
+            o1 := sdb_get_value(b, op(i, 0));
+            sdb_cur_loc(b);
+            tmp: [1] SDValue; tmp[0] = o1;
+            sdb_set_value(b, i, sd_get_node_flags(*b.dag, ISD.FNEG, sd_vt(*b.dag, o1), tmp, sdb_ir_flags(i)));
         case .SHL; sdb_visit_shift(b, i, ISD.SHL);
         case .LSHR; sdb_visit_shift(b, i, ISD.SRL);
         case .ASHR; sdb_visit_shift(b, i, ISD.SRA);

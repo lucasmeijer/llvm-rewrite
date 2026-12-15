@@ -369,8 +369,8 @@ isel_add_operand :: (e: *Isel_Emitter, mi_: Mi, op: SDValue, ii_op_num: s64, ii:
       case ISD.JumpTable; #through; case ISD.TargetJumpTable;
         mi_add_jti(mi_, cast(s32) dag.n_aux[on], sd_target_flags(dag, on));
       case ISD.ConstantPool; #through; case ISD.TargetConstantPool;
-        idx := mf_constant_pool_index(cast(Value_Id) dag.n_aux[on], isel_fatal_u8("unsupported: constant pool operands in InstrEmitter"));
-        mi_add_cpi(mi_, idx, cast,no_check(s64) dag.n_aux2[on], sd_target_flags(dag, on));
+        idx := mf_constant_pool_index(sd_cp_value(dag, on), sd_cp_align_log2(dag, on));
+        mi_add_cpi(mi_, idx, sd_cp_offset(dag, on), sd_target_flags(dag, on));
       case ISD.ExternalSymbol; #through; case ISD.TargetExternalSymbol;
         mi_add_es(mi_, sd_symbol(dag, on), 0, sd_target_flags(dag, on));
       case ISD.MCSymbol;
