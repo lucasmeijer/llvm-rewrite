@@ -38,5 +38,7 @@ xl_expand_node_mem :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
         xl_ld_replace(lz, .{ n, 0 }, sd_get_copy_to_reg(dag, sd_op(dag, n, 0), X86.RSP, sd_op(dag, n, 1)));
         return true;
     }
+    r := xl_expand_node_bits(dag, lz.st, n);   // xl_lower_bits.jai
+    if !sd_is_null(r) { xl_ld_replace(lz, .{ n, 0 }, r); return true; }
     return false;
 }

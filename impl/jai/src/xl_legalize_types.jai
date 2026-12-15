@@ -237,6 +237,17 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             a := xl_get_promoted(tl, sd_op(dag, n, 1));
             b := xl_get_promoted(tl, sd_op(dag, n, 2));
             res = sd_get_node(dag, ISD.SELECT, nvt, sd_op(dag, n, 0), a, b);
+        case ISD.SADDO; #through;
+        case ISD.UADDO; #through;
+        case ISD.SSUBO; #through;
+        case ISD.USUBO; #through;
+        case ISD.SMULO; #through;
+        case ISD.UMULO;
+            // PromoteIntRes_Overflow (ResNo 1): simply change the type of the boolean result
+            if r != 1 xl_fatal(tprint("unsupported: promoting the value result of % (%)", isd_node_name(opc), mvt_name(vt)));
+            nn := sd_get_node_vts(dag, opc, sd_get_vt_list(dag, sd_node_vt(dag, n, 0), nvt), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
+            xl_replace_value(tl, .{n, 0}, .{nn.node, 0});
+            res = .{nn.node, 1};
         case ISD.CopyFromReg;
             xl_fatal("unsupported: CopyFromReg of an illegal type");
         case ISD.FREEZE;

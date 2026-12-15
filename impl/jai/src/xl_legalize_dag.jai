@@ -133,6 +133,8 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
                     xl_ld_replace(lz, .{n, 0}, xl_promote_fp_int_conversion(dag, st, n));
                     return;
                 }
+                pr := xl_promote_node_bits(dag, st, n);   // xl_lower_bits.jai
+                if !sd_is_null(pr) { xl_ld_replace(lz, .{n, 0}, pr); return; }
                 xl_fatal(tprint("unsupported: promoting % (%)", isd_node_name(opc), mvt_name(vt0)));
         }
         return;

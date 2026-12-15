@@ -1238,7 +1238,9 @@ sd_select_node_to :: (dag: *Sel_Dag, n: u32, mopc: u32, vts: u32, ops: [] SDValu
     r := sd_morph_node_to(dag, n, ~mopc, vts, ops);
     dag.n_id[r] = -1;   // Reset the NodeID to -1.
     if r != n {
-        // SelectNodeTo: if an equivalent node existed, MorphNodeTo returned it; the caller replaces N
+        // An equivalent node existed (MorphNodeTo returned it): ReplaceAllUsesWith(N, New); RemoveDeadNode(N)
+        sd_rauw_node(dag, n, r);
+        sd_remove_dead_node(dag, n);
     }
     return r;
 }
