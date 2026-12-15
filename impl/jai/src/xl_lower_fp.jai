@@ -139,7 +139,13 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
         case ISD.FP_EXTEND;
             src := sd_vt(dag, sd_op(dag, n, 0));
             if vt == .f128 return SD_NULL, true;
-            if src == .f16 || mvt_is_vector(src) xl_fatal(tprint("unsupported: FP_EXTEND from %", mvt_name(src)));
+            if mvt_is_vector(src) xl_fatal(tprint("unsupported: FP_EXTEND from %", mvt_name(src)));
+            if src == .f16 {
+                // no F16C/FP16: f16 -> f32 is a libcall (__extendhfsf2); wider results extend through f32
+                if vt == .f80 return SD_NULL, true;
+                if vt != .f32 return sd_get_node(dag, ISD.FP_EXTEND, vt, sd_get_node(dag, ISD.FP_EXTEND, .f32, sd_op(dag, n, 0))), true;
+                return SD_NULL, true;
+            }
             return op, true;
         case ISD.SINT_TO_FP; return xl_lower_sint_to_fp(dag, st, op), true;
         case ISD.UINT_TO_FP; return xl_lower_uint_to_fp(dag, st, op), true;
@@ -149,7 +155,9 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
             // LowerFP_ROUND: only f16/bf16 results and f128 sources need work
             src := sd_vt(dag, sd_op(dag, n, 0));
             if src == .f128 return SD_NULL, true;
-            if vt == .f16 || vt == .bf16 || mvt_is_vector(vt) xl_fatal(tprint("unsupported: FP_ROUND to %", mvt_name(vt)));
+            if vt == .f16 && src == .f80 return SD_NULL, true;
+            if vt == .f16 && (src == .f64 || src == .f32) return SD_NULL, true;   // libcall (__trunc[sd]fhf2) without FP16/F16C
+            if vt == .bf16 || mvt_is_vector(vt) xl_fatal(tprint("unsupported: FP_ROUND to %", mvt_name(vt)));
             return op, true;
         case ISD.FCOPYSIGN; return xl_lower_fcopysign(dag, st, op), true;
         case ISD.FABS; #through;
@@ -158,7 +166,7 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
         case ISD.EXTRACT_VECTOR_ELT;
             // LowerEXTRACT_VECTOR_ELT: element 0 of v4f32 / v2f64 is legal as it is (the FP subset)
             idx := sd_op(dag, n, 1);
-            if (vt == .f32 || vt == .f64) && sd_vopc(dag, idx) == ISD.Constant && sd_const_zext(dag, idx.node) == 0 return op, true;
+            if (vt == .f32 || vt == .f64 || vt == .f16) && sd_vopc(dag, idx) == ISD.Constant && sd_const_zext(dag, idx.node) == 0 return op, true;
     }
     return SD_NULL, false;
 }
@@ -198,8 +206,8 @@ xl_lower_fabs_or_fneg :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
     is_fabs := sd_opc(dag, n) == ISD.FABS;
     if is_fabs for u: sd_users(dag, n) if sd_opc(dag, u) == ISD.FNEG return op;
     vt := sd_node_vt(dag, n, 0);
-    if vt != .f32 && vt != .f64 xl_fatal(tprint("unsupported: FABS/FNEG of %", mvt_name(vt)));
-    logic_vt := ifx vt == .f64 then MVT.v2f64 else MVT.v4f32;
+    if vt != .f32 && vt != .f64 && vt != .f16 xl_fatal(tprint("unsupported: FABS/FNEG of %", mvt_name(vt)));
+    logic_vt := ifx vt == .f64 then MVT.v2f64 else ifx vt == .f32 then MVT.v4f32 else MVT.v8f16;
     elt_bits := mvt_size_in_bits(vt);
     sign: u64 = (cast(u64) 1) << (elt_bits - 1);
     mask_elt: u64 = ifx is_fabs then sign - 1 else sign;
@@ -226,7 +234,7 @@ xl_lower_sint_to_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValu
     src_vt := sd_vt(dag, src);
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) || mvt_is_vector(src_vt) xl_fatal("unsupported: vector SINT_TO_FP");
-    if vt == .f16 || vt == .bf16 xl_fatal("unsupported: SINT_TO_FP to half types");
+    if vt == .f16 || vt == .bf16 return xl_promote_xint_to_fp(dag, op);
     use_sse := xl_is_scalar_fp_in_sse_reg(st, vt);
     if src_vt == .i32 && use_sse return op;
     if src_vt == .i64 && use_sse return op;
@@ -276,7 +284,7 @@ xl_lower_uint_to_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValu
     src_vt := sd_vt(dag, src);
     dst_vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(dst_vt) || mvt_is_vector(src_vt) xl_fatal("unsupported: vector UINT_TO_FP");
-    if dst_vt == .f16 || dst_vt == .bf16 xl_fatal("unsupported: UINT_TO_FP to half types");
+    if dst_vt == .f16 || dst_vt == .bf16 return xl_promote_xint_to_fp(dag, op);
     if dst_vt == .f128 return SD_NULL;
     // Promote i32 to i64 and use a signed conversion on 64-bit targets.
     if src_vt == .i32
@@ -353,7 +361,8 @@ xl_lower_fp_to_int :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     src := sd_op(dag, n, 0);
     src_vt := sd_vt(dag, src);
     if mvt_is_vector(vt) xl_fatal("unsupported: vector FP_TO_INT");
-    if src_vt == .f16 || src_vt == .bf16 xl_fatal("unsupported: FP_TO_INT from half types");
+    if src_vt == .f16 || src_vt == .bf16   // isBF16orSoftF16: convert from f32
+        return sd_get_node(dag, sd_opc(dag, n), vt, sd_get_node(dag, ISD.FP_EXTEND, .f32, src));
     use_sse := xl_is_scalar_fp_in_sse_reg(st, src_vt);
     if !is_signed && use_sse {
         if vt == .i64 {
@@ -552,6 +561,20 @@ xl_convert_fp_node_to_libcall :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> S
         case ISD.FRINT; base = "rint"; case ISD.FNEARBYINT; base = "nearbyint"; case ISD.FROUND; base = "round";
         case ISD.FROUNDEVEN; base = "roundeven"; case ISD.FMA; base = "fma"; case ISD.FSQRT; base = "sqrt";
         case ISD.FMINNUM; base = "fmin"; case ISD.FMAXNUM; base = "fmax"; case ISD.FCBRT; base = "cbrt";
+        case ISD.FP_EXTEND; #through;
+        case ISD.FP_ROUND;
+            // RTLIB::getFPEXT / getFPROUND: the half conversions
+            src := sd_vt(dag, sd_op(dag, n, 0));
+            names :: struct { s: MVT; d: MVT; name: string; }
+            TABLE :: names.[
+                .{.f16, .f32, "__extendhfsf2"}, .{.f16, .f64, "__extendhfdf2"}, .{.f16, .f80, "__extendhfxf2"},
+                .{.f32, .f16, "__truncsfhf2"}, .{.f64, .f16, "__truncdfhf2"}, .{.f80, .f16, "__truncxfhf2"}];
+            for TABLE if it.s == src && it.d == vt {
+                ops: [1] SDValue; ops[0] = sd_op(dag, n, 0);
+                res, chain := xl_make_lib_call(dag, it.name, vt, ops, false);
+                return res;
+            }
+            return SD_NULL;
         case; return SD_NULL;
     }
     if mvt_is_vector(vt) xl_fatal(tprint("unsupported: vector % libcall", isd_node_name(opc)));
@@ -819,4 +842,58 @@ xl_expand_fcopysign :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     neg := sd_get_node(dag, ISD.FNEG, float_vt, abs);
     cond := sd_get_setcc(dag, xl_setcc_result_type(st, ivt), sign_bit, sd_get_constant(dag, 0, ivt), ISD.SETNE);
     return sd_get_node(dag, ISD.SELECT, float_vt, cond, neg, abs);
+}
+
+// SelectionDAGLegalize::PromoteNode, the FP cases (f16 ops done in f32). SD_NULL: not an FP opcode handled here.
+xl_promote_fp_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    opc := sd_opc(dag, n);
+    ovt := sd_node_vt(dag, n, 0);
+    if opc == ISD.SETCC ovt = sd_vt(dag, sd_op(dag, n, 0));
+    if !mvt_is_floating_point(ovt) return SD_NULL;
+    nvt := xl_type_to_promote_to(st, opc, ovt);
+    round :: (dag: *Sel_Dag, ovt: MVT, v: SDValue, is_trunc := false) -> SDValue {
+        return sd_get_node(dag, ISD.FP_ROUND, ovt, v, sd_get_int_ptr_constant(dag, ifx is_trunc then cast(u64) 1 else 0, true));
+    }
+    ext :: (dag: *Sel_Dag, nvt: MVT, v: SDValue) -> SDValue { return sd_get_node(dag, ISD.FP_EXTEND, nvt, v); }
+    if opc == {
+        case ISD.FADD; #through; case ISD.FSUB; #through; case ISD.FMUL; #through; case ISD.FDIV; #through;
+        case ISD.FREM; #through; case ISD.FMINNUM; #through; case ISD.FMAXNUM; #through; case ISD.FMINIMUM; #through;
+        case ISD.FMAXIMUM; #through; case ISD.FMINIMUMNUM; #through; case ISD.FMAXIMUMNUM; #through;
+        case ISD.FPOW; #through; case ISD.FATAN2;
+            t1 := ext(dag, nvt, sd_op(dag, n, 0));
+            t2 := ext(dag, nvt, sd_op(dag, n, 1));
+            return round(dag, ovt, sd_get_node(dag, opc, nvt, t1, t2));
+        case ISD.FMA;
+            t1 := ext(dag, nvt, sd_op(dag, n, 0));
+            t2 := ext(dag, nvt, sd_op(dag, n, 1));
+            t3 := ext(dag, nvt, sd_op(dag, n, 2));
+            return round(dag, ovt, sd_get_node(dag, opc, nvt, t1, t2, t3));
+        case ISD.FCOPYSIGN; #through; case ISD.FLDEXP; #through; case ISD.FPOWI;
+            t1 := ext(dag, nvt, sd_op(dag, n, 0));
+            t3 := sd_get_node(dag, opc, nvt, t1, sd_op(dag, n, 1));
+            return round(dag, ovt, t3, opc == ISD.FCOPYSIGN);
+        case ISD.FFLOOR; #through; case ISD.FCEIL; #through; case ISD.FRINT; #through; case ISD.FNEARBYINT; #through;
+        case ISD.FROUND; #through; case ISD.FROUNDEVEN; #through; case ISD.FTRUNC; #through; case ISD.FNEG; #through;
+        case ISD.FSQRT; #through; case ISD.FSIN; #through; case ISD.FCOS; #through; case ISD.FTAN; #through;
+        case ISD.FASIN; #through; case ISD.FACOS; #through; case ISD.FATAN; #through; case ISD.FSINH; #through;
+        case ISD.FCOSH; #through; case ISD.FTANH; #through; case ISD.FLOG; #through; case ISD.FLOG2; #through;
+        case ISD.FLOG10; #through; case ISD.FABS; #through; case ISD.FEXP; #through; case ISD.FEXP2; #through;
+        case ISD.FEXP10; #through; case ISD.FCANONICALIZE;
+            t1 := ext(dag, nvt, sd_op(dag, n, 0));
+            return round(dag, ovt, sd_get_node(dag, opc, nvt, t1));
+        case ISD.SETCC;
+            t1 := ext(dag, nvt, sd_op(dag, n, 0));
+            t2 := ext(dag, nvt, sd_op(dag, n, 1));
+            ops: [3] SDValue; ops[0] = t1; ops[1] = t2; ops[2] = sd_op(dag, n, 2);
+            return sd_get_node_flags(dag, ISD.SETCC, sd_node_vt(dag, n, 0), ops, dag.n_flags[n]);
+    }
+    return SD_NULL;
+}
+
+// promoteXINT_TO_FP (soft f16/bf16 results): convert to f32, then round
+xl_promote_xint_to_fp :: (dag: *Sel_Dag, op: SDValue) -> SDValue {
+    n := op.node;
+    vt := sd_node_vt(dag, n, 0);
+    cvt := sd_get_node(dag, sd_opc(dag, n), .f32, sd_op(dag, n, 0));
+    return sd_get_node(dag, ISD.FP_ROUND, vt, cvt, sd_get_int_ptr_constant(dag, 0, true));
 }

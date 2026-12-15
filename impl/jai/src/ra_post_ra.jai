@@ -65,6 +65,7 @@ ra_load_store_reg_opcode :: (reg: u32, rc: u32, aligned: bool, load: bool) -> u3
             if sub(rc, X86.GR32RegClassID) return ra_sel(load, X86.MOV32rm, X86.MOV32mr);
             if sub(rc, X86.FR32XRegClassID) return ra_sel(load, X86.MOVSSrm_alt, X86.MOVSSmr);
             if sub(rc, X86.RFP32RegClassID) return ra_sel(load, X86.LD_Fp32m, X86.ST_Fp32m);
+            if sub(rc, X86.FR16RegClassID) || sub(rc, X86.FR16XRegClassID) return ra_sel(load, X86.MOVSHPrm, X86.MOVSHPmr);   // getLoadStoreOpcodeForFP16 (no FP16)
         case 8;
             if sub(rc, X86.GR64RegClassID) return ra_sel(load, X86.MOV64rm, X86.MOV64mr);
             if sub(rc, X86.FR64XRegClassID) return ra_sel(load, X86.MOVSDrm_alt, X86.MOVSDmr);
@@ -185,8 +186,8 @@ ra_x86_expand_post_ra_pseudo :: (i: Mi) -> bool {
         case X86.WRFLAGS64; #through;
         case X86.XOR64_FP; #through;
         case X86.XOR32_FP; #through;
-        case X86.MOVSHPmr; #through;
-        case X86.MOVSHPrm; #through;
+        case X86.MOVSHPrm; ra_mi_set_opcode(i, X86.MOVSSrm);   // expandMOVSHP (no AVX: xmm0-15 only)
+        case X86.MOVSHPmr; ra_mi_set_opcode(i, X86.MOVSSmr);
         case X86.AVX_SET0; #through;
         case X86.AVX1_SETALLONES; #through;
         case X86.AVX2_SETALLONES;

@@ -568,6 +568,7 @@ xl_mvt_ir_type :: (vt: MVT) -> Type_Id {
         case .i32; return type_int(32);
         case .i64; return type_int(64);
         case .i128; return type_int(128);
+        case .f16; return type_simple(.HALF);
         case .f32; return type_simple(.FLOAT);
         case .f64; return type_simple(.DOUBLE);
         case .f80; return type_simple(.X86_FP80);
