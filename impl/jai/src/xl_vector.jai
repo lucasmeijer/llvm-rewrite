@@ -288,7 +288,9 @@ xl_lower_vector_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SD
       case .v4f32; return xl_lower_v4f32_shuffle(dag, st, mask, v1, v2);
       case .v4i32; return xl_lower_v4i32_shuffle(dag, st, mask, v1, v2);
     }
-    xl_fatal(tprint("unsupported: % shuffle with mask % (v8i16/v16i8 shuffle lowering is not ported)", mvt_name(vt), mask));
+    if vt == .v8i16 return xl_lower_v8i16_shuffle_rest(dag, v1, v2, mask);   // xl_vector_i8i16.jai
+    if vt == .v16i8 return xl_lower_v16i8_shuffle_rest(dag, v1, v2, mask);
+    xl_fatal(tprint("unsupported: % shuffle with mask %", mvt_name(vt), mask));
     return SD_NULL;
 }
 
@@ -970,18 +972,7 @@ xl_lower_vector_shift :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
             if opc != ISD.SRA return sd_get_constant(dag, 0, vt);
             c = 7;
         }
-        // (shl by 1 as add(freeze(R), freeze(R)) is an optimization: the general path below is used)
-        if opc == ISD.SRA && c == 7 return sd_get_node(dag, X86ISD.PCMPGT, vt, sd_get_constant(dag, 0, vt), r);
-        if opc == ISD.SHL || opc == ISD.SRL {
-            w := sd_get_node(dag, ifx opc == ISD.SHL then cast(u32) X86ISD.VSHLI else X86ISD.VSRLI, .v8i16, xl_bitcast(dag, .v8i16, r), xl_imm8(dag, c));
-            m: u64 = ifx opc == ISD.SHL then ((cast(u64) 0xFF) << c) & 0xFF else (cast(u64) 0xFF) >> c;
-            return sd_get_node(dag, ISD.AND, vt, xl_bitcast(dag, vt, w), sd_get_constant(dag, m, vt));
-        }
-        // ashr(R, Amt) === sub(xor(lshr(R, Amt), Mask), Mask)
-        res := sd_get_node(dag, ISD.SRL, vt, r, amt);
-        mask := sd_get_constant(dag, (cast(u64) 128) >> c, vt);
-        res = sd_get_node(dag, ISD.XOR, vt, res, mask);
-        return sd_get_node(dag, ISD.SUB, vt, res, mask);
+        return xl_lower_v16i8_shift_by_imm(dag, opc, r, amt, c);   // xl_vector_i8i16.jai (LowerShiftByScalarImmediate)
     }
     if c >= ebits {
         // out of range: shl/srl give 0 (poison in IR), sra fills with the sign

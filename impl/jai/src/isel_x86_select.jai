@@ -88,8 +88,11 @@ x86_isel_select :: (st: *Isel_State, node: u32) {
             return;
         }
 
-      case X86ISD.VPTERNLOG; #through; case X86ISD.ANDNP;;
+      case X86ISD.VPTERNLOG;
         isel_fatal("unsupported: vector X86 nodes in instruction selection");
+      case X86ISD.ANDNP;
+        // tryVPTERNLOG needs AVX-512 (VLX for 128-bit): without it the table selects PANDN
+        if st_hasAVX512(st.sub.st) isel_fatal("unsupported: tryVPTERNLOG (AVX-512)");
 
       case X86ISD.SMUL; #through; case X86ISD.UMUL;
         if opcode == X86ISD.SMUL && nvt != .i8 { /* handled by the table (IMUL) */ }
