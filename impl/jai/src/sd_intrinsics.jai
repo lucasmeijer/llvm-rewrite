@@ -24,7 +24,7 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         is_vol := lmi_is_volatile(i);
         root := ifx is_vol then sdb_get_root(b) else sdb_get_memory_root(b);
         sdb_cur_loc(b);
-        mc := sd_get_memcpy(b, root, dst, src, size, dst_align, src_align, is_vol, iid == IID_MEMCPY_INLINE,
+        mc := sdb_get_memcpy(b, root, dst, src, size, dst_align, src_align, is_vol, iid == IID_MEMCPY_INLINE,
                             call_arg(i, 0), call_arg(i, 1));
         dag.root = mc;   // updateDAGForMaybeTailCall (no tail calls at -O0)
       case IID_MEMMOVE;
@@ -35,7 +35,7 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         is_vol := lmi_is_volatile(i);
         root := ifx is_vol then sdb_get_root(b) else sdb_get_memory_root(b);
         sdb_cur_loc(b);
-        dag.root = sd_get_memmove(b, root, dst, src, size, max(lmi_dest_align(i), 1), max(lmi_src_align(i), 1), is_vol,
+        dag.root = sdb_get_memmove(b, root, dst, src, size, max(lmi_dest_align(i), 1), max(lmi_src_align(i), 1), is_vol,
                                   call_arg(i, 0), call_arg(i, 1));
       case IID_MEMSET; #through;
       case IID_MEMSET_INLINE;
@@ -46,7 +46,7 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         is_vol := lmi_is_volatile(i);
         root := ifx is_vol then sdb_get_root(b) else sdb_get_memory_root(b);
         sdb_cur_loc(b);
-        dag.root = sd_get_memset(b, root, dst, val, size, max(lmi_dest_align(i), 1), is_vol, iid == IID_MEMSET_INLINE,
+        dag.root = sdb_get_memset(b, root, dst, val, size, max(lmi_dest_align(i), 1), is_vol, iid == IID_MEMSET_INLINE,
                                  call_arg(i, 0));
 
       case IID_LIFETIME_START; #through;
@@ -190,9 +190,9 @@ sd_x86_is_memory_access_fast :: (st: *X86_Lowering, vt: MVT, align: u64) -> bool
 }
 
 // X86TargetLowering::getOptimalMemOpType (SSE2, no AVX: the subtarget must not have AVX)
-sd_x86_optimal_mem_op_type :: (b: *Sd_Builder, o: Sd_Mem_Op) -> MVT {
-    st := b.dag.xl;
-    if !fn_has_fn_attr(b.fli.fn, .NoImplicitFloat) {
+sd_x86_optimal_mem_op_type :: (dag: *Sel_Dag, o: Sd_Mem_Op) -> MVT {
+    st := dag.xl;
+    if !fn_has_fn_attr(mfn.ir_func, .NoImplicitFloat) {
         if o.size >= 16 && (!st_isUnalignedMem16Slow(st) || sd_memop_is_aligned(o, 16)) {
             if st_hasAVX(st) fatal("unsupported: memory intrinsics with AVX (getOptimalMemOpType v32i8)");
             if st_hasSSE2(st) return .v16i8;
@@ -211,9 +211,9 @@ sd_is_safe_mem_op_type :: (st: *X86_Lowering, vt: MVT) -> bool {
 }
 
 // TargetLowering::findOptimalMemOpLowering (getOptimalMemOpType never returns MVT::Other on X86)
-sd_find_optimal_mem_op_lowering :: (b: *Sd_Builder, mem_ops: *[..] MVT, limit: u32, o: Sd_Mem_Op) -> bool {
-    st := b.dag.xl;
-    vt := sd_x86_optimal_mem_op_type(b, o);
+sd_find_optimal_mem_op_lowering :: (dag: *Sel_Dag, mem_ops: *[..] MVT, limit: u32, o: Sd_Mem_Op) -> bool {
+    st := dag.xl;
+    vt := sd_x86_optimal_mem_op_type(dag, o);
     num: u32 = 0;
     size := o.size;
     while size {
@@ -253,8 +253,8 @@ sd_find_optimal_mem_op_lowering :: (b: *Sd_Builder, mem_ops: *[..] MVT, limit: u
 }
 
 // shouldLowerMemFuncForSize (not Darwin): DAG.shouldOptForSize()
-sd_should_lower_mem_func_for_size :: (b: *Sd_Builder) -> bool {
-    f := b.fli.fn;
+sd_should_lower_mem_func_for_size :: () -> bool {
+    f := mfn.ir_func;
     return fn_has_fn_attr(f, .OptimizeForSize) || fn_has_fn_attr(f, .MinSize);
 }
 
@@ -364,12 +364,11 @@ sd_zero_vector_constant :: (dag: *Sel_Dag, vt: MVT) -> SDValue {
 }
 
 // getMemcpyLoadsAndStores
-sd_get_memcpy_loads_and_stores :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size_in: u64, dst_align_in: u64, src_align_in: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_get_memcpy_loads_and_stores :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size_in: u64, dst_align_in: u64, src_align_in: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
     if sd_vopc(dag, src) == ISD.UNDEF return chain;
     size := size_in;
     dst_align := dst_align_in;
-    opt_size := sd_should_lower_mem_func_for_size(b);
+    opt_size := sd_should_lower_mem_func_for_size();
     dst_align_can_change := sd_vopc(dag, dst) == ISD.FrameIndex && !mfi_is_fixed(sd_frame_index(dag, dst.node));
     src_align := max(src_align_in, max(sd_infer_ptr_align(dag, src), 1));
     // isMemSrcFromConstant
@@ -389,7 +388,7 @@ sd_get_memcpy_loads_and_stores :: (b: *Sd_Builder, chain: SDValue, dst: SDValue,
     if is_zero_constant o.kind = .MEMSET_ZERO;
     else { o.kind = ifx copy_from_constant then .MEMCPY_STR_SRC else .MEMCPY; o.src_align = src_align; }
     mem_ops: [..] MVT; mem_ops.allocator = temp;
-    if !sd_find_optimal_mem_op_lowering(b, *mem_ops, limit, o) return SD_NULL;
+    if !sd_find_optimal_mem_op_lowering(dag, *mem_ops, limit, o) return SD_NULL;
     if dst_align_can_change dst_align = sd_mem_raise_dst_align(dag, dst, mem_ops[0], dst_align);
 
     mmo_flags: u32 = ifx is_vol then cast(u32) SD_MMO_VOLATILE else 0;
@@ -445,12 +444,11 @@ sd_get_memcpy_loads_and_stores :: (b: *Sd_Builder, chain: SDValue, dst: SDValue,
 }
 
 // getMemmoveLoadsAndStores
-sd_get_memmove_loads_and_stores :: (b: *Sd_Builder, chain_in: SDValue, dst: SDValue, src: SDValue, size: u64, dst_align_in: u64, src_align_in: u64, is_vol: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_get_memmove_loads_and_stores :: (dag: *Sel_Dag, chain_in: SDValue, dst: SDValue, src: SDValue, size: u64, dst_align_in: u64, src_align_in: u64, is_vol: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
     if sd_vopc(dag, src) == ISD.UNDEF return chain_in;
     st := dag.xl;
     dst_align := dst_align_in;
-    opt_size := sd_should_lower_mem_func_for_size(b);
+    opt_size := sd_should_lower_mem_func_for_size();
     dst_align_can_change := sd_vopc(dag, dst) == ISD.FrameIndex && !mfi_is_fixed(sd_frame_index(dag, dst.node));
     src_align := max(src_align_in, max(sd_infer_ptr_align(dag, src), 1));
     limit: u32 = ifx opt_size then cast(u32) 4 else 8;   // MaxStoresPerMemmove
@@ -458,7 +456,7 @@ sd_get_memmove_loads_and_stores :: (b: *Sd_Builder, chain_in: SDValue, dst: SDVa
     o.size = size; o.dst_align_can_change = dst_align_can_change; o.dst_align = dst_align; o.src_align = src_align;
     o.is_volatile = is_vol; o.kind = .MEMMOVE;
     mem_ops: [..] MVT; mem_ops.allocator = temp;
-    if !sd_find_optimal_mem_op_lowering(b, *mem_ops, limit, o) return SD_NULL;
+    if !sd_find_optimal_mem_op_lowering(dag, *mem_ops, limit, o) return SD_NULL;
     if dst_align_can_change dst_align = sd_mem_raise_dst_align(dag, dst, mem_ops[0], dst_align);
     mmo_flags: u32 = ifx is_vol then cast(u32) SD_MMO_VOLATILE else 0;
     src_off: u64 = 0;
@@ -527,12 +525,11 @@ sd_get_memset_value :: (dag: *Sel_Dag, value: SDValue, vt: MVT) -> SDValue {
 }
 
 // getMemsetStores
-sd_get_memset_stores :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size_in: u64, align_in: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_get_memset_stores :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size_in: u64, align_in: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
     if sd_vopc(dag, src) == ISD.UNDEF return chain;
     size := size_in;
     align := align_in;
-    opt_size := sd_should_lower_mem_func_for_size(b);
+    opt_size := sd_should_lower_mem_func_for_size();
     dst_align_can_change := sd_vopc(dag, dst) == ISD.FrameIndex && !mfi_is_fixed(sd_frame_index(dag, dst.node));
     is_zero_val := sd_vopc(dag, src) == ISD.Constant && sd_const_is_zero(dag, src.node);
     limit: u32 = ifx always_inline then 0xFFFF_FFFF else (ifx opt_size then cast(u32) 8 else 16);   // MaxStoresPerMemset
@@ -540,7 +537,7 @@ sd_get_memset_stores :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDVa
     o.size = size; o.dst_align_can_change = dst_align_can_change; o.dst_align = align; o.is_volatile = is_vol;
     o.kind = ifx is_zero_val then .MEMSET_ZERO else .MEMSET;
     mem_ops: [..] MVT; mem_ops.allocator = temp;
-    if !sd_find_optimal_mem_op_lowering(b, *mem_ops, limit, o) return SD_NULL;
+    if !sd_find_optimal_mem_op_lowering(dag, *mem_ops, limit, o) return SD_NULL;
     if dst_align_can_change align = sd_mem_raise_dst_align(dag, dst, mem_ops[0], align);
     largest := mem_ops[0];
     for mem_ops if mvt_size_in_bits(it) > mvt_size_in_bits(largest) largest = it;
@@ -594,13 +591,12 @@ sd_x86_base_reg_conflict_possible :: () -> bool {
 }
 
 // X86SelectionDAGInfo::EmitTargetCodeForMemcpy (emitConstantSizeRepmov; no ERMSB, not minsize)
-sd_x86_emit_target_code_for_memcpy :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_x86_emit_target_code_for_memcpy :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
     if dst_v != NONE && cast(u32) ir.types[vtype(dst_v)].a >= 256 return SD_NULL;
     if src_v != NONE && cast(u32) ir.types[vtype(src_v)].a >= 256 return SD_NULL;
     if sd_x86_base_reg_conflict_possible() fatal("unsupported: REP MOVS with variable-sized objects (base register conflict check)");
     if sd_vopc(dag, size) != ISD.Constant return SD_NULL;
-    if fn_has_fn_attr(b.fli.fn, .MinSize) fatal("unsupported: memcpy in minsize functions (rep movsb)");
+    if fn_has_fn_attr(mfn.ir_func, .MinSize) fatal("unsupported: memcpy in minsize functions (rep movsb)");
     sz := sd_const_zext(dag, size.node);
     if !always_inline && sz > SD_X86_MAX_INLINE_SIZE_THRESHOLD return SD_NULL;
     if xs_has(dag.xl, X86FLD_HasERMSB) fatal("unsupported: memcpy with ERMSB (rep movsb)");
@@ -622,19 +618,18 @@ sd_x86_emit_target_code_for_memcpy :: (b: *Sd_Builder, chain: SDValue, dst: SDVa
     s2 := sd_get_node(dag, ISD.ADD, svt, src, sd_get_constant(dag, off, svt));
     // getMemcpy(Chain, ..., AlwaysInline, isVol, DstPtrInfo.getWithOffset(Offset), ...): a constant size below the
     // store limit always becomes loads and stores
-    tail := sd_get_memcpy_loads_and_stores(b, chain, d2, s2, left, dst_align, src_align, is_vol, always_inline, NONE, NONE);
+    tail := sd_get_memcpy_loads_and_stores(dag, chain, d2, s2, left, dst_align, src_align, is_vol, always_inline, NONE, NONE);
     if sd_is_null(tail) fatal("unsupported: REP MOVS tail");
     array_add(*results, tail);
     return sd_get_token_factor(dag, results);
 }
 
 // X86SelectionDAGInfo::EmitTargetCodeForMemset (emitConstantSizeRepstos; not minsize)
-sd_x86_emit_target_code_for_memset :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, val: SDValue, size: SDValue, align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_x86_emit_target_code_for_memset :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, val: SDValue, size: SDValue, align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
     if dst_v != NONE && cast(u32) ir.types[vtype(dst_v)].a >= 256 return SD_NULL;
     if sd_x86_base_reg_conflict_possible() fatal("unsupported: REP STOS with variable-sized objects (base register conflict check)");
     if sd_vopc(dag, size) != ISD.Constant return SD_NULL;
-    if fn_has_fn_attr(b.fli.fn, .MinSize) fatal("unsupported: memset in minsize functions (rep stosb)");
+    if fn_has_fn_attr(mfn.ir_func, .MinSize) fatal("unsupported: memset in minsize functions (rep stosb)");
     sz := sd_const_zext(dag, size.node);
     if sz > SD_X86_MAX_INLINE_SIZE_THRESHOLD return SD_NULL;
     if align < 4 return SD_NULL;
@@ -666,59 +661,57 @@ sd_x86_emit_target_code_for_memset :: (b: *Sd_Builder, chain: SDValue, dst: SDVa
     array_add(*results, rep);
     dvt := sd_vt(dag, dst);
     d2 := sd_get_node(dag, ISD.ADD, dvt, dst, sd_get_constant(dag, off, dvt));
-    tail := sd_get_memset(b, chain, d2, val, sd_get_constant(dag, left, sd_vt(dag, size)), align, is_vol, always_inline, NONE);
+    tail := sd_get_memset(dag, chain, d2, val, sd_get_constant(dag, left, sd_vt(dag, size)), align, is_vol, always_inline, NONE);
+    assert(!sd_is_null(tail), "memset tail needs a libcall");
     array_add(*results, tail);
     return sd_get_token_factor(dag, results);
 }
 
 // SelectionDAG::getMemcpy
-sd_get_memcpy :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_get_memcpy :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
     if sd_vopc(dag, size) == ISD.Constant {
         if sd_const_is_zero(dag, size.node) return chain;
-        r := sd_get_memcpy_loads_and_stores(b, chain, dst, src, sd_const_zext(dag, size.node), dst_align, src_align, is_vol, false, dst_v, src_v);
+        r := sd_get_memcpy_loads_and_stores(dag, chain, dst, src, sd_const_zext(dag, size.node), dst_align, src_align, is_vol, false, dst_v, src_v);
         if !sd_is_null(r) return r;
     }
-    r := sd_x86_emit_target_code_for_memcpy(b, chain, dst, src, size, dst_align, src_align, is_vol, always_inline, dst_v, src_v);
+    r := sd_x86_emit_target_code_for_memcpy(dag, chain, dst, src, size, dst_align, src_align, is_vol, always_inline, dst_v, src_v);
     if !sd_is_null(r) return r;
     if always_inline {
         assert(sd_vopc(dag, size) == ISD.Constant, "AlwaysInline requires a constant size!");
-        return sd_get_memcpy_loads_and_stores(b, chain, dst, src, sd_const_zext(dag, size.node), dst_align, src_align, is_vol, true, dst_v, src_v);
+        return sd_get_memcpy_loads_and_stores(dag, chain, dst, src, sd_const_zext(dag, size.node), dst_align, src_align, is_vol, true, dst_v, src_v);
     }
     sd_check_libcall_addr_space(dst_v); sd_check_libcall_addr_space(src_v);
-    return sd_mem_libcall(b, chain, "memcpy", .[dst, src, size], .[ir.t_ptr, ir.t_ptr, ir.t_i64], ir.t_ptr);
+    return SD_NULL;   // the caller emits the memcpy libcall (sdb_get_memcpy)
 }
 
 // SelectionDAG::getMemmove
-sd_get_memmove :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_get_memmove :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
     if sd_vopc(dag, size) == ISD.Constant {
         if sd_const_is_zero(dag, size.node) return chain;
-        r := sd_get_memmove_loads_and_stores(b, chain, dst, src, sd_const_zext(dag, size.node), dst_align, src_align, is_vol, dst_v, src_v);
+        r := sd_get_memmove_loads_and_stores(dag, chain, dst, src, sd_const_zext(dag, size.node), dst_align, src_align, is_vol, dst_v, src_v);
         if !sd_is_null(r) return r;
     }
     // X86 has no EmitTargetCodeForMemmove
     sd_check_libcall_addr_space(dst_v); sd_check_libcall_addr_space(src_v);
-    return sd_mem_libcall(b, chain, "memmove", .[dst, src, size], .[ir.t_ptr, ir.t_ptr, ir.t_i64], ir.t_ptr);
+    return SD_NULL;   // the caller emits the memmove libcall
 }
 
 // SelectionDAG::getMemset (no bzero on Linux)
-sd_get_memset :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
-    dag := *b.dag;
+sd_get_memset :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
     if sd_vopc(dag, size) == ISD.Constant {
         if sd_const_is_zero(dag, size.node) return chain;
-        r := sd_get_memset_stores(b, chain, dst, src, sd_const_zext(dag, size.node), align, is_vol, false, dst_v);
+        r := sd_get_memset_stores(dag, chain, dst, src, sd_const_zext(dag, size.node), align, is_vol, false, dst_v);
         if !sd_is_null(r) return r;
     }
-    r := sd_x86_emit_target_code_for_memset(b, chain, dst, src, size, align, is_vol, always_inline, dst_v);
+    r := sd_x86_emit_target_code_for_memset(dag, chain, dst, src, size, align, is_vol, always_inline, dst_v);
     if !sd_is_null(r) return r;
     if always_inline {
-        r = sd_get_memset_stores(b, chain, dst, src, sd_const_zext(dag, size.node), align, is_vol, true, dst_v);
+        r = sd_get_memset_stores(dag, chain, dst, src, sd_const_zext(dag, size.node), align, is_vol, true, dst_v);
         assert(!sd_is_null(r), "getMemsetStores must return a valid sequence when AlwaysInline");
         return r;
     }
     sd_check_libcall_addr_space(dst_v);
-    return sd_mem_libcall(b, chain, "memset", .[dst, src, size], .[ir.t_ptr, type_int(sd_scalar_bits(sd_vt(dag, src))), ir.t_i64], ir.t_ptr);
+    return SD_NULL;   // the caller emits the memset libcall
 }
 
 sd_check_libcall_addr_space :: (v: Value_Id) {
@@ -727,13 +720,13 @@ sd_check_libcall_addr_space :: (v: Value_Id) {
 
 // The libcall: CLI.setLibCallee(C, RetTy, getExternalSymbol(Name), Args).setDiscardResult(); LowerCallTo
 sd_mem_libcall :: (b: *Sd_Builder, chain: SDValue, name: string, vals: [] SDValue, tys: [] Type_Id, ret_ty: Type_Id) -> SDValue {
-    dag := *b.dag;
     args: [..] Sd_Arg_List_Entry; args.allocator = temp;
     for vals {
         e: Sd_Arg_List_Entry;
         e.node = it; e.ty = tys[it_index];
         array_add(*args, e);
     }
+    dag := *b.dag;
     cli: Call_Lowering_Info;
     cli.chain = chain;
     cli.ret_ty = ret_ty;
@@ -743,4 +736,23 @@ sd_mem_libcall :: (b: *Sd_Builder, chain: SDValue, name: string, vals: [] SDValu
     cli.cb = NONE;
     _, out_chain := sd_target_lower_call_to(b, *cli, args, args.count, false, false, false, false);
     return out_chain;
+}
+
+// The builder-side entry points: SelectionDAG::getMemcpy / getMemmove / getMemset including the libcall
+// (TargetLowering::LowerCallTo needs the SelectionDAGBuilder here). The sd_get_mem* functions above take only the
+// DAG and return SD_NULL where LLVM would emit the libcall.
+sdb_get_memcpy :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
+    r := sd_get_memcpy(*b.dag, chain, dst, src, size, dst_align, src_align, is_vol, always_inline, dst_v, src_v);
+    if !sd_is_null(r) return r;
+    return sd_mem_libcall(b, chain, "memcpy", .[dst, src, size], .[ir.t_ptr, ir.t_ptr, ir.t_i64], ir.t_ptr);
+}
+sdb_get_memmove :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, dst_align: u64, src_align: u64, is_vol: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
+    r := sd_get_memmove(*b.dag, chain, dst, src, size, dst_align, src_align, is_vol, dst_v, src_v);
+    if !sd_is_null(r) return r;
+    return sd_mem_libcall(b, chain, "memmove", .[dst, src, size], .[ir.t_ptr, ir.t_ptr, ir.t_i64], ir.t_ptr);
+}
+sdb_get_memset :: (b: *Sd_Builder, chain: SDValue, dst: SDValue, src: SDValue, size: SDValue, align: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id) -> SDValue {
+    r := sd_get_memset(*b.dag, chain, dst, src, size, align, is_vol, always_inline, dst_v);
+    if !sd_is_null(r) return r;
+    return sd_mem_libcall(b, chain, "memset", .[dst, src, size], .[ir.t_ptr, type_int(sd_scalar_bits(sd_vt(*b.dag, src))), ir.t_i64], ir.t_ptr);
 }
