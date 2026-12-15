@@ -4085,3 +4085,24 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Scratch scripts used (not in the repo): e2e run (llc vs our llc, link with /opt/llvm-23.1.5/bin/clang — the
   system clang rejects `.prefalign`) and a MIR body diff at -stop-after=finalize-isel.
 
+## Backend: floating point at -O0 (xl_lower_fp.jai, xl_custom_inserter.jai; /root/jai_l3_float, 2026-12-15)
+
+- Checked by behaviour, not MIR: /tmp scripts compiled hand-written .ll files with all fcmp predicates x
+  {setcc, br, select} x {float, double, x86_fp80} over 0/-0/NaN/Inf inputs, every int<->fp conversion (signed and
+  unsigned, i8..i64, u64 around 2^63/2^64), every scalar FP intrinsic and is.fpclass mask, f80 args/returns/varargs and
+  half arithmetic, linked against a C driver and diffed with llc -O0's binary: all identical.
+- Deliberate deviations from LLVM's node shapes (same values): LowerUINT_TO_FP_i64 (u64 -> f64) uses the scalar
+  __floatundidf sequence of TargetLowering::expandUINT_TO_FP instead of the punpckldq/subpd vector form (needs
+  shuffles); vectorizeExtractedCast / lowerFPToIntToFP (vector cvt for `(double)(int)x`) are not ported; splat FP
+  masks (fneg/fabs/copysign) are loaded straight from the constant pool (`xl_get_fp_splat_constant_load`, what
+  ExpandBUILD_VECTOR produces) instead of going through BUILD_VECTOR lowering; FMINNUM/FMAXNUM go to fmin/fmax
+  libcalls (LLVM expands them inline); the DAG-combine lowerX86FPLogicOp (vector FP logic -> integer logic) is done
+  directly in the lowering (`xl_fp_logic_as_int`), since the combiner is a skeleton.
+- SelectionDAGLegalize must visit users before operands (LLVM iterates AllNodes backwards): OptimizeFloatStore turns
+  `store float C` into an integer store only if the store is legalized before its ConstantFP operand.
+- canUseCMOV is hasCMOV || hasSSE1 || is64Bit: default-CPU modules (no target-cpu attribute, "generic" has no CMOV)
+  still use FUCOMI for x87 compares.
+- Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, lrint/llrint/lround intrinsics (X86 LowerLRINT_LLRINT, FIST for f80),
+  ldexp/frexp, f128 (soft-float libcalls: everything fails loudly today), strict FP (constrained intrinsics),
+  EmitLoweredCascadedSelect (fails loudly), x87 f80 is.fpclass integer expansion (i80), MIR-identical shapes for the
+  deviations above.

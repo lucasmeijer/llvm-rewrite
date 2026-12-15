@@ -1032,7 +1032,15 @@ cgt_*.jai). One file per LLVM unit, all procedures `xl_*` / `cc_*`, no vtables:
   `xl_combine.jai` (DAGCombiner: LLVM's worklist driver with a per-node worklist-index array, folds dispatched
   by opcode in `xl_combine_visit` — add vector folds as further cases in their own file — plus the legalization
   sequence of CodeGenAndEmitDAG). The legalizers iterate
-  "visit all nodes in topological order until nothing changes" instead of LLVM's NodeId worklist states; only the
+  "visit all nodes in topological order until nothing changes" (SelectionDAGLegalize walks users first, as SelectionDAG::Legalize does) instead of LLVM's NodeId worklist states; only the
   post-isel behaviour has to match LLVM. Anything not ported fails with `unsupported: ...`.
+- `xl_lower_fp.jai`: the floating-point side (jai_l3_float): ConstantFP -> constant pool (ExpandConstantFP,
+  OptimizeFloatStore, LowerConstantPool; `sd_get_constant_pool` payload in sd_core), the FP cases of LowerOperation
+  (`xl_lower_operation_fp`, called from xl_lower_operation's fallback), int<->fp conversions incl. the x87 FILD/FIST
+  forms, FP promotion (f16 in f32), SETCC condition-code expansion, FP libcalls (`xl_convert_fp_node_to_libcall`),
+  expandIS_FPCLASS. xl_legalize_dag.jai calls into it from LegalizeOp / ExpandNode / PromoteNode / the libcall path.
+- `xl_custom_inserter.jai`: X86TargetLowering::EmitInstrWithCustomInserter, run from finalize-isel
+  (ra_emit_instr_with_custom_inserter). A switch on the pseudo opcode; CMOV_* (EmitLoweredSelect) and
+  FP*_TO_INT*_IN_MEM so far. Add new custom inserters there.
 - `jai-xl-check` (bin/opt under that name): prints calling-convention assignments and action tables for comparison
   with LLVM (`jai-xl-check cc i32 double i128 ...`, `jai-xl-check actions`).
