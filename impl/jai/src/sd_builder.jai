@@ -505,18 +505,259 @@ Sd_Case_Block :: struct {
     order: u32;               // SDLoc IROrder
 }
 
-// visitCondBr -> CaseBlock(SETEQ, Cond, true) -> visitSwitchCase (FindMergedConditions is not ported: and/or
-// conditions are lowered as one CaseBlock)
+// visitCondBr: and/or trees of conditions become a sequence of branches (FindMergedConditions); otherwise
+// CaseBlock(SETEQ, Cond, true) -> visitSwitchCase
 sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
+    br_mbb := b.fli.mbb;
+    succ0 := fli_get_mbb(b.fli, op(i, 1));
+    succ1 := fli_get_mbb(b.fli, op(i, 2));
+    cond_val := op(i, 0);
+    // If this is a series of conditions that are or'd or and'd together, emit this as a sequence of branches
+    // instead of setcc's with and/or operations (X86 isJumpExpensive() is false).
+    is_unpredictable := get_metadata(i, md_fixed("unpredictable")) != NONE;
+    if vkind(cond_val) == .INST && has_one_use(cond_val) && !is_unpredictable {
+        opcode, bop0, bop1 := sd_match_logical_and_or(cond_val);
+        if opcode != 0 && !sdb_should_keep_jump_conditions_together(b, i, opcode, bop0, bop1) {
+            sdb_find_merged_conditions(b, cond_val, succ0, succ1, br_mbb, br_mbb, opcode, false);
+            // If the compares in later blocks need to use values not currently exported from this block,
+            // export them now. This block should always be the first entry.
+            assert(b.switch_cases[0].this_bb == br_mbb, "Unexpected lowering!");
+            if sdb_should_emit_as_branches(b) {
+                for k: 1..b.switch_cases.count - 1 {
+                    sdb_export_from_current_block(b, b.switch_cases[k].lhs);
+                    sdb_export_from_current_block(b, b.switch_cases[k].rhs);
+                }
+                // Emit the branch for this block.
+                first := b.switch_cases[0];
+                sdb_visit_switch_case(b, *first, br_mbb);
+                array_ordered_remove_by_index(*b.switch_cases, 0);
+                return;
+            }
+            // Okay, we decided not to do this, remove any inserted MBB's and clear SwitchCases.
+            for k: 1..b.switch_cases.count - 1 fli_erase_mbb(b.fli, b.switch_cases[k].this_bb);
+            b.switch_cases.count = 0;
+        }
+    }
     cb: Sd_Case_Block;
     cb.cc = ISD.SETEQ;
-    cb.lhs = op(i, 0);
+    cb.lhs = cond_val;
     cb.rhs = const_int(ir.t_i1, 1);
-    cb.true_bb = fli_get_mbb(b.fli, op(i, 1));
-    cb.false_bb = fli_get_mbb(b.fli, op(i, 2));
-    cb.this_bb = b.fli.mbb;
+    cb.true_bb = succ0;
+    cb.false_bb = succ1;
+    cb.this_bb = br_mbb;
     cb.order = b.sdnode_order;
-    sdb_visit_switch_case(b, *cb, b.fli.mbb);
+    sdb_visit_switch_case(b, *cb, br_mbb);
+}
+
+// m_LogicalAnd / m_LogicalOr on an i1 value: `and`/`or`, or `select a, b, false` / `select a, true, b`.
+// Returns (Instruction::And = 1 / Or = 2 / 0, operand 0, operand 1).
+SD_LOGICAL_AND :: 1;
+SD_LOGICAL_OR :: 2;
+sd_match_logical_and_or :: (v: Value_Id) -> (s32, Value_Id, Value_Id) {
+    if vkind(v) != .INST || vtype(v) != ir.t_i1 return 0, NONE, NONE;
+    o := inst_op(v);
+    if o == .AND return SD_LOGICAL_AND, op(v, 0), op(v, 1);
+    if o == .OR return SD_LOGICAL_OR, op(v, 0), op(v, 1);
+    if o == .SELECT && vtype(op(v, 0)) == ir.t_i1 {
+        t := op(v, 1); f := op(v, 2);
+        is_c :: (x: Value_Id, val: u64) -> bool { return vkind(x) == .C_INT && vtype(x) == ir.t_i1 && const_int_zext(x) == val; }
+        if is_c(f, 0) return SD_LOGICAL_AND, op(v, 0), t;
+        if is_c(t, 1) return SD_LOGICAL_OR, op(v, 0), f;
+    }
+    return 0, NONE, NONE;
+}
+
+// m_OneUse(m_Not(m_Value(X))): xor X, -1 (either operand order)
+sd_match_not :: (v: Value_Id) -> Value_Id {
+    if vkind(v) != .INST || inst_op(v) != .XOR || !has_one_use(v) return NONE;
+    all_ones :: (x: Value_Id) -> bool {
+        if vkind(x) != .C_INT return false;
+        bits := type_bits(vtype(x));
+        if bits > 64 return false;
+        return sd_trunc_to_bits(const_int_zext(x), cast(u32) bits) == sd_trunc_to_bits(0xFFFF_FFFF_FFFF_FFFF, cast(u32) bits);
+    }
+    if all_ones(op(v, 1)) return op(v, 0);
+    if all_ones(op(v, 0)) return op(v, 1);
+    return NONE;
+}
+
+sd_in_block :: (v: Value_Id, bb: Value_Id) -> bool { return vkind(v) != .INST || inst_block(v) == bb; }
+
+// isExportableFromCurrentBlock
+sdb_is_exportable_from_current_block :: (b: *Sd_Builder, v: Value_Id, from_bb: Value_Id) -> bool {
+    if vkind(v) == .INST {
+        if inst_block(v) == from_bb return true;
+        return table_find_pointer(*b.fli.value_map, v) != null;   // isExportedInst
+    }
+    if vkind(v) == .ARGUMENT {
+        if from_bb == fn_entry(b.fli.fn) return true;
+        return table_find_pointer(*b.fli.value_map, v) != null;
+    }
+    return true;
+}
+
+// X86TargetLowering::getJumpConditionMergingParams + SelectionDAGBuilder::shouldKeepJumpConditionsTogether
+// (BPI is null at -O0, so the likely/unlikely biases never apply there).
+sdb_should_keep_jump_conditions_together :: (b: *Sd_Builder, br: Value_Id, opc: s32, lhs: Value_Id, rhs: Value_Id) -> bool {
+    is_icmp_eq :: (v: Value_Id) -> bool { return vkind(v) == .INST && inst_op(v) == .ICMP && inst(v).pred == 32; }
+    base_cost := 2;   // -x86-br-merging-base-cost (no CCMP)
+    if opc == SD_LOGICAL_AND && is_icmp_eq(lhs) && is_icmp_eq(rhs) base_cost += 1;
+    if opc == SD_LOGICAL_OR && is_icmp_eq(lhs) && is_icmp_eq(rhs) return false;   // {-1, -1, -1}
+    // -O1+: the likely/unlikely biases need BranchProbabilityInfo (not wired into the builder yet); keep the
+    // conditions together there (one CaseBlock: same behaviour, different branch shape).
+    if llc_opts.opt_level != 0 return true;
+    cost_thresh := base_cost;
+    if cost_thresh <= 0 return false;
+    // collectInstructionDeps (MapVector: insertion order)
+    MAX_RECURSION_DEPTH :: 6;   // SelectionDAG::MaxRecursionDepth
+    collect :: (deps: *[..] Value_Id, v: Value_Id, necessary: [] Value_Id, depth: s64) -> bool {
+        if depth >= MAX_RECURSION_DEPTH return false;
+        if vkind(v) != .INST return true;
+        if array_find(necessary, v) return true;
+        if array_find(deps.*, v) return true;
+        array_add(deps, v);
+        for k: 0..cast(s64) nops(v) - 1 if !collect(deps, op(v, cast(u32) k), necessary, depth + 1) return false;
+        return true;
+    }
+    lhs_deps: [..] Value_Id; lhs_deps.allocator = temp;
+    rhs_deps: [..] Value_Id; rhs_deps.allocator = temp;
+    collect(*lhs_deps, lhs, .[], 0);
+    if !collect(*rhs_deps, rhs, lhs_deps, 0) return false;
+    if vkind(rhs) == .INST && !array_find(lhs_deps, rhs) && !array_find(rhs_deps, rhs) array_add(*rhs_deps, rhs);
+    br_cond := op(br, 0);
+    should_count :: (ins: Value_Id, rhs_deps: [] Value_Id, br_cond: Value_Id) -> bool {
+        u := ir.v_first_use[ins];
+        while u != NONE {
+            user := ir.u_user[u];
+            if vkind(user) == .INST && user != br_cond && !array_find(rhs_deps, user) return false;
+            u = ir.u_next[u];
+        }
+        return true;
+    }
+    for 0..MAX_RECURSION_DEPTH - 1 {
+        drop := -1;
+        for rhs_deps if !should_count(it, rhs_deps, br_cond) { drop = it_index; break; }
+        if drop < 0 break;
+        array_ordered_remove_by_index(*rhs_deps, drop);
+    }
+    t := tti_get(b.fli.fn);
+    cost_of_including := COST_ZERO;
+    for rhs_deps {
+        cost_of_including = cost_of_including + tti_instruction_cost(t, it, TCK_LATENCY);
+        if cost_of_including > C(cost_thresh) return false;
+    }
+    return true;
+}
+
+// FindMergedConditions
+sdb_find_merged_conditions :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u32, cur_bb: u32, switch_bb: u32, opc: s32, invert_in: bool) {
+    invert := invert_in;
+    cur_ir := fli_mbb_ir_block(b.fli, cur_bb);
+    // Skip over not part of the tree and remember to invert op and operands at next level.
+    not_cond := sd_match_not(cond);
+    if not_cond != NONE && sd_in_block(not_cond, cur_ir) {
+        sdb_find_merged_conditions(b, not_cond, tbb, fbb, cur_bb, switch_bb, opc, !invert);
+        return;
+    }
+    bopc: s32 = 0;
+    bop0, bop1: Value_Id = NONE, NONE;
+    if vkind(cond) == .INST {
+        bopc, bop0, bop1 = sd_match_logical_and_or(cond);
+        if invert {
+            if bopc == SD_LOGICAL_AND bopc = SD_LOGICAL_OR;
+            else if bopc == SD_LOGICAL_OR bopc = SD_LOGICAL_AND;
+        }
+    }
+    // If this node is not part of the or/and tree, emit it as a branch.
+    in_tree := bopc != 0 && bopc == opc && has_one_use(cond);
+    if !in_tree || inst_block(cond) != cur_ir || !sd_in_block(bop0, cur_ir) || !sd_in_block(bop1, cur_ir) {
+        sdb_emit_branch_for_merged_condition(b, cond, tbb, fbb, cur_bb, switch_bb, invert);
+        return;
+    }
+    // Create TmpBB after CurBB.
+    tmp_bb := fli_insert_new_mbb(b.fli, cur_ir, fli_next_block(b.fli, cur_bb));
+    if opc == SD_LOGICAL_OR {
+        // BB1: jmp_if_X TBB; jmp TmpBB.  TmpBB: jmp_if_Y TBB; jmp FBB
+        sdb_find_merged_conditions(b, bop0, tbb, tmp_bb, cur_bb, switch_bb, opc, invert);
+        sdb_find_merged_conditions(b, bop1, tbb, fbb, tmp_bb, switch_bb, opc, invert);
+    } else {
+        // BB1: jmp_if_X TmpBB; jmp FBB.  TmpBB: jmp_if_Y TBB; jmp FBB
+        sdb_find_merged_conditions(b, bop0, tmp_bb, fbb, cur_bb, switch_bb, opc, invert);
+        sdb_find_merged_conditions(b, bop1, tbb, fbb, tmp_bb, switch_bb, opc, invert);
+    }
+}
+
+// EmitBranchForMergedCondition: a compare leaf merges into the CaseBlock; anything else is tested against true
+sdb_emit_branch_for_merged_condition :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u32, cur_bb: u32, switch_bb: u32, invert: bool) {
+    bb := fli_mbb_ir_block(b.fli, cur_bb);
+    cb: Sd_Case_Block;
+    cb.true_bb = tbb; cb.false_bb = fbb; cb.this_bb = cur_bb; cb.order = b.sdnode_order;
+    if vkind(cond) == .INST && (inst_op(cond) == .ICMP || inst_op(cond) == .FCMP) {
+        if cur_bb == switch_bb ||
+           (sdb_is_exportable_from_current_block(b, op(cond, 0), bb) && sdb_is_exportable_from_current_block(b, op(cond, 1), bb)) {
+            pred := inst(cond).pred;
+            if inst_op(cond) == .ICMP {
+                if invert pred = icmp_inverse(pred);
+                cb.cc = sd_icmp_cond_code(pred);
+            } else {
+                if invert pred = pred ^ 15;   // FCmpInst::getInversePredicate
+                cb.cc = sd_fcmp_cond_code(pred);
+                // (hasNoNaNs / isKnownNeverNaN -> getFCmpCodeWithoutNaN: only the flag is checked; the NaN-aware code
+                //  is equivalent for operands that can't be NaN)
+                fmf := (inst(cond).flags >> FMF_SHIFT) & FMF_ALL;
+                if fmf & FMF_NNAN cb.cc = sd_fcmp_code_without_nan(cb.cc);
+            }
+            cb.lhs = op(cond, 0); cb.rhs = op(cond, 1);
+            array_add(*b.switch_cases, cb);
+            return;
+        }
+    }
+    cb.cc = ifx invert then cast(u32) ISD.SETNE else ISD.SETEQ;
+    cb.lhs = cond;
+    cb.rhs = const_int(ir.t_i1, 1);
+    array_add(*b.switch_cases, cb);
+}
+
+// ISD::getFCmpCodeWithoutNaN
+sd_fcmp_code_without_nan :: (cc: u32) -> u32 {
+    if cc == {
+        case ISD.SETOEQ; #through; case ISD.SETUEQ; return ISD.SETEQ;
+        case ISD.SETONE; #through; case ISD.SETUNE; return ISD.SETNE;
+        case ISD.SETOLT; #through; case ISD.SETULT; return ISD.SETLT;
+        case ISD.SETOLE; #through; case ISD.SETULE; return ISD.SETLE;
+        case ISD.SETOGT; #through; case ISD.SETUGT; return ISD.SETGT;
+        case ISD.SETOGE; #through; case ISD.SETUGE; return ISD.SETGE;
+    }
+    return cc;
+}
+
+// ShouldEmitAsBranches
+sdb_should_emit_as_branches :: (b: *Sd_Builder) -> bool {
+    cases := b.switch_cases;
+    if cases.count != 2 return true;
+    // If this is two comparisons of the same values or'd or and'd together, they will get folded into a single
+    // comparison, so don't emit two blocks.
+    if (cases[0].lhs == cases[1].lhs && cases[0].rhs == cases[1].rhs) || (cases[0].rhs == cases[1].lhs && cases[0].lhs == cases[1].rhs)
+        return false;
+    // Handle: (X != null) | (Y != null) --> (X|Y) != 0 and (X == null) & (Y == null) --> (X|Y) == 0
+    r := cases[0].rhs;
+    if r == cases[1].rhs && cases[0].cc == cases[1].cc && sd_is_null_constant_value(r) {
+        if cases[0].cc == ISD.SETEQ && cases[0].true_bb == cases[1].this_bb return false;
+        if cases[0].cc == ISD.SETNE && cases[0].false_bb == cases[1].this_bb return false;
+    }
+    return true;
+}
+
+// isa<Constant>(V) && cast<Constant>(V)->isNullValue()
+sd_is_null_constant_value :: (v: Value_Id) -> bool {
+    k := vkind(v);
+    if k == .C_NULL || k == .C_ZERO return true;
+    if k == .C_INT {
+        bits := type_bits(vtype(v));
+        if bits > 64 return const_int_zext(v) == 0 && ir.words[ir.v_aux[v] + 1] == 0;
+        return sd_trunc_to_bits(const_int_zext(v), cast(u32) bits) == 0;
+    }
+    return false;
 }
 
 // visitSwitchCase(CB, SwitchBB)

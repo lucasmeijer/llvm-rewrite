@@ -68,6 +68,10 @@ fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
     mf_insert_block(ifx before == SD_NULL_NODE then MI_NONE else before, m);
     return m;
 }
+// MBB->getBasicBlock()
+fli_mbb_ir_block :: (fli: *Sd_Fli, m: u32) -> Value_Id { return mbb(m).ir_block; }
+// MF->erase(MBB) (a block created for merged conditions that is not used after all)
+fli_erase_mbb :: (fli: *Sd_Fli, m: u32) { mf_erase_block(m); }
 // MF->CreateMachineBasicBlock(BB) without inserting it; fli_insert_mbb inserts it before `before` (or at the end)
 fli_create_detached_mbb :: (fli: *Sd_Fli, ir_block: Value_Id) -> u32 { return mbb_create(ir_block); }
 fli_insert_mbb :: (fli: *Sd_Fli, m: u32, before: u32) { mf_insert_block(ifx before == SD_NULL_NODE then MI_NONE else before, m); }
@@ -98,6 +102,8 @@ fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
 fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) {}
 fli_create_detached_mbb :: (fli: *Sd_Fli, ir_block: Value_Id) -> u32 { fatal("unsupported: jump tables need SD_USE_MIR"); return 0; }
 fli_insert_mbb :: (fli: *Sd_Fli, m: u32, before: u32) {}
+fli_mbb_ir_block :: (fli: *Sd_Fli, m: u32) -> Value_Id { return fli.mbb_blocks[m]; }
+fli_erase_mbb :: (fli: *Sd_Fli, m: u32) {}
 fli_create_jump_table :: (fli: *Sd_Fli, blocks: [] u32) -> s32 { return 0; }
 fli_first_instr :: (fli: *Sd_Fli, m: u32) -> u32 { return NONE; }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { return NONE; }
