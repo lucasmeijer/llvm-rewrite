@@ -297,7 +297,8 @@ ra_x86_expand_pseudo_run :: () {
                     ra_add_reg(m, ra_mo_reg(ra_op(i, 0)), 0);
                 case X86.TCRETURNdi64; #through;
                 case X86.TCRETURNri64; #through;
-                case X86.TCRETURNmi64; #through;
+                case X86.TCRETURNmi64;
+                    ra_expand_tcreturn(b, i, opc);
                 case X86.TCRETURNdi64cc; #through;
                 case X86.TCRETURNri64_ImpCall; #through;
                 case X86.IRET; #through;
@@ -313,6 +314,34 @@ ra_x86_expand_pseudo_run :: () {
         }
         b = ra_mbb_next(b);
     }
+}
+
+// X86ExpandPseudo::expandMI for TCRETURNdi64 / TCRETURNri64 / TCRETURNmi64: the tail jump (stack adjustment only for
+// guaranteed TCO, which is not supported, so the offset is always 0 here)
+ra_expand_tcreturn :: (b: Mbb, i: Mi, opc: u32) {
+    is_mem := opc == X86.TCRETURNmi64;
+    jump_target := ra_op(i, 0);
+    stack_adj := ra_mo_imm(ra_op(i, cast(u32) ifx is_mem then 5 else 1));
+    offset := stack_adj - mfn.x86.tc_return_addr_delta;
+    if offset != 0 ra_fatal("unsupported: tail call with a stack adjustment (guaranteed TCO)");
+    nm: Mi;
+    if opc == X86.TCRETURNdi64 {
+        nm = ra_build_mi(b, i, X86.TAILJMPd64);
+        ra_add_copy_of_operand(nm, jump_target);   // global address or external symbol, offset and target flags
+    } else if is_mem {
+        nm = ra_build_mi(b, i, X86.TAILJMPm64);
+        for k: 0..4 ra_add_copy_of_operand(nm, ra_op(i, cast(u32) k));
+    } else {
+        ra_mo_set_kill(jump_target, true);
+        nm = ra_build_mi(b, i, X86.TAILJMPr64);
+        ra_add_copy_of_operand(nm, jump_target);
+    }
+    // MachineInstr::copyImplicitOps: implicit register operands and register masks beyond the declared operands
+    for k: mcid_num_operands(opc)..ra_nops(i) - 1 {
+        o := ra_op(i, k);
+        if (ra_mo_is_reg(o) && ra_mo_is_implicit(o)) || ra_mo_is_regmask(o) ra_add_copy_of_operand(nm, o);
+    }
+    ra_mi_erase(i);
 }
 
 // ---------------------------------------------------------------- LivePhysRegs

@@ -12,6 +12,7 @@
 
 Sd_Builder :: struct {
     dag: Sel_Dag;
+    has_tail_call: bool;                  // HasTailCall: the block ended with a tail call
     fli: *Sd_Fli;
     node_map: Table(Value_Id, SDValue);   // NodeMap
     pending_loads: [..] SDValue;
@@ -32,6 +33,7 @@ sdb_clear :: (b: *Sd_Builder) {
     table_reset(*b.node_map);
     b.pending_loads.count = 0;
     b.pending_exports.count = 0;
+    b.has_tail_call = false;
     b.cur_inst = NONE;
     b.sdnode_order = 1;   // SDNodeOrder = LowestSDNodeOrder
 }
@@ -1714,7 +1716,7 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
             if is_cast_op(o) sdb_visit_cast(b, i);
             else fatal("unsupported: % in the SelectionDAG builder", opcode_name(o));
     }
-    if !is_terminator(o) sdb_copy_to_export_regs_if_needed(b, i);
+    if !is_terminator(o) && !b.has_tail_call sdb_copy_to_export_regs_if_needed(b, i);
     b.cur_inst = NONE;
 }
 
@@ -2031,6 +2033,7 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     sdb_cur_loc(b);
     fty := inst(i).ty2;
     args: [..] Sd_Arg_List_Entry; args.allocator = temp;
+    sret_inst_arg := false;
     nargs := call_arg_count(i);
     for a: 0..cast(s64) nargs - 1 {
         v := op(i, cast(u32) a);
@@ -2063,6 +2066,8 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
             if !e.alignment { pa := call_param_attr(i, k, .Alignment); if pa e.alignment = pa.ival; }
         }
         array_add(*args, e);
+        // an explicit sret argument that is an Instruction may point to function-local memory: no tail call
+        if e.is_sret && is_inst(v) sret_inst_arg = true;
     }
     cli: Call_Lowering_Info;
     sdb_cur_loc(b);
@@ -2071,11 +2076,9 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     cli.callee = callee;
     cli.cc = inst(i).cc;
     cli.is_var_arg = (ir.types[fty].flags & TYF_VARARG) != 0;
-    // canTailCall / isInTailCallPosition: not ported; X86 at -O0 only honours musttail
-    tail := (inst(i).flags >> TAIL_SHIFT) & 3;
+    tail := (inst(i).flags >> TAIL_SHIFT) & 3;   // 1 = tail, 2 = musttail (CallInst::isTailCall covers both)
     cli.is_must_tail = tail == 2;
-    cli.is_tail_call = false;
-    if cli.is_must_tail fatal("unsupported: musttail calls in the SelectionDAG builder");
+    cli.is_tail_call = tail != 0 && sdb_can_tail_call(b, i) && !sret_inst_arg;
     nx := inst_next(i);
     cli.does_not_return = call_does_not_return(i) || (nx != NONE && inst_op(nx) == .UNREACHABLE);
     cli.is_indirect = called_function(i) == NONE;
@@ -2085,9 +2088,23 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     nfixed := cast(s64) ir.types[fty].nsub - 1;   // FTy->getNumParams()
     res, chain := sd_target_lower_call_to(b, *cli, args, nfixed, ret_sext, ret_zext, call_has_ret_attr(i, .InReg), has_uses(i));
     // lowerInvokable: a tail call returns a null chain
-    if sd_is_null(chain) { b.pending_exports.count = 0; }
-    else dag.root = chain;
+    if sd_is_null(chain) {
+        // a null chain means a tail call was emitted and the DAG root is already updated: no continuation from
+        // this block, so nothing relies on exported vregs
+        b.has_tail_call = true;
+        b.pending_exports.count = 0;
+    } else dag.root = chain;
     if !sd_is_null(res) sdb_set_value(b, i, res);   // (lowerRangeToAssertZExt: !range only at -O1+ inputs)
+}
+
+// SelectionDAGBuilder::canTailCall (the target-independent constraints; X86 LowerCall checks the rest)
+sdb_can_tail_call :: (b: *Sd_Builder, i: Value_Id) -> bool {
+    must := ((inst(i).flags >> TAIL_SHIFT) & 3) == 2;
+    caller := inst_fn(i);
+    if !must && fn_str_attr_bool(caller, "disable-tail-calls") return false;
+    // no tail calls inside a function with a swifterror argument
+    for a: 0..cast(s64) glob(caller).nargs - 1 if attr_set_has(attr_list_param(glob(caller).attrs, cast(u32) a), .SwiftError) return false;
+    return sp_is_in_tail_call_position(i);   // isInTailCallPosition (pass_stack_protector.jai)
 }
 
 // SelectionDAGBuilder::visitVAStart / visitVAEnd / visitVACopy
@@ -2280,6 +2297,7 @@ sdb_build_block_dag :: (b: *Sd_Builder, bb: Value_Id) {
     if bb == fn_entry(b.fli.fn) sdb_lower_arguments(b);
     for i: block_insts(bb) {
         if inst_op(i) == .PHI continue;
+        if b.has_tail_call break;   // a tail call ends the block (the ret is not emitted)
         if table_contains(*b.fli.elided_arg_copy, i) continue;   // SelectBasicBlock skips ElidedArgCopyInstrs
         sdb_visit(b, i);
     }

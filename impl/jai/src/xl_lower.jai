@@ -496,16 +496,28 @@ xl_lower_call :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, in_vals: *[..] SDValu
     cc_analyze_call_operands(*s, outs, .CC_X86);
     cc_apply_max_alignment(dag, *s);
 
-    // Tail calls: llc -O0 never forms sibling calls; musttail needs the full TCO path.
-    if cli.is_must_tail xl_fatal("unsupported: musttail call");
-    cli.is_tail_call = false;
+    // Check if this tail call is a "sibling" call: a tail call that doesn't need the return address moved or byval
+    // arguments swapped. Some musttail calls are sibling calls too. (-tailcallopt / GuaranteedTailCallOpt is off and
+    // the tail / swifttail conventions are rejected by xl_unsupported_cc, so ShouldGuaranteeTCO is always false.)
+    is_tail := cli.is_tail_call;
+    is_must_tail := cli.is_must_tail;
+    is_sibcall := false;
+    if is_tail {
+        is_sibcall = xl_is_eligible_for_sibling_call_opt(dag, cli, *s, arg_locs);
+        is_tail = is_sibcall || is_must_tail;
+    }
+    if is_must_tail && !is_tail xl_fatal("failed to perform tail call elimination on a call site marked musttail");
+    if is_tail && !is_sibcall xl_fatal("unsupported: musttail call that is not a sibling call (argument shuffling through the stack)");
+    cli.is_tail_call = is_tail;
 
     num_bytes := cc_get_aligned_call_frame_size(*s);
+    if is_sibcall num_bytes = 0;   // the memory operands are already in the caller's own caller's stack
     num_bytes_to_push := num_bytes;
     num_bytes_to_pop := num_bytes;
     if outs.count && isd_arg_flags_is_inalloca(outs[outs.count - 1].flags) xl_fatal("unsupported: inalloca");
 
-    chain = sd_get_callseq_start(dag, chain, cast(u64) num_bytes_to_push, cast(u64) (num_bytes - num_bytes_to_push));
+    if !is_sibcall && !is_must_tail
+        chain = sd_get_callseq_start(dag, chain, cast(u64) num_bytes_to_push, cast(u64) (num_bytes - num_bytes_to_push));
 
     Reg_Val :: struct { reg: u32; val: SDValue; }
     regs_to_pass: [..] Reg_Val;
@@ -539,7 +551,7 @@ xl_lower_call :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, in_vals: *[..] SDValu
         if va.is_custom xl_fatal("unsupported: v64i1 call operand");
         if va.kind == .REG {
             array_add(*regs_to_pass, .{va.reg, arg});
-        } else {
+        } else if !is_sibcall && (!is_tail || (is_byval && !is_must_tail)) {
             if stack_ptr.node == SD_NULL.node
                 stack_ptr = sd_get_copy_from_reg(dag, chain, X86.RSP, xl_ptr_vt(dag));
             array_add(*mem_op_chains, xl_lower_mem_op_call_to(dag, chain, stack_ptr, arg, va, flags, is_byval));
@@ -548,7 +560,7 @@ xl_lower_call :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, in_vals: *[..] SDValu
     if mem_op_chains.count chain = sd_get_token_factor(dag, mem_op_chains);
 
     // SysV varargs: %al = upper bound on the number of vector registers used.
-    if is_var_arg && !cli.is_must_tail {
+    if is_var_arg && !is_must_tail {
         XMM_ARG_REGS :: u16.[X86.XMM0, X86.XMM1, X86.XMM2, X86.XMM3, X86.XMM4, X86.XMM5, X86.XMM6, X86.XMM7];
         n := cc_get_first_unallocated(*s, XMM_ARG_REGS);
         array_add(*regs_to_pass, .{cast(u32) X86.AL, sd_get_constant(dag, cast(u64) n, .i8)});
@@ -568,10 +580,17 @@ xl_lower_call :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, in_vals: *[..] SDValu
     ops.allocator = temp;
     array_add(*ops, chain);
     array_add(*ops, callee);
+    if is_tail array_add(*ops, sd_get_target_constant(dag, 0, .i32));   // FPDiff (0 for sibling calls)
     for regs_to_pass array_add(*ops, sd_get_register(dag, it.reg, sd_vt(dag, it.val)));
     // getCallPreservedMask(MF, C) on x86-64 SysV = CSR_64
     array_add(*ops, sd_get_register_mask(dag, xl_call_preserved_mask(st, cc)));
     if in_glue.node != SD_NULL.node array_add(*ops, in_glue);
+
+    if is_tail {
+        // the return value is merely live-out: no nodes represent it
+        #if SD_USE_MIR mfn.frame.has_tail_call = true;
+        return sd_get_node_vts(dag, X86ISD.TC_RETURN, sd_get_vt_list(dag, .Other), ops);
+    }
 
     chain = sd_get_node_vts(dag, X86ISD.CALL, sd_get_vt_list(dag, .Other, .Glue), ops);
     in_glue = SDValue.{chain.node, 1};
@@ -582,6 +601,131 @@ xl_lower_call :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, in_vals: *[..] SDValu
     in_glue = SDValue.{chain.node, 1};
 
     return xl_lower_call_result(dag, chain, in_glue, cc, is_var_arg, cli.ins, in_vals);
+}
+
+// ---------------------------------------------------------------- sibling calls
+
+// canGuaranteeTCO / mayTailCallThisCC
+xl_can_guarantee_tco :: (cc: u32) -> bool {
+    return cc == CallingConv.Fast || cc == CallingConv.GHC || cc == CallingConv.X86_RegCall || cc == CallingConv.HiPE ||
+           cc == CallingConv.Tail || cc == CallingConv.SwiftTail;
+}
+xl_may_tail_call_this_cc :: (cc: u32) -> bool {
+    if cc == CallingConv.C || cc == CallingConv.Win64 || cc == CallingConv.X86_64_SysV || cc == CallingConv.PreserveNone ||
+       cc == CallingConv.X86_ThisCall || cc == CallingConv.X86_StdCall || cc == CallingConv.X86_VectorCall ||
+       cc == CallingConv.X86_FastCall || cc == CallingConv.Swift return true;
+    return xl_can_guarantee_tco(cc);
+}
+
+// MatchingStackOffset: the stack argument is already in the same place of the caller's incoming argument area.
+// (The CopyFromReg-of-a-vreg case, an argument loaded in another block, answers false: LLVM looks at the vreg's
+// defining MachineInstr; that only costs a tail call, never correctness. MFI's SExt/ZExt object flags are not
+// modelled, so arguments in a wider location than their type are not matched either.)
+xl_matching_stack_offset :: (dag: *Sel_Dag, arg_in: SDValue, offset: s64, flags: Isd_Arg_Flags, va: CC_Val_Assign) -> bool {
+  #if SD_USE_MIR {
+    arg := arg_in;
+    bytes := cast(s64) mvt_size_in_bits(sd_vt(dag, arg)) / 8;
+    while true {
+        o := sd_vopc(dag, arg);
+        if o == ISD.ZERO_EXTEND || o == ISD.ANY_EXTEND || o == ISD.BITCAST || o == ISD.AssertZext { arg = sd_op(dag, arg.node, 0); continue; }
+        if o == ISD.TRUNCATE {
+            t := sd_op(dag, arg.node, 0);
+            if sd_vopc(dag, t) == ISD.AssertZext && cast(MVT) dag.n_aux[sd_op(dag, t.node, 1).node] == sd_vt(dag, arg) { arg = sd_op(dag, t.node, 0); continue; }
+        }
+        break;
+    }
+    fi: s32;
+    o := sd_vopc(dag, arg);
+    if o == ISD.LOAD {
+        if isd_arg_flags_is_by_val(flags) return false;
+        p := sd_op(dag, arg.node, 1);
+        if sd_vopc(dag, p) != ISD.FrameIndex return false;
+        fi = sd_frame_index(dag, p.node);
+    } else if o == ISD.FrameIndex && isd_arg_flags_is_by_val(flags) {
+        fi = sd_frame_index(dag, arg.node);
+        bytes = isd_arg_flags_byval_size(flags);
+    } else return false;
+    if !mfi_is_fixed(fi) return false;
+    ob := mfi_object(fi);
+    if offset != ob.sp_offset return false;
+    if !isd_arg_flags_is_by_val(flags) && !ob.is_immutable return false;
+    if mvt_size_in_bits(va.loc_vt) > mvt_size_in_bits(sd_vt(dag, arg)) && (isd_arg_flags_is_zext(flags) || isd_arg_flags_is_sext(flags)) return false;
+    return bytes == ob.size;
+  } else return false;
+}
+
+// mayBeSRetTailCallCompatible: the caller forwards its own sret pointer to the callee's sret argument
+xl_may_be_sret_tail_call_compatible :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, caller_sret_reg: u32) -> bool {
+    pos := -1;
+    for cli.outs if isd_arg_flags_is_sret(it.flags) { pos = it_index; break; }
+    if pos < 0 return false;
+    v := cli.out_vals[pos];
+    for user: sd_users(dag, v.node) {
+        if sd_opc(dag, user) != ISD.CopyToReg continue;
+        if sd_reg(dag, sd_op(dag, user, 1).node) == caller_sret_reg && sd_op(dag, user, 2).node == v.node && sd_op(dag, user, 2).res == v.res return true;
+    }
+    return false;
+}
+
+// X86TargetLowering::isEligibleForSiblingCallOpt (x86-64 SysV, static relocation model)
+xl_is_eligible_for_sibling_call_opt :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, s: *Cc_State, arg_locs: [] CC_Val_Assign) -> bool {
+  #if SD_USE_MIR {
+    st := dag.xl;
+    callee_cc := cli.cc;
+    if !xl_may_tail_call_this_cc(callee_cc) return false;
+    caller := mfn.ir_func;
+    caller_cc := glob(caller).cc;
+    // an x86_fp80 return of the caller fed by a different callee return type needs an FP_EXTEND
+    if type_kind(fn_ret_type(caller)) == .X86_FP80 && type_kind(cli.ret_ty) != .X86_FP80 return false;
+    // (Win64 mismatches, LFI and PIC/GOT don't apply: SysV, static relocation model)
+    // dynamic stack realignment needs a special epilogue
+    if mfn.frame.max_align_log2 > 4 || fn_has_str_attr(caller, "stackrealign") return false;
+    if xl_mf_sret_return_reg() != 0 {
+        if !xl_may_be_sret_tail_call_compatible(dag, cli, xl_mf_sret_return_reg()) return false;
+    }   // (hasCalleePopSRet: 32-bit only)
+    // varargs: only when every argument is in a register
+    if cli.is_var_arg && cli.outs.count for arg_locs if it.kind != .REG return false;
+    // results in ST0/ST1 that the call doesn't use would have to be popped
+    unused := false;
+    for cli.ins if !it.used { unused = true; break; }
+    if unused {
+        rv: [..] CC_Val_Assign; rv.allocator = temp;
+        rs: Cc_State;
+        cc_state_init(*rs, callee_cc, false, st, *rv);
+        cc_analyze_call_result(*rs, cli.ins, .RetCC_X86);
+        for rv if it.reg == X86.FP0 || it.reg == X86.FP1 return false;
+    }
+    // CCState::resultsCompatible: the results come back the same way for both conventions
+    if callee_cc != caller_cc {
+        r1: [..] CC_Val_Assign; r1.allocator = temp;
+        r2: [..] CC_Val_Assign; r2.allocator = temp;
+        s1, s2: Cc_State;
+        cc_state_init(*s1, callee_cc, false, st, *r1); cc_analyze_call_result(*s1, cli.ins, .RetCC_X86);
+        cc_state_init(*s2, caller_cc, false, st, *r2); cc_analyze_call_result(*s2, cli.ins, .RetCC_X86);
+        if r1.count != r2.count return false;
+        for a, k: r1 {
+            b := r2[k];
+            if a.loc_info != b.loc_info return false;
+            if a.kind == .REG && b.kind == .REG { if a.reg != b.reg return false; }
+            else if a.kind != .REG && b.kind != .REG { if a.offset != b.offset return false; }
+            else return false;
+        }
+        // the callee must preserve what the caller preserves: C, fast and cold all use CSR_64 here
+    }
+    if fn_has_str_attr(caller, "no_caller_saved_registers") return false;
+    stack_args_size := cc_get_stack_size(s);
+    if cli.outs.count {
+        if stack_args_size > 0 {
+            for va, k: arg_locs {
+                if va.loc_info == .Indirect return false;
+                if va.kind != .REG && !xl_matching_stack_offset(dag, cli.out_vals[k], va.offset, cli.outs[k].flags, va) return false;
+            }
+        }
+        // parametersInCSRMatch: SysV argument registers are never callee-saved, nothing to check
+    }
+    // X86::isCalleePop is false for every convention accepted here, and BytesToPopOnReturn is 0
+    return true;
+  } else return false;
 }
 
 // X86TargetLowering::LowerCallResult (no regmask editing: SysV C never disables registers)
