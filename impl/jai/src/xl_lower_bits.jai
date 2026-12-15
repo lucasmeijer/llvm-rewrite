@@ -280,6 +280,7 @@ xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) && (opc == ISD.BITREVERSE || opc == ISD.BSWAP) return xl_expand_vector_bits(dag, st, n);   // xl_vector_i8i16.jai
     if opc == ISD.CTTZ_ELTS || opc == ISD.CTTZ_ELTS_ZERO_POISON return xl_expand_cttz_elts(dag, st, n);   // xl_vecreduce.jai
+    if opc >= ISD.VECREDUCE_ADD && opc <= ISD.VECREDUCE_UMIN return xl_expand_vecreduce(dag, st, n);
     if opc == {
       case ISD.CTPOP; return xl_expand_ctpop(dag, st, n);
       case ISD.BITREVERSE; return xl_expand_bitreverse(dag, st, n);

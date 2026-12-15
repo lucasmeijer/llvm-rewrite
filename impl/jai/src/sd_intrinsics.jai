@@ -85,6 +85,15 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_set_value(b, i, sdb_get_value(b, call_arg(i, 0)));
 
       case IID_EXPERIMENTAL_CTTZ_ELTS; sdb_visit_cttz_elts(b, i);   // xl_vecreduce.jai
+      case IID_VECTOR_REDUCE_ADD; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_ADD);
+      case IID_VECTOR_REDUCE_MUL; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_MUL);
+      case IID_VECTOR_REDUCE_AND; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_AND);
+      case IID_VECTOR_REDUCE_OR; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_OR);
+      case IID_VECTOR_REDUCE_XOR; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_XOR);
+      case IID_VECTOR_REDUCE_SMAX; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_SMAX);
+      case IID_VECTOR_REDUCE_SMIN; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_SMIN);
+      case IID_VECTOR_REDUCE_UMAX; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_UMAX);
+      case IID_VECTOR_REDUCE_UMIN; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_UMIN);
       case IID_BITREVERSE; sdb_intrinsic_unary(b, i, ISD.BITREVERSE);
       case IID_BSWAP; sdb_intrinsic_unary(b, i, ISD.BSWAP);
       case IID_CTPOP; sdb_intrinsic_unary(b, i, ISD.CTPOP);

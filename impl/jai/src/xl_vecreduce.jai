@@ -76,8 +76,13 @@ xl_vecreduce_base_opcode :: (opc: u32) -> u32 {
 
 // LowerMINMAX_REDUCE (no SSE4.1 PHMINPOS) -> LowerVECREDUCE(AllowScalarization = !AVX512)
 xl_lower_vecreduce_minmax :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
-    n := op.node;
     if st_hasSSE41(st) xl_fatal("unsupported: SSE4.1 min/max reductions (PHMINPOS)");
+    return xl_lower_vecreduce(dag, st, op, !st_hasAVX512(st));
+}
+
+// LowerVECREDUCE (VECREDUCE_AND/OR/XOR/MUL with AllowScalarization = true)
+xl_lower_vecreduce :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue, allow_scalarization: bool) -> SDValue {
+    n := op.node;
     bin := xl_vecreduce_base_opcode(sd_opc(dag, n));
     ext_vt := sd_node_vt(dag, n, 0);
     src := sd_op(dag, n, 0);
@@ -85,7 +90,6 @@ xl_lower_vecreduce_minmax :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
     sne := mvt_vector_num_elements(src_vt);
     if mvt_vector_element_type(src_vt) != ext_vt || mvt_size_in_bits(src_vt) < 128 || (sne & (sne - 1)) != 0 return SD_NULL;
     if mvt_size_in_bits(src_vt) > 128 xl_fatal("unsupported: reductions of vectors wider than 128 bits");
-    allow_scalarization := !st_hasAVX512(st);
     ne := sne;
     while ne != 1 {
         if ne == 2 && allow_scalarization && !xl_is_operation_legal(st, bin, src_vt) && xl_is_type_legal(st, ext_vt)
@@ -114,4 +118,27 @@ xl_expand_vector_int_minmax :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDV
     }
     c := sd_get_setcc(dag, xl_vector_setcc_result_type(vt), a, b, cc);
     return sd_get_node(dag, ISD.VSELECT, vt, c, a, b);
+}
+
+// visitVectorReduce, the integer reductions (the FP ones fail loudly)
+sdb_visit_vector_reduce :: (b: *Sd_Builder, i: Value_Id, opc: u32) {
+    dag := *b.dag;
+    o := sdb_get_value(b, call_arg(i, 0));
+    sdb_cur_loc(b);
+    sdb_set_value(b, i, sd_get_node(dag, opc, sd_value_type(vtype(i)), o));
+}
+
+// TargetLowering::expandVecReduce, the final fallback only (no halving or widening shuffle tree first): extract the
+// elements and combine them in order with the scalar operation
+xl_expand_vecreduce :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    bin := xl_vecreduce_base_opcode(sd_opc(dag, n));
+    src := sd_op(dag, n, 0);
+    vt := sd_vt(dag, src);
+    evt := mvt_vector_element_type(vt);
+    ne := mvt_vector_num_elements(vt);
+    res := sd_get_extract_vector_elt(dag, evt, src, 0);
+    for k: 1..ne - 1 res = sd_get_node(dag, bin, evt, res, sd_get_extract_vector_elt(dag, evt, src, cast(u64) k));
+    rvt := sd_node_vt(dag, n, 0);
+    if rvt != evt res = sd_get_node(dag, ISD.ANY_EXTEND, rvt, res);
+    return res;
 }
