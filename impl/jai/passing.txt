@@ -120,8 +120,10 @@ tests/e2e/O0-g/arith/bitwise.ll::roundtrip
 tests/e2e/O0-g/arith/bitwise.ll::run
 tests/e2e/O0-g/arith/compare.ll::isel-ir
 tests/e2e/O0-g/arith/compare.ll::roundtrip
+tests/e2e/O0-g/arith/compare.ll::run
 tests/e2e/O0-g/arith/int128.ll::isel-ir
 tests/e2e/O0-g/arith/int128.ll::roundtrip
+tests/e2e/O0-g/arith/int128.ll::run
 tests/e2e/O0-g/arith/int_widths.ll::isel-ir
 tests/e2e/O0-g/arith/int_widths.ll::roundtrip
 tests/e2e/O0-g/arith/int_widths.ll::run
@@ -203,6 +205,7 @@ tests/e2e/O0-g/intrinsics/rotates_minmax.ll::roundtrip
 tests/e2e/O0-g/intrinsics/rotates_minmax.ll::run
 tests/e2e/O0-g/intrinsics/saturating.ll::isel-ir
 tests/e2e/O0-g/intrinsics/saturating.ll::roundtrip
+tests/e2e/O0-g/intrinsics/saturating.ll::run
 tests/e2e/O0-g/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/O0-g/intrinsics/struct_copy_memset.ll::roundtrip
 tests/e2e/O0-g/libc/hello_puts.ll::isel-ir
@@ -245,6 +248,7 @@ tests/e2e/O0-g/misc/complex_numbers.ll::isel-ir
 tests/e2e/O0-g/misc/complex_numbers.ll::roundtrip
 tests/e2e/O0-g/misc/computed_goto.ll::isel-ir
 tests/e2e/O0-g/misc/computed_goto.ll::roundtrip
+tests/e2e/O0-g/misc/computed_goto.ll::run
 tests/e2e/O0-g/misc/crc32.ll::isel-ir
 tests/e2e/O0-g/misc/crc32.ll::roundtrip
 tests/e2e/O0-g/misc/crc32.ll::run
@@ -317,6 +321,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::isel-ir
@@ -448,6 +453,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll:
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::run
@@ -479,6 +485,7 @@ tests/e2e/O0-g/test-suite/SingleSource/Regression/C/callargs.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/callargs.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/casts.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/casts.ll::roundtrip
+tests/e2e/O0-g/test-suite/SingleSource/Regression/C/casts.ll::run
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/compare.ll::isel-ir
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/compare.ll::roundtrip
 tests/e2e/O0-g/test-suite/SingleSource/Regression/C/compare.ll::run
@@ -758,8 +765,10 @@ tests/e2e/O0/arith/bitwise.ll::roundtrip
 tests/e2e/O0/arith/bitwise.ll::run
 tests/e2e/O0/arith/compare.ll::isel-ir
 tests/e2e/O0/arith/compare.ll::roundtrip
+tests/e2e/O0/arith/compare.ll::run
 tests/e2e/O0/arith/int128.ll::isel-ir
 tests/e2e/O0/arith/int128.ll::roundtrip
+tests/e2e/O0/arith/int128.ll::run
 tests/e2e/O0/arith/int_widths.ll::isel-ir
 tests/e2e/O0/arith/int_widths.ll::roundtrip
 tests/e2e/O0/arith/int_widths.ll::run
@@ -841,6 +850,7 @@ tests/e2e/O0/intrinsics/rotates_minmax.ll::roundtrip
 tests/e2e/O0/intrinsics/rotates_minmax.ll::run
 tests/e2e/O0/intrinsics/saturating.ll::isel-ir
 tests/e2e/O0/intrinsics/saturating.ll::roundtrip
+tests/e2e/O0/intrinsics/saturating.ll::run
 tests/e2e/O0/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/O0/intrinsics/struct_copy_memset.ll::roundtrip
 tests/e2e/O0/libc/hello_puts.ll::isel-ir
@@ -883,6 +893,7 @@ tests/e2e/O0/misc/complex_numbers.ll::isel-ir
 tests/e2e/O0/misc/complex_numbers.ll::roundtrip
 tests/e2e/O0/misc/computed_goto.ll::isel-ir
 tests/e2e/O0/misc/computed_goto.ll::roundtrip
+tests/e2e/O0/misc/computed_goto.ll::run
 tests/e2e/O0/misc/crc32.ll::isel-ir
 tests/e2e/O0/misc/crc32.ll::roundtrip
 tests/e2e/O0/misc/crc32.ll::run
@@ -955,6 +966,7 @@ tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::run
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::isel-ir
@@ -1086,6 +1098,7 @@ tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::r
 tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::run
@@ -1117,6 +1130,7 @@ tests/e2e/O0/test-suite/SingleSource/Regression/C/callargs.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Regression/C/callargs.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/casts.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/casts.ll::roundtrip
+tests/e2e/O0/test-suite/SingleSource/Regression/C/casts.ll::run
 tests/e2e/O0/test-suite/SingleSource/Regression/C/compare.ll::isel-ir
 tests/e2e/O0/test-suite/SingleSource/Regression/C/compare.ll::roundtrip
 tests/e2e/O0/test-suite/SingleSource/Regression/C/compare.ll::run
@@ -1396,6 +1410,7 @@ tests/e2e/O2/arith/bitwise.ll::roundtrip
 tests/e2e/O2/arith/bitwise.ll::run
 tests/e2e/O2/arith/compare.ll::isel-ir
 tests/e2e/O2/arith/compare.ll::roundtrip
+tests/e2e/O2/arith/compare.ll::run
 tests/e2e/O2/arith/int128.ll::isel-ir
 tests/e2e/O2/arith/int128.ll::roundtrip
 tests/e2e/O2/arith/int128.ll::run
@@ -1470,6 +1485,7 @@ tests/e2e/O2/float/long_double.ll::isel-ir
 tests/e2e/O2/float/long_double.ll::roundtrip
 tests/e2e/O2/intrinsics/bits_sizes.ll::isel-ir
 tests/e2e/O2/intrinsics/bits_sizes.ll::roundtrip
+tests/e2e/O2/intrinsics/bits_sizes.ll::run
 tests/e2e/O2/intrinsics/builtins.ll::isel-ir
 tests/e2e/O2/intrinsics/builtins.ll::roundtrip
 tests/e2e/O2/intrinsics/builtins.ll::run
@@ -1481,6 +1497,7 @@ tests/e2e/O2/intrinsics/rotates_minmax.ll::roundtrip
 tests/e2e/O2/intrinsics/rotates_minmax.ll::run
 tests/e2e/O2/intrinsics/saturating.ll::isel-ir
 tests/e2e/O2/intrinsics/saturating.ll::roundtrip
+tests/e2e/O2/intrinsics/saturating.ll::run
 tests/e2e/O2/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/O2/intrinsics/struct_copy_memset.ll::roundtrip
 tests/e2e/O2/libc/hello_puts.ll::isel-ir
@@ -1522,6 +1539,7 @@ tests/e2e/O2/misc/complex_numbers.ll::roundtrip
 tests/e2e/O2/misc/complex_numbers.ll::run
 tests/e2e/O2/misc/computed_goto.ll::isel-ir
 tests/e2e/O2/misc/computed_goto.ll::roundtrip
+tests/e2e/O2/misc/computed_goto.ll::run
 tests/e2e/O2/misc/crc32.ll::isel-ir
 tests/e2e/O2/misc/crc32.ll::roundtrip
 tests/e2e/O2/misc/hash_table.ll::isel-ir
@@ -1717,6 +1735,7 @@ tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::r
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::run
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::run
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::run
@@ -1770,6 +1789,7 @@ tests/e2e/O2/test-suite/SingleSource/Regression/C/testtrace.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Regression/C/testtrace.ll::run
 tests/e2e/O2/test-suite/SingleSource/Regression/C/uint64_to_float.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Regression/C/uint64_to_float.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Regression/C/uint64_to_float.ll::run
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::run
@@ -2022,6 +2042,7 @@ tests/e2e/pipeline-g/arith/bitwise.ll::run
 tests/e2e/pipeline-g/arith/compare.ll::isel-ir
 tests/e2e/pipeline-g/arith/compare.ll::opt
 tests/e2e/pipeline-g/arith/compare.ll::roundtrip
+tests/e2e/pipeline-g/arith/compare.ll::run
 tests/e2e/pipeline-g/arith/int128.ll::isel-ir
 tests/e2e/pipeline-g/arith/int128.ll::opt
 tests/e2e/pipeline-g/arith/int128.ll::roundtrip
@@ -2122,6 +2143,7 @@ tests/e2e/pipeline-g/float/long_double.ll::roundtrip
 tests/e2e/pipeline-g/intrinsics/bits_sizes.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/bits_sizes.ll::opt
 tests/e2e/pipeline-g/intrinsics/bits_sizes.ll::roundtrip
+tests/e2e/pipeline-g/intrinsics/bits_sizes.ll::run
 tests/e2e/pipeline-g/intrinsics/builtins.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/builtins.ll::opt
 tests/e2e/pipeline-g/intrinsics/builtins.ll::roundtrip
@@ -2137,6 +2159,7 @@ tests/e2e/pipeline-g/intrinsics/rotates_minmax.ll::run
 tests/e2e/pipeline-g/intrinsics/saturating.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/saturating.ll::opt
 tests/e2e/pipeline-g/intrinsics/saturating.ll::roundtrip
+tests/e2e/pipeline-g/intrinsics/saturating.ll::run
 tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::opt
 tests/e2e/pipeline-g/intrinsics/struct_copy_memset.ll::roundtrip
@@ -2194,6 +2217,7 @@ tests/e2e/pipeline-g/misc/complex_numbers.ll::run
 tests/e2e/pipeline-g/misc/computed_goto.ll::isel-ir
 tests/e2e/pipeline-g/misc/computed_goto.ll::opt
 tests/e2e/pipeline-g/misc/computed_goto.ll::roundtrip
+tests/e2e/pipeline-g/misc/computed_goto.ll::run
 tests/e2e/pipeline-g/misc/crc32.ll::isel-ir
 tests/e2e/pipeline-g/misc/crc32.ll::opt
 tests/e2e/pipeline-g/misc/crc32.ll::roundtrip
@@ -2471,6 +2495,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCo
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::roundtrip
@@ -2545,6 +2570,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/testtrace.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/uint64_to_float.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/uint64_to_float.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/uint64_to_float.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/uint64_to_float.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::roundtrip
@@ -2884,6 +2910,7 @@ tests/e2e/pipeline/arith/bitwise.ll::run
 tests/e2e/pipeline/arith/compare.ll::isel-ir
 tests/e2e/pipeline/arith/compare.ll::opt
 tests/e2e/pipeline/arith/compare.ll::roundtrip
+tests/e2e/pipeline/arith/compare.ll::run
 tests/e2e/pipeline/arith/int128.ll::isel-ir
 tests/e2e/pipeline/arith/int128.ll::opt
 tests/e2e/pipeline/arith/int128.ll::roundtrip
@@ -2984,6 +3011,7 @@ tests/e2e/pipeline/float/long_double.ll::roundtrip
 tests/e2e/pipeline/intrinsics/bits_sizes.ll::isel-ir
 tests/e2e/pipeline/intrinsics/bits_sizes.ll::opt
 tests/e2e/pipeline/intrinsics/bits_sizes.ll::roundtrip
+tests/e2e/pipeline/intrinsics/bits_sizes.ll::run
 tests/e2e/pipeline/intrinsics/builtins.ll::isel-ir
 tests/e2e/pipeline/intrinsics/builtins.ll::opt
 tests/e2e/pipeline/intrinsics/builtins.ll::roundtrip
@@ -2999,6 +3027,7 @@ tests/e2e/pipeline/intrinsics/rotates_minmax.ll::run
 tests/e2e/pipeline/intrinsics/saturating.ll::isel-ir
 tests/e2e/pipeline/intrinsics/saturating.ll::opt
 tests/e2e/pipeline/intrinsics/saturating.ll::roundtrip
+tests/e2e/pipeline/intrinsics/saturating.ll::run
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::isel-ir
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::opt
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::roundtrip
@@ -3056,6 +3085,7 @@ tests/e2e/pipeline/misc/complex_numbers.ll::run
 tests/e2e/pipeline/misc/computed_goto.ll::isel-ir
 tests/e2e/pipeline/misc/computed_goto.ll::opt
 tests/e2e/pipeline/misc/computed_goto.ll::roundtrip
+tests/e2e/pipeline/misc/computed_goto.ll::run
 tests/e2e/pipeline/misc/crc32.ll::isel-ir
 tests/e2e/pipeline/misc/crc32.ll::opt
 tests/e2e/pipeline/misc/crc32.ll::roundtrip
@@ -3333,6 +3363,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::roundtrip
@@ -3407,6 +3438,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Regression/C/testtrace.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/uint64_to_float.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/uint64_to_float.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Regression/C/uint64_to_float.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Regression/C/uint64_to_float.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2002-04-17-PrintfChar.ll::roundtrip
@@ -3748,6 +3780,7 @@ tests/function/O0-g/arith/float_ops.ll::isel-ir
 tests/function/O0-g/arith/float_ops.ll::roundtrip
 tests/function/O0-g/arith/int_ops.ll::isel-ir
 tests/function/O0-g/arith/int_ops.ll::roundtrip
+tests/function/O0-g/arith/int_ops.ll::run
 tests/function/O0-g/control/switches.ll::isel-ir
 tests/function/O0-g/control/switches.ll::roundtrip
 tests/function/O0-g/control/switches.ll::run
@@ -3767,6 +3800,7 @@ tests/function/O0/arith/float_ops.ll::isel-ir
 tests/function/O0/arith/float_ops.ll::roundtrip
 tests/function/O0/arith/int_ops.ll::isel-ir
 tests/function/O0/arith/int_ops.ll::roundtrip
+tests/function/O0/arith/int_ops.ll::run
 tests/function/O0/control/switches.ll::isel-ir
 tests/function/O0/control/switches.ll::roundtrip
 tests/function/O0/control/switches.ll::run
@@ -3786,6 +3820,7 @@ tests/function/O2/arith/float_ops.ll::isel-ir
 tests/function/O2/arith/float_ops.ll::roundtrip
 tests/function/O2/arith/int_ops.ll::isel-ir
 tests/function/O2/arith/int_ops.ll::roundtrip
+tests/function/O2/arith/int_ops.ll::run
 tests/function/O2/control/switches.ll::isel-ir
 tests/function/O2/control/switches.ll::roundtrip
 tests/function/O2/control/switches.ll::run
@@ -3810,6 +3845,7 @@ tests/function/pipeline-g/arith/float_ops.ll::roundtrip
 tests/function/pipeline-g/arith/int_ops.ll::isel-ir
 tests/function/pipeline-g/arith/int_ops.ll::opt
 tests/function/pipeline-g/arith/int_ops.ll::roundtrip
+tests/function/pipeline-g/arith/int_ops.ll::run
 tests/function/pipeline-g/control/switches.ll::isel-ir
 tests/function/pipeline-g/control/switches.ll::opt
 tests/function/pipeline-g/control/switches.ll::roundtrip
@@ -3836,6 +3872,7 @@ tests/function/pipeline/arith/float_ops.ll::roundtrip
 tests/function/pipeline/arith/int_ops.ll::isel-ir
 tests/function/pipeline/arith/int_ops.ll::opt
 tests/function/pipeline/arith/int_ops.ll::roundtrip
+tests/function/pipeline/arith/int_ops.ll::run
 tests/function/pipeline/control/switches.ll::isel-ir
 tests/function/pipeline/control/switches.ll::opt
 tests/function/pipeline/control/switches.ll::roundtrip
