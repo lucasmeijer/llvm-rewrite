@@ -14,6 +14,7 @@
 #load "xl_lower_mem.jai";
 #load "xl_lower_bits.jai";
 #load "xl_combine.jai";
+#load "xl_combine_div.jai";
 #load "xl_check_dag.jai";
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-xl-check):

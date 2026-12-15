@@ -290,6 +290,13 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             setcc_vt := xl_setcc_result_type(st, sd_vt(dag, sd_op(dag, n, 0)));
             c := sd_get_node(dag, ISD.SETCC, setcc_vt, sd_op(dag, n, 0), sd_op(dag, n, 1), sd_op(dag, n, 4));
             res = sd_get_node(dag, ISD.SELECT, vt, c, sd_op(dag, n, 2), sd_op(dag, n, 3));
+        case ISD.MULHU; #through;
+        case ISD.MULHS;
+            // the high result of [SU]MUL_LOHI
+            lohi_opc: u32 = ifx opc == ISD.MULHU then cast(u32) ISD.UMUL_LOHI else ISD.SMUL_LOHI;
+            if !xl_is_operation_legal_or_custom(st, lohi_opc, vt) return false;
+            lohi := sd_get_node_vts(dag, lohi_opc, sd_get_vt_list(dag, vt, vt), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
+            res = .{lohi.node, 1};
         case ISD.BR_JT;
             // load the (EK_BlockAddress, 8-byte) entry at Table + Index * 8, then BRIND
             // (expandIndirectJTBranch: no CodeView JUMP_TABLE_DEBUG_INFO on ELF, no cf-protection NT_BRIND)

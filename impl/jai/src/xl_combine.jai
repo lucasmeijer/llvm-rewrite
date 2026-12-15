@@ -168,6 +168,14 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.XOR;   return xl_visit_xor(c, n);
         case ISD.MUL;   return xl_visit_mul(c, n);
         case ISD.SETCC; return xl_visit_setcc(c, n);
+        case ISD.SDIV;  return xl_visit_sdiv(c, n);
+        case ISD.UDIV;  return xl_visit_udiv(c, n);
+        case ISD.SREM; #through;
+        case ISD.UREM;  return xl_visit_rem(c, n);
+        case ISD.MULHS; #through;
+        case ISD.MULHU; return xl_visit_mulh(c, n);
+        case ISD.SMUL_LOHI; #through;
+        case ISD.UMUL_LOHI; return xl_visit_mul_lohi(c, n);
     }
     return SD_NULL;
 }
