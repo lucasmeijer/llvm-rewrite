@@ -117,7 +117,7 @@ xl_emit_lowered_select :: (first_cmov: Mi, this_mbb: Mbb) -> Mbb {
     if last_cmov == first_cmov && next_it != MI_NONE && ra_mi_opcode(next_it) == ra_mi_opcode(first_cmov) &&
        ra_mo_reg(ra_op(next_it, 2)) == ra_mo_reg(ra_op(first_cmov, 2)) &&
        ra_mo_reg(ra_op(next_it, 1)) == ra_mo_reg(ra_op(first_cmov, 0)) && ra_mo_is_kill(ra_op(next_it, 1))
-        ra_fatal("unsupported: cascaded CMOV pseudos (EmitLoweredCascadedSelect)");
+        return xl_emit_lowered_cascaded_select(first_cmov, next_it, this_mbb);
 
     llvm_bb := mfn.blocks[this_mbb].ir_block;
     false_mbb := mbb_create(llvm_bb);
@@ -260,4 +260,45 @@ xl_emit_fp_to_int_in_mem :: (i: Mi, b: Mbb, ist_opc: u32) -> Mbb {
 
     ra_mi_erase(i);
     return b;
+}
+
+// X86TargetLowering::EmitLoweredCascadedSelect: CMOV ((CMOV F, T, cc1), T, cc2) as two jumps into one PHI
+xl_emit_lowered_cascaded_select :: (first_cmov: Mi, second_cmov: Mi, this_mbb: Mbb) -> Mbb {
+    llvm_bb := mfn.blocks[this_mbb].ir_block;
+    first_ins := mbb_create(llvm_bb);
+    second_ins := mbb_create(llvm_bb);
+    sink_mbb := mbb_create(llvm_bb);
+    it := ra_mbb_next(this_mbb);
+    mf_insert_block(it, first_ins);
+    mf_insert_block(it, second_ins);
+    mf_insert_block(it, sink_mbb);
+    mbb_add_live_in(first_ins, X86.EFLAGS);
+    if !xl_mi_kills_register(second_cmov, X86.EFLAGS) {
+        if xl_is_phys_reg_used_after(X86.EFLAGS, second_cmov) {
+            mbb_add_live_in(second_ins, X86.EFLAGS);
+            mbb_add_live_in(sink_mbb, X86.EFLAGS);
+        } else {
+            ra_mi_add_register_killed(second_cmov, X86.EFLAGS, true);
+        }
+    }
+    r := ra_mi_next(first_cmov);
+    while r != MI_NONE { nr := ra_mi_next(r); mi_move_before(r, sink_mbb, MI_NONE); r = nr; }
+    xl_transfer_successors_and_update_phis(sink_mbb, this_mbb);
+    mbb_add_successor(this_mbb, first_ins);
+    mbb_add_successor(this_mbb, sink_mbb);
+    mbb_add_successor(first_ins, second_ins);
+    mbb_add_successor(first_ins, sink_mbb);
+    mbb_add_successor(second_ins, sink_mbb);
+    j := ra_build_mi(this_mbb, MI_NONE, X86.JCC_1);
+    mi_add_mbb(j, sink_mbb); ra_add_imm(j, ra_mo_imm(ra_op(first_cmov, 3))); ra_add_implicit_defs_uses(j);
+    j = ra_build_mi(first_ins, MI_NONE, X86.JCC_1);
+    mi_add_mbb(j, sink_mbb); ra_add_imm(j, ra_mo_imm(ra_op(second_cmov, 3))); ra_add_implicit_defs_uses(j);
+    phi := ra_build_mi(sink_mbb, ra_mbb_first(sink_mbb), X86.PHI);
+    ra_add_reg(phi, ra_mo_reg(ra_op(second_cmov, 0)), MO_DEF);
+    ra_add_reg(phi, ra_mo_reg(ra_op(first_cmov, 1)), 0); mi_add_mbb(phi, second_ins);
+    ra_add_reg(phi, ra_mo_reg(ra_op(first_cmov, 2)), 0); mi_add_mbb(phi, this_mbb);
+    ra_add_reg(phi, ra_mo_reg(ra_op(first_cmov, 2)), 0); mi_add_mbb(phi, first_ins);
+    ra_mi_erase(first_cmov);
+    ra_mi_erase(second_cmov);
+    return sink_mbb;
 }
