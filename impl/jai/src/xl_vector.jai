@@ -911,11 +911,31 @@ xl_lower_vector_shift :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
     if sd_is_null(splat) || dag.n_opc[splat.node] != ISD.Constant xl_fatal("unsupported: vector shift by a non-uniform or variable amount");
     c := dag.n_aux[splat.node];
     if evt == .i8 xl_fatal("unsupported: v16i8 shifts");
-    if opc == ISD.SRA && evt == .i64 xl_fatal("unsupported: v2i64 arithmetic shift right (SSE2)");
     if c >= ebits {
         // out of range: shl/srl give 0 (poison in IR), sra fills with the sign
         if opc != ISD.SRA return sd_get_constant(dag, 0, vt);
         c = ebits - 1;
+    }
+    // getTargetVShiftByConstNode: a zero amount is the source itself
+    vshift :: (dag: *Sel_Dag, o: u32, t: MVT, v: SDValue, amt: u64) -> SDValue {
+        if amt == 0 return v;
+        return sd_get_node(dag, o, t, v, xl_imm8(dag, amt));
+    }
+    if opc == ISD.SRA && vt == .v2i64 {
+        if st_hasAVX512(st) || st_hasSSE42(st) || st_hasXOP(st) xl_fatal("unsupported: v2i64 SRA with SSE4.2/XOP/AVX-512");
+        // ArithmeticShiftRight64 (SSE2): shift the i32 halves and interleave them
+        ex := xl_bitcast(dag, .v4i32, r);
+        upper, lower: SDValue;
+        if c >= 32 {
+            upper = vshift(dag, X86ISD.VSRAI, .v4i32, ex, 31);
+            lower = vshift(dag, X86ISD.VSRAI, .v4i32, ex, c - 32);
+        } else {
+            upper = vshift(dag, X86ISD.VSRAI, .v4i32, ex, c);
+            lower = xl_bitcast(dag, .v4i32, vshift(dag, X86ISD.VSRLI, .v2i64, r, c));
+        }
+        m: [4] s32 = .[5, 1, 7, 3];
+        if c < 32 m = .[4, 1, 6, 3];
+        return xl_bitcast(dag, .v2i64, sd_get_vector_shuffle(dag, .v4i32, upper, lower, m));
     }
     x86opc: u32 = ifx opc == ISD.SHL then cast(u32) X86ISD.VSHLI else ifx opc == ISD.SRL then cast(u32) X86ISD.VSRLI else X86ISD.VSRAI;
     return sd_get_node(dag, x86opc, vt, r, xl_imm8(dag, c));

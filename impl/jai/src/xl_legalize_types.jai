@@ -166,6 +166,20 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             res = sd_get_constant(dag, v, nvt, sd_opc(dag, n) == ISD.TargetConstant, sd_is_opaque(dag, n));
         case ISD.UNDEF; res = sd_get_undef(dag, nvt);
         case ISD.POISON; res = sd_get_poison(dag, nvt);
+        case ISD.INSERT_VECTOR_ELT;
+            // PromoteIntRes_INSERT_VECTOR_ELT
+            v0 := xl_get_promoted(tl, sd_op(dag, n, 0));
+            elt := sd_get_node(dag, ISD.ANY_EXTEND, mvt_vector_element_type(nvt), sd_op(dag, n, 1));
+            res = sd_get_node(dag, ISD.INSERT_VECTOR_ELT, nvt, v0, elt, sd_op(dag, n, 2));
+        case ISD.BUILD_VECTOR;
+            // PromoteIntRes_BUILD_VECTOR: any-extend every element to the promoted element type
+            evt := mvt_vector_element_type(nvt);
+            ops := NewArray(sd_nops(dag, n), SDValue,, allocator = temp);
+            for i: 0..sd_nops(dag, n) - 1 {
+                o := sd_op(dag, n, i);
+                ops[i] = ifx sd_is_undef(dag, o) then sd_get_undef(dag, evt) else sd_get_any_ext_or_trunc(dag, o, evt);
+            }
+            res = sd_get_build_vector(dag, nvt, ops);
         case ISD.EXTRACT_VECTOR_ELT;
             // PromoteIntRes_EXTRACT_VECTOR_ELT
             res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, nvt, sd_op(dag, n, 0), sd_op(dag, n, 1));

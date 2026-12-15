@@ -59,7 +59,7 @@ xl_unroll_vector_op :: (tl: *Xl_Type_Legalizer, n: u32, res_ne: u32) -> SDValue 
         if opc == ISD.FP_ROUND ops[1] = sd_op(dag, n, 1);
         if (opc == ISD.SHL || opc == ISD.SRA || opc == ISD.SRL) && sd_vt(dag, ops[1]) != xl_shift_amount_ty(evt)
             ops[1] = sd_get_zext_or_trunc(dag, ops[1], xl_shift_amount_ty(evt));
-        elts[i] = sd_get_node_flags(dag, opc, evt, ops, dag.n_flags[n]);
+        elts[i] = sd_get_node_flags(dag, ifx opc == ISD.VSELECT then cast(u32) ISD.SELECT else opc, evt, ops, dag.n_flags[n]);
     }
     rvt := mvt_get_vector_vt(evt, out_n);
     return sd_get_build_vector(dag, rvt, elts);
@@ -157,7 +157,23 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         b := xl_get_widened(tl, sd_op(dag, n, 1));
         res = sd_get_setcc(dag, wvt, a, b, sd_cond_code(dag, sd_op(dag, n, 2)), dag.n_flags[n]);
     } else if opc == ISD.VSELECT {
-        res = sd_get_node(dag, ISD.VSELECT, wvt, xl_get_widened(tl, sd_op(dag, n, 0)), xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2)));
+        // WidenVecRes_Select: a widened mask, or WidenVSELECTMask for a SETCC mask (compare the widened operands
+        // in the target's setcc result type)
+        c := sd_op(dag, n, 0);
+        cvt := sd_vt(dag, c);
+        mask: SDValue;
+        if xl_tl_type_action(tl, cvt) == TA_WIDEN_VECTOR mask = xl_get_widened(tl, c);
+        else if sd_opc(dag, c.node) == ISD.SETCC {
+            ovt := sd_vt(dag, sd_op(dag, c.node, 0));
+            if xl_tl_type_action(tl, ovt) != TA_WIDEN_VECTOR || mvt_vector_num_elements(xl_tl_nvt(tl, ovt)) != wne
+                xl_fatal("unsupported: widening a VSELECT whose SETCC mask operands do not widen alike");
+            a := xl_get_widened(tl, sd_op(dag, c.node, 0));
+            b := xl_get_widened(tl, sd_op(dag, c.node, 1));
+            mvt := xl_setcc_result_type(tl.st, sd_vt(dag, a));
+            mask = sd_get_setcc(dag, mvt, a, b, sd_cond_code(dag, sd_op(dag, c.node, 2)), dag.n_flags[c.node]);
+        }
+        if sd_is_null(mask) res = xl_unroll_vector_op(tl, n, wne);   // (ModifyToType of a promoted mask: unrolled instead)
+        else res = sd_get_node(dag, ISD.VSELECT, wvt, mask, xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2)));
     } else if opc == ISD.SELECT {
         res = sd_get_node(dag, ISD.SELECT, wvt, sd_op(dag, n, 0), xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2)));
     } else if opc == ISD.BITCAST {
