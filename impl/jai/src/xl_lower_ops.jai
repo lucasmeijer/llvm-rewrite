@@ -287,6 +287,8 @@ xl_lower_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     op2 := sd_op(dag, n, 2);
     vt := sd_vt(dag, op1);
     if mvt_is_vector(vt) xl_fatal("unsupported: vector select");
+    fp_sel := xl_lower_fp_select(dag, st, op);   // SSE FP select of an FP setcc: CMPSS + AND/ANDN/OR (xl_lower_fp.jai)
+    if !sd_is_null(fp_sel) return fp_sel;
     cc, flags: SDValue;
     if sd_vopc(dag, cond) == ISD.SETCC {
         // lower the setcc first, then reuse its flags

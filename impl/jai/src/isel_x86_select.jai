@@ -338,8 +338,28 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
             if o == ISD.LOAD && mvt_size_in_bits(vt) > 128 isel_fatal("unsupported: vector PreprocessISelDAG rewrites (wide loads)");
         }
         if o == X86ISD.FAND || o == X86ISD.FOR || o == X86ISD.FXOR || o == X86ISD.FANDN {
-            // Without SSE2 these are integer ops on XMM registers (only reached on SSE1 targets).
+            // Widen scalar fp logic ops to vector to reduce isel patterns (integer vector ops with SSE2).
+            if mvt_is_vector(vt) || vt == .f128 continue;
             if !st_hasSSE2(st.sub.st) isel_fatal("unsupported: FP logic ops without SSE2");
+            vec_vt := ifx vt == .f64 then MVT.v2f64 else ifx vt == .f32 then MVT.v4f32 else MVT.v8f16;
+            int_vt := ifx vt == .f64 then MVT.v2i64 else ifx vt == .f32 then MVT.v4i32 else MVT.v8i16;
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n];
+            op0 := sd_get_node(dag, ISD.SCALAR_TO_VECTOR, vec_vt, isel_operand(dag, n, 0));
+            op1 := sd_get_node(dag, ISD.SCALAR_TO_VECTOR, vec_vt, isel_operand(dag, n, 1));
+            op0 = sd_get_bitcast(dag, int_vt, op0);
+            op1 = sd_get_bitcast(dag, int_vt, op1);
+            iopc: u32;
+            if o == X86ISD.FANDN iopc = X86ISD.ANDNP;
+            else if o == X86ISD.FAND iopc = ISD.AND;
+            else if o == X86ISD.FOR iopc = ISD.OR;
+            else iopc = ISD.XOR;
+            res := sd_get_node(dag, iopc, int_vt, op0, op1);
+            res = sd_get_bitcast(dag, vec_vt, res);
+            res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, res, sd_get_int_ptr_constant(dag, 0));
+            dag.cur_order = saved;
+            sd_replace_all_uses_with(dag, SDValue.{n, 0}, res);
+            made_change = true;
+            continue;
         }
         if o == ISD.FCEIL || o == ISD.FFLOOR || o == ISD.FTRUNC || o == ISD.FROUNDEVEN || o == ISD.FNEARBYINT || o == ISD.FRINT
             isel_fatal("unsupported: FP rounding nodes in PreprocessISelDAG");

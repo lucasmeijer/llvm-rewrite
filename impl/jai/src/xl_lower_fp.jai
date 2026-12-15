@@ -928,3 +928,48 @@ xl_combine_fminnum_fmaxnum :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDVa
     is_op0_nan := sd_get_setcc(dag, xl_setcc_result_type(st, vt), op0, op0, ISD.SETUO);
     return sd_get_node(dag, ISD.SELECT, vt, is_op0_nan, op1, min_or_max);
 }
+
+// translateX86FSETCC: SSE compare predicate (CMPSS/CMPSD immediate) for an ISD condition code; may swap the operands
+xl_translate_x86_fsetcc :: (cc: u32, op0: *SDValue, op1: *SDValue) -> u32 {
+    ssecc: u32;
+    swap := false;
+    if cc == {
+        case ISD.SETOEQ; #through; case ISD.SETEQ; ssecc = 0;
+        case ISD.SETOGT; #through; case ISD.SETGT; swap = true; ssecc = 1;
+        case ISD.SETLT; #through; case ISD.SETOLT; ssecc = 1;
+        case ISD.SETOGE; #through; case ISD.SETGE; swap = true; ssecc = 2;
+        case ISD.SETLE; #through; case ISD.SETOLE; ssecc = 2;
+        case ISD.SETUO; ssecc = 3;
+        case ISD.SETUNE; #through; case ISD.SETNE; ssecc = 4;
+        case ISD.SETULE; swap = true; ssecc = 5;
+        case ISD.SETUGE; ssecc = 5;
+        case ISD.SETULT; swap = true; ssecc = 6;
+        case ISD.SETUGT; ssecc = 6;
+        case ISD.SETO; ssecc = 7;
+        case ISD.SETUEQ; ssecc = 8;
+        case ISD.SETONE; ssecc = 12;
+        case; xl_fatal("Unexpected SETCC condition");
+    }
+    if swap { t := op0.*; op0.* = op1.*; op1.* = t; }
+    return ssecc;
+}
+
+// LowerSELECT's first case: an SSE scalar FP select of an FP setcc becomes CMPSS/CMPSD + AND/ANDN/OR (no SSE4.1
+// blend: that needs SSE41). Returns SD_NULL when it does not apply.
+xl_lower_fp_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    cond := sd_op(dag, n, 0);
+    op1 := sd_op(dag, n, 1);
+    op2 := sd_op(dag, n, 2);
+    vt := sd_vt(dag, op1);
+    if sd_vopc(dag, cond) != ISD.SETCC || !xl_is_scalar_fp_in_sse_reg(st, vt) return SD_NULL;
+    if vt != sd_vt(dag, sd_op(dag, cond.node, 0)) || !sd_has_one_use(dag, cond.node) return SD_NULL;
+    if st_hasAVX(st) || st_hasSSE41(st) xl_fatal("unsupported: FP select lowering with AVX/SSE4.1 (VBLENDV/FSETCCM)");
+    c0 := sd_op(dag, cond.node, 0); c1 := sd_op(dag, cond.node, 1);
+    ssecc := xl_translate_x86_fsetcc(sd_cond_code(dag, sd_op(dag, cond.node, 2)), *c0, *c1);
+    if ssecc >= 8 return SD_NULL;
+    cmp := sd_get_node(dag, X86ISD.FSETCC, vt, c0, c1, sd_get_target_constant(dag, cast(s64) ssecc, .i8));
+    and_n := sd_get_node(dag, X86ISD.FANDN, vt, cmp, op2);
+    and := sd_get_node(dag, X86ISD.FAND, vt, cmp, op1);
+    return sd_get_node(dag, X86ISD.FOR, vt, and_n, and);
+}
