@@ -141,12 +141,33 @@ xl_expand_abs :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     return sd_get_node(dag, ISD.SUB, vt, xr, shift);
 }
 
+// TargetLowering::expandBITREVERSE (power-of-two sizes >= 8: BSWAP, then swap nibbles, pairs, bits)
+xl_expand_bitreverse :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    vt := sd_node_vt(dag, n, 0);
+    sz := mvt_size_in_bits(vt);
+    if mvt_is_vector(vt) || sz > 64 || sz < 8 || (sz & (sz - 1)) != 0 xl_fatal(tprint("unsupported: BITREVERSE of %", mvt_name(vt)));
+    shvt := xl_shift_amount_ty(vt);
+    x := sd_op(dag, n, 0);
+    t := ifx sz > 8 then sd_get_node(dag, ISD.BSWAP, vt, x) else x;
+    swap :: (dag: *Sel_Dag, vt: MVT, shvt: MVT, t: SDValue, amt: u64, mask: u64) -> SDValue {
+        m := sd_get_constant(dag, mask, vt);
+        a := sd_get_node(dag, ISD.AND, vt, sd_get_node(dag, ISD.SRL, vt, t, sd_get_constant(dag, amt, shvt)), m);
+        b := sd_get_node(dag, ISD.SHL, vt, sd_get_node(dag, ISD.AND, vt, t, m), sd_get_constant(dag, amt, shvt));
+        return sd_get_node(dag, ISD.OR, vt, a, b);
+    }
+    t = swap(dag, vt, shvt, t, 4, xl_splat_byte(0x0F, sz));
+    t = swap(dag, vt, shvt, t, 2, xl_splat_byte(0x33, sz));
+    t = swap(dag, vt, shvt, t, 1, xl_splat_byte(0x55, sz));
+    return t;
+}
+
 // ExpandNode cases owned by this file (SD_NULL = not handled here)
 xl_expand_node_bits :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
     vt := sd_node_vt(dag, n, 0);
     if opc == {
       case ISD.CTPOP; return xl_expand_ctpop(dag, st, n);
+      case ISD.BITREVERSE; return xl_expand_bitreverse(dag, st, n);
       case ISD.BSWAP;
         if vt == .i16 return sd_get_node(dag, ISD.ROTL, vt, sd_op(dag, n, 0), sd_get_constant(dag, 8, xl_shift_amount_ty(vt)));
       case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;

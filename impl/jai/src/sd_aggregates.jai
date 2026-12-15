@@ -156,3 +156,81 @@ sd_leaf_type :: (t: Type_Id, idx: u32) -> Type_Id {
     fatal("bad leaf index");
     return t;
 }
+
+// ComputeValueVTs with the byte offsets of the leaves (DataLayout struct layouts / array strides)
+sd_compute_value_vts_offsets :: (t: Type_Id, base: u64, vts: *[..] MVT, offs: *[..] u64) {
+    k := type_kind(t);
+    if k == .VOID return;
+    if k == .STRUCT {
+        row := *ir.types[t];
+        for i: 0..cast(s64) row.nsub - 1
+            sd_compute_value_vts_offsets(ir.type_list[row.sub + cast(u32) i], base + dl_struct_offset(t, cast(u32) i), vts, offs);
+        return;
+    }
+    if k == .ARRAY {
+        row := *ir.types[t];
+        elt := ir.type_list[row.sub];
+        esz := dl_type_alloc_size(elt);
+        for e: 0..cast(s64) row.a - 1 sd_compute_value_vts_offsets(elt, base + cast(u64) e * esz, vts, offs);
+        return;
+    }
+    if k == .VECTOR || k == .SVECTOR fatal("unsupported: vector types in the SelectionDAG builder");
+    array_add(vts, sd_value_type(t));
+    array_add(offs, base);
+}
+
+// visitLoad for a first-class aggregate: one load per leaf at its offset, chains joined by a TokenFactor
+sdb_visit_load_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32) {
+    dag := *b.dag;
+    vts: [..] MVT; vts.allocator = temp;
+    offs: [..] u64; offs.allocator = temp;
+    sd_compute_value_vts_offsets(vtype(i), 0, *vts, *offs);
+    if vts.count == 0 return;
+    if vts.count > 64 fatal("unsupported: aggregate load with more than MaxParallelChains values");
+    ptr := sdb_get_value(b, op(i, 0));
+    volatile := (inst(i).flags & F_VOLATILE) != 0;
+    root := ifx volatile then sdb_get_root(b) else dag.root;
+    sdb_cur_loc(b);
+    values: [..] SDValue; values.allocator = temp;
+    chains: [..] SDValue; chains.allocator = temp;
+    for vt, k: vts {
+        m: Sd_Mem_Operand;
+        m.ptr = op(i, 0); m.offset = cast(s64) offs[k]; m.flags = mmo_flags; m.size = mvt_store_size(vt);
+        m.align = inst(i).align;
+        m.aa_tbaa = get_metadata(i, md_fixed("tbaa"));
+        a := sd_object_ptr_offset(dag, ptr, offs[k]);
+        l := sd_get_load(dag, vt, root, a, sd_new_mmo(dag, m));
+        array_add(*chains, SDValue.{ l.node, 1 });
+        array_add(*values, l);
+    }
+    chain := sd_get_token_factor(dag, chains);
+    if volatile dag.root = chain; else array_add(*b.pending_loads, chain);
+    sdb_set_value(b, i, .{ sd_get_node_raw(dag, ISD.MERGE_VALUES, sd_get_vt_list_arr(dag, vts), values), 0 });
+}
+
+// visitStore of a first-class aggregate: one store per leaf
+sdb_visit_store_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32) {
+    dag := *b.dag;
+    vts: [..] MVT; vts.allocator = temp;
+    offs: [..] u64; offs.allocator = temp;
+    sd_compute_value_vts_offsets(vtype(op(i, 0)), 0, *vts, *offs);
+    if vts.count == 0 return;
+    if vts.count > 64 fatal("unsupported: aggregate store with more than MaxParallelChains values");
+    src := sdb_get_value(b, op(i, 0));
+    ptr := sdb_get_value(b, op(i, 1));
+    root := sdb_get_root(b);
+    sdb_cur_loc(b);
+    chains: [..] SDValue; chains.allocator = temp;
+    for vt, k: vts {
+        m: Sd_Mem_Operand;
+        m.ptr = op(i, 1); m.offset = cast(s64) offs[k]; m.flags = mmo_flags; m.size = mvt_store_size(vt);
+        m.align = inst(i).align;
+        m.aa_tbaa = get_metadata(i, md_fixed("tbaa"));
+        a := sd_object_ptr_offset(dag, ptr, offs[k]);
+        array_add(*chains, sd_get_store(dag, root, SDValue.{ src.node, src.res + cast(u32) k }, a, sd_new_mmo(dag, m)));
+    }
+    st := sd_get_token_factor(dag, chains);
+    sdb_set_value(b, i, st);
+    dag.root = st;
+}
+
