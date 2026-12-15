@@ -430,14 +430,9 @@ sd_memset_string_val :: (dag: *Sel_Dag, vt: MVT, slice: Const_Data_Slice) -> SDV
 
 // getConstant(Val, VT, isTarget, isOpaque) for a vector VT: the splat BUILD_VECTOR of the element constant
 sd_splat_vector_constant :: (dag: *Sel_Dag, vt: MVT, val: u64, is_opaque: bool) -> SDValue {
-    evt := mvt_vector_element_type(vt);
-    if !mvt_is_integer(evt) fatal("unsupported: constant vector of %", mvt_name(vt));
-    z := sd_get_constant(dag, val, evt, false, is_opaque);
-    ops: [..] SDValue; ops.allocator = temp;
-    for 1..mvt_vector_num_elements(vt) array_add(*ops, z);
-    return sd_get_node_vts(dag, ISD.BUILD_VECTOR, sd_get_vt_list(dag, vt), ops);
+    return sd_get_constant(dag, val, vt, false, is_opaque);
 }
-sd_zero_vector_constant :: (dag: *Sel_Dag, vt: MVT) -> SDValue { return sd_splat_vector_constant(dag, vt, 0, false); }
+sd_zero_vector_constant :: (dag: *Sel_Dag, vt: MVT) -> SDValue { return sd_get_constant(dag, 0, vt); }
 
 // getMemcpyLoadsAndStores
 sd_get_memcpy_loads_and_stores :: (dag: *Sel_Dag, chain: SDValue, dst: SDValue, src: SDValue, size_in: u64, dst_align_in: u64, src_align_in: u64, is_vol: bool, always_inline: bool, dst_v: Value_Id, src_v: Value_Id) -> SDValue {
@@ -595,12 +590,7 @@ sd_get_memset_value :: (dag: *Sel_Dag, value: SDValue, vt: MVT) -> SDValue {
         while k < nbits && k < 64 { magic |= (cast(u64) 1) << k; k += 8; }
         v = sd_get_node(dag, ISD.MUL, int_vt, v, sd_get_constant(dag, magic, int_vt));
     }
-    if vt != int_vt {
-        // getSplatBuildVector
-        ops: [..] SDValue; ops.allocator = temp;
-        for 1..mvt_vector_num_elements(vt) array_add(*ops, v);
-        v = sd_get_node_vts(dag, ISD.BUILD_VECTOR, sd_get_vt_list(dag, vt), ops);
-    }
+    if vt != int_vt v = sd_get_splat_build_vector(dag, vt, v);
     return v;
 }
 
