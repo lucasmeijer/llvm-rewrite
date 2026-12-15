@@ -4033,7 +4033,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 
 - sd_atomics.jai: atomicrmw / cmpxchg / fence / atomic load+store (builder), X86 LowerATOMIC_FENCE,
   LowerCMP_SWAP, lowerAtomicArith(+WithLOCK), LowerATOMIC_STORE, PromoteIntRes_AtomicCmpSwap; also
-  visitExtractValue / visitInsertValue (ComputeLinearIndex + MERGE_VALUES). Orderings use LLVM's AtomicOrdering
+  (extractvalue/insertvalue: jai_l3_mem's sd_aggregates.jai). Orderings use LLVM's AtomicOrdering
   numbers (our IR's ord1/ord2); SyncScope ids are LLVM's (SingleThread 0, System 1; ours: sync 0 = system).
 - The x86-64 generic tuning has TuningAvoidMFENCE: a seq_cst fence is `lock orl $0, -64(%rsp)` (emitLockedStackOp),
   not MFENCE (checked against llc -O0 output).

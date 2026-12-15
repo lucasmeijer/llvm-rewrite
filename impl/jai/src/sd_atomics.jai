@@ -1,6 +1,6 @@
-// Atomics and aggregates in the SelectionDAG path.
+// Atomics in the SelectionDAG path.
 // Builder side ported from llvm/lib/CodeGen/SelectionDAG/SelectionDAGBuilder.cpp (visitAtomicCmpXchg,
-// visitAtomicRMW, visitFence, visitAtomicLoad, visitAtomicStore, visitExtractValue, visitInsertValue) and
+// visitAtomicRMW, visitFence, visitAtomicLoad, visitAtomicStore) and
 // SelectionDAG.cpp (getAtomic, getAtomicCmpSwap, getAtomicLoad); X86 lowering from
 // llvm/lib/Target/X86/X86ISelLowering.cpp (LowerATOMIC_FENCE, emitLockedStackOp, LowerCMP_SWAP, lowerAtomicArith,
 // lowerAtomicArithWithLOCK, LowerATOMIC_STORE); type legalization from LegalizeIntegerTypes.cpp
@@ -147,97 +147,6 @@ sdb_visit_atomic_store :: (b: *Sd_Builder, i: Value_Id) {
     out_chain := sd_get_atomic(dag, ISD.ATOMIC_STORE, mem_vt, in_chain, val, ptr, mmo);
     sdb_set_value(b, i, out_chain);
     dag.root = out_chain;
-}
-
-// ComputeLinearIndex (Analysis.cpp)
-sd_compute_linear_index :: (t: Type_Id, indices: [] u32, cur: u32) -> u32 {
-    if indices.count == 0 && indices.data != null return cur;
-    k := type_kind(t);
-    row := *ir.types[t];
-    if k == .STRUCT {
-        c := cur;
-        for e: 0..cast(s64) row.nsub - 1 {
-            et := ir.type_list[row.sub + cast(u32) e];
-            if indices.data != null && indices[0] == cast(u32) e {
-                rest := indices; rest.data += 1; rest.count -= 1;
-                return sd_compute_linear_index(et, rest, c);
-            }
-            nil: [] u32;
-            c = sd_compute_linear_index(et, nil, c);
-        }
-        return c;
-    }
-    if k == .ARRAY {
-        et := ir.type_list[row.sub];
-        nil: [] u32;
-        elt_offsets := sd_compute_linear_index(et, nil, 0);
-        if indices.data != null {
-            rest := indices; rest.data += 1; rest.count -= 1;
-            return sd_compute_linear_index(et, rest, cur + indices[0] * elt_offsets);
-        }
-        return cur + elt_offsets * cast(u32) row.a;
-    }
-    return cur + 1;
-}
-
-sdb_inst_indices :: (i: Value_Id) -> [] u32 {
-    r: [] u32;
-    r.data = ir.u32_pool.data + inst(i).idx;
-    r.count = inst(i).nidx;
-    if r.count == 0 r.data = ir.u32_pool.data;   // non-null: "Indices == IndicesEnd"
-    return r;
-}
-
-sdb_visit_extract_value :: (b: *Sd_Builder, i: Value_Id) {
-    dag := *b.dag;
-    op0 := op(i, 0);
-    out_of_undef := vkind(op0) == .C_UNDEF || vkind(op0) == .C_POISON;
-    linear := sd_compute_linear_index(vtype(op0), sdb_inst_indices(i), 0);
-    vts: [..] MVT; vts.allocator = temp;
-    sd_compute_value_vts(vtype(i), *vts);
-    if vts.count == 0 { sdb_set_value(b, i, sd_get_undef(dag, .Other)); return; }
-    agg := sdb_get_value(b, op0);
-    sdb_cur_loc(b);
-    vals: [..] SDValue; vals.allocator = temp;
-    for k: 0..vts.count - 1 {
-        r := agg.res + linear + cast(u32) k;
-        if out_of_undef array_add(*vals, sd_get_undef(dag, sd_node_vt(dag, agg.node, r)));
-        else array_add(*vals, SDValue.{ agg.node, r });
-    }
-    if vals.count == 1 { sdb_set_value(b, i, vals[0]); return; }
-    sdb_set_value(b, i, sd_get_node_vts(dag, ISD.MERGE_VALUES, sd_get_vt_list_arr(dag, vts), vals));
-}
-
-sdb_visit_insert_value :: (b: *Sd_Builder, i: Value_Id) {
-    dag := *b.dag;
-    op0 := op(i, 0); op1 := op(i, 1);
-    agg_vts: [..] MVT; agg_vts.allocator = temp;
-    sd_compute_value_vts(vtype(op0), *agg_vts);
-    val_vts: [..] MVT; val_vts.allocator = temp;
-    sd_compute_value_vts(vtype(op1), *val_vts);
-    linear := sd_compute_linear_index(vtype(op0), sdb_inst_indices(i), 0);
-    if agg_vts.count == 0 { sdb_set_value(b, i, sd_get_undef(dag, .Other)); return; }
-    into_undef := vkind(op0) == .C_UNDEF || vkind(op0) == .C_POISON;
-    from_undef := vkind(op1) == .C_UNDEF || vkind(op1) == .C_POISON;
-    agg := sdb_get_value(b, op0);
-    val := sdb_get_value(b, op1);
-    sdb_cur_loc(b);
-    vals: [..] SDValue; vals.allocator = temp;
-    k: u32 = 0;
-    while k < linear {
-        if into_undef array_add(*vals, sd_get_undef(dag, agg_vts[k])); else array_add(*vals, SDValue.{ agg.node, agg.res + k });
-        k += 1;
-    }
-    for j: 0..val_vts.count - 1 {
-        if from_undef array_add(*vals, sd_get_undef(dag, val_vts[j])); else array_add(*vals, SDValue.{ val.node, val.res + cast(u32) j });
-        k += 1;
-    }
-    while k < cast(u32) agg_vts.count {
-        if into_undef array_add(*vals, sd_get_undef(dag, agg_vts[k])); else array_add(*vals, SDValue.{ agg.node, agg.res + k });
-        k += 1;
-    }
-    if vals.count == 1 { sdb_set_value(b, i, vals[0]); return; }
-    sdb_set_value(b, i, sd_get_node_vts(dag, ISD.MERGE_VALUES, sd_get_vt_list_arr(dag, agg_vts), vals));
 }
 
 // ---------------------------------------------------------------- X86 lowering
