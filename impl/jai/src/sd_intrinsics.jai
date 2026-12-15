@@ -135,9 +135,60 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_cur_loc(b);
         dag.root = sd_get_node(dag, ifx iid == IID_TRAP then cast(u32) ISD.TRAP else ISD.DEBUGTRAP, .Other, root);
 
+      // FP intrinsics (visitIntrinsicCall: one node, the call's fast-math flags)
+      case IID_SQRT;  sdb_intrinsic_fp(b, i, ISD.FSQRT, 1);
+      case IID_FABS;  sdb_intrinsic_fp(b, i, ISD.FABS, 1);
+      case IID_SIN;   sdb_intrinsic_fp(b, i, ISD.FSIN, 1);
+      case IID_COS;   sdb_intrinsic_fp(b, i, ISD.FCOS, 1);
+      case IID_TAN;   sdb_intrinsic_fp(b, i, ISD.FTAN, 1);
+      case IID_EXP;   sdb_intrinsic_fp(b, i, ISD.FEXP, 1);
+      case IID_EXP2;  sdb_intrinsic_fp(b, i, ISD.FEXP2, 1);
+      case IID_EXP10; sdb_intrinsic_fp(b, i, ISD.FEXP10, 1);
+      case IID_LOG;   sdb_intrinsic_fp(b, i, ISD.FLOG, 1);
+      case IID_LOG2;  sdb_intrinsic_fp(b, i, ISD.FLOG2, 1);
+      case IID_LOG10; sdb_intrinsic_fp(b, i, ISD.FLOG10, 1);
+      case IID_FLOOR; sdb_intrinsic_fp(b, i, ISD.FFLOOR, 1);
+      case IID_CEIL;  sdb_intrinsic_fp(b, i, ISD.FCEIL, 1);
+      case IID_TRUNC; sdb_intrinsic_fp(b, i, ISD.FTRUNC, 1);
+      case IID_RINT;  sdb_intrinsic_fp(b, i, ISD.FRINT, 1);
+      case IID_NEARBYINT; sdb_intrinsic_fp(b, i, ISD.FNEARBYINT, 1);
+      case IID_ROUND; sdb_intrinsic_fp(b, i, ISD.FROUND, 1);
+      case IID_ROUNDEVEN; sdb_intrinsic_fp(b, i, ISD.FROUNDEVEN, 1);
+      case IID_POW;   sdb_intrinsic_fp(b, i, ISD.FPOW, 2);
+      case IID_MINNUM; sdb_intrinsic_fp(b, i, ISD.FMINNUM, 2);
+      case IID_MAXNUM; sdb_intrinsic_fp(b, i, ISD.FMAXNUM, 2);
+      case IID_MINIMUM; sdb_intrinsic_fp(b, i, ISD.FMINIMUM, 2);
+      case IID_MAXIMUM; sdb_intrinsic_fp(b, i, ISD.FMAXIMUM, 2);
+      case IID_COPYSIGN; sdb_intrinsic_fp(b, i, ISD.FCOPYSIGN, 2);
+      case IID_FMA;   sdb_intrinsic_fp(b, i, ISD.FMA, 3);
+      case IID_FMULADD;
+        // isFMAFasterThanFMulAndFAdd is false without the FMA feature: fmul + fadd
+        if xs_has(dag.xl, X86F_FeatureFMA) || xs_has(dag.xl, X86F_FeatureFMA4) fatal("unsupported: llvm.fmuladd with FMA");
+        a := sdb_get_value(b, call_arg(i, 0));
+        m := sdb_get_value(b, call_arg(i, 1));
+        c := sdb_get_value(b, call_arg(i, 2));
+        sdb_cur_loc(b);
+        vt := sd_vt(dag, a);
+        fl := sdb_ir_flags(i);
+        t2: [2] SDValue; t2[0] = a; t2[1] = m;
+        mul := sd_get_node_flags(dag, ISD.FMUL, vt, t2, fl);
+        t2[0] = mul; t2[1] = c;
+        sdb_set_value(b, i, sd_get_node_flags(dag, ISD.FADD, vt, t2, fl));
+      case IID_IS_FPCLASS;
+        sdb_visit_is_fpclass(b, i);
+
       case;
         fatal("unsupported: intrinsic call % in the SelectionDAG builder", vname(called_function(i)));
     }
+}
+
+// a unary/binary/ternary FP intrinsic: getNode(Opcode, VT of operand 0, operands, Flags)
+sdb_intrinsic_fp :: (b: *Sd_Builder, i: Value_Id, opc: u32, nargs: s64) {
+    ops: [3] SDValue;
+    for k: 0..nargs - 1 ops[k] = sdb_get_value(b, call_arg(i, cast(u32) k));
+    sdb_cur_loc(b);
+    v: [] SDValue; v.data = ops.data; v.count = nargs;
+    sdb_set_value(b, i, sd_get_node_flags(*b.dag, opc, sd_vt(*b.dag, ops[0]), v, sdb_ir_flags(i)));
 }
 
 sdb_intrinsic_unary :: (b: *Sd_Builder, i: Value_Id, opc: u32) {
@@ -781,4 +832,17 @@ sdb_visit_dynamic_alloca :: (b: *Sd_Builder, i: Value_Id) {
     dsa := sd_get_node_vts(dag, ISD.DYNAMIC_STACKALLOC, sd_get_vt_list(dag, int_ptr, .Other), .[root, alloc_size, sd_get_constant(dag, align, int_ptr)]);
     sdb_set_value(b, i, dsa);
     dag.root = .{ dsa.node, 1 };
+// visitIntrinsicCall, case is_fpclass: IS_FPCLASS is not legal/custom on X86 (without AVX-512 FP16), so it is
+// expanded right away with TargetLowering::expandIS_FPCLASS (xl_expand_is_fpclass in xl_lower_fp.jai).
+sdb_visit_is_fpclass :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    dest_vt := sd_value_type(vtype(i));
+    test := cast(u32) const_int_zext(call_arg(i, 1));
+    o := sdb_get_value(b, call_arg(i, 0));
+    sdb_cur_loc(b);
+    arg_vt := sd_vt(dag, o);
+    a := xl_operation_action(dag.xl, ISD.IS_FPCLASS, arg_vt);
+    if a == LA_LEGAL || a == LA_CUSTOM fatal("unsupported: legal/custom IS_FPCLASS");
+    no_fp_except := !fn_has_fn_attr(b.fli.fn, .StrictFP);
+    sdb_set_value(b, i, xl_expand_is_fpclass(dag, dest_vt, o, test, no_fp_except));
 }

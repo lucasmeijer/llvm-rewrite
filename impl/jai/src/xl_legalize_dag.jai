@@ -137,6 +137,8 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
                 if xl_expand_node(lz, n) return;
                 #through;
             case LA_LIBCALL;
+                lc := xl_convert_fp_node_to_libcall(dag, st, n);   // ConvertNodeToLibcall (FP subset, xl_lower_fp.jai)
+                if !sd_is_null(lc) { xl_ld_replace(lz, .{n, 0}, lc); return; }
                 xl_fatal(tprint("unsupported: libcall for % (%)", isd_node_name(opc), mvt_name(vt0)));
             case LA_PROMOTE;
                 if opc == ISD.SINT_TO_FP || opc == ISD.UINT_TO_FP || opc == ISD.FP_TO_SINT || opc == ISD.FP_TO_UINT {
@@ -316,6 +318,8 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             res = xl_expand_legal_uint_to_fp(dag, st, n);
         case ISD.SETCC;
             res = xl_expand_setcc(dag, st, n);
+        case ISD.FCOPYSIGN;
+            res = xl_expand_fcopysign(dag, st, n);
         case ISD.ConstantFP;
             // If this is a legal constant, turn it into a TargetConstantFP node (isel does that).
             if xl_is_fp_imm_legal(sd_const_fp_value(dag, n), vt) return true;

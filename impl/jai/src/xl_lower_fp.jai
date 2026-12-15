@@ -151,6 +151,7 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
             if src == .f128 return SD_NULL, true;
             if vt == .f16 || vt == .bf16 || mvt_is_vector(vt) xl_fatal(tprint("unsupported: FP_ROUND to %", mvt_name(vt)));
             return op, true;
+        case ISD.FCOPYSIGN; return xl_lower_fcopysign(dag, st, op), true;
         case ISD.FABS; #through;
         case ISD.FNEG;
             return xl_lower_fabs_or_fneg(dag, st, op), true;
@@ -531,4 +532,291 @@ xl_expand_setcc :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     res := sd_get_node(dag, opc, vt, s1, s2);
     if need_invert res = not(dag, res, vt);
     return res;
+}
+
+// SelectionDAGLegalize::ConvertNodeToLibcall, the FP operations (ExpandFPLibCall with the RTLIB names of
+// x86_64-linux-gnu: <name>f for f32, <name> for f64, <name>l for f80, <name>f128 for f128). Returns SD_NULL for
+// anything else.
+xl_convert_fp_node_to_libcall :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, 0);
+    base: string;
+    if opc == {
+        case ISD.FSIN; base = "sin"; case ISD.FCOS; base = "cos"; case ISD.FTAN; base = "tan";
+        case ISD.FASIN; base = "asin"; case ISD.FACOS; base = "acos"; case ISD.FATAN; base = "atan";
+        case ISD.FATAN2; base = "atan2"; case ISD.FSINH; base = "sinh"; case ISD.FCOSH; base = "cosh";
+        case ISD.FTANH; base = "tanh"; case ISD.FEXP; base = "exp"; case ISD.FEXP2; base = "exp2";
+        case ISD.FEXP10; base = "exp10"; case ISD.FLOG; base = "log"; case ISD.FLOG2; base = "log2";
+        case ISD.FLOG10; base = "log10"; case ISD.FPOW; base = "pow"; case ISD.FREM; base = "fmod";
+        case ISD.FFLOOR; base = "floor"; case ISD.FCEIL; base = "ceil"; case ISD.FTRUNC; base = "trunc";
+        case ISD.FRINT; base = "rint"; case ISD.FNEARBYINT; base = "nearbyint"; case ISD.FROUND; base = "round";
+        case ISD.FROUNDEVEN; base = "roundeven"; case ISD.FMA; base = "fma"; case ISD.FSQRT; base = "sqrt";
+        case ISD.FMINNUM; base = "fmin"; case ISD.FMAXNUM; base = "fmax"; case ISD.FCBRT; base = "cbrt";
+        case; return SD_NULL;
+    }
+    if mvt_is_vector(vt) xl_fatal(tprint("unsupported: vector % libcall", isd_node_name(opc)));
+    name: string;
+    if vt == {
+        case .f32; name = tprint("%f", base);
+        case .f64; name = base;
+        case .f80; name = tprint("%l", base);
+        case .f128; name = tprint("%f128", base);
+        case; xl_fatal(tprint("unsupported: % libcall for %", isd_node_name(opc), mvt_name(vt)));
+    }
+    ops: [..] SDValue; ops.allocator = temp;
+    for k: 0..cast(s64) sd_nops(dag, n) - 1 array_add(*ops, sd_op(dag, n, cast(u32) k));
+    res, chain := xl_make_lib_call(dag, name, vt, ops, false);
+    return res;
+}
+
+// FPClassTest bits: FC_* in fpclass.jai
+FC_ALL :: FC_ALL_FLAGS;
+
+// llvm::invertFPClassTestIfSimpler (CodeGenCommonISel.cpp)
+xl_invert_fpclass_test_if_simpler :: (test: u32, use_fcmp: bool) -> u32 {
+    inv := (~test) & FC_ALL;
+    if inv == {
+        case FC_NAN; #through; case FC_SNAN; #through; case FC_QNAN; #through; case FC_INF; #through;
+        case FC_POS_INF; #through; case FC_NEG_INF; #through; case FC_NORMAL; #through; case FC_POS_NORMAL; #through;
+        case FC_NEG_NORMAL; #through; case FC_SUBNORMAL; #through; case FC_POS_SUBNORMAL; #through;
+        case FC_NEG_SUBNORMAL; #through; case FC_ZERO; #through; case FC_POS_ZERO; #through; case FC_NEG_ZERO; #through;
+        case FC_FINITE; #through; case FC_POS_FINITE; #through; case FC_NEG_FINITE; #through;
+        case FC_ZERO | FC_NAN; #through; case FC_SUBNORMAL | FC_ZERO; #through; case FC_SUBNORMAL | FC_ZERO | FC_NAN;
+            return inv;
+        case FC_INF | FC_NAN; #through; case FC_POS_INF | FC_NAN; #through; case FC_NEG_INF | FC_NAN;
+            return ifx use_fcmp then inv else 0;
+    }
+    return 0;
+}
+
+// TargetLowering::expandIS_FPCLASS (scalar f32/f64; f80 only through the FP-compare forms). Denormal mode IEEE.
+xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: u32, no_fp_except: bool) -> SDValue {
+    st := dag.xl;
+    operand_vt := sd_vt(dag, op);
+    if mvt_is_vector(operand_vt) xl_fatal("unsupported: vector is.fpclass");
+    test := orig_test;
+    if test == 0 return sd_get_constant(dag, 0, result_vt);
+    if test == FC_ALL return sd_get_constant(dag, 1, result_vt);
+    k := xl_fp_kind_of_mvt(operand_vt);
+    fp_const :: (dag: *Sel_Dag, vt: MVT, words: [] u64) -> SDValue { return sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(vt), words), vt); }
+    cc_ok :: (st: *X86_Lowering, cc: u32, vt: MVT) -> bool { a := xl_cond_code_action(st, cc, vt); return a == LA_LEGAL || a == LA_CUSTOM; }
+    cc_legal :: (st: *X86_Lowering, cc: u32, vt: MVT) -> bool { return xl_cond_code_action(st, cc, vt) == LA_LEGAL; }
+    if no_fp_except && xl_is_operation_legal_or_custom(st, ISD.SETCC, operand_vt) {
+        fp_mask := test;
+        is_inverted_fp := false;
+        inv := xl_invert_fpclass_test_if_simpler(fp_mask, true);
+        if inv != 0 { fp_mask = inv; is_inverted_fp = true; }
+        ordered_cmp: u32 = ifx is_inverted_fp then cast(u32) ISD.SETUNE else ISD.SETOEQ;
+        unordered_cmp: u32 = ifx is_inverted_fp then cast(u32) ISD.SETONE else ISD.SETUEQ;
+        ordered_mask := fp_mask & ~cast(u32) FC_NAN;
+        if (fp_mask & FC_NAN) != FC_NAN ordered_mask = fp_mask;
+        is_ordered := fp_mask == ordered_mask;
+        // isFCmpEqualZero (IEEE denormal mode)
+        {
+            nan_test := fp_mask & FC_NAN;
+            om := fp_mask & ~cast(u32) FC_NAN;
+            if (nan_test == 0 || nan_test == FC_NAN) && om == FC_ZERO {
+                is_cmp0 := nan_test == 0;
+                c := ifx is_cmp0 then ordered_cmp else unordered_cmp;
+                if cc_ok(st, c, operand_vt) return sd_get_setcc(dag, result_vt, op, fp_const(dag, operand_vt, .[0, 0]), c);
+            }
+        }
+        if fp_mask == FC_NAN && cc_ok(st, ifx is_inverted_fp then cast(u32) ISD.SETO else ISD.SETUO, operand_vt)
+            return sd_get_setcc(dag, result_vt, op, op, ifx is_inverted_fp then cast(u32) ISD.SETO else ISD.SETUO);
+        // fcInf / fcInf|fcNan: needs isOperationLegal(ConstantFP), which X86 never has for scalars
+        if ordered_mask == FC_POS_INF || ordered_mask == FC_NEG_INF {
+            c := ifx is_ordered then ordered_cmp else unordered_cmp;
+            if cc_ok(st, c, operand_vt) {
+                inf := fp_inf(k, ordered_mask == FC_NEG_INF);
+                return sd_get_setcc(dag, result_vt, op, sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(operand_vt), inf), operand_vt), c);
+            }
+        }
+        if ordered_mask == (FC_SUBNORMAL | FC_ZERO) && !is_ordered {
+            ordered_op: u32 = ifx is_inverted_fp then cast(u32) ISD.SETUGE else ISD.SETOLT;
+            unordered_op: u32 = ifx is_inverted_fp then cast(u32) ISD.SETOGE else ISD.SETULT;
+            if cc_ok(st, ifx is_ordered then ordered_op else unordered_op, operand_vt) {
+                abs := sd_get_node(dag, ISD.FABS, operand_vt, op);
+                sn := fp_smallest_normalized(k, false);
+                return sd_get_setcc(dag, result_vt, abs, sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(operand_vt), sn), operand_vt), ifx is_ordered then ordered_op else unordered_op);
+            }
+        }
+        // fcNormal needs isFAbsFree (false on X86)
+    }
+    // the integer expansion
+    is_inverted := false;
+    inv := xl_invert_fpclass_test_if_simpler(test, false);
+    if inv != 0 { test = inv; is_inverted = true; }
+    if operand_vt != .f32 && operand_vt != .f64 xl_fatal(tprint("unsupported: is.fpclass integer expansion for %", mvt_name(operand_vt)));
+    bits := mvt_size_in_bits(operand_vt);
+    int_vt := mvt_get_integer_vt(bits);
+    op_as_int := sd_get_bitcast(dag, int_vt, op);
+    sign_bit: u64 = (cast(u64) 1) << (bits - 1);
+    value_mask := sign_bit - 1;
+    mant_bits: u32 = ifx bits == 32 then cast(u32) 23 else 52;
+    inf_bits: u64 = value_mask & ~(((cast(u64) 1) << mant_bits) - 1);   // exponent all ones
+    exp_mask := inf_bits;
+    all_one_mantissa := ((cast(u64) 1) << mant_bits) - 1;
+    qnan_bit := (cast(u64) 1) << (mant_bits - 1);
+    value_mask_v := sd_get_constant(dag, value_mask, int_vt);
+    sign_bit_v := sd_get_constant(dag, sign_bit, int_vt);
+    exp_mask_v := sd_get_constant(dag, exp_mask, int_vt);
+    zero_v := sd_get_constant(dag, 0, int_vt);
+    inf_v := sd_get_constant(dag, inf_bits, int_vt);
+    inversion_v := sd_get_constant(dag, 1, result_vt);   // all ones of i1
+    res := SD_NULL;
+    append :: (dag: *Sel_Dag, res: *SDValue, part: SDValue, vt: MVT) {
+        if sd_is_null(part) return;
+        if !sd_is_null(res.*) res.* = sd_get_node(dag, ISD.OR, vt, res.*, part);
+        else res.* = part;
+    }
+    abs_v := sd_get_node(dag, ISD.AND, int_vt, op_as_int, value_mask_v);
+    sign_v := sd_get_setcc(dag, result_vt, op_as_int, sd_get_constant(dag, 0, int_vt), ISD.SETLT);
+    partial := SD_NULL;
+    if (test & FC_FINITE) == FC_FINITE {
+        one := sd_get_constant(dag, 1, xl_shift_amount_ty(int_vt));
+        twice_op := sd_get_node(dag, ISD.SHL, int_vt, op_as_int, one);
+        twice_inf := sd_get_node(dag, ISD.SHL, int_vt, exp_mask_v, one);
+        partial = sd_get_setcc(dag, result_vt, twice_op, twice_inf, ISD.SETULT);
+        test &= ~cast(u32) FC_FINITE;
+    } else if (test & FC_FINITE) == FC_POS_FINITE {
+        partial = sd_get_setcc(dag, result_vt, op_as_int, exp_mask_v, ISD.SETULT);
+        test &= ~cast(u32) FC_POS_FINITE;
+    } else if (test & FC_FINITE) == FC_NEG_FINITE {
+        partial = sd_get_setcc(dag, result_vt, abs_v, exp_mask_v, ISD.SETLT);
+        partial = sd_get_node(dag, ISD.AND, result_vt, partial, sign_v);
+        test &= ~cast(u32) FC_NEG_FINITE;
+    }
+    append(dag, *res, partial, result_vt);
+    pc := test & (FC_ZERO | FC_SUBNORMAL);
+    if pc == (FC_ZERO | FC_SUBNORMAL) {
+        exp_bits := sd_get_node(dag, ISD.AND, int_vt, op_as_int, exp_mask_v);
+        append(dag, *res, sd_get_setcc(dag, result_vt, exp_bits, zero_v, ISD.SETEQ), result_vt);
+        test &= ~pc & FC_ALL;
+    }
+    pc = test & FC_ZERO;
+    if pc {
+        if pc == FC_POS_ZERO partial = sd_get_setcc(dag, result_vt, op_as_int, zero_v, ISD.SETEQ);
+        else if pc == FC_ZERO partial = sd_get_setcc(dag, result_vt, abs_v, zero_v, ISD.SETEQ);
+        else partial = sd_get_setcc(dag, result_vt, op_as_int, sign_bit_v, ISD.SETEQ);
+        append(dag, *res, partial, result_vt);
+    }
+    pc = test & FC_SUBNORMAL;
+    if pc {
+        v := ifx pc == FC_POS_SUBNORMAL then op_as_int else abs_v;
+        mantissa_v := sd_get_constant(dag, all_one_mantissa, int_vt);
+        vm1 := sd_get_node(dag, ISD.SUB, int_vt, v, sd_get_constant(dag, 1, int_vt));
+        partial = sd_get_setcc(dag, result_vt, vm1, mantissa_v, ISD.SETULT);
+        if pc == FC_NEG_SUBNORMAL partial = sd_get_node(dag, ISD.AND, result_vt, partial, sign_v);
+        append(dag, *res, partial, result_vt);
+    }
+    pc = test & FC_INF;
+    if pc {
+        if pc == FC_POS_INF partial = sd_get_setcc(dag, result_vt, op_as_int, inf_v, ISD.SETEQ);
+        else if pc == FC_INF partial = sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETEQ);
+        else partial = sd_get_setcc(dag, result_vt, op_as_int, sd_get_constant(dag, inf_bits | sign_bit, int_vt), ISD.SETEQ);
+        append(dag, *res, partial, result_vt);
+    }
+    pc = test & FC_NAN;
+    if pc {
+        inf_qnan_v := sd_get_constant(dag, inf_bits | qnan_bit, int_vt);
+        if pc == FC_NAN partial = sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETGT);
+        else if pc == FC_QNAN partial = sd_get_setcc(dag, result_vt, abs_v, inf_qnan_v, ISD.SETGE);
+        else {
+            is_nan := sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETGT);
+            is_not_qnan := sd_get_setcc(dag, result_vt, abs_v, inf_qnan_v, ISD.SETLT);
+            partial = sd_get_node(dag, ISD.AND, result_vt, is_nan, is_not_qnan);
+        }
+        append(dag, *res, partial, result_vt);
+    }
+    pc = test & FC_NORMAL;
+    if pc {
+        exp_lsb := exp_mask & ~(exp_mask << 1);
+        exp_minus1 := sd_get_node(dag, ISD.SUB, int_vt, abs_v, sd_get_constant(dag, exp_lsb, int_vt));
+        exp_limit := exp_mask - exp_lsb;
+        partial = sd_get_setcc(dag, result_vt, exp_minus1, sd_get_constant(dag, exp_limit, int_vt), ISD.SETULT);
+        if pc == FC_NEG_NORMAL partial = sd_get_node(dag, ISD.AND, result_vt, partial, sign_v);
+        else if pc == FC_POS_NORMAL {
+            pos_sign := sd_get_node(dag, ISD.XOR, result_vt, sign_v, inversion_v);
+            partial = sd_get_node(dag, ISD.AND, result_vt, partial, pos_sign);
+        }
+        append(dag, *res, partial, result_vt);
+    }
+    if sd_is_null(res) return sd_get_constant(dag, ifx is_inverted then cast(u64) 1 else 0, result_vt);
+    if is_inverted res = sd_get_node(dag, ISD.XOR, result_vt, res, inversion_v);
+    return res;
+}
+
+// APFloat::getSmallestNormalized(Sem, Negative) as words
+fp_smallest_normalized :: (k: Type_Kind, neg: bool) -> [] u64 {
+    r := NewArray(2, u64,, allocator = temp);
+    if k == {
+        case .FLOAT;  r[0] = 0x0080_0000; if neg r[0] |= 0x8000_0000; r.count = 1;
+        case .DOUBLE; r[0] = 0x0010_0000_0000_0000; if neg r[0] |= 0x8000_0000_0000_0000; r.count = 1;
+        case .X86_FP80; r[0] = 0x8000_0000_0000_0000; r[1] = 1; if neg r[1] |= 0x8000;
+        case; xl_fatal("unsupported: smallest normalized of this FP type");
+    }
+    return r;
+}
+
+// LowerFCOPYSIGN (scalar f32/f64 through 128-bit vectors)
+xl_lower_fcopysign :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    mag := sd_op(dag, n, 0);
+    sign := sd_op(dag, n, 1);
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_size_in_bits(sd_vt(dag, sign)) < mvt_size_in_bits(vt) sign = sd_get_node(dag, ISD.FP_EXTEND, vt, sign);
+    if mvt_size_in_bits(sd_vt(dag, sign)) > mvt_size_in_bits(vt) sign = sd_get_node(dag, ISD.FP_ROUND, vt, sign, sd_get_int_ptr_constant(dag, 0, true));
+    if vt != .f32 && vt != .f64 xl_fatal(tprint("unsupported: FCOPYSIGN of %", mvt_name(vt)));
+    logic_vt := ifx vt == .f64 then MVT.v2f64 else MVT.v4f32;
+    bits := mvt_size_in_bits(vt);
+    sign_bit: u64 = (cast(u64) 1) << (bits - 1);
+    sign_mask := xl_get_fp_splat_constant_load(dag, .[sign_bit], logic_vt);
+    mag_mask := xl_get_fp_splat_constant_load(dag, .[sign_bit - 1], logic_vt);
+    sign = sd_get_node(dag, ISD.SCALAR_TO_VECTOR, logic_vt, sign);
+    sign_bits := xl_fp_logic_as_int(dag, st, X86ISD.FAND, logic_vt, sign, sign_mask);
+    mag_bits: SDValue;
+    if sd_vopc(dag, mag) == ISD.ConstantFP {
+        w := const_fp_value(sd_const_fp_value(dag, mag.node))[0] & (sign_bit - 1);
+        mag_bits = xl_get_fp_splat_constant_load(dag, .[w], logic_vt);
+    } else {
+        mag = sd_get_node(dag, ISD.SCALAR_TO_VECTOR, logic_vt, mag);
+        mag_bits = xl_fp_logic_as_int(dag, st, X86ISD.FAND, logic_vt, mag, mag_mask);
+    }
+    or := xl_fp_logic_as_int(dag, st, X86ISD.FOR, logic_vt, mag_bits, sign_bits);
+    return sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, or, sd_get_int_ptr_constant(dag, 0));
+}
+
+// SelectionDAGLegalize::ExpandFCOPYSIGN, the FABS/FNEG-legal form (f80 on x87):
+// FCOPYSIGN(x, y) => SignBit(y) ? -FABS(x) : FABS(x), the sign bit read through getSignAsIntValue
+xl_expand_fcopysign :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
+    mag := sd_op(dag, n, 0);
+    sign := sd_op(dag, n, 1);
+    float_vt := sd_vt(dag, mag);
+    sign_vt := sd_vt(dag, sign);
+    nbits := mvt_size_in_bits(sign_vt);
+    int_value: SDValue;
+    sign_mask: u64;
+    ivt := mvt_get_integer_vt(nbits);
+    if ivt != .INVALID_SIMPLE_VALUE_TYPE && xl_is_type_legal(st, ivt) {
+        int_value = sd_get_bitcast(dag, ivt, sign);
+        sign_mask = (cast(u64) 1) << (nbits - 1);
+    } else {
+        // store the float to memory, then load the byte with the sign bit
+        load_ty := xl_register_type(st, .i8);
+        tmp := xl_create_stack_temporary(dag, sign_vt);
+        fi := sd_frame_index(dag, tmp.node);
+        chain := sd_get_store(dag, dag.entry, sign, tmp, xl_mmo_fixed_stack(dag, fi, 0, sign_vt, true));
+        off := cast(u64) (nbits / 8 - 1);
+        int_ptr := sd_get_node(dag, ISD.ADD, sd_vt(dag, tmp), tmp, sd_get_constant(dag, off, sd_vt(dag, tmp)));
+        int_value = sd_get_ext_load(dag, ISD.EXTLOAD, load_ty, chain, int_ptr, .i8, xl_mmo_fixed_stack(dag, fi, cast(s64) off, .i8));
+        sign_mask = 0x80;
+        ivt = load_ty;
+    }
+    sign_bit := sd_get_node(dag, ISD.AND, ivt, int_value, sd_get_constant(dag, sign_mask, ivt));
+    if !(xl_is_operation_legal_or_custom(st, ISD.FABS, float_vt) && xl_is_operation_legal_or_custom(st, ISD.FNEG, float_vt))
+        xl_fatal(tprint("unsupported: FCOPYSIGN expansion of % through integers", mvt_name(float_vt)));
+    abs := sd_get_node(dag, ISD.FABS, float_vt, mag);
+    neg := sd_get_node(dag, ISD.FNEG, float_vt, abs);
+    cond := sd_get_setcc(dag, xl_setcc_result_type(st, ivt), sign_bit, sd_get_constant(dag, 0, ivt), ISD.SETNE);
+    return sd_get_node(dag, ISD.SELECT, float_vt, cond, neg, abs);
 }
