@@ -1718,13 +1718,24 @@ sd_arg_flags_for :: (ty: Type_Id, attrs: u32) -> Isd_Arg_Flags {
     if attr_set_has(attrs, .SExt) f.bits |= ARGF_SEXT;
     if attr_set_has(attrs, .InReg) f.bits |= ARGF_INREG;
     if attr_set_has(attrs, .StructRet) f.bits |= ARGF_SRET;
-    if attr_set_has(attrs, .ByVal) || attr_set_has(attrs, .ByRef) || attr_set_has(attrs, .InAlloca) || attr_set_has(attrs, .Preallocated)
-        fatal("unsupported: byval/byref/inalloca/preallocated arguments in the SelectionDAG builder");
+    if attr_set_has(attrs, .ByRef) || attr_set_has(attrs, .InAlloca) || attr_set_has(attrs, .Preallocated)
+        fatal("unsupported: byref/inalloca/preallocated arguments in the SelectionDAG builder");
     if attr_set_has(attrs, .Nest) f.bits |= ARGF_NEST;
     if attr_set_has(attrs, .Returned) f.bits |= ARGF_RETURNED;
     a := cast(s64) dl_alignment(ty, true);
     isd_arg_flags_set_orig_align(*f, a);
-    isd_arg_flags_set_mem_align(*f, a);
+    mem_align := a;
+    stack_align := attr_set_find(attrs, .StackAlignment);
+    if attr_set_has(attrs, .ByVal) {
+        f.bits |= ARGF_BYVAL;
+        mem_ty := attr_set_find(attrs, .ByVal).ty;           // Arg.getPointeeInMemoryValueType()
+        f.byval_size = cast(u32) dl_type_alloc_size(mem_ty);
+        param_align := attr_set_find(attrs, .Alignment);
+        if stack_align mem_align = cast(s64) stack_align.ival;
+        else if param_align mem_align = cast(s64) param_align.ival;
+        else mem_align = max(cast(s64) dl_alignment(mem_ty, true), 8);   // X86 getByValTypeAlignment (64-bit)
+    } else if stack_align mem_align = cast(s64) stack_align.ival;
+    isd_arg_flags_set_mem_align(*f, mem_align);
     return f;
 }
 
