@@ -4085,6 +4085,17 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   `thread_local(localdynamic)`) fail loudly.
 - Constant expressions in getValueImpl run the instruction visitors on the ConstantExpr row (`sdb_row`/`sdb_opc`
   in sd_builder.jai return the Inst_Row of an instruction or of a C_EXPR), as LLVM's visit(CE->getOpcode(), *CE).
+- xl_vector_i8i16.jai (on top of jai_l4's xl_vector.jai): v8i16/v16i8 shuffles for SSE2 without SSSE3
+  (lowerV8I16GeneralSingleInputShuffle ported in full; bit blend; PACKUS/PACKSS compaction; decomposed merge without
+  the permute/unpack shortcuts; v16i8 single-input unpack + PACKUS), v16i8 shifts by immediate, vector
+  BSWAP/BITREVERSE (VectorLegalizer). Checked by a random-mask fuzzer (/tmp scripts, not in the repo: 750
+  shufflevector masks single/two-input/undef/splat/blend/even-drop at -O0 and -O2, output identical to llc).
+  Not ported (same result, other instructions): lowerShuffleAsZeroOrAnyExtend, WithPACK, BitMask, ByteShiftMask,
+  ElementInsertion, ByteRotate, BitRotate, the permute-and-unpack shortcuts of DecomposedShuffleMerge.
+- xl_vecreduce.jai: llvm.experimental.cttz.elts (expandCttzElts with a legal/promoted step vector),
+  llvm.vector.reduce.* integer reductions (X86 LowerVECREDUCE / LowerMINMAX_REDUCE for SSE2; VECREDUCE_ADD uses
+  expandVecReduce's scalar fallback only, not its halving/widening shuffle tree), vector integer min/max via
+  VSELECT(setcc). FP reductions fail loudly.
 - Jai trap (fixed in ra_*): `for k: 0..ra_nops(i)-1` with a u32 count of 0 wraps to 0xFFFFFFFF (MEMBARRIER has no
   operands). Guard such loops (`if ra_nops(i) for ...`) or cast the count to s64.
 
