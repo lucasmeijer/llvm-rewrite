@@ -110,6 +110,7 @@ sdb_copy_from_parts :: (b: *Sd_Builder, parts: [] SDValue, part_vt: MVT, value_v
     return sd_copy_from_parts(*b.dag, parts, part_vt, value_vt, assert_op);
 }
 sd_copy_from_parts :: (dag: *Sel_Dag, parts: [] SDValue, part_vt: MVT, value_vt: MVT, assert_op: u32 = 0) -> SDValue {
+    if mvt_is_vector(value_vt) return sd_copy_from_parts_vector(dag, parts, part_vt, value_vt);
     if parts.count == 1 {
         v := parts[0];
         if part_vt == value_vt return v;
@@ -133,6 +134,7 @@ sdb_copy_to_parts :: (b: *Sd_Builder, val: SDValue, part_vt: MVT, nparts: u32, e
 }
 sd_copy_to_parts :: (dag: *Sel_Dag, val: SDValue, part_vt: MVT, nparts: u32, ext: u32, out: *[..] SDValue) {
     vvt := sd_vt(dag, val);
+    if mvt_is_vector(vvt) { sd_copy_to_parts_vector(dag, val, part_vt, nparts, out); return; }
     if nparts == 1 {
         v := val;
         if vvt != part_vt {
@@ -188,6 +190,8 @@ sdb_get_value_impl :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
     sdb_cur_loc(b);
     k := vkind(v);
     if is_constant_kind(k) && sd_is_aggregate_type(vtype(v)) return sdb_get_aggregate_constant(b, v);   // sd_aggregates.jai
+    if type_kind(vtype(v)) == .VECTOR && (k == .C_INT || k == .C_FP || k == .C_ZERO || k == .C_NULL || k == .C_VECTOR || k == .C_DATA)
+        return sdb_get_vector_constant(b, v);   // vector constants (splats included) -> BUILD_VECTOR (sd_vector.jai)
     if k == {
       case .C_INT;
         vt := sd_value_type(vtype(v));
@@ -303,9 +307,11 @@ sdb_visit_shift :: (b: *Sd_Builder, i: Value_Id, opc: u32) {
     o2 := sdb_get_value(b, op(i, 1));
     sdb_cur_loc(b);
     // X86TargetLowering::getScalarShiftAmountTy = i8
-    shift_ty := MVT.i8;
-    if mvt_size_in_bits(shift_ty) < sd_log2_ceil(mvt_size_in_bits(sd_vt(dag, o1))) shift_ty = .i32;
-    if sd_vt(dag, o2) != shift_ty o2 = sd_get_zext_or_trunc(dag, o2, shift_ty);
+    if !mvt_is_vector(sd_vt(dag, o1)) {   // getShiftAmountTy: vector shifts use the LHS type
+        shift_ty := MVT.i8;
+        if mvt_size_in_bits(shift_ty) < sd_log2_ceil(mvt_size_in_bits(sd_vt(dag, o1))) shift_ty = .i32;
+        if sd_vt(dag, o2) != shift_ty o2 = sd_get_zext_or_trunc(dag, o2, shift_ty);
+    }
     tmp: [2] SDValue; tmp[0] = o1; tmp[1] = o2;
     sdb_set_value(b, i, sd_get_node_flags(dag, opc, sd_vt(dag, o1), tmp, sdb_ir_flags(i)));
 }
@@ -481,7 +487,9 @@ sdb_visit_select :: (b: *Sd_Builder, i: Value_Id) {
     f := sdb_get_value(b, op(i, 2));
     sdb_cur_loc(b);
     tmp: [3] SDValue; tmp[0] = c; tmp[1] = t; tmp[2] = f;
-    sdb_set_value(b, i, sd_get_node_flags(*b.dag, ISD.SELECT, sd_vt(*b.dag, t), tmp, sdb_ir_flags(i)));
+    opc: u32 = ISD.SELECT;
+    if is_vector_type(vtype(op(i, 0))) opc = ISD.VSELECT;   // visitSelect: a vector condition is a VSELECT
+    sdb_set_value(b, i, sd_get_node_flags(*b.dag, opc, sd_vt(*b.dag, t), tmp, sdb_ir_flags(i)));
 }
 
 // visitUncondBr: at -O0 the branch is always emitted
@@ -1454,6 +1462,9 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .CMPXCHG; sdb_visit_atomic_cmp_xchg(b, i);
         case .FENCE; sdb_visit_fence(b, i);
         case .INSERTVALUE; sdb_visit_insert_value(b, i);
+        case .EXTRACTELEMENT; sdb_visit_extract_element(b, i);
+        case .INSERTELEMENT; sdb_visit_insert_element(b, i);
+        case .SHUFFLEVECTOR; sdb_visit_shuffle_vector(b, i);
         case .FREEZE; sdb_set_value(b, i, sdb_get_value(b, op(i, 0)));   // scalar freeze: the value itself (pre-isel)
         case;
             if is_cast_op(o) sdb_visit_cast(b, i);

@@ -180,13 +180,14 @@ isel_vtsdnode_vt :: inline (dag: *Sel_Dag, n: u32) -> MVT { return cast(MVT) dag
 // FIXME: computeKnownBits is not available to isel yet: CheckAndMask/CheckOrMask only accept exact masks.
 isel_masked_value_is_zero :: (st: *Isel_State, v: SDValue, mask: u64) -> bool { return false; }
 isel_known_ones :: (st: *Isel_State, v: SDValue) -> u64 { return 0; }
+// ISD::isConstantSplatVectorAllOnes / AllZeros (BUILD_VECTOR through bitcasts; SPLAT_VECTOR is not formed on x86)
 isel_is_constant_splat_vector_all_ones :: (dag: *Sel_Dag, n: u32) -> bool {
-    if dag.n_opc[n] == ISD.SPLAT_VECTOR || dag.n_opc[n] == ISD.BUILD_VECTOR isel_fatal("unsupported: vector splat constants in instruction selection");
-    return false;
+    if dag.n_opc[n] == ISD.SPLAT_VECTOR isel_fatal("unsupported: SPLAT_VECTOR in instruction selection");
+    return xl_is_build_vector_all_ones(dag, .{n, 0});
 }
 isel_is_constant_splat_vector_all_zeros :: (dag: *Sel_Dag, n: u32) -> bool {
-    if dag.n_opc[n] == ISD.SPLAT_VECTOR || dag.n_opc[n] == ISD.BUILD_VECTOR isel_fatal("unsupported: vector splat constants in instruction selection");
-    return false;
+    if dag.n_opc[n] == ISD.SPLAT_VECTOR isel_fatal("unsupported: SPLAT_VECTOR in instruction selection");
+    return xl_is_build_vector_all_zeros(dag, .{n, 0});
 }
 
 isel_is_mem_node :: (dag: *Sel_Dag, n: u32) -> bool { return sd_is_mem_opcode(dag.n_opc[n]); }

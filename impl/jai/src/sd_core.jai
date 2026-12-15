@@ -106,7 +106,8 @@ Sel_Dag :: struct {
 
     entry: SDValue;           // EntryNode
     root: SDValue;
-    deleted_log: [..] struct { n: u32; e: u32; };   // DAGUpdateListener::NodeDeleted(N, E)
+    deleted_log: [..] struct { n: u32; e: u32; };
+    shuffle_masks: [..] [] s32;   // VECTOR_SHUFFLE masks (n_aux = index; sd_vector.jai)   // DAGUpdateListener::NodeDeleted(N, E)
     isel_pos: u32 = SD_NULL_NODE;   // SelectionDAGISel's ISelUpdater: advanced past a node before it is unlinked
     new_nodes_must_have_legal_types: bool;
     cur_order: u32;           // SDLoc IROrder used for new nodes (SelectionDAGBuilder::getCurSDLoc)
@@ -433,7 +434,11 @@ sd_trunc_to_bits :: (x: u64, bits: u32) -> u64 {
 // getConstant(uint64_t Val, ...): the value is truncated to the scalar width (APInt(EltVT.getSizeInBits(), Val))
 // hi = the upper 64 bits for i128 constants.
 sd_get_constant :: (dag: *Sel_Dag, val: u64, vt: MVT, is_target := false, is_opaque := false, hi: u64 = 0) -> SDValue {
-    if mvt_is_vector(vt) fatal("unsupported: vector constants in the SelectionDAG (getConstant splat)");
+    if mvt_is_vector(vt) {
+        // a splat BUILD_VECTOR of the element constant (getConstant with a vector VT)
+        elt := sd_get_constant(dag, val, mvt_vector_element_type(vt), is_target, is_opaque, hi);
+        return sd_get_splat_build_vector(dag, vt, elt);
+    }
     bits := sd_scalar_bits(vt);
     if bits > 128 fatal("unsupported: integer constant wider than 128 bits in the SelectionDAG");
     v := sd_trunc_to_bits(val, bits);
@@ -556,6 +561,27 @@ sd_get_node :: (dag: *Sel_Dag, opc: u32, vt: MVT, ops: .. SDValue) -> SDValue {
 }
 sd_get_node_flags :: (dag: *Sel_Dag, opc: u32, vt: MVT, ops_in: [] SDValue, flags: u32) -> SDValue {
     ops := ops_in;
+    // the getNode cases of the vector nodes (sd_vector.jai)
+    if opc == {
+      case ISD.BUILD_VECTOR;
+        f := sd_fold_build_vector(dag, vt, ops);
+        if !sd_is_null(f) return f;
+      case ISD.CONCAT_VECTORS;
+        f := sd_fold_concat_vectors(dag, vt, ops);
+        if !sd_is_null(f) return f;
+      case ISD.EXTRACT_VECTOR_ELT;
+        f := sd_fold_extract_vector_elt(dag, vt, ops[0], ops[1]);
+        if !sd_is_null(f) return f;
+        return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), ops, flags), 0 };
+      case ISD.EXTRACT_SUBVECTOR;
+        f := sd_fold_extract_subvector(dag, vt, ops[0], ops[1]);
+        if !sd_is_null(f) return f;
+        return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), ops, flags), 0 };
+      case ISD.INSERT_VECTOR_ELT;
+        f := sd_fold_insert_vector_elt(dag, vt, ops[0], ops[1], ops[2]);
+        if !sd_is_null(f) return f;
+        return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), ops, flags), 0 };
+    }
     if ops.count == 2 {
         // getNode(Opc, DL, VT, N1, N2, Flags)
         n1 := ops[0]; n2 := ops[1];

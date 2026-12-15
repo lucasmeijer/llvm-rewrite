@@ -16,7 +16,8 @@ Xl_Type_Legalizer :: struct {
     st: *X86_Lowering;
     promoted: Table(u64, SDValue);
     expanded_lo: Table(u64, SDValue);
-    expanded_hi: Table(u64, SDValue);
+    expanded_hi: Table(u64, SDValue);   // (also the SplitVectors halves)
+    widened: Table(u64, SDValue);       // WidenedVectors (xl_legalize_vec_types.jai)
     changed: bool;
 }
 
@@ -33,8 +34,8 @@ xl_tl_nvt :: (tl: *Xl_Type_Legalizer, vt: MVT) -> MVT { return xl_type_to_transf
 // X86TargetLowering::getSetCCResultType for scalars (vectors: AVX-512 masks / same-width integer vectors)
 xl_setcc_result_type :: (st: *X86_Lowering, vt: MVT) -> MVT {
     if !mvt_is_vector(vt) return .i8;
-    xl_fatal("unsupported: vector setcc result type");
-    return .i8;
+    if st_hasAVX512(st) xl_fatal("unsupported: AVX-512 vector setcc result type (vXi1)");
+    return xl_vector_setcc_result_type(vt);
 }
 
 // GetPromotedInteger
@@ -58,7 +59,7 @@ xl_zext_promoted :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
 xl_get_zero_extend_in_reg :: (dag: *Sel_Dag, v: SDValue, vt: MVT) -> SDValue {
     op_vt := sd_vt(dag, v);
     if op_vt == vt return v;
-    bits := mvt_size_in_bits(vt);
+    bits := sd_scalar_bits(vt);   // (the element width for vectors)
     mask: u64 = ifx bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << bits) - 1;
     return sd_get_node(dag, ISD.AND, op_vt, v, sd_get_constant(dag, mask, op_vt));
 }
@@ -114,6 +115,8 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                 if a == {
                     case TA_PROMOTE_INTEGER; xl_promote_integer_result(*tl, n, r);
                     case TA_EXPAND_INTEGER;  xl_expand_integer_result(*tl, n, r);
+                    case TA_WIDEN_VECTOR;    xl_widen_vector_result(*tl, n, r);
+                    case TA_SPLIT_VECTOR;    xl_split_vector_result(*tl, n, r);
                     case; xl_fatal(tprint("unsupported: type legalization action % for % (%)", a, mvt_name(vt), isd_node_name(sd_opc(dag, n))));
                 }
                 table_set(*handled, n, true);
@@ -130,6 +133,8 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                 if a == {
                     case TA_PROMOTE_INTEGER; xl_promote_integer_operand(*tl, n, cast(u32) i);
                     case TA_EXPAND_INTEGER;  xl_expand_integer_operand(*tl, n, cast(u32) i);
+                    case TA_WIDEN_VECTOR;    xl_widen_vector_operand(*tl, n, cast(u32) i);
+                    case TA_SPLIT_VECTOR;    xl_split_vector_operand(*tl, n, cast(u32) i);
                     case; xl_fatal(tprint("unsupported: type legalization action % for operand of %", a, isd_node_name(sd_opc(dag, n))));
                 }
                 done = true;
@@ -161,6 +166,9 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             res = sd_get_constant(dag, v, nvt, sd_opc(dag, n) == ISD.TargetConstant, sd_is_opaque(dag, n));
         case ISD.UNDEF; res = sd_get_undef(dag, nvt);
         case ISD.POISON; res = sd_get_poison(dag, nvt);
+        case ISD.EXTRACT_VECTOR_ELT;
+            // PromoteIntRes_EXTRACT_VECTOR_ELT
+            res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, nvt, sd_op(dag, n, 0), sd_op(dag, n, 1));
         case ISD.SETCC;
             // PromoteIntRes_SETCC
             in_vt := sd_vt(dag, sd_op(dag, n, 0));
@@ -330,6 +338,18 @@ xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), ops[0], xl_zext_promoted(tl, ops[1]));
         case ISD.CopyToReg;
             xl_fatal("unsupported: CopyToReg of an illegal type");
+        case ISD.EXTRACT_VECTOR_ELT;
+            // PromoteIntOp_EXTRACT_VECTOR_ELT
+            v0 := xl_get_promoted(tl, ops[0]);
+            v1 := sd_get_zext_or_trunc(dag, ops[1], .i64);
+            ext := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, mvt_vector_element_type(sd_vt(dag, v0)), v0, v1);
+            res = sd_get_any_ext_or_trunc(dag, ext, sd_node_vt(dag, n, 0));
+        case ISD.VSELECT;
+            // PromoteIntOp_SELECT for a vector condition: PromoteTargetBoolean (vectors: sign-extend)
+            assert(op_no == 0);
+            cvt := xl_setcc_result_type(tl.st, sd_vt(dag, ops[1]));
+            cond := sd_get_node(dag, ISD.SIGN_EXTEND, cvt, ops[0]);
+            res = sd_get_node(dag, ISD.VSELECT, sd_node_vt(dag, n, 0), cond, ops[1], ops[2]);
         case ISD.SINT_TO_FP;
             res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), xl_sext_promoted(tl, ops[0]));
         case ISD.UINT_TO_FP;

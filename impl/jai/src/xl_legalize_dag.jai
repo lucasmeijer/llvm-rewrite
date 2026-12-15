@@ -285,7 +285,9 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             // shl + sra
             ext_vt := cast(MVT) dag.n_aux[sd_op(dag, n, 1).node];
             bits := mvt_size_in_bits(vt) - mvt_size_in_bits(ext_vt);
-            amt := sd_get_constant(dag, bits, xl_shift_amount_ty(vt));
+            amt := sd_get_constant(dag, bits, ifx mvt_is_vector(vt) then vt else xl_shift_amount_ty(vt));
+            if mvt_is_vector(vt) bits = mvt_size_in_bits(mvt_vector_element_type(vt)) - mvt_size_in_bits(mvt_vector_element_type(ext_vt));
+            if mvt_is_vector(vt) amt = sd_get_constant(dag, bits, vt);
             res = sd_get_node(dag, ISD.SRA, vt, sd_get_node(dag, ISD.SHL, vt, sd_op(dag, n, 0), amt), amt);
         case ISD.BR_CC;
             // brcond(setcc)
@@ -335,7 +337,8 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
         case ISD.UNDEF;
             return false;
         case;
-            return xl_expand_node_mem(lz, n);   // xl_lower_mem.jai
+            res = xl_expand_vector_node(dag, st, n);   // the vector cases (xl_vector.jai)
+            if sd_is_null(res) return xl_expand_node_mem(lz, n);   // xl_lower_mem.jai
     }
     xl_ld_replace(lz, .{n, 0}, res);
     return true;

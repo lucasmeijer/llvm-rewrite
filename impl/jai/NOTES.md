@@ -4125,3 +4125,53 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   ldexp/frexp, f128 (soft-float libcalls: everything fails loudly today), strict FP (constrained intrinsics),
   EmitLoweredCascadedSelect (ported but not exercised by any test yet: our SELECT lowering never feeds two CMOVs the same flags), x87 f80 is.fpclass integer expansion (i80), MIR-identical shapes for the
   deviations above.
+## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
+
+- **What `llc -O2` does today.** The IR part of llc's pipeline runs at the requested level (L1.codegen-ir:
+  CodeGenPrepare etc. at -O2, identical to LLVM). The machine part is the -O0 one for every level: SelectionDAG isel
+  with `opt_level = 0` (mi_llc.jai passes 0: no load folding, source scheduler, DAGCombiner skeleton), then
+  finalize-isel, phi-node-elimination, twoaddressinstruction, regallocfast (+ FP stackifier), prolog-epilog,
+  postrapseudos, x86-pseudo. This is behaviourally correct for -O2 input (LLVM's -O0 codegen of the same IR behaves
+  the same), which is all L4 asks for (`::run`). Only the SelectionDAG *builder* sees `llc_opts.opt_level`
+  (MachineMemOperand dereferenceable flags).
+- **Plan for the faithful -O2 machine pipeline (L5 work, in this order; each step is behaviour-neutral):**
+  1. isel at OptLevel Default: run isel with opt_level 2 — X86 IsProfitableToFold / load folding (isel_matcher.jai
+     fatals today), PostprocessISelDAG peepholes, the BURR list scheduler (X86 setSchedulingPreference(RegPressure)
+     -> createBURRListDAGScheduler), FindMergedConditions for and/or branches, jump tables / bit tests in switch
+     lowering (findJumpTables/findBitTestClusters only above -O0), lifetime markers (LIFETIME_START/END for
+     StackColoring).
+  2. DAGCombiner (xl_combine.jai; jai_l3_arith started the scalar visit* functions): the vector combines
+     (visitVECTOR_SHUFFLE / BUILD_VECTOR / INSERT/EXTRACT_VECTOR_ELT, combineShuffle in X86) matter most for
+     vector code size; X86 target combines (combineSetCC, combineCMov, ...).
+  3. SSA machine passes: early-tailduplication, opt-phis, stack-coloring, localstackalloc, dead-mi-elimination,
+     early-machinelicm, machine-cse, machine-sink, peephole-opt, x86-cmov-conversion, x86-domain-reassignment
+     (AVX-512 only).
+  4. Register allocation: livevars, phi-node-elimination + twoaddressinstruction in their LiveVariables mode,
+     register-coalescer, machine-scheduler, greedy (live-intervals, slot-indexes, live-stacks, virt-reg-map,
+     live-reg-matrix, edge-bundles, spill-placement, split kit), virtregrewriter, stack-slot-coloring.
+  5. Post-RA: machine-cp, machinelicm, shrink-wrap, prolog-epilog, branch-folder, tailduplication, postrapseudos,
+     x86-pseudo, post-RA machine scheduler, block-placement, x86 fixups (fixup-bw-insts, fixup-LEAs, evex-to-vex).
+  Measure each with `harness/run perf` (L5); none is needed for `::run`.
+- **Vectors (SSE2, 128-bit; sd_vector.jai, xl_vector.jai, xl_legalize_vec_types.jai).** Builder: vector MVTs,
+  vector constants (C_INT/C_FP splats, C_VECTOR, C_DATA, zero) -> BUILD_VECTOR, extract/insertelement,
+  visitShuffleVector (concat/extract-subvector/build fallbacks), getCopyTo/FromPartsVector for non-ABI copies
+  (phis, cross-block values). DAG: getVectorShuffle (canonicalizations incl. hasVectorBlend), FoldBUILD_VECTOR,
+  foldCONCAT_VECTORS, the EXTRACT/INSERT_VECTOR_ELT and EXTRACT_SUBVECTOR getNode folds. X86: lowerVECTOR_SHUFFLE
+  for v2f64/v2i64/v4f32/v4i32 (SSE2 fallbacks: SHUFP/PSHUFD/UNPCK, mask widening, commute canonicalization;
+  the optional matchers — element insertion, zero-extension, bit masks, broadcasts — are skipped), v8i16/v16i8
+  only via lowerShuffleAsShift / UNPCK (anything else fails loudly: lowerV8I16GeneralSingleInputShuffle and the
+  v16i8 paths are the next port), LowerBUILD_VECTOR (SSE2 paths), Lower{EXTRACT,INSERT}_VECTOR_ELT,
+  LowerSCALAR_TO_VECTOR, LowerVSETCC (CMPP / PCMPEQ / PCMPGT with swap/invert/sign-flip; v2i64 compares fail
+  loudly), LowerMUL v4i32 (PMULUDQ), shifts by a splat constant (VSHLI/VSRLI/VSRAI; variable amounts fail loudly),
+  vector FABS/FNEG, FP_TO_SINT v4f32->v4i32 and SINT_TO_FP v4i32->v4f32. LegalizeDAG: ExpandBUILD_VECTOR
+  (constant pool via jai_l3_float's sd_get_constant_pool; splat via SCALAR_TO_VECTOR + shuffle; else through the
+  stack), ExpandINSERT_VECTOR_ELT, the through-stack extract/insert/concat/scalar_to_vector expansions,
+  ExpandVSELECT (and/andn/or). Type legalization: widening (v2f32, v2i32, v4i16, ...: binops, unops,
+  conversions by unrolling, loads/stores as one i64/i32, BUILD_VECTOR, shuffles, bitcasts, concat/extract
+  subvector), splitting (v8f32, v8i32, v4f64, ...: the same kinds plus SETCC/VSELECT/SELECT), vXi1 promotion
+  (SETCC result = same-width integer vector, EXTRACT_VECTOR_ELT of a promoted mask, VSELECT conditions).
+  There is no separate LegalizeVectorOps pass: vector ops go through LegalizeDAG's action dispatch, which is
+  equivalent for the ops ported here.
+- Not ported yet (fail loudly): calling-convention copies of vector arguments/returns (jai_l3_calls is on it),
+  bitcasts of vXi1 to integers (movmsk), v2i64 compares, vector integer division widening, vector shifts by
+  variable amounts, AVX paths (st_hasAVX fatals in the shuffle lowering), unsigned/other vector conversions.

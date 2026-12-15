@@ -14,6 +14,8 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     saved := dag.cur_order;
     dag.cur_order = dag.n_order[n];
     defer dag.cur_order = saved;
+    vr, handled := xl_lower_vector_operation(dag, st, op);   // the vector cases (xl_vector.jai)
+    if handled return vr;
     if opc == {
         case ISD.GlobalAddress;  return xl_lower_global_or_external(dag, op, false);
         case ISD.ExternalSymbol; return xl_lower_global_or_external(dag, op, false);

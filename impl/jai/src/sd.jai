@@ -7,3 +7,4 @@
 #load "sd_intrinsics.jai";
 #load "sd_aggregates.jai";
 #load "sd_atomics.jai";
+#load "sd_vector.jai";

@@ -13,6 +13,7 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         mbb := cast(Mbb) fli.mbb;
         // CodeGenAndEmitDAG: combine / legalize types / legalize / combine, then select, schedule, emit.
         xl_legalize_and_combine(*b.dag, xl);
+        if llc_opts.jai_dump_sdag { sb: String_Builder; append(*sb, "Legalized selection DAG:\n"); sd_dump(*sb, *b.dag); write_string(builder_to_string(*sb), to_standard_error = true); }
         st: Isel_State;
         isel_init_function(*st, *b.dag, ctx, opt_level);
         isel_select_schedule_emit(*st, mbb, MI_NONE);

@@ -202,6 +202,8 @@ x86_isel_check_node_predicate :: (st: *Isel_State, op: SDValue, pred_no: u32) ->
       case 93; return isel_is_uint_n(32, sd_const_sext(dag, n));                           // i64immZExt32
       case 94; return !isel_value_use_empty(dag, SDValue.{n, 0}) && isel_x86_has_no_carry_flag_uses(st, SDValue.{n, 1});   // X86sub_flag_nocf
       case 95; return isel_mem_vt(dag, n) == .f80;
+      case 96; return false;   // upper half of each element known zero: MaskedValueIsZero needs known bits (FIXME)
+      case 97; return false;   // upper elements known zero: MaskedVectorIsZero needs known bits (FIXME)
       case 98; return sd_const_sext(dag, n) <= 3;                                          // PrefetchWLevel
       case 99; imm := sd_const_sext(dag, n); return imm >= 0xff00 && imm <= 0xffff;        // immff00_ffff
       case 100; imm := sd_const_sext(dag, n); return !isel_is_uint_n(32, imm) && !isel_is_int_n(32, imm) && isel_is_power_of_2_64(~cast,no_check(u64) imm);   // BTRMask64

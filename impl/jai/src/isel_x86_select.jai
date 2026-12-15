@@ -314,6 +314,18 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
         o := isel_opcode(dag, n);
         vt := isel_node_vt(dag, n, 0);
         if mvt_is_vector(vt) {
+            // ISD::LOAD: the "XMM load of the lower bits of a YMM/ZMM load" rewrite needs 256/512-bit loads (AVX)
+            if o == ISD.LOAD && !st_hasAVX(st.sub.st) continue;
+            if o == ISD.FP_TO_SINT || o == ISD.FP_TO_UINT {
+                // vector fp_to_s/uint -> X86ISD::CVTTP2SI / CVTTP2UI (one set of patterns)
+                nopc: u32 = ifx o == ISD.FP_TO_SINT then cast(u32) X86ISD.CVTTP2SI else X86ISD.CVTTP2UI;
+                saved := dag.cur_order; dag.cur_order = dag.n_order[n];
+                r := sd_get_node(dag, nopc, vt, sd_op(dag, n, 0));
+                dag.cur_order = saved;
+                sd_replace_all_uses_with(dag, .{n, 0}, r);
+                made_change = true;
+                continue;
+            }
             if o == ISD.FP_ROUND || o == ISD.FP_TO_SINT || o == ISD.FP_TO_UINT || o == ISD.SHL || o == ISD.SRA ||
                o == ISD.SRL || o == ISD.ANY_EXTEND || o == ISD.VSELECT || o == X86ISD.VBROADCAST ||
                o == X86ISD.VBROADCAST_LOAD

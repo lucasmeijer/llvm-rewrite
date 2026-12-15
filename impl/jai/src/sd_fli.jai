@@ -43,6 +43,12 @@ sd_reg_class_for :: (xl: *X86_Lowering, vt: MVT) -> u32 {
         case .f64; return ifx avx512 then cast(u32) X86.FR64XRegClassID else X86.FR64RegClassID;
         case .f80; return X86.RFP80RegClassID;
         case .f128; return ifx avx512 then cast(u32) X86.VR128XRegClassID else X86.VR128RegClassID;
+        case .v16i8; #through; case .v8i16; #through; case .v4i32; #through; case .v2i64; #through;
+        case .v4f32; #through; case .v2f64;
+            return ifx avx512 then cast(u32) X86.VR128XRegClassID else X86.VR128RegClassID;
+        case .v32i8; #through; case .v16i16; #through; case .v8i32; #through; case .v4i64; #through;
+        case .v8f32; #through; case .v4f64;
+            if st_hasAVX(xl) return ifx avx512 then cast(u32) X86.VR256XRegClassID else X86.VR256RegClassID;
     }
     fatal("unsupported: no register class for % (getRegClassFor)", mvt_name(vt));
     return 0;
@@ -130,6 +136,12 @@ sd_value_type :: (t: Type_Id) -> MVT {
         case .DOUBLE; return .f64;
         case .X86_FP80; return .f80;
         case .FP128; return .f128;
+        case .VECTOR;
+            // EVT::getVectorVT(getValueType(elt), n): only simple (MVT) vector types
+            elt := ifx type_kind(type_elem(t)) == .PTR then MVT.i64 else sd_value_type(type_elem(t));
+            vt := mvt_get_vector_vt(elt, cast(u32) type_count(t));
+            if vt == .INVALID_SIMPLE_VALUE_TYPE fatal("unsupported: vector type with % x % in the SelectionDAG (extended EVT)", type_count(t), mvt_name(elt));
+            return vt;
     }
     fatal("unsupported: IR type kind % in the SelectionDAG builder", k);
     return .INVALID_SIMPLE_VALUE_TYPE;
@@ -150,7 +162,7 @@ sd_compute_value_vts :: (t: Type_Id, out: *[..] MVT) {
         for 1..row.a sd_compute_value_vts(elt, out);
         return;
     }
-    if k == .VECTOR || k == .SVECTOR fatal("unsupported: vector types in the SelectionDAG builder");
+    if k == .SVECTOR fatal("unsupported: scalable vector types in the SelectionDAG builder");
     array_add(out, sd_value_type(t));
 }
 
@@ -158,6 +170,7 @@ sd_compute_value_vts :: (t: Type_Id, out: *[..] MVT) {
 // f32 f64 f80 f128; i1 promotes to i8; i128 expands to 2 x i64; f16 is promoted to f32 in registers but X86
 // passes it in xmm as f16 -- unsupported here for now)
 sd_register_type :: (vt: MVT) -> MVT {
+    if mvt_is_vector(vt) return xl_register_type(sd_cur_xl, vt);   // getVectorTypeBreakdown (vectors: x86 tables)
     if vt == {
         case .i1; return .i8;
         case .i8; #through; case .i16; #through; case .i32; #through; case .i64; #through;
@@ -169,6 +182,7 @@ sd_register_type :: (vt: MVT) -> MVT {
 }
 sd_num_registers :: (vt: MVT) -> u32 {
     if vt == .i128 return 2;
+    if mvt_is_vector(vt) return xl_num_registers(sd_cur_xl, vt);
     sd_register_type(vt);
     return 1;
 }
@@ -211,7 +225,11 @@ fli_initialize_reg_for_value :: (fli: *Sd_Fli, v: Value_Id) -> u32 {
     return r;
 }
 
+// the current function's TargetLowering, for the vector register breakdown in sd_register_type / sd_num_registers
+sd_cur_xl: *X86_Lowering;
+
 fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
+    sd_cur_xl = xl;
     fli.fn = f;
     fli.xl = xl;
     for b: fn_blocks(f) {
