@@ -9,6 +9,7 @@
 #load "xl_lower_ops.jai";
 #load "xl_lower_fp.jai";
 #load "xl_custom_inserter.jai";
+#load "xl_tls.jai";
 #load "xl_legalize_types.jai";
 #load "xl_legalize_dag.jai";
 #load "xl_lower_mem.jai";

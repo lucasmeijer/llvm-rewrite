@@ -198,7 +198,7 @@ ra_mi_is_reg_tied_to_def_operand :: (i: Mi, k: u32, def_idx: *u32) -> bool {
 
 // MachineInstr::readsRegister(Reg, TRI) for a physical register: any reading operand overlapping it
 ra_mi_reads_register :: (i: Mi, reg: u32) -> bool {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) || !ra_mo_reads_reg(o) continue;
         r := ra_mo_reg(o);
@@ -219,7 +219,7 @@ ra_mi_add_register_killed :: (i: Mi, reg: u32, add_if_not_found: bool) -> bool {
     has_aliases := is_phys && ra_has_aliases(reg);
     found := false;
     dead_ops: [..] u32; dead_ops.allocator = temp;
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) || ra_mo_is_undef(o) continue;
         if ra_mo_flag(o, MO_DEBUG) continue;
@@ -254,7 +254,7 @@ ra_mi_add_register_dead :: (i: Mi, reg: u32, add_if_not_found: bool) -> bool {
     has_aliases := is_phys && ra_has_aliases(reg);
     found := false;
     dead_ops: [..] u32; dead_ops.allocator = temp;
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
         r := ra_mo_reg(o);
@@ -277,7 +277,7 @@ ra_mi_add_register_dead :: (i: Mi, reg: u32, add_if_not_found: bool) -> bool {
 
 // MachineInstr::addRegisterDefined (physical register): findRegisterDefOperand(Reg, TRI, isDead=false, Overlap=false)
 ra_mi_add_register_defined :: (i: Mi, reg: u32) {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
         r := ra_mo_reg(o);

@@ -177,7 +177,7 @@ ra_fp_concrete_opcode :: (opc: u32) -> u32 {
 }
 
 ra_mi_kills_register :: (i: Mi, reg: u32) -> bool {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_is_kill(o) && ra_mo_reg(o) == reg return true;
     }
@@ -185,7 +185,7 @@ ra_mi_kills_register :: (i: Mi, reg: u32) -> bool {
 }
 
 ra_fps_does_instruction_set_fpsw :: (i: Mi) -> bool {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == X86.FPSW return !ra_mo_is_dead(o);
     }
@@ -195,7 +195,7 @@ ra_fps_does_instruction_set_fpsw :: (i: Mi) -> bool {
 ra_is_x87_instruction :: (i: Mi) -> bool {
     opc := ra_mi_opcode(i);
     if mcid_has(opc, MCID.Call) || opc == X86.INLINEASM || opc == X86.INLINEASM_BR return false;
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) continue;
         r := ra_mo_reg(o);
@@ -493,7 +493,7 @@ ra_fps_set_kill_flags :: (b: Mbb) {
         if ra_mi_is_debug_instr(i) continue;
         defs: [8] bool;
         uses: [..] Mo; uses.allocator = temp;
-        for k: 0..ra_nops(i)-1 {
+        if ra_nops(i) for k: 0..ra_nops(i)-1 {
             o := ra_op(i, k);
             if !ra_mo_is_reg(o) continue;
             r := ra_mo_reg(o) - X86.FP0;
@@ -508,14 +508,14 @@ ra_fps_set_kill_flags :: (b: Mbb) {
             if defs[r] || !live[r] ra_mo_set_kill(o, true);
         }
         // stepBackward: regmask clobbers and defs become available, then uses become live
-        for k: 0..ra_nops(i)-1 {
+        if ra_nops(i) for k: 0..ra_nops(i)-1 {
             o := ra_op(i, k);
             if ra_mo_is_regmask(o) { for r: 0..7 if ra_regmask_clobbers(o, X86.FP0 + cast(u32) r) live[r] = false; continue; }
             if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
             r := ra_mo_reg(o);
             if r >= X86.FP0 && r <= X86.FP7 live[r - X86.FP0] = false;
         }
-        for k: 0..ra_nops(i)-1 {
+        if ra_nops(i) for k: 0..ra_nops(i)-1 {
             o := ra_op(i, k);
             if !ra_mo_is_reg(o) || ra_mo_is_def(o) || !ra_mo_reads_reg(o) continue;
             r := ra_mo_reg(o);
@@ -532,7 +532,7 @@ ra_fps_process_block :: (s: *Ra_Fps, b: Mbb) {
         opc := ra_mi_opcode(i);
         cls := cast(u32) ((x86_desc(opc).ts_flags & RA_FP_TYPE_MASK) >> RA_FP_TYPE_SHIFT);
         if opc == X86.INLINEASM || opc == X86.INLINEASM_BR {
-            for k: 0..ra_nops(i)-1 {
+            if ra_nops(i) for k: 0..ra_nops(i)-1 {
                 o := ra_op(i, k);
                 if ra_mo_is_reg(o) && ra_mo_reg(o) >= X86.FP0 && ra_mo_reg(o) <= X86.FP7 ra_fatal("unsupported: x87 operands in inline asm");
             }
@@ -547,7 +547,7 @@ ra_fps_process_block :: (s: *Ra_Fps, b: Mbb) {
         if opc == X86.FAKE_USE ra_fatal("unsupported: FAKE_USE in the FP stackifier");
         if cls == RA_NOT_FP { i = ra_mi_next(i); continue; }
         dead_regs: [..] u32; dead_regs.allocator = temp;
-        for k: 0..ra_nops(i)-1 {
+        if ra_nops(i) for k: 0..ra_nops(i)-1 {
             o := ra_op(i, k);
             if ra_mo_is_reg(o) && ra_mo_is_dead(o) array_add(*dead_regs, ra_mo_reg(o));
         }

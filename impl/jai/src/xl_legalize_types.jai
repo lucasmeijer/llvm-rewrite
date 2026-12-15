@@ -250,6 +250,12 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             res = .{nn.node, 1};
         case ISD.CopyFromReg;
             xl_fatal("unsupported: CopyFromReg of an illegal type");
+        case ISD.ATOMIC_CMP_SWAP_WITH_SUCCESS;
+            if r != 1 xl_fatal("unsupported: promoting the value result of a cmpxchg");
+            v0, ch, ok := xl_promote_atomic_cmp_swap_success(dag, tl.st, n, nvt);
+            xl_replace_value(tl, .{n, 0}, v0);
+            xl_replace_value(tl, .{n, 2}, ch);
+            res = ok;
         case ISD.FREEZE;
             res = sd_get_node(dag, ISD.FREEZE, nvt, xl_get_promoted(tl, sd_op(dag, n, 0)));
         case ISD.FP_TO_SINT; #through;

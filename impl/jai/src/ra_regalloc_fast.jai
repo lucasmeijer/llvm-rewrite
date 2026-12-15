@@ -552,7 +552,7 @@ ra_allocate_instruction :: (ra: *Ra_Fast, mi: Mi) {
     }
     ra.reg_masks.count = 0;
     has_phys_reg_use, has_reg_mask, has_vreg_def, has_def, has_early_clobber, need_live_throughs: bool;
-    for i: 0..ra_nops(mi)-1 {
+    if ra_nops(mi) for i: 0..ra_nops(mi)-1 {
         mo := ra_op(mi, i);
         if ra_mo_is_reg(mo) {
             reg := ra_mo_reg(mo);
@@ -601,7 +601,7 @@ ra_allocate_instruction :: (ra: *Ra_Fast, mi: Mi) {
             } else {
                 while rearranged {
                     rearranged = false;
-                    for i: 0..ra_nops(mi)-1 {
+                    if ra_nops(mi) for i: 0..ra_nops(mi)-1 {
                         mo := ra_op(mi, i);
                         if !ra_mo_is_reg(mo) || !ra_mo_is_def(mo) continue;
                         reg := ra_mo_reg(mo);
@@ -640,7 +640,7 @@ ra_allocate_instruction :: (ra: *Ra_Fast, mi: Mi) {
     }
 
     if has_phys_reg_use {
-        for i: 0..ra_nops(mi)-1 {
+        if ra_nops(mi) for i: 0..ra_nops(mi)-1 {
             mo := ra_op(mi, i);
             if !ra_mo_is_reg(mo) || !ra_mo_reads_reg(mo) continue;
             reg := ra_mo_reg(mo);
@@ -654,7 +654,7 @@ ra_allocate_instruction :: (ra: *Ra_Fast, mi: Mi) {
     rearranged := true;
     while rearranged {
         rearranged = false;
-        for i: 0..ra_nops(mi)-1 {
+        if ra_nops(mi) for i: 0..ra_nops(mi)-1 {
             mo := ra_op(mi, i);
             if !ra_mo_is_reg(mo) || ra_mo_is_def(mo) continue;
             reg := ra_mo_reg(mo);
@@ -667,7 +667,7 @@ ra_allocate_instruction :: (ra: *Ra_Fast, mi: Mi) {
     }
 
     if has_undef_use {
-        for i: 0..ra_nops(mi)-1 {
+        if ra_nops(mi) for i: 0..ra_nops(mi)-1 {
             mo := ra_op(mi, i);
             if !ra_mo_is_reg(mo) || ra_mo_is_def(mo) continue;
             if !ra_is_virtual(ra_mo_reg(mo)) continue;

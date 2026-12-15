@@ -70,12 +70,15 @@ x86_fold_offset_into_address :: (st: *Isel_State, offset: u64, am: *X86_Addr_Mod
     return false;
 }
 
-// matchLoadInAddress: only `load (i64 0)` from the fs/gs address spaces (TLS base) becomes a segment; we do not
-// track address spaces on memory operands yet, so such loads stop with an error instead of being miscompiled.
+// matchLoadInAddress: `load gs:0` / `load fs:0` (the GNU TLS thread pointer, which holds its own address) becomes
+// the GS / FS segment (glibc target, LP64).
 x86_match_load_in_address :: (st: *Isel_State, n: u32, am: *X86_Addr_Mode) -> bool {
     address := isel_operand(st.dag, n, 1);
-    if isel_opcode(st.dag, address.node) == ISD.Constant && isel_constant_zext(st.dag, address.node) == 0 && isel_is_null(am.segment)
-        isel_fatal("unsupported: load from address 0 in an address computation (fs/gs TLS base)");
+    if isel_opcode(st.dag, address.node) == ISD.Constant && isel_constant_zext(st.dag, address.node) == 0 && isel_is_null(am.segment) {
+        as := isel_mem_addrspace(st.dag, n);
+        if as == 256 { am.segment = isel_get_register(st.dag, X86.GS, .i16); return false; }
+        if as == 257 { am.segment = isel_get_register(st.dag, X86.FS, .i16); return false; }
+    }
     return true;
 }
 

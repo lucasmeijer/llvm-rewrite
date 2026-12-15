@@ -430,7 +430,7 @@ sdb_mmo :: (b: *Sd_Builder, ptr: Value_Id, ty: Type_Id, align: u64, flags: u32) 
 
 sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
-    if inst(i).ord1 != 0 fatal("unsupported: atomic load in the SelectionDAG builder");
+    if inst(i).ord1 != 0 { sdb_visit_atomic_load(b, i); return; }
     ptr := sdb_get_value(b, op(i, 0));
     sdb_cur_loc(b);
     volatile := (inst(i).flags & F_VOLATILE) != 0;
@@ -460,7 +460,7 @@ sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
 
 sdb_visit_store :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
-    if inst(i).ord1 != 0 fatal("unsupported: atomic store in the SelectionDAG builder");
+    if inst(i).ord1 != 0 { sdb_visit_atomic_store(b, i); return; }
     src := sdb_get_value(b, op(i, 0));
     ptr := sdb_get_value(b, op(i, 1));
     root := sdb_get_root(b);
@@ -1450,6 +1450,9 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .SELECT; sdb_visit_select(b, i);
         case .CALL; sdb_visit_call(b, i);
         case .EXTRACTVALUE; sdb_visit_extract_value(b, i);   // sd_aggregates.jai
+        case .ATOMICRMW; sdb_visit_atomic_rmw(b, i);
+        case .CMPXCHG; sdb_visit_atomic_cmp_xchg(b, i);
+        case .FENCE; sdb_visit_fence(b, i);
         case .INSERTVALUE; sdb_visit_insert_value(b, i);
         case .FREEZE; sdb_set_value(b, i, sdb_get_value(b, op(i, 0)));   // scalar freeze: the value itself (pre-isel)
         case;

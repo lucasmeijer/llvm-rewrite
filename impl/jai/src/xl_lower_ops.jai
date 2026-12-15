@@ -41,6 +41,15 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.FSHL; #through;
         case ISD.FSHR;           return xl_lower_funnel_shift(dag, st, op);
         case ISD.SSUBSAT;        return xl_lower_ssubsat(dag, st, op);
+        case ISD.GlobalTLSAddress; return xl_lower_global_tls_address(dag, st, op);
+        case ISD.ATOMIC_FENCE;   return xl_lower_atomic_fence(dag, op);
+        case ISD.ATOMIC_CMP_SWAP_WITH_SUCCESS; return xl_lower_cmp_swap(dag, op);
+        case ISD.ATOMIC_LOAD_ADD; #through;
+        case ISD.ATOMIC_LOAD_SUB; #through;
+        case ISD.ATOMIC_LOAD_OR; #through;
+        case ISD.ATOMIC_LOAD_XOR; #through;
+        case ISD.ATOMIC_LOAD_AND; return xl_lower_atomic_arith(dag, op);
+        case ISD.ATOMIC_STORE;   return xl_lower_atomic_store(dag, op);
     }
     fp_res, fp_handled := xl_lower_operation_fp(dag, st, op);
     if fp_handled return fp_res;

@@ -198,7 +198,7 @@ ra_x86_expand_post_ra_pseudo :: (i: Mi) -> bool {
 
 // MachineInstr::allDefsAreDead
 ra_all_defs_are_dead :: (i: Mi) -> bool {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
         if !ra_mo_is_dead(o) return false;
@@ -366,7 +366,7 @@ ra_lpr_add_live_ins :: (l: *Ra_Live_Phys, b: Mbb) {
 }
 // stepForward; `clobbers` persists across calls like the caller's SmallVector in LLVM
 ra_lpr_step_forward :: (l: *Ra_Live_Phys, i: Mi, clobbers: *[..] Mo) {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if ra_mo_is_reg(o) {
             if ra_mo_flag(o, MO_DEBUG) continue;

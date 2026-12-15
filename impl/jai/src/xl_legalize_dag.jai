@@ -64,6 +64,8 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
         case ISD.FP_TO_FP16; #through;
         case ISD.EXTRACT_VECTOR_ELT;
             action = xl_operation_action(st, opc, sd_vt(dag, sd_op(dag, n, 0)));
+        case ISD.ATOMIC_STORE;
+            action = xl_operation_action(st, opc, sd_vt(dag, sd_op(dag, n, 1)));
         case ISD.SIGN_EXTEND_INREG;
             action = xl_operation_action(st, opc, cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
         case ISD.SELECT_CC; #through;

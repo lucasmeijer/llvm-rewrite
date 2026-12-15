@@ -205,7 +205,7 @@ ra_flags_need_to_be_preserved_before_terminators :: (b: Mbb) -> bool {
     t := ra_mbb_first_terminator(b);
     while t != MI_NONE {
         break_next := false;
-        for k: 0..ra_nops(t)-1 {
+        if ra_nops(t) for k: 0..ra_nops(t)-1 {
             o := ra_op(t, k);
             if !ra_mo_is_reg(o) || ra_mo_reg(o) != X86.EFLAGS continue;
             if !ra_mo_is_def(o) return true;
@@ -232,11 +232,11 @@ ra_find_dead_caller_saved_reg :: (pei: *Ra_Pei, b: Mbb, pos: Mi) -> u32 {
     for ra_callee_saved_regs() mark(*live, it);   // pristines + addCalleeSavedRegs cover every CSR
     for s: ra_mbb_succs(b) for ra_mbb_live_ins(s) mark(*live, it);
     // stepBackward: remove defs (and regmask clobbers), then add uses
-    for k: 0..ra_nops(pos)-1 {
+    if ra_nops(pos) for k: 0..ra_nops(pos)-1 {
         o := ra_op(pos, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) for x86_reg_aliases(ra_mo_reg(o)) live[it] = false;
     }
-    for k: 0..ra_nops(pos)-1 {
+    if ra_nops(pos) for k: 0..ra_nops(pos)-1 {
         o := ra_op(pos, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) && !ra_mo_is_undef(o) mark(*live, ra_mo_reg(o));
     }
@@ -780,7 +780,7 @@ ra_replace_frame_indices :: (pei: *Ra_Pei) {
             // eliminateFrameIndex may erase `i` (LEA -> MOV): remember the neighbourhood like LLVM's --I
             prev := ra_mi_prev(i);
             did_finish := true;
-            for k: 0..ra_nops(i)-1 {
+            if ra_nops(i) for k: 0..ra_nops(i)-1 {
                 if mfn.operands[ra_op(i, k)].kind != .FRAME_INDEX continue;
                 if ra_mi_is_debug_instr(i) ra_fatal("unsupported: frame index in a debug instruction");
                 ra_eliminate_frame_index(pei, i, sp_adj, k);

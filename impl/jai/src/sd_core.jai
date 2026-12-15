@@ -50,7 +50,9 @@ Sd_Mem_Operand :: struct {
     flags: u32;
     size: u64;                 // bytes (LocationSize)
     align: u64;                // base alignment in bytes
-    ordering: u8;              // AtomicOrdering
+    ordering: u8;              // AtomicOrdering (the success ordering of a cmpxchg)
+    failure_ordering: u8;      // cmpxchg failure ordering
+    sync_scope: u8 = 1;        // SyncScope::ID (SingleThread 0, System 1)
     aa_tbaa: Md_Id = NONE;
     ranges: Md_Id = NONE;
 }

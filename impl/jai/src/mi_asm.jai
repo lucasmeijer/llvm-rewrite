@@ -810,6 +810,9 @@ asm_emit_instruction :: (i: Mi) {
         case MI_TARGET_DBG_VALUE; #through; case MI_TARGET_DBG_VALUE_LIST; #through; case MI_TARGET_DBG_INSTR_REF; #through;
         case MI_TARGET_DBG_PHI; #through; case MI_TARGET_DBG_LABEL;
             return;
+        case X86.MEMBARRIER;
+            asm_line("#MEMBARRIER");   // emitRawComment
+            return;
         case MI_TARGET_IMPLICIT_DEF;
             // emitImplicitDef (verbose): "# implicit-def: $eax"
             asm_line(tprint("# implicit-def: %", mi_reg_to_string(mi_op(i, 0).reg)));

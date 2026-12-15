@@ -146,7 +146,7 @@ Ra_Tied_Group :: struct { reg: Mreg; pairs: [..] Ra_Tied_Pair; }
 // map's iteration order, which only matters with several distinct tied sources (rare: x86 has at most two)
 ra_collect_tied_operands :: (mi: Mi, groups: *[..] Ra_Tied_Group) -> bool {
     any := false;
-    for src_idx: 0..ra_nops(mi)-1 {
+    if ra_nops(mi) for src_idx: 0..ra_nops(mi)-1 {
         dst_idx: u32;
         if !ra_mi_is_reg_tied_to_def_operand(mi, src_idx, *dst_idx) continue;
         any = true;
@@ -196,7 +196,7 @@ ra_process_tied_pairs :: (mi: Mi, pairs: [] Ra_Tied_Pair) {
         ra_mo_set_subreg(mo, 0);
     }
     if all_uses_copied {
-        for k: 0..ra_nops(mi)-1 {
+        if ra_nops(mi) for k: 0..ra_nops(mi)-1 {
             mo := ra_op(mi, k);
             if !ra_mo_is_reg(mo) || ra_mo_is_def(mo) continue;
             if ra_mo_reg(mo) == reg_b && ra_mo_subreg(mo) == sub_b && !is_early_clobber {
