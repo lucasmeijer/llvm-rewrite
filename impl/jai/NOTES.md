@@ -4167,9 +4167,11 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   built on `sd_lower_call_to` (the DAG-only body of LowerCallTo; sd_target_lower_call_to wraps it for the
   builder). i128 [su]div/[su]rem use it (__divti3 & co.); expandDIVREMByConstant (udiv/urem i128 by a constant
   without a call) is not ported — same values, different code.
-- Scheduler (isel_sched.jai): BacktrackBottomUp / UnscheduleNodeBottomUp / CopyAndMoveSuccessors are ported, so
+- Scheduler (isel_sched.jai): BURRSort (Sethi-Ullman numbers, heights/depths with LLVM's dirty tracking,
+  closestSucc, calcMaxScratches, BUCompareLatency, VRegCycle) replaces the old queue-id tie-break.
+  BacktrackBottomUp / UnscheduleNodeBottomUp / CopyAndMoveSuccessors are ported, so
   several SETCCs reading one CSE'd CMP with EFLAGS-clobbering nodes in between schedule like LLVM (clone of the
-  CMP). Heights are "the cycle the node was scheduled at"; they only choose the backtrack target. Cross-class
+  CMP). Cross-class
   copies (EFLAGS -> GR64, InsertCopiesAndMoveSuccs) and TryUnfoldSU still fail loudly.
 - Switch lowering (sd_builder.jai): sortAndRangeify with BranchProbability(1, NumCases+1) per case (no BPI in
   the builder, at any level), findJumpTables (whole range; at -O1+ the DP partitioning), findBitTestClusters /
@@ -4192,9 +4194,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   udiv/urem by pow2), visitMULHS/MULHU/[SU]MUL_LOHI widening, (sext/zext (load)) -> extload, and visitAND with a
   small computeKnownBits (`xl_known_zero`). The AND fold is what turns brcond(and(setcc,1)) into brcond(setcc),
   so LowerBRCOND emits CMP+JCC like llc. Not run after LegalizeDAG (LLVM re-legalizes combined nodes there).
-  Remaining big MIR differences at -O0: the scheduler's BURRSort tie-breaks (Sethi-Ullman numbers, heights:
-  call sequences are ordered differently), visitADD/OR disjoint -> LEA, srl/trunc narrowing, X86
-  PerformDAGCombine.
+  Remaining big MIR differences at -O0: call-sequence operand order (the BURRSort port didn't change it:
+  probably an IROrder difference on the call's operand nodes; an assertions llc with -debug-only=pre-RA-sched
+  would show it), visitADD/OR disjoint -> LEA, srl/trunc narrowing, X86 PerformDAGCombine (BT for bit tests, LEA
+  for mul by 3/5/9/15).
 - Pattern-predicate context (mi_llc.jai): code_model = Small, static relocation, size attributes. It was Tiny
   before, so NearData patterns (MOV64mi32 of a global address) never matched.
 - Scratch scripts used (not in the repo): e2e run (llc vs our llc, link with /opt/llvm-23.1.5/bin/clang — the
