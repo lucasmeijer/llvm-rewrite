@@ -1761,8 +1761,15 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
     cc := glob(f).cc;
     is_var_arg := (ir.types[glob(f).value_type].flags & TYF_VARARG) != 0;
     if fn_has_fn_attr(f, .Naked) return;
-    if !b.fli.can_lower_return fatal("unsupported: sret-demoted return values (CanLowerReturn false)");
     ins: [..] Isd_Input_Arg; ins.allocator = temp;
+    if !b.fli.can_lower_return {
+        // put in an sret pointer parameter before all the other parameters
+        in: Isd_Input_Arg;
+        in.flags.bits |= ARGF_SRET;
+        in.vt = .i64; in.arg_vt = .i64; in.orig_ty = fn_ret_type(f); in.used = true;
+        in.orig_arg_index = 0xFFFF_FFFF;   // NoArgIndex
+        array_add(*ins, in);
+    }
     nargs := cast(s64) glob(f).nargs;
     // Look for stores of arguments to static allocas: ask the target for the memory location of those arguments
     candidates := sd_find_argument_copy_elision_candidates(b.fli);
@@ -1799,6 +1806,15 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
     dag.root = new_root;
     chains: [..] SDValue; chains.allocator = temp;
     i := 0;
+    if !b.fli.can_lower_return {
+        // a vreg for the sret pointer, with a copy from the hidden sret argument into it
+        arg_value := in_vals[0];
+        sret_reg := fli_create_vreg(b.fli, .i64);
+        b.fli.demote_register = sret_reg;
+        new_root = sd_get_copy_to_reg(dag, new_root, sret_reg, arg_value);
+        dag.root = new_root;
+        i += 1;   // past the hidden sret argument
+    }
     for a: 0..nargs - 1 {
         arg := fn_arg(f, cast(u32) a);
         attrs := attr_list_param(glob(f).attrs, cast(u32) a);
@@ -1939,8 +1955,29 @@ sdb_visit_ret :: (b: *Sd_Builder, i: Value_Id) {
     cc := glob(f).cc;
     outs: [..] Isd_Output_Arg; outs.allocator = temp;
     out_vals: [..] SDValue; out_vals.allocator = temp;
-    if !b.fli.can_lower_return fatal("unsupported: sret-demoted return values (CanLowerReturn false)");
-    if nops(i) > 0 {
+    if !b.fli.can_lower_return {
+        // store the return value through the hidden sret pointer; Outs stay empty so LowerReturn returns the
+        // pointer in RAX (X86 SRetReturnReg)
+        ptr_vt := MVT.i64;
+        ret_ptr := sd_get_copy_from_reg(dag, dag.entry, b.fli.demote_register, ptr_vt);
+        rv := sdb_get_value(b, op(i, 0));
+        sdb_cur_loc(b);
+        rt := vtype(op(i, 0));
+        vts: [..] MVT; vts.allocator = temp;
+        offs: [..] u64; offs.allocator = temp;
+        sd_compute_value_vts_offsets(rt, 0, *vts, *offs);
+        base_align := dl_alignment(rt, false);   // getPrefTypeAlign
+        chains: [..] SDValue; chains.allocator = temp;
+        for vt, k: vts {
+            p := ret_ptr;
+            if offs[k] p = sd_get_node(dag, ISD.ADD, ptr_vt, ret_ptr, sd_get_constant(dag, offs[k], ptr_vt));
+            m: Sd_Mem_Operand;   // MachinePointerInfo::getUnknownStack
+            m.flags = SD_MMO_STORE; m.size = (mvt_size_in_bits(vt) + 7) / 8;
+            m.align = base_align; while m.align > 1 && offs[k] % m.align != 0 m.align /= 2;   // commonAlignment
+            array_add(*chains, sd_get_store(dag, chain, SDValue.{rv.node, rv.res + cast(u32) k}, p, sd_new_mmo(dag, m)));
+        }
+        chain = sd_get_token_factor(dag, chains);
+    } else if nops(i) > 0 {
         rt := vtype(op(i, 0));
         vts: [..] MVT; vts.allocator = temp;
         sd_compute_value_vts(rt, *vts);
@@ -2137,14 +2174,38 @@ sd_target_lower_call_to :: (b: *Sd_Builder, cli: *Call_Lowering_Info, args: [] S
     return res, chain;
 }
 // (the DAG-only body, also used by makeLibCall in the legalizers)
-sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args: [] Sd_Arg_List_Entry, nfixed: s64, ret_sext: bool, ret_zext: bool, ret_inreg: bool, ret_used: bool) -> (SDValue, SDValue) {
+sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args_in: [] Sd_Arg_List_Entry, nfixed_in: s64, ret_sext: bool, ret_zext: bool, ret_inreg: bool, ret_used: bool) -> (SDValue, SDValue) {
     ret_vts: [..] MVT; ret_vts.allocator = temp;
     sd_compute_value_vts(cli.ret_ty, *ret_vts);
     outs_ret: [..] Isd_Output_Arg; outs_ret.allocator = temp;
     sd_get_return_info(dag, cli.cc, cli.ret_ty, ret_sext, ret_zext, ret_inreg, false, *outs_ret);
-    if !xl_can_lower_return(dag, cli.cc, cli.is_var_arg, outs_ret) fatal("unsupported: sret-demoted call results (CanLowerReturn false)");
+    can_lower_return := xl_can_lower_return(dag, cli.cc, cli.is_var_arg, outs_ret);
+    demote_fi: s32;
+    demote_slot: SDValue;
+    ret_offs: [..] u64; ret_offs.allocator = temp;
+    args := args_in;
+    nfixed := nfixed_in;
     cli.ins.count = 0;
-    for vt: ret_vts {
+    if !can_lower_return {
+        // sret demotion: a stack slot for the result, passed as a hidden first sret argument
+        ret_vts.count = 0;
+        sd_compute_value_vts_offsets(cli.ret_ty, 0, *ret_vts, *ret_offs);
+        ty_size := dl_type_alloc_size(cli.ret_ty);
+        al := dl_alignment(cli.ret_ty, false);   // getPrefTypeAlign
+        #if SD_USE_MIR demote_fi = mfi_create_stack_object(cast(s64) ty_size, sd_log2(al), false);
+        demote_slot = sd_get_frame_index(dag, demote_fi, .i64);
+        e: Sd_Arg_List_Entry;
+        e.node = demote_slot; e.ty = ir.t_ptr; e.is_sret = true; e.alignment = al; e.indirect_type = cli.ret_ty;
+        new_args: [..] Sd_Arg_List_Entry; new_args.allocator = temp;
+        array_add(*new_args, e);
+        for args_in array_add(*new_args, it);
+        args = new_args;
+        nfixed += 1;
+        cli.ret_ty = ir.t_void;
+        // sret demotion isn't compatible with tail calls: the sret argument points into the caller's frame
+        cli.is_tail_call = false;
+    }
+    if can_lower_return for vt: ret_vts {
         rvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);
         n := xl_get_num_registers_for_calling_conv(dag, cli.cc, vt);
         for 1..n {
@@ -2217,6 +2278,25 @@ sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args: [] Sd_Arg_Li
     cli.chain = xl_lower_call(dag, cli, *in_vals);
     if cli.is_tail_call { dag.root = cli.chain; return SD_NULL, SD_NULL; }
     assert(in_vals.count == cli.ins.count, "LowerCall didn't emit the correct number of values!");
+    if !can_lower_return {
+        // the result is loaded from the hidden sret slot
+        loads: [..] SDValue; loads.allocator = temp;
+        lchains: [..] SDValue; lchains.allocator = temp;
+        hidden_align: u64 = 1;
+        #if SD_USE_MIR hidden_align = (cast(u64) 1) << mfi_object(demote_fi).align_log2;
+        for vt, k: ret_vts {
+            p := demote_slot;
+            if ret_offs[k] p = sd_get_node(dag, ISD.ADD, .i64, demote_slot, sd_get_constant(dag, ret_offs[k], .i64));
+            m: Sd_Mem_Operand;   // MachinePointerInfo::getFixedStack(MF, DemoteStackIdx, Offsets[i]), base align
+            m.fi = demote_fi; m.offset = cast(s64) ret_offs[k]; m.flags = SD_MMO_LOAD; m.size = (mvt_size_in_bits(vt) + 7) / 8; m.align = hidden_align;
+            l := sd_get_load(dag, vt, cli.chain, p, sd_new_mmo(dag, m));
+            array_add(*loads, l);
+            array_add(*lchains, SDValue.{l.node, 1});
+        }
+        cli.chain = sd_get_token_factor(dag, lchains);
+        if loads.count == 0 return SD_NULL, cli.chain;
+        return sd_get_node_vts(dag, ISD.MERGE_VALUES, sd_get_vt_list_arr(dag, ret_vts), loads), cli.chain;
+    }
     assert_op: u32 = 0;
     if ret_sext assert_op = ISD.AssertSext; else if ret_zext assert_op = ISD.AssertZext;
     ret_values: [..] SDValue; ret_values.allocator = temp;

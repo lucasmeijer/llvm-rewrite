@@ -109,6 +109,18 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
     }
     // runOnMachineFunction: copy the live-in argument registers into their vregs at the top of the entry block.
     mri_emit_live_in_copies(mfn.first_block);
+    // runOnMachineFunction: determine if there are any calls in this machine function (a tail call is a return
+    // too and doesn't count). Inline asm is not lowered, so the stack-aligning-inline-asm / hasInlineAsm part is moot.
+    cb := mfn.first_block;
+    while cb != MI_NONE {
+        i := mbb(cb).first;
+        while i != MI_NONE {
+            opc := mi(i).opcode;
+            if mcid_is_call(opc) && !mcid_has(opc, MCID.Return) mfn.frame.has_calls = true;
+            i = mi(i).next;
+        }
+        cb = mbb(cb).next;
+    }
 }
 
 // MachineRegisterInfo::EmitLiveInCopies (MachineRegisterInfo.cpp)

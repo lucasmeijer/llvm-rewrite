@@ -17,6 +17,7 @@ Sd_Fli :: struct {
     mbb_blocks: [..] Value_Id;               // MBB number -> IR block
     preferred_extend: Table(Value_Id, u32);  // PreferredExtendType (only at -O1+)
     can_lower_return := true;
+    demote_register: u32;                    // DemoteRegister: the hidden sret pointer when !can_lower_return
     // PHINodesToUpdate: (PHI, register index within the PHI's registers) gets `reg` as the input from the current MBB
     // (mi = the PHI MachineInstr when the MachineFunction layer is in use, NONE with the stubs)
     phi_nodes_to_update: [..] struct { phi: Value_Id; part: u32; reg: u32; mi: u32 = NONE; };
@@ -232,6 +233,16 @@ FLI_IID_VASTART :: #run iid_by_name("llvm.va_start");
 
 fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
     sd_cur_xl = xl;
+    #if SD_USE_XL {
+        // CanLowerReturn = TLI->CanLowerReturn(CC, MF, isVarArg, GetReturnInfo(...)): false means the return value
+        // goes through a hidden sret pointer (sret demotion)
+        ret_attrs := attr_list_ret(glob(f).attrs);
+        outs: [..] Isd_Output_Arg; outs.allocator = temp;
+        dummy: Sel_Dag; dummy.xl = xl;
+        sd_get_return_info(*dummy, glob(f).cc, fn_ret_type(f), attr_set_has(ret_attrs, .SExt), attr_set_has(ret_attrs, .ZExt),
+                           attr_set_has(ret_attrs, .InReg), attr_set_has(ret_attrs, .NoExt), *outs);
+        fli.can_lower_return = xl_can_lower_return(*dummy, glob(f).cc, (ir.types[glob(f).value_type].flags & TYF_VARARG) != 0, outs);
+    }
     fli.fn = f;
     fli.xl = xl;
     for b: fn_blocks(f) {
