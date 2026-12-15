@@ -731,10 +731,12 @@ isel_emit_schedule :: (s: *Isel_Sched, mbb: Mbb, insert_pos: Mi) -> Mi {
         glued.count = 0;
         g := isel_glued_node(dag, n);
         while g != ISEL_NO_NODE { array_add(*glued, g); g = isel_glued_node(dag, g); }
+        is_clone := s.sunits[su].orig != su;
+        is_cloned := s.sunits[su].is_cloned;
         while glued.count {
-            isel_emit_node(*e, pop(*glued), false, false);
+            isel_emit_node(*e, pop(*glued), is_clone, is_cloned);
         }
-        isel_emit_node(*e, n, false, false);
+        isel_emit_node(*e, n, is_clone, is_cloned);
     }
     return e.insert_pos;
 }
