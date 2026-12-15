@@ -253,7 +253,22 @@ xl_lower_mem_argument :: (dag: *Sel_Dag, chain: SDValue, cc: u32, ins: [] Isd_In
             addr := sd_get_frame_index(dag, fi, ptr_vt);
             return sd_get_load(dag, val_vt, chain, addr, xl_mmo_fixed_stack(dag, fi, 0, val_vt));
         }
-        xl_fatal("unsupported: copy elision of a split stack argument");
+        // Not the first piece of an argument in memory: load from the fixed object the first piece created
+        part_begin := va.offset;
+        part_end := part_begin + mvt_size_in_bits(val_vt) / 8;
+        #if SD_USE_MIR {
+            fi := cast(s32) mfi_object_index_begin();
+            while mfi_is_fixed(fi) {
+                ob := mfi_object(fi);
+                if ob.sp_offset <= part_begin && part_end <= ob.sp_offset + ob.size break;
+                fi += 1;
+            }
+            if mfi_is_fixed(fi) {
+                off := cast(s64) ins[i].part_offset;
+                addr := sd_get_node(dag, ISD.ADD, ptr_vt, sd_get_frame_index(dag, fi, ptr_vt), sd_get_int_ptr_constant(dag, cast(u64) off));
+                return sd_get_load(dag, val_vt, chain, addr, xl_mmo_fixed_stack(dag, fi, off, val_vt));
+            }
+        }
     }
     fi := xl_mfi_create_fixed_object(mvt_size_in_bits(val_vt) / 8, va.offset, is_immutable);
     // MFI.setObjectZExt/SExt: only read by optimizations; not modelled.

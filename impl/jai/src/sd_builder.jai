@@ -1762,6 +1762,8 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
     if !b.fli.can_lower_return fatal("unsupported: sret-demoted return values (CanLowerReturn false)");
     ins: [..] Isd_Input_Arg; ins.allocator = temp;
     nargs := cast(s64) glob(f).nargs;
+    // Look for stores of arguments to static allocas: ask the target for the memory location of those arguments
+    candidates := sd_find_argument_copy_elision_candidates(b.fli);
     for a: 0..nargs - 1 {
         arg := fn_arg(f, cast(u32) a);
         attrs := attr_list_param(glob(f).attrs, cast(u32) a);
@@ -1770,6 +1772,7 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
         used := has_uses(arg);
         for vt: vts {
             flags := sd_arg_flags_for(vtype(arg), attrs);
+            if table_contains(*candidates, arg) flags.bits |= ARGF_COPY_ELISION_CANDIDATE;
             rvt := xl_get_register_type_for_calling_conv(dag, cc, vt);
             nregs := xl_get_num_registers_for_calling_conv(dag, cc, vt);
             for i: 0..cast(s64) nregs - 1 {
@@ -1792,6 +1795,7 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
     new_root := xl_lower_formal_arguments(dag, dag.root, cc, is_var_arg, ins, *in_vals);
     assert(in_vals.count == ins.count, "LowerFormalArguments didn't emit the correct number of values!");
     dag.root = new_root;
+    chains: [..] SDValue; chains.allocator = temp;
     i := 0;
     for a: 0..nargs - 1 {
         arg := fn_arg(f, cast(u32) a);
@@ -1800,6 +1804,13 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
         sd_compute_value_vts(vtype(arg), *vts);
         if vts.count == 0 continue;
         has := has_uses(arg);
+        // Elide the copying store if the target loaded this argument from a suitable fixed stack object.
+        if isd_arg_flags_is_copy_elision_candidate(ins[i].flags) {
+            nparts_all := 0;
+            for vt: vts nparts_all += cast(s64) xl_get_num_registers_for_calling_conv(dag, cc, vt);
+            vals: [] SDValue; vals.data = in_vals.data + i; vals.count = nparts_all;
+            sd_try_to_elide_argument_copy(b, *chains, *candidates, arg, vals, *has);
+        }
         arg_values: [..] SDValue; arg_values.allocator = temp;
         for vt: vts {
             pvt := xl_get_register_type_for_calling_conv(dag, cc, vt);
@@ -1826,7 +1837,96 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
             sdb_copy_to_export_regs_if_needed(b, arg);
         }
     }
+    if chains.count {
+        array_add(*chains, new_root);
+        dag.root = sd_get_token_factor(dag, chains);
+    }
     // Finally, if the target has anything special to do, allow it to do so (EmitFunctionEntryCode: nothing on X86)
+}
+
+// findArgumentCopyElisionCandidates: arguments whose only job in the entry block is to be stored (whole) into a
+// static alloca that nothing else touched before. Argument -> (alloca, store).
+Sd_Arg_Copy :: struct { alloca: Value_Id; store: Value_Id; }
+sd_find_argument_copy_elision_candidates :: (fli: *Sd_Fli) -> Table(Value_Id, Sd_Arg_Copy) {
+    candidates: Table(Value_Id, Sd_Arg_Copy);
+    candidates.allocator = temp;
+    SA_UNKNOWN :: 0; SA_CLOBBERED :: 1; SA_ELIDABLE :: 2;
+    infos: Table(Value_Id, u8);
+    infos.allocator = temp;
+    f := fli.fn;
+    nargs := cast(s64) glob(f).nargs;
+    // GetInfoIfStaticAlloca: the (inserted) state of a static alloca of the map, null for anything else
+    info_of :: (fli: *Sd_Fli, infos: *Table(Value_Id, u8), v_in: Value_Id) -> *u8 {
+        if v_in == NONE return null;
+        v := strip_pointer_casts(v_in);
+        if !is_inst(v) || inst_op(v) != .ALLOCA || !is_static_alloca(v) || !table_contains(*fli.static_alloca_map, v) return null;
+        p := table_find_pointer(infos, v);
+        if p return p;
+        table_set(infos, v, SA_UNKNOWN);
+        return table_find_pointer(infos, v);
+    }
+    for I: block_insts(fn_entry(f)) {
+        if inst_op(I) != .STORE {
+            if is_cast_op(inst_op(I)) continue;
+            if is_debug_or_pseudo_inst(I) continue;
+            for k: 0..cast(s64) nops(I) - 1 {
+                info := info_of(fli, *infos, op(I, cast(u32) k));
+                if info info.* = SA_CLOBBERED;
+            }
+            continue;
+        }
+        val := op(I, 0);
+        { info := info_of(fli, *infos, val); if info info.* = SA_CLOBBERED; }
+        dst := strip_pointer_casts(op(I, 1));
+        info := info_of(fli, *infos, dst);
+        if !info continue;
+        if info.* != SA_UNKNOWN continue;
+        v := strip_pointer_casts(val);
+        is_arg := vkind(v) == .ARGUMENT;
+        ok_size, alloca_size := alloca_allocation_size(dst);
+        if !is_arg || arg_has_attr(v, .ByVal) || arg_has_attr(v, .InAlloca) || arg_has_attr(v, .Preallocated) ||
+           dl_type_alloc_size(vtype(v)) == 0 || !ok_size || dl_type_store_size(vtype(v)) != alloca_size ||
+           dl_type_size_bits(vtype(v)) != dl_type_store_size(vtype(v)) * 8 || table_contains(*candidates, v) {
+            info.* = SA_CLOBBERED;
+            continue;
+        }
+        info.* = SA_ELIDABLE;
+        table_set(*candidates, v, .{dst, I});
+        if candidates.count == nargs break;
+    }
+    return candidates;
+}
+
+// tryToElideArgumentCopy: the argument was loaded from a fixed stack object of the alloca's size and at least its
+// alignment: use that object as the alloca (the store disappears).
+sd_try_to_elide_argument_copy :: (b: *Sd_Builder, chains: *[..] SDValue, candidates: *Table(Value_Id, Sd_Arg_Copy), arg: Value_Id, arg_vals: [] SDValue, arg_has_uses: *bool) {
+  #if SD_USE_MIR {
+    dag := *b.dag;
+    ld := arg_vals[0];
+    if sd_vopc(dag, ld) != ISD.LOAD return;
+    base := sd_op(dag, ld.node, 1);
+    if sd_vopc(dag, base) != ISD.FrameIndex return;
+    found, c := table_find(candidates, arg);
+    assert(found);
+    fixed_index := sd_frame_index(dag, base.node);
+    old_index := table_find_pointer(*b.fli.static_alloca_map, c.alloca);
+    if mfi_object(fixed_index).size != mfi_object(old_index.*).size return;
+    required_align_log2 := sd_log2(inst(c.alloca).align);
+    if mfi_object(fixed_index).align_log2 < required_align_log2 return;
+    mfi_remove_stack_object(old_index.*);
+    mfi_object(fixed_index).is_immutable = false;
+    mfi_object(fixed_index).is_aliased = true;
+    old_index.* = fixed_index;
+    for arg_vals array_add(chains, SDValue.{it.node, 1});
+    table_set(*b.fli.elided_arg_copy, c.store, true);
+    // Check for uses of the argument again so that the value isn't exported if the store was its only user.
+    u := ir.v_first_use[arg];
+    while u != NONE {
+        if ir.u_user[u] != c.store { arg_has_uses.* = true; return; }
+        u = ir.u_next[u];
+    }
+    arg_has_uses.* = false;
+  }
 }
 
 // visitRet through TargetLowering::LowerReturn
@@ -2180,6 +2280,7 @@ sdb_build_block_dag :: (b: *Sd_Builder, bb: Value_Id) {
     if bb == fn_entry(b.fli.fn) sdb_lower_arguments(b);
     for i: block_insts(bb) {
         if inst_op(i) == .PHI continue;
+        if table_contains(*b.fli.elided_arg_copy, i) continue;   // SelectBasicBlock skips ElidedArgCopyInstrs
         sdb_visit(b, i);
     }
     b.dag.root = sdb_get_control_root(b);

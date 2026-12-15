@@ -21,6 +21,7 @@ Sd_Fli :: struct {
     // (mi = the PHI MachineInstr when the MachineFunction layer is in use, NONE with the stubs)
     phi_nodes_to_update: [..] struct { phi: Value_Id; part: u32; reg: u32; mi: u32 = NONE; };
     mbb: u32;                                // the current MBB
+    elided_arg_copy: Table(Value_Id, bool);  // ElidedArgCopyInstrs: argument stores replaced by copy elision
 
     // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
     vreg_vts: [..] MVT;
