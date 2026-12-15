@@ -26,6 +26,14 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         }
         // FinishBasicBlock: the jump tables (their headers were emitted with the switch block at -O0).
         for k: 0..b.jt_cases.count - 1 {
+            if !b.jt_cases[k].emitted {
+                // Lower header first, if it wasn't already lowered
+                sdb_build_jump_table_header_dag(*b, k);
+                xl_legalize_and_combine(*b.dag, xl);
+                hst: Isel_State;
+                isel_init_function(*hst, *b.dag, ctx, opt_level);
+                isel_select_schedule_emit(*hst, cast(Mbb) b.jt_cases[k].header_bb, MI_NONE);
+            }
             sdb_build_jump_table_dag(*b, k);
             jt := *b.jt_cases[k];
             jmbb := cast(Mbb) jt.mbb;

@@ -832,7 +832,7 @@ sdb_export_from_current_block :: (b: *Sd_Builder, v: Value_Id) {
 }
 
 // SwitchCG::CaseCluster: CC_Range or CC_JumpTable (no bit tests at -O0)
-Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; is_jt: bool; jt_index: s64; }
+Sd_Case_Cluster :: struct { low: Value_Id; high: Value_Id; mbb: u32; is_jt: bool; jt_index: s64; prob: u32; }
 
 // SwitchCG::JumpTableHeader + SwitchCG::JumpTable
 Sd_Jt_Case :: struct {
@@ -848,55 +848,119 @@ Sd_Jt_Case :: struct {
     order: u32;                // JT.SL
 }
 
-// SwitchLowering::findJumpTables at -O0: only the "whole range is one table" case (the partitioning below it is
-// not run at -O0). Returns true when clusters became one CC_JumpTable cluster.
-sdb_find_jump_tables :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, si: Value_Id, default_mbb: u32) -> bool {
+// SwitchLowering::findJumpTables: the whole range as one table if suitable; at -O1+ also the Kannan &
+// Proebsting partitioning into dense ranges (MinPartitions / LastElement / PartitionsScore).
+sdb_find_jump_tables :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, si: Value_Id, default_mbb: u32) {
     f := b.fli.fn;
     // areJTsAllowed: "no-jump-tables", BR_JT or BRIND legal/custom (BRIND is legal on x86)
-    if fn_str_attr_bool(f, "no-jump-tables") return false;
+    if fn_str_attr_bool(f, "no-jump-tables") return;
     MIN_JUMP_TABLE_ENTRIES :: 4;   // -min-jump-table-entries
+    SMALL_NUMBER_OF_ENTRIES :: MIN_JUMP_TABLE_ENTRIES / 2;
     n := clusters.count;
-    if n < 2 || n < MIN_JUMP_TABLE_ENTRIES return false;
-    bits := type_bits(vtype(clusters.*[0].low));
-    if bits > 64 return false;   // wider switches keep the comparison chain (APInt values not ported)
-    limited :: (x: u64, lim: u64) -> u64 { return ifx x > lim then lim else x; }
-    num_cases: u64 = 0;
-    for clusters.* num_cases += sd_trunc_to_bits(const_int_zext(it.high) - const_int_zext(it.low), cast(u32) bits) + 1;
-    // getJumpTableRange
-    range := limited(sd_trunc_to_bits(const_int_zext(clusters.*[n - 1].high) - const_int_zext(clusters.*[0].low), cast(u32) bits), (0xFFFF_FFFF_FFFF_FFFF - 1) / 100) + 1;
-    // isSuitableForJumpTable (shouldOptimizeForSize: the function's optsize/minsize; no PSI/BFI at -O0)
+    if n < 2 || n < MIN_JUMP_TABLE_ENTRIES return;
+    bits := cast(u32) type_bits(vtype(clusters.*[0].low));
+    if bits > 64 return;   // wider switches keep the comparison chain (APInt values not ported)
+    total_cases: [..] u64; total_cases.allocator = temp;
+    for clusters.* {
+        t := sd_trunc_to_bits(const_int_zext(it.high) - const_int_zext(it.low), bits) + 1;
+        if it_index != 0 t += total_cases[it_index - 1];
+        array_add(*total_cases, t);
+    }
+    range_of :: (cl: [] Sd_Case_Cluster, first: s64, last: s64, bits: u32) -> u64 {
+        r := sd_trunc_to_bits(const_int_zext(cl[last].high) - const_int_zext(cl[first].low), bits);
+        lim: u64 = 184_467_440_737_095_516;   // (UINT64_MAX - 1) / 100 (a literal: the expression folds as signed)
+        if r > lim r = lim;
+        return r + 1;
+    }
+    num_cases_of :: (tc: [] u64, first: s64, last: s64) -> u64 { if first == 0 return tc[last]; return tc[last] - tc[first - 1]; }
+    // isSuitableForJumpTable (shouldOptimizeForSize: the function's optsize/minsize; no PSI/BFI)
     opt_for_size := fn_has_fn_attr(f, .OptimizeForSize) || fn_has_fn_attr(f, .MinSize);
-    min_density: u64 = ifx opt_for_size then cast(u64) 40 else 10;
-    if !((opt_for_size || range <= 0xFFFF_FFFF) && num_cases * 100 >= range * min_density) return false;
-    // buildJumpTable(Clusters, 0, N - 1)
+    suitable :: (num_cases: u64, range: u64, opt_for_size: bool) -> bool {
+        min_density: u64 = ifx opt_for_size then cast(u64) 40 else 10;
+        return (opt_for_size || range <= 0xFFFF_FFFF) && num_cases * 100 >= range * min_density;
+    }
+    // Cheap case: the whole range may be suitable for jump table.
+    if suitable(num_cases_of(total_cases, 0, n - 1), range_of(clusters.*, 0, n - 1, bits), opt_for_size) {
+        ok, jt := sdb_build_jump_table(b, clusters.*, 0, n - 1, si, default_mbb);
+        if ok { clusters.*[0] = jt; clusters.count = 1; return; }
+    }
+    // The algorithm below is not suitable for -O0.
+    if llc_opts.opt_level == 0 return;
+    min_partitions: [..] u32; min_partitions.allocator = temp; array_resize(*min_partitions, n);
+    last_element: [..] s64; last_element.allocator = temp; array_resize(*last_element, n);
+    score: [..] u32; score.allocator = temp; array_resize(*score, n);
+    NO_TABLE :: 0; TABLE :: 1; FEW_CASES :: 1; SINGLE_CASE :: 2;
+    min_partitions[n - 1] = 1; last_element[n - 1] = n - 1; score[n - 1] = SINGLE_CASE;
+    i := n - 2;
+    while i >= 0 {
+        min_partitions[i] = min_partitions[i + 1] + 1;
+        last_element[i] = i;
+        score[i] = score[i + 1] + SINGLE_CASE;
+        j := n - 1;
+        while j > i {
+            if suitable(num_cases_of(total_cases, i, j), range_of(clusters.*, i, j, bits), opt_for_size) {
+                np: u32 = 1;
+                sc: u32 = 0;
+                if j != n - 1 { np += min_partitions[j + 1]; sc = score[j + 1]; }
+                ne := j - i + 1;
+                if ne == 1 sc += SINGLE_CASE;
+                else if ne <= SMALL_NUMBER_OF_ENTRIES sc += FEW_CASES;
+                else if ne >= MIN_JUMP_TABLE_ENTRIES sc += TABLE;
+                if np < min_partitions[i] || (np == min_partitions[i] && sc > score[i]) {
+                    min_partitions[i] = np; last_element[i] = j; score[i] = sc;
+                }
+            }
+            j -= 1;
+        }
+        i -= 1;
+    }
+    // Iterate over the partitions, replacing some with jump tables in-place.
+    out: [..] Sd_Case_Cluster; out.allocator = temp;
+    first := 0;
+    while first < n {
+        last := last_element[first];
+        if last - first + 1 >= MIN_JUMP_TABLE_ENTRIES {
+            ok, jt := sdb_build_jump_table(b, clusters.*, first, last, si, default_mbb);
+            if ok { array_add(*out, jt); first = last + 1; continue; }
+        }
+        for k: first..last array_add(*out, clusters.*[k]);
+        first = last + 1;
+    }
+    clusters.count = 0;
+    for out array_add(clusters, it);
+}
+
+// SwitchLowering::buildJumpTable(Clusters, First, Last): false when the range is suitable for bit tests
+sdb_build_jump_table :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s64, last: s64, si: Value_Id, default_mbb: u32) -> (bool, Sd_Case_Cluster) {
+    bits := cast(u32) type_bits(vtype(clusters[first].low));
     table: [..] u32; table.allocator = temp;
     Dest :: struct { bb: Value_Id; cmps: u32; }
     dests: [..] Dest; dests.allocator = temp;
-    for cl, i: clusters.* {
+    prob: u32 = 0;
+    for i: first..last {
+        cl := clusters[i];
+        prob = bp_add(prob, cl.prob);
         num_cmp: u32 = ifx cl.low == cl.high then cast(u32) 1 else 2;
         bb := mbb(cl.mbb).ir_block;
         found := false;
         for * dests if it.bb == bb { it.cmps += num_cmp; found = true; break; }
         if !found array_add(*dests, .{bb, num_cmp});
-        if i != 0 {
-            gap := sd_trunc_to_bits(const_int_zext(cl.low) - const_int_zext(clusters.*[i - 1].high), cast(u32) bits) - 1;
+        if i != first {
+            gap := sd_trunc_to_bits(const_int_zext(cl.low) - const_int_zext(clusters[i - 1].high), bits) - 1;
             for 1..gap array_add(*table, default_mbb);
         }
-        size := sd_trunc_to_bits(const_int_zext(cl.high) - const_int_zext(cl.low), cast(u32) bits) + 1;
+        size := sd_trunc_to_bits(const_int_zext(cl.high) - const_int_zext(cl.low), bits) + 1;
         for 1..size array_add(*table, cl.mbb);
     }
-    // isSuitableForBitTests: such ranges are left to bit tests (not built at -O0: the comparison chain stays)
-    {
-        fits := sd_trunc_to_bits(const_int_zext(clusters.*[n - 1].high) - const_int_zext(clusters.*[0].low), cast(u32) bits) < 64;
-        if fits {
-            num_dests := dests.count;
-            num_cmps: u32 = 0; max_entry: u32 = 0;
-            for dests { num_cmps += it.cmps; if it.cmps > max_entry max_entry = it.cmps; }
-            MIN_BIT_TEST_CMPS :: 2;
-            if max_entry >= MIN_BIT_TEST_CMPS &&
-               ((num_dests == 1 && num_cmps >= 3) || (num_dests == 2 && num_cmps >= 5) || (num_dests == 3 && num_cmps >= 6))
-                return false;
-        }
+    // isSuitableForBitTests: such ranges are left to bit tests
+    if sd_trunc_to_bits(const_int_zext(clusters[last].high) - const_int_zext(clusters[first].low), bits) < 64 {
+        num_dests := dests.count;
+        num_cmps: u32 = 0; max_entry: u32 = 0;
+        for dests { num_cmps += it.cmps; if it.cmps > max_entry max_entry = it.cmps; }
+        MIN_BIT_TEST_CMPS :: 2;
+        if max_entry >= MIN_BIT_TEST_CMPS &&
+           ((num_dests == 1 && num_cmps >= 3) || (num_dests == 2 && num_cmps >= 5) || (num_dests == 3 && num_cmps >= 6))
+            return false, .{};
     }
     // The MBB that will load from and jump through the table (created here, inserted by lowerWorkItem).
     jump_mbb := fli_create_detached_mbb(b.fli, inst_block(si));
@@ -909,16 +973,15 @@ sdb_find_jump_tables :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, si: Va
     jt: Sd_Jt_Case;
     jt.jti = fli_create_jump_table(b.fli, table);
     jt.mbb = jump_mbb;
-    jt.first = const_int_zext(clusters.*[0].low);
-    jt.last = const_int_zext(clusters.*[n - 1].high);
+    jt.first = const_int_zext(clusters[first].low);
+    jt.last = const_int_zext(clusters[last].high);
     jt.svalue = op(si, 0);
     jt.order = b.sdnode_order;
     array_add(*b.jt_cases, jt);
     c: Sd_Case_Cluster;
-    c.low = clusters.*[0].low; c.high = clusters.*[n - 1].high; c.is_jt = true; c.jt_index = b.jt_cases.count - 1;
-    clusters.*[0] = c;
-    clusters.count = 1;
-    return true;
+    c.low = clusters[first].low; c.high = clusters[last].high; c.is_jt = true; c.jt_index = b.jt_cases.count - 1;
+    c.prob = prob;
+    return true, c;
 }
 
 // visitJumpTableHeader: index = zext/trunc(cond - First) into a vreg, range check to the default block
@@ -945,6 +1008,16 @@ sdb_visit_jump_table_header :: (b: *Sd_Builder, jt: *Sd_Jt_Case, switch_bb: u32)
     }
 }
 
+// FinishBasicBlock: the header of a jump table whose cluster was not the first one (its own block)
+sdb_build_jump_table_header_dag :: (b: *Sd_Builder, idx: s64) {
+    sdb_clear(b);
+    jt := *b.jt_cases[idx];
+    b.fli.mbb = jt.header_bb;
+    sdb_visit_jump_table_header(b, jt, jt.header_bb);
+    jt.emitted = true;
+    b.dag.root = sdb_get_root(b);
+}
+
 // visitJumpTable: BR_JT(CopyFromReg(index), JumpTable)
 sdb_visit_jump_table :: (b: *Sd_Builder, jt: *Sd_Jt_Case) {
     dag := *b.dag;
@@ -960,7 +1033,7 @@ sdb_visit_jump_table :: (b: *Sd_Builder, jt: *Sd_Jt_Case) {
 sdb_build_jump_table_dag :: (b: *Sd_Builder, idx: s64) {
     sdb_clear(b);
     jt := *b.jt_cases[idx];
-    if !jt.emitted fatal("unsupported: jump table header outside the switch block");
+    assert(jt.emitted, "the jump table header must be lowered first");
     b.fli.mbb = jt.mbb;
     sdb_visit_jump_table(b, jt);
     b.dag.root = sdb_get_root(b);
@@ -974,7 +1047,9 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
     clusters: [..] Sd_Case_Cluster; clusters.allocator = temp;
     for k: 2..cast(s64) nops(si) - 1 {
         u := ir.v_ops[si] + cast(u32) k;
-        array_add(*clusters, .{ low = ir.u_aux[u], high = ir.u_aux[u], mbb = fli_get_mbb(b.fli, op(si, cast(u32) k)) });
+        // BranchProbability(1, NumCases + 1) without BPI
+        array_add(*clusters, .{ low = ir.u_aux[u], high = ir.u_aux[u], mbb = fli_get_mbb(b.fli, op(si, cast(u32) k)),
+                                prob = bp_make(1, cast(u64) (nops(si) - 2) + 1) });
     }
     default_mbb := fli_get_mbb(b.fli, op(si, 1));
     // sortAndRangeify
@@ -991,6 +1066,7 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
         if dst != 0 && clusters[dst - 1].mbb == cc.mbb &&
            sd_trunc_to_bits(const_int_zext(cc.low) - const_int_zext(clusters[dst - 1].high), bits) == 1 {
             clusters[dst - 1].high = cc.low;
+            clusters[dst - 1].prob = bp_add(clusters[dst - 1].prob, cc.prob);
         } else {
             clusters[dst] = cc; dst += 1;
         }
@@ -1009,13 +1085,39 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
     cond := op(si, 0);
     sdb_cur_loc(b);
     sdb_find_jump_tables(b, *clusters, si, default_mbb);
-    // lowerWorkItem(W = {SwitchMBB, all clusters}, Cond, SwitchMBB, DefaultMBB)
-    if clusters.count == 2 {
-        small := clusters[0]; big := clusters[1];
+    // (findBitTestClusters: not ported, the clusters stay ranges; peelDominantCaseCluster needs BPI)
+    // DefaultProb = getEdgeProbability(SwitchMBB, DefaultMBB): 1 / succ_size without BPI
+    default_prob := bp_make(1, cast(u64) num_successors(si));
+    work: [..] Sd_Switch_Work; work.allocator = temp;
+    array_add(*work, .{ mbb = switch_mbb, first = 0, last = clusters.count - 1, default_prob = default_prob });
+    min_size := fn_has_fn_attr(b.fli.fn, .MinSize);
+    while work.count {
+        w := pop(*work);
+        num := w.last - w.first + 1;
+        if num > 3 && llc_opts.opt_level != 0 && !min_size {
+            // For optimized builds, lower large range as a balanced binary tree.
+            sdb_split_work_item(b, *work, *clusters, w, cond, switch_mbb);
+            continue;
+        }
+        sdb_lower_work_item(b, *clusters, w, cond, switch_mbb, default_mbb, si);
+    }
+}
+
+// SwitchWorkListItem
+Sd_Switch_Work :: struct { mbb: u32; first: s64; last: s64; ge: Value_Id = NONE; lt: Value_Id = NONE; default_prob: u32; }
+
+// lowerWorkItem
+sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_Switch_Work, cond: Value_Id, switch_mbb: u32, default_mbb: u32, si: Value_Id) {
+    dag := *b.dag;
+    next_mbb := fli_next_block(b.fli, w.mbb);   // BBI: the block after W.MBB
+    size := w.last - w.first + 1;
+    if size == 2 && w.mbb == switch_mbb {
+        // If any two of the cases has the same destination, and if one value is the same as the other, but has one
+        // bit unset that the other has set, use bit manipulation to do two compares at once.
+        small := clusters.*[w.first]; big := clusters.*[w.last];
         if !small.is_jt && !big.is_jt && small.low == small.high && big.low == big.high && small.mbb == big.mbb {
-            bits := type_bits(vtype(small.low));
             common := const_int_zext(big.low) ^ const_int_zext(small.low);
-            if common != 0 && (common & (common - 1)) == 0 {
+            if type_bits(vtype(small.low)) <= 64 && common != 0 && (common & (common - 1)) == 0 {
                 cond_lhs := sdb_get_value(b, cond);
                 sdb_cur_loc(b);
                 vt := sd_vt(dag, cond_lhs);
@@ -1031,23 +1133,48 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
             }
         }
     }
-    cur_mbb := switch_mbb;
-    insert_before := fli_next_block(b.fli, switch_mbb);   // BBI: the block after W.MBB
+    if llc_opts.opt_level != 0 {
+        // Order cases by probability so the most likely case will be checked first (Low breaks ties).
+        before :: (a: Sd_Case_Cluster, c: Sd_Case_Cluster) -> bool {
+            if a.prob != c.prob return a.prob > c.prob;
+            return const_int_sext(a.low) < const_int_sext(c.low);
+        }
+        for i: w.first + 1..w.last {
+            x := clusters.*[i]; j := i - 1;
+            while j >= w.first && before(x, clusters.*[j]) { clusters.*[j + 1] = clusters.*[j]; j -= 1; }
+            clusters.*[j + 1] = x;
+        }
+        // Rearrange the case blocks so that the last one falls through if possible without changing the order of
+        // probabilities.
+        i := w.last;
+        while i > w.first {
+            i -= 1;
+            if clusters.*[i].prob > clusters.*[w.last].prob break;
+            if !clusters.*[i].is_jt && clusters.*[i].mbb == next_mbb {
+                t := clusters.*[i]; clusters.*[i] = clusters.*[w.last]; clusters.*[w.last] = t;
+                break;
+            }
+        }
+    }
+    cur_mbb := w.mbb;
     default_bb := op(si, 1);
-    for cl, ci: clusters {
+    for ci: w.first..w.last {
+        cl := clusters.*[ci];
         fallthrough: u32;
         fallthrough_unreachable := false;
-        if ci == clusters.count - 1 {
+        if ci == w.last {
+            // For the last cluster, fall through to the default destination.
             fallthrough = default_mbb;
             fallthrough_unreachable = inst_op(block_first_non_phi(default_bb)) == .UNREACHABLE;
         } else {
-            fallthrough = fli_insert_new_mbb(b.fli, inst_block(si), insert_before);
+            fallthrough = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, cur_mbb), next_mbb);
+            // Put Cond in a virtual register to make it available from the new blocks.
             sdb_export_from_current_block(b, cond);
         }
         if cl.is_jt {
             jt := *b.jt_cases[cl.jt_index];
             // The jump block hasn't been inserted yet; insert it here.
-            fli_insert_mbb(b.fli, jt.mbb, insert_before);
+            fli_insert_mbb(b.fli, jt.mbb, next_mbb);
             if fallthrough_unreachable && !fn_has_str_attr(b.fli.fn, "branch-target-enforcement") jt.fallthrough_unreachable = true;
             if !jt.fallthrough_unreachable fli_add_successor(b.fli, cur_mbb, fallthrough);
             fli_add_successor(b.fli, cur_mbb, jt.mbb);
@@ -1068,6 +1195,74 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
         else array_add(*b.switch_cases, cb);
         cur_mbb = fallthrough;
     }
+}
+
+// splitWorkItem + SwitchLowering::computeSplitWorkItemInfo / caseClusterRank: a balanced binary tree node
+sdb_split_work_item :: (b: *Sd_Builder, work: *[..] Sd_Switch_Work, clusters: *[..] Sd_Case_Cluster, w: Sd_Switch_Work, cond: Value_Id, switch_mbb: u32) {
+    cl := clusters.*;
+    last_left := w.first;
+    first_right := w.last;
+    left_prob := bp_add(cl[last_left].prob, w.default_prob / 2);
+    right_prob := bp_add(cl[first_right].prob, w.default_prob / 2);
+    // Move LastLeft and FirstRight towards each other to balance the probability on both sides; on ties, alternate.
+    k := 0;
+    while last_left + 1 < first_right {
+        if left_prob < right_prob || (left_prob == right_prob && (k & 1) != 0) { last_left += 1; left_prob = bp_add(left_prob, cl[last_left].prob); }
+        else { first_right -= 1; right_prob = bp_add(right_prob, cl[first_right].prob); }
+        k += 1;
+    }
+    rank :: (cl: [] Sd_Case_Cluster, c: Sd_Case_Cluster, first: s64, last: s64) -> s64 {
+        r := 0;
+        for x: first..last {
+            if cl[x].prob != c.prob { if cl[x].prob > c.prob r += 1; }
+            else if const_int_sext(cl[x].low) < const_int_sext(c.low) r += 1;
+        }
+        return r;
+    }
+    while true {
+        num_left := last_left - w.first + 1;
+        num_right := w.last - first_right + 1;
+        if min(num_left, num_right) < 3 && max(num_left, num_right) > 3 {
+            if num_left < num_right {
+                c := cl[first_right];
+                if rank(cl, c, w.first, last_left) <= rank(cl, c, first_right, w.last) { last_left += 1; first_right += 1; continue; }
+            } else {
+                c := cl[last_left];
+                if rank(cl, c, first_right, w.last) <= rank(cl, c, w.first, last_left) { last_left -= 1; first_right -= 1; continue; }
+            }
+        }
+        break;
+    }
+    pivot := cl[first_right].low;
+    next := fli_next_block(b.fli, w.mbb);   // new blocks go right after W.MBB
+    bits := cast(u32) type_bits(vtype(pivot));
+    if bits > 64 fatal("unsupported: switch binary trees on integers wider than 64 bits");
+    // Branch to the LHS if Value < Pivot; a single cluster squeezed between the lower bound and Pivot - 1 is the
+    // destination itself.
+    left_mbb: u32;
+    fl := cl[w.first];
+    if last_left == w.first && !fl.is_jt && fl.low == w.ge && sd_trunc_to_bits(const_int_zext(fl.high) + 1, bits) == const_int_zext(pivot) {
+        left_mbb = fl.mbb;
+    } else {
+        left_mbb = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, w.mbb), next);
+        array_add(work, .{ mbb = left_mbb, first = w.first, last = last_left, ge = w.ge, lt = pivot, default_prob = w.default_prob / 2 });
+        sdb_export_from_current_block(b, cond);
+    }
+    // Similarly, branch to the RHS if Value >= Pivot.
+    right_mbb: u32;
+    fr := cl[first_right];
+    if first_right == w.last && !fr.is_jt && w.lt != NONE && sd_trunc_to_bits(const_int_zext(fr.high) + 1, bits) == const_int_zext(w.lt) {
+        right_mbb = fr.mbb;
+    } else {
+        right_mbb = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, w.mbb), next);
+        array_add(work, .{ mbb = right_mbb, first = first_right, last = w.last, ge = pivot, lt = w.lt, default_prob = w.default_prob / 2 });
+        sdb_export_from_current_block(b, cond);
+    }
+    cb: Sd_Case_Block;
+    cb.cc = ISD.SETLT; cb.lhs = cond; cb.rhs = pivot;
+    cb.true_bb = left_mbb; cb.false_bb = right_mbb; cb.this_bb = w.mbb; cb.order = b.sdnode_order;
+    if w.mbb == switch_mbb sdb_visit_switch_case(b, *cb, switch_mbb);
+    else array_add(*b.switch_cases, cb);
 }
 
 // visitRet. The outgoing values are lowered by TargetLowering::LowerReturn (jai_cg_lower); until that is wired
