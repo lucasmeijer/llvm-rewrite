@@ -782,12 +782,16 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
             // LowerFP_TO_INT: isLegalConversion (v4i32 signed from v4f32 with SSE2)
             src_vt := sd_vt(dag, sd_op(dag, op.node, 0));
             if opc == ISD.FP_TO_SINT && vt == .v4i32 && src_vt == .v4f32 return op, true;
-            xl_fatal(tprint("unsupported: vector % % -> %", isd_node_name(opc), mvt_name(src_vt), mvt_name(vt)));
+            // the other forms (expandFP_TO_UINT_SSE, v2i64) are not ported: per-element conversions (same values)
+            return xl_unroll_vector_op(dag, op.node), true;
         case ISD.SINT_TO_FP;
             // LowerSINT_TO_FP: v4i32 -> v4f32 is legal (CVTDQ2PS)
             src_vt := sd_vt(dag, sd_op(dag, op.node, 0));
             if vt == .v4f32 && src_vt == .v4i32 return op, true;
-            xl_fatal(tprint("unsupported: vector sint_to_fp % -> %", mvt_name(src_vt), mvt_name(vt)));
+            return xl_unroll_vector_op(dag, op.node), true;   // (CVTDQ2PD & co. not ported: per element, same values)
+        case ISD.UINT_TO_FP;
+            // lowerUINT_TO_FP_vXi32 / vXi64 are not ported: per-element conversions (same values)
+            return xl_unroll_vector_op(dag, op.node), true;
     }
     fr, fh := xl_lower_vector_operation_fp(dag, st, op);   // the vector FP cases (xl_lower_fp.jai)
     if fh return fr, true;

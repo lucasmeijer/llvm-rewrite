@@ -337,6 +337,7 @@ xl_expand_uint_to_fp_i64_f64 :: (dag: *Sel_Dag, src: SDValue) -> SDValue {
 // SelectionDAGLegalize::ExpandLegalINT_TO_FP, the unsigned i32/i64 -> f32 (and i64 -> f64) part (__floatundisf)
 xl_expand_legal_uint_to_fp :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     dst_vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(dst_vt) return xl_unroll_vector_op(dag, n);   // LegalizeVectorOps: UnrollVectorOp
     op0 := sd_op(dag, n, 0);
     src_vt := sd_vt(dag, op0);
     if !(((src_vt == .i32 || src_vt == .i64) && dst_vt == .f32) || (src_vt == .i64 && dst_vt == .f64))
@@ -561,6 +562,10 @@ xl_convert_fp_node_to_libcall :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> S
         case ISD.FRINT; base = "rint"; case ISD.FNEARBYINT; base = "nearbyint"; case ISD.FROUND; base = "round";
         case ISD.FROUNDEVEN; base = "roundeven"; case ISD.FMA; base = "fma"; case ISD.FSQRT; base = "sqrt";
         case ISD.FMINNUM; base = "fmin"; case ISD.FMAXNUM; base = "fmax"; case ISD.FCBRT; base = "cbrt";
+        case ISD.SINT_TO_FP; #through; case ISD.UINT_TO_FP; #through;
+        case ISD.FP_TO_SINT; #through; case ISD.FP_TO_UINT;
+            if mvt_is_vector(vt) return xl_unroll_vector_op(dag, n);   // no vector instruction: per element
+            return SD_NULL;
         case ISD.FP_EXTEND; #through;
         case ISD.FP_ROUND;
             // RTLIB::getFPEXT / getFPROUND: the half conversions
