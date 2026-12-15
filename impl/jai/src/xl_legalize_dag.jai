@@ -163,6 +163,9 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
     }
 }
 
+xl_is_pow2 :: (x: u32) -> bool { return x != 0 && (x & (x - 1)) == 0; }
+xl_pow2_floor :: (x: u32) -> u32 { r: u32 = 1; while r * 2 <= x r *= 2; return r; }
+
 // SelectionDAGLegalize::LegalizeLoadOps (unindexed loads)
 xl_legalize_load_ops :: (lz: *Xl_Dag_Legalizer, n: u32) {
     dag := lz.dag; st := lz.st;
@@ -183,7 +186,7 @@ xl_legalize_load_ops :: (lz: *Xl_Dag_Legalizer, n: u32) {
     src_width := mvt_size_in_bits(src_vt);
     if src_width != mvt_store_size(src_vt) * 8 && xl_load_ext_action_mvt(st, ext, vt, src_vt) == LA_PROMOTE {
         // Promote to a byte-sized load: zextload/sextload of i8, then assert the narrow type
-        nvt := mvt_get_integer_vt(mvt_store_size(src_vt) * 8);
+        nvt := evt_get_integer_vt(mvt_store_size(src_vt) * 8);
         new_ext := ifx ext == ISD.SEXTLOAD then cast(u32) ISD.SEXTLOAD else cast(u32) ISD.ZEXTLOAD;
         ld := sd_get_ext_load(dag, new_ext, vt, chain, ptr, nvt, dag.n_mmo[n]);
         res := ld;
@@ -191,6 +194,27 @@ xl_legalize_load_ops :: (lz: *Xl_Dag_Legalizer, n: u32) {
         else if ext == ISD.ZEXTLOAD || ext == ISD.NON_EXTLOAD res = xl_get_zero_extend_in_reg(dag, ld, src_vt);
         xl_ld_replace(lz, .{n, 0}, res);
         xl_ld_replace(lz, .{n, 1}, .{ld.node, 1});
+        return;
+    }
+    if !xl_is_pow2(src_width) {
+        // If not loading a power-of-2 number of bits, expand as two loads (little endian):
+        // EXTLOAD:i24 -> ZEXTLOAD:i16 | (shl EXTLOAD@+2:i8, 16)
+        round_width := xl_pow2_floor(src_width);
+        extra_width := src_width - round_width;
+        round_vt := evt_get_integer_vt(round_width);
+        extra_vt := evt_get_integer_vt(extra_width);
+        m := dag.mmos[dag.n_mmo[n]];
+        mlo := m; mlo.size = round_width / 8;
+        lo := sd_get_ext_load(dag, ISD.ZEXTLOAD, vt, chain, ptr, round_vt, sd_new_mmo(dag, mlo));
+        inc := round_width / 8;
+        ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, inc, sd_vt(dag, ptr)));
+        mhi := m; mhi.size = extra_width / 8; mhi.offset += inc;
+        hi := sd_get_ext_load(dag, ext, vt, chain, ptr_hi, extra_vt, sd_new_mmo(dag, mhi));
+        ch := sd_get_token_factor(dag, .[SDValue.{lo.node, 1}, SDValue.{hi.node, 1}]);
+        hi = sd_get_node(dag, ISD.SHL, vt, hi, sd_get_constant(dag, round_width, xl_shift_amount_ty(vt)));
+        res := sd_get_node(dag, ISD.OR, vt, lo, hi);
+        xl_ld_replace(lz, .{n, 0}, res);
+        xl_ld_replace(lz, .{n, 1}, ch);
         return;
     }
     a := xl_load_ext_action_mvt(st, ext, vt, src_vt);
@@ -236,10 +260,26 @@ xl_legalize_store_ops :: (lz: *Xl_Dag_Legalizer, n: u32) {
     st_width := mvt_size_in_bits(st_vt);
     if st_width != mvt_store_size(st_vt) * 8 {
         // Promote to a byte-sized store with upper bits zero
-        nvt := mvt_get_integer_vt(mvt_store_size(st_vt) * 8);
+        nvt := evt_get_integer_vt(mvt_store_size(st_vt) * 8);
         v := xl_get_zero_extend_in_reg(dag, val, st_vt);
         s := sd_get_trunc_store(dag, chain, v, ptr, nvt, dag.n_mmo[n]);
         xl_ld_replace(lz, .{n, 0}, s);
+        return;
+    }
+    if !xl_is_pow2(st_width) {
+        // If not storing a power-of-2 number of bits, expand as two stores (little endian):
+        // TRUNCSTORE:i24 X -> TRUNCSTORE:i16 X, TRUNCSTORE@+2:i8 (srl X, 16)
+        round_width := xl_pow2_floor(st_width);
+        extra_width := st_width - round_width;
+        m := dag.mmos[dag.n_mmo[n]];
+        mlo := m; mlo.size = round_width / 8;
+        lo := sd_get_trunc_store(dag, chain, val, ptr, evt_get_integer_vt(round_width), sd_new_mmo(dag, mlo));
+        inc := round_width / 8;
+        ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, inc, sd_vt(dag, ptr)));
+        hv := sd_get_node(dag, ISD.SRL, vt, val, sd_get_constant(dag, round_width, xl_shift_amount_ty(vt)));
+        mhi := m; mhi.size = extra_width / 8; mhi.offset += inc;
+        hi := sd_get_trunc_store(dag, chain, hv, ptr_hi, evt_get_integer_vt(extra_width), sd_new_mmo(dag, mhi));
+        xl_ld_replace(lz, .{n, 0}, sd_get_token_factor(dag, .[lo, hi]));
         return;
     }
     a := xl_trunc_store_action_mvt(st, vt, st_vt);

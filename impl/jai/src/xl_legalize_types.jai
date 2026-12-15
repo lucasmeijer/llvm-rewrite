@@ -61,7 +61,9 @@ xl_get_zero_extend_in_reg :: (dag: *Sel_Dag, v: SDValue, vt: MVT) -> SDValue {
     if op_vt == vt return v;
     bits := sd_scalar_bits(vt);   // (the element width for vectors)
     mask: u64 = ifx bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << bits) - 1;
-    return sd_get_node(dag, ISD.AND, op_vt, v, sd_get_constant(dag, mask, op_vt));
+    mask_hi: u64 = 0;   // the upper word of an i128 mask (e.g. zext-in-reg of i72 promoted to i128)
+    if bits > 64 mask_hi = ifx bits >= 128 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << (bits - 64)) - 1;
+    return sd_get_node(dag, ISD.AND, op_vt, v, sd_get_constant(dag, mask, op_vt, hi = mask_hi));
 }
 // TargetLowering::promoteTargetBoolean (x86 scalar booleans: ZeroOrOneBooleanContent -> ZERO_EXTEND)
 xl_promote_target_boolean :: (tl: *Xl_Type_Legalizer, b: SDValue, val_vt: MVT) -> SDValue {
@@ -163,7 +165,7 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             v := sd_const_zext(dag, n);
             ext := ISD.ZERO_EXTEND;
             if ext == ISD.SIGN_EXTEND v = cast,no_check(u64) sd_const_sext(dag, n);
-            res = sd_get_constant(dag, v, nvt, sd_opc(dag, n) == ISD.TargetConstant, sd_is_opaque(dag, n));
+            res = sd_get_constant(dag, v, nvt, sd_opc(dag, n) == ISD.TargetConstant, sd_is_opaque(dag, n), hi = dag.n_aux2[n]);
         case ISD.UNDEF; res = sd_get_undef(dag, nvt);
         case ISD.POISON; res = sd_get_poison(dag, nvt);
         case ISD.INSERT_VECTOR_ELT;
@@ -481,22 +483,33 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
             xl_fatal("unsupported: truncate to an expanded type");
         case ISD.LOAD;
-            // ExpandIntRes_LOAD (non-extending, unindexed)
+            // ExpandIntRes_LOAD (unindexed)
             chain := sd_op(dag, n, 0); ptr := sd_op(dag, n, 1);
+            m := dag.mmos[dag.n_mmo[n]];
             ext := sd_load_ext_type(dag, n);
+            mem_vt := dag.n_mem_vt[n];
             if ext != ISD.NON_EXTLOAD {
-                // the memory type fits in the low half: extload the low half, then the high half from it
-                mem_vt := dag.n_mem_vt[n];
-                if mvt_size_in_bits(mem_vt) > nbits xl_fatal("unsupported: expanding an extending load wider than the half type");
-                lo = sd_get_ext_load(dag, ext, nvt, chain, ptr, mem_vt, dag.n_mmo[n]);
-                if ext == ISD.SEXTLOAD hi = sd_get_node(dag, ISD.SRA, nvt, lo, sd_get_constant(dag, nbits - 1, xl_shift_amount_ty(nvt)));
-                else if ext == ISD.ZEXTLOAD hi = sd_get_constant(dag, 0, nvt);
-                else hi = sd_get_undef(dag, nvt);
-                xl_replace_value(tl, .{n, 1}, .{lo.node, 1});
+                if mvt_size_in_bits(mem_vt) <= nbits {
+                    lo = sd_get_ext_load(dag, ext, nvt, chain, ptr, mem_vt, dag.n_mmo[n]);
+                    ch := SDValue.{lo.node, 1};
+                    if ext == ISD.SEXTLOAD hi = sd_get_node(dag, ISD.SRA, nvt, lo, sd_get_constant(dag, nbits - 1, xl_shift_amount_ty(nvt)));
+                    else if ext == ISD.ZEXTLOAD hi = sd_get_constant(dag, 0, nvt);
+                    else hi = sd_get_undef(dag, nvt);
+                    xl_replace_value(tl, .{n, 1}, ch);
+                } else {
+                    // little endian: the low half is a normal load, the high half an extending load of the excess bits
+                    mlo := m; mlo.size = nbits / 8;
+                    lo = sd_get_load(dag, nvt, chain, ptr, sd_new_mmo(dag, mlo));
+                    excess := mvt_size_in_bits(mem_vt) - nbits;
+                    ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, nbits / 8, sd_vt(dag, ptr)));
+                    mhi := m; mhi.size = (excess + 7) / 8; mhi.offset += nbits / 8;
+                    hi = sd_get_ext_load(dag, ext, nvt, chain, ptr_hi, evt_get_integer_vt(excess), sd_new_mmo(dag, mhi));
+                    ch := sd_get_token_factor(dag, .[SDValue.{lo.node, 1}, SDValue.{hi.node, 1}]);
+                    xl_replace_value(tl, .{n, 1}, ch);
+                }
                 xl_set_expanded(tl, .{n, r}, lo, hi);
                 return;
             }
-            m := dag.mmos[dag.n_mmo[n]];
             mlo := m; mlo.size = nbits / 8;
             lo = sd_get_load(dag, nvt, chain, ptr, sd_new_mmo(dag, mlo));
             ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, nbits / 8, sd_vt(dag, ptr)));
@@ -545,7 +558,14 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             // ExpandIntRes_SIGN_EXTEND_INREG (inner type no wider than the half)
             ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
             evt := cast(MVT) dag.n_aux[sd_op(dag, n, 1).node];
-            if mvt_size_in_bits(evt) > nbits xl_fatal("unsupported: sign_extend_inreg wider than the half type");
+            if mvt_size_in_bits(evt) > nbits {
+                // e.g. i72 in an i128: leave the low part alone, sign_extend_inreg the high part
+                lo = ll;
+                excess := mvt_size_in_bits(evt) - nbits;
+                hi = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, nvt, lh, sd_get_value_type(dag, evt_get_integer_vt(excess)));
+                xl_set_expanded(tl, .{n, r}, lo, hi);
+                return;
+            }
             lo = ll;
             if evt != nvt lo = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, nvt, ll, sd_op(dag, n, 1));
             hi = sd_get_node(dag, ISD.SRA, nvt, lo, sd_get_constant(dag, nbits - 1, xl_shift_amount_ty(nvt)));
@@ -562,8 +582,27 @@ xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
     res: SDValue;
     if opc == {
         case ISD.STORE;
-            // ExpandIntOp_STORE (non-truncating)
-            if sd_is_trunc_store(dag, n) xl_fatal("unsupported: expanding a truncating store");
+            // ExpandIntOp_STORE
+            if sd_is_trunc_store(dag, n) {
+                lo, hi := xl_get_expanded(tl, ops[1]);
+                nvt := sd_vt(dag, lo);
+                nbits := mvt_size_in_bits(nvt);
+                mem_vt := dag.n_mem_vt[n];
+                if mvt_size_in_bits(mem_vt) <= nbits {
+                    res = sd_get_trunc_store(dag, ops[0], lo, ops[2], mem_vt, dag.n_mmo[n]);
+                } else {
+                    m := dag.mmos[dag.n_mmo[n]];
+                    mlo := m; mlo.size = nbits / 8;
+                    s0 := sd_get_store(dag, ops[0], lo, ops[2], sd_new_mmo(dag, mlo));
+                    excess := mvt_size_in_bits(mem_vt) - nbits;
+                    ptr_hi := sd_get_node(dag, ISD.ADD, sd_vt(dag, ops[2]), ops[2], sd_get_constant(dag, nbits / 8, sd_vt(dag, ops[2])));
+                    mhi := m; mhi.size = (excess + 7) / 8; mhi.offset += nbits / 8;
+                    s1 := sd_get_trunc_store(dag, ops[0], hi, ptr_hi, evt_get_integer_vt(excess), sd_new_mmo(dag, mhi));
+                    res = sd_get_token_factor(dag, .[s0, s1]);
+                }
+                xl_replace_value(tl, .{n, 0}, res);
+                return;
+            }
             lo, hi := xl_get_expanded(tl, ops[1]);
             nvt := sd_vt(dag, lo);
             nbytes := mvt_size_in_bits(nvt) / 8;

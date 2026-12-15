@@ -126,9 +126,7 @@ sd_value_type :: (t: Type_Id) -> MVT {
     k := type_kind(t);
     if k == {
         case .INT;
-            vt := mvt_get_integer_vt(type_bits(t));
-            if vt == .INVALID_SIMPLE_VALUE_TYPE fatal("unsupported: integer type i% in the SelectionDAG (extended EVT)", type_bits(t));
-            return vt;
+            return evt_get_integer_vt(type_bits(t));   // extended EVTs (i24, i72) are MVT_EXT_INT_BASE + bits
         case .PTR; return .i64;
         case .HALF; return .f16;
         case .BFLOAT; return .bf16;
@@ -171,6 +169,7 @@ sd_compute_value_vts :: (t: Type_Id, out: *[..] MVT) {
 // passes it in xmm as f16 -- unsupported here for now)
 sd_register_type :: (vt: MVT) -> MVT {
     if mvt_is_vector(vt) return xl_register_type(sd_cur_xl, vt);   // getVectorTypeBreakdown (vectors: x86 tables)
+    if mvt_is_extended(vt) return sd_register_type(evt_round_integer_type(vt));   // i24 -> i32, i72 -> i128 -> i64
     if vt == {
         case .i1; return .i8;
         case .i8; #through; case .i16; #through; case .i32; #through; case .i64; #through;
@@ -181,6 +180,7 @@ sd_register_type :: (vt: MVT) -> MVT {
     return vt;
 }
 sd_num_registers :: (vt: MVT) -> u32 {
+    if mvt_is_extended(vt) { rb := mvt_size_in_bits(sd_register_type(vt)); return (mvt_size_in_bits(vt) + rb - 1) / rb; }
     if vt == .i128 return 2;
     if mvt_is_vector(vt) return xl_num_registers(sd_cur_xl, vt);
     sd_register_type(vt);

@@ -125,6 +125,13 @@ sd_copy_from_parts :: (dag: *Sel_Dag, parts: [] SDValue, part_vt: MVT, value_vt:
     }
     if parts.count == 2 && mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) == 2 * mvt_size_in_bits(part_vt)
         return sd_get_node(dag, ISD.BUILD_PAIR, value_vt, parts[0], parts[1]);
+    if parts.count == 2 && mvt_is_integer(value_vt) && mvt_size_in_bits(value_vt) < 2 * mvt_size_in_bits(part_vt) && mvt_size_in_bits(value_vt) > mvt_size_in_bits(part_vt) {
+        // the parts cover more bits than the value (i72 in two i64): assemble the round type, then truncate
+        round_vt := evt_get_integer_vt(2 * mvt_size_in_bits(part_vt));
+        v := sd_get_node(dag, ISD.BUILD_PAIR, round_vt, parts[0], parts[1]);
+        if assert_op v = sd_get_node(dag, assert_op, round_vt, v, sd_get_value_type(dag, value_vt));
+        return sd_get_node(dag, ISD.TRUNCATE, value_vt, v);
+    }
     fatal("unsupported: getCopyFromParts with % parts", parts.count);
     return SD_NULL;
 }
@@ -143,6 +150,12 @@ sd_copy_to_parts :: (dag: *Sel_Dag, val: SDValue, part_vt: MVT, nparts: u32, ext
             else fatal("unsupported: getCopyToParts % to %", mvt_name(vvt), mvt_name(part_vt));
         }
         array_add(out, v);
+        return;
+    }
+    if nparts == 2 && mvt_is_integer(vvt) && mvt_size_in_bits(vvt) < 2 * mvt_size_in_bits(part_vt) && mvt_size_in_bits(vvt) > mvt_size_in_bits(part_vt) {
+        // "If the parts cover more bits than the value has, promote the value" (i72 -> i128)
+        wide := sd_get_node(dag, ext, evt_get_integer_vt(2 * mvt_size_in_bits(part_vt)), val);
+        sdb_copy_to_parts(b, wide, part_vt, nparts, ext, out);
         return;
     }
     if nparts == 2 && mvt_is_integer(vvt) && mvt_size_in_bits(vvt) == 2 * mvt_size_in_bits(part_vt) {

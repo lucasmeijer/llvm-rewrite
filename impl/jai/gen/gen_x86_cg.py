@@ -146,17 +146,41 @@ def gen_vt():
     ttiv = {m.group(1): int(m.group(2)) for m in re.finditer(r'^MVT_(\w+) : u32 : (\d+);', tti, re.M)}
     o.append('// LLVM MVT number -> MVT_* constant of gen_x86_lowering.jai (0xFFFF_FFFF: no such constant there).\n')
     o.append('LLVM_MVT_TO_TTI_MVT :: ' + arr('u32', [0xFFFFFFFF] + [ttiv.get(r[0], 0xFFFFFFFF) for r in rows], 12) + ';\n\n')
-    o.append('''mvt_size_in_bits :: (m: MVT) -> u32 { return MVT_ATTRS[cast(u16) m].size_bits; }
-mvt_is_integer :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_int != 0; }
-mvt_is_floating_point :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_fp != 0; }
+    o.append('''// Extended integer EVTs (EVT::getIntegerVT of a width with no simple type, e.g. i24 from struct coercion or
+// i72 bitfield storage) are encoded as MVT_EXT_INT_BASE + bits: integer, scalar, never legal. Only the accessors
+// below know the encoding; MVT-indexed tables must check mvt_is_extended first.
+MVT_EXT_INT_BASE :: 0x1000;
+mvt_is_extended :: inline (m: MVT) -> bool { return cast(u16) m >= MVT_EXT_INT_BASE; }
+// EVT::getIntegerVT: the simple type when there is one, else the extended encoding.
+evt_get_integer_vt :: (bits: u32) -> MVT {
+    s := mvt_get_integer_vt(bits);
+    if s != .INVALID_SIMPLE_VALUE_TYPE return s;
+    assert(bits > 0 && bits < 0x8000, "extended integer type too wide");
+    return cast(MVT) (MVT_EXT_INT_BASE + bits);
+}
+mvt_size_in_bits :: (m: MVT) -> u32 { if mvt_is_extended(m) return cast(u32) m - MVT_EXT_INT_BASE; return MVT_ATTRS[cast(u16) m].size_bits; }
+mvt_is_integer :: (m: MVT) -> bool { if mvt_is_extended(m) return true; return MVT_ATTRS[cast(u16) m].is_int != 0; }
+mvt_is_floating_point :: (m: MVT) -> bool { if mvt_is_extended(m) return false; return MVT_ATTRS[cast(u16) m].is_fp != 0; }
 mvt_is_float :: mvt_is_floating_point;
-mvt_is_vector :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_vec != 0; }
-mvt_is_scalable_vector :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].scalable != 0; }
-mvt_is_scalar_integer :: (m: MVT) -> bool { return MVT_ATTRS[cast(u16) m].is_int == 3; }
-mvt_vector_num_elements :: (m: MVT) -> u32 { return MVT_ATTRS[cast(u16) m].nelem; }
-mvt_vector_element_type :: (m: MVT) -> MVT { return MVT_ATTRS[cast(u16) m].elt; }
+mvt_is_vector :: (m: MVT) -> bool { if mvt_is_extended(m) return false; return MVT_ATTRS[cast(u16) m].is_vec != 0; }
+mvt_is_scalable_vector :: (m: MVT) -> bool { if mvt_is_extended(m) return false; return MVT_ATTRS[cast(u16) m].scalable != 0; }
+mvt_is_scalar_integer :: (m: MVT) -> bool { if mvt_is_extended(m) return true; return MVT_ATTRS[cast(u16) m].is_int == 3; }
+mvt_vector_num_elements :: (m: MVT) -> u32 { if mvt_is_extended(m) return 0; return MVT_ATTRS[cast(u16) m].nelem; }
+mvt_vector_element_type :: (m: MVT) -> MVT { if mvt_is_extended(m) return .INVALID_SIMPLE_VALUE_TYPE; return MVT_ATTRS[cast(u16) m].elt; }
 mvt_scalar_type :: (m: MVT) -> MVT { if mvt_is_vector(m) return mvt_vector_element_type(m); return m; }
-mvt_name :: (m: MVT) -> string { if cast(u16) m >= MVT_ATTRS.count return "<bad mvt>"; return MVT_ATTRS[cast(u16) m].name; }
+mvt_name :: (m: MVT) -> string {
+    if mvt_is_extended(m) return tprint("i%", mvt_size_in_bits(m));
+    if cast(u16) m >= MVT_ATTRS.count return "<bad mvt>";
+    return MVT_ATTRS[cast(u16) m].name;
+}
+// EVT::getRoundIntegerType: the next power of two, at least 8 bits.
+evt_round_integer_type :: (m: MVT) -> MVT {
+    bits := mvt_size_in_bits(m);
+    if bits <= 8 return .i8;
+    r: u32 = 8;
+    while r < bits r *= 2;
+    return evt_get_integer_vt(r);
+}
 // MVT::getStoreSize in bytes ((bits + 7) / 8).
 mvt_store_size :: (m: MVT) -> u32 { return (mvt_size_in_bits(m) + 7) / 8; }
 // MVT::getIntegerVT: INVALID_SIMPLE_VALUE_TYPE when there is no simple type of that width.
