@@ -4172,8 +4172,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   formation (select(olt a,b),a,b -> FMIN) is not ported (same values).
 - canUseCMOV is hasCMOV || hasSSE1 || is64Bit: default-CPU modules (no target-cpu attribute, "generic" has no CMOV)
   still use FUCOMI for x87 compares.
-- Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, lrint/llrint/lround intrinsics (X86 LowerLRINT_LLRINT, FIST for f80),
-  ldexp/frexp, f128 (soft-float libcalls: everything fails loudly today), strict FP (constrained intrinsics),
+- Vector FP without a native SSE2 instruction (floor/sin/pow/minnum..., uitofp v4i32, v2i64 <-> fp, fptoui v4f32)
+  is unrolled per element (`xl_unroll_vector_op`); LLVM has vector sequences for some (lowerUINT_TO_FP_vXi32,
+  expandFP_TO_UINT_SSE): same values.
+- Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, ldexp/frexp, f128 (soft-float libcalls: everything fails loudly today), strict FP (constrained intrinsics),
   EmitLoweredCascadedSelect (ported but not exercised by any test yet: our SELECT lowering never feeds two CMOVs the same flags), x87 f80 is.fpclass integer expansion (i80), MIR-identical shapes for the
   deviations above.
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
