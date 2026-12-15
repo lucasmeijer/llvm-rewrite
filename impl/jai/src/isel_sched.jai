@@ -5,14 +5,11 @@
 // isPassiveNode, CheckForPhysRegDependency) and ScheduleDAGRRList.cpp (ListScheduleBottomUp,
 // ReleasePredecessors, ScheduleNodeBottomUp, DelayForLiveRegsBottomUp, FindCallSeqStart, IsChainDependent).
 //
-// Simplifications (all affect only instruction order, never correctness; see NOTES.md "Backend: scheduler"):
-// - Latencies are unit (forceUnitLatencies() is true for the source scheduler) and cycles/hazards are not
-//   modelled (the X86 source scheduler has no hazard recognizer and its isReady() is always true).
-// - The src_ls_rr_sort tie-break after IR order uses only the queue id (LLVM's BURRSort also compares
-//   Sethi-Ullman numbers and heights).
-// - ClusterNeighboringLoads is not done.
-// - Heights are the cycle a node was scheduled at (setHeightToAtLeast(CurCycle)); they only pick the backtrack
-//   target when several live registers interfere.
+// Latencies are unit (forceUnitLatencies() is true for the source scheduler; TokenFactors are 0), there is no
+// hazard recognizer (X86's default one is disabled) and the queue has no ready filter, as in LLVM. Heights and
+// depths are SUnit's lazily recomputed values (setHeightDirty/setHeightToAtLeast); src_ls_rr_sort falls back to
+// BURRSort (physreg defs, Sethi-Ullman numbers, call operands, closestSucc, calcMaxScratches, BUCompareLatency,
+// queue id). Not done: ClusterNeighboringLoads.
 // - When every available node interferes with a live physical register we backtrack or clone the defining node
 //   like LLVM (BacktrackBottomUp, CopyAndMoveSuccessors); cross-class copies (InsertCopiesAndMoveSuccs) and
 //   unfolding of memory operands fail loudly.
@@ -22,6 +19,7 @@ Isel_Dep :: struct {
     is_chain: bool;   // SDep::Barrier (chain) vs SDep::Data
     reg: u32;         // assigned physical register (0 = none)
     is_artificial: bool;   // SDep::Order/Artificial (added by the scheduler; is_chain false, reg 0)
+    latency: u32;
 }
 
 Isel_SUnit :: struct {
@@ -39,7 +37,17 @@ Isel_SUnit :: struct {
     node_queue_id: u32;        // 0 = not in the queue
     orig: u32;                 // OrigNode: itself, or the SUnit this one was cloned from
     is_cloned: bool;
+    latency: u32;
     height: u32;
+    depth: u32;
+    height_current: bool;
+    depth_current: bool;
+    num_preds: u32;            // data predecessors / successors (NumPreds / NumSuccs)
+    num_succs: u32;
+    has_phys_reg_defs: bool;
+    has_phys_reg_clobbers: bool;
+    is_vreg_cycle: bool;
+    sethi_ullman: u32;
 }
 
 Isel_Sched :: struct {
@@ -55,10 +63,12 @@ Isel_Sched :: struct {
     interference_regs: [..] [..] u32;   // parallel to interferences (LRegsMap)
     pending: [..] u32;         // PendingQueue (only used while backtracking)
     cur_cycle: u32;
+    min_available_cycle: u32;
     call_seq_end_for_start: Table(u32, u32);
 }
 
 ISEL_NO_SU : u32 : 0xFFFF_FFFF;
+ISEL_SCHED_DEBUG :: false;
 
 // ScheduleDAGSDNodes::isPassiveNode: a non-scheduled leaf
 isel_is_passive_node :: (dag: *Sel_Dag, n: u32) -> bool {
@@ -204,10 +214,18 @@ isel_phys_reg_dependency :: (dag: *Sel_Dag, def: u32, user: u32, op: u32) -> u32
 // AddSchedEdges
 isel_add_sched_edges :: (s: *Isel_Sched) {
     dag := s.st.dag;
+    // computeLatency (unit latencies; TokenFactor 0)
+    for * s.sunits it.latency = ifx isel_opcode(dag, it.node) == ISD.TokenFactor then cast(u32) 0 else 1;
     for * su, su_idx: s.sunits {
         n := su.node;
         while n != ISEL_NO_NODE {
             defer n = isel_glued_node(dag, n);
+            if isel_is_machine_node(dag, n) && mcid_implicit_defs(isel_machine_opc(dag, n)).count {
+                su.has_phys_reg_clobbers = true;
+                num_used := isel_count_results(dag, n);
+                while num_used != 0 && !isel_has_any_use_of_value(dag, n, num_used - 1) num_used -= 1;
+                if num_used > x86_desc(isel_machine_opc(dag, n)).num_defs su.has_phys_reg_defs = true;
+            }
             for i: 0..(cast(s64) isel_num_operands(dag, n)) - 1 {
                 opv := isel_operand(dag, n, cast(u32) i);
                 op_n := opv.node;
@@ -216,7 +234,10 @@ isel_add_sched_edges :: (s: *Isel_Sched) {
                 if op_su == cast(u32) su_idx continue;   // In the same group.
                 is_chain := isel_value_type(dag, opv) == .Other;
                 reg := ifx is_chain then cast(u32) 0 else isel_phys_reg_dependency(dag, op_n, n, cast(u32) i);
-                isel_add_pred(s, cast(u32) su_idx, .{su = op_su, is_chain = is_chain, reg = reg});
+                // If this is a ctrl dep, latency is 1 (0 from a TokenFactor); data edges take the def's latency.
+                lat := ifx is_chain then cast(u32) 1 else s.sunits[op_su].latency;
+                if is_chain && isel_opcode(dag, op_n) == ISD.TokenFactor lat = 0;
+                isel_add_pred(s, cast(u32) su_idx, .{su = op_su, is_chain = is_chain, reg = reg, latency = lat});
             }
         }
     }
@@ -224,11 +245,138 @@ isel_add_sched_edges :: (s: *Isel_Sched) {
 
 // SUnit::addPred (an overlapping edge, same SUnit/kind/register, is not added twice)
 isel_add_pred :: (s: *Isel_Sched, su: u32, d: Isel_Dep) {
-    for s.sunits[su].preds if it.su == d.su && it.is_chain == d.is_chain && it.reg == d.reg && it.is_artificial == d.is_artificial return;
+    for * pd: s.sunits[su].preds if pd.su == d.su && pd.is_chain == d.is_chain && pd.reg == d.reg && pd.is_artificial == d.is_artificial {
+        // Extend the latency if needed.
+        if pd.latency < d.latency {
+            for * sd: s.sunits[d.su].succs if sd.su == su && sd.is_chain == d.is_chain && sd.reg == d.reg && sd.is_artificial == d.is_artificial { sd.latency = d.latency; break; }
+            pd.latency = d.latency;
+            isel_set_depth_dirty(s, su);
+            isel_set_height_dirty(s, d.su);
+        }
+        return;
+    }
+    if !d.is_chain && !d.is_artificial { s.sunits[su].num_preds += 1; s.sunits[d.su].num_succs += 1; }
     array_add(*s.sunits[su].preds, d);
     if !s.sunits[d.su].is_scheduled s.sunits[su].num_preds_left += 1;
-    array_add(*s.sunits[d.su].succs, .{su = su, is_chain = d.is_chain, reg = d.reg, is_artificial = d.is_artificial});
+    array_add(*s.sunits[d.su].succs, .{su = su, is_chain = d.is_chain, reg = d.reg, is_artificial = d.is_artificial, latency = d.latency});
     if !s.sunits[su].is_scheduled s.sunits[d.su].num_succs_left += 1;
+    isel_set_depth_dirty(s, su);
+    isel_set_height_dirty(s, d.su);
+}
+
+// SUnit::setDepthDirty / setHeightDirty / setHeightToAtLeast / getHeight / getDepth (ComputeHeight/ComputeDepth)
+isel_set_depth_dirty :: (s: *Isel_Sched, su: u32) {
+    if !s.sunits[su].depth_current return;
+    work: [..] u32; work.allocator = temp;
+    array_add(*work, su);
+    while work.count {
+        x := pop(*work);
+        s.sunits[x].depth_current = false;
+        for s.sunits[x].succs if s.sunits[it.su].depth_current array_add(*work, it.su);
+    }
+}
+isel_set_height_dirty :: (s: *Isel_Sched, su: u32) {
+    if !s.sunits[su].height_current return;
+    work: [..] u32; work.allocator = temp;
+    array_add(*work, su);
+    while work.count {
+        x := pop(*work);
+        s.sunits[x].height_current = false;
+        for s.sunits[x].preds if s.sunits[it.su].height_current array_add(*work, it.su);
+    }
+}
+isel_height :: (s: *Isel_Sched, su: u32) -> u32 {
+    if !s.sunits[su].height_current {
+        work: [..] u32; work.allocator = temp;
+        array_add(*work, su);
+        while work.count {
+            cur := work[work.count - 1];
+            descended := false;
+            for s.sunits[cur].succs if !s.sunits[it.su].height_current { array_add(*work, it.su); descended = true; break; }
+            if descended continue;
+            work.count -= 1;
+            mx: u32 = 0;
+            for s.sunits[cur].succs mx = max(mx, s.sunits[it.su].height + it.latency);
+            s.sunits[cur].height = mx;
+            s.sunits[cur].height_current = true;
+        }
+    }
+    return s.sunits[su].height;
+}
+isel_depth :: (s: *Isel_Sched, su: u32) -> u32 {
+    if !s.sunits[su].depth_current {
+        work: [..] u32; work.allocator = temp;
+        array_add(*work, su);
+        while work.count {
+            cur := work[work.count - 1];
+            descended := false;
+            for s.sunits[cur].preds if !s.sunits[it.su].depth_current { array_add(*work, it.su); descended = true; break; }
+            if descended continue;
+            work.count -= 1;
+            mx: u32 = 0;
+            for s.sunits[cur].preds mx = max(mx, s.sunits[it.su].depth + it.latency);
+            s.sunits[cur].depth = mx;
+            s.sunits[cur].depth_current = true;
+        }
+    }
+    return s.sunits[su].depth;
+}
+isel_set_height_to_at_least :: (s: *Isel_Sched, su: u32, h: u32) {
+    if h <= isel_height(s, su) return;
+    isel_set_height_dirty(s, su);
+    s.sunits[su].height = h;
+    s.sunits[su].height_current = true;
+}
+
+// CalcNodeSethiUllmanNumber (chain preds ignored)
+isel_calc_sethi_ullman :: (s: *Isel_Sched, su: u32) -> u32 {
+    if s.sunits[su].sethi_ullman != 0 return s.sunits[su].sethi_ullman;
+    Work :: struct { su: u32; processed: s64; }
+    work: [..] Work; work.allocator = temp;
+    array_add(*work, .{su, 0});
+    while work.count {
+        t := *work[work.count - 1];
+        all_known := true;
+        p := t.processed;
+        while p < s.sunits[t.su].preds.count {
+            pd := s.sunits[t.su].preds[p];
+            if !pd.is_chain && !pd.is_artificial && s.sunits[pd.su].sethi_ullman == 0 {
+                t.processed = p + 1;
+                array_add(*work, .{pd.su, 0});
+                all_known = false;
+                break;
+            }
+            p += 1;
+        }
+        if !all_known continue;
+        cur := work[work.count - 1].su;
+        num: u32 = 0; extra: u32 = 0;
+        for s.sunits[cur].preds {
+            if it.is_chain || it.is_artificial continue;
+            ps := s.sunits[it.su].sethi_ullman;
+            if ps > num { num = ps; extra = 0; }
+            else if ps == num extra += 1;
+        }
+        num += extra;
+        if num == 0 num = 1;
+        s.sunits[cur].sethi_ullman = num;
+        work.count -= 1;
+    }
+    return s.sunits[su].sethi_ullman;
+}
+
+// RegReductionPQBase::getNodePriority
+isel_node_priority :: (s: *Isel_Sched, su: u32) -> u32 {
+    dag := s.st.dag;
+    n := s.sunits[su].node;
+    opc: u32 = ifx n == ISEL_NO_NODE then cast(u32) 0 else isel_opcode(dag, n);
+    if opc == ISD.TokenFactor || opc == ISD.CopyToReg return 0;
+    // (LLVM also compares getOpcode() with TargetOpcode::EXTRACT_SUBREG / SUBREG_TO_REG / INSERT_SUBREG, but a
+    //  machine node's getOpcode() is ~MachineOpcode, so that test never fires: not ported)
+    u := *s.sunits[su];
+    if u.num_succs == 0 && u.num_preds != 0 return 0xffff;
+    if u.num_preds == 0 && u.num_succs != 0 return 0;
+    return u.sethi_ullman;
 }
 
 // SUnit::removePred (order-preserving erase, like SmallVector::erase)
@@ -242,8 +390,11 @@ isel_remove_pred :: (s: *Isel_Sched, su: u32, d: Isel_Dep) {
     succs := *s.sunits[d.su].succs;
     p := d; p.su = su;
     for succs.* if same(it, p) { array_ordered_remove_by_index(succs, it_index); break; }
+    if !d.is_chain && !d.is_artificial { s.sunits[su].num_preds -= 1; s.sunits[d.su].num_succs -= 1; }
     if !s.sunits[d.su].is_scheduled s.sunits[su].num_preds_left -= 1;
     if !s.sunits[su].is_scheduled s.sunits[d.su].num_succs_left -= 1;
+    isel_set_depth_dirty(s, su);
+    isel_set_height_dirty(s, d.su);
 }
 
 isel_dep_latency :: (s: *Isel_Sched, d: Isel_Dep, def_su: u32) -> u32 {
@@ -258,11 +409,104 @@ isel_dep_latency :: (s: *Isel_Sched, d: Isel_Dep, def_su: u32) -> u32 {
 isel_src_ls_rr_sort :: (s: *Isel_Sched, left: u32, right: u32) -> bool {
     lo := isel_node_ordering(s, left);
     ro := isel_node_ordering(s, right);
+    // checkSpecialNodes: schedule-low nodes (TokenFactors) go below
+    if s.sunits[left].is_schedule_low != s.sunits[right].is_schedule_low return !s.sunits[left].is_schedule_low;
     // Prefer an ordering where the lower the non-zero order number, the higher the preference.
     if (lo || ro) && lo != ro return lo != 0 && (lo < ro || ro == 0);
-    // BURRSort (simplified): TokenFactors and other schedule-low nodes go below, then queue order.
-    if s.sunits[left].is_schedule_low != s.sunits[right].is_schedule_low return s.sunits[right].is_schedule_low;
-    return s.sunits[left].node_queue_id > s.sunits[right].node_queue_id;
+    return isel_burr_sort(s, left, right);
+}
+
+// BURRSort
+isel_burr_sort :: (s: *Isel_Sched, left: u32, right: u32) -> bool {
+    l := *s.sunits[left]; r := *s.sunits[right];
+    dag := s.st.dag;
+    // Schedule physical register definitions close to their use.
+    if l.has_phys_reg_defs != r.has_phys_reg_defs return !l.has_phys_reg_defs && r.has_phys_reg_defs;
+    // Prioritize by Sethi-Ulmann number and push CopyToReg nodes down.
+    lp := isel_node_priority(s, left);
+    rp := isel_node_priority(s, right);
+    // Be really careful about hoisting call operands above previous calls.
+    if l.is_call && r.is_call_op {
+        nv := isel_num_values(dag, r.node);
+        rp = ifx rp > nv then rp - nv else 0;
+    }
+    if r.is_call && l.is_call_op {
+        nv := isel_num_values(dag, l.node);
+        lp = ifx lp > nv then lp - nv else 0;
+    }
+    if lp != rp return lp > rp;
+    // One or both of the nodes are calls and their sethi-ullman numbers are the same, then keep source order.
+    if l.is_call || r.is_call {
+        lo := isel_node_ordering(s, left); ro := isel_node_ordering(s, right);
+        if (lo || ro) && lo != ro return lo != 0 && (lo < ro || ro == 0);
+    }
+    // Try schedule def + use closer when Sethi-Ullman numbers are the same.
+    ld := isel_closest_succ(s, left); rd := isel_closest_succ(s, right);
+    if ld != rd return ld < rd;
+    // How many registers becomes live when the node is scheduled.
+    ls := isel_calc_max_scratches(s, left); rs := isel_calc_max_scratches(s, right);
+    if ls != rs return ls > rs;
+    // Comparing latency against a call makes little sense unless the node is register pressure-neutral.
+    if (l.is_call && rp > 0) || (r.is_call && lp > 0) return l.node_queue_id > r.node_queue_id;
+    // Do not compare latencies when one or both of the nodes are calls.
+    if !(l.is_call || r.is_call) {
+        res := isel_bu_compare_latency(s, left, right);
+        if res != 0 return res > 0;
+    } else {
+        lh := isel_height(s, left); rh := isel_height(s, right);
+        if lh != rh return lh > rh;
+        ldp := isel_depth(s, left); rdp := isel_depth(s, right);
+        if ldp != rdp return ldp < rdp;
+    }
+    return l.node_queue_id > r.node_queue_id;
+}
+
+// closestSucc
+isel_closest_succ :: (s: *Isel_Sched, su: u32) -> u32 {
+    mx: u32 = 0;
+    for s.sunits[su].succs {
+        if it.is_chain || it.is_artificial continue;   // ignore chain succs
+        h := isel_height(s, it.su);
+        n := s.sunits[it.su].node;
+        if n != ISEL_NO_NODE && isel_opcode(s.st.dag, n) == ISD.CopyToReg h = isel_closest_succ(s, it.su) + 1;
+        if h > mx mx = h;
+    }
+    return mx;
+}
+// calcMaxScratches
+isel_calc_max_scratches :: (s: *Isel_Sched, su: u32) -> u32 {
+    n: u32 = 0;
+    for s.sunits[su].preds if !it.is_chain && !it.is_artificial n += 1;
+    return n;
+}
+// hasVRegCycleUse
+isel_has_vreg_cycle_use :: (s: *Isel_Sched, su: u32) -> bool {
+    if s.sunits[su].is_vreg_cycle return false;
+    for s.sunits[su].preds {
+        if it.is_chain || it.is_artificial continue;
+        p := s.sunits[it.su];
+        if p.is_vreg_cycle && p.node != ISEL_NO_NODE && isel_opcode(s.st.dag, p.node) == ISD.CopyFromReg return true;
+    }
+    return false;
+}
+// BUCompareLatency (checkPref false; no hazard recognizer)
+isel_bu_compare_latency :: (s: *Isel_Sched, left: u32, right: u32) -> s64 {
+    lpen: s64 = ifx isel_has_vreg_cycle_use(s, left) then 1 else 0;
+    rpen: s64 = ifx isel_has_vreg_cycle_use(s, right) then 1 else 0;
+    lh := cast(s64) isel_height(s, left) + lpen;
+    rh := cast(s64) isel_height(s, right) + rpen;
+    lstall := cast(s64) s.cur_cycle < lh;
+    rstall := cast(s64) s.cur_cycle < rh;
+    if lstall {
+        if !rstall return 1;
+        if lh != rh { if lh > rh return 1; return -1; }
+    } else if rstall return -1;
+    if lh != rh { if lh > rh return 1; return -1; }
+    ld := cast(s64) isel_depth(s, left) - lpen;
+    rd := cast(s64) isel_depth(s, right) - rpen;
+    if ld != rd { if ld < rd return 1; return -1; }
+    if s.sunits[left].latency != s.sunits[right].latency { if s.sunits[left].latency > s.sunits[right].latency return 1; return -1; }
+    return 0;
 }
 
 isel_node_ordering :: (s: *Isel_Sched, su: u32) -> u32 {
@@ -298,8 +542,9 @@ isel_release_predecessors :: (s: *Isel_Sched, su: u32) {
         p := *s.sunits[pred.su];
         p.num_succs_left -= 1;
         if p.num_succs_left == 0 {
-            h := s.sunits[su].height + isel_dep_latency(s, pred, pred.su);
-            if p.height < h p.height = h;
+            isel_set_height_to_at_least(s, pred.su, isel_height(s, su) + pred.latency);
+            if isel_height(s, pred.su) < s.min_available_cycle s.min_available_cycle = isel_height(s, pred.su);
+            p = *s.sunits[pred.su];
             p.is_available = true;
             if p.node_queue_id == 0 isel_queue_push(s, pred.su);
         }
@@ -513,7 +758,7 @@ isel_pick_node_bottom_up :: (s: *Isel_Sched) -> u32 {
         live_cycle: u32 = 0xFFFF_FFFF;
         for reg: lregs {
             g := s.live_reg_gens[reg] - 1;
-            if s.sunits[g].height < live_cycle { bt_su = g; live_cycle = s.sunits[g].height; }
+            if isel_height(s, g) < live_cycle { bt_su = g; live_cycle = isel_height(s, g); }
         }
         if !isel_will_create_cycle(s, try_su, bt_su) {
             isel_backtrack_bottom_up(s, try_su, bt_su);
@@ -668,11 +913,12 @@ isel_unschedule_node_bottom_up :: (s: *Isel_Sched, su: u32) {
             // Find the successor with the lowest height.
             g := succ.su;
             for succ2: s.sunits[su].succs
-                if succ2.reg == reg && s.sunits[succ2.su].height < s.sunits[g].height g = succ2.su;
+                if succ2.reg == reg && isel_height(s, succ2.su) < isel_height(s, g) g = succ2.su;
             s.live_reg_gens[reg] = g + 1;
         }
     }
-    s.sunits[su].height = 0;   // setHeightDirty
+    if isel_height(s, su) < s.min_available_cycle s.min_available_cycle = isel_height(s, su);
+    isel_set_height_dirty(s, su);
     s.sunits[su].is_scheduled = false;
     s.sunits[su].is_available = true;
     // Don't make available until backtracking is complete.
@@ -685,20 +931,12 @@ isel_backtrack_bottom_up :: (s: *Isel_Sched, su: u32, bt_su: u32) {
     old := s.sequence[s.sequence.count - 1];
     while true {
         s.sequence.count -= 1;
-        s.cur_cycle = s.sunits[old].height;
+        s.cur_cycle = isel_height(s, old);   // FIXME (LLVM): use ready cycle instead of height
         isel_unschedule_node_bottom_up(s, old);
         if old == bt_su break;
         old = s.sequence[s.sequence.count - 1];
     }
-    // ReleasePending
-    i := 0;
-    while i < s.pending.count {
-        p := s.pending[i];
-        if s.sunits[p].is_available && s.sunits[p].node_queue_id == 0 isel_queue_push(s, p);
-        s.sunits[p].is_pending = false;
-        s.pending[i] = s.pending[s.pending.count - 1];
-        s.pending.count -= 1;
-    }
+    isel_release_pending(s);
 }
 
 // CopyAndMoveSuccessors (no unfolding of folded loads: a node with a chain result is not duplicated)
@@ -722,6 +960,10 @@ isel_copy_and_move_successors :: (s: *Isel_Sched, su: u32) -> u32 {
     ns.is_call = old.is_call;
     ns.is_call_op = old.is_call_op;
     ns.is_schedule_low = old.is_schedule_low;
+    ns.latency = old.latency;
+    ns.has_phys_reg_defs = old.has_phys_reg_defs;
+    ns.has_phys_reg_clobbers = old.has_phys_reg_clobbers;
+    ns.is_vreg_cycle = old.is_vreg_cycle;
     s.sunits[su].is_cloned = true;
     // New SUnit has the exact same predecessors.
     preds := array_copy(s.sunits[su].preds,, temp);
@@ -735,26 +977,28 @@ isel_copy_and_move_successors :: (s: *Isel_Sched, su: u32) -> u32 {
     for succ: succs {
         if succ.is_artificial continue;
         if s.sunits[succ.su].is_scheduled {
-            d := Isel_Dep.{su = new_su, is_chain = succ.is_chain, reg = succ.reg};
+            d := Isel_Dep.{su = new_su, is_chain = succ.is_chain, reg = succ.reg, latency = succ.latency};
             isel_add_pred(s, succ.su, d);
             d.su = su;
             array_add(*dels, .{succ.su, d});
         }
     }
     for dels isel_remove_pred(s, it.su, it.d);
+    // AvailableQueue->updateNode(SU); AvailableQueue->addNode(NewSU)
+    s.sunits[su].sethi_ullman = 0;
+    isel_calc_sethi_ullman(s, su);
+    isel_calc_sethi_ullman(s, new_su);
     return new_su;
 }
 
 // ScheduleNodeBottomUp
 isel_schedule_node_bottom_up :: (s: *Isel_Sched, su: u32) {
     dag := s.st.dag;
-    // AdvancePastStalls + setHeightToAtLeast(CurCycle); then AdvanceToCycle(CurCycle + 1) (no hazard recognizer)
-    if s.cur_cycle < s.sunits[su].height s.cur_cycle = s.sunits[su].height;
-    s.sunits[su].height = s.cur_cycle;
+    isel_set_height_to_at_least(s, su, s.cur_cycle);
     array_add(*s.sequence, su);
-    s.cur_cycle += 1;
+    // the hazard recognizer is disabled and AvgIPC is 1: advance before ReleasePredecessors
+    isel_advance_to_cycle(s, s.cur_cycle + 1);
     isel_release_predecessors(s, su);
-    s.sunits[su].is_scheduled = true;
     // Release all the implicit physical register defs that are live.
     for succ: s.sunits[su].succs {
         // LiveRegDefs[Succ.getReg()] != SU when SU is a two-address node.
@@ -781,11 +1025,41 @@ isel_schedule_node_bottom_up :: (s: *Isel_Sched, su: u32) {
             n = isel_glued_node(dag, n);
         }
     }
+    // resetVRegCycle
+    if s.sunits[su].is_vreg_cycle {
+        for s.sunits[su].preds {
+            if it.is_chain || it.is_artificial continue;
+            if s.sunits[it.su].is_vreg_cycle s.sunits[it.su].is_vreg_cycle = false;
+        }
+    }
+    s.sunits[su].is_scheduled = true;
     s.sunits[su].is_available = false;
 }
 
+// AdvanceToCycle (no hazard recognizer)
+isel_advance_to_cycle :: (s: *Isel_Sched, next: u32) {
+    if next <= s.cur_cycle return;
+    s.cur_cycle = next;
+    isel_release_pending(s);
+}
+
+// ReleasePending
+isel_release_pending :: (s: *Isel_Sched) {
+    if s.queue.count == 0 s.min_available_cycle = 0xFFFF_FFFF;
+    i := 0;
+    while i < s.pending.count {
+        p := s.pending[i];
+        h := isel_height(s, p);
+        if h < s.min_available_cycle s.min_available_cycle = h;
+        if s.sunits[p].is_available && s.sunits[p].node_queue_id == 0 isel_queue_push(s, p);
+        s.sunits[p].is_pending = false;
+        s.pending[i] = s.pending[s.pending.count - 1];
+        s.pending.count -= 1;
+    }
+}
+
 // ScheduleDAGRRList::Schedule with the source-order priority: returns the SUnit sequence (top-down).
-isel_schedule :: (st: *Isel_State) -> *Isel_Sched {
+isel_schedule :: (st: *Isel_State, self_loop_block := false) -> *Isel_Sched {
     s := New(Isel_Sched,, temp);
     s.st = st;
     s.sunits.allocator = temp;
@@ -802,6 +1076,10 @@ isel_schedule :: (st: *Isel_State) -> *Isel_Sched {
 
     isel_build_sched_units(s);
     isel_add_sched_edges(s);
+    s.min_available_cycle = 0xFFFF_FFFF;
+    // initNodes: Sethi-Ullman numbers; VRegCycle marks in single-block loops
+    for 0..s.sunits.count - 1 isel_calc_sethi_ullman(s, cast(u32) it);
+    if self_loop_block for 0..s.sunits.count - 1 isel_init_vreg_cycle(s, cast(u32) it);
 
     // ListScheduleBottomUp: release any predecessors of the (empty) exit node, then start from the root.
     if s.sunits.count {
@@ -811,11 +1089,43 @@ isel_schedule :: (st: *Isel_State) -> *Isel_Sched {
         isel_queue_push(s, root_su);
     }
     while s.queue.count || s.interferences.count {
+        #if ISEL_SCHED_DEBUG {
+            for q: s.queue {
+                n := s.sunits[q].node;
+                print("  avail SU% opc % ord % prio % h % d % cs % scr % qid %\n", q, isel_opcode(st.dag, n), st.dag.n_order[n], isel_node_priority(s, q), isel_height(s, q), isel_depth(s, q), isel_closest_succ(s, q), isel_calc_max_scratches(s, q), s.sunits[q].node_queue_id);
+            }
+        }
         su := isel_pick_node_bottom_up(s);
+        #if ISEL_SCHED_DEBUG print("pick SU% cycle %\n", su, s.cur_cycle);
+        isel_advance_to_cycle(s, isel_height(s, su));   // AdvancePastStalls
         isel_schedule_node_bottom_up(s, su);
+        while s.queue.count == 0 && s.pending.count isel_advance_to_cycle(s, max(s.cur_cycle + 1, s.min_available_cycle));
     }
     // Reverse the order since it is bottom up.
     n := s.sequence.count;
     for i: 0..n / 2 - 1 { t := s.sequence[i]; s.sequence[i] = s.sequence[n - 1 - i]; s.sequence[n - 1 - i] = t; }
     return s;
+}
+
+// initVRegCycle: a node with only live-in (vreg CopyFromReg) operands and only live-out (vreg CopyToReg) uses
+isel_init_vreg_cycle :: (s: *Isel_Sched, su: u32) {
+    dag := s.st.dag;
+    live_in := false;
+    for s.sunits[su].preds {
+        if it.is_chain || it.is_artificial continue;
+        n := s.sunits[it.su].node;
+        if n != ISEL_NO_NODE && isel_opcode(dag, n) == ISD.CopyFromReg && isel_is_virtual_reg(isel_register_of(dag, isel_operand(dag, n, 1).node)) { live_in = true; continue; }
+        return;
+    }
+    if !live_in return;
+    live_out := false;
+    for s.sunits[su].succs {
+        if it.is_chain || it.is_artificial continue;
+        n := s.sunits[it.su].node;
+        if n != ISEL_NO_NODE && isel_opcode(dag, n) == ISD.CopyToReg && isel_is_virtual_reg(isel_register_of(dag, isel_operand(dag, n, 1).node)) { live_out = true; continue; }
+        return;
+    }
+    if !live_out return;
+    s.sunits[su].is_vreg_cycle = true;
+    for s.sunits[su].preds if !it.is_chain && !it.is_artificial s.sunits[it.su].is_vreg_cycle = true;
 }

@@ -19,7 +19,7 @@ isel_select_schedule_emit :: (st: *Isel_State, mbb: Mbb, insert_pos: Mi) -> Mi {
     // Third, instruction select all of the operations to machine code, adding the code to the MachineBasicBlock.
     isel_do_instruction_selection(st);
     // Schedule machine code.
-    sched := isel_schedule(st);
+    sched := isel_schedule(st, mbb_is_successor(mbb, mbb));
     // Emit machine code to BB. This can change 'BB' to the last block being inserted into.
     return isel_emit_schedule(sched, mbb, insert_pos);
 }
