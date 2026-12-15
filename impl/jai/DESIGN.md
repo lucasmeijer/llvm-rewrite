@@ -1042,5 +1042,8 @@ cgt_*.jai). One file per LLVM unit, all procedures `xl_*` / `cc_*`, no vtables:
 - `xl_custom_inserter.jai`: X86TargetLowering::EmitInstrWithCustomInserter, run from finalize-isel
   (ra_emit_instr_with_custom_inserter). A switch on the pseudo opcode; CMOV_* (EmitLoweredSelect) and
   FP*_TO_INT*_IN_MEM so far. Add new custom inserters there.
+- Extended integer EVTs (i24, i72) are `MVT` values `MVT_EXT_INT_BASE + bits` (cgt_vt.jai); only the mvt_*/evt_*
+  accessors know the encoding, MVT-indexed tables check `mvt_is_extended` first. They are never legal: the type
+  legalizer promotes them to the round type, LegalizeDAG splits their memory accesses.
 - `jai-xl-check` (bin/opt under that name): prints calling-convention assignments and action tables for comparison
   with LLVM (`jai-xl-check cc i32 double i128 ...`, `jai-xl-check actions`).
