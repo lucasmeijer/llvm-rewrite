@@ -53,6 +53,10 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         dag.root = sdb_get_memset(b, root, dst, val, size, max(lmi_dest_align(i), 1), is_vol, iid == IID_MEMSET_INLINE,
                                  call_arg(i, 0));
 
+      case SDB_IID_VASTART; sdb_visit_va_start(b, i); return;
+      case SDB_IID_VAEND;   sdb_visit_va_end(b, i); return;
+      case SDB_IID_VACOPY;  sdb_visit_va_copy(b, i); return;
+
       case IID_LIFETIME_START; #through;
       case IID_LIFETIME_END;
         // Stack coloring is not enabled at -O0: discard the region information. At -O1+ LLVM emits LIFETIME_START/END

@@ -431,13 +431,36 @@ xl_lower_vastart :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
   } else { xl_no_mf(); return SD_NULL; }
 }
 
+// LowerVACOPY (SysV x86-64: the va_list is a 24-byte struct { i32, i32, ptr, ptr })
+xl_lower_vacopy :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    if st_isTargetWin64(st) xl_fatal("unsupported: Win64 va_copy");
+    chain := sd_op(dag, n, 0);
+    dst := sd_op(dag, n, 1);
+    src := sd_op(dag, n, 2);
+    dst_sv := xl_sd_src_value(dag, sd_op(dag, n, 3).node);
+    src_sv := xl_sd_src_value(dag, sd_op(dag, n, 4).node);
+    r := sd_get_memcpy(dag, chain, dst, src, sd_get_int_ptr_constant(dag, 24), 8, 8, false, false, dst_sv, src_sv);
+    if sd_is_null(r) xl_fatal("unsupported: va_copy through a memcpy libcall");
+    return r;
+}
+
+// CreateCopyOfByValArgument: an always-inline memcpy of the byval object into the outgoing argument slot
+xl_create_copy_of_by_val_argument :: (dag: *Sel_Dag, src: SDValue, dst: SDValue, chain: SDValue, flags: Isd_Arg_Flags) -> SDValue {
+    size := sd_get_int_ptr_constant(dag, cast(u64) isd_arg_flags_byval_size(flags));
+    a := cast(u64) isd_arg_flags_byval_align(flags);
+    r := sd_get_memcpy(dag, chain, dst, src, size, a, a, false, true, NONE, NONE);
+    if sd_is_null(r) xl_fatal("unsupported: byval copy through a memcpy libcall");
+    return r;
+}
+
 // ---------------------------------------------------------------- LowerCall
 
 // X86TargetLowering::LowerMemOpCallTo
 xl_lower_mem_op_call_to :: (dag: *Sel_Dag, chain: SDValue, stack_ptr: SDValue, arg: SDValue, va: CC_Val_Assign, flags: Isd_Arg_Flags, is_byval: bool) -> SDValue {
     ptr_vt := xl_ptr_vt(dag);
     ptr_off := sd_get_node(dag, ISD.ADD, ptr_vt, stack_ptr, sd_get_constant(dag, cast(u64) va.offset, ptr_vt));
-    if is_byval xl_fatal("unsupported: byval call operand (CreateCopyOfByValArgument)");
+    if is_byval return xl_create_copy_of_by_val_argument(dag, arg, ptr_off, chain, flags);
     return sd_get_store(dag, chain, arg, ptr_off, xl_mmo_stack(dag, va.offset, sd_vt(dag, arg)));
 }
 

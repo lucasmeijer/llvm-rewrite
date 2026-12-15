@@ -1907,6 +1907,7 @@ Sd_Arg_List_Entry :: struct {
     is_sext, is_zext, is_noext, is_inreg, is_sret, is_nest, is_byval, is_preallocated, is_inalloca, is_returned: bool;
     is_swift_self, is_swift_async, is_swift_error: bool;
     alignment: u64;        // 0 = none
+    indirect_type: Type_Id = NONE;   // the byval type
 }
 
 // SelectionDAGBuilder::visitCall + LowerCallTo + lowerInvokable (no EH pad)
@@ -1947,7 +1948,14 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
         e.is_swift_self = call_param_has_attr(i, k, .SwiftSelf);
         e.is_swift_async = call_param_has_attr(i, k, .SwiftAsync);
         e.is_swift_error = call_param_has_attr(i, k, .SwiftError);
-        if e.is_byval || e.is_preallocated || e.is_inalloca fatal("unsupported: byval/inalloca/preallocated call arguments");
+        if e.is_preallocated || e.is_inalloca fatal("unsupported: inalloca/preallocated call arguments");
+        // ArgListEntry::setAttributes: Alignment = getParamStackAlign, else (byval) getParamAlign
+        sa := call_param_attr(i, k, .StackAlignment);
+        if sa e.alignment = sa.ival;
+        if e.is_byval {
+            e.indirect_type = call_param_byval_type(i, k);
+            if !e.alignment { pa := call_param_attr(i, k, .Alignment); if pa e.alignment = pa.ival; }
+        }
         array_add(*args, e);
     }
     cli: Call_Lowering_Info;
@@ -2045,8 +2053,13 @@ sd_lower_call_to :: (dag: *Sel_Dag, cli: *Call_Lowering_Info, args: [] Sd_Arg_Li
             if arg.is_swift_self flags.bits |= ARGF_SWIFT_SELF;
             if arg.is_swift_async flags.bits |= ARGF_SWIFT_ASYNC;
             if arg.is_swift_error flags.bits |= ARGF_SWIFT_ERROR;
+            if arg.is_byval flags.bits |= ARGF_BYVAL;
             mem_align := orig_align;
-            if arg.alignment mem_align = cast(s64) arg.alignment;
+            if arg.is_byval {
+                flags.byval_size = cast(u32) dl_type_alloc_size(arg.indirect_type);
+                if arg.alignment mem_align = cast(s64) arg.alignment;
+                else mem_align = max(cast(s64) dl_alignment(arg.indirect_type, true), 8);   // X86 getByValTypeAlignment
+            } else if arg.alignment mem_align = cast(s64) arg.alignment;
             isd_arg_flags_set_mem_align(*flags, mem_align);
             if arg.is_nest flags.bits |= ARGF_NEST;
             pvt := xl_get_register_type_for_calling_conv(dag, cli.cc, vt);

@@ -25,6 +25,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.BRCOND;         return xl_lower_conditional_branch(dag, st, op);
         case ISD.SELECT;         return xl_lower_select(dag, st, op);
         case ISD.VASTART;        return xl_lower_vastart(dag, st, op);
+        case ISD.VACOPY;         return xl_lower_vacopy(dag, st, op);
         case ISD.UADDO; #through;
         case ISD.USUBO; #through;
         case ISD.SADDO; #through;
