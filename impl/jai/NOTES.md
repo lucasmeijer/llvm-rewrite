@@ -4570,9 +4570,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   order (peephole-opt's optimizeExtInstr visits uses in use-list order, which `llc -run-pass` on the same MIR
   reproduces), unnamed allocas (the MIR driver can't link `%stack.N` to an unnamed alloca, so stack-coloring's IR
   update is invisible there), and one machine-sink instruction order in oourafft (gone with the pressure check).
-- Not ported: early-ifcvt / x86-domain-reassignment (off on x86-64 without AVX-512 anyway). Deviations inside
-  ported passes (never wrong code): peephole does not fold the constant-materializing pseudos (V_SET0, FsFLD0SD)
-  as new constant-pool loads.
+- Not ported: early-ifcvt / x86-domain-reassignment (off on x86-64 without AVX-512 anyway). ms_fold.jai's
+  fold-with-load does not turn the constant-materializing pseudos (V_SET0, FsFLD0SD, ...) into constant-pool
+  loads; the peephole never asks (isLoadFoldable needs mayLoad), but InlineSpiller's remat folding would.
 - Compile time (debug build, -time-passes, tests/perf/scaling n2000 -> n8000): machine-sink sorted the successor
   list with an insertion sort (quadratic on 8000-way switches; now a stable merge sort like llvm::stable_sort) and
   tested isSuccessor linearly per dominator child; peephole cleared LocalMIs per block (diamonds n8000 2.8 s ->
