@@ -327,6 +327,8 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         if sd_vt(dag, res) != rvt xl_fatal("unsupported: unrolled vector op type mismatch");
     } else if opc == ISD.CopyToReg {
         xl_fatal("unsupported: CopyToReg of an illegal vector type");
+    } else if opc >= ISD.VECREDUCE_ADD && opc <= ISD.VECREDUCE_UMIN {
+        res = xl_widen_vecop_vecreduce(dag, n, w, ne);   // xl_vecreduce.jai
     } else {
         xl_fatal(tprint("unsupported: widening operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }
@@ -553,6 +555,18 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         if !mvt_is_vector(rvt) xl_fatal("unsupported: BITCAST of a split vector to a scalar");
         rhvt := xl_half_vt(rvt);
         res = sd_get_concat_vectors(dag, rvt, .[xl_bitcast(dag, rhvt, lo), xl_bitcast(dag, rhvt, hi)]);
+    } else if opc == ISD.CTTZ_ELTS || opc == ISD.CTTZ_ELTS_ZERO_POISON {
+        // SplitVecOp_CttzElts: cttz(lo) != VL ? cttz(lo) : VL + cttz(hi)
+        rvt := sd_node_vt(dag, n, 0);
+        res_lo := sd_get_node(dag, ISD.CTTZ_ELTS, rvt, lo);
+        vl := sd_get_constant(dag, cast(u64) mvt_vector_num_elements(sd_vt(dag, lo)), rvt);
+        ne_vl := sd_get_setcc(dag, xl_setcc_result_type(tl.st, rvt), res_lo, vl, ISD.SETNE);
+        res_hi := sd_get_node(dag, opc, rvt, hi);
+        res = sd_get_node(dag, ISD.SELECT, rvt, ne_vl, res_lo, sd_get_node(dag, ISD.ADD, rvt, vl, res_hi));
+    } else if opc >= ISD.VECREDUCE_ADD && opc <= ISD.VECREDUCE_UMIN {
+        // SplitVecOp_VECREDUCE: reduce(op(lo, hi))
+        partial := sd_get_node(dag, xl_vecreduce_base_opcode(opc), sd_vt(dag, lo), lo, hi);
+        res = sd_get_node_flags(dag, opc, sd_node_vt(dag, n, 0), .[partial], dag.n_flags[n]);
     } else {
         xl_fatal(tprint("unsupported: splitting operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }

@@ -142,3 +142,32 @@ xl_expand_vecreduce :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     if rvt != evt res = sd_get_node(dag, ISD.ANY_EXTEND, rvt, res);
     return res;
 }
+
+// SelectionDAG::getIdentityElement for the integer reduction base opcodes
+xl_vecreduce_identity :: (dag: *Sel_Dag, bin: u32, evt: MVT) -> SDValue {
+    bits := mvt_size_in_bits(evt);
+    all: u64 = ifx bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else ((cast(u64) 1) << bits) - 1;
+    sign: u64 = (cast(u64) 1) << (bits - 1);
+    v: u64;
+    if bin == {
+        case ISD.ADD; #through; case ISD.OR; #through; case ISD.XOR; #through; case ISD.UMAX; v = 0;
+        case ISD.MUL; v = 1;
+        case ISD.AND; #through; case ISD.UMIN; v = all;
+        case ISD.SMAX; v = sign;
+        case ISD.SMIN; v = all >> 1;
+        case; xl_fatal("no identity element");
+    }
+    return sd_get_constant(dag, v, evt);
+}
+
+// WidenVecOp_VECREDUCE (fixed-length, no VP reductions on x86): pad the widened lanes with the identity element
+xl_widen_vecop_vecreduce :: (dag: *Sel_Dag, n: u32, wide: SDValue, orig_ne: u32) -> SDValue {
+    opc := sd_opc(dag, n);
+    wvt := sd_vt(dag, wide);
+    evt := mvt_vector_element_type(wvt);
+    neutral := xl_vecreduce_identity(dag, xl_vecreduce_base_opcode(opc), evt);
+    op := wide;
+    for k: orig_ne..mvt_vector_num_elements(wvt) - 1
+        op = sd_get_node(dag, ISD.INSERT_VECTOR_ELT, wvt, op, neutral, sd_get_vector_idx_constant(dag, cast(u64) k));
+    return sd_get_node_flags(dag, opc, sd_node_vt(dag, n, 0), .[op], dag.n_flags[n]);
+}
