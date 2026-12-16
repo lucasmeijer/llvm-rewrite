@@ -14,6 +14,7 @@ Mi_Pass :: enum u8 {
     PROLOG_EPILOG;          // "prolog-epilog"
     POST_RA_PSEUDO;         // "postrapseudos"
     X86_PSEUDO;             // "x86-pseudo"
+    CFI_INSTR_INSERTER;     // "cfi-instr-inserter"   (X86 addPreEmitPass2)
 }
 
 mi_pass_name :: (p: Mi_Pass) -> string {
@@ -26,6 +27,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .PROLOG_EPILOG; return "prolog-epilog";
         case .POST_RA_PSEUDO; return "postrapseudos";
         case .X86_PSEUDO; return "x86-pseudo";
+        case .CFI_INSTR_INSERTER; return "cfi-instr-inserter";
     }
     return "";
 }
@@ -139,6 +141,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .PROLOG_EPILOG; ra_pei_run();
         case .POST_RA_PSEUDO; ra_expand_post_ra_pseudos_run();
         case .X86_PSEUDO; ra_x86_expand_pseudo_run();
+        case .CFI_INSTR_INSERTER; ra_cfi_instr_inserter_run();   // ra_cfi_inserter.jai
         case; fatal("unsupported: machine pass % is not implemented yet", mi_pass_name(p));
     }
 }

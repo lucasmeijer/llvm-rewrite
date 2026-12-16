@@ -319,6 +319,11 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             xl_replace_value(tl, .{n, 0}, v0);
             xl_replace_value(tl, .{n, 2}, ch);
             res = ok;
+        case ISD.MERGE_VALUES;
+            // PromoteIntRes_MERGE_VALUES: DisintegrateMERGE_VALUES (every other result becomes its operand), then
+            // the promoted operand
+            for k: 0..cast(s64) sd_nvals(dag, n) - 1 if k != r xl_replace_value(tl, .{n, cast(u32) k}, sd_op(dag, n, cast(u32) k));
+            res = xl_get_promoted(tl, sd_op(dag, n, r));
         case ISD.FREEZE;
             res = sd_get_node(dag, ISD.FREEZE, nvt, xl_get_promoted(tl, sd_op(dag, n, 0)));
         case ISD.FP_TO_SINT; #through;

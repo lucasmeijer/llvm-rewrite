@@ -4,6 +4,7 @@
 #load "sd_dump.jai";
 #load "sd_fli.jai";
 #load "sd_builder.jai";
+#load "sd_eh.jai";
 #load "sd_intrinsics.jai";
 #load "sd_aggregates.jai";
 #load "sd_inline_asm.jai";

@@ -5,10 +5,13 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
     xl := *tti_get(f).xl;
     fli: Sd_Fli;
     fli_set(*fli, f, xl);
+    sd_eh_function_begin(*fli);   // EH pads, the function's EH tables (sd_eh.jai)
     b: Sd_Builder;
     sdb_function_begin(*b, *fli, xl);
     for bb: sd_function_rpo(f) {
-        // SelectBasicBlock: build the DAG of the block (LowerArguments for the entry block).
+        // Setup an EH landing-pad block (PrepareEHLandingPad), then SelectBasicBlock: build the DAG of the block
+        // (LowerArguments for the entry block).
+        if mfn.blocks[fli_get_mbb(*fli, bb)].is_eh_pad sd_eh_prepare_landing_pad(*fli, bb);
         sdb_build_block_dag(*b, bb);
         mbb := cast(Mbb) fli.mbb;
         // CodeGenAndEmitDAG: combine / legalize types / legalize / combine, then select, schedule, emit.

@@ -173,7 +173,7 @@ sd_register_type :: (vt: MVT) -> MVT {
     if mvt_is_vector(vt) return xl_register_type(sd_cur_xl, vt);   // getVectorTypeBreakdown (vectors: x86 tables)
     if mvt_is_extended(vt) return sd_register_type(evt_round_integer_type(vt));   // i24 -> i32, i72 -> i128 -> i64
     if vt == {
-        case .i1; return .i8;
+        case .i1; #through; case .i2; #through; case .i4; return .i8;   // promoted to i8
         case .i8; #through; case .i16; #through; case .i32; #through; case .i64; #through;
         case .f32; #through; case .f64; #through; case .f80; #through; case .f128; return vt;
         case .i128; return .i64;

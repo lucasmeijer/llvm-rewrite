@@ -698,7 +698,10 @@ asm_emit_function :: () {
     asm_comment(value_as_operand(f));
     asm_line(tprint("%:", sym));
     needs_cfi := asm_needs_cfi(f);
+    asm_eh_begin_function(needs_cfi);   // mi_eh.jai: DwarfCFIException
+    asm_eh_emit_function_begin_label();
     if needs_cfi asm_directive(".cfi_startproc");
+    asm_eh_emit_cfi_personality();
     b := mfn.first_block;
     while b != MI_NONE {
         asm_emit_block_start(b);
@@ -712,6 +715,7 @@ asm_emit_function :: () {
     asm_line(tprint("%:", fn_end));
     asm_directive(".size", tprint("%, %-%", sym, fn_end, sym));
     if needs_cfi asm_directive(".cfi_endproc");
+    asm_eh_end_function();
     asm_emit_jump_table_info();
     asm_comment("-- End function");
     asm_line("");
@@ -1021,6 +1025,13 @@ fp_to_string_default :: (k: Type_Kind, w: [] u64) -> string {
     }
     while i < nd { append(*sb, buffer[nd - i - 1]); i += 1; }
     return builder_to_string(*sb,, allocator = temp);
+}
+
+// MCContext::createTempSymbol(): the next .Ltmp<N> (also used by mi_eh.jai / sd_eh.jai for EH labels)
+asm_create_temp_symbol :: () -> string {
+    s := copy_string(tprint(".Ltmp%", A.tmp_counter));
+    A.tmp_counter += 1;
+    return s;
 }
 
 // AsmPrinter::GetBlockAddressSymbol: one temporary label per address-taken IR block, created on first use

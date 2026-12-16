@@ -473,6 +473,7 @@
 #load "mi_print.jai";
 #load "mi_llc.jai";
 #load "mi_asm.jai";
+#load "mi_eh.jai";
 #load "mi_mc_lower.jai";
 #load "isel.jai";   // instruction selection (backend, jai_cg_isel)
 #load "ra_all.jai";

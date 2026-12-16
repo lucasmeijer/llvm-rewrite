@@ -767,8 +767,12 @@ isel_emit_special_node :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: 
       case ISD.CopyFromReg;
         src := isel_register_of(dag, isel_operand(dag, n, 1).node);
         isel_emit_copy_from_reg(e, SDValue.{n, 0}, is_clone, src);
-      case ISD.EH_LABEL; #through; case ISD.ANNOTATION_LABEL;
-        isel_fatal("unsupported: EH_LABEL/ANNOTATION_LABEL in InstrEmitter");
+      case ISD.EH_LABEL;
+        i := isel_create_mi(MI_TARGET_EH_LABEL);
+        mi_add_mcsym(i, sd_eh_label_symbol(dag, n));
+        isel_insert(e, i);
+      case ISD.ANNOTATION_LABEL;
+        isel_fatal("unsupported: ANNOTATION_LABEL in InstrEmitter");
       case ISD.LIFETIME_START; #through; case ISD.LIFETIME_END;
         tar := cast(u32) (ifx o == ISD.LIFETIME_START then X86.LIFETIME_START else X86.LIFETIME_END);
         i := isel_create_mi(tar);

@@ -7,3 +7,4 @@
 #load "ra_post_ra.jai";
 #load "ra_mir_parse.jai";
 #load "ra_fp_stackifier.jai";
+#load "ra_cfi_inserter.jai";

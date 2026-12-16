@@ -12,6 +12,7 @@
 
 Sd_Builder :: struct {
     dag: Sel_Dag;
+    cur_eh_pad: Value_Id = NONE;          // the landing pad of the invoke being lowered (lowerInvokable's EHPadBB)
     has_tail_call: bool;                  // HasTailCall: the block ended with a tail call
     fli: *Sd_Fli;
     node_map: Table(Value_Id, SDValue);   // NodeMap
@@ -1704,6 +1705,9 @@ sdb_visit :: (b: *Sd_Builder, i: Value_Id) {
         case .GEP; sdb_visit_gep(b, i);
         case .SELECT; sdb_visit_select(b, i);
         case .CALL; sdb_visit_call(b, i);
+        case .INVOKE; sdb_visit_invoke(b, i);              // sd_eh.jai
+        case .LANDINGPAD; sdb_visit_landing_pad(b, i);
+        case .RESUME; fatal("unsupported: resume in the SelectionDAG builder (DwarfEHPrepare lowers it)");
         case .EXTRACTVALUE; sdb_visit_extract_value(b, i);   // sd_aggregates.jai
         case .ATOMICRMW; sdb_visit_atomic_rmw(b, i);
         case .CMPXCHG; sdb_visit_atomic_cmp_xchg(b, i);
@@ -2109,6 +2113,8 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     }
     cli: Call_Lowering_Info;
     sdb_cur_loc(b);
+    eh_begin_label := "";
+    if b.cur_eh_pad != NONE eh_begin_label = sdb_lower_start_eh(b);   // lowerInvokable (sd_eh.jai)
     cli.chain = sdb_get_root(b);
     cli.ret_ty = vtype(i);
     cli.callee = callee;
@@ -2132,6 +2138,7 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
         b.has_tail_call = true;
         b.pending_exports.count = 0;
     } else dag.root = chain;
+    if b.cur_eh_pad != NONE sdb_lower_end_eh(b, eh_begin_label);
     if !sd_is_null(res) sdb_set_value(b, i, res);   // (lowerRangeToAssertZExt: !range only at -O1+ inputs)
 }
 
