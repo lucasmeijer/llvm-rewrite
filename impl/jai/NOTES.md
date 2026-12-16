@@ -4560,13 +4560,24 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - x86-cf-opt (PUSH sequences) exposed a PEI bug: blockEndIsUnreachable must be "all successors are EH pads and only
   meta instructions follow", not "no return follows" (the `addq $N, %rsp` after a call was dropped before
   noreturn calls; tests/e2e/src/calls/stack_args_noreturn.c).
+- MachineSink is complete: MachineCycleInfo (ms_cycles.jai, irreducible cycles included), MachineInstr::mayAlias
+  with the codegen AA (BasicAA over the IR function, built lazily per function after `fam_invalidate`: the IR
+  passes of codegen and stack coloring change the IR), getBBRegisterPressure as a RegPressureTracker without
+  LiveIntervals (it needs `lis.reserved`, so ms_sink_run fills it with ra_init_reserved). Stack coloring moves and
+  RAUWs the IR allocas like LLVM (and marks the printer's slot numbers dirty).
+- Test-suite sweep (1933 programs, `-jai-ra-mir` per pass, 2026-12-16): no pass differs from llc except through
+  MIR round-trip artifacts: block numbers after splits (LLVM's numbering keeps holes of erased blocks), use-list
+  order (peephole-opt's optimizeExtInstr visits uses in use-list order, which `llc -run-pass` on the same MIR
+  reproduces), unnamed allocas (the MIR driver can't link `%stack.N` to an unnamed alloca, so stack-coloring's IR
+  update is invisible there), and one machine-sink instruction order in oourafft (gone with the pressure check).
 - Not ported: early-ifcvt / x86-domain-reassignment (off on x86-64 without AVX-512 anyway). Deviations inside
-  ported passes (never wrong code): MachineSink's RegPressureTracker check answers "not exceeded" and has no AA
-  (MachineInstr::mayAlias without IR alias analysis); cycles are MachineLoopInfo loops; stack coloring leaves the
-  IR allocas alone (LLVM also RAUWs them); peephole does not fold the constant-materializing pseudos (V_SET0,
-  FsFLD0SD) as new constant-pool loads.
-- Compile time: machine-sink sorted the successor list with an insertion sort (quadratic on 8000-way switches);
-  now a stable merge sort like llvm::stable_sort.
+  ported passes (never wrong code): peephole does not fold the constant-materializing pseudos (V_SET0, FsFLD0SD)
+  as new constant-pool loads.
+- Compile time (debug build, -time-passes, tests/perf/scaling n2000 -> n8000): machine-sink sorted the successor
+  list with an insertion sort (quadratic on 8000-way switches; now a stable merge sort like llvm::stable_sort) and
+  tested isSuccessor linearly per dominator child; peephole cleared LocalMIs per block (diamonds n8000 2.8 s ->
+  0.05 s; now a generation stamp). Still quadratic like LLVM's own: early-tailduplication on switch (the PHI
+  operand search per successor; LLVM 0.017 s at n8000, ours 0.29 s debug).
 - Runtime with regallocfast: the SSA passes change little (flops-5 2.54 s with, 2.50 s without); their value comes
   with the greedy allocator.
 - Shared helpers: ra_mi_queries.jai (MachineInstr queries, LiveRegUnits, computeRegisterLiveness), ms_tii.jai
