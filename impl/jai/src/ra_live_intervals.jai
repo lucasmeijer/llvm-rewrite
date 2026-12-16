@@ -106,7 +106,7 @@ lis_reg_instructions :: (reg: Mreg) -> [..] Mi {
 // MachineInstr::readsWritesVirtualRegister
 mi_reads_writes_vreg :: (m: Mi, reg: Mreg) -> reads: bool, writes: bool {
     part_def, full_def, use := false, false, false;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_reg(o) != reg continue;
         if !ra_mo_is_def(o) use |= !ra_mo_is_undef(o);
@@ -117,7 +117,7 @@ mi_reads_writes_vreg :: (m: Mi, reg: Mreg) -> reads: bool, writes: bool {
 }
 mi_reads_vreg :: (m: Mi, reg: Mreg) -> bool { r, w := mi_reads_writes_vreg(m, reg); return r; }
 lis_all_defs_are_dead :: (m: Mi) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
         if !ra_mo_is_dead(o) return false;
@@ -577,7 +577,7 @@ lis_compute_reg_masks :: () {
         // getBeginClobberMask / getCustomEHPadPreservedMask: funclets only (unsupported), X86 has no custom mask
         m := ra_mbb_first(b);
         while m != MI_NONE {
-            for k: 0..ra_nops(m)-1 {
+            if ra_nops(m) for k: 0..ra_nops(m)-1 {
                 o := ra_op(m, k);
                 if !ra_mo_is_regmask(o) continue;
                 array_add(*lis.reg_mask_slots, si_reg_slot(sl_get_instruction_index(m)));
@@ -872,7 +872,7 @@ lis_add_kill_flags :: (phys_of: (Mreg) -> Mreg) {
 }
 // MachineInstr::clearRegisterKills (virtual register)
 mi_clear_register_kills :: (m: Mi, reg: Mreg) {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) continue;
         r := ra_mo_reg(o);

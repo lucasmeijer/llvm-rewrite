@@ -70,7 +70,7 @@ ro_push_reg :: (l: *[..] Vreg_Or_Unit, reg: Mreg) {
 // RegisterOperands::collect(MI, TRI, MRI, TrackLaneMasks=false, IgnoreDead)
 ro_collect :: (ro: *Register_Operands, m: Mi, ignore_dead: bool) {
     ro.uses.count = 0; ro.defs.count = 0; ro.dead_defs.count = 0;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || !ra_mo_reg(o) continue;
         reg := ra_mo_reg(o);

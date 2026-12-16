@@ -19,7 +19,7 @@ hme_reg_unit_li :: (h: *Hm_Editor, unit: u32) -> *Live_Range {
 
 hme_update_all_ranges :: (h: *Hm_Editor, m: Mi) {
     has_reg_mask := false;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_regmask(o) has_reg_mask = true;
         if !ra_mo_is_reg(o) continue;
@@ -70,7 +70,7 @@ hme_handle_move_down :: (h: *Hm_Editor, lr: *Live_Range) {
         if si_is_earlier_equal_instr(new_idx, lr.segments[old_in].end) return;
         kill_mi := sl_get_instruction_from_index(lr.segments[old_in].end);
         if kill_mi != MI_NONE {
-            for k: 0..ra_nops(kill_mi)-1 { o := ra_op(kill_mi, k); if ra_mo_is_reg(o) && !ra_mo_is_def(o) ra_mo_set_kill(o, false); }
+            if ra_nops(kill_mi) for k: 0..ra_nops(kill_mi)-1 { o := ra_op(kill_mi, k); if ra_mo_is_reg(o) && !ra_mo_is_def(o) ra_mo_set_kill(o, false); }
         }
         next := old_in + 1;
         if next != e && !si_is_same_instr(old_idx, lr.segments[next].start) && si_is_earlier_instr(lr.segments[next].start, new_idx) {
@@ -213,7 +213,7 @@ hme_handle_move_up :: (h: *Hm_Editor, lr: *Live_Range, vu: Vreg_Or_Unit) {
         }
         kill_mi := sl_get_instruction_from_index(new_idx);
         if kill_mi != MI_NONE {
-            for k: 0..ra_nops(kill_mi)-1 { o := ra_op(kill_mi, k); if ra_mo_is_reg(o) && ra_mo_is_def(o) ra_mo_set_dead(o, false); }
+            if ra_nops(kill_mi) for k: 0..ra_nops(kill_mi)-1 { o := ra_op(kill_mi, k); if ra_mo_is_reg(o) && ra_mo_is_def(o) ra_mo_set_dead(o, false); }
         }
     } else {
         seg_copy_backward(lr, new_out, old_out, old_out + 1);
@@ -247,7 +247,7 @@ hme_find_last_use_before :: (h: *Hm_Editor, before: Slot_Index, vu: Vreg_Or_Unit
         if sl_is_debug_or_pseudo(mii) continue;
         idx := sl_get_instruction_index(mii);
         if !si_is_earlier_instr(before, idx) return before;
-        for k: 0..ra_nops(mii)-1 {
+        if ra_nops(mii) for k: 0..ra_nops(mii)-1 {
             o := ra_op(mii, k);
             if !ra_mo_is_reg(o) || ra_mo_is_undef(o) || !ra_is_physical(ra_mo_reg(o)) continue;
             for u: x86_reg_regunits(ra_mo_reg(o)) if u == vu return si_reg_slot(idx);

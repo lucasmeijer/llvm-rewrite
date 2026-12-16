@@ -52,7 +52,7 @@ ta_get_single_def :: (t: *Ra_Two_Addr, reg: Mreg) -> Mi {
 
 // findRegisterDefOperandIdx(Reg, TRI) (isDead=false, Overlap=false)
 ta_find_register_def_operand_idx :: (m: Mi, reg: Mreg) -> s64 {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
         r := ra_mo_reg(o);
@@ -114,7 +114,7 @@ ta_is_copy_to_reg :: (m: Mi) -> bool, src: Mreg, dst: Mreg, src_phys: bool, dst_
 
 // isPlainlyKilled(MI, Reg) without LIS: MI->killsRegister(Reg)
 ta_is_plainly_killed_reg :: (m: Mi, reg: Mreg) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) || !ra_mo_is_kill(o) continue;
         if ra_mo_reg(o) == reg return true;
@@ -148,7 +148,7 @@ ta_has_one_use :: (reg: Mreg) -> bool {
 }
 
 ta_is_two_addr_use :: (m: Mi, reg: Mreg) -> bool, Mreg {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) || ra_mo_reg(o) != reg continue;
         ti: u32;
@@ -220,7 +220,7 @@ ta_remove_clobbered_src_reg_map :: (t: *Ra_Two_Addr, m: Mi) {
         src := ra_mo_reg(ra_op(m, 1));
         if ta_regs_are_compatible(dst, ta_get_mapped_reg(src, *t.src_reg_map)) return;
     }
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_regmask(o) { ta_remove_map_reg_entry(o, *t.src_reg_map); continue; }
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
@@ -350,7 +350,7 @@ ta_reschedule_mi_below_kill :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, reg: Mre
     uses: [..] Mreg; uses.allocator = temp;
     kills: [..] Mreg; kills.allocator = temp;
     defs: [..] Mreg; defs.allocator = temp;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) continue;
         r := ra_mo_reg(o);
@@ -381,7 +381,7 @@ ta_reschedule_mi_below_kill :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, reg: Mre
         if num_visited > 10 return false;
         num_visited += 1;
         if mi_has_unmodeled_side_effects(o_mi) || mi_is_call(o_mi) || mi_is_branch(o_mi) || mi_is_terminator(o_mi) return false;
-        for k: 0..ra_nops(o_mi)-1 {
+        if ra_nops(o_mi) for k: 0..ra_nops(o_mi)-1 {
             o := ra_op(o_mi, k);
             if !ra_mo_is_reg(o) continue;
             r := ra_mo_reg(o);
@@ -444,7 +444,7 @@ ta_reschedule_kill_above_mi :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, reg: Mre
     kills: [..] Mreg; kills.allocator = temp;
     defs: [..] Mreg; defs.allocator = temp;
     live_defs: [..] Mreg; live_defs.allocator = temp;
-    for k: 0..ra_nops(kill_mi)-1 {
+    if ra_nops(kill_mi) for k: 0..ra_nops(kill_mi)-1 {
         o := ra_op(kill_mi, k);
         if !ra_mo_is_reg(o) continue;
         r := ra_mo_reg(o);
@@ -469,7 +469,7 @@ ta_reschedule_kill_above_mi :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, reg: Mre
         num_visited += 1;
         if mi_has_unmodeled_side_effects(o_mi) || mi_is_call(o_mi) || mi_is_branch(o_mi) || mi_is_terminator(o_mi) return false;
         other_defs: [..] Mreg; other_defs.allocator = temp;
-        for k: 0..ra_nops(o_mi)-1 {
+        if ra_nops(o_mi) for k: 0..ra_nops(o_mi)-1 {
             o := ra_op(o_mi, k);
             if !ra_mo_is_reg(o) continue;
             r := ra_mo_reg(o);
@@ -575,7 +575,7 @@ ta_try_instruction_transform :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, src_idx
             m2 := m;
             ta_try_instruction_transform(t, *new_mi, *m2, cast(u32) new_src_idx, cast(u32) new_dst_idx, dist, true);
             if ra_mo_is_kill(ra_op(new_mis[1], cast(u32) new_src_idx)) {
-                for k: 0..ra_nops(m)-1 {
+                if ra_nops(m) for k: 0..ra_nops(m)-1 {
                     o := ra_op(m, k);
                     if !ra_mo_is_reg(o) || !ra_is_virtual(ra_mo_reg(o)) continue;
                     r := ra_mo_reg(o);
@@ -607,7 +607,7 @@ ta_try_instruction_transform :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, src_idx
 
 // findRegisterUseOperandIdx(Reg, TRI=nullptr)
 ta_find_register_use_operand_idx :: (m: Mi, reg: Mreg) -> s64 {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) == reg return k;
     }
@@ -615,7 +615,7 @@ ta_find_register_use_operand_idx :: (m: Mi, reg: Mreg) -> s64 {
 }
 // registerDefIsDead(Reg, TRI=nullptr)
 ta_register_def_is_dead :: (m: Mi, reg: Mreg) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == reg return ra_mo_is_dead(o);
     }
@@ -654,7 +654,7 @@ ta_process_tied_pairs :: (t: *Ra_Two_Addr, m: Mi, pairs: [] Ra_Tied_Pair, dist: 
     }
     if all_uses_copied {
         remaining: u64 = 0;
-        for k: 0..ra_nops(m)-1 {
+        if ra_nops(m) for k: 0..ra_nops(m)-1 {
             o := ra_op(m, k);
             if !ra_mo_is_reg(o) || ra_mo_is_def(o) continue;
             if ra_mo_reg(o) == reg_b {
@@ -672,7 +672,7 @@ ta_process_tied_pairs :: (t: *Ra_Two_Addr, m: Mi, pairs: [] Ra_Tied_Pair, dist: 
         }
         if removed_kill && remaining == 0 table_set(*t.src_reg_map, last_copied, reg_b);
     } else if removed_kill {
-        for k: 0..ra_nops(m)-1 {
+        if ra_nops(m) for k: 0..ra_nops(m)-1 {
             o := ra_op(m, k);
             if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) == reg_b { ra_mo_set_kill(o, true); break; }
         }

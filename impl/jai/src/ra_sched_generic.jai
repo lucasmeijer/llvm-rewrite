@@ -311,7 +311,7 @@ bias_phys_reg_bot :: (id: u32) -> s64 {
     }
     if mcid_has(mi(m).opcode, MCID.MoveImm) {
         do_bias := true;
-        for k: 0..ra_nops(m)-1 {
+        if ra_nops(m) for k: 0..ra_nops(m)-1 {
             o := ra_op(m, k);
             if ra_mo_is_reg(o) && ra_mo_is_def(o) && !ra_is_physical(ra_mo_reg(o)) { do_bias = false; break; }
         }
@@ -430,7 +430,7 @@ next_if_debug :: (i_in: Mi, end: Mi) -> Mi {
 // collectVRegUses
 msched_collect_vreg_uses :: (id: u32) {
     m := su(id).instr;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || !ra_mo_reads_reg(o) continue;
         r := ra_mo_reg(o);
@@ -721,7 +721,7 @@ x86_classify_first_macro_fusion :: (opc: u32) -> s32 {   // 0 Test, 1 Cmp, 2 And
 x86_classify_second_macro_fusion :: (m: Mi) -> s32 {
     if mi(m).opcode != X86.JCC_1 return 3;
     cc := ra_mo_imm(ra_op(m, ra_nops(m) - 2));
-    for k: 0..ra_nops(m)-1 { o := ra_op(m, k); if mfn.operands[o].kind == .IMMEDIATE { cc = ra_mo_imm(o); break; } }
+    if ra_nops(m) for k: 0..ra_nops(m)-1 { o := ra_op(m, k); if mfn.operands[o].kind == .IMMEDIATE { cc = ra_mo_imm(o); break; } }
     if cc == X86.COND_E || cc == X86.COND_NE || cc == X86.COND_L || cc == X86.COND_LE || cc == X86.COND_G || cc == X86.COND_GE return 1;
     if cc == X86.COND_B || cc == X86.COND_BE || cc == X86.COND_A || cc == X86.COND_AE return 0;
     if cc == X86.COND_S || cc == X86.COND_NS || cc == X86.COND_P || cc == X86.COND_NP || cc == X86.COND_O || cc == X86.COND_NO return 2;
@@ -804,7 +804,7 @@ x86_is_scheduling_boundary :: (m: Mi) -> bool {
     if mi_is_terminator(m) || mi_is_position(m) return true;
     if opc == X86.INLINEASM_BR return true;
     // MI.modifiesRegister(RSP, TRI)
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_regmask(o) && ra_regmask_clobbers(o, X86.RSP) return true;
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_is_physical(ra_mo_reg(o)) && x86_regs_overlap(ra_mo_reg(o), X86.RSP) return true;

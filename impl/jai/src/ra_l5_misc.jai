@@ -8,7 +8,7 @@
 pid_can_turn_into_implicit_def :: (m: Mi) -> bool {
     opc := mi(m).opcode;
     if opc != X86.COPY && opc != X86.SUBREG_TO_REG && opc != X86.INSERT_SUBREG && opc != X86.REG_SEQUENCE && opc != X86.PHI return false;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reads_reg(o) return false;
     }
@@ -40,7 +40,7 @@ pid_process_implicit_def :: (m: Mi, wl: *[..] Mi) {
         if mi_is_debug_instr(search) continue;
         count += 1;
         if count > 35 { whole_block = false; break; }
-        for k: 0..ra_nops(search)-1 {
+        if ra_nops(search) for k: 0..ra_nops(search)-1 {
             o := ra_op(search, k);
             if !ra_mo_is_reg(o) continue;
             sr := ra_mo_reg(o);

@@ -236,7 +236,7 @@ mo_subst_phys_reg :: (o: Mo, reg_in: Mreg) {
 }
 // MachineInstr::substituteRegister (virtual FromReg)
 mi_substitute_register :: (m: Mi, from: Mreg, to: Mreg, sub_idx: u32) {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_reg(o) != from continue;
         if ra_is_physical(to) mo_subst_phys_reg(o, to); else mo_subst_virt_reg(o, to, sub_idx);
@@ -261,7 +261,7 @@ rc_is_copy_instr :: (m: Mi) -> bool {
 }
 // MachineInstr::readsRegister(Reg, TRI) for a physical register (overlap)
 mi_reads_phys_register :: (m: Mi, reg: Mreg) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) continue;
         r := ra_mo_reg(o);
@@ -353,7 +353,7 @@ rc_eliminate_dead_def :: (c: *Reg_Coalescer, m: Mi, to_shrink: *[..] *Live_Inter
     regs_to_erase: [..] Mreg; regs_to_erase.allocator = temp;
     reads_phys := false;
     add_shrink :: (s: *[..] *Live_Interval, li: *Live_Interval) { for s.* if it == li return; array_add(s, li); }
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) continue;
         reg := ra_mo_reg(o);
@@ -409,7 +409,7 @@ rc_eliminate_dead_defs :: (c: *Reg_Coalescer) {
 
 // ---------------------------------------------------------------- adjustCopiesBackFrom & co.
 rc_find_use_kill_operand_idx :: (m: Mi, reg: Mreg) -> s64 {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) == reg && ra_mo_is_kill(o) return k;
     }
@@ -490,7 +490,7 @@ rc_remove_copy_by_commuting_def :: (c: *Reg_Coalescer, cp: *Coalescer_Pair, copy
     if def_mi == MI_NONE return false, false;
     if !mi_is_commutable(def_mi) return false, false;
     def_idx := -1;
-    for k: 0..ra_nops(def_mi)-1 {
+    if ra_nops(def_mi) for k: 0..ra_nops(def_mi)-1 {
         o := ra_op(def_mi, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == int_a.reg { def_idx = k; break; }
     }
@@ -499,7 +499,7 @@ rc_remove_copy_by_commuting_def :: (c: *Reg_Coalescer, cp: *Coalescer_Pair, copy
     use_op_idx := ra_mi_find_tied_operand_idx(def_mi, cast(u32) def_idx);
     if ra_is_virtual(int_a.reg) {
         found := false;
-        for k: 0..ra_nops(def_mi)-1 {
+        if ra_nops(def_mi) for k: 0..ra_nops(def_mi)-1 {
             o := ra_op(def_mi, k);
             if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == int_a.reg && !ra_mo_subreg(o) found = true;
         }
@@ -661,7 +661,7 @@ rc_eliminate_undef_copy :: (c: *Reg_Coalescer, copy_mi: Mi) -> Mi {
         if lr_live_at(dst_li, use_idx) continue;
         ra_mo_set_undef(o, true);
     }
-    for k: 0..ra_nops(copy_mi)-1 {
+    if ra_nops(copy_mi) for k: 0..ra_nops(copy_mi)-1 {
         o := ra_op(copy_mi, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == dst_reg ra_mo_set_undef(o, true);
     }
@@ -693,7 +693,7 @@ rc_update_reg_defs_uses :: (c: *Reg_Coalescer, src_reg: Mreg, dst_reg: Mreg, sub
             array_add(*visited, use_mi);
         }
         ops: [..] u32; ops.allocator = temp;
-        for k: 0..ra_nops(use_mi)-1 {
+        if ra_nops(use_mi) for k: 0..ra_nops(use_mi)-1 {
             o := ra_op(use_mi, k);
             if ra_mo_is_reg(o) && ra_mo_reg(o) == src_reg array_add(*ops, k);
         }
@@ -752,7 +752,7 @@ jv_is_analyzed :: inline (v: *Jv_Val) -> bool { return v.write_lanes != 0; }
 jv_compute_write_lanes :: (jv: *Join_Vals, def_mi: Mi) -> u64, bool {
     l: u64 = 0;
     redef := false;
-    for k: 0..ra_nops(def_mi)-1 {
+    if ra_nops(def_mi) for k: 0..ra_nops(def_mi)-1 {
         o := ra_op(def_mi, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) || ra_mo_reg(o) != jv.reg continue;
         l |= rc_lane_mask(x86_compose_sub_reg_indices(jv.sub_idx, ra_mo_subreg(o)));
@@ -921,7 +921,7 @@ jv_taint_extent :: (jv: *Join_Vals, val_no: u32, tainted_in: u64, other: *Join_V
 
 jv_uses_lanes :: (jv: *Join_Vals, m: Mi, reg: Mreg, sub_idx: u32, lanes: u64) -> bool {
     if sl_is_debug_or_pseudo(m) return false;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) || ra_mo_reg(o) != reg continue;
         if !ra_mo_reads_reg(o) continue;
@@ -984,7 +984,7 @@ jv_prune_values :: (jv: *Join_Vals, other: *Join_Vals, end_points: *[..] Slot_In
             if !si_is_block(def) {
                 if change_instrs {
                     dm := sl_get_instruction_from_index(def);
-                    for k: 0..ra_nops(dm)-1 {
+                    if ra_nops(dm) for k: 0..ra_nops(dm)-1 {
                         o := ra_op(dm, k);
                         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == jv.reg {
                             if ra_mo_subreg(o) != 0 && ra_mo_is_undef(o) && !erase_imp_def ra_mo_set_undef(o, false);

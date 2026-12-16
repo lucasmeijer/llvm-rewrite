@@ -201,7 +201,7 @@ ra_phi_elimination_lv_run :: () {
 
 // MachineInstr::readsRegister(Reg, TRI=nullptr): a use operand of exactly Reg
 mi_reads_register_exact :: (m: Mi, reg: Mreg) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) == reg return true;
     }

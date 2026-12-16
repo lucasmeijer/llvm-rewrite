@@ -186,7 +186,7 @@ tii_has_commute_preference :: (m: Mi) -> bool, commute: bool {
 
 // ---------------------------------------------------------------- convertToThreeAddress (LiveVariables mode)
 tii_has_live_cond_code_def :: (m: Mi) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == X86.EFLAGS && !ra_mo_is_dead(o) return true;
     }
@@ -200,7 +200,7 @@ tii_truncated_shift_count :: (m: Mi, idx: u32) -> s64 {
 
 // MachineInstr::killsRegister(Reg, TRI=nullptr)
 mi_kills_reg_exact :: (m: Mi, reg: Mreg) -> bool {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_is_kill(o) && ra_mo_reg(o) == reg return true;
     }
@@ -451,7 +451,7 @@ tii_convert_to_three_address :: (m: Mi) -> Mi {
 
 // ImplicitOp = Src with setImplicit(): an implicit use of the original physical register
 tii_add_implicit_copy :: (n: Mi, m: Mi, reg: Mreg) {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) == reg {
             op := mfn.operands[o];
@@ -490,7 +490,7 @@ tii_unfold_memory_operand_load :: (m: Mi, reg: Mreg, new_mis: *[..] Mi) -> bool 
     before_ops: [..] Mo; before_ops.allocator = temp;
     after_ops: [..] Mo; after_ops.allocator = temp;
     imp_ops: [..] Mo; imp_ops.allocator = temp;
-    for i: 0..ra_nops(m)-1 {
+    if ra_nops(m) for i: 0..ra_nops(m)-1 {
         o := ra_op(m, i);
         if i >= index && i < index + X86_ADDR.NumOperands array_add(*addr_ops, o);
         else if ra_mo_is_reg(o) && ra_mo_is_implicit(o) array_add(*imp_ops, o);

@@ -107,7 +107,7 @@ lv_find_last_partial_def :: (reg: u32) -> Mi {
 
 // findRegisterDefOperand(Reg, TRI, isDead=false, Overlap=false); with_tri=false = TRI nullptr
 lv_find_register_def_operand :: (m: Mi, reg: u32, with_tri: bool) -> Mo {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
         r := ra_mo_reg(o);
@@ -259,6 +259,7 @@ lv_update_phys_reg_defs :: (m: Mi, defs: *[..] u32) {
 lv_run_on_instr :: (m: Mi, defs: *[..] u32) {
     n := ra_nops(m);
     if mi(m).opcode == X86.PHI n = 1;
+    if n == 0 { lv_update_phys_reg_defs(m, defs); return; }
     use_regs: [..] Mreg; use_regs.allocator = temp;
     def_regs: [..] Mreg; def_regs.allocator = temp;
     reg_masks: [..] u32; reg_masks.allocator = temp;
@@ -429,7 +430,7 @@ lv_replace_kill_instruction :: (reg: Mreg, old: Mi, new: Mi) {
 lv_remove_virtual_register_killed :: (reg: Mreg, m: Mi) -> bool {
     if !lv_remove_kill(lv_get_var_info(reg), m) return false;
     removed := false;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_is_kill(o) && ra_mo_reg(o) == reg {
             ra_mo_set_kill(o, false);
@@ -444,7 +445,7 @@ lv_add_virtual_register_killed :: (reg: Mreg, m: Mi, add_if_not_found := false) 
 }
 lv_remove_virtual_register_dead :: (reg: Mreg, m: Mi) -> bool {
     if !lv_remove_kill(lv_get_var_info(reg), m) return false;
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == reg { ra_mo_set_dead(o, false); break; }
     }
@@ -455,7 +456,7 @@ lv_add_virtual_register_dead :: (reg: Mreg, m: Mi, add_if_not_found := false) {
 }
 
 lv_remove_virtual_registers_killed :: (m: Mi) {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_is_kill(o) {
             ra_mo_set_kill(o, false);
@@ -467,7 +468,7 @@ lv_remove_virtual_registers_killed :: (m: Mi) {
 
 // MachineInstr::clearRegisterDeads (virtual register)
 mi_clear_register_deads :: (m: Mi, reg: Mreg) {
-    for k: 0..ra_nops(m)-1 {
+    if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == reg ra_mo_set_dead(o, false);
     }
@@ -555,7 +556,7 @@ lv_add_new_block :: (bb: Mbb, dom_bb: Mbb, succ_bb: Mbb) {
         m = ra_mi_next(m);
     }
     while m != MI_NONE {
-        for k: 0..ra_nops(m)-1 {
+        if ra_nops(m) for k: 0..ra_nops(m)-1 {
             o := ra_op(m, k);
             if !ra_mo_is_reg(o) || !ra_is_virtual(ra_mo_reg(o)) continue;
             r := ra_mo_reg(o);

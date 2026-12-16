@@ -551,7 +551,7 @@ sd_add_sched_barrier_deps :: (bs: *Build_State) {
     sd.exit.instr = exit_mi;
     if exit_mi != MI_NONE {
         opc := mi(exit_mi).opcode;
-        for k: 0..ra_nops(exit_mi)-1 {
+        if ra_nops(exit_mi) for k: 0..ra_nops(exit_mi)-1 {
             o := ra_op(exit_mi, k);
             if !ra_mo_is_reg(o) || ra_mo_is_def(o) continue;
             r := ra_mo_reg(o);
@@ -749,14 +749,14 @@ sd_build_sched_graph :: (track_pressure: bool) {
         su_id := sd_get_su(m);
         if track_pressure rp_build_hook(su_id, m);
         has_vreg_def := false;
-        for j: 0..ra_nops(m)-1 {
+        if ra_nops(m) for j: 0..ra_nops(m)-1 {
             o := ra_op(m, j);
             if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
             r := ra_mo_reg(o);
             if ra_is_physical(r) sd_add_phys_reg_deps(*bs, su_id, j);
             else if ra_is_virtual(r) { has_vreg_def = true; sd_add_vreg_def_deps(*bs, su_id, j); }
         }
-        for j: 0..ra_nops(m)-1 {
+        if ra_nops(m) for j: 0..ra_nops(m)-1 {
             o := ra_op(m, j);
             if !ra_mo_is_reg(o) || ra_mo_is_def(o) continue;
             r := ra_mo_reg(o);
