@@ -182,6 +182,8 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.XOR;   return xl_visit_xor(c, n);
         case ISD.ADD;   return xl_visit_add(c, n);
         case ISD.SUB;   return xl_visit_sub(c, n);
+        case ISD.SELECT; #through;
+        case ISD.VSELECT; return xl_combine_select_to_pseudo_min_max(c, n);
         case ISD.FADD;  return xl_visit_fadd(c, n);
         case ISD.FSUB;  return xl_visit_fsub(c, n);
         case ISD.FMUL;  return xl_visit_fmul(c, n);

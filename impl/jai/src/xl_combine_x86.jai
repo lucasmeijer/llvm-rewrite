@@ -1199,3 +1199,55 @@ xl_reassociate_ops :: (c: *Xl_Combiner, opc: u32, n0: SDValue, n1: SDValue, flag
     if !sd_is_null(r) return r;
     return xl_reassociate_ops_commutative(c, opc, n1, n0, flags);
 }
+
+// DAGCombiner::combineSelectToPseudoMinMax / combineSelectCCToPseudoMinMax: x olt y ? x : y -> pseudo_fmin and
+// x ogt y ? x : y -> pseudo_fmax (the last fold of visitSELECT / visitVSELECT; the earlier select folds are not
+// ported). isKnownNeverLogicalZero: only non-zero FP constants.
+xl_combine_select_to_pseudo_min_max :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    cond := sd_op(dag, n, 0);
+    lhs := sd_op(dag, n, 1); rhs := sd_op(dag, n, 2);
+    vt := sd_vt(dag, lhs);
+    if !mvt_is_floating_point(mvt_scalar_type(vt)) return SD_NULL;
+    if sd_vopc(dag, cond) != ISD.SETCC return SD_NULL;
+    cc := sd_cond_code(dag, sd_op(dag, cond.node, 2));
+    op0 := sd_op(dag, cond.node, 0); op1 := sd_op(dag, cond.node, 1);
+    // Check for x CC y ? x : y.
+    if lhs != op0 || rhs != op1 {
+        if lhs != op1 || rhs != op0 return SD_NULL;
+        // Convert x CC y ? y : x to x inv(CC) y ? x : y.
+        cc = xl_setcc_inverse(cc, vt);
+        t := lhs; lhs = rhs; rhs = t;
+    }
+    // Convert x CC y ? x : y to y swap(inv(CC)) x ? y : x to convert an unordered into an ordered comparison.
+    if ((cc >> 3) & 3) == 1 {
+        cc = sd_cc_swapped(xl_setcc_inverse(cc, vt));
+        t := lhs; lhs = rhs; rhs = t;
+    }
+    never_zero :: (dag: *Sel_Dag, v: SDValue) -> bool {
+        ok, b := xl_fp_constant_bits(dag, v);
+        return ok && (b << 1) != 0;
+    }
+    nsz := (dag.n_flags[n] & SDF_NSZ) != 0;
+    opcode: u32 = 0;
+    if cc == {
+      case ISD.SETOLE;
+        // Converting this to a min would handle comparisons between positive and negative zero incorrectly.
+        if nsz || never_zero(dag, lhs) || never_zero(dag, rhs) opcode = ISD.PSEUDO_FMIN;
+      case ISD.SETLE;
+        t := lhs; lhs = rhs; rhs = t;
+        opcode = ISD.PSEUDO_FMIN;
+      case ISD.SETOLT; #through; case ISD.SETLT;
+        opcode = ISD.PSEUDO_FMIN;
+      case ISD.SETOGE;
+        if nsz || never_zero(dag, lhs) || never_zero(dag, rhs) opcode = ISD.PSEUDO_FMAX;
+      case ISD.SETGE;
+        t := lhs; lhs = rhs; rhs = t;
+        opcode = ISD.PSEUDO_FMAX;
+      case ISD.SETOGT; #through; case ISD.SETGT;
+        opcode = ISD.PSEUDO_FMAX;
+    }
+    if opcode == 0 return SD_NULL;
+    if !xl_is_operation_legal_or_custom(c.st, opcode, vt) return SD_NULL;
+    return sd_get_node_flags(dag, opcode, vt, .[lhs, rhs], dag.n_flags[n]);
+}
