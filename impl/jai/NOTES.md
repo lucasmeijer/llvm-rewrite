@@ -4629,7 +4629,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   shrink-wrap's save/restore points match llc on all 195 loadable files; predecessor order comes
   from the textual successor lists (block placement ties can differ from llc's in-pipeline run; llc's own
   `-run-pass` on the same MIR agrees with ours).
-- **Whole chain**: `/tmp/jai_l5_postra/chain.sh` runs llc's MIR before machine-cp (i.e. after llc's greedy) through
+- **Verification, 2026-12-16 18:40** (after the MIR parser started numbering blocks in layout order, comparing with
+  `llc -stop-after` shows renumbering noise after block placement): the reference is now llc's own `-run-pass=<pass>`
+  on the same input MIR (`/tmp/jai_l5_postra/passcmp3.sh`, bodies + constant pools). Every post-RA pass is identical
+  on 255-257 of the 259 loadable O2 tests; the rest are inline-asm operand printing and `ir-block-address-taken`.
+  The whole chain (`chain.sh`, block numbers canonicalised): 242/261 identical; the others are the X86
+  HasPushSequences flag (not serialised in MIR: llc's own -run-pass=prolog-epilog differs from its in-pipeline run
+  the same way), computed-goto blocks, and varargs live-in order. The MIR parser normalises successor
+  probabilities like MIParser (`0x7ffff800 + 0x7ff` becomes `0x7ffff801 + 0x7ff`).
+- **Whole chain (older)**: `/tmp/jai_l5_postra/chain.sh` runs llc's MIR before machine-cp (i.e. after llc's greedy) through
   all our post-RA passes in llc's order (`-jai-run-pass=machine-cp,machinelicm,x86-codegen,...,cfi-instr-inserter`)
   and diffs with llc's final MIR: 178/195 identical; the 17 others are MIR-driver gaps (push sequences, inline asm
   operands, blockaddress-taken blocks so computed gotos aren't tail-duplicated, VASTART xmm live-in order).

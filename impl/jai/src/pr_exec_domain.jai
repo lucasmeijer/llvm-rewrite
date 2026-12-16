@@ -69,13 +69,21 @@ x86_set_execution_domain :: (i: Mi, domain: u32) {
     opc := mfn.instrs[i].opcode;
     dom := cast(u32) ((mcid_ts_flags(opc) >> X86_SSE_DOMAIN_SHIFT) & 3);
     // setExecutionDomainCustom
-    if opc == X86.MOVHLPSrr {
+    if opc == X86.MOVHLPSrr || opc == X86.UNPCKHPDrr {
         if domain != dom && domain != 3 && mi_op(i, 1).reg == mi_op(i, 2).reg && mi_op(i, 0).sub_reg == 0 &&
            mi_op(i, 1).sub_reg == 0 && mi_op(i, 2).sub_reg == 0 {
-            // commuteInstruction: MOVHLPSrr <-> UNPCKHPDrr with operands 1 and 2 swapped (the same register)
-            mi(i).opcode = X86.UNPCKHPDrr;
+            // commuteInstruction: MOVHLPSrr <-> UNPCKHPDrr with operands 1 and 2 swapped (the same register, so
+            // only the kill / undef / internal-read / renamable flags move)
+            mi(i).opcode = cast(u32) (ifx opc == X86.MOVHLPSrr then X86.UNPCKHPDrr else X86.MOVHLPSrr);
+            o1 := *mfn.operands[mfn.instrs[i].ops_start + 1];
+            o2 := *mfn.operands[mfn.instrs[i].ops_start + 2];
+            swap_mask :: MO_KILL | MO_UNDEF | MO_INTERNAL_READ | MO_RENAMABLE;
+            f1 := o1.flags & swap_mask; f2 := o2.flags & swap_mask;
+            o1.flags = (o1.flags & ~swap_mask) | f2;
+            o2.flags = (o2.flags & ~swap_mask) | f1;
+            return;
         }
-        return;
+        if opc == X86.MOVHLPSrr return;   // "We must always return true for MOVHLPSrr"
     }
     if opc == X86.SHUFPDrri {
         if domain == 1 {
