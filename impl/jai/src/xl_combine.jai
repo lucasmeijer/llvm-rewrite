@@ -204,6 +204,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.ZERO_EXTEND; return xl_visit_ext(c, n);
         case ISD.AND;   return xl_visit_and(c, n);
         case ISD.TRUNCATE; return xl_visit_truncate(c, n);
+        case ISD.INSERT_VECTOR_ELT; return xl_visit_insert_vector_elt(c, n);
         case ISD.BITCAST; return xl_combine_bitcast_x86(c, n);   // (X86 combineBitcast, xl_vector.jai)
         case ISD.VECTOR_SHUFFLE; return xl_combine_shuffle_of_scalars(c, n);   // (xl_vector.jai)
     }
@@ -463,4 +464,96 @@ xl_is_constant_or_constant_vector :: (dag: *Sel_Dag, v: SDValue) -> bool {
         if o != ISD.Constant || sd_is_opaque(dag, e.node) return false;
     }
     return true;
+}
+
+// DAGCombiner::visitINSERT_VECTOR_ELT, the constant-index folds: out-of-bounds -> poison, redundant re-insertion,
+// poison/undef elements, the index-order canonicalization of insert chains and the conversion of an insert chain
+// into a BUILD_VECTOR. Not ported (the node is left alone when they could apply: inserted extracts, loads and
+// bitcasts, shuffle or load sources): the variable-index cases, mergeInsertEltWithShuffle,
+// combineInsertEltToShuffle, combineInsertEltToLoad, the VECTOR_SHUFFLE step of the chain walk and the AND/OR
+// mask form for 0/-1 insertions.
+xl_visit_insert_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    in_vec := sd_op(dag, n, 0); in_val := sd_op(dag, n, 1); elt_no := sd_op(dag, n, 2);
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_extended(vt) || sd_vopc(dag, elt_no) != ISD.Constant return SD_NULL;
+    num_elts := cast(u64) mvt_vector_num_elements(vt);
+    elt := dag.n_aux[elt_no.node];
+    // Insert into out-of-bounds element is poison.
+    if elt >= num_elts return sd_get_poison(dag, vt);
+    // Remove redundant insertions: (insert_vector_elt x (extract_vector_elt x idx) idx) -> x
+    if sd_vopc(dag, in_val) == ISD.EXTRACT_VECTOR_ELT && sd_op(dag, in_val.node, 0) == in_vec && sd_op(dag, in_val.node, 1) == elt_no
+        return in_vec;
+    // Remove insert of UNDEF/POISON elements.
+    vo := sd_vopc(dag, in_val);
+    if vo == ISD.UNDEF || vo == ISD.POISON {
+        if vo == ISD.POISON || sd_vopc(dag, in_vec) == ISD.UNDEF return in_vec;
+        return sd_get_node(dag, ISD.FREEZE, vt, in_vec);
+    }
+    if num_elts == 1 return SD_NULL;   // (the <1 x T> special case is not ported)
+    // (not ported, see above)
+    if vo == ISD.EXTRACT_VECTOR_ELT || vo == ISD.LOAD || vo == ISD.BITCAST return SD_NULL;
+    iv := sd_vopc(dag, in_vec);
+    if iv == ISD.LOAD || iv == ISD.VECTOR_SHUFFLE return SD_NULL;
+    // Canonicalize insert_vector_elt dag nodes:
+    // (insert_vector_elt (insert_vector_elt A, Idx0), Idx1) -> (insert_vector_elt (insert_vector_elt A, Idx1), Idx0)
+    // when the child has one use and Idx1 < Idx0.
+    if iv == ISD.INSERT_VECTOR_ELT && sd_has_one_use(dag, in_vec.node) && sd_vopc(dag, sd_op(dag, in_vec.node, 2)) == ISD.Constant {
+        other := dag.n_aux[sd_op(dag, in_vec.node, 2).node];
+        if elt < other {
+            new_op := sd_get_node(dag, ISD.INSERT_VECTOR_ELT, vt, sd_op(dag, in_vec.node, 0), in_val, elt_no);
+            xl_cmb_add(c, new_op.node);
+            return sd_get_node(dag, ISD.INSERT_VECTOR_ELT, vt, new_op, sd_op(dag, in_vec.node, 1), sd_op(dag, in_vec.node, 2));
+        }
+    }
+    // Attempt to convert an insert_vector_elt chain into a legal build_vector (X86: BUILD_VECTOR is never Legal for
+    // these types, so only before LegalOperations).
+    if c.legal_operations return SD_NULL;
+    ops := NewArray(cast(s64) num_elts, SDValue,, allocator = temp);
+    have := NewArray(cast(s64) num_elts, bool,, allocator = temp);
+    max_elt_vt := sd_vt(dag, in_val);
+    is_int := mvt_is_integer(vt);
+    add_op :: (ops: [] SDValue, have: [] bool, max_vt: *MVT, is_int: bool, dag: *Sel_Dag, e: SDValue, idx: s64) {
+        if have[idx] return;
+        ops[idx] = e; have[idx] = true;
+        if is_int { evt := sd_vt(dag, e); if mvt_size_in_bits(evt) > mvt_size_in_bits(max_vt.*) max_vt.* = evt; }
+    }
+    canonicalize :: (dag: *Sel_Dag, vt: MVT, ops: [] SDValue, have: [] bool, max_vt: MVT, is_int: bool) -> SDValue {
+        for i: 0..ops.count - 1 {
+            if have[i] { if is_int ops[i] = sd_get_any_ext_or_trunc(dag, ops[i], max_vt); }
+            else ops[i] = sd_get_undef(dag, max_vt);
+        }
+        return sd_get_build_vector(dag, vt, ops);
+    }
+    ops[elt] = in_val; have[elt] = true;
+    cur := in_vec;
+    while true {
+        co := sd_vopc(dag, cur);
+        // UNDEF - build new BUILD_VECTOR from already inserted operands.
+        if co == ISD.UNDEF || co == ISD.POISON return canonicalize(dag, vt, ops, have, max_elt_vt, is_int);
+        // BUILD_VECTOR - insert unused operands and build new BUILD_VECTOR.
+        if co == ISD.BUILD_VECTOR && sd_has_one_use(dag, cur.node) {
+            for i: 0..cast(s64) num_elts - 1 add_op(ops, have, *max_elt_vt, is_int, dag, sd_op(dag, cur.node, cast(u32) i), i);
+            return canonicalize(dag, vt, ops, have, max_elt_vt, is_int);
+        }
+        // SCALAR_TO_VECTOR - insert unused scalar and build new BUILD_VECTOR.
+        if co == ISD.SCALAR_TO_VECTOR && sd_has_one_use(dag, cur.node) {
+            add_op(ops, have, *max_elt_vt, is_int, dag, sd_op(dag, cur.node, 0), 0);
+            return canonicalize(dag, vt, ops, have, max_elt_vt, is_int);
+        }
+        // INSERT_VECTOR_ELT - insert operand and continue up the chain.
+        if co == ISD.INSERT_VECTOR_ELT && sd_has_one_use(dag, cur.node) {
+            ci := sd_op(dag, cur.node, 2);
+            if sd_vopc(dag, ci) == ISD.Constant && dag.n_aux[ci.node] < num_elts {
+                add_op(ops, have, *max_elt_vt, is_int, dag, sd_op(dag, cur.node, 1), cast(s64) dag.n_aux[ci.node]);
+                all := true; for have if !it all = false;
+                // Found entire BUILD_VECTOR.
+                if all return canonicalize(dag, vt, ops, have, max_elt_vt, is_int);
+                cur = sd_op(dag, cur.node, 0);
+                continue;
+            }
+        }
+        break;
+    }
+    return SD_NULL;
 }

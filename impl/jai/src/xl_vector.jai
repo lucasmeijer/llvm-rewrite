@@ -455,10 +455,14 @@ xl_lower_build_vector :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
         // (the zero-element special cases of the "NumZero" loop are an optimization; with no zero handling the
         // generic unpack sequence below is used, as LLVM does when NumZero == 0)
         if num_zero != 0 return SD_NULL;
-        // Generate (shuffle (unpckl V0, V1), (unpckl V2, V3)) with a mask of <0,1,4,5>
-        unpckl := xl_unpack_mask(4, true);
-        lo := sd_get_vector_shuffle(dag, vt, ops[0], ops[1], unpckl);
-        hi := sd_get_vector_shuffle(dag, vt, ops[2], ops[3], unpckl);
+        // Next, we iteratively mix elements, e.g. for v4f32:
+        //   Step 1: unpcklps 0, 1 ==> X: <?, ?, 1, 0>
+        //         : unpcklps 2, 3 ==> Y: <?, ?, 3, 2>
+        //   Step 2: unpcklpd X, Y ==>    <3, 2, 1, 0>
+        // (the scaled UNPCKL masks: <0,4,u,u>, then <0,1,4,5>)
+        m1: [4] s32 = .[0, 4, -1, -1];
+        lo := sd_get_vector_shuffle(dag, vt, ops[0], ops[1], m1);
+        hi := sd_get_vector_shuffle(dag, vt, ops[2], ops[3], m1);
         m: [4] s32 = .[0, 1, 4, 5];
         return sd_get_vector_shuffle(dag, vt, lo, hi, m);
     }
