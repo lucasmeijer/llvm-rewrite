@@ -428,7 +428,7 @@ sd_get_leaf :: (dag: *Sel_Dag, opc: u32, vt: MVT, aux: u64, aux2: u64 = 0, sub: 
 
 sd_trunc_to_bits :: (x: u64, bits: u32) -> u64 {
     if bits >= 64 || bits == 0 return x;
-    return x & ((cast(u64) 1 << bits) - 1);
+    return x & (((cast(u64) 1) << bits) - 1);
 }
 
 // getConstant(uint64_t Val, ...): the value is truncated to the scalar width (APInt(EltVT.getSizeInBits(), Val))
