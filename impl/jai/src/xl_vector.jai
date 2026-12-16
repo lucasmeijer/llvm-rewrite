@@ -1164,8 +1164,7 @@ xl_v16i8_widen_via_duplication :: (dag: *Sel_Dag, v1_in: SDValue, mask: [] s32) 
 }
 
 // X86 combineBitcast, the vXi1 part before legalization: (iN bitcast (vNi1 x)) -> (iN movmsk (sext x))
-// (combineBitcastvxi1 for SSE2 without AVX: v2i1 / v4i1 / v16i1 sources; v8i1 needs the 256-bit widening and
-// is left to the type legalizer)
+// (combineBitcastvxi1 for SSE2 without AVX: v2i1 / v4i1 / v8i1 / v16i1 sources)
 xl_combine_bitcast_x86 :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag; st := c.st;
     if c.level != .BeforeLegalizeTypes return SD_NULL;
@@ -1178,10 +1177,16 @@ xl_combine_bitcast_x86 :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if svt == {
         case .v2i1; sext_vt = .v2i64;
         case .v4i1; sext_vt = .v4i32;
+        case .v8i1; sext_vt = .v8i16;
         case .v16i1; sext_vt = .v16i8;
         case; return SD_NULL;
     }
     v := sd_get_node(dag, ISD.SIGN_EXTEND, sext_vt, src);
+    if sext_vt == .v8i16 {
+        // widenSubVector to 256 bits (upper half undef), then truncate to v16i8 for PMOVMSKB
+        v = sd_get_concat_vectors(dag, .v16i16, .[v, sd_get_undef(dag, .v8i16)]);
+        v = sd_get_node(dag, ISD.TRUNCATE, .v16i8, v);
+    }
     v = sd_get_node(dag, X86ISD.MOVMSK, .i32, v);
     ivt := mvt_get_integer_vt(mvt_vector_num_elements(svt));
     v = sd_get_zext_or_trunc(dag, v, ivt);
