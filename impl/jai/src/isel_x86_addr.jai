@@ -226,8 +226,86 @@ x86_match_index_recursively :: (st: *Isel_State, n: SDValue, am: *X86_Addr_Mode,
         }
     }
     if isel_opcode(dag, n.node) == X86ISD.VSHLI isel_fatal("unsupported: vector index in address matching");
-    // FIXME: the SIGN_EXTEND/ZERO_EXTEND(add nsw/nuw) rewrites are not ported (they only improve the address).
+    opc := isel_opcode(dag, n.node);
+    vt := isel_value_type(dag, n);
+    // index: sext(add_nsw(x,c)) -> index: sext(x), disp + sext(c)
+    if opc == ISD.SIGN_EXTEND && !mvt_is_vector(vt) && sd_has_one_use(dag, n.node) {
+        src := isel_operand(dag, n.node, 0);
+        if isel_opcode(dag, src.node) == ISD.ADD && (dag.n_flags[src.node] & SDF_NSW) && isel_value_has_one_use(dag, src) &&
+           isel_is_base_with_constant_offset(dag, src) {
+            add_src := isel_operand(dag, src.node, 0);
+            offset := sd_const_sext(dag, isel_operand(dag, src.node, 1).node);
+            if !x86_fold_offset_into_address(st, (cast,no_check(u64) offset) * am.scale, am) {
+                dag.cur_order = dag.n_order[n.node];
+                ext_src := sd_get_node(dag, opc, vt, add_src);
+                ext_val := sd_get_signed_constant(dag, offset, vt);
+                ext_add := sd_get_node(dag, ISD.ADD, vt, ext_src, ext_val);
+                isel_insert_dag_node(st, n, ext_src);
+                isel_insert_dag_node(st, n, ext_val);
+                isel_insert_dag_node(st, n, ext_add);
+                isel_rauw_value(dag, n, ext_add);
+                isel_remove_dead_node(dag, n.node);
+                return ext_src;
+            }
+        }
+    }
+    // index: zext(add_nuw(x,c)) -> index: zext(x), disp + zext(c); index: zext(addlike(x,c)) likewise
+    if opc == ISD.ZERO_EXTEND && !mvt_is_vector(vt) && sd_has_one_use(dag, n.node) {
+        src := isel_operand(dag, n.node, 0);
+        src_opc := isel_opcode(dag, src.node);
+        if ((src_opc == ISD.ADD && (dag.n_flags[src.node] & SDF_NUW)) || isel_is_add_like(dag, src, true)) && isel_value_has_one_use(dag, src) &&
+           isel_is_base_with_constant_offset(dag, src) {
+            add_src := isel_operand(dag, src.node, 0);
+            offset := isel_constant_zext(dag, isel_operand(dag, src.node, 1).node);
+            if !x86_fold_offset_into_address(st, offset * am.scale, am) {
+                dag.cur_order = dag.n_order[n.node];
+                res := SD_NULL;
+                // If we're also scaling, see if we can use that as well.
+                if isel_opcode(dag, add_src.node) == ISD.SHL && isel_is_constant(dag, isel_operand(dag, add_src.node, 1).node) {
+                    sh_val := isel_operand(dag, add_src.node, 0);
+                    sh_amt := isel_constant_zext(dag, isel_operand(dag, add_src.node, 1).node);
+                    sbits := cast(u32) mvt_size_in_bits(isel_value_type(dag, add_src));
+                    scale_amt := (cast(u64) 1) << sh_amt;
+                    if sh_amt < 4 && (cast(u64) am.scale) * scale_amt <= 8 &&
+                       ((dag.n_flags[add_src.node] & SDF_NUW) || sd_masked_value_is_zero(dag, sh_val, kb_high_bits(cast(u32) sh_amt, sbits))) {
+                        am.scale *= cast(u32) scale_amt;
+                        ext_sh_val := sd_get_node(dag, opc, vt, sh_val);
+                        ext_shift := sd_get_node(dag, ISD.SHL, vt, ext_sh_val, isel_operand(dag, add_src.node, 1));
+                        isel_insert_dag_node(st, n, ext_sh_val);
+                        isel_insert_dag_node(st, n, ext_shift);
+                        add_src = ext_shift;
+                        res = ext_sh_val;
+                    }
+                }
+                ext_src := sd_get_node(dag, opc, vt, add_src);
+                ext_val := sd_get_constant(dag, offset, vt);
+                ext_add := sd_get_node(dag, src_opc, vt, ext_src, ext_val);
+                isel_insert_dag_node(st, n, ext_src);
+                isel_insert_dag_node(st, n, ext_val);
+                isel_insert_dag_node(st, n, ext_add);
+                isel_rauw_value(dag, n, ext_add);
+                isel_remove_dead_node(dag, n.node);
+                if sd_is_null(res) return ext_src;
+                return res;
+            }
+        }
+    }
     return n;
+}
+
+// insertDAGNode (X86ISelDAGToDAG.cpp): place a new node before Pos in the topological order used by selection
+isel_insert_dag_node :: (st: *Isel_State, pos: SDValue, n: SDValue) {
+    dag := st.dag;
+    if isel_node_id(dag, n.node) == -1 || isel_get_uninvalidated_node_id(st, n.node) > isel_get_uninvalidated_node_id(st, pos.node) {
+        sd_allnodes_remove(dag, n.node);
+        sd_allnodes_insert_before(dag, pos.node, n.node);
+        // Mark Node as invalid for pruning as after this it may be a successor to a selected node but otherwise be in
+        // the same position of Pos. Conservatively mark it with the same -abs(Id) to assure node id invariant is
+        // preserved.
+        isel_set_node_id(dag, n.node, isel_node_id(dag, pos.node));
+        id := isel_node_id(dag, n.node);
+        if id > 0 isel_set_node_id(dag, n.node, -(id + 1));
+    }
 }
 
 SD_MAX_RECURSION_DEPTH :: 6;   // SelectionDAG::MaxRecursionDepth

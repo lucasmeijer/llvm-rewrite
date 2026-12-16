@@ -293,6 +293,12 @@ xl_visit_mul :: (c: *Xl_Combiner, n: u32) -> SDValue {
         shl := sd_get_node(dag, ISD.SHL, vt, n0, sd_get_constant(dag, lg, xl_shift_amount_ty(vt)));
         return sd_get_node(dag, ISD.SUB, vt, sd_get_constant(dag, 0, vt), shl);
     }
+    // (fold (mul (shl X, c1), c2), (mul (shl X, Y), Z), (mul (add (shl X, c1), C)), the mul-by-neg folds: not ported)
+    // fold (mul (add x, c1), c2) -> (add (mul x, c2), c1*c2)
+    if sd_vopc(dag, n0) == ISD.ADD && sd_vopc(dag, sd_op(dag, n0.node, 1)) == ISD.Constant && xl_is_mul_add_with_const_profitable(dag, n, n0, n1) {
+        return sd_get_node(dag, ISD.ADD, vt, sd_get_node(dag, ISD.MUL, vt, sd_op(dag, n0.node, 0), n1),
+                           sd_get_node(dag, ISD.MUL, vt, sd_op(dag, n0.node, 1), n1));
+    }
     return SD_NULL;
 }
 
@@ -380,4 +386,23 @@ xl_legalize_and_combine :: (dag: *Sel_Dag, st: *X86_Lowering) {
     if time_passes { tp_end(); tp_begin("isel: DAG Combining 2"); }
     xl_dag_combine(dag, st, .AfterLegalizeDAG);
     if time_passes tp_end();
+}
+
+// DAGCombiner::isMulAddWithConstProfitable (X86 keeps TargetLowering's default isMulAddWithConstProfitable: true)
+xl_is_mul_add_with_const_profitable :: (dag: *Sel_Dag, mul_node: u32, add_node: SDValue, const_node: SDValue) -> bool {
+    // If the add only has one use, and the target thinks the folding is profitable, this would be OK to do.
+    if sd_has_one_use(dag, add_node.node) return true;
+    // Walk all the users of the constant with which we're multiplying.
+    for user: sd_users(dag, const_node.node) {
+        if user == mul_node continue;
+        if sd_opc(dag, user) != ISD.MUL continue;
+        other := ifx sd_op(dag, user, 0) == const_node then sd_op(dag, user, 1) else sd_op(dag, user, 0);
+        mul_var := sd_op(dag, add_node.node, 0);
+        // a common multiply (ConstNode * A) that we can save
+        if other.node == mul_var.node return true;
+        // a future expansion will give us a common multiply
+        if sd_vopc(dag, other) == ISD.ADD && sd_vopc(dag, sd_op(dag, other.node, 1)) == ISD.Constant && sd_op(dag, other.node, 0).node == mul_var.node
+            return true;
+    }
+    return false;
 }

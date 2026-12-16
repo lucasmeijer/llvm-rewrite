@@ -12,6 +12,7 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.UINT_TO_FP; return xl_x86_combine_uint_to_fp(c, n);
         case ISD.SINT_TO_FP; return xl_x86_combine_sint_to_fp(c, n);
         case ISD.ADD; return xl_x86_combine_add(c, n);
+        case ISD.SIGN_EXTEND; #through; case ISD.ZERO_EXTEND; return xl_x86_promote_ext_before_add(c, n);
         case ISD.XOR; return xl_x86_combine_xor(c, n);
         case X86ISD.BRCOND; return xl_x86_combine_brcond(c, n);
         case X86ISD.SETCC; return xl_x86_combine_x86_setcc(c, n);
@@ -268,6 +269,24 @@ xl_visit_add :: (c: *Xl_Combiner, n: u32) -> SDValue {
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) || !mvt_is_integer(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
+    if sd_vopc(dag, n0) == ISD.SUB {
+        // fold ((A-c1)+c2) -> (A+(c2-c1))
+        k := xl_fold_const_arith(dag, ISD.SUB, vt, n1, sd_op(dag, n0.node, 1));
+        if !sd_is_null(k) return sd_get_node(dag, ISD.ADD, vt, sd_op(dag, n0.node, 0), k);
+        // fold ((c1-A)+c2) -> (c1+c2)-A
+        k = xl_fold_const_arith(dag, ISD.ADD, vt, n1, sd_op(dag, n0.node, 0));
+        if !sd_is_null(k) return sd_get_node(dag, ISD.SUB, vt, k, sd_op(dag, n0.node, 1));
+    }
+    // fold (add (add_like x, c1), c2) -> (add x, c1+c2)
+    if isel_is_add_like(dag, n0, false) {
+        k := xl_fold_const_arith(dag, ISD.ADD, vt, n1, sd_op(dag, n0.node, 1));
+        if !sd_is_null(k) return sd_get_node(dag, ISD.ADD, vt, sd_op(dag, n0.node, 0), k);
+    }
+    // reassociate add
+    if !xl_reassoc_can_break_addressing(dag, n0, n1) {
+        ra := xl_reassociate_ops(c, ISD.ADD, n0, n1, dag.n_flags[n]);
+        if !sd_is_null(ra) return ra;
+    }
     r := xl_visit_add_like_commutative(c, n0, n1, n);
     if !sd_is_null(r) return r;
     return xl_visit_add_like_commutative(c, n1, n0, n);
@@ -1047,4 +1066,98 @@ xl_reassociate_vector_logic :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
     }
     return SD_NULL;
+}
+
+// promoteExtBeforeAdd (combineSext / combineZext): sext(add_nsw(x, C)) --> add(sext(x), C_sext) and
+// zext(add_nuw(x, C)) --> add(zext(x), C_zext) when a user of the extension is an ADD or SHL (LEA / addressing
+// potential). (willNotOverflowAdd beyond the nsw/nuw flags is not ported.)
+xl_x86_promote_ext_before_add :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    opc := sd_opc(dag, n);
+    if opc != ISD.SIGN_EXTEND && opc != ISD.ZERO_EXTEND return SD_NULL;
+    vt := sd_node_vt(dag, n, 0);
+    if vt != .i64 return SD_NULL;
+    add := sd_op(dag, n, 0);
+    if sd_vopc(dag, add) != ISD.ADD return SD_NULL;
+    sext := opc == ISD.SIGN_EXTEND;
+    nsw := (dag.n_flags[add.node] & SDF_NSW) != 0;
+    nuw := (dag.n_flags[add.node] & SDF_NUW) != 0;
+    if (sext && !nsw) || (!sext && !nuw) return SD_NULL;
+    add_op1 := sd_op(dag, add.node, 1);
+    if sd_vopc(dag, add_op1) != ISD.Constant return SD_NULL;
+    has_lea_potential := false;
+    for sd_users(dag, n) { o := sd_opc(dag, it); if o == ISD.ADD || o == ISD.SHL { has_lea_potential = true; break; } }
+    if !has_lea_potential return SD_NULL;
+    add_c: u64 = ifx sext then cast,no_check(u64) sd_const_sext(dag, add_op1.node) else dag.n_aux[add_op1.node];
+    new_ext := sd_get_node(dag, opc, vt, sd_op(dag, add.node, 0));
+    new_const := sd_get_constant(dag, add_c, vt);
+    flags: u32 = 0;
+    if nsw flags |= SDF_NSW;
+    if nuw flags |= SDF_NUW;
+    return sd_get_node_flags(dag, ISD.ADD, vt, .[new_ext, new_const], flags);
+}
+
+// reassociationCanBreakAddressingModePattern (approximation: only the (add (add x, c1), c2) form matters; it is
+// treated as breaking when c1+c2 no longer fits a 32-bit displacement while c1 does)
+xl_reassoc_can_break_addressing :: (dag: *Sel_Dag, n0: SDValue, n1: SDValue) -> bool {
+    if sd_vopc(dag, n0) != ISD.ADD return false;
+    c1 := sd_op(dag, n0.node, 1);
+    if !sd_is_plain_const(dag, c1) || !sd_is_plain_const(dag, n1) return false;
+    a := sd_const_sext(dag, c1.node); b := sd_const_sext(dag, n1.node);
+    fits :: (x: s64) -> bool { return x >= -0x8000_0000 && x <= 0x7FFF_FFFF; }
+    return fits(a) && !fits(a + b);
+}
+
+// DAGCombiner::reassociateOpsCommutative / reassociateOps (scalar integers; TLI.isReassocProfitable = one use)
+xl_reassociate_ops_commutative :: (c: *Xl_Combiner, opc: u32, n0: SDValue, n1: SDValue, flags: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_vt(dag, n0);
+    if sd_vopc(dag, n0) != opc return SD_NULL;
+    n00 := sd_op(dag, n0.node, 0); n01 := sd_op(dag, n0.node, 1);
+    if sd_vopc(dag, n01) == ISD.Constant {
+        new_flags: u32 = 0;
+        if opc == ISD.ADD && (dag.n_flags[n0.node] & SDF_NUW) && (flags & SDF_NUW) new_flags |= SDF_NUW;
+        if sd_vopc(dag, n1) == ISD.Constant {
+            // Reassociate: (op (op x, c1), c2) -> (op x, (op c1, c2))
+            k := xl_fold_const_arith(dag, opc, vt, n01, n1);
+            if !sd_is_null(k) {
+                if (flags & SDF_DISJOINT) && (dag.n_flags[n0.node] & SDF_DISJOINT) new_flags |= SDF_DISJOINT;
+                return sd_get_node_flags(dag, opc, vt, .[n00, k], new_flags);
+            }
+            return SD_NULL;
+        }
+        if sd_value_has_one_use(dag, n0) {
+            // Reassociate: (op (op x, c1), y) -> (op (op x, y), c1) iff (op x, c1) has one use
+            inner := sd_get_node_flags(dag, opc, vt, .[n00, n1], new_flags);
+            return sd_get_node_flags(dag, opc, vt, .[inner, n01], new_flags);
+        }
+    }
+    // Check for repeated operand logic simplifications.
+    if opc == ISD.AND || opc == ISD.OR { if n1 == n00 || n1 == n01 return n0; }
+    if opc == ISD.XOR {
+        if n1 == n00 return n01;
+        if n1 == n01 return n00;
+    }
+    if sd_value_has_one_use(dag, n0) {
+        vl := sd_get_vt_list(dag, vt);
+        if n1 != n01 {
+            // Reassociate if (op N00, N1) already exist
+            ne := sd_get_node_if_exists(dag, opc, vl, .[n00, n1]);
+            if ne != SD_NULL_NODE && sd_get_node_if_exists(dag, opc, vl, .[SDValue.{ne, 0}, n01]) == SD_NULL_NODE
+                return sd_get_node(dag, opc, vt, .{ne, 0}, n01);
+        }
+        if n1 != n00 {
+            // Reassociate if (op N01, N1) already exist
+            ne := sd_get_node_if_exists(dag, opc, vl, .[n01, n1]);
+            if ne != SD_NULL_NODE && sd_get_node_if_exists(dag, opc, vl, .[SDValue.{ne, 0}, n00]) == SD_NULL_NODE
+                return sd_get_node(dag, opc, vt, .{ne, 0}, n00);
+        }
+    }
+    return SD_NULL;
+}
+xl_reassociate_ops :: (c: *Xl_Combiner, opc: u32, n0: SDValue, n1: SDValue, flags: u32) -> SDValue {
+    // Floating-point reassociation is not allowed without loose FP math (integers only here).
+    r := xl_reassociate_ops_commutative(c, opc, n0, n1, flags);
+    if !sd_is_null(r) return r;
+    return xl_reassociate_ops_commutative(c, opc, n1, n0, flags);
 }
