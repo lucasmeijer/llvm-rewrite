@@ -192,9 +192,11 @@ ra_phi_elimination_lv_run :: () {
     // SplitPHIEdges (with LiveVariables; MachineLoopInfo is available in llc's pipeline at this point)
     if !mi_llc.phi_no_split {
         mdt_compute();
-        mloop_compute();
+        // llc -run-pass from MIR has no MachineLoopInfo (getAnalysisIfAvailable): MLI == nullptr
+        use_loops := mi_llc.run_pass.count == 0;
+        if use_loops mloop_compute();
         b := ra_mf_first_block();
-        while b != MBB_NONE { pe_split_phi_edges(b); b = ra_mbb_next(b); }
+        while b != MBB_NONE { pe_split_phi_edges(b, use_loops); b = ra_mbb_next(b); }
     }
     pe_analyze_phi_nodes(*pe);
     b := ra_mf_first_block();
@@ -220,10 +222,10 @@ pe_loop_contains_loop :: (outer: Loop_Id, inner: Loop_Id) -> bool {
     return false;
 }
 
-pe_split_phi_edges :: (b: Mbb) -> bool {
+pe_split_phi_edges :: (b: Mbb, use_loops: bool) -> bool {
     first := ra_mbb_first(b);
     if first == MI_NONE || mi(first).opcode != X86.PHI || ra_mbb_is_eh_pad(b) return false;
-    cur_loop := mloop_for(b);
+    cur_loop := ifx use_loops then mloop_for(b) else NONE;
     is_loop_header := cur_loop != NONE && b == mloop_header(cur_loop);
     changed := false;
     m := first;
@@ -235,7 +237,7 @@ pe_split_phi_edges :: (b: Mbb) -> bool {
             pre := ra_mo_mbb(ra_op(m, i + 1));
             if ra_mbb_succ_count(pre) == 1 continue;
             if pre == b continue;
-            pre_loop := mloop_for(pre);
+            pre_loop := ifx use_loops then mloop_for(pre) else NONE;
             if is_loop_header && pre_loop == cur_loop continue;
             should_split := lv_is_live_out(reg, pre);
             if !should_split continue;

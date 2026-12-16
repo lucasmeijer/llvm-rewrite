@@ -146,23 +146,29 @@ ra_vreg_by_name :: (names: *Table(string, Mreg), w: string) -> Mreg {
     return r;
 }
 
+// printed bb.N of each block (by Mbb); the MIR parser numbers blocks in layout order (MIParser.cpp:828
+// CreateMachineBasicBlock), so the printed numbers are only names
+ra_printed_block_number: [..] s64;
 ra_block_by_number :: (n: s64) -> Mbb {
-    for b, i: mfn.blocks if b.number == n return cast(Mbb) i;
+    for ra_printed_block_number if it == n return cast(Mbb) it_index;
     ra_fatal(tprint("MIR: unknown block %bb.%", n));
     return MI_NONE;
 }
 
+ra_stack_slot_fi: [..] s32;
 ra_fi_from_ref :: (w: string) -> s32 {
     // %stack.N[.name] / %fixed-stack.N
     if begins_with(w, "%stack.") {
         rest := slice(w, 7, w.count - 7);
         e := find_index_from_left(rest, #char ".");
         if e >= 0 rest = slice(rest, 0, e);
-        return cast(s32) ra_parse_int(rest);
+        id := ra_parse_int(rest);
+        if id >= ra_stack_slot_fi.count || ra_stack_slot_fi[id] < 0 ra_fatal(tprint("MIR: unknown stack object %", w));
+        return ra_stack_slot_fi[id];
     }
     if begins_with(w, "%fixed-stack.") {
         id := ra_parse_int(slice(w, 13, w.count - 13));
-        return cast(s32) (id - mfn.frame.num_fixed_objects);
+        return cast(s32) (-id - 1);
     }
     ra_fatal(tprint("MIR: bad frame index %", w));
     return 0;
@@ -413,11 +419,13 @@ ra_mir_parse_mem_operands :: (i: Mi, text: string) {
         w := ra_word(*c);
         if w == "from" || w == "into" || w == "on" {
             if ra_peek(*c) == #char "`" {
-                // a constant expression pointer: not resolved (the operand keeps no pointer value)
+                // a constant expression pointer (MIParser::parseIRValue on a quoted constant): through the IR parser
                 c.p += 1;
+                st := c.p;
                 while c.p < c.s.count && c.s[c.p] != #char "`" c.p += 1;
+                m.ptr_kind = .IR_VALUE;
+                m.ptr_value = ra_parse_ir_constant(slice(c.s, st, c.p - st));
                 c.p += 1;
-                m.ptr_kind = .NONE;
                 w = "";
             }
         }
@@ -497,6 +505,7 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
     section := "";
     item: String_Builder; item.allocator = temp;
     fixed_items: [..] string; fixed_items.allocator = temp;
+    ra_stack_slot_fi.count = 0;
     jt_lines: [..] string; jt_lines.allocator = temp;
     flush_item :: (section: string, it_text: string) #expand {
         if !it_text.count return;
@@ -543,6 +552,9 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             else if t == "variable-sized" fi = mfi_create_variable_sized_object(al, alloca);
             else fi = mfi_create_stack_object(size, al, false, alloca);
             mfi_object(fi).alloca = alloca;
+            id := ra_parse_int(ra_yaml_field(it_text, "id"));
+            while ra_stack_slot_fi.count <= id array_add(*ra_stack_slot_fi, -1);
+            ra_stack_slot_fi[id] = fi;   // MIRParser StackObjectSlots: yaml ids may have holes
         }
     }
     sr_pending := 0; save_num: s64 = -1; restore_num: s64 = -1;   // frameInfo savePoint / restorePoint
@@ -594,11 +606,12 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
         }
     }
     flush_item(section, builder_to_string(*item,, allocator = temp));
-    // fixed objects: yaml id k is FI k - n; CreateFixedObject numbers -1, -2, ... so create them last id first
-    i := fixed_items.count - 1;
-    while i >= 0 { flush_item("fixedStackCreate", fixed_items[i]); i -= 1; }
+    // fixed objects are created in yaml order like MIRParser::initializeFrameInfo, so yaml id k is FI -(k+1)
+    // (and llc prints it back as fixed-stack.(n-1-k))
+    for fixed_items flush_item("fixedStackCreate", it);
     // body: first pass creates the blocks, second pass the instructions
     body_start := li;
+    ra_printed_block_number.count = 0;
     for k: body_start..lines.count-1 {
         t := trim(lines[k]);
         if begins_with(t, "bb.") && t[t.count - 1] == #char ":" {
@@ -606,13 +619,14 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             mf_push_block(b);
             num_end := 3;
             while num_end < t.count && t[num_end] >= #char "0" && t[num_end] <= #char "9" num_end += 1;
-            mbb(b).number = cast(s32) ra_parse_int(slice(t, 3, num_end - 3));
+            while ra_printed_block_number.count <= b array_add(*ra_printed_block_number, -1);
+            ra_printed_block_number[b] = ra_parse_int(slice(t, 3, num_end - 3));
+            mbb(b).number = cast(s32) b;
             mbb(b).ir_block = ra_find_ir_block(slice(t, num_end, t.count - num_end - 1));
         }
     }
-    if save_num >= 0 mfn.frame.save_point = ra_mir_block_with_number(save_num);
-    if restore_num >= 0 mfn.frame.restore_point = ra_mir_block_with_number(restore_num);
-    // keep the printed numbers (isel can lay blocks out out of number order)
+    if save_num >= 0 mfn.frame.save_point = ra_block_by_number(save_num);
+    if restore_num >= 0 mfn.frame.restore_point = ra_block_by_number(restore_num);
     mfn.numbering.count = 0;
     for b, bi: mfn.blocks {
         while mfn.numbering.count <= b.number array_add(*mfn.numbering, MI_NONE);
@@ -718,7 +732,8 @@ ra_parse_fp_constant :: (v: string) -> Value_Id {
     else if begins_with(lit, "0xK") hex = slice(lit, 3, lit.count - 3);
     else if begins_with(lit, "0x") hex = slice(lit, 2, lit.count - 2);
     hexval :: (h: string) -> u64 { r: u64 = 0; for c: cast([] u8) h { d: u64 = ifx c <= #char "9" then cast(u64) (c - #char "0") else cast(u64) ((c | 0x20) - #char "a" + 10); r = (r << 4) | d; } return r; }
-    if ty == {
+    // decimal / special literals (+qnan, decimal x86_fp80) go through the IR parser below
+    if hex.count if ty == {
         case "double";
             bits: u64;
             if hex.count bits = hexval(hex);
@@ -744,6 +759,9 @@ ra_parse_fp_constant :: (v: string) -> Value_Id {
     // anything else (vectors, splats, integers): the IR parser's constant syntax, as MIParser does
     // (parseIRConstant). Global references are not resolved here.
     if contains(v, "@") ra_fatal(tprint("unsupported: constant '%' in the MIR driver", v));
+    return ra_parse_ir_constant(v);
+}
+ra_parse_ir_constant :: (v: string) -> Value_Id {
     saved_lx := P.lx; saved_tok := P.tok; saved_fnv := P.fnv;
     P.lx = .{}; P.lx.src = v; P.lx.file = "<MIR constant>"; P.fnv = NONE;
     next();

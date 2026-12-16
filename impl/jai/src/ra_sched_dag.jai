@@ -436,7 +436,7 @@ sd_underlying_objects_for_instr :: (m: Mi, out: *[..] Underlying_Object) -> bool
             if k == .FIXED_STACK {
                 fo := mfi_object(mmo.ptr_fi);
                 if fo.is_aliased { out.count = 0; return false; }
-                array_add(out, .{PSV_KEY_FIXED_STACK | cast(u64) cast(u32) mmo.ptr_fi, !fo.is_immutable});
+                array_add(out, .{PSV_KEY_FIXED_STACK | cast(u64) cast,trunc(u32) mmo.ptr_fi, !fo.is_immutable});
             } else if k == .GOT || k == .CONSTANT_POOL || k == .JUMP_TABLE {
                 array_add(out, .{PSV_KEY_OTHER | cast(u64) k, false});
             } else {
