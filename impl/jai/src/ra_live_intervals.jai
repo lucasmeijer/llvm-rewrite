@@ -35,21 +35,24 @@ lis_num_reg_units :: () -> s64 {
     }
     return x86_num_reg_units_cache;
 }
-// MCRegUnitRootIterator: the registers owning the unit (no sub-register of theirs contains it)
-lis_reg_unit_roots :: (unit: u32) -> [..] u32 {
-    out: [..] u32; out.allocator = temp;
-    for r: 1..X86.NUM_TARGET_REGS-1 {
-        has := false;
-        for u: x86_reg_regunits(cast(u32) r) if u == unit { has = true; break; }
-        if !has continue;
-        minimal := true;
-        for s: x86_reg_subregs(cast(u32) r) {
-            for u: x86_reg_regunits(s) if u == unit { minimal = false; break; }
-            if !minimal break;
+// MCRegUnitRootIterator: the registers owning the unit (no sub-register of theirs contains it); computed once
+lis_unit_roots_table: [..] [..] u32;
+lis_reg_unit_roots :: (unit: u32) -> [] u32 {
+    if !lis_unit_roots_table.count {
+        n := lis_num_reg_units();
+        array_resize(*lis_unit_roots_table, n);
+        for r: 1..X86.NUM_TARGET_REGS-1 {
+            for u: x86_reg_regunits(cast(u32) r) {
+                minimal := true;
+                for sub: x86_reg_subregs(cast(u32) r) {
+                    for u2: x86_reg_regunits(sub) if u2 == u { minimal = false; break; }
+                    if !minimal break;
+                }
+                if minimal array_add(*lis_unit_roots_table[u], cast(u32) r);
+            }
         }
-        if minimal array_add(*out, cast(u32) r);
     }
-    return out;
+    return lis_unit_roots_table[unit];
 }
 // superregs_inclusive(r): r, then its super-registers
 lis_superregs_inclusive :: (r: u32) -> [..] u32 {
