@@ -395,14 +395,13 @@ ra_eliminate_call_frame_pseudo :: (pei: *Ra_Pei, i: Mi) -> Mi {
     return nxt;
 }
 
-// blockEndIsUnreachable: no successors and every instruction after I is a debug instruction or not a return... we
-// port the check literally: MBB.succ_empty() && all instructions from I on are not returns
+// blockEndIsUnreachable (X86FrameLowering.cpp): every successor is an EH pad and only meta instructions follow I
 ra_block_end_is_unreachable :: (b: Mbb, from: Mi) -> bool {
-    if ra_mbb_succ_count(b) != 0 return false;
+    for mfn.blocks[b].succs if !mfn.blocks[it].is_eh_pad return false;
     i := from;
     while i != MI_NONE {
-        if ra_mi_is_debug_instr(i) || !ra_mi_is_return(i) { i = ra_mi_next(i); continue; }
-        return false;
+        if !mcid_is_meta(ra_mi_opcode(i)) return false;
+        i = ra_mi_next(i);
     }
     return true;
 }
