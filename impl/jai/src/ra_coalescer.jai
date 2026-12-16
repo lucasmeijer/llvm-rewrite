@@ -810,7 +810,10 @@ rc_update_reg_defs_uses :: (c: *Reg_Coalescer, src_reg: Mreg, dst_reg: Mreg, sub
     dst_is_phys := ra_is_physical(dst_reg);
     dst_int: *Live_Interval = ifx dst_is_phys then null else lis_get_interval(dst_reg);
     if dst_int && dst_reg != src_reg {
-        for o: lis_reg_nodbg_operands(dst_reg) {
+        o := mri_reg_list_head(dst_reg);
+        while o != MI_NONE {
+            defer o = mfn.operands[o].reg_next;
+            if (mfn.operands[o].flags & MO_DEBUG) || mi_is_debug_instr(mfn.operands[o].parent) continue;
             if ra_mo_is_undef(o) continue;
             sub := ra_mo_subreg(o);
             if sub == 0 && ra_mo_is_def(o) continue;
@@ -1402,7 +1405,13 @@ rc_copy_coalesce_work_list :: (c: *Reg_Coalescer, list: [] Mi) -> bool {
     progress := false;
     current_erased: [..] Mi;
     defer array_free(current_erased);
-    in_current :: (s: *[..] Mi, m: Mi) -> bool { for s.* if it == m return true; return false; }
+    cur_set: Table(Mi, bool);   // SmallPtrSet view of current_erased
+    defer deinit(*cur_set);
+    in_current :: (s: *[..] Mi, m: Mi) -> bool #expand {
+        while `synced < s.count { table_set(*`cur_set, s.*[`synced], true); `synced += 1; }
+        return table_find_pointer(*`cur_set, m) != null;
+    }
+    synced := 0;
     for *mp: list {
         m := mp.*;
         if m == MI_NONE continue;
