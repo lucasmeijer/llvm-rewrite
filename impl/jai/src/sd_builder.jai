@@ -2064,7 +2064,7 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     f := called_function(i);
     if call_iid(i) != NOT_INTRINSIC && is_declaration(f) { sdb_visit_intrinsic_call(b, i, call_iid(i)); return; }   // sd_intrinsics.jai
     callee_v := callee_operand(i);
-    if vkind(callee_v) == .INLINE_ASM fatal("unsupported: inline asm in the SelectionDAG builder");
+    if vkind(callee_v) == .INLINE_ASM { sdb_visit_inline_asm(b, i); return; }   // sd_inline_asm.jai
     if inst(i).nidx != 0 fatal("unsupported: operand bundles on calls in the SelectionDAG builder");
     callee := sdb_get_value(b, callee_v);
     sdb_cur_loc(b);

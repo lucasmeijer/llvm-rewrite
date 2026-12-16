@@ -680,7 +680,7 @@ sd_x86_emit_rep :: (dag: *Sel_Dag, chain_in: SDValue, opc: u32, regs: [] u32, va
     chain := chain_in;
     glue := SD_NULL;
     for regs {
-        c := sd_get_copy_to_reg(dag, chain, it, vals[it_index], glue);
+        c := sd_get_copy_to_reg_glued(dag, chain, it, vals[it_index], glue);
         chain = c; glue = .{ c.node, 1 };
     }
     return sd_get_node_vts(dag, opc, sd_get_vt_list(dag, .Other, .Glue), .[chain, sd_get_value_type(dag, avt), glue]);

@@ -657,7 +657,9 @@ mi_add_operand :: (i: Mi, op: Mach_Operand) -> Mo {
     m := mi(i);
     pos := m.num_ops;
     is_implicit := op.kind == .REGISTER && (op.flags & MO_IMPLICIT) != 0;
-    if !is_implicit {
+    // inline asm keeps its operands in order (its clobbers are implicit defs among the flag words)
+    is_inline_asm := m.opcode == X86.INLINEASM || m.opcode == X86.INLINEASM_BR;
+    if !is_implicit && !is_inline_asm {
         while pos > 0 {
             p := *mfn.operands[m.ops_start + pos - 1];
             if !(p.kind == .REGISTER && (p.flags & MO_IMPLICIT) != 0) break;

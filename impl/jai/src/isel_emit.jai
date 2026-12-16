@@ -666,6 +666,83 @@ isel_emit_machine_node :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: 
 isel_copy_mem_refs :: (dag: *Sel_Dag, n: u32, i: Mi) {
 }
 
+// EmitSpecialNode's ISD::INLINEASM case: the INLINEASM MachineInstr (asm string, extra info, then each operand
+// group's flag word followed by its registers / immediates / address operands; tied uses tied to their defs)
+isel_emit_inlineasm :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: bool) {
+    dag := e.st.dag;
+    num_ops := cast(s64) isel_num_operands(dag, n);
+    if isel_value_type(dag, isel_operand(dag, n, cast(u32) num_ops - 1)) == .Glue num_ops -= 1;
+    i := isel_create_mi(X86.INLINEASM);
+    mi_add_es(i, sd_symbol(dag, isel_operand(dag, n, 1).node));
+    mi_add_imm(i, sd_const_sext(dag, isel_operand(dag, n, 3).node));
+    group_idx: [..] u32; group_idx.allocator = temp;
+    ec_regs: [..] Mreg; ec_regs.allocator = temp;
+    k := IA_OP_FIRST_OPERAND;
+    while k != num_ops {
+        flags := cast(u32) sd_const_zext(dag, isel_operand(dag, n, cast(u32) k).node);
+        nv := cast(s64) ia_flag_num_operands(flags);
+        array_add(*group_idx, mi(i).num_ops);
+        mi_add_imm(i, flags);
+        k += 1;
+        kind := ia_flag_kind(flags);
+        if kind == {
+          case IA_KIND_REG_DEF;
+            for 1..nv {
+                r := isel_register_of(dag, isel_operand(dag, n, cast(u32) k).node);
+                // physical register defs are implicit to help fast regalloc (like calls)
+                mi_add_reg(i, r, MO_DEF | (ifx mreg_is_virtual(r) then cast(u16) 0 else MO_IMPLICIT));
+                k += 1;
+            }
+          case IA_KIND_REG_DEF_EARLY_CLOBBER; #through;
+          case IA_KIND_CLOBBER;
+            for 1..nv {
+                r := isel_register_of(dag, isel_operand(dag, n, cast(u32) k).node);
+                mi_add_reg(i, r, MO_DEF | MO_EARLY_CLOBBER | (ifx mreg_is_virtual(r) then cast(u16) 0 else MO_IMPLICIT));
+                array_add(*ec_regs, r);
+                k += 1;
+            }
+          case IA_KIND_REG_USE; #through;
+          case IA_KIND_IMM; #through;
+          case IA_KIND_MEM;
+            for 1..nv {
+                isel_add_operand(e, i, isel_operand(dag, n, cast(u32) k), 0, NONE, false, is_clone, is_cloned);
+                k += 1;
+            }
+            if kind == IA_KIND_REG_USE {
+                tied, def_group := ia_flag_tied_to_def(flags);
+                if tied {
+                    def_idx := group_idx[def_group] + 1;
+                    use_idx := group_idx[group_idx.count - 1] + 1;
+                    for j: 0..nv - 1 mi_tie_operands(i, def_idx + j, use_idx + j);
+                }
+            }
+          case;
+            isel_fatal("unsupported: inline asm operand kind (function address)");
+        }
+    }
+    // An early-clobber operand register that is also an input loses the early-clobber flag.
+    for r: ec_regs {
+        reads := false;
+        for o: 0..cast(s64) mi(i).num_ops - 1 {
+            op := mi_op(i, o);
+            if op.kind == .REGISTER && !(op.flags & MO_DEF) && op.reg != 0 && x86_regs_overlap_any(op.reg, r) reads = true;
+        }
+        if !reads continue;
+        for o: 0..cast(s64) mi(i).num_ops - 1 {
+            op := mi_op(i, o);
+            if op.kind == .REGISTER && (op.flags & MO_DEF) && op.reg == r { op.flags &= ~MO_EARLY_CLOBBER; break; }
+        }
+    }
+    md := cast(Md_Id) dag.n_aux[isel_operand(dag, n, 2).node];
+    if md != NONE mi_add_metadata(i, md);
+    isel_insert(e, i);
+}
+x86_regs_overlap_any :: (a: Mreg, b: Mreg) -> bool {
+    if a == b return true;
+    if mreg_is_virtual(a) || mreg_is_virtual(b) return false;
+    return x86_regs_overlap(a, b);
+}
+
 // EmitSpecialNode: target-independent nodes that survive selection
 isel_emit_special_node :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: bool) {
     dag := e.st.dag;
@@ -699,8 +776,10 @@ isel_emit_special_node :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: 
         isel_insert(e, i);
       case ISD.PSEUDO_PROBE;
         isel_fatal("unsupported: pseudo probes");
-      case ISD.INLINEASM; #through; case ISD.INLINEASM_BR;
-        isel_fatal("unsupported: inline asm in InstrEmitter");
+      case ISD.INLINEASM;
+        isel_emit_inlineasm(e, n, is_clone, is_cloned);
+      case ISD.INLINEASM_BR;
+        isel_fatal("unsupported: asm goto (INLINEASM_BR) in InstrEmitter");
       case;
         isel_fatal(tprint("This target-independent node should have been selected: %", isd_node_name(o)));
     }

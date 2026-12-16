@@ -679,7 +679,27 @@ isel_delay_for_live_regs :: (s: *Isel_Sched, su: u32, lregs: *[..] u32) -> bool 
     while n != ISEL_NO_NODE {
         defer n = isel_glued_node(dag, n);
         o := isel_opcode(dag, n);
-        if o == ISD.INLINEASM || o == ISD.INLINEASM_BR isel_fatal("unsupported: inline asm in scheduling");
+        if o == ISD.INLINEASM || o == ISD.INLINEASM_BR {
+            // Inline asm can clobber physical defs.
+            num_ops := cast(s64) isel_num_operands(dag, n);
+            if isel_value_type(dag, isel_operand(dag, n, cast(u32) num_ops - 1)) == .Glue num_ops -= 1;   // Ignore the glue operand.
+            k := IA_OP_FIRST_OPERAND;
+            while k != num_ops {
+                flags := cast(u32) sd_const_zext(dag, isel_operand(dag, n, cast(u32) k).node);
+                nv := cast(s64) ia_flag_num_operands(flags);
+                k += 1;   // Skip the ID value.
+                kind := ia_flag_kind(flags);
+                if kind == IA_KIND_REG_DEF || kind == IA_KIND_REG_DEF_EARLY_CLOBBER || kind == IA_KIND_CLOBBER {
+                    // Check for def of register or earlyclobber register.
+                    for 1..nv {
+                        reg := isel_register_of(dag, isel_operand(dag, n, cast(u32) k).node);
+                        if !isel_is_virtual_reg(reg) && reg != 0 isel_check_for_live_reg_def(s, su, reg, lregs);
+                        k += 1;
+                    }
+                } else k += nv;
+            }
+            continue;
+        }
         // Check the CopyToReg of a physical register: the source value may be live in it already.
         if o == ISD.CopyToReg {
             reg := isel_register_of(dag, isel_operand(dag, n, 1).node);

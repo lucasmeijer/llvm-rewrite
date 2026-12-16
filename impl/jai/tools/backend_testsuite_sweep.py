@@ -13,7 +13,12 @@ progs = []
 for line in open(f'{ROOT}/programs.tsv').read().splitlines()[1:]:
     f = line.split('\t')
     if f[1] == '1' and f[2] == 'c' and f[3] == 'ok': progs.append(f[0])
-if len(sys.argv) > 2: progs = [p for p in progs if sys.argv[2] in p]
+if len(sys.argv) > 2:
+    if sys.argv[2].startswith('@'):   # @file: one program per line
+        want = set(open(sys.argv[2][1:]).read().split())
+        progs = [p for p in progs if p in want]
+    else:
+        progs = [p for p in progs if sys.argv[2] in p]
 def run(cmd, timeout, **kw):
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, **kw)

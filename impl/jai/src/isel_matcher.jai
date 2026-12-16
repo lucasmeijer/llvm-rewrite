@@ -539,8 +539,10 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
         isel_replace_uses(st, SDValue.{node_to_match, 0}, isel_operand(dag, node_to_match, 0));
         isel_remove_dead_node(dag, node_to_match);
         return;
-      case ISD.INLINEASM; #through; case ISD.INLINEASM_BR;
-        isel_fatal("unsupported: inline asm in instruction selection"); return;
+      case ISD.INLINEASM;
+        isel_select_inlineasm(st, node_to_match); return;
+      case ISD.INLINEASM_BR;
+        isel_fatal("unsupported: asm goto (INLINEASM_BR) in instruction selection"); return;
       case ISD.READ_REGISTER;  isel_fatal("unsupported: llvm.read_register"); return;
       case ISD.WRITE_REGISTER; isel_fatal("unsupported: llvm.write_register"); return;
       case ISD.POISON; #through; case ISD.UNDEF;
@@ -1158,6 +1160,43 @@ isel_select_undef :: (st: *Isel_State, n: u32) {
 // Select_FAKE_USE: FAKE_USE chain, value
 isel_select_fake_use :: (st: *Isel_State, n: u32) {
     isel_select_node_to(st.dag, n, X86.FAKE_USE, isel_node_vt_list(st.dag, n), .[isel_operand(st.dag, n, 1), isel_operand(st.dag, n, 0)]);
+}
+
+// Select_INLINEASM with SelectInlineAsmMemoryOperands: memory operands become the target's address operands
+// (X86DAGToDAGISel::SelectInlineAsmMemoryOperand: selectAddr's five operands)
+isel_select_inlineasm :: (st: *Isel_State, n: u32) {
+    dag := st.dag;
+    in_ops := sd_node_ops(dag, n);
+    ops: [..] SDValue; ops.allocator = temp;
+    for k: 0..3 array_add(*ops, in_ops[k]);   // chain, asm string, !srcloc, extra info
+    e := in_ops.count;
+    if sd_vt(dag, in_ops[e - 1]) == .Glue e -= 1;
+    i := IA_OP_FIRST_OPERAND;
+    while i != e {
+        flags := cast(u32) sd_const_zext(dag, in_ops[i].node);
+        kind := ia_flag_kind(flags);
+        if kind != IA_KIND_MEM && kind != IA_KIND_FUNC {
+            nv := cast(s64) ia_flag_num_operands(flags);
+            for k: 0..nv array_add(*ops, in_ops[i + k]);
+            i += nv + 1;
+            continue;
+        }
+        assert(ia_flag_num_operands(flags) == 1, "Memory operand with multiple values?");
+        tied, to := ia_flag_tied_to_def(flags);
+        if tied isel_fatal("unsupported: inline asm memory operand tied to a definition");
+        cid := ia_flag_mem_constraint(flags);
+        sel: [5] Isel_Recorded;
+        if !x86_select_addr(st, ISEL_NO_NODE, in_ops[i + 1], sel, 0) isel_fatal("Could not match memory address.  Inline asm failure!");
+        f := ia_flag_set_mem_constraint(ia_flag(ifx kind == IA_KIND_MEM then cast(u32) IA_KIND_MEM else IA_KIND_FUNC, 5), cid);
+        array_add(*ops, sd_get_target_constant(dag, f, .i32));
+        for sel array_add(*ops, it.v);
+        i += 2;
+    }
+    if e != in_ops.count array_add(*ops, in_ops[in_ops.count - 1]);
+    nw := sd_get_node_vts(dag, ISD.INLINEASM, sd_get_vt_list(dag, .Other, .Glue), ops);
+    isel_set_node_id(dag, nw.node, -1);
+    isel_replace_uses_node(st, n, nw.node);
+    isel_remove_dead_node(dag, n);
 }
 
 // Select_FREEZE: a COPY (TargetOpcode::COPY) of its operand

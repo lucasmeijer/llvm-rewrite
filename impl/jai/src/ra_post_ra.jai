@@ -495,7 +495,7 @@ ra_finalize_isel_run :: () {
             nxt := ra_mi_next(i);
             opc := ra_mi_opcode(i);
             if ra_is_frame_instr(i) mfn.frame.adjusts_stack = true;
-            if opc == X86.INLINEASM || opc == X86.INLINEASM_BR ra_fatal("unsupported: inline asm in finalize-isel");
+            if opc == X86.INLINEASM_BR ra_fatal("unsupported: asm goto in finalize-isel");
             if mcid_has(opc, MCID.UsesCustomInserter) {
                 nb := ra_emit_instr_with_custom_inserter(i, b);
                 if nb != b { b = nb; nxt = ra_mbb_first(nb); }

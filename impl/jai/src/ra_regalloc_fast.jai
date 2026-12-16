@@ -705,7 +705,7 @@ ra_allocate_basic_block :: (ra: *Ra_Fast, mbb: Mbb) {
         prev := ra_mi_prev(mi);
         op := ra_mi_opcode(mi);
         if op == X86.DBG_VALUE || op == X86.DBG_VALUE_LIST ra_fatal("unsupported: DBG_VALUE in RegAllocFast");
-        if op == X86.BUNDLE || op == X86.INLINEASM || op == X86.INLINEASM_BR ra_fatal("unsupported: bundles / inline asm in RegAllocFast");
+        if op == X86.BUNDLE || op == X86.INLINEASM_BR ra_fatal("unsupported: bundles / asm goto in RegAllocFast");
         ra_allocate_instruction(ra, mi);
         mi = prev;
     }

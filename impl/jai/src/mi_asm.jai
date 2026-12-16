@@ -804,9 +804,11 @@ asm_emit_instruction :: (i: Mi) {
         case MI_TARGET_ANNOTATION_LABEL;
             asm_line(tprint("%:", mi_op(i, 0).sym));
             return;
-        case MI_TARGET_INLINEASM; #through;
+        case MI_TARGET_INLINEASM;
+            asm_emit_inline_asm(i);
+            return;
         case MI_TARGET_INLINEASM_BR;
-            fatal("unsupported: inline assembly");
+            fatal("unsupported: asm goto (INLINEASM_BR)");
         case MI_TARGET_DBG_VALUE; #through; case MI_TARGET_DBG_VALUE_LIST; #through; case MI_TARGET_DBG_INSTR_REF; #through;
         case MI_TARGET_DBG_PHI; #through; case MI_TARGET_DBG_LABEL;
             return;
@@ -832,6 +834,87 @@ asm_emit_instruction :: (i: Mi) {
             return;
     }
     asm_emit_target_instruction(i);
+}
+
+// AsmPrinter::emitInlineAsm(const MachineInstr *) with EmitGCCInlineAsmStr (AsmPrinterInlineAsm.cpp) for AT&T:
+// "#APP", the string with $N / ${N} operands (X86AsmPrinter::PrintAsmOperand / PrintAsmMemoryOperand without
+// modifiers), "#NO_APP". The text is emitted raw (LLVM re-parses it with the integrated assembler and prints the
+// instructions; the assembled result is the same). Operand modifiers, '{|}' dialect alternatives and intel dialect
+// fail loudly.
+asm_emit_inline_asm :: (i: Mi) {
+    str := mi_op(i, 0).sym;
+    if str.count == 0 { asm_line("\t#APP"); asm_line("\t#NO_APP"); return; }
+    if mi_op(i, 1).imm & IA_EXTRA_ASM_DIALECT fatal("unsupported: intel-dialect inline asm");
+    asm_line("\t#APP");
+    sb: String_Builder; sb.allocator = temp;
+    append(*sb, "\t");
+    k := 0;
+    while k < str.count {
+        c := str[k];
+        if c == #char "\n" { append(*sb, "\n\t"); k += 1; continue; }
+        if c != #char "$" { append(*sb, c); k += 1; continue; }
+        k += 1;
+        if k >= str.count fatal("bad inline asm string: trailing '$'");
+        d := str[k];
+        if d == #char "$" { append(*sb, "$"); k += 1; continue; }
+        if d == #char "(" || d == #char "|" || d == #char ")" fatal("unsupported: inline asm dialect alternatives");
+        braced := d == #char "{";
+        if braced k += 1;
+        start := k;
+        while k < str.count && str[k] >= #char "0" && str[k] <= #char "9" k += 1;
+        if k == start fatal("bad inline asm operand reference in '%'", str);
+        val := string_to_int(slice(str, start, k - start));
+        modifier: u8 = 0;
+        if braced {
+            if k < str.count && str[k] == #char ":" && k + 1 < str.count { modifier = str[k + 1]; k += 2; }
+            if k >= str.count || str[k] != #char "}" fatal("unsupported: inline asm operand modifier in '%'", str);
+            k += 1;
+        }
+        // find the operand group
+        op_no := 2;   // InlineAsm::MIOp_FirstOperand
+        for 1..val {
+            if op_no >= mi_num_operands(i) fatal("inline asm operand number out of range");
+            op_no += cast(s64) ia_flag_num_operands(cast(u32) mi_op(i, op_no).imm) + 1;
+        }
+        flags := cast(u32) mi_op(i, op_no).imm;
+        op_no += 1;
+        if ia_flag_kind(flags) == IA_KIND_MEM {
+            if modifier != 0 fatal("unsupported: inline asm memory operand modifier '%'", modifier);
+            base := mi_op(i, op_no); scale := mi_op(i, op_no + 1).imm; index := mi_op(i, op_no + 2); disp := mi_op(i, op_no + 3); seg := mi_op(i, op_no + 4);
+            if seg.reg != 0 append(*sb, tprint("%%:", PCT, to_lower_copy(mi_target_reg_name(seg.reg),, allocator = temp)));
+            if disp.kind != .IMMEDIATE fatal("unsupported: symbolic inline asm memory displacement");
+            if disp.imm != 0 || (base.reg == 0 && index.reg == 0) append(*sb, tprint("%", disp.imm));
+            if base.reg != 0 || index.reg != 0 {
+                append(*sb, "(");
+                if base.reg != 0 append(*sb, tprint("%%", PCT, to_lower_copy(mi_target_reg_name(base.reg),, allocator = temp)));
+                if index.reg != 0 append(*sb, tprint(",%%,%", PCT, to_lower_copy(mi_target_reg_name(index.reg),, allocator = temp), scale));
+                append(*sb, ")");
+            }
+        } else {
+            o := mi_op(i, op_no);
+            if o.kind == .REGISTER {
+                r := o.reg;
+                // X86AsmPrinter::PrintAsmOperand's size modifiers (getX86SubSuperRegister)
+                if modifier == #char "b" || modifier == #char "w" || modifier == #char "k" || modifier == #char "q" {
+                    r64 := r;
+                    if !x86_rc_contains(X86.GR64RegClassID, r64) for s: x86_reg_superregs(r) if x86_rc_contains(X86.GR64RegClassID, s) { r64 = s; break; }
+                    if !x86_rc_contains(X86.GR64RegClassID, r64) fatal("unsupported: inline asm modifier on a non-GPR");
+                    if modifier == #char "b" r = x86_get_sub_reg(r64, X86.sub_8bit);
+                    else if modifier == #char "w" r = x86_get_sub_reg(r64, X86.sub_16bit);
+                    else if modifier == #char "k" r = x86_get_sub_reg(r64, X86.sub_32bit);
+                    else r = r64;
+                } else if modifier != 0 fatal("unsupported: inline asm register modifier '%'", modifier);
+                append(*sb, tprint("%%", PCT, to_lower_copy(mi_target_reg_name(r),, allocator = temp)));
+            } else if o.kind == .IMMEDIATE {
+                if modifier == #char "c" || modifier == #char "n" { append(*sb, tprint("%", ifx modifier == #char "n" then -o.imm else o.imm)); }
+                else if modifier != 0 fatal("unsupported: inline asm immediate modifier '%'", modifier);
+                else append(*sb, tprint("$%", o.imm));
+            }
+            else fatal("unsupported: inline asm operand of kind %", o.kind);
+        }
+    }
+    asm_line(builder_to_string(*sb,, allocator = temp));
+    asm_line("\t#NO_APP");
 }
 
 // AsmPrinter::emitCFIInstruction -> MCAsmStreamer .cfi_* directives (registers by DWARF number -> name)
