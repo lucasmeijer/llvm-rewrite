@@ -4357,11 +4357,12 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - **Pipeline.** Mi_Pass GREEDY / VIRT_REG_REWRITER / STACK_SLOT_COLORING / X86_FP_STACKIFIER replace REG_ALLOC_FAST
   when `-jai-greedy` is on (mi_greedy_enabled; needs -jai-regalloc-o2). `-jai-greedy=0` falls back to regallocfast.
 - **Testing against LLVM.** `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-after=machine-scheduler x.ll> -jai-run-pass=greedy,virtregrewriter`
-  (add `greedy-debug` first for a selectOrSplit trace) and diff the body with `llc -O2 -stop-after=virtregrewriter`
-  (ignore memory operands: the MIR parser drops them, which also blocks constant-pool remat in this mode).
-  171 of the 204 parseable tests/*/O2 files are identical (kill flags included). Of the rest, some come from the MIR
-  parser dropping memory operands (constant-pool loads are then not rematerializable), the others are register
-  choices between equal candidates that need an assertions build of LLVM (-debug-only=regalloc) to explain.
+  (add `greedy-debug` first for a selectOrSplit / region-split-cost trace). Reference: an assertions llc
+  (`/persistent/llvm-rewrite/llvm-assert-src/build/bin/llc`, built with `ninja llc` in that tree; tools/build_llvm_assert.sh
+  makes the tree) run as `llc -O2 -run-pass=greedy,virtregrewriter pre.mir` (its `-debug-only=regalloc` prints the same
+  decisions as greedy-debug), and both outputs canonicalized through `llc -run-pass=none` (our MIR needs isSSA/noVRegs
+  fixed up). 192/201 parseable O2 files identical; the rest are MIR-driver artifacts: ra_mir_parse renumbers blocks
+  densely (LLVM keeps holes, which changes EdgeBundles numbering and SpillPlacement's order) and fixed-stack order.
 - **X86 facts.** Every register cost is 0 without APX, so CSRCost = 0 and the cost-limited tryEvict never runs;
   X86 has no subregister liveness (no subranges, no copy bundles); getLargestLegalSuperClass is in ra_lre.jai.
 - **Spill folding** (ra_fold_memory.jai): TargetInstrInfo::foldMemoryOperand + X86 foldMemoryOperandImpl (frame

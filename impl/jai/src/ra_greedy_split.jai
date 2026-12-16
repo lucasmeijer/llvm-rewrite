@@ -438,6 +438,7 @@ ga_grow_region :: (cand: *Global_Split_Candidate) -> bool {
     while true {
         new_bundles: [..] u32; new_bundles.allocator = temp;
         array_copy(*new_bundles, gspl.recent_positive);
+        if ga_debug { print("\n  JAIDBG recent:"); for new_bundles print(" %", it); }
         for bundle: new_bundles {
             blocks := ebs.blocks[bundle];
             if cast(u64) blocks.count >= budget return false;
@@ -450,6 +451,7 @@ ga_grow_region :: (cand: *Global_Split_Candidate) -> bool {
         }
         if cand.active_blocks.count == added_to break;
         new_blocks := array_view(cand.active_blocks, added_to, cand.active_blocks.count - added_to);
+        if ga_debug { print(" new:"); for new_blocks print(" %", it); }
         if cand.phys {
             if !ga_add_through_constraints(*cand.intf, new_blocks) return false;
         } else {
@@ -625,7 +627,11 @@ ga_calculate_region_split_cost_around_reg :: (phys: Mreg, best_cost: *u64, num_c
     for cand.live_bundles if it { any = true; break; }
     if !any return;
     cost = freq_add(cost, ga_calc_global_split_cost(cand));
-    if ga_debug print("  % total = %\n", x86_reg_name(phys), cost);
+    if ga_debug {
+        print("  % total = % bundles", x86_reg_name(phys), cost);
+        for cand.live_bundles if it print(" EB#%", it_index);
+        print(" active=%\n", cand.active_blocks.count);
+    }
     if cost < best_cost.* {
         best_cand.* = num_cands.*;
         best_cost.* = cost;

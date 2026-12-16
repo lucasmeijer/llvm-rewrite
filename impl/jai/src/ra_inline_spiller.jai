@@ -421,7 +421,7 @@ isp_fold_memory_operand :: (m: Mi, ops: [] u32, load_mi: Mi = MI_NONE) -> bool {
         op := mfn.operands[o];
         if !(op.flags & MO_DEF) && !ra_mo_reads_reg(o) && !op.tied_to continue;
         if op.flags & MO_IMPLICIT { imp_reg = op.reg; continue; }
-        if op.sub_reg return false;   // !TII.isSubregFoldable() (X86: false)
+        // !SpillSubRegs && subreg: X86 isSubregFoldable() is true, so sub-register operands may fold
         if load_mi != MI_NONE && (op.flags & MO_DEF) return false;
         d: u32;
         if !ra_mi_is_reg_tied_to_def_operand(m, idx, *d) array_add(*fold_ops, idx);
