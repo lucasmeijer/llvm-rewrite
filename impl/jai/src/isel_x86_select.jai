@@ -315,6 +315,35 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
         if isel_use_empty(dag, n) continue;
         o := isel_opcode(dag, n);
         vt := isel_node_vt(dag, n, 0);
+        // If this is a target specific AND node with no flag usages, turn it back into ISD::AND to enable test
+        // instruction matching.
+        if o == X86ISD.AND && !isel_has_any_use_of_value(dag, n, 1) {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n];
+            res := sd_get_node(dag, ISD.AND, vt, isel_operand(dag, n, 0), isel_operand(dag, n, 1));
+            dag.cur_order = saved;
+            sd_replace_all_uses_with(dag, .{n, 0}, res);
+            made_change = true;
+            continue;
+        }
+        // Convert vector increment or decrement to sub/add with an all-ones constant (materialized by pcmpeq):
+        // add X, <1, 1...> --> sub X, <-1, -1...>; sub X, <1, 1...> --> add X, <-1, -1...>
+        // (mayPreventLoadFold needs AVX: never here)
+        if (o == ISD.ADD || o == ISD.SUB) && mvt_is_vector(vt) {
+            op0 := isel_operand(dag, n, 0);
+            p0 := op0; while sd_vopc(dag, p0) == ISD.BITCAST p0 = sd_op(dag, p0.node, 0);
+            if !xl_is_build_vector_of_constants(dag, p0) && xl_is_constant_splat_one(dag, isel_operand(dag, n, 1)) {
+                saved := dag.cur_order; dag.cur_order = dag.n_order[n];
+                nelts := cast(u32) (mvt_size_in_bits(vt) / 32);
+                all_ones := sd_get_all_ones_constant(dag, mvt_get_vector_vt(.i32, nelts));
+                all_ones = sd_get_bitcast(dag, vt, all_ones);
+                new_opc: u32 = ifx o == ISD.ADD then cast(u32) ISD.SUB else ISD.ADD;
+                res := sd_get_node(dag, new_opc, vt, op0, all_ones);
+                dag.cur_order = saved;
+                sd_replace_all_uses_with(dag, .{n, 0}, res);
+                made_change = true;
+                continue;
+            }
+        }
         if mvt_is_vector(vt) {
             // ISD::LOAD: the "XMM load of the lower bits of a YMM/ZMM load" rewrite needs 256/512-bit loads (AVX)
             if o == ISD.LOAD && !st_hasAVX(st.sub.st) continue;
@@ -480,6 +509,30 @@ x86_try_optimize_rem8_extend :: (st: *Isel_State, n: u32) -> bool {
     } else {
         // Ok we can drop this extend and just use the original extend.
         isel_rauw_node(dag, n, n00.node);
+    }
+    return true;
+}
+
+// ISD::isBuildVectorOfConstantSDNodes
+xl_is_build_vector_of_constants :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    if sd_vopc(dag, v) != ISD.BUILD_VECTOR return false;
+    for i: 0..cast(s64) sd_nops(dag, v.node) - 1 {
+        o := sd_vopc(dag, sd_op(dag, v.node, cast(u32) i));
+        if o != ISD.Constant && o != ISD.UNDEF && o != ISD.POISON return false;
+    }
+    return true;
+}
+
+// X86::isConstantSplat(V, SplatVal) with SplatVal == 1: a BUILD_VECTOR (through bitcasts of the same element
+// width) whose elements are all the constant 1
+xl_is_constant_splat_one :: (dag: *Sel_Dag, v_in: SDValue) -> bool {
+    v := v_in;
+    ebits := mvt_size_in_bits(mvt_vector_element_type(sd_vt(dag, v_in)));
+    while sd_vopc(dag, v) == ISD.BITCAST v = sd_op(dag, v.node, 0);
+    if sd_vopc(dag, v) != ISD.BUILD_VECTOR || mvt_size_in_bits(mvt_vector_element_type(sd_vt(dag, v))) != ebits return false;
+    for i: 0..cast(s64) sd_nops(dag, v.node) - 1 {
+        e := sd_op(dag, v.node, cast(u32) i);
+        if sd_vopc(dag, e) != ISD.Constant || (dag.n_aux[e.node] & xl_mask(ebits)) != 1 return false;
     }
     return true;
 }
