@@ -40,7 +40,7 @@ asm_line :: (text: string) {
     if A.comments.count == 0 { append(*A.sb, "\n"); return; }
     for c, k: A.comments {
         if k > 0 col = 0;
-        if col < 40 { for col..39 append(*A.sb, " "); } else append(*A.sb, " ");
+        if col < 40 append(*A.sb, slice(ASM_SPACES, 0, 40 - col)); else append(*A.sb, " ");
         append(*A.sb, "# ");
         append(*A.sb, c);
         append(*A.sb, "\n");
@@ -48,6 +48,7 @@ asm_line :: (text: string) {
     A.comments.count = 0;
 }
 
+ASM_SPACES :: "                                        ";   // 40
 asm_comment :: (c: string) { array_add(*A.comments, copy_string(c,, allocator = temp)); }
 
 asm_directive :: (name: string, args: string = "") {

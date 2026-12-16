@@ -50,7 +50,26 @@ Ra_Fast :: struct {
 
 // ---------------------------------------------------------------- RegisterClassInfo
 // RegisterClassInfo::compute: raw allocation order minus reserved registers, registers aliasing a CSR last.
+// Like RegisterClassInfo::runOnMachineFunction, the orders are only recomputed when the reserved registers changed
+// since the last function (the CSR list is fixed here); the cached orders live on the heap (ra.alloc_order is a
+// view of them, not freed per function).
+ra_alloc_order_cache: struct { valid: bool; reserved: [..] bool; order: [..] [] u16; };
 ra_compute_alloc_order :: (ra: *Ra_Fast) {
+    c := *ra_alloc_order_cache;
+    if c.valid && c.reserved.count == ra.reserved.count && memcmp(c.reserved.data, ra.reserved.data, ra.reserved.count) == 0 {
+        ra.alloc_order = c.order;
+        return;
+    }
+    for c.order array_free(it);
+    array_reset(*c.order);
+    array_reset(*c.reserved);
+    ra_compute_alloc_order_uncached(ra);
+    for * ra.alloc_order it.* = array_copy(it.*);   // temp -> heap
+    c.order = ra.alloc_order;
+    array_copy(*c.reserved, ra.reserved);
+    c.valid = true;
+}
+ra_compute_alloc_order_uncached :: (ra: *Ra_Fast) {
     csr_alias: [..] bool; csr_alias.allocator = temp;
     array_resize(*csr_alias, X86.NUM_TARGET_REGS);
     for r: ra_callee_saved_regs() for a: x86_reg_aliases(r) csr_alias[a] = true;
@@ -734,6 +753,6 @@ ra_regalloc_fast_run :: () {
     array_free(ra.stack_slot_for_vreg); array_free(ra.live); array_free(ra.live_sparse);
     array_free(ra.may_live_across_blocks); array_free(ra.reg_unit_states); array_free(ra.coalesced);
     array_free(ra.used_in_instr); array_free(ra.def_operand_indexes); array_free(ra.reg_masks);
-    array_free(ra.alloc_order); array_free(ra.reserved);
+    array_free(ra.reserved);   // (ra.alloc_order is ra_alloc_order_cache's)
     deinit(*ra.pos.index);
 }
