@@ -113,6 +113,7 @@ Sel_Dag :: struct {
     cur_order: u32;           // SDLoc IROrder used for new nodes (SelectionDAGBuilder::getCurSDLoc)
     xl: *X86_Lowering;        // TargetLowering + subtarget
     mf: u32 = NONE;           // MachineFunction (jai_cg_mir's id)
+    strings: Arena;           // CSE keys, symbol names, shuffle masks: released by sd_reset / sd_free
 }
 
 // ---------------------------------------------------------------- accessors
@@ -195,6 +196,55 @@ sd_is_mem_opcode :: (opc: u32) -> bool {
 
 // ---------------------------------------------------------------- init
 
+// A fresh, empty DAG for the next block that keeps the previous DAG's memory (SelectionDAG::clear): every
+// resizable array keeps its capacity, the hash tables keep theirs unless they are much bigger than what was in
+// them, the strings arena keeps its blocks. Scalar fields go back to their defaults. (A fresh `.{}` per block
+// leaked every DAG: llc's RSS grew with the module, 14x LLVM's on SPASS.) With JAI_TEMP_POISON=1 the old
+// contents are overwritten with 0xA5 first, so a stale use of a previous block's DAG shows up.
+sd_reset :: (dag: *Sel_Dag) {
+    if ptemp_poison < 0 ptemp_poison = ifx tp_c_getenv("JAI_TEMP_POISON") then 1 else 0;
+    old := dag.*;
+    dag.* = .{};
+    ti := type_info(Sel_Dag);
+    for m: ti.members {
+        if m.type.type != .ARRAY || (cast(*Type_Info_Array) m.type).array_type != .RESIZABLE continue;
+        src := cast(*Resizable_Array) ((cast(*u8) *old) + m.offset_in_bytes);
+        dst := cast(*Resizable_Array) ((cast(*u8) dag) + m.offset_in_bytes);
+        if ptemp_poison > 0 && src.data memset(src.data, 0xA5, src.count * (cast(*Type_Info_Array) m.type).element_type.runtime_size);
+        dst.* = src.*;
+        dst.count = 0;
+    }
+    dag.vtl_map = old.vtl_map; sd_table_clear(*dag.vtl_map);
+    dag.cse = old.cse; sd_table_clear(*dag.cse);
+    dag.symbol_map = old.symbol_map; sd_table_clear(*dag.symbol_map);
+    dag.key = old.key;
+    dag.strings = old.strings;
+    arena_reset_keep(*dag.strings);
+    dag.xl = old.xl;
+    dag.mf = old.mf;
+}
+
+// empties a table, keeping its memory unless it is much bigger than what was in it (clearing costs its capacity)
+sd_table_clear :: (t: *$T) {
+    if t.allocated > 1024 && t.count * 8 < t.allocated table_reset(t);
+    else table_reset_keeping_memory(t);
+}
+
+// releases all of a DAG's memory (the DAG is empty and reusable afterwards)
+sd_free :: (dag: *Sel_Dag) {
+    ti := type_info(Sel_Dag);
+    for m: ti.members {
+        if m.type.type != .ARRAY || (cast(*Type_Info_Array) m.type).array_type != .RESIZABLE continue;
+        array_free((cast(*[..] u8) ((cast(*u8) dag) + m.offset_in_bytes)).*);
+    }
+    table_reset(*dag.vtl_map); table_reset(*dag.cse); table_reset(*dag.symbol_map);
+    array_free(dag.key.buf);
+    arena_release(*dag.strings);
+    xl := dag.xl; mf := dag.mf;
+    dag.* = .{};
+    dag.xl = xl; dag.mf = mf;
+}
+
 sd_init :: (dag: *Sel_Dag) {
     // SelectionDAG::SelectionDAG: EntryNode(ISD::EntryToken, 0, DebugLoc(), getVTList(MVT::Other, MVT::Glue))
     vts := sd_get_vt_list(dag, MVT.Other, MVT.Glue);
@@ -219,7 +269,7 @@ sd_get_vt_list_arr :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
     array_add(*dag.vtl_start, cast(u32) dag.vt_pool.count);
     array_add(*dag.vtl_count, cast(u32) vts.count);
     for vts array_add(*dag.vt_pool, it);
-    table_set(*dag.vtl_map, key_copy(k), id);
+    table_set(*dag.vtl_map, sd_key_copy(dag, k), id);
     return id;
 }
 
@@ -360,8 +410,9 @@ sd_cse_find :: (dag: *Sel_Dag, k: *Key) -> u32 {
     if found return n;
     return SD_NULL_NODE;
 }
+sd_key_copy :: inline (dag: *Sel_Dag, k: *Key) -> string { return copy_string(key_view(k),, allocator = arena_allocator(*dag.strings)); }
 sd_cse_insert :: (dag: *Sel_Dag, n: u32, k: *Key) {
-    s := key_copy(k);
+    s := sd_key_copy(dag, k);
     dag.n_key[n] = s;
     table_set(*dag.cse, s, n);
 }
@@ -540,11 +591,20 @@ sd_get_block_address :: (dag: *Sel_Dag, ba: Value_Id, vt: MVT, offset: s64 = 0, 
 sd_global_is_tls :: (gv: Value_Id) -> bool {
     return ir.globals[ir.v_aux[gv]].tls != 0;
 }
+// External symbol and label names outlive the block's DAG (the MachineInstrs refer to them): interned on the heap.
+sd_symbol_names: Table(string, string);
+sd_intern_symbol :: (name: string) -> string {
+    found, s := table_find(*sd_symbol_names, name);
+    if found return s;
+    s = copy_string(name);
+    table_add(*sd_symbol_names, s, s);
+    return s;
+}
 sd_get_external_symbol :: (dag: *Sel_Dag, name: string, vt: MVT, is_target := false, tflags: u8 = 0) -> SDValue {
     found, id := table_find(*dag.symbol_map, name);
     if !found {
         id = cast(u32) dag.symbols.count;
-        s := copy_string(name);
+        s := sd_intern_symbol(name);
         array_add(*dag.symbols, s);
         table_set(*dag.symbol_map, s, id);
     }
@@ -1181,7 +1241,7 @@ sd_add_modified_node_to_cse :: (dag: *Sel_Dag, n: u32) {
             return;
         }
         if e == SD_NULL_NODE sd_cse_insert(dag, n, k);
-        else dag.n_key[n] = key_copy(k);
+        else dag.n_key[n] = sd_key_copy(dag, k);
     }
 }
 

@@ -165,6 +165,7 @@ Arena :: struct {
     cur: *u8;
     end: *u8;
     last: *u8;
+    spare: *Ptemp_Block;   // standard-size blocks kept by arena_reset_keep
 }
 ARENA_BLOCK_SIZE :: 1024 * 1024;
 arena_allocator :: (a: *Arena) -> Allocator { return .{arena_proc, a}; }
@@ -172,8 +173,12 @@ arena_alloc :: (a: *Arena, size_in: s64) -> *void {
     size := (size_in + 7) & ~7;
     if size > a.end - a.cur {
         bsize := max(size, ARENA_BLOCK_SIZE);
-        b := cast(*Ptemp_Block) alloc(bsize + PTEMP_HEADER,, allocator = context.default_allocator);
-        b.size = bsize;
+        b: *Ptemp_Block;
+        if bsize == ARENA_BLOCK_SIZE && a.spare { b = a.spare; a.spare = b.next; }
+        else {
+            b = cast(*Ptemp_Block) alloc(bsize + PTEMP_HEADER,, allocator = context.default_allocator);
+            b.size = bsize;
+        }
         b.next = a.used;
         a.used = b;
         a.cur = (cast(*u8) b) + PTEMP_HEADER;
@@ -216,6 +221,24 @@ arena_proc :: (mode: Allocator_Mode, requested_size: s64, old_size: s64, old_mem
     assert(false, "arena_proc: unsupported allocator mode %", mode);
     return null;
 }
+// Empties the arena but keeps its standard-size blocks for reuse (bigger ones go back to the heap).
+arena_reset_keep :: (a: *Arena) {
+    if ptemp_poison < 0 ptemp_poison = ifx tp_c_getenv("JAI_TEMP_POISON") then 1 else 0;
+    keep := a.spare;
+    nkeep := 0;
+    b := keep;
+    while b { nkeep += 1; b = b.next; }
+    b = a.used;
+    while b {
+        next := b.next;
+        if ptemp_poison > 0 memset((cast(*u8) b) + PTEMP_HEADER, 0xA5, b.size);
+        if b.size == ARENA_BLOCK_SIZE && nkeep < 4 { b.next = keep; keep = b; nkeep += 1; }
+        else free(b,, allocator = context.default_allocator);
+        b = next;
+    }
+    a.* = .{};
+    a.spare = keep;
+}
 arena_release :: (a: *Arena) {
     if ptemp_poison < 0 ptemp_poison = ifx tp_c_getenv("JAI_TEMP_POISON") then 1 else 0;
     b := a.used;
@@ -225,5 +248,7 @@ arena_release :: (a: *Arena) {
         free(b,, allocator = context.default_allocator);
         b = next;
     }
+    b = a.spare;
+    while b { next := b.next; free(b,, allocator = context.default_allocator); b = next; }
     a.* = .{};
 }

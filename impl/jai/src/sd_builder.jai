@@ -27,11 +27,9 @@ Sd_Builder :: struct {
 
 // SelectionDAG::clear + SelectionDAGBuilder::clear: a fresh DAG for the next block
 sdb_clear :: (b: *Sd_Builder) {
-    xl := b.dag.xl; mf := b.dag.mf;
-    b.dag = .{};
-    b.dag.xl = xl; b.dag.mf = mf;
+    sd_reset(*b.dag);   // keeps the previous block's DAG memory (sd_core.jai)
     sd_init(*b.dag);
-    table_reset(*b.node_map);
+    sd_table_clear(*b.node_map);
     b.pending_loads.count = 0;
     b.pending_exports.count = 0;
     b.has_tail_call = false;
@@ -2524,7 +2522,20 @@ sd_arg_used_outside_entry :: (arg: Value_Id) -> bool {
 //   fli.phi_nodes_to_update>; fli.phi_nodes_to_update.count = 0; }
 sdb_function_begin :: (b: *Sd_Builder, fli: *Sd_Fli, xl: *X86_Lowering) {
     b.fli = fli;
+    b.dag = sdb_spare_dag;   // the previous function's DAG memory (sdb_function_end)
+    sdb_spare_dag = .{};
     b.dag.xl = xl;
+}
+// The end of a function's instruction selection: the DAG's memory is kept for the next function, the
+// builder's own containers are released.
+sdb_spare_dag: Sel_Dag;
+sdb_function_end :: (b: *Sd_Builder) {
+    sd_reset(*b.dag);
+    sdb_spare_dag = b.dag;
+    b.dag = .{};
+    table_reset(*b.node_map);
+    array_reset(*b.pending_loads); array_reset(*b.pending_exports);
+    array_reset(*b.switch_cases); array_reset(*b.jt_cases); array_reset(*b.bt_cases);
 }
 // SelectAllBasicBlocks' per-block part up to CodeGenAndEmitDAG: a fresh DAG, LowerArguments for the entry block,
 // SelectBasicBlock (visit every non-PHI instruction), root = getControlRoot()

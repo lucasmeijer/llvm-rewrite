@@ -125,7 +125,7 @@ sd_get_vector_shuffle :: (dag: *Sel_Dag, vt: MVT, n1_in: SDValue, n2_in: SDValue
     if e != SD_NULL_NODE { sd_update_loc_on_merge(dag, e); return .{ e, 0 }; }
     n := sd_new_node(dag, ISD.VECTOR_SHUFFLE, vts, ops);
     dag.n_aux[n] = cast(u64) dag.shuffle_masks.count;
-    array_add(*dag.shuffle_masks, array_copy(mask));
+    array_add(*dag.shuffle_masks, array_copy(mask,, allocator = arena_allocator(*dag.strings)));
     sd_cse_insert(dag, n, build_key(dag, vts, ops, mask));
     return .{ n, 0 };
 }

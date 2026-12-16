@@ -92,7 +92,9 @@ cg_run_pipeline :: (passes: [] Cg_Pass) {
     i := 0;
     while i < passes.count {
         if cg_is_module_pass(passes[i]) {
+            if time_passes tp_begin(tprint("cg:%", passes[i]));
             cg_run_module_pass(passes[i]);
+            if time_passes tp_end();
             i += 1;
             continue;
         }
@@ -105,8 +107,10 @@ cg_run_pipeline :: (passes: [] Cg_Pass) {
         for f: fns {
             if vkind(f) != .FUNCTION || is_declaration(f) continue;
             for k: i..j-1 {
+                if time_passes tp_begin(tprint("cg:%", passes[k]));
                 pa := cg_run_function_pass(passes[k], f);
                 fam_invalidate(f, pa);
+                if time_passes tp_end();
                 reset_temporary_storage();
             }
         }
@@ -238,6 +242,7 @@ llc_main :: () {
             stop_before = slice(a, find_index_from_left(a, #char "=") + 1, a.count - find_index_from_left(a, #char "=") - 1);
             continue;
         }
+        if a == "-time-passes" || a == "--time-passes" { time_passes = true; continue; }   // time_passes.jai
         if a == "-mtriple" || a == "--mtriple" { if i >= args.count fatal("-mtriple needs a value"); opts.mtriple = args[i]; i += 1; continue; }
         if begins_with(a, "-") && a != "-" {
             if mi_llc_parse_option(a) continue;   // backend switches (mi_llc.jai)
@@ -260,7 +265,9 @@ llc_main :: () {
     cl_data_layout = dl;
     ir_init();
     ir.module_id = input;
+    if time_passes tp_begin("(parse)");
     parse_module(src, input);
+    if time_passes tp_end();
     if opts.mtriple.count ir.triple = normalize_triple(opts.mtriple);
     codegen_triple = ifx ir.triple.count then ir.triple else tt;
     if !tti_is_x86_triple(codegen_triple) fatal("target triple '%' is not supported (only x86)", codegen_triple);
@@ -280,7 +287,7 @@ llc_main :: () {
         if llc_opts.jai_dump_sdag_selftest sd_selftest(*sb);
         write_string(builder_to_string(*sb), to_standard_error = true);
     }
-    if stop_before != "x86-isel" { mi_llc_codegen(output); return; }   // mi_llc.jai
+    if stop_before != "x86-isel" { mi_llc_codegen(output); tp_report(); return; }   // mi_llc.jai
     text := print_module_fresh();
     if output == "-" write_string(text);
     else if !write_entire_file(output, text) fatal("could not write '%'", output);

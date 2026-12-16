@@ -17,11 +17,16 @@ isel_init_function :: (st: *Isel_State, dag: *Sel_Dag, ctx: *X86_Pattern_Pred_Ct
 // (MI_NONE = at the end). Returns the insertion point after the emitted code (FuncInfo->InsertPt).
 isel_select_schedule_emit :: (st: *Isel_State, mbb: Mbb, insert_pos: Mi) -> Mi {
     // Third, instruction select all of the operations to machine code, adding the code to the MachineBasicBlock.
+    if time_passes tp_begin("isel: Instruction Selection");
     isel_do_instruction_selection(st);
     // Schedule machine code.
+    if time_passes { tp_end(); tp_begin("isel: Instruction Scheduling"); }
     sched := isel_schedule(st, mbb_is_successor(mbb, mbb));
     // Emit machine code to BB. This can change 'BB' to the last block being inserted into.
-    return isel_emit_schedule(sched, mbb, insert_pos);
+    if time_passes { tp_end(); tp_begin("isel: Instruction Creation"); }
+    r := isel_emit_schedule(sched, mbb, insert_pos);
+    if time_passes tp_end();
+    return r;
 }
 
 // ---------------------------------------------------------------- self test

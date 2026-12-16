@@ -361,10 +361,17 @@ xl_visit_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
 // The legalization part of SelectionDAGISel::CodeGenAndEmitDAG (no LegalizeVectorOps yet: vectors fail loudly in
 // the type legalizer).
 xl_legalize_and_combine :: (dag: *Sel_Dag, st: *X86_Lowering) {
+    // (-time-passes: LLVM's "Instruction Selection and Scheduling" timer group names)
+    if time_passes tp_begin("isel: DAG Combining 1");
     xl_dag_combine(dag, st, .BeforeLegalizeTypes);
+    if time_passes { tp_end(); tp_begin("isel: Type Legalization"); }
     changed := xl_legalize_types(dag, st);
     dag.new_nodes_must_have_legal_types = true;
+    if time_passes { tp_end(); tp_begin("isel: DAG Combining after legalize types"); }
     if changed xl_dag_combine(dag, st, .AfterLegalizeTypes);
+    if time_passes { tp_end(); tp_begin("isel: DAG Legalization"); }
     xl_legalize_dag(dag, st);
+    if time_passes { tp_end(); tp_begin("isel: DAG Combining 2"); }
     xl_dag_combine(dag, st, .AfterLegalizeDAG);
+    if time_passes tp_end();
 }

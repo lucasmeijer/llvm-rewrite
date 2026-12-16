@@ -38,12 +38,28 @@ x86_is_super_register_eq :: (reg: u32, sup: u32) -> bool { return reg == sup || 
 
 // The registers aliasing r (sharing a register unit), r itself first (when include_self), then ascending register
 // number. NOTE: the set equals MCRegAliasIterator's; its order is not LLVM's (unit roots, then their super-registers).
-x86_reg_aliases :: (r: u32, include_self := true) -> [..] u16 {
+// The lists are computed once (x86_reg_alias_tables_init) and returned as views: don't add to the result.
+x86_reg_aliases :: inline (r: u32, include_self := true) -> [..] u16 {
+    if !x86_alias_off.count x86_reg_alias_tables_init();
     out: [..] u16;
-    out.allocator = temp;
-    if include_self array_add(*out, cast(u16) r);
-    for a: 1..X86.NUM_TARGET_REGS - 1 if a != r && x86_regs_overlap(r, cast(u32) a) array_add(*out, cast(u16) a);
+    out.allocator = temp;   // (only used if a caller grows it: then it is copied into temp)
+    start := x86_alias_off[r];
+    out.data = x86_alias_pool.data + start;
+    out.count = x86_alias_off[r + 1] - start;
+    if !include_self { out.data += 1; out.count -= 1; }
+    out.allocated = out.count;
     return out;
+}
+x86_alias_pool: [..] u16;   // per register: r, then its aliases ascending
+x86_alias_off: [..] s64;    // NUM_TARGET_REGS + 1 offsets into x86_alias_pool
+x86_reg_alias_tables_init :: () {
+    array_resize(*x86_alias_off, X86.NUM_TARGET_REGS + 1);
+    for r: 0..X86.NUM_TARGET_REGS - 1 {
+        x86_alias_off[r] = x86_alias_pool.count;
+        array_add(*x86_alias_pool, cast(u16) r);
+        for a: 1..X86.NUM_TARGET_REGS - 1 if a != r && x86_regs_overlap(cast(u32) r, cast(u32) a) array_add(*x86_alias_pool, cast(u16) a);
+    }
+    x86_alias_off[X86.NUM_TARGET_REGS] = x86_alias_pool.count;
 }
 
 // MCRegisterInfo::getSubReg: the sub-register of reg at index idx, 0 when there is none.
@@ -87,7 +103,22 @@ x86_rc_regs :: (rc: u32) -> [] u16 {
     return s;
 }
 x86_rc_num_regs :: (rc: u32) -> u32 { return X86_REG_CLASSES[rc].regs_n; }
-x86_rc_contains :: (rc: u32, reg: u32) -> bool { for x86_rc_regs(rc) if it == reg return true; return false; }
+// (a bit per (class, register), built on first use: the classes' member lists are up to ~250 long)
+x86_rc_contains :: inline (rc: u32, reg: u32) -> bool {
+    if reg >= X86.NUM_TARGET_REGS return false;
+    if !x86_rc_member_bits.count x86_rc_member_bits_init();
+    bit := cast(s64) rc * X86.NUM_TARGET_REGS + reg;
+    return (x86_rc_member_bits[bit >> 6] >> cast(u64) (bit & 63)) & 1 != 0;
+}
+x86_rc_member_bits: [..] u64;
+x86_rc_member_bits_init :: () {
+    nrc := X86_REG_CLASSES.count;
+    array_resize(*x86_rc_member_bits, (nrc * X86.NUM_TARGET_REGS + 63) / 64);
+    for rc: 0..nrc - 1 for x86_rc_regs(cast(u32) rc) {
+        bit := cast(s64) rc * X86.NUM_TARGET_REGS + it;
+        x86_rc_member_bits[bit >> 6] |= (cast(u64) 1) << cast(u64) (bit & 63);
+    }
+}
 // TargetRegisterInfo::getRegSizeInBits / getSpillSize / getSpillAlign (bytes for the spill queries).
 x86_rc_reg_size_bits :: (rc: u32) -> u32 { return X86_REG_CLASSES[rc].reg_size_bits; }
 x86_rc_spill_size :: (rc: u32) -> u32 { return X86_REG_CLASSES[rc].spill_size_bits / 8; }

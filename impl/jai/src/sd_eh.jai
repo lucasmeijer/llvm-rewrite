@@ -67,7 +67,7 @@ sdb_visit_landing_pad :: (b: *Sd_Builder, i: Value_Id) {
 sd_get_eh_label :: (dag: *Sel_Dag, chain: SDValue, sym: string) -> SDValue {
     n := sd_new_node(dag, ISD.EH_LABEL, sd_get_vt_list(dag, .Other), .[chain]);
     dag.n_aux[n] = cast(u64) dag.symbols.count;
-    array_add(*dag.symbols, copy_string(sym));
+    array_add(*dag.symbols, copy_string(sym));   // the MachineInstr refers to it (outlives the DAG)
     return .{n, 0};
 }
 sd_eh_label_symbol :: (dag: *Sel_Dag, n: u32) -> string { return dag.symbols[dag.n_aux[n]]; }

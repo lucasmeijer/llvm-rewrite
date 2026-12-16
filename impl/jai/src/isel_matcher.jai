@@ -42,10 +42,13 @@ Isel_Match_Scope :: struct {
 }
 
 // SelectionDAGISel's per-function state (the parts the matcher uses).
+// SelectCodeCommon's OpcodeOffset cache (by opcode: table index of its case). LLVM keeps it in the
+// SelectionDAGISel object, computed once; it depends only on the matcher table, so it is global here.
+isel_opcode_offset: [..] u32;
+
 Isel_State :: struct {
     dag: *Sel_Dag;
     opt_level: s32;                // CodeGenOptLevel: 0 = None
-    opcode_offset: [..] u32;       // SelectCodeCommon's OpcodeOffset cache (by opcode: table index of its case)
     dag_size: s64;                 // DAGSize (from AssignTopologicalOrder)
     sub: *X86_Pattern_Pred_Ctx;    // subtarget + function facts for pattern predicates
 }
@@ -673,8 +676,8 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
     // OpcodeOffset table.
     idx: s64 = 0;
     cur_opc := isel_opcode(dag, n.node);
-    if st.opcode_offset.count {
-        if cur_opc < st.opcode_offset.count idx = st.opcode_offset[cur_opc];
+    if isel_opcode_offset.count {
+        if cur_opc < isel_opcode_offset.count idx = isel_opcode_offset[cur_opc];
     } else if table[0] == OPC.SwitchOpcode {
         // Already computed the OpcodeOffset table, just index into it.
         i: s64 = 1;
@@ -683,15 +686,15 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             if case_size & 128 case_size = isel_get_vbr(case_size, table, *i);
             if case_size == 0 break;
             opc := isel_get_u16(table, *i);
-            if opc >= st.opcode_offset.count {
-                old := st.opcode_offset.count;
-                array_resize(*st.opcode_offset, (opc + 1) * 2);
-                for k: old..st.opcode_offset.count - 1 st.opcode_offset[k] = 0;
+            if opc >= isel_opcode_offset.count {
+                old := isel_opcode_offset.count;
+                array_resize(*isel_opcode_offset, (opc + 1) * 2);
+                for k: old..isel_opcode_offset.count - 1 isel_opcode_offset[k] = 0;
             }
-            st.opcode_offset[opc] = cast(u32) i;
+            isel_opcode_offset[opc] = cast(u32) i;
             i += cast(s64) case_size;
         }
-        if cur_opc < st.opcode_offset.count idx = st.opcode_offset[cur_opc];
+        if cur_opc < isel_opcode_offset.count idx = isel_opcode_offset[cur_opc];
     }
     if isel_trace print("isel: select node % opcode % (%) starts at %\n", node_to_match, cur_opc, isd_node_name(cur_opc), idx);
 

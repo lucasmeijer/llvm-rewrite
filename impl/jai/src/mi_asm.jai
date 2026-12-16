@@ -107,8 +107,7 @@ asm_block_label :: (b: Mbb) -> string { return tprint(".LBB%_%", mfn.function_nu
 // ---------------------------------------------------------------- module begin / end
 
 asm_begin_module :: () {
-    A = .{};
-    A.sb.allocator = temp;
+    A = .{};   // A.sb on the heap: llc releases temp after every function (mi_llc_codegen)
     asm_directive(".att_syntax");
     // AsmPrinter::doInitialization: .file with the source file name (ELF)
     asm_directive(".file", asm_quoted_string(ir.source_filename));

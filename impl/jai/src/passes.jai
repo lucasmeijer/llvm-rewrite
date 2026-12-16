@@ -2044,7 +2044,9 @@ opt_main :: () {
     if !ok fatal("could not open input file '%'", input);
     ir_init();
     ir.module_id = input;
+    if time_passes tp_begin("(parse)");
     parse_module(src, input);
+    if time_passes tp_end();
     if opts.mtriple.count ir.triple = normalize_triple(opts.mtriple);
     // -march only selects the target of the TargetMachine, which opt creates only for a module with a target triple
     if opt_march.count && ir.triple.count fatal("unsupported option '-march=%' (with a target triple)", opt_march);

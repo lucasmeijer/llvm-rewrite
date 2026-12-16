@@ -168,14 +168,25 @@ mi_llc_codegen :: (output: string) {
     fn_number: s32 = 0;
     for f: ir.m_functions {
         if is_declaration(f) || glob(f).linkage == .AVAILABLE_EXTERNALLY continue;
+        // Everything a function's codegen allocates in temp (both kinds: ptemp and Basic's tprint storage) is
+        // released after the function is printed: module-level state (asm text, symbol tables, .Ltmp labels) is
+        // on the heap. (Without this llc's peak RSS grew with the module: 14x LLVM's on SPASS.)
+        fn_ptemp_mark := ptemp_get_mark();
+        fn_temp_mark := get_temporary_storage_mark();
+        defer { ptemp_set_mark(fn_ptemp_mark); set_temporary_storage_mark(fn_temp_mark); }
         mf_reset(f, vname(f), fn_number);
         fn_number += 1;
         stopped := mi_run_machine_pipeline(cast(Mi_Pass) ifx stop_after_pass >= 0 then stop_after_pass else 255);
         if stopped { mi_print_function(*mi_llc.mir_text); continue; }
+        if time_passes tp_begin("(asm-printer)");
         asm_emit_function();
+        if time_passes tp_end();
     }
     if stop_after_pass >= 0 { mi_write_output(output, builder_to_string(*mi_llc.mir_text)); return; }
-    mi_write_output(output, asm_end_module());
+    if time_passes tp_begin("(asm-printer)");
+    text := asm_end_module();
+    if time_passes tp_end();
+    mi_write_output(output, text);
 }
 
 // The per-function machine pipeline (TargetPassConfig order at -O0); returns true when it stopped after
@@ -184,7 +195,9 @@ mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
     for p: enum_values_as_s64(Mi_Pass) {
         pass := cast(Mi_Pass) p;
         if !mi_pass_enabled(pass) { if pass == stop_after return true; continue; }
+        if time_passes tp_begin(mi_pass_name(pass));
         mi_run_machine_pass(pass);
+        if time_passes tp_end();
         pr_after_pass(pass);
         if pass == stop_after return true;
     }
