@@ -127,6 +127,14 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         vt := sd_vt(dag, x);
         if x == y sdb_set_value(b, i, sd_get_node(dag, ifx iid == IID_FSHL then cast(u32) ISD.ROTL else ISD.ROTR, vt, x, z));
         else sdb_set_value(b, i, sd_get_node(dag, ifx iid == IID_FSHL then cast(u32) ISD.FSHL else ISD.FSHR, vt, x, y, z));
+      case IID_FPTOSI_SAT; #through;
+      case IID_FPTOUI_SAT;
+        // fptosi_sat / fptoui_sat: FP_TO_[SU]INT_SAT with the saturation type = the result's scalar type
+        x := sdb_get_value(b, call_arg(i, 0));
+        sdb_cur_loc(b);
+        rvt := sd_value_type(vtype(i));
+        opc: u32 = ifx iid == IID_FPTOSI_SAT then cast(u32) ISD.FP_TO_SINT_SAT else ISD.FP_TO_UINT_SAT;
+        sdb_set_value(b, i, sd_get_node(dag, opc, rvt, x, sd_get_value_type(dag, mvt_scalar_type(rvt))));
       case IID_SADD_SAT; sdb_intrinsic_binary(b, i, ISD.SADDSAT);
       case IID_UADD_SAT; sdb_intrinsic_binary(b, i, ISD.UADDSAT);
       case IID_SSUB_SAT; sdb_intrinsic_binary(b, i, ISD.SSUBSAT);

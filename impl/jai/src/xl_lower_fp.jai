@@ -148,6 +148,8 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
                 return SD_NULL, true;
             }
             return op, true;
+        case ISD.FP_TO_SINT_SAT; #through;
+        case ISD.FP_TO_UINT_SAT; return xl_lower_fp_to_int_sat(dag, st, op), true;
         case ISD.SINT_TO_FP; return xl_lower_sint_to_fp(dag, st, op), true;
         case ISD.UINT_TO_FP; return xl_lower_uint_to_fp(dag, st, op), true;
         case ISD.FP_TO_SINT; #through;
@@ -1188,4 +1190,61 @@ xl_lower_set_rounding :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
         chain = xl_mem_machine_node(dag, X86.LDMXCSR, chain, fi);
     }
     return chain;
+}
+
+// X86TargetLowering::LowerFP_TO_INT_SAT (scalar f32 / f64 sources; the exactly-representable-bounds form only: the
+// compare-and-select form for inexact bounds fails loudly)
+xl_lower_fp_to_int_sat :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    is_signed := sd_opc(dag, n) == ISD.FP_TO_SINT_SAT;
+    fp_to_int: u32 = ifx is_signed then cast(u32) ISD.FP_TO_SINT else ISD.FP_TO_UINT;
+    src := sd_op(dag, n, 0);
+    src_vt := sd_vt(dag, src);
+    dst_vt := sd_node_vt(dag, n, 0);
+    tmp_vt := dst_vt;
+    sat_vt := cast(MVT) dag.n_aux[sd_op(dag, n, 1).node];
+    if mvt_is_vector(dst_vt) || (src_vt != .f32 && src_vt != .f64) xl_fatal(tprint("unsupported: FP_TO_%INT_SAT from %", ifx is_signed then "S" else "U", mvt_name(src_vt)));
+    sat_width := cast(u32) mvt_size_in_bits(sat_vt);
+    dst_width := cast(u32) mvt_size_in_bits(dst_vt);
+    tmp_width := dst_width;
+    // Promote result of FP_TO_*INT to at least 32 bits.
+    if tmp_width < 32 { tmp_vt = .i32; tmp_width = 32; }
+    // Promote conversions to unsigned 32-bit to 64-bit, because it will allow us to use a native signed conversion.
+    if sat_width == 32 && !is_signed { tmp_vt = .i64; tmp_width = 64; }
+    // If the saturation width is smaller than the size of the temporary result, we can always use signed conversion.
+    if sat_width < tmp_width fp_to_int = ISD.FP_TO_SINT;
+    // Determine minimum and maximum integer values and their corresponding floating-point values.
+    min_int, max_int: float64;
+    if is_signed { max_int = cast(float64) (((cast(u64) 1) << (sat_width - 1)) - 1); min_int = -max_int - 1; }
+    else { min_int = 0; max_int = cast(float64) (((cast(u64) 1) << (sat_width - 1)) - 1) * 2 + 1; }
+    mant := ifx src_vt == .f32 then 24 else 53;
+    // the bounds are exact when the integer fits the significand (|bound| < 2^mant)
+    exact := sat_width <= cast(u32) mant + (ifx is_signed then cast(u32) 1 else 0);
+    if !exact xl_fatal("unsupported: FP_TO_INT_SAT with bounds that are not exactly representable (the compare-and-select form)");
+    fp_const :: (dag: *Sel_Dag, vt: MVT, x: float64) -> SDValue {
+        if vt == .f64 { y := x; return sd_get_constant_fp(dag, const_fp_words(type_simple(.DOUBLE), .[(cast(*u64) *y).*]), vt); }
+        f := cast(float32) x;
+        return sd_get_constant_fp(dag, const_fp_words(type_simple(.FLOAT), .[cast(u64) (cast(*u32) *f).*]), vt);
+    }
+    min_float := fp_const(dag, src_vt, min_int);
+    max_float := fp_const(dag, src_vt, max_int);
+    if dst_vt != tmp_vt {
+        // Clamp by MinFloat from below. If Src is NaN, propagate NaN.
+        min_clamped := sd_get_node(dag, ISD.PSEUDO_FMAX, src_vt, min_float, src);
+        // Clamp by MaxFloat from above. If Src is NaN, propagate NaN.
+        both_clamped := sd_get_node(dag, ISD.PSEUDO_FMIN, src_vt, max_float, min_clamped);
+        // Convert clamped value to integer. NaN will become INDVAL, with the top bit set and the rest zero;
+        // truncation will discard the top bit, resulting in zero.
+        fp_to_int_v := sd_get_node(dag, fp_to_int, tmp_vt, both_clamped);
+        return sd_get_node(dag, ISD.TRUNCATE, dst_vt, fp_to_int_v);
+    }
+    // Clamp by MinFloat from below. If Src is NaN, the result is MinFloat.
+    min_clamped := sd_get_node(dag, ISD.PSEUDO_FMAX, src_vt, src, min_float);
+    // Clamp by MaxFloat from above. NaN cannot occur.
+    both_clamped := sd_get_node(dag, X86ISD.FMINC, src_vt, min_clamped, max_float);
+    fp_to_int_v := sd_get_node(dag, fp_to_int, dst_vt, both_clamped);
+    if !is_signed return fp_to_int_v;   // NaN was mapped to MinFloat, which is zero
+    // Otherwise, select zero if Src is NaN.
+    zero := sd_get_constant(dag, 0, dst_vt);
+    return sd_get_node(dag, ISD.SELECT_CC, dst_vt, src, src, zero, fp_to_int_v, sd_get_cond_code(dag, ISD.SETUO));
 }

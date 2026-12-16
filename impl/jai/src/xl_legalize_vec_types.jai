@@ -142,6 +142,14 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         in_op := sd_op(dag, n, 0);
         in_vt := sd_vt(dag, in_op);
         in_a := xl_tl_type_action(tl, in_vt);
+        // Handle the case of ZERO_EXTEND where the promoted InVT element size does not equal that of WidenVT.
+        if opc == ISD.ZERO_EXTEND && in_a == TA_PROMOTE_INTEGER &&
+           mvt_size_in_bits(mvt_vector_element_type(xl_tl_nvt(tl, in_vt))) != mvt_size_in_bits(evt) {
+            in_op = xl_zext_promoted(tl, in_op);
+            in_vt = sd_vt(dag, in_op);
+            in_a = xl_tl_type_action(tl, in_vt);
+            if mvt_size_in_bits(evt) < mvt_size_in_bits(mvt_vector_element_type(in_vt)) opc = ISD.TRUNCATE;
+        }
         // X86TargetLowering::ReplaceNodeResults: v2f64 -> v2f32 is VFPROUND to v4f32 (CVTPD2PS), v2f64 -> v2i32 is
         // CVTTP2SI to v4i32 (CVTTPD2DQ)
         if opc == ISD.FP_ROUND && vt == .v2f32 && in_vt == .v2f64 && in_a == TA_LEGAL {
@@ -161,7 +169,11 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             // scalar ops on the elements of the legal / split input gives the same values)
             if in_a != TA_LEGAL && in_a != TA_SPLIT_VECTOR && in_a != TA_WIDEN_VECTOR
                 xl_fatal(tprint("unsupported: widening % with a % input (type action %)", isd_node_name(opc), mvt_name(in_vt), in_a));
-            res = sd_unroll_vector_op(tl.dag, n, wne);
+            if in_op != sd_op(dag, n, 0) {
+                // (the promoted input: unroll the replacement conversion)
+                tmp := sd_get_node(dag, opc, vt, in_op);
+                res = sd_unroll_vector_op(tl.dag, tmp.node, wne);
+            } else res = sd_unroll_vector_op(tl.dag, n, wne);
         }
     } else if opc == ISD.SETCC {
         // WidenVecRes_SETCC: compare the widened operands (they must widen to the same element count)
