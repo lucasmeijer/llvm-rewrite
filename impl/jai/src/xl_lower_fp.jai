@@ -583,6 +583,19 @@ xl_convert_fp_node_to_libcall :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> S
             ops: [1] SDValue; ops[0] = sd_op(dag, n, 0);
             res, chain := xl_make_lib_call(dag, nm, vt, ops, false);
             return res;
+        case ISD.FMODF;
+            // expandMultipleResultFPLibCall: modf(x, &int_part) with the integral part in a stack temporary
+            if mvt_is_vector(vt) return xl_unroll_vector_op(dag, n);
+            nm: string;
+            if vt == .f32 nm = "modff"; else if vt == .f64 nm = "modf"; else if vt == .f80 nm = "modfl";
+            else xl_fatal(tprint("unsupported: modf of %", mvt_name(vt)));
+            tmp := xl_create_stack_temporary(dag, vt);
+            fi := sd_frame_index(dag, tmp.node);
+            ops: [2] SDValue; ops[0] = sd_op(dag, n, 0); ops[1] = tmp;
+            res, chain := xl_make_lib_call(dag, nm, vt, ops, false);
+            ld := sd_get_load(dag, vt, chain, tmp, xl_mmo_fixed_stack(dag, fi, 0, vt, false));
+            mops: [2] SDValue; mops[0] = res; mops[1] = ld;
+            return sd_get_node_vts(dag, ISD.MERGE_VALUES, dag.n_vts[n], mops);
         case ISD.FP_EXTEND; #through;
         case ISD.FP_ROUND;
             // RTLIB::getFPEXT / getFPROUND: the half conversions
@@ -638,15 +651,17 @@ xl_invert_fpclass_test_if_simpler :: (test: u32, use_fcmp: bool) -> u32 {
 xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: u32, no_fp_except: bool) -> SDValue {
     st := dag.xl;
     operand_vt := sd_vt(dag, op);
-    if mvt_is_vector(operand_vt) xl_fatal("unsupported: vector is.fpclass");
+    is_vec := mvt_is_vector(operand_vt);
+    scalar_vt := ifx is_vec then mvt_vector_element_type(operand_vt) else operand_vt;
     test := orig_test;
     if test == 0 return sd_get_constant(dag, 0, result_vt);
     if test == FC_ALL return sd_get_constant(dag, 1, result_vt);
-    k := xl_fp_kind_of_mvt(operand_vt);
+    k := xl_fp_kind_of_mvt(scalar_vt);
     fp_const :: (dag: *Sel_Dag, vt: MVT, words: [] u64) -> SDValue { return sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(vt), words), vt); }
     cc_ok :: (st: *X86_Lowering, cc: u32, vt: MVT) -> bool { a := xl_cond_code_action(st, cc, vt); return a == LA_LEGAL || a == LA_CUSTOM; }
     cc_legal :: (st: *X86_Lowering, cc: u32, vt: MVT) -> bool { return xl_cond_code_action(st, cc, vt) == LA_LEGAL; }
-    if no_fp_except && xl_is_operation_legal_or_custom(st, ISD.SETCC, operand_vt) {
+    // (vectors take only the constant-free compare form here; the others go to the integer expansion: same values)
+    if no_fp_except && xl_is_operation_legal_or_custom(st, ISD.SETCC, scalar_vt) {
         fp_mask := test;
         is_inverted_fp := false;
         inv := xl_invert_fpclass_test_if_simpler(fp_mask, true);
@@ -660,23 +675,23 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
         {
             nan_test := fp_mask & FC_NAN;
             om := fp_mask & ~cast(u32) FC_NAN;
-            if (nan_test == 0 || nan_test == FC_NAN) && om == FC_ZERO {
+            if !is_vec && (nan_test == 0 || nan_test == FC_NAN) && om == FC_ZERO {
                 is_cmp0 := nan_test == 0;
                 c := ifx is_cmp0 then ordered_cmp else unordered_cmp;
                 if cc_ok(st, c, operand_vt) return sd_get_setcc(dag, result_vt, op, fp_const(dag, operand_vt, .[0, 0]), c);
             }
         }
-        if fp_mask == FC_NAN && cc_ok(st, ifx is_inverted_fp then cast(u32) ISD.SETO else ISD.SETUO, operand_vt)
+        if fp_mask == FC_NAN && cc_ok(st, ifx is_inverted_fp then cast(u32) ISD.SETO else ISD.SETUO, scalar_vt)
             return sd_get_setcc(dag, result_vt, op, op, ifx is_inverted_fp then cast(u32) ISD.SETO else ISD.SETUO);
         // fcInf / fcInf|fcNan: needs isOperationLegal(ConstantFP), which X86 never has for scalars
-        if ordered_mask == FC_POS_INF || ordered_mask == FC_NEG_INF {
+        if !is_vec && (ordered_mask == FC_POS_INF || ordered_mask == FC_NEG_INF) {
             c := ifx is_ordered then ordered_cmp else unordered_cmp;
             if cc_ok(st, c, operand_vt) {
                 inf := fp_inf(k, ordered_mask == FC_NEG_INF);
                 return sd_get_setcc(dag, result_vt, op, sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(operand_vt), inf), operand_vt), c);
             }
         }
-        if ordered_mask == (FC_SUBNORMAL | FC_ZERO) && !is_ordered {
+        if !is_vec && ordered_mask == (FC_SUBNORMAL | FC_ZERO) && !is_ordered {
             ordered_op: u32 = ifx is_inverted_fp then cast(u32) ISD.SETUGE else ISD.SETOLT;
             unordered_op: u32 = ifx is_inverted_fp then cast(u32) ISD.SETOGE else ISD.SETULT;
             if cc_ok(st, ifx is_ordered then ordered_op else unordered_op, operand_vt) {
@@ -691,9 +706,10 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
     is_inverted := false;
     inv := xl_invert_fpclass_test_if_simpler(test, false);
     if inv != 0 { test = inv; is_inverted = true; }
-    if operand_vt != .f32 && operand_vt != .f64 xl_fatal(tprint("unsupported: is.fpclass integer expansion for %", mvt_name(operand_vt)));
-    bits := mvt_size_in_bits(operand_vt);
+    if scalar_vt != .f32 && scalar_vt != .f64 xl_fatal(tprint("unsupported: is.fpclass integer expansion for %", mvt_name(operand_vt)));
+    bits := mvt_size_in_bits(scalar_vt);
     int_vt := mvt_get_integer_vt(bits);
+    if is_vec int_vt = mvt_get_vector_vt(int_vt, mvt_vector_num_elements(operand_vt));
     op_as_int := sd_get_bitcast(dag, int_vt, op);
     sign_bit: u64 = (cast(u64) 1) << (bits - 1);
     value_mask := sign_bit - 1;
@@ -718,7 +734,7 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
     sign_v := sd_get_setcc(dag, result_vt, op_as_int, sd_get_constant(dag, 0, int_vt), ISD.SETLT);
     partial := SD_NULL;
     if (test & FC_FINITE) == FC_FINITE {
-        one := sd_get_constant(dag, 1, xl_shift_amount_ty(int_vt));
+        one := sd_get_constant(dag, 1, ifx is_vec then int_vt else xl_shift_amount_ty(int_vt));
         twice_op := sd_get_node(dag, ISD.SHL, int_vt, op_as_int, one);
         twice_inf := sd_get_node(dag, ISD.SHL, int_vt, exp_mask_v, one);
         partial = sd_get_setcc(dag, result_vt, twice_op, twice_inf, ISD.SETULT);

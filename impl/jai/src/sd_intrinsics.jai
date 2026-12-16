@@ -229,6 +229,14 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_cur_loc(b);
         if mvt_is_vector(sd_vt(dag, a)) fatal("unsupported: vector lrint/lround");
         sdb_set_value(b, i, sd_get_node(dag, opc, sd_value_type(vtype(i)), a));
+      case IID_MODF;
+        // FMODF: (fractional part, integral part)
+        a := sdb_get_value(b, call_arg(i, 0));
+        sdb_cur_loc(b);
+        vt := sd_vt(dag, a);
+        if mvt_is_vector(vt) fatal("unsupported: vector llvm.modf");
+        ops: [1] SDValue; ops[0] = a;
+        sdb_set_value(b, i, sd_get_node_vts(dag, ISD.FMODF, sd_get_vt_list(dag, vt, vt), ops, sdb_ir_flags(i)));
       case IID_IS_FPCLASS;
         sdb_visit_is_fpclass(b, i);
 

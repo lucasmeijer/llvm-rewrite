@@ -150,7 +150,12 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
                 #through;
             case LA_LIBCALL;
                 lc := xl_convert_fp_node_to_libcall(dag, st, n);   // ConvertNodeToLibcall (FP subset, xl_lower_fp.jai)
-                if !sd_is_null(lc) { xl_ld_replace(lz, .{n, 0}, lc); return; }
+                if !sd_is_null(lc) {
+                    nv := sd_nvals(dag, n);
+                    if nv == 1 xl_ld_replace(lz, .{n, 0}, lc);
+                    else for k: 0..cast(s64) nv - 1 xl_ld_replace(lz, .{n, cast(u32) k}, .{lc.node, cast(u32) k});
+                    return;
+                }
                 xl_fatal(tprint("unsupported: libcall for % (%)", isd_node_name(opc), mvt_name(vt0)));
             case LA_PROMOTE;
                 if opc == ISD.SINT_TO_FP || opc == ISD.UINT_TO_FP || opc == ISD.FP_TO_SINT || opc == ISD.FP_TO_UINT {
@@ -390,7 +395,10 @@ xl_expand_node :: (lz: *Xl_Dag_Legalizer, n: u32) -> bool {
             if xl_is_fp_imm_legal(sd_const_fp_value(dag, n), vt) return true;
             res = xl_expand_constant_fp(dag, st, n);
         case ISD.UNDEF;
-            return false;
+            // ExpandNode: an illegal UNDEF (f80 on x87) becomes zero
+            if mvt_is_integer(vt) res = sd_get_constant(dag, 0, vt);
+            else if mvt_is_floating_point(vt) && !mvt_is_vector(vt) res = sd_get_constant_fp(dag, const_null_value(xl_type_for_mvt(vt)), vt);
+            else return false;
         case ISD.VAEND;
             res = sd_op(dag, n, 0);   // nothing to do on x86-64
         case;
