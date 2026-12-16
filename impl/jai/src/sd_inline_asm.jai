@@ -86,11 +86,15 @@ sdia_lower_operand_for_constraint :: (dag: *Sel_Dag, op: SDValue, code: string) 
     if sd_is_null(op) return SD_NULL;
     if code == "i" || code == "n" {
         if sd_vopc(dag, op) == ISD.Constant {
-            // the constant sign-extended to i64 (the X86 code uses getSignedTargetConstant(C->getSExtValue(), ..., i64)
-            // when it is wider than the operand)
-            return sd_get_target_constant(dag, sd_const_sext(dag, op.node), sd_vt(dag, op));
+            // Literal immediates are always ok: an i64 target constant, sign-extended (i1: zero-extended)
+            v := ifx sd_vt(dag, op) == .i1 then cast(s64) sd_const_zext(dag, op.node) else sd_const_sext(dag, op.node);
+            return sd_get_target_constant(dag, v, .i64);
         }
-        if code == "i" && sd_vopc(dag, op) == ISD.GlobalAddress fatal("unsupported: global address as an inline asm 'i' operand");
+        // Non-PIC (static relocation model): the address of a global, with its displacement, is an immediate.
+        if code == "i" {
+            ok, gv, off := sd_is_ga_plus_offset(dag, op);
+            if ok && !sd_global_is_tls(gv) return sd_get_global_address(dag, gv, sd_vt(dag, op), off, true);
+        }
         return SD_NULL;
     }
     if code.count == 1 && cgp_x86_constraint_type(code) == C_IMMEDIATE fatal("unsupported: inline asm immediate constraint '%'", code);
@@ -205,9 +209,14 @@ sdb_visit_inline_asm :: (b: *Sd_Builder, i: Value_Id) {
         }
         array_add(*ops, o);
     }
+    // ParseConstraints' tied-operand check and patchMatchingInput: no constraint code is chosen yet, so both sides
+    // get no register class; only integer vs non-integer is an error. The input takes the output's type.
     for o: ops {
         if o.matching_input == -1 continue;
-        if o.vt != ops[o.matching_input].vt fatal("unsupported: inline asm tied operands of different types (% and %)", mvt_name(o.vt), mvt_name(ops[o.matching_input].vt));
+        inp := *ops[o.matching_input];
+        if o.vt == inp.vt continue;
+        if mvt_is_integer(o.vt) != mvt_is_integer(inp.vt) fatal("Unsupported asm: input constraint with a matching output constraint of incompatible type!");
+        inp.vt = o.vt;
     }
     // constructOperandInfo
     has_side_effect := (row.flags & 1) != 0;
@@ -299,7 +308,12 @@ sdb_visit_inline_asm :: (b: *Sd_Builder, i: Value_Id) {
                     for 1..ia_flag_num_operands(f) array_add(*m.regs, mri_create_vreg(mri_reg_class(tied)));
                     m.reg_vt = rvt;
                     // getCopyToRegs (glued)
-                    if sd_vt(dag, in_val) != rvt fatal("unsupported: inline asm tied input of type %", mvt_name(sd_vt(dag, in_val)));
+                    // getCopyToParts into one part: truncate or any-extend integers
+                    ivt := sd_vt(dag, in_val);
+                    if ivt != rvt {
+                        if !mvt_is_integer(ivt) || !mvt_is_integer(rvt) fatal("unsupported: inline asm tied input of type %", mvt_name(ivt));
+                        in_val = sd_get_node(dag, ifx mvt_size_in_bits(ivt) > mvt_size_in_bits(rvt) then cast(u32) ISD.TRUNCATE else ISD.ANY_EXTEND, rvt, in_val);
+                    }
                     for m.regs {
                         c := sd_get_copy_to_reg_glued(dag, chain, it, in_val, glue);
                         chain = c; glue = .{ c.node, 1 };

@@ -905,6 +905,10 @@ asm_emit_inline_asm :: (i: Mi) {
                     else r = r64;
                 } else if modifier != 0 fatal("unsupported: inline asm register modifier '%'", modifier);
                 append(*sb, tprint("%%", PCT, to_lower_copy(mi_target_reg_name(r),, allocator = temp)));
+            } else if o.kind == .GLOBAL_ADDRESS {
+                if modifier != 0 && modifier != #char "c" && modifier != #char "P" fatal("unsupported: inline asm global modifier '%'", modifier);
+                if modifier == 0 append(*sb, "$");
+                append(*sb, asm_add_offset(asm_symbol_name(o.value), o.imm));
             } else if o.kind == .IMMEDIATE {
                 if modifier == #char "c" || modifier == #char "n" { append(*sb, tprint("%", ifx modifier == #char "n" then -o.imm else o.imm)); }
                 else if modifier != 0 fatal("unsupported: inline asm immediate modifier '%'", modifier);
