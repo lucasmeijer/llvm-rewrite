@@ -1178,6 +1178,8 @@ isel_schedule :: (st: *Isel_State, self_loop_block := false) -> *Isel_Sched {
     array_resize(*s.live_reg_defs, (cast(s64) X86.NUM_TARGET_REGS) + 1);
     array_resize(*s.live_reg_gens, (cast(s64) X86.NUM_TARGET_REGS) + 1);
 
+    // BuildSchedGraph: cluster certain nodes which should be scheduled together, then the SUnits.
+    isel_cluster_nodes(st.dag);
     isel_build_sched_units(s);
     isel_add_sched_edges(s);
     s.min_available_cycle = 0xFFFF_FFFF;

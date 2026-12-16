@@ -210,3 +210,165 @@ isel_su_is_operand_of :: (s: *Isel_Sched, su: u32, n: u32) -> bool {
     }
     return false;
 }
+
+// ---------------------------------------------------------------- ClusterNeighboringLoads
+
+// X86InstrInfo::areLoadsFromSameBasePtr: plain loads with the same base / scale / index / segment / chain and constant
+// displacements. Returns (ok, offset1, offset2).
+x86_are_loads_from_same_base_ptr :: (dag: *Sel_Dag, l1: u32, l2: u32) -> (bool, s64, s64) {
+    if !isel_is_machine_node(dag, l1) || !isel_is_machine_node(dag, l2) return false, 0, 0;
+    is_load_opcode :: (o: u32) -> bool {
+        return o == X86.MOV8rm || o == X86.MOV16rm || o == X86.MOV32rm || o == X86.MOV64rm || o == X86.LD_Fp32m ||
+               o == X86.LD_Fp64m || o == X86.LD_Fp80m || o == X86.MOVSSrm || o == X86.MOVSSrm_alt || o == X86.MOVSDrm ||
+               o == X86.MOVSDrm_alt || o == X86.MMX_MOVD64rm || o == X86.MMX_MOVQ64rm || o == X86.MOVAPSrm ||
+               o == X86.MOVUPSrm || o == X86.MOVAPDrm || o == X86.MOVUPDrm || o == X86.MOVDQArm || o == X86.MOVDQUrm;
+        // (the AVX / AVX-512 / mask loads: not selected here)
+    }
+    if !is_load_opcode(isel_machine_opc(dag, l1)) || !is_load_opcode(isel_machine_opc(dag, l2)) return false, 0, 0;
+    same :: (dag: *Sel_Dag, a: u32, b: u32, i: u32) -> bool { return isel_operand(dag, a, i) == isel_operand(dag, b, i); }
+    // All operands except the displacement should match (AddrBaseReg 0, AddrScaleAmt 1, AddrIndexReg 2,
+    // AddrSegmentReg 4), and the chain operand (5).
+    if !same(dag, l1, l2, 0) || !same(dag, l1, l2, 1) || !same(dag, l1, l2, 2) || !same(dag, l1, l2, 4) return false, 0, 0;
+    if !same(dag, l1, l2, 5) return false, 0, 0;
+    d1 := isel_operand(dag, l1, 3); d2 := isel_operand(dag, l2, 3);
+    if !isel_is_constant(dag, d1.node) || !isel_is_constant(dag, d2.node) return false, 0, 0;
+    return true, sd_const_sext(dag, d1.node), sd_const_sext(dag, d2.node);
+}
+
+// X86InstrInfo::shouldScheduleLoadsNear (64-bit)
+x86_should_schedule_loads_near :: (dag: *Sel_Dag, l1: u32, l2: u32, off1: s64, off2: s64, num_loads: u32) -> bool {
+    if (off2 - off1) / 8 > 64 return false;
+    o1 := isel_machine_opc(dag, l1); o2 := isel_machine_opc(dag, l2);
+    if o1 != o2 return false;   // FIXME: overly conservative?
+    if o1 == X86.LD_Fp32m || o1 == X86.LD_Fp64m || o1 == X86.LD_Fp80m || o1 == X86.MMX_MOVD64rm || o1 == X86.MMX_MOVQ64rm return false;
+    vt := isel_node_vt(dag, l1, 0);
+    if vt == .i8 || vt == .i16 || vt == .i32 || vt == .i64 || vt == .f32 || vt == .f64 {
+        if num_loads return false;
+    } else {
+        // XMM registers. In 64-bit mode we can be a bit more aggressive since we have 16 of them to play with.
+        if num_loads >= 3 return false;
+    }
+    return true;
+}
+
+// CloneNodeWithValues: MorphNodeTo with new result types (and an extra operand), keeping the memory references
+isel_clone_node_with_values :: (dag: *Sel_Dag, n: u32, vts: [] MVT, extra: SDValue) {
+    ops: [..] SDValue; ops.allocator = temp;
+    for i: 0..cast(s64) isel_num_operands(dag, n) - 1 array_add(*ops, isel_operand(dag, n, cast(u32) i));
+    if !sd_is_null(extra) array_add(*ops, extra);
+    mmo := dag.n_mmo[n]; nmmo := dag.n_nmmo[n];
+    aux := dag.n_aux[n]; aux2 := dag.n_aux2[n]; sub := dag.n_sub[n]; mvt := dag.n_mem_vt[n];
+    r := sd_morph_node_to(dag, n, dag.n_opc[n], sd_get_vt_list_arr(dag, vts), ops);
+    assert(r == n, "glue results are never CSE'd");
+    dag.n_mmo[n] = mmo; dag.n_nmmo[n] = nmmo; dag.n_aux[n] = aux; dag.n_aux2[n] = aux2; dag.n_sub[n] = sub; dag.n_mem_vt[n] = mvt;
+}
+
+// AddGlue
+isel_add_glue :: (dag: *Sel_Dag, n: u32, glue: SDValue, add_glue: bool) -> bool {
+    // Don't add glue from a node to itself.
+    if !sd_is_null(glue) && glue.node == n return false;
+    nops := isel_num_operands(dag, n);
+    // Don't add a glue operand to something that already uses glue.
+    if !sd_is_null(glue) && isel_value_type(dag, isel_operand(dag, n, nops - 1)) == .Glue return false;
+    // Don't add glue to something that already has a glue value.
+    nv := isel_num_values(dag, n);
+    if isel_node_vt(dag, n, nv - 1) == .Glue return false;
+    vts: [..] MVT; vts.allocator = temp;
+    for i: 0..cast(s64) nv - 1 array_add(*vts, isel_node_vt(dag, n, cast(u32) i));
+    if add_glue array_add(*vts, .Glue);
+    isel_clone_node_with_values(dag, n, vts, glue);
+    return true;
+}
+
+// RemoveUnusedGlue
+isel_remove_unused_glue :: (dag: *Sel_Dag, n: u32) {
+    nv := isel_num_values(dag, n);
+    vts: [..] MVT; vts.allocator = temp;
+    for i: 0..cast(s64) nv - 2 array_add(*vts, isel_node_vt(dag, n, cast(u32) i));
+    isel_clone_node_with_values(dag, n, vts, SD_NULL);
+}
+
+// ScheduleDAGSDNodes::ClusterNeighboringLoads
+isel_cluster_neighboring_loads :: (dag: *Sel_Dag, node: u32) {
+    nops := isel_num_operands(dag, node);
+    if nops == 0 return;
+    chain := isel_operand(dag, node, nops - 1);
+    if isel_value_type(dag, chain) != .Other return;
+    has_tied_input :: (dag: *Sel_Dag, n: u32) -> bool {
+        opc := isel_machine_opc(dag, n);
+        for i: 0..cast(s64) mcid_num_operands(opc) - 1 if mcid_tied_to(opc, cast(u32) i) != -1 return true;
+        return false;
+    }
+    base := node;
+    if has_tied_input(dag, base) return;
+    Off :: struct { off: s64; n: u32; }
+    o2s: [..] Off; o2s.allocator = temp;   // O2SMap (first insertion wins)
+    offsets: [..] s64; offsets.allocator = temp;
+    visited: [..] u32; visited.allocator = temp;
+    insert :: (o2s: *[..] Off, off: s64, n: u32) -> bool {
+        for o2s.* if it.off == off return false;
+        array_add(o2s, .{off, n});
+        return true;
+    }
+    cluster := false;
+    use_count := 0;
+    u := dag.n_first_use[chain.node];
+    while u != SD_NULL_NODE && use_count < 100 {
+        defer { u = dag.u_next[u]; use_count += 1; }
+        if dag.u_res[u] != chain.res continue;
+        user := dag.u_user[u];
+        if user == node || array_find(visited, user) continue;
+        array_add(*visited, user);
+        ok, off1, off2 := x86_are_loads_from_same_base_ptr(dag, base, user);
+        if !ok || off1 == off2 || has_tied_input(dag, user) continue;
+        if insert(*o2s, off1, base) array_add(*offsets, off1);
+        insert(*o2s, off2, user);
+        array_add(*offsets, off2);
+        if off2 < off1 base = user;
+        cluster = true;
+        use_count = -1;   // Reset UseCount to allow more matches (the defer adds one).
+    }
+    if !cluster return;
+    // Sort them in increasing order.
+    quick_sort(offsets, (a: s64, b: s64) -> s64 { return ifx a < b then -1 else ifx a > b then 1 else 0; });
+    lookup :: (o2s: [] Off, off: s64) -> u32 { for o2s if it.off == off return it.n; return SD_NULL_NODE; }
+    // Check if the loads are close enough.
+    loads: [..] u32; loads.allocator = temp;
+    num_loads: u32 = 0;
+    base_off := offsets[0];
+    base_load := lookup(o2s, base_off);
+    array_add(*loads, base_load);
+    for i: 1..offsets.count - 1 {
+        off := offsets[i];
+        ld := lookup(o2s, off);
+        if !x86_should_schedule_loads_near(dag, base_load, ld, base_off, off, num_loads) break;
+        array_add(*loads, ld);
+        num_loads += 1;
+    }
+    if num_loads == 0 return;
+    // Cluster loads by adding MVT::Glue outputs and inputs. This also ensure they are scheduled in order of
+    // increasing addresses.
+    lead := loads[0];
+    in_glue := SD_NULL;
+    if isel_add_glue(dag, lead, in_glue, true) in_glue = .{lead, isel_num_values(dag, lead) - 1};
+    for i: 1..loads.count - 1 {
+        out_glue := i < loads.count - 1;
+        ld := loads[i];
+        // If AddGlue fails, we could leave an unsused glue value. This should not cause any
+        if isel_add_glue(dag, ld, in_glue, out_glue) {
+            if out_glue in_glue = .{ld, isel_num_values(dag, ld) - 1};
+        } else if !out_glue && !sd_is_null(in_glue) {
+            isel_remove_unused_glue(dag, in_glue.node);
+        }
+    }
+}
+
+// ScheduleDAGSDNodes::ClusterNodes
+isel_cluster_nodes :: (dag: *Sel_Dag) {
+    n := isel_all_nodes_first(dag);
+    while n != ISEL_NO_NODE {
+        nx := isel_all_nodes_next(dag, n);
+        if isel_is_machine_node(dag, n) && mcid_may_load(isel_machine_opc(dag, n)) isel_cluster_neighboring_loads(dag, n);
+        n = nx;
+    }
+}

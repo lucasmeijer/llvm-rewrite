@@ -1051,7 +1051,7 @@ xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
         // Optimize C ? 8 : 0 -> zext(setcc(C)) << 3. Likewise for any pow2/0.
         if fc == 0 && tc != 0 && (tc & (tc - 1)) == 0 {
-            sh: u64 = 0; while (cast(u64) 1 << sh) != tc sh += 1;
+            sh: u64 = 0; while ((cast(u64) 1) << sh) != tc sh += 1;
             return sd_get_node(dag, ISD.SHL, vt, setcc(dag, cc, cond, vt), sd_get_constant(dag, sh, .i8));
         }
         // Optimize Cond ? cst+1 : cst -> zext(setcc(C)+cst.
