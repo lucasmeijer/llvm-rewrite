@@ -466,6 +466,8 @@ sd_get_insert_subvector :: (dag: *Sel_Dag, vec: SDValue, sub: SDValue, idx: u64)
 // equal to the register type)
 sd_copy_from_parts_vector :: (dag: *Sel_Dag, parts: [] SDValue, part_vt: MVT, value_vt: MVT) -> SDValue {
     val := parts[0];
+    if parts.count > 1 && !mvt_is_vector(part_vt) && part_vt == mvt_vector_element_type(value_vt) && parts.count == mvt_vector_num_elements(value_vt)
+        return sd_get_build_vector(dag, value_vt, parts);   // scalar intermediates (non-power-of-2 vector): BUILD_VECTOR
     if parts.count > 1 {
         if !mvt_is_vector(part_vt) sd_fatal_vec("getCopyFromParts of a vector from scalar parts");
         built := mvt_get_vector_vt(mvt_vector_element_type(part_vt), mvt_vector_num_elements(part_vt) * cast(u32) parts.count);
@@ -510,6 +512,11 @@ sd_copy_to_parts_vector :: (dag: *Sel_Dag, val_in: SDValue, part_vt: MVT, nparts
             sd_fatal_vec(tprint("getCopyToParts % to %", mvt_name(vvt), mvt_name(part_vt)));
         }
         array_add(out, val);
+        return;
+    }
+    // non-power-of-2 vectors break down into scalars (getVectorTypeBreakdown): EXTRACT_VECTOR_ELT per part
+    if !mvt_is_vector(part_vt) && part_vt == mvt_vector_element_type(vvt) && nparts == mvt_vector_num_elements(vvt) {
+        for i: 0..cast(u64) nparts - 1 array_add(out, sd_get_extract_vector_elt(dag, part_vt, val, i));
         return;
     }
     // split: the intermediate type is the register type (x86 breakdown)
