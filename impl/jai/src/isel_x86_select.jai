@@ -3,7 +3,7 @@
 // Ported: the -O0-relevant cases (BITCAST of vectors, SMUL/UMUL with overflow, [SU]MUL_LOHI, [SU]DIVREM,
 // x87 FCMP without CMOV, SETCC_CARRY, SBB 0,0, POP_FROM_X87_REG). The remaining cases are optimizations
 // that only produce better code (matchBitExtract, tryShiftAmountMod, shrinkAndImmediate, tryShrinkShlLogicImm,
-// the CMP->TEST rewrites, foldLoadStoreIntoMemOperand needs load folding which is off at -O0) and are skipped:
+// foldLoadStoreIntoMemOperand needs load folding which is off at -O0) and are skipped:
 // the matcher table selects those nodes correctly. Vector/AVX-512/AMX/intrinsic cases stop with "unsupported".
 
 isel_has_sse_unaligned_mem :: (st: *Isel_State) -> bool { return xs_has(st.sub.st, X86F_FeatureSSEUnalignedMem); }
@@ -151,6 +151,9 @@ x86_isel_select :: (st: *Isel_State, node: u32) {
 
       case ISD.PREALLOCATED_SETUP; #through; case ISD.PREALLOCATED_ARG;
         isel_fatal("unsupported: preallocated calls");
+
+      case X86ISD.CMP;
+        if st.opt_level != 0 && isel_x86_select_cmp_as_test(st, node) return;
 
     }
     isel_select_code_common(st, node, X86_MATCHER_TABLE, X86_MATCHER_OPERAND_LISTS);
@@ -536,3 +539,110 @@ xl_is_constant_splat_one :: (dag: *Sel_Dag, v_in: SDValue) -> bool {
     }
     return true;
 }
+
+// X86DAGToDAGISel::hasNoSignFlagUses
+isel_x86_has_no_sign_flag_uses :: (st: *Isel_State, flags: SDValue) -> bool {
+    dag := st.dag;
+    u := dag.n_first_use[flags.node];
+    while u != SD_NULL_NODE {
+        defer u = dag.u_next[u];
+        if dag.u_res[u] != flags.res continue;
+        user := dag.u_user[u];
+        if isel_opcode(dag, user) != ISD.CopyToReg || isel_register_of(dag, isel_operand(dag, user, 1).node) != X86.EFLAGS return false;
+        fu := dag.n_first_use[user];
+        while fu != SD_NULL_NODE {
+            defer fu = dag.u_next[fu];
+            if dag.u_res[fu] != 1 continue;
+            fuser := dag.u_user[fu];
+            if !isel_is_machine_node(dag, fuser) return false;
+            cc := isel_x86_cond_from_node(dag, fuser);
+            if cc == X86.COND_A || cc == X86.COND_AE || cc == X86.COND_B || cc == X86.COND_BE || cc == X86.COND_E ||
+               cc == X86.COND_NE || cc == X86.COND_O || cc == X86.COND_NO || cc == X86.COND_P || cc == X86.COND_NP continue;
+            return false;
+        }
+    }
+    return true;
+}
+
+// Select's X86ISD::CMP case: (X86cmp (and $op, $imm), 0) with a smaller TEST encoding (register forms; the BEXTR,
+// shifted-mask SHR/SHL forms and the folded-load TESTmi form go to the matcher table instead)
+isel_x86_select_cmp_as_test :: (st: *Isel_State, node: u32) -> bool {
+    dag := st.dag;
+    n0 := isel_operand(dag, node, 0);
+    n1 := isel_operand(dag, node, 1);
+    // Optimizations for TEST compares.
+    if !isel_is_constant(dag, n1.node) || isel_constant_zext(dag, n1.node) != 0 return false;
+    cmp_vt := isel_value_type(dag, n0);
+    // (matchBEXTRFromAndImm with BMI/TBM is not ported: leave those compares to the matcher table)
+    if xs_has(st.sub.st, X86F_FeatureBMI) || xs_has(st.sub.st, X86F_FeatureTBM) return false;
+    // We can peek through truncates, but we need to be careful below.
+    if isel_opcode(dag, n0.node) == ISD.TRUNCATE && sd_has_one_use(dag, n0.node) n0 = isel_operand(dag, n0.node, 0);
+    if isel_opcode(dag, n0.node) != ISD.AND || !sd_has_one_use(dag, n0.node) || isel_value_type(dag, n0) == .i8 return false;
+    mask_c := isel_operand(dag, n0.node, 1);
+    if !isel_is_constant(dag, mask_c.node) return false;
+    // We may have looked through a truncate so mask off any bits that shouldn't be part of the compare.
+    mask := isel_constant_zext(dag, mask_c.node) & kb_mask(cast(u32) mvt_size_in_bits(cmp_vt));
+    reg := isel_operand(dag, n0.node, 0);
+    // Check if we can replace AND+IMM{32,64} with a shift. This is possible for masks like 0xFF000000 or
+    // 0x00FFFFFF and if we care only about the zero flag.
+    is_int32 :: (m: u64) -> bool { return m <= 0x7FFF_FFFF || m >= 0xFFFF_FFFF_8000_0000; }
+    if cmp_vt == .i64 && !(mask <= 0x7F || mask >= 0xFFFF_FFFF_FFFF_FF80) && x86_is_shifted_mask_64(mask) && isel_x86_only_uses_zero_flag(st, .{node, 0}) {
+        shift_opc: u32 = 0; shift_amt: u32; sub_idx: u32 = 0; sub_vt: MVT; test_opc: u32;
+        lz := cast(u32) x86_clz64(mask);
+        tz := cast(u32) x86_ctz64(mask);
+        // With leading/trailing zeros, the transform is profitable if we can eliminate a movabsq or shrink a
+        // 32-bit immediate to 8-bit without incurring any extra register moves.
+        saves_bytes := !is_int32(mask) || sd_has_one_use(dag, reg.node);
+        if lz == 0 && saves_bytes {
+            shift_opc = X86.SHR64ri; shift_amt = tz; test_opc = X86.TEST64rr;
+        } else if tz == 0 && saves_bytes {
+            shift_opc = X86.SHL64ri; shift_amt = lz; test_opc = X86.TEST64rr;
+        } else if sd_has_one_use(dag, mask_c.node) && !is_int32(mask) {
+            pop := 64 - lz - tz;
+            if pop == 8       { shift_opc = X86.SHR64ri; shift_amt = tz; sub_idx = X86.sub_8bit;  sub_vt = .i8;  test_opc = X86.TEST8rr; }
+            else if pop == 16 { shift_opc = X86.SHR64ri; shift_amt = tz; sub_idx = X86.sub_16bit; sub_vt = .i16; test_opc = X86.TEST16rr; }
+            else if pop == 32 { shift_opc = X86.SHR64ri; shift_amt = tz; sub_idx = X86.sub_32bit; sub_vt = .i32; test_opc = X86.TEST32rr; }
+        }
+        if shift_opc != 0 {
+            shift_c := isel_get_signed_target_constant(dag, shift_amt, node, .i64);
+            shift := SDValue.{isel_machine(st, shift_opc, node, .[MVT.i64, MVT.i32], .[reg, shift_c]), 0};
+            if sub_idx != 0 shift = isel_get_target_extract_subreg(st, sub_idx, node, sub_vt, shift);
+            test := isel_machine(st, test_opc, node, .[MVT.i32], .[shift, shift]);
+            isel_replace_uses(st, .{node, 0}, .{test, 0});
+            isel_remove_dead_node(dag, node);
+            return true;
+        }
+    }
+    // (a foldable load operand takes the TESTmi form in LLVM: left to the matcher table here)
+    if isel_opcode(dag, reg.node) == ISD.LOAD return false;
+    vt: MVT; sub_reg: u32; ropc: u32;
+    if mask <= 0xFF && ((mask & 0x80) == 0 || cmp_vt == .i8 || isel_x86_has_no_sign_flag_uses(st, .{node, 0})) {
+        // For example, convert "testl %eax, $8" to "testb %al, $8"
+        vt = .i8; sub_reg = X86.sub_8bit; ropc = X86.TEST8ri;
+    } else if mask <= 0xFFFF_FFFF && isel_value_type(dag, n0) != .i16 &&
+              (((mask & 0x8000_0000) == 0 && (cmp_vt != .i16 || (mask & 0x8000) == 0)) || cmp_vt == .i32 ||
+               isel_x86_has_no_sign_flag_uses(st, .{node, 0})) {
+        // (the min-size TESTW form is skipped: no minsize here)
+        if fn_has_fn_attr(mfn.ir_func, .MinSize) return false;
+        // For example, "testq %rax, $268468232" to "testl %eax, $268468232".
+        vt = .i32; sub_reg = X86.sub_32bit; ropc = X86.TEST32ri;
+    } else return false;
+    imm := isel_get_signed_target_constant(dag, cast,no_check(s64) mask, node, vt);
+    // Extract the subregister if necessary.
+    if isel_value_type(dag, n0) != vt reg = isel_get_target_extract_subreg(st, sub_reg, node, vt, reg);
+    new_node := isel_machine(st, ropc, node, .[MVT.i32], .[reg, imm]);
+    // Replace CMP with TEST.
+    isel_replace_uses(st, .{node, 0}, .{new_node, 0});
+    isel_remove_dead_node(dag, node);
+    return true;
+}
+
+// isShiftedMask_64: a non-empty contiguous run of ones
+x86_is_shifted_mask_64 :: (v: u64) -> bool {
+    if v == 0 return false;
+    t := v | (v - 1);   // fill trailing zeros
+    return ((t + 1) & t) == 0;
+}
+
+x86_clz64 :: (v: u64) -> s32 { n: s32 = 0; while n < 64 && (v & ((cast(u64) 1) << cast(u64) (63 - n))) == 0 n += 1; return n; }
+x86_ctz64 :: (v: u64) -> s32 { n: s32 = 0; while n < 64 && (v & ((cast(u64) 1) << cast(u64) n)) == 0 n += 1; return n; }
