@@ -375,11 +375,59 @@ sd_sign_bit_is_zero :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> bool {
 // fallback)
 sd_compute_num_sign_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u32 {
     vt := sd_vt(dag, v);
+    n := v.node;
+    opc := sd_opc(dag, n);
+    if mvt_is_vector(vt) && mvt_is_integer(vt) {
+        // (vectors: only the compares, whose boolean contents are ZeroOrNegativeOne)
+        ebits := cast(u32) mvt_size_in_bits(mvt_vector_element_type(vt));
+        if opc == ISD.SETCC || opc == X86ISD.PCMPEQ || opc == X86ISD.PCMPGT return ebits;
+        if depth >= SD_MAX_RECURSION_DEPTH return 1;
+        if opc == ISD.VECTOR_SHUFFLE {
+            // (every element demanded: the minimum over both inputs; an undef input knows nothing)
+            // (every element demanded; getShuffleDemandedElts fails on an undef mask element)
+            mask := dag.shuffle_masks[dag.n_aux[n]];
+            ne := cast(s32) mask.count;
+            used: [2] bool;
+            for mask { if it < 0 return 1; used[ifx it < ne then 0 else 1] = true; }
+            r: u32 = ebits;
+            for k: 0..1 {
+                if !used[k] continue;
+                r = min(r, sd_compute_num_sign_bits(dag, sd_op(dag, n, cast(u32) k), depth + 1));
+                if r == 1 return 1;
+            }
+            return r;
+        }
+        if opc == ISD.BITCAST {
+            src := sd_op(dag, n, 0);
+            svt := sd_vt(dag, src);
+            if !mvt_is_integer(svt) return 1;
+            src_bits := cast(u32) mvt_size_in_bits(mvt_scalar_type(svt));
+            // Fast case - sign splat can be simply split across the small elements.
+            if sd_compute_num_sign_bits(dag, src, depth + 1) == src_bits return ebits;
+            return 1;
+        }
+        if opc == ISD.AND || opc == ISD.OR || opc == ISD.XOR {
+            t := sd_compute_num_sign_bits(dag, sd_op(dag, n, 0), depth + 1);
+            if t == 1 return 1;
+            return min(t, sd_compute_num_sign_bits(dag, sd_op(dag, n, 1), depth + 1));
+        }
+        if opc == ISD.BUILD_VECTOR {
+            // constant all-ones / zero elements
+            m: u32 = ebits;
+            for i: 0..cast(s64) sd_nops(dag, n) - 1 {
+                e := sd_op(dag, n, cast(u32) i);
+                if !sd_is_constant(dag, e) return 1;
+                c := dag.n_aux[e.node] & kb_mask(ebits);
+                nsb := ifx (c >> (ebits - 1)) & 1 then kb_clo(c, ebits) else kb_clz(c, ebits);
+                m = min(m, nsb);
+            }
+            return m;
+        }
+        return 1;
+    }
     if mvt_is_vector(vt) || !mvt_is_integer(vt) return 1;
     bits := cast(u32) mvt_size_in_bits(vt);
     if bits == 0 || bits > 64 return 1;
-    n := v.node;
-    opc := sd_opc(dag, n);
     if opc == ISD.Constant || opc == ISD.TargetConstant {
         c := dag.n_aux[n] & kb_mask(bits);
         if (c >> (bits - 1)) & 1 return kb_clo(c, bits);

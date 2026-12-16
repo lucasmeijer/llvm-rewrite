@@ -321,6 +321,14 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             if ivt == .INVALID_SIMPLE_VALUE_TYPE || !xl_is_type_legal(tl.st, ivt) xl_fatal("unsupported: BITCAST of a widened vector");
             res = sd_get_extract_vector_elt(dag, rvt, xl_bitcast(dag, ivt, w), 0);
         } else xl_fatal(tprint("unsupported: BITCAST of a widened % to %", mvt_name(vt), mvt_name(rvt)));
+    } else if (opc == ISD.SIGN_EXTEND || opc == ISD.ZERO_EXTEND || opc == ISD.ANY_EXTEND) &&
+              mvt_size_in_bits(sd_vt(dag, w)) == mvt_size_in_bits(sd_node_vt(dag, n, 0)) && mvt_size_in_bits(sd_vt(dag, w)) == 128 &&
+              !st_hasSSE41(tl.st) && sd_vt(dag, w) == .v4i32 {
+        // (only v4i32 inputs: the v8i16 / v16i8 shuffles these expansions need, lowerShuffleAsZeroOrAnyExtend and
+        //  friends, are not ported; those inputs are still unrolled)
+        // WidenVecOp_EXTEND: *_EXTEND_VECTOR_INREG of the widened input, expanded right away the way SSE2 x86 does it
+        // (LowerEXTEND_VECTOR_INREG for sign, VectorLegalizer::ExpandZERO/ANY_EXTEND_VECTOR_INREG for the others)
+        res = xl_extend_vector_inreg(dag, opc, sd_node_vt(dag, n, 0), w);
     } else if xl_is_conversion(opc) || xl_is_elementwise_binop(opc) || xl_is_elementwise_unop(opc) || opc == ISD.SETCC {
         // WidenVecOp_Convert / the generic fallback: unroll (the result type is legal)
         rvt := sd_node_vt(dag, n, 0);
@@ -734,4 +742,60 @@ xl_gen_widen_vector_load_chunks :: (tl: *Xl_Type_Legalizer, n: u32, wvt: MVT) ->
     while pieces.count < cast(s64) wpieces array_add(*pieces, sd_get_undef(dag, cvt));
     v := ifx pieces.count == 1 then pieces[0] else sd_get_concat_vectors(dag, wvt, pieces);
     return v, sd_get_token_factor(dag, chains);
+}
+
+// SIGN/ZERO/ANY_EXTEND_VECTOR_INREG (the low elements of `in` extended to vt; 128-bit SSE2, no SSE4.1):
+// X86 LowerEXTEND_VECTOR_INREG's pre-SSE4.1 sign path and VectorLegalizer::ExpandZERO_EXTEND_VECTOR_INREG /
+// ExpandANY_EXTEND_VECTOR_INREG (little endian).
+xl_extend_vector_inreg :: (dag: *Sel_Dag, ext_opc: u32, vt: MVT, in: SDValue) -> SDValue {
+    in_vt := sd_vt(dag, in);
+    num_elts := cast(s32) mvt_vector_num_elements(vt);
+    in_num_elts := cast(s32) mvt_vector_num_elements(in_vt);
+    scale := in_num_elts / num_elts;
+    if ext_opc == ISD.ANY_EXTEND {
+        mask := NewArray(in_num_elts, s32,, allocator = temp);
+        for * mask it.* = -1;
+        for i: 0..num_elts - 1 mask[i * scale] = i;
+        return xl_bitcast(dag, vt, sd_get_vector_shuffle(dag, in_vt, in, sd_get_undef(dag, in_vt), mask));
+    }
+    if ext_opc == ISD.ZERO_EXTEND {
+        // Shuffle the incoming lanes into the correct position, and pull all other lanes from the zero vector.
+        zero := sd_get_constant(dag, 0, in_vt);
+        mask := NewArray(in_num_elts, s32,, allocator = temp);
+        for i: 0..in_num_elts - 1 mask[i] = i;
+        for i: 0..num_elts - 1 mask[i * scale] = in_num_elts + i;
+        return xl_bitcast(dag, vt, sd_get_vector_shuffle(dag, in_vt, zero, in, mask));
+    }
+    in_svt := mvt_vector_element_type(in_vt);
+    // If the source elements are already all-signbits, we don't need to extend, just splat the elements.
+    if sd_compute_num_sign_bits(dag, in) == cast(u32) mvt_size_in_bits(in_svt) {
+        mask := NewArray(in_num_elts, s32,, allocator = temp);
+        k := 0;
+        for i: 0..num_elts - 1 for 1..scale { mask[k] = i; k += 1; }
+        while k < in_num_elts { mask[k] = -1; k += 1; }
+        return xl_bitcast(dag, vt, sd_get_vector_shuffle(dag, in_vt, in, in, mask));
+    }
+    // pre-SSE41 targets unpack lower lanes and then sign-extend using SRAI (only up to i32; i64 separately).
+    curr := in;
+    sign_ext := curr;
+    if in_vt != .v4i32 {
+        dest_vt := ifx vt == .v2i64 then MVT.v4i32 else vt;
+        dest_width := mvt_size_in_bits(mvt_vector_element_type(dest_vt));
+        dscale := cast(s32) (dest_width / mvt_size_in_bits(in_svt));
+        dest_elts := cast(s32) mvt_vector_num_elements(dest_vt);
+        mask := NewArray(in_num_elts, s32,, allocator = temp);
+        for * mask it.* = -1;
+        for i: 0..dest_elts - 1 mask[i * dscale + (dscale - 1)] = i;
+        curr = sd_get_vector_shuffle(dag, in_vt, in, in, mask);
+        curr = xl_bitcast(dag, dest_vt, curr);
+        shift := cast(u64) (dest_width - mvt_size_in_bits(in_svt));
+        sign_ext = sd_get_node(dag, X86ISD.VSRAI, dest_vt, curr, xl_imm8(dag, shift));
+    }
+    if vt == .v2i64 {
+        zero := sd_get_constant(dag, 0, .v4i32);
+        sign := sd_get_setcc(dag, .v4i32, zero, curr, ISD.SETGT);
+        sign_ext = sd_get_vector_shuffle(dag, .v4i32, sign_ext, sign, .[0, 4, 1, 5]);
+        sign_ext = xl_bitcast(dag, vt, sign_ext);
+    }
+    return sign_ext;
 }

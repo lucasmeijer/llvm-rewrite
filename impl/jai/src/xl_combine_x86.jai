@@ -12,6 +12,7 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.UINT_TO_FP; return xl_x86_combine_uint_to_fp(c, n);
         case ISD.SINT_TO_FP; return xl_x86_combine_sint_to_fp(c, n);
         case ISD.ADD; return xl_x86_combine_add(c, n);
+        case ISD.AND; return xl_x86_combine_and(c, n);
         case ISD.SUB; return xl_x86_combine_sub(c, n);
     }
     return SD_NULL;
@@ -546,4 +547,59 @@ xl_x86_combine_sub :: (c: *Xl_Combiner, n: u32) -> SDValue {
         return .{sd_get_node_vts(dag, X86ISD.SBB, dag.n_vts[op1.node], .[op0, sd_op(dag, op1.node, 0), sd_op(dag, op1.node, 2)]).node, 0};
     }
     return xl_x86_add_sub_to_adc_sbb(c, n);
+}
+
+// DAGCombiner::visitSIGN_EXTEND_INREG (the subset: undef, constant folding in getNode, and "the input is already
+// sign extended, just drop the extension")
+xl_visit_sign_extend_inreg :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    n0 := sd_op(dag, n, 0);
+    vt := sd_node_vt(dag, n, 0);
+    ext_vt := cast(MVT) dag.n_aux[sd_op(dag, n, 1).node];
+    vt_bits := cast(u32) mvt_size_in_bits(mvt_scalar_type(vt));
+    ext_bits := cast(u32) mvt_size_in_bits(mvt_scalar_type(ext_vt));
+    if xl_is_undef(dag, n0) return sd_get_constant(dag, 0, vt);
+    // If the input is already sign extended, just drop the extension.
+    if sd_compute_num_sign_bits(dag, n0) >= vt_bits - ext_bits + 1 return n0;
+    return SD_NULL;
+}
+
+// IsNOT (the not(xor X, -1) form, through bitcasts; the extract_subvector / pcmpgt / concat forms are not ported)
+xl_x86_is_not :: (dag: *Sel_Dag, v_in: SDValue) -> SDValue {
+    v := v_in;
+    while sd_vopc(dag, v) == ISD.BITCAST v = sd_op(dag, v.node, 0);
+    if sd_vopc(dag, v) == ISD.XOR {
+        o1 := sd_op(dag, v.node, 1);
+        if xl_is_build_vector_all_ones(dag, o1) || xl_is_all_ones_constant(dag, o1) return sd_op(dag, v.node, 0);
+    }
+    return SD_NULL;
+}
+
+// combineAnd (the ported parts): the i64 -> i32 AND when the upper halves are known zero, and
+// combineAndNotIntoANDNP: (and (xor X, -1), Y) -> (andnp X, Y) for 128-bit vectors
+xl_x86_combine_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    // Use a 32-bit and+zext if upper bits known zero.
+    if vt == .i64 && !sd_is_constant(dag, n1) {
+        hi_mask: u64 = 0xFFFF_FFFF_0000_0000;
+        if sd_masked_value_is_zero(dag, n1, hi_mask) || sd_masked_value_is_zero(dag, n0, hi_mask) {
+            lhs := sd_get_node(dag, ISD.TRUNCATE, .i32, n0);
+            rhs := sd_get_node(dag, ISD.TRUNCATE, .i32, n1);
+            return sd_get_node(dag, ISD.ZERO_EXTEND, .i64, sd_get_node(dag, ISD.AND, .i32, lhs, rhs));
+        }
+    }
+    if mvt_is_vector(vt) && mvt_size_in_bits(vt) == 128 {
+        x, y: SDValue;
+        nt := xl_x86_is_not(dag, n0);
+        if !sd_is_null(nt) { x = nt; y = n1; }
+        else {
+            nt = xl_x86_is_not(dag, n1);
+            if sd_is_null(nt) return SD_NULL;
+            x = nt; y = n0;
+        }
+        return sd_get_node(dag, X86ISD.ANDNP, vt, xl_bitcast(dag, vt, x), xl_bitcast(dag, vt, y));
+    }
+    return SD_NULL;
 }
