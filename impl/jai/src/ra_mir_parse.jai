@@ -545,6 +545,7 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             mfi_object(fi).alloca = alloca;
         }
     }
+    sr_pending := 0; save_num: s64 = -1; restore_num: s64 = -1;   // frameInfo savePoint / restorePoint
     li := 0;
     while li < lines.count {
         line := lines[li];
@@ -562,6 +563,18 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             k := find_index_from_left(t, #char ":");
             if k < 0 continue;
             key := slice(t, 0, k); val := trim(slice(t, k + 1, t.count - k - 1));
+            if key == "savePoint" { sr_pending = 1; continue; }
+            if key == "restorePoint" { sr_pending = 2; continue; }
+            if key == "- point" && sr_pending {
+                v := val;
+                if v.count >= 2 && v[0] == #char "'" v = slice(v, 1, v.count - 2);
+                if begins_with(v, "%bb.") {
+                    n := ra_parse_int(slice(v, 4, v.count - 4));
+                    if sr_pending == 1 save_num = n; else restore_num = n;
+                }
+                sr_pending = 0;
+                continue;
+            }
             if key == "adjustsStack" mfn.frame.adjusts_stack = val == "true";
             else if key == "hasCalls" mfn.frame.has_calls = val == "true";
             else if key == "isFrameAddressTaken" mfn.frame.frame_address_taken = val == "true";
@@ -597,6 +610,8 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             mbb(b).ir_block = ra_find_ir_block(slice(t, num_end, t.count - num_end - 1));
         }
     }
+    if save_num >= 0 mfn.frame.save_point = ra_mir_block_with_number(save_num);
+    if restore_num >= 0 mfn.frame.restore_point = ra_mir_block_with_number(restore_num);
     // keep the printed numbers (isel can lay blocks out out of number order)
     mfn.numbering.count = 0;
     for b, bi: mfn.blocks {
@@ -768,4 +783,11 @@ ra_parse_cfi_operand :: (c: *Ra_Scan, w: string, mo: *Mach_Operand) -> bool {
     mo.kind = .CFI_INDEX;
     mo.index = mf_add_frame_inst(cfi);
     return true;
+}
+
+ra_mir_block_with_number :: (n: s64) -> Mbb {
+    b := mfn.first_block;
+    while b != MI_NONE { if mbb(b).number == n return b; b = mbb(b).next; }
+    ra_fatal(tprint("MIR: no block bb.%", n));
+    return MI_NONE;
 }

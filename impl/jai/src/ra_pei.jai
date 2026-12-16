@@ -576,12 +576,15 @@ ra_calculate_frame_object_offsets :: () {
             }
         }
     }
+    objects: [..] s64; objects.allocator = temp;
     for i: 0..mfi_object_index_end()-1 {
         o := mfi_object(i);
         if o.callee_saved_frame || o.is_dead || i == mfn.frame.stack_protector_idx || protected[i] || o.stack_id != 0 continue;
-        // -O0: no orderFrameObjects, no stack slot scavenging
-        ra_adjust_stack_offset(i, *offset, *max_align);
+        array_add(*objects, i);
     }
+    // TFI.orderFrameObjects above -O0 (StackSymbolOrdering); no stack slot scavenging on X86
+    if llc_opts.opt_level != 0 ra_x86_order_frame_objects(*objects);
+    for i: objects ra_adjust_stack_offset(i, *offset, *max_align);
     // targetHandlesStackFrameRounding is false for X86
     if mfn.frame.adjusts_stack && ra_has_reserved_call_frame() offset += mfn.frame.max_call_frame_size;
     stack_align: s64;
@@ -590,6 +593,55 @@ ra_calculate_frame_object_offsets :: () {
     if (cast(s64) 1 << max_align) > stack_align stack_align = cast(s64) 1 << max_align;
     offset = ra_align_to(offset, stack_align);
     mfn.frame.stack_size = cast(u64) (offset - local_area);
+}
+
+// X86FrameLowering::orderFrameObjects: by density (uses / size), ties by alignment, stable; reversed with a frame
+// pointer and no realignment (the dense objects end up near the frame pointer)
+ra_x86_order_frame_objects :: (objects: *[..] s64) {
+    if objects.count == 0 return;
+    Sort_Obj :: struct { valid: bool; index: s64; size: u64; align_log2: u8; uses: u64; }
+    n := mfi_object_index_end();
+    so := NewArray(n, Sort_Obj,, allocator = temp);
+    for o: objects.* {
+        so[o].valid = true;
+        so[o].index = o;
+        so[o].align_log2 = mfi_object(o).align_log2;
+        sz := mfi_object(o).size;
+        so[o].size = ifx sz <= 0 then cast(u64) 4 else cast(u64) sz;   // size 0 (variable-sized: ours -1) counts as 4
+    }
+    b := mfn.first_block;
+    while b != MI_NONE {
+        i := mbb(b).first;
+        while i != MI_NONE {
+            if !mi_is_debug_instr(i) for k: 0..mi_num_operands(i)-1 {
+                op := mi_op(i, k);
+                if op.kind != .FRAME_INDEX continue;
+                idx := op.index;
+                if idx >= 0 && idx < n && so[idx].valid so[idx].uses += 1;
+            }
+            i = mfn.instrs[i].next;
+        }
+        b = mbb(b).next;
+    }
+    less :: (a: Sort_Obj, b: Sort_Obj) -> bool {
+        if !a.valid return false;
+        if !b.valid return true;
+        da := a.uses * b.size; db := b.uses * a.size;
+        if da == db return a.align_log2 < b.align_log2;
+        return da < db;
+    }
+    // stable_sort (insertion sort keeps equal elements in order)
+    for i: 1..n-1 {
+        x := so[i]; j := i - 1;
+        while j >= 0 && less(x, so[j]) { so[j + 1] = so[j]; j -= 1; }
+        so[j + 1] = x;
+    }
+    k := 0;
+    for so { if !it.valid break; objects.*[k] = it.index; k += 1; }
+    if !ra_has_stack_realignment() && ra_tfl_has_fp() {
+        i := 0; j := objects.count - 1;
+        while i < j { t := objects.*[i]; objects.*[i] = objects.*[j]; objects.*[j] = t; i += 1; j -= 1; }
+    }
 }
 
 // ---------------------------------------------------------------- prologue / epilogue
