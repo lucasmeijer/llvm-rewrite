@@ -35,6 +35,7 @@ Xl_Combiner :: struct {
     worklist: [..] u32;        // SD_NULL_NODE = removed entry
     wl_index: [..] s32;        // CombinerWorklistIndex per node row
     pruning: [..] u32;         // PruningList (insertion order, unique)
+    sm: Xl_Store_Merge_State;  // store merging state (xl_combine_store.jai)
 }
 
 xl_cmb_index :: (c: *Xl_Combiner, n: u32) -> *s32 {
@@ -112,6 +113,7 @@ xl_dag_combine :: (dag: *Sel_Dag, st: *X86_Lowering, level: Xl_Combine_Level) {
     c.legal_operations = level >= .AfterLegalizeVectorOps;
     c.legal_types = level >= .AfterLegalizeTypes;
     c.worklist.allocator = temp; c.wl_index.allocator = temp; c.pruning.allocator = temp;
+    c.sm.chains_without_mergeable.allocator = temp; c.sm.root_count.allocator = temp;
     // X86 useTopologicalSorting() is true: AssignTopologicalOrder, then add all nodes in reverse.
     sd_assign_topological_order(dag);
     all := sd_all_nodes(dag);
@@ -205,6 +207,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.AND;   return xl_visit_and(c, n);
         case ISD.TRUNCATE; return xl_visit_truncate(c, n);
         case ISD.INSERT_VECTOR_ELT; return xl_visit_insert_vector_elt(c, n);
+        case ISD.STORE; return xl_visit_store(c, n);   // (xl_combine_store.jai)
         case ISD.BITCAST; return xl_combine_bitcast_x86(c, n);   // (X86 combineBitcast, xl_vector.jai)
         case ISD.VECTOR_SHUFFLE; return xl_combine_shuffle_of_scalars(c, n);   // (xl_vector.jai)
     }

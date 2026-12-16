@@ -21,6 +21,7 @@
 #load "xl_lower_bits.jai";
 #load "xl_combine.jai";
 #load "xl_combine_div.jai";
+#load "xl_combine_store.jai";
 #load "xl_combine_x86.jai";
 #load "xl_check_dag.jai";
 
