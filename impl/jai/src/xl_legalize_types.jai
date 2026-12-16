@@ -311,6 +311,12 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             nn := sd_get_node_vts(dag, opc, sd_get_vt_list(dag, sd_node_vt(dag, n, 0), nvt), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
             xl_replace_value(tl, .{n, 0}, .{nn.node, 0});
             res = .{nn.node, 1};
+        case ISD.BITREVERSE;
+            // PromoteIntRes_BITREVERSE: bitreverse in the wider type, shifted down by the extra bits (the early
+            // expandBITREVERSE of LLVM only changes the node sequence)
+            a := xl_get_promoted(tl, sd_op(dag, n, 0));
+            diff := mvt_size_in_bits(nvt) - mvt_size_in_bits(vt);
+            res = sd_get_node(dag, ISD.SRL, nvt, sd_get_node(dag, ISD.BITREVERSE, nvt, a), sd_get_constant(dag, diff, xl_shift_amount_ty(nvt)));
         case ISD.CopyFromReg;
             xl_fatal("unsupported: CopyFromReg of an illegal type");
         case ISD.ATOMIC_CMP_SWAP_WITH_SUCCESS;
