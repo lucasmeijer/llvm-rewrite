@@ -169,3 +169,20 @@ Instructions of `opt -O2` (cachegrind, same machine, optimized builds of origin/
 oggenc 1.46x, sqlite3 1.38x (geomean 1.37x), RSS geomean 1.69x. The CPU and RSS ratios are within this
 machine's noise of the 19:10 numbers (the box was shared with several builds: LLVM's own opt -O2 CPU times were
 8-17% higher than at 19:10); the instruction counts above are the exact comparison.
+
+## Final measurement (orchestrator, 2026-12-16 20:52 UTC, quiet machine, origin/main 8b53354c)
+
+`./harness/run perf --impl jai 'tests/perf/compile/*'` (optimized jai build, CPU time, minimum of repeated runs):
+
+| program | opt (parse+print) | opt -O2 | llc -O0 | llc -O2 |
+| --- | ---: | ---: | ---: | ---: |
+| SPASS | 0.61x | 1.26x | 1.60x | 0.99x |
+| lua | 0.53x | 1.35x | 1.54x | 0.97x |
+| oggenc | 1.06x | 1.24x | 1.40x | 1.02x |
+| sqlite3 | 0.58x | 1.48x | 1.68x | 1.03x |
+
+Geomean over all 16: CPU 1.08x, peak RSS 1.38x. Full -O2 build of a program (opt -O2 + llc -O2) ≈ 1.15x LLVM.
+
+Speed of the code jai builds (`./harness/run perf --runtime --impl jai`, programs where LLVM's build runs ≥ 20 ms):
+llc -O0 1.02x, llc -O2 1.08x, opt -O2 + llc -O2 1.09x (start of L5: 1.55x). Worst: lpbench 1.28x, heapsort 1.21x,
+ffbench 1.20x, matmul_f64_4x4 1.18x, uint64_to_float 1.15x, perlin 1.13x.
