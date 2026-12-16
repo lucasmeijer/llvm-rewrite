@@ -1,6 +1,9 @@
 // LiveIntervals::handleMove and its HMEditor: port of llvm/lib/CodeGen/LiveIntervals.cpp (no subranges, no bundles).
 // Segment iterators are indices into lr.segments.
 
+// VirtRegOrUnit: a virtual register (MREG_VIRTUAL_FLAG set) or a register unit
+Vreg_Or_Unit :: u32;
+
 Hm_Editor :: struct {
     old_idx: Slot_Index;
     new_idx: Slot_Index;

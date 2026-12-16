@@ -4,8 +4,6 @@
 // (TrackLaneMasks = false), so a register is either live (all lanes) or not.
 // The generated pressure-set tables are cgt_x86_pressure.jai (jai_l5_ssa).
 
-// VirtRegOrUnit: a virtual register (MREG_VIRTUAL_FLAG set) or a register unit
-Vreg_Or_Unit :: u32;
 
 // MRI.getPressureSets(VRegOrUnit): (sets, weight)
 rp_pressure_sets :: (vu: Vreg_Or_Unit) -> [] s16, u32 {
