@@ -340,7 +340,8 @@ xl_visit_udiv :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
+    if mvt_is_vector(vt) return xl_visit_udiv_urem_vector(c, n);
+    if mvt_size_in_bits(vt) > 64 return SD_NULL;
     bits := mvt_size_in_bits(vt);
     ccvt := xl_setcc_result_type(c.st, vt);
     k1ok, k1 := xl_const_val(dag, n1);
@@ -462,7 +463,8 @@ xl_visit_rem :: (c: *Xl_Combiner, n: u32) -> SDValue {
     opc := sd_opc(dag, n);
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
+    if mvt_is_vector(vt) return ifx opc == ISD.UREM then xl_visit_udiv_urem_vector(c, n) else SD_NULL;
+    if mvt_size_in_bits(vt) > 64 return SD_NULL;
     bits := mvt_size_in_bits(vt);
     is_signed := opc == ISD.SREM;
     ccvt := xl_setcc_result_type(c.st, vt);
@@ -562,7 +564,24 @@ xl_visit_mulh :: (c: *Xl_Combiner, n: u32) -> SDValue {
     signed := opc == ISD.MULHS;
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) return SD_NULL;
+    if mvt_is_vector(vt) {
+        // fold (mulhu x, (1 << c)) -> x >> (bitwidth - c), here for a splat BUILD_VECTOR of one power of two > 1
+        // (the other vector folds are not ported)
+        if signed || mvt_is_extended(vt) || sd_opc(dag, n1.node) != ISD.BUILD_VECTOR return SD_NULL;
+        if c.legal_operations && !xl_is_operation_legal_or_custom(c.st, ISD.SRL, vt) return SD_NULL;
+        ebits := mvt_size_in_bits(mvt_vector_element_type(vt));
+        if ebits > 64 return SD_NULL;
+        k0: u64 = 0;
+        for i: 0..cast(s64) sd_nops(dag, n1.node) - 1 {
+            e := sd_op(dag, n1.node, cast(u32) i);
+            if sd_vopc(dag, e) != ISD.Constant || sd_is_opaque(dag, e.node) || mvt_size_in_bits(sd_vt(dag, e)) > 64 return SD_NULL;
+            k := dag.n_aux[e.node] & xl_mask(ebits);
+            if i == 0 k0 = k; else if k != k0 return SD_NULL;
+        }
+        if k0 <= 1 || (k0 & (k0 - 1)) != 0 return SD_NULL;
+        lg: u64 = 0; while (k0 >> lg) > 1 lg += 1;
+        return sd_get_node(dag, ISD.SRL, vt, n0, sd_get_constant(dag, cast(u64) ebits - lg, vt));
+    }
     size := mvt_size_in_bits(vt);
     ok, k := xl_const_val(dag, n1);
     if ok && k == 0 return n1;
@@ -680,4 +699,110 @@ xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
             return sd_get_node(dag, ISD.ZERO_EXTEND, vt, v);
     }
     return SD_NULL;
+}
+
+// visitUDIV / visitREM (UREM) for a vector divided by a BUILD_VECTOR of constants: the pow2 folds
+// (udiv x, pow2) -> srl, (urem x, pow2) -> and, and BuildUDIV's vector form (the remainder as X - X/C*C).
+// Narrower than LLVM, which keeps the vector forms here only when the legalised code needs no custom lowering
+// we lack; everything else returns no change (the division then unrolls to scalars in LegalizeVectorOps):
+//   - every divisor element is a constant other than 0, 1 and all-ones (no select for 1 / -1 lanes);
+//   - MULHU is Legal (not Custom) for the legal vector type (v8i16 with SSE2, v16i16 with AVX2);
+//   - the pre/post shifts are uniform (non-uniform vXi16 shifts need LowerShift's MULHU/blend forms);
+//   - the dividend's known leading zeros are not used (KnownLeadingZeros = 0 always gives a correct magic).
+xl_visit_udiv_urem_vector :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    opc := sd_opc(dag, n);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_extended(vt) || sd_opc(dag, n1.node) != ISD.BUILD_VECTOR return SD_NULL;
+    elt_bits := mvt_size_in_bits(mvt_vector_element_type(vt));
+    if elt_bits > 64 return SD_NULL;
+    m := xl_mask(elt_bits);
+    nops := sd_nops(dag, n1.node);
+    divs: [..] u64; divs.allocator = temp;
+    all_pow2 := true;
+    for i: 0..cast(s64) nops - 1 {
+        e := sd_op(dag, n1.node, cast(u32) i);
+        if sd_vopc(dag, e) != ISD.Constant || mvt_size_in_bits(sd_vt(dag, e)) > 64 return SD_NULL;
+        d := dag.n_aux[e.node] & m;   // (AllowTruncation)
+        if d == 0 || d == 1 || d == m return SD_NULL;
+        if (d & (d - 1)) != 0 all_pow2 = false;
+        array_add(*divs, d);
+    }
+    log2 :: (d: u64) -> u64 { lg: u64 = 0; while (d >> lg) > 1 lg += 1; return lg; }
+    if all_pow2 {
+        if opc == ISD.UREM {
+            // fold (urem x, pow2) -> (and x, pow2-1)
+            add := sd_get_node(dag, ISD.ADD, vt, n1, sd_get_all_ones_constant(dag, vt));
+            xl_cmb_add(c, add.node);
+            return sd_get_node(dag, ISD.AND, vt, n0, add);
+        }
+        // fold (udiv x, (1 << c)) -> x >>u c (uniform shift amounts only, see above)
+        for divs if it != divs[0] return SD_NULL;
+        return sd_get_node(dag, ISD.SRL, vt, n0, sd_get_constant(dag, log2(divs[0]), vt));
+    }
+    if xl_has_min_size(dag) return SD_NULL;
+    // BuildUDIV: QueryVT = getLegalTypeToTransformTo(VT), the same element type
+    qvt := vt;
+    while !xl_is_type_legal(st, qvt) {
+        if xl_type_action_mvt(st, qvt) != TA_WIDEN_VECTOR return SD_NULL;
+        qvt = xl_type_to_transform_to_mvt(st, qvt);
+    }
+    if !mvt_is_vector(qvt) || mvt_vector_element_type(qvt) != mvt_vector_element_type(vt) return SD_NULL;
+    if !xl_is_operation_legal(st, ISD.MULHU, qvt) return SD_NULL;
+    if dag.n_flags[n] & SDF_EXACT return SD_NULL;   // (BuildExactUDIV not ported)
+    pre: s64 = -1; post: s64 = -1; use_npq := false;
+    magics: [..] SDValue; magics.allocator = temp;
+    npqs: [..] SDValue; npqs.allocator = temp;
+    elt_vt := mvt_vector_element_type(vt);
+    for d: divs {
+        mg := xl_udiv_magic(d, elt_bits, 0);
+        if mg.widen return SD_NULL;
+        if (pre >= 0 && pre != mg.pre_shift) || (post >= 0 && post != mg.post_shift) return SD_NULL;
+        pre = mg.pre_shift; post = mg.post_shift;
+        array_add(*magics, sd_get_constant(dag, mg.magic, elt_vt));
+        array_add(*npqs, sd_get_constant(dag, ifx mg.is_add then (cast(u64) 1) << cast(u64) (elt_bits - 1) else 0, elt_vt));
+        use_npq |= mg.is_add;
+    }
+    magic := sd_get_build_vector(dag, vt, magics);
+    npq_factor := sd_get_build_vector(dag, vt, npqs);
+    q := n0;
+    if pre != 0 {
+        q = sd_get_node(dag, ISD.SRL, vt, q, sd_get_constant(dag, cast(u64) pre, vt));
+        xl_cmb_add(c, q.node);
+    }
+    q = sd_get_node(dag, ISD.MULHU, vt, q, magic);
+    xl_cmb_add(c, q.node);
+    if use_npq {
+        npq := sd_get_node(dag, ISD.SUB, vt, n0, q);
+        xl_cmb_add(c, npq.node);
+        // For vectors we might have a mix of non-NPQ/NPQ paths, so use MULHU to act as a SRL-by-1 for NPQ, else
+        // multiply by zero.
+        npq = sd_get_node(dag, ISD.MULHU, vt, npq, npq_factor);
+        xl_cmb_add(c, npq.node);
+        q = sd_get_node(dag, ISD.ADD, vt, npq, q);
+        xl_cmb_add(c, q.node);
+    }
+    if post != 0 {
+        q = sd_get_node(dag, ISD.SRL, vt, q, sd_get_constant(dag, cast(u64) post, vt));
+        xl_cmb_add(c, q.node);
+    }
+    // (the select on IsOne folds: no divisor element is 1)
+    if opc == ISD.UDIV {
+        rem := sd_get_node_if_exists(dag, ISD.UREM, dag.n_vts[n], .[n0, n1]);
+        if rem != SD_NULL_NODE {
+            mul := sd_get_node(dag, ISD.MUL, vt, q, n1);
+            sub := sd_get_node(dag, ISD.SUB, vt, n0, mul);
+            xl_cmb_add(c, mul.node); xl_cmb_add(c, sub.node);
+            xl_cmb_combine_to1(c, rem, sub);
+        }
+        return q;
+    }
+    // X % C -> X - X/C*C
+    dn := sd_get_node_if_exists(dag, ISD.UDIV, dag.n_vts[n], .[n0, n1]);
+    if dn != SD_NULL_NODE xl_cmb_combine_to1(c, dn, q);
+    mul := sd_get_node(dag, ISD.MUL, vt, q, n1);
+    sub := sd_get_node(dag, ISD.SUB, vt, n0, mul);
+    xl_cmb_add(c, q.node); xl_cmb_add(c, mul.node);
+    return sub;
 }
