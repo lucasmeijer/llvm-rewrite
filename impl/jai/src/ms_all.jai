@@ -4,3 +4,4 @@
 #load "ms_peephole.jai";
 #load "ms_cse.jai";
 #load "ms_licm.jai";
+#load "ms_sink.jai";
