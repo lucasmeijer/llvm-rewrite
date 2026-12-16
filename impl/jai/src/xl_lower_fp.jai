@@ -702,27 +702,41 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
         }
         // fcNormal needs isFAbsFree (false on X86)
     }
-    // the integer expansion
+    // the integer expansion (masks as 128-bit lo/hi pairs: f80's bit patterns are 80 bits wide)
     is_inverted := false;
     inv := xl_invert_fpclass_test_if_simpler(test, false);
     if inv != 0 { test = inv; is_inverted = true; }
-    if scalar_vt != .f32 && scalar_vt != .f64 xl_fatal(tprint("unsupported: is.fpclass integer expansion for %", mvt_name(operand_vt)));
+    is_f80 := scalar_vt == .f80;
+    if scalar_vt != .f32 && scalar_vt != .f64 && !is_f80 xl_fatal(tprint("unsupported: is.fpclass integer expansion for %", mvt_name(operand_vt)));
+    if is_f80 && is_vec xl_fatal("unsupported: vector x86_fp80 is.fpclass");
+    W :: struct { lo: u64; hi: u64; }
+    w_or :: (a: W, b: W) -> W { return .{a.lo | b.lo, a.hi | b.hi}; }
+    w_andn :: (a: W, b: W) -> W { return .{a.lo & ~b.lo, a.hi & ~b.hi}; }   // a & ~b
+    w_sub :: (a: W, b: W) -> W { lo := a.lo - b.lo; br: u64 = ifx a.lo < b.lo then cast(u64) 1 else 0; return .{lo, a.hi - b.hi - br}; }
+    w_shl1 :: (a: W) -> W { return .{a.lo << 1, (a.hi << 1) | (a.lo >> 63)}; }
+    bit :: (k: u32) -> W { if k < 64 return .{(cast(u64) 1) << k, 0}; return .{0, (cast(u64) 1) << (k - 64)}; }
     bits := mvt_size_in_bits(scalar_vt);
     int_vt := mvt_get_integer_vt(bits);
+    if is_f80 int_vt = evt_get_integer_vt(80);   // the extended EVT i80
     if is_vec int_vt = mvt_get_vector_vt(int_vt, mvt_vector_num_elements(operand_vt));
+    cst :: (dag: *Sel_Dag, w: W, vt: MVT) -> SDValue { return sd_get_constant(dag, w.lo, vt, hi = w.hi); }
     op_as_int := sd_get_bitcast(dag, int_vt, op);
-    sign_bit: u64 = (cast(u64) 1) << (bits - 1);
-    value_mask := sign_bit - 1;
-    mant_bits: u32 = ifx bits == 32 then cast(u32) 23 else 52;
-    inf_bits: u64 = value_mask & ~(((cast(u64) 1) << mant_bits) - 1);   // exponent all ones
-    exp_mask := inf_bits;
-    all_one_mantissa := ((cast(u64) 1) << mant_bits) - 1;
-    qnan_bit := (cast(u64) 1) << (mant_bits - 1);
-    value_mask_v := sd_get_constant(dag, value_mask, int_vt);
-    sign_bit_v := sd_get_constant(dag, sign_bit, int_vt);
-    exp_mask_v := sd_get_constant(dag, exp_mask, int_vt);
+    sign_bit := bit(bits - 1);
+    value_mask := w_sub(sign_bit, W.{1, 0});                       // all bits but the sign
+    // Inf: the exponent all ones (and f80's explicit integer bit)
+    mant_bits: u32 = ifx bits == 32 then cast(u32) 23 else ifx bits == 64 then cast(u32) 52 else 64;
+    inf := w_andn(value_mask, w_sub(bit(mant_bits), W.{1, 0}));
+    if is_f80 inf = w_or(inf, bit(63));
+    exp_mask := inf;
+    if is_f80 exp_mask = w_andn(inf, bit(63));
+    // getLargest & ~Inf: all mantissa bits (f80: without the explicit integer bit)
+    all_one_mantissa := ifx is_f80 then W.{0x7FFF_FFFF_FFFF_FFFF, 0} else w_sub(bit(mant_bits), W.{1, 0});
+    qnan_bit := ifx is_f80 then bit(62) else bit(mant_bits - 1);
+    value_mask_v := cst(dag, value_mask, int_vt);
+    sign_bit_v := cst(dag, sign_bit, int_vt);
+    exp_mask_v := cst(dag, exp_mask, int_vt);
     zero_v := sd_get_constant(dag, 0, int_vt);
-    inf_v := sd_get_constant(dag, inf_bits, int_vt);
+    inf_v := cst(dag, inf, int_vt);
     inversion_v := sd_get_constant(dag, 1, result_vt);   // all ones of i1
     res := SD_NULL;
     append :: (dag: *Sel_Dag, res: *SDValue, part: SDValue, vt: MVT) {
@@ -730,10 +744,21 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
         if !sd_is_null(res.*) res.* = sd_get_node(dag, ISD.OR, vt, res.*, part);
         else res.* = part;
     }
+    int_bit_is_set := SD_NULL;   // f80: the explicit integer bit is set
+    get_int_bit_is_set :: (dag: *Sel_Dag, cache: *SDValue, op_as_int: SDValue, int_vt: MVT, zero_v: SDValue, result_vt: MVT) -> SDValue {
+        if sd_is_null(cache.*) {
+            m := sd_get_constant(dag, (cast(u64) 1) << 63, int_vt);
+            b := sd_get_node(dag, ISD.AND, int_vt, op_as_int, m);
+            cache.* = sd_get_setcc(dag, result_vt, b, zero_v, ISD.SETNE);
+        }
+        return cache.*;
+    }
     abs_v := sd_get_node(dag, ISD.AND, int_vt, op_as_int, value_mask_v);
     sign_v := sd_get_setcc(dag, result_vt, op_as_int, sd_get_constant(dag, 0, int_vt), ISD.SETLT);
     partial := SD_NULL;
-    if (test & FC_FINITE) == FC_FINITE {
+    if is_f80 {
+        // f80: finite numbers are found class by class (their explicit integer bits differ)
+    } else if (test & FC_FINITE) == FC_FINITE {
         one := sd_get_constant(dag, 1, ifx is_vec then int_vt else xl_shift_amount_ty(int_vt));
         twice_op := sd_get_node(dag, ISD.SHL, int_vt, op_as_int, one);
         twice_inf := sd_get_node(dag, ISD.SHL, int_vt, exp_mask_v, one);
@@ -764,7 +789,7 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
     pc = test & FC_SUBNORMAL;
     if pc {
         v := ifx pc == FC_POS_SUBNORMAL then op_as_int else abs_v;
-        mantissa_v := sd_get_constant(dag, all_one_mantissa, int_vt);
+        mantissa_v := cst(dag, all_one_mantissa, int_vt);
         vm1 := sd_get_node(dag, ISD.SUB, int_vt, v, sd_get_constant(dag, 1, int_vt));
         partial = sd_get_setcc(dag, result_vt, vm1, mantissa_v, ISD.SETULT);
         if pc == FC_NEG_SUBNORMAL partial = sd_get_node(dag, ISD.AND, result_vt, partial, sign_v);
@@ -774,14 +799,22 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
     if pc {
         if pc == FC_POS_INF partial = sd_get_setcc(dag, result_vt, op_as_int, inf_v, ISD.SETEQ);
         else if pc == FC_INF partial = sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETEQ);
-        else partial = sd_get_setcc(dag, result_vt, op_as_int, sd_get_constant(dag, inf_bits | sign_bit, int_vt), ISD.SETEQ);
+        else partial = sd_get_setcc(dag, result_vt, op_as_int, cst(dag, w_or(inf, sign_bit), int_vt), ISD.SETEQ);
         append(dag, *res, partial, result_vt);
     }
     pc = test & FC_NAN;
     if pc {
-        inf_qnan_v := sd_get_constant(dag, inf_bits | qnan_bit, int_vt);
-        if pc == FC_NAN partial = sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETGT);
-        else if pc == FC_QNAN partial = sd_get_setcc(dag, result_vt, abs_v, inf_qnan_v, ISD.SETGE);
+        inf_qnan_v := cst(dag, w_or(inf, qnan_bit), int_vt);
+        if pc == FC_NAN {
+            partial = sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETGT);
+            if is_f80 {
+                // unsupported encodings count as NaNs (glibc): (exp(V) == 0) == int_bit
+                exp_bits := sd_get_node(dag, ISD.AND, int_vt, abs_v, exp_mask_v);
+                exp_is_zero := sd_get_setcc(dag, result_vt, exp_bits, zero_v, ISD.SETEQ);
+                is_pseudo := sd_get_setcc(dag, result_vt, get_int_bit_is_set(dag, *int_bit_is_set, op_as_int, int_vt, zero_v, result_vt), exp_is_zero, ISD.SETEQ);
+                partial = sd_get_node(dag, ISD.OR, result_vt, partial, is_pseudo);
+            }
+        } else if pc == FC_QNAN partial = sd_get_setcc(dag, result_vt, abs_v, inf_qnan_v, ISD.SETGE);
         else {
             is_nan := sd_get_setcc(dag, result_vt, abs_v, inf_v, ISD.SETGT);
             is_not_qnan := sd_get_setcc(dag, result_vt, abs_v, inf_qnan_v, ISD.SETLT);
@@ -791,15 +824,16 @@ xl_expand_is_fpclass :: (dag: *Sel_Dag, result_vt: MVT, op: SDValue, orig_test: 
     }
     pc = test & FC_NORMAL;
     if pc {
-        exp_lsb := exp_mask & ~(exp_mask << 1);
-        exp_minus1 := sd_get_node(dag, ISD.SUB, int_vt, abs_v, sd_get_constant(dag, exp_lsb, int_vt));
-        exp_limit := exp_mask - exp_lsb;
-        partial = sd_get_setcc(dag, result_vt, exp_minus1, sd_get_constant(dag, exp_limit, int_vt), ISD.SETULT);
+        exp_lsb := w_andn(exp_mask, w_shl1(exp_mask));
+        exp_minus1 := sd_get_node(dag, ISD.SUB, int_vt, abs_v, cst(dag, exp_lsb, int_vt));
+        exp_limit := w_sub(exp_mask, exp_lsb);
+        partial = sd_get_setcc(dag, result_vt, exp_minus1, cst(dag, exp_limit, int_vt), ISD.SETULT);
         if pc == FC_NEG_NORMAL partial = sd_get_node(dag, ISD.AND, result_vt, partial, sign_v);
         else if pc == FC_POS_NORMAL {
             pos_sign := sd_get_node(dag, ISD.XOR, result_vt, sign_v, inversion_v);
             partial = sd_get_node(dag, ISD.AND, result_vt, partial, pos_sign);
         }
+        if is_f80 partial = sd_get_node(dag, ISD.AND, result_vt, partial, get_int_bit_is_set(dag, *int_bit_is_set, op_as_int, int_vt, zero_v, result_vt));
         append(dag, *res, partial, result_vt);
     }
     if sd_is_null(res) return sd_get_constant(dag, ifx is_inverted then cast(u64) 1 else 0, result_vt);
