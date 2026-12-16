@@ -10,6 +10,8 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if opc == {
         case ISD.MUL; return xl_x86_combine_mul(c, n);
         case ISD.UINT_TO_FP; return xl_x86_combine_uint_to_fp(c, n);
+        case ISD.ADD; return xl_x86_combine_add(c, n);
+        case ISD.SUB; return xl_x86_combine_sub(c, n);
     }
     return SD_NULL;
 }
@@ -361,4 +363,149 @@ xl_visit_sub :: (c: *Xl_Combiner, n: u32) -> SDValue {
     }
     // (the constant hoists need reassociationCanBreakAddressingModePattern: not ported)
     return SD_NULL;
+}
+
+// combineAddOrSubToADCOrSBB(IsSub, DL, VT, X, Y): X +/- Y where Y is a (zext) X86ISD::SETCC becomes ADC/SBB (or a
+// SETCC_CARRY). (The AND-to-BT form of Y, LowerAndToBT, is not ported.)
+xl_x86_add_sub_to_adc_sbb_impl :: (c: *Xl_Combiner, is_sub: bool, vt: MVT, x: SDValue, y_in: SDValue, zero_second_op_only := false) -> SDValue {
+    dag := c.dag;
+    if !xl_is_type_legal(c.st, vt) return SD_NULL;
+    y := y_in;
+    // Look through a one-use zext.
+    if sd_vopc(dag, y) == ISD.ZERO_EXTEND && sd_value_has_one_use(dag, y) y = sd_op(dag, y.node, 0);
+    if sd_vopc(dag, y) != X86ISD.SETCC || !sd_value_has_one_use(dag, y) return SD_NULL;
+    cc := cast(s64) dag.n_aux[sd_op(dag, y.node, 0).node];
+    eflags := sd_op(dag, y.node, 1);
+    vts := sd_get_vt_list(dag, vt, .i32);
+    adc_sbb :: (dag: *Sel_Dag, opc: u32, vts: u32, a: SDValue, b: SDValue, f: SDValue) -> SDValue {
+        return sd_get_node_vts(dag, opc, vts, .[a, b, f]);
+    }
+    carry :: (dag: *Sel_Dag, vt: MVT, f: SDValue) -> SDValue {
+        return sd_get_node(dag, X86ISD.SETCC_CARRY, vt, xl_cc_const(dag, X86.COND_B), f);
+    }
+    swap_sub :: (dag: *Sel_Dag, e: SDValue) -> SDValue {
+        ns := sd_get_node_vts(dag, X86ISD.SUB, dag.n_vts[e.node], .[sd_op(dag, e.node, 1), sd_op(dag, e.node, 0)]);
+        return .{ns.node, e.res};
+    }
+    is_x86_sub_nonconst_rhs :: (dag: *Sel_Dag, e: SDValue) -> bool {
+        return sd_vopc(dag, e) == X86ISD.SUB && mvt_is_integer(sd_vt(dag, e)) && sd_vopc(dag, sd_op(dag, e.node, 1)) != ISD.Constant;
+    }
+    const_x := sd_vopc(dag, x) == ISD.Constant;
+    x_all_ones := const_x && (dag.n_aux[x.node] & kb_mask(cast(u32) mvt_size_in_bits(vt))) == kb_mask(cast(u32) mvt_size_in_bits(vt));
+    x_zero := const_x && xl_is_null_constant(dag, x);
+    if const_x && !zero_second_op_only {
+        // -1 + SETAE --> CF ? -1 : 0 --> SBB %eax, %eax;  0 - SETB --> the same
+        if (!is_sub && cc == X86.COND_AE && x_all_ones) || (is_sub && cc == X86.COND_B && x_zero) return carry(dag, vt, eflags);
+        if (!is_sub && cc == X86.COND_BE && x_all_ones) || (is_sub && cc == X86.COND_A && x_zero) {
+            if is_x86_sub_nonconst_rhs(dag, eflags) && sd_has_one_use(dag, eflags.node)
+                return carry(dag, vt, swap_sub(dag, eflags));
+        }
+    }
+    if cc == X86.COND_B {
+        // X + SETB Z --> adc X, 0;  X - SETB Z --> sbb X, 0
+        return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.SBB else X86ISD.ADC, vts, x, sd_get_constant(dag, 0, vt), eflags);
+    }
+    if zero_second_op_only return SD_NULL;
+    if cc == X86.COND_A {
+        // If EFLAGS is from a CMP that compares the same operands as the earlier SUB producing X, use the carry flag.
+        if sd_vopc(dag, eflags) == X86ISD.CMP && mvt_is_integer(sd_vt(dag, eflags)) && x == sd_op(dag, eflags.node, 0)
+            return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.SBB else X86ISD.ADC, vts, x, sd_get_constant(dag, 0, vt), eflags);
+        if is_x86_sub_nonconst_rhs(dag, eflags) {
+            if sd_has_one_use(dag, eflags.node)
+                return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.SBB else X86ISD.ADC, vts, x, sd_get_constant(dag, 0, vt), swap_sub(dag, eflags));
+            if is_sub && x == SDValue.{eflags.node, 0}
+                return adc_sbb(dag, X86ISD.SBB, vts, sd_op(dag, eflags.node, 0), sd_op(dag, eflags.node, 1), swap_sub(dag, eflags));
+        }
+    }
+    if cc == X86.COND_AE {
+        // X + SETAE --> sbb X, -1;  X - SETAE --> adc X, -1
+        return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.ADC else X86ISD.SBB, vts, x, sd_get_all_ones_constant(dag, vt), eflags);
+    }
+    if cc == X86.COND_BE {
+        if is_x86_sub_nonconst_rhs(dag, eflags) && sd_has_one_use(dag, eflags.node)
+            return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.ADC else X86ISD.SBB, vts, x, sd_get_all_ones_constant(dag, vt), swap_sub(dag, eflags));
+    }
+    if cc != X86.COND_E && cc != X86.COND_NE return SD_NULL;
+    if sd_vopc(dag, eflags) != X86ISD.CMP || !sd_has_one_use(dag, eflags.node) || !xl_is_null_constant(dag, sd_op(dag, eflags.node, 1)) ||
+       !mvt_is_integer(sd_vt(dag, sd_op(dag, eflags.node, 0))) return SD_NULL;
+    z := sd_op(dag, eflags.node, 0);
+    zvt := sd_vt(dag, z);
+    sub_vts := sd_get_vt_list(dag, zvt, .i32);
+    if const_x {
+        // 0 - (Z != 0) / -1 + (Z == 0) --> sbb %eax, %eax, (neg Z)
+        if (is_sub && cc == X86.COND_NE && x_zero) || (!is_sub && cc == X86.COND_E && x_all_ones) {
+            ng := sd_get_node_vts(dag, X86ISD.SUB, sub_vts, .[sd_get_constant(dag, 0, zvt), z]);
+            return carry(dag, vt, .{ng.node, 1});
+        }
+        // 0 - (Z == 0) / -1 + (Z != 0) --> sbb %eax, %eax, (cmp Z, 1)
+        if (is_sub && cc == X86.COND_E && x_zero) || (!is_sub && cc == X86.COND_NE && x_all_ones) {
+            c1 := sd_get_node_vts(dag, X86ISD.SUB, sub_vts, .[z, sd_get_constant(dag, 1, zvt)]);
+            return carry(dag, vt, .{c1.node, 1});
+        }
+    }
+    // (cmp Z, 1) sets the carry flag if Z is 0.
+    cmp1 := sd_get_node_vts(dag, X86ISD.SUB, sub_vts, .[z, sd_get_constant(dag, 1, zvt)]);
+    if cc == X86.COND_NE
+        return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.ADC else X86ISD.SBB, vts, x, sd_get_all_ones_constant(dag, vt), .{cmp1.node, 1});
+    return adc_sbb(dag, ifx is_sub then cast(u32) X86ISD.SBB else X86ISD.ADC, vts, x, sd_get_constant(dag, 0, vt), .{cmp1.node, 1});
+}
+
+// combineAddOrSubToADCOrSBB(N): both operand orders (the commuted subtract is negated)
+xl_x86_add_sub_to_adc_sbb :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    is_sub := sd_opc(dag, n) == ISD.SUB;
+    x := sd_op(dag, n, 0); y := sd_op(dag, n, 1);
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) return SD_NULL;
+    r := xl_x86_add_sub_to_adc_sbb_impl(c, is_sub, vt, x, y);
+    if !sd_is_null(r) return .{r.node, 0};
+    r = xl_x86_add_sub_to_adc_sbb_impl(c, is_sub, vt, y, x);
+    if !sd_is_null(r) {
+        v := SDValue.{r.node, 0};
+        if is_sub v = sd_get_node(dag, ISD.SUB, vt, sd_get_constant(dag, 0, vt), v);
+        return v;
+    }
+    return SD_NULL;
+}
+
+// combineAdd (scalar part): hidden-LEA canonicalization, ADD(ADC(Y,0,W),X) -> ADC(X,Y,W), then ADC/SBB formation
+xl_x86_combine_add :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) return SD_NULL;
+    op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1);
+    // (pushAddIntoCmovOfConsts: not ported)
+    // Canonicalize hidden LEA pattern: (add (sub (shl x, c), y), z) -> (sub (add (shl x, c), z), y) iff c < 4
+    if vt == .i32 || vt == .i64 {
+        for k: 0..1 {
+            s := ifx k == 0 then op0 else op1;
+            z := ifx k == 0 then op1 else op0;
+            if sd_vopc(dag, s) != ISD.SUB || !sd_value_has_one_use(dag, s) continue;
+            sh := sd_op(dag, s.node, 0);
+            if sd_vopc(dag, sh) != ISD.SHL || !sd_value_has_one_use(dag, sh) continue;
+            amt := sd_op(dag, sh.node, 1);
+            if !sd_is_constant(dag, amt) || dag.n_aux[amt.node] >= 4 continue;
+            yv := sd_op(dag, s.node, 1);
+            if sd_vopc(dag, yv) == ISD.Constant continue;   // m_AllOf(m_Value(Y), m_Unless(m_ConstInt()))
+            return sd_get_node(dag, ISD.SUB, vt, sd_get_node(dag, ISD.ADD, vt, sh, z), yv);
+        }
+    }
+    // Fold ADD(ADC(Y,0,W),X) -> ADC(X,Y,W)
+    if sd_vopc(dag, op0) == X86ISD.ADC && sd_has_one_use(dag, op0.node) && xl_is_null_constant(dag, sd_op(dag, op0.node, 1)) {
+        return .{sd_get_node_vts(dag, X86ISD.ADC, dag.n_vts[op0.node], .[op1, sd_op(dag, op0.node, 0), sd_op(dag, op0.node, 2)]).node, 0};
+    }
+    return xl_x86_add_sub_to_adc_sbb(c, n);
+}
+
+// combineSub (scalar part): SUB(X,ADC(Y,0,W)) -> SBB(X,Y,W), then ADC/SBB formation
+xl_x86_combine_sub :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    if mvt_is_vector(vt) return SD_NULL;
+    op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1);
+    // (sub(C1, xor(X, C2)), combineSubABS, SUB(X,SBB(..)), combineXorSubCTLZ, combineSubSetcc: not ported)
+    if sd_vopc(dag, op1) == X86ISD.ADC && sd_has_one_use(dag, op1.node) && xl_is_null_constant(dag, sd_op(dag, op1.node, 1)) {
+        return .{sd_get_node_vts(dag, X86ISD.SBB, dag.n_vts[op1.node], .[op0, sd_op(dag, op1.node, 0), sd_op(dag, op1.node, 2)]).node, 0};
+    }
+    return xl_x86_add_sub_to_adc_sbb(c, n);
 }
