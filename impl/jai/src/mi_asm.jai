@@ -712,6 +712,16 @@ asm_emit_function :: () {
         }
         b = mbb(b).next;
     }
+    // blockaddress targets whose machine block was removed (AsmPrinter::emitFunctionBody: "Address of block that
+    // was removed by CodeGen")
+    for blk: fn_blocks(f) {
+        if !block_has_address_taken(blk) continue;
+        defined := false;
+        for mfn.blocks if !it.erased && it.number >= 0 && it.address_taken_ir_block == blk { defined = true; break; }
+        if defined continue;
+        asm_comment("Address of block that was removed by CodeGen");
+        asm_line(tprint("%:", asm_block_address_symbol(blk)));
+    }
     asm_line(tprint("%:", fn_end));
     asm_directive(".size", tprint("%, %-%", sym, fn_end, sym));
     if needs_cfi asm_directive(".cfi_endproc");
