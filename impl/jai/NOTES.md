@@ -4492,23 +4492,33 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   `mi_pass_enabled` skips them at -O0). Fall back with `llc -jai-machine-ssa=0`; skip single passes with
   `-jai-ms-disable=machine-sink,peephole-opt`. x86-flags-copy-lowering runs at every level (like llc);
   stack-coloring always runs at -O1+ (with -jai-machine-ssa=0 it only removes the LIFETIME markers isel now emits).
+  x86-avoid-sfb (PR_X86_AVOID_SFB) is jai_l5_postra's (pr_avoid_sfb.jai).
 - Checking a pass against LLVM on LLVM's own MIR: `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-before=P x.ll>
-  -jai-run-pass=P` vs `llc -O2 -run-pass=P <same MIR>` (better than -stop-after: the MIR round trip changes
+  -jai-run-pass=P` vs `llc -O2 -stop-after=P x.ll` (or `-run-pass=P` on the same MIR: the MIR round trip changes
   predecessor order, which early-tailduplication's PHI operand order depends on). The MIR driver parses memory
-  operands (IR values by printed name; constant-expression pointers and !tbaa dropped) but not vector constant-pool
-  entries or inline asm operands (56 of 260 O2 tests can't be loaded).
-- Status 2026-12-16 on the 204 loadable O2 e2e tests: identical to llc for early-tailduplication, opt-phis,
-  stack-coloring (instructions; the `stack:` section is not compared), dead-mi-elimination, early-machinelicm,
-  machine-cse, machine-sink, peephole-opt, lrshrink, x86-fixup-setcc, x86-optimize-leas,
-  x86-flags-copy-lowering (no test has EFLAGS copies yet: the isel scheduler's InsertCopiesAndMoveSuccs is
-  jai_l5_combine's next step). The only diffs left are the driver's (blockaddress flags, inline asm).
-- Not ported: x86-cmov-conversion (needs the TargetSchedModel of ra_sched_dag.jai; ms_cmov.jai is written but not
-  loaded yet), machine-combiner (needs MachineTraceMetrics), x86-cf-opt (push sequences need PEI support for
-  non-reserved call frames), x86-avoid-sfb, early-ifcvt / x86-domain-reassignment (off on x86-64 SSE2 anyway).
-  Deviations inside ported passes (never wrong code): MachineSink's RegPressureTracker check answers "not
-  exceeded" and has no AA (MachineInstr::mayAlias without IR alias analysis); cycles are MachineLoopInfo loops;
-  stack coloring leaves the IR allocas alone (LLVM also RAUWs them); peephole does not fold the
-  constant-materializing pseudos (V_SET0, FsFLD0SD) as new constant-pool loads.
+  operands (IR values by printed name; constant-expression pointers and !tbaa dropped) and constant-pool values in
+  any IR constant syntax (through the IR parser), not inline asm operands, blockaddress block flags or memory
+  operands with an offset but no IR value (`(s128) + 16`).
+- Status 2026-12-16: identical to llc on every loadable O2 e2e test and on the 1759 loadable llvm-test-suite
+  programs (machine-combiner, x86-cmov-conversion checked over the test suite; the others over tests/e2e/O2):
+  early-tailduplication, opt-phis, stack-coloring (instructions; the `stack:` section is not compared),
+  dead-mi-elimination, machine-combiner, x86-cmov-conversion, early-machinelicm, machine-cse, machine-sink,
+  peephole-opt, lrshrink, x86-fixup-setcc, x86-optimize-leas, x86-cf-opt, x86-flags-copy-lowering (no test has
+  EFLAGS copies yet: the isel scheduler's InsertCopiesAndMoveSuccs is jai_l5_combine's).
+- machine-combiner / x86-cmov-conversion use the TargetSchedModel of ra_sched_dag.jai (`tsm_init()` first).
+  ms_combiner.jai holds MachineTraceMetrics (MinInstr ensemble only) as a global `mtm` of temp arrays: `mtm_init`
+  must reset the whole struct (`mtm = .{}`), because temp is reset between functions and a stale array capacity
+  makes array_resize write into freed memory (crashed in vla_stack).
+- x86-cf-opt (PUSH sequences) exposed a PEI bug: blockEndIsUnreachable must be "all successors are EH pads and only
+  meta instructions follow", not "no return follows" (the `addq $N, %rsp` after a call was dropped before
+  noreturn calls; tests/e2e/src/calls/stack_args_noreturn.c).
+- Not ported: early-ifcvt / x86-domain-reassignment (off on x86-64 without AVX-512 anyway). Deviations inside
+  ported passes (never wrong code): MachineSink's RegPressureTracker check answers "not exceeded" and has no AA
+  (MachineInstr::mayAlias without IR alias analysis); cycles are MachineLoopInfo loops; stack coloring leaves the
+  IR allocas alone (LLVM also RAUWs them); peephole does not fold the constant-materializing pseudos (V_SET0,
+  FsFLD0SD) as new constant-pool loads.
+- Compile time: machine-sink sorted the successor list with an insertion sort (quadratic on 8000-way switches);
+  now a stable merge sort like llvm::stable_sort.
 - Runtime with regallocfast: the SSA passes change little (flops-5 2.54 s with, 2.50 s without); their value comes
   with the greedy allocator.
 - Shared helpers: ra_mi_queries.jai (MachineInstr queries, LiveRegUnits, computeRegisterLiveness), ms_tii.jai
@@ -4519,26 +4529,6 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   pr_tail_dup.jai (TailDuplicator, both modes), cgt_x86_pressure.jai (register pressure sets, gen/gen_x86_pressure.py).
 - Trap: never `git stash` in these worktrees — the stash is shared by all worktrees of /work, and `stash pop`
   takes the newest entry, which may be another agent's.
-
-
-
-  -jai-run-pass=P` vs `llc -O2 -stop-after=P` (body diff, metadata numbers stripped). The MIR driver now parses
-  memory operands (IR values by printed name; constant-expression pointers and !tbaa are dropped) but not vector
-  constant-pool entries or inline asm operands (~56 of 260 O2 tests can't be loaded). Result on the loadable ones
-  (2026-12-16): dead-mi-elimination, opt-phis, machine-cse, machine-sink identical on every file except the driver's
-  own gaps (blockaddress block flags, inline asm); early-machinelicm 196/204 (rest: ExtractHoistableLoad);
-  peephole-opt 179/204 (rest: load folding and the coalescable-copy rewriter, both not ported).
-- Not ported yet (each leaves code as it was, never wrong): peephole load folding (`optimizeLoadInstr` /
-  foldMemoryOperand) and copy rewriting (ValueTracker: optimizeCoalescableCopy/UncoalescableCopy); MachineLICM's
-  ExtractHoistableLoad (MI unfoldMemoryOperand; the fold tables are in cgt_x86_fold_tables.jai now);
-  MachineSink's RegPressureTracker check (answers "not exceeded") and AA (MachineInstr::mayAlias without IR AA);
-  cycles are MachineLoopInfo loops (irreducible cycles ignored). Passes still empty: early-tailduplication,
-  stack-coloring, x86-cmov-conversion, x86-fixup-setcc, x86-optimize-leas, x86-flags-copy-lowering.
-- Shared helpers other machine passes use: ra_mi_queries.jai (MachineInstr queries, LiveRegUnits,
-  computeRegisterLiveness), ms_tii.jai (condition codes, analyzeCompare/optimizeCompareInstr, foldImmediate,
-  modifiesRegister/readsRegister), ms_split_edge.jai (SplitCriticalEdge, canSplitCriticalEdge,
-  getJumpTableIndex; updates LiveVariables when valid), cgt_x86_pressure.jai (register pressure sets, generated by
-  gen/gen_x86_pressure.py from the tblgen .inc).
 
 ## Backend post-RA passes (L5.post-ra; /root/jai_l5_postra, 2026-12-16)
 
