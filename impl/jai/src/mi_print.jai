@@ -207,6 +207,46 @@ mi_frame_index_ref :: (fi: s64) -> string {
     return tprint("%stack.%", PCT, fi);
 }
 
+// MIPrinter::print's inline asm immediates: the extra-info word as names, flag words as kind[:class|:mem] [tiedto:$N]
+mi_print_inline_asm_imm :: (sb: *String_Builder, i: Mi, k: s64) -> bool {
+    if mi(i).opcode != X86.INLINEASM && mi(i).opcode != X86.INLINEASM_BR return false;
+    v := cast(u32) mi_op(i, k).imm;
+    if k == 1 {
+        names: [..] string; names.allocator = temp;
+        if v & IA_EXTRA_HAS_SIDE_EFFECTS array_add(*names, "sideeffect");
+        if v & IA_EXTRA_MAY_LOAD array_add(*names, "mayload");
+        if v & IA_EXTRA_MAY_STORE array_add(*names, "maystore");
+        if v & IA_EXTRA_IS_CONVERGENT array_add(*names, "isconvergent");
+        if v & IA_EXTRA_IS_ALIGN_STACK array_add(*names, "alignstack");
+        if v & IA_EXTRA_MAY_UNWIND array_add(*names, "unwind");
+        array_add(*names, ifx v & IA_EXTRA_ASM_DIALECT then "inteldialect" else "attdialect");
+        append(sb, join(..names, " ",, allocator = temp));
+        return true;
+    }
+    // findInlineAsmFlagIdx
+    g := 2;
+    while g < k {
+        if mi_op(i, g).kind != .IMMEDIATE return false;
+        g += cast(s64) ia_flag_num_operands(cast(u32) mi_op(i, g).imm) + 1;
+    }
+    if g != k return false;
+    kind := ia_flag_kind(v);
+    kinds :: string.["", "reguse", "regdef", "regdef-ec", "clobber", "imm", "mem", "func"];
+    append(sb, kinds[kind]);
+    tied, to := ia_flag_tied_to_def(v);
+    if (kind == IA_KIND_REG_DEF || kind == IA_KIND_REG_USE || kind == IA_KIND_REG_DEF_EARLY_CLOBBER) && !tied {
+        rc := (v >> 16) & 0x3FFF;
+        if rc != 0 print_to_builder(sb, ":%", x86_rc_name(rc - 1));
+    }
+    if kind == IA_KIND_MEM {
+        mc := ia_flag_mem_constraint(v);
+        names :: string.["unknown", "es", "i", "k", "m", "o", "v", "A", "Q", "R", "S", "T", "Um", "Un", "Uq", "Us", "Ut", "Uv", "Uy", "X", "Z", "ZB", "ZC", "Zy", "p", "ZQ", "ZR", "ZS", "ZT"];
+        print_to_builder(sb, ":%", ifx mc < names.count then names[mc] else "?");
+    }
+    if tied print_to_builder(sb, " tiedto:$%", to);
+    return true;
+}
+
 mi_print_operand :: (sb: *String_Builder, i: Mi, k: s64, print_def: bool, print_ties: bool) {
     op := mi_op(i, k);
     if op.target_flags {
@@ -234,7 +274,7 @@ mi_print_operand :: (sb: *String_Builder, i: Mi, k: s64, print_def: bool, print_
             if print_ties && op.tied_to != 0 && !(op.flags & MO_DEF) print_to_builder(sb, "(tied-def %)", op.tied_to - 1);
         case .IMMEDIATE;
             if mi_is_operand_subreg_idx(i, k) print_to_builder(sb, "%subreg.%", PCT, mi_target_sub_reg_index_name(cast(u16) op.imm));
-            else print_to_builder(sb, "%", op.imm);
+            else if !mi_print_inline_asm_imm(sb, i, k) print_to_builder(sb, "%", op.imm);
         case .CIMMEDIATE; append(sb, value_as_operand_typed(op.value));
         case .FP_IMMEDIATE; append(sb, value_as_operand_typed(op.value));
         case .MBB; append(sb, mi_mbb_ref(cast(Mbb) op.index));
