@@ -142,7 +142,13 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         in_op := sd_op(dag, n, 0);
         in_vt := sd_vt(dag, in_op);
         in_a := xl_tl_type_action(tl, in_vt);
-        if in_a == TA_WIDEN_VECTOR && mvt_vector_num_elements(xl_tl_nvt(tl, in_vt)) == wne {
+        // X86TargetLowering::ReplaceNodeResults: v2f64 -> v2f32 is VFPROUND to v4f32 (CVTPD2PS), v2f64 -> v2i32 is
+        // CVTTP2SI to v4i32 (CVTTPD2DQ)
+        if opc == ISD.FP_ROUND && vt == .v2f32 && in_vt == .v2f64 && in_a == TA_LEGAL {
+            res = sd_get_node(dag, X86ISD.VFPROUND, .v4f32, in_op);
+        } else if opc == ISD.FP_TO_SINT && vt == .v2i32 && in_vt == .v2f64 && in_a == TA_LEGAL {
+            res = sd_get_node(dag, X86ISD.CVTTP2SI, .v4i32, in_op);
+        } else if in_a == TA_WIDEN_VECTOR && mvt_vector_num_elements(xl_tl_nvt(tl, in_vt)) == wne {
             w := xl_get_widened(tl, in_op);
             if opc == ISD.FP_ROUND res = sd_get_node(dag, opc, wvt, w, sd_op(dag, n, 1));
             else res = sd_get_node_flags(dag, opc, wvt, .[w], dag.n_flags[n]);
@@ -321,9 +327,15 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             if ivt == .INVALID_SIMPLE_VALUE_TYPE || !xl_is_type_legal(tl.st, ivt) xl_fatal("unsupported: BITCAST of a widened vector");
             res = sd_get_extract_vector_elt(dag, rvt, xl_bitcast(dag, ivt, w), 0);
         } else xl_fatal(tprint("unsupported: BITCAST of a widened % to %", mvt_name(vt), mvt_name(rvt)));
+    } else if opc == ISD.SINT_TO_FP && sd_node_vt(dag, n, 0) == .v2f64 && sd_vt(dag, w) == .v4i32 {
+        // X86 LowerSINT_TO_FP / WidenVecOp_Convert: v2i32 -> v2f64 is CVTSI2P of the widened v4i32 (CVTDQ2PD)
+        res = sd_get_node(dag, X86ISD.CVTSI2P, .v2f64, w);
+    } else if opc == ISD.FP_EXTEND && sd_node_vt(dag, n, 0) == .v2f64 && sd_vt(dag, w) == .v4f32 {
+        // X86 LowerFP_EXTEND: v2f32 -> v2f64 is VFPEXT of the widened v4f32 (CVTPS2PD)
+        res = sd_get_node(dag, X86ISD.VFPEXT, .v2f64, w);
     } else if (opc == ISD.SIGN_EXTEND || opc == ISD.ZERO_EXTEND || opc == ISD.ANY_EXTEND) &&
               mvt_size_in_bits(sd_vt(dag, w)) == mvt_size_in_bits(sd_node_vt(dag, n, 0)) && mvt_size_in_bits(sd_vt(dag, w)) == 128 &&
-              !st_hasSSE41(tl.st) && sd_vt(dag, w) == .v4i32 {
+              !st_hasSSE41(tl.st) && (sd_vt(dag, w) == .v4i32 || (opc == ISD.SIGN_EXTEND && (sd_vt(dag, w) == .v8i16 || sd_vt(dag, w) == .v16i8))) {
         // (only v4i32 inputs: the v8i16 / v16i8 shuffles these expansions need, lowerShuffleAsZeroOrAnyExtend and
         //  friends, are not ported; those inputs are still unrolled)
         // WidenVecOp_EXTEND: *_EXTEND_VECTOR_INREG of the widened input, expanded right away the way SSE2 x86 does it
