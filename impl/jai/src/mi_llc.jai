@@ -31,6 +31,7 @@ Mi_Pass :: enum u8 {
     PHI_ELIM;               // "phi-node-elimination"
     TWO_ADDRESS;            // "twoaddressinstruction"
     REGISTER_COALESCER;     // "register-coalescer"   (+ slot-indexes, liveintervals)
+    MACHINE_SCHEDULER;      // "machine-scheduler"
     REG_ALLOC_FAST;         // "regallocfast"
     // post-RA passes of -O1+ (pr_driver.jai; L5.post-ra)
     PR_MACHINE_CP;          // "machine-cp"
@@ -76,6 +77,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .PHI_ELIM; return "phi-node-elimination";
         case .TWO_ADDRESS; return "twoaddressinstruction";
         case .REGISTER_COALESCER; return "register-coalescer";
+        case .MACHINE_SCHEDULER; return "machine-scheduler";
         case .REG_ALLOC_FAST; return "regallocfast";
         case .PROLOG_EPILOG; return "prolog-epilog";
         case .POST_RA_PSEUDO; return "postrapseudos";
@@ -109,6 +111,9 @@ mi_llc: struct {
     isel_o0: bool;              // -jai-isel-o0: SelectionDAG isel at OptLevel None even for -O1+ (the old behaviour)
     machine_ssa := -1;          // -jai-machine-ssa=<bool>: the SSA machine passes (default: on at -O1+)
     run_pass: string;           // -jai-run-pass=<pass>: with -jai-ra-mir, run only this machine pass and print MIR
+    ra_full := 0;               // -jai-regalloc-o2-full=<bool>: also the register coalescer and the machine scheduler
+                                // (off by default until the greedy allocator replaces regallocfast: with
+                                // regallocfast, coalesced/scheduled code spills more and runs slower)
     ra_disabled: string;        // -jai-ra-disable=<pass,...>: skip single passes of the -jai-regalloc-o2 group (debugging)
     regalloc_o2 := -1;          // -jai-regalloc-o2=<bool>: LiveVariables-mode PHI elimination / two-address and the
                                 // passes around them (default: on at -O1+; jai_l5_liveness)
@@ -139,6 +144,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
     if begins_with(b, "-jai-machine-ssa=") { mi_llc.machine_ssa = parse_bool(value_of(b), "jai-machine-ssa"); return true; }
     if begins_with(b, "-jai-run-pass=") { mi_llc.run_pass = value_of(b); return true; }
+    if begins_with(b, "-jai-regalloc-o2-full=") { mi_llc.ra_full = parse_bool(value_of(b), "jai-regalloc-o2-full"); return true; }
     if begins_with(b, "-jai-ra-disable=") { mi_llc.ra_disabled = value_of(b); return true; }
     if begins_with(b, "-jai-regalloc-o2=") { mi_llc.regalloc_o2 = parse_bool(value_of(b), "jai-regalloc-o2"); return true; }
     if begins_with(b, "-jai-ms-disable=") { mi_llc.ms_disabled = value_of(b); return true; }
@@ -208,7 +214,8 @@ mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
 // fall-back flags that switch a group of ported passes off.
 mi_pass_enabled :: (p: Mi_Pass) -> bool {
     if p >= .PROCESS_IMP_DEFS && p <= .LIVE_VARIABLES return mi_regalloc_o2_enabled();
-    if p == .REGISTER_COALESCER return mi_regalloc_o2_enabled() && !mi_llc_ra_disabled("register-coalescer");
+    if p == .REGISTER_COALESCER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("register-coalescer");
+    if p == .MACHINE_SCHEDULER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("machine-scheduler");
     if p >= .EARLY_TAILDUP && p <= .X86_FLAGS_COPY_LOWERING {
         if llc_opts.opt_level == 0 || mi_llc.machine_ssa == 0 || mi_llc.asm_selftest return false;
         if mi_llc.ms_disabled.count {
@@ -251,7 +258,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
             isel_opt: s32 = ifx mi_llc.isel_o0 then cast(s32) 0 else cast(s32) llc_opts.opt_level;
             isel_select_all_basic_blocks(mfn.ir_func, *ctx, isel_opt);
         // the -O0 machine passes (ra_*.jai)
-        case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; lv_clear(); ra_finalize_isel_run();
+        case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; lv_clear(); lis.valid = false; ra_finalize_isel_run();
         // SSA machine passes (ms_*.jai)
         case .EARLY_TAILDUP;
         case .OPT_PHIS; ms_opt_phis_run();
@@ -272,6 +279,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .PHI_ELIM; if lv.valid ra_phi_elimination_lv_run(); else ra_phi_elimination_run();
         case .TWO_ADDRESS; if lv.valid { ra_two_address_lv_run(); lv_clear(); } else ra_two_address_run();
         case .REGISTER_COALESCER; lis_analyze(); ra_register_coalescer_run();
+        case .MACHINE_SCHEDULER; if !lis_is_current() lis_analyze(); ra_machine_scheduler_run();
         case .REG_ALLOC_FAST; ra_regalloc_fast_run(); ra_fp_stackifier_run();   // + X86 FP Stackifier
         case .PROLOG_EPILOG; ra_pei_run();
         case .POST_RA_PSEUDO; ra_expand_post_ra_pseudos_run();

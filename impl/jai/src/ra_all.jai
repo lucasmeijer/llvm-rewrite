@@ -19,4 +19,5 @@
 #load "ra_two_address.jai";
 #load "ra_phi_elim.jai";
 #load "ra_l5_misc.jai";
+#load "ra_sched_all.jai";   // the machine scheduler
 #load "ra_l5_driver.jai";

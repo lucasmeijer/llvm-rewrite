@@ -20,6 +20,7 @@ Live_Intervals :: struct {
     dom_reachable: [..] bool;
     block_by_number: [..] Mbb;
     valid: bool;
+    fn_serial: s64;     // mfn_serial() of the function analyzed
 }
 
 lis: Live_Intervals;
@@ -504,6 +505,7 @@ lis_analyze :: () {
     lis_compute_reg_masks();
     lis_compute_live_in_reg_units();
     lis.valid = true;
+    lis.fn_serial = mfn_serial();
 }
 
 lis_create_interval :: (reg: Mreg) -> *Live_Interval {
@@ -1058,3 +1060,9 @@ lis_print :: () -> string {
 
 lis_get_reg_mask_slots :: () -> [] Slot_Index { return lis.reg_mask_slots; }
 lis_get_reg_mask_bits :: () -> [] s64 { return lis.reg_mask_bits; }
+
+// LiveIntervals computed for the current function
+lis_is_current :: () -> bool { return lis.valid && lis.fn_serial == mfn_serial(); }
+
+// a function identity for caches (the IR function and its number)
+mfn_serial :: () -> s64 { return (cast(s64) mfn.ir_func << 20) ^ cast(s64) mfn.function_number; }
