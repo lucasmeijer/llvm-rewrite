@@ -3,7 +3,6 @@
 // SelectionDAG version; getLoadRegOpcode / getStoreRegOpcode via ra_load_store_reg_opcode) and
 // llvm/lib/CodeGen/SelectionDAG/ScheduleDAGRRList.cpp (TryUnfoldSU).
 
-X86_ADDR_NUM_OPERANDS :: 5;   // X86::AddrNumOperands
 
 // MachineMemOperand::getAlign: the base alignment reduced by the offset
 isel_mmo_align :: (dag: *Sel_Dag, mmo: u32) -> u64 {
