@@ -166,6 +166,14 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         // Chain the prefetch in parallel with any pending loads, to stay out of the way of later optimizations.
         array_add(*b.pending_loads, res);
         dag.root = sdb_get_root(b);
+      case IID_PTRMASK;
+        // and(ptr, mask): the mask has the pointer's width on x86-64 (no high-ones padding)
+        ptr := sdb_get_value(b, call_arg(i, 0));
+        mask := sdb_get_value(b, call_arg(i, 1));
+        sdb_cur_loc(b);
+        vt := sd_vt(dag, ptr);
+        if mvt_is_vector(vt) || sd_vt(dag, mask) != vt fatal("unsupported: llvm.ptrmask with a vector or narrower mask");
+        sdb_set_value(b, i, sd_get_node(dag, ISD.AND, vt, ptr, mask));
       case IID_TRAP; #through;
       case IID_DEBUGTRAP;
         if call_has_fn_str_attr(i, "trap-func-name") fatal("unsupported: trap-func-name on llvm.trap");

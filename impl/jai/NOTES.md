@@ -4003,6 +4003,11 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Checked beyond the corpus with `noimplicitfloat` added to the attributes (forces i64 memops, avoids the vector
   path): tests/e2e/src/memory/memops_sizes.c, intrinsics/bits_sizes.c, structs/bitfields_unions.c,
   memory/vla_stack.c all run identically to clang.
+- Backend sweep (`impl/jai/tools/backend_testsuite_sweep.py`, ~15 min at J=5): every single-TU C program of
+  llvm-test-suite (1816; O0-g IR with debug info stripped) through our `llc -O0` and LLVM's, linked, run and
+  compared. 2026-12-15 on main 2d1ac1f4+: 1597 identical, 0 wrong-code (two diffs are ASLR addresses / argv[0] in a
+  usage line), 188 loud: varargs callee 66, inline asm 57, byval 26, extended EVTs 15, vector ops ~12,
+  llvm.eh.sjlj.* 4, ptrmask 2, singles.
 - Stack realignment (objects aligned above 16) and the RBX base pointer (realignment + VLAs) are ported in ra_pei
   (prologue AND, realigned NumBytes, RSP/RBX-relative locals, LEA/MOV epilogue, RBX reserved and saved); checked
   instruction-for-instruction with `-jai-ra-mir` on llc's isel output (tests/e2e/src/memory/stack_realign.c).
