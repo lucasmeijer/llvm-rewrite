@@ -732,7 +732,10 @@ xl_expand_insert_vector_elt :: (dag: *Sel_Dag, n: u32) -> SDValue {
 xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue, bool {
     opc := sd_opc(dag, op.node);
     if opc == {
-        case ISD.VECTOR_SHUFFLE; return xl_lower_vector_shuffle(dag, st, op), true;
+        case ISD.VECTOR_SHUFFLE;
+            r := xl_lower_vector_shuffle(dag, st, op);
+            if r == op xl_fatal("unsupported: vector shuffle lowering made no progress (a combine LLVM would have done is missing)");
+            return r, true;
         case ISD.BUILD_VECTOR; return xl_lower_build_vector(dag, st, op), true;
         case ISD.EXTRACT_VECTOR_ELT; return xl_lower_extract_vector_elt(dag, st, op), true;
         case ISD.INSERT_VECTOR_ELT; return xl_lower_insert_vector_elt(dag, st, op), true;
@@ -1000,7 +1003,32 @@ xl_lower_vector_shift :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
     undefs: [..] bool;
     splat := SD_NULL;
     if dag.n_opc[amt.node] == ISD.BUILD_VECTOR splat = sd_build_vector_splat_value(dag, amt.node, *undefs);
-    if sd_is_null(splat) || dag.n_opc[splat.node] != ISD.Constant xl_fatal("unsupported: vector shift by a non-uniform or variable amount");
+    if sd_is_null(splat) && dag.n_opc[amt.node] == ISD.VECTOR_SHUFFLE {
+        // DAG.getSplatValue through a splat shuffle: the element it repeats
+        m := sd_shuffle_mask(dag, amt.node);
+        k: s32 = -1; same := true;
+        for m { if it < 0 continue; if k < 0 k = it; else if it != k same = false; }
+        if same && k >= 0 {
+            ne := cast(s32) mvt_vector_num_elements(vt);
+            src := ifx k < ne then sd_op(dag, amt.node, 0) else sd_op(dag, amt.node, 1);
+            splat = sd_get_extract_vector_elt(dag, evt, src, cast(u64) (k % ne));
+        }
+    }
+    if !sd_is_null(splat) && dag.n_opc[splat.node] != ISD.Constant {
+        // LowerShiftByScalarVariable: X86ISD::VSHL/VSRL/VSRA with the amount in the low 64 bits of an XMM register
+        // (getTargetVShiftNode: zero-extend to i32, SCALAR_TO_VECTOR v4i32 + VZEXT_MOVL)
+        if evt == .i8 xl_fatal("unsupported: v16i8 shift by a variable amount");
+        if opc == ISD.SRA && evt == .i64 return sd_unroll_vector_op(dag, n, 0);   // (no PSRAQ before AVX-512)
+        a := sd_get_zext_or_trunc(dag, splat, .i32);
+        sv := sd_get_node(dag, X86ISD.VZEXT_MOVL, .v4i32, sd_get_node(dag, ISD.SCALAR_TO_VECTOR, .v4i32, a));
+        x86opc: u32 = ifx opc == ISD.SHL then cast(u32) X86ISD.VSHL else ifx opc == ISD.SRL then cast(u32) X86ISD.VSRL else X86ISD.VSRA;
+        return sd_get_node(dag, x86opc, vt, r, xl_bitcast(dag, vt, sv));
+    }
+    if sd_is_null(splat) {
+        // non-uniform amounts: LLVM's per-type sequences (multiply by 2^amt for v4i32 SHL, blends of splat shifts)
+        // are not ported; the element-wise unrolled shifts compute the same values
+        return sd_unroll_vector_op(dag, n, 0);
+    }
     c := dag.n_aux[splat.node];
     if vt == .v16i8 {
         if c >= 8 {
@@ -1194,4 +1222,72 @@ xl_combine_bitcast_x86 :: (c: *Xl_Combiner, n: u32) -> SDValue {
     ivt := mvt_get_integer_vt(mvt_vector_num_elements(svt));
     v = sd_get_zext_or_trunc(dag, v, ivt);
     return xl_bitcast(dag, vt, v);
+}
+
+// DAGCombiner combineShuffleOfScalars (from visitVECTOR_SHUFFLE): a shuffle of BUILD_VECTOR / SCALAR_TO_VECTOR
+// inputs becomes one BUILD_VECTOR
+xl_combine_shuffle_of_scalars :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    if c.level == .AfterLegalizeDAG return SD_NULL;
+    vt := sd_node_vt(dag, n, 0);
+    ne := cast(s32) mvt_vector_num_elements(vt);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    if !sd_has_one_use(dag, n0.node) return SD_NULL;
+    is_any_const_bv :: (dag: *Sel_Dag, v: SDValue) -> bool {
+        if dag.n_opc[v.node] != ISD.BUILD_VECTOR return false;
+        for i: 0..sd_nops(dag, v.node) - 1 {
+            o := dag.n_opc[sd_op(dag, v.node, i).node];
+            if o == ISD.Constant || o == ISD.ConstantFP return true;
+        }
+        return false;
+    }
+    if !sd_is_undef(dag, n1) {
+        if !sd_has_one_use(dag, n1.node) return SD_NULL;
+        c0 := is_any_const_bv(dag, n0); c1 := is_any_const_bv(dag, n1);
+        if c0 && !c1 && !xl_is_build_vector_all_zeros(dag, n0) return SD_NULL;
+        if !c0 && c1 && !xl_is_build_vector_all_zeros(dag, n1) return SD_NULL;
+    }
+    is_splat := false;
+    if dag.n_opc[n0.node] == ISD.BUILD_VECTOR && dag.n_opc[n1.node] == ISD.BUILD_VECTOR {
+        s0 := sd_build_vector_splat_value(dag, n0.node, null);
+        all0 := true; for i: 0..sd_nops(dag, n0.node) - 1 if !sd_is_undef(dag, sd_op(dag, n0.node, i)) all0 = false;
+        if !sd_is_null(s0) && !all0 {
+            s1 := sd_build_vector_splat_value(dag, n1.node, null);
+            is_splat = s0 == s1;
+        }
+    }
+    evt := mvt_vector_element_type(vt);
+    ops := NewArray(ne, SDValue,, allocator = temp);
+    seen: [..] SDValue; seen.allocator = temp;
+    for m, i: sd_shuffle_mask(dag, n) {
+        op := sd_get_poison(dag, evt);
+        if m >= 0 {
+            idx := ifx m < ne then m else m - ne;
+            src := ifx m < ne then n0 else n1;
+            so := dag.n_opc[src.node];
+            if so == ISD.BUILD_VECTOR op = sd_op(dag, src.node, cast(u32) idx);
+            else if so == ISD.SCALAR_TO_VECTOR {
+                o0 := sd_op(dag, src.node, 0);
+                op = ifx idx == 0 then o0 else sd_get_poison(dag, sd_vt(dag, o0));
+            } else return SD_NULL;
+        }
+        oo := dag.n_opc[op.node];
+        if !sd_is_undef(dag, op) && oo != ISD.Constant && oo != ISD.ConstantFP && !is_splat {
+            for seen if it == op return SD_NULL;
+            array_add(*seen, op);
+        }
+        ops[i] = op;
+    }
+    svt := evt;
+    if mvt_is_integer(svt) for ops if mvt_size_in_bits(sd_vt(dag, it)) > mvt_size_in_bits(svt) svt = sd_vt(dag, it);
+    if svt != evt {
+        for * ops {
+            if sd_is_undef(dag, it.*) { it.* = sd_get_undef(dag, svt); continue; }
+            ovt := sd_vt(dag, it.*);
+            // X86 isZExtFree: i32 -> i64 only
+            if ovt == .i32 && svt == .i64 it.* = sd_get_zext_or_trunc(dag, it.*, svt);
+            else it.* = sd_get_sext_or_trunc(dag, it.*, svt);
+        }
+    }
+    return sd_get_build_vector(dag, vt, ops);
 }

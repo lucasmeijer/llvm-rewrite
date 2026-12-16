@@ -518,3 +518,60 @@ sd_copy_to_parts_vector :: (dag: *Sel_Dag, val_in: SDValue, part_vt: MVT, nparts
     pn := cast(u64) mvt_vector_num_elements(part_vt);
     for i: 0..cast(u64) nparts - 1 array_add(out, sd_get_extract_subvector(dag, part_vt, val, i * pn));
 }
+
+// visitGetElementPtr for a vector GEP: scalar operands are splatted, offsets are splat constants
+sdb_visit_gep_vector :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    n := sdb_get_value(b, op(i, 0));
+    sdb_cur_loc(b);
+    vt := sd_value_type(vtype(i));   // vNi64
+    if !mvt_is_vector(sd_vt(dag, n)) n = sd_get_splat_build_vector(dag, vt, n);
+    ty := sdb_row(i).ty2;
+    const_index :: (idx: Value_Id) -> bool, s64 {
+        c := idx;
+        if type_kind(vtype(c)) == .VECTOR c = cf_splat(c);
+        if c == NONE || vkind(c) != .C_INT return false, 0;
+        return true, const_int_sext(c);
+    }
+    for k: 1..cast(s64) nops(i) - 1 {
+        idx := op(i, cast(u32) k);
+        if k > 1 && type_kind(ty) == .STRUCT {
+            ok, field := const_index(idx);
+            if !ok fatal("unsupported: non-constant struct index in a vector GEP");
+            if field {
+                off := dl_struct_offset(ty, cast(u32) field);
+                n = sd_get_node(dag, ISD.ADD, vt, n, sd_get_constant(dag, off, vt));
+            }
+            ty = ir.type_list[ir.types[ty].sub + cast(u32) field];
+            continue;
+        }
+        elt_ty := ty;
+        if k > 1 elt_ty = ir.type_list[ir.types[ty].sub];
+        if k > 1 && type_kind(ty) != .ARRAY && type_kind(ty) != .VECTOR fatal("unsupported: GEP through % in the SelectionDAG builder", type_kind(ty));
+        esize := dl_type_alloc_size(elt_ty);
+        ty = elt_ty;
+        ok, c := const_index(idx);
+        if ok {
+            if c == 0 continue;
+            n = sd_get_node(dag, ISD.ADD, vt, n, sd_get_constant(dag, cast,no_check(u64) (c * cast(s64) esize), vt));
+            continue;
+        }
+        idxn := sdb_get_value(b, idx);
+        sdb_cur_loc(b);
+        if !mvt_is_vector(sd_vt(dag, idxn)) idxn = sd_get_splat_build_vector(dag, mvt_get_vector_vt(sd_vt(dag, idxn), mvt_vector_num_elements(vt)), idxn);
+        // getSExtOrTrunc to the pointer vector type (element widths compared)
+        ib := mvt_size_in_bits(mvt_vector_element_type(sd_vt(dag, idxn)));
+        if ib < 64 idxn = sd_get_node(dag, ISD.SIGN_EXTEND, vt, idxn);
+        else if ib > 64 idxn = sd_get_node(dag, ISD.TRUNCATE, vt, idxn);
+        if esize != 1 {
+            if (esize & (esize - 1)) == 0 {
+                amt: u64 = 0; while (cast(u64) 1 << amt) < esize amt += 1;
+                idxn = sd_get_node(dag, ISD.SHL, vt, idxn, sd_get_constant(dag, amt, vt));
+            } else {
+                idxn = sd_get_node(dag, ISD.MUL, vt, idxn, sd_get_constant(dag, esize, vt));
+            }
+        }
+        n = sd_get_node(dag, ISD.ADD, vt, n, idxn);
+    }
+    sdb_set_value(b, i, n);
+}

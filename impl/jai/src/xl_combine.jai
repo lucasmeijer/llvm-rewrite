@@ -180,6 +180,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.ZERO_EXTEND; return xl_visit_ext(c, n);
         case ISD.AND;   return xl_visit_and(c, n);
         case ISD.BITCAST; return xl_combine_bitcast_x86(c, n);   // (X86 combineBitcast, xl_vector.jai)
+        case ISD.VECTOR_SHUFFLE; return xl_combine_shuffle_of_scalars(c, n);   // (xl_vector.jai)
     }
     return SD_NULL;
 }

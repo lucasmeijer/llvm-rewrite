@@ -397,6 +397,7 @@ sdb_base_plus_offset :: (b: *Sd_Builder, base: SDValue, offset: s64, flags: u32 
 
 // visitGetElementPtr (scalar indices)
 sdb_visit_gep :: (b: *Sd_Builder, i: Value_Id) {
+    if type_kind(vtype(i)) == .VECTOR { sdb_visit_gep_vector(b, i); return; }   // vector GEPs (sd_vector.jai)
     dag := *b.dag;
     n := sdb_get_value(b, op(i, 0));
     sdb_cur_loc(b);
