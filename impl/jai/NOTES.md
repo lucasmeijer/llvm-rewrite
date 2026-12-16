@@ -4610,6 +4610,13 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   shrink-wrap's save/restore points match llc on all 195 loadable files; predecessor order comes
   from the textual successor lists (block placement ties can differ from llc's in-pipeline run; llc's own
   `-run-pass` on the same MIR agrees with ours).
+- **Whole chain**: `/tmp/jai_l5_postra/chain.sh` runs llc's MIR before machine-cp (i.e. after llc's greedy) through
+  all our post-RA passes in llc's order (`-jai-run-pass=machine-cp,machinelicm,x86-codegen,...,cfi-instr-inserter`)
+  and diffs with llc's final MIR: 178/195 identical; the 17 others are MIR-driver gaps (push sequences, inline asm
+  operands, blockaddress-taken blocks so computed gotos aren't tail-duplicated, VASTART xmm live-in order).
+- ReachingDefAnalysis (pr_break_false_deps.jai) keeps per block an `incoming` list (the def from predecessors /
+  live-in, one per unit, by unit) and `local` defs (counting-sorted by unit when the block is left); this is LLVM's
+  per-unit vectors (incoming first) without 221 vectors per block. Queries binary-search both.
 - **Ported and identical**: machine-cp (both), branch-folder (OptimizeBranches, tail merging, HoistCommonCode; not
   the conditional tail calls), tailduplication (post-RA TailDuplicator: pr_tail_dup.jai; jai_l5_ssa extends it with
   the pre-RA paths for early-tailduplication), block-placement (chains, loop rotation, trellis, tail-dup placement,
