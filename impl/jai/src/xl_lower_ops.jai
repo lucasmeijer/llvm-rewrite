@@ -4,9 +4,8 @@
 // (SETCC-of-SETCC reuse + the generic path), LowerSETCC, LowerConditionalBranch (BRCOND), LowerSELECT (integer and
 // FP CMOV, i8 widened to i32), LowerGlobalAddress / LowerExternalSymbol (xl_lower.jai), GetOppositeBranchCondition.
 //
-// Simplifications (they only change the shape of the selected code, not its behaviour): EmitTest never reuses the
-// flags of an arithmetic op, EmitCmp never narrows i64 compares or turns `0 - x == y` into ADD, no BT formation,
-// no FP SELECT via FSETCC/blend (FP selects use CMOV pseudos).
+// Simplifications (they only change the shape of the selected code, not its behaviour): no BT formation, no FP
+// SELECT via FSETCC/blend (FP selects use CMOV pseudos).
 
 xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     n := op.node;
@@ -172,20 +171,156 @@ xl_translate_x86cc :: (dag: *Sel_Dag, cc_in: u32, is_fp: bool, lhs: *SDValue, rh
 
 xl_cc_const :: (dag: *Sel_Dag, cc: s64) -> SDValue { return sd_get_target_constant(dag, cc, .i8); }
 
-// EmitTest: flags for `op` compared with zero (always the CMP form here)
+// hasNonFlagsUse: Op has a use that doesn't just read flags (looking past a one-use truncate)
+xl_has_non_flags_use :: (dag: *Sel_Dag, op: SDValue) -> bool {
+    u := dag.n_first_use[op.node];
+    while u != SD_NULL_NODE {
+        defer u = dag.u_next[u];
+        user := dag.u_user[u];
+        uop := u - dag.n_ops[user];   // the operand number
+        if sd_opc(dag, user) == ISD.TRUNCATE && sd_has_one_use(dag, user) {
+            uu := dag.n_first_use[user];
+            uop = uu - dag.n_ops[dag.u_user[uu]];
+            user = dag.u_user[uu];
+        }
+        o := sd_opc(dag, user);
+        if o != ISD.BRCOND && o != ISD.SETCC && !(o == ISD.SELECT && uop == 0) return true;
+    }
+    return false;
+}
+
+// isProfitableToUseFlagOp: every user is a CopyToReg, SETCC or STORE
+xl_is_profitable_to_use_flag_op :: (dag: *Sel_Dag, op: SDValue) -> bool {
+    for sd_users(dag, op.node) {
+        o := sd_opc(dag, it);
+        if o != ISD.CopyToReg && o != ISD.SETCC && o != ISD.STORE return false;
+    }
+    return true;
+}
+
+// EmitTest: flags for `op` compared with zero; reuses the flags of the arithmetic op that computes it when CF/OF
+// are not needed
 xl_emit_test :: (dag: *Sel_Dag, op: SDValue, x86cc: s64) -> SDValue {
-    return sd_get_node(dag, X86ISD.CMP, .i32, op, sd_get_constant(dag, 0, sd_vt(dag, op)));
+    // CF and OF aren't always set the way we want. Determine which of these we need.
+    need_cf := false;
+    need_of := false;
+    if x86cc == X86.COND_A || x86cc == X86.COND_AE || x86cc == X86.COND_B || x86cc == X86.COND_BE need_cf = true;
+    else if x86cc == X86.COND_G || x86cc == X86.COND_GE || x86cc == X86.COND_L || x86cc == X86.COND_LE || x86cc == X86.COND_O || x86cc == X86.COND_NO {
+        // Check if we really need to set the Overflow flag. If NoSignedWrap is present that is not actually needed.
+        o := sd_vopc(dag, op);
+        if !((o == ISD.ADD || o == ISD.SUB || o == ISD.MUL || o == ISD.SHL) && (dag.n_flags[op.node] & SDF_NSW)) need_of = true;
+    }
+    vt := sd_vt(dag, op);
+    // See if we can use the EFLAGS value from the operand instead of doing a separate TEST. TEST always sets OF and CF
+    // to 0, so unless we prove that the arithmetic won't overflow, we can't use OF or CF.
+    if op.res != 0 || need_of || need_cf return sd_get_node(dag, X86ISD.CMP, .i32, op, sd_get_constant(dag, 0, vt));
+    opcode: u32 = 0;
+    o := sd_vopc(dag, op);
+    if o == {
+      case ISD.AND;
+        // If the primary 'and' result isn't used, don't bother using X86ISD::AND, because a TEST instruction will be
+        // better.
+        if !xl_has_non_flags_use(dag, op) {}
+        else if xl_is_profitable_to_use_flag_op(dag, op) opcode = X86ISD.AND;
+      case ISD.ADD; #through; case ISD.SUB; #through; case ISD.OR; #through; case ISD.XOR;
+        if xl_is_profitable_to_use_flag_op(dag, op) {
+            if o == {
+                case ISD.ADD; opcode = X86ISD.ADD;
+                case ISD.SUB; opcode = X86ISD.SUB;
+                case ISD.OR;  opcode = X86ISD.OR;
+                case ISD.XOR; opcode = X86ISD.XOR;
+            }
+        }
+      case X86ISD.ADD; #through; case X86ISD.SUB; #through; case X86ISD.OR; #through; case X86ISD.XOR; #through; case X86ISD.AND;
+        return .{op.node, 1};
+      case ISD.SSUBO; #through; case ISD.USUBO;
+        // USUBO/SSUBO will become a X86ISD::SUB and we can use its Z flag.
+        sub := sd_get_node_vts(dag, X86ISD.SUB, sd_get_vt_list(dag, vt, .i32), .[sd_op(dag, op.node, 0), sd_op(dag, op.node, 1)]);
+        return .{sub.node, 1};
+    }
+    if opcode == 0 return sd_get_node(dag, X86ISD.CMP, .i32, op, sd_get_constant(dag, 0, vt));
+    nw := sd_get_node_vts(dag, opcode, sd_get_vt_list(dag, vt, .i32), .[sd_op(dag, op.node, 0), sd_op(dag, op.node, 1)]);
+    sd_replace_all_uses_with(dag, .{op.node, 0}, .{nw.node, 0});
+    return .{nw.node, 1};
+}
+
+xl_is_x86cc_signed :: (cc: s64) -> bool { return cc == X86.COND_G || cc == X86.COND_GE || cc == X86.COND_L || cc == X86.COND_LE; }
+
+// X86::mayFoldLoad (scalars: a one-use normal load)
+xl_may_fold_load :: (dag: *Sel_Dag, op: SDValue) -> bool {
+    if !sd_value_has_one_use(dag, op) return false;
+    if sd_vopc(dag, op) != ISD.LOAD || op.res != 0 return false;
+    if sd_load_ext_type(dag, op.node) != ISD.NON_EXTLOAD || sd_indexed_mode(dag, op.node) != ISD.UNINDEXED return false;
+    // (an unaligned 128-bit load without AVX / SSEUnalignedMem is not foldable)
+    if mvt_size_in_bits(sd_vt(dag, op)) == 128 && sd_mmo(dag, op.node).align < 16 return false;
+    return true;
 }
 
 // EmitCmp
-xl_emit_cmp :: (dag: *Sel_Dag, op0: SDValue, op1: SDValue, x86cc: s64) -> SDValue {
+xl_emit_cmp :: (dag: *Sel_Dag, op0_in: SDValue, op1_in: SDValue, x86cc: s64) -> SDValue {
+    op0 := op0_in; op1 := op1_in;
     if xl_is_null_constant(dag, op1) return xl_emit_test(dag, op0, x86cc);
     cmp_vt := sd_vt(dag, op0);
     if cmp_vt != .i8 && cmp_vt != .i16 && cmp_vt != .i32 && cmp_vt != .i64 xl_fatal(tprint("unsupported: compare of %", mvt_name(cmp_vt)));
-    // Use SUB instead of CMP to enable CSE between SUB and CMP.
-    vts := sd_get_vt_list(dag, cmp_vt, .i32);
-    sub := sd_get_node_vts(dag, X86ISD.SUB, vts, .[op0, op1]);
-    return .{sub.node, 1};
+    st := dag.xl;
+    // Only promote the compare up to I32 if it is a 16 bit operation with an immediate (unless the target isn't
+    // slowed down by length changing prefixes, we're optimizing for size or the comparison is with a folded load).
+    min_size := mfn.ir_func != NONE && fn_has_fn_attr(mfn.ir_func, .MinSize);
+    if cmp_vt == .i16 && !(st && xs_has(st, X86F_TuningFastImm16)) && !xl_may_fold_load(dag, op0) && !xl_may_fold_load(dag, op1) && !min_size {
+        not_s8 :: (dag: *Sel_Dag, v: SDValue) -> bool {
+            if sd_vopc(dag, v) != ISD.Constant return false;
+            x := sd_const_sext(dag, v.node);
+            return x < -128 || x > 127;
+        }
+        if not_s8(dag, op0) || not_s8(dag, op1) {
+            ext_op: u32 = ifx xl_is_x86cc_signed(x86cc) then cast(u32) ISD.SIGN_EXTEND else ISD.ZERO_EXTEND;
+            if x86cc == X86.COND_E || x86cc == X86.COND_NE {
+                // For equality comparisons try to use SIGN_EXTEND if the input was truncate from something with enough
+                // sign bits (ComputeMaxSignificantBits <= 16).
+                max_sig :: (dag: *Sel_Dag, v: SDValue) -> s64 { return mvt_size_in_bits(sd_vt(dag, v)) - cast(s64) sd_compute_num_sign_bits(dag, v) + 1; }
+                if sd_vopc(dag, op0) == ISD.TRUNCATE { if max_sig(dag, sd_op(dag, op0.node, 0)) <= 16 ext_op = ISD.SIGN_EXTEND; }
+                else if sd_vopc(dag, op1) == ISD.TRUNCATE { if max_sig(dag, sd_op(dag, op1.node, 0)) <= 16 ext_op = ISD.SIGN_EXTEND; }
+            }
+            cmp_vt = .i32;
+            op0 = sd_get_node(dag, ext_op, cmp_vt, op0);
+            op1 = sd_get_node(dag, ext_op, cmp_vt, op1);
+        }
+    }
+    high32 :: 0xFFFF_FFFF_0000_0000;
+    // Try to shrink i64 compares if the input has enough zero bits.
+    if cmp_vt == .i64 && !xl_is_x86cc_signed(x86cc) && sd_value_has_one_use(dag, op0) &&
+       sd_masked_value_is_zero(dag, op1, high32) && sd_masked_value_is_zero(dag, op0, high32) {
+        cmp_vt = .i32;
+        op0 = sd_get_node(dag, ISD.TRUNCATE, cmp_vt, op0);
+        op1 = sd_get_node(dag, ISD.TRUNCATE, cmp_vt, op1);
+    }
+    // Try to shrink all i64 compares if the inputs are representable as signed i32.
+    if cmp_vt == .i64 && sd_value_has_one_use(dag, op0) && sd_compute_num_sign_bits(dag, op1) > 32 && sd_compute_num_sign_bits(dag, op0) > 32 {
+        cmp_vt = .i32;
+        op0 = sd_get_node(dag, ISD.TRUNCATE, cmp_vt, op0);
+        op1 = sd_get_node(dag, ISD.TRUNCATE, cmp_vt, op1);
+    }
+    eq := x86cc == X86.COND_E || x86cc == X86.COND_NE;
+    // 0-x == y --> x+y == 0
+    if sd_vopc(dag, op0) == ISD.SUB && xl_is_null_constant(dag, sd_op(dag, op0.node, 0)) && sd_value_has_one_use(dag, op0) && eq {
+        add := sd_get_node_vts(dag, X86ISD.ADD, sd_get_vt_list(dag, cmp_vt, .i32), .[sd_op(dag, op0.node, 1), op1]);
+        return .{add.node, 1};
+    }
+    // x == 0-y --> x+y == 0
+    if sd_vopc(dag, op1) == ISD.SUB && xl_is_null_constant(dag, sd_op(dag, op1.node, 0)) && sd_value_has_one_use(dag, op1) && eq {
+        add := sd_get_node_vts(dag, X86ISD.ADD, sd_get_vt_list(dag, cmp_vt, .i32), .[op0, sd_op(dag, op1.node, 1)]);
+        return .{add.node, 1};
+    }
+    // If we already have an XOR of the ops, use that to check for equality. Else use SUB instead of CMP to enable CSE
+    // between SUB and CMP.
+    x86_opc: u32 = X86ISD.SUB;
+    if eq {
+        vl := sd_get_vt_list(dag, cmp_vt);
+        if sd_get_node_if_exists(dag, ISD.XOR, vl, .[op0, op1]) != SD_NULL_NODE || sd_get_node_if_exists(dag, ISD.XOR, vl, .[op1, op0]) != SD_NULL_NODE
+            x86_opc = X86ISD.XOR;
+    }
+    r := sd_get_node_vts(dag, x86_opc, sd_get_vt_list(dag, cmp_vt, .i32), .[op0, op1]);
+    return .{r.node, 1};
 }
 
 // emitFlagsForSetcc: returns (EFLAGS, X86CC target constant)
