@@ -243,7 +243,7 @@ mi_pass_enabled :: (p: Mi_Pass) -> bool {
     if p >= .PROCESS_IMP_DEFS && p <= .LIVE_VARIABLES return mi_regalloc_o2_enabled();
     if p == .REGISTER_COALESCER return mi_regalloc_o2_full_enabled() && !mi_llc_ra_disabled("register-coalescer");
     // (the scheduler only on request until it is loaded: cgt_x86_pressure.jai)
-    if p == .MACHINE_SCHEDULER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("machine-scheduler");
+    if p == .MACHINE_SCHEDULER return mi_regalloc_o2_full_enabled() && !mi_llc_ra_disabled("machine-scheduler");
     // X86FlagsCopyLowering runs at every level (X86PassConfig::addPreRegAlloc adds it unconditionally)
     if p == .X86_FLAGS_COPY_LOWERING return !mi_llc.asm_selftest && !(mi_llc.ms_disabled.count && mi_llc.ms_disabled == "x86-flags-copy-lowering");
     // StackColoring removes the LIFETIME markers isel emits at -O1+ even when the SSA passes are switched off

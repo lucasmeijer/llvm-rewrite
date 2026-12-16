@@ -613,22 +613,147 @@ rc_remove_partial_redundancy :: (c: *Reg_Coalescer, cp: *Coalescer_Pair, copy_mi
     return true;
 }
 
-// reMaterializeDef: needs LiveRangeEdit::rematerializeAt, TII->isReMaterializable and
-// VirtRegAuxInfo::allUsesAvailableAt (jai_l5_greedy); until then nothing is rematerialized. IsDefCopy is computed
-// as LLVM does so the "Again" bookkeeping matches.
+// reMaterializeDef (RegisterCoalescer.cpp) over LiveRangeEdit (ra_lre.jai, jai_l5_greedy). No subranges.
 rc_rematerialize_def :: (c: *Reg_Coalescer, cp: *Coalescer_Pair, copy_mi: Mi) -> bool, is_def_copy: bool {
     src_reg := ifx cp.flipped then cp.dst_reg else cp.src_reg;
+    src_idx := ifx cp.flipped then cp.dst_idx else cp.src_idx;
+    dst_reg := ifx cp.flipped then cp.src_reg else cp.dst_reg;
+    dst_idx := ifx cp.flipped then cp.src_idx else cp.dst_idx;
     if ra_is_physical(src_reg) return false, false;
     src_int := lis_get_interval(src_reg);
     copy_idx := sl_get_instruction_index(copy_mi);
-    v := lq_value_in(lr_query(src_int, copy_idx));
-    if v == VNI_NONE return false, false;
-    if vni_is_phi_def(v) || vni_is_unused(v) return false, false;
-    def_mi := sl_get_instruction_from_index(vni_def(v));
+    val_no := lq_value_in(lr_query(src_int, copy_idx));
+    if val_no == VNI_NONE return false, false;
+    if vni_is_phi_def(val_no) || vni_is_unused(val_no) return false, false;
+    def_mi := sl_get_instruction_from_index(vni_def(val_no));
     if def_mi == MI_NONE return false, false;
-    opc := mi(def_mi).opcode;
-    if opc == X86.COPY || opc == X86.SUBREG_TO_REG return false, true;
-    return false, false;
+    dopc := mi(def_mi).opcode;
+    if dopc == X86.COPY || dopc == X86.SUBREG_TO_REG return false, true;
+    if !mcid_has(dopc, MCID.CheapAsAMove) return false, false;   // TII->isAsCheapAsAMove
+    if !tii_is_rematerializable(def_mi) return false, false;
+    saw_store := false;
+    if !mi_is_safe_to_move(def_mi, *saw_store) return false, false;
+    if mcid_num_defs(dopc) != 1 return false, false;
+    if src_idx && dst_idx return false, false;
+    dst_operand := ra_op(copy_mi, 0);
+    copy_dst_reg := ra_mo_reg(dst_operand);
+    if ra_mo_subreg(dst_operand) && !ra_mo_is_undef(dst_operand) return false, false;
+    if ra_is_physical(copy_dst_reg) && cp.partial {
+        for unit: x86_reg_regunits(dst_reg) {
+            in_copy := false;
+            for u2: x86_reg_regunits(copy_dst_reg) if u2 == unit { in_copy = true; break; }
+            if in_copy continue;
+            if lr_live_at(lis_get_reg_unit(unit), copy_idx) return false, false;
+        }
+    }
+    def_sub_idx := ra_mo_subreg(ra_op(def_mi, 0));
+    def_rc := mcid_op_reg_class(dopc, 0, 0);   // TII->getRegClass(MCID, 0): -1 = none
+    if dopc != X86.IMPLICIT_DEF {
+        if ra_is_physical(dst_reg) {
+            new_dst_reg := dst_reg;
+            new_dst_idx := x86_compose_sub_reg_indices(cp.src_idx, def_sub_idx);
+            if new_dst_idx new_dst_reg = x86_get_sub_reg(dst_reg, new_dst_idx);
+            if def_rc < 0 || !x86_rc_contains(cast(u32) def_rc, new_dst_reg) return false, false;
+        }
+    }
+    if !all_uses_available_at(def_mi, copy_idx) return false, false;
+    b := ra_mi_parent(copy_mi);
+    mii := ra_mi_next(copy_mi);
+    rm: Lre_Remat; rm.parent_vni = val_no; rm.orig_mi = def_mi;
+    new_regs: [..] Mreg; new_regs.allocator = temp;
+    edit := lre_create(src_reg, *new_regs, .COALESCER, false, false);
+    lre_begin(*edit);
+    lre_rematerialize_at(*edit, b, mii, dst_reg, *rm, false, src_idx, copy_mi);
+    new_mi := ifx mii == MI_NONE then ra_mbb_last(b) else ra_mi_prev(mii);
+    mi(new_mi).debug_loc = mi(copy_mi).debug_loc;
+    new_rc := cp.new_rc;
+    if dst_idx != 0 {
+        def_mo := ra_op(new_mi, 0);
+        if ra_mo_subreg(def_mo) == dst_idx {
+            dst_rc := mri_reg_class(dst_reg);
+            common := ifx def_rc >= 0 then x86_rc_common_sub_class(cast(u32) def_rc, dst_rc) else -1;
+            if common >= 0 {
+                new_rc = common;
+                if ra_nops(new_mi) for k: 0..ra_nops(new_mi)-1 {
+                    o := ra_op(new_mi, k);
+                    if ra_mo_is_reg(o) && ra_mo_reg(o) == dst_reg && ra_mo_subreg(o) == dst_idx ra_mo_set_subreg(o, 0);
+                }
+                dst_idx = 0;
+                ra_mo_set_undef(def_mo, false);
+            }
+        }
+    }
+    // implicit operands of the copy (beyond its descriptor) move to the new instruction
+    implicit_ops: [..] Mach_Operand; implicit_ops.allocator = temp;
+    copy_desc_ops := mcid_num_operands(mi(copy_mi).opcode);
+    k := copy_desc_ops;
+    while k < ra_nops(copy_mi) {
+        o := ra_op(copy_mi, k);
+        if ra_mo_is_reg(o) { op := mfn.operands[o]; op.tied_to = 0; array_add(*implicit_ops, op); }
+        k += 1;
+    }
+    ra_mi_erase(copy_mi);
+    table_set(*c.erased, copy_mi, true);
+    new_impl_defs: [..] struct { idx: u32; reg: Mreg; }; new_impl_defs.allocator = temp;
+    k = mcid_num_operands(mi(new_mi).opcode);
+    while k < ra_nops(new_mi) {
+        o := ra_op(new_mi, k);
+        if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_is_physical(ra_mo_reg(o)) array_add(*new_impl_defs, .{k, ra_mo_reg(o)});
+        k += 1;
+    }
+    if ra_is_virtual(dst_reg) {
+        new_idx := ra_mo_subreg(ra_op(new_mi, 0));
+        if def_rc >= 0 {
+            if new_idx new_rc = trc_get_matching_super_reg_class(cast(u32) new_rc, cast(u32) def_rc, new_idx);
+            else new_rc = x86_rc_common_sub_class(cast(u32) new_rc, cast(u32) def_rc);
+        }
+        mri_set_reg_class(dst_reg, cast(u32) new_rc);
+        rc_update_reg_defs_uses(c, dst_reg, dst_reg, dst_idx);
+        ra_mo_set_subreg(ra_op(new_mi, 0), new_idx);
+        if new_idx == 0 ra_mo_set_undef(ra_op(new_mi, 0), false);
+    } else if ra_mo_reg(ra_op(new_mi, 0)) != copy_dst_reg {
+        ra_mo_set_dead(ra_op(new_mi, 0), true);
+        has_def_matching_copy := false;
+        for d: new_impl_defs {
+            if d.reg != dst_reg continue;
+            if dst_reg != copy_dst_reg ra_mo_set_dead(ra_op(new_mi, d.idx), true);
+            else has_def_matching_copy = true;
+        }
+        if !has_def_matching_copy ra_add_reg(new_mi, copy_dst_reg, MO_DEF | MO_IMPLICIT);
+        new_mi_idx := sl_get_instruction_index(new_mi);
+        for unit: x86_reg_regunits(ra_mo_reg(ra_op(new_mi, 0))) {
+            lr := lis_get_cached_reg_unit(unit);
+            if lr lr_create_dead_def(lr, si_reg_slot(new_mi_idx));
+        }
+    }
+    // setRegisterDefReadUndef(NewMI.getOperand(0).getReg())
+    r0 := ra_mo_reg(ra_op(new_mi, 0));
+    if ra_nops(new_mi) for k2: 0..ra_nops(new_mi)-1 {
+        o := ra_op(new_mi, k2);
+        if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == r0 && ra_mo_subreg(o) ra_mo_set_undef(o, true);
+    }
+    for op: implicit_ops mi_add_operand(new_mi, op);
+    new_mi_idx := sl_get_instruction_index(new_mi);
+    for d: new_impl_defs {
+        for unit: x86_reg_regunits(d.reg) {
+            lr := lis_get_cached_reg_unit(unit);
+            if lr lr_create_dead_def(lr, si_reg_slot(new_mi_idx));
+        }
+    }
+    // debug uses of SrcReg are not moved (no DBG_VALUEs here)
+    in_tbu := false;
+    for c.to_be_updated if it == src_reg { in_tbu = true; break; }
+    if in_tbu { lre_end(*edit); return true, false; }
+    num_copy_uses := 0;
+    for o: ra_vreg_use_nodbg_operands(src_reg) if ta_mi_is_copy_like(mfn.operands[o].parent) num_copy_uses += 1;
+    if num_copy_uses < 100 {
+        rc_shrink_to_uses(c, src_int, *c.dead_defs);
+        if c.dead_defs.count rc_eliminate_dead_defs(c);
+    } else {
+        array_add(*c.to_be_updated, src_reg);
+    }
+    lre_end(*edit);
+    return true, false;
 }
 
 rc_eliminate_undef_copy :: (c: *Reg_Coalescer, copy_mi: Mi) -> Mi {
