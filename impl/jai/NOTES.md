@@ -4340,3 +4340,36 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   them with LLVM's and our llc -O2, runs both and compares the output (poison-free by construction). 250 seeds: 0
   WRONG; the remaining failures are the unported v8i16/v16i8 shuffles. Debug a failure with `llvm-reduce
   --test=<script grepping our llc's error>` and `llc -jai-dump-sdag` (prints the initial and the legalized DAG).
+
+## L5.dagcombine: DAG combines and isel quality at -O2 (/root/jai_l5_combine, 2026-12-16)
+
+- **Measuring.** `/tmp`-style script used: per test, histogram of finalize-isel MIR opcodes (COPY/PHI/IMPLICIT_DEF/JMP
+  excluded) of our `llc -O2 -stop-after=finalize-isel` vs llc's, summed over tests/{e2e,function}/O2. Start of the
+  unit: 40403 vs 37609 instructions (+7.4%). Runtime gaps of the hot programs are mostly register allocation
+  (regallocfast), not isel: mandel-2's and fp-convert's isel output is within a few instructions of llc's.
+- **BranchProbabilityInfo in the builder** (sd_fli.jai `fli.bpi`, computed fresh for each function at -O1+ like
+  llc's "Branch Probability Analysis" right before isel): addSuccessorWithProb / getEdgeProbability, CaseBlock
+  probabilities through FindMergedConditions, shouldKeepJumpConditionsTogether's likely/unlikely biases (X86:
+  LikelyBias 0, UnlikelyBias -1 -> split when the early-out is likely), switch case/default probabilities,
+  peelDominantCaseCluster (66%), jump-table / bit-test / binary-tree probabilities, invoke unwind edges. visitBr
+  omits the BR to the fallthrough block at -O1+. Result: finalize-isel successor lists *and probabilities* equal
+  llc's on 251/260 O2 files (the rest: CMOV pseudos expanded to diamonds where llc forms other code, and one
+  rounding difference in an indirectbr). mi_core: mbb_add_successor is LLVM's addSuccessor (unknown probabilities
+  are kept in the list), mbb_add_successor_without_prob, mbb_get_succ_probability (unknown = (1 - known sum) /
+  #unknown), mbb_normalize_succ_probs = BranchProbability::normalizeProbabilities, mbb_add_successor_from
+  (transferSuccessors step).
+- **Known bits** (sd_known_bits.jai): computeKnownBits / ComputeNumSignBits / MaskedValueIsZero / SignBitIsZero for
+  scalar integers <= 64 bits (KnownBits add/sub with nuw/nsw, udiv, urem, umin/umax/smin/smax, shifts by constants,
+  extends, AssertZext/Sext, extending loads, X86ISD::SETCC/CMOV/SETCC_CARRY). Vectors and wider types know nothing.
+  xl_known_zero now uses it.
+- **LiveOutRegInfo**: ComputeLiveOutVRegInfo after each block DAG's last combine (-O1+), ComputePHILiveOutRegInfo /
+  Invalidate in RPO (VisitedBBs), and getCopyFromRegs adds AssertZext/AssertSext (or a constant 0). This is what
+  lets `brcond (and (copyfromreg i8), 1)` lose the AND across blocks (TEST8rr instead of TEST8ri).
+- **Combine after LegalizeDAG** now runs (LLVM does it at every level): each node popped off the worklist is first
+  re-legalized (`xl_legalize_node` = SelectionDAG::LegalizeOp(N, UpdatedNodes); replacement nodes go back on the
+  worklist with their users). `llc -jai-no-legal-dag-combine` restores the old behaviour.
+- **Combines ported** (xl_combine_x86.jai): X86 PerformDAGCombine dispatch after visit*: combineMul (MUL_IMM/LEA,
+  shl+add/sub decomposition, combineMulSpecial; only after legalization), combineUIntToFP (nneg flag or sign bit
+  zero -> SINT_TO_FP; the builder now passes uitofp's nneg). DAGCombiner: visitADD's visitADDLikeCommutative
+  (sext i1 -> sub zext, foldAddSubMasked1, constant hoists, mul+x), visitSUB (sub x,c -> add x,-c, the
+  reassociation folds, A-(B-C), (A-B)-1, sub y, not x), visitAND's any_ext -> zero_ext.
