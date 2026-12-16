@@ -14,6 +14,12 @@ ra_l5_run_pass :: (p: string, sb: *String_Builder) -> bool {
             append(sb, lis_print_llvm());
             return true;
         case "debug"; ra_l5_debug = true;
+        case "print<live-intervals-current>";   // the incrementally maintained LiveIntervals (no recompute), with
+            // the slot indexes renumbered densely (as a fresh SlotIndexes would) so they compare with print<live-intervals>
+            sl_pack_dense_for_print();
+            print_to_builder(sb, "Live intervals for machine function: %:\n", mfn.name);
+            append(sb, lis_print_llvm());
+            return true;
         case "slot-indexes"; sl_analyze();
         case "liveintervals"; lis_analyze();
         case "livevars"; lv_analyze();
@@ -62,3 +68,16 @@ lis_format_weight :: (w: float32) -> string {
     return tprint("%1e%2%3", m, ifx e < 0 then "-" else "+", formatInt(ifx e < 0 then -e else e, minimum_digits = 2));
 }
 ra_l5_debug := false;
+
+// renumber the index list 0, 16, 32, ... skipping entries of removed instructions (debug printing only)
+sl_pack_dense_for_print :: () {
+    is_block_entry: [..] bool; is_block_entry.allocator = temp; array_resize(*is_block_entry, sli.entries.count);
+    for r: sli.mbb_ranges { if si_is_valid(r.start) is_block_entry[si_entry(r.start)] = true; if si_is_valid(r.end) is_block_entry[si_entry(r.end)] = true; }
+    e := sli.head;
+    i: u32 = 0;
+    while e != MI_NONE {
+        if sli.entries[e].mi != MI_NONE || is_block_entry[e] { sli.entries[e].index = i * SI_INSTR_DIST; i += 1; }
+        else sli.entries[e].index = (i - 1) * SI_INSTR_DIST + 1 * 4;   // a removed instruction: just after its predecessor
+        e = sli.entries[e].next;
+    }
+}

@@ -151,18 +151,27 @@ pd_add_instruction :: (idx: u32, ro: *Register_Operands) {
 // ---------------------------------------------------------------- RegPressureTracker (intervals)
 Live_Reg_Set :: struct {
     dense: [..] Vreg_Or_Unit;
+    pos: Table(Vreg_Or_Unit, s64);   // SparseSet index
 }
-lrs_contains :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool { for s.dense if it == vu return true; return false; }
+lrs_contains :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool { return table_find_pointer(*s.pos, vu) != null; }
 // insert: returns the previous "mask" (true = was live)
 lrs_insert :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool {
-    for s.dense if it == vu return true;
+    if table_find_pointer(*s.pos, vu) return true;
     array_add(*s.dense, vu);
+    table_set(*s.pos, vu, s.dense.count - 1);
     return false;
 }
 // erase (SparseSet: swap with the last)
 lrs_erase :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool {
-    for s.dense if it == vu { s.dense[it_index] = s.dense[s.dense.count - 1]; s.dense.count -= 1; return true; }
-    return false;
+    p := table_find_pointer(*s.pos, vu);
+    if !p return false;
+    i := p.*;
+    last := s.dense[s.dense.count - 1];
+    s.dense[i] = last;
+    table_set(*s.pos, last, i);
+    s.dense.count -= 1;
+    table_remove(*s.pos, vu);
+    return true;
 }
 
 Reg_Pressure_Tracker :: struct {
@@ -181,6 +190,7 @@ Reg_Pressure_Tracker :: struct {
 }
 
 rpt_init :: (t: *Reg_Pressure_Tracker, b: Mbb, pos: Mi, track_untied: bool) {
+    deinit(*t.live_regs.pos);
     t.* = .{};
     t.curr_set_pressure.allocator = temp; t.max_set_pressure.allocator = temp; t.live_thru_pressure.allocator = temp;
     t.live_in_regs.allocator = temp; t.live_out_regs.allocator = temp; t.live_regs.dense.allocator = temp;
