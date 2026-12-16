@@ -950,6 +950,12 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
   through LowerCallTo. Dynamic allocas (visitAlloca's DYNAMIC_STACKALLOC) live there too.
 - sd_aggregates.jai: extractvalue/insertvalue (ComputeLinearIndex), aggregate constants as MERGE_VALUES of their
   leaves, first-class aggregate loads/stores split per leaf (ComputeValueVTs offsets).
+- sd_inline_asm.jai: visitInlineAsm. The INLINEASM node's operands follow LLVM exactly (chain, asm string as a
+  TargetExternalSymbol, !srcloc MDNODE_SDNODE, extra-info constant, then per operand group an InlineAsm::Flag word
+  (`ia_flag*` helpers) and its registers / immediates / addresses, glue last), so isel (isel_select_inlineasm),
+  the scheduler, InstrEmitter (isel_emit_inlineasm) and the AsmPrinter (asm_emit_inline_asm in mi_asm.jai) decode
+  the same layout. The INLINEASM MachineInstr keeps its operands in insertion order (mi_add_operand doesn't move
+  explicit operands before its implicit clobbers).
 
 - Vectors (jai_l4): sd_vector.jai holds the vector parts of the DAG and the builder (VECTOR_SHUFFLE masks in
   `dag.shuffle_masks[n_aux]`, part of the CSE key; getVectorShuffle, getBuildVector and the vector getNode folds;

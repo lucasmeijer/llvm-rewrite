@@ -4011,6 +4011,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   Rerun after inline asm + everyone's calls/vector work landed: 1763 identical, 0 wrong-code (nestedloop only hits
   the 20 s timeout: our -O0 code is ~1.7x slower than llc -O0's there), 17 loud: llvm.eh.sjlj.* 4, x87 '{st}' asm
   constraint, a few vector/wide-integer singles.
+- Inline asm (2026-12-16): constraints r/q/l, explicit GPRs ({si}, resized to the type), tied "0", i/n (constants and
+  non-PIC global addresses), m/o/V and the memory pick of "imr"/"g" (non-constant inputs go through a stack slot),
+  indirect outputs, early clobbers, {flags}/{dirflag}/{fpsr}/{memory} clobbers; printing handles $N, ${N},
+  ${N:b|w|k|q|c|n}, $$. 101 of 104 inline-asm test-suite programs (O0 + O2) now run identically. Not ported (fail
+  loudly): x87/SSE register classes ({st}, x, f, t, u, y), a/b/c/d/S/D/A letters, immediate-range letters
+  (I/J/K/L/M/N/e/Z), 'X', 'p', multiple alternatives, asm goto (INLINEASM_BR), invoke of inline asm, constant memory
+  operands (constant pool), symbolic memory displacements in the printer, intel dialect, and an asm that touches RBX
+  in a function with a base pointer (X86ArgumentStackSlotRebase). The MIR printer prints the flag words as plain
+  immediates (LLVM prints "regdef:GR32_NOREX2 ..."); the text is otherwise llc's.
 - Stack realignment (objects aligned above 16) and the RBX base pointer (realignment + VLAs) are ported in ra_pei
   (prologue AND, realigned NumBytes, RSP/RBX-relative locals, LEA/MOV epilogue, RBX reserved and saved); checked
   instruction-for-instruction with `-jai-ra-mir` on llc's isel output (tests/e2e/src/memory/stack_realign.c).
