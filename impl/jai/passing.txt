@@ -242,6 +242,7 @@ tests/e2e/O0-g/memory/matrix.ll::roundtrip
 tests/e2e/O0-g/memory/matrix.ll::run
 tests/e2e/O0-g/memory/memops_sizes.ll::isel-ir
 tests/e2e/O0-g/memory/memops_sizes.ll::roundtrip
+tests/e2e/O0-g/memory/memops_sizes.ll::run
 tests/e2e/O0-g/memory/pointers.ll::isel-ir
 tests/e2e/O0-g/memory/pointers.ll::roundtrip
 tests/e2e/O0-g/memory/pointers.ll::run
@@ -953,6 +954,7 @@ tests/e2e/O0/memory/matrix.ll::roundtrip
 tests/e2e/O0/memory/matrix.ll::run
 tests/e2e/O0/memory/memops_sizes.ll::isel-ir
 tests/e2e/O0/memory/memops_sizes.ll::roundtrip
+tests/e2e/O0/memory/memops_sizes.ll::run
 tests/e2e/O0/memory/pointers.ll::isel-ir
 tests/e2e/O0/memory/pointers.ll::roundtrip
 tests/e2e/O0/memory/pointers.ll::run
@@ -1664,6 +1666,7 @@ tests/e2e/O2/memory/matrix.ll::roundtrip
 tests/e2e/O2/memory/matrix.ll::run
 tests/e2e/O2/memory/memops_sizes.ll::isel-ir
 tests/e2e/O2/memory/memops_sizes.ll::roundtrip
+tests/e2e/O2/memory/memops_sizes.ll::run
 tests/e2e/O2/memory/pointers.ll::isel-ir
 tests/e2e/O2/memory/pointers.ll::roundtrip
 tests/e2e/O2/memory/pointers.ll::run
@@ -1818,6 +1821,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/pi.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/pi.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::run
@@ -2408,6 +2412,7 @@ tests/e2e/pipeline-g/memory/matrix.ll::run
 tests/e2e/pipeline-g/memory/memops_sizes.ll::isel-ir
 tests/e2e/pipeline-g/memory/memops_sizes.ll::opt
 tests/e2e/pipeline-g/memory/memops_sizes.ll::roundtrip
+tests/e2e/pipeline-g/memory/memops_sizes.ll::run
 tests/e2e/pipeline-g/memory/pointers.ll::isel-ir
 tests/e2e/pipeline-g/memory/pointers.ll::opt
 tests/e2e/pipeline-g/memory/pointers.ll::roundtrip
@@ -2617,6 +2622,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/pi.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::roundtrip
@@ -3349,6 +3355,7 @@ tests/e2e/pipeline/memory/matrix.ll::run
 tests/e2e/pipeline/memory/memops_sizes.ll::isel-ir
 tests/e2e/pipeline/memory/memops_sizes.ll::opt
 tests/e2e/pipeline/memory/memops_sizes.ll::roundtrip
+tests/e2e/pipeline/memory/memops_sizes.ll::run
 tests/e2e/pipeline/memory/pointers.ll::isel-ir
 tests/e2e/pipeline/memory/pointers.ll::opt
 tests/e2e/pipeline/memory/pointers.ll::roundtrip
@@ -3558,6 +3565,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/pi.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::roundtrip
