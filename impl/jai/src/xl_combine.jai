@@ -203,6 +203,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.SIGN_EXTEND; #through;
         case ISD.ZERO_EXTEND; return xl_visit_ext(c, n);
         case ISD.AND;   return xl_visit_and(c, n);
+        case ISD.TRUNCATE; return xl_visit_truncate(c, n);
         case ISD.BITCAST; return xl_combine_bitcast_x86(c, n);   // (X86 combineBitcast, xl_vector.jai)
         case ISD.VECTOR_SHUFFLE; return xl_combine_shuffle_of_scalars(c, n);   // (xl_vector.jai)
     }
@@ -407,4 +408,59 @@ xl_is_mul_add_with_const_profitable :: (dag: *Sel_Dag, mul_node: u32, add_node: 
             return true;
     }
     return false;
+}
+
+// DAGCombiner::visitTRUNCATE, a subset. getNode already folds trunc(undef), trunc(trunc), trunc(constant) and
+// trunc(ext); ported here: trunc (select c, a, b) -> select c, (trunc a), (trunc b) and the narrowing of a binary
+// operation with a constant operand. Not ported (so these cases stay as they are): foldToSaturated,
+// sext_in_reg narrowing, extract-and-trunc, trunc(shl), foldSubToUSubSat/ABD, the vector folds, reduceLoadWidth,
+// trunc(bitcast vector), SimplifyDemandedBits, matchVSelectOpSizesWithSetCC, the ADDE/UADDO_CARRY/USUBSAT folds.
+xl_visit_truncate :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    n0 := sd_op(dag, n, 0);
+    vt := sd_node_vt(dag, n, 0);
+    src_vt := sd_vt(dag, n0);
+    if mvt_is_extended(vt) || mvt_is_extended(src_vt) return SD_NULL;
+    o0 := sd_vopc(dag, n0);
+    // If this is anyext(trunc), don't fold it, allow ourselves to be folded.
+    if sd_has_one_use(dag, n) {
+        for u: sd_users(dag, n) if u != SD_NULL_NODE && sd_opc(dag, u) == ISD.ANY_EXTEND return SD_NULL;
+    }
+    // trunc (select c, a, b) -> select c, (trunc a), (trunc b)
+    // (TLI.isTruncateFree: X86 says yes for scalar integers getting narrower; only before LegalOperations here, the
+    // isNarrowingProfitable path after it is not ported)
+    if o0 == ISD.SELECT && sd_has_one_use(dag, n0.node) && !c.legal_operations &&
+       !mvt_is_vector(vt) && !mvt_is_vector(src_vt) && mvt_is_integer(vt) && mvt_size_in_bits(src_vt) > mvt_size_in_bits(vt) {
+        t0 := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 1));
+        t1 := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 2));
+        return sd_get_node(dag, ISD.SELECT, vt, sd_op(dag, n0.node, 0), t0, t1);
+    }
+    // Narrow a suitable binary operation with a non-opaque constant operand by moving it ahead of the truncate.
+    // This is limited to pre-legalization because targets may prefer a wider type during later combines and
+    // invert this transform.
+    if o0 == ISD.ADD || o0 == ISD.SUB || o0 == ISD.MUL || o0 == ISD.AND || o0 == ISD.OR || o0 == ISD.XOR {
+        a := sd_op(dag, n0.node, 0); b := sd_op(dag, n0.node, 1);
+        if !c.legal_operations && sd_has_one_use(dag, n0.node) &&
+           (a == b || xl_is_constant_or_constant_vector(dag, a) || xl_is_constant_or_constant_vector(dag, b)) {
+            if (!mvt_is_vector(vt) && mvt_is_integer(vt)) || xl_is_operation_legal(c.st, o0, vt) {
+                nl := sd_get_node(dag, ISD.TRUNCATE, vt, a);
+                nr := sd_get_node(dag, ISD.TRUNCATE, vt, b);
+                return sd_get_node(dag, o0, vt, nl, nr);
+            }
+        }
+    }
+    return SD_NULL;
+}
+
+// isConstantOrConstantVector (NoOpaques = true)
+xl_is_constant_or_constant_vector :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    if sd_vopc(dag, v) == ISD.Constant return !sd_is_opaque(dag, v.node);
+    if sd_vopc(dag, v) != ISD.BUILD_VECTOR return false;
+    for i: 0..cast(s64) sd_nops(dag, v.node) - 1 {
+        e := sd_op(dag, v.node, cast(u32) i);
+        o := sd_vopc(dag, e);
+        if o == ISD.UNDEF continue;
+        if o != ISD.Constant || sd_is_opaque(dag, e.node) return false;
+    }
+    return true;
 }
