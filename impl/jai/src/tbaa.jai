@@ -197,7 +197,20 @@ tbaa_match_access_tags :: (a: Md_Id, b: Md_Id, want_generic := false) -> (bool, 
     if ok return may, g;
     return false, ifx want_generic then tbaa_create_access_tag(common) else NONE;
 }
-tbaa_aliases :: (a: Md_Id, b: Md_Id) -> bool { r, _ := tbaa_match_access_tags(a, b); return r; }
+// Cached per (a, b): TBAA tags and type nodes are uniqued, immutable metadata whose ids are never reused (one
+// module per process), so matchAccessTags without a generic tag is a pure function of the two ids (this was ~1%
+// of opt -O2: BasicAA / MemDep ask the same pairs again and again).
+tbaa_aliases :: (a: Md_Id, b: Md_Id) -> bool {
+    if a == b || a == NONE || b == NONE return true;
+    key := ((cast(u64) a) << 32) | cast(u64) b;
+    found, cached := table_find(*tbaa_alias_cache, key);
+    if found return cached;
+    r, _ := tbaa_match_access_tags(a, b);
+    if !tbaa_alias_cache.allocator.proc tbaa_alias_cache.allocator = context.default_allocator;
+    table_set(*tbaa_alias_cache, key, r);
+    return r;
+}
+tbaa_alias_cache: Table(u64, bool);
 // MDNode::getMostGenericTBAA
 tbaa_most_generic :: (a: Md_Id, b: Md_Id) -> Md_Id { _, g := tbaa_match_access_tags(a, b, true); return g; }
 

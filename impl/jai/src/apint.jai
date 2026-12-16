@@ -129,9 +129,26 @@ ap_set_bits :: (a: *APInt, lo: u32, hi: u32) {
         a.v |= m;
         return;
     }
-    i := lo; while i < hi { ap_set_bit(a, i); i += 1; }
+    // word at a time (was bit at a time: ~800 instructions per wide KnownBits mask)
+    i := lo;
+    while i < hi {
+        b := i % 64;
+        n := min(hi - i, 64 - b);
+        a.w[i / 64] |= ap_mask64(n) << cast(u64) b;
+        i += n;
+    }
 }
-ap_clear_bits_range :: (a: *APInt, lo: u32, hi: u32) { i := lo; while i < hi { ap_clear_bit(a, i); i += 1; } }
+ap_clear_bits_range :: (a: *APInt, lo: u32, hi: u32) {
+    if lo >= hi return;
+    if a.bits <= 64 { a.v &= ~(ap_mask64(hi - lo) << cast(u64) lo); return; }
+    i := lo;
+    while i < hi {
+        b := i % 64;
+        n := min(hi - i, 64 - b);
+        a.w[i / 64] &= ~(ap_mask64(n) << cast(u64) b);
+        i += n;
+    }
+}
 ap_set_low_bits :: (a: *APInt, n: u32) { ap_set_bits(a, 0, min(n, a.bits)); }
 ap_set_high_bits :: (a: *APInt, n: u32) { n = min(n, a.bits); ap_set_bits(a, a.bits - n, a.bits); }
 ap_set_bits_from :: (a: *APInt, lo: u32) { ap_set_bits(a, lo, a.bits); }

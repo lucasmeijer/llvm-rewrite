@@ -235,12 +235,15 @@ incoming_values_are_compatible :: (bb: Value_Id, a: Value_Id, b: Value_Id, equiv
 scfg_safe_to_merge_terminators :: (si1: Value_Id, si2: Value_Id, fail_blocks: *[..] Value_Id = null) -> bool {
     if si1 == si2 return false;
     b1 := inst_block(si1); b2 := inst_block(si2);
-    s1 := unique_successors(b1);
-    succs2: [..] Value_Id; succs2.allocator = temp;
-    block_successors(b2, *succs2);
+    // (SI1Succs is a set used only for membership: scan SI1's successors in place instead of building it;
+    // the walk over SI2's successors keeps its order. No temp arrays: this runs for every predecessor in
+    // FoldBranchToCommonDest.)
+    t2 := block_terminator(b2);
+    n2: u32 = ifx t2 == NONE then cast(u32) 0 else num_successors(t2);
     fail := false;
-    for s: succs2 {
-        if !block_set_contains(s1, s) continue;
+    for k: 0..cast(s64) n2 - 1 {
+        s := get_successor(t2, cast(u32) k);
+        if !succ_contains(b1, s) continue;
         if incoming_values_are_compatible(s, b1, b2) continue;
         fail = true;
         if fail_blocks { if !block_set_contains(fail_blocks.*, s) array_add(fail_blocks, s); }
