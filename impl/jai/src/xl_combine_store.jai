@@ -774,3 +774,44 @@ xl_visit_store :: (c: *Xl_Combiner, n: u32) -> SDValue {
     }
     return SD_NULL;
 }
+
+// DAGCombiner::visitLOAD (the ported part: dead simple unindexed loads, FindBetterChain). Not ported:
+// ForwardStoreValueToDirectLoad, InferPtrAlign, indexed loads, load slicing.
+xl_visit_load :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    chain := sd_op(dag, n, 0);
+    ptr := sd_op(dag, n, 1);
+    unindexed := sd_indexed_mode(dag, n) == ISD.UNINDEXED;
+    if xl_mmo_is_simple(dag, n) && unindexed {
+        // If load is not volatile and there are no uses of the loaded value, change uses of the chain value into
+        // uses of the chain input (i.e. delete the dead load).
+        has_value_use := false;
+        u := dag.n_first_use[n];
+        while u != SD_NULL_NODE { if dag.u_res[u] == 0 { has_value_use = true; break; } u = dag.u_next[u]; }
+        if !has_value_use {
+            mark := dag.deleted_log.count;
+            sd_replace_all_uses_with(dag, .{n, 1}, chain);
+            for k: mark..dag.deleted_log.count - 1 xl_cmb_remove(c, dag.deleted_log[k].n);
+            // AddUsersToWorklist(Chain)
+            if dag.n_opc[chain.node] != ISD.DELETED_NODE for sd_users(dag, chain.node) if it != SD_NULL_NODE xl_cmb_add(c, it);
+            if dag.n_opc[n] != ISD.DELETED_NODE && sd_use_empty(dag, n) {
+                xl_cmb_remove(c, n);
+                ops: [..] u32; ops.allocator = temp;
+                for i: 0..cast(s64) sd_nops(dag, n) - 1 array_add(*ops, sd_op(dag, n, cast(u32) i).node);
+                sd_delete_node(dag, n);
+                for ops if dag.n_opc[it] != ISD.DELETED_NODE && (sd_has_one_use(dag, it) || sd_use_empty(dag, it)) xl_cmb_add(c, it);
+            }
+            return .{n, 0};
+        }
+    }
+    if xl_cmb_opt_none() || !unindexed return SD_NULL;
+    // Walk up chain skipping non-aliasing memory nodes.
+    better := xl_find_better_chain(dag, n, chain);
+    if chain == better return SD_NULL;
+    saved := dag.cur_order; dag.cur_order = dag.n_order[n]; defer dag.cur_order = saved;
+    vt := sd_node_vt(dag, n, 0);
+    repl := sd_get_load_full(dag, ISD.UNINDEXED, sd_load_ext_type(dag, n), vt, better, ptr, xl_ls_offset(dag, n), dag.n_mem_vt[n], dag.n_mmo[n]);
+    // Create token factor to keep old chain connected.
+    token := sd_get_node(dag, ISD.TokenFactor, MVT.Other, chain, SDValue.{repl.node, 1});
+    return xl_cmb_combine_to2(c, n, .{repl.node, 0}, token);
+}
