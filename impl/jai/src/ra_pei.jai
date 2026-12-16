@@ -708,7 +708,7 @@ ra_emit_epilogue :: (pei: *Ra_Pei, b: Mbb) {
                 ra_build_cfi(b, after_pop, ra_cfi_restore(ra_dwarf_reg(X86.RBP)), MIF_FRAME_DESTROY);
                 // --MBBI; --AfterPop: the restore CFI went before AfterPop, so both now point at it
                 after_pop = ifx after_pop == MI_NONE then ra_mbb_last(b) else ra_mi_prev(after_pop);
-                pos = ra_mi_prev(pos);   // see below: MBBI is re-derived from the POP
+                pos = ifx pos == MI_NONE then ra_mbb_last(b) else ra_mi_prev(pos);   // see below: MBBI is re-derived from the POP
             }
         }
         // MBBI ends up at the POP (each BuildMI before MBBI followed by --MBBI)
