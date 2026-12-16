@@ -182,6 +182,10 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.XOR;   return xl_visit_xor(c, n);
         case ISD.ADD;   return xl_visit_add(c, n);
         case ISD.SUB;   return xl_visit_sub(c, n);
+        case ISD.FADD;  return xl_visit_fadd(c, n);
+        case ISD.FSUB;  return xl_visit_fsub(c, n);
+        case ISD.FMUL;  return xl_visit_fmul(c, n);
+        case ISD.FNEG;  return xl_visit_fneg(c, n);
         case ISD.BUILD_VECTOR; return xl_visit_build_vector(c, n);
         case ISD.SIGN_EXTEND_INREG; return xl_visit_sign_extend_inreg(c, n);
         case ISD.MUL;   return xl_visit_mul(c, n);

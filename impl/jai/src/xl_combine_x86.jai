@@ -622,3 +622,268 @@ xl_visit_build_vector :: (c: *Xl_Combiner, n: u32) -> SDValue {
     }
     return src;
 }
+
+// ---------------------------------------------------------------- FP combines
+
+// TargetLowering::NegatibleCost
+XL_NEG_CHEAPER :: 0;
+XL_NEG_NEUTRAL :: 1;
+XL_NEG_EXPENSIVE :: 2;
+
+// a scalar f32 / f64 ConstantFP: its negated IR constant (NONE when not a plain f32/f64 constant)
+xl_negated_fp_constant :: (dag: *Sel_Dag, v: SDValue) -> Value_Id {
+    if sd_vopc(dag, v) != ISD.ConstantFP return NONE;
+    vt := sd_vt(dag, v);
+    if vt != .f32 && vt != .f64 return NONE;
+    cv := sd_const_fp_value(dag, v.node);
+    if vkind(cv) != .C_FP return NONE;
+    w := const_fp_value(cv);
+    if w.count != 1 return NONE;
+    sign: u64 = ifx vt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+    return const_fp_words(vtype(cv), .[w[0] ^ sign]);
+}
+xl_fp_constant_bits :: (dag: *Sel_Dag, v: SDValue) -> (bool, u64) {
+    if sd_vopc(dag, v) != ISD.ConstantFP return false, 0;
+    vt := sd_vt(dag, v);
+    if vt != .f32 && vt != .f64 return false, 0;
+    cv := sd_const_fp_value(dag, v.node);
+    if vkind(cv) == .C_ZERO return true, 0;
+    if vkind(cv) != .C_FP return false, 0;
+    w := const_fp_value(cv);
+    if w.count != 1 return false, 0;
+    return true, w[0];
+}
+
+// TargetLowering::getNegatedExpression, split into the cost query (no nodes built) and xl_neg_build (which makes
+// the same choices). The subset: FNEG, ConstantFP (f32/f64, single use), FADD/FSUB with nsz, FMUL/FDIV,
+// FP_EXTEND, FSIN, FP_ROUND. (SPLAT_VECTOR, BUILD_VECTOR, FMA, SELECT: not ported.)
+// X86's isFNEG (FNEG, a shuffle with an undef second input or an insert into undef of an fneg, FSUB -0.0, X;
+// the XOR/FXOR sign-mask forms are not ported). build = false only answers.
+xl_x86_is_fneg :: (dag: *Sel_Dag, v: SDValue, depth: s64, build: bool) -> (bool, SDValue) {
+    if sd_vopc(dag, v) == ISD.FNEG return true, ifx build then sd_op(dag, v.node, 0) else SD_NULL;
+    if depth > SD_MAX_RECURSION_DEPTH return false, SD_NULL;
+    scalar_size := mvt_size_in_bits(mvt_scalar_type(sd_vt(dag, v)));
+    op := v;
+    while sd_vopc(dag, op) == ISD.BITCAST op = sd_op(dag, op.node, 0);
+    vt := sd_vt(dag, op);
+    if mvt_size_in_bits(mvt_scalar_type(vt)) != scalar_size return false, SD_NULL;
+    o := sd_vopc(dag, op);
+    if o == ISD.VECTOR_SHUFFLE {
+        if !xl_is_undef(dag, sd_op(dag, op.node, 1)) return false, SD_NULL;
+        ok, ng := xl_x86_is_fneg(dag, sd_op(dag, op.node, 0), depth + 1, build);
+        if !ok return false, SD_NULL;
+        if !build return true, SD_NULL;
+        if sd_vt(dag, ng) != vt return false, SD_NULL;
+        return true, sd_get_vector_shuffle(dag, vt, ng, sd_get_undef(dag, vt), sd_shuffle_mask(dag, op.node));
+    }
+    if o == ISD.INSERT_VECTOR_ELT {
+        if !xl_is_undef(dag, sd_op(dag, op.node, 0)) return false, SD_NULL;
+        ok, ng := xl_x86_is_fneg(dag, sd_op(dag, op.node, 1), depth + 1, build);
+        if !ok return false, SD_NULL;
+        if !build return true, SD_NULL;
+        return true, sd_get_node(dag, ISD.INSERT_VECTOR_ELT, vt, sd_op(dag, op.node, 0), ng, sd_op(dag, op.node, 2));
+    }
+    if o == ISD.FSUB && !mvt_is_vector(vt) {
+        // FSUB with a constant sign mask (-0.0) as the first operand
+        ok, b := xl_fp_constant_bits(dag, sd_op(dag, op.node, 0));
+        sign: u64 = ifx vt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+        if ok && b == sign return true, ifx build then sd_op(dag, op.node, 1) else SD_NULL;
+    }
+    return false, SD_NULL;
+}
+
+xl_neg_cost :: (c: *Xl_Combiner, op: SDValue, depth: s64) -> (bool, s32) {
+    dag := c.dag;
+    opc := sd_vopc(dag, op);
+    // fneg patterns are removable even if they have multiple uses.
+    { ok, _ := xl_x86_is_fneg(dag, op, depth, false); if ok return true, XL_NEG_CHEAPER; }
+    if depth > SD_MAX_RECURSION_DEPTH return false, XL_NEG_EXPENSIVE;
+    // Don't allow anything with multiple uses unless we know it is free.
+    if !sd_value_has_one_use(dag, op) return false, XL_NEG_EXPENSIVE;   // (ConstantFP with an existing negation: not modelled)
+    nsz := (dag.n_flags[op.node] & SDF_NSZ) != 0;
+    if opc == {
+      case ISD.ConstantFP;
+        if xl_negated_fp_constant(dag, op) == NONE return false, XL_NEG_EXPENSIVE;
+        if c.legal_operations {
+            // isFPImmLegal: only +0.0 (the negation of -0.0)
+            ok, b := xl_fp_constant_bits(dag, op);
+            sign: u64 = ifx sd_vt(dag, op) == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+            if !ok || b != sign return false, XL_NEG_EXPENSIVE;
+        }
+        return true, XL_NEG_NEUTRAL;
+      case ISD.FADD;
+        if !nsz return false, XL_NEG_EXPENSIVE;
+        okx, cx := xl_neg_cost(c, sd_op(dag, op.node, 0), depth + 1);
+        oky, cy := xl_neg_cost(c, sd_op(dag, op.node, 1), depth + 1);
+        if okx && cx <= cy return true, cx;
+        if oky return true, cy;
+      case ISD.FSUB;
+        if !nsz return false, XL_NEG_EXPENSIVE;
+        ok, b := xl_fp_constant_bits(dag, sd_op(dag, op.node, 0));
+        if ok && (b << 1) == 0 return true, XL_NEG_CHEAPER;
+        return true, XL_NEG_NEUTRAL;
+      case ISD.FMUL; #through; case ISD.FDIV;
+        okx, cx := xl_neg_cost(c, sd_op(dag, op.node, 0), depth + 1);
+        oky, cy := xl_neg_cost(c, sd_op(dag, op.node, 1), depth + 1);
+        if !okx cx = XL_NEG_EXPENSIVE;
+        if !oky cy = XL_NEG_EXPENSIVE;
+        if okx && cx <= cy return true, cx;
+        // Ignore X * 2.0 because that is expected to be canonicalized to X + X.
+        ok2, b2 := xl_fp_constant_bits(dag, sd_op(dag, op.node, 1));
+        if ok2 && opc == ISD.FMUL && xl_fp_bits_is(b2, sd_vt(dag, op), 2.0) return false, XL_NEG_EXPENSIVE;
+        if oky return true, cy;
+      case ISD.FP_EXTEND; #through; case ISD.FSIN; #through; case ISD.FP_ROUND;
+        ok, cost := xl_neg_cost(c, sd_op(dag, op.node, 0), depth + 1);
+        return ok, cost;
+    }
+    return false, XL_NEG_EXPENSIVE;
+}
+
+xl_fp_bits_is :: (b: u64, vt: MVT, x: float64) -> bool {
+    if vt == .f64 { y := x; return b == (cast(*u64) *y).*; }
+    f: float32 = cast(float32) x;
+    return b == cast(u64) (cast(*u32) *f).*;
+}
+
+xl_neg_build :: (c: *Xl_Combiner, op: SDValue, depth: s64) -> SDValue {
+    dag := c.dag;
+    opc := sd_vopc(dag, op);
+    vt := sd_vt(dag, op);
+    flags := dag.n_flags[op.node];
+    { ok, arg := xl_x86_is_fneg(dag, op, depth, true); if ok return xl_bitcast(dag, vt, arg); }
+    if opc == {
+      case ISD.ConstantFP;
+        return sd_get_constant_fp(dag, xl_negated_fp_constant(dag, op), vt);
+      case ISD.FADD;
+        x := sd_op(dag, op.node, 0); y := sd_op(dag, op.node, 1);
+        okx, cx := xl_neg_cost(c, x, depth + 1);
+        oky, cy := xl_neg_cost(c, y, depth + 1);
+        // fold (fneg (fadd X, Y)) -> (fsub (fneg X), Y), else (fsub (fneg Y), X)
+        if okx && cx <= cy return sd_get_node_flags(dag, ISD.FSUB, vt, .[xl_neg_build(c, x, depth + 1), y], flags);
+        return sd_get_node_flags(dag, ISD.FSUB, vt, .[xl_neg_build(c, y, depth + 1), x], flags);
+      case ISD.FSUB;
+        x := sd_op(dag, op.node, 0); y := sd_op(dag, op.node, 1);
+        ok, b := xl_fp_constant_bits(dag, x);
+        if ok && (b << 1) == 0 return y;   // fold (fneg (fsub 0, Y)) -> Y
+        return sd_get_node_flags(dag, ISD.FSUB, vt, .[y, x], flags);   // fold (fneg (fsub X, Y)) -> (fsub Y, X)
+      case ISD.FMUL; #through; case ISD.FDIV;
+        x := sd_op(dag, op.node, 0); y := sd_op(dag, op.node, 1);
+        okx, cx := xl_neg_cost(c, x, depth + 1);
+        oky, cy := xl_neg_cost(c, y, depth + 1);
+        if !okx cx = XL_NEG_EXPENSIVE;
+        if !oky cy = XL_NEG_EXPENSIVE;
+        if okx && cx <= cy return sd_get_node_flags(dag, opc, vt, .[xl_neg_build(c, x, depth + 1), y], flags);
+        return sd_get_node_flags(dag, opc, vt, .[x, xl_neg_build(c, y, depth + 1)], flags);
+      case ISD.FP_EXTEND; #through; case ISD.FSIN;
+        return sd_get_node(dag, opc, vt, xl_neg_build(c, sd_op(dag, op.node, 0), depth + 1));
+      case ISD.FP_ROUND;
+        return sd_get_node(dag, ISD.FP_ROUND, vt, xl_neg_build(c, sd_op(dag, op.node, 0), depth + 1), sd_op(dag, op.node, 1));
+    }
+    assert(false, "xl_neg_build: not negatible");
+    return SD_NULL;
+}
+
+// getNegatedExpression (any cost) / getCheaperNegatedExpression
+xl_negated :: (c: *Xl_Combiner, op: SDValue) -> SDValue {
+    ok, _ := xl_neg_cost(c, op, 0);
+    if !ok return SD_NULL;
+    return xl_neg_build(c, op, 0);
+}
+xl_cheaper_negated :: (c: *Xl_Combiner, op: SDValue) -> SDValue {
+    ok, cost := xl_neg_cost(c, op, 0);
+    if !ok || cost != XL_NEG_CHEAPER return SD_NULL;
+    return xl_neg_build(c, op, 0);
+}
+
+xl_is_fp_const :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_vopc(dag, v) == ISD.ConstantFP; }
+
+// DAGCombiner::visitFADD (scalars; the subset: constant to the RHS, N0 + -0.0, the fneg folds, fmul by -2.0)
+xl_visit_fadd :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    flags := dag.n_flags[n];
+    // canonicalize constant to RHS
+    if xl_is_fp_const(dag, n0) && !xl_is_fp_const(dag, n1) return sd_get_node_flags(dag, ISD.FADD, vt, .[n1, n0], flags);
+    // N0 + -0.0 --> N0 (also +0.0 with nsz)
+    ok, b := xl_fp_constant_bits(dag, n1);
+    sign: u64 = ifx vt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+    if ok && (b == sign || (b == 0 && (flags & SDF_NSZ))) return n0;
+    can_fsub := !c.legal_operations || xl_is_operation_legal_or_custom(c.st, ISD.FSUB, vt);
+    // fold (fadd A, (fneg B)) -> (fsub A, B)
+    if can_fsub { ng := xl_cheaper_negated(c, n1); if !sd_is_null(ng) return sd_get_node_flags(dag, ISD.FSUB, vt, .[n0, ng], flags); }
+    // fold (fadd (fneg A), B) -> (fsub B, A)
+    if can_fsub { ng := xl_cheaper_negated(c, n0); if !sd_is_null(ng) return sd_get_node_flags(dag, ISD.FSUB, vt, .[n1, ng], flags); }
+    // fadd (fmul B, -2.0), A --> fsub A, (fadd B, B)
+    is_fmul_neg_two :: (dag: *Sel_Dag, v: SDValue, vt: MVT) -> bool {
+        if sd_vopc(dag, v) != ISD.FMUL || !sd_value_has_one_use(dag, v) return false;
+        ok, b := xl_fp_constant_bits(dag, sd_op(dag, v.node, 1));
+        return ok && xl_fp_bits_is(b, vt, -2.0);
+    }
+    if is_fmul_neg_two(dag, n0, vt) {
+        bb := sd_op(dag, n0.node, 0);
+        return sd_get_node_flags(dag, ISD.FSUB, vt, .[n1, sd_get_node_flags(dag, ISD.FADD, vt, .[bb, bb], flags)], flags);
+    }
+    if is_fmul_neg_two(dag, n1, vt) {
+        bb := sd_op(dag, n1.node, 0);
+        return sd_get_node_flags(dag, ISD.FSUB, vt, .[n0, sd_get_node_flags(dag, ISD.FADD, vt, .[bb, bb], flags)], flags);
+    }
+    return SD_NULL;
+}
+
+// DAGCombiner::visitFSUB (scalars; (fsub A, 0), (fsub -0.0, X), (fsub A, (fneg B)))
+xl_visit_fsub :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    flags := dag.n_flags[n];
+    sign: u64 = ifx vt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+    // (fsub A, 0) -> A
+    ok1, b1 := xl_fp_constant_bits(dag, n1);
+    if ok1 && (b1 == 0 || (b1 == sign && (flags & SDF_NSZ))) return n0;
+    // (fsub -0.0, N1) -> -N1 (IEEE denormals)
+    ok0, b0 := xl_fp_constant_bits(dag, n0);
+    if ok0 && (b0 == sign || (b0 == 0 && (flags & SDF_NSZ))) {
+        ng := xl_negated(c, n1);
+        if !sd_is_null(ng) return ng;
+        if !c.legal_operations || xl_is_operation_legal(c.st, ISD.FNEG, vt) return sd_get_node_flags(dag, ISD.FNEG, vt, .[n1], flags);
+    }
+    // fold (fsub A, (fneg B)) -> (fadd A, B)
+    ng := xl_negated(c, n1);
+    if !sd_is_null(ng) return sd_get_node_flags(dag, ISD.FADD, vt, .[n0, ng], flags);
+    return SD_NULL;
+}
+
+// DAGCombiner::visitFMUL (scalars; constant to the RHS, X*2.0 -> X+X, X*-1.0 -> -0.0-X, -X * -Y -> X*Y)
+xl_visit_fmul :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    flags := dag.n_flags[n];
+    if xl_is_fp_const(dag, n0) && !xl_is_fp_const(dag, n1) return sd_get_node_flags(dag, ISD.FMUL, vt, .[n1, n0], flags);
+    ok, b := xl_fp_constant_bits(dag, n1);
+    if ok && xl_fp_bits_is(b, vt, 2.0) return sd_get_node_flags(dag, ISD.FADD, vt, .[n0, n0], flags);
+    if ok && xl_fp_bits_is(b, vt, -1.0) {
+        if !c.legal_operations || xl_is_operation_legal(c.st, ISD.FSUB, vt) {
+            mz := sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(vt), .[ifx vt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000]), vt);
+            return sd_get_node_flags(dag, ISD.FSUB, vt, .[mz, n0], flags);
+        }
+    }
+    // -N0 * -N1 --> N0 * N1
+    ok0, c0 := xl_neg_cost(c, n0, 0);
+    if ok0 {
+        ok1, c1 := xl_neg_cost(c, n1, 0);
+        if ok1 && (c0 == XL_NEG_CHEAPER || c1 == XL_NEG_CHEAPER)
+            return sd_get_node_flags(dag, ISD.FMUL, vt, .[xl_neg_build(c, n0, 0), xl_neg_build(c, n1, 0)], flags);
+    }
+    return SD_NULL;
+}
+
+// DAGCombiner::visitFNEG (constant folding is in getNode; then getNegatedExpression)
+xl_visit_fneg :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    ng := xl_negated(c, sd_op(dag, n, 0));
+    if !sd_is_null(ng) return ng;
+    return SD_NULL;
+}
