@@ -157,7 +157,9 @@ xl_combine_node :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag.cur_order = dag.n_order[n];   // SDLoc(N)
     defer dag.cur_order = saved;
     rv := xl_combine_visit(c, n);
-    // (TLI.PerformDAGCombine and PromoteIntBinOp/PromoteIntShiftOp/PromoteExtend/PromoteLoad: not ported)
+    // If nothing happened, try a target-specific DAG combine (xl_combine_x86.jai).
+    if sd_is_null(rv) && dag.n_opc[n] != ISD.DELETED_NODE rv = xl_x86_perform_dag_combine(c, n);
+    // (PromoteIntBinOp/PromoteIntShiftOp/PromoteExtend/PromoteLoad: not ported)
     // If N is a commutative binary node, try to eliminate it if the commuted version is already present.
     opc := sd_opc(dag, n);
     if sd_is_null(rv) && sd_is_commutative_binop(opc) && sd_nops(dag, n) == 2 {
@@ -178,6 +180,8 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
     opc := sd_opc(c.dag, n);
     if opc == {
         case ISD.XOR;   return xl_visit_xor(c, n);
+        case ISD.ADD;   return xl_visit_add(c, n);
+        case ISD.SUB;   return xl_visit_sub(c, n);
         case ISD.MUL;   return xl_visit_mul(c, n);
         case ISD.SETCC; return xl_visit_setcc(c, n);
         case ISD.SDIV;  return xl_visit_sdiv(c, n);

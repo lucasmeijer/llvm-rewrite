@@ -670,5 +670,12 @@ xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if k == 0 return n1;
     if k == m return n0;
     if (xl_known_zero(dag, n0) | k) & m == m return n0;
+    // fold (and (any_ext V), c) -> (zero_ext V) if 'and' only clears top bits.
+    if sd_vopc(dag, n0) == ISD.ANY_EXTEND {
+        v := sd_op(dag, n0.node, 0);
+        vb := mvt_size_in_bits(sd_vt(dag, v));
+        if !mvt_is_vector(sd_vt(dag, v)) && vb <= 64 && sd_masked_value_is_zero(dag, v, ~k & xl_mask(vb))
+            return sd_get_node(dag, ISD.ZERO_EXTEND, vt, v);
+    }
     return SD_NULL;
 }
