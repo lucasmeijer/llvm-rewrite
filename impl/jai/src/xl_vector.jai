@@ -923,10 +923,11 @@ xl_lower_vsetcc :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
         if ssecc >= 8 {
             // two compares: UEQ = UNORD | EQ, ONE = ORD & NEQ
             cc0: u64; cc1: u64; comb: u32;
-            if ssecc == 8 { cc0 = 3; cc1 = 0; comb = ISD.OR; } else { cc0 = 7; cc1 = 4; comb = ISD.AND; }
+            if ssecc == 8 { cc0 = 3; cc1 = 0; comb = X86ISD.FOR; } else { cc0 = 7; cc1 = 4; comb = X86ISD.FAND; }
             c0 := sd_get_node(dag, X86ISD.CMPP, cmp_vt, a, b, xl_imm8(dag, cc0));
             c1 := sd_get_node(dag, X86ISD.CMPP, cmp_vt, a, b, xl_imm8(dag, cc1));
-            cmp = sd_get_node(dag, comb, cmp_vt, c0, c1);
+            // X86ISD::FOR/FAND on the FP vector type, then lowerX86FPLogicOp's integer form
+            cmp = xl_fp_logic_as_int(dag, st, comb, cmp_vt, c0, c1);
         } else {
             cmp = sd_get_node(dag, X86ISD.CMPP, cmp_vt, a, b, xl_imm8(dag, ssecc));
         }
