@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# usage: OUT=/tmp/<task>/sweepO2 J=5 impl/jai/tools/backend_testsuite_sweep_o2.py <dir> [substring filter | @file]
+# usage: [MODE=O0] OUT=/tmp/<task>/sweepO2 J=5 impl/jai/tools/backend_testsuite_sweep_o2.py <dir> [substring filter | @file]
 #   <dir> holds copies of impl/jai/bin/opt and impl/jai/bin/llc named opt and llc (the binary dispatches on argv[0]).
 #   Needs the test-suite IR set (scripts/fuzz/testsuite.py build).
 # -O2 backend sweep over every llvm-test-suite program (single and multi TU, C and C++): each `pipeline` TU (clang -O2
@@ -12,6 +12,8 @@
 import os, subprocess, sys, concurrent.futures as cf
 ROOT = '/persistent/llvm-rewrite/test-suite-ir'
 OUT = os.environ.get('OUT', '/tmp/backend-sweep-o2')
+# MODE=O0: the O0-g TUs (debug info stripped) through llc -O0 only (no opt), ours vs LLVM's
+MODE = os.environ.get('MODE', 'O2')
 JD = sys.argv[1]
 B = '/opt/llvm-23.1.5/bin'
 progs = []
@@ -35,7 +37,7 @@ def first_err(e):
     return (msg[0] if msg else e.decode(errors='replace')[-200:]).strip()[:300]
 def one(pl):
     p, lang = pl
-    d = f'{ROOT}/pipeline/{p}'
+    d = f'{ROOT}/pipeline/{p}' if MODE == 'O2' else f'{ROOT}/O0-g/{p}'
     lls = sorted(x for x in os.listdir(d) if x.endswith('.ll') and x != 'linked.ll') if os.path.isdir(d) else []
     if not lls: return p, 'skip', ''
     w = f'{OUT}/{p.replace("/", "~")}'
@@ -45,13 +47,19 @@ def one(pl):
     for k, ll in enumerate(lls):
         src = f'{d}/{ll}'
         ro, rs, jo, js = f'{w}/{k}.ref.ll', f'{w}/{k}.ref.s', f'{w}/{k}.jai.ll', f'{w}/{k}.jai.s'
-        rc, _, e = run([f'{B}/opt', '-O2', src, '-S', '-o', ro], 300)
-        if rc != 0: return p, 'ref-opt-fail', first_err(e)
-        rc, _, e = run([f'{B}/llc', '-O2', ro, '-o', rs], 300)
+        if MODE == 'O0':
+            rc, _, e = run([f'{B}/opt', '-strip-debug', src, '-S', '-o', ro], 300)
+            if rc != 0: return p, 'prep-fail', first_err(e)
+            jo = ro
+        else:
+            rc, _, e = run([f'{B}/opt', '-O2', src, '-S', '-o', ro], 300)
+            if rc != 0: return p, 'ref-opt-fail', first_err(e)
+        rc, _, e = run([f'{B}/llc', '-' + MODE, ro, '-o', rs], 300)
         if rc != 0: return p, 'ref-llc-fail', first_err(e)
-        rc, _, e = run(['bash', '-c', f'ulimit -t 600; exec {JD}/opt -O2 {src} -S -o {jo}'], 700)
-        if rc != 0: return p, 'jai-opt-fail', f'{ll}: ' + first_err(e)
-        rc, _, e = run(['bash', '-c', f'ulimit -t 300; exec {JD}/llc -O2 {jo} -o {js}'], 400)
+        if MODE == 'O2':
+            rc, _, e = run(['bash', '-c', f'ulimit -t 600; exec {JD}/opt -O2 {src} -S -o {jo}'], 700)
+            if rc != 0: return p, 'jai-opt-fail', f'{ll}: ' + first_err(e)
+        rc, _, e = run(['bash', '-c', f'ulimit -t 300; exec {JD}/llc -{MODE} {jo} -o {js}'], 400)
         if rc != 0: return p, 'jai-llc-fail', f'{ll}: ' + first_err(e)
         refs.append(rs); jais.append(js)
     # both binaries are ./prog (programs print argv[0]), in their own directories
