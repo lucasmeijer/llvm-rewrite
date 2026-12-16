@@ -10,3 +10,4 @@
 #load "pr_tail_dup.jai";
 #load "pr_shrink_wrap.jai";
 #load "pr_live_phys.jai";
+#load "pr_late_cleanup.jai";

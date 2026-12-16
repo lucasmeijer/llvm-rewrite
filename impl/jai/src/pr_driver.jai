@@ -78,6 +78,7 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
     if p == {
         case .PR_MACHINE_CP; #through;
         case .PR_MACHINE_CP2; pr_machine_cp_run();   // pr_machine_cp.jai
+        case .PR_LATE_CLEANUP; pr_machine_late_cleanup_run();   // pr_late_cleanup.jai
         case .PR_BRANCH_FOLDER; pr_branch_folder_run();   // pr_branch_folder.jai
         case .PR_SHRINK_WRAP; pr_shrink_wrap_run();   // pr_shrink_wrap.jai
         case .PR_TAIL_DUP; pr_tail_duplication_run();   // pr_tail_dup.jai

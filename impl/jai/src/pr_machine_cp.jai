@@ -186,8 +186,8 @@ mcp_clear_register_kills :: (i: Mi, r: Mreg) {
     for k: 0..mi_num_operands(i)-1 {
         o := mi_op(i, k);
         if o.kind != .REGISTER || (o.flags & MO_DEF) || !(o.flags & MO_KILL) continue;
-        if o.reg == 0 || !mreg_is_physical(o.reg) continue;
-        if x86_is_sub_register_eq(r, o.reg) o.flags &= ~MO_KILL;
+        if o.reg == 0 continue;
+        if x86_regs_overlap(r, o.reg) o.flags &= ~MO_KILL;
     }
 }
 
