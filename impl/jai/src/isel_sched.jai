@@ -48,6 +48,8 @@ Isel_SUnit :: struct {
     has_phys_reg_clobbers: bool;
     is_vreg_cycle: bool;
     sethi_ullman: u32;
+    copy_src_rc: s32 = -1;     // CopySrcRC / CopyDstRC: a physical register copy SUnit (node = ISEL_NO_NODE)
+    copy_dst_rc: s32 = -1;
 }
 
 Isel_Sched :: struct {
@@ -831,9 +833,20 @@ isel_pick_node_bottom_up :: (s: *Isel_Sched) -> u32 {
         lr_def := s.live_reg_defs[reg] - 1;
         if reg == isel_call_resource() isel_fatal("unsupported: scheduling would need to copy the call resource");
         rc := x86_min_phys_reg_class(reg);
-        if rc < 0 || x86_rc_copy_cost(cast(u32) rc) >= 0 isel_fatal("unsupported: scheduler copy of a cheap physical register");
-        new_def := isel_copy_and_move_successors(s, lr_def);
-        if new_def == ISEL_NO_SU isel_fatal("unsupported: the scheduler would need cross-class copies of a live physical register (InsertCopiesAndMoveSuccs)");
+        if rc < 0 isel_fatal("unsupported: scheduler copy of a register without a class");
+        // getCrossCopyRegClass: EFLAGS (CCR) is copied through GR64 on x86-64; everything else within its class.
+        dest_rc: s32 = ifx rc == X86.CCRRegClassID then cast(s32) X86.GR64RegClassID else rc;
+        // If cross copy register class is the same as RC, then it must be possible copy the value directly. Do not
+        // try duplicate the def. Otherwise it's possible to copy the value but it requires expensive cross register
+        // class copies: try duplicating the def first.
+        new_def := ISEL_NO_SU;
+        if dest_rc != rc new_def = isel_copy_and_move_successors(s, lr_def);
+        if new_def == ISEL_NO_SU {
+            // Issue copies, these can be expensive cross register class copies.
+            copy_from, copy_to := isel_insert_copies_and_move_succs(s, lr_def, reg, dest_rc, rc);
+            isel_add_pred(s, try_su, .{su = copy_from, is_artificial = true});
+            new_def = copy_to;
+        }
         s.live_reg_defs[reg] = new_def + 1;
         isel_add_pred(s, new_def, .{su = try_su, is_artificial = true});
         s.sunits[try_su].is_available = false;
@@ -841,6 +854,46 @@ isel_pick_node_bottom_up :: (s: *Isel_Sched) -> u32 {
     }
     assert(cur != ISEL_NO_SU, "Unable to resolve live physical register dependencies!");
     return cur;
+}
+
+// InsertCopiesAndMoveSuccs: copy the physical register `reg` defined by `su` out (CopyFromSU, into DestRC) and back
+// (CopyToSU), moving su's scheduled successors over to the copy back. Returns (CopyFromSU, CopyToSU).
+isel_insert_copies_and_move_succs :: (s: *Isel_Sched, su: u32, reg: u32, dest_rc: s32, src_rc: s32) -> (u32, u32) {
+    copy_from := isel_new_sunit(s, ISEL_NO_NODE);
+    s.sunits[copy_from].copy_src_rc = src_rc;
+    s.sunits[copy_from].copy_dst_rc = dest_rc;
+    copy_to := isel_new_sunit(s, ISEL_NO_NODE);
+    s.sunits[copy_to].copy_src_rc = dest_rc;
+    s.sunits[copy_to].copy_dst_rc = src_rc;
+    // (computeLatency: unit latencies)
+    s.sunits[copy_from].latency = 1;
+    s.sunits[copy_to].latency = 1;
+    // Only copy scheduled successors. Cut them from old node's successor list and move them over.
+    Del :: struct { su: u32; d: Isel_Dep; }
+    dels: [..] Del; dels.allocator = temp;
+    succs := array_copy(s.sunits[su].succs,, temp);
+    for succ: succs {
+        if succ.is_artificial continue;
+        if s.sunits[succ.su].is_scheduled {
+            d := Isel_Dep.{su = copy_to, is_chain = succ.is_chain, reg = succ.reg, latency = succ.latency};
+            isel_add_pred(s, succ.su, d);
+            d.su = su;
+            array_add(*dels, .{succ.su, d});
+        } else {
+            // Avoid scheduling the def-side copy before other successors. Otherwise, we could introduce another
+            // physreg interference on the copy and continue inserting copies indefinitely.
+            isel_add_pred(s, succ.su, .{su = copy_from, is_artificial = true});
+        }
+    }
+    for dels isel_remove_pred(s, it.su, it.d);
+    isel_add_pred(s, copy_from, .{su = su, reg = reg, latency = s.sunits[su].latency});
+    isel_add_pred(s, copy_to, .{su = copy_from, latency = s.sunits[copy_from].latency});
+    // AvailableQueue->updateNode(SU) / addNode(CopyFromSU, CopyToSU)
+    s.sunits[su].sethi_ullman = 0;
+    isel_calc_sethi_ullman(s, su);
+    isel_calc_sethi_ullman(s, copy_from);
+    isel_calc_sethi_ullman(s, copy_to);
+    return copy_from, copy_to;
 }
 
 // AvailableQueue->remove

@@ -14,6 +14,7 @@ Isel_Emitter :: struct {
     mbb: Mbb;
     insert_pos: Mi;                  // insert before this instruction (MI_NONE = at the end of mbb)
     vr_base_map: Table(u64, Mreg);   // VRBaseMap: SDValue -> register
+    copy_vr_base_map: Table(u32, Mreg);   // CopyVRBaseMap: physical register copy SUnit -> its vreg
 }
 
 isel_sdv_key :: inline (v: SDValue) -> u64 { return ((cast(u64) v.node) << 32) | v.res; }
@@ -831,7 +832,7 @@ isel_emit_schedule :: (s: *Isel_Sched, mbb: Mbb, insert_pos: Mi) -> Mi {
     glued.allocator = temp;
     for su: s.sequence {
         n := s.sunits[su].node;
-        if n == ISEL_NO_NODE isel_fatal("unsupported: physical register copy SUnits (EmitPhysRegCopy)");
+        if n == ISEL_NO_NODE { isel_emit_phys_reg_copy(*e, s, su); continue; }
         // For pre-regalloc scheduling, create instructions corresponding to the SDNode and any glued SDNodes and
         // append them to the block.
         glued.count = 0;
@@ -848,3 +849,36 @@ isel_emit_schedule :: (s: *Isel_Sched, mbb: Mbb, insert_pos: Mi) -> Mi {
 }
 
 isel_fatal_u8 :: (msg: string) -> u8 { isel_fatal(msg); return 0; }
+
+// ScheduleDAGSDNodes::EmitPhysRegCopy: a copy SUnit of InsertCopiesAndMoveSuccs
+isel_emit_phys_reg_copy :: (e: *Isel_Emitter, s: *Isel_Sched, su: u32) {
+    e.copy_vr_base_map.allocator = temp;
+    for pred: s.sunits[su].preds {
+        if pred.is_chain || pred.is_artificial continue;   // ignore chain preds
+        if s.sunits[pred.su].copy_dst_rc >= 0 {
+            // Copy to physical register.
+            found, vr := table_find(*e.copy_vr_base_map, pred.su);
+            assert(found, "Node emitted out of order - late");
+            // Find the destination physical register.
+            reg: u32 = 0;
+            for succ: s.sunits[su].succs {
+                if succ.is_chain || succ.is_artificial continue;
+                if succ.reg { reg = succ.reg; break; }
+            }
+            i := isel_create_mi(MI_TARGET_COPY);
+            mi_add_reg(i, reg, MO_DEF);
+            mi_add_reg(i, vr);
+            isel_insert(e, i);
+        } else {
+            // Copy from physical register.
+            assert(pred.reg != 0, "Unknown physical register!");
+            vr := mri_create_vreg(cast(u32) s.sunits[su].copy_dst_rc);
+            table_set(*e.copy_vr_base_map, su, vr);
+            i := isel_create_mi(MI_TARGET_COPY);
+            mi_add_reg(i, vr, MO_DEF);
+            mi_add_reg(i, pred.reg);
+            isel_insert(e, i);
+        }
+        break;
+    }
+}
