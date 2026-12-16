@@ -1953,6 +1953,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::run
@@ -2812,6 +2813,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::roundtrip
@@ -3795,6 +3797,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::roundtrip
