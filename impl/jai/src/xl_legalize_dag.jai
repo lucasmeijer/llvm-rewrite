@@ -42,22 +42,47 @@ xl_legalize_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32, updated: *[..] u3
     return !array_find(lz.replaced, n) && dag.n_opc[n] != ISD.DELETED_NODE;
 }
 
+// SelectionDAG::Legalize: assign the topological order once, then sweep AllNodes backwards (users before their
+// operands), legalizing every node not legalized yet and deleting dead nodes on the way; nodes created during a
+// sweep are appended to AllNodes and picked up by the next sweep. (Until 2026-12-16 the walk restarted, with a new
+// topological order, after every change: quadratic in the block size.)
 xl_legalize_dag :: (dag: *Sel_Dag, st: *X86_Lowering) {
     lz: Xl_Dag_Legalizer;
     lz.dag = dag; lz.st = st;
+    lz.legalized.allocator = temp;
+    sd_assign_topological_order(dag);
+    done: [..] bool; done.allocator = temp;   // LegalizedNodes, by node row
+    is_dead :: (dag: *Sel_Dag, n: u32) -> bool #expand { return sd_use_empty(dag, n) && n != dag.root.node; }
     while true {
-        lz.changed = false;
-        sd_assign_topological_order(dag);
-        // SelectionDAG::Legalize walks AllNodes backwards (users before their operands)
-        for < n: sd_all_nodes(dag) {
-            if table_contains(*lz.legalized, n) continue;
-            if sd_use_empty(dag, n) && n != dag.root.node continue;   // dead: removed below
-            table_set(*lz.legalized, n, true);
-            xl_legalize_op(*lz, n);
-            if lz.changed break;
+        any := false;
+        n := dag.last;
+        while n != SD_NULL_NODE {
+            if is_dead(dag, n) {
+                prev := dag.n_prev[n];
+                sd_delete_node(dag, n);
+                n = prev;
+                continue;
+            }
+            if n >= done.count {
+                old := done.count;
+                array_resize(*done, max(cast(s64) n + 1, dag.n_opc.count), initialize = false);
+                memset(done.data + old, 0, done.count - old);
+            }
+            if !done[n] {
+                done[n] = true;
+                any = true;
+                xl_legalize_op(*lz, n);
+                if dag.n_opc[n] == ISD.DELETED_NODE { n = dag.last; continue; }   // (position lost: sweep again)
+                if is_dead(dag, n) {
+                    prev := dag.n_prev[n];
+                    sd_delete_node(dag, n);
+                    n = prev;
+                    continue;
+                }
+            }
+            n = dag.n_prev[n];
         }
-        if !lz.changed break;
-        sd_remove_dead_nodes(dag);
+        if !any break;
     }
     sd_remove_dead_nodes(dag);
 }
