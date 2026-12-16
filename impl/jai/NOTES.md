@@ -4566,8 +4566,12 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   passes of codegen and stack coloring change the IR), getBBRegisterPressure as a RegPressureTracker without
   LiveIntervals (it needs `lis.reserved`, so ms_sink_run fills it with ra_init_reserved). Stack coloring moves and
   RAUWs the IR allocas like LLVM (and marks the printer's slot numbers dirty).
-- Test-suite sweep (1933 programs, `-jai-ra-mir` per pass, 2026-12-16): no pass differs from llc except through
-  MIR round-trip artifacts: block numbers after splits (LLVM's numbering keeps holes of erased blocks), use-list
+- Test-suite sweep with `llc -run-pass` references (tools/mir_pass_check.sh over the 1933 llvm-test-suite
+  programs, 2026-12-16 evening): machine-sink 1848 same, peephole-opt 1844, machine-combiner 1847,
+  early-machinelicm 1844, machine-cse 1846, x86-cmov-conversion 1845; the ~60 diffs per pass are inline asm
+  operands the driver does not parse (and named-block address-taken flags, fixed since), ~20 programs don't load.
+  x86-flags-copy-lowering is identical on the one program with EFLAGS copies (Misc-C++-EH/spirit).
+- Earlier sweep with `-stop-after` references: no pass differs from llc except through MIR round-trip artifacts: block numbers after splits (LLVM's numbering keeps holes of erased blocks), use-list
   order (peephole-opt's optimizeExtInstr visits uses in use-list order, which `llc -run-pass` on the same MIR
   reproduces), unnamed allocas (the MIR driver can't link `%stack.N` to an unnamed alloca, so stack-coloring's IR
   update is invisible there), and one machine-sink instruction order in oourafft (gone with the pressure check).
@@ -4579,8 +4583,11 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   tested isSuccessor linearly per dominator child; peephole cleared LocalMIs per block (diamonds n8000 2.8 s ->
   0.05 s; now a generation stamp). Still quadratic like LLVM's own: early-tailduplication on switch (the PHI
   operand search per successor; LLVM 0.017 s at n8000, ours 0.29 s debug).
-- Runtime with regallocfast: the SSA passes change little (flops-5 2.54 s with, 2.50 s without); their value comes
-  with the greedy allocator.
+- Runtime: with regallocfast the SSA passes changed little (flops-5 2.54 s with, 2.50 s without). With greedy
+  (default since the evening of 2026-12-16): flops-5 0.88 s with / 0.93 s without, fp-convert 0.86 / 0.90,
+  mandel-2 0.47 / 0.48 (noisy machine). Shootout/sieve was slower with them (1.79 s vs 1.42 s) because our isel
+  selected a RIP-relative LEA for `global+2` (llc: MOV32ri64), which early-machinelicm hoists; fixed in isel by
+  jai_l5_combine (FoldSymbolOffset).
 - Shared helpers: ra_mi_queries.jai (MachineInstr queries, LiveRegUnits, computeRegisterLiveness), ms_tii.jai
   (condition codes, analyzeCompare/optimizeCompareInstr, foldImmediate, modifiesRegister/readsRegister),
   ms_fold.jai (foldMemoryOperand with a load / frame index, unfoldMemoryOperand on MachineInstrs over the fold
