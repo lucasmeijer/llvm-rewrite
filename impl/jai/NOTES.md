@@ -4541,9 +4541,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   `-jai-ms-disable=machine-sink,peephole-opt`. x86-flags-copy-lowering runs at every level (like llc);
   stack-coloring always runs at -O1+ (with -jai-machine-ssa=0 it only removes the LIFETIME markers isel now emits).
   x86-avoid-sfb (PR_X86_AVOID_SFB) is jai_l5_postra's (pr_avoid_sfb.jai).
-- Checking a pass against LLVM on LLVM's own MIR: `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-before=P x.ll>
-  -jai-run-pass=P` vs `llc -O2 -stop-after=P x.ll` (or `-run-pass=P` on the same MIR: the MIR round trip changes
-  predecessor order, which early-tailduplication's PHI operand order depends on). The MIR driver parses memory
+- Checking a pass against LLVM on LLVM's own MIR: `tools/mir_pass_check.sh <pass> files...` runs
+  `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-before=P x.ll> -jai-run-pass=P` and diffs with `llc -run-pass=P` on
+  the same MIR (STOPAFTER=1: with `llc -stop-after=P`; the MIR round trip changes block numbers, predecessor and
+  use-list order, which early-tailduplication's PHI operands and peephole's optimizeExtInstr depend on). The MIR driver parses memory
   operands (IR values by printed name; constant-expression pointers and !tbaa dropped) and constant-pool values in
   any IR constant syntax (through the IR parser), not inline asm operands, blockaddress block flags or memory
   operands with an offset but no IR value (`(s128) + 16`).
