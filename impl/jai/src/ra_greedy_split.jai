@@ -241,8 +241,55 @@ Intf_Cursor :: struct {
 
 ic_set_phys_reg :: (c: *Intf_Cursor, phys: Mreg) { c.phys = phys; c.first = SI_INVALID; c.last = SI_INVALID; }
 
-// moveToBlock: InterferenceCache::Entry::update for one block
+// InterferenceCache: per physical register, the (first, last) interference of every block, valid while the
+// LiveIntervalUnions of its register units keep their tags (LLVM's Entry::valid / revalidate).
+Ic_Entry :: struct {
+    unit_tags: [..] u32;
+    tag: u32;
+    block_tag: [..] u32;
+    block_first: [..] Slot_Index;
+    block_last: [..] Slot_Index;
+}
+ic_entries: [..] Ic_Entry;       // by physical register
+ic_function_gen: u32 = 1;        // bumped per function (ic_init)
+
+ic_init :: () {
+    ic_function_gen += 1;
+    if ic_entries.count < X86.NUM_TARGET_REGS array_resize(*ic_entries, X86.NUM_TARGET_REGS);
+}
+
 ic_move_to_block :: (c: *Intf_Cursor, num: s32) {
+    if !c.phys { c.first = SI_INVALID; c.last = SI_INVALID; return; }
+    e := *ic_entries[c.phys];
+    units := x86_reg_regunits(c.phys);
+    nb := mfn.numbering.count;
+    valid := e.block_tag.count == nb && e.unit_tags.count == units.count + 1 && e.unit_tags[units.count] == ic_function_gen;
+    if valid for u: units if e.unit_tags[it_index] != lrm.matrix[u].tag { valid = false; break; }
+    if !valid {
+        e.tag += 1;
+        e.unit_tags.count = 0;
+        for u: units array_add(*e.unit_tags, lrm.matrix[u].tag);
+        array_add(*e.unit_tags, ic_function_gen);
+        if e.block_tag.count != nb {
+            array_resize(*e.block_tag, nb);
+            array_resize(*e.block_first, nb);
+            array_resize(*e.block_last, nb);
+            for * e.block_tag it.* = 0;
+        }
+    }
+    if e.block_tag[num] == e.tag {
+        c.first = e.block_first[num];
+        c.last = e.block_last[num];
+        return;
+    }
+    ic_compute_block(c, num);
+    e.block_tag[num] = e.tag;
+    e.block_first[num] = c.first;
+    e.block_last[num] = c.last;
+}
+
+// moveToBlock: InterferenceCache::Entry::update for one block
+ic_compute_block :: (c: *Intf_Cursor, num: s32) {
     c.first = SI_INVALID;
     c.last = SI_INVALID;
     if !c.phys return;
@@ -353,6 +400,7 @@ gsc_copy :: (dst: *Global_Split_Candidate, src: *Global_Split_Candidate) {
 
 split_init :: () {
     ipa_reset(*gsa.ipa);
+    ic_init();
     eb_init();
     sp_run();
     if gss.global_cand.count < 32 array_resize(*gss.global_cand, 32);
