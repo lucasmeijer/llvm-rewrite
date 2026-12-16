@@ -468,6 +468,10 @@ ra_mir_parse_mem_operands :: (i: Mi, text: string) {
             } else ra_fatal(tprint("MIR: memory operand pointer %", w2));
             if ra_accept(*c, #char "+") m.offset = ra_parse_int(ra_word(*c));
             else if ra_accept(*c, #char "-") m.offset = -ra_parse_int(ra_word(*c));
+        } else if w.count == 0 {
+            // no pointer (or a quoted constant expression): an offset may still follow, "(store (s128) + 16)"
+            if ra_accept(*c, #char "+") m.offset = ra_parse_int(ra_word(*c));
+            else if ra_accept(*c, #char "-") m.offset = -ra_parse_int(ra_word(*c));
         }
         // alignment: llc prints it only when it differs from the size; basealign when the offset lowers it
         align: s64 = -1; basealign: s64 = -1;
@@ -708,6 +712,7 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
                 mbb_add_successor(cur, s, prob);
                 if !ra_accept(*c, #char ",") break;
             }
+            mbb_normalize_succ_probs(cur);   // MIParser::parseBasicBlockSuccessors
             continue;
         }
         if begins_with(t, "liveins:") {
