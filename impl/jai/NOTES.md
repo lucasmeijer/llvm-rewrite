@@ -4094,6 +4094,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   ./prog), uninitialized input (McCat bisect reads stdin) or return addresses (gcc-torture return-addr): no
   wrong-code found. Loud buckets were routed (vector -> jai_l4, inline asm -> jai_l3_mem, integer -> jai_l3_arith,
   FP -> jai_l3_float); C++ invoke (57 programs) is fixed by the EH work: 101/124 C++ programs then matched.
+  Second full run (main + EH, 2026-12-16 01:40): 1944 ok, 99 loud (vector widening/shifts/selects ~70 -> l4,
+  inline asm -> mem, a few scalar ones routed), 4 DIFF, none wrong-code: flops (timing output), return-addr
+  (addresses), McCat bisect (reads stdin), TSVC Recurrences-flt (correct output but our tsc.c code is ~3.5x slower
+  than llc's, 78 s vs 22 s: an L5 quality item).
 - i128 arguments carry InConsecutiveRegs(/Last) (X86's functionArgumentNeedsConsecutiveRegisters): without the flag
   CC_X86_64_I128 never runs and an i128 gets split between r9 and the stack, while clang puts it entirely on the
   stack (found by tests/function/*/abi/int128).
