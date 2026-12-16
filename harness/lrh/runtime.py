@@ -262,7 +262,6 @@ def summarize(rows) -> dict:
 
 def report(impl, rows, n_selected, prev, show_all):
     prev_ratio = {r["test"]: row_ratio(r) for r in prev.get("rows", [])}
-    prev_sum = prev.get("summary", {})
     groups: dict = {}
     for r in rows:
         groups.setdefault(r["group"], []).append(r)
@@ -287,10 +286,12 @@ def report(impl, rows, n_selected, prev, show_all):
                 bad = r["llvm"] if not r["llvm"].get("ok") else r["impl"]
                 who = "llvm" if bad is r["llvm"] else impl
                 print(c("31", f"  {r['test']}: {who}: " + ((bad.get('msg') or '').strip().splitlines() or [''])[-1][:120]))
-        pg = (prev_sum.get(g) or {}).get("geomean")
+        # Δprev over the programs measured both times (a run with other globs mustn't look like a change)
+        common = [(row_ratio(r), prev_ratio[r["test"]]) for r in timed_rows if prev_ratio.get(r["test"])]
         line = f"{impl}: geomean runtime ratio {fmt_ratio(s['geomean'])} over {s['n']} programs (LLVM ≥ {SHORT * 1000:.0f} ms)"
-        if pg:
-            line += "  Δprev " + (fmt_delta(s["geomean"], pg, 3) or "-")
+        if common:
+            line += f"  Δprev on {len(common)} " + (fmt_delta(geomean([x for x, _ in common]),
+                                                             geomean([y for _, y in common]), 3) or "-")
         print(line)
         if s["short_n"]:
             print(c("2", f"  + {s['short_n']} short programs (LLVM < {SHORT * 1000:.0f} ms, mostly startup): "

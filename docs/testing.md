@@ -584,7 +584,7 @@ run, against the same program built by LLVM. Like `perf` it never fails and neve
   minimum counts.
 - **Report.** One block per `@opt`/`@llc` combination (`opt - | llc -O0`, `opt - | llc -O2`, `opt -O2 | llc -O2`): the worst 10
   programs by CPU ratio impl/LLVM (`--all` lists all), with rss ratio and `Δprev` (change since the previous runtime run,
-  `=` within 10%), then the geometric mean. Programs that run under 20 ms when built by LLVM are mostly process startup:
+  `=` within 10%), then the geometric mean (its `Δprev` is over the programs measured both times). Programs that run under 20 ms when built by LLVM are mostly process startup:
   they're excluded from the geomean and summarised on a separate `short programs` line.
 - **Caching.** LLVM's binaries are cached under `<oracle cache>/runtime-bin/` (key: test text, `@opt`, `@llc`, driver),
   and their timings in the oracle cache (key: binary, CPU model, core count, repetition policy), so a rerun only builds
