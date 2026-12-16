@@ -379,9 +379,11 @@ ra_lpr_add_reg :: (l: *Ra_Live_Phys, r: u32) {
     ra_lpr_insert(l, r);
     for x86_reg_subregs(r) ra_lpr_insert(l, it);
 }
-// removeReg: MCRegAliasIterator(Reg, TRI, IncludeSelf = true)
+// removeReg: MCRegAliasIterator(Reg, TRI, IncludeSelf = true) — LLVM's cached alias list is ascending with Reg
+// itself last; the erase order decides the SparseSet's dense order (and so the order addLiveIns adds live-ins)
 ra_lpr_remove_reg :: (l: *Ra_Live_Phys, r: u32) {
-    for x86_reg_aliases(r) ra_lpr_erase(l, it);
+    for x86_reg_aliases(r, include_self = false) ra_lpr_erase(l, it);
+    ra_lpr_erase(l, r);
 }
 // addLiveIns(MBB): addPristines + addBlockLiveIns
 ra_lpr_add_live_ins :: (l: *Ra_Live_Phys, b: Mbb) {

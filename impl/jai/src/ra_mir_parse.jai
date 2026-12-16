@@ -43,7 +43,15 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
             // -jai-run-pass=<p1,p2,...>: only those machine passes (input = llc -stop-before=<p1>); names that are
             // not Mi_Pass entries go to the L5 test driver (ra_l5_driver.jai: print<live-intervals>, livevars, ...)
             printed := false;
-            for name: split(mi_llc.run_pass, ",") {
+            // llc's instance suffix: "machine-cp,1" is one pass name (a token of digits joins the previous one)
+            names: [..] string; names.allocator = temp;
+            for split(mi_llc.run_pass, ",") {
+                all_digits := it.count > 0;
+                for ch: cast([] u8) it if ch < #char "0" || ch > #char "9" all_digits = false;
+                if all_digits && names.count names[names.count - 1] = tprint("%,%", names[names.count - 1], it);
+                else array_add(*names, it);
+            }
+            for name: names {
                 found := false;
                 for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == name {
                     mi_run_machine_pass(cast(Mi_Pass) p); found = true; break;
@@ -317,6 +325,7 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
             case "disjoint"; iflags |= MIF_DISJOINT;
             case "samesign"; iflags |= MIF_SAME_SIGN;
             case "inbounds"; iflags |= MIF_IN_BOUNDS;
+            case "lr-split"; iflags |= MIF_LRSPLIT;
             case; opc_name = w; break;
         }
     }
