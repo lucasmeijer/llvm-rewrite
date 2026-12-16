@@ -9,6 +9,7 @@
 // MBFIWrapper / MachineBlockFrequencyInfo::setBlockFreq do).
 
 mbfi: *Bfi;
+mbfi_dense: [..] u64;   // mbfi's frequencies by block id (U64_MAX = not in the table): the hot lookups skip the hash
 
 // BranchProbability(1, n)
 mbpi_uniform :: (n: s64) -> u32 { return bp_make(1, cast(u64) n); }
@@ -59,16 +60,26 @@ mbfi_compute :: () {
 mbfi_compute_with_loops :: () {
     if mbfi bfi_free(mbfi);
     mbfi = null;
+    mbfi_dense.count = 0;
     if mfn.first_block == MI_NONE return;
     mbfi = bfi_calculate(mfn.ir_func, null, mloops, machine = true);
+    array_resize(*mbfi_dense, mfn.blocks.count, initialize = false);
+    for * mbfi_dense it.* = 0xFFFF_FFFF_FFFF_FFFF;
+    for f, b: mbfi.freq if b < mbfi_dense.count mbfi_dense[b] = f;
 }
 
-mbfi_get_block_freq :: (b: Mbb) -> u64 { return bfi_get_block_freq(mbfi, b); }
+mbfi_get_block_freq :: (b: Mbb) -> u64 {
+    if b < mbfi_dense.count { f := mbfi_dense[b]; if f != 0xFFFF_FFFF_FFFF_FFFF return f; }
+    return bfi_get_block_freq(mbfi, b);
+}
 mbfi_entry_freq :: () -> u64 { return mbfi.entry_freq; }
 mbfi_relative_to_entry :: (b: Mbb) -> float64 {
     return cast(float64) mbfi_get_block_freq(b) / cast(float64) mbfi_entry_freq();
 }
-mbfi_set_block_freq :: (b: Mbb, f: u64) { bfi_set_block_freq(mbfi, b, f); }
+mbfi_set_block_freq :: (b: Mbb, f: u64) {
+    bfi_set_block_freq(mbfi, b, f);
+    if b < mbfi_dense.count mbfi_dense[b] = f;
+}
 
 // -jai-print-mbfi: the MBFI printer's text (printBlockFreq relative to the entry), for checking against
 // `llc -passes='print<machine-block-freq>'` on the same MIR
