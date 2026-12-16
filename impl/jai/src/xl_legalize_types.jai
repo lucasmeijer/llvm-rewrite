@@ -319,6 +319,18 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             xl_replace_value(tl, .{n, 0}, v0);
             xl_replace_value(tl, .{n, 2}, ch);
             res = ok;
+        case ISD.BITCAST;
+            // PromoteIntRes_BITCAST (scalar cases): a promoted input of the same promoted size converts directly,
+            // anything else goes through a stack slot (CreateStackStoreLoad) and is any-extended
+            in_op := sd_op(dag, n, 0);
+            in_vt := sd_vt(dag, in_op);
+            a := xl_tl_type_action(tl, in_vt);
+            if mvt_is_vector(in_vt) || mvt_is_vector(nvt) xl_fatal("unsupported: promoting a vector bitcast");
+            if a == TA_PROMOTE_INTEGER && mvt_size_in_bits(xl_tl_nvt(tl, in_vt)) == mvt_size_in_bits(nvt) {
+                res = sd_get_node(dag, ISD.BITCAST, nvt, xl_get_promoted(tl, in_op));
+            } else if a == TA_LEGAL {
+                res = sd_get_node(dag, ISD.ANY_EXTEND, nvt, xl_create_stack_store_load(dag, in_op, vt));
+            } else xl_fatal(tprint("unsupported: promoting a bitcast from % (type action %)", mvt_name(in_vt), a));
         case ISD.MERGE_VALUES;
             // PromoteIntRes_MERGE_VALUES: DisintegrateMERGE_VALUES (every other result becomes its operand), then
             // the promoted operand
@@ -808,4 +820,23 @@ xl_expand_shift :: (tl: *Xl_Type_Legalizer, n: u32, nvt: MVT) -> SDValue, SDValu
     hi_sh := sd_get_node(dag, opc, nvt, in_h, safe);
     fill := ifx opc == ISD.SRA then sd_get_node(dag, ISD.SRA, nvt, in_h, k(dag, nbits - 1, sat)) else zero;
     return sd_get_node(dag, ISD.SELECT, nvt, big, hi_sh, funnel), sd_get_node(dag, ISD.SELECT, nvt, big, fill, hi_sh);
+}
+
+// DAGTypeLegalizer::CreateStackStoreLoad: store Op to a stack temporary aligned for both types, load it as DestVT
+xl_create_stack_store_load :: (dag: *Sel_Dag, op: SDValue, dest_vt: MVT) -> SDValue {
+    // getReducedAlign(VT, UseABI=false): the preferred alignment of the type (power of two of the store size, f80 16)
+    pref :: (vt: MVT) -> u64 {
+        if vt == .f80 return 16;
+        sz := cast(u64) mvt_store_size(vt);
+        a: u64 = 1; while a < sz a *= 2;
+        return min(a, 16);
+    }
+    al := max(pref(dest_vt), pref(sd_vt(dag, op)));
+    size := cast(s64) mvt_store_size(sd_vt(dag, op));
+    #if SD_USE_MIR fi := mfi_create_stack_object(size, cast(u8) xl_log2(cast(s64) al), false); else fi: s32 = 0;
+    ptr := sd_get_frame_index(dag, fi, .i64);
+    ms: Sd_Mem_Operand; ms.flags = SD_MMO_STORE; ms.size = cast(u64) size; ms.align = al;
+    st := sd_get_store(dag, dag.entry, op, ptr, sd_new_mmo(dag, ms));
+    ml: Sd_Mem_Operand; ml.flags = SD_MMO_LOAD; ml.size = cast(u64) mvt_store_size(dest_vt); ml.align = al;
+    return sd_get_load(dag, dest_vt, st, ptr, sd_new_mmo(dag, ml));
 }
