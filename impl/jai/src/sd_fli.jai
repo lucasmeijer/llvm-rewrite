@@ -24,6 +24,10 @@ Sd_Fli :: struct {
     mbb: u32;                                // the current MBB
     elided_arg_copy: Table(Value_Id, bool);  // ElidedArgCopyInstrs: argument stores replaced by copy elision
     bpi: *Bpi;                               // BPI: null at -O0 (SelectionDAGISel: UseMBPI && maintainPGOProfile)
+    // LiveOutRegInfo (-O1+): what ComputeLiveOutVRegInfo / ComputePHILiveOutRegInfo know about a vreg. A missing
+    // entry knows nothing (LLVM's default LiveOutInfo).
+    live_out: Table(u32, Sd_Live_Out_Info);
+    visited_bbs: Table(Value_Id, bool);      // VisitedBBs
 
     // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
     vreg_vts: [..] MVT;
@@ -353,4 +357,129 @@ sd_function_rpo :: (f: Value_Id) -> [] Value_Id {
     rpo := NewArray(po.count, Value_Id,, allocator = temp);
     for po rpo[po.count - 1 - it_index] = it;
     return rpo;
+}
+
+// FunctionLoweringInfo::LiveOutInfo
+Sd_Live_Out_Info :: struct {
+    num_sign_bits: u32;
+    known: Sd_Known;
+    valid := true;
+}
+
+// FunctionLoweringInfo::AddLiveOutRegInfo: only install this information if it tells us something.
+fli_add_live_out_reg_info :: (fli: *Sd_Fli, reg: u32, num_sign_bits: u32, known: Sd_Known) {
+    if num_sign_bits == 1 && kb_is_unknown(known) return;
+    table_set(*fli.live_out, reg, .{num_sign_bits, known, true});
+}
+
+// FunctionLoweringInfo::GetLiveOutRegInfo(Reg, BitWidth): null when the register is a PHI destination whose info is
+// invalid; a smaller recorded width is any-extended. A register without an entry knows nothing.
+fli_get_live_out_reg_info :: (fli: *Sd_Fli, reg: u32, bit_width: u32 = 0) -> (bool, Sd_Live_Out_Info) {
+    p := table_find_pointer(*fli.live_out, reg);
+    if !p {
+        bw := ifx bit_width then bit_width else 1;
+        return true, .{num_sign_bits = 1, known = kb_unknown(bw)};
+    }
+    if !p.valid return false, .{};
+    if bit_width > p.known.bits {
+        p.num_sign_bits = 1;
+        p.known = kb_anyext(p.known, bit_width);
+    }
+    return true, p.*;
+}
+
+// FunctionLoweringInfo::InvalidatePHILiveOutRegInfo
+fli_invalidate_phi_live_out_reg_info :: (fli: *Sd_Fli, phi: Value_Id) {
+    found, reg := table_find(*fli.value_map, phi);
+    if !found || reg == 0 return;
+    table_set(*fli.live_out, reg, .{valid = false});
+}
+
+// FunctionLoweringInfo::ComputePHILiveOutRegInfo (X86 signExtendConstant is false: constants zero-extend)
+fli_compute_phi_live_out_reg_info :: (fli: *Sd_Fli, phi: Value_Id) {
+    ty := vtype(phi);
+    if type_kind(ty) != .INT return;
+    vts: [..] MVT; vts.allocator = temp;
+    sd_compute_value_vts(ty, *vts);
+    if vts.count != 1 return;
+    int_vt := vts[0];
+    num_registers := sd_num_registers(int_vt);
+    reg_vt := sd_register_type(int_vt);
+    bit_width := cast(u32) mvt_size_in_bits(reg_vt);
+    if bit_width > 64 || type_bits(ty) > 64 return;   // (wider constants: not modelled; the info stays unknown)
+    found, base_reg := table_find(*fli.value_map, phi);
+    if !found || base_reg == 0 return;
+    const_info :: (v: Value_Id, bit_width: u32, idx: u32) -> Sd_Live_Out_Info {
+        val := const_int_zext(v);
+        extracted := ifx idx == 0 then val & kb_mask(bit_width) else cast(u64) 0;
+        k := kb_constant(extracted, bit_width);
+        nsb := ifx (extracted >> (bit_width - 1)) & 1 then kb_clo(extracted, bit_width) else kb_clz(extracted, bit_width);
+        return .{nsb, k, true};
+    }
+    is_undef_or_ce :: (v: Value_Id) -> bool { k := vkind(v); return k == .C_UNDEF || k == .C_POISON || k == .C_EXPR; }
+    for reg_idx: 0..cast(u32) num_registers - 1 {
+        dest_reg := base_reg + reg_idx;
+        dest: Sd_Live_Out_Info;
+        v := phi_value(phi, 0);
+        if is_undef_or_ce(v) {
+            dest = .{1, kb_unknown(bit_width), true};
+            table_set(*fli.live_out, dest_reg, dest);
+            continue;
+        }
+        if vkind(v) == .C_INT {
+            dest = const_info(v, bit_width, reg_idx);
+        } else {
+            sfound, src_reg := table_find(*fli.value_map, v);
+            if !sfound || !mreg_is_virtual(src_reg) { table_set(*fli.live_out, dest_reg, .{valid = false}); continue; }
+            ok, src := fli_get_live_out_reg_info(fli, src_reg + reg_idx, bit_width);
+            if !ok { table_set(*fli.live_out, dest_reg, .{valid = false}); continue; }
+            dest = src;
+        }
+        for i: 1..cast(s64) phi_num_incoming(phi) - 1 {
+            w := phi_value(phi, cast(u32) i);
+            if is_undef_or_ce(w) { dest = .{1, kb_unknown(bit_width), true}; break; }
+            if vkind(w) == .C_INT {
+                ci := const_info(w, bit_width, reg_idx);
+                dest.num_sign_bits = min(dest.num_sign_bits, ci.num_sign_bits);
+                dest.known = kb_intersect(dest.known, ci.known);
+                continue;
+            }
+            sfound, src_reg := table_find(*fli.value_map, w);
+            if !sfound || !mreg_is_virtual(src_reg) { dest.valid = false; break; }
+            ok, src := fli_get_live_out_reg_info(fli, src_reg + reg_idx, bit_width);
+            if !ok { dest.valid = false; break; }
+            dest.num_sign_bits = min(dest.num_sign_bits, src.num_sign_bits);
+            dest.known = kb_intersect(dest.known, src.known);
+        }
+        table_set(*fli.live_out, dest_reg, dest);
+    }
+}
+
+// SelectionDAGISel::ComputeLiveOutVRegInfo: the known bits / sign bits of every value copied into a vreg along the
+// chains from the root
+sd_compute_live_out_vreg_info :: (dag: *Sel_Dag, fli: *Sd_Fli) {
+    added: Table(u32, bool); added.allocator = temp;
+    worklist: [..] u32; worklist.allocator = temp;
+    array_add(*worklist, dag.root.node);
+    table_set(*added, dag.root.node, true);
+    while worklist.count {
+        n := pop(*worklist);
+        for i: 0..cast(s64) sd_nops(dag, n) - 1 {
+            o := sd_op(dag, n, cast(u32) i);
+            if sd_vt(dag, o) == .Other && !table_contains(*added, o.node) {
+                table_set(*added, o.node, true);
+                array_add(*worklist, o.node);
+            }
+        }
+        if sd_opc(dag, n) != ISD.CopyToReg continue;
+        dest_reg := sd_reg(dag, sd_op(dag, n, 1).node);
+        if !mreg_is_virtual(dest_reg) continue;
+        src := sd_op(dag, n, 2);
+        svt := sd_vt(dag, src);
+        if !mvt_is_integer(svt) continue;
+        num_sign_bits := sd_compute_num_sign_bits(dag, src);
+        known := sd_compute_known_bits(dag, src);
+        if known.bits == 0 known = kb_unknown(cast(u32) min(mvt_size_in_bits(svt), 64));
+        fli_add_live_out_reg_info(fli, dest_reg, num_sign_bits, known);
+    }
 }

@@ -1,0 +1,452 @@
+// SelectionDAG::computeKnownBits / ComputeNumSignBits / SignBitIsZero / MaskedValueIsZero for scalar integers up
+// to 64 bits, with the KnownBits arithmetic they use.
+// Ported from llvm/lib/CodeGen/SelectionDAG/SelectionDAG.cpp (computeKnownBits, ComputeNumSignBits),
+// llvm/lib/Support/KnownBits.cpp (computeForAddCarry, computeForAddSub, udiv, urem, umin/umax, shifts by a
+// constant) and X86TargetLowering::computeKnownBitsForTargetNode / ComputeNumSignBitsForTargetNode
+// (X86ISelLowering.cpp: X86ISD::SETCC, SETCC_CARRY, CMOV).
+//
+// Subset: vectors, wider integers and the node kinds not listed in sd_known_bits_impl know nothing (a smaller
+// answer than LLVM's is always safe: folds that need known bits just don't fire). Shifts by a non-constant amount
+// use only the minimum amount (LLVM also intersects every possible amount).
+
+Sd_Known :: struct {
+    zero: u64;
+    one: u64;
+    bits: u32;   // 0: not a scalar integer of at most 64 bits (nothing known)
+}
+
+kb_mask :: inline (bits: u32) -> u64 { if bits >= 64 return ~cast(u64) 0; return ((cast(u64) 1) << bits) - 1; }
+kb_unknown :: (bits: u32) -> Sd_Known { return .{0, 0, bits}; }
+kb_constant :: (v: u64, bits: u32) -> Sd_Known { m := kb_mask(bits); return .{~v & m, v & m, bits}; }
+kb_is_unknown :: (k: Sd_Known) -> bool { return k.zero == 0 && k.one == 0; }
+kb_is_constant :: (k: Sd_Known) -> bool { return k.bits != 0 && (k.zero | k.one) == kb_mask(k.bits); }
+kb_sign :: inline (k: Sd_Known) -> u64 { return (cast(u64) 1) << (k.bits - 1); }
+kb_is_non_negative :: (k: Sd_Known) -> bool { return k.bits != 0 && (k.zero & kb_sign(k)) != 0; }
+kb_is_negative :: (k: Sd_Known) -> bool { return k.bits != 0 && (k.one & kb_sign(k)) != 0; }
+kb_min_value :: (k: Sd_Known) -> u64 { return k.one; }
+kb_max_value :: (k: Sd_Known) -> u64 { return ~k.zero & kb_mask(k.bits); }
+// countl_zero / countl_one / countr_zero of a `bits`-wide value
+kb_clz :: (v: u64, bits: u32) -> u32 { n: u32 = 0; i := cast(s32) bits - 1; while i >= 0 && ((v >> cast(u64) i) & 1) == 0 { n += 1; i -= 1; } return n; }
+kb_clo :: (v: u64, bits: u32) -> u32 { n: u32 = 0; i := cast(s32) bits - 1; while i >= 0 && ((v >> cast(u64) i) & 1) == 1 { n += 1; i -= 1; } return n; }
+kb_ctz :: (v: u64, bits: u32) -> u32 { n: u32 = 0; while n < bits && ((v >> n) & 1) == 0 n += 1; return n; }
+kb_count_min_leading_zeros :: (k: Sd_Known) -> u32 { return kb_clo(k.zero, k.bits); }
+kb_count_min_leading_ones :: (k: Sd_Known) -> u32 { return kb_clo(k.one, k.bits); }
+kb_count_max_leading_zeros :: (k: Sd_Known) -> u32 { return kb_clz(k.one, k.bits); }
+kb_count_min_trailing_zeros :: (k: Sd_Known) -> u32 { return kb_ctz(~k.zero, k.bits); }
+kb_count_max_trailing_zeros :: (k: Sd_Known) -> u32 { return kb_ctz(k.one, k.bits); }
+// setHighBits(n) / setLowBits(n) of a `bits`-wide mask
+kb_high_bits :: (n: u32, bits: u32) -> u64 { if n == 0 return 0; if n >= bits return kb_mask(bits); return kb_mask(bits) & ~kb_mask(bits - n); }
+kb_intersect :: (a: Sd_Known, b: Sd_Known) -> Sd_Known { return .{a.zero & b.zero, a.one & b.one, a.bits}; }
+kb_zext :: (k: Sd_Known, bits: u32) -> Sd_Known { return .{k.zero | (kb_mask(bits) & ~kb_mask(k.bits)), k.one, bits}; }
+kb_anyext :: (k: Sd_Known, bits: u32) -> Sd_Known { return .{k.zero, k.one, bits}; }
+kb_trunc :: (k: Sd_Known, bits: u32) -> Sd_Known { m := kb_mask(bits); return .{k.zero & m, k.one & m, bits}; }
+kb_sext :: (k: Sd_Known, bits: u32) -> Sd_Known {
+    ext := kb_mask(bits) & ~kb_mask(k.bits);
+    r := Sd_Known.{k.zero, k.one, bits};
+    if k.zero & kb_sign(k) r.zero |= ext;
+    if k.one & kb_sign(k) r.one |= ext;
+    return r;
+}
+
+// ::computeForAddCarry (KnownBits.cpp)
+kb_add_carry :: (lhs: Sd_Known, rhs: Sd_Known, carry_zero: bool, carry_one: bool) -> Sd_Known {
+    m := kb_mask(lhs.bits);
+    possible_sum_zero := (kb_max_value(lhs) + kb_max_value(rhs) + (ifx carry_zero then cast(u64) 0 else 1)) & m;
+    possible_sum_one := (kb_min_value(lhs) + kb_min_value(rhs) + (ifx carry_one then cast(u64) 1 else 0)) & m;
+    carry_known_zero := ~(possible_sum_zero ^ lhs.zero ^ rhs.zero) & m;
+    carry_known_one := (possible_sum_one ^ lhs.one ^ rhs.one) & m;
+    known := (lhs.zero | lhs.one) & (rhs.zero | rhs.one) & (carry_known_zero | carry_known_one);
+    return .{~possible_sum_zero & known & m, possible_sum_one & known, lhs.bits};
+}
+
+// KnownBits::computeForAddSub
+kb_add_sub :: (add: bool, nsw: bool, nuw: bool, lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
+    bits := lhs.bits;
+    m := kb_mask(bits);
+    out := kb_unknown(bits);
+    if kb_is_unknown(lhs) && kb_is_unknown(rhs) return out;
+    if !kb_is_unknown(lhs) && !kb_is_unknown(rhs) {
+        if add out = kb_add_carry(lhs, rhs, true, false);
+        else out = kb_add_carry(lhs, .{rhs.one, rhs.zero, bits}, false, true);
+    }
+    sign := (cast(u64) 1) << (bits - 1);
+    if nuw {
+        if add {
+            a := kb_min_value(lhs); b := kb_min_value(rhs);
+            min_val := a + b; if min_val < a || min_val > m min_val = m;   // uadd_sat
+            if nsw {
+                nb := kb_clo(min_val & (m >> 1), bits - 1);
+                out.one |= kb_high_bits(nb, bits - 1);
+            }
+            out.one |= kb_high_bits(kb_clo(min_val, bits), bits);
+        } else {
+            a := kb_max_value(lhs); b := kb_min_value(rhs);
+            max_val := ifx a > b then a - b else cast(u64) 0;   // usub_sat
+            if nsw {
+                nb := kb_clz(max_val & (m >> 1), bits - 1);
+                out.zero |= kb_high_bits(nb, bits - 1);
+            }
+            out.zero |= kb_high_bits(kb_clz(max_val, bits), bits);
+        }
+    }
+    if nsw {
+        smin :: (k: Sd_Known) -> s64 { v := k.one; if !(k.zero & kb_sign(k)) v |= kb_sign(k); return kb_sext_val(v, k.bits); }
+        smax :: (k: Sd_Known) -> s64 { v := kb_max_value(k); if !(k.one & kb_sign(k)) v &= ~kb_sign(k); return kb_sext_val(v, k.bits); }
+        lo, hi: s64;
+        if bits == 64 { lo = cast,no_check(s64) 0x8000_0000_0000_0000; hi = 0x7FFF_FFFF_FFFF_FFFF; }
+        else { hi = ((cast(s64) 1) << (bits - 1)) - 1; lo = -hi - 1; }
+        sat :: (a: s64, b: s64, add: bool, lo: s64, hi: s64) -> s64 {
+            // saturating add/sub in `bits` bits (inputs are in range; compute in 128 bits through overflow checks)
+            r: s64; ov: bool;
+            if add { r = a + b; ov = (b > 0 && r < a) || (b < 0 && r > a); if ov return ifx b > 0 then hi else lo; }
+            else { r = a - b; ov = (b < 0 && r < a) || (b > 0 && r > a); if ov return ifx b < 0 then hi else lo; }
+            if r > hi return hi;
+            if r < lo return lo;
+            return r;
+        }
+        min_val, max_val: s64;
+        if add { min_val = sat(smin(lhs), smin(rhs), true, lo, hi); max_val = sat(smax(lhs), smax(rhs), true, lo, hi); }
+        else { min_val = sat(smin(lhs), smax(rhs), false, lo, hi); max_val = sat(smax(lhs), smin(rhs), false, lo, hi); }
+        if min_val >= 0 {
+            nb := kb_clo((cast,no_check(u64) min_val) & (m >> 1), bits - 1);
+            out.one |= kb_high_bits(nb, bits - 1);
+            out.zero |= sign;
+        }
+        if max_val < 0 {
+            nb := kb_clz((cast,no_check(u64) max_val) & (m >> 1), bits - 1);
+            out.zero |= kb_high_bits(nb, bits - 1);
+            out.one |= sign;
+        }
+    }
+    return out;
+}
+kb_sext_val :: (v: u64, bits: u32) -> s64 {
+    if bits >= 64 return cast,no_check(s64) v;
+    sh := 64 - bits;
+    return (cast,no_check(s64) (v << sh)) >> sh;
+}
+
+// KnownBits::udiv (not exact)
+kb_udiv :: (lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
+    bits := lhs.bits;
+    m := kb_mask(bits);
+    if lhs.zero == m || rhs.zero == m return .{m, 0, bits};   // Result is either known Zero or UB.
+    min_denom := kb_min_value(rhs);
+    max_num := kb_max_value(lhs);
+    max_res := ifx min_denom == 0 then max_num else max_num / min_denom;
+    return .{kb_high_bits(kb_clz(max_res, bits), bits), 0, bits};
+}
+// KnownBits::remGetLowBits
+kb_rem_low_bits :: (lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
+    bits := lhs.bits;
+    if rhs.zero != kb_mask(bits) && (rhs.zero & 1) {
+        mask := kb_mask(kb_count_min_trailing_zeros(rhs));
+        return .{lhs.zero & mask, lhs.one & mask, bits};
+    }
+    return kb_unknown(bits);
+}
+// KnownBits::urem
+kb_urem :: (lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
+    known := kb_rem_low_bits(lhs, rhs);
+    if kb_is_constant(rhs) && rhs.one != 0 && (rhs.one & (rhs.one - 1)) == 0 {
+        known.zero |= ~(rhs.one - 1) & kb_mask(lhs.bits);
+        return known;
+    }
+    leaders := max(kb_count_min_leading_zeros(lhs), kb_count_min_leading_zeros(rhs));
+    known.zero |= kb_high_bits(leaders, lhs.bits);
+    return known;
+}
+// KnownBits::umax (via makeGE)
+kb_make_ge :: (k: Sd_Known, val: u64) -> Sd_Known {
+    // Count the number of leading bit positions where our underlying value is known to be less than or equal to Val.
+    n := kb_clo((k.zero | val) & kb_mask(k.bits), k.bits);
+    masked := val & kb_high_bits(n, k.bits);
+    return .{k.zero, k.one | masked, k.bits};
+}
+kb_umax :: (lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
+    if kb_min_value(lhs) >= kb_max_value(rhs) return lhs;
+    if kb_min_value(rhs) >= kb_max_value(lhs) return rhs;
+    return kb_intersect(kb_make_ge(lhs, kb_min_value(rhs)), kb_make_ge(rhs, kb_min_value(lhs)));
+}
+kb_umin :: (lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
+    flip :: (k: Sd_Known) -> Sd_Known { return .{k.one, k.zero, k.bits}; }
+    return flip(kb_umax(flip(lhs), flip(rhs)));
+}
+kb_flip_sign :: (k: Sd_Known) -> Sd_Known {
+    s := kb_sign(k);
+    r := k;
+    r.zero = (k.zero & ~s) | (k.one & s);
+    r.one = (k.one & ~s) | (k.zero & s);
+    return r;
+}
+
+// The shift amount of `v` when it is a constant (isConstOrConstSplat; scalars only)
+sd_kb_const_amount :: (dag: *Sel_Dag, v: SDValue) -> (bool, u64) {
+    if !sd_is_constant(dag, v) return false, 0;
+    return true, dag.n_aux[v.node];
+}
+
+// SelectionDAG::computeKnownBits(Op, Depth)
+sd_compute_known_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> Sd_Known {
+    vt := sd_vt(dag, v);
+    if mvt_is_vector(vt) || !mvt_is_integer(vt) return .{};
+    bits := cast(u32) mvt_size_in_bits(vt);
+    if bits == 0 || bits > 64 return .{};
+    return sd_known_bits_impl(dag, v, bits, depth);
+}
+
+
+sd_known_bits_impl :: (dag: *Sel_Dag, v: SDValue, bits: u32, depth: s64) -> Sd_Known {
+    n := v.node;
+    opc := sd_opc(dag, n);
+    if opc == ISD.Constant || opc == ISD.TargetConstant return kb_constant(dag.n_aux[n], bits);
+    known := kb_unknown(bits);
+    if depth >= SD_MAX_RECURSION_DEPTH return known;
+    kb :: (i: u32) -> Sd_Known #expand { return sd_compute_known_bits(dag, sd_op(dag, n, i), depth + 1); }
+    m := kb_mask(bits);
+    if opc == {
+      case ISD.MERGE_VALUES;
+        return sd_compute_known_bits(dag, sd_op(dag, n, v.res), depth + 1);
+      case ISD.AND;
+        k1 := kb(1); k0 := kb(0);
+        return .{k1.zero | k0.zero, k1.one & k0.one, bits};
+      case ISD.OR;
+        k1 := kb(1); k0 := kb(0);
+        return .{k1.zero & k0.zero, k1.one | k0.one, bits};
+      case ISD.XOR;
+        k1 := kb(1); k0 := kb(0);
+        return .{(k1.zero & k0.zero) | (k1.one & k0.one), (k1.zero & k0.one) | (k1.one & k0.zero), bits};
+      case ISD.SELECT;
+        known = kb(2);
+        if kb_is_unknown(known) return known;
+        return kb_intersect(known, kb(1));
+      case ISD.SELECT_CC;
+        known = kb(3);
+        if kb_is_unknown(known) return known;
+        return kb_intersect(known, kb(2));
+      case ISD.SETCC;
+        // ZeroOrOneBooleanContent for scalars on x86
+        if bits > 1 known.zero = m & ~cast(u64) 1;
+      case ISD.SMULO; #through; case ISD.UMULO;
+        if v.res == 1 && bits > 1 known.zero = m & ~cast(u64) 1;
+      case ISD.UADDO; #through; case ISD.SADDO; #through; case ISD.USUBO; #through; case ISD.SSUBO;
+        if v.res == 1 { if bits > 1 known.zero = m & ~cast(u64) 1; return known; }
+        k0 := kb(0); k1 := kb(1);
+        if opc == ISD.UADDO || opc == ISD.SADDO return kb_add_carry(k0, k1, true, false);
+        return kb_add_carry(k0, .{k1.one, k1.zero, bits}, false, true);   // computeForSubBorrow, borrow 0
+      case ISD.SHL;
+        k0 := kb(0);
+        ok, amt := sd_kb_const_amount(dag, sd_op(dag, n, 1));
+        if ok {
+            if amt >= bits return known;   // poison: know nothing (LLVM returns zero)
+            r := Sd_Known.{((k0.zero << amt) | kb_mask(cast(u32) amt)) & m, (k0.one << amt) & m, bits};
+            nuw := (dag.n_flags[n] & SDF_NUW) != 0; nsw := (dag.n_flags[n] & SDF_NSW) != 0;
+            if nsw {
+                // ushl_ov: some shifted-out bit is known (zero / one) ... LLVM: ShiftedOut* = the ushl overflowed,
+                // i.e. a set bit of the Zero / One mask was shifted out
+                top := kb_high_bits(cast(u32) amt, bits);
+                shifted_out_zero := (k0.zero & top) != 0;
+                shifted_out_one := (k0.one & top) != 0;
+                if nuw && amt != 0 shifted_out_zero = true;
+                if shifted_out_zero { r.zero |= kb_sign(r); r.one &= ~kb_sign(r); }
+                else if shifted_out_one { r.one |= kb_sign(r); r.zero &= ~kb_sign(r); }
+            }
+            return r;
+        }
+        // Minimum shift low bits are known zero.
+        k1 := kb(1);
+        mn := kb_min_value(k1);
+        if mn > 0 && mn < bits known.zero |= kb_mask(cast(u32) mn);
+      case ISD.SRL;
+        k0 := kb(0);
+        ok, amt := sd_kb_const_amount(dag, sd_op(dag, n, 1));
+        if ok {
+            if amt >= bits return known;
+            return .{(k0.zero >> amt) | kb_high_bits(cast(u32) amt, bits), k0.one >> amt, bits};
+        }
+        k1 := kb(1);
+        mn := kb_min_value(k1);
+        if mn > 0 && mn < bits known.zero |= kb_high_bits(cast(u32) mn, bits);
+      case ISD.SRA;
+        k0 := kb(0);
+        ok, amt := sd_kb_const_amount(dag, sd_op(dag, n, 1));
+        if ok {
+            if amt >= bits return known;
+            ashr :: (x: u64, a: u64, bits: u32) -> u64 { r := cast,no_check(u64) (kb_sext_val(x, bits) >> cast(s64) a); return r & kb_mask(bits); }
+            return .{ashr(k0.zero, amt, bits), ashr(k0.one, amt, bits), bits};
+        }
+      case ISD.SIGN_EXTEND_INREG;
+        k0 := kb(0);
+        eb := cast(u32) mvt_size_in_bits(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
+        return kb_sext(kb_trunc(k0, eb), bits);
+      case ISD.CTTZ; #through; case ISD.CTTZ_ZERO_POISON;
+        k0 := kb(0);
+        possible := kb_count_max_trailing_zeros(k0);
+        low_bits := 64 - kb_clz(possible, 64);   // bit_width
+        known.zero = m & ~kb_mask(low_bits);
+      case ISD.CTLZ; #through; case ISD.CTLZ_ZERO_POISON;
+        k0 := kb(0);
+        possible := kb_count_max_leading_zeros(k0);
+        low_bits := 64 - kb_clz(possible, 64);
+        known.zero = m & ~kb_mask(low_bits);
+      case ISD.CTPOP;
+        k0 := kb(0);
+        possible: u32 = 0;
+        for i: 0..bits - 1 if !((k0.zero >> i) & 1) possible += 1;   // countMaxPopulation
+        low_bits := 64 - kb_clz(possible, 64);
+        known.zero = m & ~kb_mask(low_bits);
+      case ISD.LOAD;
+        if v.res != 0 return known;
+        // (constant-pool loads and !range metadata: not ported)
+        ext := sd_load_ext_type(dag, n);
+        mb := cast(u32) mvt_size_in_bits(dag.n_mem_vt[n]);
+        if mb == 0 || mb > bits return known;
+        if ext == ISD.ZEXTLOAD return kb_zext(kb_unknown(mb), bits);
+        return known;
+      case ISD.ZERO_EXTEND;
+        src := sd_op(dag, n, 0);
+        sb := cast(u32) mvt_size_in_bits(sd_vt(dag, src));
+        k0 := sd_compute_known_bits(dag, src, depth + 1);
+        if k0.bits == 0 k0 = kb_unknown(sb);
+        return kb_zext(k0, bits);
+      case ISD.SIGN_EXTEND;
+        k0 := kb(0);
+        if k0.bits == 0 return known;
+        return kb_sext(k0, bits);
+      case ISD.ANY_EXTEND;
+        k0 := kb(0);
+        if k0.bits == 0 return known;
+        return kb_anyext(k0, bits);
+      case ISD.TRUNCATE;
+        k0 := kb(0);
+        if k0.bits == 0 return known;
+        return kb_trunc(k0, bits);
+      case ISD.AssertZext;
+        ab := cast(u32) mvt_size_in_bits(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
+        k0 := kb(0);
+        known.zero = k0.zero | (m & ~kb_mask(ab));
+        known.one = k0.one & ~known.zero;
+        return known;
+      case ISD.ADD;
+        k0 := kb(0); k1 := kb(1);
+        f := dag.n_flags[n];
+        // (SelfAdd needs isGuaranteedNotToBeUndefOrPoison: not ported, treated as false)
+        return kb_add_sub(true, (f & SDF_NSW) != 0, (f & SDF_NUW) != 0, k0, k1);
+      case ISD.SUB;
+        k0 := kb(0); k1 := kb(1);
+        f := dag.n_flags[n];
+        return kb_add_sub(false, (f & SDF_NSW) != 0, (f & SDF_NUW) != 0, k0, k1);
+      case ISD.UDIV;
+        if dag.n_flags[n] & SDF_EXACT return known;   // (divComputeLowBit for exact: not ported)
+        return kb_udiv(kb(0), kb(1));
+      case ISD.UREM;
+        return kb_urem(kb(0), kb(1));
+      case ISD.UMIN; return kb_umin(kb(0), kb(1));
+      case ISD.UMAX; return kb_umax(kb(0), kb(1));
+      case ISD.SMAX; return kb_flip_sign(kb_umax(kb_flip_sign(kb(0)), kb_flip_sign(kb(1))));
+      case ISD.SMIN;
+        flip :: (k: Sd_Known) -> Sd_Known { s := kb_sign(k); return .{(k.one & ~s) | (k.zero & s), (k.zero & ~s) | (k.one & s), k.bits}; }
+        return flip(kb_umax(flip(kb(0)), flip(kb(1))));
+      // X86TargetLowering::computeKnownBitsForTargetNode
+      case X86ISD.SETCC;
+        if bits > 1 known.zero = m & ~cast(u64) 1;
+      case X86ISD.CMOV;
+        k1 := kb(1);
+        if kb_is_unknown(k1) return known;
+        return kb_intersect(k1, kb(0));
+    }
+    return known;
+}
+
+// SelectionDAG::MaskedValueIsZero (scalar)
+sd_masked_value_is_zero :: (dag: *Sel_Dag, v: SDValue, mask: u64, depth := 0) -> bool {
+    k := sd_compute_known_bits(dag, v, depth);
+    if k.bits == 0 return false;
+    return (mask & kb_mask(k.bits) & ~k.zero) == 0;
+}
+// SelectionDAG::SignBitIsZero (scalar)
+sd_sign_bit_is_zero :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> bool {
+    k := sd_compute_known_bits(dag, v, depth);
+    if k.bits == 0 return false;
+    return (k.zero & kb_sign(k)) != 0;
+}
+
+// SelectionDAG::ComputeNumSignBits(Op, Depth) (scalar integers up to 64 bits; the subset below, then the known-bits
+// fallback)
+sd_compute_num_sign_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u32 {
+    vt := sd_vt(dag, v);
+    if mvt_is_vector(vt) || !mvt_is_integer(vt) return 1;
+    bits := cast(u32) mvt_size_in_bits(vt);
+    if bits == 0 || bits > 64 return 1;
+    n := v.node;
+    opc := sd_opc(dag, n);
+    if opc == ISD.Constant || opc == ISD.TargetConstant {
+        c := dag.n_aux[n] & kb_mask(bits);
+        if (c >> (bits - 1)) & 1 return kb_clo(c, bits);
+        return kb_clz(c, bits);
+    }
+    if depth >= SD_MAX_RECURSION_DEPTH return 1;
+    tmp: u32;
+    nsb :: (i: u32) -> u32 #expand { return sd_compute_num_sign_bits(dag, sd_op(dag, n, i), depth + 1); }
+    if opc == {
+      case ISD.AssertSext;
+        tmp = cast(u32) mvt_size_in_bits(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
+        return bits - tmp + 1;
+      case ISD.AssertZext;
+        tmp = cast(u32) mvt_size_in_bits(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
+        return bits - tmp;
+      case ISD.SIGN_EXTEND;
+        sb := cast(u32) mvt_size_in_bits(sd_vt(dag, sd_op(dag, n, 0)));
+        return bits - sb + nsb(0);
+      case ISD.SIGN_EXTEND_INREG;
+        // Max of the input and what this extends.
+        tmp = cast(u32) mvt_size_in_bits(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node]);
+        tmp = bits - tmp + 1;
+        return max(nsb(0), tmp);
+      case ISD.SRA;
+        tmp = nsb(0);
+        ok, amt := sd_kb_const_amount(dag, sd_op(dag, n, 1));
+        if ok && amt < bits { tmp += cast(u32) amt; if tmp > bits tmp = bits; }
+        return tmp;
+      case ISD.SHL;
+        ok, amt := sd_kb_const_amount(dag, sd_op(dag, n, 1));
+        if ok && amt < bits {
+            tmp = nsb(0);
+            if amt < tmp return tmp - cast(u32) amt;
+        }
+      case ISD.AND; #through; case ISD.OR; #through; case ISD.XOR;
+        // Logical binary ops preserve the number of sign bits at the worst.
+        tmp = nsb(0);
+        if tmp != 1 return min(tmp, nsb(1));
+      case ISD.SELECT;
+        tmp = nsb(1);
+        if tmp != 1 return min(tmp, nsb(2));
+      case ISD.SETCC; #through; case X86ISD.SETCC;
+        // ZeroOrOneBooleanContent: no sign bits beyond the known-zero top bits (the fallback below)
+      case X86ISD.SETCC_CARRY;
+        // SETCC_CARRY sets the dest to ~0 for true or 0 for false.
+        return bits;
+      case X86ISD.CMOV;
+        tmp = nsb(0);
+        if tmp != 1 return min(tmp, nsb(1));
+        return 1;
+      case ISD.TRUNCATE;
+        src := sd_op(dag, n, 0);
+        sb := cast(u32) mvt_size_in_bits(sd_vt(dag, src));
+        num_src_sign_bits := sd_compute_num_sign_bits(dag, src, depth + 1);
+        if num_src_sign_bits > sb - bits return num_src_sign_bits - (sb - bits);
+      case ISD.LOAD;
+        if v.res == 0 {
+            ext := sd_load_ext_type(dag, n);
+            mb := cast(u32) mvt_size_in_bits(dag.n_mem_vt[n]);
+            if ext == ISD.SEXTLOAD return bits - mb + 1;
+            if ext == ISD.ZEXTLOAD return bits - mb;
+        }
+    }
+    // Finally, if we can prove that the top bits of the result are 0's or 1's, use this information.
+    k := sd_compute_known_bits(dag, v, depth);
+    if k.bits == 0 return 1;
+    if k.zero & kb_sign(k) return kb_clo(k.zero, bits);
+    if k.one & kb_sign(k) return kb_clo(k.one, bits);
+    return 1;
+}

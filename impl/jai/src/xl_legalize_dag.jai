@@ -12,6 +12,10 @@ Xl_Dag_Legalizer :: struct {
     st: *X86_Lowering;
     legalized: Table(u32, bool);
     changed: bool;
+    // SelectionDAG::LegalizeOp(N, UpdatedNodes) (the combiner after LegalizeDAG): the replacement nodes, and whether
+    // N itself was replaced (ReplacedNode erases it from LegalizedNodes)
+    updated: *[..] u32;
+    replaced: [..] u32;
 }
 
 // SelectionDAGLegalize::ReplaceNode (value-wise)
@@ -19,6 +23,23 @@ xl_ld_replace :: (lz: *Xl_Dag_Legalizer, from: SDValue, to: SDValue) {
     if from.node == to.node && from.res == to.res return;
     sd_replace_all_uses_with(lz.dag, from, to);
     lz.changed = true;
+    if lz.updated {
+        if !array_find(lz.updated.*, to.node) array_add(lz.updated, to.node);
+        if !array_find(lz.updated.*, from.node) array_add(lz.updated, from.node);
+        array_add(*lz.replaced, from.node);
+    }
+}
+
+// SelectionDAG::LegalizeOp(N, UpdatedNodes): legalize one node (the DAGCombiner after LegalizeDAG re-legalizes every
+// node it pulls off the worklist). Returns false when N was replaced.
+xl_legalize_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32, updated: *[..] u32) -> bool {
+    lz: Xl_Dag_Legalizer;
+    lz.dag = dag; lz.st = st; lz.updated = updated;
+    lz.replaced.allocator = temp;
+    table_set(*lz.legalized, n, true);
+    xl_legalize_op(*lz, n);
+    deinit(*lz.legalized);
+    return !array_find(lz.replaced, n) && dag.n_opc[n] != ISD.DELETED_NODE;
 }
 
 xl_legalize_dag :: (dag: *Sel_Dag, st: *X86_Lowering) {

@@ -101,7 +101,26 @@ sdb_regs_copy_from :: (b: *Sd_Builder, first_reg: u32, t: Type_Id, chain_in: SDV
         for 1..nregs {
             p := sd_get_copy_from_reg(dag, chain, reg, rvt);
             chain = .{ p.node, 1 };
-            array_add(*parts, p);
+            part := p;
+            // If the source register was virtual and if we know something about it, add an assert node.
+            if mreg_is_virtual(reg) && mvt_is_integer(rvt) && !mvt_is_vector(rvt) {
+                ok, loi := fli_get_live_out_reg_info(b.fli, reg);
+                reg_size := cast(u32) mvt_size_in_bits(rvt);
+                if ok && loi.known.bits == reg_size {
+                    num_sign_bits := loi.num_sign_bits;
+                    num_zero_bits := kb_count_min_leading_zeros(loi.known);
+                    if num_zero_bits == reg_size {
+                        // The current value is a zero. Explicitly express that as it would be easier for
+                        // optimizations to kick in.
+                        part = sd_get_constant(dag, 0, rvt);
+                    } else if num_zero_bits {
+                        part = sd_get_node(dag, ISD.AssertZext, rvt, p, sd_get_value_type(dag, evt_get_integer_vt(reg_size - num_zero_bits)));
+                    } else if num_sign_bits > 1 {
+                        part = sd_get_node(dag, ISD.AssertSext, rvt, p, sd_get_value_type(dag, evt_get_integer_vt(reg_size - num_sign_bits + 1)));
+                    }
+                }
+            }
+            array_add(*parts, part);
             reg += 1;
         }
         array_add(*values, sdb_copy_from_parts(b, parts, rvt, vt));
@@ -372,7 +391,13 @@ sdb_visit_cast :: (b: *Sd_Builder, i: Value_Id) {
         case .FPEXT; opc = ISD.FP_EXTEND;
         case .FPTOUI; opc = ISD.FP_TO_UINT;
         case .FPTOSI; opc = ISD.FP_TO_SINT;
-        case .UITOFP; opc = ISD.UINT_TO_FP;
+        case .UITOFP;
+            // visitUIToFP: the nneg flag and the fast-math flags
+            flags := sdb_ir_flags(i);
+            if sdb_row(i).flags & F_EXACT flags |= SDF_NONNEG;
+            tmp: [1] SDValue; tmp[0] = n;
+            sdb_set_value(b, i, sd_get_node_flags(dag, ISD.UINT_TO_FP, dvt, tmp, flags));
+            return;
         case .SITOFP; opc = ISD.SINT_TO_FP;
         case .PTRTOINT; #through;
         case .PTRTOADDR; #through;

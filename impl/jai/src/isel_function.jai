@@ -18,11 +18,25 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
     for bb: sd_function_rpo(f) {
         // Setup an EH landing-pad block (PrepareEHLandingPad), then SelectBasicBlock: build the DAG of the block
         // (LowerArguments for the entry block).
+        if opt_level != 0 {
+            // LiveOutRegInfo of the block's PHIs: computed when every predecessor was visited, else invalid
+            all_preds_visited := true;
+            preds: [..] Value_Id; preds.allocator = temp;
+            block_predecessors(bb, *preds);
+            for p: preds if !table_contains(*fli.visited_bbs, p) { all_preds_visited = false; break; }
+            for phi: block_insts(bb) {
+                if inst_op(phi) != .PHI break;
+                if all_preds_visited fli_compute_phi_live_out_reg_info(*fli, phi);
+                else fli_invalidate_phi_live_out_reg_info(*fli, phi);
+            }
+            table_set(*fli.visited_bbs, bb, true);
+        }
         if mfn.blocks[fli_get_mbb(*fli, bb)].is_eh_pad sd_eh_prepare_landing_pad(*fli, bb);
         sdb_build_block_dag(*b, bb);
         mbb := cast(Mbb) fli.mbb;
         // CodeGenAndEmitDAG: combine / legalize types / legalize / combine, then select, schedule, emit.
         xl_legalize_and_combine(*b.dag, xl);
+        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
         if llc_opts.jai_dump_sdag { sb: String_Builder; append(*sb, "Legalized selection DAG:\n"); sd_dump(*sb, *b.dag); write_string(builder_to_string(*sb), to_standard_error = true); }
         st: Isel_State;
         isel_init_function(*st, *b.dag, ctx, opt_level);
@@ -40,6 +54,7 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
             if !b.bt_cases[k].emitted {
                 sdb_build_bit_test_header_dag(*b, k);
                 xl_legalize_and_combine(*b.dag, xl);
+        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
                 hst: Isel_State;
                 isel_init_function(*hst, *b.dag, ctx, opt_level);
                 isel_select_schedule_emit(*hst, cast(Mbb) b.bt_cases[k].parent, MI_NONE);
@@ -57,6 +72,7 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
                 else next_mbb = btb.cases[j + 1].this_bb;
                 sdb_build_bit_test_case_dag(*b, k, j, next_mbb, unhandled_prob);
                 xl_legalize_and_combine(*b.dag, xl);
+        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
                 cst: Isel_State;
                 isel_init_function(*cst, *b.dag, ctx, opt_level);
                 isel_select_schedule_emit(*cst, cast(Mbb) btb.cases[j].this_bb, MI_NONE);
@@ -80,6 +96,7 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
                 // Lower header first, if it wasn't already lowered
                 sdb_build_jump_table_header_dag(*b, k);
                 xl_legalize_and_combine(*b.dag, xl);
+        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
                 hst: Isel_State;
                 isel_init_function(*hst, *b.dag, ctx, opt_level);
                 isel_select_schedule_emit(*hst, cast(Mbb) b.jt_cases[k].header_bb, MI_NONE);
@@ -88,6 +105,7 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
             jt := *b.jt_cases[k];
             jmbb := cast(Mbb) jt.mbb;
             xl_legalize_and_combine(*b.dag, xl);
+        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
             jst: Isel_State;
             isel_init_function(*jst, *b.dag, ctx, opt_level);
             isel_select_schedule_emit(*jst, jmbb, MI_NONE);
@@ -105,6 +123,7 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
             sdb_build_switch_case_dag(*b, k);
             case_mbb := cast(Mbb) b.switch_cases[k].this_bb;
             xl_legalize_and_combine(*b.dag, xl);
+        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
             cst: Isel_State;
             isel_init_function(*cst, *b.dag, ctx, opt_level);
             isel_select_schedule_emit(*cst, case_mbb, MI_NONE);

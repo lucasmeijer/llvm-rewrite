@@ -142,6 +142,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if begins_with(b, "-jai-ra-disable=") { mi_llc.ra_disabled = value_of(b); return true; }
     if begins_with(b, "-jai-regalloc-o2=") { mi_llc.regalloc_o2 = parse_bool(value_of(b), "jai-regalloc-o2"); return true; }
     if begins_with(b, "-jai-ms-disable=") { mi_llc.ms_disabled = value_of(b); return true; }
+    if b == "-jai-no-legal-dag-combine" { xl_combine_after_legalize_dag = false; return true; }
     if begins_with(b, "-filetype=") {
         if value_of(b) != "asm" fatal("-filetype=% is not supported (only asm)", value_of(b));
         return true;

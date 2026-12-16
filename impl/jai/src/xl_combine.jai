@@ -19,6 +19,10 @@
 // are arrays indexed by node row (rows are never reused). Vector folds belong in a separate file that adds cases
 // to xl_combine_visit.
 
+// llc -O2: the combine after LegalizeDAG runs (with every node re-legalized as in LLVM); false restores the old
+// behaviour (no combine there)
+xl_combine_after_legalize_dag := true;
+
 // CombineLevel
 Xl_Combine_Level :: enum u8 { BeforeLegalizeTypes; AfterLegalizeTypes; AfterLegalizeVectorOps; AfterLegalizeDAG; }
 
@@ -101,7 +105,8 @@ xl_cmb_next :: (c: *Xl_Combiner) -> u32 {
 
 // SelectionDAG::Combine -> DAGCombiner::Run
 xl_dag_combine :: (dag: *Sel_Dag, st: *X86_Lowering, level: Xl_Combine_Level) {
-    if level >= .AfterLegalizeDAG { sd_remove_dead_nodes(dag); return; }   // see the header comment
+    // -jai-no-legal-dag-combine: the old behaviour (no combine after LegalizeDAG)
+    if level >= .AfterLegalizeDAG && !xl_combine_after_legalize_dag { sd_remove_dead_nodes(dag); return; }
     c: Xl_Combiner;
     c.dag = dag; c.st = st; c.level = level;
     c.legal_operations = level >= .AfterLegalizeVectorOps;
@@ -118,6 +123,13 @@ xl_dag_combine :: (dag: *Sel_Dag, st: *X86_Lowering, level: Xl_Combine_Level) {
         if dag.n_opc[n] == ISD.DELETED_NODE continue;
         dag.root = sd_handle_value(dag, h);
         if xl_cmb_delete_unused(*c, n) continue;
+        // If this combine is running after legalizing the DAG, re-legalize any nodes pulled off the worklist.
+        if level == .AfterLegalizeDAG {
+            updated: [..] u32; updated.allocator = temp;
+            valid := xl_legalize_node(dag, st, n, *updated);
+            for updated if dag.n_opc[it] != ISD.DELETED_NODE xl_cmb_add_with_users(*c, it);
+            if !valid continue;
+        }
         // Add any operands of the new node which have not yet been combined to the worklist as well.
         for i: 0..cast(s64) sd_nops(dag, n) - 1 xl_cmb_add(*c, sd_op(dag, n, cast(u32) i).node, true, true);
         mark := dag.deleted_log.count;
