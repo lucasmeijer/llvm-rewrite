@@ -55,6 +55,7 @@ Sd_Mem_Operand :: struct {
     sync_scope: u8 = 1;        // SyncScope::ID (SingleThread 0, System 1)
     aa_tbaa: Md_Id = NONE;
     ranges: Md_Id = NONE;
+    psv: Mmo_Ptr_Kind;         // PseudoSourceValue kind when ptr/fi are none (CONSTANT_POOL, GOT, JUMP_TABLE, STACK)
 }
 
 // SDDbgValue and SDNodeExtraInfo are not ported yet.

@@ -663,8 +663,8 @@ isel_emit_machine_node :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: 
 
 // MIB.setMemRefs(MachineSDNode::memoperands()): the DAG's Sd_Mem_Operand rows become Mach_Mem_Operands. The
 // memory type is a scalar of the access size (Sd_Mem_Operand keeps no MVT: MIR prints s128 where llc prints
-// <4 x s32>); pseudo source values other than fixed stack slots (constant pool, GOT, jump table) are not recorded
-// by the DAG and come out as unknown pointers.
+// <4 x s32>); pseudo source values other than fixed stack slots come from Sd_Mem_Operand.psv (set for constant
+// pool loads so far).
 isel_copy_mem_refs :: (dag: *Sel_Dag, n: u32, i: Mi) {
     cnt := dag.n_nmmo[n];
     if cnt == 0 || dag.n_mmo[n] == NONE return;
@@ -675,6 +675,7 @@ isel_copy_mem_refs :: (dag: *Sel_Dag, n: u32, i: Mi) {
         m.flags = cast(u16) (s.flags & 0x3FF);
         if s.ptr != NONE { m.ptr_kind = .IR_VALUE; m.ptr_value = s.ptr; }
         else if s.fi != -0x8000_0000 { m.ptr_kind = .FIXED_STACK; m.ptr_fi = s.fi; }
+        else m.ptr_kind = s.psv;
         m.offset = s.offset;
         if s.size == 0xFFFF_FFFF_FFFF_FFFF || s.size == 0 m.size_unknown = true;
         else m.mem_ty = llt_scalar(cast(u32) s.size * 8);

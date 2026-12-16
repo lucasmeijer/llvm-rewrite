@@ -54,6 +54,7 @@ xl_mmo_constant_pool :: (dag: *Sel_Dag, vt: MVT, align: u64) -> u32 {
     m: Sd_Mem_Operand;
     m.offset = 0; m.flags = SD_MMO_LOAD | SD_MMO_DEREFERENCEABLE | SD_MMO_INVARIANT;
     m.size = xl_store_size(vt); m.align = align;
+    m.psv = .CONSTANT_POOL;
     return sd_new_mmo(dag, m);
 }
 
