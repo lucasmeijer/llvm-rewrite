@@ -4,6 +4,8 @@
 ; @perf: opt
 ; @perf: opt -passes=simplifycfg
 ; @perf: opt -O2
+; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
+; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'diamonds', n=2000
 define i32 @f(i32 %x0, i32 %k) {
 entry:

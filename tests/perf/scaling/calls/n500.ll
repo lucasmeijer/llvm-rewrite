@@ -4,6 +4,8 @@
 ; @perf: opt
 ; @perf: opt -passes=inline
 ; @perf: opt -O2
+; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
+; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'calls', n=500
 define internal i32 @f0(i32 %x) {
   %r = add i32 %x, 1

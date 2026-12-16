@@ -2,6 +2,7 @@
 ; @opt: -O2
 ; @perf: opt
 ; @perf: opt -O2
+; @perf: llc -O0
 ; @perf: llc -O2
 ; @generated: clang -O2 -Xclang -disable-llvm-passes -DLUA_USE_POSIX per file, then llvm-link (LLVM 23.1.5) by harness/run gen-perf
 ; ModuleID = 'llvm-link'

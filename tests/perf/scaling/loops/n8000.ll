@@ -2,6 +2,8 @@
 ; @opt: -O2
 ; @perf: opt
 ; @perf: opt -O2
+; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
+; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'loops', n=8000
 define i64 @f(ptr %p, i64 %len) {
 entry:

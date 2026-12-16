@@ -6,6 +6,8 @@
 ; @perf: opt -passes=mem2reg
 ; @perf: opt -passes=sroa
 ; @perf: opt -O2
+; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
+; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'allocas', n=500
 define i32 @f(i32 %a, i32 %k) {
 entry:

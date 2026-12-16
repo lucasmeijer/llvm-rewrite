@@ -6,6 +6,8 @@
 ; @perf: opt -passes=instcombine
 ; @perf: opt -passes=early-cse
 ; @perf: opt -O2
+; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
+; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'straightline', n=16000
 define i64 @f(i64 %a, i64 %b) {
 entry:

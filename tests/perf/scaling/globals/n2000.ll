@@ -4,6 +4,8 @@
 ; @perf: opt
 ; @perf: opt -passes=globalopt
 ; @perf: opt -O2
+; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
+; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'globals', n=2000
 @g0 = internal global i32 0, align 4
 @g1 = internal global i32 1, align 4

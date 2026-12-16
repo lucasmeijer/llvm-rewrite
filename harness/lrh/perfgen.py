@@ -29,10 +29,11 @@ PROGRAMS = {
     "SPASS": ("MultiSource/Applications/SPASS", None, "-DCLOCK_NO_TIMING -fno-strict-aliasing"),
     "oggenc": ("MultiSource/Applications/oggenc", ["oggenc.c"], "-fno-strict-aliasing -ffp-contract=off -DFMA_DISABLED=1"),
 }
-PROGRAM_PERF = ["opt", "opt -O2", "llc -O2"]  # `opt` alone = parse + print
+PROGRAM_PERF = ["opt", "opt -O2", "llc -O0", "llc -O2"]  # `opt` alone = parse + print
 PROGRAM_OPT = ["-O2"]
 
 SIZES = [500, 2000, 8000]
+SHAPE_LLC = ["-O0", "-O2"]
 # Shapes that are too cheap at SIZES to rise above process startup get scaled up.
 SIZE_FACTOR = {"straightline": 8, "switch": 4}
 
@@ -181,6 +182,8 @@ SHAPES = {
 def gen_shape(shape: str, n: int):
     fn, pipelines = SHAPES[shape]
     head = [f"; @perf-size: {n}"] + [f"; @opt: {p}" for p in pipelines] + ["; @perf: opt"] + [f"; @perf: opt {p}" for p in pipelines]
+    # the backend on LLVM's output of the first @opt (the shapes have no target triple)
+    head += [f"; @perf: llc {o} -mtriple=x86_64-unknown-linux-gnu" for o in SHAPE_LLC]
     head.append(f"; @generated: harness/run gen-perf, shape {shape!r}, n={n}")
     write(PERF / "scaling" / shape / f"n{n}.ll", head, "\n".join(fn(n)) + "\n")
 

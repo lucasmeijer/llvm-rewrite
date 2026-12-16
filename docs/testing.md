@@ -163,8 +163,8 @@ tests/imported/llvm/Transforms/<Pass>/*.ll    LLVM's regression tests, original 
 tests/imported/llvm/Analysis/<Dir>/*.ll       LLVM's analysis tests: @analysis for printer RUN lines, @opt for the rest
 tests/imported/llvm/Instrumentation/<Dir>/*.ll  LLVM's instrumentation tests (sanitizers, coverage, profiling)
 tests/imported/llvm/Verifier/*.ll    LLVM's verifier tests: @error for RUN lines expecting failure, @analysis for llvm-as
-tests/perf/compile/<program>.ll      whole llvm-test-suite programs, one linked module each; @opt -O2, @perf
-tests/perf/scaling/<shape>/n<N>.ll   synthetic IR of one shape at three sizes; @opt per pass, @perf, @perf-size
+tests/perf/compile/<program>.ll      whole llvm-test-suite programs, one linked module each; @opt -O2, @perf (opt, opt -O2, llc -O0/-O2)
+tests/perf/scaling/<shape>/n<N>.ll   synthetic IR of one shape at three sizes; @opt per pass, @perf (+ llc -O0/-O2 -mtriple), @perf-size
 ```
 
 How `import-llvm` turns a RUN line into an `@opt` line: `opt … -S < %s | FileCheck` keeps the opt arguments;

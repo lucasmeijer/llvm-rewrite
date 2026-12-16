@@ -2,6 +2,7 @@
 ; @opt: -O2
 ; @perf: opt
 ; @perf: opt -O2
+; @perf: llc -O0
 ; @perf: llc -O2
 ; @generated: clang -O2 -Xclang -disable-llvm-passes -DSTDC_HEADERS=1 -DHAVE_SYS_TYPES_H=1 -DHAVE_SYS_STAT_H=1 -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DHAVE_INTTYPES_H=1 -DHAVE_STDINT_H=1 -DHAVE_UNISTD_H=1 -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_THREADSAFE=0 per file, then llvm-link (LLVM 23.1.5) by harness/run gen-perf
 ; ModuleID = 'llvm-link'
