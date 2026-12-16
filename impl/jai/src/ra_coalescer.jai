@@ -235,7 +235,9 @@ mo_subst_phys_reg :: (o: Mo, reg_in: Mreg) {
     ra_mo_set_reg(o, reg);
 }
 // MachineInstr::substituteRegister (virtual FromReg)
-mi_substitute_register :: (m: Mi, from: Mreg, to: Mreg, sub_idx: u32) {
+mi_substitute_register :: (m: Mi, from: Mreg, to_in: Mreg, sub_idx: u32) {
+    to := to_in;
+    if ra_is_physical(to) && sub_idx to = x86_get_sub_reg(to, sub_idx);
     if ra_nops(m) for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || ra_mo_reg(o) != from continue;
@@ -272,7 +274,7 @@ mi_reads_phys_register :: (m: Mi, reg: Mreg) -> bool {
 // RegisterClassInfo::getNumAllocatableRegs (only compared with 0 here)
 rc_num_allocatable_regs :: (rc: u32) -> s64 {
     n := 0;
-    for r: x86_rc_regs(rc) if !lis.reserved[r] n += 1;
+    for r: x86_rc_raw_allocation_order(rc, true) if !lis.reserved[r] n += 1;
     return n;
 }
 
@@ -1181,9 +1183,67 @@ rc_join_copy :: (c: *Reg_Coalescer, copy_mi: Mi, current_erased: *[..] Mi) -> bo
     return true, false;
 }
 
-// RegisterClassInfo::isProperSubClass: needs getLargestLegalSuperClass (not ported); only feeds InflateRegs, whose
-// recomputeRegClass is not ported either
-rc_is_proper_sub_class :: (rc: u32) -> bool { return false; }
+// X86RegisterInfo::getLargestLegalSuperClass (no AVX-512 / VLX / APX)
+x86_largest_legal_super_class :: (rc: u32) -> u32 {
+    if rc == X86.GR8_NOREXRegClassID return rc;
+    if rc == X86.GR8_NOREX2RegClassID || rc == X86.GR16_NOREX2RegClassID || rc == X86.GR32_NOREX2RegClassID ||
+       rc == X86.GR64_NOREX2RegClassID || rc == X86.GR32_NOREX2_NOSPRegClassID || rc == X86.GR64_NOREX2_NOSPRegClassID ||
+       rc == X86.GR64_with_sub_16bit_in_GR16_NOREX2RegClassID return rc;
+    size := x86_rc_reg_size_bits(rc);
+    supers := x86_rc_super_classes(rc);
+    i := 0;
+    sup := rc;
+    while true {
+        if sup == {
+            case X86.FR32RegClassID; #through; case X86.FR64RegClassID; #through;
+            case X86.VR128RegClassID; #through; case X86.VR256RegClassID; #through;
+            case X86.GR8RegClassID; #through; case X86.GR16RegClassID; #through; case X86.GR32RegClassID; #through;
+            case X86.GR64RegClassID; #through; case X86.GR8_NOREX2RegClassID; #through; case X86.GR16_NOREX2RegClassID; #through;
+            case X86.GR32_NOREX2RegClassID; #through; case X86.GR64_NOREX2RegClassID; #through; case X86.RFP32RegClassID; #through;
+            case X86.RFP64RegClassID; #through; case X86.RFP80RegClassID; #through; case X86.VR512_0_15RegClassID; #through;
+            case X86.VR512RegClassID;
+                if x86_rc_reg_size_bits(sup) == size return sup;
+        }
+        if i < supers.count { sup = supers[i]; i += 1; }
+        else break;
+    }
+    return rc;
+}
+
+// RegisterClassInfo::isProperSubClass
+rc_is_proper_sub_class :: (rc: u32) -> bool {
+    sup := x86_largest_legal_super_class(rc);
+    return sup != rc && rc_num_allocatable_regs(sup) > rc_num_allocatable_regs(rc);
+}
+
+// MachineInstr::getRegClassConstraint (explicit operands only; inline asm constraints are not modelled: none)
+mi_reg_class_constraint :: (m: Mi, op_idx: u32) -> s32 {
+    opc := mi(m).opcode;
+    if opc == X86.INLINEASM || opc == X86.INLINEASM_BR return -2;   // unknown: do not inflate
+    if op_idx >= mcid_num_operands(opc) return -1;
+    return mcid_op_reg_class(opc, op_idx, 0);
+}
+
+// MachineRegisterInfo::recomputeRegClass
+mri_recompute_reg_class :: (reg: Mreg) -> bool {
+    old_rc := mri_reg_class(reg);
+    new_rc := cast(s32) x86_largest_legal_super_class(old_rc);
+    if new_rc == cast(s32) old_rc return false;
+    for o: lis_reg_nodbg_operands(reg) {
+        m := mfn.operands[o].parent;
+        op_idx := cast(u32) mo_index_in_parent(o);
+        op_rc := mi_reg_class_constraint(m, op_idx);
+        if op_rc == -2 return false;
+        sub := ra_mo_subreg(o);
+        if sub {
+            if op_rc >= 0 new_rc = trc_get_matching_super_reg_class(cast(u32) new_rc, cast(u32) op_rc, sub);
+            else new_rc = x86_rc_sub_class_with_sub_reg(cast(u32) new_rc, sub);
+        } else if op_rc >= 0 new_rc = x86_rc_common_sub_class(cast(u32) new_rc, cast(u32) op_rc);
+        if new_rc < 0 || new_rc == cast(s32) old_rc return false;
+    }
+    mri_set_reg_class(reg, cast(u32) new_rc);
+    return true;
+}
 
 // ---------------------------------------------------------------- the driver
 rc_is_local_copy :: (m: Mi) -> bool {
@@ -1344,7 +1404,15 @@ ra_register_coalescer_run :: () {
     c.join_split_edges = false;     // -join-splitedges default
     rc_compute_loop_depths(*c.loop_depth);
     rc_join_all_intervals(*c);
-    // InflateRegs / MRI->recomputeRegClass: not ported (rc_is_proper_sub_class)
+    // InflateRegs: sorted and unique, then recomputeRegClass
+    quick_sort(c.inflate_regs, (a: Mreg, b: Mreg) -> s64 { return cast(s64) a - cast(s64) b; });
+    prev: Mreg = 0;
+    for reg: c.inflate_regs {
+        if reg == prev continue;
+        prev = reg;
+        if lis_reg_nodbg_empty(reg) continue;
+        mri_recompute_reg_class(reg);
+    }
     deinit(*c.erased);
     deinit(*c.large_li_visits);
 }
