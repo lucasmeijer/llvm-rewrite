@@ -254,6 +254,8 @@ lrc_update_from_live_ins :: (c: *Live_Range_Calc) {
 }
 
 lrc_extend :: (c: *Live_Range_Calc, lr: *Live_Range, use: Slot_Index, phys_reg: Mreg, undefs: [] Slot_Index) {
+    mark := ptemp_get_mark();   // the work lists below are O(#blocks): release them per use
+    defer ptemp_set_mark(mark);
     use_mbb := sl_get_mbb_from_index(si_prev_slot(use));
     v, undef := lr_extend_in_block_undefs(lr, undefs, sl_get_mbb_start_idx(use_mbb), use);
     if v != VNI_NONE || undef return;
@@ -707,7 +709,8 @@ lis_create_segments_for_values :: (lr: *Live_Range, vnis: [] Vni) {
 
 lis_extend_segments_to_uses :: (segs: *Live_Range, work: *[..] Shrink_Work, reg: Mreg) {
     used_phis: [..] Vni; used_phis.allocator = temp;
-    live_out: [..] bool; live_out.allocator = temp; array_resize(*live_out, lis.block_by_number.count);
+    live_out: Table(s32, bool);   // SmallPtrSet: only the visited blocks (an array per call is O(#blocks))
+    live_out.allocator = temp;
     old_range := lis_get_interval(reg);
     while work.count {
         w := pop(work);
@@ -722,8 +725,8 @@ lis_extend_segments_to_uses :: (segs: *Live_Range, work: *[..] Shrink_Work, reg:
             if dup continue;
             array_add(*used_phis, v);
             for p: ra_mbb_preds(b) {
-                if live_out[mbb(p).number] continue;
-                live_out[mbb(p).number] = true;
+                if table_find_pointer(*live_out, mbb(p).number) continue;
+                table_set(*live_out, mbb(p).number, true);
                 stop := sl_get_mbb_end_idx(p);
                 pv := lr_get_vn_info_before(old_range, stop);
                 if pv != VNI_NONE array_add(work, .{stop, pv});
@@ -732,8 +735,8 @@ lis_extend_segments_to_uses :: (segs: *Live_Range, work: *[..] Shrink_Work, reg:
         }
         lr_add_segment(segs, .{block_start, idx, v});
         for p: ra_mbb_preds(b) {
-            if live_out[mbb(p).number] continue;
-            live_out[mbb(p).number] = true;
+            if table_find_pointer(*live_out, mbb(p).number) continue;
+            table_set(*live_out, mbb(p).number, true);
             stop := sl_get_mbb_end_idx(p);
             ov := lr_get_vn_info_before(old_range, stop);
             if ov != VNI_NONE array_add(work, .{stop, v});
@@ -802,11 +805,11 @@ lis_prune_value :: (lr: *Live_Range, kill: Slot_Index, end_points: *[..] Slot_In
     }
     lr_remove_segment(lr, kill, mbb_end);
     if end_points array_add(end_points, mbb_end);
-    visited: [..] bool; visited.allocator = temp; array_resize(*visited, lis.block_by_number.count);
+    visited: Table(s32, bool); visited.allocator = temp;
     // df_ext_iterator from each successor, sharing the visited set; skipChildren prunes
     Frame :: struct { b: Mbb; i: s64; }
     for succ: ra_mbb_succs(kill_mbb) {
-        if visited[mbb(succ).number] continue;
+        if table_find_pointer(*visited, mbb(succ).number) continue;
         stack: [..] Frame; stack.allocator = temp;
         // visit node: returns true when its children are to be walked
         visit :: (b: Mbb) -> bool #expand {
@@ -823,7 +826,7 @@ lis_prune_value :: (lr: *Live_Range, kill: Slot_Index, end_points: *[..] Slot_In
             if `end_points array_add(`end_points, end);
             return true;
         }
-        visited[mbb(succ).number] = true;
+        table_set(*visited, mbb(succ).number, true);
         if visit(succ) array_add(*stack, .{succ, 0});
         while stack.count {
             top := *stack[stack.count - 1];
@@ -831,8 +834,8 @@ lis_prune_value :: (lr: *Live_Range, kill: Slot_Index, end_points: *[..] Slot_In
             if top.i >= succs.count { stack.count -= 1; continue; }
             s := succs[top.i];
             top.i += 1;
-            if visited[mbb(s).number] continue;
-            visited[mbb(s).number] = true;
+            if table_find_pointer(*visited, mbb(s).number) continue;
+            table_set(*visited, mbb(s).number, true);
             if visit(s) array_add(*stack, .{s, 0});
         }
     }

@@ -683,8 +683,12 @@ lrup_flush :: (u: *Live_Range_Updater) {
     }
     gap := u.read_i - u.write_i;
     if gap < u.spills.count {
+        // segments.insert(ReadI, n, Segment()): one shift of the tail
         n := u.spills.count - gap;
-        for 1..n seg_insert(lr, u.read_i, .{});
+        old_count := lr.segments.count;
+        array_resize(*lr.segments, old_count + n, initialize = false);
+        i := old_count - 1;
+        while i >= u.read_i { lr.segments[i + n] = lr.segments[i]; i -= 1; }
     } else {
         seg_erase(lr, u.write_i + u.spills.count, u.read_i);
     }

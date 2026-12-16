@@ -165,6 +165,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
     if begins_with(b, "-jai-machine-ssa=") { mi_llc.machine_ssa = parse_bool(value_of(b), "jai-machine-ssa"); return true; }
     if begins_with(b, "-jai-run-pass=") { mi_llc.run_pass = value_of(b); return true; }
+    if b == "-jai-ra-debug" { ra_l5_debug = true; return true; }
     if b == "-jai-phi-no-split" { mi_llc.phi_no_split = true; return true; }
     if begins_with(b, "-jai-regalloc-o2-full=") { mi_llc.ra_full = parse_bool(value_of(b), "jai-regalloc-o2-full"); return true; }
     if begins_with(b, "-jai-ra-disable=") { mi_llc.ra_disabled = value_of(b); return true; }

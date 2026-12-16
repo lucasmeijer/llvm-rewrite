@@ -858,7 +858,9 @@ ra_machine_scheduler_run :: () {
             // initPolicy
             ms.track_pressure = r.num > n_int_regs / 2;
             ms.live_region_end = ifx r.end == MI_NONE then MI_NONE else ra_mi_next(r.end);
+            mark := ptemp_get_mark();
             msched_schedule_region();
+            ptemp_set_mark(mark);
         }
     }
     sd_reset();

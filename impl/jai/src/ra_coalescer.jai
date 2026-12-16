@@ -245,7 +245,16 @@ mi_substitute_register :: (m: Mi, from: Mreg, to_in: Mreg, sub_idx: u32) {
     }
 }
 // MRI->clearKillFlags: mri_clear_kill_flags (ms_core.jai)
-mri_has_one_non_dbg_use_rc :: (reg: Mreg) -> bool { return ra_vreg_use_nodbg_operands(reg).count == 1; }
+mri_has_one_non_dbg_use_rc :: (reg: Mreg) -> bool {
+    n := 0;
+    o := mri_reg_list_head(reg);
+    while o != MI_NONE {
+        op := *mfn.operands[o];
+        if !(op.flags & (MO_DEF | MO_DEBUG)) { n += 1; if n > 1 return false; }
+        o = op.reg_next;
+    }
+    return n == 1;
+}
 // MRI->isConstantPhysReg: mri_is_constant_phys_reg (ms_peephole.jai; reserved registers via mri_is_reserved)
 lv_is_allocatable_reg :: (r: u32) -> bool {
     for rc: 0..X86.NUM_REG_CLASSES-1 if x86_rc_is_allocatable(cast(u32) rc) && x86_rc_contains(cast(u32) rc, r) return true;
@@ -1391,13 +1400,18 @@ rc_late_live_interval_update :: (c: *Reg_Coalescer) {
 
 rc_copy_coalesce_work_list :: (c: *Reg_Coalescer, list: [] Mi) -> bool {
     progress := false;
-    current_erased: [..] Mi; current_erased.allocator = temp;
+    current_erased: [..] Mi;
+    defer array_free(current_erased);
     in_current :: (s: *[..] Mi, m: Mi) -> bool { for s.* if it == m return true; return false; }
     for *mp: list {
         m := mp.*;
         if m == MI_NONE continue;
         if rc_erased(c, m) || in_current(*current_erased, m) { mp.* = MI_NONE; continue; }
+        mark := ptemp_get_mark();
+        hw0 := ptemp_state.bytes;
         success, again := rc_join_copy(c, m, *current_erased);
+        if ra_l5_debug && ptemp_state.bytes > hw0 + 50_000_000 print("JOIN % used % MB\n", m, (ptemp_state.bytes - hw0) / 1000000);
+        ptemp_set_mark(mark);
         progress |= success;
         if success || !again mp.* = MI_NONE;
     }
@@ -1409,8 +1423,12 @@ rc_copy_coalesce_work_list :: (c: *Reg_Coalescer, list: [] Mi) -> bool {
 }
 
 rc_is_terminal_reg :: (dst: Mreg, copy: Mi) -> bool {
-    for o: lis_reg_nodbg_operands(dst) {
-        m := mfn.operands[o].parent;
+    o := mri_reg_list_head(dst);
+    while o != MI_NONE {
+        op := *mfn.operands[o];
+        o = op.reg_next;
+        if op.flags & MO_DEBUG continue;
+        m := op.parent;
         if m != copy && ta_mi_is_copy_like(m) return false;
     }
     return true;
@@ -1445,7 +1463,9 @@ rc_copy_coalesce_in_mbb :: (c: *Reg_Coalescer, b: Mbb) {
         while m != MI_NONE {
             defer m = ra_mi_next(m);
             if !ta_mi_is_copy_like(m) continue;
+            mark := ptemp_get_mark();
             apply := rc_apply_terminal_rule(c, m);
+            ptemp_set_mark(mark);
             if rc_is_local_copy(m) {
                 if apply array_add(*local_terms, m); else array_add(*c.local_work_list, m);
             } else {
@@ -1523,11 +1543,16 @@ rc_is_split_edge :: (b: Mbb) -> bool {
 ra_register_coalescer_run :: () {
     if mfn_exposes_returns_twice() return;
     c: Reg_Coalescer;
-    c.work_list.allocator = temp; c.local_work_list.allocator = temp; c.dead_defs.allocator = temp;
-    c.inflate_regs.allocator = temp; c.to_be_updated.allocator = temp; c.loop_depth.allocator = temp;
+    // heap-allocated: every joinCopy releases the temporary storage it used (see rc_copy_coalesce_work_list)
+    defer { array_free(c.work_list); array_free(c.local_work_list); array_free(c.dead_defs); array_free(c.inflate_regs);
+            array_free(c.to_be_updated); array_free(c.loop_depth); }
     c.join_global_copies = true;    // X86Subtarget::enableMachineScheduler
     c.join_split_edges = false;     // -join-splitedges default
-    rc_compute_loop_depths(*c.loop_depth);
+    // MachineLoopInfo (mc_loops.jai)
+    mdt_compute();
+    mloop_compute();
+    array_resize(*c.loop_depth, lis.block_by_number.count);
+    for b: mf_blocks() c.loop_depth[mbb(b).number] = mloop_depth(b);
     rc_join_all_intervals(*c);
     // InflateRegs: sorted and unique, then recomputeRegClass
     quick_sort(c.inflate_regs, (a: Mreg, b: Mreg) -> s64 { return cast(s64) a - cast(s64) b; });

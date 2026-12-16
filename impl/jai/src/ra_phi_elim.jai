@@ -136,7 +136,6 @@ pe_lower_phi_node :: (pe: *Ra_Phi_Elim_Lv, b: Mbb, after_phis: Mi, all_edges_cri
             }
         }
         bn := mbb(op_block).number;
-        if ra_l5_debug print("PE src=% bn=% cnt=% liveout=% undef=%\n", mreg_virt_index(src), bn, pe_use_count(pe, bn, src), lv_is_live_out(src, op_block), src_undef);
         if !src_undef && pe_use_count(pe, bn, src) == 0 && !lv_is_live_out(src, op_block) {
             kill_inst := MI_NONE;   // opBlock.end()
             term := insert_pos;
