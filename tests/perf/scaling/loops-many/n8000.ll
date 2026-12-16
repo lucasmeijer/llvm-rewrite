@@ -5,7 +5,6 @@
 ; @perf: opt -passes=loop-rotate
 ; @perf: opt -passes=licm
 ; @perf: llc -O0 -mtriple=x86_64-unknown-linux-gnu
-; @perf: llc -O2 -mtriple=x86_64-unknown-linux-gnu
 ; @generated: harness/run gen-perf, shape 'loops-many', n=8000
 define i64 @f(ptr %p, i64 %len) {
 entry:

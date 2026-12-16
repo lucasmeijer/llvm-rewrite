@@ -34,6 +34,9 @@ PROGRAM_OPT = ["-O2"]
 
 SIZES = [500, 2000, 8000]
 SHAPE_LLC = ["-O0", "-O2"]
+# llc -O2 on loops-many: LSR's ScalarEvolution queries recurse through every earlier loop (LLVM's own llc takes 3 s
+# at n2000 and overflows its stack at n8000), so that row measures one pathological SCEV recursion: left out.
+SHAPE_LLC_SKIP = {("loops-many", "-O2")}
 # Shapes that are too cheap at SIZES to rise above process startup get scaled up.
 SIZE_FACTOR = {"straightline": 8, "switch": 4}
 
@@ -183,7 +186,7 @@ def gen_shape(shape: str, n: int):
     fn, pipelines = SHAPES[shape]
     head = [f"; @perf-size: {n}"] + [f"; @opt: {p}" for p in pipelines] + ["; @perf: opt"] + [f"; @perf: opt {p}" for p in pipelines]
     # the backend on LLVM's output of the first @opt (the shapes have no target triple)
-    head += [f"; @perf: llc {o} -mtriple=x86_64-unknown-linux-gnu" for o in SHAPE_LLC]
+    head += [f"; @perf: llc {o} -mtriple=x86_64-unknown-linux-gnu" for o in SHAPE_LLC if (shape, o) not in SHAPE_LLC_SKIP]
     head.append(f"; @generated: harness/run gen-perf, shape {shape!r}, n={n}")
     write(PERF / "scaling" / shape / f"n{n}.ll", head, "\n".join(fn(n)) + "\n")
 
