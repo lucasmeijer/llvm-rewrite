@@ -135,7 +135,7 @@ xl_lower_global_or_external :: (dag: *Sel_Dag, op: SDValue, for_call: bool) -> S
     if is_gv {
         global_offset: s64 = 0;
         // X86::isOffsetSuitableForCodeModel(Offset, Small, hasSymbolicDisplacement=true)
-        if flags == X86II_MO_NO_FLAG && offset >= 0 && offset < 16 * 1024 * 1024 { global_offset = offset; offset = 0; }
+        if flags == X86II_MO_NO_FLAG && offset >= -0x8000_0000 && offset < 16 * 1024 * 1024 { global_offset = offset; offset = 0; }
         result = sd_get_global_address(dag, gv, ptr_vt, global_offset, true, flags);
     } else {
         result = sd_get_external_symbol(dag, sym, ptr_vt, true, flags);

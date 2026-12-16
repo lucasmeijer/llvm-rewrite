@@ -816,7 +816,24 @@ sd_fold_binary :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, n2: SDValue, f
         ok, r := sd_fold_int_binop(opc, dag.n_aux[n1.node], dag.n_aux[n2.node], mvt_size_in_bits(vt));
         if ok return sd_get_constant(dag, r, vt);
     }
+    // fold (add Sym, c) -> Sym+c
+    if dag.n_opc[n1.node] == ISD.GlobalAddress return sd_fold_symbol_offset(dag, opc, vt, n1.node, n2.node);
+    if sd_is_commutative_binop(opc) && dag.n_opc[n2.node] == ISD.GlobalAddress return sd_fold_symbol_offset(dag, opc, vt, n2.node, n1.node);
     return SD_NULL;
+}
+// SelectionDAG::FoldSymbolOffset with TargetLowering::isOffsetFoldingLegal (X86 keeps the default: the global
+// is dso_local and the code is not position independent)
+sd_fold_symbol_offset :: (dag: *Sel_Dag, opc: u32, vt: MVT, ga: u32, n2: u32) -> SDValue {
+    gv := cast(Value_Id) dag.n_aux[ga];
+    if !xl_should_assume_dso_local(gv) || xl_reloc_model != .Static return SD_NULL;
+    if dag.n_opc[n2] != ISD.Constant return SD_NULL;
+    off := sd_sext_bits(dag.n_aux[n2], cast(u32) mvt_size_in_bits(sd_node_vt(dag, n2, 0)));
+    if opc == {
+        case ISD.ADD; #through; case ISD.PTRADD;
+        case ISD.SUB; off = cast,no_check(s64) (0 - cast,no_check(u64) off);
+        case; return SD_NULL;
+    }
+    return sd_get_global_address(dag, gv, vt, cast,no_check(s64) (dag.n_aux2[ga] + cast,no_check(u64) off));
 }
 sd_is_plain_const :: (dag: *Sel_Dag, v: SDValue) -> bool {
     return dag.n_opc[v.node] == ISD.Constant && !sd_is_opaque(dag, v.node);
