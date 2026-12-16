@@ -2,3 +2,4 @@
 #load "ms_core.jai";
 #load "ms_tii.jai";
 #load "ms_peephole.jai";
+#load "ms_cse.jai";

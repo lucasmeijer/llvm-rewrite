@@ -266,7 +266,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
         case .X86_CMOV_CONVERSION;
         case .EARLY_MACHINE_LICM;
-        case .MACHINE_CSE;
+        case .MACHINE_CSE; ms_machine_cse_run();
         case .MACHINE_SINK;
         case .PEEPHOLE_OPT; ms_peephole_run();
         case .DEAD_MI_ELIM_2; ms_dead_mi_elim_run();
