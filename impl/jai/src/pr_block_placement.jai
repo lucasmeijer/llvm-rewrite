@@ -342,8 +342,7 @@ mbp_can_tail_duplicate_unplaced_preds :: (m: *Mbp, b: Mbb, succ: Mbb, chain: s32
     duplicate := true;
     num_dup: u32 = 0;
     successors := mbb(b).succs;
-    num_unique_succs := 0;   // SmallPtrSet size
-    for x, xi: successors { dup := false; for k: 0..xi-1 if successors[k] == x dup = true; if !dup num_unique_succs += 1; }
+    num_unique_succs := successors.count;   // SmallPtrSet size (an MBB's successor list has no duplicates)
     for pred: mbb(succ).preds {
         if pred == b || !mbp_in_filter(m, pred) || (mbp_chain_id(m, pred) == chain && mbb(succ).succs.count != 0) continue;
         if !td_can_tail_duplicate(succ, pred) {

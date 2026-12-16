@@ -368,8 +368,10 @@ td_tail_duplicate :: (td: *Td, is_simple: bool, tail: Mbb, forced_layout_pred: M
     if is_simple return td_duplicate_simple_bb(td, tail, tdbbs);
     changed := false;
     preds: [..] Mbb; preds.allocator = temp;
-    if candidates.count { for candidates array_add_if_unique(*preds, it); }
-    else for mbb(tail).preds array_add_if_unique(*preds, it);
+    // SmallSetVector: insertion order, unique (a seen-array, not a linear search: blocks can have thousands of preds)
+    seen := NewArray(mfn.blocks.count, bool,, allocator = temp);
+    src := ifx candidates.count then candidates else mbb(tail).preds;
+    for src if !seen[it] { seen[it] = true; array_add(*preds, it); }
     has_profile, _ := fn_entry_count(mfn.ir_func);
     for pred: preds {
         assert(tail != pred, "Single-block loop should have been rejected earlier!");
