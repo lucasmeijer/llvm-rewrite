@@ -13,3 +13,4 @@
 #load "pr_late_cleanup.jai";
 #load "pr_postra_sink.jai";
 #load "pr_machine_licm.jai";
+#load "pr_fixup_bw.jai";
