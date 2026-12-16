@@ -1,8 +1,8 @@
 // PeepholeOptimizer (llc -O1+ "peephole-opt").
 // Ported from llvm/lib/CodeGen/PeepholeOptimizer.cpp (PeepholeOptimizer::run and the per-instruction
 // optimizations), with the X86InstrInfo hooks in ms_tii.jai.
-// Not ported yet (the instruction is left alone, never wrong): the coalescable / uncoalescable copy rewriting (ValueTracker), load folding (optimizeLoadInstr needs the X86
-// memory-fold tables). optimizeSelect / optimizeCondBranch are no-ops on X86.
+// Not ported yet (the instruction is left alone, never wrong): the coalescable / uncoalescable copy rewriting
+// (ValueTracker). Load folding: ms_fold.jai. optimizeSelect / optimizeCondBranch are no-ops on X86.
 
 Ms_Peephole :: struct {
     local_mis: [..] bool;                 // LocalMIs: instructions already seen in this block (by Mi)
@@ -131,9 +131,26 @@ ms_peephole_block :: (st: *Ms_Peephole, b: Mbb) -> bool {
             }
         }
 
-        // load folding (isLoadFoldable / foldLoadInto): not ported; the candidate set stays empty
-
-        if mi_is_load_fold_barrier(i) st.fold_as_load_def_candidates.count = 0;
+        cur := i;
+        if !ms_pp_is_load_foldable(st, cur) && st.fold_as_load_def_candidates.count {
+            num_defs := cast(s64) mcid_num_defs(mi_opc(cur));
+            k := num_defs;
+            while k < mi_num_operands(cur) {
+                defer k += 1;
+                op := mi_op(cur, k);
+                if op.kind != .REGISTER continue;
+                r := op.reg;
+                if array_find(st.fold_as_load_def_candidates, r) {
+                    fold_mi := ms_pp_fold_load_into(st, cur, r);
+                    if fold_mi != MI_NONE {
+                        array_unordered_remove_by_value(*st.fold_as_load_def_candidates, r);
+                        changed = true;
+                        cur = fold_mi;
+                    }
+                }
+            }
+        }
+        if mi_is_load_fold_barrier(cur) st.fold_as_load_def_candidates.count = 0;
     }
     return changed;
 }
@@ -143,7 +160,18 @@ ms_pp_optimize_cmp_instr :: (st: *Ms_Peephole, i: Mi) -> bool {
     if !tii_analyze_compare(i, *ci) || mreg_is_physical(ci.src) || mreg_is_physical(ci.src2) return false;
     if !tii_optimize_compare_instr(i, ci) return false;
     ms_pp_set_local(st, i, false);
-    // the load fold after an eliminated compare needs optimizeLoadInstr: not ported
+    // the eliminated compare may have been the extra use preventing a load from being folded
+    if mreg_is_virtual(ci.src) && ra_vreg_use_nodbg_instrs(ci.src).count == 1 {
+        flag_producer := ra_vreg_use_nodbg_instrs(ci.src)[0];
+        load_mi := mri_get_vreg_def(ci.src);
+        if ms_pp_local(st, flag_producer) && load_mi != MI_NONE && mcid_has(mi_opc(load_mi), MCID.FoldableAsLoad) &&
+           mi_may_load(load_mi) && ms_pp_local(st, load_mi) {
+            ok := true;
+            x := mfn.instrs[load_mi].next;
+            while x != flag_producer && x != MI_NONE { if mi_is_load_fold_barrier(x) { ok = false; break; } x = mfn.instrs[x].next; }
+            if ok ms_pp_fold_load_into(st, flag_producer, ci.src);
+        }
+    }
     return true;
 }
 
@@ -326,4 +354,29 @@ ms_pp_optimize_recurrence :: (phi: Mi) -> bool {
         }
     }
     return changed;
+}
+
+// isLoadFoldable
+ms_pp_is_load_foldable :: (st: *Ms_Peephole, i: Mi) -> bool {
+    if !mcid_has(mi_opc(i), MCID.FoldableAsLoad) || !mi_may_load(i) return false;
+    if mcid_num_defs(mi_opc(i)) != 1 return false;
+    r := mi_op(i, 0).reg;
+    if mreg_is_virtual(r) && !mi_op(i, 0).sub_reg && ra_vreg_use_nodbg_instrs(r).count == 1 {
+        array_add_if_unique(*st.fold_as_load_def_candidates, r);
+        return true;
+    }
+    return false;
+}
+
+// foldLoadInto
+ms_pp_fold_load_into :: (st: *Ms_Peephole, i: Mi, fold_reg: Mreg) -> Mi {
+    def_mi: Mi;
+    fold_mi := ms_optimize_load_instr(i, fold_reg, *def_mi);
+    if fold_mi == MI_NONE return MI_NONE;
+    ms_pp_set_local(st, i, false);
+    ms_pp_set_local(st, def_mi, false);
+    ms_pp_set_local(st, fold_mi, true);
+    mi_erase(i);
+    mi_erase(def_mi);
+    return fold_mi;
 }
