@@ -208,7 +208,7 @@ Live_Out_Pair :: struct { value: Vni = VNI_NONE; dom_node: s32 = -1; }   // dom_
 Live_In_Block :: struct { lr: *Live_Range; dom_node: s32 = -1; kill: Slot_Index = SI_INVALID; value: Vni = VNI_NONE; }
 
 Live_Range_Calc :: struct {
-    seen: [..] bool;                   // by block number
+    seen: [..] u64;                    // BitVector by block number
     map: [..] Live_Out_Pair;           // by block number
     live_in: [..] Live_In_Block;
     entry_infos: [..] struct { lr: *Live_Range; def_on_entry: [..] bool; undef_on_entry: [..] bool; };
@@ -218,19 +218,21 @@ lrc_num_blocks :: () -> s64 { return lis.block_by_number.count; }
 
 lrc_reset_live_out_map :: (c: *Live_Range_Calc) {
     n := lrc_num_blocks();
-    c.seen.count = 0; array_resize(*c.seen, n);
-    for *c.seen it.* = false;
+    w := (n + 63) / 64;
+    if c.seen.count != w { c.seen.count = 0; array_resize(*c.seen, w); }
+    for *c.seen it.* = 0;
     for c.entry_infos { array_free(it.def_on_entry); array_free(it.undef_on_entry); }
     c.entry_infos.count = 0;
     array_resize(*c.map, n);
 }
+lrc_seen :: inline (c: *Live_Range_Calc, n: s64) -> bool { return (c.seen[n / 64] >> cast(u64) (n % 64)) & 1 != 0; }
 lrc_reset :: (c: *Live_Range_Calc) {
     lrc_reset_live_out_map(c);
     c.live_in.count = 0;
 }
 lrc_set_live_out_value :: (c: *Live_Range_Calc, b: Mbb, v: Vni) {
     n := mbb(b).number;
-    c.seen[n] = true;
+    c.seen[n / 64] |= (cast(u64) 1) << cast(u64) (n % 64);
     c.map[n] = .{v, -1};
 }
 lrc_add_live_in_block :: (c: *Live_Range_Calc, lr: *Live_Range, dom_node: s32, kill := SI_INVALID) {
@@ -284,7 +286,7 @@ lrc_is_def_on_entry :: (c: *Live_Range_Calc, lr: *Live_Range, undefs: [] Slot_In
     while i < work.count {
         n := work[i]; i += 1;
         blk := lis.block_by_number[n];
-        if c.seen[n] {
+        if lrc_seen(c, n) {
             lob := c.map[n];
             if lob.value != VNI_NONE && lob.value != VNI_UNDEF return mark_defined(blk);
         }
@@ -326,7 +328,7 @@ lrc_find_reaching_defs :: (c: *Live_Range_Calc, lr: *Live_Range, use_mbb: Mbb, u
         found_undef |= ra_mbb_pred_count(b) == 0;
         for p: ra_mbb_preds(b) {
             pn := mbb(p).number;
-            if c.seen[pn] {
+            if lrc_seen(c, pn) {
                 v := c.map[pn].value;
                 if v != VNI_NONE {
                     if the_vni != VNI_NONE && the_vni != v unique = false;
@@ -395,7 +397,7 @@ lrc_update_ssa :: (c: *Live_Range_Calc) {
             b := lis.block_by_number[node];
             idom := lis.dom_idom[node];
             idom_value: Live_Out_Pair;
-            need_phi := idom < 0 || !c.seen[idom];
+            need_phi := idom < 0 || !lrc_seen(c, idom);
             if !need_phi {
                 idom_value = c.map[idom];
                 if idom_value.value != VNI_NONE && idom_value.value != VNI_UNDEF && idom_value.dom_node < 0 {
@@ -565,6 +567,8 @@ lis_compute_virt_regs :: () {
         reg := mreg_from_virt_index(cast(u32) i);
         if lis_reg_nodbg_empty(reg) continue;
         li := lis_create_empty_interval(reg);
+        mark := ptemp_get_mark();
+        defer ptemp_set_mark(mark);
         need_split := lis_compute_virt_reg_interval(li);
         if need_split {
             split: [..] *Live_Interval; split.allocator = temp;
