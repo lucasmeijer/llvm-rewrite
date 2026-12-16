@@ -234,3 +234,24 @@ sdb_visit_store_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32) {
     dag.root = st;
 }
 
+
+// visitSelect of a first-class aggregate: one SELECT per leaf, merged (the min/max matching needs scalar leaves)
+sdb_visit_select_aggregate :: (b: *Sd_Builder, i: Value_Id) {
+    dag := *b.dag;
+    vts: [..] MVT; vts.allocator = temp;
+    sd_compute_value_vts(vtype(i), *vts);
+    if vts.count == 0 return;
+    c := sdb_get_value(b, op(i, 0));
+    l := sdb_get_value(b, op(i, 1));
+    r := sdb_get_value(b, op(i, 2));
+    sdb_cur_loc(b);
+    opc: u32 = ifx mvt_is_vector(sd_vt(dag, c)) then cast(u32) ISD.VSELECT else ISD.SELECT;
+    values: [..] SDValue; values.allocator = temp;
+    for k: 0..vts.count - 1 {
+        lv := SDValue.{ l.node, l.res + cast(u32) k };
+        rv := SDValue.{ r.node, r.res + cast(u32) k };
+        tmp: [3] SDValue; tmp[0] = c; tmp[1] = lv; tmp[2] = rv;
+        array_add(*values, sd_get_node_flags(dag, opc, sd_vt(dag, lv), tmp, sdb_ir_flags(i)));
+    }
+    sdb_set_value(b, i, .{ sd_get_node_raw(dag, ISD.MERGE_VALUES, sd_get_vt_list_arr(dag, vts), values), 0 });
+}

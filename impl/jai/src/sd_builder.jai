@@ -500,6 +500,7 @@ sdb_visit_store :: (b: *Sd_Builder, i: Value_Id) {
 }
 
 sdb_visit_select :: (b: *Sd_Builder, i: Value_Id) {
+    if sd_is_aggregate_type(vtype(i)) { sdb_visit_select_aggregate(b, i); return; }   // sd_aggregates.jai
     c := sdb_get_value(b, op(i, 0));
     t := sdb_get_value(b, op(i, 1));
     f := sdb_get_value(b, op(i, 2));
