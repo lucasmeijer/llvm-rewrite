@@ -43,8 +43,7 @@ unreachable_block_elim_run :: (f: Value_Id) -> Preserved {
 // ---------------------------------------------------------------- guards
 
 cg_module_has_function :: (name: string) -> bool {
-    for ir.m_functions if vkind(it) == .FUNCTION && vname(it) == name return true;
-    return false;
+    return module_get_function(name) != NONE;   // (the symbol table: a scan of every function per function was quadratic)
 }
 
 // ObjCARCContract::run: `if (!ModuleHasARC(M)) return false`
