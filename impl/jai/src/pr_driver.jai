@@ -71,6 +71,7 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
         case .PR_MACHINE_CP; #through;
         case .PR_MACHINE_CP2; pr_machine_cp_run();   // pr_machine_cp.jai
         case .PR_BRANCH_FOLDER; pr_branch_folder_run();   // pr_branch_folder.jai
+        case .PR_TAIL_DUP; pr_tail_duplication_run();   // pr_tail_dup.jai
         case .PR_BLOCK_PLACEMENT; pr_block_placement_run();   // pr_block_placement.jai
         case .PR_BREAK_FALSE_DEPS; pr_break_false_deps_run();   // pr_break_false_deps.jai
     }
