@@ -328,15 +328,15 @@ ra_expand_tcreturn :: (b: Mbb, i: Mi, opc: u32) {
     if offset != 0 ra_fatal("unsupported: tail call with a stack adjustment (guaranteed TCO)");
     nm: Mi;
     if opc == X86.TCRETURNdi64 || opc == X86.TCRETURNdi64cc {
-        nm = ra_build_mi(b, i, ifx opc == X86.TCRETURNdi64cc then cast(u32) X86.TAILJMPd64_CC else X86.TAILJMPd64);
+        nm = mc_build_before(b, i, ifx opc == X86.TCRETURNdi64cc then cast(u32) X86.TAILJMPd64_CC else X86.TAILJMPd64, mfn.instrs[i].debug_loc);
         ra_add_copy_of_operand(nm, jump_target);   // global address or external symbol, offset and target flags
         if opc == X86.TCRETURNdi64cc ra_add_imm(nm, ra_mo_imm(ra_op(i, 2)));   // the condition code
     } else if is_mem {
-        nm = ra_build_mi(b, i, X86.TAILJMPm64);
+        nm = mc_build_before(b, i, X86.TAILJMPm64, mfn.instrs[i].debug_loc);
         for k: 0..4 ra_add_copy_of_operand(nm, ra_op(i, cast(u32) k));
     } else {
         ra_mo_set_kill(jump_target, true);
-        nm = ra_build_mi(b, i, X86.TAILJMPr64);
+        nm = mc_build_before(b, i, X86.TAILJMPr64, mfn.instrs[i].debug_loc);
         ra_add_copy_of_operand(nm, jump_target);
     }
     // MachineInstr::copyImplicitOps: implicit register operands and register masks beyond the declared operands
