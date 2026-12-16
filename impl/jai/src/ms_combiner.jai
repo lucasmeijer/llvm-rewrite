@@ -49,15 +49,14 @@ mtm: Mtm;
 MTM_PR_KINDS :: X86_SCHED_NUM_PROC_RESOURCES;
 
 mtm_init :: () {
+    mtm = .{};   // the previous function's arrays lived in temp, which has been reset since
     mtm.blocks.allocator = temp; mtm.proc_release.allocator = temp; mtm.pr_depths.allocator = temp;
     mtm.pr_heights.allocator = temp; mtm.cycles.allocator = temp;
-    mtm.blocks.count = 0;
     array_resize(*mtm.blocks, mfn.blocks.count);
     for * mtm.blocks { it.live_ins.allocator = temp; }
     array_resize(*mtm.proc_release, mfn.blocks.count * MTM_PR_KINDS);
     array_resize(*mtm.pr_depths, mfn.blocks.count * MTM_PR_KINDS);
     array_resize(*mtm.pr_heights, mfn.blocks.count * MTM_PR_KINDS);
-    table_reset(*mtm.cycles);
 }
 
 mtm_has_valid_depth :: inline (t: *Mtm_Block) -> bool { return t.instr_depth != MTM_INVALID; }

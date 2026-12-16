@@ -14,6 +14,7 @@ Mi_Pass :: enum u8 {
     OPT_PHIS;               // "opt-phis"
     STACK_COLORING;         // "stack-coloring"
     DEAD_MI_ELIM;           // "dead-mi-elimination"
+    MACHINE_COMBINER;       // "machine-combiner"
     X86_CMOV_CONVERSION;    // "x86-cmov-conversion"
     EARLY_MACHINE_LICM;     // "early-machinelicm"
     MACHINE_CSE;            // "machine-cse"
@@ -71,6 +72,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .OPT_PHIS; return "opt-phis";
         case .STACK_COLORING; return "stack-coloring";
         case .DEAD_MI_ELIM; return "dead-mi-elimination";
+        case .MACHINE_COMBINER; return "machine-combiner";
         case .X86_CMOV_CONVERSION; return "x86-cmov-conversion";
         case .EARLY_MACHINE_LICM; return "early-machinelicm";
         case .MACHINE_CSE; return "machine-cse";
@@ -300,7 +302,8 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .OPT_PHIS; ms_opt_phis_run();
         case .STACK_COLORING; ms_stack_coloring_run(only_remove_markers = mi_llc.machine_ssa == 0 || mi_ms_disabled("stack-coloring"));
         case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
-        case .X86_CMOV_CONVERSION;
+        case .MACHINE_COMBINER; tsm_init(); ms_machine_combiner_run();
+        case .X86_CMOV_CONVERSION; tsm_init(); ms_cmov_conversion_run();
         case .EARLY_MACHINE_LICM; ms_licm_run();
         case .MACHINE_CSE; ms_machine_cse_run();
         case .MACHINE_SINK; ms_sink_run();
