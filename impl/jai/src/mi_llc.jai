@@ -265,7 +265,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .STACK_COLORING;
         case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
         case .X86_CMOV_CONVERSION;
-        case .EARLY_MACHINE_LICM;
+        case .EARLY_MACHINE_LICM; ms_licm_run();
         case .MACHINE_CSE; ms_machine_cse_run();
         case .MACHINE_SINK;
         case .PEEPHOLE_OPT; ms_peephole_run();

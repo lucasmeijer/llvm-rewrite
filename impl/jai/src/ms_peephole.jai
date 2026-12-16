@@ -1,8 +1,7 @@
 // PeepholeOptimizer (llc -O1+ "peephole-opt").
 // Ported from llvm/lib/CodeGen/PeepholeOptimizer.cpp (PeepholeOptimizer::run and the per-instruction
 // optimizations), with the X86InstrInfo hooks in ms_tii.jai.
-// Not ported yet (the instruction is left alone, never wrong): optimizeRecurrence (needs MachineLoopInfo),
-// the coalescable / uncoalescable copy rewriting (ValueTracker), load folding (optimizeLoadInstr needs the X86
+// Not ported yet (the instruction is left alone, never wrong): the coalescable / uncoalescable copy rewriting (ValueTracker), load folding (optimizeLoadInstr needs the X86
 // memory-fold tables). optimizeSelect / optimizeCondBranch are no-ops on X86.
 
 Ms_Peephole :: struct {
@@ -19,6 +18,8 @@ ms_peephole_run :: () -> bool {
     st.local_mis.allocator = temp; st.imm_def_regs.allocator = temp; st.fold_as_load_def_candidates.allocator = temp;
     st.imm_def_mis.allocator = temp; st.na_phys_to_virt.allocator = temp; st.copy_src_mis.allocator = temp;
     changed := false;
+    mdt_compute();
+    mloop_compute();
     b := mfn.first_block;
     while b != MI_NONE {
         changed |= ms_peephole_block(*st, b);
@@ -79,6 +80,7 @@ ms_peephole_block :: (st: *Ms_Peephole, b: Mbb) -> bool {
     table_reset(*st.na_phys_to_virt);
     table_reset(*st.copy_src_mis);
 
+    is_loop_header := mloop_is_header(b);
     ii := mfn.blocks[b].first;
     while ii != MI_NONE {
         i := ii;
@@ -86,7 +88,9 @@ ms_peephole_block :: (st: *Ms_Peephole, b: Mbb) -> bool {
         ms_pp_set_local(st, i, true);
         if mi_is_debug_instr(i) continue;
         if mi_is_position(i) continue;
-        // optimizeRecurrence: not ported (needs MachineLoopInfo)
+        if is_loop_header && mi_is_phi(i) {
+            if ms_pp_optimize_recurrence(i) { changed = true; continue; }
+        }
 
         if !mi_is_copy(i) {
             for k: 0..mi_num_operands(i)-1 {
@@ -268,6 +272,57 @@ ms_pp_optimize_ext_instr :: (st: *Ms_Peephole, i: Mi, b: Mbb) -> bool {
             if use_src_sub_idx mfn.operands[o].sub_reg = 0;
             mo_set_reg(o, new_vr);
             changed = true;
+        }
+    }
+    return changed;
+}
+
+// ---------------------------------------------------------------- optimizeRecurrence
+MS_MAX_RECURRENCE_CHAIN :: 3;   // -recurrence-chain-limit
+Ms_Recurrence_Instr :: struct { i: Mi; idx1: s64 = -1; idx2: s64 = -1; }
+
+// MachineInstr::isRegTiedToUseOperand(DefOpIdx, &UseOpIdx)
+mi_is_reg_tied_to_use_operand :: (i: Mi, def_idx: s64, use_idx: *s64) -> bool {
+    op := mi_op(i, def_idx);
+    if op.kind != .REGISTER || !(op.flags & MO_DEF) || !op.tied_to return false;
+    use_idx.* = cast(s64) op.tied_to - 1;
+    return true;
+}
+
+ms_pp_find_target_recurrence :: (reg: Mreg, targets: [] Mreg, rc: *[..] Ms_Recurrence_Instr) -> bool {
+    if array_find(targets, reg) return true;
+    if !mri_has_one_non_dbg_use(reg) return false;
+    if rc.count >= MS_MAX_RECURRENCE_CHAIN return false;
+    i := ra_vreg_use_nodbg_instrs(reg)[0];
+    idx := mi_find_register_use_operand_idx(i, reg);
+    if mcid_num_defs(mi_opc(i)) != 1 return false;
+    def_op := mi_op(i, 0);
+    if def_op.kind != .REGISTER || !mreg_is_virtual(def_op.reg) return false;
+    tied_use: s64;
+    if !mi_is_reg_tied_to_use_operand(i, 0, *tied_use) return false;
+    if idx == tied_use {
+        array_add(rc, .{i = i});
+        return ms_pp_find_target_recurrence(def_op.reg, targets, rc);
+    }
+    comm_idx := MS_COMMUTE_ANY_OPERAND_INDEX;
+    i1 := idx;
+    if ms_find_commuted_op_indices(i, *i1, *comm_idx) && comm_idx == tied_use {
+        array_add(rc, .{i, idx, comm_idx});
+        return ms_pp_find_target_recurrence(mi_op(i, 0).reg, targets, rc);
+    }
+    return false;
+}
+
+ms_pp_optimize_recurrence :: (phi: Mi) -> bool {
+    targets: [..] Mreg; targets.allocator = temp;
+    k := 1;
+    while k < mi_num_operands(phi) { array_add_if_unique(*targets, mi_op(phi, k).reg); k += 2; }
+    changed := false;
+    rc: [..] Ms_Recurrence_Instr; rc.allocator = temp;
+    if ms_pp_find_target_recurrence(mi_op(phi, 0).reg, targets, *rc) {
+        for rc if it.idx1 >= 0 {
+            changed = true;
+            ms_commute_instruction(it.i, it.idx1, it.idx2);
         }
     }
     return changed;

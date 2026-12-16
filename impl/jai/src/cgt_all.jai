@@ -140,3 +140,4 @@ cgt_dump_main :: (args: [] string) {
         fatal("usage: jai-cgt-dump mvt|isd|regs|rcs|instr NAME...");
     }
 }
+#load "cgt_x86_pressure.jai";
