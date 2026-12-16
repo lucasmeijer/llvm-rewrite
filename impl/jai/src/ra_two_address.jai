@@ -403,7 +403,7 @@ ta_reschedule_mi_below_kill :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, reg: Mre
     i := begin;
     while i != end {
         nx := ra_mi_next(i);
-        mi_move_before(i, t.mbb, kill_pos);
+        mi_splice_before(i, kill_pos);
         i = nx;
     }
     ta_dist_erase(t, m);
@@ -495,7 +495,7 @@ ta_reschedule_kill_above_mi :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, reg: Mre
     i := from;
     while i != to {
         nx := ra_mi_next(i);
-        mi_move_before(i, t.mbb, insert_pos);
+        mi_splice_before(i, insert_pos);
         i = nx;
     }
     nmi_p.* = ra_mi_prev(insert_pos);
@@ -555,7 +555,70 @@ ta_try_instruction_transform :: (t: *Ra_Two_Addr, mi_p: *Mi, nmi_p: *Mi, src_idx
     }
     if commuted return false;
     if ta_reschedule_kill_above_mi(t, mi_p, nmi_p, reg_b) return true;
-    // MI.mayLoad() && !regBKilled: unfoldMemoryOperand needs the X86 memory-fold tables (not ported)
+    if mi_may_load(m) && !reg_b_killed {
+        new_opc, load_reg_index := tii_get_opcode_after_memory_unfold(mi(m).opcode, true, false);
+        if new_opc != 0 && mcid_num_defs(new_opc) == 1 {
+            rc := mcid_op_reg_class(new_opc, load_reg_index, 0);
+            reg := mri_create_vreg(cast(u32) rc);   // getAllocatableClass: the X86 load classes are allocatable
+            new_mis: [..] Mi; new_mis.allocator = temp;
+            if !tii_unfold_memory_operand_load(m, reg, *new_mis) return false;
+            ra_mi_add_register_killed(new_mis[1], reg, false);
+            b := ra_mi_parent(m);
+            mbb_insert(b, m, new_mis[0]);
+            mbb_insert(b, m, new_mis[1]);
+            ta_dist_insert(t, new_mis[0], dist.*);
+            dist.* += 1;
+            ta_dist_insert(t, new_mis[1], dist.*);
+            new_dst_idx := ta_find_register_def_operand_idx(new_mis[1], reg_a);   // TRI = nullptr: exact
+            new_src_idx := ta_find_register_use_operand_idx(new_mis[1], reg_b);
+            new_mi := new_mis[1];
+            m2 := m;
+            ta_try_instruction_transform(t, *new_mi, *m2, cast(u32) new_src_idx, cast(u32) new_dst_idx, dist, true);
+            if ra_mo_is_kill(ra_op(new_mis[1], cast(u32) new_src_idx)) {
+                for k: 0..ra_nops(m)-1 {
+                    o := ra_op(m, k);
+                    if !ra_mo_is_reg(o) || !ra_is_virtual(ra_mo_reg(o)) continue;
+                    r := ra_mo_reg(o);
+                    if !ra_mo_is_def(o) {
+                        if ra_mo_is_kill(o) {
+                            if mi_kills_reg_exact(new_mis[0], r) lv_replace_kill_instruction(r, m, new_mis[0]);
+                            else lv_replace_kill_instruction(r, m, new_mis[1]);
+                        }
+                    } else if lv_remove_virtual_register_dead(r, m) {
+                        if ta_register_def_is_dead(new_mis[1], r) lv_add_virtual_register_dead(r, new_mis[1]);
+                        else lv_add_virtual_register_dead(r, new_mis[0]);
+                    }
+                }
+                lv_add_virtual_register_killed(reg, new_mis[1]);
+                ra_mi_erase(m);
+                ta_dist_erase(t, m);
+                mi_p.* = new_mis[1];
+            } else {
+                ra_mi_erase(new_mis[0]);
+                ra_mi_erase(new_mis[1]);
+                ta_dist_erase(t, new_mis[0]);
+                ta_dist_erase(t, new_mis[1]);
+                dist.* -= 1;
+            }
+        }
+    }
+    return false;
+}
+
+// findRegisterUseOperandIdx(Reg, TRI=nullptr)
+ta_find_register_use_operand_idx :: (m: Mi, reg: Mreg) -> s64 {
+    for k: 0..ra_nops(m)-1 {
+        o := ra_op(m, k);
+        if ra_mo_is_reg(o) && !ra_mo_is_def(o) && ra_mo_reg(o) == reg return k;
+    }
+    return -1;
+}
+// registerDefIsDead(Reg, TRI=nullptr)
+ta_register_def_is_dead :: (m: Mi, reg: Mreg) -> bool {
+    for k: 0..ra_nops(m)-1 {
+        o := ra_op(m, k);
+        if ra_mo_is_reg(o) && ra_mo_is_def(o) && ra_mo_reg(o) == reg return ra_mo_is_dead(o);
+    }
     return false;
 }
 

@@ -263,3 +263,24 @@ lis_handle_move :: (m: Mi, update_flags := false) {
     h.old_idx = old_index; h.new_idx = new_index; h.update_flags = update_flags;
     hme_update_all_ranges(*h, m);
 }
+
+// MachineBasicBlock::splice(InsertPos, MBB, MI) within one block: relinks the instruction list only (operands stay
+// in their use lists, in place, as in LLVM); before = MI_NONE appends. A no-op when before == m.
+mi_splice_before :: (m: Mi, before: Mi) {
+    if m == before return;
+    x := mi(m);
+    b := x.parent;
+    bb := mbb(b);
+    if x.prev != MI_NONE mi(x.prev).next = x.next; else bb.first = x.next;
+    if x.next != MI_NONE mi(x.next).prev = x.prev; else bb.last = x.prev;
+    if before == MI_NONE {
+        x.prev = bb.last; x.next = MI_NONE;
+        if bb.last != MI_NONE mi(bb.last).next = m; else bb.first = m;
+        bb.last = m;
+    } else {
+        p := mi(before).prev;
+        x.prev = p; x.next = before;
+        mi(before).prev = m;
+        if p != MI_NONE mi(p).next = m; else bb.first = m;
+    }
+}

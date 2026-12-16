@@ -399,7 +399,7 @@ gs_sched_node :: (id: u32) {
 // moveInstruction(MI, InsertPos); insert_pos MI_NONE = BB end
 msched_move_instruction :: (m: Mi, insert_pos: Mi) {
     if sd.region_begin == m sd.region_begin = ra_mi_next(m);
-    mi_move_before(m, sd.bb, insert_pos);
+    mi_splice_before(m, insert_pos);
     lis_handle_move(m, true);
     if sd.region_begin == insert_pos sd.region_begin = m;
 }

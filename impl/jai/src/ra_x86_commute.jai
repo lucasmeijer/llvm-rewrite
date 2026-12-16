@@ -462,3 +462,94 @@ tii_add_implicit_copy :: (n: Mi, m: Mi, reg: Mreg) {
         }
     }
 }
+
+// ---------------------------------------------------------------- memory operand unfolding (X86InstrInfo.cpp)
+// getOpcodeAfterMemoryUnfold(Opc, UnfoldLoad, UnfoldStore, &LoadRegIndex): 0 = none
+tii_get_opcode_after_memory_unfold :: (opc: u32, unfold_load: bool, unfold_store: bool) -> u32, u32 {
+    e := x86_lookup_unfold_table(opc);
+    if !e return 0, 0;
+    folded_load := (e.flags & TB_FOLDED_LOAD) != 0;
+    folded_store := (e.flags & TB_FOLDED_STORE) != 0;
+    if unfold_load && !folded_load return 0, 0;
+    if unfold_store && !folded_store return 0, 0;
+    return e.dst_op, e.flags & TB_INDEX_MASK;
+}
+
+// unfoldMemoryOperand(MF, MI, Reg, UnfoldLoad=true, UnfoldStore=false, NewMIs): the new instructions are created
+// detached (not in a block); returns false when not possible
+tii_unfold_memory_operand_load :: (m: Mi, reg: Mreg, new_mis: *[..] Mi) -> bool {
+    e := x86_lookup_unfold_table(mi(m).opcode);
+    if !e return false;
+    opc := e.dst_op;
+    index := e.flags & TB_INDEX_MASK;
+    if !(e.flags & TB_FOLDED_LOAD) return false;
+    folded_store := (e.flags & TB_FOLDED_STORE) != 0;
+    if e.flags & TB_BCAST_MASK return false;   // broadcast loads: AVX-512 only
+    rc := cast(u32) mcid_op_reg_class(opc, index, 0);
+    addr_ops: [..] Mo; addr_ops.allocator = temp;
+    before_ops: [..] Mo; before_ops.allocator = temp;
+    after_ops: [..] Mo; after_ops.allocator = temp;
+    imp_ops: [..] Mo; imp_ops.allocator = temp;
+    for i: 0..ra_nops(m)-1 {
+        o := ra_op(m, i);
+        if i >= index && i < index + X86_ADDR.NumOperands array_add(*addr_ops, o);
+        else if ra_mo_is_reg(o) && ra_mo_is_implicit(o) array_add(*imp_ops, o);
+        else if i < index array_add(*before_ops, o);
+        else if i > index array_add(*after_ops, o);
+    }
+    // extractLoadMMOs
+    mmos: [..] Mach_Mem_Operand; mmos.allocator = temp;
+    for id: mi(m).mem_ops {
+        mmo := mfn.mem_operands[id];
+        if !(mmo.flags & MMO_LOAD) continue;
+        mmo.flags &= ~MMO_STORE;
+        array_add(*mmos, mmo);
+    }
+    alignment := max(x86_rc_spill_size(rc), 16);
+    is_aligned := mmos.count != 0 && (cast(u64) 1 << mmos[0].base_align_log2) >= cast(u64) alignment;
+    lopc := ra_load_store_reg_opcode(reg, rc, is_aligned, true);
+    ld := mi_create(lopc, mi(m).debug_loc);
+    op: Mach_Operand; op.kind = .REGISTER; op.reg = reg; op.flags = MO_DEF;
+    mi_add_operand(ld, op);
+    for addr_ops { c := mfn.operands[it]; c.tied_to = 0; mi_add_operand(ld, c); }
+    for mmos mi_add_mem_operand(ld, it);
+    array_add(new_mis, ld);
+    data := mi_create(opc, mi(m).debug_loc);
+    if folded_store { d: Mach_Operand; d.kind = .REGISTER; d.reg = reg; d.flags = MO_DEF; mi_add_operand(data, d); }
+    for before_ops { c := mfn.operands[it]; c.tied_to = 0; mi_add_operand(data, c); }
+    u: Mach_Operand; u.kind = .REGISTER; u.reg = reg;
+    mi_add_operand(data, u);
+    for after_ops { c := mfn.operands[it]; c.tied_to = 0; mi_add_operand(data, c); }
+    for imp_ops {
+        src := mfn.operands[it];
+        c: Mach_Operand; c.kind = .REGISTER; c.reg = src.reg;
+        c.flags = MO_IMPLICIT | (src.flags & (MO_DEF | MO_KILL | MO_DEAD | MO_UNDEF));
+        mi_add_operand(data, c);
+    }
+    // MCInstrDesc tied operands of the new data instruction (CreateMachineInstr with the desc: ties come from the
+    // operand constraints when operands are added)
+    nops := mcid_num_operands(opc);
+    for k: 0..cast(s64) nops-1 {
+        t := mcid_tied_to(opc, cast(u32) k);
+        if t >= 0 && k < cast(s64) ra_nops(data) && cast(s64) t < cast(s64) ra_nops(data) mi_tie_operands(data, t, k);
+    }
+    dopc := mi(data).opcode;
+    if dopc == X86.CMP64ri32 || dopc == X86.CMP32ri || dopc == X86.CMP16ri || dopc == X86.CMP8ri {
+        mo1 := ra_op(data, 1);
+        if mfn.operands[mo1].kind == .IMMEDIATE && mfn.operands[mo1].imm == 0 {
+            nopc: u32;
+            if dopc == X86.CMP64ri32 nopc = X86.TEST64rr;
+            else if dopc == X86.CMP32ri nopc = X86.TEST32rr;
+            else if dopc == X86.CMP16ri nopc = X86.TEST16rr;
+            else nopc = X86.TEST8rr;
+            mi(data).opcode = nopc;
+            // ChangeToRegister(MO0.getReg(), isDef=false)
+            mfn.operands[mo1].kind = .REGISTER;
+            mfn.operands[mo1].reg = ra_mo_reg(ra_op(data, 0));
+            mfn.operands[mo1].flags = 0;
+            mfn.operands[mo1].imm = 0;
+        }
+    }
+    array_add(new_mis, data);
+    return true;
+}
