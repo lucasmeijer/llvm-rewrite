@@ -14,6 +14,7 @@ MS_SINK_LOAD_INSTS_PER_BLOCK_THRESHOLD :: 2000;
 MS_SINK_LOAD_BLOCKS_THRESHOLD :: 20;
 
 Ms_Sink :: struct {
+    aa: *Aa_Results;                           // AA (the codegen AAResults)
     ceb_candidates: [..] [2] Mbb;              // CEBCandidates (From, To)
     ce_merge: [..] Ms_Ce_Merge;                // CEMergeCandidates (SrcReg, To) -> From
     to_split: [..] [2] Mbb;                    // ToSplit (SetVector: insertion order)
@@ -30,6 +31,7 @@ ms_sink_run :: () -> bool {
     st.regs_to_clear_kill_flags.allocator = temp; st.has_store_cache.allocator = temp;
     st.store_instr_cache.allocator = temp; st.all_succs.allocator = temp;
     ms_sink_compute_analyses();
+    st.aa = ms_codegen_aa();
     ever := false;
     while true {
         made := false;
@@ -56,15 +58,16 @@ ms_sink_run :: () -> bool {
 ms_sink_compute_analyses :: () {
     mdt_compute();
     mpdt_compute();
-    mloop_compute();
+    mloop_compute();   // MBFI's loops
     mbfi_compute();
+    mcyc_compute();
 }
 
 // MachineBasicBlock::SplitCriticalEdge (+ MBFI->onEdgeSplit: the analyses are recomputed after the splits)
 ms_sink_split_edge :: (from: Mbb, to: Mbb) -> Mbb { return mbb_split_critical_edge(from, to); }
 
-// cycle queries (MachineCycleInfo ~ MachineLoopInfo)
-ms_cycle_depth :: (b: Mbb) -> u32 { return mloop_depth(b); }
+// MachineCycleInfo::getCycleDepth (ms_cycles.jai)
+ms_cycle_depth :: (b: Mbb) -> u32 { return mcyc_depth(b); }
 
 ms_sink_process_block :: (st: *Ms_Sink, b: Mbb) -> bool {
     if mfn.blocks[b].succs.count <= 1 || mfn.blocks[b].first == MI_NONE return false;
@@ -215,7 +218,7 @@ ms_sink_is_profitable_to_sink_to :: (st: *Ms_Sink, reg: Mreg, i: Mi, b: Mbb, suc
     break_phi_edge := false;
     b2 := ms_sink_find_succ_to_sink_to(st, i, succ, *break_phi_edge);
     if b2 != MI_NONE return ms_sink_is_profitable_to_sink_to(st, reg, i, succ, b2);
-    mcycle := mloop_for(b);
+    mcycle := mcyc_for(b);
     if mcycle == NONE return false;
     for k: 0..mi_num_operands(i)-1 {
         op := mi_op(i, k);
@@ -232,8 +235,8 @@ ms_sink_is_profitable_to_sink_to :: (st: *Ms_Sink, reg: Mreg, i: Mi, b: Mbb, suc
         } else {
             d := mri_get_vreg_def(r);
             if d == MI_NONE continue;
-            cyc := mloop_for(mfn.instrs[d].parent);
-            if cyc != mcycle || (mi_is_phi(d) && cyc != NONE && mloop_header(cyc) == mfn.instrs[d].parent) continue;
+            cyc := mcyc_for(mfn.instrs[d].parent);
+            if cyc != mcycle || (mi_is_phi(d) && cyc != NONE && mcyc_is_reducible(cyc) && mcyc_header(cyc) == mfn.instrs[d].parent) continue;
             // registerPressureSetExceedsLimit(1, RC, SuccToSinkTo): RegPressureTracker not ported (answers no)
         }
     }
@@ -256,8 +259,9 @@ ms_mmo_size :: (m: *Mach_Mem_Operand) -> s64 {
     return (bits + 7) / 8;
 }
 
-// MemOperandsHaveAlias without AA (AA = null: "may alias" when IR values differ)
-ms_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand) -> bool {
+// MemOperandsHaveAlias (MachineInstr.cpp) with UseTBAA = false. `aar` = null: no AA ("may alias" when the IR
+// values differ); otherwise the codegen AAResults (BasicAA; the scoped-noalias / TBAA results see no tags).
+ms_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand, aar: *Aa_Results = null) -> bool {
     same := a.ptr_kind == .IR_VALUE && b.ptr_kind == .IR_VALUE && a.ptr_value == b.ptr_value;
     if !same {
         if ms_mmo_is_psv(a) && b.ptr_kind == .IR_VALUE && !ms_mmo_psv_may_alias(a) return false;
@@ -266,18 +270,24 @@ ms_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand) -> bo
            (a.ptr_kind != .FIXED_STACK || a.ptr_fi == b.ptr_fi) &&
            a.ptr_kind != .GLOBAL_VALUE_CALL_ENTRY && a.ptr_kind != .EXTERNAL_SYMBOL_CALL_ENTRY same = true;
     }
+    wa := ms_mmo_size(a); wb := ms_mmo_size(b);
+    mn := min(a.offset, b.offset);
     if same {
-        wa := ms_mmo_size(a); wb := ms_mmo_size(b);
         if wa < 0 || wb < 0 return true;
-        mn := min(a.offset, b.offset); mx := max(a.offset, b.offset);
+        mx := max(a.offset, b.offset);
         low := ifx mn == a.offset then wa else wb;
         return mn + low > mx;
     }
-    return true;
+    if !aar return true;
+    if a.ptr_kind != .IR_VALUE || b.ptr_kind != .IR_VALUE || a.ptr_value == NONE || b.ptr_value == NONE return true;
+    la := ifx wa < 0 then LS_BEFORE_OR_AFTER else ls_precise(cast(u64) (wa + a.offset - mn));
+    lb := ifx wb < 0 then LS_BEFORE_OR_AFTER else ls_precise(cast(u64) (wb + b.offset - mn));
+    r := aa_alias(aa_query_new(aar), mloc(a.ptr_value, la), mloc(b.ptr_value, lb));
+    return r.kind != AR_NO;
 }
 
-// MachineInstr::mayAlias(AA = null, Other, UseTBAA = false)
-mi_may_alias :: (a: Mi, b: Mi) -> bool {
+// MachineInstr::mayAlias(AA, Other, UseTBAA = false); aar = null for AA = nullptr
+mi_may_alias :: (a: Mi, b: Mi, aar: *Aa_Results = null) -> bool {
     if mi_is_call(a) || mi_is_call(b) return true;
     if !mi_may_store(a) && !mi_may_store(b) return false;
     if !mi_may_load_or_store(a) || !mi_may_load_or_store(b) return false;
@@ -287,9 +297,18 @@ mi_may_alias :: (a: Mi, b: Mi) -> bool {
     for x: ma for y: mb {
         px := *mfn.mem_operands[x]; py := *mfn.mem_operands[y];
         if !(px.flags & MMO_STORE) && !(py.flags & MMO_STORE) continue;
-        if ms_mem_operands_have_alias(px, py) return true;
+        if ms_mem_operands_have_alias(px, py, aar) return true;
     }
     return false;
+}
+
+// The codegen AAResults of llc (AAResultsWrapperPass over the IR function, after the IR passes of codegen)
+ms_codegen_aa :: () -> *Aa_Results {
+    f := mfn.ir_func;
+    fam_invalidate(f, PRESERVE_NONE);   // the IR passes of codegen may have changed the function since
+    r := New(Aa_Results,, allocator = temp);
+    r.* = aa_results_for(f);
+    return r;
 }
 
 ms_pair_key :: (a: Mbb, b: Mbb) -> u64 { return (cast(u64) a << 32) | b; }
@@ -300,7 +319,7 @@ ms_sink_has_store_between :: (st: *Ms_Sink, from: Mbb, to: Mbb, i: Mi) -> bool {
     found, v := table_find(*st.has_store_cache, key);
     if found return v;
     sfound, list := table_find(*st.store_instr_cache, key);
-    if sfound { for s: list if mi_may_alias(s, i) return true; return false; }
+    if sfound { for s: list if mi_may_alias(s, i, st.aa) return true; return false; }
     saw_store := false; aliased := false;
     handled: [..] Mbb; handled.allocator = temp;
     handled_dom: [..] Mbb; handled_dom.allocator = temp;
@@ -347,7 +366,7 @@ ms_sink_has_store_between :: (st: *Ms_Sink, from: Mbb, to: Mbb, i: Mi) -> bool {
                 if mi_is_call(x) || mi_has_ordered_memory_ref(x) { mark(st, handled_dom, bb, from, to, key); return true; }
                 if mi_may_store(x) {
                     saw_store = true;
-                    if mi_may_alias(x, i) aliased = true;
+                    if mi_may_alias(x, i, st.aa) aliased = true;
                     array_add(*stores, x);
                 }
                 x = mfn.instrs[x].next;
@@ -401,8 +420,8 @@ ms_look_thru_copy_like :: (r: Mreg) -> Mreg {
 
 ms_sink_is_legal_to_break_critical_edge :: (i: Mi, from: Mbb, to: Mbb, break_phi_edge: bool) -> bool {
     if from == to || !mbb_is_successor(from, to) return false;
-    fc := mloop_for(from); tc := mloop_for(to);
-    if fc == tc && fc != NONE && mloop_header(fc) == to return false;
+    fc := mcyc_for(from); tc := mcyc_for(to);
+    if fc == tc && fc != NONE && (!mcyc_is_reducible(fc) || mcyc_header(fc) == to) return false;
     if !break_phi_edge {
         for p: mfn.blocks[to].preds if p != from && !mdt_dominates(to, p) return false;
     }
@@ -440,8 +459,8 @@ ms_sink_instruction :: (st: *Ms_Sink, i: Mi, saw_store: *bool) -> bool {
         if !mi_is_safe_to_move(i, *store) try_break = true;
         if !try_break && !mdt_dominates(parent, succ) try_break = true;
         if !try_break {
-            c := mloop_for(succ);
-            if c != NONE && mloop_header(c) == succ try_break = true;
+            c := mcyc_for(succ);
+            if c != NONE && (!mcyc_is_reducible(c) || mcyc_header(c) == succ) try_break = true;
         }
         if try_break {
             ms_sink_postpone_split_critical_edge(st, i, parent, succ, break_phi_edge);

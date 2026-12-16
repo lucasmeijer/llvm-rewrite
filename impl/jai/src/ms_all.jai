@@ -15,3 +15,4 @@
 #load "ms_call_frame_opt.jai";
 #load "ms_combiner.jai";
 #load "ms_cmov.jai";
+#load "ms_cycles.jai";

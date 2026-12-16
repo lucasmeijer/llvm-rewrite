@@ -2,8 +2,8 @@
 // overlap. Ported from llvm/lib/CodeGen/StackColoring.cpp (LifetimeStartOnFirstUse = true,
 // ProtectFromEscapedAllocas = false).
 // SlotIndexes are a plain numbering here (block start, instructions in layout order, block end = next start); live
-// intervals are sorted segment lists. remapInstructions rewrites frame indices and memory operands but leaves the
-// IR alone (LLVM also moves/RAUWs the IR allocas; only alias analysis of later passes would see that).
+// intervals are sorted segment lists. remapInstructions rewrites frame indices and memory operands and, like LLVM,
+// moves / RAUWs the IR allocas (alias analysis of later passes sees the merge).
 
 Ms_Seg :: struct { s: s64; e: s64; }
 
@@ -314,6 +314,12 @@ ms_sc_remap_instructions :: (st: *Ms_Sc, remap: [] s64) {
         fa := mfi_object(from).alloca; ta := mfi_object(to).alloca;
         if fa != NONE && ta != NONE {
             table_set(*alloca_to, fa, ta);
+            // the IR follows (AA of later passes): To moves before From, From's uses go to To (metadata uses
+            // become poison first); the From alloca itself stays. Opaque pointers: no bitcast.
+            if inst(fa).parent == inst(ta).parent && comes_before(fa, ta) inst_move_before(ta, fa);
+            md_value_replace(fa, const_poison(vtype(fa)));
+            replace_all_uses_with(fa, ta);
+            print_state.dirty = true;   // the printer's cached slot numbers
             array_add_if_unique(*merged, fa); array_add_if_unique(*merged, ta);
         }
         fk := mfi_object(from).ssp_layout; tk := mfi_object(to).ssp_layout;
