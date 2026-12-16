@@ -98,22 +98,33 @@ ms_sink_trivial_forward_coalescing :: (i: Mi) -> bool {
 }
 
 ms_sink_all_uses_dominated_by_block :: (reg: Mreg, b: Mbb, def_mbb: Mbb, break_phi_edge: *bool, local_use: *bool) -> bool {
-    uses := ra_vreg_use_nodbg_operands(reg);
-    if !uses.count return true;
+    // walks the register's operand list directly (no temporary use array: this runs once per instruction and
+    // candidate successor)
+    is_use :: inline (o: Mo) -> bool { f := mfn.operands[o].flags; return !(f & MO_DEF) && !(f & MO_DEBUG); }
+    head := mri_reg_list_head(reg);
+    any_use := false;
     all_phi := true;
-    for o: uses {
-        u := mfn.operands[o].parent;
-        k := mo_index_in_parent(o);
-        if !(mfn.instrs[u].parent == b && mi_is_phi(u) && cast(Mbb) mi_op(u, k + 1).index == def_mbb) { all_phi = false; break; }
+    o := head;
+    while o != MI_NONE {
+        if is_use(o) {
+            any_use = true;
+            u := mfn.operands[o].parent;
+            if !(mfn.instrs[u].parent == b && mi_is_phi(u) && cast(Mbb) mi_op(u, mo_index_in_parent(o) + 1).index == def_mbb) { all_phi = false; break; }
+        }
+        o = mfn.operands[o].reg_next;
     }
+    if !any_use return true;
     if all_phi { break_phi_edge.* = true; return true; }
-    for o: uses {
-        u := mfn.operands[o].parent;
-        k := mo_index_in_parent(o);
-        use_block := mfn.instrs[u].parent;
-        if mi_is_phi(u) use_block = cast(Mbb) mi_op(u, k + 1).index;
-        else if use_block == def_mbb { local_use.* = true; return false; }
-        if !mdt_dominates(b, use_block) return false;
+    o = head;
+    while o != MI_NONE {
+        if is_use(o) {
+            u := mfn.operands[o].parent;
+            use_block := mfn.instrs[u].parent;
+            if mi_is_phi(u) use_block = cast(Mbb) mi_op(u, mo_index_in_parent(o) + 1).index;
+            else if use_block == def_mbb { local_use.* = true; return false; }
+            if !mdt_dominates(b, use_block) return false;
+        }
+        o = mfn.operands[o].reg_next;
     }
     return true;
 }
@@ -127,17 +138,30 @@ ms_sink_sorted_successors :: (st: *Ms_Sink, i: Mi, b: Mbb) -> [..] Mbb {
         if mdt_idom_block(*mdt, c) == mfn.instrs[i].parent && !mbb_is_successor(b, c) array_add(*all, c);
     }
     opt_size := fn_has_fn_attr(mfn.ir_func, .OptimizeForSize) || fn_has_fn_attr(mfn.ir_func, .MinSize);
-    // stable sort (insertion sort keeps equal elements in order)
+    // llvm::stable_sort (a merge sort: switch blocks have thousands of successors)
     less :: (l: Mbb, r: Mbb, opt_size: bool) -> bool {
         lf := mbfi_get_block_freq(l); rf := mbfi_get_block_freq(r);
         if opt_size || (!lf && !rf) return ms_cycle_depth(l) < ms_cycle_depth(r);
         return lf < rf;
     }
-    for k: 1..all.count-1 {
-        x := all[k];
-        j := k - 1;
-        while j >= 0 && less(x, all[j], opt_size) { all[j + 1] = all[j]; j -= 1; }
-        all[j + 1] = x;
+    tmp: [..] Mbb; tmp.allocator = temp; array_resize(*tmp, all.count, initialize = false);
+    width := 1;
+    while width < all.count {
+        lo := 0;
+        while lo < all.count {
+            mid := min(lo + width, all.count); hi := min(lo + 2 * width, all.count);
+            a := lo; c := mid; k := lo;
+            while a < mid && c < hi {
+                // take from the right run only when strictly less (stability)
+                if less(all[c], all[a], opt_size) { tmp[k] = all[c]; c += 1; } else { tmp[k] = all[a]; a += 1; }
+                k += 1;
+            }
+            while a < mid { tmp[k] = all[a]; a += 1; k += 1; }
+            while c < hi { tmp[k] = all[c]; c += 1; k += 1; }
+            lo = hi;
+        }
+        for x: 0..all.count-1 all[x] = tmp[x];
+        width *= 2;
     }
     table_add(*st.all_succs, b, all);
     return all;

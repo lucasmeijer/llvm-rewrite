@@ -489,7 +489,7 @@ mtm_instr_slack :: (b: Mbb, i: Mi) -> u32 {
 }
 
 // Trace::getResourceLength(Extrablocks = {b}, ExtraInstrs, RemoveInstrs) for the trace through b
-mtm_resource_length :: (b: Mbb, extra: [] u32, remove: [] u32) -> u32 {
+mtm_resource_length :: (b: Mbb, extra: [] u32, removed: [] u32) -> u32 {
     t := *mtm.blocks[b];
     pd := mtm_pr_depths(b); ph := mtm_pr_heights(b);
     extra_cycles :: (classes: [] u32, k: s64) -> u32 {
@@ -510,14 +510,14 @@ mtm_resource_length :: (b: Mbb, extra: [] u32, remove: [] u32) -> u32 {
         c := pd[k] + ph[k];
         c += mtm_proc_release(b)[k];
         c += extra_cycles(extra, k);
-        c -= extra_cycles(remove, k);
+        c -= extra_cycles(removed, k);
         pr_max = max(pr_max, c);
     }
     pr_max = mtm_get_cycles(pr_max);
     instrs := t.instr_depth + t.instr_height;
     instrs += mtm_get_resources(b).instr_count;
     instrs += cast(u32) extra.count;
-    instrs -= cast(u32) remove.count;
+    instrs -= cast(u32) removed.count;
     instrs /= X86_SCHED_MODEL.ISSUE_WIDTH;
     return max(instrs, pr_max);
 }
