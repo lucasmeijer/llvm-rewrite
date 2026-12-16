@@ -790,6 +790,7 @@ asm_emit_jump_table_info :: () {
     asm_switch_section("\t.section\t.rodata,\"a\",@progbits");
     asm_emit_alignment(8);
     for jt, idx: mfn.jump_tables {
+        if jt.blocks.count == 0 continue;   // removed by BranchFolder (MachineJumpTableInfo::RemoveJumpTable)
         asm_line(tprint(".LJTI%_%:", mfn.function_number, idx));
         for b: jt.blocks asm_directive(".quad", asm_block_label(b));
     }

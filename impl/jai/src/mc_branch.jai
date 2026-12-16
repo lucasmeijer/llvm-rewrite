@@ -122,6 +122,13 @@ mc_build_at_end :: (b: Mbb, opc: u32, dl: Md_Id) -> Mi {
     for r: mcid_implicit_uses(opc) mi_add_reg(i, r, MO_IMPLICIT);
     return i;
 }
+// BuildMI(MBB, Before, DL, get(Opc)) (with the MCID's implicit operands)
+mc_build_before :: (b: Mbb, before: Mi, opc: u32, dl: Md_Id) -> Mi {
+    i := mi_build(b, before, opc, dl);
+    for r: mcid_implicit_defs(opc) mi_add_reg(i, r, MO_IMPLICIT_DEF);
+    for r: mcid_implicit_uses(opc) mi_add_reg(i, r, MO_IMPLICIT);
+    return i;
+}
 mc_build_jcc :: (b: Mbb, target: Mbb, cc: s64, dl: Md_Id) {
     i := mc_build_at_end(b, X86.JCC_1, dl);
     mi_add_mbb(i, target);
@@ -164,11 +171,11 @@ mc_insert_branch :: (b: Mbb, tbb: Mbb, fbb_in: Mbb, cond: s64, dl: Md_Id = NONE)
     return count;
 }
 
-// X86InstrInfo::reverseBranchCondition: returns true when the condition can't be reversed
-// (GetOppositeBranchCondition asserts on the multi-branch codes; LLVM never reverses them in practice)
+// X86InstrInfo::reverseBranchCondition (GetOppositeBranchCondition; NE_OR_P <-> E_AND_NP): always succeeds
 mc_reverse_branch_condition :: (cond: *s64) -> bool {
-    if cond.* > X86.LAST_VALID_COND fatal("unsupported: reverseBranchCondition of a multi-branch X86 condition (%)", cond.*);
-    cond.* = xl_opposite_cc(cond.*);
+    if cond.* == X86.COND_NE_OR_P cond.* = X86.COND_E_AND_NP;
+    else if cond.* == X86.COND_E_AND_NP cond.* = X86.COND_NE_OR_P;
+    else cond.* = xl_opposite_cc(cond.*);
     return false;
 }
 

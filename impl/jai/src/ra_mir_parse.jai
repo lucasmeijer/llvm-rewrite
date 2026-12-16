@@ -257,6 +257,7 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
             o.mo.kind = .IMMEDIATE; o.mo.imm = ra_parse_int(w);
         } else if begins_with(w, "csr_") || begins_with(w, "CSR_") {
             o.mo.kind = .REGISTER_MASK; o.mo.index = ra_lookup_regmask(w);
+        } else if ra_parse_cfi_operand(c, w, *o.mo) {
         } else {
             ra_fatal(tprint("MIR: unsupported operand '%' in '%'", w, c.s));
         }
@@ -600,4 +601,36 @@ ra_parse_fp_constant :: (v: string) -> Value_Id {
     }
     ra_fatal(tprint("unsupported: constant '%' in the MIR driver", v));
     return NONE;
+}
+
+// CFI_INSTRUCTION operands (MIParser::parseCFIOperand): adds the frame instruction, the operand is its index
+ra_parse_cfi_operand :: (c: *Ra_Scan, w: string, mo: *Mach_Operand) -> bool {
+    cfi: Mc_Cfi;
+    reg :: (c: *Ra_Scan) -> u32 {
+        rw := ra_word(c);
+        if !begins_with(rw, "$") ra_fatal(tprint("MIR: expected a register in CFI operand '%'", c.s));
+        return cast(u32) mi_target_reg_to_dwarf(ra_lookup_reg(slice(rw, 1, rw.count - 1)));
+    }
+    num :: (c: *Ra_Scan) -> s64 {
+        iw := ra_word(c);
+        if iw.count == 0 && ra_peek(c) == #char "-" { c.p += 1; iw = tprint("-%", ra_word(c)); }
+        return ra_parse_int(iw);
+    }
+    if w == {
+        case "same_value"; cfi.op = .SAME_VALUE; cfi.reg = reg(c);
+        case "remember_state"; cfi.op = .REMEMBER_STATE;
+        case "restore_state"; cfi.op = .RESTORE_STATE;
+        case "offset"; cfi.op = .OFFSET; cfi.reg = reg(c); ra_expect(c, #char ","); cfi.offset = num(c);
+        case "rel_offset"; cfi.op = .REL_OFFSET; cfi.reg = reg(c); ra_expect(c, #char ","); cfi.offset = num(c);
+        case "def_cfa_register"; cfi.op = .DEF_CFA_REGISTER; cfi.reg = reg(c);
+        case "def_cfa_offset"; cfi.op = .DEF_CFA_OFFSET; cfi.offset = num(c);
+        case "adjust_cfa_offset"; cfi.op = .ADJUST_CFA_OFFSET; cfi.offset = num(c);
+        case "def_cfa"; cfi.op = .DEF_CFA; cfi.reg = reg(c); ra_expect(c, #char ","); cfi.offset = num(c);
+        case "restore"; cfi.op = .RESTORE; cfi.reg = reg(c);
+        case "undefined"; cfi.op = .UNDEFINED; cfi.reg = reg(c);
+        case; return false;
+    }
+    mo.kind = .CFI_INDEX;
+    mo.index = mf_add_frame_inst(cfi);
+    return true;
 }

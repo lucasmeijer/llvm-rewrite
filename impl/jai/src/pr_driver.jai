@@ -70,6 +70,8 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
     if p == {
         case .PR_MACHINE_CP; #through;
         case .PR_MACHINE_CP2; pr_machine_cp_run();   // pr_machine_cp.jai
+        case .PR_BRANCH_FOLDER; pr_branch_folder_run();   // pr_branch_folder.jai
+        case .PR_BREAK_FALSE_DEPS; pr_break_false_deps_run();   // pr_break_false_deps.jai
     }
     return true;
 }
