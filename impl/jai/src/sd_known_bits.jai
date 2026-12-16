@@ -610,8 +610,8 @@ sd_vector_known_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> Sd_Known {
         for i: 0..cast(s64) sd_nops(dag, n) - 1 {
             e := sd_op(dag, n, cast(u32) i);
             o := sd_vopc(dag, e);
-            if o == ISD.UNDEF || o == ISD.POISON continue;
-            if o != ISD.Constant return known;
+            // (computeKnownBits of an UNDEF operand knows nothing, so it ends the intersection like LLVM's)
+            if o != ISD.Constant return kb_unknown(bits);   // (not the partly intersected value)
             k := kb_constant(dag.n_aux[e.node], bits);
             if first { known = k; first = false; } else known = kb_intersect(known, k);
         }
