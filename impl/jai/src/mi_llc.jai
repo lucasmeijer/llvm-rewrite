@@ -23,6 +23,7 @@ Mi_Pass :: enum u8 {
     LRSHRINK;               // "lrshrink"
     X86_FIXUP_SETCC;        // "x86-fixup-setcc"
     X86_OPTIMIZE_LEAS;      // "x86-optimize-leas"
+    X86_CF_OPT;             // "x86-cf-opt"
     X86_FLAGS_COPY_LOWERING;// "x86-flags-copy-lowering"
     // TargetPassConfig::addOptimizedRegAlloc (ra_l5_*.jai, ra_live_*.jai; jai_l5_liveness). Skipped at -O0 and with
     // -jai-regalloc-o2=0; PHI_ELIM / TWO_ADDRESS then run in their LiveVariables mode.
@@ -72,6 +73,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .LRSHRINK; return "lrshrink";
         case .X86_FIXUP_SETCC; return "x86-fixup-setcc";
         case .X86_OPTIMIZE_LEAS; return "x86-optimize-leas";
+        case .X86_CF_OPT; return "x86-cf-opt";
         case .X86_FLAGS_COPY_LOWERING; return "x86-flags-copy-lowering";
         case .PROCESS_IMP_DEFS; return "processimpdefs";
         case .UNREACHABLE_MBB_ELIM; return "unreachable-mbb-elimination";
@@ -286,6 +288,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .LRSHRINK; ms_live_range_shrink_run();
         case .X86_FIXUP_SETCC; ms_fixup_setcc_run();
         case .X86_OPTIMIZE_LEAS; ms_optimize_leas_run();
+        case .X86_CF_OPT; ms_call_frame_opt_run();
         case .X86_FLAGS_COPY_LOWERING; ms_flags_copy_lowering_run();
         case .PROCESS_IMP_DEFS; ra_process_implicit_defs_run();
         case .UNREACHABLE_MBB_ELIM; ra_unreachable_mbb_elim_run();

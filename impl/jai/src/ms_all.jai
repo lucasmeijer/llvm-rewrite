@@ -12,3 +12,4 @@
 #load "ms_fold.jai";
 #load "ms_copy_rewrite.jai";
 #load "ms_ssa_updater.jai";
+#load "ms_call_frame_opt.jai";
