@@ -60,10 +60,52 @@ sdia_reg_for_constraint :: (code: string, vt: MVT) -> (u32, u32) {
     if code == "{flags}" return X86.EFLAGS, X86.CCRRegClassID;
     if code == "{dirflag}" return X86.DF, X86.DFCCRRegClassID;
     if code == "{fpsr}" return X86.FPSW, X86.FPCCRRegClassID;
-    if code.count > 0 && code[0] == #char "{" fatal("unsupported: inline asm register constraint '%'", code);
+    if code.count > 2 && code[0] == #char "{" {
+        // TargetLowering::getRegForInlineAsmConstraint finds the register by its asm name; X86 then resizes a GPR to
+        // the operand's type (getX86SubSuperRegister) in GR8/GR16/GR32/GR64.
+        name := slice(code, 1, code.count - 2);
+        r := sdia_gpr_by_name(name);
+        if r == 0 fatal("unsupported: inline asm register constraint '%'", code);
+        bits := ifx vt == .Other then sdia_gpr_bits(r) else mvt_size_in_bits(vt);
+        if bits == 1 bits = 8;
+        if bits != 8 && bits != 16 && bits != 32 && bits != 64 return 0, NONE;
+        r64 := sdia_gpr64(r);
+        dest := ifx bits == 64 then r64 else x86_get_sub_reg(r64, ifx bits == 8 then cast(u32) X86.sub_8bit else ifx bits == 16 then cast(u32) X86.sub_16bit else X86.sub_32bit);
+        if dest == 0 return 0, NONE;
+        rc := ifx bits == 8 then cast(u32) X86.GR8RegClassID else ifx bits == 16 then cast(u32) X86.GR16RegClassID else ifx bits == 32 then cast(u32) X86.GR32RegClassID else X86.GR64RegClassID;
+        return dest, rc;
+    }
     if code.count == 1 && cgp_x86_constraint_type(code) == C_REGISTER_CLASS fatal("unsupported: inline asm register class constraint '%'", code);
     if code.count == 1 && cgp_x86_constraint_type(code) == C_REGISTER fatal("unsupported: inline asm register constraint '%'", code);
     return 0, NONE;
+}
+
+sdia_gpr_by_name :: (name: string) -> u32 {
+    for r: 1..cast(u32) X86.NUM_TARGET_REGS - 1 {
+        if !(x86_rc_contains(X86.GR8RegClassID, r) || x86_rc_contains(X86.GR16RegClassID, r) || x86_rc_contains(X86.GR32RegClassID, r) || x86_rc_contains(X86.GR64RegClassID, r)) continue;
+        n := mi_target_reg_name(r);
+        if n.count != name.count continue;
+        eq := true;
+        for k: 0..n.count - 1 {
+            a := n[k]; b := name[k];
+            if a >= #char "A" && a <= #char "Z" a += 32;
+            if b >= #char "A" && b <= #char "Z" b += 32;
+            if a != b { eq = false; break; }
+        }
+        if eq return r;
+    }
+    return 0;
+}
+sdia_gpr_bits :: (r: u32) -> u32 {
+    if x86_rc_contains(X86.GR64RegClassID, r) return 64;
+    if x86_rc_contains(X86.GR32RegClassID, r) return 32;
+    if x86_rc_contains(X86.GR16RegClassID, r) return 16;
+    return 8;
+}
+sdia_gpr64 :: (r: u32) -> u32 {
+    if x86_rc_contains(X86.GR64RegClassID, r) return r;
+    for s: x86_reg_superregs(r) if x86_rc_contains(X86.GR64RegClassID, s) return s;
+    return 0;
 }
 
 // *TRI.legalclasstypes_begin(*RC)
@@ -73,6 +115,10 @@ sdia_class_vt :: (rc: u32) -> MVT {
         case X86.GR16_NOREX2RegClassID; return .i16;
         case X86.GR32_NOREX2RegClassID; return .i32;
         case X86.GR64_NOREX2RegClassID; return .i64;
+        case X86.GR8RegClassID; return .i8;
+        case X86.GR16RegClassID; return .i16;
+        case X86.GR32RegClassID; return .i32;
+        case X86.GR64RegClassID; return .i64;
         case X86.CCRRegClassID; return .i32;
         case X86.DFCCRRegClassID; return .i32;
         case X86.FPCCRRegClassID; return .i16;

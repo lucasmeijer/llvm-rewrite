@@ -852,7 +852,23 @@ ra_pei_run :: () {
     pei.has_fp = ra_tfl_has_fp();
     pei.needs_dwarf_cfi = ra_needs_frame_moves();
     ra_init_reserved(*pei.reserved);
-    // spillFPBP: only acts on calls clobbering FP/BP (no such calling conventions for us)
+    // spillFPBP: only acts on calls clobbering FP/BP (no such calling conventions for us). An inline asm that uses or
+    // clobbers the base pointer would need X86ArgumentStackSlotRebase / spillFPBP's inline-asm handling.
+    if ra_tfl_has_base_pointer() {
+        b := ra_mf_first_block();
+        while b != MBB_NONE {
+            i := ra_mbb_first(b);
+            while i != MI_NONE {
+                if ra_mi_opcode(i) == X86.INLINEASM for k: 0..ra_nops(i)-1 {
+                    o := ra_op(i, k);
+                    if ra_mo_is_reg(o) && ra_mo_reg(o) != 0 && !mreg_is_virtual(ra_mo_reg(o)) && x86_regs_overlap(ra_mo_reg(o), RA_BASE_PTR)
+                        ra_fatal("unsupported: inline asm using the base pointer register (RBX) in a function with a base pointer");
+                }
+                i = ra_mi_next(i);
+            }
+            b = ra_mbb_next(b);
+        }
+    }
     ra_calculate_call_frame_info(*pei);
     // calculateSaveRestoreBlocks (no shrink-wrapping at -O0)
     array_add(*pei.save_blocks, ra_mf_first_block());
