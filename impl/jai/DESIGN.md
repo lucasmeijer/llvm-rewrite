@@ -951,6 +951,16 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
 - sd_aggregates.jai: extractvalue/insertvalue (ComputeLinearIndex), aggregate constants as MERGE_VALUES of their
   leaves, first-class aggregate loads/stores split per leaf (ComputeValueVTs offsets).
 
+- Vectors (jai_l4): sd_vector.jai holds the vector parts of the DAG and the builder (VECTOR_SHUFFLE masks in
+  `dag.shuffle_masks[n_aux]`, part of the CSE key; getVectorShuffle, getBuildVector and the vector getNode folds;
+  visitShuffleVector/Extract/InsertElement; getCopyTo/FromPartsVector). The X86 side is xl_vector.jai
+  (lowerVECTOR_SHUFFLE, LowerBUILD_VECTOR & co., LowerVSETCC, the vector LegalizeDAG expansions, entered through
+  `xl_lower_vector_operation` at the top of xl_lower_operation and `xl_expand_vector_node` at the top of
+  xl_expand_node for vector nodes) and xl_legalize_vec_types.jai (widen / split / scalarize tables `widened`,
+  `expanded_lo/hi`, `scalarized` in Xl_Type_Legalizer, dispatched from xl_legalize_types' driver; vXi1 promotion
+  stays in xl_legalize_types.jai). Other owners hook their own vector files (xl_vector_i8i16.jai, xl_vecreduce.jai,
+  xl_lower_fp.jai) at the marked fail-loudly spots.
+
 ### Machine IR, MIR printer, AsmPrinter, llc driver (mi_*.jai)
 
 - **One machine function at a time**: the global `mfn: Machine_Function` (`mf` is MergeFunctions' state), reset per
