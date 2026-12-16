@@ -1,3 +1,4 @@
+#load "sd_x86_intrinsics.jai";
 // SelectionDAG vector support: VECTOR_SHUFFLE nodes (ShuffleVectorSDNode's mask), getVectorShuffle,
 // getBuildVector / getSplatBuildVector, the getNode folds for the vector nodes, BuildVectorSDNode::getSplatValue,
 // and the SelectionDAGBuilder visitors for extractelement / insertelement / shufflevector and vector constants.

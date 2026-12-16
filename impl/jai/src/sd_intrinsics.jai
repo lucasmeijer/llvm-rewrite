@@ -248,6 +248,7 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_visit_is_fpclass(b, i);
 
       case;
+        if sdb_visit_x86_intrinsic(b, i) return;   // SSE target intrinsics (sd_x86_intrinsics.jai)
         fatal("unsupported: intrinsic call % in the SelectionDAG builder", vname(called_function(i)));
     }
 }
