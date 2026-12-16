@@ -4,7 +4,7 @@
 // x86-64-v2..v4), SlowIncDec only for x86-64 / x86-64-v1; no SlowLEA / LEAUsesAG (Atom, Silvermont) and no
 // useLeaForSP. The tuning comes from "tune-cpu", else "target-cpu", else llc's default CPU "generic".
 
-X86_ADDR_BASE_REG :: 0; X86_ADDR_SCALE_AMT :: 1; X86_ADDR_INDEX_REG :: 2; X86_ADDR_DISP :: 3; X86_ADDR_SEGMENT_REG :: 4;
+FL_ADDR_BASE_REG :: 0; FL_ADDR_SCALE_AMT :: 1; FL_ADDR_INDEX_REG :: 2; FL_ADDR_DISP :: 3; FL_ADDR_SEGMENT_REG :: 4;
 
 fl_tune_cpu :: () -> string {
     t := ra_fn_str_attr("tune-cpu");
@@ -83,8 +83,8 @@ fl_opt_lea_alu :: (lea: *Mi, b: Mbb) -> bool {
     i := lea.*;
     alu := fl_search_alu_inst(i);
     if alu == MI_NONE return false;
-    base_reg := mi_op(i, 1 + X86_ADDR_BASE_REG).reg;
-    index_reg := mi_op(i, 1 + X86_ADDR_INDEX_REG).reg;
+    base_reg := mi_op(i, 1 + FL_ADDR_BASE_REG).reg;
+    index_reg := mi_op(i, 1 + FL_ADDR_INDEX_REG).reg;
     alu_dest := mi_op(alu, 0).reg;
     // checkRegUsage
     base_index_def := false; alu_dest_ref := false;
@@ -137,9 +137,9 @@ fl_opt_lea_alu :: (lea: *Mi, b: Mbb) -> bool {
 // optTwoAddrLEA
 fl_opt_two_addr_lea :: (lea: *Mi, b: Mbb, opt_inc_dec: bool) -> bool {
     i := lea.*;
-    base := mi_op(i, 1 + X86_ADDR_BASE_REG).*; scale := mi_op(i, 1 + X86_ADDR_SCALE_AMT).*;
-    index := mi_op(i, 1 + X86_ADDR_INDEX_REG).*; disp := mi_op(i, 1 + X86_ADDR_DISP).*;
-    segment := mi_op(i, 1 + X86_ADDR_SEGMENT_REG).*;
+    base := mi_op(i, 1 + FL_ADDR_BASE_REG).*; scale := mi_op(i, 1 + FL_ADDR_SCALE_AMT).*;
+    index := mi_op(i, 1 + FL_ADDR_INDEX_REG).*; disp := mi_op(i, 1 + FL_ADDR_DISP).*;
+    segment := mi_op(i, 1 + FL_ADDR_SEGMENT_REG).*;
     if segment.reg != 0 || disp.kind != .IMMEDIATE || scale.imm > 1 || mbb_compute_register_liveness(b, X86.EFLAGS, i) != .DEAD return false;
     dest := mi_op(i, 0).reg;
     base_reg := base.reg; index_reg := index.reg;
@@ -180,9 +180,9 @@ fl_process_slow_3op_lea :: (lea: *Mi, b: Mbb, opt_inc_dec: bool) {
     i := lea.*;
     opc := mfn.instrs[i].opcode;
     dest := mi_op(i, 0).*;
-    base := mi_op(i, 1 + X86_ADDR_BASE_REG).*; scale := mi_op(i, 1 + X86_ADDR_SCALE_AMT).*;
-    index := mi_op(i, 1 + X86_ADDR_INDEX_REG).*; offset := mi_op(i, 1 + X86_ADDR_DISP).*;
-    segment := mi_op(i, 1 + X86_ADDR_SEGMENT_REG).*;
+    base := mi_op(i, 1 + FL_ADDR_BASE_REG).*; scale := mi_op(i, 1 + FL_ADDR_SCALE_AMT).*;
+    index := mi_op(i, 1 + FL_ADDR_INDEX_REG).*; offset := mi_op(i, 1 + FL_ADDR_DISP).*;
+    segment := mi_op(i, 1 + FL_ADDR_SEGMENT_REG).*;
     inefficient_base_idx := base.kind == .REGISTER && fl_is_inefficient_lea_reg(base.reg) && index.kind == .REGISTER && index.reg != 0;
     if !(fl_is_three_operands_lea(i) || inefficient_base_idx) || mbb_compute_register_liveness(b, X86.EFLAGS, i, 4) != .DEAD || segment.reg != 0 return;
     dest_reg := dest.reg; base_reg := base.reg; index_reg := index.reg;
