@@ -16,4 +16,5 @@
 #load "pr_fixup_bw.jai";
 #load "pr_exec_domain.jai";
 #load "pr_fixup_lea.jai";
+#load "pr_fixup_vec_const.jai";
 #load "pr_avoid_sfb.jai";

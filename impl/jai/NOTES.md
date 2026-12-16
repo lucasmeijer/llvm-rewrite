@@ -4595,7 +4595,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   order): machine-cp, machinelicm, postra-machine-sink, shrink-wrap, [prolog-epilog], machine-latecleanup,
   branch-folder, tailduplication, machine-cp,1, [postrapseudos, x86-pseudo], post-RA-sched (no-op: the x86-64
   SandyBridge model has PostRAScheduler = 0), block-placement, x86-execution-domain-fix, break-false-deps,
-  x86-fixup-bw-insts, x86-fixup-leas. They run only above -O0. `-jai-postra-disable=<llc
+  x86-fixup-bw-insts, x86-fixup-leas, x86-fixup-vector-constants. They run only above -O0. `-jai-postra-disable=<llc
   pass names,...>|all` switches single passes (or all of them) off; llc's own flags `-enable-tail-merge=false`,
   `-branch-folder-hoist-common-code=false`, `-tail-dup-placement=0`, `-branch-fold-placement=0` work too.
 - **Analyses** (mc_loops.jai, mc_bfi.jai): MachineDominatorTree `mdt`, MachinePostDominatorTree `mpdt`,
@@ -4644,7 +4644,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   hoisting, no avoid-sfb, shrink-wrap treating every load as a stack access). Now copied from the DAG's
   Sd_Mem_Operand rows (memory type = scalar of the access size; constant-pool / GOT / jump-table pseudo values are
   not recorded by the DAG and come out as unknown pointers — a gap for MachineLICM's mayLoadFromGOTOrConstantPool).
-- **Not ported (no-ops)**: x86-fixup-inst-tuning (needs the SandyBridge sched model's throughputs/latencies), the post-RA list scheduler (off for
+- x86-fixup-vector-constants (pr_fixup_vec_const.jai): the SSE2 / SSE4.1 tables (MOVAPS/MOVUPS/MOVAPD/MOVUPD ->
+  MOVSS/MOVSD, MOVDQA/MOVDQU -> MOVD/MOVQ or PMOVSX/PMOVZX) with getConstantPoolIndex's CanShareConstantPoolEntry
+  (bitwise-equal constants of the same size share an entry; isel's mf_constant_pool_index still only shares
+  identical constants). NewOpcPreferable's sched-model comparison is taken as "prefer" for every SSE entry
+  (verified with llc -run-pass on MIR for each entry). The AVX/AVX-512 tables are not ported (the loads stay full
+  width: correct, bigger constant pool). Identical (bodies + constant pools) on all loadable O2 tests and on
+  hand-written MIR for every entry with and without -mattr=+sse4.1.
+- **Not ported (no-ops)**: x86-fixup-inst-tuning (changes nothing in any tests/*/O2 file: llc -stop-before vs
+  -stop-after differ nowhere; a SandyBridge sched model now exists in cgt_x86_sched_model.jai if it is needed), the post-RA list scheduler (off for
   x86-64 anyway), profile-driven placement (fails loudly with profile data in collectLoopBlockSet), ext-TSP.
 - **Runtime with greedy (main, 2026-12-16 15:50)**: `perf --runtime` llc -O2 geomean 1.06x vs llc (was 1.55x with
   regallocfast). The post-RA passes' share, measured per program as default vs `-jai-postra-disable=all` (best of

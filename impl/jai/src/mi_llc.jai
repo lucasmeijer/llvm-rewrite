@@ -61,6 +61,7 @@ Mi_Pass :: enum u8 {
     PR_BREAK_FALSE_DEPS;    // "break-false-deps"
     PR_FIXUP_BW;            // "x86-fixup-bw-insts"
     PR_FIXUP_LEA;           // "x86-fixup-leas"
+    PR_FIXUP_VECTOR_CONSTANTS; // "x86-fixup-vector-constants"
     CFI_INSTR_INSERTER;     // "cfi-instr-inserter"   (X86 addPreEmitPass2)
 }
 
@@ -115,6 +116,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .PR_BREAK_FALSE_DEPS; return "break-false-deps";
         case .PR_FIXUP_BW; return "x86-fixup-bw-insts";
         case .PR_FIXUP_LEA; return "x86-fixup-leas";
+        case .PR_FIXUP_VECTOR_CONSTANTS; return "x86-fixup-vector-constants";
     }
     return "";
 }

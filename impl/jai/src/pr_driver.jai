@@ -72,7 +72,8 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
         case .PR_EXEC_DOMAIN_FIX; #through;
         case .PR_BREAK_FALSE_DEPS; #through;
         case .PR_FIXUP_BW; #through;
-        case .PR_FIXUP_LEA;
+        case .PR_FIXUP_LEA; #through;
+        case .PR_FIXUP_VECTOR_CONSTANTS;
         case; return false;
     }
     if !pr_pass_enabled(p) return true;
@@ -90,7 +91,8 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
         case .PR_EXEC_DOMAIN_FIX; pr_execution_domain_fix_run();   // pr_exec_domain.jai
         case .PR_BREAK_FALSE_DEPS; pr_break_false_deps_run();
         case .PR_FIXUP_BW; pr_fixup_bw_insts_run();   // pr_fixup_bw.jai
-        case .PR_FIXUP_LEA; pr_fixup_leas_run();   // pr_fixup_lea.jai   // pr_break_false_deps.jai
+        case .PR_FIXUP_LEA; pr_fixup_leas_run();   // pr_fixup_lea.jai
+        case .PR_FIXUP_VECTOR_CONSTANTS; pr_fixup_vector_constants_run();   // pr_fixup_vec_const.jai
     }
     return true;
 }
