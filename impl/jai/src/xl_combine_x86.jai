@@ -1014,6 +1014,44 @@ xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
         if !(fvt == .f80 || (fvt == .f64 && !st_hasSSE2(c.st)) || (fvt == .f32 && !xs_has(c.st, X86F_FeatureSSE1))) || has_fp_cmov
             return sd_get_node_vts(dag, X86ISD.CMOV, dag.n_vts[n], .[false_op, true_op, xl_cc_const(dag, ncc), flags]);
     }
+    // If this is a select between two integer constants, try to do some optimizations. Note that the operands are
+    // ordered the opposite of SELECT operands.
+    cond := sd_op(dag, n, 3);
+    if sd_is_plain_const(dag, true_op) && sd_is_plain_const(dag, false_op) && mvt_is_integer(vt) && mvt_size_in_bits(vt) <= 64 {
+        bits := cast(u32) mvt_size_in_bits(vt);
+        tc := dag.n_aux[true_op.node] & kb_mask(bits);
+        fc := dag.n_aux[false_op.node] & kb_mask(bits);
+        // Canonicalize the TrueC/FalseC values so that TrueC (the true value) is larger than FalseC.
+        if tc < fc {
+            cc = xl_opposite_cc(cc);
+            t := tc; tc = fc; fc = t;
+            to := true_op; true_op = false_op; false_op = to;
+        }
+        setcc :: (dag: *Sel_Dag, cc: s64, cond: SDValue, vt: MVT) -> SDValue {
+            sc := sd_get_node(dag, X86ISD.SETCC, .i8, xl_cc_const(dag, cc), cond);
+            return sd_get_node(dag, ISD.ZERO_EXTEND, vt, sc);
+        }
+        // Optimize C ? 8 : 0 -> zext(setcc(C)) << 3. Likewise for any pow2/0.
+        if fc == 0 && tc != 0 && (tc & (tc - 1)) == 0 {
+            sh: u64 = 0; while (cast(u64) 1 << sh) != tc sh += 1;
+            return sd_get_node(dag, ISD.SHL, vt, setcc(dag, cc, cond, vt), sd_get_constant(dag, sh, .i8));
+        }
+        // Optimize Cond ? cst+1 : cst -> zext(setcc(C)+cst.
+        if ((fc + 1) & kb_mask(bits)) == tc
+            return sd_get_node(dag, ISD.ADD, vt, setcc(dag, cc, cond, vt), false_op);
+        // Optimize cases that will turn into an LEA instruction (i32 / i64, multipliers 1, 2, 3, 4, 5, 8, 9).
+        if vt == .i32 || vt == .i64 {
+            diff := (tc - fc) & kb_mask(bits);
+            if diff == 1 || diff == 2 || diff == 3 || diff == 4 || diff == 5 || diff == 8 || diff == 9 {
+                r := setcc(dag, cc, cond, vt);
+                // Scale the condition by the difference.
+                if diff != 1 r = sd_get_node(dag, ISD.MUL, vt, r, sd_get_constant(dag, diff, vt));
+                // Add the base if non-zero.
+                if fc != 0 r = sd_get_node(dag, ISD.ADD, vt, r, false_op);
+                return r;
+            }
+        }
+    }
     return SD_NULL;
 }
 
