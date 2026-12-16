@@ -85,6 +85,7 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
         case .PR_SHRINK_WRAP; pr_shrink_wrap_run();   // pr_shrink_wrap.jai
         case .PR_TAIL_DUP; pr_tail_duplication_run();   // pr_tail_dup.jai
         case .PR_BLOCK_PLACEMENT; pr_block_placement_run();   // pr_block_placement.jai
+        case .PR_EXEC_DOMAIN_FIX; pr_execution_domain_fix_run();   // pr_exec_domain.jai
         case .PR_BREAK_FALSE_DEPS; pr_break_false_deps_run();
         case .PR_FIXUP_BW; pr_fixup_bw_insts_run();   // pr_fixup_bw.jai   // pr_break_false_deps.jai
     }

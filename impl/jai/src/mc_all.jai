@@ -14,3 +14,4 @@
 #load "pr_postra_sink.jai";
 #load "pr_machine_licm.jai";
 #load "pr_fixup_bw.jai";
+#load "pr_exec_domain.jai";
