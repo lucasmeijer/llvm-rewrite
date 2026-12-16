@@ -4703,7 +4703,9 @@ twoaddressinstruction, `print<live-intervals>`, register-coalescer and machine-s
 Runtime (perf --runtime, O2 groups, 2026-12-16 14:00, this branch merged with jai_l5_greedy's c47f2013 and main of
 that time: greedy + coalescer with remat + scheduler + everyone's SSA/post-RA passes): `opt - | llc -O2` geomean
 **1.10x** over 45 programs (was 1.55x at the L5 start; worst perlin 1.63x, puzzle 1.61x, fp-convert 1.39x,
-lpbench 1.37x), `opt -O2 | llc -O2` 1.10x. With regallocfast instead of greedy the coalescer + scheduler make code
+lpbench 1.37x), `opt -O2 | llc -O2` 1.10x. Rerun 2026-12-16 18:07 on main 668386b7 (+ the MIR-driver work): `opt - | llc -O2` 1.10x
+over 45 programs, `opt -O2 | llc -O2` 1.09x over 46, short programs 1.10x; worst now matmul_f64_4x4 1.32x, sieve 1.30x,
+dry 1.29x, heapsort 1.20x (perlin down to 1.16x, puzzle out of the worst 10). With regallocfast instead of greedy the coalescer + scheduler make code
 slower (flops-1 4.8 s -> 7.2 s -> 10.5 s), hence -jai-regalloc-o2-full follows greedy. Compile time (optimized
 build, sqlite3.ll): machine-scheduler 0.15 s, register-coalescer (incl. LiveIntervals) 0.07 s, livevars 0.05 s of
 1.8 s total; llc's are 0.09 / 0.03+0.04 / 0.06 s.
