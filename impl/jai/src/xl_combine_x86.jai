@@ -595,6 +595,8 @@ xl_x86_combine_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
     }
     if mvt_is_vector(vt) && mvt_size_in_bits(vt) == 128 {
+        r := xl_reassociate_vector_logic(c, n);
+        if !sd_is_null(r) return r;
         x, y: SDValue;
         nt := xl_x86_is_not(dag, n0);
         if !sd_is_null(nt) { x = nt; y = n1; }
@@ -1003,4 +1005,46 @@ xl_x86_combine_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if !xl_is_one_constant(dag, sd_op(dag, n, 1)) || sd_vopc(dag, lhs) != X86ISD.SETCC return SD_NULL;
     ncc := xl_opposite_cc(cast(s64) dag.n_aux[sd_op(dag, lhs.node, 0).node]);
     return sd_get_node(dag, X86ISD.SETCC, sd_node_vt(dag, n, 0), xl_cc_const(dag, ncc), sd_op(dag, lhs.node, 1));
+}
+
+// DAGCombiner::reassociateOps for vector AND / OR / XOR with constant BUILD_VECTORs:
+// (op (op x, c1), c2) -> (op x, (op c1, c2)) when the constants fold (same type, integer elements; constant
+// operands through bitcasts are not folded)
+xl_fold_const_build_vectors :: (dag: *Sel_Dag, opc: u32, vt: MVT, a: SDValue, b: SDValue) -> SDValue {
+    if sd_vopc(dag, a) != ISD.BUILD_VECTOR || sd_vopc(dag, b) != ISD.BUILD_VECTOR || sd_vt(dag, a) != vt || sd_vt(dag, b) != vt return SD_NULL;
+    evt := mvt_vector_element_type(vt);
+    if !mvt_is_integer(evt) || mvt_size_in_bits(evt) > 64 return SD_NULL;
+    ne := sd_nops(dag, a.node);
+    elts := NewArray(ne, SDValue,, allocator = temp);
+    for i: 0..cast(s64) ne - 1 {
+        x := sd_op(dag, a.node, cast(u32) i); y := sd_op(dag, b.node, cast(u32) i);
+        if !sd_is_plain_const(dag, x) || !sd_is_plain_const(dag, y) return SD_NULL;
+        ok, r := sd_fold_int_binop(opc, dag.n_aux[x.node], dag.n_aux[y.node], cast(u32) mvt_size_in_bits(evt));
+        if !ok return SD_NULL;
+        elts[i] = sd_get_constant(dag, r, sd_vt(dag, x));
+    }
+    return sd_get_build_vector(dag, vt, elts);
+}
+
+xl_reassociate_vector_logic :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    opc := sd_opc(dag, n);
+    vt := sd_node_vt(dag, n, 0);
+    if !mvt_is_vector(vt) return SD_NULL;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    for k: 0..1 {
+        inner := ifx k == 0 then n0 else n1;
+        c2 := ifx k == 0 then n1 else n0;
+        // (and (and x, y), y) -> (and x, y), likewise for OR (idempotent)
+        if sd_vopc(dag, inner) == opc && (opc == ISD.AND || opc == ISD.OR) && (sd_op(dag, inner.node, 0) == c2 || sd_op(dag, inner.node, 1) == c2)
+            return inner;
+        if sd_vopc(dag, inner) != opc || !sd_value_has_one_use(dag, inner) || sd_vopc(dag, c2) != ISD.BUILD_VECTOR continue;
+        for j: 0..1 {
+            c1 := sd_op(dag, inner.node, cast(u32) j);
+            x := sd_op(dag, inner.node, cast(u32) (1 - j));
+            folded := xl_fold_const_build_vectors(dag, opc, vt, c1, c2);
+            if !sd_is_null(folded) return sd_get_node(dag, opc, vt, x, folded);
+        }
+    }
+    return SD_NULL;
 }
