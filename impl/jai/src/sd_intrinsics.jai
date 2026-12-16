@@ -90,13 +90,6 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_set_value(b, i, sdb_get_value(b, call_arg(i, 0)));
 
       case IID_EXPERIMENTAL_CTTZ_ELTS; sdb_visit_cttz_elts(b, i);   // xl_vecreduce.jai
-      case IID_PTRMASK;
-        // ptrmask: AND with the mask (pointer and mask types are both i64 here)
-        p := sdb_get_value(b, call_arg(i, 0));
-        m := sdb_get_value(b, call_arg(i, 1));
-        sdb_cur_loc(b);
-        if sd_vt(dag, p) != sd_vt(dag, m) fatal("unsupported: ptrmask with a mask narrower than the pointer");
-        sdb_set_value(b, i, sd_get_node(dag, ISD.AND, sd_vt(dag, p), p, m));
       case IID_EH_SJLJ_SETJMP; sdb_visit_eh_sjlj_setjmp(b, i);   // xl_sjlj.jai
       case IID_EH_SJLJ_LONGJMP; sdb_visit_eh_sjlj_longjmp(b, i);
       case IID_VECTOR_REDUCE_ADD; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_ADD);
