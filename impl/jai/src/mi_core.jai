@@ -255,6 +255,8 @@ Mach_Frame_Info :: struct {
     csi:                  [..] Callee_Saved_Info;
     csi_valid:            bool;
     local_frame_size:     s64;
+    save_point:           Mbb = MI_NONE;    // shrink-wrapping: MachineFrameInfo save / restore points (one each)
+    restore_point:        Mbb = MI_NONE;
     local_frame_max_align_log2: u8;
     use_local_stack_allocation_block: bool;
     stack_realignable:    bool = true;

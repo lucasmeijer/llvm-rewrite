@@ -595,6 +595,16 @@ mi_print_function :: (out_sb: *String_Builder) {
     yo_key(*y, 2, "hasTailCall", bool_str(fr.has_tail_call));
     yo_key(*y, 2, "isCalleeSavedInfoValid", bool_str(fr.csi_valid));
     yo_key(*y, 2, "localFrameSize", tprint("%", fr.local_frame_size));
+    if fr.save_point != MI_NONE {
+        yo_out(*y, "  savePoint:\n");
+        yo_out(*y, tprint("    - point:           '%'\n", mi_mbb_ref(fr.save_point)));
+        yo_out(*y, "      registers:       []\n");
+    }
+    if fr.restore_point != MI_NONE {
+        yo_out(*y, "  restorePoint:\n");
+        yo_out(*y, tprint("    - point:           '%'\n", mi_mbb_ref(fr.restore_point)));
+        yo_out(*y, "      registers:       []\n");
+    }
 
     // callee-saved register of a frame object
     csr_of :: (fi: s64) -> string, bool {

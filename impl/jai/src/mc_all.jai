@@ -8,3 +8,4 @@
 #load "pr_break_false_deps.jai";
 #load "pr_block_placement.jai";
 #load "pr_tail_dup.jai";
+#load "pr_shrink_wrap.jai";

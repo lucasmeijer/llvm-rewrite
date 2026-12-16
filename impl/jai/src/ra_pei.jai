@@ -448,11 +448,29 @@ ra_spill_callee_saved_regs :: (pei: *Ra_Pei) {
     mfn.frame.csi_valid = true;
     if !csi.count return;
     for sb: pei.save_blocks ra_x86_spill_callee_saved_registers(sb, ra_mbb_first(sb), csi);
-    // updateLiveness: without save/restore points Save == Entry and Restore is null, so only the entry block is
-    // visited
-    entry := ra_mf_first_block();
-    for c: csi if !pei.reserved[c.reg] && !mbb_is_live_in(entry, c.reg) mbb_add_live_in(entry, c.reg);
+    ra_update_liveness(pei, csi);
     for rb: pei.restore_blocks ra_x86_restore_callee_saved_registers(rb, ra_mbb_first_terminator(rb), csi);
+}
+
+// updateLiveness (PrologEpilogInserter.cpp): the CSRs are live-in to every block before the save point and after the
+// restore point (Visited, in LLVM's SmallPtrSet: only membership matters, live-ins are added per block)
+ra_update_liveness :: (pei: *Ra_Pei, csi: [] Callee_Saved_Info) {
+    entry := ra_mf_first_block();
+    save := mfn.frame.save_point;
+    if save == MI_NONE save = entry;
+    visited := NewArray(mfn.blocks.count, bool,, allocator = temp);
+    order: [..] Mbb; order.allocator = temp;   // the visited blocks
+    wl: [..] Mbb; wl.allocator = temp;
+    if entry != save { array_add(*wl, entry); visited[entry] = true; array_add(*order, entry); }
+    if !visited[save] { visited[save] = true; array_add(*order, save); }
+    restore := mfn.frame.restore_point;
+    if restore != MI_NONE array_add(*wl, restore);
+    while wl.count {
+        cur := pop(*wl);
+        if cur == save && save != restore continue;
+        for s: mfn.blocks[cur].succs if !visited[s] { visited[s] = true; array_add(*order, s); array_add(*wl, s); }
+    }
+    for c: csi for b: order if !pei.reserved[c.reg] && !mbb_is_live_in(b, c.reg) mbb_add_live_in(b, c.reg);
 }
 
 ra_is_gr64_or_gr32 :: (r: u32) -> bool {
@@ -870,13 +888,19 @@ ra_pei_run :: () {
         }
     }
     ra_calculate_call_frame_info(*pei);
-    // calculateSaveRestoreBlocks (no shrink-wrapping at -O0)
-    array_add(*pei.save_blocks, ra_mf_first_block());
-    b := ra_mf_first_block();
-    while b != MBB_NONE {
-        if mfn.blocks[b].is_eh_funclet_entry ra_fatal("unsupported: EH funclets");
-        if ra_mbb_is_return_block(b) array_add(*pei.restore_blocks, b);
-        b = ra_mbb_next(b);
+    // calculateSaveRestoreBlocks: the shrink-wrapping points (pr_shrink_wrap.jai) if any, else entry + returns
+    if mfn.frame.save_point != MI_NONE {
+        array_add(*pei.save_blocks, mfn.frame.save_point);
+        rb := mfn.frame.restore_point;
+        if ra_mbb_succ_count(rb) != 0 || ra_mbb_is_return_block(rb) array_add(*pei.restore_blocks, rb);
+    } else {
+        array_add(*pei.save_blocks, ra_mf_first_block());
+        b := ra_mf_first_block();
+        while b != MBB_NONE {
+            if mfn.blocks[b].is_eh_funclet_entry ra_fatal("unsupported: EH funclets");
+            if ra_mbb_is_return_block(b) array_add(*pei.restore_blocks, b);
+            b = ra_mbb_next(b);
+        }
     }
     ra_spill_callee_saved_regs(*pei);
     // processFunctionBeforeFrameFinalized: nothing for x86-64 SysV without funclets (the 32-bit estimate check
