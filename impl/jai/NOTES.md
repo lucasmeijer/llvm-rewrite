@@ -256,6 +256,8 @@ Remaining / next:
 
 - **`cast(T) x << y` casts the whole shift**: `cast(u64) 1 << 63` computes `1 << 63` as s64 and then fails the
   cast check; `cast(u64) a << 32` with a u32 `a` shifts in 32 bits (silently 0). Write `(cast(u64) 1) << n`.
+- **`a << 29 | b << 24` does not group like C**: it parses as `a << (29 | b) << 24`. Parenthesize every shift
+  inside a larger expression (greedy's priority word was silently wrong because of this).
 - `x := NONE` gives `x` type s64 (NONE is an untyped constant); write `x: Value_Id = NONE`.
 - `for * CONST_ARRAY` iterates a temporary copy: a pointer into a `::` constant array dangles. Copy constant tables
   into a `[..]` array before handing out pointers (passes.jai `pass_table`).
@@ -4319,6 +4321,40 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   today), strict FP (constrained intrinsics), EmitLoweredCascadedSelect is ported but not exercised by any test yet
   (our SELECT lowering never feeds two CMOVs the same flags), MIR-identical shapes for the deviations above
   (combineSelect's FMIN/FMAX, visitFDIV's exact reciprocal, LowerUINT_TO_FP_i64's vector form).
+
+## Greedy register allocation (L5.regalloc; /root/jai_l5_greedy, 2026-12-16)
+
+- **Files.** ra_greedy_base.jai (VirtRegMap `vrm`, LiveIntervalUnion as a sorted segment array with IntervalMap's
+  coalescing, LiveRegMatrix `lrm` with cached queries, RegisterClassInfo `rci`, AllocationOrder + MRI hint vector),
+  ra_greedy.jai (RAGreedy: queue/priorities, tryAssign, DefaultEvictionAdvisor, last-chance recoloring, hint
+  recoloring, RegAllocBase driver), ra_greedy_split.jai (region/hint/block/instruction/local splitting, EdgeBundles,
+  SpillPlacement, InterferenceCache computed per query), ra_split_kit.jai (InsertPointAnalysis, SplitAnalysis,
+  SplitEditor incl. SM_Speed hoistCopies), ra_lre.jai (LiveRangeEdit; `mri_clone_virtual_register` notifies the
+  active edits = LLVM's MRI delegate; the Delegate is an enum + switch), ra_spill_weights.jai (VirtRegAuxInfo),
+  ra_inline_spiller.jai (InlineSpiller + LiveStacks), ra_hoist_spills.jai (HoistSpillHelper: merging and
+  hoisting equal-valued spills along the dominator tree after allocation), ra_fold_memory.jai, ra_vrm_rewriter.jai, ra_stack_slot_coloring.jai, ra_tii_queries.jai
+  (X86 isLoadFromStackSlot/isStoreToStackSlot/isReMaterializable/reMaterialize, readsWritesVirtualRegister ...).
+  ra_fp_stackifier.jai got the LiveBundle live-in/live-out handling (x87 values live across blocks after greedy).
+- **Pipeline.** Mi_Pass GREEDY / VIRT_REG_REWRITER / STACK_SLOT_COLORING / X86_FP_STACKIFIER replace REG_ALLOC_FAST
+  when `-jai-greedy` is on (mi_greedy_enabled; needs -jai-regalloc-o2). `-jai-greedy=0` falls back to regallocfast.
+- **Testing against LLVM.** `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-after=machine-scheduler x.ll> -jai-run-pass=greedy,virtregrewriter`
+  (add `greedy-debug` first for a selectOrSplit trace) and diff the body with `llc -O2 -stop-after=virtregrewriter`
+  (ignore memory operands: the MIR parser drops them, which also blocks constant-pool remat in this mode).
+  171 of the 204 parseable tests/*/O2 files are identical (kill flags included). Of the rest, some come from the MIR
+  parser dropping memory operands (constant-pool loads are then not rematerializable), the others are register
+  choices between equal candidates that need an assertions build of LLVM (-debug-only=regalloc) to explain.
+- **X86 facts.** Every register cost is 0 without APX, so CSRCost = 0 and the cost-limited tryEvict never runs;
+  X86 has no subregister liveness (no subranges, no copy bundles); getLargestLegalSuperClass is in ra_lre.jai.
+- **Spill folding** (ra_fold_memory.jai): TargetInstrInfo::foldMemoryOperand + X86 foldMemoryOperandImpl (frame
+  index form: fold tables, two-address table, custom MOV32r0/MOVHLPS/UNPCKLPD, TEST->CMP, commute-and-retry).
+  The LoadMI form (InlineSpiller remat of a foldable load, LiveRangeEdit::foldAsLoad) is ported except the
+  V_SET0/FsFLD0 constant-pool materialization; patchpoint / inline-asm folding is not.
+- **Not ported yet:** LiveDebugVariables (no DBG_VALUEs at the machine level).
+- **Results (2026-12-16).** `perf --runtime`, llc -O2 geomean 1.55x (regallocfast) -> 1.16x with greedy
+  (Δprev -30.7%, together with the other L5 work landing the same day). All 1317 ::run pass with greedy + coalescer.
+  Compile time: greedy is ~11% of `llc -O2 -time-passes` on lua.ll in the x64 build (0.65 s vs LLVM's 0.07 s);
+  LiveIntervalUnion is a sorted array (O(n) inserts) and InterferenceCache recomputes per query - the first places
+  to look if greedy shows up in L5.compile-time.
 
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 

@@ -27,7 +27,8 @@ ra_l5_run_pass :: (p: string, sb: *String_Builder) -> bool {
         case "machine-scheduler"; lis_analyze(); ra_machine_scheduler_run();
         case "phi-node-elimination-lv"; ra_phi_elimination_lv_run();   // needs livevars first
         case "twoaddressinstruction-lv"; ra_two_address_lv_run();      // needs livevars first
-        case; ra_fatal(tprint("-jai-run-pass: unknown pass %", p));
+        case;
+            if !ra_greedy_driver_pass(p) ra_fatal(tprint("-jai-run-pass: unknown pass %", p));   // ra_greedy.jai
     }
     return false;
 }

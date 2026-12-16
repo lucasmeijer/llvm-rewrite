@@ -200,6 +200,8 @@ Vreg_Info :: struct {
     name:        string;         // named vregs (%name)
     hint_type:   u32;
     hint_reg:    Mreg;           // preferred register (first allocation hint)
+    hints:       [..] Mreg;      // MRI RegAllocHints' whole vector (when non-empty, hints[0] == hint_reg;
+                                 // ra_greedy_base.jai mri_add_reg_allocation_hint & co.)
     head:        Mo = MI_NONE;   // use/def list head
     tail:        Mo = MI_NONE;
 }
@@ -363,6 +365,7 @@ mfn: Machine_Function;   // the current machine function ("mf" is taken by Merge
 mf_reset :: (ir_func: Value_Id, name: string, function_number: s32) {
     for * mfn.blocks { array_free(it.succs); array_free(it.succ_probs); array_free(it.preds); array_free(it.live_ins); }
     for * mfn.instrs array_free(it.mem_ops);
+    for * mfn.vregs array_free(it.hints);
     array_free(mfn.blocks); array_free(mfn.numbering); array_free(mfn.instrs); array_free(mfn.operands);
     array_free(mfn.mem_operands); array_free(mfn.reg_masks); array_free(mfn.vregs); array_free(mfn.phys_heads);
     array_free(mfn.phys_tails); array_free(mfn.live_ins); array_free(mfn.frame.objects); array_free(mfn.frame.csi);
@@ -831,7 +834,11 @@ mri_num_vregs :: inline () -> s64 { return mfn.vregs.count; }
 mri_vreg :: inline (r: Mreg) -> *Vreg_Info { return *mfn.vregs[mreg_virt_index(r)]; }
 mri_reg_class :: inline (r: Mreg) -> u32 { return mfn.vregs[mreg_virt_index(r)].rc; }
 mri_set_reg_class :: inline (r: Mreg, rc: u32) { mfn.vregs[mreg_virt_index(r)].rc = rc; }
-mri_set_hint :: (r: Mreg, hint_type: u32, hint: Mreg) { v := mri_vreg(r); v.hint_type = hint_type; v.hint_reg = hint; }
+mri_set_hint :: (r: Mreg, hint_type: u32, hint: Mreg) {   // setRegAllocationHint: the vector becomes {hint}
+    v := mri_vreg(r); v.hint_type = hint_type; v.hint_reg = hint;
+    v.hints.count = 0;
+    if hint array_add(*v.hints, hint);
+}
 
 // MachineRegisterInfo::addLiveIn
 mri_add_live_in :: (phys: Mreg, virt: Mreg = 0) { array_add(*mfn.live_ins, .{phys, virt}); }

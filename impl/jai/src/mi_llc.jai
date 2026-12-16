@@ -34,10 +34,16 @@ Mi_Pass :: enum u8 {
     TWO_ADDRESS;            // "twoaddressinstruction"
     REGISTER_COALESCER;     // "register-coalescer"   (+ slot-indexes, liveintervals)
     MACHINE_SCHEDULER;      // "machine-scheduler"
+    // greedy register allocation (ra_greedy*.jai; jai_l5_greedy): with -jai-greedy (mi_greedy_enabled) instead of
+    // regallocfast. LiveIntervals is computed at GREEDY.
+    GREEDY;                 // "greedy"
+    VIRT_REG_REWRITER;      // "virtregrewriter"
+    STACK_SLOT_COLORING;    // "stack-slot-coloring"
     REG_ALLOC_FAST;         // "regallocfast"
     // post-RA passes of -O1+ (pr_driver.jai; L5.post-ra)
     PR_MACHINE_CP;          // "machine-cp"
     PR_MACHINE_LICM;        // "machinelicm"
+    X86_FP_STACKIFIER;      // "x86-codegen" (X86PassConfig::addPostRegAlloc; with greedy; jai_l5_greedy)
     PR_POSTRA_SINK;         // "postra-machine-sink"
     PR_SHRINK_WRAP;         // "shrink-wrap"
     PROLOG_EPILOG;          // "prolog-epilog"
@@ -82,6 +88,10 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .TWO_ADDRESS; return "twoaddressinstruction";
         case .REGISTER_COALESCER; return "register-coalescer";
         case .MACHINE_SCHEDULER; return "machine-scheduler";
+        case .GREEDY; return "greedy";
+        case .VIRT_REG_REWRITER; return "virtregrewriter";
+        case .STACK_SLOT_COLORING; return "stack-slot-coloring";
+        case .X86_FP_STACKIFIER; return "x86-codegen";
         case .REG_ALLOC_FAST; return "regallocfast";
         case .PROLOG_EPILOG; return "prolog-epilog";
         case .POST_RA_PSEUDO; return "postrapseudos";
@@ -116,12 +126,14 @@ mi_llc: struct {
     machine_ssa := -1;          // -jai-machine-ssa=<bool>: the SSA machine passes (default: on at -O1+)
     run_pass: string;           // -jai-run-pass=<pass>: with -jai-ra-mir, run only this machine pass and print MIR
     phi_no_split: bool;         // -jai-phi-no-split: PHI elimination splits no critical edges (debugging)
-    ra_full := 0;               // -jai-regalloc-o2-full=<bool>: also the register coalescer and the machine scheduler
+    ra_full := -1;              // -jai-regalloc-o2-full=<bool> (default: on with greedy): also the register coalescer and the machine scheduler
                                 // (off by default until the greedy allocator replaces regallocfast: with
                                 // regallocfast, coalesced/scheduled code spills more and runs slower)
     ra_disabled: string;        // -jai-ra-disable=<pass,...>: skip single passes of the -jai-regalloc-o2 group (debugging)
     regalloc_o2 := -1;          // -jai-regalloc-o2=<bool>: LiveVariables-mode PHI elimination / two-address and the
                                 // passes around them (default: on at -O1+; jai_l5_liveness)
+    greedy := -1;               // -jai-greedy=<bool>: greedy register allocation instead of regallocfast at -O1+
+                                // (default: on at -O1+; jai_l5_greedy)
     ms_disabled: string;        // -jai-ms-disable=<pass,pass,...>: skip single SSA machine passes (debugging)
     asm_selftest: bool;         // -jai-asm-selftest: every function becomes `return 42` (exercises the AsmPrinter)   // MIR output being built (-stop-after)
 };
@@ -152,6 +164,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-phi-no-split" { mi_llc.phi_no_split = true; return true; }
     if begins_with(b, "-jai-regalloc-o2-full=") { mi_llc.ra_full = parse_bool(value_of(b), "jai-regalloc-o2-full"); return true; }
     if begins_with(b, "-jai-ra-disable=") { mi_llc.ra_disabled = value_of(b); return true; }
+    if begins_with(b, "-jai-greedy=") { mi_llc.greedy = parse_bool(value_of(b), "jai-greedy"); return true; }
     if begins_with(b, "-jai-regalloc-o2=") { mi_llc.regalloc_o2 = parse_bool(value_of(b), "jai-regalloc-o2"); return true; }
     if begins_with(b, "-jai-ms-disable=") { mi_llc.ms_disabled = value_of(b); return true; }
     if b == "-jai-no-legal-dag-combine" { xl_combine_after_legalize_dag = false; return true; }
@@ -220,8 +233,12 @@ mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
 // Whether llc runs pass `p` at this optimization level (TargetPassConfig's getOptLevel() checks), and the
 // fall-back flags that switch a group of ported passes off.
 mi_pass_enabled :: (p: Mi_Pass) -> bool {
+    // greedy register allocation (jai_l5_greedy)
+    if (p >= .GREEDY && p <= .STACK_SLOT_COLORING) || p == .X86_FP_STACKIFIER return mi_greedy_enabled();
+    if p == .REG_ALLOC_FAST return !mi_greedy_enabled();
     if p >= .PROCESS_IMP_DEFS && p <= .LIVE_VARIABLES return mi_regalloc_o2_enabled();
-    if p == .REGISTER_COALESCER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("register-coalescer");
+    if p == .REGISTER_COALESCER return mi_regalloc_o2_full_enabled() && !mi_llc_ra_disabled("register-coalescer");
+    // (the scheduler only on request until it is loaded: cgt_x86_pressure.jai)
     if p == .MACHINE_SCHEDULER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("machine-scheduler");
     // X86FlagsCopyLowering runs at every level (X86PassConfig::addPreRegAlloc adds it unconditionally)
     if p == .X86_FLAGS_COPY_LOWERING return !mi_llc.asm_selftest && !(mi_llc.ms_disabled.count && mi_llc.ms_disabled == "x86-flags-copy-lowering");
@@ -299,6 +316,14 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .TWO_ADDRESS; if lv.valid { ra_two_address_lv_run(); lv_clear(); } else ra_two_address_run();
         case .REGISTER_COALESCER; lis_analyze(); ra_register_coalescer_run();
         case .MACHINE_SCHEDULER; if !lis_is_current() lis_analyze(); ra_machine_scheduler_run();
+        case .GREEDY;
+            // LiveIntervals come from the register coalescer / machine scheduler (kept up to date) when they ran
+            if !lis_is_current() lis_analyze();
+            mbfi_compute();   // + MachineDominatorTree, MachineLoopInfo
+            ra_greedy_run();
+        case .VIRT_REG_REWRITER; ra_virt_reg_rewriter_run();
+        case .STACK_SLOT_COLORING; ra_stack_slot_coloring_run();
+        case .X86_FP_STACKIFIER; ra_fp_stackifier_run();
         case .REG_ALLOC_FAST; ra_regalloc_fast_run(); ra_fp_stackifier_run();   // + X86 FP Stackifier
         case .PROLOG_EPILOG; ra_pei_run();
         case .POST_RA_PSEUDO; ra_expand_post_ra_pseudos_run();
@@ -355,6 +380,19 @@ mi_llc_selftest :: (output: string) {
         mi_print_function(*sb);
     }
     mi_write_output(output, builder_to_string(*sb));
+}
+
+// the register coalescer and the machine scheduler run (with greedy, or -jai-regalloc-o2-full=1)
+mi_regalloc_o2_full_enabled :: () -> bool {
+    if !mi_regalloc_o2_enabled() return false;
+    if mi_llc.ra_full >= 0 return mi_llc.ra_full == 1;
+    return mi_greedy_enabled();
+}
+
+// greedy register allocation replaces regallocfast (needs the optimized register allocation pipeline)
+mi_greedy_enabled :: () -> bool {
+    if !mi_regalloc_o2_enabled() return false;
+    return mi_llc.greedy != 0;
 }
 
 // the optimized register allocation pipeline (TargetPassConfig::addOptimizedRegAlloc) is on

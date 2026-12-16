@@ -21,3 +21,4 @@
 #load "ra_l5_misc.jai";
 #load "ra_sched_all.jai";   // the machine scheduler
 #load "ra_l5_driver.jai";
+#load "ra_greedy_all.jai";   // greedy register allocation (jai_l5_greedy)

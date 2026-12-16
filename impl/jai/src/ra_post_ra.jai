@@ -109,22 +109,24 @@ ra_spill_is_aligned :: (rc: u32, fi: s32) -> bool {
 }
 
 // X86InstrInfo::storeRegToStackSlot; `before` = MI_NONE appends
-x86_store_reg_to_stack_slot :: (b: Mbb, before: Mi, src: u32, kill: bool, fi: s32, rc: u32, flags: u32 = 0) {
+x86_store_reg_to_stack_slot :: (b: Mbb, before: Mi, src: u32, kill: bool, fi: s32, rc: u32, flags: u32 = 0) -> Mi {
     opc := ra_load_store_reg_opcode(src, rc, ra_spill_is_aligned(rc, fi), false);
     i := ra_build_mi(b, before, opc);
     ra_add_frame_reference(i, fi);
     ra_add_reg(i, src, ifx kill then RA_KILL else 0);
     ra_add_implicit_defs_uses(i);
     if flags ra_mi_set_flag(i, flags);
+    return i;
 }
 
-x86_load_reg_from_stack_slot :: (b: Mbb, before: Mi, dst: u32, fi: s32, rc: u32, flags: u32 = 0) {
+x86_load_reg_from_stack_slot :: (b: Mbb, before: Mi, dst: u32, fi: s32, rc: u32, flags: u32 = 0) -> Mi {
     opc := ra_load_store_reg_opcode(dst, rc, ra_spill_is_aligned(rc, fi), true);
     i := ra_build_mi(b, before, opc);
     ra_add_reg(i, dst, RA_DEFINE);
     ra_add_frame_reference(i, fi);
     ra_add_implicit_defs_uses(i);
     if flags ra_mi_set_flag(i, flags);
+    return i;
 }
 
 // ---------------------------------------------------------------- X86InstrInfo::expandPostRAPseudo

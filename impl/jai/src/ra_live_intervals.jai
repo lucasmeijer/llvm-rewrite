@@ -981,11 +981,7 @@ lis_remove_vreg_def_at :: (li: *Live_Interval, pos: Slot_Index) {
     if v != VNI_NONE lr_remove_val_no(li, v);
 }
 
-// MRI->cloneVirtualRegister
-lis_clone_virtual_register :: (reg: Mreg) -> Mreg {
-    n := mri_create_vreg(mri_reg_class(reg));
-    return n;
-}
+// MRI->cloneVirtualRegister: mri_clone_virtual_register (ra_lre.jai: notifies the active LiveRangeEdits)
 
 lis_split_separate_components :: (li: *Live_Interval, split: *[..] *Live_Interval) {
     eq: Connected_VN_Info_Eq_Classes;
@@ -993,7 +989,7 @@ lis_split_separate_components :: (li: *Live_Interval, split: *[..] *Live_Interva
     if num <= 1 return;
     reg := li.reg;
     for i: 1..num-1 {
-        nr := lis_clone_virtual_register(reg);
+        nr := mri_clone_virtual_register(reg);
         nli := lis_create_empty_interval(nr);
         array_add(split, nli);
     }

@@ -1,8 +1,8 @@
 // X86 FP Stackifier: port of llvm/lib/Target/X86/X86FloatingPoint.cpp (FPS). Rewrites the FP0-FP6 pseudo registers
 // of x87 instructions (LD_Fp80m, ADD_Fp80, ...) into stack operations on ST(i) (LD_F80m, ADD_FrST0, FXCH, ...).
 // Runs after register allocation, before PEI.
-// EdgeBundles: at -O0 RegAllocFast spills every value live across blocks, so no FP register is ever live into a
-// block; we check that (LiveBundle masks are all zero) and fail loudly otherwise instead of porting EdgeBundles.
+// Cross-block liveness (after greedy at -O2) uses EdgeBundles (ra_greedy_split.jai) and LiveBundles
+// (bundleCFGRecomputeKillFlags, setupBlockStack, finishBlockStack, shuffleStackTop).
 // Inline asm with x87 operands is not supported.
 
 RA_FP_TYPE_SHIFT :: 22;   // X86II::FPTypeShift = ImmShift (18) + 4
@@ -524,9 +524,62 @@ ra_fps_set_kill_flags :: (b: Mbb) {
     }
 }
 
+Ra_Fps_Live_Bundle :: struct { mask: u32; fix_count: u32; fix_stack: [8] u8; }
+ra_fps_bundles: [..] Ra_Fps_Live_Bundle;
+
+ra_fps_calc_live_in_mask :: (b: Mbb, remove_fps: bool) -> u32 {
+    mask: u32 = 0;
+    li := *mfn.blocks[b].live_ins;
+    w := 0;
+    for li.* {
+        if it.reg >= X86.FP0 && it.reg <= X86.FP6 {
+            mask |= cast(u32) 1 << (it.reg - X86.FP0);
+            if remove_fps continue;
+        }
+        li.*[w] = it; w += 1;
+    }
+    if remove_fps li.count = w;
+    return mask;
+}
+
+// setupBlockStack
+ra_fps_setup_block_stack :: (s: *Ra_Fps) {
+    s.stack_top = 0;
+    bundle := *ra_fps_bundles[eb_get_bundle(mfn.blocks[s.mbb].number, false)];
+    if !bundle.mask return;
+    i := bundle.fix_count;
+    while i > 0 { ra_fps_push_reg(s, bundle.fix_stack[i - 1]); i -= 1; }
+    mask := ra_fps_calc_live_in_mask(s.mbb, true);
+    ra_fps_adjust_live_regs(s, mask, ra_mbb_first(s.mbb));
+}
+
+// finishBlockStack
+ra_fps_finish_block_stack :: (s: *Ra_Fps) {
+    if !ra_mbb_succ_count(s.mbb) return;
+    bundle := *ra_fps_bundles[eb_get_bundle(mfn.blocks[s.mbb].number, true)];
+    term := ra_mbb_first_terminator(s.mbb);
+    ra_fps_adjust_live_regs(s, bundle.mask, term);
+    if !bundle.mask return;
+    if bundle.fix_count {   // isFixed (mask != 0 here)
+        // shuffleStackTop
+        fix_count := bundle.fix_count;
+        while fix_count > 0 {
+            fix_count -= 1;
+            old_reg := ra_fps_get_stack_entry(s, fix_count);
+            reg := cast(u32) bundle.fix_stack[fix_count];
+            if reg == old_reg continue;
+            ra_fps_move_to_top(s, reg, term);
+            if fix_count > 0 ra_fps_move_to_top(s, old_reg, term);
+        }
+    } else {
+        bundle.fix_count = s.stack_top;
+        for i: 0..cast(s64) s.stack_top - 1 bundle.fix_stack[i] = cast(u8) ra_fps_get_stack_entry(s, cast(u32) i);
+    }
+}
+
 ra_fps_process_block :: (s: *Ra_Fps, b: Mbb) {
     s.mbb = b;
-    s.stack_top = 0;   // setupBlockStack: no FP live-ins at -O0
+    ra_fps_setup_block_stack(s);
     i := ra_mbb_first(b);
     while i != MI_NONE {
         opc := ra_mi_opcode(i);
@@ -566,8 +619,7 @@ ra_fps_process_block :: (s: *Ra_Fps, b: Mbb) {
         }
         i = ra_mi_next(cur);
     }
-    // finishBlockStack: no FP live-outs at -O0 (the bundle mask is 0), so adjustLiveRegs(0, firstTerminator)
-    if ra_mbb_succ_count(b) != 0 ra_fps_adjust_live_regs(s, 0, ra_mbb_first_terminator(b));
+    ra_fps_finish_block_stack(s);
 }
 
 ra_fp_stackifier_run :: () {
@@ -575,10 +627,16 @@ ra_fp_stackifier_run :: () {
     used := false;
     for r: X86.FP0..X86.FP6 if mri_reg_list_head(cast(u32) r) != MI_NONE used = true;
     if !used return;
+    // bundleCFGRecomputeKillFlags
+    eb_init();
+    ra_fps_bundles.count = 0;
+    array_resize(*ra_fps_bundles, eb_num_bundles());
+    for * ra_fps_bundles it.* = .{};
     b := ra_mf_first_block();
     while b != MBB_NONE {
         ra_fps_set_kill_flags(b);
-        for ra_mbb_live_ins(b) if it >= X86.FP0 && it <= X86.FP6 ra_fatal("unsupported: FP register live into a block (EdgeBundles)");
+        mask := ra_fps_calc_live_in_mask(b, false);
+        if mask ra_fps_bundles[eb_get_bundle(mfn.blocks[b].number, false)].mask |= mask;
         b = ra_mbb_next(b);
     }
     // blocks in depth-first order from the entry, then any unreached ones
