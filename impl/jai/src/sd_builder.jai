@@ -842,7 +842,7 @@ sdb_visit_switch_case :: (b: *Sd_Builder, cb: *Sd_Case_Block, switch_bb: u32) {
         bits := mvt_size_in_bits(vt);
         low := const_int_zext(cb.lhs); high := const_int_zext(cb.rhs);
         if bits > 64 fatal("unsupported: switch on integers wider than 64 bits");
-        min_signed := sd_trunc_to_bits(cast(u64) 1 << (bits - 1), bits);
+        min_signed := sd_trunc_to_bits((cast(u64) 1) << (bits - 1), bits);
         if low == min_signed {
             cond = sd_get_setcc(dag, .i1, cmp_op, sd_get_constant(dag, high, vt), ISD.SETLE);
         } else {
