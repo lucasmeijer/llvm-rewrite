@@ -825,7 +825,7 @@ asm_emit_instruction :: (i: Mi) {
             return;
         case MI_TARGET_KILL;
             // emitKill: "# kill: <operands>"
-            sb: String_Builder; sb.allocator = temp;
+            sb: String_Builder = ---; sb_init_fast(*sb, temp);
             append(*sb, "# kill:");
             for k: 0..mi_num_operands(i)-1 {
                 o := mi_op(i, k);
@@ -850,7 +850,7 @@ asm_emit_inline_asm :: (i: Mi) {
     if str.count == 0 { asm_line("\t#APP"); asm_line("\t#NO_APP"); return; }
     if mi_op(i, 1).imm & IA_EXTRA_ASM_DIALECT fatal("unsupported: intel-dialect inline asm");
     asm_line("\t#APP");
-    sb: String_Builder; sb.allocator = temp;
+    sb: String_Builder = ---; sb_init_fast(*sb, temp);
     append(*sb, "\t");
     k := 0;
     while k < str.count {
@@ -946,7 +946,7 @@ asm_emit_cfi :: (c: *Mc_Cfi) {
         case .REMEMBER_STATE; asm_directive(".cfi_remember_state");
         case .RESTORE_STATE; asm_directive(".cfi_restore_state");
         case .ESCAPE;
-            sb: String_Builder; sb.allocator = temp;
+            sb: String_Builder = ---; sb_init_fast(*sb, temp);
             for i: 0..c.values.count-1 { if i > 0 append(*sb, ", "); print_to_builder(*sb, "0x%", formatInt(c.values[i], base = 16, minimum_digits = 2)); }
             asm_directive(".cfi_escape", builder_to_string(*sb,, allocator = temp));
         case .GNU_ARGS_SIZE; asm_directive(".cfi_escape", tprint("0x2e, 0x%", formatInt(c.offset, base = 16, minimum_digits = 2)));
@@ -965,7 +965,7 @@ asm_print_module :: () -> string {
 // decoding and big-integer helpers.
 fp_to_string_default :: (k: Type_Kind, w: [] u64) -> string {
     d := fp_decode(k, w);
-    sb: String_Builder; sb.allocator = temp;
+    sb: String_Builder = ---; sb_init_fast(*sb, temp);
     if d.cat == .INF return ifx d.neg then "-Inf" else "+Inf";
     if d.cat == .NAN return "NaN";
     if d.neg append(*sb, "-");

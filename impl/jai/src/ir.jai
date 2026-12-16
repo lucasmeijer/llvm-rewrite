@@ -1897,7 +1897,25 @@ tool_name := "opt";
 // same name; Basic's own procedures such as tprint keep using Basic's temporary storage). The other files of the
 // program rely on this import; they must not `#import "Basic"` themselves (that would bring Basic's `temp` back).
 Basic :: #import "Basic";
-using,except(temp, reset_temporary_storage, assert, array_add) Basic;
+using,except(temp, reset_temporary_storage, assert, array_add, tprint) Basic;
+
+// A String_Builder declared the usual way zero-fills its 4 KB inline buffer (~1000 instructions with memset);
+// declare it `sb: String_Builder = ---;` and call this instead (same state as a fresh builder: the buffer is set
+// up lazily by init_string_builder on first use).
+sb_init_fast :: inline (sb: *String_Builder, allocator: Allocator) {
+    sb.initialized = false;
+    sb.failed = false;
+    sb.subsequent_buffer_size = -1;
+    sb.allocator = allocator;
+    sb.current_buffer = null;
+}
+// Basic's tprint (same result, same storage: Basic's temporary storage) without zero-filling the builder.
+tprint :: (format_string: string, args: .. Any) -> string {
+    builder: String_Builder = ---;
+    sb_init_fast(*builder, Basic.temp);
+    print_to_builder(*builder, format_string, ..args);
+    return builder_to_string(*builder,, Basic.temp);
+} @PrintLike
 
 // assert and array_add replace Basic's (performance only, same behaviour). Basic's assert is a macro whose failure
 // path (assert_helper -> tprint, a 4 KB String_Builder) the LLVM backend inlines into the caller: ~1000 of our

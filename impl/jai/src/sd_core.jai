@@ -93,9 +93,9 @@ Sel_Dag :: struct {
     vt_pool: [..] MVT;
     vtl_start: [..] u32;
     vtl_count: [..] u32;
-    vtl_map: Table(string, u32);
+    vtl_map: Table(string, u32, given_hash_function = symtab_str_hash);   // (word-at-a-time hash: keys are u32 rows)
 
-    cse: Table(string, u32);
+    cse: Table(string, u32, given_hash_function = symtab_str_hash);
     key: Key;
 
     mmos: [..] Sd_Mem_Operand;

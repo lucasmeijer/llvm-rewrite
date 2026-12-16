@@ -129,10 +129,10 @@ asm_emit_target_instruction :: (i: Mi) {
 }
 
 asm_emit_mc_inst :: (m: *Mc_Inst) {
-    sb: String_Builder;
-    sb.allocator = temp;
-    comments: String_Builder;
-    comments.allocator = temp;
+    sb: String_Builder = ---;
+    sb_init_fast(*sb, temp);
+    comments: String_Builder = ---;
+    sb_init_fast(*comments, temp);
     x86_att_print_inst(*sb, m, true, 0, *comments);
     c := builder_to_string(*comments,, allocator = temp);
     while c.count {
