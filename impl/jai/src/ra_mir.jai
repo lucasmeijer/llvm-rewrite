@@ -30,10 +30,10 @@ ra_mri_constrain_reg_class :: (r: Mreg, rc: u32) {
     mri_set_reg_class(r, cast(u32) common);
 }
 
-ra_vreg_def_instrs :: (r: Mreg) -> [..] Mi {
+ra_vreg_def_instrs :: (r: Mreg, limit := -1) -> [..] Mi {   // limit >= 0: only the first `limit` (LLVM's iterator is lazy)
     out: [..] Mi; out.allocator = temp;
     o := mri_reg_list_head(r);
-    while o != MI_NONE {
+    while o != MI_NONE && out.count != limit {
         op := *mfn.operands[o];
         if !(op.flags & MO_DEF) break;   // defs are at the front of the list
         array_add(*out, op.parent);

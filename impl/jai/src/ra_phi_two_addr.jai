@@ -85,7 +85,7 @@ ra_lower_phi_node :: (pe: *Ra_Phi_Elim, mbb: Mbb, after_phis: Mi, all_edges_crit
         ra_add_reg(c, dest, RA_DEFINE);
         ra_add_reg(c, incoming, 0);
     }
-    inserted_into: [..] Mbb; inserted_into.allocator = temp;
+    inserted_into: Table(Mbb, bool); inserted_into.allocator = temp;   // (a set: a list was quadratic in the PHI's size)
     i := cast(s64) num_srcs - 1;
     while i >= 0 {
         defer i -= 1;
@@ -94,10 +94,8 @@ ra_lower_phi_node :: (pe: *Ra_Phi_Elim, mbb: Mbb, after_phis: Mi, all_edges_crit
         src_sub := ra_mo_subreg(src_mo);
         src_undef := ra_mo_is_undef(src_mo) || ra_is_implicitly_defined(src);
         op_block := ra_mo_mbb(ra_op(phi, xx (i * 2 + 2)));
-        dup := false;
-        for inserted_into if it == op_block dup = true;
-        if dup continue;
-        array_add(*inserted_into, op_block);
+        _, added := find_or_add(*inserted_into, op_block);
+        if !added continue;
         // isUnspillableTerminator: false for X86
         insert_pos := ra_find_phi_copy_insert_point(op_block, mbb, src);
         if !reused && incoming {

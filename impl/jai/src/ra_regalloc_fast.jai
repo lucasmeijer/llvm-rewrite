@@ -352,7 +352,7 @@ ra_trace_copy_chain :: (reg_in: Mreg) -> Mreg {
 
 ra_trace_copies :: (vreg: Mreg) -> Mreg {
     c := 0;
-    for d: ra_vreg_def_instrs(vreg) {
+    for d: ra_vreg_def_instrs(vreg, 3) {
         if ra_mi_is_full_copy(d) {
             r := ra_trace_copy_chain(ra_mo_reg(ra_op(d, 1)));
             if r != 0 return r;
