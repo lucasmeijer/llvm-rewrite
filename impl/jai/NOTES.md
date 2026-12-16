@@ -4252,9 +4252,20 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   constants, combineBitcastvxi1 (bitcast vXi1 -> iN via MOVMSK, in the DAGCombiner before type legalization; v8i1
   sources are not handled), vXi1 promotion of INSERT/EXTRACT_VECTOR_ELT, BUILD_VECTOR, VECTOR_SHUFFLE,
   CONCAT_VECTORS, EXTRACT_SUBVECTOR, VSELECT widening with SETCC masks (WidenVSELECTMask) or by unrolling.
-- Not ported yet (fail loudly): v8i16/v16i8 shuffles beyond shifts/unpacks/duplication (jai_l3_misc is porting
-  them, plus vector BITREVERSE/BSWAP/CTPOP), vector integer division widening, vector shifts by variable amounts,
-  AVX paths (st_hasAVX fatals in the shuffle lowering), unsigned/other vector conversions (jai_l3_float).
+- Later additions: v1 scalarization (ScalarizeVectorResult/Operand), expandIntMINMAX / expandABS for vectors,
+  vector division and unsupported conversions unrolled (sd_unroll_vector_op = UnrollVectorOp), shifts by a
+  splat variable amount (X86ISD::VSHL/VSRL/VSRA with the count in an XMM register, getTargetVShiftNode) — shifts
+  by non-uniform amounts are unrolled (LLVM's per-type sequences: v4i32 SHL via multiply by 2^amt, blends of
+  splat shifts, are not ported), vector GEPs, combineShuffleOfScalars (DAGCombiner: a shuffle of BUILD_VECTORs
+  becomes a BUILD_VECTOR; without it a shuffle of constant splats could canonicalize back to itself — the shuffle
+  lowering now fails loudly if it returns its own node), odd-size widened loads/stores (v3/v5/v7: 128-bit chunks
+  plus element tails), variable-index extracts from split vectors (through the stack), SSE/SSE2 target intrinsics
+  (sd_x86_intrinsics.jai: the INTR_TYPE_1OP/2OP/VSHIFT rows of X86IntrinsicsInfo.h).
+- jai_l3_misc owns xl_vector_i8i16.jai (v8i16/v16i8 shuffles, vector BITREVERSE/BSWAP/CTPOP) and xl_vecreduce.jai
+  (vector.reduce.*, cttz.elts); jai_l3_float the vector FP conversions/intrinsics (xl_lower_fp.jai).
+- Not ported yet (fail loudly): non-power-of-2 vector types that are not simple MVTs (v6f64, v7i8, v28i32: need
+  extended vector EVTs), f16/bf16 vectors, AVX paths (st_hasAVX fatals in the shuffle lowering), SSE3+ target
+  intrinsics.
 - **Testing vectors:** `impl/jai/gen/fuzz_llc_vectors.py FIRST LAST [--keep DIR]` generates random straight-line
   vector programs (legal and illegal types, shuffles, inserts/extracts, compares+selects, splat shifts), compiles
   them with LLVM's and our llc -O2, runs both and compares the output (poison-free by construction). 250 seeds: 0
