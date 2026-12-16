@@ -59,6 +59,35 @@ n-body, flops, FloatMM): those are the first L5 targets. (Agents had reported hu
 Recurrences-flt 3.5x at -O2 by hand; those programs aren't ::run tests in the corpus, so the report doesn't cover
 them.) The runtime numbers don't depend on `JAI_BUILD`; `--no-build` is fine after any build.
 
+### Hot programs (/root/jai_l5_hot, 2026-12-16)
+
+Method: `llc -O2 -stop-after=finalize-isel` of ours vs LLVM's (with `%N` renumbered away), then the .s of the hot
+loop, then timing both binaries interleaved (min of 5). Findings:
+- **Shootout/sieve 1.33x: pure code alignment.** The hot loops were byte-identical; the jai binary differed only
+  in `leaq main.flags+2(%rip), %r15` hoisted by MachineLICM into a callee-saved register (an extra push), which
+  moved every loop by 32 bytes modulo 64. Padding the function with `.nops 32` swapped the two timings exactly.
+  Root cause: `(add GlobalAddress, C)` was never folded into `GlobalAddress+C` (SelectionDAG::FoldSymbolOffset),
+  so isel matched LEA64r instead of MOV32ri64 (cheap, rematerialized, not hoisted). Fixed by FoldSymbolOffset
+  (/root/jai_l5_combine) plus the rest of "GA counts as a constant" (isConstantIntBuildVectorOrConstantInt:
+  canonicalization in getNode, reassociateOps, the combiner's FoldConstantArithmetic, visitSUB Sym-Sym).
+  Lesson: a 1.3x on identical inner loops is alignment; check `objdump` addresses mod 64 before porting anything.
+- **Dhrystone/dry 1.3x -> 1.0x: store merging.** Proc0's loop stores `7,7` to Array1Glob[8..9] and `8,8` to
+  Array2Glob[8][8..9]; llc merges each pair into one `movq` of a 64-bit constant (DAGCombiner::mergeConsecutiveStores),
+  which needs the stores' chains parallelized first (findBetterNeighborChains / parallelizeChainedStores /
+  FindBetterChain / GatherAllAliases / mayAlias with BaseIndexOffset). All ported in xl_combine_store.jai (constant
+  stores only; see its header for what is not ported). X86's `useAA()` is false, so mayAlias needs no IR alias
+  analysis: same base + offsets, different globals / frame objects, or relatively aligned MMO offsets.
+- **matmul_f64_4x4 1.2-1.3x -> ~1.1x: load chains.** visitLOAD's FindBetterChain lets loads skip non-aliasing
+  stores/loads; without it every load hung off the previous store and the scheduler kept the 4x4 loads in source
+  order (spills). The isel order still differs from llc's (SHUFPD vs UNPCKLPD splats, scheduler order).
+- **perlin 1.15x: vector lowering**, not fixed (reported to /root/jai_l5_combine; repro /tmp/jai_l5_hot/vsel.ll
+  while it exists): v2i32 BUILD_VECTOR as two `shufps` instead of `punpckldq`, the v2i32->v2i64 mask widening
+  `pshufd` placed after instead of before the compare, `shufps $68`/SHUFPD splats instead of `punpcklqdq`/UNPCKLPD,
+  FP-domain andps/xorps where llc stays in the integer domain.
+- Runtime differential check used for the DAG changes (all ::run pass too): random C (scripts/fuzz/gen_c.py
+  `--rich`/`--kernels`, ~800 programs) through clang -O2 IR, both llc's, run and compare stdout; no mismatch (the
+  only failures were existing "unsupported" errors).
+
 ## Compile time of llc (L5.compile-time; /root/jai_l5_compile, 2026-12-16)
 
 Tools: `llc -time-passes` (new: every machine pass by its `Mi_Pass` name, the IR passes as `cg:<PASS>`, the
