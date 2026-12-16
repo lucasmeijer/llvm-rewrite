@@ -4381,10 +4381,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   LiveIntervalUnion is a sorted array (O(n) inserts) and InterferenceCache recomputes per query - the first places
   to look if greedy shows up in L5.compile-time.
 
-- **Next steps.** (1) Compile time on huge single functions
-  (tests/perf/scaling/allocas/n8000: greedy 2.0 s x64 build vs LLVM ~0.1 s): InterferenceCache misses recompute each
-  block with binary searches (LLVM advances iterators block by block), LiveIntervalUnion inserts are O(n).
-  (2) LiveDebugVariables.
+- **Next steps.** (1) Compile time on huge single functions (tests/perf/scaling/allocas/n8000: greedy 1.36 s in the
+  x64 build after the InterferenceCache sweep, LLVM ~0.1 s): liu_find (binary search with SlotIndex indirection) is
+  ~25% of greedy there, LiveIntervalUnion inserts are O(n). (2) LiveDebugVariables.
 
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 

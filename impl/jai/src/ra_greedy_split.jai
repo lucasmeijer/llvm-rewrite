@@ -249,6 +249,9 @@ Ic_Entry :: struct {
     block_tag: [..] u32;
     block_first: [..] Slot_Index;
     block_last: [..] Slot_Index;
+    prev_pos: Slot_Index = SI_INVALID;   // PrevPos: the iterators below are positioned for it
+    vi: [..] s64;                         // per unit: LiveIntervalUnion segment iterator
+    fi: [..] s64;                         // per unit: fixed (register unit) range segment iterator
 }
 ic_entries: [..] Ic_Entry;       // by physical register
 ic_function_gen: u32 = 1;        // bumped per function (ic_init)
@@ -270,6 +273,7 @@ ic_move_to_block :: (c: *Intf_Cursor, num: s32) {
         e.unit_tags.count = 0;
         for u: units array_add(*e.unit_tags, lrm.matrix[u].tag);
         array_add(*e.unit_tags, ic_function_gen);
+        e.prev_pos = SI_INVALID;
         if e.block_tag.count != nb {
             array_resize(*e.block_tag, nb);
             array_resize(*e.block_first, nb);
@@ -282,10 +286,96 @@ ic_move_to_block :: (c: *Intf_Cursor, num: s32) {
         c.last = e.block_last[num];
         return;
     }
-    ic_compute_block(c, num);
-    e.block_tag[num] = e.tag;
-    e.block_first[num] = c.first;
-    e.block_last[num] = c.last;
+    ic_update(e, c.phys, num);
+    c.first = e.block_first[num];
+    c.last = e.block_last[num];
+}
+
+// InterferenceCache::Entry::update: compute block `num`, and following layout blocks while they have no interference
+ic_update :: (e: *Ic_Entry, phys: Mreg, num_in: s32) {
+    num := num_in;
+    units := x86_reg_regunits(phys);
+    if e.vi.count != units.count { array_resize(*e.vi, units.count); array_resize(*e.fi, units.count); e.prev_pos = SI_INVALID; }
+    b := mfn.numbering[num];
+    start := sl_get_mbb_start_idx(b);
+    stop := sl_get_mbb_end_idx(b);
+    if e.prev_pos != start {
+        if !si_is_valid(e.prev_pos) || si_lt(start, e.prev_pos) {
+            for u, k: units {
+                e.vi[k] = liu_find(*lrm.matrix[u], start);
+                e.fi[k] = lr_find(lis_get_reg_unit(u), start);
+            }
+        } else {
+            for u, k: units {
+                e.vi[k] = liu_find(*lrm.matrix[u], start, e.vi[k]);   // advanceTo
+                fr := lis_get_reg_unit(u);
+                if e.fi[k] < fr.segments.count e.fi[k] = lr_advance_to(fr, e.fi[k], start);
+            }
+        }
+        e.prev_pos = start;
+    }
+    rm_slots: [] Slot_Index;
+    rm_bits: [] s64;
+    first: Slot_Index;
+    while true {
+        e.block_tag[num] = e.tag;
+        first = SI_INVALID;
+        for u, k: units {
+            un := *lrm.matrix[u];
+            if e.vi[k] >= un.segs.count continue;
+            si := un.segs[e.vi[k]].start;
+            if si_ge(si, stop) continue;
+            if !si_is_valid(first) || si_lt(si, first) first = si;
+        }
+        for u, k: units {
+            fr := lis_get_reg_unit(u);
+            if e.fi[k] >= fr.segments.count continue;
+            si := fr.segments[e.fi[k]].start;
+            if si_ge(si, stop) continue;
+            if !si_is_valid(first) || si_lt(si, first) first = si;
+        }
+        rm_slots = lis_get_reg_mask_slots_in_block(num);
+        rm_bits = lis_get_reg_mask_bits_in_block(num);
+        limit := ifx si_is_valid(first) then first else stop;
+        for i: 0..rm_slots.count-1 {
+            if !si_lt(rm_slots[i], limit) break;
+            if !reg_mask_preserves(mfn.reg_masks[rm_bits[i]], phys) { first = rm_slots[i]; break; }
+        }
+        e.prev_pos = stop;
+        e.block_first[num] = first;
+        e.block_last[num] = SI_INVALID;
+        if si_is_valid(first) break;
+        b = mfn.blocks[b].next;
+        if b == MI_NONE return;
+        num = mfn.blocks[b].number;
+        if e.block_tag[num] == e.tag return;
+        start = sl_get_mbb_start_idx(b);
+        stop = sl_get_mbb_end_idx(b);
+    }
+    last := SI_INVALID;
+    for u, k: units {
+        un := *lrm.matrix[u];
+        if e.vi[k] >= un.segs.count || si_ge(un.segs[e.vi[k]].start, stop) continue;
+        e.vi[k] = liu_find(un, stop, e.vi[k]);   // advanceTo(Stop)
+        q := e.vi[k];
+        if q >= un.segs.count || si_ge(un.segs[q].start, stop) q -= 1;
+        if !si_is_valid(last) || si_gt(un.segs[q].stop, last) last = un.segs[q].stop;
+    }
+    for u, k: units {
+        fr := lis_get_reg_unit(u);
+        if e.fi[k] >= fr.segments.count || si_ge(fr.segments[e.fi[k]].start, stop) continue;
+        e.fi[k] = lr_advance_to(fr, e.fi[k], stop);
+        q := e.fi[k];
+        if q >= fr.segments.count || si_ge(fr.segments[q].start, stop) q -= 1;
+        if !si_is_valid(last) || si_gt(fr.segments[q].end, last) last = fr.segments[q].end;
+    }
+    lim := ifx si_is_valid(last) then last else start;
+    i := rm_slots.count;
+    while i > 0 && si_gt(si_dead_slot(rm_slots[i-1]), lim) {
+        if !reg_mask_preserves(mfn.reg_masks[rm_bits[i-1]], phys) { last = si_dead_slot(rm_slots[i-1]); break; }
+        i -= 1;
+    }
+    e.block_last[num] = last;
 }
 
 // moveToBlock: InterferenceCache::Entry::update for one block
