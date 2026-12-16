@@ -799,7 +799,9 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
             if vt == .v4f32 && src_vt == .v4i32 return op, true;
             return xl_unroll_vector_op(dag, op.node), true;   // (CVTDQ2PD & co. not ported: per element, same values)
         case ISD.UINT_TO_FP;
-            // lowerUINT_TO_FP_vXi32 / vXi64 are not ported: per-element conversions (same values)
+            src_vt := sd_vt(dag, sd_op(dag, op.node, 0));
+            if vt == .v4f32 && src_vt == .v4i32 && !st_hasAVX512(st) && !st_hasSSE41(st) return xl_lower_uint_to_fp_v4i32(dag, sd_op(dag, op.node, 0)), true;
+            // (the other lowerUINT_TO_FP_vXi32 / vXi64 forms are not ported: per-element conversions, same values)
             return xl_unroll_vector_op(dag, op.node), true;
     }
     fr, fh := xl_lower_vector_operation_fp(dag, st, op);   // the vector FP cases (xl_lower_fp.jai)
@@ -1301,4 +1303,24 @@ xl_combine_shuffle_of_scalars :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
     }
     return sd_get_build_vector(dag, vt, ops);
+}
+
+// lowerUINT_TO_FP_vXi32 for v4i32 -> v4f32 without SSE4.1 / AVX-512:
+//   lo = (v & 0xffff) | 0x4b000000; hi = (v >> 16) | 0x53000000; return (float4) lo + ((float4) hi - (0x1.0p39f + 0x1.0p23f))
+xl_lower_uint_to_fp_v4i32 :: (dag: *Sel_Dag, v: SDValue) -> SDValue {
+    vec_cst_low := sd_get_constant(dag, 0x4b00_0000, .v4i32);
+    vec_cst_high := sd_get_constant(dag, 0x5300_0000, .v4i32);
+    vec_cst_shift := sd_get_constant(dag, 16, .v4i32);
+    high_shift := sd_get_node(dag, ISD.SRL, .v4i32, v, vec_cst_shift);
+    vec_cst_mask := sd_get_constant(dag, 0xffff, .v4i32);
+    low_and := sd_get_node(dag, ISD.AND, .v4i32, v, vec_cst_mask);
+    low := sd_get_node(dag, ISD.OR, .v4i32, low_and, vec_cst_low);
+    high := sd_get_node(dag, ISD.OR, .v4i32, high_shift, vec_cst_high);
+    // the vector constant for (0x1.0p39f + 0x1.0p23f)
+    c := sd_get_constant_fp(dag, const_fp_words(type_simple(.FLOAT), .[0x5300_0080]), .f32);
+    vec_cst_fsub := sd_get_splat_build_vector(dag, .v4f32, c);
+    high_bitcast := xl_bitcast(dag, .v4f32, high);
+    low_bitcast := xl_bitcast(dag, .v4f32, low);
+    fhigh := sd_get_node(dag, ISD.FSUB, .v4f32, high_bitcast, vec_cst_fsub);
+    return sd_get_node(dag, ISD.FADD, .v4f32, low_bitcast, fhigh);
 }
