@@ -3,8 +3,8 @@
 // RemoveDeadBlock, IsBetterFallthrough, the dead-jump-table sweep.
 // Tail merging: TailMergeBlocks, TryTailMergeBlocks, ComputeSameTails, ProfitableToMerge, CreateCommonTailOnlyBlock,
 // SplitMBBAt, mergeCommonTails, replaceTailWithBranchTo, setCommonTailEdgeWeights (live-ins via pr_live_phys.jai).
-// HoistCommonCode / HoistCommonCodeInSuccs / findHoistingInsertPosAndDeps.
-// NOT ported yet (an optimization only, the CFG stays correct without it): conditional tail calls
+// HoistCommonCode / HoistCommonCodeInSuccs / findHoistingInsertPosAndDeps; conditional tail calls
+// (X86InstrInfo::canMakeTailCallConditional / replaceBranchWithTailCall).
 // (replaceBranchWithTailCall), EH scope membership (funclets only). Compare against
 // llc's default.
 // Also used by MachineBlockPlacement after placement (bf_optimize_function(after_placement = true)).
@@ -204,8 +204,27 @@ bf_optimize_block :: (bf: *Bf, b: Mbb) -> bool {
             }
         }
 
-        // conditional tail calls (TII->isUnconditionalTailCall + canMakeTailCallConditional +
-        // replaceBranchWithTailCall) are not ported
+        // a block that is only a tail call: fold it into the conditional branches of its predecessors
+        if !bf_is_empty_block(b) {
+            tail_call := mbb_first_non_debug(b);
+            if mc_is_unconditional_tail_call(tail_call) {
+                preds_changed: [..] Mbb; preds_changed.allocator = temp;
+                for pred: mbb(b).preds {
+                    pr: Mc_Branch;
+                    analyzable := !mc_analyze_branch(pred, *pr, allow_modify = true);
+                    if analyzable && pr.cond != MC_COND_NONE && pr.tbb == b && pr.tbb != pr.fbb {
+                        if mc_can_make_tail_call_conditional(pr.cond, tail_call) {
+                            mc_replace_branch_with_tail_call(pred, pr.cond, tail_call);
+                            array_add(*preds_changed, pred);
+                        }
+                    }
+                }
+                if preds_changed.count {
+                    for preds_changed mbb_remove_successor_norm(it, b);
+                    return true;
+                }
+            }
+        }
 
         if !cur_unanalyzable {
             if cur.tbb != MI_NONE && cur.fbb != MI_NONE && cur.fbb == b && cur.tbb != b {
@@ -963,4 +982,49 @@ bf_hoist_common_code :: (bf: *Bf) -> bool {
     b := mfn.first_block;
     while b != MI_NONE { n := mbb(b).next; made_change |= bf_hoist_common_code_in_succs(bf, b); b = n; }
     return made_change;
+}
+
+// X86InstrInfo::canMakeTailCallConditional (small code model: no kernel thunks)
+mc_can_make_tail_call_conditional :: (cond: s64, tail_call: Mi) -> bool {
+    opc := mfn.instrs[tail_call].opcode;
+    if opc != X86.TCRETURNdi && opc != X86.TCRETURNdi64 return false;
+    if cond > X86.LAST_VALID_COND return false;
+    if mfn.x86.tc_return_addr_delta != 0 || mi_op(tail_call, 1).imm != 0 return false;
+    return true;
+}
+
+// X86InstrInfo::replaceBranchWithTailCall
+mc_replace_branch_with_tail_call :: (b: Mbb, cond: s64, tail_call: Mi) {
+    i := mbb(b).last;
+    while i != MI_NONE {
+        if mi_is_debug_instr(i) { i = mfn.instrs[i].prev; continue; }
+        assert(mcid_is_branch(mfn.instrs[i].opcode), "Can't find the branch to replace!");
+        if mc_cond_from_branch(i) == cond break;
+        i = mfn.instrs[i].prev;
+    }
+    opc := ifx mfn.instrs[tail_call].opcode == X86.TCRETURNdi then cast(u32) X86.TCRETURNdicc else X86.TCRETURNdi64cc;
+    // findDebugLoc(I): the first non-debug instruction's location from I on
+    dl := mfn.instrs[i].debug_loc;
+    n := mc_build_before(b, i, opc, dl);
+    src := mfn.operands[mi_op_id(tail_call, 0)];
+    src.parent = MI_NONE; src.reg_prev = MI_NONE; src.reg_next = MI_NONE; src.tied_to = 0;
+    mi_add_operand(n, src);
+    mi_add_imm(n, 0);
+    mi_add_imm(n, cond);
+    // copyImplicitOps(TailCall): implicit registers and register masks beyond the MCID operands
+    for k: cast(s64) mcid_num_operands(mfn.instrs[tail_call].opcode)..mi_num_operands(tail_call)-1 {
+        o := mfn.operands[mi_op_id(tail_call, k)];
+        if !((o.kind == .REGISTER && (o.flags & MO_IMPLICIT)) || o.kind == .REGISTER_MASK) continue;
+        o.parent = MI_NONE; o.reg_prev = MI_NONE; o.reg_next = MI_NONE; o.tied_to = 0;
+        mi_add_operand(n, o);
+    }
+    live: Ra_Live_Phys; ra_lpr_init(*live);
+    lpr2_add_live_outs(*live, b);
+    clobbers: [..] Lpr_Clobber; clobbers.allocator = temp;
+    lpr2_step_forward(*live, n, *clobbers);
+    for c: clobbers {
+        mi_add_reg(n, c.reg, MO_IMPLICIT);
+        mi_add_reg(n, c.reg, MO_IMPLICIT_DEF);
+    }
+    mi_erase(i);
 }

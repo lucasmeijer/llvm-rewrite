@@ -296,10 +296,10 @@ ra_x86_expand_pseudo_run :: () {
                     ra_add_reg(m, X86.RSP, RA_DEFINE);
                     ra_add_reg(m, ra_mo_reg(ra_op(i, 0)), 0);
                 case X86.TCRETURNdi64; #through;
+                case X86.TCRETURNdi64cc; #through;
                 case X86.TCRETURNri64; #through;
                 case X86.TCRETURNmi64;
                     ra_expand_tcreturn(b, i, opc);
-                case X86.TCRETURNdi64cc; #through;
                 case X86.TCRETURNri64_ImpCall; #through;
                 case X86.IRET; #through;
                 case X86.LCMPXCHG16B_SAVE_RBX; #through;
@@ -325,9 +325,10 @@ ra_expand_tcreturn :: (b: Mbb, i: Mi, opc: u32) {
     offset := stack_adj - mfn.x86.tc_return_addr_delta;
     if offset != 0 ra_fatal("unsupported: tail call with a stack adjustment (guaranteed TCO)");
     nm: Mi;
-    if opc == X86.TCRETURNdi64 {
-        nm = ra_build_mi(b, i, X86.TAILJMPd64);
+    if opc == X86.TCRETURNdi64 || opc == X86.TCRETURNdi64cc {
+        nm = ra_build_mi(b, i, ifx opc == X86.TCRETURNdi64cc then cast(u32) X86.TAILJMPd64_CC else X86.TAILJMPd64);
         ra_add_copy_of_operand(nm, jump_target);   // global address or external symbol, offset and target flags
+        if opc == X86.TCRETURNdi64cc ra_add_imm(nm, ra_mo_imm(ra_op(i, 2)));   // the condition code
     } else if is_mem {
         nm = ra_build_mi(b, i, X86.TAILJMPm64);
         for k: 0..4 ra_add_copy_of_operand(nm, ra_op(i, cast(u32) k));

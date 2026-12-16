@@ -87,3 +87,31 @@ lpr2_compute_and_add_live_ins :: (b: Mbb, reserved: [] bool) {
     lpr2_compute_live_ins(*l, b);
     ra_add_live_ins_from(b, *l, reserved);
 }
+
+// stepForward(MI, Clobbers): the (register, operand) pairs, a regmask entry for every live register it clobbers
+Lpr_Clobber :: struct { reg: Mreg; mo: Mo; }
+lpr2_step_forward :: (l: *Ra_Live_Phys, i: Mi, clobbers: *[..] Lpr_Clobber) {
+    for k: 0..mi_num_operands(i)-1 {
+        o := mi_op(i, k);
+        mo := mi_op_id(i, k);
+        if o.kind == .REGISTER {
+            if o.flags & MO_DEBUG continue;
+            if !mreg_is_physical(o.reg) continue;
+            if o.flags & MO_DEF array_add(clobbers, .{o.reg, mo});
+            else if o.flags & MO_KILL ra_lpr_remove_reg(l, o.reg);
+        } else if o.kind == .REGISTER_MASK {
+            // removeRegsInMask(MO, &Clobbers)
+            j := 0;
+            while j < l.dense.count {
+                r := l.dense[j];
+                if ra_regmask_clobbers(mo, r) { array_add(clobbers, .{r, mo}); ra_lpr_erase(l, r); }
+                else j += 1;
+            }
+        }
+    }
+    for c: clobbers.* {
+        if mfn.operands[c.mo].kind == .REGISTER && (mfn.operands[c.mo].flags & MO_DEAD) continue;
+        if mfn.operands[c.mo].kind == .REGISTER_MASK && ra_regmask_clobbers(c.mo, c.reg) continue;
+        ra_lpr_add_reg(l, c.reg);
+    }
+}
