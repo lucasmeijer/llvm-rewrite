@@ -35,10 +35,25 @@ ra_phi_identical :: (a: Mi, b: Mi) -> bool {
     return true;
 }
 
+// findPHICopyInsertPoint (PHIEliminationUtils.cpp); returns the instruction to insert before (MI_NONE = append)
 ra_find_phi_copy_insert_point :: (mbb: Mbb, succ: Mbb, src: Mreg) -> Mi {
-    // no EH pads and no INLINEASM_BR at -O0 for us: the first terminator
-    if ra_mbb_is_eh_pad(succ) ra_fatal("unsupported: PHI into an EH pad");
-    return ra_mbb_first_terminator(mbb);
+    if ra_mbb_first(mbb) == MI_NONE return MI_NONE;
+    // usually before the first terminator; for the edge into a landing pad the copy goes before the call (the
+    // invoke), and no INLINEASM_BR exists here
+    if !ra_mbb_is_eh_pad(succ) return ra_mbb_first_terminator(mbb);
+    defs := ra_vreg_def_instrs(src);
+    insert := ra_mbb_first(mbb);
+    i := ra_mbb_last(mbb);
+    while i != MI_NONE {
+        is_def := false;
+        for defs if it == i { is_def = true; break; }
+        if is_def { insert = ra_mi_next(i); break; }
+        if mcid_is_call(ra_mi_opcode(i)) { insert = i; break; }
+        i = ra_mi_prev(i);
+    }
+    // SkipPHIsAndLabels: after any PHIs and labels
+    while insert != MI_NONE && (ra_mi_opcode(insert) == X86.PHI || ra_mi_is_label(insert)) insert = ra_mi_next(insert);
+    return insert;
 }
 
 ra_lower_phi_node :: (pe: *Ra_Phi_Elim, mbb: Mbb, after_phis: Mi, all_edges_critical: bool) {
