@@ -4011,6 +4011,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   Rerun after inline asm + everyone's calls/vector work landed: 1763 identical, 0 wrong-code (nestedloop only hits
   the 20 s timeout: our -O0 code is ~1.7x slower than llc -O0's there), 17 loud: llvm.eh.sjlj.* 4, x87 '{st}' asm
   constraint, a few vector/wide-integer singles.
+  Backend-only -O2 (`tools/backend_testsuite_sweep_o2_llvmopt.py`: LLVM opt -O2, then our llc -O2 vs llc -O2) over
+  the same 1816 programs: 1787 identical, 0 wrong-code (huffbench times out: our -O2 code is 2.3x slower), 12 loud
+  (vector selects/rotates, x87 asm, f80/i128 FP conversions).
 - Inline asm (2026-12-16): constraints r/q/l, explicit GPRs ({si}, resized to the type), tied "0", i/n (constants and
   non-PIC global addresses), m/o/V and the memory pick of "imr"/"g" (non-constant inputs go through a stack slot),
   indirect outputs, early clobbers, {flags}/{dirflag}/{fpsr}/{memory} clobbers; printing handles $N, ${N},
