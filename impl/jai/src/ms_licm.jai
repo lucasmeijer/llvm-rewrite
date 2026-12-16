@@ -194,7 +194,7 @@ ms_licm_has_loop_phi_use :: (st: *Ms_Licm, mi_: Mi, l: Loop_Id) -> bool {
 }
 
 // X86InstrInfo::isHighLatencyDef
-x86_is_high_latency_def :: (o: u32) -> bool {
+ms_x86_is_high_latency_def :: (o: u32) -> bool {
     n := x86_opcode_name(o);
     for p: string.["DIVPD", "DIVPS", "DIVSD", "DIVSS", "SQRTPD", "SQRTPS", "SQRTSD", "SQRTSS", "VDIVPD", "VDIVPS",
                    "VDIVSD", "VDIVSS", "VSQRTPD", "VSQRTPS", "VSQRTSD", "VSQRTSS", "VRCP14", "VRCP28", "VRSQRT14",
@@ -214,7 +214,7 @@ ms_licm_has_high_operand_latency :: (i: Mi, reg: Mreg, l: Loop_Id) -> bool {
             op := mi_op(u, k);
             if op.kind != .REGISTER || (op.flags & MO_DEF) || op.reg != reg continue;
             // X86InstrInfo::hasHighOperandLatency = isHighLatencyDef(DefMI opcode)
-            if x86_is_high_latency_def(mi_opc(i)) return true;
+            if ms_x86_is_high_latency_def(mi_opc(i)) return true;
         }
         break;
     }

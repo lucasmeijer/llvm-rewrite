@@ -36,7 +36,7 @@ ms_cmov_collect_candidates :: (blocks: [] Mbb, groups: *[..] Ms_Cmov_Group, incl
             found_non_cmov = true;
             if mi_defines_register(i, X86.EFLAGS) {
                 if !skip array_add(groups, group);
-                group = .{}; group.allocator = temp;
+                fresh: Ms_Cmov_Group; fresh.allocator = temp; group = fresh;
             }
         }
         if !group.count continue;
