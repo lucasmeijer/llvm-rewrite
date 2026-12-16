@@ -30,3 +30,13 @@ source and by running llc -O0 -fast-isel=false output.
   the MOVSHPrm/MOVSHPmr pseudos, expanded after RA to movss.
 - **canUseCMOV()** is `hasCMOV() || hasSSE1() || is64Bit()` (X86Subtarget.h): on x86-64 x87 compares always use
   FUCOMI, even for the "generic" CPU, which has no FeatureCMOV.
+- **Vector FP ops without SSE2 instructions** (floor/sin/pow on v2f64/v4f32, uitofp v4i32, v2i64 <-> fp) are
+  Expand: LegalizeVectorOps unrolls them into scalar ops (libcalls per element), except the few X86 has vector
+  sequences for (lowerUINT_TO_FP_vXi32, expandFP_TO_UINT_SSE) — same values either way.
+- **llvm.get.rounding / llvm.set.rounding** (X86ISelLowering.cpp LowerGET_ROUNDING / LowerSET_ROUNDING): read the
+  x87 control word with fnstcw and map bits 11:10 through the lookup constant 0x2d; set writes both the x87 control
+  word (fldcw) and, with SSE, MXCSR bits 14:13 (stmxcsr/ldmxcsr).
+- **llvm.modf** has no instruction: FMODF becomes `modf(x, &tmp)` (expandMultipleResultFPLibCall) with the integral
+  part read back from a stack temporary.
+- **is.fpclass on x86_fp80** that can't use an FP compare is done on the bit pattern as an i80 (bitcast through a
+  stack slot), with extra checks for the explicit integer bit (unnormals and pseudo-NaNs count as NaN, like glibc).
