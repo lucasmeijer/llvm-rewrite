@@ -146,6 +146,10 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         // CVTTP2SI to v4i32 (CVTTPD2DQ)
         if opc == ISD.FP_ROUND && vt == .v2f32 && in_vt == .v2f64 && in_a == TA_LEGAL {
             res = sd_get_node(dag, X86ISD.VFPROUND, .v4f32, in_op);
+        } else if opc == ISD.TRUNCATE && vt == .v2i32 && in_vt == .v2i64 && in_a == TA_LEGAL {
+            // X86 ReplaceNodeResults (TRUNCATE to a widened 128-bit type, i64 -> i32 elements): a shuffle of the
+            // input's even dwords
+            res = sd_get_vector_shuffle(dag, .v4i32, xl_bitcast(dag, .v4i32, in_op), sd_get_undef(dag, .v4i32), .[0, 2, -1, -1]);
         } else if opc == ISD.FP_TO_SINT && vt == .v2i32 && in_vt == .v2f64 && in_a == TA_LEGAL {
             res = sd_get_node(dag, X86ISD.CVTTP2SI, .v4i32, in_op);
         } else if in_a == TA_WIDEN_VECTOR && mvt_vector_num_elements(xl_tl_nvt(tl, in_vt)) == wne {
@@ -335,7 +339,7 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         res = sd_get_node(dag, X86ISD.VFPEXT, .v2f64, w);
     } else if (opc == ISD.SIGN_EXTEND || opc == ISD.ZERO_EXTEND || opc == ISD.ANY_EXTEND) &&
               mvt_size_in_bits(sd_vt(dag, w)) == mvt_size_in_bits(sd_node_vt(dag, n, 0)) && mvt_size_in_bits(sd_vt(dag, w)) == 128 &&
-              !st_hasSSE41(tl.st) && (sd_vt(dag, w) == .v4i32 || (opc == ISD.SIGN_EXTEND && (sd_vt(dag, w) == .v8i16 || sd_vt(dag, w) == .v16i8))) {
+              !st_hasSSE41(tl.st) && (sd_vt(dag, w) == .v4i32 || (opc != ISD.ANY_EXTEND && (sd_vt(dag, w) == .v8i16 || sd_vt(dag, w) == .v16i8))) {
         // (only v4i32 inputs: the v8i16 / v16i8 shuffles these expansions need, lowerShuffleAsZeroOrAnyExtend and
         //  friends, are not ported; those inputs are still unrolled)
         // WidenVecOp_EXTEND: *_EXTEND_VECTOR_INREG of the widened input, expanded right away the way SSE2 x86 does it
@@ -769,6 +773,22 @@ xl_extend_vector_inreg :: (dag: *Sel_Dag, ext_opc: u32, vt: MVT, in: SDValue) ->
         for * mask it.* = -1;
         for i: 0..num_elts - 1 mask[i * scale] = i;
         return xl_bitcast(dag, vt, sd_get_vector_shuffle(dag, in_vt, in, sd_get_undef(dag, in_vt), mask));
+    }
+    if ext_opc == ISD.ZERO_EXTEND && in_vt != .v4i32 {
+        // (v8i16 / v16i8: ExpandZERO_EXTEND_VECTOR_INREG's shuffle with the zero vector, written as the unpacks with
+        //  zero that lowerShuffleAsZeroOrAnyExtend would pick; one doubling step at a time)
+        cur := in;
+        cvt := in_vt;
+        while mvt_size_in_bits(mvt_vector_element_type(cvt)) < mvt_size_in_bits(mvt_vector_element_type(vt)) {
+            ce := cast(s32) mvt_vector_num_elements(cvt);
+            // (the X86ISD::UNPCKL the shuffle lowers to, built directly: the generic shuffle of a zero vector is
+            //  canonicalized in ways our v8i16/v16i8 lowering doesn't handle)
+            cur = sd_get_node(dag, X86ISD.UNPCKL, cvt, cur, sd_get_constant(dag, 0, cvt));
+            nvt := mvt_get_vector_vt(mvt_get_integer_vt(mvt_size_in_bits(mvt_vector_element_type(cvt)) * 2), cast(u32) (ce / 2));
+            cur = xl_bitcast(dag, nvt, cur);
+            cvt = nvt;
+        }
+        return xl_bitcast(dag, vt, cur);
     }
     if ext_opc == ISD.ZERO_EXTEND {
         // Shuffle the incoming lanes into the correct position, and pull all other lanes from the zero vector.
