@@ -85,6 +85,8 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         sdb_set_value(b, i, sdb_get_value(b, call_arg(i, 0)));
 
       case IID_EXPERIMENTAL_CTTZ_ELTS; sdb_visit_cttz_elts(b, i);   // xl_vecreduce.jai
+      case IID_EH_SJLJ_SETJMP; sdb_visit_eh_sjlj_setjmp(b, i);   // xl_sjlj.jai
+      case IID_EH_SJLJ_LONGJMP; sdb_visit_eh_sjlj_longjmp(b, i);
       case IID_VECTOR_REDUCE_ADD; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_ADD);
       case IID_VECTOR_REDUCE_MUL; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_MUL);
       case IID_VECTOR_REDUCE_AND; sdb_visit_vector_reduce(b, i, ISD.VECREDUCE_AND);

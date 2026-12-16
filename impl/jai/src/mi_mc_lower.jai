@@ -113,6 +113,10 @@ asm_emit_target_instruction :: (i: Mi) {
             m: Mc_Inst; m.opcode = X86.RET64;
             asm_emit_mc_inst(*m);
             return;
+        case X86.EH_SjLj_Setup;
+            // printed from its asm string "#EH_SjLj_Setup\t$dst" (a comment)
+            asm_line(tprint("#EH_SjLj_Setup\t%", asm_block_label(cast(Mbb) mi_op(i, 0).index)));
+            return;
         case X86.JCC_SELF;
             fatal("unsupported: JCC_SELF");
     }

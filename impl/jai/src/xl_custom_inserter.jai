@@ -8,6 +8,8 @@
 xl_emit_instr_with_custom_inserter :: (i: Mi, b: Mbb) -> Mbb {
     opc := ra_mi_opcode(i);
     if xl_is_cmov_pseudo(opc) return xl_emit_lowered_select(i, b);
+    if opc == X86.EH_SjLj_SetJmp64 return xl_emit_eh_sjlj_setjmp(i, b);   // xl_sjlj.jai
+    if opc == X86.EH_SjLj_LongJmp64 return xl_emit_eh_sjlj_longjmp(i, b);
     ist := xl_fp_to_int_in_mem_opcode(opc);
     if ist != 0 return xl_emit_fp_to_int_in_mem(i, b, ist);
     ra_fatal(tprint("unsupported: custom inserter for % (X86TargetLowering::EmitInstrWithCustomInserter)", x86_opcode_name(opc)));
@@ -33,7 +35,7 @@ xl_is_cmov_pseudo :: (opc: u32) -> bool {
 
 // MachineInstr::definesRegister(Reg) for a physical register
 xl_mi_defines_register :: (i: Mi, reg: u32) -> bool {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if ra_mo_is_regmask(o) { if ra_regmask_clobbers(o, reg) return true; continue; }
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
@@ -45,7 +47,7 @@ xl_mi_defines_register :: (i: Mi, reg: u32) -> bool {
 
 // MachineInstr::killsRegister(Reg)
 xl_mi_kills_register :: (i: Mi, reg: u32) -> bool {
-    for k: 0..ra_nops(i)-1 {
+    if ra_nops(i) for k: 0..ra_nops(i)-1 {
         o := ra_op(i, k);
         if !ra_mo_is_reg(o) || ra_mo_is_def(o) || !ra_mo_is_kill(o) continue;
         r := ra_mo_reg(o);

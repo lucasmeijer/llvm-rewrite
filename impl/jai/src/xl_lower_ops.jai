@@ -54,6 +54,8 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.VECREDUCE_AND; #through; case ISD.VECREDUCE_OR; #through;
         case ISD.VECREDUCE_XOR; #through; case ISD.VECREDUCE_MUL;
             return xl_lower_vecreduce(dag, st, op, true);
+        case ISD.EH_SJLJ_SETJMP; #through;
+        case ISD.EH_SJLJ_LONGJMP; return xl_lower_eh_sjlj(dag, op);   // xl_sjlj.jai
         case ISD.GlobalTLSAddress; return xl_lower_global_tls_address(dag, st, op);
         case ISD.ATOMIC_FENCE;   return xl_lower_atomic_fence(dag, op);
         case ISD.ATOMIC_CMP_SWAP_WITH_SUCCESS; return xl_lower_cmp_swap(dag, op);
