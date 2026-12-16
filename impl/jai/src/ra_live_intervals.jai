@@ -115,7 +115,7 @@ mi_reads_writes_vreg :: (m: Mi, reg: Mreg) -> reads: bool, writes: bool {
     return use || (part_def && !full_def), part_def || full_def;
 }
 mi_reads_vreg :: (m: Mi, reg: Mreg) -> bool { r, w := mi_reads_writes_vreg(m, reg); return r; }
-mi_all_defs_are_dead :: (m: Mi) -> bool {
+lis_all_defs_are_dead :: (m: Mi) -> bool {
     for k: 0..ra_nops(m)-1 {
         o := ra_op(m, k);
         if !ra_mo_is_reg(o) || !ra_mo_is_def(o) continue;
@@ -766,7 +766,7 @@ lis_compute_dead_values :: (li: *Live_Interval, dead: *[..] Mi) -> bool {
         } else {
             m := sl_get_instruction_from_index(def);
             ra_mi_add_register_dead(m, li.reg, false);
-            if dead && mi_all_defs_are_dead(m) array_add(dead, m);
+            if dead && lis_all_defs_are_dead(m) array_add(dead, m);
         }
         may_split = true;
     }
@@ -970,7 +970,7 @@ lis_remove_vreg_def_at :: (li: *Live_Interval, pos: Slot_Index) {
 }
 
 // MRI->cloneVirtualRegister
-mri_clone_virtual_register :: (reg: Mreg) -> Mreg {
+lis_clone_virtual_register :: (reg: Mreg) -> Mreg {
     n := mri_create_vreg(mri_reg_class(reg));
     return n;
 }
@@ -981,7 +981,7 @@ lis_split_separate_components :: (li: *Live_Interval, split: *[..] *Live_Interva
     if num <= 1 return;
     reg := li.reg;
     for i: 1..num-1 {
-        nr := mri_clone_virtual_register(reg);
+        nr := lis_clone_virtual_register(reg);
         nli := lis_create_empty_interval(nr);
         array_add(split, nli);
     }
@@ -1051,3 +1051,6 @@ lis_print :: () -> string {
     append(*sb, "\n");
     return builder_to_string(*sb);
 }
+
+lis_get_reg_mask_slots :: () -> [] Slot_Index { return lis.reg_mask_slots; }
+lis_get_reg_mask_bits :: () -> [] s64 { return lis.reg_mask_bits; }

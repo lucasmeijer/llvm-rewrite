@@ -13,4 +13,6 @@
 #load "ra_slot_indexes.jai";
 #load "ra_live_range.jai";
 #load "ra_live_intervals.jai";
+#load "ra_live_variables.jai";
+#load "ra_coalescer.jai";
 #load "ra_l5_driver.jai";
