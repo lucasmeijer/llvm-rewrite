@@ -726,8 +726,16 @@ ra_parse_fp_constant :: (v: string) -> Value_Id {
             mant := hexval(slice(hex, 4, 16));
             return const_fp_words(type_simple(.X86_FP80), .[mant, se]);
     }
-    ra_fatal(tprint("unsupported: constant '%' in the MIR driver", v));
-    return NONE;
+    // anything else (vectors, splats, integers): the IR parser's constant syntax, as MIParser does
+    // (parseIRConstant). Global references are not resolved here.
+    if contains(v, "@") ra_fatal(tprint("unsupported: constant '%' in the MIR driver", v));
+    saved_lx := P.lx; saved_tok := P.tok; saved_fnv := P.fnv;
+    P.lx = .{}; P.lx.src = v; P.lx.file = "<MIR constant>"; P.fnv = NONE;
+    next();
+    c := parse_type_and_value();
+    if P.tok.kind != .EOF ra_fatal(tprint("unsupported: constant '%' in the MIR driver", v));
+    P.lx = saved_lx; P.tok = saved_tok; P.fnv = saved_fnv;
+    return c;
 }
 
 // CFI_INSTRUCTION operands (MIParser::parseCFIOperand): adds the frame instruction, the operand is its index
