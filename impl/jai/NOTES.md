@@ -4101,6 +4101,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   llvm.vector.reduce.* integer reductions (X86 LowerVECREDUCE / LowerMINMAX_REDUCE for SSE2; VECREDUCE_ADD uses
   expandVecReduce's scalar fallback only, not its halving/widening shuffle tree), vector integer min/max via
   VSELECT(setcc). FP reductions fail loudly.
+- xl_sjlj.jai: __builtin_setjmp/longjmp (llvm.eh.sjlj.*) with the emitEHSjLjSetJmp/LongJmp custom inserters.
+  Deliberate deviation: `llc -O0 -fast-isel=false` itself miscompiles gcc-torture pr64242 (the longjmp buffer is a
+  frame index, addressed off RBP after RBP was reloaded); llc's default FastISel LEAs the address first, and so do we.
+  At -O2 pr64242/pr60003 abort with LLVM too (same behaviour). Shadow-stack (cf-protection-return) fixups fail loudly.
 - Jai trap (fixed in ra_*): `for k: 0..ra_nops(i)-1` with a u32 count of 0 wraps to 0xFFFFFFFF (MEMBARRIER has no
   operands). Guard such loops (`if ra_nops(i) for ...`) or cast the count to s64.
 
