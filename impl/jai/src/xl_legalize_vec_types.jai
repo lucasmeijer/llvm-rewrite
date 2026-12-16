@@ -27,7 +27,7 @@ xl_is_elementwise_binop :: (opc: u32) -> bool {
 xl_is_elementwise_unop :: (opc: u32) -> bool {
     OPS :: u32.[ISD.FNEG, ISD.FABS, ISD.FSQRT, ISD.FCEIL, ISD.FFLOOR, ISD.FTRUNC, ISD.FRINT, ISD.FNEARBYINT,
                 ISD.FROUND, ISD.FROUNDEVEN, ISD.ABS, ISD.CTPOP, ISD.CTLZ, ISD.CTTZ, ISD.BSWAP, ISD.BITREVERSE,
-                ISD.FREEZE, ISD.FCANONICALIZE];
+                ISD.FREEZE, ISD.FCANONICALIZE, ISD.ABS_MIN_POISON];
     for OPS if it == opc return true;
     return false;
 }
@@ -131,6 +131,8 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         a := xl_get_widened(tl, sd_op(dag, n, 0));
         b := xl_get_widened(tl, sd_op(dag, n, 1));
         res = sd_get_node_flags(dag, opc, wvt, .[a, b], dag.n_flags[n]);
+    } else if opc == ISD.FMA || opc == ISD.FMAD {
+        res = sd_get_node_flags(dag, opc, wvt, .[xl_get_widened(tl, sd_op(dag, n, 0)), xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2))], dag.n_flags[n]);
     } else if opc == ISD.SDIV || opc == ISD.UDIV || opc == ISD.SREM || opc == ISD.UREM {
         res = sd_unroll_vector_op(tl.dag, n, wne);   // WidenVecRes_BinaryCanTrap: no wider safe op -> unroll
     } else if xl_is_elementwise_unop(opc) {
@@ -404,6 +406,12 @@ xl_split_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         bl, bh := xl_split_any(tl, sd_op(dag, n, 1), hvt);
         lo = sd_get_node_flags(dag, opc, hvt, .[al, bl], dag.n_flags[n]);
         hi = sd_get_node_flags(dag, opc, hvt, .[ah, bh], dag.n_flags[n]);
+    } else if opc == ISD.FMA || opc == ISD.FMAD {
+        al, ah := xl_split_any(tl, sd_op(dag, n, 0), hvt);
+        bl, bh := xl_split_any(tl, sd_op(dag, n, 1), hvt);
+        cl, ch := xl_split_any(tl, sd_op(dag, n, 2), hvt);
+        lo = sd_get_node_flags(dag, opc, hvt, .[al, bl, cl], dag.n_flags[n]);
+        hi = sd_get_node_flags(dag, opc, hvt, .[ah, bh, ch], dag.n_flags[n]);
     } else if xl_is_elementwise_unop(opc) || xl_is_conversion(opc) {
         in_op := sd_op(dag, n, 0);
         in_vt := sd_vt(dag, in_op);
