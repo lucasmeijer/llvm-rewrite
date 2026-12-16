@@ -4732,6 +4732,12 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (unique-successor count, the TailDuplicator's pred set) and paid a hash lookup per MBFI query (now a dense array,
   `mbfi_dense`). What remains O(n²) is LLVM's own shape (selectBestCandidateBlock's worklist scan; tail merging
   after placement, 150-block MergePotentials groups).
+- Memory: tailduplication releases its temp scratch per block post-RA (ptemp mark in td_tail_duplicate_blocks):
+  on scaling/switch n8000 every merge-block attempt allocated a blocks-sized seen-array and the lists, peak RSS
+  347 MB -> 232 MB (jai_l5_compile's report; same assembly, checked with JAI_TEMP_POISON=1 on all O2 tests).
+- **Runtime, final (main + this branch, 2026-12-16 19:15, busy machine)**: perf --runtime O2 geomean 1.09x
+  (`opt - | llc -O2`, 45 programs) and 1.09x (`opt -O2 | llc -O2`, 46); worst lpbench 1.39x, dry 1.33x, sieve /
+  heapsort 1.29x — isel / register allocation shapes, not post-RA (the post-RA chain is MIR-identical to llc's).
 - Traps: a struct named `Lc` already exists (lv_cost.jai) — pick distinctive prefixes; `// selectBestCandidateBlock`
   text also occurs in file header comments, so scripted edits must anchor on `\n// name\n`.
 

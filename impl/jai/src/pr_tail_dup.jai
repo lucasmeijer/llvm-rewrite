@@ -521,8 +521,12 @@ td_tail_duplicate_blocks :: (td: *Td) -> bool {
     b := mbb(mfn.first_block).next;
     while b != MI_NONE {
         next := mbb(b).next;
+        // post-RA nothing of one block's attempt lives on in temp (the pre-RA SSA-update lists do): release the
+        // scratch per block (a switch merge block with 8000 predecessors made 8000 attempts' scratch pile up)
+        mark := ptemp_get_mark();
         is_simple := td_is_simple_bb(b);
         if td_should_tail_duplicate(td, is_simple, b) made_change |= td_tail_duplicate_and_update(td, is_simple, b, MI_NONE);
+        if !td.pre_reg_alloc ptemp_set_mark(mark);
         b = next;
     }
     return made_change;
