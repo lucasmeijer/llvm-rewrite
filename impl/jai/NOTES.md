@@ -4559,8 +4559,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   parser drops both). Every ported pass is identical on all loadable O2 tests (~190-200 of 263; the rest fail in
   the MIR parser: vector constants, `lr-split` flags). The 3 remaining diffs per pass are MIR-driver artifacts
   (INLINEASM operands, `ir-block-address-taken`). MIR-driver caveats: the parser numbers blocks as written (llc's
-  parser renumbers in layout order) and drops memory operands, so shrink-wrap (IsKnownNonStackPtr) and
-  machinelicm (mayLoadFromGOTOrConstantPool) see fewer facts than in the real pipeline; predecessor order comes
+  parser renumbers in layout order); it parses memory operands (jai_l5_ssa) and savePoint/restorePoint, so
+  shrink-wrap's save/restore points match llc on all 195 loadable files; predecessor order comes
   from the textual successor lists (block placement ties can differ from llc's in-pipeline run; llc's own
   `-run-pass` on the same MIR agrees with ours).
 - **Ported and identical**: machine-cp (both), branch-folder (OptimizeBranches, tail merging, HoistCommonCode; not
@@ -4581,7 +4581,12 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   not recorded by the DAG and come out as unknown pointers — a gap for MachineLICM's mayLoadFromGOTOrConstantPool).
 - **Not ported (no-ops)**: x86-fixup-inst-tuning (needs the SandyBridge sched model's throughputs/latencies), the post-RA list scheduler (off for
   x86-64 anyway), profile-driven placement (fails loudly with profile data in collectLoopBlockSet), ext-TSP.
-- **Runtime effect on today's -O2 pipeline** (regallocfast still allocates): small. Spilled values dominate
+- **Runtime with greedy (main, 2026-12-16 15:50)**: `perf --runtime` llc -O2 geomean 1.06x vs llc (was 1.55x with
+  regallocfast). The post-RA passes' share, measured per program as default vs `-jai-postra-disable=all` (best of
+  5 runs) over the 40 heavy O2 programs: geomean 0.96x; flops-7 0.44x, evalloop 0.75x, lpbench 0.87x,
+  richards 0.88x, fib2 0.89x, lists 0.91x; nothing slower beyond noise (~±5%: matmul_f64_4x4 measured 1.07x once,
+  then within noise pass by pass). PEI now orders stack objects like X86FrameLowering::orderFrameObjects.
+- **Runtime effect before greedy** (regallocfast allocating): small. Spilled values dominate
   (fp-convert's loop keeps its accumulator in a stack slot: 2.8 s vs llc's 0.94 s whatever the post-RA passes do);
   shrink-wrapping finds 3 functions in all O2 tests because every block touches spill slots. The passes are there
   for when greedy lands: then copy propagation, placement and shrink-wrapping act like llc's.
