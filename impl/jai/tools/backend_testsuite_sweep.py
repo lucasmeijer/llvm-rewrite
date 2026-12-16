@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# usage: [MULTI=1] OUT=/tmp/<task>/sweep J=5 impl/jai/tools/backend_testsuite_sweep.py <dir>/llc [substring filter]
+# usage: [MULTI=1] [LANG_SEL=c++] OUT=/tmp/<task>/sweep J=5 impl/jai/tools/backend_testsuite_sweep.py <dir>/llc [substring filter]
 #   <dir>/llc must be a copy of impl/jai/bin/llc named llc (the binary dispatches on argv[0]). Needs the test-suite
 #   IR set (scripts/fuzz/testsuite.py build). Prints one line per program: ok / DIFF / jai-llc-fail <first error> /
 #   jai-link-fail / ref-* (LLVM side failed: not our problem), then a SUMMARY.
@@ -12,7 +12,7 @@ B = '/opt/llvm-23.1.5/bin'
 progs = []
 for line in open(f'{ROOT}/programs.tsv').read().splitlines()[1:]:
     f = line.split('\t')
-    if f[2] == 'c' and f[3] == 'ok' and (f[1] == '1' or os.environ.get('MULTI')): progs.append(f[0])
+    if f[2] == os.environ.get('LANG_SEL', 'c') and f[3] == 'ok' and (f[1] == '1' or os.environ.get('MULTI')): progs.append(f[0])
 if len(sys.argv) > 2:
     if sys.argv[2].startswith('@'):   # @file: one program per line
         want = set(open(sys.argv[2][1:]).read().split())
@@ -37,13 +37,14 @@ def one(p):
     if rc != 0: return p, 'prep-fail', e.decode()[:200]
     rc, _, e = run([f'{B}/llc', '-O0', ll, '-o', f'{w}/ref.s'], 60)
     if rc != 0: return p, 'ref-llc-fail', ''
-    rc, _, e = run([f'{B}/clang', '-no-pie', f'{w}/ref.s', '-o', f'{w}/ref', '-lm'], 60)
+    drv = f'{B}/clang++' if os.environ.get('LANG_SEL') == 'c++' else f'{B}/clang'
+    rc, _, e = run([drv, '-no-pie', f'{w}/ref.s', '-o', f'{w}/ref', '-lm'], 60)
     if rc != 0: return p, 'ref-link-fail', e.decode()[:200]
     rc, _, e = run(['bash', '-c', f'ulimit -t 120; exec {JAI} -O0 {ll} -o {w}/jai.s'], 150)
     if rc != 0:
         msg = [l for l in e.decode(errors='replace').splitlines() if 'unsupported' in l or 'error' in l.lower() or 'failed' in l.lower()]
         return p, 'jai-llc-fail', (msg[0] if msg else str(rc))[:300]
-    rc, _, e = run([f'{B}/clang', '-no-pie', f'{w}/jai.s', '-o', f'{w}/jai', '-lm'], 60)
+    rc, _, e = run([drv, '-no-pie', f'{w}/jai.s', '-o', f'{w}/jai', '-lm'], 60)
     if rc != 0: return p, 'jai-link-fail', e.decode()[:300]
     r1 = run([f'{w}/ref'], 20, cwd=w)
     r2 = run([f'{w}/jai'], 20, cwd=w)

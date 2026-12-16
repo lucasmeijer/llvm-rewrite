@@ -4014,6 +4014,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   Backend-only -O2 (`tools/backend_testsuite_sweep_o2_llvmopt.py`: LLVM opt -O2, then our llc -O2 vs llc -O2) over
   the same 1816 programs: 1787 identical, 0 wrong-code (huffbench times out: our -O2 code is 2.3x slower), 12 loud
   (vector selects/rotates, x87 asm, f80/i128 FP conversions).
+  C++ (`LANG_SEL=c++`, 114 single-TU programs, -O0, with DWARF EH on main): 102 identical, 0 wrong-code, 9 ref
+  timeouts, 2 loud (inline asm touching RBX with a base pointer), 1 timeout on our side (slower code).
 - Inline asm (2026-12-16): constraints r/q/l, explicit GPRs ({si}, resized to the type), tied "0", i/n (constants and
   non-PIC global addresses), m/o/V and the memory pick of "imr"/"g" (non-constant inputs go through a stack slot),
   indirect outputs, early clobbers, {flags}/{dirflag}/{fpsr}/{memory} clobbers; printing handles $N, ${N},
