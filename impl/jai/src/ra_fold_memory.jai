@@ -288,8 +288,16 @@ tii_fold_memory_operand_load :: (m: Mi, ops: [] u32, load_mi: Mi) -> Mi {
         n = fold_memory_operand_impl_fi(m, ops, fi);
     } else {
         if !fn_has_opt_size() && x86_has_partial_reg_update_for_load_fold(opc) return MI_NONE;
-        if mfn.instrs[load_mi].mem_ops.count != 1 return MI_NONE;   // the SET0 forms: not ported
-        align_log2 := mfn.mem_operands[mfn.instrs[load_mi].mem_ops[0]].base_align_log2;
+        load_opc := mfn.instrs[load_mi].opcode;
+        align_log2: u8;
+        if mfn.instrs[load_mi].mem_ops.count == 1 align_log2 = mfn.mem_operands[mfn.instrs[load_mi].mem_ops[0]].base_align_log2;
+        else if load_opc == {
+            case X86.V_SET0; #through; case X86.V_SETALLONES; #through; case X86.FsFLD0F128; align_log2 = 4;
+            case X86.MMX_SET0; #through; case X86.FsFLD0SD; align_log2 = 3;
+            case X86.FsFLD0SS; align_log2 = 2;
+            case X86.FsFLD0SH; align_log2 = 1;
+            case; return MI_NONE;
+        }
         if ops.count == 2 && ops[0] == 0 && ops[1] == 1 {
             new_opc: u32 = 0;
             if opc == {
@@ -306,10 +314,33 @@ tii_fold_memory_operand_load :: (m: Mi, ops: [] u32, load_mi: Mi) -> Mi {
             mfn.operands[o1].imm = 0; mfn.operands[o1].reg = 0; mfn.operands[o1].flags = 0; mfn.operands[o1].sub_reg = 0;
         } else if ops.count != 1 return MI_NONE;
         if mi_op(load_mi, 0).sub_reg != mi_op(m, ops[0]).sub_reg return MI_NONE;
-        if x86_is_non_foldable_partial_register_load(load_mi, m) return MI_NONE;
-        num_ops := cast(s64) mcid_num_operands(mfn.instrs[load_mi].opcode);
         mos: [5] Mach_Operand;
-        for k: 0..4 mos[k] = mfn.operands[mfn.instrs[load_mi].ops_start + cast(u32) (num_ops - 5 + k)];
+        if load_opc == X86.MMX_SET0 || load_opc == X86.V_SET0 || load_opc == X86.V_SETALLONES || load_opc == X86.FsFLD0SH ||
+           load_opc == X86.FsFLD0SD || load_opc == X86.FsFLD0SS || load_opc == X86.FsFLD0F128 {
+            // fold a V_SET0 / V_SETALLONES / FsFLD0 as a load of a constant-pool entry (RIP-relative, small code model)
+            ty: Type_Id;
+            all_ones := false;
+            if load_opc == {
+                case X86.FsFLD0SS; ty = type_simple(.FLOAT);
+                case X86.FsFLD0SD; ty = type_simple(.DOUBLE);
+                case X86.FsFLD0F128; ty = type_simple(.FP128);
+                case X86.FsFLD0SH; ty = type_simple(.HALF);
+                case X86.MMX_SET0; ty = type_vector(2, ir.t_i32, false);
+                case X86.V_SETALLONES; all_ones = true; ty = type_vector(4, ir.t_i32, false);
+                case; ty = type_vector(4, ir.t_i32, false);
+            }
+            c := ifx all_ones then cf_all_ones(ty) else const_null_value(ty);
+            cpi := mf_constant_pool_index(c, align_log2);
+            mos[0].kind = .REGISTER; mos[0].reg = X86.RIP;
+            mos[1].kind = .IMMEDIATE; mos[1].imm = 1;
+            mos[2].kind = .REGISTER; mos[2].reg = 0;
+            mos[3].kind = .CONSTANT_POOL_INDEX; mos[3].index = cpi; mos[3].imm = 0;
+            mos[4].kind = .REGISTER; mos[4].reg = 0;
+        } else {
+            if x86_is_non_foldable_partial_register_load(load_mi, m) return MI_NONE;
+            num_ops := cast(s64) mcid_num_operands(load_opc);
+            for k: 0..4 mos[k] = mfn.operands[mfn.instrs[load_mi].ops_start + cast(u32) (num_ops - 5 + k)];
+        }
         n = fold_memory_operand_impl_op(m, ops[0], mos, m, 0, align_log2, true);
     }
     if n == MI_NONE return MI_NONE;

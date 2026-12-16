@@ -4367,8 +4367,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   X86 has no subregister liveness (no subranges, no copy bundles); getLargestLegalSuperClass is in ra_lre.jai.
 - **Spill folding** (ra_fold_memory.jai): TargetInstrInfo::foldMemoryOperand + X86 foldMemoryOperandImpl (frame
   index form: fold tables, two-address table, custom MOV32r0/MOVHLPS/UNPCKLPD, TEST->CMP, commute-and-retry).
-  The LoadMI form (InlineSpiller remat of a foldable load, LiveRangeEdit::foldAsLoad) is ported except the
-  V_SET0/FsFLD0 constant-pool materialization; patchpoint / inline-asm folding is not.
+  The LoadMI form (InlineSpiller remat of a foldable load, LiveRangeEdit::foldAsLoad) is ported, including
+  V_SET0/V_SETALLONES/FsFLD0 folded as constant-pool loads; patchpoint / inline-asm folding is not.
 - **Not ported yet:** LiveDebugVariables (no DBG_VALUEs at the machine level).
 - **Results (2026-12-16).** `perf --runtime`, llc -O2 geomean 1.55x (regallocfast) -> 1.16x with greedy
   (Δprev -30.7%, together with the other L5 work landing the same day) -> 1.11x with the coalescer and spill
@@ -4383,7 +4383,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   2026-12-16): the remaining greedy diffs were all driver artifacts. (2) Compile time on huge single functions
   (tests/perf/scaling/allocas/n8000: greedy 2.0 s x64 build vs LLVM ~0.1 s): InterferenceCache misses recompute each
   block with binary searches (LLVM advances iterators block by block), LiveIntervalUnion inserts are O(n).
-  (3) The V_SET0 / FsFLD0 constant-pool fold of X86 foldMemoryOperandImpl (LoadMI form). (4) LiveDebugVariables.
+  (3) LiveDebugVariables.
 
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 
