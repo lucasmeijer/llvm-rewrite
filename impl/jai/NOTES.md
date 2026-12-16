@@ -4236,7 +4236,12 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   2026-12-16 (jai_l3_arith): X86 IsProfitableToFold + IsLegalToFold load folding (incl. RMW stores), the BURR list
   scheduler (bu_ls_rr_sort; PrescheduleNodesWithMultipleUses not ported), switch partitioning / bit tests / binary
   trees; PostprocessISelDAG peepholes and PreprocessISelDAG's callee-load move are not ported (missed folds only).
-  `llc -jai-isel-o0` restores the old OptLevel-None isel. The machine part is the -O0 one for every level: then
+  `llc -jai-isel-o0` restores the old OptLevel-None isel. Deviation: loads are never folded into a flags
+  producer whose flags are used (isel_is_profitable_to_fold), because the scheduler may have to duplicate such a
+  node (several flag users, or a call between producer and user) and TryUnfoldSU / unfoldMemoryOperand (the
+  X86 fold tables) are not ported. Checked: all e2e/function/lto ::run, a compile scan of the 3995 test-suite
+  pipeline TUs, the O2 test-suite sweep of gcc-c-torture/execute (1417 ok, the one DIFF is return-addr) and
+  SingleSource/Benchmarks (88 ok), jai_l4's vector fuzzers and an integer/i128/switch fuzzer (~1300 programs). The machine part is the -O0 one for every level: then
   finalize-isel, phi-node-elimination, twoaddressinstruction, regallocfast (+ FP stackifier), prolog-epilog,
   postrapseudos, x86-pseudo. This is behaviourally correct for -O2 input (LLVM's -O0 codegen of the same IR behaves
   the same), which is all L4 asks for (`::run`). Only the SelectionDAG *builder* sees `llc_opts.opt_level`
