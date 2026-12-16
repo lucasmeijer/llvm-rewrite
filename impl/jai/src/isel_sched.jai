@@ -1184,6 +1184,8 @@ isel_schedule :: (st: *Isel_State, self_loop_block := false) -> *Isel_Sched {
     isel_add_sched_edges(s);
     s.min_available_cycle = 0xFFFF_FFFF;
     // initNodes: Sethi-Ullman numbers; VRegCycle marks in single-block loops
+    // Reroute edges to nodes with multiple uses (the BURR queue only).
+    if st.opt_level != 0 && !isel_no_preschedule isel_preschedule_nodes_with_multiple_uses(s);
     for 0..s.sunits.count - 1 isel_calc_sethi_ullman(s, cast(u32) it);
     if self_loop_block for 0..s.sunits.count - 1 isel_init_vreg_cycle(s, cast(u32) it);
 

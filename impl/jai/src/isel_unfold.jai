@@ -372,3 +372,93 @@ isel_cluster_nodes :: (dag: *Sel_Dag) {
         n = nx;
     }
 }
+
+// ---------------------------------------------------------------- PrescheduleNodesWithMultipleUses
+
+// canClobberPhysRegDefs(SuccSU, SU)
+isel_can_clobber_phys_reg_defs :: (s: *Isel_Sched, succ_su: u32, su: u32) -> bool {
+    dag := s.st.dag;
+    n := s.sunits[succ_su].node;
+    if n == ISEL_NO_NODE || !isel_is_machine_node(dag, n) return false;
+    num_defs := mcid_num_defs(isel_machine_opc(dag, n));
+    imp_defs := mcid_implicit_defs(isel_machine_opc(dag, n));
+    sun := s.sunits[su].node;
+    while sun != ISEL_NO_NODE {
+        defer sun = isel_glued_node(dag, sun);
+        if !isel_is_machine_node(dag, sun) continue;
+        su_imp_defs := mcid_implicit_defs(isel_machine_opc(dag, sun));
+        su_mask := isel_node_reg_mask(dag, sun);
+        if su_imp_defs.count == 0 && su_mask.count == 0 continue;
+        for i: num_defs..isel_num_values(dag, n) - 1 {
+            vt := isel_node_vt(dag, n, i);
+            if vt == .Glue || vt == .Other continue;
+            if !isel_has_any_use_of_value(dag, n, i) continue;
+            if i - num_defs >= cast(u32) imp_defs.count continue;
+            reg := cast(u32) imp_defs[i - num_defs];
+            if su_mask.count && !reg_mask_preserves(su_mask, reg) return true;
+            for su_imp_defs if x86_regs_overlap(reg, it) return true;
+        }
+    }
+    return false;
+}
+
+// RegReductionPQBase::PrescheduleNodesWithMultipleUses (bu_ls_rr_sort only: not the source order at -O0)
+isel_preschedule_nodes_with_multiple_uses :: (s: *Isel_Sched) {
+    dag := s.st.dag;
+    for su_idx: 0..s.sunits.count - 1 {
+        su := cast(u32) su_idx;
+        u := *s.sunits[su];
+        // For now, only look at nodes with no data successors, such as stores, and exactly one data predecessor.
+        if u.num_succs != 0 || u.num_preds != 1 continue;
+        // Avoid prescheduling copies to virtual registers.
+        n := u.node;
+        if n != ISEL_NO_NODE && isel_opcode(dag, n) == ISD.CopyToReg && isel_is_virtual_reg(isel_register_of(dag, isel_operand(dag, n, 1).node)) continue;
+        // Skip the node with a FrameSetup (ADJCALLSTACKDOWN) control predecessor.
+        frame_setup := false;
+        for u.preds {
+            if !(it.is_chain || it.is_artificial) continue;
+            pn := s.sunits[it.su].node;
+            if pn != ISEL_NO_NODE && isel_is_machine_node(dag, pn) && isel_machine_opc(dag, pn) == X86.ADJCALLSTACKDOWN64 { frame_setup = true; break; }
+        }
+        if frame_setup continue;
+        // Locate the single data predecessor.
+        pred_su := ISEL_NO_SU;
+        for u.preds if !(it.is_chain || it.is_artificial) { pred_su = it.su; break; }
+        assert(pred_su != ISEL_NO_SU);
+        // Don't rewrite edges that carry physregs.
+        if s.sunits[pred_su].has_phys_reg_defs continue;
+        // Short-circuit the case where SU is PredSU's only data successor.
+        if s.sunits[pred_su].num_succs == 1 continue;
+        // Avoid prescheduling to copies from virtual registers.
+        if n != ISEL_NO_NODE && isel_opcode(dag, n) == ISD.CopyFromReg && isel_is_virtual_reg(isel_register_of(dag, isel_operand(dag, n, 1).node)) continue;
+        // Perform checks on the successors of PredSU.
+        ok := true;
+        for ps: s.sunits[pred_su].succs {
+            if ps.su == su continue;
+            // If PredSU has another successor with no data successors, for now don't attempt to choose either.
+            if s.sunits[ps.su].num_succs == 0 { ok = false; break; }
+            // Don't break physical register dependencies.
+            if s.sunits[su].has_phys_reg_clobbers && s.sunits[ps.su].has_phys_reg_defs && isel_can_clobber_phys_reg_defs(s, ps.su, su) { ok = false; break; }
+            // Don't introduce graph cycles.
+            if isel_is_reachable(s, su, ps.su) { ok = false; break; }
+        }
+        if !ok continue;
+        // Ok, the transformation is safe and the heuristics suggest it is profitable. Update the graph.
+        i := 0;
+        while i < s.sunits[pred_su].succs.count {
+            edge := s.sunits[pred_su].succs[i];
+            succ_su := edge.su;
+            if succ_su != su {
+                // (the edge as seen from SuccSU: its predecessor is PredSU)
+                d := edge; d.su = pred_su;
+                isel_remove_pred(s, succ_su, d);
+                isel_add_pred(s, su, d);
+                d.su = su;
+                isel_add_pred(s, succ_su, d);
+                i -= 1;
+            }
+            i += 1;
+        }
+    }
+}
+isel_no_preschedule := false;   // llc -jai-no-preschedule
