@@ -613,9 +613,27 @@ xl_x86_combine_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
             return sd_get_node(dag, ISD.ZERO_EXTEND, .i64, sd_get_node(dag, ISD.AND, .i32, lhs, rhs));
         }
     }
-    if mvt_is_vector(vt) && mvt_size_in_bits(vt) == 128 {
+    if mvt_is_vector(vt) && mvt_size_in_bits(vt) == 128 && mvt_is_integer(mvt_vector_element_type(vt)) {
         r := xl_reassociate_vector_logic(c, n);
         if !sd_is_null(r) return r;
+        // (the parts of SimplifyDemandedBits / visitAND's MaskedValueIsZero this needs, on the splat known bits:)
+        // (and x, C) -> x when every bit C clears is already zero in x
+        for k: 0..1 {
+            x := sd_op(dag, n, cast(u32) k); cm := sd_op(dag, n, cast(u32) (1 - k));
+            kc := sd_vector_known_bits(dag, cm);
+            if kc.bits == 0 || !kb_is_constant(kc) continue;
+            kx := sd_vector_known_bits(dag, x);
+            if kx.bits == kc.bits && ((kx.zero | kc.one) & kb_mask(kc.bits)) == kb_mask(kc.bits) return x;
+            // (and (and y, C1), C2) -> (and y, C2) when C1 keeps every bit C2 keeps
+            if sd_vopc(dag, x) == ISD.AND && sd_value_has_one_use(dag, x) {
+                for j: 0..1 {
+                    y := sd_op(dag, x.node, cast(u32) j);
+                    k1 := sd_vector_known_bits(dag, sd_op(dag, x.node, cast(u32) (1 - j)));
+                    if k1.bits == kc.bits && kb_is_constant(k1) && ((k1.one | ~kc.one) & kb_mask(kc.bits)) == kb_mask(kc.bits)
+                        return sd_get_node(dag, ISD.AND, vt, y, cm);
+                }
+            }
+        }
         x, y: SDValue;
         nt := xl_x86_is_not(dag, n0);
         if !sd_is_null(nt) { x = nt; y = n1; }

@@ -586,3 +586,143 @@ sd_have_no_common_bits_set :: (dag: *Sel_Dag, a: SDValue, b: SDValue) -> bool {
     if kb.bits == 0 return false;
     return (ka.zero | kb.zero) == kb_mask(ka.bits);
 }
+
+// ---------------------------------------------------------------- vector known bits (splat model)
+
+// What is known about every element of an integer vector (or a scalar): a Sd_Known over the element width that
+// holds for all elements at once. A subset of computeKnownBits with all elements demanded: constant BUILD_VECTORs,
+// constant-pool loads (getTargetConstantFromLoad), AND/OR/XOR, bitcasts between element sizes, the X86 immediate
+// shifts VSHLI/VSRLI. Anything else knows nothing.
+sd_vector_known_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> Sd_Known {
+    vt := sd_vt(dag, v);
+    if !mvt_is_vector(vt) return sd_compute_known_bits(dag, v, depth);
+    evt := mvt_vector_element_type(vt);
+    if !mvt_is_integer(evt) return .{};
+    bits := cast(u32) mvt_size_in_bits(evt);
+    if bits > 64 return .{};
+    known := kb_unknown(bits);
+    if depth >= SD_MAX_RECURSION_DEPTH return known;
+    n := v.node;
+    opc := sd_opc(dag, n);
+    if opc == {
+      case ISD.BUILD_VECTOR;
+        first := true;
+        for i: 0..cast(s64) sd_nops(dag, n) - 1 {
+            e := sd_op(dag, n, cast(u32) i);
+            o := sd_vopc(dag, e);
+            if o == ISD.UNDEF || o == ISD.POISON continue;
+            if o != ISD.Constant return known;
+            k := kb_constant(dag.n_aux[e.node], bits);
+            if first { known = k; first = false; } else known = kb_intersect(known, k);
+        }
+        return known;
+      case ISD.LOAD;
+        if v.res != 0 || sd_load_ext_type(dag, n) != ISD.NON_EXTLOAD return known;
+        ptr := sd_op(dag, n, 1);
+        if sd_vopc(dag, ptr) != X86ISD.Wrapper return known;
+        cp := sd_op(dag, ptr.node, 0);
+        if sd_vopc(dag, cp) != ISD.TargetConstantPool || sd_cp_offset(dag, cp.node) != 0 return known;
+        return sd_ir_constant_splat_known(sd_cp_value(dag, cp.node), bits);
+      case ISD.AND;
+        a := sd_vector_known_bits(dag, sd_op(dag, n, 0), depth + 1); b := sd_vector_known_bits(dag, sd_op(dag, n, 1), depth + 1);
+        if a.bits != bits || b.bits != bits return known;
+        return .{a.zero | b.zero, a.one & b.one, bits};
+      case ISD.OR;
+        a := sd_vector_known_bits(dag, sd_op(dag, n, 0), depth + 1); b := sd_vector_known_bits(dag, sd_op(dag, n, 1), depth + 1);
+        if a.bits != bits || b.bits != bits return known;
+        return .{a.zero & b.zero, a.one | b.one, bits};
+      case ISD.XOR;
+        a := sd_vector_known_bits(dag, sd_op(dag, n, 0), depth + 1); b := sd_vector_known_bits(dag, sd_op(dag, n, 1), depth + 1);
+        if a.bits != bits || b.bits != bits return known;
+        return .{(a.zero & b.zero) | (a.one & b.one), (a.zero & b.one) | (a.one & b.zero), bits};
+      case ISD.BITCAST;
+        src := sd_op(dag, n, 0);
+        svt := sd_vt(dag, src);
+        if !mvt_is_vector(svt) || !mvt_is_integer(mvt_vector_element_type(svt)) return known;
+        s := sd_vector_known_bits(dag, src, depth + 1);
+        if s.bits == 0 return known;
+        if s.bits == bits return s;
+        if bits > s.bits && bits % s.bits == 0 {
+            // a wider element is several source elements side by side
+            r := Sd_Known.{0, 0, bits};
+            sh: u32 = 0;
+            while sh < bits { r.zero |= s.zero << sh; r.one |= s.one << sh; sh += s.bits; }
+            return r;
+        }
+        if s.bits > bits && s.bits % bits == 0 {
+            // a narrower element is any slice of a source element
+            r := kb_trunc(s, bits);
+            sh := bits;
+            while sh < s.bits { r = kb_intersect(r, .{(s.zero >> sh) & kb_mask(bits), (s.one >> sh) & kb_mask(bits), bits}); sh += bits; }
+            return r;
+        }
+        return known;
+      case X86ISD.VSHLI; #through; case X86ISD.VSRLI;
+        a := sd_vector_known_bits(dag, sd_op(dag, n, 0), depth + 1);
+        if a.bits != bits return known;
+        amt := dag.n_aux[sd_op(dag, n, 1).node];
+        if amt >= bits return kb_constant(0, bits);
+        if opc == X86ISD.VSHLI return .{((a.zero << amt) | kb_mask(cast(u32) amt)) & kb_mask(bits), (a.one << amt) & kb_mask(bits), bits};
+        return .{(a.zero >> amt) | kb_high_bits(cast(u32) amt, bits), a.one >> amt, bits};
+    }
+    return known;
+}
+
+// the splat known bits of an IR vector constant, per element of `bits` (the constant's elements may be wider or
+// narrower than `bits`: they are treated as a little-endian bit string)
+sd_ir_constant_splat_known :: (c: Value_Id, bits: u32) -> Sd_Known {
+    t := vtype(c);
+    if type_kind(t) != .VECTOR return .{};
+    et := scalar_type(t);
+    if type_kind(et) != .INT return .{};
+    ebits := cast(u32) type_bits(et);
+    if ebits > 64 || ebits == 0 return .{};
+    count := cast(s64) type_count(t);
+    elt_known :: (c: Value_Id, i: s64, ebits: u32) -> (bool, Sd_Known) {
+        k := vkind(c);
+        if k == .C_ZERO return true, kb_constant(0, ebits);
+        if k == .C_INT return true, kb_constant(const_int_zext(c), ebits);   // a splat ConstantInt of vector type
+        if k == .C_DATA return true, kb_constant(const_data_elt(c, cast(u64) i), ebits);
+        if k == .C_VECTOR {
+            e := op(c, cast(u32) i);
+            if vkind(e) == .C_INT return true, kb_constant(const_int_zext(e), ebits);
+            if vkind(e) == .C_UNDEF || vkind(e) == .C_POISON return true, kb_unknown(ebits);
+        }
+        return false, .{};
+    }
+    // per source element, then regroup into `bits`-wide pieces
+    if bits % ebits == 0 {
+        per := cast(s64) (bits / ebits);
+        r: Sd_Known; first := true;
+        i := 0;
+        while i + per <= count {
+            g := Sd_Known.{0, 0, bits};
+            for j: 0..per - 1 {
+                ok, k := elt_known(c, i + j, ebits);
+                if !ok return .{};
+                g.zero |= k.zero << (cast(u64) j * ebits);
+                g.one |= k.one << (cast(u64) j * ebits);
+            }
+            if first { r = g; first = false; } else r = kb_intersect(r, g);
+            i += per;
+        }
+        if first return .{};
+        return r;
+    }
+    if ebits % bits == 0 {
+        r: Sd_Known; first := true;
+        for i: 0..count - 1 {
+            ok, k := elt_known(c, i, ebits);
+            if !ok return .{};
+            sh: u32 = 0;
+            while sh < ebits {
+                g := Sd_Known.{(k.zero >> sh) & kb_mask(bits), (k.one >> sh) & kb_mask(bits), bits};
+                if first { r = g; first = false; } else r = kb_intersect(r, g);
+                sh += bits;
+            }
+        }
+        if first return .{};
+        return r;
+    }
+    return .{};
+}
