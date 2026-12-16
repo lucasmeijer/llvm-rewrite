@@ -13,9 +13,12 @@ ra_l5_run_pass :: (p: string, sb: *String_Builder) -> bool {
             print_to_builder(sb, "Live intervals for machine function: %:\n", mfn.name);
             append(sb, lis_print_llvm());
             return true;
+        case "debug"; ra_l5_debug = true;
         case "slot-indexes"; sl_analyze();
         case "liveintervals"; lis_analyze();
         case "livevars"; lv_analyze();
+        case "phi-node-elimination-lv"; ra_phi_elimination_lv_run();   // needs livevars first
+        case "twoaddressinstruction-lv"; ra_two_address_lv_run();      // needs livevars first
         case; ra_fatal(tprint("-jai-run-pass: unknown pass %", p));
     }
     return false;
@@ -56,3 +59,4 @@ lis_format_weight :: (w: float32) -> string {
     if begins_with(tprint("%", m), "10.") { a /= 10; e += 1; m = formatFloat(ifx v < 0 then -a else a, trailing_width = 6, zero_removal = .NO); }
     return tprint("%1e%2%3", m, ifx e < 0 then "-" else "+", formatInt(ifx e < 0 then -e else e, minimum_digits = 2));
 }
+ra_l5_debug := false;

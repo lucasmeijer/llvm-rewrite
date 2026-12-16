@@ -31,11 +31,11 @@ lv_bit_test :: (bits: *[..] u64, n: s64) -> bool {
 lv_bit_set :: (bits: *[..] u64, n: s64) {
     w := n / 64;
     while bits.count <= w array_add(bits, 0);
-    bits.*[w] |= cast(u64) 1 << cast(u64) (n % 64);
+    bits.*[w] |= (cast(u64) 1) << cast(u64) (n % 64);
 }
 lv_bit_reset :: (bits: *[..] u64, n: s64) {
     w := n / 64;
-    if w < bits.count bits.*[w] &= ~(cast(u64) 1 << cast(u64) (n % 64));
+    if w < bits.count bits.*[w] &= ~((cast(u64) 1) << cast(u64) (n % 64));
 }
 lv_bits_empty :: (bits: *[..] u64) -> bool { for bits.* if it return false; return true; }
 
@@ -533,6 +533,7 @@ lv_recompute_for_single_def_virt_reg :: (reg: Mreg) {
 
 // MF->getBlockNumbered
 lis_block_numbered :: (n: s64) -> Mbb {
+    if n < mfn.numbering.count return mfn.numbering[n];
     for b: mf_blocks() if mbb(b).number == n return b;
     return MBB_NONE;
 }

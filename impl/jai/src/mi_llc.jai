@@ -23,6 +23,11 @@ Mi_Pass :: enum u8 {
     X86_FIXUP_SETCC;        // "x86-fixup-setcc"
     X86_OPTIMIZE_LEAS;      // "x86-optimize-leas"
     X86_FLAGS_COPY_LOWERING;// "x86-flags-copy-lowering"
+    // TargetPassConfig::addOptimizedRegAlloc (ra_l5_*.jai, ra_live_*.jai; jai_l5_liveness). Skipped at -O0 and with
+    // -jai-regalloc-o2=0; PHI_ELIM / TWO_ADDRESS then run in their LiveVariables mode.
+    PROCESS_IMP_DEFS;       // "processimpdefs"
+    UNREACHABLE_MBB_ELIM;   // "unreachable-mbb-elimination"
+    LIVE_VARIABLES;         // "livevars"
     PHI_ELIM;               // "phi-node-elimination"
     TWO_ADDRESS;            // "twoaddressinstruction"
     REG_ALLOC_FAST;         // "regallocfast"
@@ -49,6 +54,9 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .X86_FIXUP_SETCC; return "x86-fixup-setcc";
         case .X86_OPTIMIZE_LEAS; return "x86-optimize-leas";
         case .X86_FLAGS_COPY_LOWERING; return "x86-flags-copy-lowering";
+        case .PROCESS_IMP_DEFS; return "processimpdefs";
+        case .UNREACHABLE_MBB_ELIM; return "unreachable-mbb-elimination";
+        case .LIVE_VARIABLES; return "livevars";
         case .PHI_ELIM; return "phi-node-elimination";
         case .TWO_ADDRESS; return "twoaddressinstruction";
         case .REG_ALLOC_FAST; return "regallocfast";
@@ -70,6 +78,8 @@ mi_llc: struct {
     isel_o0: bool;              // -jai-isel-o0: SelectionDAG isel at OptLevel None even for -O1+ (the old behaviour)
     machine_ssa := -1;          // -jai-machine-ssa=<bool>: the SSA machine passes (default: on at -O1+)
     run_pass: string;           // -jai-run-pass=<pass>: with -jai-ra-mir, run only this machine pass and print MIR
+    regalloc_o2 := -1;          // -jai-regalloc-o2=<bool>: LiveVariables-mode PHI elimination / two-address and the
+                                // passes around them (default: on at -O1+; jai_l5_liveness)
     ms_disabled: string;        // -jai-ms-disable=<pass,pass,...>: skip single SSA machine passes (debugging)
     asm_selftest: bool;         // -jai-asm-selftest: every function becomes `return 42` (exercises the AsmPrinter)   // MIR output being built (-stop-after)
 };
@@ -96,6 +106,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
     if begins_with(b, "-jai-machine-ssa=") { mi_llc.machine_ssa = parse_bool(value_of(b), "jai-machine-ssa"); return true; }
     if begins_with(b, "-jai-run-pass=") { mi_llc.run_pass = value_of(b); return true; }
+    if begins_with(b, "-jai-regalloc-o2=") { mi_llc.regalloc_o2 = parse_bool(value_of(b), "jai-regalloc-o2"); return true; }
     if begins_with(b, "-jai-ms-disable=") { mi_llc.ms_disabled = value_of(b); return true; }
     if begins_with(b, "-filetype=") {
         if value_of(b) != "asm" fatal("-filetype=% is not supported (only asm)", value_of(b));
@@ -146,6 +157,7 @@ mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
 // Whether llc runs pass `p` at this optimization level (TargetPassConfig's getOptLevel() checks), and the
 // fall-back flags that switch a group of ported passes off.
 mi_pass_enabled :: (p: Mi_Pass) -> bool {
+    if p >= .PROCESS_IMP_DEFS && p <= .LIVE_VARIABLES return mi_regalloc_o2_enabled();
     if p >= .EARLY_TAILDUP && p <= .X86_FLAGS_COPY_LOWERING {
         if llc_opts.opt_level == 0 || mi_llc.machine_ssa == 0 || mi_llc.asm_selftest return false;
         if mi_llc.ms_disabled.count {
@@ -187,7 +199,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
             isel_opt: s32 = ifx mi_llc.isel_o0 then cast(s32) 0 else cast(s32) llc_opts.opt_level;
             isel_select_all_basic_blocks(mfn.ir_func, *ctx, isel_opt);
         // the -O0 machine passes (ra_*.jai)
-        case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; ra_finalize_isel_run();
+        case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; lv_clear(); ra_finalize_isel_run();
         // SSA machine passes (ms_*.jai)
         case .EARLY_TAILDUP;
         case .OPT_PHIS; ms_opt_phis_run();
@@ -202,8 +214,11 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .X86_FIXUP_SETCC;
         case .X86_OPTIMIZE_LEAS;
         case .X86_FLAGS_COPY_LOWERING;
-        case .PHI_ELIM; ra_phi_elimination_run();
-        case .TWO_ADDRESS; ra_two_address_run();
+        case .PROCESS_IMP_DEFS; ra_process_implicit_defs_run();
+        case .UNREACHABLE_MBB_ELIM; ra_unreachable_mbb_elim_run();
+        case .LIVE_VARIABLES; lv_analyze();
+        case .PHI_ELIM; if lv.valid ra_phi_elimination_lv_run(); else ra_phi_elimination_run();
+        case .TWO_ADDRESS; if lv.valid { ra_two_address_lv_run(); lv_clear(); } else ra_two_address_run();
         case .REG_ALLOC_FAST; ra_regalloc_fast_run(); ra_fp_stackifier_run();   // + X86 FP Stackifier
         case .PROLOG_EPILOG; ra_pei_run();
         case .POST_RA_PSEUDO; ra_expand_post_ra_pseudos_run();
@@ -260,4 +275,11 @@ mi_llc_selftest :: (output: string) {
         mi_print_function(*sb);
     }
     mi_write_output(output, builder_to_string(*sb));
+}
+
+// the optimized register allocation pipeline (TargetPassConfig::addOptimizedRegAlloc) is on
+mi_regalloc_o2_enabled :: () -> bool {
+    if mi_llc.asm_selftest return false;
+    if mi_llc.regalloc_o2 >= 0 return mi_llc.regalloc_o2 == 1;
+    return llc_opts.opt_level > 0;
 }
