@@ -4557,6 +4557,15 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   - visitTRUNCATE subset (xl_combine.jai xl_visit_truncate): trunc (select) and narrowing a binop with a constant
     operand before LegalOperations; the rest of visitTRUNCATE (SimplifyDemandedBits, reduceLoadWidth, trunc(shl),
     extract-and-trunc, ...) is listed at the function as not ported.
+  - visitINSERT_VECTOR_ELT (xl_combine.jai): constant-index folds, chain canonicalization and insert chain ->
+    BUILD_VECTOR (what turns IR insertelement pairs into the BUILD_VECTOR that LowerBUILD_VECTOR unpacks with
+    punpckldq; without it the inserts were expanded to shuffles <0,4,2,3> and lowered as two shufps). The
+    shuffle/load/extract variants are listed at the function as not ported.
+  - **Miscompile fixed** (present since the vector AND mask simplification landed): sd_vector_known_bits of a
+    BUILD_VECTOR returned the intersection *so far* when it hit a non-constant lane, so a BUILD_VECTOR whose first
+    lanes were constants looked constant and `(and x, C) -> x` dropped real ANDs. Found by
+    `gen/fuzz_llc_vectors.py` seed 620 (wrong at -O0 too). Undef lanes now also end the intersection (LLVM's
+    computeKnownBits of UNDEF knows nothing). Lesson: rerun the vector fuzzer after every known-bits change.
   - Final numbers (19:00 UTC, all L5 agents' work): finalize-isel instructions over tests/e2e/O2 37346 vs llc 36033
     (+3.6%); `perf --runtime` on tests/e2e/O2: geomean 1.02x over the 45 programs >= 20 ms (1.12x on the short ones).
     Worst: dry 1.26x (mergeConsecutiveStores, taken by jai_l5_hot), lpbench 1.23x (same instruction count as llc
