@@ -16,6 +16,10 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
     b: Sd_Builder;
     sdb_function_begin(*b, *fli, xl);
     for bb: sd_function_rpo(f) {
+        // The block's scratch memory (ptemp) is released after it is selected: a big function kept every block's
+        // DAG-building and legalization scratch until its end (426 MB for one 8000-alloca function at -O0).
+        block_ptemp_mark := ptemp_get_mark();
+        defer ptemp_set_mark(block_ptemp_mark);
         // Setup an EH landing-pad block (PrepareEHLandingPad), then SelectBasicBlock: build the DAG of the block
         // (LowerArguments for the entry block).
         if opt_level != 0 {
