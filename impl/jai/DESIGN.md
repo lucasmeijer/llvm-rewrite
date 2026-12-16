@@ -1055,5 +1055,7 @@ cgt_*.jai). One file per LLVM unit, all procedures `xl_*` / `cc_*`, no vtables:
 - Extended integer EVTs (i24, i72) are `MVT` values `MVT_EXT_INT_BASE + bits` (cgt_vt.jai); only the mvt_*/evt_*
   accessors know the encoding, MVT-indexed tables check `mvt_is_extended` first. They are never legal: the type
   legalizer promotes them to the round type, LegalizeDAG splits their memory accesses.
+- EH: `sd_eh.jai` (builder: invoke / landingpad / EH labels) and `mi_eh.jai` (the function's EH tables `mf_eh`, the
+  AsmPrinter's personality / LSDA emission); `ra_cfi_inserter.jai` is CFIInstrInserter (last machine pass).
 - `jai-xl-check` (bin/opt under that name): prints calling-convention assignments and action tables for comparison
   with LLVM (`jai-xl-check cc i32 double i128 ...`, `jai-xl-check actions`).

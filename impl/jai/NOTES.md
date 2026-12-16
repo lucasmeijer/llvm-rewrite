@@ -4069,6 +4069,22 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   swifttailcc: rejected by xl_unsupported_cc) and musttail calls that are not sibling calls (fail loudly);
   MatchingStackOffset answers false for arguments reaching the call through a vreg (loaded in another block) and
   for sign/zero-extended stack arguments (MFI SExt/ZExt object flags not modelled): such calls stay normal calls.
+- DWARF EH (C++ invoke / landingpad), 2026-12-16: sd_eh.jai (visitInvoke with lowerStart/EndEH EH_LABELs around the
+  call, PrepareEHLandingPad: EH_LABEL + RAX/RDX live-ins copied to vregs, visitLandingPad, eh.typeid.for) and
+  mi_eh.jai (MachineFunction LandingPadInfo / TypeInfos / FilterIds as the global `mf_eh`, reset per function;
+  DwarfCFIException's .cfi_personality 3 / .cfi_lsda 3 and EHStreamer's LSDA in .gcc_except_table or the comdat's
+  .gcc_except_table.<fn>). Personality / LSDA only for functions with landing pads (isNoOpWithoutInvoke is true for
+  every known personality). PHI elimination puts copies for an EH-pad successor before the invoke's call
+  (findPHICopyInsertPoint). CFIInstrInserter (ra_cfi_inserter.jai, a machine pass after x86-pseudo) restores the CFA at
+  blocks laid out after an epilogue: without it the unwinder computes a wrong CFA inside landing pads and aborts.
+  Not ported (fail loudly): funclet EH (catchswitch/catchpad/cleanuppad), SjLj, invoke of intrinsics other than
+  donothing. Label names differ from llc's (.Lcst_begin_<n> numbering), the table contents match.
+- O2 test-suite sweep (impl/jai/tools/backend_testsuite_sweep_o2.py: every program's pipeline TUs through our opt -O2 +
+  llc -O2 vs LLVM's, linked, run with no args and stdin /dev/null; exit code, stdout and stderr compared). First run
+  (before EH): 1778 ok, 256 loud, 7 DIFF — all DIFFs were argv[0] in usage messages (the script now runs both as
+  ./prog), uninitialized input (McCat bisect reads stdin) or return addresses (gcc-torture return-addr): no
+  wrong-code found. Loud buckets were routed (vector -> jai_l4, inline asm -> jai_l3_mem, integer -> jai_l3_arith,
+  FP -> jai_l3_float); C++ invoke (57 programs) is fixed by the EH work: 101/124 C++ programs then matched.
 - i128 arguments carry InConsecutiveRegs(/Last) (X86's functionArgumentNeedsConsecutiveRegisters): without the flag
   CC_X86_64_I128 never runs and an i128 gets split between r9 and the stack, while clang puts it entirely on the
   stack (found by tests/function/*/abi/int128).
