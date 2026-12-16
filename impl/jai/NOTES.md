@@ -4632,6 +4632,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   mandel-2 0.47 / 0.48 (noisy machine). Shootout/sieve was slower with them (1.79 s vs 1.42 s) because our isel
   selected a RIP-relative LEA for `global+2` (llc: MOV32ri64), which early-machinelicm hoists; fixed in isel by
   jai_l5_combine (FoldSymbolOffset).
+- `perf --runtime` (2026-12-16 19:00 UTC, everything on main incl. greedy): llc -O2 geomean 1.08x LLVM over 45
+  programs (start of the day: 1.55x; worst now dry 1.35x, sieve 1.32x, lpbench 1.32x), opt -O2 | llc -O2 1.08x.
 - Shared helpers: ra_mi_queries.jai (MachineInstr queries, LiveRegUnits, computeRegisterLiveness), ms_tii.jai
   (condition codes, analyzeCompare/optimizeCompareInstr, foldImmediate, modifiesRegister/readsRegister),
   ms_fold.jai (foldMemoryOperand with a load / frame index, unfoldMemoryOperand on MachineInstrs over the fold
