@@ -11,3 +11,4 @@
 #load "ms_stack_coloring.jai";
 #load "ms_fold.jai";
 #load "ms_copy_rewrite.jai";
+#load "ms_ssa_updater.jai";

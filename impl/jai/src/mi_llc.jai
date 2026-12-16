@@ -272,7 +272,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         // the -O0 machine passes (ra_*.jai)
         case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; lv_clear(); lis.valid = false; ra_finalize_isel_run();
         // SSA machine passes (ms_*.jai)
-        case .EARLY_TAILDUP;
+        case .EARLY_TAILDUP; ms_early_tail_dup_run();
         case .OPT_PHIS; ms_opt_phis_run();
         case .STACK_COLORING; ms_stack_coloring_run(only_remove_markers = mi_llc.machine_ssa == 0 || mi_ms_disabled("stack-coloring"));
         case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
