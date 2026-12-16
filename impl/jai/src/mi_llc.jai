@@ -115,6 +115,7 @@ mi_llc: struct {
     isel_o0: bool;              // -jai-isel-o0: SelectionDAG isel at OptLevel None even for -O1+ (the old behaviour)
     machine_ssa := -1;          // -jai-machine-ssa=<bool>: the SSA machine passes (default: on at -O1+)
     run_pass: string;           // -jai-run-pass=<pass>: with -jai-ra-mir, run only this machine pass and print MIR
+    phi_no_split: bool;         // -jai-phi-no-split: PHI elimination splits no critical edges (debugging)
     ra_full := 0;               // -jai-regalloc-o2-full=<bool>: also the register coalescer and the machine scheduler
                                 // (off by default until the greedy allocator replaces regallocfast: with
                                 // regallocfast, coalesced/scheduled code spills more and runs slower)
@@ -148,6 +149,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
     if begins_with(b, "-jai-machine-ssa=") { mi_llc.machine_ssa = parse_bool(value_of(b), "jai-machine-ssa"); return true; }
     if begins_with(b, "-jai-run-pass=") { mi_llc.run_pass = value_of(b); return true; }
+    if b == "-jai-phi-no-split" { mi_llc.phi_no_split = true; return true; }
     if begins_with(b, "-jai-regalloc-o2-full=") { mi_llc.ra_full = parse_bool(value_of(b), "jai-regalloc-o2-full"); return true; }
     if begins_with(b, "-jai-ra-disable=") { mi_llc.ra_disabled = value_of(b); return true; }
     if begins_with(b, "-jai-regalloc-o2=") { mi_llc.regalloc_o2 = parse_bool(value_of(b), "jai-regalloc-o2"); return true; }

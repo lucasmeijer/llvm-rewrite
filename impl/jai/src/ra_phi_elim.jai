@@ -1,6 +1,6 @@
 // PHI elimination with LiveVariables (llc -O1+): port of llvm/lib/CodeGen/PHIElimination.cpp (the LV paths of
-// LowerPHINode, analyzePHINodes / VRegPHIUseCount, the ImpDefs cleanup). SplitPHIEdges (critical edge splitting,
-// needs MachineBasicBlock::SplitCriticalEdge + MachineLoopInfo) is not ported yet: no edges are split.
+// LowerPHINode, analyzePHINodes / VRegPHIUseCount, the ImpDefs cleanup). SplitPHIEdges splits with ms_split_edge.jai's
+// mbb_split_critical_edge (which updates LiveVariables) and mc_loops.jai's MachineLoopInfo.
 // Shares findPHICopyInsertPoint & co. with the -O0 variant in ra_phi_two_addr.jai.
 
 Ra_Phi_Elim_Lv :: struct {
@@ -190,7 +190,13 @@ ra_phi_elimination_lv_run :: () {
     pe: Ra_Phi_Elim_Lv;
     pe.imp_defs.allocator = temp;
     pe.lowered.allocator = temp;
-    // SplitPHIEdges: not ported (see the header)
+    // SplitPHIEdges (with LiveVariables; MachineLoopInfo is available in llc's pipeline at this point)
+    if !mi_llc.phi_no_split {
+        mdt_compute();
+        mloop_compute();
+        b := ra_mf_first_block();
+        while b != MBB_NONE { pe_split_phi_edges(b); b = ra_mbb_next(b); }
+    }
     pe_analyze_phi_nodes(*pe);
     b := ra_mf_first_block();
     while b != MBB_NONE { pe_eliminate_phi_nodes(*pe, b); b = ra_mbb_next(b); }
@@ -207,3 +213,44 @@ mi_reads_register_exact :: (m: Mi, reg: Mreg) -> bool {
     }
     return false;
 }
+// SplitPHIEdges (PHIElimination.cpp) with LiveVariables and MachineLoopInfo (mc_loops.jai), using
+// mbb_split_critical_edge (ms_split_edge.jai: does the LiveVariables update)
+pe_loop_contains_loop :: (outer: Loop_Id, inner: Loop_Id) -> bool {
+    l := inner;
+    while l != NONE { if l == outer return true; l = mloop_parent(l); }
+    return false;
+}
+
+pe_split_phi_edges :: (b: Mbb) -> bool {
+    first := ra_mbb_first(b);
+    if first == MI_NONE || mi(first).opcode != X86.PHI || ra_mbb_is_eh_pad(b) return false;
+    cur_loop := mloop_for(b);
+    is_loop_header := cur_loop != NONE && b == mloop_header(cur_loop);
+    changed := false;
+    m := first;
+    while m != MI_NONE && mi(m).opcode == X86.PHI {
+        i: u32 = 1;
+        while i < ra_nops(m) {
+            defer i += 2;
+            reg := ra_mo_reg(ra_op(m, i));
+            pre := ra_mo_mbb(ra_op(m, i + 1));
+            if ra_mbb_succ_count(pre) == 1 continue;
+            if pre == b continue;
+            pre_loop := mloop_for(pre);
+            if is_loop_header && pre_loop == cur_loop continue;
+            should_split := lv_is_live_out(reg, pre);
+            if !should_split continue;
+            should_split = should_split && !lv_is_live_in(lv_get_var_info(reg), b, reg);
+            if !should_split && cur_loop != pre_loop {
+                should_split = pre_loop != NONE && !pe_loop_contains_loop(pre_loop, cur_loop);
+            }
+            if !should_split continue;
+            nb := mbb_split_critical_edge(pre, b);
+            if nb == MI_NONE continue;
+            changed = true;
+        }
+        m = ra_mi_next(m);
+    }
+    return changed;
+}
+

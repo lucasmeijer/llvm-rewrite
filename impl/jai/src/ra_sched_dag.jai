@@ -77,18 +77,7 @@ tsm_sc_instr_latency :: (sc: *Mc_Sched_Class_Desc) -> s32 {
     return lat;
 }
 
-x86_is_high_latency_def :: (opc: u32) -> bool {
-    if opc == {
-        case X86.DIVPDrm; #through; case X86.DIVPDrr; #through; case X86.DIVPSrm; #through; case X86.DIVPSrr; #through;
-        case X86.DIVSDrm; #through; case X86.DIVSDrm_Int; #through; case X86.DIVSDrr; #through; case X86.DIVSDrr_Int; #through;
-        case X86.DIVSSrm; #through; case X86.DIVSSrm_Int; #through; case X86.DIVSSrr; #through; case X86.DIVSSrr_Int; #through;
-        case X86.SQRTPDm; #through; case X86.SQRTPDr; #through; case X86.SQRTPSm; #through; case X86.SQRTPSr; #through;
-        case X86.SQRTSDm; #through; case X86.SQRTSDm_Int; #through; case X86.SQRTSDr; #through; case X86.SQRTSDr_Int; #through;
-        case X86.SQRTSSm; #through; case X86.SQRTSSm_Int; #through; case X86.SQRTSSr; #through; case X86.SQRTSSr_Int;
-            return true;
-    }
-    return false;
-}
+// x86_is_high_latency_def: ms_licm.jai
 // TargetInstrInfo::defaultDefLatency
 tii_default_def_latency :: (m: Mi) -> u32 {
     if mi_is_transient(m) return 0;
