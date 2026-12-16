@@ -264,7 +264,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         // SSA machine passes (ms_*.jai)
         case .EARLY_TAILDUP;
         case .OPT_PHIS; ms_opt_phis_run();
-        case .STACK_COLORING;
+        case .STACK_COLORING; ms_stack_coloring_run();
         case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
         case .X86_CMOV_CONVERSION;
         case .EARLY_MACHINE_LICM; ms_licm_run();

@@ -8,3 +8,4 @@
 #load "ms_split_edge.jai";
 #load "ms_x86_misc.jai";
 #load "ms_flags_copy.jai";
+#load "ms_stack_coloring.jai";

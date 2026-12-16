@@ -64,8 +64,16 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
 
       case IID_LIFETIME_START; #through;
       case IID_LIFETIME_END;
-        // Stack coloring is not enabled at -O0: discard the region information. At -O1+ LLVM emits LIFETIME_START/END
-        // nodes that only StackColoring consumes; we have no StackColoring, so they are dropped at every level.
+        // Stack coloring is not enabled at -O0: discard the region information. At -O1+ LIFETIME_START/END nodes of
+        // static allocas feed StackColoring (ms_stack_coloring.jai). -jai-isel-o0 keeps the old behaviour.
+        if llc_opts.opt_level == 0 || mi_llc.isel_o0 return;
+        obj := call_arg(i, 0);
+        fi_found, fi := table_find(*b.fli.static_alloca_map, obj);
+        if !fi_found return;
+        root := sdb_get_root(b);
+        sdb_cur_loc(b);
+        opc := cast(u32) (ifx iid == IID_LIFETIME_START then ISD.LIFETIME_START else ISD.LIFETIME_END);
+        dag.root = sd_get_node(dag, opc, .Other, root, sd_get_frame_index(dag, fi, .i64, true));
         return;
       case IID_ASSUME; #through;
       case IID_EXPERIMENTAL_NOALIAS_SCOPE_DECL; #through;
