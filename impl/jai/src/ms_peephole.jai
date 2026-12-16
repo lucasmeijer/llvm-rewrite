@@ -1,8 +1,7 @@
 // PeepholeOptimizer (llc -O1+ "peephole-opt").
 // Ported from llvm/lib/CodeGen/PeepholeOptimizer.cpp (PeepholeOptimizer::run and the per-instruction
 // optimizations), with the X86InstrInfo hooks in ms_tii.jai.
-// Not ported yet (the instruction is left alone, never wrong): the coalescable / uncoalescable copy rewriting
-// (ValueTracker). Load folding: ms_fold.jai. optimizeSelect / optimizeCondBranch are no-ops on X86.
+// Copy rewriting (ValueTracker): ms_copy_rewrite.jai. Load folding: ms_fold.jai. optimizeSelect / optimizeCondBranch are no-ops on X86.
 
 Ms_Peephole :: struct {
     local_mis: [..] bool;                 // LocalMIs: instructions already seen in this block (by Mi)
@@ -110,7 +109,17 @@ ms_peephole_block :: (st: *Ms_Peephole, b: Mbb) -> bool {
 
         if mcid_has(mi_opc(i), MCID.Compare) && ms_pp_optimize_cmp_instr(st, i) { changed = true; continue; }
 
-        // isUncoalescableCopy / optimizeSelect / optimizeCondBranch / optimizeCoalescableCopy: not ported
+        if ms_is_uncoalescable_copy(i) {
+            new_copies: [..] Mi; new_copies.allocator = temp;
+            if ms_optimize_uncoalescable_copy(i, *new_copies) {
+                for new_copies ms_pp_set_local(st, it, true);
+                ms_pp_set_local(st, i, false);
+                changed = true;
+                continue;
+            }
+        }
+        // optimizeSelect / optimizeCondBranch: no-ops on X86
+        if ms_is_coalescable_copy(i) && ms_optimize_coalescable_copy(i) { changed = true; continue; }
 
         if mi_is_copy(i) && (ms_pp_fold_redundant_copy(st, i) || ms_pp_fold_redundant_na_phys_copy(st, i)) {
             ms_pp_set_local(st, i, false);

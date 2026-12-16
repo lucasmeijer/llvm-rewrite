@@ -10,3 +10,4 @@
 #load "ms_flags_copy.jai";
 #load "ms_stack_coloring.jai";
 #load "ms_fold.jai";
+#load "ms_copy_rewrite.jai";
