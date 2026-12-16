@@ -17,6 +17,7 @@ ra_l5_run_pass :: (p: string, sb: *String_Builder) -> bool {
         case "slot-indexes"; sl_analyze();
         case "liveintervals"; lis_analyze();
         case "livevars"; lv_analyze();
+        case "register-coalescer"; lis_analyze(); ra_register_coalescer_run();
         case "phi-node-elimination-lv"; ra_phi_elimination_lv_run();   // needs livevars first
         case "twoaddressinstruction-lv"; ra_two_address_lv_run();      // needs livevars first
         case; ra_fatal(tprint("-jai-run-pass: unknown pass %", p));
