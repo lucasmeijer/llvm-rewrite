@@ -4371,7 +4371,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   V_SET0/FsFLD0 constant-pool materialization; patchpoint / inline-asm folding is not.
 - **Not ported yet:** LiveDebugVariables (no DBG_VALUEs at the machine level).
 - **Results (2026-12-16).** `perf --runtime`, llc -O2 geomean 1.55x (regallocfast) -> 1.16x with greedy
-  (Δprev -30.7%, together with the other L5 work landing the same day). All 1317 ::run pass with greedy + coalescer.
+  (Δprev -30.7%, together with the other L5 work landing the same day) -> 1.11x with the coalescer and spill
+  folding (`opt -O2 | llc -O2` 1.03x). Spill counts of the worst programs are now within a few of LLVM's; the
+  remaining gaps there are isel/layout. Backend sweep (tools/backend_testsuite_sweep_o2_llvmopt.py, LLVM opt +
+  our llc): gcc-c-torture 1515 ok (the DIFF is the known return-addr), other SingleSource 350 ok, no RA failures. All 1317 ::run pass with greedy + coalescer.
   Compile time: greedy is ~11% of `llc -O2 -time-passes` on lua.ll in the x64 build (0.65 s vs LLVM's 0.07 s);
   LiveIntervalUnion is a sorted array (O(n) inserts) and InterferenceCache recomputes per query - the first places
   to look if greedy shows up in L5.compile-time.
