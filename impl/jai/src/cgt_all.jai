@@ -11,6 +11,8 @@
 #load "cgt_x86_isel_api.jai";
 #load "cgt_x86_asm.jai";
 #load "cgt_x86_asm_printer.jai";
+#load "cgt_x86_fold_tables.jai";
+#load "x86_fold_tables.jai";
 // cgt_x86_cc.jai (the CCAssignFns) is loaded by xl_cc.jai, which defines the CCState API it uses.
 
 // A test driver, not an LLVM tool (run bin/opt under the name jai-cgt-dump): prints the generated tables.
