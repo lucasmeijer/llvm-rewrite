@@ -499,6 +499,27 @@ isel_is_profitable_to_fold :: (st: *Isel_State, n: SDValue, u: u32, root: u32) -
             if size == 64 && st_hasAVX512(st.sub.st) return false;
         }
     }
+    // (Not in LLVM: never fold a load into a node whose flags have several users. If the scheduler has to
+    //  duplicate such a flags producer (CopyAndMoveSuccessors) it would need TryUnfoldSU / X86's
+    //  unfoldMemoryOperand, which isn't ported. Declining the fold only changes code shape.)
+    {
+        nv := isel_num_values(dag, root);
+        for r: 0..cast(s64) nv - 1 {
+            rvt := isel_node_vt(dag, root, cast(u32) r);
+            if rvt != .i32 continue;
+            flag_users := 0;
+            fu := dag.n_first_use[root];
+            while fu != SD_NULL_NODE {
+                if dag.u_res[fu] == cast(u32) r && dag.u_user[fu] != SD_NULL_NODE {
+                    uo := isel_opcode(dag, dag.u_user[fu]);
+                    if uo == X86ISD.SETCC || uo == X86ISD.BRCOND || uo == X86ISD.CMOV || uo == X86ISD.SETCC_CARRY ||
+                       uo == X86ISD.ADC || uo == X86ISD.SBB || uo == ISD.CopyToReg flag_users += 1;
+                }
+                fu = dag.u_next[fu];
+            }
+            if flag_users > 1 return false;
+        }
+    }
     // If N is a load, do additional profitability checks.
     if u == root {
         uo := isel_opcode(dag, u);
