@@ -286,6 +286,9 @@ tests/e2e/O0-g/misc/crc32.ll::run
 tests/e2e/O0-g/misc/hash_table.ll::isel-ir
 tests/e2e/O0-g/misc/hash_table.ll::roundtrip
 tests/e2e/O0-g/misc/hash_table.ll::run
+tests/e2e/O0-g/misc/inline_asm.ll::isel-ir
+tests/e2e/O0-g/misc/inline_asm.ll::roundtrip
+tests/e2e/O0-g/misc/inline_asm.ll::run
 tests/e2e/O0-g/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/O0-g/misc/setjmp_longjmp.ll::roundtrip
 tests/e2e/O0-g/misc/setjmp_longjmp.ll::run
@@ -1024,6 +1027,9 @@ tests/e2e/O0/misc/crc32.ll::run
 tests/e2e/O0/misc/hash_table.ll::isel-ir
 tests/e2e/O0/misc/hash_table.ll::roundtrip
 tests/e2e/O0/misc/hash_table.ll::run
+tests/e2e/O0/misc/inline_asm.ll::isel-ir
+tests/e2e/O0/misc/inline_asm.ll::roundtrip
+tests/e2e/O0/misc/inline_asm.ll::run
 tests/e2e/O0/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/O0/misc/setjmp_longjmp.ll::roundtrip
 tests/e2e/O0/misc/setjmp_longjmp.ll::run
@@ -1762,6 +1768,9 @@ tests/e2e/O2/misc/crc32.ll::run
 tests/e2e/O2/misc/hash_table.ll::isel-ir
 tests/e2e/O2/misc/hash_table.ll::roundtrip
 tests/e2e/O2/misc/hash_table.ll::run
+tests/e2e/O2/misc/inline_asm.ll::isel-ir
+tests/e2e/O2/misc/inline_asm.ll::roundtrip
+tests/e2e/O2/misc/inline_asm.ll::run
 tests/e2e/O2/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/O2/misc/setjmp_longjmp.ll::roundtrip
 tests/e2e/O2/misc/setjmp_longjmp.ll::run
@@ -2558,6 +2567,10 @@ tests/e2e/pipeline-g/misc/hash_table.ll::isel-ir
 tests/e2e/pipeline-g/misc/hash_table.ll::opt
 tests/e2e/pipeline-g/misc/hash_table.ll::roundtrip
 tests/e2e/pipeline-g/misc/hash_table.ll::run
+tests/e2e/pipeline-g/misc/inline_asm.ll::isel-ir
+tests/e2e/pipeline-g/misc/inline_asm.ll::opt
+tests/e2e/pipeline-g/misc/inline_asm.ll::roundtrip
+tests/e2e/pipeline-g/misc/inline_asm.ll::run
 tests/e2e/pipeline-g/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/pipeline-g/misc/setjmp_longjmp.ll::opt
 tests/e2e/pipeline-g/misc/setjmp_longjmp.ll::roundtrip
@@ -3542,6 +3555,10 @@ tests/e2e/pipeline/misc/hash_table.ll::isel-ir
 tests/e2e/pipeline/misc/hash_table.ll::opt
 tests/e2e/pipeline/misc/hash_table.ll::roundtrip
 tests/e2e/pipeline/misc/hash_table.ll::run
+tests/e2e/pipeline/misc/inline_asm.ll::isel-ir
+tests/e2e/pipeline/misc/inline_asm.ll::opt
+tests/e2e/pipeline/misc/inline_asm.ll::roundtrip
+tests/e2e/pipeline/misc/inline_asm.ll::run
 tests/e2e/pipeline/misc/setjmp_longjmp.ll::isel-ir
 tests/e2e/pipeline/misc/setjmp_longjmp.ll::opt
 tests/e2e/pipeline/misc/setjmp_longjmp.ll::roundtrip
