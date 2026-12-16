@@ -94,6 +94,8 @@ xl_replace_value :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
     tl.changed = true;
 }
 
+XL_TL_RESTART_LIMIT :: 1000;
+
 // DAGTypeLegalizer::run
 xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
     tl: Xl_Type_Legalizer;
@@ -105,10 +107,11 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
         tl.changed = false;
         sd_assign_topological_order(dag);
         order := sd_all_nodes(dag);
-        for n: order {
-            if table_contains(*handled, n) continue;
-            if sd_is_machine_opcode(sd_opc(dag, n)) continue;
-            if sd_use_empty(dag, n) && n != dag.root.node continue;   // dead (replaced): removed at the end
+        restart := false;
+        for n: order { while true {   // (node n until it has nothing left to legalize)
+            if table_contains(*handled, n) break;
+            if sd_is_machine_opcode(sd_opc(dag, n)) break;
+            if sd_use_empty(dag, n) && n != dag.root.node break;   // dead (replaced): removed at the end
             done := false;
             for r_: 0..cast(s64) sd_nvals(dag, n) - 1 {
                 r := cast(u32) r_;
@@ -127,7 +130,7 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                 done = true;
                 break;
             }
-            if done continue;
+            if done break;
             for i: 0..cast(s64) sd_nops(dag, n) - 1 {
                 op := sd_op(dag, n, cast(u32) i);
                 if !table_contains(*handled, op.node) continue;
@@ -145,8 +148,15 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                 done = true;
                 break;
             }
-            if done break;   // the DAG changed: recompute the order
+            if !done break;
+            // An operand was legalized: the DAG changed. Small DAGs recompute the topological order and start over
+            // (the original driver; the order decides the nodes' creation order and so the schedule). That is
+            // quadratic in the block size, so a DAG of more than XL_TL_RESTART_LIMIT nodes looks at n again and
+            // goes on along the same order instead; new nodes are picked up by the next sweep. (Both are valid
+            // legalization orders; neither is LLVM's DAGTypeLegalizer worklist order, NOTES "Compile time of llc".)
+            if order.count <= XL_TL_RESTART_LIMIT { restart = true; break; }
         }
+        if restart break; }
         if !tl.changed break;
         any = true;
     }
