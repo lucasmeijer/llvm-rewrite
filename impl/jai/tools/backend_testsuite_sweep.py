@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# usage: OUT=/tmp/<task>/sweep J=5 impl/jai/tools/backend_testsuite_sweep.py <dir>/llc [substring filter]
+# usage: [MULTI=1] OUT=/tmp/<task>/sweep J=5 impl/jai/tools/backend_testsuite_sweep.py <dir>/llc [substring filter]
 #   <dir>/llc must be a copy of impl/jai/bin/llc named llc (the binary dispatches on argv[0]). Needs the test-suite
 #   IR set (scripts/fuzz/testsuite.py build). Prints one line per program: ok / DIFF / jai-llc-fail <first error> /
 #   jai-link-fail / ref-* (LLVM side failed: not our problem), then a SUMMARY.
@@ -12,7 +12,7 @@ B = '/opt/llvm-23.1.5/bin'
 progs = []
 for line in open(f'{ROOT}/programs.tsv').read().splitlines()[1:]:
     f = line.split('\t')
-    if f[1] == '1' and f[2] == 'c' and f[3] == 'ok': progs.append(f[0])
+    if f[2] == 'c' and f[3] == 'ok' and (f[1] == '1' or os.environ.get('MULTI')): progs.append(f[0])
 if len(sys.argv) > 2:
     if sys.argv[2].startswith('@'):   # @file: one program per line
         want = set(open(sys.argv[2][1:]).read().split())
@@ -28,6 +28,7 @@ def run(cmd, timeout, **kw):
 def one(p):
     d = f'{ROOT}/O0-g/{p}'
     lls = [x for x in os.listdir(d) if x.endswith('.ll')] if os.path.isdir(d) else []
+    if 'linked.ll' in lls: lls = ['linked.ll']   # MULTI=1: multi-TU programs, linked by llvm-link
     if len(lls) != 1: return p, 'skip', ''
     w = f'{OUT}/{p.replace("/", "~")}'
     os.makedirs(w, exist_ok=True)
