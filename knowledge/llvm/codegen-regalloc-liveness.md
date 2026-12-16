@@ -30,3 +30,13 @@ llc -O2 output for the tests/e2e and tests/function O2 corpus; /root/jai_l5_live
   feeding the region's exit JCC with ExitSU.
 - TwoAddress at -O2 unfolds a folded load when the tied source is not killed (ADD32rm -> MOV32rm + ADD32rr) using
   the reverse memory-fold tables.
+
+## Comparing single passes on llc's MIR (`-stop-before=P` then `-x mir -run-pass=P`)
+
+- The MIR parser renumbers: blocks get numbers in layout order (MIParser.cpp:828 `CreateMachineBasicBlock`), so
+  `bb.N` in the input is only a name, and a split-edge block printed as `bb.7` between `bb.3` and `bb.4` comes back as
+  `bb.4`. Fixed objects are created in yaml order (MIRParser::initializeFrameInfo), so yaml id k becomes FI -(k+1)
+  and is printed back as `fixed-stack.(n-1-k)`: a round trip reverses fixed-stack ids. `%stack` ids may have holes.
+  Verified by diffing `llc -x mir -run-pass=register-coalescer` output against its input on tests/e2e/O2.
+- Under `-run-pass` there is no MachineLoopInfo, so PHIElimination's SplitPHIEdges (getAnalysisIfAvailable) runs with
+  MLI == nullptr and splits more critical edges than in the full pipeline, where MLI is available.

@@ -4683,7 +4683,10 @@ and scheduler are additionally gated by `-jai-regalloc-o2-full` (default: on whe
 mi_regalloc_o2_full_enabled, jai_l5_greedy): with regallocfast after them the code spills more (flops-1 was 2x
 slower). `-jai-ra-disable=<pass,...>` skips single passes. Files and how they were checked (MIR identical to llc on
 LLVM's own input MIR, `llc -O0 x.ll -jai-ra-mir=<llc -O2 -stop-after/-stop-before=P output> -jai-run-pass=...`,
-ra_l5_driver.jai; the remaining tests fail in the MIR parser: vector constants, CFI):
+ra_l5_driver.jai). Status 2026-12-16 17:30 on the 260 O2 e2e/function tests: livevars+phi-node-elimination+
+twoaddressinstruction, `print<live-intervals>`, register-coalescer and machine-scheduler are each identical on
+259/260 (the other, misc/inline_asm, is MIR llc itself rejects). Use the IR embedded in in.mir as the driver's .ll
+(`awk 'NR==1{next} /^\.\.\./{exit} {sub(/^  /,"");print}' in.mir`) so `%ir.scevgep`-style names resolve:
 
 | file | LLVM | checked |
 | --- | --- | --- |
@@ -4691,10 +4694,10 @@ ra_l5_driver.jai; the remaining tests fail in the MIR parser: vector constants, 
 | ra_live_range.jai | LiveRange/LiveInterval/VNInfo (one per-function `vn_table`: a Vni is the VNInfo*), LiveQueryResult, LiveRangeUpdater, ConnectedVNInfoEqClasses, IntEqClasses, DistributeRange | via LIS |
 | ra_live_intervals.jai | LiveIntervals + LiveRangeCalc/LiveIntervalCalc (own dominator tree lis_dom_*), shrinkToUses, pruneValue, extendToIndices, addKillFlags, checkRegMaskInterference, splitSeparateComponents | `print<live-intervals>` identical on 192/192 parseable O2 tests |
 | ra_live_variables.jai | LiveVariables (+ VarInfo updates used by phi-elim / two-addr, addNewBlock) | `-run-pass=livevars` identical on 186/186 |
-| ra_phi_elim.jai | PHIElimination LV mode (VRegPHIUseCount, kill placement) | identical except the critical-edge splits (SplitPHIEdges not wired yet) |
+| ra_phi_elim.jai | PHIElimination LV mode (VRegPHIUseCount, kill placement) | SplitPHIEdges with MachineLoopInfo in the pipeline, without under -jai-run-pass (llc -run-pass has no MLI) |
 | ra_two_address.jai, ra_x86_commute.jai | TwoAddressInstructionPass at -O2 (commute, convertToThreeAddress -> LEA, rescheduling, load unfolding), X86 commute/LEA conversion/unfoldMemoryOperand | identical on 152/152 |
 | ra_l5_misc.jai | ProcessImplicitDefs, UnreachableMachineBlockElim | via the above |
-| ra_coalescer.jai | RegisterCoalescer (JoinVals, joinReservedPhysReg, adjustCopiesBackFrom, removeCopyByCommutingDef, removePartialRedundancy, terminal rule, local/global work lists), CoalescerPair, TRI getMatching/CommonSuperRegClass | identical on 29 tests; every other diff is reMaterializeDef (not ported yet: waits for LiveRangeEdit::rematerializeAt from jai_l5_greedy) |
+| ra_coalescer.jai | RegisterCoalescer (JoinVals, joinReservedPhysReg, adjustCopiesBackFrom, removeCopyByCommutingDef, removePartialRedundancy, terminal rule, local/global work lists), CoalescerPair, TRI getMatching/CommonSuperRegClass | incl. reMaterializeDef (greedy's LiveRangeEdit::rematerializeAt) and InflateRegs |
 | ra_sched_dag.jai, ra_sched_pressure.jai, ra_sched_generic.jai, ra_lis_handle_move.jai, cgt_x86_sched_model.jai | TargetSchedModel over SandyBridgeModel tables (gen/gen_x86_sched_model.py from tblgen -gen-subtarget), ScheduleDAGInstrs::buildSchedGraph (memory deps by underlying object), RegisterPressure, ScheduleDAGMILive + GenericScheduler (bottom-up only: X86 keeps the generic policy), CopyConstrain, X86 macro fusion, LiveIntervals::handleMove | 160 identical; the MIR driver drops memoperands, so memory-order diffs there are driver artifacts |
 
 Runtime (perf --runtime, O2 groups, 2026-12-16 14:00, this branch merged with jai_l5_greedy's c47f2013 and main of
@@ -4705,15 +4708,17 @@ slower (flops-1 4.8 s -> 7.2 s -> 10.5 s), hence -jai-regalloc-o2-full follows g
 build, sqlite3.ll): machine-scheduler 0.15 s, register-coalescer (incl. LiveIntervals) 0.07 s, livevars 0.05 s of
 1.8 s total; llc's are 0.09 / 0.03+0.04 / 0.06 s.
 
+Compile time: scratch is ptemp (`temp` here), released with ptemp marks per join, per vreg in LiveIntervals::analyze
+and per scheduling region; LiveRangeCalc's Seen is a bitset; loop depths come from MachineLoopInfo. scaling/switch
+n8000: coalescer 6.0 s / 5.6 GB -> 1.8 s / 107 MB. allocas n8000 after mem2reg: coalescer 2.0 s vs llc 0.3 s (JoinVals
+over a growing accumulator interval capped by isHighCostLiveInterval as in LLVM; constant factor only).
+
 Not ported / next steps:
-- Coalescer reMaterializeDef (+ the regunit computation it triggers, which also clears physreg kill flags).
-- PHI elimination's SplitPHIEdges (needs MachineLoopInfo + mbb_split_critical_edge from jai_l5_ssa's
-  ms_split_edge.jai, which already does the LiveVariables update).
-- DetectDeadLanes; InflateRegs / MRI::recomputeRegClass (needs X86 getLargestLegalSuperClass);
-  RegisterClassInfo::isProperSubClass.
+- DetectDeadLanes / init-undef: not in the pipeline (no effect on any of the 260 O2 tests' llc MIR).
 - X86 areMemAccessesTriviallyDisjoint in the scheduler's mayAlias; getUnderlyingObjectFromInt for inttoptr.
 - RenameIndependentSubregs is a no-op on X86 (no subregister liveness) and is not in the list.
 - Traps: `cast(u64) x << 32` parses as `cast(u64) (x << 32)` in Jai — parenthesize; Jai procedures are only
   type-checked when referenced, so new code must be wired in (driver or pipeline) to be compiled at all.
-- The MIR driver (-jai-ra-mir) skips memory operands and renumbers fixed stack objects / blocks differently from
-  llc's printer; compare with that in mind.
+- The MIR driver (ra_mir_parse.jai) follows MIParser: blocks are numbered in layout order (printed bb.N are names),
+  fixed objects are created in yaml order (yaml id k = FI -(k+1), llc prints them back reversed), %stack ids may have
+  holes, quoted constant-expression memory-operand pointers go through the IR parser.
