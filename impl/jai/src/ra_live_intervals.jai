@@ -930,36 +930,39 @@ lis_check_reg_mask_interference :: (li: *Live_Interval, usable: *[..] bool) -> b
     slot_e := slots.count;
     if slot_i == slot_e return false;
     found := false;
+    words: [(X86.NUM_TARGET_REGS + 31) / 32] u32;
     union_bit_mask :: (k: s64) #expand {
         if !`found {
-            `usable.count = 0;
-            array_resize(`usable, X86.NUM_TARGET_REGS);
-            for *`usable.* it.* = true;
+            for *`words it.* = 0xFFFF_FFFF;
             `found = true;
         }
+        // BitVector::clearBitsNotInMask, word-wise
         mask := lis_reg_mask_bits(`bits[k]);
-        // BitVector::clearBitsNotInMask
-        for r: 0..X86.NUM_TARGET_REGS-1 {
-            w := r / 32;
-            in_mask := w < mask.count && (mask[w] >> (r % 32)) & 1 != 0;
-            if !in_mask `usable.*[r] = false;
+        for w: 0..`words.count-1 `words[w] &= ifx w < mask.count then mask[w] else 0;
+    }
+    expand :: () #expand {
+        if `found {
+            `usable.count = 0;
+            array_resize(`usable, X86.NUM_TARGET_REGS);
+            for r: 0..X86.NUM_TARGET_REGS-1 `usable.*[r] = (`words[r / 32] >> (r % 32)) & 1 != 0;
         }
     }
     while true {
         while si_lt(slots[slot_i], li.segments[live_i].end) {
             union_bit_mask(slot_i);
             slot_i += 1;
-            if slot_i == slot_e return found;
+            if slot_i == slot_e { expand(); return found; }
         }
         // hasLiveThroughUse: STATEPOINT only (unsupported)
         live_i += 1;
-        if live_i == live_e || slot_i == slot_e || si_gt(slots[slot_i], lr_end_index(li)) return found;
+        if live_i == live_e || slot_i == slot_e || si_gt(slots[slot_i], lr_end_index(li)) { expand(); return found; }
         while si_lt(li.segments[live_i].end, slots[slot_i]) live_i += 1;
         while si_lt(slots[slot_i], li.segments[live_i].start) {
             slot_i += 1;
-            if slot_i == slot_e return found;
+            if slot_i == slot_e { expand(); return found; }
         }
     }
+    expand();
     return found;
 }
 
