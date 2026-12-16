@@ -4008,6 +4008,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   compared. 2026-12-15 on main 2d1ac1f4+: 1597 identical, 0 wrong-code (two diffs are ASLR addresses / argv[0] in a
   usage line), 188 loud: varargs callee 66, inline asm 57, byval 26, extended EVTs 15, vector ops ~12,
   llvm.eh.sjlj.* 4, ptrmask 2, singles.
+  Rerun after inline asm + everyone's calls/vector work landed: 1763 identical, 0 wrong-code (nestedloop only hits
+  the 20 s timeout: our -O0 code is ~1.7x slower than llc -O0's there), 17 loud: llvm.eh.sjlj.* 4, x87 '{st}' asm
+  constraint, a few vector/wide-integer singles.
 - Stack realignment (objects aligned above 16) and the RBX base pointer (realignment + VLAs) are ported in ra_pei
   (prologue AND, realigned NumBytes, RSP/RBX-relative locals, LEA/MOV epilogue, RBX reserved and saved); checked
   instruction-for-instruction with `-jai-ra-mir` on llc's isel output (tests/e2e/src/memory/stack_realign.c).

@@ -651,7 +651,7 @@ asm_lower_constant :: (c: Value_Id) -> string {
             off: u64 = 0;
             if !sv_gep_accumulate_of(c, *off, 64) fatal("unsupported: non-constant GEP in a global initializer");
             base := asm_lower_constant(op(c, 0));
-            return asm_add_offset(base, cast(s64) off);
+            return asm_add_offset(base, cast,no_check(s64) off);
         case .BITCAST; #through;
         case .ADDRSPACECAST; return asm_lower_constant(op(c, 0));
         case .INTTOPTR; return asm_lower_constant(op(c, 0));   // (zext/trunc to pointer width: identity at 64 bits)
