@@ -5,11 +5,11 @@
 // selectBestCandidateBlock, getFirstUnplacedBlock), loop layout (findBestLoopTop with FallThroughGains /
 // TopFallThroughFreq / canMoveBottomBlockToTop, findBestLoopExit, rotateLoop, hasViableTopFallthrough,
 // collectLoopBlockSet), optimizeBranches and alignBlocks (X86 PrefLoopAlignment 16).
-// NOT ported yet: tail duplication during placement (TailDupPlacement: precomputeTriangleChains,
-// repeatedlyTailDuplicateBlock, canTailDuplicateUnplacedPreds, isProfitableToTailDup — needs TailDuplicator),
-// profile-driven parts (rotateLoopWithProfile, cold loop blocks, ext-TSP: all need profile data or flags), and the
+// Tail duplication during placement (TailDupPlacement: precomputeTriangleChains, repeatedlyTailDuplicateBlock,
+// maybeTailDuplicateBlock, canTailDuplicateUnplacedPreds, isProfitableToTailDup) uses pr_tail_dup.jai.
+// NOT ported yet: profile-driven parts (findDuplicateCandidates, isBestSuccessor,  (rotateLoopWithProfile, cold loop blocks, ext-TSP: all need profile data or flags), and the
 // BranchFolder tail merging after placement. Compare against
-// `llc -tail-dup-placement=0 -branch-fold-placement=0`.
+// `llc -branch-fold-placement=0`.
 
 Mbp_Chain :: struct {
     blocks: [..] Mbb;
@@ -21,7 +21,14 @@ Mbp_Edge :: struct { weight: u64; src: Mbb; dest: Mbb; }
 Mbp :: struct {
     chains: [..] Mbp_Chain;
     chain_of: [] s32;              // BlockToChain (-1 = none)
-    computed: [] Mbb;              // ComputedEdges: block -> chosen successor (MI_NONE = none); ShouldTailDup is false
+    computed: [] Mbb;              // ComputedEdges: block -> chosen successor (MI_NONE = none)
+    computed_dup: [] bool;         //   ... and its ShouldTailDup
+    allow_tail_dup: bool;          // allowTailDupPlacement
+    td: Td;                        // TailDup (layout mode)
+    tail_dup_size: u32;
+    // buildChain's PrevUnplacedBlockIt / PrevUnplacedBlockInFilterIt (the removal callback adjusts them)
+    prev_unplaced: Mbb;
+    prev_unplaced_in_filter: s64;
     block_work_list: [..] Mbb;
     eh_pad_work_list: [..] Mbb;
     preferred_loop_exit: Mbb = MI_NONE;
@@ -32,6 +39,8 @@ Mbp :: struct {
 
 MBP_PREDECESSOR_LIMIT :: 1000;    // -block-placement-predecessor-limit
 MBP_EXIT_BLOCK_BIAS :: 0;         // -block-placement-exit-block-bias
+MBP_TAIL_DUP_PLACEMENT_PENALTY :: 2;   // -tail-dup-placement-penalty
+MBP_TRIANGLE_CHAIN_COUNT :: 2;    // -triangle-chain-count
 X86_PREF_LOOP_ALIGN_LOG2 :: 4;    // setPrefLoopAlignment(Align(16))
 
 mbp_chain :: inline (m: *Mbp, b: Mbb) -> *Mbp_Chain { return *m.chains[m.chain_of[b]]; }
@@ -198,8 +207,8 @@ mbp_best_non_conflicting_edges :: (b: Mbb, e0: *[..] Mbp_Edge, e1: *[..] Mbp_Edg
 }
 
 // getBestTrellisSuccessor
-mbp_best_trellis_successor :: (m: *Mbp, b: Mbb, viable: [] Mbb, chain: s32) -> Mbb {
-    if mbb(b).succs.count != 2 || viable.count != 2 return MI_NONE;
+mbp_best_trellis_successor :: (m: *Mbp, b: Mbb, viable: [] Mbb, adjusted: u32, chain: s32) -> Mbb, bool {
+    if mbb(b).succs.count != 2 || viable.count != 2 return MI_NONE, false;
     edges: [2] [..] Mbp_Edge;
     edges[0].allocator = temp; edges[1].allocator = temp;
     for succ, si: viable {
@@ -214,35 +223,259 @@ mbp_best_trellis_successor :: (m: *Mbp, b: Mbb, viable: [] Mbb, chain: s32) -> M
         }
     }
     best_a, best_b := mbp_best_non_conflicting_edges(b, *edges[0], *edges[1]);
-    if best_a.src != b return MI_NONE;
-    // (tail duplication of BestB.Dest when BestA.Dest == BestB.Src: TailDupPlacement, not ported)
-    m.computed[best_b.src] = best_b.dest;
-    return best_a.dest;
+    if best_a.src != b return MI_NONE, false;
+    if best_a.dest == best_b.src {
+        succ1 := best_a.dest; succ2 := best_b.dest;
+        if m.allow_tail_dup && mbp_should_tail_duplicate(m, succ2) && mbp_can_tail_duplicate_unplaced_preds(m, b, succ2, chain) &&
+           mbp_is_profitable_to_tail_dup(m, b, succ2, mbpi_get_edge_prob(b, succ1), chain)
+            return succ2, true;
+    }
+    m.computed[best_b.src] = best_b.dest; m.computed_dup[best_b.src] = false;
+    return best_a.dest, false;
 }
 
-// selectBestSuccessor (ShouldTailDup is always false: TailDupPlacement is not ported)
-mbp_select_best_successor :: (m: *Mbp, b: Mbb, chain: s32) -> Mbb {
+// selectBestSuccessor: (BestSucc, ShouldTailDup)
+mbp_select_best_successor :: (m: *Mbp, b: Mbb, chain: s32) -> Mbb, bool {
     best: Mbb = MI_NONE;
     best_prob: u32 = 0;
     succs: [..] Mbb; succs.allocator = temp;
     adjusted := mbp_collect_viable_successors(m, b, chain, *succs);
     if m.computed[b] != MI_NONE {
-        r := m.computed[b];
-        m.computed[b] = MI_NONE;
+        r := m.computed[b]; dup := m.computed_dup[b];
+        m.computed[b] = MI_NONE; m.computed_dup[b] = false;
         sc := mbp_chain_id(m, r);
-        if mbb_is_successor(b, r) && mbp_in_filter(m, r) && sc != chain && r == mbp_chain_head(m, sc) return r;
+        if mbb_is_successor(b, r) && mbp_in_filter(m, r) && sc != chain && r == mbp_chain_head(m, sc) return r, dup;
     }
-    if mbp_is_trellis(m, b, succs, chain) return mbp_best_trellis_successor(m, b, succs, chain);
+    if mbp_is_trellis(m, b, succs, chain) {
+        t, d := mbp_best_trellis_successor(m, b, succs, adjusted, chain);
+        return t, d;
+    }
+    Dup :: struct { prob: u32; b: Mbb; }
+    dups: [..] Dup; dups.allocator = temp;
     for s: succs {
         real := mbpi_get_edge_prob(b, s);
         prob := mbp_adjusted_prob(real, adjusted);
         sc := mbp_chain_id(m, s);
-        if mbp_has_better_layout_predecessor(m, b, s, sc, real, chain) continue;
+        if mbp_has_better_layout_predecessor(m, b, s, sc, real, chain) {
+            if m.allow_tail_dup && mbp_should_tail_duplicate(m, s) array_add(*dups, .{prob, s});
+            continue;
+        }
         if best != MI_NONE && best_prob >= prob continue;
         best = s;
         best_prob = prob;
     }
-    return best;
+    for i: 1..dups.count-1 {
+        x := dups[i]; j := i - 1;
+        while j >= 0 && dups[j].prob < x.prob { dups[j + 1] = dups[j]; j -= 1; }
+        dups[j + 1] = x;
+    }
+    for d: dups {
+        if d.prob < best_prob break;
+        if mbp_can_tail_duplicate_unplaced_preds(m, b, d.b, chain) && mbp_is_profitable_to_tail_dup(m, b, d.b, best_prob, chain)
+            return d.b, true;
+    }
+    return best, false;
+}
+
+// MachineBlockPlacement::shouldTailDuplicate
+mbp_should_tail_duplicate :: (m: *Mbp, b: Mbb) -> bool {
+    is_simple := td_is_simple_bb(b);
+    if mbb(b).succs.count == 1 return false;
+    return td_should_tail_duplicate(*m.td, is_simple, b);
+}
+
+// greaterWithBias
+mbp_greater_with_bias :: (a: u64, b: u64, entry_freq: u64) -> bool {
+    threshold := bp_make(MBP_TAIL_DUP_PLACEMENT_PENALTY, 100);
+    gain := bf_sub(a, b);
+    return bp_scale_nd(gain, cast(u32) BP_D, threshold) >= entry_freq;   // Gain / ThresholdProb (scaleByInverse)
+}
+
+// isProfitableToTailDup
+mbp_is_profitable_to_tail_dup :: (m: *Mbp, b: Mbb, succ: Mbb, qprob: u32, chain: s32) -> bool {
+    pdom: Mbb = MI_NONE;
+    succ_succs: [..] Mbb; succ_succs.allocator = temp;
+    adjusted_succ_sum := mbp_collect_viable_successors(m, succ, chain, *succ_succs);
+    pprob := mbpi_get_edge_prob(b, succ);
+    bb_freq := mbfi_get_block_freq(b);
+    succ_freq := mbfi_get_block_freq(succ);
+    p := bf_mul(bb_freq, pprob);
+    qout := bf_mul(bb_freq, qprob);
+    entry_freq := mbfi_entry_freq();
+    if succ_succs.count == 0 return mbp_greater_with_bias(p, qout, entry_freq);
+    best_succ_succ: u32 = 0;
+    for ss: succ_succs {
+        prob := mbpi_get_edge_prob(succ, ss);
+        if prob > best_succ_succ best_succ_succ = prob;
+        if pdom == MI_NONE && mpdt_dominates(ss, succ) { pdom = ss; break; }
+    }
+    succ_best_pred: u64 = 0;
+    for sp: mbb(succ).preds {
+        if sp == succ || sp == b || mbp_chain_id(m, sp) == chain || !mbp_in_filter(m, sp) continue;
+        f := bf_mul(mbfi_get_block_freq(sp), mbpi_get_edge_prob(sp, succ));
+        if f > succ_best_pred succ_best_pred = f;
+    }
+    qin := succ_best_pred;
+    if pdom == MI_NONE || !mbb_is_successor(succ, pdom) {
+        uprob := best_succ_succ;
+        vprob := bp_sub(adjusted_succ_sum, uprob);
+        f := bf_sub(succ_freq, qin);
+        v := bf_mul(succ_freq, vprob);
+        qin_u := bf_mul(min(qin, f), uprob);
+        base_cost := bf_add(p, v);
+        dup_cost := bf_add(bf_add(qout, qin_u), bf_mul(max(qin, f), vprob));
+        return mbp_greater_with_bias(base_cost, dup_cost, entry_freq);
+    }
+    uprob := mbpi_get_edge_prob(succ, pdom);
+    vprob := bp_sub(adjusted_succ_sum, uprob);
+    u := bf_mul(succ_freq, uprob);
+    v := bf_mul(succ_freq, vprob);
+    f := bf_sub(succ_freq, qin);
+    if uprob > adjusted_succ_sum / 2 && !mbp_has_better_layout_predecessor(m, succ, pdom, mbp_chain_id(m, pdom), uprob, chain)
+        return mbp_greater_with_bias(bf_add(p, v), bf_add(bf_add(qout, bf_mul(max(qin, f), vprob)), bf_mul(min(qin, f), uprob)), entry_freq);
+    return mbp_greater_with_bias(bf_add(p, u), bf_add(bf_add(qout, bf_mul(min(qin, f), adjusted_succ_sum)), bf_mul(max(qin, f), uprob)), entry_freq);
+}
+
+// canTailDuplicateUnplacedPreds
+mbp_can_tail_duplicate_unplaced_preds :: (m: *Mbp, b: Mbb, succ: Mbb, chain: s32) -> bool {
+    if !mbp_should_tail_duplicate(m, succ) return false;
+    duplicate := true;
+    num_dup: u32 = 0;
+    successors := mbb(b).succs;
+    num_unique_succs := 0;   // SmallPtrSet size
+    for x, xi: successors { dup := false; for k: 0..xi-1 if successors[k] == x dup = true; if !dup num_unique_succs += 1; }
+    for pred: mbb(succ).preds {
+        if pred == b || !mbp_in_filter(m, pred) || (mbp_chain_id(m, pred) == chain && mbb(succ).succs.count != 0) continue;
+        if !td_can_tail_duplicate(succ, pred) {
+            if num_unique_succs > 1 && mbp_has_same_successors(pred, successors) continue;
+            duplicate = false;
+            continue;
+        }
+        num_dup += 1;
+    }
+    if num_dup == 0 return false;
+    has_profile, _ := fn_entry_count(mfn.ir_func);
+    if has_profile return true;
+    if mbb(succ).succs.count == 0 return true;
+    num_dup += 1;
+    if num_dup > cast(u32) mbb(succ).succs.count || !duplicate return false;
+    return true;
+}
+
+// precomputeTriangleChains
+mbp_precompute_triangle_chains :: (m: *Mbp) {
+    if MBP_TRIANGLE_CHAIN_COUNT == 0 return;
+    key_of := NewArray(mfn.blocks.count, s32,, allocator = temp);   // TriangleChainMap: chain keyed by its last block
+    for * key_of it.* = -1;
+    chains: [..] [..] Mbb; chains.allocator = temp;
+    b := mfn.first_block;
+    while b != MI_NONE {
+        cur := b;
+        b = mbb(b).next;
+        if mbb(cur).succs.count != 2 continue;
+        pdom: Mbb = MI_NONE;
+        for s: mbb(cur).succs { if !mpdt_dominates(s, cur) continue; pdom = s; break; }
+        if pdom == MI_NONE continue;
+        if mbpi_get_edge_prob(cur, pdom) < bp_make(50, 100) continue;
+        if !mbp_should_tail_duplicate(m, pdom) continue;
+        can := true;
+        for pred: mbb(pdom).preds {
+            if pred == cur continue;
+            if !td_can_tail_duplicate(pdom, pred) { can = false; break; }
+        }
+        if !can continue;
+        found := key_of[cur];
+        if found >= 0 {
+            key_of[cur] = -1;
+            array_add(*chains[found], pdom);
+            key_of[pdom] = found;
+        } else {
+            e: [..] Mbb; e.allocator = temp;
+            array_add(*e, cur); array_add(*e, pdom);
+            array_add(*chains, e);
+            key_of[pdom] = cast(s32) (chains.count - 1);
+        }
+    }
+    for k: key_of {
+        if k < 0 continue;
+        edges := chains[k];
+        if edges.count - 1 < MBP_TRIANGLE_CHAIN_COUNT continue;
+        dst := edges[edges.count - 1];
+        i := edges.count - 2;
+        while i >= 0 {
+            src := edges[i];
+            m.computed[src] = dst; m.computed_dup[src] = true;
+            dst = src;
+            i -= 1;
+        }
+    }
+}
+
+// the RemovalCallback of maybeTailDuplicateBlock
+Mbp_Removal :: struct { m: *Mbp; removed: bool; }
+mbp_on_remove :: (rem: Mbb, data: *void) {
+    r := cast(*Mbp_Removal) data;
+    m := r.m;
+    r.removed = true;
+    c := m.chain_of[rem];
+    if c >= 0 {
+        bl := *m.chains[c].blocks;
+        for bl.* if it == rem { array_ordered_remove_by_index(bl, it_index); break; }
+        m.chain_of[rem] = -1;
+    }
+    if m.prev_unplaced == rem m.prev_unplaced = mbb(rem).next;
+    wl := ifx mbb(rem).is_eh_pad then *m.eh_pad_work_list else *m.block_work_list;
+    k := 0;
+    for wl.* if it != rem { wl.*[k] = it; k += 1; }
+    wl.count = k;
+    if m.filter {
+        for f, idx: m.filter.* if f == rem {
+            array_ordered_remove_by_index(m.filter, idx);
+            m.in_filter[rem] = false;
+            if idx < m.prev_unplaced_in_filter m.prev_unplaced_in_filter -= 1;
+            break;
+        }
+    }
+    li_remove_block(mloops, rem);   // MLI->removeBlock
+    if rem == m.preferred_loop_exit m.preferred_loop_exit = MI_NONE;
+}
+
+// maybeTailDuplicateBlock: returns (Removed, DuplicatedToLPred)
+mbp_maybe_tail_duplicate_block :: (m: *Mbp, b: Mbb, lpred: Mbb, chain: s32) -> bool, bool {
+    if !mbp_should_tail_duplicate(m, b) return false, false;
+    rr: Mbp_Removal; rr.m = m;
+    dup_preds: [..] Mbb; dup_preds.allocator = temp;
+    is_simple := td_is_simple_bb(b);
+    td_tail_duplicate_and_update(*m.td, is_simple, b, lpred, *dup_preds, mbp_on_remove, *rr);
+    dup_to_lpred := false;
+    for pred: dup_preds {
+        pc := mbp_chain_id(m, pred);
+        if pred == lpred dup_to_lpred = true;
+        if pred == lpred || !mbp_in_filter(m, pred) || pc == chain continue;
+        for ns: mbb(pred).succs {
+            if !mbp_in_filter(m, ns) continue;
+            nc := mbp_chain_id(m, ns);
+            if nc != chain && nc != pc m.chains[nc].unscheduled_preds += 1;
+        }
+    }
+    return rr.removed, dup_to_lpred;
+}
+
+// repeatedlyTailDuplicateBlock: updates *lpred; returns true if BB was removed
+mbp_repeatedly_tail_duplicate_block :: (m: *Mbp, b: Mbb, lpred: *Mbb, loop_header: Mbb, chain: s32) -> bool {
+    removed, dup_to_lpred := mbp_maybe_tail_duplicate_block(m, b, lpred.*, chain);
+    if !removed return false;
+    dup_to_orig := dup_to_lpred;
+    while dup_to_lpred && removed {
+        bl := m.chains[chain].blocks;
+        if bl.count <= 1 break;
+        dup_bb := bl[bl.count - 1];
+        dup_pred := bl[bl.count - 2];
+        removed, dup_to_lpred = mbp_maybe_tail_duplicate_block(m, dup_bb, dup_pred, chain);
+    }
+    lpred.* = mbp_chain_tail(m, chain);
+    if dup_to_orig mbp_mark_block_successors(m, chain, lpred.*, loop_header);
+    return true;
 }
 
 // selectBestCandidateBlock
@@ -282,31 +515,36 @@ mbp_fill_work_lists :: (m: *Mbp, b: Mbb, updated: *[] bool) {
 
 // buildChain
 mbp_build_chain :: (m: *Mbp, head: Mbb, chain: s32) {
-    prev_unplaced := mfn.first_block;      // PrevUnplacedBlockIt
-    prev_unplaced_in_filter := 0;           // PrevUnplacedBlockInFilterIt
+    m.prev_unplaced = mfn.first_block;      // PrevUnplacedBlockIt
+    m.prev_unplaced_in_filter = 0;           // PrevUnplacedBlockInFilterIt
     loop_header := head;
     mbp_mark_chain_successors(m, chain, loop_header);
     b := mbp_chain_tail(m, chain);
     while true {
-        best := mbp_select_best_successor(m, b, chain);
+        best, should_dup := mbp_select_best_successor(m, b, chain);
+        if m.allow_tail_dup should_dup |= (best != MI_NONE && mbp_can_tail_duplicate_unplaced_preds(m, b, best, chain));
         if best == MI_NONE best = mbp_select_best_candidate_block(m, chain, *m.block_work_list);
         if best == MI_NONE best = mbp_select_best_candidate_block(m, chain, *m.eh_pad_work_list);
         if best == MI_NONE {
             if m.filter {
-                while prev_unplaced_in_filter < m.filter.count {
-                    c := mbp_chain_id(m, m.filter.*[prev_unplaced_in_filter]);
+                while m.prev_unplaced_in_filter < m.filter.count {
+                    c := mbp_chain_id(m, m.filter.*[m.prev_unplaced_in_filter]);
                     if c != chain { best = mbp_chain_head(m, c); break; }
-                    prev_unplaced_in_filter += 1;
+                    m.prev_unplaced_in_filter += 1;
                 }
             } else {
-                it := prev_unplaced;
+                it := m.prev_unplaced;
                 while it != MI_NONE {
                     c := mbp_chain_id(m, it);
-                    if c != chain { prev_unplaced = it; best = mbp_chain_head(m, c); break; }
+                    if c != chain { m.prev_unplaced = it; best = mbp_chain_head(m, c); break; }
                     it = mbb(it).next;
                 }
             }
             if best == MI_NONE break;
+        }
+        if m.allow_tail_dup && best != MI_NONE && should_dup {
+            mbp_repeatedly_tail_duplicate_block(m, best, *b, loop_header, chain);
+            if !mbb_is_successor(b, best) continue;
         }
         sc := mbp_chain_id(m, best);
         m.chains[sc].unscheduled_preds = 0;
@@ -681,7 +919,17 @@ pr_block_placement_run :: () {
     for * m.chain_of it.* = -1;
     m.computed = NewArray(mfn.blocks.count, Mbb,, allocator = temp);
     for * m.computed it.* = MI_NONE;
+    m.computed_dup = NewArray(mfn.blocks.count, bool,, allocator = temp);
     m.in_filter = NewArray(mfn.blocks.count, bool,, allocator = temp);
+    // initTailDupThreshold (no profile data: DupThreshold 0; TII->getTailDuplicateSize)
+    m.tail_dup_size = ifx llc_opts.opt_level >= 3 then cast(u32) 4 else 2;
+    m.allow_tail_dup = !pr_opts.no_tail_dup_placement;
+    if m.allow_tail_dup {
+        if fn_has_fn_attr(mfn.ir_func, .OptimizeForSize) || fn_has_fn_attr(mfn.ir_func, .MinSize) m.tail_dup_size = 1;
+        td_init(*m.td, pre_reg_alloc = false, layout_mode = true, tail_dup_size = m.tail_dup_size);
+        mpdt_compute();
+        mbp_precompute_triangle_chains(m);
+    }
     mbp_build_cfg_chains(m);
     // tail merging after placement (BranchFolder AfterPlacement) is not ported: OptimizeFunction would change
     // nothing but dead jump tables

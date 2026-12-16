@@ -215,7 +215,7 @@ td_remove_dead_block :: (b: Mbb) {
 // tailDuplicateAndUpdate: returns whether it changed anything; *removed is set when `b` was deleted (the caller's
 // RemovalCallback runs before the block goes away: `on_remove`)
 td_tail_duplicate_and_update :: (td: *Td, is_simple: bool, b: Mbb, forced_layout_pred: Mbb, dup_preds: *[..] Mbb = null,
-                                 on_remove: (Mbb, *void) = null, cb_data: *void = null, candidates: [] Mbb = .[]) -> bool {
+                                 on_remove: (rem: Mbb, data: *void) -> () = null, cb_data: *void = null, candidates: [] Mbb = .[]) -> bool {
     tdbbs: [..] Mbb; tdbbs.allocator = temp;
     if !td_tail_duplicate(td, is_simple, b, forced_layout_pred, *tdbbs, candidates) return false;
     is_dead := mbb(b).preds.count == 0 && !mbb_has_address_taken(b);
