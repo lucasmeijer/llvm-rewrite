@@ -9,3 +9,8 @@
 #load "ra_fp_stackifier.jai";
 #load "ra_cfi_inserter.jai";
 #load "ra_mi_queries.jai";
+// L5 register allocation infrastructure (jai_l5_liveness)
+#load "ra_slot_indexes.jai";
+#load "ra_live_range.jai";
+#load "ra_live_intervals.jai";
+#load "ra_l5_driver.jai";

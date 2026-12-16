@@ -1,0 +1,58 @@
+// Test driver for the L5 register-allocation passes (not an LLVM tool): with -jai-ra-mir=<MIR file>,
+// `-jai-run-pass=p1,p2,...` (mi_llc.jai / ra_mir_parse.jai) runs the named passes on each parsed function, like `llc -run-pass=p1,p2,...` does on
+// MIR input, then prints the MIR. The pseudo pass `print<live-intervals>` prints LiveIntervals in the format of
+// `llc -passes='print<live-intervals>'` (the INTERVALS part) instead.
+//
+//   llc -O2 in.ll -jai-ra-mir=<llc -O2 -stop-after=X output> -jai-run-pass=livevars,phi-node-elimination -o -
+
+// one -jai-run-pass name that is not an Mi_Pass; returns true when the function's output was written already
+ra_l5_run_pass :: (p: string, sb: *String_Builder) -> bool {
+    if p == {
+        case "print<live-intervals>";
+            lis_analyze();
+            print_to_builder(sb, "Live intervals for machine function: %:\n", mfn.name);
+            append(sb, lis_print_llvm());
+            return true;
+        case "slot-indexes"; sl_analyze();
+        case "liveintervals"; lis_analyze();
+        case "livevars"; lv_analyze();
+        case; ra_fatal(tprint("-jai-run-pass: unknown pass %", p));
+    }
+    return false;
+}
+
+// printRegUnit: the unit's root register names, '~'-joined
+lis_print_reg_unit :: (unit: u32) -> string {
+    roots := lis_reg_unit_roots(unit);
+    s := "";
+    for roots s = ifx it_index == 0 then x86_reg_name(it) else tprint("%~%", s, x86_reg_name(it));
+    return s;
+}
+
+// LiveIntervals::print, the INTERVALS part
+lis_print_llvm :: () -> string {
+    sb: String_Builder; sb.allocator = temp;
+    append(*sb, "********** INTERVALS **********\n");
+    for lr, u: lis.reg_unit_ranges if lr print_to_builder(*sb, "% %\n", lis_print_reg_unit(cast(u32) u), lr_print(lr));
+    for li: lis.vreg_intervals if li {
+        print_to_builder(*sb, "%1%2 %3  weight:%4\n", "%", mreg_virt_index(li.reg), lr_print(li), lis_format_weight(li.weight));
+    }
+    append(*sb, "RegMasks:");
+    for lis.reg_mask_slots print_to_builder(*sb, " %", si_print(it));
+    append(*sb, "\n");
+    return builder_to_string(*sb);
+}
+
+// raw_ostream << float: "%e" (6 digits after the point)
+lis_format_weight :: (w: float32) -> string {
+    if w == HUGE_VALF return "inf";
+    if w == 0 return "0.000000e+00";
+    v := cast(float64) w;
+    e := 0;
+    a := ifx v < 0 then -v else v;
+    while a >= 10 { a /= 10; e += 1; }
+    while a < 1 { a *= 10; e -= 1; }
+    m := formatFloat(ifx v < 0 then -a else a, trailing_width = 6, zero_removal = .NO);
+    if begins_with(tprint("%", m), "10.") { a /= 10; e += 1; m = formatFloat(ifx v < 0 then -a else a, trailing_width = 6, zero_removal = .NO); }
+    return tprint("%1e%2%3", m, ifx e < 0 then "-" else "+", formatInt(ifx e < 0 then -e else e, minimum_digits = 2));
+}

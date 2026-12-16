@@ -39,12 +39,17 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
         ra_mir_parse_function(doc, fn_number);
         fn_number += 1;
         if mi_llc.run_pass.count {
-            // -jai-run-pass=<name>: only that machine pass (input = llc -stop-before=<name>)
-            found := false;
-            for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == mi_llc.run_pass {
-                mi_run_machine_pass(cast(Mi_Pass) p); found = true; break;
+            // -jai-run-pass=<p1,p2,...>: only those machine passes (input = llc -stop-before=<p1>); names that are
+            // not Mi_Pass entries go to the L5 test driver (ra_l5_driver.jai: print<live-intervals>, livevars, ...)
+            printed := false;
+            for name: split(mi_llc.run_pass, ",") {
+                found := false;
+                for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == name {
+                    mi_run_machine_pass(cast(Mi_Pass) p); found = true; break;
+                }
+                if !found printed |= ra_l5_run_pass(name, *sb);
             }
-            if !found ra_fatal(tprint("-jai-run-pass=%: unknown machine pass", mi_llc.run_pass));
+            if printed continue;
         } else ra_run_o0_machine_passes(stop_after);
         if emit_asm asm_emit_function();
         else mi_print_function(*sb);
