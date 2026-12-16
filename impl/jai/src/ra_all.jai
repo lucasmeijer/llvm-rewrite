@@ -8,3 +8,4 @@
 #load "ra_mir_parse.jai";
 #load "ra_fp_stackifier.jai";
 #load "ra_cfi_inserter.jai";
+#load "ra_mi_queries.jai";

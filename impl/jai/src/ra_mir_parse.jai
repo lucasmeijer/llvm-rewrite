@@ -26,7 +26,7 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
     if !ok ra_fatal(tprint("could not read '%'", ra_llc.mir_file));
     docs := split(text, "\n---\n");
     // without -stop-after: the whole -O0 machine pipeline, then the AsmPrinter (an end-to-end check)
-    emit_asm := stop_after.count == 0;
+    emit_asm := stop_after.count == 0 && mi_llc.run_pass.count == 0;
     sb: String_Builder;
     if emit_asm asm_begin_module();
     else mi_print_module_header(*sb);
@@ -38,7 +38,14 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
         if e >= 0 doc = slice(doc, 0, e + 1);
         ra_mir_parse_function(doc, fn_number);
         fn_number += 1;
-        ra_run_o0_machine_passes(stop_after);
+        if mi_llc.run_pass.count {
+            // -jai-run-pass=<name>: only that machine pass (input = llc -stop-before=<name>)
+            found := false;
+            for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == mi_llc.run_pass {
+                mi_run_machine_pass(cast(Mi_Pass) p); found = true; break;
+            }
+            if !found ra_fatal(tprint("-jai-run-pass=%: unknown machine pass", mi_llc.run_pass));
+        } else ra_run_o0_machine_passes(stop_after);
         if emit_asm asm_emit_function();
         else mi_print_function(*sb);
     }

@@ -924,6 +924,16 @@ VASTART_SAVE_XMM_REGS with a SparseSet-ordered LivePhysRegs). Entry point: `ra_r
   -stop-after=<pass>` (`ra_mir_parse.jai`, a MIParser subset) runs our passes on LLVM's own isel output, so this
   layer is diffed against `llc -stop-after=<pass>` independently of our instruction selection.
 
+### SSA machine passes (ms_*.jai, ra_mi_queries.jai)
+
+The passes llc -O1+ runs between finalize-isel and register allocation (TargetPassConfig::addMachineSSAOptimization,
+X86PassConfig::addPreRegAlloc), over the same mi_core tables. They are `Mi_Pass` entries in llc's real order
+(mi_llc.jai); `mi_pass_enabled` skips them at -O0 and with `-jai-machine-ssa=0` (fall back to the old pipeline),
+`-jai-ms-disable=<pass,...>` skips single passes. `ra_mi_queries.jai` holds the MachineInstr queries every machine
+pass needs (mayLoad/mayStore incl. inline asm, isSafeToMove, isDead, isIdenticalTo, isDereferenceableInvariantLoad,
+LiveRegUnits). Test driver: `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-before=P> -jai-run-pass=P` runs only pass P on
+LLVM's own MIR; diff with `llc -O2 -stop-after=P`.
+
 ### SelectionDAG (sd_*.jai, loaded by sd.jai)
 
 - `Sel_Dag` (sd_core.jai) holds one block's DAG as struct-of-arrays: node rows `n_*` (opcode u32 = `ISD.*` /

@@ -8,6 +8,21 @@
 Mi_Pass :: enum u8 {
     X86_ISEL;               // "x86-isel"            X86 DAG->DAG Instruction Selection (+ FunctionLoweringInfo)
     FINALIZE_ISEL;          // "finalize-isel"
+    // SSA machine passes of llc -O1+ (TargetPassConfig::addMachineSSAOptimization + X86PassConfig::addPreRegAlloc;
+    // ms_*.jai). Skipped at -O0 and with -jai-machine-ssa=0 (mi_pass_enabled).
+    EARLY_TAILDUP;          // "early-tailduplication"
+    OPT_PHIS;               // "opt-phis"
+    STACK_COLORING;         // "stack-coloring"
+    DEAD_MI_ELIM;           // "dead-mi-elimination"
+    X86_CMOV_CONVERSION;    // "x86-cmov-conversion"
+    EARLY_MACHINE_LICM;     // "early-machinelicm"
+    MACHINE_CSE;            // "machine-cse"
+    MACHINE_SINK;           // "machine-sink"
+    PEEPHOLE_OPT;           // "peephole-opt"
+    DEAD_MI_ELIM_2;         // "dead-mi-elimination,1"
+    X86_FIXUP_SETCC;        // "x86-fixup-setcc"
+    X86_OPTIMIZE_LEAS;      // "x86-optimize-leas"
+    X86_FLAGS_COPY_LOWERING;// "x86-flags-copy-lowering"
     PHI_ELIM;               // "phi-node-elimination"
     TWO_ADDRESS;            // "twoaddressinstruction"
     REG_ALLOC_FAST;         // "regallocfast"
@@ -21,6 +36,19 @@ mi_pass_name :: (p: Mi_Pass) -> string {
     if p == {
         case .X86_ISEL; return "x86-isel";
         case .FINALIZE_ISEL; return "finalize-isel";
+        case .EARLY_TAILDUP; return "early-tailduplication";
+        case .OPT_PHIS; return "opt-phis";
+        case .STACK_COLORING; return "stack-coloring";
+        case .DEAD_MI_ELIM; return "dead-mi-elimination";
+        case .X86_CMOV_CONVERSION; return "x86-cmov-conversion";
+        case .EARLY_MACHINE_LICM; return "early-machinelicm";
+        case .MACHINE_CSE; return "machine-cse";
+        case .MACHINE_SINK; return "machine-sink";
+        case .PEEPHOLE_OPT; return "peephole-opt";
+        case .DEAD_MI_ELIM_2; return "dead-mi-elimination,1";
+        case .X86_FIXUP_SETCC; return "x86-fixup-setcc";
+        case .X86_OPTIMIZE_LEAS; return "x86-optimize-leas";
+        case .X86_FLAGS_COPY_LOWERING; return "x86-flags-copy-lowering";
         case .PHI_ELIM; return "phi-node-elimination";
         case .TWO_ADDRESS; return "twoaddressinstruction";
         case .REG_ALLOC_FAST; return "regallocfast";
@@ -40,6 +68,9 @@ mi_llc: struct {
     mir_selftest: bool;         // -jai-mir-selftest: build a placeholder MachineFunction per function, print MIR
     mir_text: String_Builder;
     isel_o0: bool;              // -jai-isel-o0: SelectionDAG isel at OptLevel None even for -O1+ (the old behaviour)
+    machine_ssa := -1;          // -jai-machine-ssa=<bool>: the SSA machine passes (default: on at -O1+)
+    run_pass: string;           // -jai-run-pass=<pass>: with -jai-ra-mir, run only this machine pass and print MIR
+    ms_disabled: string;        // -jai-ms-disable=<pass,pass,...>: skip single SSA machine passes (debugging)
     asm_selftest: bool;         // -jai-asm-selftest: every function becomes `return 42` (exercises the AsmPrinter)   // MIR output being built (-stop-after)
 };
 
@@ -63,6 +94,9 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-mir-selftest" { mi_llc.mir_selftest = true; return true; }
     if b == "-jai-asm-selftest" { mi_llc.asm_selftest = true; return true; }
     if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
+    if begins_with(b, "-jai-machine-ssa=") { mi_llc.machine_ssa = parse_bool(value_of(b), "jai-machine-ssa"); return true; }
+    if begins_with(b, "-jai-run-pass=") { mi_llc.run_pass = value_of(b); return true; }
+    if begins_with(b, "-jai-ms-disable=") { mi_llc.ms_disabled = value_of(b); return true; }
     if begins_with(b, "-filetype=") {
         if value_of(b) != "asm" fatal("-filetype=% is not supported (only asm)", value_of(b));
         return true;
@@ -102,10 +136,24 @@ mi_llc_codegen :: (output: string) {
 mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
     for p: enum_values_as_s64(Mi_Pass) {
         pass := cast(Mi_Pass) p;
+        if !mi_pass_enabled(pass) { if pass == stop_after return true; continue; }
         mi_run_machine_pass(pass);
         if pass == stop_after return true;
     }
     return false;
+}
+
+// Whether llc runs pass `p` at this optimization level (TargetPassConfig's getOptLevel() checks), and the
+// fall-back flags that switch a group of ported passes off.
+mi_pass_enabled :: (p: Mi_Pass) -> bool {
+    if p >= .EARLY_TAILDUP && p <= .X86_FLAGS_COPY_LOWERING {
+        if llc_opts.opt_level == 0 || mi_llc.machine_ssa == 0 || mi_llc.asm_selftest return false;
+        if mi_llc.ms_disabled.count {
+            for split(mi_llc.ms_disabled, ",",, temp) if it == mi_pass_name(p) return false;
+        }
+        return true;
+    }
+    return true;
 }
 
 mi_run_machine_pass :: (p: Mi_Pass) {
@@ -140,6 +188,20 @@ mi_run_machine_pass :: (p: Mi_Pass) {
             isel_select_all_basic_blocks(mfn.ir_func, *ctx, isel_opt);
         // the -O0 machine passes (ra_*.jai)
         case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; ra_finalize_isel_run();
+        // SSA machine passes (ms_*.jai)
+        case .EARLY_TAILDUP;
+        case .OPT_PHIS; ms_opt_phis_run();
+        case .STACK_COLORING;
+        case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
+        case .X86_CMOV_CONVERSION;
+        case .EARLY_MACHINE_LICM;
+        case .MACHINE_CSE;
+        case .MACHINE_SINK;
+        case .PEEPHOLE_OPT;
+        case .DEAD_MI_ELIM_2; ms_dead_mi_elim_run();
+        case .X86_FIXUP_SETCC;
+        case .X86_OPTIMIZE_LEAS;
+        case .X86_FLAGS_COPY_LOWERING;
         case .PHI_ELIM; ra_phi_elimination_run();
         case .TWO_ADDRESS; ra_two_address_run();
         case .REG_ALLOC_FAST; ra_regalloc_fast_run(); ra_fp_stackifier_run();   // + X86 FP Stackifier
