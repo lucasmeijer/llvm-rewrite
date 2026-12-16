@@ -741,8 +741,8 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
         case ISD.INSERT_VECTOR_ELT; return xl_lower_insert_vector_elt(dag, st, op), true;
         case ISD.SCALAR_TO_VECTOR; return xl_lower_scalar_to_vector(dag, st, op), true;
         case ISD.VSELECT; return SD_NULL, true;   // LowerVSELECT: no blends before SSE4.1 -> expand
-        case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;
-            // LowerMINMAX: the known-bits narrowing is skipped (no computeKnownBits/ComputeNumSignBits): expand
+        case ISD.ABS;
+            // LowerABS: no SSE2 vector form (BLENDV needs SSE4.1) -> expandABS
             if mvt_is_vector(sd_node_vt(dag, op.node, 0)) return SD_NULL, true;
     }
     vt := sd_node_vt(dag, op.node, 0);
@@ -817,6 +817,16 @@ xl_expand_vector_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
         case ISD.INSERT_VECTOR_ELT; return xl_expand_insert_vector_elt(dag, n);
         case ISD.CONCAT_VECTORS; return xl_expand_build_through_stack(dag, n);
         case ISD.VSELECT; return xl_expand_vselect(dag, n);
+        case ISD.ABS;
+            // TargetLowering::expandABS (vectors)
+            vt := sd_node_vt(dag, n, 0);
+            if !mvt_is_vector(vt) return SD_NULL;
+            x := sd_get_node(dag, ISD.FREEZE, vt, sd_op(dag, n, 0));
+            zero := sd_get_constant(dag, 0, vt);
+            if xl_is_operation_legal(st, ISD.SMAX, vt) return sd_get_node(dag, ISD.SMAX, vt, x, sd_get_node(dag, ISD.SUB, vt, zero, x));
+            if xl_is_operation_legal(st, ISD.UMIN, vt) return sd_get_node(dag, ISD.UMIN, vt, x, sd_get_node(dag, ISD.SUB, vt, zero, x));
+            sh := sd_get_node(dag, ISD.SRA, vt, x, sd_get_constant(dag, mvt_size_in_bits(mvt_vector_element_type(vt)) - 1, vt));
+            return sd_get_node(dag, ISD.SUB, vt, sd_get_node(dag, ISD.XOR, vt, x, sh), sh);
         case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through; case ISD.UMAX;
             vt := sd_node_vt(dag, n, 0);
             if !mvt_is_vector(vt) return SD_NULL;

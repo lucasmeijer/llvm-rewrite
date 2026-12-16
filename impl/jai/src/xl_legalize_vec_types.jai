@@ -71,6 +71,7 @@ xl_gen_widen_vector_load :: (tl: *Xl_Type_Legalizer, n: u32, wvt: MVT) -> SDValu
     if sd_indexed_mode(dag, n) != 0 xl_fatal("unsupported: indexed vector load");
     vt := sd_node_vt(dag, n, 0);
     bits := mvt_size_in_bits(vt);
+    if bits > 64 && mvt_size_in_bits(wvt) >= 128 { v, ch := xl_gen_widen_vector_load_chunks(tl, n, wvt); return v, ch; }
     if bits != 64 && bits != 32 && bits != 16 xl_fatal(tprint("unsupported: widening a % load", mvt_name(vt)));
     svt := mvt_get_integer_vt(bits);
     l := sd_get_load(dag, svt, sd_op(dag, n, 0), sd_op(dag, n, 1), dag.n_mmo[n]);
@@ -238,6 +239,38 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         assert(op_no == 1);
         if sd_is_trunc_store(dag, n) xl_fatal("unsupported: widening a truncating vector store");
         bits := mvt_size_in_bits(vt);
+        if bits > 64 && mvt_size_in_bits(sd_vt(dag, w)) >= 128 {
+            // GenWidenVectorStores for odd sizes: 128-bit chunk stores, element stores for the tail
+            evt := mvt_vector_element_type(vt);
+            ebytes := cast(u64) mvt_store_size(evt);
+            ne := cast(u64) mvt_vector_num_elements(vt);
+            ptr := ops[2];
+            base_m := dag.mmos[dag.n_mmo[n]];
+            stores: [..] SDValue; stores.allocator = temp;
+            i: u64 = 0;
+            wvt := sd_vt(dag, w);
+            cvt := mvt_get_vector_vt(evt, 128 / mvt_size_in_bits(evt));
+            ce := cast(u64) mvt_vector_num_elements(cvt);
+            while i < ne {
+                off := i * ebytes;
+                p := ifx off == 0 then ptr else sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, off, sd_vt(dag, ptr)));
+                m := base_m; m.offset += cast(s64) off;
+                a := base_m.align; while a > 1 && (off % a) != 0 a /= 2;
+                m.align = a;
+                if i + ce <= ne {
+                    m.size = 16;
+                    piece := ifx wvt == cvt then w else sd_get_extract_subvector(dag, cvt, w, i);
+                    array_add(*stores, sd_get_store(dag, ops[0], piece, p, sd_new_mmo(dag, m)));
+                    i += ce;
+                } else {
+                    m.size = ebytes;
+                    array_add(*stores, sd_get_store(dag, ops[0], sd_get_extract_vector_elt(dag, evt, w, i), p, sd_new_mmo(dag, m)));
+                    i += 1;
+                }
+            }
+            xl_replace_value(tl, .{n, 0}, sd_get_token_factor(dag, stores));
+            return;
+        }
         if bits != 64 && bits != 32 && bits != 16 xl_fatal(tprint("unsupported: widening a % store", mvt_name(vt)));
         svt := mvt_get_integer_vt(bits);
         ivt := mvt_get_vector_vt(svt, 128 / bits);
@@ -464,9 +497,24 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         res = sd_get_token_factor(dag, .[s1, s2]);
     } else if opc == ISD.EXTRACT_VECTOR_ELT {
         idx := ops[1];
-        if !sd_is_constant(dag, idx) xl_fatal("unsupported: EXTRACT_VECTOR_ELT with a variable index from a split vector");
-        c := dag.n_aux[idx.node];
         rvt := sd_node_vt(dag, n, 0);
+        if !sd_is_constant(dag, idx) {
+            // SplitVecOp_EXTRACT_VECTOR_ELT, variable index: store the vector to a stack slot, load the element
+            fi := xl_mfi_create_stack_object(cast(s64) mvt_store_size(vt), cast(u8) xl_log2(cast(s64) xl_abi_align(hvt)));
+            ptr := sd_get_frame_index(dag, fi, .i64);
+            hbytes := cast(u64) mvt_store_size(hvt);
+            s1 := sd_get_store(dag, dag.entry, lo, ptr, xl_mmo_fixed_stack(dag, fi, 0, hvt, true));
+            p2 := sd_get_node(dag, ISD.ADD, .i64, ptr, sd_get_constant(dag, hbytes, .i64));
+            s2 := sd_get_store(dag, dag.entry, hi, p2, xl_mmo_fixed_stack(dag, fi, cast(s64) hbytes, hvt, true));
+            ch := sd_get_token_factor(dag, .[s1, s2]);
+            ep := xl_vector_element_pointer(dag, ptr, vt, idx);
+            mmo := xl_mmo_fi_unknown_offset(dag, fi, evt, SD_MMO_LOAD);
+            if rvt == evt res = sd_get_load(dag, evt, ch, ep, mmo);
+            else res = sd_get_ext_load(dag, ISD.EXTLOAD, rvt, ch, ep, evt, mmo);
+            xl_replace_value(tl, .{n, 0}, res);
+            return;
+        }
+        c := dag.n_aux[idx.node];
         if c < hn res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, rvt, lo, idx);
         else res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, rvt, hi, sd_get_vector_idx_constant(dag, c - hn));
     } else if opc == ISD.EXTRACT_SUBVECTOR {
@@ -613,4 +661,53 @@ xl_scalarize_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         xl_fatal(tprint("unsupported: scalarizing operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }
     xl_replace_value(tl, .{n, 0}, res);
+}
+
+// GenWidenVectorLoads for wider odd sizes (v3i32 / v5i32 / v7f32 ...): 128-bit vector loads for the whole chunks,
+// element loads for the tail (LLVM picks the widest legal scalar for the tail; the loaded bytes are the same),
+// assembled into the widened type (CONCAT_VECTORS of 128-bit pieces)
+xl_gen_widen_vector_load_chunks :: (tl: *Xl_Type_Legalizer, n: u32, wvt: MVT) -> SDValue, SDValue {
+    dag := tl.dag;
+    vt := sd_node_vt(dag, n, 0);
+    evt := mvt_vector_element_type(vt);
+    ebytes := cast(u64) mvt_store_size(evt);
+    ne := cast(u64) mvt_vector_num_elements(vt);
+    cvt := mvt_get_vector_vt(evt, 128 / mvt_size_in_bits(evt));
+    ce := cast(u64) mvt_vector_num_elements(cvt);
+    chain := sd_op(dag, n, 0); ptr := sd_op(dag, n, 1);
+    base_m := dag.mmos[dag.n_mmo[n]];
+    chains: [..] SDValue; chains.allocator = temp;
+    pieces: [..] SDValue; pieces.allocator = temp;
+    at :: (dag: *Sel_Dag, ptr: SDValue, off: u64) -> SDValue {
+        if off == 0 return ptr;
+        return sd_get_node(dag, ISD.ADD, sd_vt(dag, ptr), ptr, sd_get_constant(dag, off, sd_vt(dag, ptr)));
+    }
+    mmo_at :: (dag: *Sel_Dag, base: Sd_Mem_Operand, off: u64, size: u64) -> u32 {
+        m := base; m.offset += cast(s64) off; m.size = size;
+        a := base.align; while a > 1 && (off % a) != 0 a /= 2;
+        m.align = a;
+        return sd_new_mmo(dag, m);
+    }
+    i: u64 = 0;
+    while i + ce <= ne {
+        l := sd_get_load(dag, cvt, chain, at(dag, ptr, i * ebytes), mmo_at(dag, base_m, i * ebytes, 16));
+        array_add(*chains, SDValue.{l.node, 1});
+        array_add(*pieces, l);
+        i += ce;
+    }
+    if i < ne {
+        elts := NewArray(cast(s64) ce, SDValue,, allocator = temp);
+        for k: 0..ce - 1 {
+            if i + k < ne {
+                l := sd_get_load(dag, evt, chain, at(dag, ptr, (i + k) * ebytes), mmo_at(dag, base_m, (i + k) * ebytes, ebytes));
+                array_add(*chains, SDValue.{l.node, 1});
+                elts[k] = l;
+            } else elts[k] = sd_get_undef(dag, evt);
+        }
+        array_add(*pieces, sd_get_build_vector(dag, cvt, elts));
+    }
+    wpieces := mvt_size_in_bits(wvt) / 128;
+    while pieces.count < cast(s64) wpieces array_add(*pieces, sd_get_undef(dag, cvt));
+    v := ifx pieces.count == 1 then pieces[0] else sd_get_concat_vectors(dag, wvt, pieces);
+    return v, sd_get_token_factor(dag, chains);
 }
