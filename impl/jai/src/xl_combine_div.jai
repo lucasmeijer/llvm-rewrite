@@ -381,7 +381,7 @@ xl_visit_udiv_like :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n: u32) -> SDV
     return xl_build_udiv(c, n);
 }
 
-// TargetLowering::BuildUDIV (scalar; KnownLeadingZeros = 0: no computeKnownBits)
+// TargetLowering::BuildUDIV (scalar)
 xl_build_udiv :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag; st := c.st;
     vt := sd_node_vt(dag, n, 0);
@@ -403,7 +403,9 @@ xl_build_udiv :: (c: *Xl_Combiner, n: u32) -> SDValue {
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     ok, divisor := xl_const_val(dag, n1);
     if !ok || divisor == 0 return SD_NULL;
+    // Try to use leading zeros of the dividend to reduce the multiplier and avoid expensive fixups.
     known_leading_zeros := 0;
+    { k := sd_compute_known_bits(dag, n0); if k.bits known_leading_zeros = cast(s64) kb_count_min_leading_zeros(k); }
     // Allow i32 to be widened to i64 for uncooperative divisors if i64 MULHU or UMUL_LOHI is supported.
     has_wide_mulhu := vt == .i32 && xl_cmb_legal_or_custom(c, ISD.MULHU, .i64);
     has_wide_umul_lohi := vt == .i32 && xl_cmb_legal_or_custom(c, ISD.UMUL_LOHI, .i64);

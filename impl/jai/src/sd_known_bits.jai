@@ -126,6 +126,37 @@ kb_sext_val :: (v: u64, bits: u32) -> s64 {
     return (cast,no_check(s64) (v << sh)) >> sh;
 }
 
+// the high `bits` bits of the 2*bits-bit product a*b (a, b < 2^bits)
+kb_umul_hi :: (a: u64, b: u64, bits: u32) -> u64 {
+    // 64x64 -> 128 via 32-bit halves
+    al := a & 0xFFFF_FFFF; ah := a >> 32; bl := b & 0xFFFF_FFFF; bh := b >> 32;
+    ll := al * bl; lh := al * bh; hl := ah * bl; hh := ah * bh;
+    mid := (ll >> 32) + (lh & 0xFFFF_FFFF) + (hl & 0xFFFF_FFFF);
+    hi64 := hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+    lo64 := (ll & 0xFFFF_FFFF) | (mid << 32);
+    if bits == 64 return hi64;
+    // the product is below 2^(2*bits) <= 2^128: shift the 128-bit value right by `bits`
+    return ((lo64 >> bits) | (hi64 << (64 - bits))) & kb_mask(bits);
+}
+
+// KnownBits::mul (a sound subset: the leading zeros of the largest possible product when it can't wrap, and the
+// trailing zeros of the factors)
+kb_mul :: (a: Sd_Known, b: Sd_Known) -> Sd_Known {
+    bits := a.bits;
+    r := kb_unknown(bits);
+    if kb_is_constant(a) && kb_is_constant(b) return kb_constant(a.one * b.one, bits);
+    // trailing zeros add up
+    tz := kb_count_min_trailing_zeros(a) + kb_count_min_trailing_zeros(b);
+    if tz > bits tz = bits;
+    r.zero |= kb_mask(tz);
+    // no wrap: the maximum product bounds the leading zeros
+    if kb_umul_hi(kb_max_value(a), kb_max_value(b), bits) == 0 {
+        maxp := (kb_max_value(a) * kb_max_value(b)) & kb_mask(bits);
+        r.zero |= kb_high_bits(kb_clz(maxp, bits), bits);
+    }
+    return r;
+}
+
 // KnownBits::udiv (not exact)
 kb_udiv :: (lhs: Sd_Known, rhs: Sd_Known) -> Sd_Known {
     bits := lhs.bits;
@@ -336,6 +367,14 @@ sd_known_bits_impl :: (dag: *Sel_Dag, v: SDValue, bits: u32, depth: s64) -> Sd_K
         k0 := kb(0); k1 := kb(1);
         f := dag.n_flags[n];
         return kb_add_sub(false, (f & SDF_NSW) != 0, (f & SDF_NUW) != 0, k0, k1);
+      case ISD.MUL;
+        return kb_mul(kb(0), kb(1));
+      case ISD.MULHU;
+        // KnownBits::mulhu: the high half of the full product's bound (leading zeros only)
+        k0 := kb(0); k1 := kb(1);
+        hi := kb_umul_hi(kb_max_value(k0), kb_max_value(k1), bits);
+        known.zero = kb_high_bits(kb_clz(hi, bits), bits);
+        return known;
       case ISD.UDIV;
         if dag.n_flags[n] & SDF_EXACT return known;   // (divComputeLowBit for exact: not ported)
         return kb_udiv(kb(0), kb(1));
@@ -466,6 +505,45 @@ sd_compute_num_sign_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u32 {
         // Logical binary ops preserve the number of sign bits at the worst.
         tmp = nsb(0);
         if tmp != 1 return min(tmp, nsb(1));
+      case ISD.ADD;
+        // Add can have at most one carry bit. Thus we know that the output is, at worst, one more bit than the inputs.
+        tmp = nsb(0);
+        if tmp == 1 return 1;
+        // Special case decrementing a value (ADD X, -1)
+        c1 := sd_op(dag, n, 1);
+        if sd_is_constant(dag, c1) && (dag.n_aux[c1.node] & kb_mask(bits)) == kb_mask(bits) {
+            k := sd_compute_known_bits(dag, sd_op(dag, n, 0), depth + 1);
+            // If the input is known to be 0 or 1, the output is 0/-1, which is all sign bits set.
+            if (k.zero | 1) == kb_mask(bits) return bits;
+            // If we are subtracting one from a positive number, there is no carry out of the result.
+            if kb_is_non_negative(k) return tmp;
+        }
+        tmp2 := nsb(1);
+        if tmp2 == 1 return 1;
+        return min(tmp, tmp2) - 1;
+      case ISD.SUB;
+        tmp2 := nsb(1);
+        if tmp2 == 1 return 1;
+        // Handle NEG.
+        c0 := sd_op(dag, n, 0);
+        if sd_is_constant(dag, c0) && (dag.n_aux[c0.node] & kb_mask(bits)) == 0 {
+            k := sd_compute_known_bits(dag, sd_op(dag, n, 1), depth + 1);
+            if (k.zero | 1) == kb_mask(bits) return bits;
+            if kb_is_non_negative(k) return tmp2;
+        }
+        tmp = nsb(0);
+        if tmp == 1 return 1;
+        return min(tmp, tmp2) - 1;
+      case ISD.MUL;
+        // The output of the Mul can be at most twice the valid bits in the inputs.
+        s0 := nsb(0);
+        if s0 != 1 {
+            s1 := nsb(1);
+            if s1 != 1 {
+                out_valid := (bits - s0 + 1) + (bits - s1 + 1);
+                return ifx out_valid > bits then cast(u32) 1 else bits - out_valid + 1;
+            }
+        }
       case ISD.SELECT;
         tmp = nsb(1);
         if tmp != 1 return min(tmp, nsb(2));
