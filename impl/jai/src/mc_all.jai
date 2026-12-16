@@ -6,3 +6,4 @@
 #load "pr_machine_cp.jai";
 #load "pr_branch_folder.jai";
 #load "pr_break_false_deps.jai";
+#load "pr_block_placement.jai";
