@@ -598,3 +598,28 @@ backend may lower however it likes. llc -O2's IR passes are matched exactly in L
 Harness-only, done: `./harness/run perf --runtime --impl <lang>` (docs/testing.md, "Performance of generated programs")
 reports the runtime of every `::run` program our tools build vs LLVM's build. There is no per-implementation exit;
 the "unit per optimization" part becomes new L5 units, each judged by that report (report only, like compile-time perf).
+
+The faithful `llc -O2` machine pipeline, one unit per stage (plan: impl/jai/NOTES.md "Backend at -O2"). Each is
+judged by `./harness/run perf --runtime` (generated-code speed vs llc -O2, report only) while every `::run` check keeps
+passing; where cheap, compare MIR with `llc -O2 -stop-after=<pass>`. Exit is "none": the target is runtime geomean
+≈1.0x and no program >1.3x.
+
+### L5.dagcombine — DAGCombiner and X86 target combines at -O2
+- deps: L4.all
+- exit: none
+
+### L5.machine-ssa — SSA machine passes (early tail dup, opt-phis, stack coloring, dead-mi-elim, MachineLICM, MachineCSE, MachineSink, peephole-opt, x86 cmov conversion, flags-copy lowering)
+- deps: L4.all
+- exit: none
+
+### L5.regalloc — LiveVariables/LiveIntervals, register coalescer, machine scheduler, greedy register allocator, VirtRegRewriter, stack-slot coloring
+- deps: L5.machine-ssa
+- exit: none
+
+### L5.post-ra — Post-RA passes: machine copy propagation, shrink-wrapping, branch folding, tail duplication, block placement, post-RA scheduling, x86 fixups
+- deps: L5.regalloc
+- exit: none
+
+### L5.compile-time — jai's opt/llc compile time vs LLVM's C++ build (report: `./harness/run perf --impl jai`)
+- deps: L4.all
+- exit: none
