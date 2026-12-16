@@ -4230,9 +4230,16 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Vector FP without a native SSE2 instruction (floor/sin/pow/minnum..., uitofp v4i32, v2i64 <-> fp, fptoui v4f32)
   is unrolled per element (`xl_unroll_vector_op`); LLVM has vector sequences for some (lowerUINT_TO_FP_vXi32,
   expandFP_TO_UINT_SSE): same values.
-- Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, ldexp/frexp, f128 (soft-float libcalls: everything fails loudly today), strict FP (constrained intrinsics),
-  EmitLoweredCascadedSelect (ported but not exercised by any test yet: our SELECT lowering never feeds two CMOVs the same flags), x87 f80 is.fpclass integer expansion (i80), MIR-identical shapes for the
-  deviations above.
+- Also done: llvm.modf (libcall with a stack temporary), llvm.get/set.rounding (fnstcw/fldcw + stmxcsr/ldmxcsr; STMXCSR /
+  LDMXCSR are built as machine nodes in the lowering because our isel does not select X86 target intrinsics),
+  lrint/llrint/lround/llround, vector SELECT with a scalar condition (CMOV_VR128), soft f16 selects/compares.
+- x86_fp80 is.fpclass's integer form is written (i80 masks) but needs bitcast f80 -> i80 (PromoteIntRes_BITCAST
+  through an i80 load), which is not on main yet: until then it fails loudly in the type legalizer.
+- Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, ldexp/frexp, f128 (soft-float libcalls: everything fails loudly
+  today), strict FP (constrained intrinsics), EmitLoweredCascadedSelect is ported but not exercised by any test yet
+  (our SELECT lowering never feeds two CMOVs the same flags), MIR-identical shapes for the deviations above
+  (combineSelect's FMIN/FMAX, visitFDIV's exact reciprocal, LowerUINT_TO_FP_i64's vector form).
+
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 
 - **What `llc -O2` does today.** The IR part of llc's pipeline runs at the requested level (L1.codegen-ir:
