@@ -1,7 +1,6 @@
 // Early MachineLICM (llc -O1+ "early-machinelicm", MachineLICMImpl with PreRegAlloc = true).
 // Ported from llvm/lib/CodeGen/MachineLICM.cpp and MachineLoop::isLoopInvariant (MachineLoopInfo.cpp).
-// Not ported (the instruction stays in the loop, never wrong): ExtractHoistableLoad (unfolding a load out of an
-// instruction needs the X86 memory-fold tables), the block-hotness check (only active with profile data).
+// Not ported: the block-hotness check (only active with profile data).
 
 MS_LICM_LARGE_SWITCH :: 25;
 
@@ -409,10 +408,13 @@ ms_licm_may_cse :: (st: *Ms_Licm, i: Mi) -> bool {
 
 MS_HOIST_NOT :: 1; MS_HOIST_DONE :: 2; MS_HOIST_ERASED :: 4;
 
-ms_licm_hoist :: (st: *Ms_Licm, i: Mi, preheader: Mbb, l: Loop_Id) -> u32 {
+ms_licm_hoist :: (st: *Ms_Licm, i_in: Mi, preheader: Mbb, l: Loop_Id) -> u32 {
+    i := i_in;
+    extracted := false;
     if !ms_licm_is_loop_invariant_inst(st, i, l) || !ms_licm_is_profitable_to_hoist(st, i, l) {
-        // ExtractHoistableLoad: needs the memory-fold tables (not ported)
-        return MS_HOIST_NOT;
+        i = ms_licm_extract_hoistable_load(st, i, l);
+        if i == MI_NONE return MS_HOIST_NOT;
+        extracted = true;
     }
     if st.first_in_loop { ms_licm_init_cse_map(st, preheader); st.first_in_loop = false; }
     o := mi_opc(i);
@@ -435,7 +437,7 @@ ms_licm_hoist :: (st: *Ms_Licm, i: Mi, preheader: Mbb, l: Loop_Id) -> u32 {
         array_add(*st.cse_map, .{preheader, o, i});
     }
     st.changed = true;
-    if cse_done return MS_HOIST_DONE | MS_HOIST_ERASED;
+    if cse_done || extracted return MS_HOIST_DONE | MS_HOIST_ERASED;
     return MS_HOIST_DONE;
 }
 
@@ -597,4 +599,27 @@ ms_is_frame_load_opcode :: (o: u32) -> bool {
 ms_licm_after_split :: () {
     mdt_compute();
     mloop_compute();
+}
+
+// ExtractHoistableLoad: unfold a loop-invariant load out of MI and hoist the load
+ms_licm_extract_hoistable_load :: (st: *Ms_Licm, i: Mi, l: Loop_Id) -> Mi {
+    if mcid_has(mi_opc(i), MCID.FoldableAsLoad) return MI_NONE;
+    if !mi_is_dereferenceable_invariant_load(i) return MI_NONE;
+    new_opc, load_idx := ms_get_opcode_after_memory_unfold_load(mi_opc(i));
+    if new_opc == 0 return MI_NONE;
+    rc := mcid_op_reg_class(new_opc, cast(u32) load_idx, 1);
+    r := mri_create_vreg(cast(u32) rc);
+    ok, load, data := ms_unfold_memory_operand_load(i, r);
+    if !ok ra_fatal("unfoldMemoryOperand failed when getOpcodeAfterMemoryUnfold succeeded");
+    b := mfn.instrs[i].parent;
+    mbb_insert(b, i, load);
+    mbb_insert(b, i, data);
+    if !ms_licm_is_loop_invariant_inst(st, load, l) || !ms_licm_is_profitable_to_hoist(st, load, l) {
+        mi_erase(load);
+        mi_erase(data);
+        return MI_NONE;
+    }
+    ms_licm_update_reg_pressure(st, data);
+    mi_erase(i);
+    return load;
 }

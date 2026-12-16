@@ -286,3 +286,85 @@ ms_optimize_load_instr :: (i: Mi, fold_reg: Mreg, def_mi: *Mi) -> Mi {
     if !ops.count return MI_NONE;
     return ms_fold_memory_operand_load(i, ops, def_mi.*);
 }
+
+// ---------------------------------------------------------------- unfolding
+
+// X86InstrInfo::getOpcodeAfterMemoryUnfold(Opc, UnfoldLoad = true, UnfoldStore = false): (reg opcode, load index)
+ms_get_opcode_after_memory_unfold_load :: (opc: u32) -> u32, s64 {
+    e := x86_lookup_unfold_table(opc);
+    if !e || !(e.flags & TB_FOLDED_LOAD) return 0, -1;
+    return cast(u32) e.dst_op, cast(s64) (e.flags & TB_INDEX_MASK);
+}
+
+// X86InstrInfo::unfoldMemoryOperand(MF, MI, Reg, UnfoldLoad = true, UnfoldStore = false, NewMIs): the two new
+// (uninserted) instructions, load first
+ms_unfold_memory_operand_load :: (i: Mi, reg: Mreg) -> bool, Mi, Mi {
+    e := x86_lookup_unfold_table(mi_opc(i));
+    if !e return false, MI_NONE, MI_NONE;
+    opc := cast(u32) e.dst_op;
+    index := cast(s64) (e.flags & TB_INDEX_MASK);
+    folded_load := (e.flags & TB_FOLDED_LOAD) != 0;
+    folded_store := (e.flags & TB_FOLDED_STORE) != 0;
+    if !folded_load return false, MI_NONE, MI_NONE;
+    rc := mcid_op_reg_class(opc, cast(u32) index, 1);
+    if rc < 0 return false, MI_NONE, MI_NONE;
+    // isUnalignedMem16Slow: false for x86-64 generic tuning
+    addr: [..] Mach_Operand; addr.allocator = temp;
+    before: [..] Mach_Operand; before.allocator = temp;
+    after: [..] Mach_Operand; after.allocator = temp;
+    imps: [..] Mach_Operand; imps.allocator = temp;
+    for k: 0..mi_num_operands(i)-1 {
+        o := mfn.operands[mi_op_id(i, k)];
+        o.tied_to = 0;
+        if k >= index && k < index + X86_ADDR_NUM_OPERANDS array_add(*addr, o);
+        else if o.kind == .REGISTER && (o.flags & MO_IMPLICIT) array_add(*imps, o);
+        else if k < index array_add(*before, o);
+        else if k > index array_add(*after, o);
+    }
+    // the load (extractLoadMMOs: the load memory operands; store+load ones become plain loads)
+    load_mmos: [..] u32; load_mmos.allocator = temp;
+    for mfn.instrs[i].mem_ops {
+        m := mfn.mem_operands[it];
+        if !(m.flags & MMO_LOAD) continue;
+        if !(m.flags & MMO_STORE) array_add(*load_mmos, it);
+        else { m.flags &= ~MMO_STORE; array_add(*load_mmos, cast(u32) mfn.mem_operands.count); array_add(*mfn.mem_operands, m); }
+    }
+    spill := cast(u64) x86_rc_spill_size(cast(u32) rc);
+    want := max(spill, 16);
+    aligned := false;
+    if load_mmos.count {
+        m := *mfn.mem_operands[load_mmos[0]];
+        al := m.base_align_log2;
+        if m.offset != 0 { tz: u8 = 0; while tz < al && ((cast,no_check(u64) m.offset >> tz) & 1) == 0 tz += 1; al = tz; }
+        aligned = ((cast(u64) 1) << al) >= want;
+    }
+    lopc := ra_load_store_reg_opcode(reg, cast(u32) rc, aligned, true);
+    load := isel_create_mi(lopc);
+    mi_add_reg(load, reg, MO_DEF);
+    for addr mi_add_operand(load, it);
+    for load_mmos array_add(*mfn.instrs[load].mem_ops, it);
+    // the data instruction (no implicit operands from the description; MI's own implicit ones are re-added)
+    data := mi_create(opc, mfn.instrs[i].debug_loc);
+    if folded_store mi_add_reg(data, reg, MO_DEF);
+    for before mi_add_operand(data, it);
+    mi_add_reg(data, reg);
+    for after mi_add_operand(data, it);
+    for imps {
+        f := it.flags & (MO_DEF | MO_KILL | MO_DEAD | MO_UNDEF);
+        mi_add_reg(data, it.reg, f | MO_IMPLICIT);
+    }
+    d := mi_opc(data);
+    if d == X86.CMP64ri32 || d == X86.CMP32ri || d == X86.CMP16ri || d == X86.CMP8ri {
+        if mi_op(data, 1).kind == .IMMEDIATE && mi_op(data, 1).imm == 0 {
+            new_opc: u32;
+            if d == {
+                case X86.CMP64ri32; new_opc = X86.TEST64rr; case X86.CMP32ri; new_opc = X86.TEST32rr;
+                case X86.CMP16ri; new_opc = X86.TEST16rr; case X86.CMP8ri; new_opc = X86.TEST8rr;
+            }
+            mfn.instrs[data].opcode = new_opc;
+            o := mi_op(data, 1);
+            o.kind = .REGISTER; o.reg = mi_op(data, 0).reg; o.flags = 0; o.imm = 0;
+        }
+    }
+    return true, load, data;
+}
