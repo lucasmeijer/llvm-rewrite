@@ -199,3 +199,136 @@ ms_live_range_shrink_run :: () -> bool {
     }
     return false;
 }
+
+// ---------------------------------------------------------------- X86II::getMemoryOperandNo / getOperandBias
+// (SSE2 subset: no VEX_4V / EVEX_K operands, no APX new-data-destination forms)
+x86_get_memory_operand_no :: (opc: u32) -> s64 {
+    form := mcid_ts_flags(opc) & 127;
+    if form == {
+        case 19; #through; case 23; #through; case 24; return 0;            // MRMDestMemCC, MRMDestMemFSIB, MRMDestMem
+        case 22; #through; case 25; #through; case 26; #through; case 28; #through; case 20; return 1;
+        case 27; return 3;                                                    // MRMSrcMemOp4
+    }
+    if form >= 30 && form <= 39 return 0;                                     // MRMXmCC, MRMXm, MRM0m..MRM7m
+    return -1;
+}
+x86_get_operand_bias :: (opc: u32) -> s64 {
+    nd := mcid_num_defs(opc); no := mcid_num_operands(opc);
+    if nd == 0 return 0;
+    if nd == 1 {
+        if no > 1 && mcid_tied_to(opc, 1) == 0 return 1;
+        if no == 8 && mcid_tied_to(opc, 6) == 0 return 1;
+        return 0;
+    }
+    if nd == 2 {
+        if no >= 4 && mcid_tied_to(opc, 2) == 0 && mcid_tied_to(opc, 3) == 1 return 2;
+        if no == 8 && mcid_tied_to(opc, 1) == 0 return 2;
+        return 0;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- X86OptimizeLEAs ("x86-optimize-leas")
+// Ported from llvm/lib/Target/X86/X86OptimizeLEAs.cpp (removeRedundantLEAs; removeRedundantAddrCalc only runs
+// when optimizing for size with profile data, which shouldOptimizeForSize needs here: never).
+
+ms_is_lea :: (i: Mi) -> bool { o := mi_opc(i); return o == X86.LEA16r || o == X86.LEA32r || o == X86.LEA64r || o == X86.LEA64_32r; }
+
+ms_lea_identical_op :: (a: *Mach_Operand, b: *Mach_Operand) -> bool {
+    return mo_is_identical_to(a, b) && (a.kind != .REGISTER || !mreg_is_physical(a.reg));
+}
+ms_lea_similar_disp :: (a: *Mach_Operand, b: *Mach_Operand) -> bool {
+    if a.kind != b.kind return false;
+    if a.kind == {
+        case .IMMEDIATE; return true;
+        case .CONSTANT_POOL_INDEX; #through; case .JUMP_TABLE_INDEX; return a.index == b.index;
+        case .EXTERNAL_SYMBOL; #through; case .MC_SYMBOL; return a.sym == b.sym;
+        case .GLOBAL_ADDRESS; #through; case .BLOCK_ADDRESS; return a.value == b.value;
+        case .MBB; return a.index == b.index;
+    }
+    return false;
+}
+// MemOpKey equality of the addresses at operand n of a and m of b
+ms_lea_same_key :: (a: Mi, n: s64, b: Mi, m: s64) -> bool {
+    // base 0, scale 1, index 2, segment 4; disp 3
+    for k: s64.[0, 1, 2, 4] if !ms_lea_identical_op(mi_op(a, n + k), mi_op(b, m + k)) return false;
+    return ms_lea_similar_disp(mi_op(a, n + 3), mi_op(b, m + 3));
+}
+ms_lea_disp_shift :: (a: Mi, n: s64, b: Mi, m: s64) -> s64 {
+    x := mi_op(a, n + 3); y := mi_op(b, m + 3);
+    if x.kind == .JUMP_TABLE_INDEX return 0;
+    return x.imm - y.imm;   // immediate or offset: both live in imm
+}
+
+ms_optimize_leas_run :: () -> bool {
+    changed := false;
+    b := mfn.first_block;
+    while b != MI_NONE {
+        defer b = mfn.blocks[b].next;
+        // findLEAs: groups of equal-key LEAs in block order
+        groups: [..] [..] Mi; groups.allocator = temp;
+        pos: Table(Mi, s64); pos.allocator = temp;
+        p: s64 = 0;
+        i := mfn.blocks[b].first;
+        while i != MI_NONE {
+            p += 2;
+            table_set(*pos, i, p);
+            if ms_is_lea(i) {
+                found := false;
+                for * g: groups if ms_lea_same_key(g.*[0], 1, i, 1) { array_add(g, i); found = true; break; }
+                if !found { g: [..] Mi; g.allocator = temp; array_add(*g, i); array_add(*groups, g); }
+            }
+            i = mfn.instrs[i].next;
+        }
+        for * list: groups {
+            i1 := 0;
+            while i1 < list.count {
+                first := list.*[i1];
+                i2 := i1 + 1;
+                while i2 < list.count {
+                    last := list.*[i2];
+                    shift: s64;
+                    if !ms_lea_is_replaceable(first, last, *shift) { i2 += 1; continue; }
+                    fv := mi_op(first, 0).reg; lv := mi_op(last, 0).reg;
+                    while true {
+                        h := mri_reg_list_head(lv);
+                        // use_begin: the first use (debug ones included)
+                        while h != MI_NONE && (mfn.operands[h].flags & MO_DEF) h = mfn.operands[h].reg_next;
+                        if h == MI_NONE break;
+                        u := mfn.operands[h].parent;
+                        mem := x86_get_memory_operand_no(mi_opc(u)) + x86_get_operand_bias(mi_opc(u));
+                        mo_set_reg(h, fv);
+                        d := mi_op(u, mem + 3);
+                        if d.kind == .IMMEDIATE d.imm += shift;
+                        else if d.kind != .JUMP_TABLE_INDEX d.imm += shift;
+                    }
+                    mri_clear_kill_flags(fv);
+                    mi_erase(last);
+                    array_ordered_remove_by_index(list, i2);
+                    changed = true;
+                }
+                i1 += 1;
+            }
+        }
+    }
+    return changed;
+}
+
+ms_lea_is_replaceable :: (first: Mi, last: Mi, shift: *s64) -> bool {
+    if mri_reg_class(mi_op(first, 0).reg) != mri_reg_class(mi_op(last, 0).reg) return false;
+    shift.* = ms_lea_disp_shift(last, 1, first, 1);
+    for o: ra_vreg_use_nodbg_operands(mi_op(last, 0).reg) {
+        u := mfn.operands[o].parent;
+        mem := x86_get_memory_operand_no(mi_opc(u));
+        if mem < 0 return false;
+        mem += x86_get_operand_bias(mi_opc(u));
+        if !ms_lea_identical_op(mi_op(u, mem), *mfn.operands[o]) return false;
+        for k: 0..mi_num_operands(u)-1 if k != mem && ms_lea_identical_op(mi_op(u, k), *mfn.operands[o]) return false;
+        d := mi_op(u, mem + 3);
+        if d.kind == .IMMEDIATE {
+            v := d.imm + shift.*;
+            if v < -2147483648 || v > 2147483647 return false;
+        }
+    }
+    return true;
+}

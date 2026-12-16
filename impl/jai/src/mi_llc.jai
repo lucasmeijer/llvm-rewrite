@@ -220,6 +220,8 @@ mi_pass_enabled :: (p: Mi_Pass) -> bool {
     if p == .MACHINE_SCHEDULER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("machine-scheduler");
     // X86FlagsCopyLowering runs at every level (X86PassConfig::addPreRegAlloc adds it unconditionally)
     if p == .X86_FLAGS_COPY_LOWERING return !mi_llc.asm_selftest && !(mi_llc.ms_disabled.count && mi_llc.ms_disabled == "x86-flags-copy-lowering");
+    // StackColoring removes the LIFETIME markers isel emits at -O1+ even when the SSA passes are switched off
+    if p == .STACK_COLORING return llc_opts.opt_level != 0 && !mi_llc.isel_o0 && !mi_llc.asm_selftest;
     if p >= .EARLY_TAILDUP && p <= .X86_FLAGS_COPY_LOWERING {
         if llc_opts.opt_level == 0 || mi_llc.machine_ssa == 0 || mi_llc.asm_selftest return false;
         if mi_llc.ms_disabled.count {
@@ -228,6 +230,12 @@ mi_pass_enabled :: (p: Mi_Pass) -> bool {
         return true;
     }
     return true;
+}
+
+mi_ms_disabled :: (name: string) -> bool {
+    if !mi_llc.ms_disabled.count return false;
+    for split(mi_llc.ms_disabled, ",",, temp) if it == name return true;
+    return false;
 }
 
 mi_run_machine_pass :: (p: Mi_Pass) {
@@ -266,7 +274,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         // SSA machine passes (ms_*.jai)
         case .EARLY_TAILDUP;
         case .OPT_PHIS; ms_opt_phis_run();
-        case .STACK_COLORING; ms_stack_coloring_run();
+        case .STACK_COLORING; ms_stack_coloring_run(only_remove_markers = mi_llc.machine_ssa == 0 || mi_ms_disabled("stack-coloring"));
         case .DEAD_MI_ELIM; ms_dead_mi_elim_run();
         case .X86_CMOV_CONVERSION;
         case .EARLY_MACHINE_LICM; ms_licm_run();
@@ -276,7 +284,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .DEAD_MI_ELIM_2; ms_dead_mi_elim_run();
         case .LRSHRINK; ms_live_range_shrink_run();
         case .X86_FIXUP_SETCC; ms_fixup_setcc_run();
-        case .X86_OPTIMIZE_LEAS;
+        case .X86_OPTIMIZE_LEAS; ms_optimize_leas_run();
         case .X86_FLAGS_COPY_LOWERING; ms_flags_copy_lowering_run();
         case .PROCESS_IMP_DEFS; ra_process_implicit_defs_run();
         case .UNREACHABLE_MBB_ELIM; ra_unreachable_mbb_elim_run();

@@ -208,7 +208,7 @@ ms_sc_calculate_live_intervals :: (st: *Ms_Sc) {
     }
 }
 
-ms_stack_coloring_run :: () -> bool {
+ms_stack_coloring_run :: (only_remove_markers := false) -> bool {
     st: Ms_Sc;
     st.markers.allocator = temp; st.intervals.allocator = temp; st.live_starts.allocator = temp;
     st.begin.allocator = temp; st.end_.allocator = temp; st.live_in.allocator = temp; st.live_out.allocator = temp;
@@ -223,7 +223,7 @@ ms_stack_coloring_run :: () -> bool {
     num_markers := ms_sc_collect_markers(*st);
     total: s64 = 0;
     for k: 0..st.num_slots-1 total += mfi_object(k).size;
-    if num_markers < 2 || total < 16 return ms_sc_remove_all_markers(*st);
+    if num_markers < 2 || total < 16 || only_remove_markers return ms_sc_remove_all_markers(*st);
 
     // SlotIndexes
     array_resize(*st.idx, mfn.instrs.count); array_resize(*st.mbb_start, mfn.blocks.count); array_resize(*st.mbb_end, mfn.blocks.count);
