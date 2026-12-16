@@ -20,6 +20,7 @@ Mi_Pass :: enum u8 {
     MACHINE_SINK;           // "machine-sink"
     PEEPHOLE_OPT;           // "peephole-opt"
     DEAD_MI_ELIM_2;         // "dead-mi-elimination,1"
+    LRSHRINK;               // "lrshrink"
     X86_FIXUP_SETCC;        // "x86-fixup-setcc"
     X86_OPTIMIZE_LEAS;      // "x86-optimize-leas"
     X86_FLAGS_COPY_LOWERING;// "x86-flags-copy-lowering"
@@ -68,6 +69,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .MACHINE_SINK; return "machine-sink";
         case .PEEPHOLE_OPT; return "peephole-opt";
         case .DEAD_MI_ELIM_2; return "dead-mi-elimination,1";
+        case .LRSHRINK; return "lrshrink";
         case .X86_FIXUP_SETCC; return "x86-fixup-setcc";
         case .X86_OPTIMIZE_LEAS; return "x86-optimize-leas";
         case .X86_FLAGS_COPY_LOWERING; return "x86-flags-copy-lowering";
@@ -272,6 +274,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .MACHINE_SINK; ms_sink_run();
         case .PEEPHOLE_OPT; ms_peephole_run();
         case .DEAD_MI_ELIM_2; ms_dead_mi_elim_run();
+        case .LRSHRINK; ms_live_range_shrink_run();
         case .X86_FIXUP_SETCC; ms_fixup_setcc_run();
         case .X86_OPTIMIZE_LEAS;
         case .X86_FLAGS_COPY_LOWERING; ms_flags_copy_lowering_run();
