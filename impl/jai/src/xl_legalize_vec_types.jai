@@ -170,12 +170,14 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         if xl_tl_type_action(tl, cvt) == TA_WIDEN_VECTOR mask = xl_get_widened(tl, c);
         else if sd_opc(dag, c.node) == ISD.SETCC {
             ovt := sd_vt(dag, sd_op(dag, c.node, 0));
-            if xl_tl_type_action(tl, ovt) != TA_WIDEN_VECTOR || mvt_vector_num_elements(xl_tl_nvt(tl, ovt)) != wne
-                xl_fatal("unsupported: widening a VSELECT whose SETCC mask operands do not widen alike");
-            a := xl_get_widened(tl, sd_op(dag, c.node, 0));
-            b := xl_get_widened(tl, sd_op(dag, c.node, 1));
-            mvt := xl_setcc_result_type(tl.st, sd_vt(dag, a));
-            mask = sd_get_setcc(dag, mvt, a, b, sd_cond_code(dag, sd_op(dag, c.node, 2)), dag.n_flags[c.node]);
+            // (WidenVSELECTMask's mask conversion for differently shaped compares, convertMask, is not ported:
+            // those are unrolled below)
+            if xl_tl_type_action(tl, ovt) == TA_WIDEN_VECTOR && mvt_vector_num_elements(xl_tl_nvt(tl, ovt)) == wne {
+                a := xl_get_widened(tl, sd_op(dag, c.node, 0));
+                b := xl_get_widened(tl, sd_op(dag, c.node, 1));
+                mvt := xl_setcc_result_type(tl.st, sd_vt(dag, a));
+                mask = sd_get_setcc(dag, mvt, a, b, sd_cond_code(dag, sd_op(dag, c.node, 2)), dag.n_flags[c.node]);
+            }
         }
         if sd_is_null(mask) res = sd_unroll_vector_op(tl.dag, n, wne);   // (ModifyToType of a promoted mask: unrolled instead)
         else res = sd_get_node(dag, ISD.VSELECT, wvt, mask, xl_get_widened(tl, sd_op(dag, n, 1)), xl_get_widened(tl, sd_op(dag, n, 2)));
