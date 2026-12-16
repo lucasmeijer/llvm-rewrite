@@ -17,8 +17,9 @@ Ms_Cse :: struct {
     exps: [..] Mi;          // Exps
     curr_vn: u32;
     pre_map: [..] Ms_Pre_Entry;
+    pre_ends: Table(u64, [2] s32);   // hash -> first and last pre_map entry with it (a linear scan was quadratic)
 }
-Ms_Pre_Entry :: struct { i: Mi; hash: u64; b: Mbb; }
+Ms_Pre_Entry :: struct { i: Mi; hash: u64; b: Mbb; next: s32 = -1; }   // next: the next entry with the same hash
 
 // MachineInstrExpressionTrait::getHashValue (any hash consistent with isIdenticalTo(IgnoreVRegDefs) works: the
 // order of equal-hash entries is what matters, not the value)
@@ -75,7 +76,7 @@ ms_vnt_exit_scope :: (st: *Ms_Cse) {
 
 ms_machine_cse_run :: () -> bool {
     st: Ms_Cse;
-    st.entries.allocator = temp; st.scope_starts.allocator = temp; st.exps.allocator = temp; st.pre_map.allocator = temp;
+    st.entries.allocator = temp; st.scope_starts.allocator = temp; st.exps.allocator = temp; st.pre_map.allocator = temp; st.pre_ends.allocator = temp;
     st.heads.allocator = temp;
     mdt_compute();
     mbfi_compute();
@@ -462,8 +463,22 @@ ms_cse_process_block_pre :: (st: *Ms_Cse, b: Mbb) -> bool {
         // PREMap.try_emplace(&MI, MBB): keyed by expression (MachineInstrExpressionTrait)
         h := ms_mi_expr_hash(i);
         pe := -1;
-        for st.pre_map if it.hash == h && it.i != i && !mfn.instrs[it.i].erased && mi_is_identical_to(it.i, i, .IGNORE_VREG_DEFS) { pe = it_index; break; }
-        if pe < 0 { array_add(*st.pre_map, .{i, h, b}); continue; }
+        ends, new_hash := find_or_add(*st.pre_ends, h);
+        if !new_hash {
+            e := ends.*[0];   // the entries with this hash, in insertion order
+            while e >= 0 {
+                it := *st.pre_map[e];
+                if it.i != i && !mfn.instrs[it.i].erased && mi_is_identical_to(it.i, i, .IGNORE_VREG_DEFS) { pe = e; break; }
+                e = it.next;
+            }
+        }
+        if pe < 0 {
+            k := cast(s32) st.pre_map.count;
+            array_add(*st.pre_map, .{i, h, b, -1});
+            if new_hash ends.*[0] = k; else st.pre_map[ends.*[1]].next = k;
+            ends.*[1] = k;
+            continue;
+        }
         b1 := st.pre_map[pe].b;
         cmbb := mdt_find_nca(b, b1);
         if !mbb_is_legal_to_hoist_into(cmbb) continue;
@@ -495,6 +510,7 @@ ms_cse_process_block_pre :: (st: *Ms_Cse, b: Mbb) -> bool {
 
 ms_cse_perform_simple_pre :: (st: *Ms_Cse) -> bool {
     st.pre_map.count = 0;
+    table_reset(*st.pre_ends);
     changed := false;
     work: [..] Mbb; work.allocator = temp;
     array_add(*work, mdt.nodes[mdt.root_node].block);

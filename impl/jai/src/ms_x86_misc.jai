@@ -62,12 +62,12 @@ ms_fixup_setcc_run :: () -> bool {
 // ---------------------------------------------------------------- LiveRangeShrink ("lrshrink")
 // Ported from llvm/lib/CodeGen/LiveRangeShrink.cpp.
 
-Ms_Iom :: struct { order: [..] s64; }   // InstOrderMap by Mi; -1 = not in the map
+Ms_Iom :: struct { order: [..] s64; touched: [..] Mi; }   // InstOrderMap by Mi; -1 = not in the map; touched: the entries set (clear in O(map size))
 ms_iom_find :: (m: *Ms_Iom, i: Mi) -> s64 { if i == MI_NONE || i >= cast(u32) m.order.count return -1; return m.order[i]; }
 // DenseMap::operator[] inserts a zero when absent
 ms_iom_get :: (m: *Ms_Iom, i: Mi) -> s64 {
     if i >= cast(u32) m.order.count { old := m.order.count; array_resize(*m.order, mfn.instrs.count + 16); for k: old..m.order.count-1 m.order[k] = -1; }
-    if m.order[i] < 0 m.order[i] = 0;
+    if m.order[i] < 0 { m.order[i] = 0; array_add(*m.touched, i); }
     return m.order[i];
 }
 ms_iom_set :: (m: *Ms_Iom, i: Mi, v: s64) { ms_iom_get(m, i); m.order[i] = v; }
@@ -75,7 +75,8 @@ ms_iom_set :: (m: *Ms_Iom, i: Mi, v: s64) { ms_iom_get(m, i); m.order[i] = v; }
 ms_lrs_is_code_motion_barrier :: (i: Mi) -> bool { return mi_has_unmodeled_side_effects(i) && mi_opc(i) != X86.PSEUDO_PROBE; }
 
 ms_lrs_build_inst_order_map :: (m: *Ms_Iom, start: Mi) {
-    for * m.order it.* = -1;
+    for m.touched if it < cast(u32) m.order.count m.order[it] = -1;   // M.clear(): only the entries in the map
+    m.touched.count = 0;
     k := 0;
     i := start;
     while i != MI_NONE {
@@ -118,7 +119,7 @@ mri_has_one_def :: (r: Mreg) -> bool {
 }
 
 ms_live_range_shrink_run :: () -> bool {
-    iom: Ms_Iom; iom.order.allocator = temp;
+    iom: Ms_Iom; iom.order.allocator = temp; iom.touched.allocator = temp;
     Use_Info :: struct { order: s64; i: Mi; }
     use_map: Table(Mreg, Use_Info); use_map.allocator = temp;
     b := mfn.first_block;
