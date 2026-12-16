@@ -288,3 +288,6 @@ IID_VP_STRIDED_LOAD :: #run iid_by_name("llvm.experimental.vp.strided.load");
 IID_VP_STRIDED_STORE :: #run iid_by_name("llvm.experimental.vp.strided.store");
 IID_VP_GATHER :: #run iid_by_name("llvm.vp.gather");
 IID_VP_SCATTER :: #run iid_by_name("llvm.vp.scatter");
+
+IID_GET_ROUNDING :: #run iid_by_name("llvm.get.rounding");
+IID_SET_ROUNDING :: #run iid_by_name("llvm.set.rounding");

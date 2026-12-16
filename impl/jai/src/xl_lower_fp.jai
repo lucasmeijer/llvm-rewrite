@@ -160,6 +160,8 @@ xl_lower_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDVa
             if vt == .bf16 || mvt_is_vector(vt) xl_fatal(tprint("unsupported: FP_ROUND to %", mvt_name(vt)));
             return op, true;
         case ISD.FCOPYSIGN; return xl_lower_fcopysign(dag, st, op), true;
+        case ISD.GET_ROUNDING; return xl_lower_get_rounding(dag, st, op), true;
+        case ISD.SET_ROUNDING; return xl_lower_set_rounding(dag, st, op), true;
         case ISD.LRINT; #through;
         case ISD.LLRINT;
             // LowerLRINT_LLRINT: legal from an SSE register (CVTSS2SI/CVTSD2SI), else FIST through memory
@@ -1105,4 +1107,84 @@ xl_lrint_llrint_helper :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue 
 // isSoftF16: f16 without AVX512-FP16 (promoted to f32 for arithmetic)
 xl_is_soft_f16 :: (st: *X86_Lowering, vt: MVT) -> bool {
     return (vt == .f16 || (mvt_is_vector(vt) && mvt_vector_element_type(vt) == .f16)) && !xs_has(st, X86F_FeatureFP16);
+}
+
+// a memory operation on a stack slot as an already-selected machine node (STMXCSR / LDMXCSR: X86 intrinsic nodes
+// the matcher would select; target intrinsics are not supported by our isel yet)
+xl_mem_machine_node :: (dag: *Sel_Dag, mopc: u32, chain: SDValue, fi: s32) -> SDValue {
+    ops: [6] SDValue;
+    ops[0] = sd_get_frame_index(dag, fi, .i64, is_target = true);
+    ops[1] = sd_get_target_constant(dag, 1, .i8);
+    ops[2] = sd_get_register(dag, 0, .i64);
+    ops[3] = sd_get_target_constant(dag, 0, .i32);
+    ops[4] = sd_get_register(dag, 0, .i16);
+    ops[5] = chain;
+    return .{sd_get_machine_node(dag, mopc, sd_get_vt_list(dag, .Other), ops), 0};
+}
+
+// X86TargetLowering::LowerGET_ROUNDING: x87 control word bits 11:10 through the 0x2d lookup table
+xl_lower_get_rounding :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    vt := sd_node_vt(dag, n, 0);
+    fi := xl_mfi_create_stack_object(2, 1);
+    slot := sd_get_frame_index(dag, fi, xl_ptr_vt(dag));
+    ops: [2] SDValue; ops[0] = sd_op(dag, n, 0); ops[1] = slot;
+    chain := SDValue.{sd_get_mem_node(dag, X86ISD.FNSTCW16m, sd_get_vt_list(dag, .Other), ops, .i16, xl_mmo_fixed_stack_al(dag, fi, 0, .i16, true, 2), 0), 0};
+    cwd := sd_get_load(dag, .i16, chain, slot, xl_mmo_fixed_stack_al(dag, fi, 0, .i16, false, 2));
+    chain = .{cwd.node, 1};
+    shift := sd_get_node(dag, ISD.SRL, .i16, sd_get_node(dag, ISD.AND, .i16, cwd, sd_get_constant(dag, 0xc00, .i16)), sd_get_constant(dag, 9, .i8));
+    shift = sd_get_node(dag, ISD.TRUNCATE, .i8, shift);
+    lut := sd_get_constant(dag, 0x2d, .i32);
+    ret := sd_get_node(dag, ISD.AND, .i32, sd_get_node(dag, ISD.SRL, .i32, lut, shift), sd_get_constant(dag, 3, .i32));
+    ret = sd_get_zext_or_trunc(dag, ret, vt);
+    mops: [2] SDValue; mops[0] = ret; mops[1] = chain;
+    return sd_get_node_vts(dag, ISD.MERGE_VALUES, dag.n_vts[n], mops);
+}
+
+// X86TargetLowering::LowerSET_ROUNDING: the x87 control word and, with SSE, MXCSR
+xl_lower_set_rounding :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    n := op.node;
+    chain := sd_op(dag, n, 0);
+    fi := xl_mfi_create_stack_object(4, 2);
+    slot := sd_get_frame_index(dag, fi, xl_ptr_vt(dag));
+    ops: [2] SDValue; ops[0] = chain; ops[1] = slot;
+    chain = .{sd_get_mem_node(dag, X86ISD.FNSTCW16m, sd_get_vt_list(dag, .Other), ops, .i16, xl_mmo_fixed_stack_al(dag, fi, 0, .i16, true, 2), 0), 0};
+    cwd := sd_get_load(dag, .i16, chain, slot, xl_mmo_fixed_stack(dag, fi, 0, .i16, false));
+    chain = .{cwd.node, 1};
+    cwd = sd_get_node(dag, ISD.AND, .i16, cwd, sd_get_constant(dag, 0xf3ff, .i16));
+    new_rm := sd_op(dag, n, 1);
+    rm_bits: SDValue;
+    if sd_vopc(dag, new_rm) == ISD.Constant {
+        rm := sd_const_zext(dag, new_rm.node);
+        field: u64;
+        if rm == {
+            case 0; field = 0xC00;   // TowardZero
+            case 1; field = 0;       // NearestTiesToEven
+            case 2; field = 0x800;   // TowardPositive
+            case 3; field = 0x400;   // TowardNegative
+            case; xl_fatal("error: rounding mode is not supported by X86 hardware");
+        }
+        rm_bits = sd_get_constant(dag, field, .i16);
+    } else {
+        shift_value := sd_get_node(dag, ISD.TRUNCATE, .i8, sd_get_node(dag, ISD.ADD, .i32,
+                           sd_get_node(dag, ISD.SHL, .i32, new_rm, sd_get_constant(dag, 1, .i8)), sd_get_constant(dag, 4, .i32)));
+        shifted := sd_get_node(dag, ISD.SHL, .i16, sd_get_constant(dag, 0xc9, .i16), shift_value);
+        rm_bits = sd_get_node(dag, ISD.AND, .i16, shifted, sd_get_constant(dag, 0xc00, .i16));
+    }
+    cwd = sd_get_node(dag, ISD.OR, .i16, cwd, rm_bits);
+    chain = sd_get_store(dag, chain, cwd, slot, xl_mmo_fixed_stack_al(dag, fi, 0, .i16, true, 2));
+    lops: [2] SDValue; lops[0] = chain; lops[1] = slot;
+    chain = .{sd_get_mem_node(dag, X86ISD.FLDCW16m, sd_get_vt_list(dag, .Other), lops, .i16, xl_mmo_fixed_stack_al(dag, fi, 0, .i16, false, 2), 0), 0};
+    if st_hasSSE1(st) {
+        chain = xl_mem_machine_node(dag, X86.STMXCSR, chain, fi);
+        mx := sd_get_load(dag, .i32, chain, slot, xl_mmo_fixed_stack(dag, fi, 0, .i32, false));
+        chain = .{mx.node, 1};
+        mx = sd_get_node(dag, ISD.AND, .i32, mx, sd_get_constant(dag, 0xffff9fff, .i32));
+        rb := sd_get_node(dag, ISD.ZERO_EXTEND, .i32, rm_bits);
+        rb = sd_get_node(dag, ISD.SHL, .i32, rb, sd_get_constant(dag, 3, .i8));
+        mx = sd_get_node(dag, ISD.OR, .i32, mx, rb);
+        chain = sd_get_store(dag, chain, mx, slot, xl_mmo_fixed_stack_al(dag, fi, 0, .i32, true, 4));
+        chain = xl_mem_machine_node(dag, X86.LDMXCSR, chain, fi);
+    }
+    return chain;
 }

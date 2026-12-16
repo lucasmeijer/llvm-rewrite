@@ -244,6 +244,18 @@ sdb_visit_intrinsic_call :: (b: *Sd_Builder, i: Value_Id, iid: Intrinsic_Id) {
         if mvt_is_vector(vt) fatal("unsupported: vector llvm.modf");
         ops: [1] SDValue; ops[0] = a;
         sdb_set_value(b, i, sd_get_node_vts(dag, ISD.FMODF, sd_get_vt_list(dag, vt, vt), ops, sdb_ir_flags(i)));
+      case IID_GET_ROUNDING;
+        root := sdb_get_root(b);
+        sdb_cur_loc(b);
+        ops: [1] SDValue; ops[0] = root;
+        res := sd_get_node_vts(dag, ISD.GET_ROUNDING, sd_get_vt_list(dag, .i32, .Other), ops);
+        sdb_set_value(b, i, res);
+        dag.root = .{res.node, 1};
+      case IID_SET_ROUNDING;
+        v := sdb_get_value(b, call_arg(i, 0));
+        root := sdb_get_root(b);
+        sdb_cur_loc(b);
+        dag.root = sd_get_node(dag, ISD.SET_ROUNDING, .Other, root, v);
       case IID_IS_FPCLASS;
         sdb_visit_is_fpclass(b, i);
 
