@@ -4618,6 +4618,14 @@ ra_l5_driver.jai; the remaining tests fail in the MIR parser: vector constants, 
 | ra_coalescer.jai | RegisterCoalescer (JoinVals, joinReservedPhysReg, adjustCopiesBackFrom, removeCopyByCommutingDef, removePartialRedundancy, terminal rule, local/global work lists), CoalescerPair, TRI getMatching/CommonSuperRegClass | identical on 29 tests; every other diff is reMaterializeDef (not ported yet: waits for LiveRangeEdit::rematerializeAt from jai_l5_greedy) |
 | ra_sched_dag.jai, ra_sched_pressure.jai, ra_sched_generic.jai, ra_lis_handle_move.jai, cgt_x86_sched_model.jai | TargetSchedModel over SandyBridgeModel tables (gen/gen_x86_sched_model.py from tblgen -gen-subtarget), ScheduleDAGInstrs::buildSchedGraph (memory deps by underlying object), RegisterPressure, ScheduleDAGMILive + GenericScheduler (bottom-up only: X86 keeps the generic policy), CopyConstrain, X86 macro fusion, LiveIntervals::handleMove | 160 identical; the MIR driver drops memoperands, so memory-order diffs there are driver artifacts |
 
+Runtime (perf --runtime, O2 groups, 2026-12-16 14:00, this branch merged with jai_l5_greedy's c47f2013 and main of
+that time: greedy + coalescer with remat + scheduler + everyone's SSA/post-RA passes): `opt - | llc -O2` geomean
+**1.10x** over 45 programs (was 1.55x at the L5 start; worst perlin 1.63x, puzzle 1.61x, fp-convert 1.39x,
+lpbench 1.37x), `opt -O2 | llc -O2` 1.10x. With regallocfast instead of greedy the coalescer + scheduler make code
+slower (flops-1 4.8 s -> 7.2 s -> 10.5 s), hence -jai-regalloc-o2-full follows greedy. Compile time (optimized
+build, sqlite3.ll): machine-scheduler 0.15 s, register-coalescer (incl. LiveIntervals) 0.07 s, livevars 0.05 s of
+1.8 s total; llc's are 0.09 / 0.03+0.04 / 0.06 s.
+
 Not ported / next steps:
 - Coalescer reMaterializeDef (+ the regunit computation it triggers, which also clears physreg kill flags).
 - PHI elimination's SplitPHIEdges (needs MachineLoopInfo + mbb_split_critical_edge from jai_l5_ssa's
