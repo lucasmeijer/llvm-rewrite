@@ -84,6 +84,13 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   while it exists): v2i32 BUILD_VECTOR as two `shufps` instead of `punpckldq`, the v2i32->v2i64 mask widening
   `pshufd` placed after instead of before the compare, `shufps $68`/SHUFPD splats instead of `punpcklqdq`/UNPCKLPD,
   FP-domain andps/xorps where llc stays in the integer domain.
+- **Shootout/random 1.05-1.08x -> 1.0x: visitSRL.** The i32 udiv by constant expands to a 64-bit multiply,
+  `srl 32`, truncate, `srl 14`; llc folds srl(trunc(srl x, 32), 14) into one `shrq $46` (xl_visit_srl, with the
+  srl-of-srl and known-zero folds).
+- Still open (measured, owned by the combine work): no combineX86ShufflesRecursively (SHUFPD $0 splats where llc
+  has UNPCKLPD/MOVHPD: matmul_f64_4x4, ffbench's fourn 1.15x, perlin); shift-amount narrowing / SimplifyDemandedBits
+  (Regression/C/uint64_to_float 1.15-1.2x: shift amounts computed in i64 instead of i8). CoyoteBench/lpbench's
+  1.15-1.5x rows are noise: identical .s files time 0.85-1.02 s run to run.
 - Runtime differential check used for the DAG changes (all ::run pass too): random C (scripts/fuzz/gen_c.py
   `--rich`/`--kernels`, ~800 programs) through clang -O2 IR, both llc's, run and compare stdout; no mismatch (the
   only failures were existing "unsupported" errors).
