@@ -4486,7 +4486,45 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   shl+add/sub decomposition, combineMulSpecial; only after legalization), combineUIntToFP (nneg flag or sign bit
   zero -> SINT_TO_FP; the builder now passes uitofp's nneg). DAGCombiner: visitADD's visitADDLikeCommutative
   (sext i1 -> sub zext, foldAddSubMasked1, constant hoists, mul+x), visitSUB (sub x,c -> add x,-c, the
-  reassociation folds, A-(B-C), (A-B)-1, sub y, not x), visitAND's any_ext -> zero_ext.
+  reassociation folds, A-(B-C), (A-B)-1, sub y, not x), visitAND's any_ext -> zero_ext.- **Later the same day** (all behind the same faithful-port rule; each item names the LLVM function):
+  - Scheduler: TryUnfoldSU + X86InstrInfo::unfoldMemoryOperand (SelectionDAG form, isel_unfold.jai) and
+    InsertCopiesAndMoveSuccs/EmitPhysRegCopy (EFLAGS through GR64, lowered by jai_l5_ssa's X86FlagsCopyLowering).
+    With both, isel_is_profitable_to_fold's old "never fold into a flag producer" deviation is gone (CMP32mi & co.).
+  - X86 memory fold tables: gen/gen_x86_fold_tables.py -> cgt_x86_fold_tables.jai, lookups in x86_fold_tables.jai
+    (used by greedy's spill folding and the SSA passes too). `llc -jai-fold-table-selftest` prints a few lookups.
+  - PostprocessISelDAG (AND+TEST -> TEST/TESTmr, tryOptimizeRem8Extend); PreprocessISelDAG (X86ISD::AND without flag
+    uses -> AND, vector +/-1 -> -/+ all-ones).
+  - EmitTest / EmitCmp ported fully (flags of ADD/SUB/AND/OR/XOR reused instead of a TEST, i16 promotion, i64 -> i32
+    compare shrinking, 0-x==y -> ADD); isel predicates on known bits (or_disjoint, isADDLike, CheckAndMask/OrMask,
+    isUnneededShiftMask, onlyUsesZeroFlag, hasNoCarryFlagUses through CopyToReg EFLAGS, SignBitIsZero for DIV).
+  - X86 combines: combineAdd/Sub scalar parts + combineAddOrSubToADCOrSBB, combineAnd (i64->i32, ANDNP),
+    combineSIntToFP/UIntToFP, checkBoolTestSetCCCombine in combineBrCond/X86SetCC/CMov, foldXor1SetCC,
+    promoteExtBeforeAdd; matchIndexRecursively's sext/zext(add nsw/nuw) rewrites with insertDAGNode.
+  - Generic combines: visitSUB, visitSIGN_EXTEND_INREG (drop), visitBUILD_VECTOR identity, getNegatedExpression
+    (two-phase: cost query, then build; with X86's isFNEG through shuffles/inserts) + visitFADD/FSUB/FMUL/FNEG,
+    visitMUL (mul (add x, c1), c2), visitADD reassociation (reassociateOps; reassociationCanBreakAddressingModePattern
+    approximated by the 32-bit displacement check), vector AND/OR/XOR constant reassociation.
+  - Vector lowering: lowerUINT_TO_FP_vXi32 (v4i32 -> v4f32), CVTDQ2PD / CVTTPD2DQ / CVTPS2PD / CVTPD2PS for the
+    widened v2 types, *_EXTEND_VECTOR_INREG expansions for widened inputs (sign: LowerEXTEND_VECTOR_INREG's SSE2 path,
+    zero: unpack with zero), truncate v2i64 -> v2i32; vector ComputeNumSignBits for compares, shuffles, bitcasts, logic
+    and constants. Remaining per-element unrolls in the O2 corpus: vector urem, ffloor, fp_to_uint, v2i64 <-> fp,
+    truncates to i8/i16.
+  - BuildUDIV uses the dividend's known leading zeros; known bits of MUL / MULHU; sign bits of ADD/SUB/MUL.
+- **Checking**: besides the ::run tests, `gen/fuzz_llc_vectors.py` (seeds 1-850 run during the work, all OK) and a
+  scratch C fuzzer (scripts/fuzz/gen_c.py --rich/--kernels -> clang -O2 IR -> our llc vs llc, link, run, compare
+  outputs; 420 seeds, all identical or loud on pre-existing unsupported extended vector types).
+- **Measured** (finalize-isel instruction histogram over tests/{e2e,function}/O2): 40403 -> 39187 vs llc's 37706
+  (+7.4% -> +3.9%). The remaining excess is mostly vector shuffle choices (SHUFPD vs UNPCKLPD/UNPCKHPD:
+  combineShuffle / combineX86ShuffleChain not ported), store merging (MergeConsecutiveStores not ported: MOV32mi
+  pairs instead of MOV64mr), vector known bits (redundant PANDs in v16i8 shift sequences: revertBits keeps ~4 extra
+  constants live and greedy spills for it), select/setcc shapes (combineSelect, MIN/MAX).
+- **perf --runtime** (16:20 UTC, with greedy RA etc. from the other L5 agents): `llc -O2` geomean 1.09x (was 1.55x),
+  `opt -O2 | llc -O2` 1.09x (was 1.53x). A/B of this unit alone vs main: perlin 0.74x, pi 0.84x, fp-convert 0.93x,
+  FloatMM 0.91x; layout-sensitive single programs (sieve, heapsort) move +-15% with code alignment.
+- **Next steps**: MergeConsecutiveStores; combineShuffle's target-shuffle canonicalization; vector computeKnownBits /
+  SimplifyDemandedBits (also kills redundant masks); combineSelect (FMIN/FMAX, select of constants); the remaining
+  vector conversion lowerings; DAGTypeLegalizer worklist (compile time, see jai_l5_compile's notes).
+
 ## SSA machine passes (L5.machine-ssa; ms_*.jai, /root/jai_l5_ssa, 2026-12-16)
 
 - Pass slots in llc's -O2 order between finalize-isel and the register-allocation passes (mi_llc.jai `Mi_Pass`;
