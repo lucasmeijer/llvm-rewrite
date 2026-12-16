@@ -396,5 +396,6 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
 // PostprocessISelDAG: peepholes (tryOptimizeRem8Extend, AND/TEST and mask register folds) that are only run
 // when optimizing; at -O0 it does nothing.
 x86_isel_postprocess_dag :: (st: *Isel_State) {
-    if st.opt_level != 0 isel_fatal("unsupported: X86 PostprocessISelDAG above -O0");
+    // Above -O0 LLVM runs peepholes here (tryOptimizeRem8Extend, TEST/AND folds, AVX-512 mask folds); they only
+    // improve code and are not ported yet.
 }

@@ -4232,8 +4232,11 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 
 - **What `llc -O2` does today.** The IR part of llc's pipeline runs at the requested level (L1.codegen-ir:
-  CodeGenPrepare etc. at -O2, identical to LLVM). The machine part is the -O0 one for every level: SelectionDAG isel
-  with `opt_level = 0` (mi_llc.jai passes 0: no load folding, source scheduler, DAGCombiner skeleton), then
+  CodeGenPrepare etc. at -O2, identical to LLVM). SelectionDAG isel runs at the requested level since
+  2026-12-16 (jai_l3_arith): X86 IsProfitableToFold + IsLegalToFold load folding (incl. RMW stores), the BURR list
+  scheduler (bu_ls_rr_sort; PrescheduleNodesWithMultipleUses not ported), switch partitioning / bit tests / binary
+  trees; PostprocessISelDAG peepholes and PreprocessISelDAG's callee-load move are not ported (missed folds only).
+  `llc -jai-isel-o0` restores the old OptLevel-None isel. The machine part is the -O0 one for every level: then
   finalize-isel, phi-node-elimination, twoaddressinstruction, regallocfast (+ FP stackifier), prolog-epilog,
   postrapseudos, x86-pseudo. This is behaviourally correct for -O2 input (LLVM's -O0 codegen of the same IR behaves
   the same), which is all L4 asks for (`::run`). Only the SelectionDAG *builder* sees `llc_opts.opt_level`

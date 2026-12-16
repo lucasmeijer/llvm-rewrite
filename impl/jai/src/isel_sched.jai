@@ -405,6 +405,15 @@ isel_dep_latency :: (s: *Isel_Sched, d: Isel_Dep, def_su: u32) -> u32 {
     return 1;
 }
 
+// The queue's Picker: src_ls_rr_sort at -O0 (createSourceListDAGScheduler); above -O0 X86's scheduling
+// preference is RegPressure, i.e. createBURRListDAGScheduler with bu_ls_rr_sort (checkSpecialNodes + BURRSort).
+// (PrescheduleNodesWithMultipleUses, which the BURR queue runs in initNodes, is not ported: order only.)
+isel_queue_less :: (s: *Isel_Sched, left: u32, right: u32) -> bool {
+    if s.st.opt_level == 0 return isel_src_ls_rr_sort(s, left, right);
+    if s.sunits[left].is_schedule_low != s.sunits[right].is_schedule_low return !s.sunits[left].is_schedule_low;
+    return isel_burr_sort(s, left, right);
+}
+
 // src_ls_rr_sort: true if `right` should be scheduled (bottom-up) before `left`
 isel_src_ls_rr_sort :: (s: *Isel_Sched, left: u32, right: u32) -> bool {
     lo := isel_node_ordering(s, left);
@@ -524,7 +533,7 @@ isel_queue_push :: (s: *Isel_Sched, su: u32) {
 isel_queue_pop :: (s: *Isel_Sched) -> u32 {
     if s.queue.count == 0 return ISEL_NO_SU;
     best := 0;
-    for i: 1..s.queue.count - 1 if isel_src_ls_rr_sort(s, s.queue[best], s.queue[i]) best = i;
+    for i: 1..min(s.queue.count, 1000) - 1 if isel_queue_less(s, s.queue[best], s.queue[i]) best = i;   // (only the first 1000)
     v := s.queue[best];
     // popFromQueue: swap with the back, then pop
     if best != s.queue.count - 1 s.queue[best] = s.queue[s.queue.count - 1];

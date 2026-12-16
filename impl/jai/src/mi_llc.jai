@@ -39,6 +39,7 @@ mi_llc: struct {
     global_isel := -1;          // -global-isel=<bool>
     mir_selftest: bool;         // -jai-mir-selftest: build a placeholder MachineFunction per function, print MIR
     mir_text: String_Builder;
+    isel_o0: bool;              // -jai-isel-o0: SelectionDAG isel at OptLevel None even for -O1+ (the old behaviour)
     asm_selftest: bool;         // -jai-asm-selftest: every function becomes `return 42` (exercises the AsmPrinter)   // MIR output being built (-stop-after)
 };
 
@@ -61,6 +62,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if begins_with(b, "-global-isel=") { mi_llc.global_isel = parse_bool(value_of(b), "global-isel"); return true; }
     if b == "-jai-mir-selftest" { mi_llc.mir_selftest = true; return true; }
     if b == "-jai-asm-selftest" { mi_llc.asm_selftest = true; return true; }
+    if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
     if begins_with(b, "-filetype=") {
         if value_of(b) != "asm" fatal("-filetype=% is not supported (only asm)", value_of(b));
         return true;
@@ -132,7 +134,10 @@ mi_run_machine_pass :: (p: Mi_Pass) {
             ctx.min_size = fn_has_fn_attr(mfn.ir_func, .MinSize);
             ctx.opt_for_size = ctx.min_size || fn_has_fn_attr(mfn.ir_func, .OptimizeForSize);
             ctx.calling_conv = cast(u32) glob(mfn.ir_func).cc;
-            isel_select_all_basic_blocks(mfn.ir_func, *ctx, 0);
+            // isel runs at the requested level (load folding, the BURR scheduler); the machine passes after it are
+            // the -O0 ones at every level (NOTES "Backend at -O2").
+            isel_opt: s32 = ifx mi_llc.isel_o0 then cast(s32) 0 else cast(s32) llc_opts.opt_level;
+            isel_select_all_basic_blocks(mfn.ir_func, *ctx, isel_opt);
         // the -O0 machine passes (ra_*.jai)
         case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; ra_finalize_isel_run();
         case .PHI_ELIM; ra_phi_elimination_run();

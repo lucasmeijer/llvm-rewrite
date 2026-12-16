@@ -487,9 +487,76 @@ isel_find_non_imm_use :: (st: *Isel_State, root: u32, def: u32, immed_use: u32, 
 // X86DAGToDAGISel::IsProfitableToFold. At -O0 nothing is folded.
 isel_is_profitable_to_fold :: (st: *Isel_State, n: SDValue, u: u32, root: u32) -> bool {
     if st.opt_level == 0 return false;
-    // TODO(-O2): the X86 heuristics in X86ISelDAGToDAG.cpp IsProfitableToFold.
-    isel_fatal("unsupported: X86 IsProfitableToFold above -O0");
-    return false;
+    dag := st.dag;
+    if !isel_value_has_one_use(dag, n) return false;
+    if isel_opcode(dag, n.node) != ISD.LOAD return true;
+    // Don't fold non-temporal loads if we have an instruction for them (useNonTemporalLoad).
+    if isel_mem_is_non_temporal(dag, n.node) {
+        size := isel_store_size(isel_mem_vt(dag, n.node));
+        if isel_mem_align(dag, n.node) >= size {
+            if size == 16 && st_hasSSE41(st.sub.st) return false;
+            if size == 32 && st_hasAVX2(st.sub.st) return false;
+            if size == 64 && st_hasAVX512(st.sub.st) return false;
+        }
+    }
+    // If N is a load, do additional profitability checks.
+    if u == root {
+        uo := isel_opcode(dag, u);
+        if uo == X86ISD.ADD || uo == X86ISD.ADC || uo == X86ISD.SUB || uo == X86ISD.SBB || uo == X86ISD.AND ||
+           uo == X86ISD.XOR || uo == X86ISD.OR || uo == ISD.ADD || uo == ISD.UADDO_CARRY || uo == ISD.AND ||
+           uo == ISD.OR || uo == ISD.XOR {
+            op1 := isel_operand(dag, u, 1);
+            if isel_opcode(dag, op1.node) == ISD.Constant {
+                bits := mvt_size_in_bits(isel_value_type(dag, op1));
+                v := sd_const_zext(dag, op1.node);
+                sv := sd_sext_bits(v, bits);
+                fits8 :: (x: s64) -> bool { return x >= -128 && x <= 127; }
+                // If the other operand is a 8-bit immediate we should fold the immediate instead.
+                if bits <= 64 {
+                    if fits8(sv) return false;
+                    // A 64-bit AND with an immediate that fits in 32 bits (isIntN(32): unsigned) prefers the
+                    // smaller AND.
+                    if uo == ISD.AND && bits == 64 && v <= 0xFFFF_FFFF return false;
+                    // A zext_inreg that can be a movzx.
+                    if uo == ISD.AND && (v == 0xFF || v == 0xFFFF || v == 0xFFFF_FFFF) return false;
+                    neg := sd_sext_bits(sd_trunc_to_bits(0 - v, cast(u32) bits), bits);
+                    // ADD/SUB can negate the immediate and use the opposite operation to fit 128 into an imm8.
+                    if (uo == ISD.ADD || uo == ISD.SUB) && fits8(neg) return false;
+                    if (uo == X86ISD.ADD || uo == X86ISD.SUB) && fits8(neg) && isel_x86_has_no_carry_flag_uses(st, SDValue.{u, 1}) return false;
+                }
+            }
+            // If the other operand is a TLS address, we should fold it instead.
+            if isel_opcode(dag, op1.node) == X86ISD.Wrapper && isel_opcode(dag, isel_operand(dag, op1.node, 0).node) == ISD.TargetGlobalTLSAddress return false;
+            // Don't fold load if this matches the BTS/BTR/BTC patterns.
+            is_one :: (dag: *Sel_Dag, v: SDValue) -> bool { return isel_opcode(dag, v.node) == ISD.Constant && sd_const_zext(dag, v.node) == 1; }
+            if uo == ISD.OR || uo == ISD.XOR {
+                u0 := isel_operand(dag, u, 0); u1 := isel_operand(dag, u, 1);
+                if isel_opcode(dag, u0.node) == ISD.SHL && is_one(dag, isel_operand(dag, u0.node, 0)) return false;
+                if isel_opcode(dag, u1.node) == ISD.SHL && is_one(dag, isel_operand(dag, u1.node, 0)) return false;
+            }
+            if uo == ISD.AND {
+                for k: 0..1 {
+                    uk := isel_operand(dag, u, cast(u32) k);
+                    if isel_opcode(dag, uk.node) == ISD.ROTL {
+                        c := isel_operand(dag, uk.node, 0);
+                        if isel_opcode(dag, c.node) == ISD.Constant && sd_const_sext(dag, c.node) == -2 return false;
+                    }
+                }
+            }
+        } else if uo == ISD.SHL || uo == ISD.SRA || uo == ISD.SRL {
+            // Don't fold a load into a shift by immediate.
+            if isel_opcode(dag, isel_operand(dag, u, 1).node) == ISD.Constant return false;
+        }
+    }
+    // Prevent folding a load if this can implemented with an insert_subreg or a move that implicitly zeroes.
+    if isel_opcode(dag, root) == ISD.INSERT_SUBVECTOR {
+        r2 := isel_operand(dag, root, 2);
+        r0 := isel_operand(dag, root, 0);
+        // (isBuildVectorAllZeros is approximated by "any BUILD_VECTOR": declining a fold is always safe)
+        if isel_opcode(dag, r2.node) == ISD.Constant && sd_const_zext(dag, r2.node) == 0 &&
+           (isel_opcode(dag, r0.node) == ISD.UNDEF || isel_opcode(dag, r0.node) == ISD.BUILD_VECTOR) return false;
+    }
+    return true;
 }
 
 // SelectionDAGISel::IsLegalToFold
