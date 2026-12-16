@@ -182,7 +182,8 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
     // strip memory operands and debug locations
     l := line;
     mm := find_index_from_left(l, " :: ");
-    if mm >= 0 l = slice(l, 0, mm);
+    mem_text := "";
+    if mm >= 0 { mem_text = slice(l, mm + 4, l.count - mm - 4); l = slice(l, 0, mm); }
     dl := find_index_from_left(l, ", debug-location");
     if dl < 0 dl = find_index_from_left(l, " debug-location ");
     if dl >= 0 l = slice(l, 0, dl);
@@ -329,6 +330,7 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
         // the printed order already respects)
         mi_add_operand(i, it.mo);
     }
+    if mem_text.count ra_mir_parse_mem_operands(i, mem_text);
     any_tied := false;
     for all if it.tied_def >= 0 { mi_tie_operands(i, it.tied_def, it_index); any_tied = true; }
     // MIParser::assignRegisterTies: without explicit annotations the MCInstrDesc's TIED_TO constraints apply
@@ -338,6 +340,131 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
             t := mcid_tied_to(opc, cast(u32) k);
             if t >= 0 && mf_op_is_reg(i, k) && mf_op_is_reg(i, t) mi_tie_operands(i, t, k);
         }
+    }
+}
+
+// MIParser::parseMachineMemoryOperand (the forms llc prints for x86): "(flags load|store [ordering] (type) from|into
+// ptr [+ off], align N, basealign N, !tbaa ...)", comma separated. IR values are resolved by their printed name;
+// metadata (!tbaa, !alias.scope, ...) is skipped.
+ra_mir_parse_mem_operands :: (i: Mi, text: string) {
+    t := text;
+    dl := find_index_from_left(t, ", debug-location");
+    if dl >= 0 t = slice(t, 0, dl);
+    p := 0;
+    while p < t.count {
+        while p < t.count && t[p] != #char "(" p += 1;
+        if p >= t.count break;
+        depth := 0; q := p;
+        while q < t.count {
+            if t[q] == #char "(" depth += 1;
+            if t[q] == #char ")" { depth -= 1; if depth == 0 break; }
+            q += 1;
+        }
+        body := slice(t, p + 1, q - p - 1);
+        p = q + 1;
+        m: Mach_Mem_Operand;
+        c := Ra_Scan.{s = body};
+        while true {
+            save := c.p;
+            w := ra_word(*c);
+            if w == {
+                case "volatile"; m.flags |= MMO_VOLATILE;
+                case "non-temporal"; m.flags |= MMO_NON_TEMPORAL;
+                case "dereferenceable"; m.flags |= MMO_DEREFERENCEABLE;
+                case "invariant"; m.flags |= MMO_INVARIANT;
+                case "load"; m.flags |= MMO_LOAD;
+                case "store"; m.flags |= MMO_STORE;
+                case "unordered"; if m.ordering m.failure_ordering = 1; else m.ordering = 1;
+                case "monotonic"; if m.ordering m.failure_ordering = 2; else m.ordering = 2;
+                case "acquire"; if m.ordering m.failure_ordering = 4; else m.ordering = 4;
+                case "release"; if m.ordering m.failure_ordering = 5; else m.ordering = 5;
+                case "acq_rel"; if m.ordering m.failure_ordering = 6; else m.ordering = 6;
+                case "seq_cst"; if m.ordering m.failure_ordering = 7; else m.ordering = 7;
+                case "syncscope";
+                    ra_expect(*c, #char "("); while c.p < c.s.count && c.s[c.p] != #char ")" c.p += 1; c.p += 1;
+                    m.sync_scope = 0;
+                    continue;
+                case "unknown-size"; m.size_unknown = true; break;
+                case;
+                    c.p = save;
+                    break;
+            }
+        }
+        if (m.flags & (MMO_LOAD | MMO_STORE)) == 0 ra_fatal(tprint("MIR: bad memory operand (%)", body));
+        if m.ordering != 0 && body.count && find_index_from_left(body, "syncscope") < 0 m.sync_scope = 1;
+        if !m.size_unknown {
+            ra_expect(*c, #char "(");
+            st := c.p;
+            while c.p < c.s.count && c.s[c.p] != #char ")" c.p += 1;
+            ty := slice(c.s, st, c.p - st);
+            c.p += 1;
+            if begins_with(ty, "s") m.mem_ty = llt_scalar(cast(u32) ra_parse_int(slice(ty, 1, ty.count - 1)));
+            else if begins_with(ty, "p") m.mem_ty = llt_pointer(cast(u32) ra_parse_int(slice(ty, 1, ty.count - 1)), 64);
+            else if begins_with(ty, "<") {
+                // <N x sB>
+                parts := split(slice(ty, 1, ty.count - 2), " x ",, temp);
+                m.mem_ty.kind = .VECTOR_SCALAR;
+                m.mem_ty.elems = cast(u32) ra_parse_int(trim(parts[0]));
+                e := trim(parts[1]);
+                if begins_with(e, "p") { m.mem_ty.kind = .VECTOR_POINTER; m.mem_ty.bits = 64; m.mem_ty.addrspace = cast(u32) ra_parse_int(slice(e, 1, e.count - 1)); }
+                else m.mem_ty.bits = cast(u32) ra_parse_int(slice(e, 1, e.count - 1));
+            } else ra_fatal(tprint("MIR: memory type %", ty));
+        }
+        w := ra_word(*c);
+        if w == "from" || w == "into" || w == "on" {
+            if ra_peek(*c) == #char "`" {
+                // a constant expression pointer: not resolved (the operand keeps no pointer value)
+                c.p += 1;
+                while c.p < c.s.count && c.s[c.p] != #char "`" c.p += 1;
+                c.p += 1;
+                m.ptr_kind = .NONE;
+                w = "";
+            }
+        }
+        if w == "from" || w == "into" || w == "on" {
+            w2 := ra_word(*c);
+            if w2 == "constant-pool" m.ptr_kind = .CONSTANT_POOL;
+            else if w2 == "stack" m.ptr_kind = .STACK;
+            else if w2 == "got" m.ptr_kind = .GOT;
+            else if w2 == "jump-table" m.ptr_kind = .JUMP_TABLE;
+            else if w2 == "unknown-address" m.ptr_kind = .NONE;
+            else if begins_with(w2, "%fixed-stack.") || begins_with(w2, "%stack.") { m.ptr_kind = .FIXED_STACK; m.ptr_fi = ra_fi_from_ref(w2); }
+            else if begins_with(w2, "@") { m.ptr_kind = .IR_VALUE; m.ptr_value = ra_find_global(slice(w2, 1, w2.count - 1)); }
+            else if w2 == "call-entry" {
+                w3 := ra_word(*c);
+                if begins_with(w3, "@") { m.ptr_kind = .GLOBAL_VALUE_CALL_ENTRY; m.ptr_value = ra_find_global(slice(w3, 1, w3.count - 1)); }
+                else { m.ptr_kind = .EXTERNAL_SYMBOL_CALL_ENTRY; m.ptr_sym = copy_string(slice(w3, 1, w3.count - 1)); }
+            } else if begins_with(w2, "%ir.") {
+                m.ptr_kind = .NONE;
+                for blk: fn_blocks(mfn.ir_func) for inst: block_insts(blk) if mi_ir_value_ref(inst) == w2 { m.ptr_kind = .IR_VALUE; m.ptr_value = inst; }
+                if m.ptr_kind == .NONE for k: 0..cast(s64) fn_nargs(mfn.ir_func) - 1 { a := fn_arg(mfn.ir_func, cast(u32) k); if mi_ir_value_ref(a) == w2 { m.ptr_kind = .IR_VALUE; m.ptr_value = a; } }
+                if m.ptr_kind == .NONE ra_fatal(tprint("MIR: unknown IR value %", w2));
+            } else ra_fatal(tprint("MIR: memory operand pointer %", w2));
+            if ra_accept(*c, #char "+") m.offset = ra_parse_int(ra_word(*c));
+            else if ra_accept(*c, #char "-") m.offset = -ra_parse_int(ra_word(*c));
+        }
+        // alignment: llc prints it only when it differs from the size; basealign when the offset lowers it
+        align: s64 = -1; basealign: s64 = -1;
+        while ra_accept(*c, #char ",") {
+            if ra_peek(*c) == #char "!" {   // !tbaa !N, !alias.scope !N, ... (metadata not resolved)
+                while c.p < c.s.count && c.s[c.p] != #char "," c.p += 1;
+                continue;
+            }
+            k := ra_word(*c);
+            if k == "align" align = ra_parse_int(ra_word(*c));
+            else if k == "basealign" basealign = ra_parse_int(ra_word(*c));
+            else if k == "addrspace" m.addrspace = cast(u32) ra_parse_int(ra_word(*c));
+            else if begins_with(k, "!") { ra_word(*c); }   // !tbaa !N etc. (metadata not resolved)
+            else ra_fatal(tprint("MIR: memory operand field % in (%)", k, body));
+        }
+        if basealign >= 0 m.base_align_log2 = log2_of_align(cast(u64) basealign);
+        else if align >= 0 m.base_align_log2 = log2_of_align(cast(u64) align);
+        else {
+            bits := cast(u64) m.mem_ty.bits;
+            if m.mem_ty.kind == .VECTOR_SCALAR || m.mem_ty.kind == .VECTOR_POINTER bits *= m.mem_ty.elems;
+            m.base_align_log2 = log2_of_align((bits + 7) / 8);
+        }
+        mi_add_mem_operand(i, m);
     }
 }
 

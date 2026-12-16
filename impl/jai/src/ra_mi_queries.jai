@@ -297,3 +297,113 @@ lru_add_live_ins :: (l: *Live_Reg_Units, b: Mbb) {
     lru_add_pristines(l);
     for mfn.blocks[b].live_ins lru_add_reg(l, it.reg);
 }
+
+// ---------------------------------------------------------------- AnalyzePhysRegInBundle, computeRegisterLiveness
+Phys_Reg_Info :: struct {
+    clobbered, defined, fully_defined, read, fully_read, dead_def, partial_dead_def, killed: bool;
+}
+
+// llvm::AnalyzePhysRegInBundle (MachineInstrBundle.cpp) for an unbundled instruction
+mi_analyze_phys_reg :: (i: Mi, reg: Mreg) -> Phys_Reg_Info {
+    all_defs_dead := true;
+    pri: Phys_Reg_Info;
+    for k: 0..mi_num_operands(i)-1 {
+        op := mi_op(i, k);
+        if op.kind == .REGISTER_MASK {
+            mask := mfn.reg_masks[op.index];
+            if !((mask[reg / 32] >> (reg % 32)) & 1) pri.clobbered = true;
+            continue;
+        }
+        if op.kind != .REGISTER continue;
+        r := op.reg;
+        if !mreg_is_physical(r) continue;
+        if !x86_regs_overlap(r, reg) continue;
+        covered := x86_is_super_register_eq(reg, r);
+        if mo_reads_reg(op) {
+            pri.read = true;
+            if covered { pri.fully_read = true; if op.flags & MO_KILL pri.killed = true; }
+        } else if op.flags & MO_DEF {
+            pri.defined = true;
+            if covered pri.fully_defined = true;
+            if !(op.flags & MO_DEAD) all_defs_dead = false;
+        }
+    }
+    if all_defs_dead {
+        if pri.fully_defined || pri.clobbered pri.dead_def = true;
+        else if pri.defined pri.partial_dead_def = true;
+    }
+    return pri;
+}
+
+// MachineBasicBlock::LivenessQueryResult
+Lqr :: enum u8 { LIVE; DEAD; UNKNOWN; }
+
+mi_is_debug_or_pseudo_instr :: (i: Mi) -> bool { return mi_is_debug_instr(i) || mi_opc(i) == X86.PSEUDO_PROBE; }
+
+// MachineBasicBlock::computeRegisterLiveness(TRI, Reg, Before, Neighborhood = 10); before = MI_NONE: block end
+mbb_compute_register_liveness :: (b: Mbb, reg: Mreg, before: Mi, neighborhood: s64 = 10) -> Lqr {
+    n := neighborhood;
+    i := before;
+    while i != MI_NONE && n > 0 {
+        if mi_is_debug_or_pseudo_instr(i) { i = mfn.instrs[i].next; continue; }
+        n -= 1;
+        info := mi_analyze_phys_reg(i, reg);
+        if info.read return .LIVE;
+        if info.fully_defined || info.clobbered return .DEAD;
+        i = mfn.instrs[i].next;
+    }
+    if i == MI_NONE {
+        for s: mfn.blocks[b].succs for mfn.blocks[s].live_ins if x86_regs_overlap(it.reg, reg) return .LIVE;
+        return .DEAD;
+    }
+    n = neighborhood;
+    i = before;
+    // i == MI_NONE here means "end": not reachable (handled above)
+    if i != mfn.blocks[b].first {
+        while true {
+            i = mfn.instrs[i].prev;
+            if !mi_is_debug_or_pseudo_instr(i) {
+                n -= 1;
+                info := mi_analyze_phys_reg(i, reg);
+                if info.dead_def return .DEAD;
+                if info.defined {
+                    if !info.partial_dead_def return .LIVE;
+                    break;
+                }
+                if info.killed || info.clobbered return .DEAD;
+                if info.read return .LIVE;
+            }
+            if !(i != mfn.blocks[b].first && n > 0) break;
+        }
+    }
+    while i != mfn.blocks[b].first && mi_is_debug_or_pseudo_instr(mfn.instrs[i].prev) i = mfn.instrs[i].prev;
+    if i == mfn.blocks[b].first {
+        for mfn.blocks[b].live_ins if x86_regs_overlap(it.reg, reg) return .LIVE;
+        return .DEAD;
+    }
+    return .UNKNOWN;
+}
+
+// MachineInstr::findRegisterUseOperandIdx(Reg, TRI = nullptr, isKill = false): -1 when absent
+mi_find_register_use_operand_idx :: (i: Mi, reg: Mreg) -> s64 {
+    for k: 0..mi_num_operands(i)-1 {
+        op := mi_op(i, k);
+        if op.kind != .REGISTER || (op.flags & MO_DEF) continue;
+        if op.reg == reg return k;
+    }
+    return -1;
+}
+// MachineInstr::findRegisterDefOperandIdx(Reg, TRI = nullptr, isDead = false, Overlap = false)
+mi_find_register_def_operand_idx :: (i: Mi, reg: Mreg) -> s64 {
+    for k: 0..mi_num_operands(i)-1 {
+        op := mi_op(i, k);
+        if op.kind != .REGISTER || !(op.flags & MO_DEF) continue;
+        if op.reg == reg return k;
+    }
+    return -1;
+}
+// MachineInstr::registerDefIsDead(Reg, TRI = nullptr)
+mi_register_def_is_dead :: (i: Mi, reg: Mreg) -> bool {
+    k := mi_find_register_def_operand_idx(i, reg);
+    return k >= 0 && (mi_op(i, k).flags & MO_DEAD) != 0;
+}

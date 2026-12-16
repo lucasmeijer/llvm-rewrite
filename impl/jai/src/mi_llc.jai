@@ -268,7 +268,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .EARLY_MACHINE_LICM;
         case .MACHINE_CSE;
         case .MACHINE_SINK;
-        case .PEEPHOLE_OPT;
+        case .PEEPHOLE_OPT; ms_peephole_run();
         case .DEAD_MI_ELIM_2; ms_dead_mi_elim_run();
         case .X86_FIXUP_SETCC;
         case .X86_OPTIMIZE_LEAS;
