@@ -235,6 +235,15 @@ ra_mir_parse_instr :: (line: string, b: Mbb, names: *Table(string, Mreg)) {
             c.p = save;
             break;
         }
+        if ra_peek(c) == #char "<" && begins_with(slice(c.s, c.p, c.s.count - c.p), "<mcsymbol ") {
+            // <mcsymbol NAME> (EH_LABEL / pre- and post-instr symbols; temporary symbols print without a name)
+            c.p += 10;
+            e := c.p;
+            while e < c.s.count && c.s[e] != #char ">" e += 1;
+            o.mo.kind = .MC_SYMBOL; o.mo.sym = copy_string(slice(c.s, c.p, e - c.p)); o.mo.target_flags = tf;
+            c.p = min(e + 1, c.s.count);
+            return o;
+        }
         w := ra_word(c);
         if w.count == 0 && ra_peek(c) == #char "-" { c.p += 1; w = tprint("-%", ra_word(c)); }
         o.mo.target_flags = tf;
@@ -631,7 +640,18 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             while ra_printed_block_number.count <= b array_add(*ra_printed_block_number, -1);
             ra_printed_block_number[b] = ra_parse_int(slice(t, 3, num_end - 3));
             mbb(b).number = cast(s32) b;
-            mbb(b).ir_block = ra_find_ir_block(slice(t, num_end, t.count - num_end - 1));
+            hdr := slice(t, num_end, t.count - num_end - 1);
+            mbb(b).ir_block = ra_find_ir_block(hdr);
+            // block attributes (MIPrinter::printName / printBasicBlock attributes)
+            if contains(hdr, "landing-pad") mbb(b).is_eh_pad = true;
+            if contains(hdr, "machine-block-address-taken") mbb(b).machine_block_address_taken = true;
+            if contains(hdr, "inlineasm-br-indirect-target") mbb(b).is_inline_asm_br_indirect_target = true;
+            at := find_index_from_left(hdr, "ir-block-address-taken ");
+            if at >= 0 mbb(b).address_taken_ir_block = ra_find_ir_block(slice(hdr, at + 23, hdr.count - at - 23));
+            al := find_index_from_left(hdr, "align ");
+            if al >= 0 { c := Ra_Scan.{s = slice(hdr, al + 6, hdr.count - al - 6)}; mbb(b).align_log2 = log2_of_align(cast(u64) ra_parse_int(ra_word(*c))); }
+            cf := find_index_from_left(hdr, "call-frame-size ");
+            if cf >= 0 { c := Ra_Scan.{s = slice(hdr, cf + 16, hdr.count - cf - 16)}; mbb(b).call_frame_size = xx ra_parse_int(ra_word(*c)); }
         }
     }
     if save_num >= 0 mfn.frame.save_point = ra_block_by_number(save_num);
@@ -740,17 +760,31 @@ ra_parse_fp_constant :: (v: string) -> Value_Id {
     if begins_with(lit, "f0x") hex = slice(lit, 3, lit.count - 3);
     else if begins_with(lit, "0xK") hex = slice(lit, 3, lit.count - 3);
     else if begins_with(lit, "0x") hex = slice(lit, 2, lit.count - 2);
+    // APFloat's special values as the MIR constant pool prints them
+    special :: (lit: string, is_double: bool) -> bool, u64 {
+        neg := lit.count && lit[0] == #char "-";
+        body := ifx lit.count && (lit[0] == #char "-" || lit[0] == #char "+") then slice(lit, 1, lit.count - 1) else lit;
+        sign: u64 = 0;
+        if neg sign = ifx is_double then cast(u64) 0x8000_0000_0000_0000 else cast(u64) 0x8000_0000;
+        if body == "inf" return true, sign | (ifx is_double then cast(u64) 0x7FF0_0000_0000_0000 else cast(u64) 0x7F80_0000);
+        if body == "qnan" return true, sign | (ifx is_double then cast(u64) 0x7FF8_0000_0000_0000 else cast(u64) 0x7FC0_0000);
+        return false, 0;
+    }
     hexval :: (h: string) -> u64 { r: u64 = 0; for c: cast([] u8) h { d: u64 = ifx c <= #char "9" then cast(u64) (c - #char "0") else cast(u64) ((c | 0x20) - #char "a" + 10); r = (r << 4) | d; } return r; }
     // decimal / special literals (+qnan, decimal x86_fp80) go through the IR parser below
     if hex.count if ty == {
         case "double";
             bits: u64;
-            if hex.count bits = hexval(hex);
+            is_special, sbits := special(lit, true);
+            if is_special bits = sbits;
+            else if hex.count bits = hexval(hex);
             else { d, ok := string_to_float64(lit); if !ok ra_fatal(tprint("MIR: bad constant '%'", v)); bits = (cast(*u64) *d).*; }
             return const_fp_words(type_simple(.DOUBLE), .[bits]);
         case "float";
             bits: u64;
-            if hex.count == 8 bits = hexval(hex);
+            is_special, sbits := special(lit, false);
+            if is_special bits = sbits;
+            else if hex.count == 8 bits = hexval(hex);
             else {
                 d: float64;
                 if hex.count { b64 := hexval(hex); d = (cast(*float64) *b64).*; }
@@ -760,6 +794,18 @@ ra_parse_fp_constant :: (v: string) -> Value_Id {
             }
             return const_fp_words(type_simple(.FLOAT), .[bits]);
         case "x86_fp80";
+            if !hex.count {
+                // decimal (the value is exact as a double): widen the double's bits to the 80-bit format
+                d, ok := string_to_float64(lit);
+                if !ok ra_fatal(tprint("MIR: bad x86_fp80 constant '%'", v));
+                b := (cast(*u64) *d).*;
+                sgn := b >> 63; ex := cast(s64) ((b >> 52) & 0x7FF); fr := b & 0xF_FFFF_FFFF_FFFF;
+                if ex == 0 && fr == 0 return const_fp_words(type_simple(.X86_FP80), .[0, sgn << 15]);
+                if ex == 0 || ex == 0x7FF ra_fatal(tprint("unsupported: x86_fp80 constant '%' in the MIR driver", v));
+                mant := (cast(u64) 1 << 63) | (fr << 11);
+                se := (sgn << 15) | cast(u64) (ex - 1023 + 16383);
+                return const_fp_words(type_simple(.X86_FP80), .[mant, se]);
+            }
             if hex.count != 20 ra_fatal(tprint("MIR: bad x86_fp80 constant '%'", v));
             se := hexval(slice(hex, 0, 4));
             mant := hexval(slice(hex, 4, 16));
