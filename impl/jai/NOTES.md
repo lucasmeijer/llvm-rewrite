@@ -125,6 +125,21 @@ loops-many n8000 -O2 a segfault):
   8 MB in llc's LSR; LLVM's own llc overflows at 8000).
 - Isel releases each block's ptemp scratch; llc streams the .s per function (no whole-file builder + copy).
 
+**Final comparison (19:10 UTC, origin/main with all L5 passes; full report: reports/compile-time-jai-vs-llvm.md,
+tables from `impl/jai/gen/perf_report.py`)** — CPU jai/LLVM, geomean over tests/perf/compile (instructions, RSS):
+
+| | cpu | instr | rss |
+| --- | ---: | ---: | ---: |
+| opt (parse + print) | 0.69x | 0.80x | 1.12x |
+| opt -O2 | 1.33x | 1.65x | 1.65x |
+| llc -O0 | 1.48x | 1.91x | 1.22x |
+| llc -O2 (LLVM's full -O2 machine pipeline incl. greedy) | 0.94x | 1.34x | 1.55x |
+| full pipeline opt -O2 + llc -O2 | 1.16x | | 1.63x |
+
+All 136 perf rows: cpu 0.83x, instr 1.09x, rss 0.93x; every llc scaling exponent within ~0.2 of LLVM's.
+Start of the day (perf of 9a59b2bb, llc -O2 then still the -O0 machine pipeline): llc -O2 cpu 0.95x but RSS
+10.98x (SPASS 14.4x), oggenc not compilable.
+
 Remaining / next:
 - llc -O0 is ~1.9x LLVM's instructions because LLVM's -O0 uses FastISel (not ported: -O0 output is
   `-fast-isel=false`'s); against LLVM's SelectionDAG at -O0 we are at ~1.15x.
