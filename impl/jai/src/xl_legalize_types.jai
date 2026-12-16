@@ -276,6 +276,18 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             a := xl_get_promoted(tl, sd_op(dag, n, 0));
             b := xl_get_promoted(tl, sd_op(dag, n, 1));
             res = sd_get_node_flags(dag, opc, nvt, .[a, b], dag.n_flags[n] & ~cast(u32) (SDF_NUW | SDF_NSW));
+        case ISD.SMIN; #through;
+        case ISD.SMAX;
+            // PromoteIntRes_SExtIntBinOp
+            a := xl_sext_promoted(tl, sd_op(dag, n, 0));
+            b := xl_sext_promoted(tl, sd_op(dag, n, 1));
+            res = sd_get_node(dag, opc, nvt, a, b);
+        case ISD.UMIN; #through;
+        case ISD.UMAX;
+            // PromoteIntRes_UMINUMAX: zero-extended operands
+            a := xl_zext_promoted(tl, sd_op(dag, n, 0));
+            b := xl_zext_promoted(tl, sd_op(dag, n, 1));
+            res = sd_get_node(dag, opc, nvt, a, b);
         case ISD.SDIV; #through;
         case ISD.SREM;
             a := xl_sext_promoted(tl, sd_op(dag, n, 0));
@@ -578,6 +590,23 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         case ISD.SRL; #through;
         case ISD.SRA;
             lo, hi = xl_expand_shift(tl, n, nvt);
+        case ISD.SMIN; #through;
+        case ISD.SMAX; #through;
+        case ISD.UMIN; #through;
+        case ISD.UMAX;
+            // ExpandIntRes_MINMAX, the generic tail: select(setcc(a, b, pred), a, b), split (the ComputeNumSignBits
+            // and constant-RHS special cases are not ported; ge/le preference for constants is code shape only)
+            a := sd_op(dag, n, 0); b := sd_op(dag, n, 1);
+            pred: u32;
+            if opc == {
+                case ISD.SMAX; pred = ISD.SETGT;
+                case ISD.SMIN; pred = ISD.SETLT;
+                case ISD.UMAX; pred = ISD.SETUGT;
+                case;          pred = ISD.SETULT;
+            }
+            c := sd_get_setcc(dag, xl_setcc_result_type(tl.st, vt), a, b, pred);
+            sel := sd_get_node(dag, ISD.SELECT, vt, c, a, b);
+            lo, hi = xl_split_integer(tl, sel);
         case ISD.SDIV; #through;
         case ISD.UDIV; #through;
         case ISD.SREM; #through;

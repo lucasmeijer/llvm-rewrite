@@ -510,11 +510,11 @@ asm_emit_global_constant :: (c: Value_Id, offset: u64) {
             // emitGlobalConstantLargeAPInt: 8-byte chunks, then the remaining bytes
             w := const_int_value(c);
             n := store / 8;
-            for i: 0..cast(s64)n-1 asm_directive(".quad", tprint("%", cast(s64) (ifx i < w.count then w[i] else 0)));
+            for i: 0..cast(s64)n-1 asm_directive(".quad", tprint("%", cast,no_check(s64) (ifx i < w.count then w[i] else 0)));
             rest := store - n * 8;
             if rest {
                 v := ifx cast(s64) n < w.count then w[n] else 0;
-                if rest == 1 || rest == 2 || rest == 4 || rest == 8 asm_directive(asm_int_directive(rest), tprint("%", cast(s64) (v & ((cast(u64) 1 << (rest * 8)) - 1))));
+                if rest == 1 || rest == 2 || rest == 4 || rest == 8 asm_directive(asm_int_directive(rest), tprint("%", cast,no_check(s64) (v & (((cast(u64) 1) << (rest * 8)) - 1))));
                 else fatal("unsupported: integer global of % bytes", store);
             }
         }
