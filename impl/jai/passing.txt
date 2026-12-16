@@ -4317,6 +4317,9 @@ tests/function/O0-g/abi/byval_calls.ll::run
 tests/function/O0-g/abi/callbacks.ll::isel-ir
 tests/function/O0-g/abi/callbacks.ll::roundtrip
 tests/function/O0-g/abi/callbacks.ll::run
+tests/function/O0-g/abi/fp_abi.ll::isel-ir
+tests/function/O0-g/abi/fp_abi.ll::roundtrip
+tests/function/O0-g/abi/fp_abi.ll::run
 tests/function/O0-g/abi/int128.ll::isel-ir
 tests/function/O0-g/abi/int128.ll::roundtrip
 tests/function/O0-g/abi/int128.ll::run
@@ -4353,6 +4356,9 @@ tests/function/O0/abi/byval_calls.ll::run
 tests/function/O0/abi/callbacks.ll::isel-ir
 tests/function/O0/abi/callbacks.ll::roundtrip
 tests/function/O0/abi/callbacks.ll::run
+tests/function/O0/abi/fp_abi.ll::isel-ir
+tests/function/O0/abi/fp_abi.ll::roundtrip
+tests/function/O0/abi/fp_abi.ll::run
 tests/function/O0/abi/int128.ll::isel-ir
 tests/function/O0/abi/int128.ll::roundtrip
 tests/function/O0/abi/int128.ll::run
@@ -4389,6 +4395,9 @@ tests/function/O2/abi/byval_calls.ll::run
 tests/function/O2/abi/callbacks.ll::isel-ir
 tests/function/O2/abi/callbacks.ll::roundtrip
 tests/function/O2/abi/callbacks.ll::run
+tests/function/O2/abi/fp_abi.ll::isel-ir
+tests/function/O2/abi/fp_abi.ll::roundtrip
+tests/function/O2/abi/fp_abi.ll::run
 tests/function/O2/abi/int128.ll::isel-ir
 tests/function/O2/abi/int128.ll::roundtrip
 tests/function/O2/abi/int128.ll::run
@@ -4427,6 +4436,10 @@ tests/function/pipeline-g/abi/callbacks.ll::isel-ir
 tests/function/pipeline-g/abi/callbacks.ll::opt
 tests/function/pipeline-g/abi/callbacks.ll::roundtrip
 tests/function/pipeline-g/abi/callbacks.ll::run
+tests/function/pipeline-g/abi/fp_abi.ll::isel-ir
+tests/function/pipeline-g/abi/fp_abi.ll::opt
+tests/function/pipeline-g/abi/fp_abi.ll::roundtrip
+tests/function/pipeline-g/abi/fp_abi.ll::run
 tests/function/pipeline-g/abi/int128.ll::isel-ir
 tests/function/pipeline-g/abi/int128.ll::opt
 tests/function/pipeline-g/abi/int128.ll::roundtrip
@@ -4475,6 +4488,10 @@ tests/function/pipeline/abi/callbacks.ll::isel-ir
 tests/function/pipeline/abi/callbacks.ll::opt
 tests/function/pipeline/abi/callbacks.ll::roundtrip
 tests/function/pipeline/abi/callbacks.ll::run
+tests/function/pipeline/abi/fp_abi.ll::isel-ir
+tests/function/pipeline/abi/fp_abi.ll::opt
+tests/function/pipeline/abi/fp_abi.ll::roundtrip
+tests/function/pipeline/abi/fp_abi.ll::run
 tests/function/pipeline/abi/int128.ll::isel-ir
 tests/function/pipeline/abi/int128.ll::opt
 tests/function/pipeline/abi/int128.ll::roundtrip
