@@ -590,6 +590,13 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         case ISD.SRL; #through;
         case ISD.SRA;
             lo, hi = xl_expand_shift(tl, n, nvt);
+        case ISD.FP_TO_SINT; #through;
+        case ISD.FP_TO_UINT;
+            // ExpandIntRes_FP_TO_XINT: a libcall (RTLIB::getFPTOSINT / getFPTOUINT)
+            src := sd_op(dag, n, 0);
+            name := xl_fp_int_libcall_name(opc == ISD.FP_TO_SINT, true, sd_vt(dag, src), vt);
+            res, _ := xl_make_lib_call(dag, name, vt, .[src], true);
+            lo, hi = xl_split_integer(tl, res);
         case ISD.SMIN; #through;
         case ISD.SMAX; #through;
         case ISD.UMIN; #through;
@@ -697,12 +704,31 @@ xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             // an expanded shift amount: only its low half matters
             lo, hi := xl_get_expanded(tl, ops[1]);
             res = sd_get_node(dag, opc, sd_node_vt(dag, n, 0), ops[0], sd_get_zext_or_trunc(dag, lo, xl_shift_amount_ty(sd_node_vt(dag, n, 0))));
+        case ISD.SINT_TO_FP; #through;
+        case ISD.UINT_TO_FP;
+            // ExpandIntOp_XINT_TO_FP: a libcall (RTLIB::getSINTTOFP / getUINTTOFP)
+            dst_vt := sd_node_vt(dag, n, 0);
+            name := xl_fp_int_libcall_name(opc == ISD.SINT_TO_FP, false, dst_vt, sd_vt(dag, ops[0]));
+            r, _ := xl_make_lib_call(dag, name, dst_vt, .[ops[0]], opc == ISD.SINT_TO_FP);
+            res = r;
         case ISD.CopyToReg;
             xl_fatal("unsupported: CopyToReg of an expanded type");
         case;
             xl_fatal(tprint("unsupported: expanding operand % of %", op_no, isd_node_name(opc)));
     }
     xl_replace_value(tl, .{n, 0}, res);
+}
+
+// RTLIB::getFPTOSINT/getFPTOUINT (to_int) and getSINTTOFP/getUINTTOFP for i128 (x86-64 Linux names)
+xl_fp_int_libcall_name :: (signed: bool, to_int: bool, fvt: MVT, ivt: MVT) -> string {
+    if ivt != .i128 xl_fatal(tprint("unsupported: fp/int libcall for %", mvt_name(ivt)));
+    f: string;
+    if fvt == {
+        case .f32; f = "sf"; case .f64; f = "df"; case .f80; f = "xf"; case .f128; f = "tf";
+        case; xl_fatal(tprint("unsupported: fp/int libcall for %", mvt_name(fvt)));
+    }
+    if to_int return tprint("__fix%1%2ti", ifx signed then "" else "uns", f);
+    return tprint("__float%1ti%2", ifx signed then "" else "un", f);
 }
 
 // RTLIB::getSDIV/getUDIV/getSREM/getUREM for the integer types the type legalizer expands (x86-64 Linux names)
