@@ -12,6 +12,10 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.UINT_TO_FP; return xl_x86_combine_uint_to_fp(c, n);
         case ISD.SINT_TO_FP; return xl_x86_combine_sint_to_fp(c, n);
         case ISD.ADD; return xl_x86_combine_add(c, n);
+        case ISD.XOR; return xl_x86_combine_xor(c, n);
+        case X86ISD.BRCOND; return xl_x86_combine_brcond(c, n);
+        case X86ISD.SETCC; return xl_x86_combine_x86_setcc(c, n);
+        case X86ISD.CMOV; return xl_x86_combine_cmov(c, n);
         case ISD.AND; return xl_x86_combine_and(c, n);
         case ISD.SUB; return xl_x86_combine_sub(c, n);
     }
@@ -886,4 +890,117 @@ xl_visit_fneg :: (c: *Xl_Combiner, n: u32) -> SDValue {
     ng := xl_negated(c, sd_op(dag, n, 0));
     if !sd_is_null(ng) return ng;
     return SD_NULL;
+}
+
+// ---------------------------------------------------------------- X86 EFLAGS combines
+
+// checkBoolTestSetCCCombine: (CMP (SETCC cc' flags), 0/1) tested with E/NE is cc' (or its opposite) on flags.
+// Returns (flags, new cc) or SD_NULL. (The RDRAND/RDSEED CMOV case is not ported.)
+xl_x86_check_bool_test_setcc :: (dag: *Sel_Dag, cmp: SDValue, cc_in: s64) -> (SDValue, s64) {
+    cc := cc_in;
+    // This combine only operates on CMP-like nodes.
+    o := sd_vopc(dag, cmp);
+    if !(o == X86ISD.CMP || (o == X86ISD.SUB && !isel_has_any_use_of_value(dag, cmp.node, 0))) return SD_NULL, cc;
+    // Quit if not used as a boolean value.
+    if cc != X86.COND_E && cc != X86.COND_NE return SD_NULL, cc;
+    op1 := sd_op(dag, cmp.node, 0); op2 := sd_op(dag, cmp.node, 1);
+    setcc: SDValue; cv: u64;
+    need_opposite := cc == X86.COND_E;
+    check_against_true := false;
+    if sd_vopc(dag, op1) == ISD.Constant { setcc = op2; cv = dag.n_aux[op1.node]; }
+    else if sd_vopc(dag, op2) == ISD.Constant { setcc = op1; cv = dag.n_aux[op2.node]; }
+    else return SD_NULL, cc;
+    if cv == 1 { need_opposite = !need_opposite; check_against_true = true; }
+    else if cv != 0 return SD_NULL, cc;
+    truncated_to_bool_with_and := false;
+    // Skip (zext $x), (trunc $x), or (and $x, 1) node.
+    while true {
+        so := sd_vopc(dag, setcc);
+        if so == ISD.AND {
+            idx := -1;
+            if xl_is_one_constant(dag, sd_op(dag, setcc.node, 0)) idx = 1;
+            if xl_is_one_constant(dag, sd_op(dag, setcc.node, 1)) idx = 0;
+            if idx < 0 break;
+            setcc = sd_op(dag, setcc.node, cast(u32) idx);
+            truncated_to_bool_with_and = true;
+        } else if so == ISD.ZERO_EXTEND || so == ISD.TRUNCATE {
+            setcc = sd_op(dag, setcc.node, 0);
+        } else break;
+    }
+    so := sd_vopc(dag, setcc);
+    if so == X86ISD.SETCC_CARRY && check_against_true && !truncated_to_bool_with_and return SD_NULL, cc_in;
+    if so == X86ISD.SETCC || so == X86ISD.SETCC_CARRY {
+        ncc := cast(s64) dag.n_aux[sd_op(dag, setcc.node, 0).node];
+        if need_opposite ncc = xl_opposite_cc(ncc);
+        return sd_op(dag, setcc.node, 1), ncc;
+    }
+    if so == X86ISD.CMOV {
+        fv := sd_op(dag, setcc.node, 0); tv := sd_op(dag, setcc.node, 1);
+        if sd_vopc(dag, tv) != ISD.Constant || sd_vopc(dag, fv) != ISD.Constant return SD_NULL, cc_in;
+        f := dag.n_aux[fv.node]; t := dag.n_aux[tv.node];
+        fval_is_false := true;
+        if f != 0 {
+            if f != 1 return SD_NULL, cc_in;
+            need_opposite = !need_opposite;
+            fval_is_false = false;
+        }
+        if fval_is_false && t != 1 return SD_NULL, cc_in;
+        if !fval_is_false && t != 0 return SD_NULL, cc_in;
+        ncc := cast(s64) dag.n_aux[sd_op(dag, setcc.node, 2).node];
+        if need_opposite ncc = xl_opposite_cc(ncc);
+        return sd_op(dag, setcc.node, 3), ncc;
+    }
+    return SD_NULL, cc_in;
+}
+
+// combineSetCCEFLAGS (the ported part: checkBoolTestSetCCCombine)
+xl_x86_combine_setcc_eflags :: (dag: *Sel_Dag, eflags: SDValue, cc: s64) -> (SDValue, s64) {
+    r, ncc := xl_x86_check_bool_test_setcc(dag, eflags, cc);
+    return r, ncc;
+}
+
+// combineBrCond
+xl_x86_combine_brcond :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    cc := cast(s64) dag.n_aux[sd_op(dag, n, 2).node];
+    flags, ncc := xl_x86_combine_setcc_eflags(dag, sd_op(dag, n, 3), cc);
+    if sd_is_null(flags) return SD_NULL;
+    return sd_get_node_vts(dag, X86ISD.BRCOND, dag.n_vts[n], .[sd_op(dag, n, 0), sd_op(dag, n, 1), xl_cc_const(dag, ncc), flags]);
+}
+
+// combineX86SetCC
+xl_x86_combine_x86_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    cc := cast(s64) dag.n_aux[sd_op(dag, n, 0).node];
+    flags, ncc := xl_x86_combine_setcc_eflags(dag, sd_op(dag, n, 1), cc);
+    if sd_is_null(flags) return SD_NULL;
+    return sd_get_node(dag, X86ISD.SETCC, .i8, xl_cc_const(dag, ncc), flags);
+}
+
+// combineCMov (the start: equal operands, and the EFLAGS simplification)
+xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    false_op := sd_op(dag, n, 0); true_op := sd_op(dag, n, 1);
+    cc := cast(s64) dag.n_aux[sd_op(dag, n, 2).node];
+    if true_op == false_op return true_op;
+    flags, ncc := xl_x86_combine_setcc_eflags(dag, sd_op(dag, n, 3), cc);
+    if !sd_is_null(flags) {
+        // We can't always do this as FCMOV only supports a subset of X86 cond (hasFPCMov: B, BE, E, P, A, AE, NE, NP).
+        fvt := sd_vt(dag, false_op);
+        has_fp_cmov := ncc == X86.COND_B || ncc == X86.COND_BE || ncc == X86.COND_E || ncc == X86.COND_P ||
+                       ncc == X86.COND_A || ncc == X86.COND_AE || ncc == X86.COND_NE || ncc == X86.COND_NP;
+        if !(fvt == .f80 || (fvt == .f64 && !st_hasSSE2(c.st)) || (fvt == .f32 && !xs_has(c.st, X86F_FeatureSSE1))) || has_fp_cmov
+            return sd_get_node_vts(dag, X86ISD.CMOV, dag.n_vts[n], .[false_op, true_op, xl_cc_const(dag, ncc), flags]);
+    }
+    return SD_NULL;
+}
+
+// combineXor (the ported part: foldXor1SetCC, (xor (X86setcc cc, flags), 1) --> X86setcc !cc)
+xl_x86_combine_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    lhs := sd_op(dag, n, 0);
+    if !xl_is_one_constant(dag, sd_op(dag, n, 1)) || sd_vopc(dag, lhs) != X86ISD.SETCC return SD_NULL;
+    ncc := xl_opposite_cc(cast(s64) dag.n_aux[sd_op(dag, lhs.node, 0).node]);
+    return sd_get_node(dag, X86ISD.SETCC, sd_node_vt(dag, n, 0), xl_cc_const(dag, ncc), sd_op(dag, lhs.node, 1));
 }
