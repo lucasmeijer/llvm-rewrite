@@ -38,7 +38,8 @@ ra_llc_codegen :: (output: string, stop_after: string) -> bool {
         if e >= 0 doc = slice(doc, 0, e + 1);
         ra_mir_parse_function(doc, fn_number);
         fn_number += 1;
-        if mi_llc.run_pass.count {
+        if pr_mir_print_analyses() {   // -jai-mc-print=<analysis> (pr_driver.jai)
+        } else if mi_llc.run_pass.count {
             // -jai-run-pass=<p1,p2,...>: only those machine passes (input = llc -stop-before=<p1>); names that are
             // not Mi_Pass entries go to the L5 test driver (ra_l5_driver.jai: print<live-intervals>, livevars, ...)
             printed := false;

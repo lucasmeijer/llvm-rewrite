@@ -1,0 +1,92 @@
+// The post-RA machine passes of llc -O2 (L5.post-ra): options and dispatch. The passes are Mi_Pass entries of
+// mi_llc.jai in TargetPassConfig's order (`llc -O2 -debug-pass=Structure`); at -O0 they don't run (llc -O0 doesn't
+// add them). Each one can be switched off with -jai-postra-disable=<name>[,<name>...] (the llc pass names) or all
+// at once with -jai-postra-disable=all, which gives the old -O0-style machine pipeline.
+
+pr_opts: struct {
+    disabled: [..] string;
+    disable_all: bool;
+    print_mbfi: bool;
+    mc_print: [..] string;     // -jai-mc-print=mbfi,mdt,mpdt,mloops: with -jai-ra-mir=<file> (and -stop-after=x),
+                               // print these analyses of the parsed MIR to stderr like llc -passes='print<...>'
+                               // (machine-block-freq, machine-dom-tree, machine-post-dom-tree, machine-loops)      // -jai-print-mbfi: print MachineBlockFrequencyInfo after finalize-isel (to stderr)
+};
+
+pr_llc_parse_option :: (b: string) -> bool {
+    if begins_with(b, "-jai-postra-disable=") {
+        v := slice(b, 20, b.count - 20);
+        for split(v, ",") {
+            if it == "all" pr_opts.disable_all = true;
+            else array_add(*pr_opts.disabled, copy_string(it));
+        }
+        return true;
+    }
+    if b == "-jai-print-mbfi" { pr_opts.print_mbfi = true; return true; }
+    if begins_with(b, "-jai-mc-print=") {
+        for split(slice(b, 14, b.count - 14), ",") array_add(*pr_opts.mc_print, copy_string(it));
+        return true;
+    }
+    return false;
+}
+
+pr_pass_enabled :: (p: Mi_Pass) -> bool {
+    if llc_opts.opt_level == 0 return false;
+    if pr_opts.disable_all return false;
+    name := mi_pass_name(p);
+    for pr_opts.disabled if it == name return false;
+    return true;
+}
+
+// called by mi_run_machine_pass after every pass (debug printing)
+pr_after_pass :: (p: Mi_Pass) {
+    if p == .FINALIZE_ISEL && pr_opts.print_mbfi {
+        mbfi_compute();
+        sb: String_Builder; sb.allocator = temp;
+        mbfi_print(*sb);
+        write_string(builder_to_string(*sb,, allocator = temp), to_standard_error = true);
+    }
+}
+
+// the post-RA passes; returns false for a pass that isn't one of them
+pr_run_pass :: (p: Mi_Pass) -> bool {
+    if p == {
+        case .PR_MACHINE_CP; #through;
+        case .PR_MACHINE_LICM; #through;
+        case .PR_POSTRA_SINK; #through;
+        case .PR_SHRINK_WRAP; #through;
+        case .PR_LATE_CLEANUP; #through;
+        case .PR_BRANCH_FOLDER; #through;
+        case .PR_TAIL_DUP; #through;
+        case .PR_MACHINE_CP2; #through;
+        case .PR_POST_RA_SCHED; #through;
+        case .PR_BLOCK_PLACEMENT; #through;
+        case .PR_EXEC_DOMAIN_FIX; #through;
+        case .PR_BREAK_FALSE_DEPS; #through;
+        case .PR_FIXUP_BW; #through;
+        case .PR_FIXUP_LEA;
+        case; return false;
+    }
+    if !pr_pass_enabled(p) return true;
+    if p == {
+        case .PR_MACHINE_CP;   // not ported yet: no-op
+    }
+    return true;
+}
+
+// -jai-ra-mir + -jai-mc-print: print the analyses of the parsed MIR function; false = not requested
+pr_mir_print_analyses :: () -> bool {
+    if !pr_opts.mc_print.count return false;
+    mf_renumber_blocks();   // LLVM's MIR parser numbers the blocks in layout order (the printed bb.N can differ)
+    for name: pr_opts.mc_print {
+        sb: String_Builder; sb.allocator = temp;
+        if name == {
+            case "mbfi"; mbfi_compute(); mbfi_print(*sb);
+            case "mdt"; mdt_compute(); mdt_print(*sb, *mdt);
+            case "mpdt"; mpdt_compute(); mdt_print(*sb, *mpdt);
+            case "mloops"; mdt_compute(); mloop_compute(); mloop_print(*sb);
+            case; fatal("-jai-mc-print: unknown analysis '%'", name);
+        }
+        write_string(builder_to_string(*sb,, allocator = temp), to_standard_error = true);
+    }
+    return true;
+}

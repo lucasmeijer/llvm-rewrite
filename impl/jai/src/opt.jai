@@ -478,6 +478,7 @@
 #load "isel.jai";   // instruction selection (backend, jai_cg_isel)
 #load "ra_all.jai";
 #load "ms_all.jai";
+#load "mc_all.jai";   // machine analyses + post-RA passes (L5.post-ra)
 
 // One binary for all three tools (build.sh copies bin/opt to bin/llc and bin/llvm-link): the tool is the base name
 // of argv[0]. Building one binary instead of three makes the optimized build 3x cheaper in time and memory.

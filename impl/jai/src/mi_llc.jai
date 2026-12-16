@@ -31,9 +31,24 @@ Mi_Pass :: enum u8 {
     PHI_ELIM;               // "phi-node-elimination"
     TWO_ADDRESS;            // "twoaddressinstruction"
     REG_ALLOC_FAST;         // "regallocfast"
+    // post-RA passes of -O1+ (pr_driver.jai; L5.post-ra)
+    PR_MACHINE_CP;          // "machine-cp"
+    PR_MACHINE_LICM;        // "machinelicm"
+    PR_POSTRA_SINK;         // "postra-machine-sink"
+    PR_SHRINK_WRAP;         // "shrink-wrap"
     PROLOG_EPILOG;          // "prolog-epilog"
+    PR_LATE_CLEANUP;        // "machine-latecleanup"
+    PR_BRANCH_FOLDER;       // "branch-folder"
+    PR_TAIL_DUP;            // "tailduplication"
+    PR_MACHINE_CP2;         // "machine-cp" (second instance)
     POST_RA_PSEUDO;         // "postrapseudos"
     X86_PSEUDO;             // "x86-pseudo"
+    PR_POST_RA_SCHED;       // "post-RA-sched"
+    PR_BLOCK_PLACEMENT;     // "block-placement"
+    PR_EXEC_DOMAIN_FIX;     // "x86-execution-domain-fix"
+    PR_BREAK_FALSE_DEPS;    // "break-false-deps"
+    PR_FIXUP_BW;            // "x86-fixup-bw-insts"
+    PR_FIXUP_LEA;           // "x86-fixup-LEAs"
     CFI_INSTR_INSERTER;     // "cfi-instr-inserter"   (X86 addPreEmitPass2)
 }
 
@@ -64,6 +79,20 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .POST_RA_PSEUDO; return "postrapseudos";
         case .X86_PSEUDO; return "x86-pseudo";
         case .CFI_INSTR_INSERTER; return "cfi-instr-inserter";
+        case .PR_MACHINE_CP; return "machine-cp";
+        case .PR_MACHINE_LICM; return "machinelicm";
+        case .PR_POSTRA_SINK; return "postra-machine-sink";
+        case .PR_SHRINK_WRAP; return "shrink-wrap";
+        case .PR_LATE_CLEANUP; return "machine-latecleanup";
+        case .PR_BRANCH_FOLDER; return "branch-folder";
+        case .PR_TAIL_DUP; return "tailduplication";
+        case .PR_MACHINE_CP2; return "machine-cp,1";
+        case .PR_POST_RA_SCHED; return "post-RA-sched";
+        case .PR_BLOCK_PLACEMENT; return "block-placement";
+        case .PR_EXEC_DOMAIN_FIX; return "x86-execution-domain-fix";
+        case .PR_BREAK_FALSE_DEPS; return "break-false-deps";
+        case .PR_FIXUP_BW; return "x86-fixup-bw-insts";
+        case .PR_FIXUP_LEA; return "x86-fixup-LEAs";
     }
     return "";
 }
@@ -96,6 +125,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     b := a;
     if begins_with(b, "--") b = slice(b, 1, b.count - 1);
     if ra_llc_parse_option(b) return true;   // the -O0 machine passes' test driver (ra_*.jai)
+    if pr_llc_parse_option(b) return true;   // post-RA passes (pr_driver.jai)
     if begins_with(b, "-stop-after=") { mi_llc.stop_after = value_of(b); return true; }
     if b == "-fast-isel" { mi_llc.fast_isel = 1; return true; }
     if begins_with(b, "-fast-isel=") { mi_llc.fast_isel = parse_bool(value_of(b), "fast-isel"); return true; }
@@ -149,6 +179,7 @@ mi_run_machine_pipeline :: (stop_after: Mi_Pass) -> bool {
         pass := cast(Mi_Pass) p;
         if !mi_pass_enabled(pass) { if pass == stop_after return true; continue; }
         mi_run_machine_pass(pass);
+        pr_after_pass(pass);
         if pass == stop_after return true;
     }
     return false;
@@ -182,6 +213,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         mfn.properties = MFP_NO_VREGS | MFP_NO_PHIS | MFP_TRACKS_LIVENESS;
         return;
     }
+    if pr_run_pass(p) return;   // the post-RA passes of -O1+ (pr_driver.jai)
     if p == {
         // TODO(jai_cg_isel / jai_cg_sdag / jai_cg_lower): SelectionDAGISel::runOnMachineFunction
         case .X86_ISEL;

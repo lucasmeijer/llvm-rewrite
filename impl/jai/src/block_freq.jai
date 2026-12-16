@@ -314,6 +314,7 @@ Bfi_Loop :: struct {
 Bfi_Working :: struct { node: u32; loop: s32 = -1; mass: u64; }
 
 Bfi_Impl :: struct {
+    machine: bool;            // MachineBlockFrequencyInfo (mc_bfi.jai): rpot holds Mbb ids, edges from mfn
     bpi: *Bpi;
     li: *Loop_Info;
     f: Value_Id;
@@ -539,6 +540,14 @@ bfi_propagate_mass_to_successors :: (c: *Bfi_Impl, outer: s32, node: u32) -> boo
         if !bfi_add_loop_successors_to_dist(c, outer, pl, *d) return false;
     } else {
         bb := c.rpot[node];
+        if c.machine {
+            for s: mbb(bb).succs {
+                _, sn := table_find(*c.node_of, s);
+                if !bfi_add_to_dist(c, *d, outer, node, sn, mbpi_get_edge_prob_idx(bb, it_index)) return false;
+            }
+            bfi_distribute_mass(c, node, outer, *d);
+            return true;
+        }
         t := block_terminator(bb);
         n := num_successors(t);
         for k: 0..cast(s64) n - 1 {
@@ -603,7 +612,9 @@ bfi_compute_mass_in_loop :: (c: *Bfi_Impl, l: s32) -> bool {
         for h: 0..bfl(c, l).num_headers - 1 {
             hn := bfl(c, l).nodes[h];
             table_set(*c.is_irr_loop_header, hn, true);
-            okw, hw := block_irr_loop_header_weight(c.rpot[hn]);
+            okw: bool; hw: u64;
+            if c.machine okw, hw = mbb_irr_loop_header_weight(c.rpot[hn]);
+            else okw, hw = block_irr_loop_header_weight(c.rpot[hn]);
             if !okw { array_add(*without, h); continue; }
             num_with_weight += 1;
             if !have_min || hw < min_weight { min_weight = hw; have_min = true; }
@@ -707,7 +718,8 @@ irr_build :: (c: *Bfi_Impl, g: *Irr_Graph, outer: s32) {
         } else {
             bb := c.rpot[n];
             succs: [..] Value_Id; succs.allocator = temp;
-            block_successors(bb, *succs);
+            if c.machine { for mbb(bb).succs array_add(*succs, it); }
+            else block_successors(bb, *succs);
             for s: succs { _, sn := table_find(*c.node_of, s); irr_add_edge(c, g, irr, sn, outer); }
         }
     }
@@ -883,13 +895,15 @@ bfi_unwrap_loops :: (c: *Bfi_Impl) {
 }
 
 // BlockFrequencyInfoImpl::calculate
-bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info) -> *Bfi {
+// (machine = true: MachineBlockFrequencyInfo's instantiation over mfn; `li` is mloops, bpi unused)
+bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info, machine := false) -> *Bfi {
     c: Bfi_Impl;
-    c.bpi = bpi; c.li = li; c.f = f;
+    c.bpi = bpi; c.li = li; c.f = f; c.machine = machine;
     c.rpot.allocator = temp; c.node_of.allocator = temp; c.working.allocator = temp; c.loops.allocator = temp;
     c.order.allocator = temp; c.freqs_scaled.allocator = temp; c.is_irr_loop_header.allocator = temp;
     po: [..] Value_Id; po.allocator = temp;
-    cfg_post_order(fn_entry(f), *po);
+    if machine mcfg_post_order(mfn.first_block, *po);
+    else cfg_post_order(fn_entry(f), *po);
     for < k: 0..po.count - 1 array_add(*c.rpot, po[k]);
     for c.rpot table_set(*c.node_of, it, cast(u32) it_index);
     for c.rpot array_add(*c.working, .{cast(u32) it_index, -1, 0});
@@ -925,6 +939,7 @@ bfi_need_iterative_inference :: (c: *Bfi_Impl) -> bool {
     if !sp_opts.use_iterative_bfi_inference return false;
     has_profile, _ := fn_entry_count(c.f);   // Function::hasProfileData
     if !has_profile return false;
+    if c.machine fatal("unsupported: -use-iterative-bfi-inference for MachineBlockFrequencyInfo");
     for l: c.order if bfl(c, l).num_headers > 1 return true;   // LoopData::isIrreducible
     return false;
 }
