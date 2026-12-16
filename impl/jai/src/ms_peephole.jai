@@ -4,7 +4,8 @@
 // Copy rewriting (ValueTracker): ms_copy_rewrite.jai. Load folding: ms_fold.jai. optimizeSelect / optimizeCondBranch are no-ops on X86.
 
 Ms_Peephole :: struct {
-    local_mis: [..] bool;                 // LocalMIs: instructions already seen in this block (by Mi)
+    local_mis: [..] u32;                  // LocalMIs: instructions already seen in this block (by Mi; == local_gen)
+    local_gen: u32;                       // bumped per block (clearing the set is O(1))
     imm_def_regs: [..] Mreg;              // ImmDefRegs
     imm_def_mis: Table(Mreg, Mi);         // ImmDefMIs
     fold_as_load_def_candidates: [..] Mreg;
@@ -27,15 +28,15 @@ ms_peephole_run :: () -> bool {
     return changed;
 }
 
-ms_pp_local :: (st: *Ms_Peephole, i: Mi) -> bool { return i < cast(u32) st.local_mis.count && st.local_mis[i]; }
+ms_pp_local :: (st: *Ms_Peephole, i: Mi) -> bool { return i < cast(u32) st.local_mis.count && st.local_mis[i] == st.local_gen; }
 ms_pp_set_local :: (st: *Ms_Peephole, i: Mi, v: bool) {
     if i >= cast(u32) st.local_mis.count {
         if !v return;
         old := st.local_mis.count;
         array_resize(*st.local_mis, mfn.instrs.count + 64);
-        for k: old..st.local_mis.count-1 st.local_mis[k] = false;
+        for k: old..st.local_mis.count-1 st.local_mis[k] = 0;
     }
-    st.local_mis[i] = v;
+    st.local_mis[i] = ifx v then st.local_gen else 0;
 }
 
 // MachineRegisterInfo::isConstantPhysReg
@@ -72,12 +73,12 @@ ms_is_allocatable_phys :: (r: Mreg) -> bool {
 ms_peephole_block :: (st: *Ms_Peephole, b: Mbb) -> bool {
     changed := false;
     seen_move_imm := false;
-    for * st.local_mis it.* = false;
+    st.local_gen += 1;
     st.imm_def_regs.count = 0;
-    table_reset(*st.imm_def_mis);
+    if st.imm_def_mis.count table_reset(*st.imm_def_mis);
     st.fold_as_load_def_candidates.count = 0;
-    table_reset(*st.na_phys_to_virt);
-    table_reset(*st.copy_src_mis);
+    if st.na_phys_to_virt.count table_reset(*st.na_phys_to_virt);
+    if st.copy_src_mis.count table_reset(*st.copy_src_mis);
 
     is_loop_header := mloop_is_header(b);
     ii := mfn.blocks[b].first;

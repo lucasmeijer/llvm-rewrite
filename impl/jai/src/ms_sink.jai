@@ -2,10 +2,9 @@
 // Ported from llvm/lib/CodeGen/MachineSink.cpp (MachineSinking::run / ProcessBlock / SinkInstruction /
 // FindSuccToSinkTo / isProfitableToSinkTo / AllUsesDominatedByBlock / PostponeSplitCriticalEdge /
 // hasStoreBetween / PerformTrivialForwardCoalescing) and MachineInstr::mayAlias (MachineInstr.cpp).
-// Deviations (never wrong code): MachineCycleInfo is approximated by MachineLoopInfo (identical for reducible
-// control flow; irreducible cycles count as no cycle); alias analysis answers "may alias" (no IR-level AA, no
-// areMemAccessesTriviallyDisjoint); registerPressureSetExceedsLimit (RegPressureTracker) answers "no";
-// MBFI is recomputed after edge splits instead of MBFI->onEdgeSplit; X86 sets no
+// MachineCycleInfo is ms_cycles.jai; MachineInstr::mayAlias asks the codegen AA (BasicAA on the IR);
+// getBBRegisterPressure is a RegPressureTracker without LiveIntervals (ra_sched_pressure.jai's RegisterOperands).
+// Deviations (never wrong code): MBFI is recomputed after edge splits instead of MBFI->onEdgeSplit; X86 sets no
 // EnableSinkAndFold and no sink-insts-to-avoid-spills; SinkingPreventsImplicitNullCheck is false (no
 // make.implicit metadata from clang).
 
@@ -14,10 +13,10 @@ MS_SINK_LOAD_INSTS_PER_BLOCK_THRESHOLD :: 2000;
 MS_SINK_LOAD_BLOCKS_THRESHOLD :: 20;
 
 Ms_Sink :: struct {
-    aa: *Aa_Results;                           // AA (the codegen AAResults)
     ceb_candidates: [..] [2] Mbb;              // CEBCandidates (From, To)
     ce_merge: [..] Ms_Ce_Merge;                // CEMergeCandidates (SrcReg, To) -> From
     to_split: [..] [2] Mbb;                    // ToSplit (SetVector: insertion order)
+    bb_pressure: Table(Mbb, [..] u32);         // CachedRegisterPressure (MaxSetPressure)
     regs_to_clear_kill_flags: [..] Mreg;
     has_store_cache: Table(u64, bool);
     store_instr_cache: Table(u64, [..] Mi);
@@ -29,9 +28,11 @@ ms_sink_run :: () -> bool {
     st: Ms_Sink;
     st.ceb_candidates.allocator = temp; st.ce_merge.allocator = temp; st.to_split.allocator = temp;
     st.regs_to_clear_kill_flags.allocator = temp; st.has_store_cache.allocator = temp;
-    st.store_instr_cache.allocator = temp; st.all_succs.allocator = temp;
+    st.store_instr_cache.allocator = temp; st.all_succs.allocator = temp; st.bb_pressure.allocator = temp;
+    // RegisterOperands::collect / RegisterClassInfo need the reserved registers (LiveIntervals computes them again)
+    lis.reserved.count = 0;
+    ra_init_reserved(*lis.reserved);
     ms_sink_compute_analyses();
-    st.aa = ms_codegen_aa();
     ever := false;
     while true {
         made := false;
@@ -84,7 +85,51 @@ ms_sink_process_block :: (st: *Ms_Sink, b: Mbb) -> bool {
         if ms_sink_trivial_forward_coalescing(mi_) { made = true; continue; }
         if ms_sink_instruction(st, mi_, *saw_store) made = true;
     }
+    table_reset(*st.bb_pressure);   // CachedRegisterPressure.clear()
     return made;
+}
+
+// MachineSinking::getBBRegisterPressure: RegPressureTracker without LiveIntervals receding over the block from its
+// end (nothing live out), MaxSetPressure (cached until the end of the current ProcessBlock)
+ms_sink_bb_pressure :: (st: *Ms_Sink, b: Mbb) -> [] u32 {
+    found, cached := table_find(*st.bb_pressure, b);
+    if found return cached;
+    curr: [..] u32; curr.allocator = temp; array_resize(*curr, X86_NUM_PRESSURE_SETS);
+    mx: [..] u32; mx.allocator = temp; array_resize(*mx, X86_NUM_PRESSURE_SETS);
+    live: Table(Vreg_Or_Unit, bool); live.allocator = temp;
+    inc :: (curr: [] u32, mx: [] u32, vu: Vreg_Or_Unit) {   // increaseRegPressure
+        sets, w := rp_pressure_sets(vu);
+        for ps: sets { curr[ps] += w; mx[ps] = max(mx[ps], curr[ps]); }
+    }
+    dec :: (curr: [] u32, vu: Vreg_Or_Unit) {   // decreaseSetPressure
+        sets, w := rp_pressure_sets(vu);
+        for ps: sets curr[ps] -= w;
+    }
+    ro: Register_Operands;
+    ro.uses.allocator = temp; ro.defs.allocator = temp; ro.dead_defs.allocator = temp;
+    i := mfn.blocks[b].last;
+    while i != MI_NONE {
+        defer i = mfn.instrs[i].prev;
+        if mi_is_debug_or_pseudo_instr(i) continue;
+        ro_collect(*ro, i, false);
+        // bumpDeadDefs
+        for ro.dead_defs if !table_contains(*live, it) inc(curr, mx, it);
+        for ro.dead_defs if !table_contains(*live, it) dec(curr, it);
+        // defs end liveness (a def that is not live is live-out: +w then -w on the current pressure)
+        for ro.defs if table_contains(*live, it) { table_remove(*live, it); dec(curr, it); }
+        // uses start liveness
+        for ro.uses if !table_contains(*live, it) { table_add(*live, it, true); inc(curr, mx, it); }
+    }
+    table_add(*st.bb_pressure, b, mx);
+    return mx;
+}
+
+// MachineSinking::registerPressureSetExceedsLimit
+ms_sink_pressure_set_exceeds_limit :: (st: *Ms_Sink, nregs: u32, rc: u32, b: Mbb) -> bool {
+    w := nregs * cast(u32) x86_rc_reg_weight(rc);
+    p := ms_sink_bb_pressure(st, b);
+    for ps: x86_rc_pressure_sets(rc) if w + p[ps] >= rp_get_pset_limit(ps) return true;
+    return false;
 }
 
 ms_sink_trivial_forward_coalescing :: (i: Mi) -> bool {
@@ -137,8 +182,11 @@ ms_sink_sorted_successors :: (st: *Ms_Sink, i: Mi, b: Mbb) -> [..] Mbb {
     if found return s;
     all: [..] Mbb; all.allocator = temp;
     for mfn.blocks[b].succs array_add(*all, it);
+    is_succ: [..] bool; is_succ.allocator = temp;   // MBB->isSuccessor, as a set (switch blocks)
+    array_resize(*is_succ, mfn.blocks.count);
+    for mfn.blocks[b].succs is_succ[it] = true;
     for c: mdt_children(*mdt, b) {
-        if mdt_idom_block(*mdt, c) == mfn.instrs[i].parent && !mbb_is_successor(b, c) array_add(*all, c);
+        if mdt_idom_block(*mdt, c) == mfn.instrs[i].parent && !is_succ[c] array_add(*all, c);
     }
     opt_size := fn_has_fn_attr(mfn.ir_func, .OptimizeForSize) || fn_has_fn_attr(mfn.ir_func, .MinSize);
     // llvm::stable_sort (a merge sort: switch blocks have thousands of successors)
@@ -237,7 +285,7 @@ ms_sink_is_profitable_to_sink_to :: (st: *Ms_Sink, reg: Mreg, i: Mi, b: Mbb, suc
             if d == MI_NONE continue;
             cyc := mcyc_for(mfn.instrs[d].parent);
             if cyc != mcycle || (mi_is_phi(d) && cyc != NONE && mcyc_is_reducible(cyc) && mcyc_header(cyc) == mfn.instrs[d].parent) continue;
-            // registerPressureSetExceedsLimit(1, RC, SuccToSinkTo): RegPressureTracker not ported (answers no)
+            if ms_sink_pressure_set_exceeds_limit(st, 1, mri_reg_class(r), succ) return false;
         }
     }
     return true;
@@ -259,9 +307,9 @@ ms_mmo_size :: (m: *Mach_Mem_Operand) -> s64 {
     return (bits + 7) / 8;
 }
 
-// MemOperandsHaveAlias (MachineInstr.cpp) with UseTBAA = false. `aar` = null: no AA ("may alias" when the IR
+// MemOperandsHaveAlias (MachineInstr.cpp) with UseTBAA = false. !use_aa: no AA ("may alias" when the IR
 // values differ); otherwise the codegen AAResults (BasicAA; the scoped-noalias / TBAA results see no tags).
-ms_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand, aar: *Aa_Results = null) -> bool {
+ms_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand, use_aa := false) -> bool {
     same := a.ptr_kind == .IR_VALUE && b.ptr_kind == .IR_VALUE && a.ptr_value == b.ptr_value;
     if !same {
         if ms_mmo_is_psv(a) && b.ptr_kind == .IR_VALUE && !ms_mmo_psv_may_alias(a) return false;
@@ -278,16 +326,16 @@ ms_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand, aar: 
         low := ifx mn == a.offset then wa else wb;
         return mn + low > mx;
     }
-    if !aar return true;
+    if !use_aa return true;
     if a.ptr_kind != .IR_VALUE || b.ptr_kind != .IR_VALUE || a.ptr_value == NONE || b.ptr_value == NONE return true;
     la := ifx wa < 0 then LS_BEFORE_OR_AFTER else ls_precise(cast(u64) (wa + a.offset - mn));
     lb := ifx wb < 0 then LS_BEFORE_OR_AFTER else ls_precise(cast(u64) (wb + b.offset - mn));
-    r := aa_alias(aa_query_new(aar), mloc(a.ptr_value, la), mloc(b.ptr_value, lb));
+    r := aa_alias(aa_query_new(ms_codegen_aa()), mloc(a.ptr_value, la), mloc(b.ptr_value, lb));
     return r.kind != AR_NO;
 }
 
-// MachineInstr::mayAlias(AA, Other, UseTBAA = false); aar = null for AA = nullptr
-mi_may_alias :: (a: Mi, b: Mi, aar: *Aa_Results = null) -> bool {
+// MachineInstr::mayAlias(AA, Other, UseTBAA = false); use_aa = false for AA = nullptr
+mi_may_alias :: (a: Mi, b: Mi, use_aa := false) -> bool {
     if mi_is_call(a) || mi_is_call(b) return true;
     if !mi_may_store(a) && !mi_may_store(b) return false;
     if !mi_may_load_or_store(a) || !mi_may_load_or_store(b) return false;
@@ -297,18 +345,23 @@ mi_may_alias :: (a: Mi, b: Mi, aar: *Aa_Results = null) -> bool {
     for x: ma for y: mb {
         px := *mfn.mem_operands[x]; py := *mfn.mem_operands[y];
         if !(px.flags & MMO_STORE) && !(py.flags & MMO_STORE) continue;
-        if ms_mem_operands_have_alias(px, py, aar) return true;
+        if ms_mem_operands_have_alias(px, py, use_aa) return true;
     }
     return false;
 }
 
-// The codegen AAResults of llc (AAResultsWrapperPass over the IR function, after the IR passes of codegen)
+// The codegen AAResults of llc (AAResultsWrapperPass over the IR function, after the IR passes of codegen); built
+// on the first query of the function (the IR dominator tree is not free)
+ms_cg_aa: Aa_Results;
+ms_cg_aa_serial: s64 = -1;
 ms_codegen_aa :: () -> *Aa_Results {
-    f := mfn.ir_func;
-    fam_invalidate(f, PRESERVE_NONE);   // the IR passes of codegen may have changed the function since
-    r := New(Aa_Results,, allocator = temp);
-    r.* = aa_results_for(f);
-    return r;
+    if ms_cg_aa_serial != mfn_serial() {
+        f := mfn.ir_func;
+        fam_invalidate(f, PRESERVE_NONE);   // the IR passes of codegen (and stack coloring) may have changed it
+        ms_cg_aa = aa_results_for(f);
+        ms_cg_aa_serial = mfn_serial();
+    }
+    return *ms_cg_aa;
 }
 
 ms_pair_key :: (a: Mbb, b: Mbb) -> u64 { return (cast(u64) a << 32) | b; }
@@ -319,7 +372,7 @@ ms_sink_has_store_between :: (st: *Ms_Sink, from: Mbb, to: Mbb, i: Mi) -> bool {
     found, v := table_find(*st.has_store_cache, key);
     if found return v;
     sfound, list := table_find(*st.store_instr_cache, key);
-    if sfound { for s: list if mi_may_alias(s, i, st.aa) return true; return false; }
+    if sfound { for s: list if mi_may_alias(s, i, use_aa = true) return true; return false; }
     saw_store := false; aliased := false;
     handled: [..] Mbb; handled.allocator = temp;
     handled_dom: [..] Mbb; handled_dom.allocator = temp;
@@ -366,7 +419,7 @@ ms_sink_has_store_between :: (st: *Ms_Sink, from: Mbb, to: Mbb, i: Mi) -> bool {
                 if mi_is_call(x) || mi_has_ordered_memory_ref(x) { mark(st, handled_dom, bb, from, to, key); return true; }
                 if mi_may_store(x) {
                     saw_store = true;
-                    if mi_may_alias(x, i, st.aa) aliased = true;
+                    if mi_may_alias(x, i, use_aa = true) aliased = true;
                     array_add(*stores, x);
                 }
                 x = mfn.instrs[x].next;
