@@ -395,7 +395,92 @@ x86_isel_preprocess_dag :: (st: *Isel_State) {
 
 // PostprocessISelDAG: peepholes (tryOptimizeRem8Extend, AND/TEST and mask register folds) that are only run
 // when optimizing; at -O0 it does nothing.
+// X86DAGToDAGISel::PostprocessISelDAG: tryOptimizeRem8Extend and the AND + TEST -> TEST folds (the AVX-512 mask
+// (KORTEST) and VEX-move (SUBREG_TO_REG) peepholes: not ported, no AVX here).
 x86_isel_postprocess_dag :: (st: *Isel_State) {
-    // Above -O0 LLVM runs peepholes here (tryOptimizeRem8Extend, TEST/AND folds, AVX-512 mask folds); they only
-    // improve code and are not ported yet.
+    // Skip peepholes at -O0.
+    if st.opt_level == 0 return;
+    dag := st.dag;
+    made_change := false;
+    pos := ISEL_NO_NODE;   // allnodes_end
+    while true {
+        n := ifx pos == ISEL_NO_NODE then dag.last else isel_all_nodes_prev(dag, pos);
+        if n == ISEL_NO_NODE break;
+        pos = n;
+        // Skip dead nodes and any non-machine opcodes.
+        if isel_use_empty(dag, n) || !isel_is_machine_node(dag, n) continue;
+        if x86_try_optimize_rem8_extend(st, n) { made_change = true; continue; }
+        opc := isel_machine_opc(dag, n);
+        if opc == X86.TEST8rr || opc == X86.TEST16rr || opc == X86.TEST32rr || opc == X86.TEST64rr {
+            // ANDrr/rm + TESTrr -> TESTrr/TESTmr
+            op0 := isel_operand(dag, n, 0);
+            if op0 != isel_operand(dag, n, 1) || !sd_has_n_uses_of_value(dag, op0.node, 2, op0.res) || !isel_is_machine_node(dag, op0.node) continue;
+            ando := isel_machine_opc(dag, op0.node);
+            if ando == X86.AND8rr || ando == X86.AND16rr || ando == X86.AND32rr || ando == X86.AND64rr {
+                if isel_has_any_use_of_value(dag, op0.node, 1) continue;
+                ops: [..] SDValue; ops.allocator = temp;
+                for i: 0..cast(s64) isel_num_operands(dag, n) - 1 array_add(*ops, isel_operand(dag, n, cast(u32) i));
+                ops[0] = isel_operand(dag, op0.node, 0);
+                ops[1] = isel_operand(dag, op0.node, 1);
+                dag.cur_order = dag.n_order[n];
+                test := sd_get_machine_node(dag, opc, sd_get_vt_list(dag, .i32), ops);
+                isel_rauw_node(dag, n, test);
+                made_change = true;
+                continue;
+            }
+            new_opc: u32 = 0;
+            if ando == {
+                case X86.AND8rm; new_opc = X86.TEST8mr;
+                case X86.AND16rm; new_opc = X86.TEST16mr;
+                case X86.AND32rm; new_opc = X86.TEST32mr;
+                case X86.AND64rm; new_opc = X86.TEST64mr;
+            }
+            if new_opc == 0 continue;
+            if isel_has_any_use_of_value(dag, op0.node, 1) continue;
+            a := op0.node;
+            // Need to swap the memory and register operand.
+            ops: [7] SDValue;
+            ops[0] = isel_operand(dag, a, 1); ops[1] = isel_operand(dag, a, 2); ops[2] = isel_operand(dag, a, 3);
+            ops[3] = isel_operand(dag, a, 4); ops[4] = isel_operand(dag, a, 5); ops[5] = isel_operand(dag, a, 0);
+            ops[6] = isel_operand(dag, a, 6);   // Chain of memory load
+            dag.cur_order = dag.n_order[n];
+            test := sd_get_machine_node(dag, new_opc, sd_get_vt_list(dag, .i32, .Other), ops);
+            mmos: [..] u32; mmos.allocator = temp;
+            for k: 0..cast(s64) dag.n_nmmo[a] - 1 array_add(*mmos, dag.memref_pool[dag.n_mmo[a] + cast(u32) k]);
+            sd_set_node_mem_refs(dag, test, mmos);
+            isel_rauw_value(dag, .{a, 2}, .{test, 1});
+            isel_rauw_value(dag, .{n, 0}, .{test, 0});
+            made_change = true;
+            continue;
+        }
+    }
+    if made_change sd_remove_dead_nodes(dag);
+}
+
+// X86DAGToDAGISel::tryOptimizeRem8Extend: a movzx/movsx of the low byte of a MOVZX32rr8_NOREX / MOVSX32rr8_NOREX
+// (the 8-bit divide's remainder extension) reuses that extend
+x86_try_optimize_rem8_extend :: (st: *Isel_State, n: u32) -> bool {
+    dag := st.dag;
+    opc := isel_machine_opc(dag, n);
+    if opc != X86.MOVZX32rr8 && opc != X86.MOVSX32rr8 && opc != X86.MOVSX64rr8 return false;
+    n0 := isel_operand(dag, n, 0);
+    // We need to be extracting the lower bit of an extend.
+    if !isel_is_machine_node(dag, n0.node) || isel_machine_opc(dag, n0.node) != X86.EXTRACT_SUBREG return false;
+    idx := isel_operand(dag, n0.node, 1);
+    if !sd_is_constant(dag, idx) || dag.n_aux[idx.node] != X86.sub_8bit return false;
+    // We're looking for either a movsx or movzx to match the original opcode.
+    expected: u32 = ifx opc == X86.MOVZX32rr8 then cast(u32) X86.MOVZX32rr8_NOREX else X86.MOVSX32rr8_NOREX;
+    n00 := isel_operand(dag, n0.node, 0);
+    if !isel_is_machine_node(dag, n00.node) || isel_machine_opc(dag, n00.node) != expected return false;
+    if opc == X86.MOVSX64rr8 {
+        // If we had a sign extend from 8 to 64 bits. We still need to go from 32 to 64.
+        dag.cur_order = dag.n_order[n];
+        ops: [1] SDValue; ops[0] = n00;
+        ext := sd_get_machine_node(dag, X86.MOVSX64rr32, sd_get_vt_list(dag, .i64), ops);
+        isel_rauw_node(dag, n, ext);
+    } else {
+        // Ok we can drop this extend and just use the original extend.
+        isel_rauw_node(dag, n, n00.node);
+    }
+    return true;
 }
