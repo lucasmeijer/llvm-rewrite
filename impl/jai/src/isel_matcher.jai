@@ -1137,7 +1137,7 @@ isel_trace := false;   // set by llc -jai-isel-trace (debugging aid)
 
 // CannotYetSelect
 isel_cannot_yet_select :: (st: *Isel_State, n: u32) {
-    isel_fatal(tprint("unsupported: cannot select: % (instruction selection)", isd_node_name(isel_opcode(st.dag, n))));
+    { dag := st.dag; d := tprint("unsupported: cannot select: % (instruction selection)", isd_node_name(isel_opcode(dag, n))); for k: 0..cast(s64) sd_nops(dag, n) - 1 { o := sd_op(dag, n, cast(u32) k); d = tprint("% [op% %:%]", d, k, isd_node_name(isel_opcode(dag, o.node)), mvt_name(sd_vt(dag, o))); } isel_fatal(d); }
 }
 
 isel_sign_extend64 :: (x: s64, bits: u64) -> s64 {

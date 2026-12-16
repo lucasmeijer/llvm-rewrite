@@ -295,7 +295,8 @@ xl_lower_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     op1 := sd_op(dag, n, 1);
     op2 := sd_op(dag, n, 2);
     vt := sd_vt(dag, op1);
-    if mvt_is_vector(vt) xl_fatal("unsupported: vector select");
+    // vector SELECTs (scalar condition) take the generic CMOV path below (CMOV_VR128 pseudo)
+    if mvt_is_vector(vt) && mvt_size_in_bits(vt) != 128 xl_fatal("unsupported: vector select wider/narrower than 128 bits");
     if xl_is_soft_f16(st, vt) {
         // a soft f16 select is an i16 select of the bit patterns
         r := sd_get_node(dag, ISD.SELECT, .i16, cond, sd_get_bitcast(dag, .i16, op1), sd_get_bitcast(dag, .i16, op2));

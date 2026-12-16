@@ -382,7 +382,10 @@ xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         case ISD.SELECT;
             // PromoteIntOp_SELECT: the i1 condition becomes a promoted target boolean
             assert(op_no == 0);
-            cond := xl_promote_target_boolean(tl, ops[0], sd_vt(dag, ops[1]));
+            // (OpVT = the scalar type of the selected values for SELECT: a vector SELECT keeps a scalar condition)
+            sel_vt := sd_vt(dag, ops[1]);
+            if mvt_is_vector(sel_vt) sel_vt = mvt_vector_element_type(sel_vt);
+            cond := xl_promote_target_boolean(tl, ops[0], sel_vt);
             res = sd_get_node(dag, ISD.SELECT, sd_node_vt(dag, n, 0), cond, ops[1], ops[2]);
         case ISD.SETCC;
             // PromoteIntOp_SETCC: PromoteSetCCOperands (signed predicates sign-extend, the rest zero-extend)

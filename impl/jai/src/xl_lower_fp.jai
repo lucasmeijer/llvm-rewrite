@@ -1070,6 +1070,8 @@ xl_unroll_vector_op :: (dag: *Sel_Dag, n: u32) -> SDValue {
 // The vector FP cases of LowerOperation (called from xl_lower_vector_operation's fallthrough)
 xl_lower_vector_operation_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue, bool {
     n := op.node;
+    // LowerSELECT of a vector with a scalar condition: X86ISD::CMOV (CMOV_VR128 + EmitLoweredSelect)
+    if sd_opc(dag, n) == ISD.SELECT return xl_lower_select(dag, st, op), true;
     if sd_opc(dag, n) == ISD.FCOPYSIGN {
         // LowerFCOPYSIGN, vector form: (mag & ~signmask) | (sign & signmask) as integer logic ops
         vt := sd_node_vt(dag, n, 0);
