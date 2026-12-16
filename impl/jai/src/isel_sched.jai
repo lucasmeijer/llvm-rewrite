@@ -858,20 +858,31 @@ isel_queue_remove :: (s: *Isel_Sched, su: u32) {
 // IsReachable(SU, TargetSU): is `su` reachable from `target` through successor edges?
 isel_is_reachable :: (s: *Isel_Sched, su: u32, target: u32) -> bool {
     if su == target return true;
-    seen: [..] bool; seen.allocator = temp;
-    array_resize(*seen, s.sunits.count);
-    stack: [..] u32; stack.allocator = temp;
-    array_add(*stack, target);
-    seen[target] = true;
+    // the visited marks are generation stamps in a reused array (an N-sized array per query was quadratic in
+    // memory on big blocks)
+    if isel_reach.stamp.count < s.sunits.count {
+        old := isel_reach.stamp.count;
+        array_resize(*isel_reach.stamp, s.sunits.count, initialize = false);
+        for old..isel_reach.stamp.count - 1 isel_reach.stamp[it] = 0;
+    }
+    isel_reach.gen += 1;
+    if isel_reach.gen == 0 { for * isel_reach.stamp it.* = 0; isel_reach.gen = 1; }
+    g := isel_reach.gen;
+    stack := *isel_reach.stack;
+    stack.count = 0;
+    array_add(stack, target);
+    isel_reach.stamp[target] = g;
     while stack.count {
-        x := pop(*stack);
+        stack.count -= 1;
+        x := stack.data[stack.count];
         for d: s.sunits[x].succs {
             if d.su == su return true;
-            if !seen[d.su] { seen[d.su] = true; array_add(*stack, d.su); }
+            if isel_reach.stamp[d.su] != g { isel_reach.stamp[d.su] = g; array_add(stack, d.su); }
         }
     }
     return false;
 }
+isel_reach: struct { stamp: [..] u32; gen: u32; stack: [..] u32; };
 
 // ScheduleDAGTopologicalSort::WillCreateCycle(TargetSU, SU): would adding SU as a predecessor of TargetSU create a
 // cycle?
