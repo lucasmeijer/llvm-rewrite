@@ -10,6 +10,7 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if opc == {
         case ISD.MUL; return xl_x86_combine_mul(c, n);
         case ISD.UINT_TO_FP; return xl_x86_combine_uint_to_fp(c, n);
+        case ISD.SINT_TO_FP; return xl_x86_combine_sint_to_fp(c, n);
         case ISD.ADD; return xl_x86_combine_add(c, n);
         case ISD.SUB; return xl_x86_combine_sub(c, n);
     }
@@ -19,15 +20,52 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
 // DCI.isBeforeLegalize()
 xl_cmb_is_before_legalize :: (c: *Xl_Combiner) -> bool { return c.level == .BeforeLegalizeTypes; }
 
-// combineUIntToFP (the scalar part): Since UINT_TO_FP is legal (it's marked custom), dag combiner won't optimize
-// it to a SINT_TO_FP when the sign bit is known zero. Perform the optimization here.
+// combineUIntToFP (the f16 vector cases are not ported)
 xl_x86_combine_uint_to_fp :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
     op0 := sd_op(dag, n, 0);
     vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) || mvt_is_vector(sd_vt(dag, op0)) return SD_NULL;   // (the vector cases: not ported)
+    in_vt := sd_vt(dag, op0);
+    if mvt_is_vector(in_vt) && mvt_scalar_type(vt) == .f16 return SD_NULL;
+    // UINT_TO_FP(vXi1 / vXi8 / vXi16) -> SINT_TO_FP(ZEXT(to vXi32))
+    if mvt_is_vector(in_vt) && mvt_size_in_bits(mvt_scalar_type(in_vt)) < 32 {
+        dst_vt := mvt_get_vector_vt(.i32, mvt_vector_num_elements(in_vt));
+        p := sd_get_node(dag, ISD.ZERO_EXTEND, dst_vt, op0);
+        return sd_get_node(dag, ISD.SINT_TO_FP, vt, p);
+    }
+    // Since UINT_TO_FP is legal (it's marked custom), dag combiner won't optimize it to a SINT_TO_FP when the sign
+    // bit is known zero. Perform the optimization here.
     if (dag.n_flags[n] & SDF_NONNEG) || sd_sign_bit_is_zero(dag, op0)
         return sd_get_node(dag, ISD.SINT_TO_FP, vt, op0);
+    return SD_NULL;
+}
+
+// combineSIntToFP (combineVectorCompareAndMaskUnaryOp, the f16 cases and the 32-bit x87 FILD form: not ported)
+xl_x86_combine_sint_to_fp :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    op0 := sd_op(dag, n, 0);
+    vt := sd_node_vt(dag, n, 0);
+    in_vt := sd_vt(dag, op0);
+    if mvt_is_vector(in_vt) && mvt_scalar_type(vt) == .f16 return SD_NULL;
+    // SINT_TO_FP(vXi1 / vXi8 / vXi16) -> SINT_TO_FP(SEXT(to vXi32))
+    if mvt_is_vector(in_vt) && mvt_size_in_bits(mvt_scalar_type(in_vt)) < 32 {
+        dst_vt := mvt_get_vector_vt(.i32, mvt_vector_num_elements(in_vt));
+        p := sd_get_node(dag, ISD.SIGN_EXTEND, dst_vt, op0);
+        return sd_get_node(dag, ISD.SINT_TO_FP, vt, p);
+    }
+    // Without AVX512DQ we only support i64 to float scalar conversion. If the upper bits are all the sign bit,
+    // truncate the input to i32 and convert from that.
+    bw := mvt_size_in_bits(mvt_scalar_type(in_vt));
+    if bw > 32 && !xs_has(c.st, X86F_FeatureDQI) {
+        num_sign_bits := cast(s64) sd_compute_num_sign_bits(dag, op0);
+        if num_sign_bits >= bw - 31 {
+            trunc_vt: MVT = .i32;
+            if mvt_is_vector(in_vt) trunc_vt = mvt_get_vector_vt(.i32, mvt_vector_num_elements(in_vt));
+            if xl_cmb_is_before_legalize(c) || trunc_vt != .v2i32
+                return sd_get_node(dag, ISD.SINT_TO_FP, vt, sd_get_node(dag, ISD.TRUNCATE, trunc_vt, op0));
+            // (v2i64 after legalization: the CVTSI2P shuffle form is not ported)
+        }
+    }
     return SD_NULL;
 }
 
