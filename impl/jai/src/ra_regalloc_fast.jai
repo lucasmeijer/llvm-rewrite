@@ -232,12 +232,17 @@ ra_may_live_in :: (ra: *Ra_Fast, vreg: Mreg) -> bool {
     if ra.may_live_across_blocks[vi] return ra_mbb_pred_count(ra.mbb) != 0;
     LIMIT :: 8;
     c := 0;
-    for d: ra_vreg_def_instrs(vreg) {
+    // def_instructions, walked lazily like LLVM's iterator (a PHI-eliminated vreg can have thousands of defs)
+    o := mri_reg_list_head(vreg);
+    while o != MI_NONE {
+        op := *mfn.operands[o];
+        if !(op.flags & MO_DEF) break;   // defs are at the front of the list
         c += 1;
-        if ra_mi_parent(d) != ra.mbb || c >= LIMIT {
+        if ra_mi_parent(op.parent) != ra.mbb || c >= LIMIT {
             ra.may_live_across_blocks[vi] = true;
             return ra_mbb_pred_count(ra.mbb) != 0;
         }
+        o = op.reg_next;
     }
     return false;
 }

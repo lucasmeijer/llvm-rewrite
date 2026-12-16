@@ -480,9 +480,28 @@
 #load "ms_all.jai";
 #load "mc_all.jai";   // machine analyses + post-RA passes (L5.post-ra)
 
+// Deep recursions (ScalarEvolution's exit-limit / guard reasoning over a long chain of loops: ~90 levels of ~13
+// frames for 2000 sequential loops) overflowed the default 8 MB stack where LLVM's smaller frames don't. Raise
+// RLIMIT_STACK at startup: the main thread's stack grows on demand up to the current limit, and the kernel left at
+// least a 128 MB gap below it at exec time, so 120 MB is usable without re-executing.
+main_libc :: #system_library "libc";
+Main_Rlimit :: struct { cur: u64; max: u64; }
+main_getrlimit :: (resource: s32, rl: *Main_Rlimit) -> s32 #foreign main_libc "getrlimit";
+main_setrlimit :: (resource: s32, rl: *Main_Rlimit) -> s32 #foreign main_libc "setrlimit";
+raise_stack_limit :: () {
+    RLIMIT_STACK :: 3;
+    WANT : u64 : 120 * 1024 * 1024;
+    rl: Main_Rlimit;
+    if main_getrlimit(RLIMIT_STACK, *rl) != 0 return;
+    if rl.cur >= WANT return;   // (RLIM_INFINITY is all ones)
+    rl.cur = min(WANT, rl.max);
+    main_setrlimit(RLIMIT_STACK, *rl);
+}
+
 // One binary for all three tools (build.sh copies bin/opt to bin/llc and bin/llvm-link): the tool is the base name
 // of argv[0]. Building one binary instead of three makes the optimized build 3x cheaper in time and memory.
 main :: () {
+    raise_stack_limit();
     temp_pages_setup();
     context.print_style.struct_printer = cost_struct_printer;
     args := get_command_line_arguments();

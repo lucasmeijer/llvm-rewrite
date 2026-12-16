@@ -1066,20 +1066,22 @@ sdb_build_jump_table :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s6
     // default-constructed, unknown, probability)
     Jt_Prob :: struct { mbb: u32; prob: u32; }
     jt_probs: [..] Jt_Prob; jt_probs.allocator = temp;
+    // (hash indexes over jt_probs / dests: linear lookups were quadratic in the number of destinations)
+    jt_prob_index: Table(u32, s64); jt_prob_index.allocator = temp;
+    dest_index: Table(Value_Id, s64); dest_index.allocator = temp;
     for i: first..last {
-        found := false;
-        for jt_probs if it.mbb == clusters[i].mbb { found = true; break; }
-        if !found array_add(*jt_probs, .{clusters[i].mbb, 0});
+        slot, added := find_or_add(*jt_prob_index, clusters[i].mbb);
+        if added { slot.* = jt_probs.count; array_add(*jt_probs, .{clusters[i].mbb, 0}); }
     }
     for i: first..last {
         cl := clusters[i];
         prob = bp_add(prob, cl.prob);
-        for * jt_probs if it.mbb == cl.mbb { it.prob = bp_add(it.prob, cl.prob); break; }
+        { _, k := table_find(*jt_prob_index, cl.mbb); jt_probs[k].prob = bp_add(jt_probs[k].prob, cl.prob); }
         num_cmp: u32 = ifx cl.low == cl.high then cast(u32) 1 else 2;
         bb := mbb(cl.mbb).ir_block;
-        found := false;
-        for * dests if it.bb == bb { it.cmps += num_cmp; found = true; break; }
-        if !found array_add(*dests, .{bb, num_cmp});
+        dslot, dadded := find_or_add(*dest_index, bb);
+        if dadded { dslot.* = dests.count; array_add(*dests, .{bb, num_cmp}); }
+        else dests[dslot.*].cmps += num_cmp;
         if i != first {
             gap := sd_trunc_to_bits(const_int_zext(cl.low) - const_int_zext(clusters[i - 1].high), bits) - 1;
             for 1..gap array_add(*table, default_mbb);
@@ -1099,13 +1101,14 @@ sdb_build_jump_table :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s6
     }
     // The MBB that will load from and jump through the table (created here, inserted by lowerWorkItem).
     jump_mbb := fli_create_detached_mbb(b.fli, inst_block(si));
-    done: [..] u32; done.allocator = temp;
+    done: Table(u32, bool); done.allocator = temp;
     for succ: table {
-        if array_find(done, succ) continue;
+        _, added := find_or_add(*done, succ);
+        if !added continue;
         p: u32 = BP_UNKNOWN;
-        for jt_probs if it.mbb == succ { p = it.prob; break; }
+        found, k := table_find(*jt_prob_index, succ);
+        if found p = jt_probs[k].prob;
         fli_add_successor(b.fli, jump_mbb, succ, p);
-        array_add(*done, succ);
     }
     fli_normalize_succ_probs(b.fli, jump_mbb);
     jt: Sd_Jt_Case;
@@ -1751,16 +1754,14 @@ sd_stub_lower_return :: (dag: *Sel_Dag, chain_in: SDValue, vals: [] SDValue) -> 
 // HandlePHINodesInSuccessorBlocks: copy the PHI inputs of every successor into vregs before the terminator
 sdb_handle_phi_nodes_in_successor_blocks :: (b: *Sd_Builder, bb: Value_Id) {
     t := block_terminator(bb);
-    handled: [..] Value_Id; handled.allocator = temp;
+    handled: Table(Value_Id, bool); handled.allocator = temp;   // SuccsHandled
     constants_out: Table(Value_Id, u32); constants_out.allocator = temp;
     for si: 0..cast(s64) num_successors(t) - 1 {
         succ := get_successor(t, cast(u32) si);
         first := block_first(succ);
         if first == NONE || inst_op(first) != .PHI continue;
-        dup := false;
-        for handled if it == succ { dup = true; break; }
-        if dup continue;
-        array_add(*handled, succ);
+        _, added := find_or_add(*handled, succ);
+        if !added continue;
         mbbi := fli_first_instr(b.fli, fli_get_mbb(b.fli, succ));
         for pn: block_insts(succ) {
             if inst_op(pn) != .PHI break;
@@ -1800,6 +1801,23 @@ sdb_handle_phi_nodes_in_successor_blocks :: (b: *Sd_Builder, bb: Value_Id) {
     }
 }
 sd_phi_incoming_for_block :: (pn: Value_Id, bb: Value_Id) -> Value_Id {
+    // PHIs with many incoming blocks get a (phi, block) -> first operand index (each predecessor asks once: a
+    // linear search each was quadratic, e.g. a switch's join block with thousands of predecessors)
+    if nops(pn) > 32 {
+        found, k := table_find(*sd_phi_index, (cast(u64) pn << 32) | cast(u64) bb);
+        if !found {
+            if !table_contains(*sd_phi_indexed, pn) {
+                table_set(*sd_phi_indexed, pn, true);
+                for j: 0..cast(s64) nops(pn) - 1 {
+                    slot, added := find_or_add(*sd_phi_index, (cast(u64) pn << 32) | cast(u64) ir.u_aux[ir.v_ops[pn] + cast(u32) j]);
+                    if added slot.* = cast(u32) j;
+                }
+                found, k = table_find(*sd_phi_index, (cast(u64) pn << 32) | cast(u64) bb);
+            }
+        }
+        if found return op(pn, k);
+        fatal("PHI has no incoming value for its predecessor");
+    }
     for k: 0..cast(s64) nops(pn) - 1 {
         if ir.u_aux[ir.v_ops[pn] + cast(u32) k] == bb return op(pn, cast(u32) k);
     }
@@ -2529,7 +2547,10 @@ sdb_function_begin :: (b: *Sd_Builder, fli: *Sd_Fli, xl: *X86_Lowering) {
 // The end of a function's instruction selection: the DAG's memory is kept for the next function, the
 // builder's own containers are released.
 sdb_spare_dag: Sel_Dag;
+sd_phi_index: Table(u64, u32);       // sd_phi_incoming_for_block, per function
+sd_phi_indexed: Table(Value_Id, bool);
 sdb_function_end :: (b: *Sd_Builder) {
+    table_reset(*sd_phi_index); table_reset(*sd_phi_indexed);
     sd_reset(*b.dag);
     sdb_spare_dag = b.dag;
     b.dag = .{};
