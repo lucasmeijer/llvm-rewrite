@@ -4379,6 +4379,12 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   LiveIntervalUnion is a sorted array (O(n) inserts) and InterferenceCache recomputes per query - the first places
   to look if greedy shows up in L5.compile-time.
 
+- **Next steps.** (1) Recheck `cmp3`-style comparisons once the MIR driver keeps LLVM's numbering (jai_l5_liveness,
+  2026-12-16): the remaining greedy diffs were all driver artifacts. (2) Compile time on huge single functions
+  (tests/perf/scaling/allocas/n8000: greedy 2.0 s x64 build vs LLVM ~0.1 s): InterferenceCache misses recompute each
+  block with binary searches (LLVM advances iterators block by block), LiveIntervalUnion inserts are O(n).
+  (3) The V_SET0 / FsFLD0 constant-pool fold of X86 foldMemoryOperandImpl (LoadMI form). (4) LiveDebugVariables.
+
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 
 - **What `llc -O2` does today.** The IR part of llc's pipeline runs at the requested level (L1.codegen-ir:
