@@ -1785,6 +1785,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::run
@@ -1793,6 +1794,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/McGill/queens.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/McGill/queens.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::run
@@ -2581,6 +2583,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::roundtrip
@@ -2592,6 +2595,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/McGill/queens.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
@@ -3542,6 +3546,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/McGill/exptree.ll::roundtrip
@@ -3553,6 +3558,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/McGill/queens.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
