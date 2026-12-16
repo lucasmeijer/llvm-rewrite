@@ -59,6 +59,64 @@ n-body, flops, FloatMM): those are the first L5 targets. (Agents had reported hu
 Recurrences-flt 3.5x at -O2 by hand; those programs aren't ::run tests in the corpus, so the report doesn't cover
 them.) The runtime numbers don't depend on `JAI_BUILD`; `--no-build` is fine after any build.
 
+## Compile time of llc (L5.compile-time; /root/jai_l5_compile, 2026-12-16)
+
+Tools: `llc -time-passes` (new: every machine pass by its `Mi_Pass` name, the IR passes as `cg:<PASS>`, the
+SelectionDAG phases under LLVM's "Instruction Selection and Scheduling" timer names (`isel: DAG Combining 1`,
+`isel: Type Legalization`, `isel: DAG Legalization`, `isel: Instruction Selection/Scheduling/Creation`; the rest
+of `x86-isel` is the DAG builder and FunctionLoweringInfo), `(parse)` and `(asm-printer)`; opt got `(parse)` too).
+Compare with `/opt/llvm-23.1.5/bin/llc -O2 -time-passes` (its user+system column). `JAI_RSS_TRACE=1` with
+-time-passes shows which pass raised the peak RSS. `harness/run perf` now has `llc -O0` rows for
+tests/perf/compile and `llc -O0/-O2 -mtriple=x86_64-unknown-linux-gnu` rows for every scaling shape (on LLVM's
+output of the file's first @opt). Behaviour check used for every change: all ::run tests' .s files and the
+-O0/-O2 .s of SPASS/lua/sqlite3 byte-identical to the previous build, with `JAI_TEMP_POISON=1` (scratch memory
+released by a mark or sd_reset is overwritten with 0xA5).
+
+What was slow, and the fix (all behaviour-neutral):
+- **Memory grew with the module** (llc RSS 14x LLVM's on SPASS, 1.3-1.7 GB): `mi_llc_codegen` never released
+  temp, and every block's SelectionDAG was dropped with `b.dag = .{}` (leaked; ~430K blocks leaked on lua).
+  Now temp (ptemp and Basic's) is released after every function (module-level asm state is on the heap: A.sb,
+  .Ltmp labels, symbol tables), and `sd_reset` (sdb_clear) keeps the DAG's arrays (count = 0, capacity kept;
+  by reflection over Sel_Dag's `[..]` members, so new fields are covered), clears the hash tables keeping their
+  memory unless much bigger than their contents, and keeps the `dag.strings` arena (CSE keys, shuffle masks)
+  blocks. The DAG is carried to the next function (sdb_function_end / sdb_spare_dag). External symbol / EH label
+  names outlive the DAG (MachineInstrs point at them): interned on the heap (sd_intern_symbol).
+- **x86_reg_aliases** scanned all ~300 registers x regunit pairs per call: ~1/3 of every function's setup
+  (ra_init_reserved, PEI, regallocfast, and now livevars / the coalescer). It returns a view of a table built once
+  (don't grow the result). `x86_rc_contains` is a bitset lookup.
+- The isel matcher's OpcodeOffset table was rebuilt for every block (it is global now, as LLVM computes it once).
+- `tprint` and local `String_Builder`s zero-filled a 4 KB inline buffer per call (27% of llc -O0 was memset, from
+  the asm printer): ir.jai overrides tprint (same storage) and `sb_init_fast` initializes a `= ---` builder.
+- The SelectionDAG CSE / VT-list maps hash their u32-row keys word-at-a-time (symtab_str_hash) instead of FNV.
+- RegAllocFast recomputed every register class's allocation order per function; it is cached while the reserved
+  registers don't change (as RegisterClassInfo does).
+- LegalizeDAG restarted its walk (new topological order + node list) after every change: quadratic in the block
+  size. It now walks like SelectionDAG::Legalize (order once, backward sweeps, dead nodes deleted on the way):
+  identical output on every test.
+
+Before / after (optimized builds of the same base, origin/main 00d0a67e with the -O2 machine passes as of
+13:00; lua / SPASS from tests/perf/compile after LLVM's opt -O2; instructions from cachegrind):
+
+| | before | after | LLVM |
+| --- | ---: | ---: | ---: |
+| lua llc -O0 instructions | 6.63 G | 3.20 G | 1.66 G (FastISel); 2.74 G with -fast-isel=false |
+| lua llc -O2 instructions | 13.78 G | 5.02 G | 4.91 G |
+| SPASS llc -O0 CPU / RSS | 2.39 s / 1267 MB | 1.12 s / 136 MB | 0.71 s / 79 MB |
+| SPASS llc -O2 CPU / RSS | 4.44 s / 1723 MB | 2.02 s / 165 MB | 3.36 s / 90 MB |
+| lua llc -O2 CPU / RSS | 1.60 s / 655 MB | 0.77 s / 82 MB | 1.20 s / 65 MB |
+| i128 block of 4000 ops, llc -O0 (x64 build) | 9.4 s / 786 MB | 3.9 s / 223 MB | 0.19 s |
+
+Remaining / next:
+- llc -O0 is ~1.9x LLVM's instructions because LLVM's -O0 uses FastISel (not ported: -O0 output is
+  `-fast-isel=false`'s); against LLVM's SelectionDAG at -O0 we are at ~1.15x.
+- **Type legalization is still quadratic** in the block size (xl_legalize_types restarts with a new topological
+  order after every operand legalization: 2.75 s of the 4000-op i128 block). The faithful fix is DAGTypeLegalizer's
+  worklist (ReadyToProcess / NodeId states, ReplaceValueWith). The BURR scheduler's isel_is_reachable allocates and
+  scans an N-sized `seen` array per query (0.76 s there); LLVM uses ScheduleDAGTopologicalSort (bounded DFS, reused
+  BitVector).
+- Per-block costs left in isel: sd_get_leaf builds its CSE key twice, single-VT lists go through the VT-list hash.
+- Per-function: mf_reset frees and regrows every MachineFunction array.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,
