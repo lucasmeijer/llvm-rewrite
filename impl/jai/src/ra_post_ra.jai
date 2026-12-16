@@ -446,8 +446,7 @@ ra_expand_vastart_save_xmm_regs :: (entry: Mbb, pseudo: Mi) {
     // transferSuccessorsAndUpdatePHIs (no PHIs after register allocation)
     while mfn.blocks[entry].succs.count {
         s := mfn.blocks[entry].succs[0];
-        prob := ifx mfn.blocks[entry].succ_probs.count then mfn.blocks[entry].succ_probs[0] else MBB_PROB_UNKNOWN;
-        mbb_add_successor(tail, s, prob);
+        mbb_add_successor_from(tail, s, entry);
         mbb_remove_successor(entry, s);
     }
     mbb_normalize_succ_probs(tail);

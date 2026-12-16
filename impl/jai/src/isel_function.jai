@@ -5,6 +5,13 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
     xl := *tti_get(f).xl;
     fli: Sd_Fli;
     fli_set(*fli, f, xl);
+    // FuncInfo->BPI (UseMBPI && maintainPGOProfile: OptLevel != None): the Branch Probability Analysis that llc runs
+    // right before instruction selection, on the IR after CodeGenPrepare and its friends.
+    if opt_level != 0 {
+        none: Preserved;
+        fam_invalidate(f, none);
+        fli.bpi = get_bpi(f);
+    }
     sd_eh_function_begin(*fli);   // EH pads, the function's EH tables (sd_eh.jai)
     b: Sd_Builder;
     sdb_function_begin(*b, *fli, xl);
@@ -40,13 +47,15 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
             btb := *b.bt_cases[k];
             ej := btb.cases.count;
             j := 0;
+            unhandled_prob := btb.prob;
             while j < ej {
+                unhandled_prob = bp_sub(unhandled_prob, btb.cases[j].extra_prob);
                 next_mbb: u32;
                 last_skipped := (btb.contiguous_range || btb.fallthrough_unreachable) && j + 2 == ej;
                 if last_skipped next_mbb = btb.cases[j + 1].target_bb;   // fall through to the final test's target
                 else if j + 1 == ej next_mbb = btb.default_mbb;
                 else next_mbb = btb.cases[j + 1].this_bb;
-                sdb_build_bit_test_case_dag(*b, k, j, next_mbb);
+                sdb_build_bit_test_case_dag(*b, k, j, next_mbb, unhandled_prob);
                 xl_legalize_and_combine(*b.dag, xl);
                 cst: Isel_State;
                 isel_init_function(*cst, *b.dag, ctx, opt_level);

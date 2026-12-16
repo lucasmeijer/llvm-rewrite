@@ -85,7 +85,6 @@ xl_call_frame_size_at :: (i: Mi) -> u32 {
 xl_transfer_successors_and_update_phis :: (to: Mbb, from: Mbb) {
     while mfn.blocks[from].succs.count {
         s := mfn.blocks[from].succs[0];
-        prob := ifx mfn.blocks[from].succ_probs.count then mfn.blocks[from].succ_probs[0] else MBB_PROB_UNKNOWN;
         // Fix up any PHI nodes in the successor.
         p := ra_mbb_first(s);
         while p != MI_NONE && ra_mi_opcode(p) == X86.PHI {
@@ -97,7 +96,7 @@ xl_transfer_successors_and_update_phis :: (to: Mbb, from: Mbb) {
             }
             p = ra_mi_next(p);
         }
-        mbb_add_successor(to, s, prob);
+        mbb_add_successor_from(to, s, from);
         mbb_remove_successor(from, s);
     }
 }

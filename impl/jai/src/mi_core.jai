@@ -454,18 +454,46 @@ mf_blocks :: () -> [..] Mbb {
     return r;
 }
 
-// MachineBasicBlock::addSuccessor(succ, prob); prob = MBB_PROB_UNKNOWN for addSuccessorWithoutProb
+// MachineBasicBlock::addSuccessor(Succ, Prob = unknown): the probability list is either empty (if the successor
+// list isn't, probabilities are disabled) or has the same size as the successor list.
 MBB_PROB_UNKNOWN :: cast(u32) 0xFFFF_FFFF;
 MBB_PROB_DENOMINATOR :: cast(u32) 1 << 31;
 mbb_add_successor :: (b: Mbb, succ: Mbb, prob: u32 = MBB_PROB_UNKNOWN) {
     bb := mbb(b);
-    // probabilities are kept for every successor or for none (LLVM asserts this)
-    if prob != MBB_PROB_UNKNOWN || bb.succ_probs.count {
-        if bb.succ_probs.count == 0 && bb.succs.count == 0 array_add(*bb.succ_probs, prob);
-        else if bb.succ_probs.count == bb.succs.count array_add(*bb.succ_probs, prob);
-    }
+    if !(bb.succ_probs.count == 0 && bb.succs.count != 0) array_add(*bb.succ_probs, prob);
     array_add(*bb.succs, succ);
     array_add(*mbb(succ).preds, b);
+}
+// MachineBasicBlock::addSuccessorWithoutProb: drops every probability of the block
+mbb_add_successor_without_prob :: (b: Mbb, succ: Mbb) {
+    bb := mbb(b);
+    bb.succ_probs.count = 0;
+    array_add(*bb.succs, succ);
+    array_add(*mbb(succ).preds, b);
+}
+// MachineBasicBlock::getSuccProbability
+mbb_get_succ_probability :: (b: Mbb, idx: s64) -> u32 {
+    bb := mbb(b);
+    if bb.succ_probs.count == 0 return bp_make(1, cast(u64) bb.succs.count);
+    p := bb.succ_probs[idx];
+    if p != MBB_PROB_UNKNOWN return p;
+    // For unknown probabilities, collect the sum of all known ones, and evenly distribute the complement of the sum
+    // to each unknown probability.
+    known := 0;
+    sum: u32 = 0;
+    for bb.succ_probs if it != MBB_PROB_UNKNOWN { sum = bp_add(sum, it); known += 1; }
+    return bp_compl(sum) / cast(u32) (bb.succ_probs.count - known);
+}
+// MachineBasicBlock::setSuccProbability
+mbb_set_succ_probability :: (b: Mbb, idx: s64, prob: u32) {
+    bb := mbb(b);
+    if bb.succ_probs.count == 0 return;
+    bb.succ_probs[idx] = prob;
+}
+// transferSuccessors' per-successor step: addSuccessor(Succ, FromMBB's first probability), or WithoutProb
+mbb_add_successor_from :: (to: Mbb, succ: Mbb, from: Mbb) {
+    if mbb(from).succ_probs.count mbb_add_successor(to, succ, mbb(from).succ_probs[0]);
+    else mbb_add_successor_without_prob(to, succ);
 }
 
 mbb_remove_successor :: (b: Mbb, succ: Mbb) {
@@ -484,17 +512,8 @@ mbb_is_successor :: (b: Mbb, succ: Mbb) -> bool {
     return false;
 }
 
-// MachineBasicBlock::normalizeSuccProbs: scale known probabilities to sum to one
-mbb_normalize_succ_probs :: (b: Mbb) {
-    bb := mbb(b);
-    if bb.succ_probs.count == 0 return;
-    sum: u64 = 0;
-    unknown := 0;
-    for bb.succ_probs { if it == MBB_PROB_UNKNOWN unknown += 1; else sum += it; }
-    if unknown || sum == 0 || sum == MBB_PROB_DENOMINATOR return;
-    // BranchProbability::normalizeProbabilities: each p = p * D / sum rounded
-    for * bb.succ_probs it.* = cast(u32) ((cast(u64) it.* * MBB_PROB_DENOMINATOR + sum / 2) / sum);
-}
+// MachineBasicBlock::normalizeSuccProbs (BranchProbability::normalizeProbabilities)
+mbb_normalize_succ_probs :: (b: Mbb) { bp_normalize(mbb(b).succ_probs); }
 
 mbb_add_live_in :: (b: Mbb, reg: Mreg, lane_mask: u64 = 0xFFFF_FFFF_FFFF_FFFF) {
     li: Mbb_Live_In;

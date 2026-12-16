@@ -23,6 +23,7 @@ Sd_Fli :: struct {
     phi_nodes_to_update: [..] struct { phi: Value_Id; part: u32; reg: u32; mi: u32 = NONE; };
     mbb: u32;                                // the current MBB
     elided_arg_copy: Table(Value_Id, bool);  // ElidedArgCopyInstrs: argument stores replaced by copy elision
+    bpi: *Bpi;                               // BPI: null at -O0 (SelectionDAGISel: UseMBPI && maintainPGOProfile)
 
     // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
     vreg_vts: [..] MVT;
@@ -86,8 +87,28 @@ fli_create_detached_mbb :: (fli: *Sd_Fli, ir_block: Value_Id) -> u32 { return mb
 fli_insert_mbb :: (fli: *Sd_Fli, m: u32, before: u32) { mf_insert_block(ifx before == SD_NULL_NODE then MI_NONE else before, m); }
 // MachineJumpTableInfo::createJumpTableIndex (EK_BlockAddress: the static relocation model)
 fli_create_jump_table :: (fli: *Sd_Fli, blocks: [] u32) -> s32 { return mf_create_jump_table(blocks); }
-// MachineBasicBlock::addSuccessor(Dst) / addSuccessorWithoutProb (BPI is null at -O0)
-fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) { mbb_add_successor(src, dst); }
+// MachineBasicBlock::addSuccessor(Dst) with an unknown probability (visitUncondBr, the default-only switch)
+fli_add_successor_unknown :: (fli: *Sd_Fli, src: u32, dst: u32) { mbb_add_successor(src, dst); }
+// SelectionDAGBuilder::addSuccessorWithProb: without BPI addSuccessorWithoutProb, else an unknown probability is
+// getEdgeProbability(Src, Dst)
+fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32, prob: u32 = BP_UNKNOWN) {
+    if !fli.bpi { mbb_add_successor_without_prob(src, dst); return; }
+    p := prob;
+    if p == BP_UNKNOWN p = fli_edge_probability(fli, src, dst);
+    mbb_add_successor(src, dst, p);
+}
+// SelectionDAGBuilder::getEdgeProbability(Src, Dst) on the IR blocks of the MBBs
+fli_edge_probability :: (fli: *Sd_Fli, src: u32, dst: u32) -> u32 {
+    src_bb := mbb(src).ir_block;
+    dst_bb := mbb(dst).ir_block;
+    if !fli.bpi {
+        n := block_num_successors(src_bb);
+        if n < 1 n = 1;
+        return bp_make(1, cast(u64) n);
+    }
+    return bpi_edge_probability(fli.bpi, src_bb, dst_bb);
+}
+fli_normalize_succ_probs :: (fli: *Sd_Fli, m: u32) { mbb_normalize_succ_probs(m); }
 fli_next_instr :: (fli: *Sd_Fli, i: u32) -> u32 { if i == MI_NONE return MI_NONE; return mi(i).next; }
 // SelectionDAGBuilder::NextBlock: the next MBB in layout order (SD_NULL_NODE = none)
 fli_next_block :: (fli: *Sd_Fli, m: u32) -> u32 { n := mbb(m).next; if n == MI_NONE return SD_NULL_NODE; return n; }
@@ -108,7 +129,10 @@ fli_insert_new_mbb :: (fli: *Sd_Fli, ir_block: Value_Id, before: u32) -> u32 {
     fatal("unsupported: switch lowering needs the MachineFunction layer (SD_USE_MIR)");
     return 0;
 }
-fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32) {}
+fli_add_successor :: (fli: *Sd_Fli, src: u32, dst: u32, prob: u32 = BP_UNKNOWN) {}
+fli_add_successor_unknown :: (fli: *Sd_Fli, src: u32, dst: u32) {}
+fli_edge_probability :: (fli: *Sd_Fli, src: u32, dst: u32) -> u32 { return BP_UNKNOWN; }
+fli_normalize_succ_probs :: (fli: *Sd_Fli, m: u32) {}
 fli_create_detached_mbb :: (fli: *Sd_Fli, ir_block: Value_Id) -> u32 { fatal("unsupported: jump tables need SD_USE_MIR"); return 0; }
 fli_insert_mbb :: (fli: *Sd_Fli, m: u32, before: u32) {}
 fli_mbb_ir_block :: (fli: *Sd_Fli, m: u32) -> Value_Id { return fli.mbb_blocks[m]; }

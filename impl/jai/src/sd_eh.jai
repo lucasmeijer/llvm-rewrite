@@ -92,9 +92,14 @@ sdb_visit_invoke :: (b: *Sd_Builder, i: Value_Id) {
     if first == NONE || inst_op(first) != .LANDINGPAD fatal("unsupported: invoke unwinding to a funclet pad");
     ret_mbb := fli_get_mbb(b.fli, normal);
     lp_mbb := fli_get_mbb(b.fli, eh_pad);
+    // EHPadBBProb = BPI ? BPI->getEdgeProbability(InvokeBB, EHPadBB) : 0 (findUnwindDestinations: a landing pad
+    // is the only destination)
+    lp_prob: u32 = 0;
+    if b.fli.bpi lp_prob = bpi_edge_probability(b.fli.bpi, inst_block(i), eh_pad);
     fli_add_successor(b.fli, invoke_mbb, ret_mbb);
     mbb(cast(Mbb) lp_mbb).is_eh_pad = true;
-    fli_add_successor(b.fli, invoke_mbb, lp_mbb);
+    fli_add_successor(b.fli, invoke_mbb, lp_mbb, lp_prob);
+    fli_normalize_succ_probs(b.fli, invoke_mbb);
     sdb_cur_loc(b);
     dag.root = sd_get_node(dag, ISD.BR, .Other, sdb_get_control_root(b), sd_get_basic_block(dag, ret_mbb));
 }

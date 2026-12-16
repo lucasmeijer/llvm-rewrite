@@ -511,11 +511,12 @@ sdb_visit_select :: (b: *Sd_Builder, i: Value_Id) {
     sdb_set_value(b, i, sd_get_node_flags(*b.dag, opc, sd_vt(*b.dag, t), tmp, sdb_ir_flags(i)));
 }
 
-// visitUncondBr: at -O0 the branch is always emitted
+// visitUncondBr: at -O0 the branch is always emitted, else only when the successor is not the next block
 sdb_visit_br :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
     succ := fli_get_mbb(b.fli, op(i, 0));
-    fli_add_successor(b.fli, b.fli.mbb, succ);   // BrMBB->addSuccessor(Succ0MBB)
+    fli_add_successor_unknown(b.fli, b.fli.mbb, succ);   // BrMBB->addSuccessor(Succ0MBB)
+    if succ == fli_next_block(b.fli, b.fli.mbb) && llc_opts.opt_level != 0 return;
     chain := sdb_get_control_root(b);
     sdb_cur_loc(b);
     br := sd_get_node(dag, ISD.BR, .Other, chain, sd_get_basic_block(dag, succ));
@@ -550,6 +551,8 @@ Sd_Case_Block :: struct {
     false_bb: u32;
     this_bb: u32;
     order: u32;               // SDLoc IROrder
+    true_prob: u32 = BP_UNKNOWN;
+    false_prob: u32 = BP_UNKNOWN;
 }
 
 // visitCondBr: and/or trees of conditions become a sequence of branches (FindMergedConditions); otherwise
@@ -565,7 +568,8 @@ sdb_visit_condbr :: (b: *Sd_Builder, i: Value_Id) {
     if vkind(cond_val) == .INST && has_one_use(cond_val) && !is_unpredictable {
         opcode, bop0, bop1 := sd_match_logical_and_or(cond_val);
         if opcode != 0 && !sdb_should_keep_jump_conditions_together(b, i, opcode, bop0, bop1) {
-            sdb_find_merged_conditions(b, cond_val, succ0, succ1, br_mbb, br_mbb, opcode, false);
+            sdb_find_merged_conditions(b, cond_val, succ0, succ1, br_mbb, br_mbb, opcode,
+                                       fli_edge_probability(b.fli, br_mbb, succ0), fli_edge_probability(b.fli, br_mbb, succ1), false);
             // If the compares in later blocks need to use values not currently exported from this block,
             // export them now. This block should always be the first entry.
             assert(b.switch_cases[0].this_bb == br_mbb, "Unexpected lowering!");
@@ -650,10 +654,29 @@ sdb_should_keep_jump_conditions_together :: (b: *Sd_Builder, br: Value_Id, opc: 
     base_cost := 2;   // -x86-br-merging-base-cost (no CCMP)
     if opc == SD_LOGICAL_AND && is_icmp_eq(lhs) && is_icmp_eq(rhs) base_cost += 1;
     if opc == SD_LOGICAL_OR && is_icmp_eq(lhs) && is_icmp_eq(rhs) return false;   // {-1, -1, -1}
-    // -O1+: the likely/unlikely biases need BranchProbabilityInfo (not wired into the builder yet); keep the
-    // conditions together there (one CaseBlock: same behaviour, different branch shape).
-    if llc_opts.opt_level != 0 return true;
+    LIKELY_BIAS :: 0;     // -x86-br-merging-likely-bias
+    UNLIKELY_BIAS :: -1;  // -x86-br-merging-unlikely-bias
     cost_thresh := base_cost;
+    // (LikelyBias || UnlikelyBias: BPI is consulted when the function has one)
+    bpi := b.fli.bpi;
+    if bpi {
+        // See if we are either likely to get an early out or compute both lhs/rhs of the condition.
+        if_false := op(br, 1);   // I.getSuccessor(0)
+        if_true := op(br, 2);    // I.getSuccessor(1)
+        likely := -1;
+        if bpi_is_edge_hot(bpi, inst_block(br), if_true) likely = 1;
+        else if bpi_is_edge_hot(bpi, inst_block(br), if_false) likely = 0;
+        if likely >= 0 {
+            if opc == (ifx likely == 1 then SD_LOGICAL_AND else SD_LOGICAL_OR) {
+                // Its likely we will have to compute both lhs and rhs of condition
+                cost_thresh += LIKELY_BIAS;
+            } else {
+                if UNLIKELY_BIAS < 0 return false;
+                // Its likely we will get an early out.
+                cost_thresh -= UNLIKELY_BIAS;
+            }
+        }
+    }
     if cost_thresh <= 0 return false;
     // collectInstructionDeps (MapVector: insertion order)
     MAX_RECURSION_DEPTH :: 6;   // SelectionDAG::MaxRecursionDepth
@@ -697,13 +720,13 @@ sdb_should_keep_jump_conditions_together :: (b: *Sd_Builder, br: Value_Id, opc: 
 }
 
 // FindMergedConditions
-sdb_find_merged_conditions :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u32, cur_bb: u32, switch_bb: u32, opc: s32, invert_in: bool) {
+sdb_find_merged_conditions :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u32, cur_bb: u32, switch_bb: u32, opc: s32, tprob: u32, fprob: u32, invert_in: bool) {
     invert := invert_in;
     cur_ir := fli_mbb_ir_block(b.fli, cur_bb);
     // Skip over not part of the tree and remember to invert op and operands at next level.
     not_cond := sd_match_not(cond);
     if not_cond != NONE && sd_in_block(not_cond, cur_ir) {
-        sdb_find_merged_conditions(b, not_cond, tbb, fbb, cur_bb, switch_bb, opc, !invert);
+        sdb_find_merged_conditions(b, not_cond, tbb, fbb, cur_bb, switch_bb, opc, tprob, fprob, !invert);
         return;
     }
     bopc: s32 = 0;
@@ -718,27 +741,38 @@ sdb_find_merged_conditions :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u3
     // If this node is not part of the or/and tree, emit it as a branch.
     in_tree := bopc != 0 && bopc == opc && has_one_use(cond);
     if !in_tree || inst_block(cond) != cur_ir || !sd_in_block(bop0, cur_ir) || !sd_in_block(bop1, cur_ir) {
-        sdb_emit_branch_for_merged_condition(b, cond, tbb, fbb, cur_bb, switch_bb, invert);
+        sdb_emit_branch_for_merged_condition(b, cond, tbb, fbb, cur_bb, switch_bb, tprob, fprob, invert);
         return;
     }
     // Create TmpBB after CurBB.
     tmp_bb := fli_insert_new_mbb(b.fli, cur_ir, fli_next_block(b.fli, cur_bb));
     if opc == SD_LOGICAL_OR {
         // BB1: jmp_if_X TBB; jmp TmpBB.  TmpBB: jmp_if_Y TBB; jmp FBB
-        sdb_find_merged_conditions(b, bop0, tbb, tmp_bb, cur_bb, switch_bb, opc, invert);
-        sdb_find_merged_conditions(b, bop1, tbb, fbb, tmp_bb, switch_bb, opc, invert);
+        // BB1's probabilities are A/2 and A/2+B, TmpBB's A/(1+B) and 2B/(1+B).
+        new_true := tprob / 2;
+        new_false := bp_add(tprob / 2, fprob);
+        sdb_find_merged_conditions(b, bop0, tbb, tmp_bb, cur_bb, switch_bb, opc, new_true, new_false, invert);
+        probs: [2] u32; probs[0] = tprob / 2; probs[1] = fprob;
+        bp_normalize(probs);
+        sdb_find_merged_conditions(b, bop1, tbb, fbb, tmp_bb, switch_bb, opc, probs[0], probs[1], invert);
     } else {
         // BB1: jmp_if_X TmpBB; jmp FBB.  TmpBB: jmp_if_Y TBB; jmp FBB
-        sdb_find_merged_conditions(b, bop0, tmp_bb, fbb, cur_bb, switch_bb, opc, invert);
-        sdb_find_merged_conditions(b, bop1, tbb, fbb, tmp_bb, switch_bb, opc, invert);
+        // BB1's probabilities are A+B/2 and B/2, TmpBB's 2A/(1+A) and B/(1+A).
+        new_true := bp_add(tprob, fprob / 2);
+        new_false := fprob / 2;
+        sdb_find_merged_conditions(b, bop0, tmp_bb, fbb, cur_bb, switch_bb, opc, new_true, new_false, invert);
+        probs: [2] u32; probs[0] = tprob; probs[1] = fprob / 2;
+        bp_normalize(probs);
+        sdb_find_merged_conditions(b, bop1, tbb, fbb, tmp_bb, switch_bb, opc, probs[0], probs[1], invert);
     }
 }
 
 // EmitBranchForMergedCondition: a compare leaf merges into the CaseBlock; anything else is tested against true
-sdb_emit_branch_for_merged_condition :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u32, cur_bb: u32, switch_bb: u32, invert: bool) {
+sdb_emit_branch_for_merged_condition :: (b: *Sd_Builder, cond: Value_Id, tbb: u32, fbb: u32, cur_bb: u32, switch_bb: u32, tprob: u32, fprob: u32, invert: bool) {
     bb := fli_mbb_ir_block(b.fli, cur_bb);
     cb: Sd_Case_Block;
     cb.true_bb = tbb; cb.false_bb = fbb; cb.this_bb = cur_bb; cb.order = b.sdnode_order;
+    cb.true_prob = tprob; cb.false_prob = fprob;
     if vkind(cond) == .INST && (inst_op(cond) == .ICMP || inst_op(cond) == .FCMP) {
         if cur_bb == switch_bb ||
            (sdb_is_exportable_from_current_block(b, op(cond, 0), bb) && sdb_is_exportable_from_current_block(b, op(cond, 1), bb)) {
@@ -813,7 +847,8 @@ sdb_visit_switch_case :: (b: *Sd_Builder, cb: *Sd_Case_Block, switch_bb: u32) {
     cond_lhs := sdb_get_value(b, cb.lhs);
     dag.cur_order = cb.order;
     if cb.cc == ISD.SETTRUE {
-        fli_add_successor(b.fli, switch_bb, cb.true_bb);
+        fli_add_successor(b.fli, switch_bb, cb.true_bb, cb.true_prob);
+        fli_normalize_succ_probs(b.fli, switch_bb);
         if cb.true_bb != fli_next_block(b.fli, switch_bb) {
             chain := sdb_get_control_root(b);
             dag.cur_order = cb.order;
@@ -852,8 +887,9 @@ sdb_visit_switch_case :: (b: *Sd_Builder, cb: *Sd_Case_Block, switch_bb: u32) {
         }
     }
     // addSuccessorWithProb(SwitchBB, CB.TrueBB); if (CB.TrueBB != CB.FalseBB) addSuccessorWithProb(SwitchBB, CB.FalseBB)
-    fli_add_successor(b.fli, switch_bb, cb.true_bb);
-    if cb.true_bb != cb.false_bb fli_add_successor(b.fli, switch_bb, cb.false_bb);
+    fli_add_successor(b.fli, switch_bb, cb.true_bb, cb.true_prob);
+    if cb.true_bb != cb.false_bb fli_add_successor(b.fli, switch_bb, cb.false_bb, cb.false_prob);
+    fli_normalize_succ_probs(b.fli, switch_bb);
     true_bb := cb.true_bb; false_bb := cb.false_bb;
     // If the lhs block is the next block, invert the condition so that we can fall through to the lhs instead of
     // the rhs block.
@@ -1003,9 +1039,19 @@ sdb_build_jump_table :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s6
     Dest :: struct { bb: Value_Id; cmps: u32; }
     dests: [..] Dest; dests.allocator = temp;
     prob: u32 = 0;
+    // JTProbs: zero for every cluster destination (a destination only reached through gaps, the default, gets the
+    // default-constructed, unknown, probability)
+    Jt_Prob :: struct { mbb: u32; prob: u32; }
+    jt_probs: [..] Jt_Prob; jt_probs.allocator = temp;
+    for i: first..last {
+        found := false;
+        for jt_probs if it.mbb == clusters[i].mbb { found = true; break; }
+        if !found array_add(*jt_probs, .{clusters[i].mbb, 0});
+    }
     for i: first..last {
         cl := clusters[i];
         prob = bp_add(prob, cl.prob);
+        for * jt_probs if it.mbb == cl.mbb { it.prob = bp_add(it.prob, cl.prob); break; }
         num_cmp: u32 = ifx cl.low == cl.high then cast(u32) 1 else 2;
         bb := mbb(cl.mbb).ir_block;
         found := false;
@@ -1033,9 +1079,12 @@ sdb_build_jump_table :: (b: *Sd_Builder, clusters: [] Sd_Case_Cluster, first: s6
     done: [..] u32; done.allocator = temp;
     for succ: table {
         if array_find(done, succ) continue;
-        fli_add_successor(b.fli, jump_mbb, succ);
+        p: u32 = BP_UNKNOWN;
+        for jt_probs if it.mbb == succ { p = it.prob; break; }
+        fli_add_successor(b.fli, jump_mbb, succ, p);
         array_add(*done, succ);
     }
+    fli_normalize_succ_probs(b.fli, jump_mbb);
     jt: Sd_Jt_Case;
     jt.jti = fli_create_jump_table(b.fli, table);
     jt.mbb = jump_mbb;
@@ -1193,8 +1242,9 @@ sdb_visit_bit_test_header :: (b: *Sd_Builder, btb: *Sd_Bt_Block, switch_bb: u32)
     copy_to := sd_get_copy_to_reg(dag, sdb_get_control_root(b), btb.reg, sub);
     dag.cur_order = btb.order;
     m := btb.cases[0].this_bb;
-    if !btb.fallthrough_unreachable fli_add_successor(b.fli, switch_bb, btb.default_mbb);
-    fli_add_successor(b.fli, switch_bb, m);
+    if !btb.fallthrough_unreachable fli_add_successor(b.fli, switch_bb, btb.default_mbb, btb.default_prob);
+    fli_add_successor(b.fli, switch_bb, m, btb.prob);
+    fli_normalize_succ_probs(b.fli, switch_bb);
     root := copy_to;
     if !btb.fallthrough_unreachable {
         rvt := sd_vt(dag, range_sub);
@@ -1206,7 +1256,7 @@ sdb_visit_bit_test_header :: (b: *Sd_Builder, btb: *Sd_Bt_Block, switch_bb: u32)
 }
 
 // visitBitTestCase
-sdb_visit_bit_test_case :: (b: *Sd_Builder, btb: *Sd_Bt_Block, next_mbb: u32, reg: u32, bt: *Sd_Bt_Case, switch_bb: u32) {
+sdb_visit_bit_test_case :: (b: *Sd_Builder, btb: *Sd_Bt_Block, next_mbb: u32, prob_to_next: u32, reg: u32, bt: *Sd_Bt_Case, switch_bb: u32) {
     dag := *b.dag;
     dag.cur_order = btb.order;
     vt := btb.reg_vt;
@@ -1225,8 +1275,11 @@ sdb_visit_bit_test_case :: (b: *Sd_Builder, btb: *Sd_Bt_Block, next_mbb: u32, re
         and_op := sd_get_node(dag, ISD.AND, vt, switch_val, sd_get_constant(dag, bt.mask, vt));
         cmp = sd_get_setcc(dag, ccvt, and_op, sd_get_constant(dag, 0, vt), ISD.SETNE);
     }
-    fli_add_successor(b.fli, switch_bb, bt.target_bb);
-    fli_add_successor(b.fli, switch_bb, next_mbb);
+    // The branch probability from SwitchBB to B.TargetBB is B.ExtraProb, to NextMBB BranchProbToNext; they are
+    // relative (weights), so normalize them.
+    fli_add_successor(b.fli, switch_bb, bt.target_bb, bt.extra_prob);
+    fli_add_successor(b.fli, switch_bb, next_mbb, prob_to_next);
+    fli_normalize_succ_probs(b.fli, switch_bb);
     br := sd_get_node(dag, ISD.BRCOND, .Other, sdb_get_control_root(b), cmp, sd_get_basic_block(dag, bt.target_bb));
     if next_mbb != fli_next_block(b.fli, switch_bb) br = sd_get_node(dag, ISD.BR, .Other, br, sd_get_basic_block(dag, next_mbb));
     dag.root = br;
@@ -1241,11 +1294,11 @@ sdb_build_bit_test_header_dag :: (b: *Sd_Builder, idx: s64) {
     btb.emitted = true;
     b.dag.root = sdb_get_root(b);
 }
-sdb_build_bit_test_case_dag :: (b: *Sd_Builder, idx: s64, j: s64, next_mbb: u32) {
+sdb_build_bit_test_case_dag :: (b: *Sd_Builder, idx: s64, j: s64, next_mbb: u32, unhandled_prob: u32) {
     sdb_clear(b);
     btb := *b.bt_cases[idx];
     b.fli.mbb = btb.cases[j].this_bb;
-    sdb_visit_bit_test_case(b, btb, next_mbb, btb.reg, *btb.cases[j], b.fli.mbb);
+    sdb_visit_bit_test_case(b, btb, next_mbb, unhandled_prob, btb.reg, *btb.cases[j], b.fli.mbb);
     b.dag.root = sdb_get_root(b);
 }
 
@@ -1312,9 +1365,10 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
     clusters: [..] Sd_Case_Cluster; clusters.allocator = temp;
     for k: 2..cast(s64) nops(si) - 1 {
         u := ir.v_ops[si] + cast(u32) k;
-        // BranchProbability(1, NumCases + 1) without BPI
-        array_add(*clusters, .{ low = ir.u_aux[u], high = ir.u_aux[u], mbb = fli_get_mbb(b.fli, op(si, cast(u32) k)),
-                                prob = bp_make(1, cast(u64) (nops(si) - 2) + 1) });
+        // BPI->getEdgeProbability(SI.getParent(), I.getSuccessorIndex()), BranchProbability(1, NumCases + 1) without
+        prob := bp_make(1, cast(u64) (nops(si) - 2) + 1);
+        if b.fli.bpi prob = bpi_edge_probability_idx(b.fli.bpi, inst_block(si), cast(u32) (k - 1));
+        array_add(*clusters, .{ low = ir.u_aux[u], high = ir.u_aux[u], mbb = fli_get_mbb(b.fli, op(si, cast(u32) k)), prob = prob });
     }
     default_mbb := fli_get_mbb(b.fli, op(si, 1));
     // sortAndRangeify
@@ -1337,9 +1391,12 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
         }
     }
     clusters.count = dst;
+    // The branch probablity of the peeled case.
+    peeled_case_prob: u32 = 0;
+    peeled_switch_mbb := sdb_peel_dominant_case_cluster(b, si, *clusters, *peeled_case_prob);
     switch_mbb := b.fli.mbb;
     if clusters.count == 0 {
-        fli_add_successor(b.fli, switch_mbb, default_mbb);
+        fli_add_successor_unknown(b.fli, switch_mbb, default_mbb);
         if default_mbb != fli_next_block(b.fli, switch_mbb) {
             chain := sdb_get_control_root(b);
             sdb_cur_loc(b);
@@ -1351,11 +1408,11 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
     sdb_cur_loc(b);
     sdb_find_jump_tables(b, *clusters, si, default_mbb);
     sdb_find_bit_test_clusters(b, *clusters, si);
-    // (peelDominantCaseCluster needs BPI: without it LLVM doesn't peel either)
-    // DefaultProb = getEdgeProbability(SwitchMBB, DefaultMBB): 1 / succ_size without BPI
-    default_prob := bp_make(1, cast(u64) num_successors(si));
+    default_prob := fli_edge_probability(b.fli, peeled_switch_mbb, default_mbb);
+    // Scale the branchprobability for DefaultMBB if the peel occurs and DefaultMBB is not replaced.
+    if peeled_case_prob != 0 default_prob = sd_scale_case_probability(default_prob, peeled_case_prob);
     work: [..] Sd_Switch_Work; work.allocator = temp;
-    array_add(*work, .{ mbb = switch_mbb, first = 0, last = clusters.count - 1, default_prob = default_prob });
+    array_add(*work, .{ mbb = peeled_switch_mbb, first = 0, last = clusters.count - 1, default_prob = default_prob });
     min_size := fn_has_fn_attr(b.fli.fn, .MinSize);
     while work.count {
         w := pop(*work);
@@ -1367,6 +1424,43 @@ sdb_visit_switch :: (b: *Sd_Builder, si: Value_Id) {
         }
         sdb_lower_work_item(b, *clusters, w, cond, switch_mbb, default_mbb, si);
     }
+}
+
+// scaleCaseProbality: CaseProb after peeling a case with the probability PeeledCaseProb
+sd_scale_case_probability :: (case_prob: u32, peeled_case_prob: u32) -> u32 {
+    if peeled_case_prob == cast(u32) BP_D return 0;
+    switch_prob := bp_compl(peeled_case_prob);
+    numerator := case_prob;
+    denominator := bp_scale(switch_prob, BP_D);
+    return bp_make(numerator, max(cast(u64) numerator, denominator));
+}
+
+// peelDominantCaseCluster: lower the case whose probability is >= -switch-peel-threshold (66%) first, in the
+// switch block; the rest of the switch goes to a new block. Returns the block for the rest (or the switch block).
+sdb_peel_dominant_case_cluster :: (b: *Sd_Builder, si: Value_Id, clusters: *[..] Sd_Case_Cluster, peeled_case_prob: *u32) -> u32 {
+    switch_mbb := b.fli.mbb;
+    SWITCH_PEEL_THRESHOLD :: 66;
+    // Don't perform if there is only one cluster or optimizing for size.
+    if !b.fli.bpi || clusters.count < 2 || llc_opts.opt_level == 0 || fn_has_fn_attr(b.fli.fn, .MinSize) return switch_mbb;
+    top_case_prob := bp_make(SWITCH_PEEL_THRESHOLD, 100);
+    peeled_index := 0;
+    peeled := false;
+    for clusters.* {
+        if it.prob < top_case_prob continue;
+        top_case_prob = it.prob;
+        peeled_index = it_index;
+        peeled = true;
+    }
+    if !peeled return switch_mbb;
+    // Record the MBB for the peeled switch statement.
+    peeled_switch_mbb := fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, switch_mbb), fli_next_block(b.fli, switch_mbb));
+    sdb_export_from_current_block(b, op(si, 0));
+    w := Sd_Switch_Work.{ mbb = switch_mbb, first = peeled_index, last = peeled_index, default_prob = bp_compl(top_case_prob) };
+    sdb_lower_work_item(b, clusters, w, op(si, 0), switch_mbb, peeled_switch_mbb, si);
+    array_ordered_remove_by_index(clusters, peeled_index);
+    for * clusters.* it.prob = sd_scale_case_probability(it.prob, top_case_prob);
+    peeled_case_prob.* = top_case_prob;
+    return peeled_switch_mbb;
 }
 
 // SwitchWorkListItem
@@ -1389,8 +1483,11 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
                 vt := sd_vt(dag, cond_lhs);
                 orv := sd_get_node(dag, ISD.OR, vt, cond_lhs, sd_get_constant(dag, common, vt));
                 c := sd_get_setcc(dag, .i1, orv, sd_get_constant(dag, const_int_zext(big.low) | const_int_zext(small.low), vt), ISD.SETEQ);
-                fli_add_successor(b.fli, switch_mbb, small.mbb);
-                fli_add_successor(b.fli, switch_mbb, default_mbb);
+                // Both Small and Big will jump to Small.BB, so we sum up the probabilities.
+                fli_add_successor(b.fli, switch_mbb, small.mbb, bp_add(small.prob, big.prob));
+                // The default destination is the first successor in IR.
+                if b.fli.bpi fli_add_successor(b.fli, switch_mbb, default_mbb, bpi_edge_probability_idx(b.fli.bpi, inst_block(si), 0));
+                else fli_add_successor(b.fli, switch_mbb, default_mbb);
                 chain := sdb_get_control_root(b);
                 sdb_cur_loc(b);
                 brc := sd_get_node(dag, ISD.BRCOND, .Other, chain, c, sd_get_basic_block(dag, small.mbb));
@@ -1422,8 +1519,11 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
             }
         }
     }
+    // Compute total probability.
+    default_prob := w.default_prob;
+    unhandled_probs := default_prob;
+    for ci: w.first..w.last unhandled_probs = bp_add(unhandled_probs, clusters.*[ci].prob);
     cur_mbb := w.mbb;
-    default_bb := op(si, 1);
     for ci: w.first..w.last {
         cl := clusters.*[ci];
         fallthrough: u32;
@@ -1431,18 +1531,26 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
         if ci == w.last {
             // For the last cluster, fall through to the default destination.
             fallthrough = default_mbb;
-            fallthrough_unreachable = inst_op(block_first_non_phi(default_bb)) == .UNREACHABLE;
+            fallthrough_unreachable = inst_op(block_first_non_phi(fli_mbb_ir_block(b.fli, default_mbb))) == .UNREACHABLE;
         } else {
             fallthrough = fli_insert_new_mbb(b.fli, fli_mbb_ir_block(b.fli, cur_mbb), next_mbb);
             // Put Cond in a virtual register to make it available from the new blocks.
             sdb_export_from_current_block(b, cond);
         }
+        unhandled_probs = bp_sub(unhandled_probs, cl.prob);
         if cl.is_bt {
             btb := *b.bt_cases[cl.bt_index];
             // The bit test blocks haven't been inserted yet; insert them here.
             for btb.cases fli_insert_mbb(b.fli, it.this_bb, next_mbb);
             btb.parent = cur_mbb;
             btb.default_mbb = fallthrough;
+            btb.default_prob = unhandled_probs;
+            // If the cases in bit test don't form a contiguous range, we evenly distribute the probability on the
+            // edge to Fallthrough to two successors of CurMBB.
+            if !btb.contiguous_range {
+                btb.prob = bp_add(btb.prob, default_prob / 2);
+                btb.default_prob = bp_sub(btb.default_prob, default_prob / 2);
+            }
             if fallthrough_unreachable btb.fallthrough_unreachable = true;
             if cur_mbb == switch_mbb { sdb_visit_bit_test_header(b, btb, switch_mbb); btb.emitted = true; }
             cur_mbb = fallthrough;
@@ -1452,9 +1560,21 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
             jt := *b.jt_cases[cl.jt_index];
             // The jump block hasn't been inserted yet; insert it here.
             fli_insert_mbb(b.fli, jt.mbb, next_mbb);
+            jump_prob := cl.prob;
+            fallthrough_prob := unhandled_probs;
+            // If the default statement is a target of the jump table, we evenly distribute the default probability
+            // to successors of CurMBB. Also update the probability on the edge from JumpMBB to Fallthrough.
+            for mbb(cast(Mbb) jt.mbb).succs if it == default_mbb {
+                jump_prob = bp_add(jump_prob, default_prob / 2);
+                fallthrough_prob = bp_sub(fallthrough_prob, default_prob / 2);
+                mbb_set_succ_probability(cast(Mbb) jt.mbb, it_index, default_prob / 2);
+                mbb_normalize_succ_probs(cast(Mbb) jt.mbb);
+                break;
+            }
             if fallthrough_unreachable && !fn_has_str_attr(b.fli.fn, "branch-target-enforcement") jt.fallthrough_unreachable = true;
-            if !jt.fallthrough_unreachable fli_add_successor(b.fli, cur_mbb, fallthrough);
-            fli_add_successor(b.fli, cur_mbb, jt.mbb);
+            if !jt.fallthrough_unreachable fli_add_successor(b.fli, cur_mbb, fallthrough, fallthrough_prob);
+            fli_add_successor(b.fli, cur_mbb, jt.mbb, jump_prob);
+            fli_normalize_succ_probs(b.fli, cur_mbb);
             // The jump table header will be inserted in our current block, do the range check, and fall through to
             // our fallthrough block.
             jt.header_bb = cur_mbb;
@@ -1468,6 +1588,8 @@ sdb_lower_work_item :: (b: *Sd_Builder, clusters: *[..] Sd_Case_Cluster, w: Sd_S
         else { cb.cc = ISD.SETLE; cb.lhs = cl.low; cb.mhs = cond; cb.rhs = cl.high; }
         if fallthrough_unreachable cb.cc = ISD.SETTRUE;
         cb.true_bb = cl.mbb; cb.false_bb = fallthrough; cb.this_bb = cur_mbb; cb.order = b.sdnode_order;
+        // The false probability is the sum of all unhandled cases.
+        cb.true_prob = cl.prob; cb.false_prob = unhandled_probs;
         if cur_mbb == switch_mbb sdb_visit_switch_case(b, *cb, switch_mbb);
         else array_add(*b.switch_cases, cb);
         cur_mbb = fallthrough;
@@ -1538,6 +1660,7 @@ sdb_split_work_item :: (b: *Sd_Builder, work: *[..] Sd_Switch_Work, clusters: *[
     cb: Sd_Case_Block;
     cb.cc = ISD.SETLT; cb.lhs = cond; cb.rhs = pivot;
     cb.true_bb = left_mbb; cb.false_bb = right_mbb; cb.this_bb = w.mbb; cb.order = b.sdnode_order;
+    cb.true_prob = left_prob; cb.false_prob = right_prob;
     if w.mbb == switch_mbb sdb_visit_switch_case(b, *cb, switch_mbb);
     else array_add(*b.switch_cases, cb);
 }

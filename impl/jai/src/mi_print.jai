@@ -479,10 +479,7 @@ mi_print_block :: (sb: *String_Builder, b: Mbb) {
             if it_index > 0 append(sb, ", ");
             append(sb, mi_mbb_ref(it));
             // getSuccProbability: unknown -> 1/N of the successors without a known probability
-            p: u32;
-            if bb.succ_probs.count == 0 || bb.succ_probs[it_index] == MBB_PROB_UNKNOWN {
-                p = cast(u32) ((cast(u64) MBB_PROB_DENOMINATOR + cast(u64) bb.succs.count / 2) / cast(u64) bb.succs.count);
-            } else p = bb.succ_probs[it_index];
+            p := mbb_get_succ_probability(b, it_index);
             print_to_builder(sb, "(0x%)", formatInt(p, base = 16, minimum_digits = 8));
         }
         append(sb, "\n");
