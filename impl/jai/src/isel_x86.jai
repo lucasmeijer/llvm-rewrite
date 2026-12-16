@@ -230,11 +230,37 @@ x86_isel_check_node_predicate_with_operands :: (st: *Isel_State, op: SDValue, pr
 
 isel_value_use_empty :: (dag: *Sel_Dag, v: SDValue) -> bool { return !isel_has_any_use_of_value(dag, v.node, v.res); }
 
-// shouldAvoidImmediateInstFormsForSize: only when optimizing for size (never at -O0 without optsize/minsize)
+// shouldAvoidImmediateInstFormsForSize (X86ISelDAGToDAG.cpp): with optsize/minsize, an immediate with more than
+// one real use is materialized in a register instead of being folded into each instruction
 isel_x86_should_avoid_immediate_inst_forms_for_size :: (st: *Isel_State, n: u32) -> bool {
     if !st.sub.opt_for_size return false;
-    isel_fatal("unsupported: shouldAvoidImmediateInstFormsForSize when optimizing for size");
-    return false;
+    dag := st.dag;
+    use_count := 0;
+    for user: isel_users(dag, n) {
+        if use_count >= 2 break;
+        uo := isel_opcode(dag, user);
+        if isel_is_machine_opcode(uo) { use_count += 1; continue; }
+        if uo == ISD.STORE && isel_operand(dag, user, 1).node == n { use_count += 1; continue; }
+        if isel_num_operands(dag, user) != 2 continue;
+        o := isel_opcode(dag, n);
+        if o == ISD.Constant || o == ISD.TargetConstant {
+            c := sd_const_sext(dag, n);
+            if c >= -128 && c <= 127 continue;
+        }
+        if uo == X86ISD.ADD || uo == ISD.ADD || uo == X86ISD.SUB || uo == ISD.SUB {
+            other := isel_operand(dag, user, 0);
+            if other.node == n other = isel_operand(dag, user, 1);
+            if isel_opcode(dag, other.node) == ISD.CopyFromReg {
+                r := isel_operand(dag, other.node, 1);
+                if isel_opcode(dag, r.node) == ISD.Register {
+                    reg := sd_reg(dag, r.node);
+                    if reg == X86.ESP || reg == X86.RSP continue;
+                }
+            }
+        }
+        use_count += 1;
+    }
+    return use_count > 1;
 }
 
 // isUnneededShiftMask: the AND mask keeps at least the low Width bits (known-zero bits of the input are not used
