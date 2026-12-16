@@ -4519,6 +4519,26 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
     and constants. Remaining per-element unrolls in the O2 corpus: vector urem, ffloor, fp_to_uint, v2i64 <-> fp,
     truncates to i8/i16.
   - BuildUDIV uses the dividend's known leading zeros; known bits of MUL / MULHU; sign bits of ADD/SUB/MUL.
+- **Evening additions**:
+  - Scheduler: ClusterNeighboringLoads (ScheduleDAGSDNodes::ClusterNodes with X86 areLoadsFromSameBasePtr /
+    shouldScheduleLoadsNear) and PrescheduleNodesWithMultipleUses in the BURR list scheduler
+    (`llc -jai-no-preschedule` turns the latter off).
+  - llvm.fpto[su]i.sat (FP_TO_[SU]INT_SAT; X86 LowerFP_TO_INT_SAT only for the exact-bounds case, others loud) and
+    the zext of a promoted vXi1 into a widened result (WidenVecRes_Convert's ZExtPromotedInteger case): oggenc builds.
+  - Select's X86ISD::CMP case (isel_x86_select.jai isel_x86_select_cmp_as_test): (cmp (and x, imm), 0) -> TEST8ri /
+    TEST32ri on a subregister (hasNoSignFlagUses), and the i64 shifted-mask forms (SHR64ri/SHL64ri + TEST, with
+    onlyUsesZeroFlag). Not ported: BEXTR (BMI/TBM targets fall back to the matcher table), the TESTmi load form, TESTW
+    under minsize.
+  - Vector udiv/urem by a BUILD_VECTOR of constants (xl_visit_udiv_urem_vector): BuildUDIV's vector form (PMULHUW,
+    NPQ via MULHU by 1<<15) and the pow2 folds, plus visitMULHU's (mulhu x, splat pow2) -> srl. Deliberately narrower
+    than LLVM (documented at the function): MULHU must be Legal (v8i16; v4i32/v16i8 are Custom in LLVM and still
+    unroll here), shifts uniform, no 1/-1 lanes, no known-leading-zeros. evalloop: 202 -> 131 isel instructions
+    (llc 126). Checked with a scratch generator (random divisor vectors over v2/v4/v8/v16 x i8/i16/i32, 60 seeds).
+  - SelectionDAG::FoldSymbolOffset in getNode ((add GA, c) -> GA+c when dso_local and static): a global+offset
+    used as a value is Wrapper(TGA+off) -> MOV32ri64 like llc, not a RIP-relative LEA. That matters beyond isel:
+    MOV32ri64 is rematerializable, so early-machinelicm keeps it in the loop instead of hoisting it into a
+    callee-saved register (sieve 1.79 s -> 1.43 s, llc 1.34 s; found by jai_l5_ssa). LowerGlobalOrExternal also
+    folds negative offsets now (isOffsetSuitableForCodeModel accepts them in the small code model).
 - **Checking**: besides the ::run tests, `gen/fuzz_llc_vectors.py` (seeds 1-850 run during the work, all OK) and a
   scratch C fuzzer (scripts/fuzz/gen_c.py --rich/--kernels -> clang -O2 IR -> our llc vs llc, link, run, compare
   outputs; 420 seeds, all identical or loud on pre-existing unsupported extended vector types).
