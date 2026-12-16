@@ -382,9 +382,118 @@ Build_State :: struct {
     cur_vreg_defs: Table(Mreg, u32);    // CurrentVRegDefs (no lane masks: one def per vreg)
     cur_vreg_uses: Table(Mreg, [..] V_Reg_SU);
     barrier_chain: u32 = SU_NONE;
-    stores, loads: [..] u32;            // the "unknown value" lists (Value2SUsMap with every object unknown)
+    stores, loads, non_alias_stores, non_alias_loads: Value_2_SUs_Map;
     fp_exceptions: [..] u32;
     mem_ops_processed: u32;
+}
+
+// Value2SUsMap: a MapVector from underlying object to SU list (keys in insertion order)
+SCHED_UNKNOWN_VALUE :: cast(u64) 0xFFFF_FFFF_FFFF_FFFF;
+Value_2_SUs_Map :: struct {
+    keys: [..] u64;
+    lists: [..] [..] u32;
+    true_mem_order_latency: u32;
+    num_nodes: s64;
+}
+v2s_find :: (m: *Value_2_SUs_Map, v: u64) -> s64 { for m.keys if it == v return it_index; return -1; }
+v2s_insert :: (m: *Value_2_SUs_Map, id: u32, v: u64) {
+    i := v2s_find(m, v);
+    if i < 0 { array_add(*m.keys, v); l: [..] u32; l.allocator = temp; array_add(*m.lists, l); i = m.keys.count - 1; }
+    array_add(*m.lists[i], id);
+    m.num_nodes += 1;
+}
+v2s_clear :: (m: *Value_2_SUs_Map) { m.keys.count = 0; m.lists.count = 0; m.num_nodes = 0; }
+
+// an underlying object: (key, may_alias); keys: IR value id, or PSV kind << 40 | frame index
+Underlying_Object :: struct { key: u64; may_alias: bool; }
+PSV_KEY_FIXED_STACK :: cast(u64) 1 << 40;
+PSV_KEY_OTHER :: cast(u64) 2 << 40;
+
+// getUnderlyingObjectsForCodeGen
+sd_underlying_objects_for_codegen :: (v: Value_Id, out: *[..] Underlying_Object) -> bool {
+    visited: [..] Value_Id; visited.allocator = temp;
+    work: [..] Value_Id; work.allocator = temp;
+    array_add(*work, v);
+    while work.count {
+        x := pop(*work);
+        objs: [..] Value_Id; objs.allocator = temp;
+        get_underlying_objects(x, *objs);
+        for o: objs {
+            seen := false;
+            for visited if it == o { seen = true; break; }
+            if seen continue;
+            array_add(*visited, o);
+            // IntToPtr: getUnderlyingObjectFromInt is not ported (treated as unidentified)
+            if !is_identified_object(o) { out.count = 0; return false; }
+            array_add(out, .{cast(u64) o, true});
+        }
+    }
+    return true;
+}
+
+// getUnderlyingObjectsForInstr
+sd_underlying_objects_for_instr :: (m: Mi, out: *[..] Underlying_Object) -> bool {
+    for id: mi(m).mem_ops {
+        mmo := *mfn.mem_operands[id];
+        if mmo.flags & MMO_VOLATILE || mmo.ordering != 0 { out.count = 0; return false; }
+        if mmo.ptr_kind == .IR_VALUE {
+            if mmo.ptr_value == NONE { out.count = 0; return false; }
+            if !sd_underlying_objects_for_codegen(mmo.ptr_value, out) { out.count = 0; return false; }
+        } else if mmo.ptr_kind == .NONE {
+            out.count = 0; return false;
+        } else {
+            if mfn.frame.has_tail_call { out.count = 0; return false; }
+            k := mmo.ptr_kind;
+            if k == .FIXED_STACK {
+                fo := mfi_object(mmo.ptr_fi);
+                if fo.is_aliased { out.count = 0; return false; }
+                array_add(out, .{PSV_KEY_FIXED_STACK | cast(u64) cast(u32) mmo.ptr_fi, !fo.is_immutable});
+            } else if k == .GOT || k == .CONSTANT_POOL || k == .JUMP_TABLE {
+                array_add(out, .{PSV_KEY_OTHER | cast(u64) k, false});
+            } else {
+                out.count = 0; return false;   // Stack, GlobalValueCallEntry, ExternalSymbolCallEntry: aliased
+            }
+        }
+    }
+    return true;
+}
+
+// MemOperandsHaveAlias (no AA)
+sd_mem_operands_have_alias :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand) -> bool {
+    same := a.ptr_kind == .IR_VALUE && b.ptr_kind == .IR_VALUE && a.ptr_value != NONE && a.ptr_value == b.ptr_value;
+    if !same {
+        psv_a := a.ptr_kind != .IR_VALUE && a.ptr_kind != .NONE;
+        psv_b := b.ptr_kind != .IR_VALUE && b.ptr_kind != .NONE;
+        if psv_a && b.ptr_kind == .IR_VALUE && !sd_psv_may_alias(a) return false;
+        if psv_b && a.ptr_kind == .IR_VALUE && !sd_psv_may_alias(b) return false;
+        if psv_a && psv_b && sd_psv_same(a, b) same = true;
+    }
+    if same {
+        if a.size_unknown || b.size_unknown || a.mem_ty.kind == .INVALID || b.mem_ty.kind == .INVALID return true;
+        wa := llt_size_in_bytes(a.mem_ty); wb := llt_size_in_bytes(b.mem_ty);
+        min_off := min(a.offset, b.offset);
+        max_off := max(a.offset, b.offset);
+        low := ifx min_off == a.offset then wa else wb;
+        return min_off + low > max_off;
+    }
+    return true;
+}
+sd_psv_may_alias :: (m: *Mach_Mem_Operand) -> bool {
+    if m.ptr_kind == .GOT || m.ptr_kind == .CONSTANT_POOL || m.ptr_kind == .JUMP_TABLE return false;
+    if m.ptr_kind == .FIXED_STACK return !mfi_object(m.ptr_fi).is_immutable;
+    return true;
+}
+sd_psv_same :: (a: *Mach_Mem_Operand, b: *Mach_Mem_Operand) -> bool {
+    if a.ptr_kind != b.ptr_kind return false;
+    if a.ptr_kind == .FIXED_STACK return a.ptr_fi == b.ptr_fi;
+    if a.ptr_kind == .EXTERNAL_SYMBOL_CALL_ENTRY return a.ptr_sym == b.ptr_sym;
+    if a.ptr_kind == .GLOBAL_VALUE_CALL_ENTRY return a.ptr_value == b.ptr_value;
+    return true;
+}
+llt_size_in_bytes :: (t: Llt) -> s64 {
+    bits: s64 = t.bits;
+    if t.kind == .VECTOR_SCALAR || t.kind == .VECTOR_POINTER bits *= t.elems;
+    return (bits + 7) / 8;
 }
 
 sd_reset :: () {
@@ -574,12 +683,16 @@ sd_add_vreg_use_deps :: (bs: *Build_State, su_id: u32, oper: u32) {
     if p && p.* != su_id su_add_pred(p.*, sdep_make(su_id, SD_ANTI, reg));
 }
 
-// MachineInstr::mayAlias(AA = null, Other, UseTBAA) without the memoperand overlap analysis
+// MachineInstr::mayAlias(AA = null, Other, UseTBAA); X86's areMemAccessesTriviallyDisjoint is not ported
 sd_may_alias :: (a: Mi, b: Mi) -> bool {
     if mi_is_call(a) || mi_is_call(b) return true;
     if !mi_may_store(a) && !mi_may_store(b) return false;
     if !mi_may_load_or_store(a) || !mi_may_load_or_store(b) return false;
-    return true;
+    if !mi(a).mem_ops.count || !mi(b).mem_ops.count return true;
+    if mi(a).mem_ops.count * mi(b).mem_ops.count > 16 return true;   // getMemOperandAACheckLimit
+    for x: mi(a).mem_ops for y: mi(b).mem_ops
+        if sd_mem_operands_have_alias(*mfn.mem_operands[x], *mfn.mem_operands[y]) return true;
+    return false;
 }
 sd_add_chain_dependency :: (sua: u32, sub: u32, latency: u32) {
     if sd_may_alias(su(sua).instr, su(sub).instr) {
@@ -591,9 +704,20 @@ sd_add_chain_dependency :: (sua: u32, sub: u32, latency: u32) {
 sd_add_chain_dependencies :: (su_id: u32, list: [] u32, latency: u32) {
     for list if it != su_id sd_add_chain_dependency(su_id, it, latency);
 }
-sd_add_barrier_chain :: (bs: *Build_State, list: *[..] u32) {
+sd_add_barrier_chain_list :: (bs: *Build_State, list: *[..] u32) {
     for list.* su_add_pred_barrier(it, bs.barrier_chain);
     list.count = 0;
+}
+sd_add_barrier_chain :: (bs: *Build_State, m: *Value_2_SUs_Map) {
+    for l: m.lists for l su_add_pred_barrier(it, bs.barrier_chain);
+    v2s_clear(m);
+}
+sd_add_chain_deps_all :: (su_id: u32, m: *Value_2_SUs_Map) {
+    for l: m.lists sd_add_chain_dependencies(su_id, l, m.true_mem_order_latency);
+}
+sd_add_chain_deps_v :: (su_id: u32, m: *Value_2_SUs_Map, v: u64) {
+    i := v2s_find(m, v);
+    if i >= 0 sd_add_chain_dependencies(su_id, m.lists[i], m.true_mem_order_latency);
 }
 
 // TII->isGlobalMemoryObject: MI.isCall() || MI.hasUnmodeledSideEffects() || (MI.hasOrderedMemoryRef() && !MI.isDereferenceableInvariantLoad())
@@ -607,7 +731,8 @@ HUGE_REGION :: 500;
 sd_build_sched_graph :: (track_pressure: bool) {
     bs: Build_State;
     bs.defs.allocator = temp; bs.uses.allocator = temp;
-    bs.stores.allocator = temp; bs.loads.allocator = temp; bs.fp_exceptions.allocator = temp;
+    bs.fp_exceptions.allocator = temp;
+    bs.loads.true_mem_order_latency = 1; bs.non_alias_loads.true_mem_order_latency = 1;
     sd_reset();
     sd_init_sunits();
     if track_pressure pd_init(sd.sus.count);
@@ -649,14 +774,16 @@ sd_build_sched_graph :: (track_pressure: bool) {
             bs.barrier_chain = su_id;
             sd_add_barrier_chain(*bs, *bs.stores);
             sd_add_barrier_chain(*bs, *bs.loads);
-            sd_add_barrier_chain(*bs, *bs.fp_exceptions);
+            sd_add_barrier_chain(*bs, *bs.non_alias_stores);
+            sd_add_barrier_chain(*bs, *bs.non_alias_loads);
+            sd_add_barrier_chain_list(*bs, *bs.fp_exceptions);
             continue;
         }
         if mi_may_raise_fp_exception(m) {
             if bs.barrier_chain != SU_NONE su_add_pred_barrier(bs.barrier_chain, su_id);
             if bs.fp_exceptions.count + 1 >= HUGE_REGION {
                 bs.barrier_chain = su_id;
-                sd_add_barrier_chain(*bs, *bs.fp_exceptions);
+                sd_add_barrier_chain_list(*bs, *bs.fp_exceptions);
             } else array_add(*bs.fp_exceptions, su_id);
         }
         if !mi_may_store(m) && !(mi_may_load(m) && !mi_is_dereferenceable_invariant_load(m)) continue;
@@ -666,17 +793,41 @@ sd_build_sched_graph :: (track_pressure: bool) {
             bs.barrier_chain = su_id;
             sd_add_barrier_chain(*bs, *bs.stores);
             sd_add_barrier_chain(*bs, *bs.loads);
+            sd_add_barrier_chain(*bs, *bs.non_alias_stores);
+            sd_add_barrier_chain(*bs, *bs.non_alias_loads);
             bs.mem_ops_processed = 0;
             continue;
         }
-        // getUnderlyingObjectsForInstr: not ported, every access is "unknown"
+        objs: [..] Underlying_Object; objs.allocator = temp;
+        found := sd_underlying_objects_for_instr(m, *objs);
         if mi_may_store(m) {
-            sd_add_chain_dependencies(su_id, bs.stores, 0);
-            sd_add_chain_dependencies(su_id, bs.loads, 1);
-            array_add(*bs.stores, su_id);
+            if !found {
+                sd_add_chain_deps_all(su_id, *bs.stores);
+                sd_add_chain_deps_all(su_id, *bs.non_alias_stores);
+                sd_add_chain_deps_all(su_id, *bs.loads);
+                sd_add_chain_deps_all(su_id, *bs.non_alias_loads);
+                v2s_insert(*bs.stores, su_id, SCHED_UNKNOWN_VALUE);
+            } else {
+                for o: objs {
+                    sd_add_chain_deps_v(su_id, ifx o.may_alias then *bs.stores else *bs.non_alias_stores, o.key);
+                    sd_add_chain_deps_v(su_id, ifx o.may_alias then *bs.loads else *bs.non_alias_loads, o.key);
+                }
+                for o: objs v2s_insert(ifx o.may_alias then *bs.stores else *bs.non_alias_stores, su_id, o.key);
+                sd_add_chain_deps_v(su_id, *bs.loads, SCHED_UNKNOWN_VALUE);
+                sd_add_chain_deps_v(su_id, *bs.stores, SCHED_UNKNOWN_VALUE);
+            }
         } else {
-            sd_add_chain_dependencies(su_id, bs.stores, 0);
-            array_add(*bs.loads, su_id);
+            if !found {
+                sd_add_chain_deps_all(su_id, *bs.stores);
+                sd_add_chain_deps_all(su_id, *bs.non_alias_stores);
+                v2s_insert(*bs.loads, su_id, SCHED_UNKNOWN_VALUE);
+            } else {
+                for o: objs {
+                    sd_add_chain_deps_v(su_id, ifx o.may_alias then *bs.stores else *bs.non_alias_stores, o.key);
+                    v2s_insert(ifx o.may_alias then *bs.loads else *bs.non_alias_loads, su_id, o.key);
+                }
+                sd_add_chain_deps_v(su_id, *bs.stores, SCHED_UNKNOWN_VALUE);
+            }
         }
     }
     for *bs.cur_vreg_uses array_free(it.*);
