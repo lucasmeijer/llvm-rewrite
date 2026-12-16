@@ -499,9 +499,10 @@ isel_is_profitable_to_fold :: (st: *Isel_State, n: SDValue, u: u32, root: u32) -
             if size == 64 && st_hasAVX512(st.sub.st) return false;
         }
     }
-    // (Not in LLVM: never fold a load into a node whose flags have several users. If the scheduler has to
-    //  duplicate such a flags producer (CopyAndMoveSuccessors) it would need TryUnfoldSU / X86's
-    //  unfoldMemoryOperand, which isn't ported. Declining the fold only changes code shape.)
+    // (Not in LLVM: never fold a load into a node whose flags are used. If the scheduler has to duplicate such a
+    //  flags producer (CopyAndMoveSuccessors: several flag users, or a call between the producer and its user) it
+    //  would need TryUnfoldSU / X86's unfoldMemoryOperand, which isn't ported. Declining the fold only changes
+    //  code shape.)
     {
         nv := isel_num_values(dag, root);
         for r: 0..cast(s64) nv - 1 {
@@ -517,7 +518,7 @@ isel_is_profitable_to_fold :: (st: *Isel_State, n: SDValue, u: u32, root: u32) -
                 }
                 fu = dag.u_next[fu];
             }
-            if flag_users > 1 return false;
+            if flag_users > 0 return false;
         }
     }
     // If N is a load, do additional profitability checks.
