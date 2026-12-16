@@ -11,6 +11,7 @@
 xl_fatal :: (msg: string) {
     print_to_stderr :: (s: string) { write_string(s, to_standard_error = true); }
     print_to_stderr(tprint("LLVM ERROR: %\n", msg));
+    fatal_cleanup();
     exit(1);
 }
 

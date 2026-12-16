@@ -172,7 +172,7 @@ mi_llc_codegen :: (output: string) {
         if stop_after_pass < 0 fatal("-stop-after=% is not supported", mi_llc.stop_after);
     }
     if stop_after_pass >= 0 { sb: String_Builder; mi_print_module_header(*sb); mi_llc.mir_text = sb; }
-    else asm_begin_module();
+    else { asm_begin_module(); asm_open_output(output); }
     fn_number: s32 = 0;
     for f: ir.m_functions {
         if is_declaration(f) || glob(f).linkage == .AVAILABLE_EXTERNALLY continue;
@@ -188,13 +188,14 @@ mi_llc_codegen :: (output: string) {
         if stopped { mi_print_function(*mi_llc.mir_text); continue; }
         if time_passes tp_begin("(asm-printer)");
         asm_emit_function();
+        asm_flush();
         if time_passes tp_end();
     }
     if stop_after_pass >= 0 { mi_write_output(output, builder_to_string(*mi_llc.mir_text)); return; }
     if time_passes tp_begin("(asm-printer)");
-    text := asm_end_module();
+    asm_end_module_emit();   // the functions were streamed by asm_flush
+    asm_close_output();
     if time_passes tp_end();
-    mi_write_output(output, text);
 }
 
 // The per-function machine pipeline (TargetPassConfig order at -O0); returns true when it stopped after

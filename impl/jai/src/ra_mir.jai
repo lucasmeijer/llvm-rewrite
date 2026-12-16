@@ -6,6 +6,7 @@ MBB_NONE :: MI_NONE;
 
 ra_fatal :: (msg: string) {
     log_error("llc: error: %", msg);
+    fatal_cleanup();
     exit(1);
 }
 

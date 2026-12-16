@@ -1888,8 +1888,14 @@ append_s64 :: (sb: *String_Builder, x: s64) {
 fatal :: (fmt: string, args: .. Any) {
     s := tprint(fmt, ..args);
     write_string(tprint("%: error: %\n", tool_name, s), to_standard_error = true);
+    fatal_cleanup();
     exit(1);
 }
+// Every fatal-error exit calls this: removes a partially written output (llc streams its .s, mi_asm.jai).
+fatal_cleanup_path: string;
+fatal_cleanup :: () { if fatal_cleanup_path.count ir_c_unlink(temp_c_string(fatal_cleanup_path)); }
+ir_c_unlink :: (path: *u8) -> s32 #foreign ir_libc "unlink";
+ir_libc :: #system_library "libc";
 
 tool_name := "opt";
 

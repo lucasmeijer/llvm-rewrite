@@ -114,7 +114,35 @@ asm_begin_module :: () {
     asm_directive(".file", asm_quoted_string(ir.source_filename));
 }
 
+// Streaming the assembly to the output file function by function (asm_flush), instead of keeping the whole .s
+// in A.sb plus a final copy of it (2x the .s size of RSS: 22 MB on SPASS -O0). asm_open_output("-") streams to
+// stdout. On a fatal error the partial file is removed (fatal_cleanup_path), as LLVM's ToolOutputFile does.
+asm_out: struct { file: File; is_open: bool; to_stdout: bool; };
+asm_open_output :: (output: string) {
+    if output == "-" { asm_out.to_stdout = true; return; }
+    f, ok := file_open(output, for_writing = true, keep_existing_content = false, log_errors = false);
+    if !ok fatal("could not write '%'", output);
+    asm_out.file = f;
+    asm_out.is_open = true;
+    fatal_cleanup_path = copy_string(output);
+}
+asm_flush :: () {
+    if asm_out.to_stdout { write_builder(*A.sb); return; }
+    if asm_out.is_open && !file_write(*asm_out.file, *A.sb) fatal("could not write the output file");
+}
+asm_close_output :: () {
+    asm_flush();
+    if asm_out.is_open { file_close(*asm_out.file); asm_out.is_open = false; }
+    fatal_cleanup_path = "";
+}
+
+// the rest of the module's text (after the functions), as a string
 asm_end_module :: () -> string {
+    asm_end_module_emit();
+    return builder_to_string(*A.sb);
+}
+// the same, left in A.sb (llc streams it with asm_close_output)
+asm_end_module_emit :: () {
     // doFinalization: global variables in module order
     for g: ir.m_globals asm_emit_global_variable(g);
     // hidden/protected declarations of functions
@@ -140,7 +168,6 @@ asm_end_module :: () -> string {
     // the GNU-stack note (TargetLoweringObjectFileELF / AsmPrinter: non-executable stack)
     A.section = "";
     asm_line("\t.section\t\".note.GNU-stack\",\"\",@progbits");
-    return builder_to_string(*A.sb);
 }
 
 is_intrinsic_fn :: (f: Value_Id) -> bool { return begins_with(vname(f), "llvm."); }
