@@ -917,7 +917,7 @@ mri_has_one_non_dbg_use :: (reg: Mreg) -> bool {
     o := mri_reg_list_head(reg);
     while o != MI_NONE {
         op := *mfn.operands[o];
-        if !(op.flags & MO_DEF) && !(op.flags & MO_DEBUG) n += 1;
+        if !(op.flags & MO_DEF) && !(op.flags & MO_DEBUG) { n += 1; if n > 1 return false; }   // (stop at the second)
         o = op.reg_next;
     }
     return n == 1;
