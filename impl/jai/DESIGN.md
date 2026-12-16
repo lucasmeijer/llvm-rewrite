@@ -932,7 +932,17 @@ X86PassConfig::addPreRegAlloc), over the same mi_core tables. They are `Mi_Pass`
 `-jai-ms-disable=<pass,...>` skips single passes. `ra_mi_queries.jai` holds the MachineInstr queries every machine
 pass needs (mayLoad/mayStore incl. inline asm, isSafeToMove, isDead, isIdenticalTo, isDereferenceableInvariantLoad,
 LiveRegUnits). Test driver: `llc -O2 x.ll -jai-ra-mir=<llc -O2 -stop-before=P> -jai-run-pass=P` runs only pass P on
-LLVM's own MIR; diff with `llc -O2 -stop-after=P`.
+LLVM's own MIR; diff with `llc -O2 -stop-after=P` (or `llc -O2 -run-pass=P` on the same input MIR).
+- Files: ms_core.jai (DeadMachineInstructionElim, OptimizePHIs, post-order helpers), ms_peephole.jai +
+  ms_tii.jai + ms_fold.jai + ms_copy_rewrite.jai (PeepholeOptimizer with the X86InstrInfo hooks: compare
+  elimination, immediate folding, load folding over the fold tables, ValueTracker copy rewriting), ms_cse.jai
+  (MachineCSE), ms_licm.jai (early MachineLICM), ms_sink.jai (MachineSinking), ms_split_edge.jai
+  (SplitCriticalEdge), ms_stack_coloring.jai, ms_flags_copy.jai (X86FlagsCopyLowering), ms_x86_misc.jai
+  (X86FixupSetCC, LiveRangeShrink, X86OptimizeLEAs), ms_call_frame_opt.jai (X86CallFrameOptimization),
+  ms_ssa_updater.jai (MachineSSAUpdater, used by early tail duplication in pr_tail_dup.jai), ms_cmov.jai /
+  ms_combiner.jai (X86CmovConversion, MachineCombiner + MachineTraceMetrics; need the TargetSchedModel of
+  ra_sched_dag.jai). Analyses (dominator tree, loops, MBFI) are recomputed by each pass that needs them
+  (mdt_compute / mloop_compute / mbfi_compute of mc_*.jai); no incremental updates.
 
 ### SelectionDAG (sd_*.jai, loaded by sd.jai)
 
