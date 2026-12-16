@@ -93,7 +93,8 @@ Sel_Dag :: struct {
     vt_pool: [..] MVT;
     vtl_start: [..] u32;
     vtl_count: [..] u32;
-    vtl_map: Table(string, u32, given_hash_function = symtab_str_hash);   // (word-at-a-time hash: keys are u32 rows)
+    vtl_map: Table(string, u32, given_hash_function = symtab_str_hash);
+    vt1_ids: [..] u32;        // single-VT lists by MVT: id + 1 (sd_get_vt_list_arr)   // (word-at-a-time hash: keys are u32 rows)
 
     cse: Table(string, u32, given_hash_function = symtab_str_hash);
     key: Key;
@@ -261,6 +262,22 @@ sd_set_root :: inline (dag: *Sel_Dag, v: SDValue) { dag.root = v; }
 
 sd_get_vt_list :: (dag: *Sel_Dag, vts: .. MVT) -> u32 { return sd_get_vt_list_arr(dag, vts); }
 sd_get_vt_list_arr :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
+    // single-VT lists (most nodes) are cached by MVT: id + 1, 0 = not interned yet
+    if vts.count == 1 && cast(s64) vts[0] < cast(s64) MVT.VALUETYPE_SIZE {
+        m := cast(s64) vts[0];
+        if m < dag.vt1_ids.count && dag.vt1_ids[m] return dag.vt1_ids[m] - 1;
+        id := sd_get_vt_list_arr_slow(dag, vts);
+        if m >= dag.vt1_ids.count {
+            old := dag.vt1_ids.count;
+            array_resize(*dag.vt1_ids, cast(s64) MVT.VALUETYPE_SIZE, initialize = false);
+            memset(dag.vt1_ids.data + old, 0, (dag.vt1_ids.count - old) * size_of(u32));
+        }
+        dag.vt1_ids[m] = id + 1;
+        return id;
+    }
+    return sd_get_vt_list_arr_slow(dag, vts);
+}
+sd_get_vt_list_arr_slow :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
     k := *dag.key; key_reset(k);
     for vts key_u32(k, cast(u32) it);
     found, id := table_find(*dag.vtl_map, key_view(k));
@@ -470,8 +487,7 @@ sd_get_leaf :: (dag: *Sel_Dag, opc: u32, vt: MVT, aux: u64, aux2: u64 = 0, sub: 
     if e != SD_NULL_NODE { if with_loc sd_update_loc_on_merge(dag, e); return e; }
     n := sd_new_node(dag, opc, vts, .[]);
     dag.n_aux[n] = aux; dag.n_aux2[n] = aux2; dag.n_sub[n] = sub;
-    k = sd_key_build(dag, opc, vts, .[], aux, aux2, sub, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
-    sd_cse_insert(dag, n, k);
+    sd_cse_insert(dag, n, k);   // (dag.key still holds this node's key: sd_new_node builds no key)
     return n;
 }
 
