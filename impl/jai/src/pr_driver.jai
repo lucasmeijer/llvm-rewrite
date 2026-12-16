@@ -8,6 +8,8 @@ pr_opts: struct {
     disable_all: bool;
     print_mbfi: bool;
     no_tail_dup_placement: bool;   // -tail-dup-placement=0 (MachineBlockPlacement)
+    no_tail_merge: bool;           // -enable-tail-merge=false (BranchFolder)
+    no_branch_fold_placement: bool; // -branch-fold-placement=0 (MachineBlockPlacement)
     mc_print: [..] string;     // -jai-mc-print=mbfi,mdt,mpdt,mloops: with -jai-ra-mir=<file> (and -stop-after=x),
                                // print these analyses of the parsed MIR to stderr like llc -passes='print<...>'
                                // (machine-block-freq, machine-dom-tree, machine-post-dom-tree, machine-loops)      // -jai-print-mbfi: print MachineBlockFrequencyInfo after finalize-isel (to stderr)
@@ -24,6 +26,8 @@ pr_llc_parse_option :: (b: string) -> bool {
     }
     if b == "-jai-print-mbfi" { pr_opts.print_mbfi = true; return true; }
     if b == "-tail-dup-placement=0" || b == "-tail-dup-placement=false" { pr_opts.no_tail_dup_placement = true; return true; }
+    if b == "-enable-tail-merge=false" || b == "-enable-tail-merge=0" { pr_opts.no_tail_merge = true; return true; }
+    if b == "-branch-fold-placement=0" || b == "-branch-fold-placement=false" { pr_opts.no_branch_fold_placement = true; return true; }
     if begins_with(b, "-jai-mc-print=") {
         for split(slice(b, 14, b.count - 14), ",") array_add(*pr_opts.mc_print, copy_string(it));
         return true;

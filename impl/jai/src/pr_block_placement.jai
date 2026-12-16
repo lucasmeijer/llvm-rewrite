@@ -931,8 +931,28 @@ pr_block_placement_run :: () {
         mbp_precompute_triangle_chains(m);
     }
     mbp_build_cfg_chains(m);
-    // tail merging after placement (BranchFolder AfterPlacement) is not ported: OptimizeFunction would change
-    // nothing but dead jump tables
+    // BranchFolder after placement: tail merging only (CommonHoist = false), MinTailLength = TailDupSize + 1
+    num_blocks := 0;
+    { b := mfn.first_block; while b != MI_NONE { num_blocks += 1; b = mbb(b).next; } }
+    if !pr_opts.no_tail_merge && !pr_opts.no_branch_fold_placement && num_blocks > 3 {
+        bf: Bf;
+        bf.enable_tail_merge = true;
+        bf.after_block_placement = true;
+        bf.min_common_tail_length = m.tail_dup_size + 1;
+        bf.mloops = true;
+        if bf_optimize_function(*bf) {
+            if m.allow_tail_dup mpdt_compute();   // MPDT->recalculate
+            for * m.chain_of it.* = -1;
+            if m.chain_of.count < mfn.blocks.count m.chain_of = NewArray(mfn.blocks.count, s32,, allocator = temp);
+            for * m.chain_of it.* = -1;
+            m.chains.count = 0;
+            m.computed = NewArray(mfn.blocks.count, Mbb,, allocator = temp);
+            for * m.computed it.* = MI_NONE;
+            m.computed_dup = NewArray(mfn.blocks.count, bool,, allocator = temp);
+            m.in_filter = NewArray(mfn.blocks.count, bool,, allocator = temp);
+            mbp_build_cfg_chains(m);
+        }
+    }
     mbp_optimize_branches(m);
     mbp_align_blocks(m);
 }
