@@ -980,18 +980,29 @@ isel_backtrack_bottom_up :: (s: *Isel_Sched, su: u32, bt_su: u32) {
 }
 
 // CopyAndMoveSuccessors (no unfolding of folded loads: a node with a chain result is not duplicated)
-isel_copy_and_move_successors :: (s: *Isel_Sched, su: u32) -> u32 {
+isel_copy_and_move_successors :: (s: *Isel_Sched, su_in: u32) -> u32 {
     dag := s.st.dag;
+    su := su_in;
     n := s.sunits[su].node;
     if n == ISEL_NO_NODE return ISEL_NO_SU;
     if isel_glued_node(dag, n) != ISEL_NO_NODE return ISEL_NO_SU;   // X86 canCopyGluedNodeDuringSchedule: false
+    try_unfold := false;
     for r: 0..(cast(s64) isel_num_values(dag, n)) - 1 {
         vt := isel_node_vt(dag, n, cast(u32) r);
         if vt == .Glue return ISEL_NO_SU;
-        if vt == .Other isel_fatal("unsupported: the scheduler would need to unfold a memory operand (TryUnfoldSU)");
+        if vt == .Other try_unfold = true;
     }
     for i: 0..(cast(s64) isel_num_operands(dag, n)) - 1
         if isel_value_type(dag, isel_operand(dag, n, cast(u32) i)) == .Glue return ISEL_NO_SU;
+    // If possible unfold instruction.
+    if try_unfold {
+        unfold_su := isel_try_unfold_su(s, su);
+        if unfold_su == ISEL_NO_SU return ISEL_NO_SU;
+        su = unfold_su;
+        n = s.sunits[su].node;
+        // If this can be scheduled don't bother duplicating and just return
+        if s.sunits[su].num_succs_left == 0 return su;
+    }
     // CreateClone
     new_su := isel_new_sunit(s, n);
     old := s.sunits[su];

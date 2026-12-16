@@ -7,6 +7,7 @@
 #load "isel_x86_addr.jai";
 #load "isel_x86_select.jai";
 #load "isel_sched.jai";
+#load "isel_unfold.jai";
 #load "isel_emit.jai";
 #load "isel_driver.jai";
 #load "isel_function.jai";
