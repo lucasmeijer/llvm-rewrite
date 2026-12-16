@@ -11,3 +11,4 @@
 #load "pr_shrink_wrap.jai";
 #load "pr_live_phys.jai";
 #load "pr_late_cleanup.jai";
+#load "pr_postra_sink.jai";
