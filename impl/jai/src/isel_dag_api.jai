@@ -178,8 +178,8 @@ isel_constant_try_sext :: (dag: *Sel_Dag, n: u32) -> s64, bool {
 isel_cond_code :: inline (dag: *Sel_Dag, n: u32) -> u32 { return cast(u32) dag.n_aux[n]; }
 isel_vtsdnode_vt :: inline (dag: *Sel_Dag, n: u32) -> MVT { return cast(MVT) dag.n_aux[n]; }
 // FIXME: computeKnownBits is not available to isel yet: CheckAndMask/CheckOrMask only accept exact masks.
-isel_masked_value_is_zero :: (st: *Isel_State, v: SDValue, mask: u64) -> bool { return false; }
-isel_known_ones :: (st: *Isel_State, v: SDValue) -> u64 { return 0; }
+isel_masked_value_is_zero :: (st: *Isel_State, v: SDValue, mask: u64) -> bool { return sd_masked_value_is_zero(st.dag, v, mask); }
+isel_known_ones :: (st: *Isel_State, v: SDValue) -> u64 { return sd_compute_known_bits(st.dag, v).one; }
 // ISD::isConstantSplatVectorAllOnes / AllZeros (BUILD_VECTOR through bitcasts; SPLAT_VECTOR is not formed on x86)
 isel_is_constant_splat_vector_all_ones :: (dag: *Sel_Dag, n: u32) -> bool {
     if dag.n_opc[n] == ISD.SPLAT_VECTOR isel_fatal("unsupported: SPLAT_VECTOR in instruction selection");

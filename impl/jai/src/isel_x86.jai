@@ -88,7 +88,19 @@ isel_x86_has_no_carry_flag_uses :: (st: *Isel_State, flags: SDValue) -> bool {
             case X86ISD.SETCC_CARRY; cc_op_no = 0;
             case X86ISD.CMOV;        cc_op_no = 2;
             case X86ISD.BRCOND;      cc_op_no = 2;
-            case; return false;   // Something unusual (incl. CopyToReg EFLAGS, conservatively).
+            case ISD.CopyToReg;
+                // Only examine CopyToReg uses that copy to EFLAGS.
+                if isel_register_of(dag, isel_operand(dag, user, 1).node) != X86.EFLAGS return false;
+                fu := dag.n_first_use[user];
+                while fu != SD_NULL_NODE {
+                    defer fu = dag.u_next[fu];
+                    if dag.u_res[fu] != 1 continue;
+                    fuser := dag.u_user[fu];
+                    if !isel_is_machine_node(dag, fuser) return false;
+                    if isel_x86_may_use_carry_flag(isel_x86_cond_from_node(dag, fuser)) return false;
+                }
+                continue;   // This CopyToReg is ok.
+            case; return false;   // Something unusual. Be conservative.
         }
         cc := cast(u32) isel_constant_zext(dag, isel_operand(dag, user, cc_op_no).node);
         if isel_x86_may_use_carry_flag(cc) return false;
@@ -166,7 +178,7 @@ x86_isel_check_node_predicate :: (st: *Isel_State, op: SDValue, pred_no: u32) ->
       case 65; return isel_x86_is_unneeded_shift_mask(st, n, 3);
       case 66; return isel_x86_has_no_carry_flag_uses(st, SDValue.{n, 0});                 // X86lock_add_nocf
       case 67; return isel_scalar_type(isel_mem_vt(dag, n)) == .f32;
-      case 68; return false;   // onlyUsesZeroFlag: conservatively false (FIXME: port)
+      case 68; return isel_x86_only_uses_zero_flag(st, SDValue.{n, 1});
       case 70; return isel_x86_is_sext_absolute_symbol_ref(st, 8, n);
       case 71; return isel_mem_is_simple(dag, n);                                          // simple_store
       case 72; return isel_scalar_type(isel_mem_vt(dag, n)) == .i16;
@@ -187,8 +199,7 @@ x86_isel_check_node_predicate :: (st: *Isel_State, op: SDValue, pred_no: u32) ->
         imm := isel_constant_zext(dag, n) & 7;
         return imm == 0 || imm == 3 || imm == 4 || imm == 7;
       case 81;                                                                             // or_disjoint
-        // FIXME: haveNoCommonBitsSet needs computeKnownBits; only the flag is checked.
-        return (dag.n_flags[n] & SDF_DISJOINT) != 0;
+        return (dag.n_flags[n] & SDF_DISJOINT) != 0 || sd_have_no_common_bits_set(dag, isel_operand(dag, n, 0), isel_operand(dag, n, 1));
       case 82; imm := sd_const_sext(dag, n); return isel_is_mask_64(cast,no_check(u64) imm) && !isel_is_uint_n(32, imm);   // AndMask64
       case 83; return isel_mem_vt(dag, n) == .f64;
       case 84; return isel_scalar_type(isel_mem_vt(dag, n)) == .i32;
@@ -263,11 +274,46 @@ isel_x86_should_avoid_immediate_inst_forms_for_size :: (st: *Isel_State, n: u32)
     return use_count > 1;
 }
 
-// isUnneededShiftMask: the AND mask keeps at least the low Width bits (known-zero bits of the input are not used
-// yet: FIXME computeKnownBits)
+// isUnneededShiftMask: the AND mask (with the input's known-zero bits) keeps at least the low Width bits
 isel_x86_is_unneeded_shift_mask :: (st: *Isel_State, n: u32, width: u32) -> bool {
     val := isel_constant_zext(st.dag, isel_operand(st.dag, n, 1).node);
-    return isel_countr_one(val) >= width;
+    if isel_countr_one(val) >= width return true;
+    mask := val | sd_compute_known_bits(st.dag, isel_operand(st.dag, n, 0)).zero;
+    return isel_countr_one(mask) >= width;
+}
+
+// X86::getCondSrcNoFromDesc + getCondFromNode: the condition code operand of a selected JCC / SETCC / CMOV (the
+// opcode-name test stands in for X86::isJCC / isSETCC / isSETZUCC / isCMOVCC / isCFCMOVCC / isCCMPCC / isCTESTCC)
+isel_x86_cond_from_node :: (dag: *Sel_Dag, n: u32) -> u32 {
+    opc := isel_machine_opc(dag, n);
+    name := x86_opcode_name(opc);
+    if !(begins_with(name, "JCC") || begins_with(name, "SETCC") || begins_with(name, "SETZUCC") || begins_with(name, "CMOV") ||
+         begins_with(name, "CFCMOV") || begins_with(name, "CCMP") || begins_with(name, "CTEST")) return X86.COND_INVALID;
+    cond_no := mcid_num_operands(opc) - mcid_num_defs(opc) - 1;
+    return cast(u32) isel_constant_zext(dag, isel_operand(dag, n, cond_no).node);
+}
+
+// X86DAGToDAGISel::onlyUsesZeroFlag
+isel_x86_only_uses_zero_flag :: (st: *Isel_State, flags: SDValue) -> bool {
+    dag := st.dag;
+    u := dag.n_first_use[flags.node];
+    while u != SD_NULL_NODE {
+        defer u = dag.u_next[u];
+        if dag.u_res[u] != flags.res continue;
+        user := dag.u_user[u];
+        // Only examine CopyToReg uses that copy to EFLAGS.
+        if isel_opcode(dag, user) != ISD.CopyToReg || isel_register_of(dag, isel_operand(dag, user, 1).node) != X86.EFLAGS return false;
+        fu := dag.n_first_use[user];
+        while fu != SD_NULL_NODE {
+            defer fu = dag.u_next[fu];
+            if dag.u_res[fu] != 1 continue;
+            fuser := dag.u_user[fu];
+            if !isel_is_machine_node(dag, fuser) return false;
+            cc := isel_x86_cond_from_node(dag, fuser);
+            if cc != X86.COND_E && cc != X86.COND_NE return false;
+        }
+    }
+    return true;
 }
 
 // isSExtAbsoluteSymbolRef: only globals with !absolute_symbol ranges qualify; we support none.

@@ -450,3 +450,13 @@ sd_compute_num_sign_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u32 {
     if k.one & kb_sign(k) return kb_clo(k.one, bits);
     return 1;
 }
+
+// SelectionDAG::haveNoCommonBitsSet (the known-bits test; the masked-merge pattern (X & ~M) op (Y & M) of
+// haveNoCommonBitsSetCommutative is not ported)
+sd_have_no_common_bits_set :: (dag: *Sel_Dag, a: SDValue, b: SDValue) -> bool {
+    ka := sd_compute_known_bits(dag, a);
+    if ka.bits == 0 return false;
+    kb := sd_compute_known_bits(dag, b);
+    if kb.bits == 0 return false;
+    return (ka.zero | kb.zero) == kb_mask(ka.bits);
+}

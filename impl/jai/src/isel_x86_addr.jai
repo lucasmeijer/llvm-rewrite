@@ -193,7 +193,7 @@ isel_is_base_with_constant_offset :: (dag: *Sel_Dag, n: SDValue) -> bool {
 // SelectionDAG::isADDLike (partial: the known-bits test for OR is not available, see the file comment)
 isel_is_add_like :: (dag: *Sel_Dag, n: SDValue, no_wrap: bool) -> bool {
     o := isel_opcode(dag, n.node);
-    if o == ISD.OR return (dag.n_flags[n.node] & SDF_DISJOINT) != 0;
+    if o == ISD.OR return (dag.n_flags[n.node] & SDF_DISJOINT) != 0 || sd_have_no_common_bits_set(dag, isel_operand(dag, n.node, 0), isel_operand(dag, n.node, 1));
     if o == ISD.XOR {
         // isMinSignedConstant(Op1)
         if no_wrap return false;

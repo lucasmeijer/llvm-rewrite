@@ -245,8 +245,7 @@ isel_select_divrem :: (st: *Isel_State, node: u32, opcode: u32, nvt: MVT) {
         case .i32; lo_reg = X86.EAX; clr_reg = X86.EDX; hi_reg = X86.EDX; sext_opcode = X86.CDQ;
         case .i64; lo_reg = X86.RAX; clr_reg = X86.RDX; hi_reg = X86.RDX; sext_opcode = X86.CQO;
     }
-    // tryFoldLoad is never profitable at -O0. FIXME: SignBitIsZero needs computeKnownBits; assume unknown.
-    sign_bit_is_zero := false;
+    sign_bit_is_zero := sd_sign_bit_is_zero(dag, n0);
     in_glue: SDValue;
     // Special case for div8, just use a move with zero extension to AX to clear the upper 8 bits (AH).
     if nvt == .i8 {
