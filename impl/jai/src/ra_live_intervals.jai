@@ -242,10 +242,10 @@ lrc_update_from_live_ins :: (c: *Live_Range_Calc) {
         end := sl_get_mbb_end_idx(b);
         if si_is_valid(i.kill) end = i.kill;
         else c.map[i.dom_node] = .{i.value, -1};
-        lru_set_dest(*u, i.lr);
-        lru_add(*u, .{start, end, i.value});
+        lrup_set_dest(*u, i.lr);
+        lrup_add(*u, .{start, end, i.value});
     }
-    lru_flush(*u);
+    lrup_flush(*u);
     c.live_in.count = 0;
 }
 
@@ -353,9 +353,9 @@ lrc_find_reaching_defs :: (c: *Live_Range_Calc, lr: *Live_Range, use_mbb: Mbb, u
             end := sl_get_mbb_end_idx_num(bn);
             if bn == use_num && si_is_valid(use) end = use;
             else c.map[bn] = .{the_vni, -1};
-            lru_add(*u, .{start, end, the_vni});
+            lrup_add(*u, .{start, end, the_vni});
         }
-        lru_flush(*u);
+        lrup_flush(*u);
         return true;
     }
     ei := -1;
@@ -517,7 +517,11 @@ lis_has_interval :: (reg: Mreg) -> bool {
     i := cast(s64) mreg_virt_index(reg);
     return i < lis.vreg_intervals.count && lis.vreg_intervals[i] != null;
 }
-lis_get_interval :: (reg: Mreg) -> *Live_Interval { return lis.vreg_intervals[mreg_virt_index(reg)]; }
+// getInterval: computed on demand when missing
+lis_get_interval :: (reg: Mreg) -> *Live_Interval {
+    if !lis_has_interval(reg) return lis_create_and_compute_virt_reg_interval(reg);
+    return lis.vreg_intervals[mreg_virt_index(reg)];
+}
 
 lis_create_empty_interval :: (reg: Mreg) -> *Live_Interval {
     i := cast(s64) mreg_virt_index(reg);

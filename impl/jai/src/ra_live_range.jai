@@ -481,19 +481,19 @@ lr_join :: (lr: *Live_Range, other: *Live_Range, lhs_assign: [] s32, rhs_assign:
     }
     if num_new < num_vals lr.valnos.count = num_new;
     u: Live_Range_Updater; u.lr = lr;
-    for s: other.segments lru_add(*u, s);
-    lru_flush(*u);
+    for s: other.segments lrup_add(*u, s);
+    lrup_flush(*u);
 }
 
 lr_merge_segments_in_as_value :: (lr: *Live_Range, rhs: *Live_Range, lhs_val_no: Vni) {
     u: Live_Range_Updater; u.lr = lr;
-    for s: rhs.segments lru_add(*u, .{s.start, s.end, lhs_val_no});
-    lru_flush(*u);
+    for s: rhs.segments lrup_add(*u, .{s.start, s.end, lhs_val_no});
+    lrup_flush(*u);
 }
 lr_merge_value_in_as_value :: (lr: *Live_Range, rhs: *Live_Range, rhs_val_no: Vni, lhs_val_no: Vni) {
     u: Live_Range_Updater; u.lr = lr;
-    for s: rhs.segments if s.valno == rhs_val_no lru_add(*u, .{s.start, s.end, lhs_val_no});
-    lru_flush(*u);
+    for s: rhs.segments if s.valno == rhs_val_no lrup_add(*u, .{s.start, s.end, lhs_val_no});
+    lrup_flush(*u);
 }
 
 lr_merge_value_number_into :: (lr: *Live_Range, v1_in: Vni, v2_in: Vni) -> Vni {
@@ -596,28 +596,28 @@ Live_Range_Updater :: struct {
     spills: [..] Live_Segment;
 }
 
-lru_coalescable :: (a: Live_Segment, b: Live_Segment) -> bool {
+lrup_coalescable :: (a: Live_Segment, b: Live_Segment) -> bool {
     if a.end == b.start return a.valno == b.valno;
     if si_lt(a.end, b.start) return false;
     return true;
 }
-lru_is_dirty :: inline (u: *Live_Range_Updater) -> bool { return si_is_valid(u.last_start); }
-lru_set_dest :: (u: *Live_Range_Updater, lr: *Live_Range) {
-    if u.lr != lr && lru_is_dirty(u) lru_flush(u);
+lrup_is_dirty :: inline (u: *Live_Range_Updater) -> bool { return si_is_valid(u.last_start); }
+lrup_set_dest :: (u: *Live_Range_Updater, lr: *Live_Range) {
+    if u.lr != lr && lrup_is_dirty(u) lrup_flush(u);
     u.lr = lr;
 }
 
-lru_add :: (u: *Live_Range_Updater, seg_in: Live_Segment) {
+lrup_add :: (u: *Live_Range_Updater, seg_in: Live_Segment) {
     seg := seg_in;
     lr := u.lr;
     if !si_is_valid(u.last_start) || si_gt(u.last_start, seg.start) {
-        if lru_is_dirty(u) lru_flush(u);
+        if lrup_is_dirty(u) lrup_flush(u);
         u.write_i = 0; u.read_i = 0;
     }
     u.last_start = seg.start;
     e := lr.segments.count;
     if u.read_i != e && si_le(lr.segments[u.read_i].end, seg.start) {
-        if u.read_i != u.write_i lru_merge_spills(u);
+        if u.read_i != u.write_i lrup_merge_spills(u);
         if u.read_i == u.write_i { u.read_i = lr_find(lr, seg.start); u.write_i = u.read_i; }
         else while u.read_i != e && si_le(lr.segments[u.read_i].end, seg.start) {
             lr.segments[u.write_i] = lr.segments[u.read_i];
@@ -629,16 +629,16 @@ lru_add :: (u: *Live_Range_Updater, seg_in: Live_Segment) {
         seg.start = lr.segments[u.read_i].start;
         u.read_i += 1;
     }
-    while u.read_i != e && lru_coalescable(seg, lr.segments[u.read_i]) {
+    while u.read_i != e && lrup_coalescable(seg, lr.segments[u.read_i]) {
         seg.end = si_max(seg.end, lr.segments[u.read_i].end);
         u.read_i += 1;
     }
-    if u.spills.count && lru_coalescable(u.spills[u.spills.count - 1], seg) {
+    if u.spills.count && lrup_coalescable(u.spills[u.spills.count - 1], seg) {
         seg.start = u.spills[u.spills.count - 1].start;
         seg.end = si_max(u.spills[u.spills.count - 1].end, seg.end);
         u.spills.count -= 1;
     }
-    if u.write_i != 0 && lru_coalescable(lr.segments[u.write_i - 1], seg) {
+    if u.write_i != 0 && lrup_coalescable(lr.segments[u.write_i - 1], seg) {
         lr.segments[u.write_i - 1].end = si_max(lr.segments[u.write_i - 1].end, seg.end);
         return;
     }
@@ -653,7 +653,7 @@ lru_add :: (u: *Live_Range_Updater, seg_in: Live_Segment) {
     } else array_add(*u.spills, seg);
 }
 
-lru_merge_spills :: (u: *Live_Range_Updater) {
+lrup_merge_spills :: (u: *Live_Range_Updater) {
     lr := u.lr;
     gap := u.read_i - u.write_i;
     num_moved := min(u.spills.count, gap);
@@ -673,8 +673,8 @@ lru_merge_spills :: (u: *Live_Range_Updater) {
     u.spills.count = spill_src;
 }
 
-lru_flush :: (u: *Live_Range_Updater) {
-    if !lru_is_dirty(u) return;
+lrup_flush :: (u: *Live_Range_Updater) {
+    if !lrup_is_dirty(u) return;
     u.last_start = SI_INVALID;
     lr := u.lr;
     if !u.spills.count {
@@ -689,7 +689,7 @@ lru_flush :: (u: *Live_Range_Updater) {
         seg_erase(lr, u.write_i + u.spills.count, u.read_i);
     }
     u.read_i = u.write_i + u.spills.count;
-    lru_merge_spills(u);
+    lrup_merge_spills(u);
 }
 
 // ---------------------------------------------------------------- IntEqClasses
