@@ -944,6 +944,18 @@ LLVM's own MIR; diff with `llc -O2 -stop-after=P` (or `llc -O2 -run-pass=P` on t
   ra_sched_dag.jai). Analyses (dominator tree, loops, MBFI) are recomputed by each pass that needs them
   (mdt_compute / mloop_compute / mbfi_compute of mc_*.jai); no incremental updates.
 
+### Machine analyses and post-RA passes (mc_*.jai, pr_*.jai; loaded by mc_all.jai)
+
+- Analyses are globals for the current machine function, recomputed on request: `mdt` / `mpdt` (Mdom_Tree:
+  SemiNCA over Mbb ids, LLVM's child order), `mloops` (a loop_info.jai Loop_Info whose blocks are Mbb ids),
+  `mbfi` (block_freq.jai's BFI implementation with `machine = true`) + `mbfi_dense`, MBPI as plain procedures
+  over the MBB successor probabilities. CFG editing and X86 branch analysis are mc_branch.jai (`Mc_Branch`).
+- Each pass is one file (`pr_<pass>.jai`) with a state struct passed by pointer and an entry `pr_<pass>_run`,
+  dispatched from pr_driver.jai `pr_run_pass` for the PR_* Mi_Pass slots (only above -O0;
+  `-jai-postra-disable=` switches them off). LLVM's DenseMaps keyed by blocks / register units are arrays.
+- Test driver: `llc -jai-ra-mir=<llc -stop-before=P output> -jai-run-pass=P` runs one pass on LLVM's MIR;
+  `-jai-mc-print=mbfi,mdt,mpdt,mloops` prints the analyses like llc's `print<...>` passes.
+
 ### SelectionDAG (sd_*.jai, loaded by sd.jai)
 
 - `Sel_Dag` (sd_core.jai) holds one block's DAG as struct-of-arrays: node rows `n_*` (opcode u32 = `ISD.*` /

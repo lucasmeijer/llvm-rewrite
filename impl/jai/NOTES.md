@@ -4561,12 +4561,27 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   postra-machine-sink, machinelicm (post-RA mode), break-false-deps (+ ReachingDefAnalysis / LoopTraversal),
   x86-fixup-bw-insts, x86-execution-domain-fix (SSE rows of X86ReplaceableInstrs.def), x86-fixup-leas (tunings
   generic / x86-64*; other tune CPUs fail loudly).
-- **Not ported (no-ops)**: x86-fixup-inst-tuning, x86-avoid-sfb, the post-RA list scheduler (off for
+- Also: x86-avoid-sfb (X86AvoidStoreForwardingBlocks, a pre-RA slot inside jai_l5_ssa's range, checked by hand on
+  restrict-pointer struct copies: same splits as llc), BranchFolder's conditional tail calls (TCRETURNdi64cc ->
+  TAILJMPd64_CC in X86ExpandPseudo; `jne h@PLT # TAILCALL` as llc).
+- **isel had no memory operands** until 2026-12-16: InstrEmitter's isel_copy_mem_refs was an empty stub, so every
+  machine pass saw instructions without MachineMemOperands (conservative answers everywhere: no invariant-load
+  hoisting, no avoid-sfb, shrink-wrap treating every load as a stack access). Now copied from the DAG's
+  Sd_Mem_Operand rows (memory type = scalar of the access size; constant-pool / GOT / jump-table pseudo values are
+  not recorded by the DAG and come out as unknown pointers — a gap for MachineLICM's mayLoadFromGOTOrConstantPool).
+- **Not ported (no-ops)**: x86-fixup-inst-tuning (needs the SandyBridge sched model's throughputs/latencies), the post-RA list scheduler (off for
   x86-64 anyway), profile-driven placement (fails loudly with profile data in collectLoopBlockSet), ext-TSP.
 - **Runtime effect on today's -O2 pipeline** (regallocfast still allocates): small. Spilled values dominate
   (fp-convert's loop keeps its accumulator in a stack slot: 2.8 s vs llc's 0.94 s whatever the post-RA passes do);
   shrink-wrapping finds 3 functions in all O2 tests because every block touches spill slots. The passes are there
   for when greedy lands: then copy propagation, placement and shrink-wrapping act like llc's.
+- With jai_l5_greedy's allocator (tested on a local merge, 2026-12-16): all ::run pass; perf --runtime O2 geomean
+  1.11-1.16x vs llc (noise on a busy machine is ~10%), worst perlin 1.7x, puzzle 1.5x — vector isel shapes, not
+  post-RA. With greedy, `-jai-postra-disable=all` vs default changes single programs by a few % either way.
+- Compile time (jai_l5_compile's review, switch n8000): block placement was quadratic in places LLVM isn't
+  (unique-successor count, the TailDuplicator's pred set) and paid a hash lookup per MBFI query (now a dense array,
+  `mbfi_dense`). What remains O(n²) is LLVM's own shape (selectBestCandidateBlock's worklist scan; tail merging
+  after placement, 150-block MergePotentials groups).
 - Traps: a struct named `Lc` already exists (lv_cost.jai) — pick distinctive prefixes; `// selectBestCandidateBlock`
   text also occurs in file header comments, so scripted edits must anchor on `\n// name\n`.
 
