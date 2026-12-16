@@ -68,7 +68,8 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
     }
     if !pr_pass_enabled(p) return true;
     if p == {
-        case .PR_MACHINE_CP;   // not ported yet: no-op
+        case .PR_MACHINE_CP; #through;
+        case .PR_MACHINE_CP2; pr_machine_cp_run();   // pr_machine_cp.jai
     }
     return true;
 }

@@ -2,3 +2,5 @@
 #load "mc_loops.jai";
 #load "mc_bfi.jai";
 #load "pr_driver.jai";
+#load "mc_branch.jai";
+#load "pr_machine_cp.jai";
