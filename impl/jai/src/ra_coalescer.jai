@@ -244,15 +244,7 @@ mi_substitute_register :: (m: Mi, from: Mreg, to: Mreg, sub_idx: u32) {
 }
 // MRI->clearKillFlags: mri_clear_kill_flags (ms_core.jai)
 mri_has_one_non_dbg_use_rc :: (reg: Mreg) -> bool { return ra_vreg_use_nodbg_operands(reg).count == 1; }
-// MRI->isConstantPhysReg
-mri_is_constant_phys_reg :: (r: Mreg) -> bool {
-    if x86_reg_is_constant(r) return true;
-    for a: x86_reg_aliases(r) {
-        if lis_def_operands(a).count return false;
-        if lv_is_allocatable_reg(a) && !lis.reserved[a] return false;
-    }
-    return true;
-}
+// MRI->isConstantPhysReg: mri_is_constant_phys_reg (ms_peephole.jai; reserved registers via mri_is_reserved)
 lv_is_allocatable_reg :: (r: u32) -> bool {
     for rc: 0..X86.NUM_REG_CLASSES-1 if x86_rc_is_allocatable(cast(u32) rc) && x86_rc_contains(cast(u32) rc, r) return true;
     return false;
