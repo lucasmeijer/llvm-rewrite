@@ -4233,8 +4233,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - Also done: llvm.modf (libcall with a stack temporary), llvm.get/set.rounding (fnstcw/fldcw + stmxcsr/ldmxcsr; STMXCSR /
   LDMXCSR are built as machine nodes in the lowering because our isel does not select X86 target intrinsics),
   lrint/llrint/lround/llround, vector SELECT with a scalar condition (CMOV_VR128), soft f16 selects/compares.
-- x86_fp80 is.fpclass's integer form is written (i80 masks) but needs bitcast f80 -> i80 (PromoteIntRes_BITCAST
-  through an i80 load), which is not on main yet: until then it fails loudly in the type legalizer.
+- x86_fp80 is.fpclass's integer form uses i80 masks; bitcast f80 -> i80 is PromoteIntRes_BITCAST through a stack slot
+  (xl_create_stack_store_load), the i80 operations are promoted to i128 and expanded.
 - Next steps: FP_TO_SINT_SAT/FP_TO_UINT_SAT, ldexp/frexp, f128 (soft-float libcalls: everything fails loudly
   today), strict FP (constrained intrinsics), EmitLoweredCascadedSelect is ported but not exercised by any test yet
   (our SELECT lowering never feeds two CMOVs the same flags), MIR-identical shapes for the deviations above
