@@ -294,6 +294,9 @@ xl_visit_add :: (c: *Xl_Combiner, n: u32) -> SDValue {
 
 // DAG.FoldConstantArithmetic(Opc, VT, {A, B}) for two plain scalar integer constants (SD_NULL otherwise)
 xl_fold_const_arith :: (dag: *Sel_Dag, opc: u32, vt: MVT, a: SDValue, b: SDValue) -> SDValue {
+    // fold (add Sym, c) -> Sym+c
+    if !mvt_is_vector(vt) && !(sd_opc(dag, a.node) == ISD.Constant && sd_opc(dag, b.node) == ISD.Constant)
+        return sd_fold_symbol_offset_either(dag, opc, vt, a, b);
     if !sd_is_plain_const(dag, a) || !sd_is_plain_const(dag, b) || mvt_is_vector(vt) || !mvt_is_integer(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
     ok, r := sd_fold_int_binop(opc, dag.n_aux[a.node], dag.n_aux[b.node], cast(u32) mvt_size_in_bits(vt));
     if !ok return SD_NULL;
@@ -424,6 +427,10 @@ xl_visit_sub :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
     }
     // (the constant hoists need reassociationCanBreakAddressingModePattern: not ported)
+    // If the relocation model supports it, consider symbol offsets.
+    // fold (sub Sym+c1, Sym+c2) -> c1-c2
+    if !c.legal_operations && sd_is_foldable_global_address(dag, n0) && o1 == ISD.GlobalAddress && dag.n_aux[n0.node] == dag.n_aux[n1.node]
+        return sd_get_constant(dag, (dag.n_aux2[n0.node] - dag.n_aux2[n1.node]) & m, vt);
     return SD_NULL;
 }
 
@@ -1170,10 +1177,11 @@ xl_reassociate_ops_commutative :: (c: *Xl_Combiner, opc: u32, n0: SDValue, n1: S
     vt := sd_vt(dag, n0);
     if sd_vopc(dag, n0) != opc return SD_NULL;
     n00 := sd_op(dag, n0.node, 0); n01 := sd_op(dag, n0.node, 1);
-    if sd_vopc(dag, n01) == ISD.Constant {
+    // isConstantIntBuildVectorOrConstantInt: a GlobalAddress that supports offset folding counts as a constant
+    if sd_vopc(dag, n01) == ISD.Constant || sd_is_foldable_global_address(dag, n01) {
         new_flags: u32 = 0;
         if opc == ISD.ADD && (dag.n_flags[n0.node] & SDF_NUW) && (flags & SDF_NUW) new_flags |= SDF_NUW;
-        if sd_vopc(dag, n1) == ISD.Constant {
+        if sd_vopc(dag, n1) == ISD.Constant || sd_is_foldable_global_address(dag, n1) {
             // Reassociate: (op (op x, c1), c2) -> (op x, (op c1, c2))
             k := xl_fold_const_arith(dag, opc, vt, n01, n1);
             if !sd_is_null(k) {

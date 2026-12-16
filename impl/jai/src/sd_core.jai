@@ -705,7 +705,7 @@ sd_canonicalize_commutative_binop :: (dag: *Sel_Dag, opc: u32, n1: *SDValue, n2:
     // do not count)
     is_ci :: (dag: *Sel_Dag, v: SDValue) -> bool {
         o := dag.n_opc[v.node];
-        return (o == ISD.Constant || o == ISD.TargetConstant) && !sd_is_opaque(dag, v.node);
+        return ((o == ISD.Constant || o == ISD.TargetConstant) && !sd_is_opaque(dag, v.node)) || sd_is_foldable_global_address(dag, v);
     }
     is_cf :: (dag: *Sel_Dag, v: SDValue) -> bool {
         o := dag.n_opc[v.node];
@@ -817,9 +817,22 @@ sd_fold_binary :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, n2: SDValue, f
         if ok return sd_get_constant(dag, r, vt);
     }
     // fold (add Sym, c) -> Sym+c
+    return sd_fold_symbol_offset_either(dag, opc, vt, n1, n2);
+}
+// The GlobalAddress branch of FoldConstantArithmetic (also used by the combiner's FoldConstantArithmetic calls)
+sd_fold_symbol_offset_either :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, n2: SDValue) -> SDValue {
     if dag.n_opc[n1.node] == ISD.GlobalAddress return sd_fold_symbol_offset(dag, opc, vt, n1.node, n2.node);
     if sd_is_commutative_binop(opc) && dag.n_opc[n2.node] == ISD.GlobalAddress return sd_fold_symbol_offset(dag, opc, vt, n2.node, n1.node);
     return SD_NULL;
+}
+// TargetLowering::isOffsetFoldingLegal (X86 keeps the default)
+sd_is_offset_folding_legal :: (dag: *Sel_Dag, ga: u32) -> bool {
+    return xl_should_assume_dso_local(cast(Value_Id) dag.n_aux[ga]) && xl_reloc_model != .PIC_;
+}
+// The GlobalAddress case of SelectionDAG::isConstantIntBuildVectorOrConstantInt: a GlobalAddress supporting
+// constant offset folding counts as a constant integer.
+sd_is_foldable_global_address :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    return dag.n_opc[v.node] == ISD.GlobalAddress && sd_is_offset_folding_legal(dag, v.node);
 }
 // SelectionDAG::FoldSymbolOffset with TargetLowering::isOffsetFoldingLegal (X86 keeps the default: the global
 // is dso_local and the code is not position independent)
