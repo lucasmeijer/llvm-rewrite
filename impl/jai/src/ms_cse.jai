@@ -268,10 +268,10 @@ ms_cse_process_block :: (st: *Ms_Cse, b: Mbb) -> bool {
         }
         commuted := false;
         if found_e < 0 && mcid_is_commutable(mi_opc(i)) {
-            if ms_commute_instruction(i) {
+            if tii_commute_instruction(i) {
                 commuted = true;
                 found_e = ms_vnt_lookup(st, i);
-                if found_e < 0 ms_commute_instruction(i);
+                if found_e < 0 tii_commute_instruction(i);
             }
         }
         cross_mbb_phys_def := false;

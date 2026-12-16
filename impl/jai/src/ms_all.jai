@@ -5,3 +5,4 @@
 #load "ms_cse.jai";
 #load "ms_licm.jai";
 #load "ms_sink.jai";
+#load "ms_split_edge.jai";

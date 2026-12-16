@@ -69,85 +69,7 @@ x86_get_swapped_condition :: (cc: u32) -> u32 {
     return X86.COND_INVALID;
 }
 
-// ---------------------------------------------------------------- commuting
-MS_COMMUTE_ANY_OPERAND_INDEX :: cast(s64) -1;
-
-// TargetInstrInfo::fixCommutedOpIndices
-ms_fix_commuted_op_indices :: (r1: *s64, r2: *s64, c1: s64, c2: s64) -> bool {
-    if r1.* == MS_COMMUTE_ANY_OPERAND_INDEX && r2.* == MS_COMMUTE_ANY_OPERAND_INDEX { r1.* = c1; r2.* = c2; return true; }
-    if r1.* == MS_COMMUTE_ANY_OPERAND_INDEX {
-        if r2.* == c1 r1.* = c2; else if r2.* == c2 r1.* = c1; else return false;
-        return true;
-    }
-    if r2.* == MS_COMMUTE_ANY_OPERAND_INDEX {
-        if r1.* == c1 r2.* = c2; else if r1.* == c2 r2.* = c1; else return false;
-        return true;
-    }
-    return (r1.* == c1 && r2.* == c2) || (r1.* == c2 && r2.* == c1);
-}
-
-// Opcodes X86InstrInfo::findCommutedOpIndices / commuteInstructionImpl treat specially (immediate rewrites, opcode
-// changes, FMA groups, ...). Not ported: such instructions are reported as not commutable (fewer folds, never
-// wrong code).
-tii_x86_special_commute :: (o: u32) -> bool {
-    if x86_is_cmovcc(o) return true;
-    n := x86_opcode_name(o);
-    for p: string.["SHRD", "SHLD", "PFSUB", "BLEND", "PBLEND", "VPBLEND", "INSERTPS", "VINSERTPS", "MOVSD", "MOVSS", "VMOVS",
-                   "SHUFPD", "VPCOM", "VPERM", "MOVHLPS", "VMOVHLPS", "UNPCKHPD", "VUNPCKHPD", "CMPS", "CMPP", "VCMP",
-                   "VPCMP", "PCLMUL", "VPCLMUL", "VPTERNLOG", "VFM", "VFNM", "VPMADD52", "VPDP"]
-        if begins_with(n, p) return true;
-    return false;
-}
-
-// X86InstrInfo::findCommutedOpIndices (generic TargetInstrInfo path)
-ms_find_commuted_op_indices :: (i: Mi, r1: *s64, r2: *s64) -> bool {
-    o := mi_opc(i);
-    if !mcid_is_commutable(o) return false;
-    if tii_x86_special_commute(o) return false;
-    c1 := cast(s64) mcid_num_defs(o);
-    c2 := c1 + 1;
-    if !ms_fix_commuted_op_indices(r1, r2, c1, c2) return false;
-    if mi_op(i, r1.*).kind != .REGISTER || mi_op(i, r2.*).kind != .REGISTER return false;
-    return true;
-}
-
-// TargetInstrInfo::commuteInstructionImpl(MI, NewMI = false, Idx1, Idx2) in place
-ms_commute_instruction_impl :: (i: Mi, idx1: s64, idx2: s64) {
-    has_def := mcid_num_defs(mi_opc(i)) != 0;
-    reg0: Mreg = 0; sub0: u16 = 0;
-    if has_def { reg0 = mi_op(i, 0).reg; sub0 = mi_op(i, 0).sub_reg; }
-    a := mi_op(i, idx1); b := mi_op(i, idx2);
-    reg1 := a.reg; sub1 := a.sub_reg; reg2 := b.reg; sub2 := b.sub_reg;
-    kill1 := (a.flags & MO_KILL) != 0; kill2 := (b.flags & MO_KILL) != 0;
-    undef1 := (a.flags & MO_UNDEF) != 0; undef2 := (b.flags & MO_UNDEF) != 0;
-    int1 := (a.flags & MO_INTERNAL_READ) != 0; int2 := (b.flags & MO_INTERNAL_READ) != 0;
-    ren1 := (a.flags & MO_RENAMABLE) != 0; ren2 := (b.flags & MO_RENAMABLE) != 0;
-    // If destination is tied to either of the commuted source registers, then it must be updated.
-    if has_def && reg0 == reg1 && mcid_tied_to(mi_opc(i), cast(u32) idx1) == 0 { kill2 = false; reg0 = reg2; sub0 = sub2; }
-    else if has_def && reg0 == reg2 && mcid_tied_to(mi_opc(i), cast(u32) idx2) == 0 { kill1 = false; reg0 = reg1; sub0 = sub1; }
-    if has_def { mo_set_reg(mi_op_id(i, 0), reg0); mi_op(i, 0).sub_reg = sub0; }
-    mo_set_reg(mi_op_id(i, idx2), reg1); mo_set_reg(mi_op_id(i, idx1), reg2);
-    a = mi_op(i, idx1); b = mi_op(i, idx2);
-    b.sub_reg = sub1; a.sub_reg = sub2;
-    set :: (o: *Mach_Operand, f: u16, v: bool) { if v o.flags |= f; else o.flags &= ~f; }
-    set(b, MO_KILL, kill1); set(a, MO_KILL, kill2);
-    set(b, MO_UNDEF, undef1); set(a, MO_UNDEF, undef2);
-    set(b, MO_INTERNAL_READ, int1); set(a, MO_INTERNAL_READ, int2);
-    // Avoid calling isRenamable for virtual registers since we assert that renamable property is only queried/set
-    // for physical registers.
-    if mreg_is_physical(reg1) set(b, MO_RENAMABLE, ren1);
-    if mreg_is_physical(reg2) set(a, MO_RENAMABLE, ren2);
-}
-
-// TargetInstrInfo::commuteInstruction(MI, NewMI = false, Idx1 = Any, Idx2 = Any); false when not commutable
-ms_commute_instruction :: (i: Mi, idx1: s64 = MS_COMMUTE_ANY_OPERAND_INDEX, idx2: s64 = MS_COMMUTE_ANY_OPERAND_INDEX) -> bool {
-    a := idx1; b := idx2;
-    if (a == MS_COMMUTE_ANY_OPERAND_INDEX || b == MS_COMMUTE_ANY_OPERAND_INDEX) && !ms_find_commuted_op_indices(i, *a, *b)
-        return false;
-    if tii_x86_special_commute(mi_opc(i)) return false;
-    ms_commute_instruction_impl(i, a, b);
-    return true;
-}
+// Commuting: tii_find_commuted_op_indices / tii_commute_instruction (ra_x86_commute.jai).
 
 // ---------------------------------------------------------------- analyzeCompare / optimizeCompareInstr
 Cmp_Info :: struct { src: Mreg; src2: Mreg; mask: s64; value: s64; }
@@ -665,12 +587,12 @@ tii_fold_immediate_impl :: (use_mi: Mi, def_mi: Mi, reg: Mreg, imm: s64) -> bool
             mi_untie_reg_operand(use_mi, 0);
             mfn.instrs[use_mi].flags &= ~(MIF_NO_SWRAP | MIF_NO_UWRAP);
         } else {
-            op1: s64 = 1; op2 := MS_COMMUTE_ANY_OPERAND_INDEX;
+            op1: s64 = 1; op2 := TII_COMMUTE_ANY_OPERAND_INDEX;
             imm_op: s64 = 2;
             if !(mi_op(use_mi, 0).flags & MO_DEF) { op1 = 0; imm_op = 1; }
             if opc == X86.COPY imm_op = 1;
-            if ms_find_commuted_op_indices(use_mi, *op1, *op2) && mi_op(use_mi, op1).reg == reg
-                ms_commute_instruction(use_mi);
+            if tii_find_commuted_op_indices(use_mi, *op1, *op2) && mi_op(use_mi, op1).reg == reg
+                tii_commute_instruction(use_mi);
             if mi_op(use_mi, imm_op).reg != reg ra_fatal("foldImmediate: register operand not where expected");
             mfn.instrs[use_mi].opcode = new_opc;
             mo_change_to_immediate(mi_op_id(use_mi, imm_op), imm);

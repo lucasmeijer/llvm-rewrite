@@ -304,9 +304,9 @@ ms_pp_find_target_recurrence :: (reg: Mreg, targets: [] Mreg, rc: *[..] Ms_Recur
         array_add(rc, .{i = i});
         return ms_pp_find_target_recurrence(def_op.reg, targets, rc);
     }
-    comm_idx := MS_COMMUTE_ANY_OPERAND_INDEX;
+    comm_idx := TII_COMMUTE_ANY_OPERAND_INDEX;
     i1 := idx;
-    if ms_find_commuted_op_indices(i, *i1, *comm_idx) && comm_idx == tied_use {
+    if tii_find_commuted_op_indices(i, *i1, *comm_idx) && comm_idx == tied_use {
         array_add(rc, .{i, idx, comm_idx});
         return ms_pp_find_target_recurrence(mi_op(i, 0).reg, targets, rc);
     }
@@ -322,7 +322,7 @@ ms_pp_optimize_recurrence :: (phi: Mi) -> bool {
     if ms_pp_find_target_recurrence(mi_op(phi, 0).reg, targets, *rc) {
         for rc if it.idx1 >= 0 {
             changed = true;
-            ms_commute_instruction(it.i, it.idx1, it.idx2);
+            tii_commute_instruction(it.i, it.idx1, it.idx2);
         }
     }
     return changed;

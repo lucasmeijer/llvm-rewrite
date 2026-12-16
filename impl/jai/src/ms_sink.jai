@@ -5,7 +5,7 @@
 // Deviations (never wrong code): MachineCycleInfo is approximated by MachineLoopInfo (identical for reducible
 // control flow; irreducible cycles count as no cycle); alias analysis answers "may alias" (no IR-level AA, no
 // areMemAccessesTriviallyDisjoint); registerPressureSetExceedsLimit (RegPressureTracker) answers "no";
-// critical edges are split only when ms_split_critical_edge exists (see ms_sink_split_edge); X86 sets no
+// MBFI is recomputed after edge splits instead of MBFI->onEdgeSplit; X86 sets no
 // EnableSinkAndFold and no sink-insts-to-avoid-spills; SinkingPreventsImplicitNullCheck is false (no
 // make.implicit metadata from clang).
 
@@ -60,8 +60,8 @@ ms_sink_compute_analyses :: () {
     mbfi_compute();
 }
 
-// MachineBasicBlock::SplitCriticalEdge: not ported yet (jai_l5_liveness); no split, the instruction stays
-ms_sink_split_edge :: (from: Mbb, to: Mbb) -> Mbb { return MI_NONE; }
+// MachineBasicBlock::SplitCriticalEdge (+ MBFI->onEdgeSplit: the analyses are recomputed after the splits)
+ms_sink_split_edge :: (from: Mbb, to: Mbb) -> Mbb { return mbb_split_critical_edge(from, to); }
 
 // cycle queries (MachineCycleInfo ~ MachineLoopInfo)
 ms_cycle_depth :: (b: Mbb) -> u32 { return mloop_depth(b); }

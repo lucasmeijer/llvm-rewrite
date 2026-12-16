@@ -1,8 +1,7 @@
 // Early MachineLICM (llc -O1+ "early-machinelicm", MachineLICMImpl with PreRegAlloc = true).
 // Ported from llvm/lib/CodeGen/MachineLICM.cpp and MachineLoop::isLoopInvariant (MachineLoopInfo.cpp).
 // Not ported (the instruction stays in the loop, never wrong): ExtractHoistableLoad (unfolding a load out of an
-// instruction needs the X86 memory-fold tables), forming a preheader by splitting the critical edge
-// (MachineBasicBlock::SplitCriticalEdge), the block-hotness check (only active with profile data).
+// instruction needs the X86 memory-fold tables), the block-hotness check (only active with profile data).
 
 MS_LICM_LARGE_SWITCH :: 25;
 
@@ -33,34 +32,50 @@ ms_licm_run :: () -> bool {
     mloop_compute();
     for k: 0..X86_NUM_PRESSURE_SETS-1 st.reg_limit[k] = cast(s32) x86_pressure_set_limit(k);
     ms_licm_init_loads_hoistable_loops(*st);
-    work: [..] Loop_Id; work.allocator = temp;
-    for mloops.top_level array_add(*work, it);
+    // the worklist holds loop headers: a preheader split recomputes MachineLoopInfo (new Loop_Ids)
+    work: [..] Mbb; work.allocator = temp;
+    for mloops.top_level array_add(*work, mloop_header(it));
     while work.count {
-        l := work[work.count - 1];
+        h := work[work.count - 1];
         work.count -= 1;
+        l := ms_loop_of_header(h);
+        if l == NONE continue;
         st.first_in_loop = true;
-        ms_licm_hoist_out_of_loop(*st, mloop_header(l), l);
+        ms_licm_hoist_out_of_loop(*st, h, l);
         st.cse_map.count = 0;
         st.cse_map_blocks.count = 0;
     }
     return st.changed;
 }
 
+ms_loop_of_header :: (h: Mbb) -> Loop_Id {
+    l := mloop_for(h);
+    while l != NONE && mloop_header(l) != h l = mloop_parent(l);
+    return l;
+}
+
+ms_licm_allowed_to_hoist_loads :: (st: *Ms_Licm, l: Loop_Id) -> bool {
+    h := mloop_header(l);
+    return h < cast(u32) st.allowed_to_hoist_loads.count && st.allowed_to_hoist_loads[h];
+}
+
 ms_licm_init_loads_hoistable_loops :: (st: *Ms_Licm) {
-    array_resize(*st.allowed_to_hoist_loads, mloops.loops.count);
+    array_resize(*st.allowed_to_hoist_loads, mfn.blocks.count);
+    allowed: [..] bool; allowed.allocator = temp;
+    array_resize(*allowed, mloops.loops.count);
     work: [..] Loop_Id; work.allocator = temp;
     pre: [..] Loop_Id; pre.allocator = temp;
     for mloops.top_level array_add(*work, it);
     while work.count {
         l := work[work.count - 1];
         work.count -= 1;
-        st.allowed_to_hoist_loads[l] = true;
+        allowed[l] = true;
         array_add(*pre, l);
         for li_subloops(mloops, l) array_add(*work, it);
     }
     for < l: pre {
         for b: mloop_blocks(l) {
-            if !st.allowed_to_hoist_loads[l] continue;
+            if !allowed[l] continue;
             i := mfn.blocks[b].first;
             while i != MI_NONE {
                 if !mi_is_load_fold_barrier(i) && !mi_may_store(i) && !mi_is_call(i) && !(mi_may_load(i) && mi_has_ordered_memory_ref(i)) {
@@ -68,11 +83,12 @@ ms_licm_init_loads_hoistable_loops :: (st: *Ms_Licm) {
                     continue;
                 }
                 p := l;
-                while p != NONE { st.allowed_to_hoist_loads[p] = false; p = mloop_parent(p); }
+                while p != NONE { allowed[p] = false; p = mloop_parent(p); }
                 break;
             }
         }
     }
+    for allowed st.allowed_to_hoist_loads[mloop_header(cast(Loop_Id) it_index)] = it;
 }
 
 ms_licm_is_exit_block :: (st: *Ms_Licm, l: Loop_Id, b: Mbb) -> bool {
@@ -133,7 +149,7 @@ ms_may_load_from_got_or_constant_pool :: (i: Mi) -> bool {
 }
 
 ms_licm_is_candidate :: (st: *Ms_Licm, i: Mi, l: Loop_Id) -> bool {
-    dont_move_across_store := !st.allowed_to_hoist_loads[l];
+    dont_move_across_store := !ms_licm_allowed_to_hoist_loads(st, l);
     // isInvariantStore is always false on X86 (no caller-preserved physical registers)
     if !mi_is_safe_to_move(i, *dont_move_across_store) return false;
     if mi_may_load(i) && !ms_may_load_from_got_or_constant_pool(i) && !ms_licm_is_guaranteed_to_execute(st, mfn.instrs[i].parent, l)
@@ -423,9 +439,21 @@ ms_licm_hoist :: (st: *Ms_Licm, i: Mi, preheader: Mbb, l: Loop_Id) -> u32 {
     return MS_HOIST_DONE;
 }
 
-ms_licm_hoist_out_of_loop :: (st: *Ms_Licm, header: Mbb, cur: Loop_Id) {
+ms_licm_hoist_out_of_loop :: (st: *Ms_Licm, header: Mbb, cur_in: Loop_Id) {
+    cur := cur_in;
     preheader := mloop_preheader(cur);
-    if preheader == MI_NONE return;   // SplitCriticalEdge from the loop predecessor: not ported
+    if preheader == MI_NONE {
+        // getOrCreatePreheader: split the edge from the single loop predecessor
+        pred := mloop_predecessor(cur);
+        if pred == MI_NONE return;
+        preheader = mbb_split_critical_edge(pred, header);
+        if preheader == MI_NONE return;
+        st.changed = true;
+        ms_licm_after_split();
+        st.exit_blocks_loop = 0xFFFF_FFFF;
+        cur = ms_loop_of_header(header);
+        if cur == NONE return;
+    }
     scopes: [..] Mbb; scopes.allocator = temp;
     work: [..] Mbb; work.allocator = temp;
     parent_of: Table(Mbb, Mbb); parent_of.allocator = temp;
@@ -562,4 +590,11 @@ ms_is_frame_load_opcode :: (o: u32) -> bool {
            o == X86.MOVSSrm || o == X86.MOVSSrm_alt || o == X86.MOVSDrm || o == X86.MOVSDrm_alt || o == X86.LD_Fp64m ||
            o == X86.MOVAPSrm || o == X86.MOVUPSrm || o == X86.MOVAPDrm || o == X86.MOVUPDrm || o == X86.MOVDQArm ||
            o == X86.MOVDQUrm || o == X86.LD_Fp80m || o == X86.MMX_MOVD64rm || o == X86.MMX_MOVQ64rm;
+}
+
+// MachineDomTreeUpdater::splitCriticalEdge + the MachineLoopInfo update of SplitCriticalEdge: recompute both
+// (Loop_Ids change: callers look loops up again by header)
+ms_licm_after_split :: () {
+    mdt_compute();
+    mloop_compute();
 }
