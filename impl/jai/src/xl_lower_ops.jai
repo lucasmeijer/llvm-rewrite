@@ -204,6 +204,7 @@ xl_lower_setcc :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     if mvt_is_vector(vt) xl_fatal("unsupported: vector setcc");
     op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1);
     cc := sd_cond_code(dag, sd_op(dag, n, 2));
+    if xl_is_soft_f16(st, sd_vt(dag, op0)) return SD_NULL;
     if sd_vt(dag, op0) == .f128 xl_fatal("unsupported: fp128 compare (softenSetCCOperands)");
     if mvt_is_integer(sd_vt(dag, op0)) {
         if sd_vopc(dag, op1) == ISD.Constant && !xl_is_null_constant(dag, op1) {
@@ -243,7 +244,7 @@ xl_lower_conditional_branch :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -
         return sd_get_node_flags(dag, X86ISD.BRCOND, .Other, .[chain, dest, cc, flags], nflags);
     }
     nflags := dag.n_flags[n];
-    if sd_vopc(dag, cond) == ISD.SETCC && sd_vt(dag, sd_op(dag, cond.node, 0)) != .f128 {
+    if sd_vopc(dag, cond) == ISD.SETCC && sd_vt(dag, sd_op(dag, cond.node, 0)) != .f128 && !xl_is_soft_f16(st, sd_vt(dag, sd_op(dag, cond.node, 0))) {
         lhs := sd_op(dag, cond.node, 0); rhs := sd_op(dag, cond.node, 1);
         cc := sd_cond_code(dag, sd_op(dag, cond.node, 2));
         if mvt_is_integer(sd_vt(dag, lhs)) {
@@ -287,6 +288,11 @@ xl_lower_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     op2 := sd_op(dag, n, 2);
     vt := sd_vt(dag, op1);
     if mvt_is_vector(vt) xl_fatal("unsupported: vector select");
+    if xl_is_soft_f16(st, vt) {
+        // a soft f16 select is an i16 select of the bit patterns
+        r := sd_get_node(dag, ISD.SELECT, .i16, cond, sd_get_bitcast(dag, .i16, op1), sd_get_bitcast(dag, .i16, op2));
+        return sd_get_bitcast(dag, vt, r);
+    }
     fp_sel := xl_lower_fp_select(dag, st, op);   // SSE FP select of an FP setcc: CMPSS + AND/ANDN/OR (xl_lower_fp.jai)
     if !sd_is_null(fp_sel) return fp_sel;
     cc, flags: SDValue;

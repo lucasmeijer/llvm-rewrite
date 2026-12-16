@@ -41,6 +41,7 @@ sd_reg_class_for :: (xl: *X86_Lowering, vt: MVT) -> u32 {
         case .i16; return X86.GR16RegClassID;
         case .i32; return X86.GR32RegClassID;
         case .i64; return X86.GR64RegClassID;
+        case .f16; return ifx avx512 then cast(u32) X86.FR16XRegClassID else X86.FR16RegClassID;
         case .f32; return ifx avx512 then cast(u32) X86.FR32XRegClassID else X86.FR32RegClassID;
         case .f64; return ifx avx512 then cast(u32) X86.FR64XRegClassID else X86.FR64RegClassID;
         case .f80; return X86.RFP80RegClassID;
@@ -167,8 +168,7 @@ sd_compute_value_vts :: (t: Type_Id, out: *[..] MVT) {
 }
 
 // TargetLowering::getRegisterType / getNumRegisters for scalar VTs on x86-64 with SSE2 (legal: i8 i16 i32 i64
-// f32 f64 f80 f128; i1 promotes to i8; i128 expands to 2 x i64; f16 is promoted to f32 in registers but X86
-// passes it in xmm as f16 -- unsupported here for now)
+// f32 f64 f80 f128 and, with SSE2, f16; i1 promotes to i8; i128 expands to 2 x i64)
 sd_register_type :: (vt: MVT) -> MVT {
     if mvt_is_vector(vt) return xl_register_type(sd_cur_xl, vt);   // getVectorTypeBreakdown (vectors: x86 tables)
     if mvt_is_extended(vt) return sd_register_type(evt_round_integer_type(vt));   // i24 -> i32, i72 -> i128 -> i64
@@ -177,6 +177,7 @@ sd_register_type :: (vt: MVT) -> MVT {
         case .i8; #through; case .i16; #through; case .i32; #through; case .i64; #through;
         case .f32; #through; case .f64; #through; case .f80; #through; case .f128; return vt;
         case .i128; return .i64;
+        case .f16; return xl_register_type(sd_cur_xl, vt);   // FR16 with SSE2 (a legal type: f16)
     }
     fatal("unsupported: value type % in registers (getRegisterType)", mvt_name(vt));
     return vt;

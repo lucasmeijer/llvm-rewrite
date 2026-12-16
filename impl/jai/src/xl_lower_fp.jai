@@ -1049,3 +1049,8 @@ xl_lrint_llrint_helper :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue 
     chain := SDValue.{sd_get_mem_node(dag, X86ISD.FIST, sd_get_vt_list(dag, .Other), ops, dst_vt, xl_mmo_fixed_stack(dag, fi, 0, dst_vt, true), 0), 0};
     return sd_get_load(dag, dst_vt, chain, tmp, xl_mmo_fixed_stack(dag, fi, 0, dst_vt, false));
 }
+
+// isSoftF16: f16 without AVX512-FP16 (promoted to f32 for arithmetic)
+xl_is_soft_f16 :: (st: *X86_Lowering, vt: MVT) -> bool {
+    return (vt == .f16 || (mvt_is_vector(vt) && mvt_vector_element_type(vt) == .f16)) && !xs_has(st, X86F_FeatureFP16);
+}
