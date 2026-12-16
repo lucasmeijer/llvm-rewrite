@@ -43,7 +43,17 @@ X86_Lowering :: struct {
 // ---------------------------------------------------------------- MVTs
 
 xl_ord_table: Table(u32, s32);
-xl_ord :: (m: u32) -> s32 {
+// (a direct-mapped cache in front of the table: the type-action queries ask on every node)
+Xl_Ord_Slot :: struct { key: u32; ord: s32; }   // key = m + 1 (0 = empty)
+xl_ord_cache: [1024] Xl_Ord_Slot;
+xl_ord :: inline (m: u32) -> s32 {
+    slot := *xl_ord_cache[(m ^ (m >> 10) ^ (m >> 20)) & 1023];
+    if slot.key == m + 1 return slot.ord;
+    o := xl_ord_slow(m);
+    slot.key = m + 1; slot.ord = o;
+    return o;
+}
+xl_ord_slow :: (m: u32) -> s32 {
     if xl_ord_table.count == 0 {
         for MVT_ALL table_set(*xl_ord_table, it, cast(s32) it_index);
     }
