@@ -4361,8 +4361,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   (`/persistent/llvm-rewrite/llvm-assert-src/build/bin/llc`, built with `ninja llc` in that tree; tools/build_llvm_assert.sh
   makes the tree) run as `llc -O2 -run-pass=greedy,virtregrewriter pre.mir` (its `-debug-only=regalloc` prints the same
   decisions as greedy-debug), and both outputs canonicalized through `llc -run-pass=none` (our MIR needs isSSA/noVRegs
-  fixed up). 192/201 parseable O2 files identical; the rest are MIR-driver artifacts: ra_mir_parse renumbers blocks
-  densely (LLVM keeps holes, which changes EdgeBundles numbering and SpillPlacement's order) and fixed-stack order.
+  fixed up). With the MIR driver matching MIParser (2026-12-16) greedy + virtregrewriter + stack-slot-coloring are
+  identical on 251/254 parseable tests/*/O2 files and 313/315 test-suite programs (LLVM opt -O2 IR); the remaining
+  diffs are the driver dropping `ir-block-address-taken` (computed goto). Our MIR printer emits an object key LLVM's
+  parser rejects for variable-sized objects ("unknown key 'size'").
 - **X86 facts.** Every register cost is 0 without APX, so CSRCost = 0 and the cost-limited tryEvict never runs;
   X86 has no subregister liveness (no subranges, no copy bundles); getLargestLegalSuperClass is in ra_lre.jai.
 - **Spill folding** (ra_fold_memory.jai): TargetInstrInfo::foldMemoryOperand + X86 foldMemoryOperandImpl (frame
@@ -4379,11 +4381,10 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   LiveIntervalUnion is a sorted array (O(n) inserts) and InterferenceCache recomputes per query - the first places
   to look if greedy shows up in L5.compile-time.
 
-- **Next steps.** (1) Recheck `cmp3`-style comparisons once the MIR driver keeps LLVM's numbering (jai_l5_liveness,
-  2026-12-16): the remaining greedy diffs were all driver artifacts. (2) Compile time on huge single functions
+- **Next steps.** (1) Compile time on huge single functions
   (tests/perf/scaling/allocas/n8000: greedy 2.0 s x64 build vs LLVM ~0.1 s): InterferenceCache misses recompute each
   block with binary searches (LLVM advances iterators block by block), LiveIntervalUnion inserts are O(n).
-  (3) LiveDebugVariables.
+  (2) LiveDebugVariables.
 
 ## Backend at -O2 (L4; /root/jai_l4, 2026-12-15)
 
