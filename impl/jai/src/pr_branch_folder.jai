@@ -3,15 +3,15 @@
 // RemoveDeadBlock, IsBetterFallthrough, the dead-jump-table sweep.
 // Tail merging: TailMergeBlocks, TryTailMergeBlocks, ComputeSameTails, ProfitableToMerge, CreateCommonTailOnlyBlock,
 // SplitMBBAt, mergeCommonTails, replaceTailWithBranchTo, setCommonTailEdgeWeights (live-ins via pr_live_phys.jai).
-// NOT ported yet (each is an optimization only, the CFG stays correct without it): HoistCommonCode, conditional
-// tail calls
+// HoistCommonCode / HoistCommonCodeInSuccs / findHoistingInsertPosAndDeps.
+// NOT ported yet (an optimization only, the CFG stays correct without it): conditional tail calls
 // (replaceBranchWithTailCall), EH scope membership (funclets only). Compare against
-// `llc -branch-folder-hoist-common-code=false`.
+// llc's default.
 // Also used by MachineBlockPlacement after placement (bf_optimize_function(after_placement = true)).
 
 Bf :: struct {
     enable_tail_merge: bool;
-    enable_hoist_common_code: bool;   // not ported
+    enable_hoist_common_code: bool;
     enable_block_reordering := true;
     after_block_placement: bool;
     min_common_tail_length: u32;
@@ -37,6 +37,7 @@ bf_optimize_function :: (bf: *Bf) -> bool {
         }
         again = bf_tail_merge_blocks(bf);
         if !bf.after_block_placement || again again |= bf_optimize_branches(bf);
+        if bf.enable_hoist_common_code again |= bf_hoist_common_code(bf);
         made_change |= again;
     }
     // remove dead jump tables
@@ -335,6 +336,7 @@ pr_branch_folder_run :: () {
     // TargetPassConfig::getEnableTailMerge (on above -O0 unless -enable-tail-merge=false); common hoisting is not
     // ported
     bf.enable_tail_merge = !pr_opts.no_tail_merge;
+    bf.enable_hoist_common_code = !pr_opts.no_hoist_common_code;   // BranchFolderLegacy(EnableCommonHoist = true)
     mbfi_compute();   // MBFIWrapper (setBlockFreq on blocks created by tail merging)
     bf_optimize_function(*bf);
 }
@@ -809,4 +811,156 @@ bf_set_tried :: (bf: *Bf, b: Mbb) {
         bf.tried_merging = n;
     }
     bf.tried_merging[b] = true;
+}
+
+// ---------------------------------------------------------------- HoistCommonCode
+
+// addRegAndItsAliases into a set (physical registers only after register allocation)
+bf_set_add_aliases :: (set: *[..] Mreg, r: Mreg) { for a: x86_reg_aliases(r) array_add_if_unique(set, a); }
+bf_set_has :: (set: [] Mreg, r: Mreg) -> bool { for set if it == r return true; return false; }
+bf_set_erase :: (set: *[..] Mreg, r: Mreg) -> bool {
+    for set.* if it == r { array_unordered_remove_by_index(set, it_index); return true; }
+    return false;
+}
+
+// findHoistingInsertPosAndDeps: MI_NONE + false = MBB->end()
+bf_find_hoisting_insert_pos :: (b: Mbb, uses: *[..] Mreg, defs: *[..] Mreg) -> Mi, bool {
+    loc := mbb_first_terminator(b);
+    if loc == MI_NONE return MI_NONE, false;   // isUnpredicatedTerminator(end()) is not reached: a block with Cond has one
+    for k: 0..mi_num_operands(loc)-1 {
+        o := mi_op(loc, k);
+        if o.kind != .REGISTER || o.reg == 0 continue;
+        if !(o.flags & MO_DEF) bf_set_add_aliases(uses, o.reg);
+        else {
+            if !(o.flags & MO_DEAD) return MI_NONE, false;
+            bf_set_add_aliases(defs, o.reg);
+        }
+    }
+    if uses.count == 0 return loc, true;
+    if loc == mbb(b).first return loc, true;
+    pi := mfn.instrs[loc].prev;
+    while pi != MI_NONE && mi_is_debug_instr(pi) && pi != mbb(b).first pi = mfn.instrs[pi].prev;   // prev_nodbg
+    is_def := false;
+    for k: 0..mi_num_operands(pi)-1 {
+        o := mi_op(pi, k);
+        if o.kind == .REGISTER_MASK return loc, true;
+        if o.kind != .REGISTER || !(o.flags & MO_DEF) || o.reg == 0 continue;
+        if bf_set_has(uses.*, o.reg) { is_def = true; break; }
+    }
+    if !is_def return loc, true;
+    dont_move_across_store := true;
+    if !mi_is_safe_to_move(pi, *dont_move_across_store) return MI_NONE, false;
+    for k: 0..mi_num_operands(pi)-1 {
+        o := mi_op(pi, k);
+        if o.kind != .REGISTER || o.reg == 0 continue;
+        if !(o.flags & MO_DEF) bf_set_add_aliases(uses, o.reg);
+        else {
+            if bf_set_erase(uses, o.reg) for s: x86_reg_subregs(o.reg) bf_set_erase(uses, s);
+            bf_set_add_aliases(defs, o.reg);
+        }
+    }
+    return pi, true;
+}
+
+// recomputeLiveIns: true when the live-ins changed
+bf_recompute_live_ins :: (b: Mbb, reserved: [] bool) -> bool {
+    old: [..] Mbb_Live_In; old.allocator = temp;
+    for mbb(b).live_ins array_add(*old, it);
+    mbb(b).live_ins.count = 0;
+    lpr2_compute_and_add_live_ins(b, reserved);
+    mbb_sort_unique_live_ins(b);
+    nl := mbb(b).live_ins;
+    if nl.count != old.count return true;
+    for nl if it.reg != old[it_index].reg || it.lane_mask != old[it_index].lane_mask return true;
+    return false;
+}
+
+// HoistCommonCodeInSuccs
+bf_hoist_common_code_in_succs :: (bf: *Bf, b: Mbb) -> bool {
+    r: Mc_Branch;
+    if mc_analyze_branch(b, *r, allow_modify = true) || r.tbb == MI_NONE || r.cond == MC_COND_NONE return false;
+    tbb := r.tbb; fbb := r.fbb;
+    if fbb == MI_NONE for s: mbb(b).succs if s != tbb { fbb = s; break; }
+    if fbb == MI_NONE return false;
+    if mbb(tbb).preds.count > 1 || mbb(fbb).preds.count > 1 return false;
+    uses: [..] Mreg; uses.allocator = temp;
+    defs: [..] Mreg; defs.allocator = temp;
+    loc, ok := bf_find_hoisting_insert_pos(b, *uses, *defs);
+    if !ok return false;
+    has_dups := false;
+    active_defs: [..] Mreg; active_defs.allocator = temp;
+    all_defs: [..] Mreg; all_defs.allocator = temp;
+    tib := mbb(tbb).first; fib := mbb(fbb).first;
+    while tib != MI_NONE && fib != MI_NONE {
+        while tib != MI_NONE && mi_is_debug_instr(tib) tib = mfn.instrs[tib].next;
+        while fib != MI_NONE && mi_is_debug_instr(fib) fib = mfn.instrs[fib].next;
+        if tib == MI_NONE || fib == MI_NONE break;
+        if !mi_is_identical_to(tib, fib, .CHECK_KILL_DEAD) break;
+        safe := true;
+        for k: 0..mi_num_operands(tib)-1 {
+            o := mi_op(tib, k);
+            if o.kind == .REGISTER_MASK { safe = false; break; }
+            if o.kind != .REGISTER || o.reg == 0 continue;
+            if o.flags & MO_DEF {
+                if bf_set_has(uses, o.reg) { safe = false; break; }
+                if bf_set_has(defs, o.reg) && !(o.flags & MO_DEAD) { safe = false; break; }
+            } else if !bf_set_has(active_defs, o.reg) {
+                if bf_set_has(defs, o.reg) { safe = false; break; }
+                if (o.flags & MO_KILL) && bf_set_has(uses, o.reg) o.flags &= ~MO_KILL;
+            }
+        }
+        if !safe break;
+        dont_move_across_store := true;
+        if !mi_is_safe_to_move(tib, *dont_move_across_store) break;
+        for k: 0..mi_num_operands(tib)-1 {
+            o := mi_op(tib, k);
+            if o.kind != .REGISTER || (o.flags & MO_DEF) || !(o.flags & MO_KILL) || o.reg == 0 continue;
+            if !bf_set_has(all_defs, o.reg) continue;
+            for a: x86_reg_aliases(o.reg) bf_set_erase(*active_defs, a);
+        }
+        for k: 0..mi_num_operands(tib)-1 {
+            o := mi_op(tib, k);
+            if o.kind != .REGISTER || !(o.flags & MO_DEF) || (o.flags & MO_DEAD) || o.reg == 0 continue;
+            bf_set_add_aliases(*active_defs, o.reg);
+            bf_set_add_aliases(*all_defs, o.reg);
+        }
+        has_dups = true;
+        tib = mfn.instrs[tib].next;
+        fib = mfn.instrs[fib].next;
+    }
+    if !has_dups return false;
+    // move [TBB->begin(), TIB) before Loc (no debug instructions reach here), merging the undef flags of FBB's copy
+    fi := mbb(fbb).first;
+    ti := mbb(tbb).first;
+    while ti != tib {
+        n := mfn.instrs[ti].next;
+        if tbb != fbb {
+            for k: 0..mi_num_operands(ti)-1 {
+                o := mi_op(ti, k);
+                if o.kind == .REGISTER && (o.flags & MO_UNDEF) && !(mi_op(fi, k).flags & MO_UNDEF) o.flags &= ~MO_UNDEF;
+            }
+            fi = mfn.instrs[fi].next;
+        }
+        mi_move_before(ti, b, loc);
+        ti = n;
+    }
+    // FBB->erase(FBB->begin(), FIB)
+    e := mbb(fbb).first;
+    while e != MI_NONE && e != fib { n := mfn.instrs[e].next; mi_erase(e); e = n; }
+    // fullyRecomputeLiveIns({TBB, FBB})
+    while true {
+        any := false;
+        if bf_recompute_live_ins(tbb, bf.reserved) any = true;
+        if bf_recompute_live_ins(fbb, bf.reserved) any = true;
+        if !any break;
+    }
+    return true;
+}
+
+// HoistCommonCode
+bf_hoist_common_code :: (bf: *Bf) -> bool {
+    made_change := false;
+    b := mfn.first_block;
+    while b != MI_NONE { n := mbb(b).next; made_change |= bf_hoist_common_code_in_succs(bf, b); b = n; }
+    return made_change;
 }
