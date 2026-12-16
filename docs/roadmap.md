@@ -593,4 +593,8 @@ backend may lower however it likes. llc -O2's IR passes are matched exactly in L
 
 ### L5.harness-perf — Extend `harness/run perf` to the speed of generated programs (runtime vs `llc -O2`), and a unit per optimization
 - deps: L4.all
-- exit: tests/perf/runtime/*::perf
+- exit: none
+
+Harness-only, done: `./harness/run perf --runtime --impl <lang>` (docs/testing.md, "Performance of generated programs")
+reports the runtime of every `::run` program our tools build vs LLVM's build. There is no per-implementation exit;
+the "unit per optimization" part becomes new L5 units, each judged by that report (report only, like compile-time perf).

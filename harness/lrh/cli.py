@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
-from . import checks, config, corpus, gen, perf, perfgen, proc, roadmap, sweep
+from . import checks, config, corpus, gen, perf, perfgen, proc, roadmap, runtime, sweep
 
 TTY = sys.stdout.isatty()
 
@@ -457,10 +457,14 @@ def main(argv=None):
     s.add_argument("--no-build", action="store_true", help="skip impl/<lang>/build.sh")
     s.add_argument("globs", nargs="*", help="path globs, default all of tests/perf (e.g. 'tests/perf/scaling/allocas/*')")
     s.add_argument("--instr", action="store_true", help="also count executed instructions with valgrind (exact, ~40x slower; cached)")
-    s.add_argument("--reps", type=int, default=0, help="runs per tool and benchmark (default: until ~1s of samples, max 5)")
+    s.add_argument("--reps", type=int, default=0, help="runs per tool and benchmark (default: until ~1s of samples, max 15; --runtime: at least 3)")
     s.add_argument("-j", "--jobs", type=int, default=0, help="parallel timed runs (default: half the cores)")
     s.add_argument("--no-history", action="store_true", help="don't append this run to the history")
-    s.set_defaults(fn=perf.cmd_perf)
+    s.add_argument("--runtime", action="store_true", help="time the generated programs instead (::run tests the impl "
+                   "passes, built by our opt+llc vs LLVM's); globs select ::run tests, default tests/{e2e,function}/{O0,O2,pipeline}")
+    s.add_argument("--retime-llvm", action="store_true", help="with --runtime: ignore LLVM's cached program timings")
+    s.add_argument("--all", action="store_true", help="with --runtime: list every program, not just the worst 10 per group")
+    s.set_defaults(fn=lambda a: (runtime.cmd_runtime if a.runtime else perf.cmd_perf)(a))
 
     s = sub.add_parser("gen-perf", help="regenerate tests/perf (llvm-test-suite programs and synthetic scaling shapes)")
     s.add_argument("--clean", action="store_true", help="delete tests/perf first")

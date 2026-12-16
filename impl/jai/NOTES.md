@@ -42,6 +42,23 @@
   for call counts per caller. `MALLOC_PERTURB_=165 ./harness/run check --impl jai` (glibc fills freed memory) finds
   stale-pointer bugs (see "Performance").
 
+## Speed of generated code (`perf --runtime`, L5)
+
+`./harness/run perf --runtime --impl jai` (docs/testing.md) times the ::run programs our opt+llc build vs LLVM's.
+First run, 2026-12-16 (commit 889214c2 + the harness change; 780 programs, all passing ::run; CPU ratio jai/LLVM,
+geomean over programs that run >= 20 ms when built by LLVM; the ~215 shorter ones per group are ~1.00x startup):
+
+| group | programs >= 20 ms | geomean | worst |
+| --- | --- | --- | --- |
+| `llc -O0` | 46 | **0.95x** | evalloop 1.44x, Shootout/sieve 1.40x, lpbench 1.18x |
+| `llc -O2` (clang -O2 IR) | 45 | **1.55x** | mandel-2 3.77x, fp-convert 3.27x, BenchmarkGame/puzzle 3.24x, n-body 3.01x, flops-1 2.41x |
+| `opt -O2` + `llc -O2` | 46 | **1.53x** | mandel-2 3.78x, puzzle 3.41x, fp-convert 3.33x, n-body 2.86x, flops-1 2.37x |
+
+So -O0 code is on par; the -O2 backend leaves ~1.5x on the table, worst on FP-heavy loops (mandel, fp-convert,
+n-body, flops, FloatMM): those are the first L5 targets. (Agents had reported huffbench 2.3x and TSVC
+Recurrences-flt 3.5x at -O2 by hand; those programs aren't ::run tests in the corpus, so the report doesn't cover
+them.) The runtime numbers don't depend on `JAI_BUILD`; `--no-build` is fine after any build.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,

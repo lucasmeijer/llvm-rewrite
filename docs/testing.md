@@ -569,6 +569,32 @@ build-time variable makes `check`'s next build rebuild with the default.
 Results: `.harness-out/perf/<impl>.json`; every run is appended to `/persistent/llvm-rewrite/perf-history/<impl>.jsonl`
 (with commit and dirty flag) unless `--no-history`.
 
+## Performance of generated programs (runtime; report only)
+
+`./harness/run perf --runtime --impl <lang>[,<lang>…] [globs]` measures how fast the programs our backend generates
+run, against the same program built by LLVM. Like `perf` it never fails and never touches `passing.txt`.
+
+- **What runs.** The single-module `::run` tests selected by the globs (default `tests/{e2e,function}/{O0,O2,pipeline}/*`;
+  the `-g` copies and LTO tests are left out) whose `::run` the implementation passes. Each is built exactly as the
+  `::run` check builds it: `opt <@opt>` if the test has one, `llc <@llc>`, `clang -no-pie -O1` links the `.s` (and the
+  `@driver`) with `-lm`. Once with LLVM's opt+llc and once with the implementation's.
+- **How it's timed.** Both binaries run with stdin/stdout on `/dev/null`, through the same `timed()` helper as compile-time
+  `perf` (user+sys CPU of the program via the fork+wait4 helper, two job slots per run, half the cores in parallel).
+  Each program repeats until it has about a second of samples (at least 3, at most 15 runs; `--reps N` fixes it); the
+  minimum counts.
+- **Report.** One block per `@opt`/`@llc` combination (`opt - | llc -O0`, `opt - | llc -O2`, `opt -O2 | llc -O2`): the worst 10
+  programs by CPU ratio impl/LLVM (`--all` lists all), with rss ratio and `Δprev` (change since the previous runtime run,
+  `=` within 10%), then the geometric mean. Programs that run under 20 ms when built by LLVM are mostly process startup:
+  they're excluded from the geomean and summarised on a separate `short programs` line.
+- **Caching.** LLVM's binaries are cached under `<oracle cache>/runtime-bin/` (key: test text, `@opt`, `@llc`, driver),
+  and their timings in the oracle cache (key: binary, CPU model, core count, repetition policy), so a rerun only builds
+  and times the implementation's side. `--retime-llvm` ignores the cached timings, e.g. if the machine was busy when
+  they were taken; the LLVM-vs-LLVM noise is the same as for compile-time `perf` (read single rows under ~15% as noise).
+- **Output.** `.harness-out/perf/<impl>-runtime.json` (every row, plus a per-group summary) and a history line in
+  `/persistent/llvm-rewrite/perf-history/<impl>-runtime.jsonl` unless `--no-history`.
+
+A full jai run (780 programs, 16 cores) takes about 2.5 minutes with jai already built; LLVM's side is free on reruns.
+
 ## The CLI contract for our tools
 
 `impl/<lang>/build.sh` must produce `impl/<lang>/bin/{opt,llc,llvm-link}`. The harness invokes them exactly like this
