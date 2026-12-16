@@ -216,6 +216,8 @@ mi_pass_enabled :: (p: Mi_Pass) -> bool {
     if p >= .PROCESS_IMP_DEFS && p <= .LIVE_VARIABLES return mi_regalloc_o2_enabled();
     if p == .REGISTER_COALESCER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("register-coalescer");
     if p == .MACHINE_SCHEDULER return mi_regalloc_o2_enabled() && mi_llc.ra_full == 1 && !mi_llc_ra_disabled("machine-scheduler");
+    // X86FlagsCopyLowering runs at every level (X86PassConfig::addPreRegAlloc adds it unconditionally)
+    if p == .X86_FLAGS_COPY_LOWERING return !mi_llc.asm_selftest && !(mi_llc.ms_disabled.count && mi_llc.ms_disabled == "x86-flags-copy-lowering");
     if p >= .EARLY_TAILDUP && p <= .X86_FLAGS_COPY_LOWERING {
         if llc_opts.opt_level == 0 || mi_llc.machine_ssa == 0 || mi_llc.asm_selftest return false;
         if mi_llc.ms_disabled.count {
@@ -270,9 +272,9 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         case .MACHINE_SINK; ms_sink_run();
         case .PEEPHOLE_OPT; ms_peephole_run();
         case .DEAD_MI_ELIM_2; ms_dead_mi_elim_run();
-        case .X86_FIXUP_SETCC;
+        case .X86_FIXUP_SETCC; ms_fixup_setcc_run();
         case .X86_OPTIMIZE_LEAS;
-        case .X86_FLAGS_COPY_LOWERING;
+        case .X86_FLAGS_COPY_LOWERING; ms_flags_copy_lowering_run();
         case .PROCESS_IMP_DEFS; ra_process_implicit_defs_run();
         case .UNREACHABLE_MBB_ELIM; ra_unreachable_mbb_elim_run();
         case .LIVE_VARIABLES; lv_analyze();
