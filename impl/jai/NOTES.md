@@ -4491,7 +4491,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   order): machine-cp, machinelicm, postra-machine-sink, shrink-wrap, [prolog-epilog], machine-latecleanup,
   branch-folder, tailduplication, machine-cp,1, [postrapseudos, x86-pseudo], post-RA-sched (no-op: the x86-64
   SandyBridge model has PostRAScheduler = 0), block-placement, x86-execution-domain-fix, break-false-deps,
-  x86-fixup-bw-insts, x86-fixup-LEAs (not ported yet: no-op). They run only above -O0. `-jai-postra-disable=<llc
+  x86-fixup-bw-insts, x86-fixup-leas. They run only above -O0. `-jai-postra-disable=<llc
   pass names,...>|all` switches single passes (or all of them) off; llc's own flags `-enable-tail-merge=false`,
   `-branch-folder-hoist-common-code=false`, `-tail-dup-placement=0`, `-branch-fold-placement=0` work too.
 - **Analyses** (mc_loops.jai, mc_bfi.jai): MachineDominatorTree `mdt`, MachinePostDominatorTree `mpdt`,
@@ -4523,8 +4523,9 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   triangle chains, BranchFolder tail merging after placement, optimizeBranches, loop alignment 16), shrink-wrap
   (+ PEI calculateSaveRestoreBlocks / updateLiveness with the save/restore points), machine-latecleanup,
   postra-machine-sink, machinelicm (post-RA mode), break-false-deps (+ ReachingDefAnalysis / LoopTraversal),
-  x86-fixup-bw-insts, x86-execution-domain-fix (SSE rows of X86ReplaceableInstrs.def).
-- **Not ported (no-ops)**: x86-fixup-LEAs, x86-fixup-inst-tuning, x86-avoid-sfb, the post-RA list scheduler (off for
+  x86-fixup-bw-insts, x86-execution-domain-fix (SSE rows of X86ReplaceableInstrs.def), x86-fixup-leas (tunings
+  generic / x86-64*; other tune CPUs fail loudly).
+- **Not ported (no-ops)**: x86-fixup-inst-tuning, x86-avoid-sfb, the post-RA list scheduler (off for
   x86-64 anyway), profile-driven placement (fails loudly with profile data in collectLoopBlockSet), ext-TSP.
 - **Runtime effect on today's -O2 pipeline** (regallocfast still allocates): small. Spilled values dominate
   (fp-convert's loop keeps its accumulator in a stack slot: 2.8 s vs llc's 0.94 s whatever the post-RA passes do);

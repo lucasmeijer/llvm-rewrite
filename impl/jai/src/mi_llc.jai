@@ -52,7 +52,7 @@ Mi_Pass :: enum u8 {
     PR_EXEC_DOMAIN_FIX;     // "x86-execution-domain-fix"
     PR_BREAK_FALSE_DEPS;    // "break-false-deps"
     PR_FIXUP_BW;            // "x86-fixup-bw-insts"
-    PR_FIXUP_LEA;           // "x86-fixup-LEAs"
+    PR_FIXUP_LEA;           // "x86-fixup-leas"
     CFI_INSTR_INSERTER;     // "cfi-instr-inserter"   (X86 addPreEmitPass2)
 }
 
@@ -100,7 +100,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .PR_EXEC_DOMAIN_FIX; return "x86-execution-domain-fix";
         case .PR_BREAK_FALSE_DEPS; return "break-false-deps";
         case .PR_FIXUP_BW; return "x86-fixup-bw-insts";
-        case .PR_FIXUP_LEA; return "x86-fixup-LEAs";
+        case .PR_FIXUP_LEA; return "x86-fixup-leas";
     }
     return "";
 }
