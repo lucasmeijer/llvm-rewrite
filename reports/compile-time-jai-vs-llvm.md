@@ -10,7 +10,7 @@ from `.harness-out/perf/jai.json`.*
 | | CPU jai/LLVM (geomean) | instructions | peak RSS |
 | --- | ---: | ---: | ---: |
 | `opt` (parse + print), 28 rows | **0.46x** | 0.58x | 0.65x |
-| `opt -O2`, 4 programs | **1.33x** | 1.65x | 1.65x |
+| `opt -O2`, 4 programs | **1.33x** | 1.65x (1.63x after the opt -O2 follow-up at the end) | 1.65x |
 | `opt -O2`, programs + shapes (25 rows) | 1.06x | 1.36x | 1.05x |
 | `llc -O0`, 4 programs | **1.48x** | 1.91x | 1.22x |
 | `llc -O0`, all 28 rows | 1.37x | 2.04x | 1.05x |
@@ -124,9 +124,12 @@ byte-identical (with `JAI_TEMP_POISON=1`), and the full ratchet.
 
 ## Where the remaining time goes / next steps
 
-1. **opt -O2 (1.33x CPU, 1.65x instructions)** is the biggest absolute gap: spread over per-call overhead in
-   InstCombine (known bits ~3x LLVM's per call: `known_bits_de` passes Simplify_Query / APInt by value), inline
-   cost analysis, GVN, SLP (diamonds: SLP 1.6x, InstCombine 2.4x). No single hot spot above ~5%.
+1. **opt -O2 (1.33x CPU, 1.65x -> 1.63x instructions after the follow-up below)** is the biggest absolute gap:
+   spread over per-call overhead in InstCombine (1.5-1.9x LLVM's pass time; known bits is ~5.6% of all
+   instructions on lua, ~180 instructions of self cost per `known_bits_de` call: Known_Bits/APInt result copies,
+   not argument copies — Jai passes them by pointer), GVN/MemDep + BasicAA (1.4-1.6x), SimplifyCFG (1.4-1.8x),
+   LICM/DSE/jump threading (1.2-1.6x). No self-cost function above 2.5% (`array_grow_for_add`, memset of new hash
+   tables). See "opt -O2 follow-up" below.
 2. **llc -O0: port FastISel** (X86FastISel + FastISel.cpp) — the only way to reach LLVM's -O0 speed, and it would
    also make -O0 output match LLVM's.
 3. **Type legalization** still restarts after every operand legalization on DAGs under 1000 nodes (kept for
@@ -136,3 +139,33 @@ byte-identical (with `JAI_TEMP_POISON=1`), and the full ratchet.
    `machine-combiner` +41 MB on the 8000-case switch), ReachingDefs.
 5. Remaining super-linear backend shapes are LLVM's own (block placement, LSR's SCEV on long chains of loops,
    switch -O2 k ~1.7 for both).
+
+## opt -O2 follow-up (/root/jai_compile2, 2026-12-16 20:30 UTC)
+
+Profiled `opt -O2` on lua (callgrind, whole run) and on sqlite3 (callgrind restricted to `gvn_run*` /
+`simplifycfg_run*`), with `-time-passes` against LLVM's per pass. Three behaviour-neutral fixes (opt -O2 output
+of all four programs byte-identical before/after; full ratchet):
+
+- **TBAA `matchAccessTags` is cached per (tag, tag) pair** (`tbaa_aliases`; the generic-tag variant is not cached
+  because it creates metadata). BasicAA, MemDep, MemorySSA, DSE, LICM ask the same pairs over and over; each
+  answer walked the type DAG and decoded ConstantInt offsets (`md_const_int_zext` alone was 3.7% of sqlite3's
+  GVN+SimplifyCFG instructions).
+- **`ap_set_bits` (wide) / `ap_clear_bits_range` work a word at a time** instead of a bit at a time
+  (`cr_to_known_bits` spent ~840 instructions per call clearing low bits one by one).
+- SimplifyCFG's `SafeToMergeTerminators` scans successors in place instead of building two temp arrays per call
+  (it runs for every predecessor in FoldBranchToCommonDest).
+
+Instructions of `opt -O2` (cachegrind, same machine, optimized builds of origin/main 6ad5cddf vs. this change):
+
+| program | before | after | change | jai/LLVM instr after |
+| --- | ---: | ---: | ---: | ---: |
+| lua | 7.954 G | 7.833 G | -1.5% | 1.72x |
+| sqlite3 | 22.501 G | 22.059 G | -2.0% | 1.79x |
+| oggenc | 17.044 G | 16.970 G | -0.4% | 1.34x |
+| SPASS | 29.346 G | 29.263 G | -0.3% | 1.73x |
+| **geomean** | | | **-1.1%** | **1.63x** (was 1.65x) |
+
+`./harness/run perf --impl jai --instr 'tests/perf/compile/*'` after the change: opt -O2 cpu SPASS 1.29x, lua 1.35x,
+oggenc 1.46x, sqlite3 1.38x (geomean 1.37x), RSS geomean 1.69x. The CPU and RSS ratios are within this
+machine's noise of the 19:10 numbers (the box was shared with several builds: LLVM's own opt -O2 CPU times were
+8-17% higher than at 19:10); the instruction counts above are the exact comparison.
