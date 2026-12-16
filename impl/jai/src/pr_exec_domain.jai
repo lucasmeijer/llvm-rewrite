@@ -95,6 +95,8 @@ x86_set_execution_domain :: (i: Mi, domain: u32) {
     mi(i).opcode = X86_REPLACEABLE_INSTRS_FP[r][domain - 1];
 }
 
+edf_alias_map: [..] [..] s32;   // register -> indices in VR128X (heap, shared by all functions)
+
 Edf_Dv :: struct { refs: u32; avail: u32; next: s32 = -1; instrs: [..] Mi; }
 
 Edf :: struct {
@@ -299,17 +301,23 @@ pr_execution_domain_fix_run :: () {
     e.dvs.allocator = temp; e.free.allocator = temp; e.live.allocator = temp;
     e.rc_regs = x86_rc_regs(X86.VR128XRegClassID);
     // MRI.isPhysRegUsed for any register of the class
+    // MRI.isPhysRegUsed for any register of the class (the XMM aliases cover every VR128X register)
     any := false;
     for r: e.rc_regs {
-        if ra_reg_is_modified(r) { any = true; break; }
+        if mri_reg_list_head(r) != MI_NONE || (r < ra_used_phys_reg_mask.count && ra_used_phys_reg_mask[r]) { any = true; break; }
+    }
+    if !any for r: e.rc_regs {
         for a: x86_reg_aliases(r) if mri_reg_list_head(a) != MI_NONE { any = true; break; }
         if any break;
     }
     if !any return;
     rda_compute(*e.rda);
-    e.alias_map = NewArray(X86.NUM_TARGET_REGS, [..] s32,, allocator = temp);
-    for * e.alias_map it.allocator = temp;
-    for r, k: e.rc_regs for a: x86_reg_aliases(r) array_add(*e.alias_map[a], cast(s32) k);
+    // AliasMap: computed once (heap), like the pass object's member in LLVM
+    if edf_alias_map.count == 0 {
+        array_resize(*edf_alias_map, X86.NUM_TARGET_REGS);
+        for r, k: e.rc_regs for a: x86_reg_aliases(r) array_add(*edf_alias_map[a], cast(s32) k);
+    }
+    e.alias_map = edf_alias_map;
     e.out = NewArray(mfn.numbering.count, [..] s32,, allocator = temp);
     for * e.out it.allocator = temp;
     for step: lt_traverse() {
