@@ -157,6 +157,9 @@ tests/e2e/O0-g/calls/recursion.ll::run
 tests/e2e/O0-g/calls/simple_call.ll::isel-ir
 tests/e2e/O0-g/calls/simple_call.ll::roundtrip
 tests/e2e/O0-g/calls/simple_call.ll::run
+tests/e2e/O0-g/calls/stack_args_noreturn.ll::isel-ir
+tests/e2e/O0-g/calls/stack_args_noreturn.ll::roundtrip
+tests/e2e/O0-g/calls/stack_args_noreturn.ll::run
 tests/e2e/O0-g/calls/varargs.ll::isel-ir
 tests/e2e/O0-g/calls/varargs.ll::roundtrip
 tests/e2e/O0-g/calls/varargs.ll::run
@@ -898,6 +901,9 @@ tests/e2e/O0/calls/recursion.ll::run
 tests/e2e/O0/calls/simple_call.ll::isel-ir
 tests/e2e/O0/calls/simple_call.ll::roundtrip
 tests/e2e/O0/calls/simple_call.ll::run
+tests/e2e/O0/calls/stack_args_noreturn.ll::isel-ir
+tests/e2e/O0/calls/stack_args_noreturn.ll::roundtrip
+tests/e2e/O0/calls/stack_args_noreturn.ll::run
 tests/e2e/O0/calls/varargs.ll::isel-ir
 tests/e2e/O0/calls/varargs.ll::roundtrip
 tests/e2e/O0/calls/varargs.ll::run
@@ -1639,6 +1645,9 @@ tests/e2e/O2/calls/recursion.ll::run
 tests/e2e/O2/calls/simple_call.ll::isel-ir
 tests/e2e/O2/calls/simple_call.ll::roundtrip
 tests/e2e/O2/calls/simple_call.ll::run
+tests/e2e/O2/calls/stack_args_noreturn.ll::isel-ir
+tests/e2e/O2/calls/stack_args_noreturn.ll::roundtrip
+tests/e2e/O2/calls/stack_args_noreturn.ll::run
 tests/e2e/O2/calls/varargs.ll::isel-ir
 tests/e2e/O2/calls/varargs.ll::roundtrip
 tests/e2e/O2/calls/varargs.ll::run
@@ -2395,6 +2404,10 @@ tests/e2e/pipeline-g/calls/simple_call.ll::isel-ir
 tests/e2e/pipeline-g/calls/simple_call.ll::opt
 tests/e2e/pipeline-g/calls/simple_call.ll::roundtrip
 tests/e2e/pipeline-g/calls/simple_call.ll::run
+tests/e2e/pipeline-g/calls/stack_args_noreturn.ll::isel-ir
+tests/e2e/pipeline-g/calls/stack_args_noreturn.ll::opt
+tests/e2e/pipeline-g/calls/stack_args_noreturn.ll::roundtrip
+tests/e2e/pipeline-g/calls/stack_args_noreturn.ll::run
 tests/e2e/pipeline-g/calls/varargs.ll::isel-ir
 tests/e2e/pipeline-g/calls/varargs.ll::opt
 tests/e2e/pipeline-g/calls/varargs.ll::roundtrip
@@ -3383,6 +3396,10 @@ tests/e2e/pipeline/calls/simple_call.ll::isel-ir
 tests/e2e/pipeline/calls/simple_call.ll::opt
 tests/e2e/pipeline/calls/simple_call.ll::roundtrip
 tests/e2e/pipeline/calls/simple_call.ll::run
+tests/e2e/pipeline/calls/stack_args_noreturn.ll::isel-ir
+tests/e2e/pipeline/calls/stack_args_noreturn.ll::opt
+tests/e2e/pipeline/calls/stack_args_noreturn.ll::roundtrip
+tests/e2e/pipeline/calls/stack_args_noreturn.ll::run
 tests/e2e/pipeline/calls/varargs.ll::isel-ir
 tests/e2e/pipeline/calls/varargs.ll::opt
 tests/e2e/pipeline/calls/varargs.ll::roundtrip
