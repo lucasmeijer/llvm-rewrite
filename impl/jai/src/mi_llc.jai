@@ -24,6 +24,7 @@ Mi_Pass :: enum u8 {
     X86_FIXUP_SETCC;        // "x86-fixup-setcc"
     X86_OPTIMIZE_LEAS;      // "x86-optimize-leas"
     X86_CF_OPT;             // "x86-cf-opt"
+    PR_X86_AVOID_SFB;       // "x86-avoid-sfb" (pr_avoid_sfb.jai; L5.post-ra)
     X86_FLAGS_COPY_LOWERING;// "x86-flags-copy-lowering"
     // TargetPassConfig::addOptimizedRegAlloc (ra_l5_*.jai, ra_live_*.jai; jai_l5_liveness). Skipped at -O0 and with
     // -jai-regalloc-o2=0; PHI_ELIM / TWO_ADDRESS then run in their LiveVariables mode.
@@ -80,6 +81,7 @@ mi_pass_name :: (p: Mi_Pass) -> string {
         case .X86_FIXUP_SETCC; return "x86-fixup-setcc";
         case .X86_OPTIMIZE_LEAS; return "x86-optimize-leas";
         case .X86_CF_OPT; return "x86-cf-opt";
+        case .PR_X86_AVOID_SFB; return "x86-avoid-sfb";
         case .X86_FLAGS_COPY_LOWERING; return "x86-flags-copy-lowering";
         case .PROCESS_IMP_DEFS; return "processimpdefs";
         case .UNREACHABLE_MBB_ELIM; return "unreachable-mbb-elimination";

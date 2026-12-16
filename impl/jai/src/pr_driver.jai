@@ -58,6 +58,7 @@ pr_after_pass :: (p: Mi_Pass) {
 // the post-RA passes; returns false for a pass that isn't one of them
 pr_run_pass :: (p: Mi_Pass) -> bool {
     if p == {
+        case .PR_X86_AVOID_SFB; #through;
         case .PR_MACHINE_CP; #through;
         case .PR_MACHINE_LICM; #through;
         case .PR_POSTRA_SINK; #through;
@@ -80,6 +81,7 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
         case .PR_MACHINE_CP2; pr_machine_cp_run();   // pr_machine_cp.jai
         case .PR_LATE_CLEANUP; pr_machine_late_cleanup_run();   // pr_late_cleanup.jai
         case .PR_BRANCH_FOLDER; pr_branch_folder_run();   // pr_branch_folder.jai
+        case .PR_X86_AVOID_SFB; pr_avoid_sfb_run();   // pr_avoid_sfb.jai
         case .PR_MACHINE_LICM; pr_machine_licm_run();   // pr_machine_licm.jai
         case .PR_POSTRA_SINK; pr_postra_machine_sink_run();   // pr_postra_sink.jai
         case .PR_SHRINK_WRAP; pr_shrink_wrap_run();   // pr_shrink_wrap.jai

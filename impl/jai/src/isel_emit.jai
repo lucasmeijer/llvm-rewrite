@@ -661,9 +661,31 @@ isel_emit_machine_node :: (e: *Isel_Emitter, n: u32, is_clone: bool, is_cloned: 
     if mcid_has(opc, MCID.HasPostISelHook) isel_fatal("unsupported: post-isel hook (AdjustInstrPostInstrSelection)");
 }
 
-// FIXME: MachineMemOperands are not copied yet (the DAG keeps its own Sd_Mem_Operand rows until mi_core's
-// Mach_Mem_Operand is shared). Nothing in the -O0 pipeline reads them for code generation.
+// MIB.setMemRefs(MachineSDNode::memoperands()): the DAG's Sd_Mem_Operand rows become Mach_Mem_Operands. The
+// memory type is a scalar of the access size (Sd_Mem_Operand keeps no MVT: MIR prints s128 where llc prints
+// <4 x s32>); pseudo source values other than fixed stack slots (constant pool, GOT, jump table) are not recorded
+// by the DAG and come out as unknown pointers.
 isel_copy_mem_refs :: (dag: *Sel_Dag, n: u32, i: Mi) {
+    cnt := dag.n_nmmo[n];
+    if cnt == 0 || dag.n_mmo[n] == NONE return;
+    start := dag.n_mmo[n];
+    for k: 0..cast(s64) cnt-1 {
+        s := dag.mmos[dag.memref_pool[start + cast(u32) k]];
+        m: Mach_Mem_Operand;
+        m.flags = cast(u16) (s.flags & 0x3FF);
+        if s.ptr != NONE { m.ptr_kind = .IR_VALUE; m.ptr_value = s.ptr; }
+        else if s.fi != -0x8000_0000 { m.ptr_kind = .FIXED_STACK; m.ptr_fi = s.fi; }
+        m.offset = s.offset;
+        if s.size == 0xFFFF_FFFF_FFFF_FFFF || s.size == 0 m.size_unknown = true;
+        else m.mem_ty = llt_scalar(cast(u32) s.size * 8);
+        m.base_align_log2 = log2_of_align(max(s.align, 1));
+        m.tbaa = s.aa_tbaa;
+        m.ranges = s.ranges;
+        m.ordering = s.ordering;
+        m.failure_ordering = s.failure_ordering;
+        m.sync_scope = s.sync_scope;
+        mi_add_mem_operand(i, m);
+    }
 }
 
 // EmitSpecialNode's ISD::INLINEASM case: the INLINEASM MachineInstr (asm string, extra info, then each operand
