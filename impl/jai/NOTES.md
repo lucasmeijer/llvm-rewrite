@@ -106,6 +106,25 @@ Before / after (optimized builds of the same base, origin/main 00d0a67e with the
 | lua llc -O2 CPU / RSS | 1.60 s / 655 MB | 0.77 s / 82 MB | 1.20 s / 65 MB |
 | i128 block of 4000 ops, llc -O0 (x64 build) | 9.4 s / 786 MB | 3.9 s / 223 MB | 0.19 s |
 
+Second round (same day), found with the new `llc` rows of the scaling shapes (`harness/run perf`: k = fitted
+cost exponent; before the fixes diamonds k 3.45 and n8000 OOM-killed, switch -O0 k 1.61, globals -O2 k 1.62,
+loops-many n8000 -O2 a segfault):
+- Type legalization restarted with a new topological order after every operand legalization: a DAG of more
+  than XL_TL_RESTART_LIMIT (1000) nodes now goes on along the same order (identical output below the limit, where
+  all tests are; the diamonds shape's 8000-select block went from out-of-memory to linear).
+- Switch lowering: buildJumpTable's JTProbs / destination / Done lookups, HandlePHINodesInSuccessorBlocks'
+  SuccsHandled, PHI incoming-value lookups (sd_phi_incoming_for_block indexes PHIs with > 32 operands), PHI
+  elimination's per-PHI block set, RegAllocFast's mayLiveIn / traceCopies (lazy def walks, as LLVM's iterators):
+  each was linear per case => quadratic in the number of cases.
+- objc-arc-contract scanned every function by name, per function (42 s on 16000 functions in the x64 build).
+- `mri_has_one_non_dbg_use` walked the whole use list (MachineCSE's copy propagation, LiveRangeShrink: quadratic
+  on a vreg with thousands of uses); LiveRangeShrink reset a whole-function order map per block; MachineCSE's PRE
+  map was scanned linearly (jai_l5_ssa fixed MachineSink's successor sort, jai_l5_postra block placement / tail
+  duplication scans).
+- Stack: main raises RLIMIT_STACK to 120 MB (SCEV's exit-limit recursion over 2000 sequential loops overflowed
+  8 MB in llc's LSR; LLVM's own llc overflows at 8000).
+- Isel releases each block's ptemp scratch; llc streams the .s per function (no whole-file builder + copy).
+
 Remaining / next:
 - llc -O0 is ~1.9x LLVM's instructions because LLVM's -O0 uses FastISel (not ported: -O0 output is
   `-fast-isel=false`'s); against LLVM's SelectionDAG at -O0 we are at ~1.15x.
