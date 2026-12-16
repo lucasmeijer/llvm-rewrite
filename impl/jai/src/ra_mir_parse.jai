@@ -651,7 +651,16 @@ ra_mir_parse_function :: (doc: string, fn_number: s32) {
             if contains(hdr, "machine-block-address-taken") mbb(b).machine_block_address_taken = true;
             if contains(hdr, "inlineasm-br-indirect-target") mbb(b).is_inline_asm_br_indirect_target = true;
             at := find_index_from_left(hdr, "ir-block-address-taken ");
-            if at >= 0 mbb(b).address_taken_ir_block = ra_find_ir_block(slice(hdr, at + 23, hdr.count - at - 23));
+            if at >= 0 {
+                ref := slice(hdr, at + 23, hdr.count - at - 23);   // %ir-block.N or %ir-block.NAME
+                e := 0;
+                while e < ref.count && ref[e] != #char "," && ref[e] != #char ")" e += 1;
+                ref = slice(ref, 0, e);
+                nm := ifx begins_with(ref, "%ir-block.") then slice(ref, 10, ref.count - 10) else ref;
+                num_ok := nm.count > 0;
+                for ch: cast([] u8) nm if ch < #char "0" || ch > #char "9" num_ok = false;
+                mbb(b).address_taken_ir_block = ra_find_ir_block(ifx num_ok then ref else tprint(".%", nm));
+            }
             al := find_index_from_left(hdr, "align ");
             if al >= 0 { c := Ra_Scan.{s = slice(hdr, al + 6, hdr.count - al - 6)}; mbb(b).align_log2 = log2_of_align(cast(u64) ra_parse_int(ra_word(*c))); }
             cf := find_index_from_left(hdr, "call-frame-size ");
