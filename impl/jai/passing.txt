@@ -1828,6 +1828,7 @@ tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::roundtrip
+tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::run
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::isel-ir
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::roundtrip
 tests/e2e/O2/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::run
@@ -2638,6 +2639,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::run
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::roundtrip
@@ -3598,6 +3600,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-8.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/fp-convert.ll::run
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/himenobmtxpa.ll::roundtrip
