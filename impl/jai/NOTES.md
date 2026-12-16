@@ -4539,6 +4539,14 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
     MOV32ri64 is rematerializable, so early-machinelicm keeps it in the loop instead of hoisting it into a
     callee-saved register (sieve 1.79 s -> 1.43 s, llc 1.34 s; found by jai_l5_ssa). LowerGlobalOrExternal also
     folds negative offsets now (isOffsetSuitableForCodeModel accepts them in the small code model).
+  - visitTRUNCATE subset (xl_combine.jai xl_visit_truncate): trunc (select) and narrowing a binop with a constant
+    operand before LegalOperations; the rest of visitTRUNCATE (SimplifyDemandedBits, reduceLoadWidth, trunc(shl),
+    extract-and-trunc, ...) is listed at the function as not ported.
+  - Final numbers (19:00 UTC, all L5 agents' work): finalize-isel instructions over tests/e2e/O2 37346 vs llc 36033
+    (+3.6%); `perf --runtime` on tests/e2e/O2: geomean 1.02x over the 45 programs >= 20 ms (1.12x on the short ones).
+    Worst: dry 1.26x (mergeConsecutiveStores, taken by jai_l5_hot), lpbench 1.23x (same instruction count as llc
+    under callgrind: scheduling/microarchitecture, not isel), uint64_to_float 1.18x (SimplifyDemandedBits narrowing
+    shift amounts and masks), ffbench 1.15x (fourn: +10% executed instructions, spread over RA/scheduling).
 - **Checking**: besides the ::run tests, `gen/fuzz_llc_vectors.py` (seeds 1-850 run during the work, all OK) and a
   scratch C fuzzer (scripts/fuzz/gen_c.py --rich/--kernels -> clang -O2 IR -> our llc vs llc, link, run, compare
   outputs; 420 seeds, all identical or loud on pre-existing unsupported extended vector types).
@@ -4550,7 +4558,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
 - **perf --runtime** (16:20 UTC, with greedy RA etc. from the other L5 agents): `llc -O2` geomean 1.09x (was 1.55x),
   `opt -O2 | llc -O2` 1.09x (was 1.53x). A/B of this unit alone vs main: perlin 0.74x, pi 0.84x, fp-convert 0.93x,
   FloatMM 0.91x; layout-sensitive single programs (sieve, heapsort) move +-15% with code alignment.
-- **Next steps**: MergeConsecutiveStores; combineShuffle's target-shuffle canonicalization; vector computeKnownBits /
+- **Next steps**: SimplifyDemandedBits (the biggest missing generic piece: visitTRUNCATE/SRL/AND all lean on it);
+  visitOR/SHL/SRL/SRA/SELECT/STORE are not ported at all (xl_combine_visit's case list is the complete set); combineShuffle's target-shuffle canonicalization; vector computeKnownBits /
   SimplifyDemandedBits (also kills redundant masks); combineSelect (FMIN/FMAX, select of constants); the remaining
   vector conversion lowerings; DAGTypeLegalizer worklist (compile time, see jai_l5_compile's notes).
 
