@@ -28,6 +28,7 @@ Sd_Fli :: struct {
     // entry knows nothing (LLVM's default LiveOutInfo).
     live_out: Table(u32, Sd_Live_Out_Info);
     visited_bbs: Table(Value_Id, bool);      // VisitedBBs
+    fast_isel: bool;                         // TM.Options.EnableFastISel (FastISel selects this function: fi_driver.jai)
 
     // STUB (jai_cg_sdag) until jai_cg_mir: MachineRegisterInfo vreg types and MachineFrameInfo objects
     vreg_vts: [..] MVT;

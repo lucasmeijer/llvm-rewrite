@@ -394,7 +394,7 @@ irb_call_callee :: (b: *Irb, callee: Value_Id, fty: Type_Id, args: [] Value_Id) 
 // InsertStackProtectors
 sp_insert_stack_protectors :: (h: *Hd_Target, f: Value_Id) -> bool {
     has_prologue := false;
-    supports_sdag := hd_use_stack_guard_mix_fp(h) || sp_cl.enable_selectiondag_sp;   // !EnableFastISel in opt
+    supports_sdag := hd_use_stack_guard_mix_fp(h) || (sp_cl.enable_selectiondag_sp && !(tool_name == "llc" && mi_llc_fast_isel_enabled()));   // !EnableFastISel in opt
     ai: Value_Id = NONE;
     fail_bb: Value_Id = NONE;
     weights := md_tuple(.[md_string("branch_weights"), md_value(const_int(ir.t_i32, 2048)), md_value(const_int(ir.t_i32, 2147481600))], false);
