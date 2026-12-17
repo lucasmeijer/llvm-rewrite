@@ -214,6 +214,7 @@ ta_remove_map_reg_entry :: (o: Mo, map: *Table(Mreg, Mreg)) {
 }
 
 ta_remove_clobbered_src_reg_map :: (t: *Ra_Two_Addr, m: Mi) {
+    if !t.src_reg_map.count return;   // nothing to remove (and the checks below have no side effects)
     if mi(m).opcode == X86.COPY {
         dst := ra_mo_reg(ra_op(m, 0));
         if !dst || ra_is_virtual(dst) return;

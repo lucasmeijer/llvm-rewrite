@@ -119,12 +119,20 @@ is_callee_saved_phys_reg :: (r: Mreg) -> bool {
     return false;
 }
 
+sw_visit_stamp: [..] u32;   // by Mi
+sw_visit_gen: u32;
 // VirtRegAuxInfo::weightCalcHelper (start/end = none: the whole interval)
 spill_weight_calc_helper :: (li: *Live_Interval) -> float32 {
     mbb: Mbb = MI_NONE;
     total: float32 = 0;
     num_instr: u32 = 0;
-    visited: [..] Mi; visited.allocator = temp;
+    // Visited (SmallPtrSet of instructions): a stamp per Mi, this call's stamp = sw_visit_gen
+    sw_visit_gen += 1;
+    if sw_visit_gen == 0 { for *sw_visit_stamp it.* = 0; sw_visit_gen = 1; }
+    if sw_visit_stamp.count < mfn.instrs.count {
+        if !sw_visit_stamp.allocator.proc sw_visit_stamp.allocator = context.default_allocator;
+        array_resize(*sw_visit_stamp, mfn.instrs.count);
+    }
     target_hint_type, target_hint := mri_get_reg_allocation_hint(li.reg);
 
     if vreg_is_spillable(li.reg) {
@@ -149,9 +157,9 @@ spill_weight_calc_helper :: (li: *Live_Interval) -> float32 {
         identity := is_copy && mi_op(m, 0).reg == mi_op(m, 1).reg && mi_op(m, 0).sub_reg == mi_op(m, 1).sub_reg;
         if identity || opc == X86.IMPLICIT_DEF continue;
         seen := false;
-        for visited if it == m { seen = true; break; }
+        if m < sw_visit_stamp.count seen = sw_visit_stamp[m] == sw_visit_gen;
         if seen continue;
-        array_add(*visited, m);
+        if m < sw_visit_stamp.count sw_visit_stamp[m] = sw_visit_gen;
         // TII.isUnspillableTerminator: false on X86
         weight: float32 = 1.0;
         if is_spillable {
