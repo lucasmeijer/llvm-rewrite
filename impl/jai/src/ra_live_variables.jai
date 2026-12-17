@@ -161,8 +161,10 @@ lv_handle_phys_reg_kill :: (reg: u32, m: Mi) -> bool {
     last_ref_dist := lv_dist(last_ref);
     last_part_def := MI_NONE;
     last_part_def_dist: u32 = 0;
-    part_uses: [..] u32; part_uses.allocator = temp;   // SmallSet
-    has :: (s: *[..] u32, r: u32) -> bool { for s.* if it == r return true; return false; }
+    // PartUses (SmallSet of registers) as a bit set: only membership is ever asked
+    part_uses: [(X86.NUM_TARGET_REGS + 63) / 64] u64;
+    has :: inline (s: *[(X86.NUM_TARGET_REGS + 63) / 64] u64, r: u32) -> bool { return (s.*[r >> 6] >> (r & 63)) & 1 != 0; }
+    add :: inline (s: *[(X86.NUM_TARGET_REGS + 63) / 64] u64, r: u32) { s.*[r >> 6] |= (cast(u64) 1) << (r & 63); }
     for sub: x86_reg_subregs(reg) {
         d := lv.phys_reg_def[sub];
         if d != MI_NONE && d != last_def {
@@ -172,8 +174,8 @@ lv_handle_phys_reg_kill :: (reg: u32, m: Mi) -> bool {
         }
         u := lv.phys_reg_use[sub];
         if u != MI_NONE {
-            if !has(*part_uses, sub) array_add(*part_uses, sub);
-            for ss: x86_reg_subregs(sub) if !has(*part_uses, ss) array_add(*part_uses, ss);
+            add(*part_uses, sub);
+            for ss: x86_reg_subregs(sub) add(*part_uses, ss);
             dist := lv_dist(u);
             if dist > last_ref_dist { last_ref_dist = dist; last_ref = u; }
         }
@@ -195,9 +197,7 @@ lv_handle_phys_reg_kill :: (reg: u32, m: Mi) -> bool {
                 lv.phys_reg_use[sub] = last_ref;
                 for ss: x86_reg_subregs(sub) lv.phys_reg_use[ss] = last_ref;
             }
-            for ss: x86_reg_subregs(sub) {
-                for part_uses if it == ss { array_unordered_remove_by_index(*part_uses, it_index); break; }
-            }
+            for ss: x86_reg_subregs(sub) part_uses[ss >> 6] &= ~((cast(u64) 1) << (ss & 63));
         }
     } else if last_ref == lv.phys_reg_def[reg] && last_ref != m {
         if last_part_def != MI_NONE ra_add_reg(last_part_def, reg, MO_IMPLICIT | MO_KILL);
@@ -355,7 +355,12 @@ lv_analyze :: () {
     lv.num_regs = X86.R15WH + 1;   // getNumSupportedRegs without AVX / AVX-512 / AMX / APX
     array_resize(*lv.phys_reg_def, lv.num_regs);
     array_resize(*lv.phys_reg_use, lv.num_regs);
-    reset_phys :: () { for *lv.phys_reg_def it.* = MI_NONE; for *lv.phys_reg_use it.* = MI_NONE; }
+    // std::fill of PhysRegDef / PhysRegUse with nullptr (MI_NONE is all ones): one memset each
+    reset_phys :: () {
+        #assert MI_NONE == 0xFFFF_FFFF;
+        memset(lv.phys_reg_def.data, 0xFF, lv.phys_reg_def.count * size_of(Mi));
+        memset(lv.phys_reg_use.data, 0xFF, lv.phys_reg_use.count * size_of(Mi));
+    }
     reset_phys();
     lv.reserved.count = 0;
     ra_init_reserved(*lv.reserved);

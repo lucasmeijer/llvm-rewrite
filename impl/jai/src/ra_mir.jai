@@ -233,12 +233,17 @@ ra_mi_add_register_killed :: (i: Mi, reg: u32, add_if_not_found: bool) -> bool {
     has_aliases := is_phys && ra_has_aliases(reg);
     found := false;
     dead_ops: [..] u32; dead_ops.allocator = temp;
-    if ra_nops(i) for k: 0..ra_nops(i)-1 {
-        o := ra_op(i, k);
-        if !ra_mo_is_reg(o) || ra_mo_is_def(o) || ra_mo_is_undef(o) continue;
-        if ra_mo_flag(o, MO_DEBUG) continue;
-        r := ra_mo_reg(o);
+    // the operands are scanned through a local pointer (nothing below adds or removes operands before the loop ends)
+    n := ra_nops(i);
+    start := mfn.instrs[i].ops_start;
+    ops := mfn.operands.data + start;
+    for k_: 0..cast(s64) n-1 {
+        k := cast(u32) k_;
+        op := *ops[k_];
+        if op.kind != .REGISTER || (op.flags & (MO_DEF | MO_UNDEF | MO_DEBUG)) continue;
+        r := op.reg;
         if !r continue;
+        o := start + k;
         if r == reg {
             if !found {
                 if ra_mo_is_kill(o) return true;
