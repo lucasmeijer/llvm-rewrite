@@ -2,6 +2,9 @@
 // X86AddressMode / addFullAddress / addConstantPoolReference of llvm/lib/Target/X86/X86InstrBuilder.h and
 // X86::getX86ConditionCode / getCMovOpcode / getMOVriOpcode of X86InstrInfo.cpp.
 
+// A Sel_Dag for the calling-convention queries that take one (only .xl is read): one, not one per call
+fi_cc_dag: Sel_Dag;
+
 // X86AddressMode
 Fi_Addr :: struct {
     base_is_fi: bool;          // BaseType == FrameIndexBase
@@ -1428,8 +1431,8 @@ fi_x86_select_ret :: (fi: *Fast_Isel, i: Value_Id) -> bool {
     if nops(i) > 0 {
         ret_attrs := attr_list_ret(glob(f).attrs);
         outs: [..] Isd_Output_Arg; outs.allocator = temp;
-        dummy: Sel_Dag; dummy.xl = fi.xl;
-        sd_get_return_info(*dummy, cc, fn_ret_type(f), attr_set_has(ret_attrs, .SExt), attr_set_has(ret_attrs, .ZExt),
+        dummy := *fi_cc_dag; dummy.xl = fi.xl;
+        sd_get_return_info(dummy, cc, fn_ret_type(f), attr_set_has(ret_attrs, .SExt), attr_set_has(ret_attrs, .ZExt),
                            attr_set_has(ret_attrs, .InReg), attr_set_has(ret_attrs, .NoExt), *outs);
         // Analyze operands of the call, assigning locations to each operand.
         val_locs: [..] CC_Val_Assign; val_locs.allocator = temp;
@@ -1577,6 +1580,7 @@ fi_lower_call_to :: (fi: *Fast_Isel, ci: Value_Id, nargs_in: s64 = -1, symbol :=
     fty := inst(ci).ty2;
     ret_ty := vtype(ci);
     args: [..] Fi_Arg; args.allocator = temp;
+    callee_fn := call_called_function(ci);
     nargs := ifx nargs_in >= 0 then nargs_in else cast(s64) call_arg_count(ci);
     for a: 0..nargs - 1 {
         v := op(ci, cast(u32) a);
@@ -1585,23 +1589,33 @@ fi_lower_call_to :: (fi: *Fast_Isel, ci: Value_Id, nargs_in: s64 = -1, symbol :=
         e: Fi_Arg;
         e.val = v; e.ty = vtype(v);
         k := cast(u32) a;
-        // ArgListEntry::setAttributes
-        e.is_sext = call_param_has_attr(ci, k, .SExt);
-        e.is_zext = call_param_has_attr(ci, k, .ZExt);
-        e.is_inreg = call_param_has_attr(ci, k, .InReg);
-        e.is_sret = call_param_has_attr(ci, k, .StructRet);
-        e.is_nest = call_param_has_attr(ci, k, .Nest);
-        e.is_byval = call_param_has_attr(ci, k, .ByVal);
-        e.is_preallocated = call_param_has_attr(ci, k, .Preallocated);
-        e.is_inalloca = call_param_has_attr(ci, k, .InAlloca);
-        e.is_swift_self = call_param_has_attr(ci, k, .SwiftSelf);
-        e.is_swift_async = call_param_has_attr(ci, k, .SwiftAsync);
-        e.is_swift_error = call_param_has_attr(ci, k, .SwiftError);
-        sa := call_param_attr(ci, k, .StackAlignment);
-        if sa e.alignment = sa.ival;
-        if e.is_byval {
-            e.indirect_type = call_param_byval_type(ci, k);
-            if !e.alignment { pa := call_param_attr(ci, k, .Alignment); if pa e.alignment = pa.ival; }
+        // ArgListEntry::setAttributes (CallBase::paramHasAttr: the call site's attributes, then the callee's)
+        set1 := attr_list_param(inst(ci).attrs, k);
+        set2: u32 = 0;
+        if callee_fn != NONE set2 = attr_list_param(glob(callee_fn).attrs, k);
+        if set1 || set2 {
+            pa :: (s1: u32, s2: u32, kind: Attr_Kind) -> *Attr {
+                r := attr_set_find(s1, kind);
+                if r return r;
+                return attr_set_find(s2, kind);
+            }
+            e.is_sext = pa(set1, set2, .SExt) != null;
+            e.is_zext = pa(set1, set2, .ZExt) != null;
+            e.is_inreg = pa(set1, set2, .InReg) != null;
+            e.is_sret = pa(set1, set2, .StructRet) != null;
+            e.is_nest = pa(set1, set2, .Nest) != null;
+            e.is_byval = pa(set1, set2, .ByVal) != null;
+            e.is_preallocated = pa(set1, set2, .Preallocated) != null;
+            e.is_inalloca = pa(set1, set2, .InAlloca) != null;
+            e.is_swift_self = pa(set1, set2, .SwiftSelf) != null;
+            e.is_swift_async = pa(set1, set2, .SwiftAsync) != null;
+            e.is_swift_error = pa(set1, set2, .SwiftError) != null;
+            sa := pa(set1, set2, .StackAlignment);
+            if sa e.alignment = sa.ival;
+            if e.is_byval {
+                e.indirect_type = call_param_byval_type(ci, k);
+                if !e.alignment { pal := pa(set1, set2, .Alignment); if pal e.alignment = pal.ival; }
+            }
         }
         array_add(*args, e);
     }
@@ -1621,10 +1635,10 @@ fi_lower_call_to :: (fi: *Fast_Isel, ci: Value_Id, nargs_in: s64 = -1, symbol :=
     ret_vts: [..] MVT; ret_vts.allocator = temp;
     if !fi_compute_value_vts_checked(ret_ty, *ret_vts) return false;
     outs: [..] Isd_Output_Arg; outs.allocator = temp;
-    dummy: Sel_Dag; dummy.xl = xl;
-    sd_get_return_info(*dummy, cc, ret_ty, ret_sext, ret_zext, ret_inreg, false, *outs);
+    dummy := *fi_cc_dag; dummy.xl = xl;
+    sd_get_return_info(dummy, cc, ret_ty, ret_sext, ret_zext, ret_inreg, false, *outs);
     // FIXME: sret demotion isn't supported yet - bail out.
-    if !xl_can_lower_return(*dummy, cc, is_var_arg, outs) return false;
+    if !xl_can_lower_return(dummy, cc, is_var_arg, outs) return false;
     ins: [..] Isd_Input_Arg; ins.allocator = temp;
     for vt: ret_vts {
         rvt := sd_register_type(vt);
@@ -1681,7 +1695,7 @@ fi_lower_call_to :: (fi: *Fast_Isel, ci: Value_Id, nargs_in: s64 = -1, symbol :=
         ok, rvt := fi_x86_is_type_legal(fi, rt);
         if !ok {
             if rvt == .Other return false;   // Unknown type, let DAG ISel handle it.
-            abi_vt := xl_get_register_type_for_calling_conv(*dummy, cc, rvt);
+            abi_vt := xl_get_register_type_for_calling_conv(dummy, cc, rvt);
             reg_vt := sd_register_type(rvt);
             if abi_vt != reg_vt return false;
         }
