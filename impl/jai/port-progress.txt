@@ -412,3 +412,5 @@ lib/IR/DiagnosticHandler.cpp 0.8  # -pass-remarks* regex filters (POSIX ERE in r
 lib/Transforms/Scalar/WarnMissedTransforms.cpp 0.98  # through the ORE (hotness)
 lib/Transforms/Utils/MisExpect.cpp 0.9  # lower-expect / sample-profile checks, -pgo-warn-misexpect; not pgo-instr-use's
 lib/Transforms/Utils/MemoryOpRemark.cpp 0.85  # AutoInitRemark (pass_remark_only.jai); not the plain MemoryOpRemark users (none in opt)
+lib/CodeGen/SelectionDAG/FastISel.cpp 0.75  # no stackmap/patchpoint/xray/statepoint, no debug-info handling, no inline asm
+lib/Target/X86/X86FastISel.cpp 0.85  # no AVX-512 select, no SSE cvtt/crc32/stackprotector/dbg_declare intrinsics
