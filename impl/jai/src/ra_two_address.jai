@@ -743,8 +743,13 @@ ra_two_address_lv_run :: () {
         t.distance_touched.count = 0;
         for t.processed_touched t.processed[it] = false;
         t.processed_touched.count = 0;
-        table_reset(*t.src_reg_map);
-        table_reset(*t.dst_reg_map);
+        // DenseMap::clear: keep the buckets unless the map grew large (it then shrinks)
+        ta_map_clear :: (m: *Table(Mreg, Mreg)) {
+            if m.allocated > 64 table_reset(m);
+            else if m.count || m.slots_filled table_reset_keeping_memory(m);
+        }
+        ta_map_clear(*t.src_reg_map);
+        ta_map_clear(*t.dst_reg_map);
         m := ra_mbb_first(b);
         while m != MI_NONE {
             nmi := ra_mi_next(m);

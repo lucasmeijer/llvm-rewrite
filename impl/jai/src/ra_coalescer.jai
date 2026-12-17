@@ -838,13 +838,19 @@ rc_update_reg_defs_uses :: (c: *Reg_Coalescer, src_reg: Mreg, dst_reg: Mreg, sub
             if seen continue;
             array_add(*visited, use_mi);
         }
+        // readsWritesVirtualRegister(SrcReg, &Ops): one scan collects the operands and the read / write flags
         ops: [..] u32; ops.allocator = temp;
+        part_def, full_def, use := false, false, false;
         if ra_nops(use_mi) for k: 0..ra_nops(use_mi)-1 {
             o := ra_op(use_mi, k);
-            if ra_mo_is_reg(o) && ra_mo_reg(o) == src_reg array_add(*ops, k);
+            if !ra_mo_is_reg(o) || ra_mo_reg(o) != src_reg continue;
+            array_add(*ops, k);
+            if !ra_mo_is_def(o) use |= !ra_mo_is_undef(o);
+            else if ra_mo_subreg(o) && !ra_mo_is_undef(o) part_def = true;
+            else full_def = true;
         }
         if !ops.count continue;   // already rewritten (several operands of one instruction)
-        reads, writes := mi_reads_writes_vreg(use_mi, src_reg);
+        reads := use || (part_def && !full_def);
         if dst_int && !reads && sub_idx && !mi_is_debug_instr(use_mi) reads = lr_live_at(dst_int, sl_get_instruction_index(use_mi));
         for k: ops {
             o := ra_op(use_mi, k);
