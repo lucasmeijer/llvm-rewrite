@@ -215,8 +215,9 @@ edf_enter_block :: (e: *Edf, b: Mbb) {
 edf_leave_block :: (e: *Edf, b: Mbb) {
     n := mbb(b).number;
     for e.out[n] if it >= 0 edf_release(e, it);
-    e.out[n].count = 0;
-    for e.live array_add(*e.out[n], it);
+    // MBBOutRegsInfos[n] = LiveRegs (one copy, not one append per register)
+    array_resize(*e.out[n], e.live.count, initialize = false);
+    memcpy(e.out[n].data, e.live.data, e.live.count * size_of(s32));
     e.live.count = 0;
 }
 
