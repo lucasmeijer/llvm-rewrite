@@ -273,6 +273,12 @@ sdb_get_value_impl :: (b: *Sd_Builder, v: Value_Id) -> SDValue {
             found, fi := table_find(*b.fli.static_alloca_map, v);
             if found return sd_get_frame_index(dag, fi, sd_value_type(vtype(v)));
         }
+        // If this is an instruction which fast-isel has deferred, select it now (getValueImpl: a vreg from
+        // InitializeRegForValue; FastISel defines it later in the block, bottom-up)
+        if b.fli.fast_isel {
+            reg := fli_initialize_reg_for_value(b.fli, v);
+            return sdb_regs_copy_from(b, reg, vtype(v), dag.entry);
+        }
     }
     fatal("unsupported: SelectionDAG value of kind % (getValueImpl)", k);
     return SD_NULL;
@@ -2020,7 +2026,8 @@ sdb_lower_arguments :: (b: *Sd_Builder) {
             reg := sd_reg(dag, sd_op(dag, res.node, 1).node);
             if reg & SD_VREG_FLAG { table_set(*b.fli.value_map, arg, reg); continue; }
         }
-        if sd_arg_used_outside_entry(arg) {
+        // isOnlyUsedInEntryBlock(&Arg, EnableFastISel): with FastISel every used argument is exported
+        if (b.fli.fast_isel && has_uses(arg)) || sd_arg_used_outside_entry(arg) {
             fli_initialize_reg_for_value(b.fli, arg);
             sdb_copy_to_export_regs_if_needed(b, arg);
         }

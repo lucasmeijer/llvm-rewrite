@@ -45,104 +45,15 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         st: Isel_State;
         isel_init_function(*st, *b.dag, ctx, opt_level);
         isel_select_schedule_emit(*st, mbb, MI_NONE);
-        // FinishBasicBlock: now that we know what the last MBB the IR block expanded is, update PHI nodes in
-        // successors.
-        for fli.phi_nodes_to_update {
-            assert(it.mi != NONE, "PHI MachineInstr missing (fli_set)");
-            if !mbb_is_successor(mbb, mi(it.mi).parent) continue;
-            mi_add_reg(it.mi, it.reg);
-            mi_add_mbb(it.mi, mbb);
-        }
-        // FinishBasicBlock: the bit test blocks.
-        for k: 0..b.bt_cases.count - 1 {
-            if !b.bt_cases[k].emitted {
-                sdb_build_bit_test_header_dag(*b, k);
-                xl_legalize_and_combine(*b.dag, xl);
-        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
-                hst: Isel_State;
-                isel_init_function(*hst, *b.dag, ctx, opt_level);
-                isel_select_schedule_emit(*hst, cast(Mbb) b.bt_cases[k].parent, MI_NONE);
-            }
-            btb := *b.bt_cases[k];
-            ej := btb.cases.count;
-            j := 0;
-            unhandled_prob := btb.prob;
-            while j < ej {
-                unhandled_prob = bp_sub(unhandled_prob, btb.cases[j].extra_prob);
-                next_mbb: u32;
-                last_skipped := (btb.contiguous_range || btb.fallthrough_unreachable) && j + 2 == ej;
-                if last_skipped next_mbb = btb.cases[j + 1].target_bb;   // fall through to the final test's target
-                else if j + 1 == ej next_mbb = btb.default_mbb;
-                else next_mbb = btb.cases[j + 1].this_bb;
-                sdb_build_bit_test_case_dag(*b, k, j, next_mbb, unhandled_prob);
-                xl_legalize_and_combine(*b.dag, xl);
-        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
-                cst: Isel_State;
-                isel_init_function(*cst, *b.dag, ctx, opt_level);
-                isel_select_schedule_emit(*cst, cast(Mbb) btb.cases[j].this_bb, MI_NONE);
-                if last_skipped { btb.cases.count -= 1; break; }   // the final bit test is not used
-                j += 1;
-            }
-            for e: fli.phi_nodes_to_update {
-                phi_mbb := mi(e.mi).parent;
-                // "default" BB: from the header and, unless skipped, from the last case
-                if phi_mbb == cast(Mbb) btb.default_mbb {
-                    mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) btb.parent);
-                    if !btb.contiguous_range { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) btb.cases[btb.cases.count - 1].this_bb); }
-                }
-                for bt: btb.cases if mbb_is_successor(cast(Mbb) bt.this_bb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) bt.this_bb); }
-            }
-        }
-        b.bt_cases.count = 0;
-        // FinishBasicBlock: the jump tables (their headers were emitted with the switch block at -O0).
-        for k: 0..b.jt_cases.count - 1 {
-            if !b.jt_cases[k].emitted {
-                // Lower header first, if it wasn't already lowered
-                sdb_build_jump_table_header_dag(*b, k);
-                xl_legalize_and_combine(*b.dag, xl);
-        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
-                hst: Isel_State;
-                isel_init_function(*hst, *b.dag, ctx, opt_level);
-                isel_select_schedule_emit(*hst, cast(Mbb) b.jt_cases[k].header_bb, MI_NONE);
-            }
-            sdb_build_jump_table_dag(*b, k);
-            jt := *b.jt_cases[k];
-            jmbb := cast(Mbb) jt.mbb;
-            xl_legalize_and_combine(*b.dag, xl);
-        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
-            jst: Isel_State;
-            isel_init_function(*jst, *b.dag, ctx, opt_level);
-            isel_select_schedule_emit(*jst, jmbb, MI_NONE);
-            for e: fli.phi_nodes_to_update {
-                phi_mbb := mi(e.mi).parent;
-                // "default" BB. We can go there only from header BB.
-                if phi_mbb == cast(Mbb) jt.default_mbb { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) jt.header_bb); }
-                // JT BB. Just iterate over successors here
-                if mbb_is_successor(jmbb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, jmbb); }
-            }
-        }
-        b.jt_cases.count = 0;
-        // FinishBasicBlock: the -O0 switch lowering's case blocks (SwitchCases), each its own DAG.
-        for k: 0..b.switch_cases.count - 1 {
-            sdb_build_switch_case_dag(*b, k);
-            case_mbb := cast(Mbb) b.switch_cases[k].this_bb;
-            xl_legalize_and_combine(*b.dag, xl);
-        if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, *fli);
-            cst: Isel_State;
-            isel_init_function(*cst, *b.dag, ctx, opt_level);
-            isel_select_schedule_emit(*cst, case_mbb, MI_NONE);
-            // PHIs in the case's successors get (reg, this case block) when this block is their predecessor.
-            for e: fli.phi_nodes_to_update {
-                phi_mbb := mi(e.mi).parent;
-                if phi_mbb == cast(Mbb) b.switch_cases[k].true_bb || phi_mbb == cast(Mbb) b.switch_cases[k].false_bb {
-                    if mbb_is_successor(case_mbb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, case_mbb); }
-                }
-            }
-        }
-        b.switch_cases.count = 0;
+        isel_finish_basic_block(*b, *fli, xl, ctx, opt_level, mbb);
         fli.phi_nodes_to_update.count = 0;
     }
     sdb_function_end(*b);   // the DAG's memory is reused by the next function
+    isel_function_end();
+}
+
+// The end of runOnMachineFunction's selection part: live-in copies, MFI.hasCalls (shared with fi_driver.jai)
+isel_function_end :: () {
     // runOnMachineFunction: copy the live-in argument registers into their vregs at the top of the entry block.
     mri_emit_live_in_copies(mfn.first_block);
     // runOnMachineFunction: determine if there are any calls in this machine function (a tail call is a return
@@ -157,6 +68,107 @@ isel_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx, opt_le
         }
         cb = mbb(cb).next;
     }
+}
+
+// FinishBasicBlock (SelectionDAGISel.cpp): the PHI inputs of the block's successors, then the bit test, jump table
+// and -O0 switch case blocks that the block's switch lowering left (each its own DAG). Shared with FastISel's driver
+// (fi_driver.jai).
+isel_finish_basic_block :: (b: *Sd_Builder, fli: *Sd_Fli, xl: *X86_Lowering, ctx: *X86_Pattern_Pred_Ctx, opt_level: s32, mbb: Mbb) {
+    // FinishBasicBlock: now that we know what the last MBB the IR block expanded is, update PHI nodes in
+    // successors.
+    for fli.phi_nodes_to_update {
+        assert(it.mi != NONE, "PHI MachineInstr missing (fli_set)");
+        if !mbb_is_successor(mbb, mi(it.mi).parent) continue;
+        mi_add_reg(it.mi, it.reg);
+        mi_add_mbb(it.mi, mbb);
+    }
+    // FinishBasicBlock: the bit test blocks.
+    for k: 0..b.bt_cases.count - 1 {
+        if !b.bt_cases[k].emitted {
+            sdb_build_bit_test_header_dag(b, k);
+            xl_legalize_and_combine(*b.dag, xl);
+    if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, fli);
+            hst: Isel_State;
+            isel_init_function(*hst, *b.dag, ctx, opt_level);
+            isel_select_schedule_emit(*hst, cast(Mbb) b.bt_cases[k].parent, MI_NONE);
+        }
+        btb := *b.bt_cases[k];
+        ej := btb.cases.count;
+        j := 0;
+        unhandled_prob := btb.prob;
+        while j < ej {
+            unhandled_prob = bp_sub(unhandled_prob, btb.cases[j].extra_prob);
+            next_mbb: u32;
+            last_skipped := (btb.contiguous_range || btb.fallthrough_unreachable) && j + 2 == ej;
+            if last_skipped next_mbb = btb.cases[j + 1].target_bb;   // fall through to the final test's target
+            else if j + 1 == ej next_mbb = btb.default_mbb;
+            else next_mbb = btb.cases[j + 1].this_bb;
+            sdb_build_bit_test_case_dag(b, k, j, next_mbb, unhandled_prob);
+            xl_legalize_and_combine(*b.dag, xl);
+    if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, fli);
+            cst: Isel_State;
+            isel_init_function(*cst, *b.dag, ctx, opt_level);
+            isel_select_schedule_emit(*cst, cast(Mbb) btb.cases[j].this_bb, MI_NONE);
+            if last_skipped { btb.cases.count -= 1; break; }   // the final bit test is not used
+            j += 1;
+        }
+        for e: fli.phi_nodes_to_update {
+            phi_mbb := mi(e.mi).parent;
+            // "default" BB: from the header and, unless skipped, from the last case
+            if phi_mbb == cast(Mbb) btb.default_mbb {
+                mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) btb.parent);
+                if !btb.contiguous_range { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) btb.cases[btb.cases.count - 1].this_bb); }
+            }
+            for bt: btb.cases if mbb_is_successor(cast(Mbb) bt.this_bb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) bt.this_bb); }
+        }
+    }
+    b.bt_cases.count = 0;
+    // FinishBasicBlock: the jump tables (their headers were emitted with the switch block at -O0).
+    for k: 0..b.jt_cases.count - 1 {
+        if !b.jt_cases[k].emitted {
+            // Lower header first, if it wasn't already lowered
+            sdb_build_jump_table_header_dag(b, k);
+            xl_legalize_and_combine(*b.dag, xl);
+    if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, fli);
+            hst: Isel_State;
+            isel_init_function(*hst, *b.dag, ctx, opt_level);
+            isel_select_schedule_emit(*hst, cast(Mbb) b.jt_cases[k].header_bb, MI_NONE);
+        }
+        sdb_build_jump_table_dag(b, k);
+        jt := *b.jt_cases[k];
+        jmbb := cast(Mbb) jt.mbb;
+        xl_legalize_and_combine(*b.dag, xl);
+    if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, fli);
+        jst: Isel_State;
+        isel_init_function(*jst, *b.dag, ctx, opt_level);
+        isel_select_schedule_emit(*jst, jmbb, MI_NONE);
+        for e: fli.phi_nodes_to_update {
+            phi_mbb := mi(e.mi).parent;
+            // "default" BB. We can go there only from header BB.
+            if phi_mbb == cast(Mbb) jt.default_mbb { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, cast(Mbb) jt.header_bb); }
+            // JT BB. Just iterate over successors here
+            if mbb_is_successor(jmbb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, jmbb); }
+        }
+    }
+    b.jt_cases.count = 0;
+    // FinishBasicBlock: the -O0 switch lowering's case blocks (SwitchCases), each its own DAG.
+    for k: 0..b.switch_cases.count - 1 {
+        sdb_build_switch_case_dag(b, k);
+        case_mbb := cast(Mbb) b.switch_cases[k].this_bb;
+        xl_legalize_and_combine(*b.dag, xl);
+    if opt_level != 0 sd_compute_live_out_vreg_info(*b.dag, fli);
+        cst: Isel_State;
+        isel_init_function(*cst, *b.dag, ctx, opt_level);
+        isel_select_schedule_emit(*cst, case_mbb, MI_NONE);
+        // PHIs in the case's successors get (reg, this case block) when this block is their predecessor.
+        for e: fli.phi_nodes_to_update {
+            phi_mbb := mi(e.mi).parent;
+            if phi_mbb == cast(Mbb) b.switch_cases[k].true_bb || phi_mbb == cast(Mbb) b.switch_cases[k].false_bb {
+                if mbb_is_successor(case_mbb, phi_mbb) { mi_add_reg(e.mi, e.reg); mi_add_mbb(e.mi, case_mbb); }
+            }
+        }
+    }
+    b.switch_cases.count = 0;
 }
 
 // MachineRegisterInfo::EmitLiveInCopies (MachineRegisterInfo.cpp)

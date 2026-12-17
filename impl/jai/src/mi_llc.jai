@@ -128,6 +128,7 @@ mi_llc: struct {
     global_isel := -1;          // -global-isel=<bool>
     mir_selftest: bool;         // -jai-mir-selftest: build a placeholder MachineFunction per function, print MIR
     mir_text: String_Builder;
+    fast_isel_stats: bool;      // -jai-fast-isel-stats: print FastISel's statistics (fi_driver.jai)
     isel_o0: bool;              // -jai-isel-o0: SelectionDAG isel at OptLevel None even for -O1+ (the old behaviour)
     machine_ssa := -1;          // -jai-machine-ssa=<bool>: the SSA machine passes (default: on at -O1+)
     run_pass: string;           // -jai-run-pass=<pass>: with -jai-ra-mir, run only this machine pass and print MIR
@@ -165,6 +166,7 @@ mi_llc_parse_option :: (a: string) -> bool {
     if b == "-jai-mir-selftest" { mi_llc.mir_selftest = true; return true; }
     if b == "-jai-asm-selftest" { mi_llc.asm_selftest = true; return true; }
     if b == "-jai-isel-o0" { mi_llc.isel_o0 = true; return true; }
+    if b == "-jai-fast-isel-stats" { mi_llc.fast_isel_stats = true; return true; }
     if begins_with(b, "-jai-machine-ssa=") { mi_llc.machine_ssa = parse_bool(value_of(b), "jai-machine-ssa"); return true; }
     if begins_with(b, "-jai-run-pass=") { mi_llc.run_pass = value_of(b); return true; }
     if b == "-jai-ra-debug" { ra_l5_debug = true; return true; }
@@ -184,13 +186,17 @@ mi_llc_parse_option :: (a: string) -> bool {
     return false;
 }
 
+// TM.Options.EnableFastISel: llc -O0 (getO0WantsFastISel) unless -fast-isel=false. (-fast-isel at -O1+ and
+// optnone functions at -O1+, which LLVM also selects with FastISel, still use the SelectionDAG here.)
+mi_llc_fast_isel_enabled :: () -> bool { return llc_opts.opt_level == 0 && mi_llc.fast_isel != 0 && !mi_llc.isel_o0; }
+
 // After the IR pipeline: code generation of the whole module, written to `output` ("-" = stdout).
 mi_llc_codegen :: (output: string) {
     if ra_llc_codegen(output, mi_llc.stop_after) return;   // -jai-ra-mir=<file>: MIR input driver (ra_*.jai)
     if mi_llc.global_isel == 1 fatal("unsupported: -global-isel (only SelectionDAG instruction selection)");
     if mi_llc.mir_selftest { mi_llc_selftest(output); return; }
-    // The SelectionDAG path is the only one: -O0's FastISel is not ported, so -O0 output corresponds to
-    // `llc -O0 -fast-isel=false` (FastISel falls back to SelectionDAG block by block anyway).
+    // -O0 selects with FastISel (fi_*.jai) unless -fast-isel=false; FastISel falls back to the SelectionDAG for
+    // what it can't handle.
     stop_after_pass := -1;
     if mi_llc.stop_after.count {
         for p: enum_values_as_s64(Mi_Pass) if mi_pass_name(cast(Mi_Pass) p) == mi_llc.stop_after stop_after_pass = p;
@@ -220,6 +226,7 @@ mi_llc_codegen :: (output: string) {
     if time_passes tp_begin("(asm-printer)");
     asm_end_module_emit();   // the functions were streamed by asm_flush
     asm_close_output();
+    if mi_llc.fast_isel_stats fi_print_stats();
     if time_passes tp_end();
 }
 
@@ -299,7 +306,8 @@ mi_run_machine_pass :: (p: Mi_Pass) {
             // isel runs at the requested level (load folding, the BURR scheduler); the machine passes after it are
             // the -O0 ones at every level (NOTES "Backend at -O2").
             isel_opt: s32 = ifx mi_llc.isel_o0 then cast(s32) 0 else cast(s32) llc_opts.opt_level;
-            isel_select_all_basic_blocks(mfn.ir_func, *ctx, isel_opt);
+            if mi_llc_fast_isel_enabled() && !fi_dont_use_fast_isel_for(mfn.ir_func) fi_select_all_basic_blocks(mfn.ir_func, *ctx);   // fi_driver.jai
+            else isel_select_all_basic_blocks(mfn.ir_func, *ctx, isel_opt);
         // the -O0 machine passes (ra_*.jai)
         case .FINALIZE_ISEL; ra_used_phys_reg_mask.count = 0; lv_clear(); lis.valid = false; ra_finalize_isel_run();
         // SSA machine passes (ms_*.jai)

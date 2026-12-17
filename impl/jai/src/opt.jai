@@ -476,6 +476,7 @@
 #load "mi_eh.jai";
 #load "mi_mc_lower.jai";
 #load "isel.jai";   // instruction selection (backend, jai_cg_isel)
+#load "fi_all.jai";  // FastISel (-O0 instruction selection, fi_*.jai)
 #load "ra_all.jai";
 #load "ms_all.jai";
 #load "mc_all.jai";   // machine analyses + post-RA passes (L5.post-ra)
