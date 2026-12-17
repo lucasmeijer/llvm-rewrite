@@ -465,8 +465,12 @@ lic_create_dead_def :: (lr: *Live_Range, o: Mo) {
 // LiveIntervalCalc::calculate (no subregister tracking)
 lic_calculate :: (c: *Live_Range_Calc, li: *Live_Interval) {
     reg := li.reg;
-    for o: lis_reg_nodbg_operands(reg) {
-        if !ra_mo_is_def(o) && !ra_mo_reads_reg(o) continue;
+    // reg_nodbg_operands walked in place (creating dead defs does not change the operand lists)
+    next_o := mri_reg_list_head(reg);
+    while next_o != MI_NONE {
+        o := next_o;
+        next_o = mfn.operands[o].reg_next;
+        if (mfn.operands[o].flags & MO_DEBUG) || mi_is_debug_instr(mfn.operands[o].parent) continue;
         if ra_mo_is_def(o) lic_create_dead_def(li, o);
     }
     lrc_reset_live_out_map(c);
@@ -507,7 +511,7 @@ lic_extend_to_uses :: (c: *Live_Range_Calc, lr: *Live_Range, reg: Mreg) {
 lis_clear :: () {
     for lis.vreg_intervals if it lis_free_interval(it);
     lis.vreg_intervals.count = 0;
-    for lis.reg_unit_ranges if it { array_free(it.segments); array_free(it.valnos); free(it); }
+    for lis.reg_unit_ranges if it lis_free_unit_range(it);
     lis.reg_unit_ranges.count = 0;
     lis.reg_mask_slots.count = 0;
     lis.reg_mask_bits.count = 0;
@@ -683,7 +687,7 @@ lis_compute_live_in_reg_units :: () {
             for unit: x86_reg_regunits(li.reg) {
                 lr := lis.reg_unit_ranges[unit];
                 if !lr {
-                    lr = New(Live_Range);
+                    lr = lis_new_unit_range();
                     lis.reg_unit_ranges[unit] = lr;
                     array_add(*new_ranges, cast(u32) unit);
                 }
@@ -698,16 +702,27 @@ lis_compute_live_in_reg_units :: () {
 lis_get_reg_unit :: (unit: u32) -> *Live_Range {
     lr := lis.reg_unit_ranges[unit];
     if !lr {
-        lr = New(Live_Range);
+        lr = lis_new_unit_range();
         lis.reg_unit_ranges[unit] = lr;
         lis_compute_reg_unit_range(lr, unit);
     }
     return lr;
 }
+// register unit ranges are recycled like intervals (lis_interval_pool): emptied, capacity kept
+lis_unit_range_pool: [..] *Live_Range;
+lis_new_unit_range :: () -> *Live_Range {
+    if !lis_unit_range_pool.count return New(Live_Range);
+    return pop(*lis_unit_range_pool);
+}
+lis_free_unit_range :: (lr: *Live_Range) {
+    lr.segments.count = 0; lr.valnos.count = 0;
+    if !lis_unit_range_pool.allocator.proc lis_unit_range_pool.allocator = context.default_allocator;
+    array_add(*lis_unit_range_pool, lr);
+}
 lis_get_cached_reg_unit :: (unit: u32) -> *Live_Range { return lis.reg_unit_ranges[unit]; }
 lis_remove_reg_unit :: (unit: u32) {
     lr := lis.reg_unit_ranges[unit];
-    if lr { array_free(lr.segments); array_free(lr.valnos); free(lr); }
+    if lr lis_free_unit_range(lr);
     lis.reg_unit_ranges[unit] = null;
 }
 // removeAllRegUnitsForPhysReg
