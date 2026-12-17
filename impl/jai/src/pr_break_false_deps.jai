@@ -11,22 +11,31 @@ RDA_DEFAULT :: -(1 << 21);   // ReachingDefDefaultVal
 RDA_LIVE_IN :: -1;           // FunctionLiveInMarker
 
 Rda_Def :: struct { unit: u16; def: s32; }
-Rda_Block :: struct {
-    started: bool;
-    incoming: [..] Rda_Def;   // the reaching defs from predecessors (or the function live-ins), one per unit, by unit
-    local: [..] Rda_Def;      // the block's own defs (>= 0); sorted by (unit, def) when the block is left
-}
 
-// MBBReachingDefs as two flat lists per block: LLVM's per-unit vectors hold the (negative) incoming def first and
-// then the block's own defs in order, so (incoming, local) carries the same information without 221 vectors per
-// block.
+// MBBReachingDefs / MBBOutRegsInfos as flat, unit-indexed rows (one row of X86_NUM_REG_UNITS s32 per block number):
+// LLVM's per-unit vectors hold the (negative) incoming def first and then the block's own defs in order, so a dense
+// incoming row (RDA_DEFAULT = no incoming def) plus the block's own defs (a slice of one shared list, sorted by
+// (unit, def) on the first query of the block) carry the same information. The buffers live on the heap and are
+// reused by every function; the result survives from x86-execution-domain-fix to break-false-deps (LLVM's pass
+// manager reuses the ReachingDefInfo there too: ExecutionDomainFix preserves all analyses).
 Rda :: struct {
-    blocks: [] Rda_Block;       // by block number
-    out_regs: [..] [..] s32;    // MBBOutRegsInfos (empty = not processed)
-    live_regs: [..] s32;
+    num_blocks: s64;
+    started: [..] bool;           // by block number
+    incoming: [..] s32;           // num_blocks rows
+    out_valid: [..] bool;         // MBBOutRegsInfos[n] non-empty
+    out_regs: [..] s32;           // num_blocks rows
+    local_start: [..] s32;        // the block's own defs (>= 0): locals[local_start[n] ..][0 .. local_count[n]]
+    local_count: [..] s32;
+    local_sorted: [..] bool;
+    locals: [..] Rda_Def;
+    live_regs: [X86_NUM_REG_UNITS] s32;
     cur_instr: s32;
-    inst_ids: [] s32;           // InstIds by Mi (-1 = none)
+    inst_ids: [..] s32;           // InstIds by Mi (-1 = none)
+    // the function the result belongs to (NONE = no valid result); cleared by break-false-deps after its run
+    valid_func: Value_Id = NONE;
 }
+pr_rda: Rda;   // heap buffers, shared by all functions
+
 Lt_Info :: struct { primary_completed: bool; incoming_processed: u32; primary_incoming: u32; incoming_completed: u32; }
 Lt_Step :: struct { b: Mbb; primary: bool; done: bool; }
 
@@ -69,111 +78,126 @@ lt_traverse :: () -> [..] Lt_Step {
 
 rda_compute :: (r: *Rda) {
     nb := mfn.numbering.count;
-    r.out_regs.allocator = temp; r.live_regs.allocator = temp;
-    r.blocks = NewArray(nb, Rda_Block,, allocator = temp);
-    for * r.blocks { it.incoming.allocator = temp; it.local.allocator = temp; }
-    array_resize(*r.out_regs, nb);
-    for * r.out_regs it.allocator = temp;
-    r.inst_ids = NewArray(mfn.instrs.count, s32,, allocator = temp);
-    for * r.inst_ids it.* = -1;
+    NU :: X86_NUM_REG_UNITS;
+    r.num_blocks = nb;
+    array_resize(*r.started, nb, initialize = false);
+    array_resize(*r.out_valid, nb, initialize = false);
+    array_resize(*r.local_start, nb, initialize = false);
+    array_resize(*r.local_count, nb, initialize = false);
+    array_resize(*r.local_sorted, nb, initialize = false);
+    if nb {
+        memset(r.started.data, 0, nb * size_of(bool));
+        memset(r.out_valid.data, 0, nb * size_of(bool));
+        memset(r.local_count.data, 0, nb * size_of(s32));
+    }
+    array_resize(*r.incoming, nb * NU, initialize = false);
+    array_resize(*r.out_regs, nb * NU, initialize = false);
+    r.locals.count = 0;
+    array_resize(*r.inst_ids, mfn.instrs.count, initialize = false);
+    if r.inst_ids.count memset(r.inst_ids.data, 0xFF, r.inst_ids.count * size_of(s32));
     for step: lt_traverse() {
         if !step.primary { rda_reprocess_block(r, step.b); continue; }
         rda_enter_block(r, step.b);
+        n := mbb(step.b).number;
+        r.local_start[n] = cast(s32) r.locals.count;
         i := mbb(step.b).first;
         while i != MI_NONE {
             if !mi_is_debug_instr(i) rda_process_defs(r, i);
             i = mfn.instrs[i].next;
         }
+        r.local_count[n] = cast(s32) (r.locals.count - r.local_start[n]);
+        r.local_sorted[n] = r.local_count[n] <= 1;
         rda_leave_block(r, step.b);
     }
+    r.valid_func = mfn.ir_func;
 }
 
 rda_enter_block :: (r: *Rda, b: Mbb) {
-    blk := *r.blocks[mbb(b).number];
-    blk.started = true;
+    NU :: X86_NUM_REG_UNITS;
+    n := mbb(b).number;
+    r.started[n] = true;
     r.cur_instr = 0;
-    array_resize(*r.live_regs, X86_NUM_REG_UNITS, initialize = false);
+    live := r.live_regs.data;
     if b == mfn.first_block {
-        for * r.live_regs it.* = RDA_DEFAULT;
-        for li: mbb(b).live_ins for u: x86_reg_regunits(li.reg) {
-            if r.live_regs[u] != RDA_LIVE_IN r.live_regs[u] = RDA_LIVE_IN;
+        for u: 0..NU-1 live[u] = RDA_DEFAULT;
+        for li: mbb(b).live_ins for u: x86_reg_regunits(li.reg) live[u] = RDA_LIVE_IN;
+    } else {
+        initialized := false;
+        for p: mbb(b).preds {
+            pn := mbb(p).number;
+            if !r.out_valid[pn] continue;
+            inc := r.out_regs.data + pn * NU;
+            if !initialized { memcpy(live, inc, NU * size_of(s32)); initialized = true; continue; }
+            for u: 0..NU-1 { a := live[u]; c := inc[u]; live[u] = ifx c > a then c else a; }
         }
-        for u: 0..X86_NUM_REG_UNITS-1 if r.live_regs[u] == RDA_LIVE_IN array_add(*blk.incoming, .{cast(u16) u, RDA_LIVE_IN});
-        return;
+        if !initialized for u: 0..NU-1 live[u] = RDA_DEFAULT;
     }
-    initialized := false;
-    for p: mbb(b).preds {
-        inc := r.out_regs[mbb(p).number];
-        if inc.count == 0 continue;
-        if !initialized { for u: 0..X86_NUM_REG_UNITS-1 r.live_regs[u] = inc[u]; initialized = true; continue; }
-        for u: 0..X86_NUM_REG_UNITS-1 r.live_regs[u] = max(r.live_regs[u], inc[u]);
-    }
-    if !initialized for * r.live_regs it.* = RDA_DEFAULT;
-    for u: 0..X86_NUM_REG_UNITS-1 if r.live_regs[u] != RDA_DEFAULT array_add(*blk.incoming, .{cast(u16) u, r.live_regs[u]});
+    // the incoming defs (RDA_DEFAULT = none)
+    memcpy(r.incoming.data + n * NU, live, NU * size_of(s32));
 }
 
 rda_leave_block :: (r: *Rda, b: Mbb) {
+    NU :: X86_NUM_REG_UNITS;
     n := mbb(b).number;
-    o := *r.out_regs[n];
-    array_resize(o, X86_NUM_REG_UNITS, initialize = false);
-    for u: 0..X86_NUM_REG_UNITS-1 {
-        v := r.live_regs[u];
-        o.*[u] = ifx v != RDA_DEFAULT then v - r.cur_instr else v;
-    }
-    // stable counting sort of the local defs by unit (they were appended in increasing def order)
-    loc := *r.blocks[n].local;
-    if loc.count > 1 {
+    r.out_valid[n] = true;
+    o := r.out_regs.data + n * NU;
+    live := r.live_regs.data;
+    cur := r.cur_instr;
+    for u: 0..NU-1 { v := live[u]; o[u] = ifx v != RDA_DEFAULT then v - cur else v; }
+}
+
+// a block's own defs, sorted by (unit, def) on first use: a stable counting sort by unit (they were appended in
+// increasing def order)
+rda_block_locals :: (r: *Rda, n: s64) -> [] Rda_Def {
+    loc: [] Rda_Def;
+    loc.data = r.locals.data + r.local_start[n];
+    loc.count = r.local_count[n];
+    if !r.local_sorted[n] {
+        r.local_sorted[n] = true;
         counts: [X86_NUM_REG_UNITS + 1] s32;
-        for loc.* counts[it.unit + 1] += 1;
+        for loc counts[it.unit + 1] += 1;
         for u: 1..X86_NUM_REG_UNITS counts[u] += counts[u - 1];
         sorted := NewArray(loc.count, Rda_Def,, allocator = temp);
-        for loc.* { sorted[counts[it.unit]] = it; counts[it.unit] += 1; }
-        for sorted loc.*[it_index] = it;
+        for loc { sorted[counts[it.unit]] = it; counts[it.unit] += 1; }
+        memcpy(loc.data, sorted.data, loc.count * size_of(Rda_Def));
     }
+    return loc;
 }
 
 rda_process_defs :: (r: *Rda, i: Mi) {
-    blk := *r.blocks[mbb(mfn.instrs[i].parent).number];
+    cur := r.cur_instr;
+    live := r.live_regs.data;
     for k: 0..mi_num_operands(i)-1 {
         o := mi_op(i, k);
         if o.kind != .REGISTER || o.reg == 0 || !(o.flags & MO_DEF) continue;
         for u: x86_reg_regunits(o.reg) {
-            if r.live_regs[u] != r.cur_instr { r.live_regs[u] = r.cur_instr; array_add(*blk.local, .{u, r.cur_instr}); }
+            if live[u] != cur { live[u] = cur; array_add(*r.locals, .{u, cur}); }
         }
     }
-    r.inst_ids[i] = r.cur_instr;
-    r.cur_instr += 1;
-}
-
-// the index of unit u's entry in a block's incoming list, or -(insertion point) - 1
-rda_incoming_find :: (inc: [] Rda_Def, u: u16) -> s64 {
-    lo := 0; hi := inc.count;
-    while lo < hi { mid := (lo + hi) / 2; if inc[mid].unit < u lo = mid + 1; else hi = mid; }
-    if lo < inc.count && inc[lo].unit == u return lo;
-    return -lo - 1;
+    r.inst_ids[i] = cur;
+    r.cur_instr = cur + 1;
 }
 
 rda_reprocess_block :: (r: *Rda, b: Mbb) {
+    NU :: X86_NUM_REG_UNITS;
     n := mbb(b).number;
-    blk := *r.blocks[n];
+    assert(r.started[n], "reprocessing a block before its primary pass");
     num_insts: s32 = 0;
     i := mbb(b).first;
     while i != MI_NONE { if !mi_is_debug_instr(i) num_insts += 1; i = mfn.instrs[i].next; }
+    incoming := r.incoming.data + n * NU;
+    out := r.out_regs.data + n * NU;
     for p: mbb(b).preds {
-        inc := r.out_regs[mbb(p).number];
-        if inc.count == 0 continue;
-        for u: 0..X86_NUM_REG_UNITS-1 {
+        pn := mbb(p).number;
+        if !r.out_valid[pn] continue;
+        inc := r.out_regs.data + pn * NU;
+        for u: 0..NU-1 {
             d := inc[u];
             if d == RDA_DEFAULT continue;
-            k := rda_incoming_find(blk.incoming, cast(u16) u);
-            if k >= 0 {
-                // Defs.front() < 0: the incoming def
-                if blk.incoming[k].def >= d continue;
-                blk.incoming[k].def = d;
-            } else {
-                array_insert_at(*blk.incoming, .{cast(u16) u, d}, -k - 1);
-            }
-            if r.out_regs[n][u] < d - num_insts r.out_regs[n][u] = d - num_insts;
+            // Defs.front() < 0: the incoming def (replaceFront), else prepend
+            if incoming[u] != RDA_DEFAULT && incoming[u] >= d continue;
+            incoming[u] = d;
+            if out[u] < d - num_insts out[u] = d - num_insts;
         }
     }
 }
@@ -183,14 +207,13 @@ rda_reprocess_block :: (r: *Rda, b: Mbb) {
 rda_get_reaching_def :: (r: *Rda, i: Mi, reg: Mreg) -> s32 {
     inst_id := ifx i < r.inst_ids.count then r.inst_ids[i] else -1;
     assert(inst_id >= 0, "Unexpected machine instuction.");
-    blk := *r.blocks[mbb(mfn.instrs[i].parent).number];
+    n := mbb(mfn.instrs[i].parent).number;
     latest: s32 = RDA_DEFAULT;
-    if !blk.started return latest;
-    loc := blk.local;
+    if !r.started[n] return latest;
+    incoming := r.incoming.data + n * X86_NUM_REG_UNITS;
+    loc := rda_block_locals(r, n);
     for u: x86_reg_regunits(reg) {
-        best: s32 = RDA_DEFAULT;
-        k := rda_incoming_find(blk.incoming, u);
-        if k >= 0 best = blk.incoming[k].def;
+        best: s32 = incoming[u];
         // the last local entry (u, def) with def < inst_id: lower bound of (u, inst_id), minus one
         lo := 0; hi := loc.count;
         while lo < hi {
@@ -314,7 +337,7 @@ x86_break_partial_reg_dependency :: (i: Mi, op_num: s64) {
 // ---------------------------------------------------------------- the pass
 
 Bfd :: struct {
-    rda: Rda;
+    rda: *Rda;   // pr_rda
     undef_reads: [..] struct { i: Mi; op: s64; };
     alloc_order: [..] [] u16;   // RegisterClassInfo (Rev = true)
     min_size: bool;
@@ -361,7 +384,7 @@ bfd_pick_best_register_for_undef :: (bfd: *Bfd, i: Mi, op: s64, pref: u32) -> bo
     max_clearance: s32 = 0;
     max_reg := original;
     for r: bfd_alloc_order(bfd, cast(u32) rc) {
-        c := rda_get_clearance(*bfd.rda, i, r);
+        c := rda_get_clearance(bfd.rda, i, r);
         if c <= max_clearance continue;
         max_clearance = c;
         max_reg = r;
@@ -372,7 +395,7 @@ bfd_pick_best_register_for_undef :: (bfd: *Bfd, i: Mi, op: s64, pref: u32) -> bo
 }
 
 bfd_should_break_dependence :: (bfd: *Bfd, i: Mi, op: s64, pref: u32) -> bool {
-    return cast(s32) pref > rda_get_clearance(*bfd.rda, i, mi_op(i, op).reg);
+    return cast(s32) pref > rda_get_clearance(bfd.rda, i, mi_op(i, op).reg);
 }
 
 bfd_process_defs :: (bfd: *Bfd, i: Mi) {
@@ -452,7 +475,10 @@ pr_break_false_deps_run :: () {
     bfd.undef_reads.allocator = temp;
     bfd.alloc_order.allocator = temp;
     bfd.min_size = fn_has_fn_attr(mfn.ir_func, .MinSize);
-    rda_compute(*bfd.rda);
+    // ReachingDefInfo: reuse the one computed for x86-execution-domain-fix (it preserves all analyses)
+    bfd.rda = *pr_rda;
+    if pr_rda.valid_func != mfn.ir_func || mfn.ir_func == NONE rda_compute(bfd.rda);
+    defer pr_rda.valid_func = NONE;
     reachable := NewArray(mfn.blocks.count, bool,, allocator = temp);
     po: [..] Mbb; po.allocator = temp;
     mcfg_post_order(mfn.first_block, *po);   // depth_first_ext marks the same set
