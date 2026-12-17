@@ -7,7 +7,7 @@
 Iv_Stride_Use :: struct { user: Value_Id; operand: Value_Id; post_inc_loops: [..] Loop_Id; }
 Iv_Users :: struct {
     l: Loop_Id;
-    processed: Table(Value_Id, bool);
+    processed: *Vstamp_Set;   // Processed (SmallPtrSet): a pooled stamp set from iv_users_compute to iv_users_release
     eph: Table(Value_Id, bool);
     uses: [..] Iv_Stride_Use;
 }
@@ -87,8 +87,7 @@ iv_use_should_use_post_inc_value :: (user: Value_Id, operand: Value_Id, l: Loop_
 
 // AddUsersIfInteresting
 iv_add_users_if_interesting :: (iu: *Iv_Users, i: Value_Id) -> bool {
-    if table_contains(*iu.processed, i) return true;
-    table_set(*iu.processed, i, true);
+    if !vset_insert(iu.processed, i) return true;
     if !sc_is_scevable(vtype(i)) return false;
     if inst_op(i) != .PHI && !is_safe_to_speculatively_execute_full(i) return false;
     width := sc_type_bits(vtype(i));
@@ -96,18 +95,18 @@ iv_add_users_if_interesting :: (iu: *Iv_Users, i: Value_Id) -> bool {
     if table_contains(*iu.eph, i) return false;
     ise := sc_get_scev(i);
     if !iv_is_interesting(ise, i, iu.l) return false;
-    unique_users: Table(Value_Id, bool); unique_users.allocator = temp;
+    unique_users := vset_acquire();   // SmallPtrSet<Instruction *, 4> UniqueUsers
+    defer vset_release(unique_users);
     u := ir.v_first_use[i];
     while u != NONE {
         user := ir.u_user[u];
         u = ir.u_next[u];
-        if table_contains(*unique_users, user) continue;
-        table_set(*unique_users, user, true);
-        if inst_op(user) == .PHI && table_contains(*iu.processed, user) continue;
+        if !vset_insert(unique_users, user) continue;
+        if inst_op(user) == .PHI && vset_has(iu.processed, user) continue;
         add_user := false;
         if li_loop_for(se.li, inst_block(user)) != iu.l {
-            if inst_op(user) == .PHI || table_contains(*iu.processed, user) || !iv_add_users_if_interesting(iu, user) add_user = true;
-        } else if table_contains(*iu.processed, user) || !iv_add_users_if_interesting(iu, user) add_user = true;
+            if inst_op(user) == .PHI || vset_has(iu.processed, user) || !iv_add_users_if_interesting(iu, user) add_user = true;
+        } else if vset_has(iu.processed, user) || !iv_add_users_if_interesting(iu, user) add_user = true;
         if add_user {
             nu: Iv_Stride_Use;
             nu.user = user; nu.operand = i;
@@ -129,11 +128,13 @@ iv_add_users_if_interesting :: (iu: *Iv_Users, i: Value_Id) -> bool {
     return true;
 }
 
+iv_users_release :: (iu: *Iv_Users) { if iu.processed { vset_release(iu.processed); iu.processed = null; } }
 // IVUsers::IVUsers (IVUsersAnalysis::run)
 iv_users_compute :: (iu: *Iv_Users, l: Loop_Id, lar: *Loop_Std_Results) {
     se = lar.se;
     iu.l = l;
-    iu.processed.allocator = temp; iu.eph.allocator = temp; iu.uses.allocator = temp;
+    iu.eph.allocator = temp; iu.uses.allocator = temp;
+    iu.processed = vset_acquire();   // released by iv_users_release (LSR asks isIVUserOrOperand later)
     collect_ephemeral_values(lar.li, l, lar.ac, *iu.eph);
     i := block_first(li_header(lar.li, l));
     while i != NONE && inst_op(i) == .PHI {
@@ -148,6 +149,7 @@ iv_users_compute :: (iu: *Iv_Users, l: Loop_Id, lar: *Loop_Std_Results) {
 iv_users_require_run :: (l: Loop_Id, lar: *Loop_Std_Results) -> Preserved {
     iu: Iv_Users;
     iv_users_compute(*iu, l, lar);
+    defer iv_users_release(*iu);
     return PRESERVE_ALL;
 }
 
@@ -155,6 +157,7 @@ iv_users_require_run :: (l: Loop_Id, lar: *Loop_Std_Results) -> Preserved {
 iv_users_printer_run :: (l: Loop_Id, lar: *Loop_Std_Results) -> Preserved {
     iu: Iv_Users;
     iv_users_compute(*iu, l, lar);
+    defer iv_users_release(*iu);
     sb: String_Builder; sb.allocator = temp;
     append(*sb, "IV Users for loop ");
     append(*sb, value_as_operand(li_header(lar.li, l)));

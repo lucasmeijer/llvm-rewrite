@@ -207,6 +207,7 @@ cgp_bfi :: () -> *Bfi { if !psi_get().has_summary return null; return get_bfi(cg
 // CodeGenPrepare::_run
 cgp_run :: (f: Value_Id) -> bool {
     ever_made_change := false;
+    cgp_bitreverse_possible_cached = cgp_bitreverse_possible();
     cgp.opt_size = fn_has_opt_size(f);
     // ProfileGuidedSectionPrefix (no basic-block-sections profile reader); -profile-unknown-in-special-section is off
     p := psi_get();
@@ -1645,7 +1646,7 @@ cgp_optimize_block :: (bb: Value_Id, modified: *Cgp_Modify_Dt) -> bool {
         if modified.* != .MODIFY_INST_DT break;
     }
     // makeBitReverse: only when BITREVERSE is legal or custom for some integer type (GFNI / XOP)
-    if cgp_bitreverse_possible() {
+    if cgp_bitreverse_possible_cached {
         made_br := true;
         while made_br {
             made_br = false;
@@ -1660,6 +1661,8 @@ cgp_optimize_block :: (bb: Value_Id, modified: *Cgp_Modify_Dt) -> bool {
     made_change |= cgp_dup_ret_to_enable_tail_call_opts(bb, modified);
     return made_change;
 }
+// (the subtarget's answer: computed once per function by cgp_run, not once per block)
+cgp_bitreverse_possible_cached: bool;
 cgp_bitreverse_possible :: () -> bool {
     for m: u32.[MVT_i8, MVT_i16, MVT_i32, MVT_i64, MVT_i128] if cgp_is_operation_legal_or_custom(ISD_BITREVERSE, evt_simple(m)) return true;
     return false;

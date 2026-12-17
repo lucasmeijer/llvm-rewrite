@@ -391,6 +391,7 @@ reduce_loop_strength :: (l: Loop_Id, lar: *Loop_Std_Results, preserve_lcssa: boo
     // before DbgGatherSalvagableDVI's getSCEV calls
     iu: Iv_Users;
     iv_users_compute(*iu, l, lar);
+    defer iv_users_release(*iu);
     salvageable: [..] Lsr_Dvi_Rec; salvageable.allocator = temp;
     lsr_gather_salvageable_dvi(l, li, *salvageable);   // lsr_salvage.jai
     changed := false;

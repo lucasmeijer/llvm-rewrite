@@ -136,7 +136,7 @@ lsr_chain_instruction :: (user_inst: Value_Id, iv_oper: Value_Id, chain_users: *
         in_chain := false;
         for c.incs if it.user_inst == other { in_chain = true; break; }
         if in_chain continue;
-        if sc_is_scevable(vtype(other)) && sc_kind(sc_get_scev(other)) != .UNKNOWN && table_contains(*lsr.iu.processed, other) continue;
+        if sc_is_scevable(vtype(other)) && sc_kind(sc_get_scev(other)) != .UNKNOWN && vset_has(lsr.iu.processed, other) continue;
         lsr_set_insert_v(*cu.near_users, other);
     }
     for cu.far_users if it == user_inst { array_ordered_remove_by_index(*cu.far_users, it_index); break; }
@@ -158,7 +158,7 @@ lsr_collect_chains :: () {
         bb := latch_path[k];
         k -= 1;
         for i: block_insts(bb) {
-            if inst_op(i) == .PHI || !table_contains(*lsr.iu.processed, i) continue;
+            if inst_op(i) == .PHI || !vset_has(lsr.iu.processed, i) continue;
             if table_contains(*lsr.iu.eph, i) continue;
             if sc_is_scevable(vtype(i)) && sc_kind(sc_get_scev(i)) != .UNKNOWN continue;
             for * cu: chain_users {

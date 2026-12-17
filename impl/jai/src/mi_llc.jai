@@ -282,6 +282,7 @@ mi_run_machine_pass :: (p: Mi_Pass) {
         mfn.properties = MFP_NO_VREGS | MFP_NO_PHIS | MFP_TRACKS_LIVENESS;
         return;
     }
+    mca_before_pass(p);   // where LLVM's pipeline recomputes the machine CFG analyses (mc_loops.jai)
     if pr_run_pass(p) return;   // the post-RA passes of -O1+ (pr_driver.jai)
     if p == {
         // TODO(jai_cg_isel / jai_cg_sdag / jai_cg_lower): SelectionDAGISel::runOnMachineFunction

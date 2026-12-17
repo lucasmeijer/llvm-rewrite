@@ -194,7 +194,21 @@ ms_licm_has_loop_phi_use :: (st: *Ms_Licm, mi_: Mi, l: Loop_Id) -> bool {
 }
 
 // X86InstrInfo::isHighLatencyDef
+// (memoized per opcode: the answer is a property of the opcode's name)
+x86_high_latency_memo: [..] u8;   // 0 = unknown, 1 = no, 2 = yes
 x86_is_high_latency_def :: (o: u32) -> bool {
+    if o < x86_high_latency_memo.count { m := x86_high_latency_memo[o]; if m return m == 2; }
+    r := x86_is_high_latency_def_uncached(o);
+    if o >= x86_high_latency_memo.count {
+        if !x86_high_latency_memo.allocator.proc x86_high_latency_memo.allocator = context.default_allocator;
+        old := x86_high_latency_memo.count;
+        array_resize(*x86_high_latency_memo, max(cast(s64) o + 1, cast(s64) X86.INSTRUCTION_LIST_END));
+        for old..x86_high_latency_memo.count-1 x86_high_latency_memo[it] = 0;
+    }
+    x86_high_latency_memo[o] = ifx r then cast(u8) 2 else 1;
+    return r;
+}
+x86_is_high_latency_def_uncached :: (o: u32) -> bool {
     n := x86_opcode_name(o);
     for p: string.["DIVPD", "DIVPS", "DIVSD", "DIVSS", "SQRTPD", "SQRTPS", "SQRTSD", "SQRTSS", "VDIVPD", "VDIVPS",
                    "VDIVSD", "VDIVSS", "VSQRTPD", "VSQRTPS", "VSQRTSD", "VSQRTSS", "VRCP14", "VRCP28", "VRSQRT14",

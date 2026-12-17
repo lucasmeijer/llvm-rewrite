@@ -8,8 +8,7 @@
 // computes mdt and mloops. Passes that change the CFG and keep MBFI up to date use mbfi_set_block_freq (as
 // MBFIWrapper / MachineBlockFrequencyInfo::setBlockFreq do).
 
-mbfi: *Bfi;
-mbfi_dense: [..] u64;   // mbfi's frequencies by block id (U64_MAX = not in the table): the hot lookups skip the hash
+mbfi: *Bfi;   // dense: frequencies by Mbb id in mbfi.freq_dense (blocks created later: the table)
 
 // BranchProbability(1, n)
 mbpi_uniform :: (n: s64) -> u32 { return bp_make(1, cast(u64) n); }
@@ -54,32 +53,28 @@ mbb_irr_loop_header_weight :: (b: Mbb) -> (bool, u64) {
 mbfi_compute :: () {
     mdt_compute();
     mloop_compute();
+    if mca_is_current(.MBFI) return;
     mbfi_compute_with_loops();
 }
 // MBFI only (mdt / mloops are current)
 mbfi_compute_with_loops :: () {
     if mbfi bfi_free(mbfi);
     mbfi = null;
-    mbfi_dense.count = 0;
     if mfn.first_block == MI_NONE return;
     mbfi = bfi_calculate(mfn.ir_func, null, mloops, machine = true);
-    array_resize(*mbfi_dense, mfn.blocks.count, initialize = false);
-    for * mbfi_dense it.* = 0xFFFF_FFFF_FFFF_FFFF;
-    for f, b: mbfi.freq if b < mbfi_dense.count mbfi_dense[b] = f;
+    mca_mark_computed(.MBFI);
 }
 
 mbfi_get_block_freq :: (b: Mbb) -> u64 {
-    if b < mbfi_dense.count { f := mbfi_dense[b]; if f != 0xFFFF_FFFF_FFFF_FFFF return f; }
-    return bfi_get_block_freq(mbfi, b);
+    if b < mbfi.freq_dense.count { f := mbfi.freq_dense[b]; if f != BFI_NO_FREQ return f; }
+    found, f := table_find(*mbfi.freq, b);
+    return ifx found then f else 0;
 }
 mbfi_entry_freq :: () -> u64 { return mbfi.entry_freq; }
 mbfi_relative_to_entry :: (b: Mbb) -> float64 {
     return cast(float64) mbfi_get_block_freq(b) / cast(float64) mbfi_entry_freq();
 }
-mbfi_set_block_freq :: (b: Mbb, f: u64) {
-    bfi_set_block_freq(mbfi, b, f);
-    if b < mbfi_dense.count mbfi_dense[b] = f;
-}
+mbfi_set_block_freq :: (b: Mbb, f: u64) { bfi_set_block_freq(mbfi, b, f); mca_invalidate(.MBFI); }
 
 // -jai-print-mbfi: the MBFI printer's text (printBlockFreq relative to the entry), for checking against
 // `llc -passes='print<machine-block-freq>'` on the same MIR
@@ -88,8 +83,7 @@ mbfi_print :: (sb: *String_Builder) {
     print_to_builder(sb, "block-frequency-info: %\n", mfn.name);
     b := mfn.first_block;
     while b != MI_NONE {
-        found, s := table_find(*mbfi.scaled, b);
-        if !found s = sn_zero();
+        s := ifx b < mbfi.scaled_dense.count then mbfi.scaled_dense[b] else sn_zero();
         print_to_builder(sb, " - BB%[]: float = %, int = %\n", mbb(b).number, sn_to_string(s.digits, s.scale, 5), mbfi_get_block_freq(b));
         b = mbb(b).next;
     }
