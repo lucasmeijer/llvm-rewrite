@@ -758,8 +758,9 @@ mc_combine_instructions :: (b: Mbb) -> bool {
     incremental := false;
     nx := mfn.blocks[b].first;
     last_update := MI_NONE;
+    // RegUnits (a SparseSet over all register units): allocated on the first candidate sequence only, so blocks
+    // without combiner patterns don't clear a 221-entry table
     units: [..] Mtm_Unit; units.allocator = temp;
-    array_resize(*units, X86_NUM_REG_UNITS);
     while nx != MI_NONE {
         i := nx;
         nx = mfn.instrs[nx].next;
@@ -771,6 +772,7 @@ mc_combine_instructions :: (b: Mbb) -> bool {
             idx_for_vreg: [..] Mc_Vreg_Idx; idx_for_vreg.allocator = temp;
             tii_gen_alternative_code_sequence(i, p, *ins, *del, *idx_for_vreg);
             if !ins.count continue;
+            if !units.count array_resize(*units, X86_NUM_REG_UNITS);
             if incremental && last_update != nx {
                 x := last_update;
                 while x != nx { mtm_update_depth(mfn.instrs[x].parent, x, *units); x = mfn.instrs[x].next; }

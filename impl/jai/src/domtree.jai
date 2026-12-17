@@ -495,29 +495,59 @@ Snca :: struct {
     bui: *Batch_Update_Info;
     num_to_node: [..] Value_Id;
     infos: [..] Info_Rec;
-    info_of: Table(Value_Id, s32);
+    info_of: Table(Value_Id, s32);   // blocks without a slot of their own in info_slot
+    info_slot: [..] Snca_Slot;       // NodeInfos by block number + 1 (0 = the virtual root): the slot names its block
+    info_block: [..] Value_Id;       // the block of each infos row (snca_clear resets only those slots)
     reverse_children: [..] struct { parent: u32; next: u32; };
 }
+Snca_Slot :: struct { b: Value_Id = NONE; i: s32 = -1; }
 
 snca_make :: (dt: *Dom_Tree, bui: *Batch_Update_Info) -> Snca {
     s: Snca;
     s.dt = dt; s.bui = bui;
     s.num_to_node.allocator = temp; s.infos.allocator = temp; s.info_of.allocator = temp;
-    s.reverse_children.allocator = temp;
+    s.reverse_children.allocator = temp; s.info_slot.allocator = temp; s.info_block.allocator = temp;
     return s;
 }
 snca_clear :: (s: *Snca) {
     s.num_to_node.count = 0;
+    for s.info_block {
+        k := snca_slot_index(it);
+        if k >= 0 && k < s.info_slot.count && s.info_slot[k].b == it s.info_slot[k] = .{};
+    }
+    s.info_block.count = 0;
     s.infos.count = 0;
-    table_reset(*s.info_of);
+    if s.info_of.count table_reset(*s.info_of);
     s.reverse_children.count = 0;
 }
+// getNodeIndex(BB): block number + 1, 0 for the virtual root; -1 = no number (the Table holds it)
+snca_slot_index :: inline (b: Value_Id) -> s64 {
+    if b == NONE return 0;
+    if ir.v_kind[b] != .BLOCK return -1;
+    num := block(b).number;
+    if num == BLOCK_NUMBER_NONE || num == BLOCK_NUMBER_PENDING return -1;
+    return cast(s64) num + 1;
+}
 snca_info :: (s: *Snca, b: Value_Id) -> s32 {
-    found, i := table_find(*s.info_of, b);
-    if found return i;
-    i = cast(s32) s.infos.count;
+    k := snca_slot_index(b);
+    if k >= 0 && k < s.info_slot.count { sl := s.info_slot[k]; if sl.i >= 0 && sl.b == b return sl.i; }
+    if s.info_of.count { found, fi := table_find(*s.info_of, b); if found return fi; }
+    i := cast(s32) s.infos.count;
     r: Info_Rec;
     array_add(*s.infos, r);
+    array_add(*s.info_block, b);
+    if k >= 0 {
+        if k >= s.info_slot.count {
+            old := s.info_slot.count;
+            nb: s64 = ifx s.dt.fn != NONE then glob(s.dt.fn).next_block_num + 1 else 0;
+            n := max(k + 1, nb, 2 * old);
+            array_reserve(*s.info_slot, n);
+            s.info_slot.count = n;
+            for j: old..n-1 s.info_slot[j] = .{};
+        }
+        sl := *s.info_slot[k];
+        if sl.i < 0 { sl.b = b; sl.i = i; return i; }
+    }
     table_set(*s.info_of, b, i);
     return i;
 }

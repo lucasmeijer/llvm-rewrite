@@ -244,12 +244,37 @@ lru_available :: (l: *Live_Reg_Units, r: Mreg) -> bool { for x86_reg_regunits(r)
 // removeRegsNotPreserved: units of every clobbered register (LLVM iterates unit roots; masks are closed under
 // sub-registers, so the result is the same)
 lru_remove_regs_not_preserved :: (l: *Live_Reg_Units, mask_index: s64) {
-    mask := mfn.reg_masks[mask_index];
-    for r: 1..X86.NUM_TARGET_REGS-1 if !((mask[r / 32] >> (r % 32)) & 1) lru_remove_reg(l, cast(u32) r);
+    for lru_clobbered_units(mask_index) l.units[it] = false;
 }
 lru_add_regs_in_mask :: (l: *Live_Reg_Units, mask_index: s64) {
+    for lru_clobbered_units(mask_index) l.units[it] = true;
+}
+// The units of the registers a regmask clobbers, in ascending order. Every call gets its own copy of the mask in
+// mfn.reg_masks, but there are only a few distinct masks: their unit lists are kept (by content) for the whole run.
+Lru_Mask_Units :: struct { mask: [] u32; units: [] u8; }
+lru_mask_units_cache: [..] Lru_Mask_Units;
+lru_clobbered_units :: (mask_index: s64) -> [] u8 {
     mask := mfn.reg_masks[mask_index];
-    for r: 1..X86.NUM_TARGET_REGS-1 if !((mask[r / 32] >> (r % 32)) & 1) lru_add_reg(l, cast(u32) r);
+    for lru_mask_units_cache {
+        if it.mask.count != mask.count continue;
+        same := true;
+        for w: mask if it.mask[it_index] != w { same = false; break; }
+        if same return it.units;
+    }
+    clobbered: [X86_NUM_REG_UNITS] bool;
+    for r: 1..X86.NUM_TARGET_REGS-1 if !((mask[r / 32] >> (r % 32)) & 1) for x86_reg_regunits(cast(u32) r) clobbered[it] = true;
+    #assert X86_NUM_REG_UNITS <= 256;
+    n := 0;
+    for clobbered if it n += 1;
+    e: Lru_Mask_Units;
+    e.mask = NewArray(mask.count, u32, initialized = false,, allocator = context.default_allocator);
+    for mask e.mask[it_index] = it;
+    e.units = NewArray(n, u8, initialized = false,, allocator = context.default_allocator);
+    n = 0;
+    for clobbered if it { e.units[n] = cast(u8) it_index; n += 1; }
+    if !lru_mask_units_cache.allocator.proc lru_mask_units_cache.allocator = context.default_allocator;
+    array_add(*lru_mask_units_cache, e);
+    return e.units;
 }
 lru_step_backward :: (l: *Live_Reg_Units, i: Mi) {
     for k: 0..mi_num_operands(i)-1 {

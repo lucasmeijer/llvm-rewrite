@@ -1077,9 +1077,8 @@ add_overflow_s64 :: (a: s64, b: s64, r: *s64) -> bool {
 
 // FindAllMemoryUses -> true when a non-foldable use is found
 Cgp_Mem_Use :: struct { u: Use_Id; ty: Type_Id; }
-cgp_find_all_memory_uses :: (i: Value_Id, uses: *[..] Cgp_Mem_Use, considered: *Table(Value_Id, bool), seen: *u64) -> bool {
-    if table_contains(considered, i) return false;
-    table_set(considered, i, true);
+cgp_find_all_memory_uses :: (i: Value_Id, uses: *[..] Cgp_Mem_Use, considered: *Vstamp_Set, seen: *u64) -> bool {
+    if !vset_insert(considered, i) return false;
     if !cgp_might_be_foldable_inst(i) return true;
     u := ir.v_first_use[i];
     while u != NONE {
@@ -1147,9 +1146,10 @@ am_is_profitable_to_fold_into_addressing_mode :: (m: *Cgp_Am_Matcher, i: Value_I
     if am_value_already_live_at_inst(m, scaled_reg, before.base_reg, before.scaled_reg) scaled_reg = NONE;
     if base_reg == NONE && scaled_reg == NONE return true;
     uses: [..] Cgp_Mem_Use; uses.allocator = temp;
-    considered: Table(Value_Id, bool); considered.allocator = temp;
+    considered := vset_acquire();   // SmallPtrSet<Instruction *, 16> ConsideredInsts
+    defer vset_release(considered);
     seen: u64 = 0;
-    if cgp_find_all_memory_uses(i, *uses, *considered, *seen) return false;
+    if cgp_find_all_memory_uses(i, *uses, considered, *seen) return false;
     matched: [..] Value_Id; matched.allocator = temp;
     for p: uses {
         address := ir.u_val[p.u];
@@ -1212,7 +1212,8 @@ cgp_create_pointer_cast :: (b: *Irb, v: Value_Id, t: Type_Id, name := "") -> Val
 cgp_optimize_memory_inst :: (mi: Value_Id, addr: Value_Id, access_ty: Type_Id, as: u32) -> bool {
     repl := addr;
     worklist: [..] Value_Id; worklist.allocator = temp;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
+    visited := vset_acquire();   // SmallPtrSet<Value *, 16> Visited
+    defer vset_release(visited);
     array_add(*worklist, addr);
     phi_or_select_seen := false;
     addr_mode_insts: [..] Value_Id; addr_mode_insts.allocator = temp;
@@ -1224,8 +1225,7 @@ cgp_optimize_memory_inst :: (mi: Value_Id, addr: Value_Id, access_ty: Type_Id, a
     last_known_good := tpt_restoration_point();
     while worklist.count {
         v := pop(*worklist);
-        if table_contains(*visited, v) continue;
-        table_set(*visited, v, true);
+        if !vset_insert(visited, v) continue;
         if is_phi(v) {
             for k: 0..cast(s64) nops(v) - 1 array_add(*worklist, phi_value(v, cast(u32) k));
             phi_or_select_seen = true;

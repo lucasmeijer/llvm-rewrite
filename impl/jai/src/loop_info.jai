@@ -22,6 +22,9 @@ Loop_Info :: struct {
     loops: [..] Loop_Row;
     top_level: [..] Loop_Id;    // TopLevelLoops: reverse program order after analyze
     loop_of: Table(Value_Id, Loop_Id);
+    // MachineLoopInfo (mloop_compute): the BBMap of blocks with ids below loop_of_dense.count lives here instead
+    // of in loop_of (Mbb ids are dense)
+    loop_of_dense: [..] Loop_Id;
     member: Table(u64, bool);   // DenseBlockSet of every loop: key (loop << 32) | block
 }
 
@@ -35,7 +38,7 @@ li_new :: (f: Value_Id) -> *Loop_Info {
 li_free :: (li: *Loop_Info) {
     for * li.loops { array_free(it.blocks); array_free(it.subloops); }
     array_free(li.loops); array_free(li.top_level);
-    deinit(*li.loop_of); deinit(*li.member);
+    deinit(*li.loop_of); deinit(*li.member); array_free(li.loop_of_dense);
     free(li);
 }
 
@@ -64,6 +67,7 @@ li_outermost :: (li: *Loop_Info, l: Loop_Id) -> Loop_Id {
 
 // getLoopFor(BB): innermost loop containing BB, or NONE
 li_loop_for :: (li: *Loop_Info, b: Value_Id) -> Loop_Id {
+    if cast(s64) b < li.loop_of_dense.count return li.loop_of_dense[b];
     found, l := table_find(*li.loop_of, b);
     if found return l;
     return NONE;
@@ -92,6 +96,7 @@ li_contains_inst :: inline (li: *Loop_Info, l: Loop_Id, i: Value_Id) -> bool { r
 
 // changeLoopFor(BB, L): L == NONE removes the mapping
 li_change_loop_for :: (li: *Loop_Info, b: Value_Id, l: Loop_Id) {
+    if cast(s64) b < li.loop_of_dense.count { li.loop_of_dense[b] = l; return; }
     if l == NONE table_remove(*li.loop_of, b);
     else table_set(*li.loop_of, b, l);
 }
@@ -482,7 +487,8 @@ li_remove_block_from_loop :: (li: *Loop_Info, l: Loop_Id, b: Value_Id) {
 li_remove_block :: (li: *Loop_Info, b: Value_Id) {
     l := li_loop_for(li, b);
     while l != NONE { li_remove_block_from_loop(li, l, b); l = li.loops[l].parent; }
-    table_remove(*li.loop_of, b);
+    if cast(s64) b < li.loop_of_dense.count li.loop_of_dense[b] = NONE;
+    else table_remove(*li.loop_of, b);
 }
 // moveToHeader
 li_move_to_header :: (li: *Loop_Info, l: Loop_Id, b: Value_Id) {

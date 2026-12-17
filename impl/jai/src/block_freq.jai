@@ -81,15 +81,10 @@ sn_get_quotient :: (dividend: u64, divisor: u64) -> Scaled64 {
 }
 sn_get_fraction :: (n: u64, d: u64) -> Scaled64 { return sn_get_quotient(n, d); }
 // getLgImpl / getLgFloor
-sn_lg_floor :: (digits: u64, scale: s32) -> s32 {
+// (getLgImpl's rounded lg minus its "rounded up" bit is always floor(log2): scale + the top bit's index)
+sn_lg_floor :: inline (digits: u64, scale: s32) -> s32 {
     if digits == 0 return -2147483647 - 1;
-    local_floor := 63 - sn_clz(digits);
-    floor := scale + local_floor;
-    if digits == (cast(u64) 1) << cast(u64) local_floor return floor;
-    round := (digits & ((cast(u64) 1) << cast(u64) (local_floor - 1))) != 0;
-    lg := floor + ifx round then cast(s32) 1 else 0;
-    second: s32 = ifx round then cast(s32) 1 else -1;
-    return lg - ifx second > 0 then cast(s32) 1 else 0;
+    return scale + 63 - sn_clz(digits);
 }
 // compareImpl
 sn_compare_impl :: (l: u64, r: u64, scale_diff: s32) -> s32 {
@@ -147,7 +142,8 @@ sn_sub :: (a: Scaled64, b: Scaled64) -> Scaled64 {
     if sn_compare_raw(ld, ls, 1, r_lg_floor + 64) == 0 return .{0xFFFF_FFFF_FFFF_FFFF, cast(s16) r_lg_floor};
     return .{ld, cast(s16) ls};
 }
-sn_is_largest :: (a: Scaled64) -> bool { return sn_compare(a, sn_largest()) == 0; }
+// *this == getLargest(): UINT64_MAX is odd and the scale is the maximum, so no other representation compares equal
+sn_is_largest :: inline (a: Scaled64) -> bool { return a.digits == 0xFFFF_FFFF_FFFF_FFFF && a.scale == SN_MAX_SCALE; }
 sn_shift_left :: (a: Scaled64, shift_in: s32) -> Scaled64 {
     shift := shift_in;
     r := a;
@@ -319,7 +315,8 @@ Bfi_Impl :: struct {
     li: *Loop_Info;
     f: Value_Id;
     rpot: [..] Value_Id;
-    node_of: Table(Value_Id, u32);
+    node_of: [..] u32;        // Nodes (block -> BlockNode) by Mbb id / IR block number; BFI_NO_NODE = not in the RPOT
+    scratch_dist: Bfi_Dist;   // propagateMassToSuccessors' Distribution, reused
     working: [..] Bfi_Working;
     loops: [..] Bfi_Loop;     // rows (stable ids)
     order: [..] s32;          // the std::list order of Loops
@@ -333,22 +330,44 @@ Bfi :: struct {
     scaled: Table(Value_Id, Scaled64);   // Freqs[].Scaled (for printing)
     entry_freq: u64;
     irr_headers: Table(Value_Id, bool);  // IsIrrLoopHeader (headers of irreducible loops, set while computing mass)
+    // MachineBlockFrequencyInfo (bfi_calculate with machine = true): Freqs by Mbb id in dense arrays instead of
+    // `freq` / `scaled` (BFI_NO_FREQ = not computed: blocks created later live in `freq`)
+    dense: bool;
+    freq_dense: [..] u64;
+    scaled_dense: [..] Scaled64;
 }
+BFI_NO_FREQ :: 0xFFFF_FFFF_FFFF_FFFF;
 
-bfi_free :: (b: *Bfi) { deinit(*b.freq); deinit(*b.scaled); deinit(*b.irr_headers); free(b); }
+bfi_free :: (b: *Bfi) { deinit(*b.freq); deinit(*b.scaled); deinit(*b.irr_headers); array_free(b.freq_dense); array_free(b.scaled_dense); free(b); }
 // BlockFrequencyInfo::isIrrLoopHeader (blocks added later by setBlockFreq have no node: false)
 bfi_is_irr_loop_header :: (b: *Bfi, bb: Value_Id) -> bool { return table_contains(*b.irr_headers, bb); }
 
 // BlockFrequencyInfo::getBlockFreq
-bfi_get_block_freq :: (b: *Bfi, bb: Value_Id) -> u64 { found, f := table_find(*b.freq, bb); return ifx found then f else 0; }
+bfi_get_block_freq :: (b: *Bfi, bb: Value_Id) -> u64 {
+    if b.dense && cast(s64) bb < b.freq_dense.count { f := b.freq_dense[bb]; if f != BFI_NO_FREQ return f; }
+    found, f := table_find(*b.freq, bb);
+    return ifx found then f else 0;
+}
 // setBlockFreq
-bfi_set_block_freq :: (b: *Bfi, bb: Value_Id, f: u64) { table_set(*b.freq, bb, f); }
+bfi_set_block_freq :: (b: *Bfi, bb: Value_Id, f: u64) {
+    if b.dense && cast(s64) bb < b.freq_dense.count { b.freq_dense[bb] = f; return; }
+    table_set(*b.freq, bb, f);
+}
 // BlockFrequency * BranchProbability, BlockFrequency - BlockFrequency (saturating)
 bf_mul_prob :: (f: u64, p: u32) -> u64 { return bp_scale(p, f); }
 bf_sub :: (a: u64, b: u64) -> u64 { return ifx a >= b then a - b else 0; }
 bf_add :: (a: u64, b: u64) -> u64 { s := a + b; return ifx s < a then 0xFFFF_FFFF_FFFF_FFFF else s; }
 
 bfw :: inline (c: *Bfi_Impl, n: u32) -> *Bfi_Working { return *c.working[n]; }
+BFI_NO_NODE :: 0xFFFF_FFFF;
+// Nodes.find(BB): (found, node)
+bfi_node_of :: inline (c: *Bfi_Impl, bb: Value_Id) -> bool, u32 {
+    k := ifx c.machine then cast(s64) bb else cast(s64) block(bb).number;
+    if k < 0 || k >= c.node_of.count return false, 0;
+    n := c.node_of[k];
+    if n == BFI_NO_NODE return false, 0;
+    return true, n;
+}
 bfl :: inline (c: *Bfi_Impl, l: s32) -> *Bfi_Loop { return *c.loops[l]; }
 
 bfi_loop_is_irreducible :: (c: *Bfi_Impl, l: s32) -> bool { return bfl(c, l).num_headers > 1; }
@@ -534,29 +553,30 @@ bfi_distribute_mass :: (c: *Bfi_Impl, source: u32, outer: s32, d: *Bfi_Dist) {
 }
 // propagateMassToSuccessors
 bfi_propagate_mass_to_successors :: (c: *Bfi_Impl, outer: s32, node: u32) -> bool {
-    d: Bfi_Dist; d.weights.allocator = temp;
+    d := *c.scratch_dist;
+    d.weights.count = 0; d.total = 0; d.did_overflow = false;
     pl := bfi_packaged_loop(c, node);
     if pl >= 0 {
-        if !bfi_add_loop_successors_to_dist(c, outer, pl, *d) return false;
+        if !bfi_add_loop_successors_to_dist(c, outer, pl, d) return false;
     } else {
         bb := c.rpot[node];
         if c.machine {
             for s: mbb(bb).succs {
-                _, sn := table_find(*c.node_of, s);
-                if !bfi_add_to_dist(c, *d, outer, node, sn, mbpi_get_edge_prob_idx(bb, it_index)) return false;
+                _, sn := bfi_node_of(c, s);
+                if !bfi_add_to_dist(c, d, outer, node, sn, mbpi_get_edge_prob_idx(bb, it_index)) return false;
             }
-            bfi_distribute_mass(c, node, outer, *d);
+            bfi_distribute_mass(c, node, outer, d);
             return true;
         }
         t := block_terminator(bb);
         n := num_successors(t);
         for k: 0..cast(s64) n - 1 {
             s := get_successor(t, cast(u32) k);
-            _, sn := table_find(*c.node_of, s);
-            if !bfi_add_to_dist(c, *d, outer, node, sn, bpi_edge_probability_idx(c.bpi, bb, cast(u32) k)) return false;
+            _, sn := bfi_node_of(c, s);
+            if !bfi_add_to_dist(c, d, outer, node, sn, bpi_edge_probability_idx(c.bpi, bb, cast(u32) k)) return false;
         }
     }
-    bfi_distribute_mass(c, node, outer, *d);
+    bfi_distribute_mass(c, node, outer, d);
     return true;
 }
 
@@ -578,7 +598,7 @@ bfi_initialize_loops :: (c: *Bfi_Impl) {
         l := cast(Loop_Id) q[qi][0];
         parent := q[qi][1];
         qi += 1;
-        _, header := table_find(*c.node_of, li_header(li, l));
+        _, header := bfi_node_of(c, li_header(li, l));
         nl := bfi_new_loop(c, parent);
         array_add(*bfl(c, nl).nodes, header);
         array_add(*bfl(c, nl).backedge_mass, 0);
@@ -595,7 +615,7 @@ bfi_initialize_loops :: (c: *Bfi_Impl) {
         }
         l := li_loop_for(li, c.rpot[idx]);
         if l == NONE continue;
-        _, header := table_find(*c.node_of, li_header(li, l));
+        _, header := bfi_node_of(c, li_header(li, l));
         hl := bfw(c, header).loop;
         bfw(c, n).loop = hl;
         array_add(*bfl(c, hl).nodes, n);
@@ -720,7 +740,7 @@ irr_build :: (c: *Bfi_Impl, g: *Irr_Graph, outer: s32) {
             succs: [..] Value_Id; succs.allocator = temp;
             if c.machine { for mbb(bb).succs array_add(*succs, it); }
             else block_successors(bb, *succs);
-            for s: succs { _, sn := table_find(*c.node_of, s); irr_add_edge(c, g, irr, sn, outer); }
+            for s: succs { _, sn := bfi_node_of(c, s); irr_add_edge(c, g, irr, sn, outer); }
         }
     }
     if outer >= 0 {
@@ -905,7 +925,15 @@ bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info, machine := false) -> *
     if machine mcfg_post_order(mfn.first_block, *po);
     else cfg_post_order(fn_entry(f), *po);
     for < k: 0..po.count - 1 array_add(*c.rpot, po[k]);
-    for c.rpot table_set(*c.node_of, it, cast(u32) it_index);
+    if machine array_resize(*c.node_of, mfn.blocks.count, initialize = false);
+    else { ensure_block_numbers(f); array_resize(*c.node_of, fn_max_block_number(f), initialize = false); }
+    for * c.node_of it.* = BFI_NO_NODE;
+    for c.rpot {
+        k := ifx machine then cast(s64) it else cast(s64) block(it).number;
+        if k >= c.node_of.count fatal("block-freq: a block without a block number");
+        c.node_of[k] = cast(u32) it_index;
+    }
+    c.scratch_dist.weights.allocator = temp;
     for c.rpot array_add(*c.working, .{cast(u32) it_index, -1, 0});
     array_resize(*c.freqs_scaled, c.rpot.count);
     bfi_initialize_loops(*c);
@@ -919,6 +947,20 @@ bfi_calculate :: (f: Value_Id, bpi: *Bpi, li: *Loop_Info, machine := false) -> *
     factor := sn_div(Scaled64.{1, 64 - 10}, mx);
     b := New(Bfi);
     b.f = f;
+    if machine {
+        b.dense = true;
+        array_resize(*b.freq_dense, mfn.blocks.count, initialize = false);
+        for * b.freq_dense it.* = BFI_NO_FREQ;
+        array_resize(*b.scaled_dense, mfn.blocks.count);
+        for bb: c.rpot {
+            s := c.freqs_scaled[it_index];
+            b.scaled_dense[bb] = s;
+            b.freq_dense[bb] = max(cast(u64) 1, sn_to_int(sn_mul(s, factor)));
+            if table_contains(*c.is_irr_loop_header, cast(u32) it_index) table_set(*b.irr_headers, bb, true);
+        }
+        b.entry_freq = bfi_get_block_freq(b, c.rpot[0]);
+        return b;
+    }
     for bb: c.rpot {
         s := c.freqs_scaled[it_index];
         table_set(*b.scaled, bb, s);
@@ -1068,7 +1110,7 @@ bfi_apply_iterative_inference :: (c: *Bfi_Impl) {
     sum := sn_zero();
     for bb, k: blocks {
         table_set(*index, bb, k);
-        _, node := table_find(*c.node_of, bb);
+        _, node := bfi_node_of(c, bb);
         array_add(*freq, c.freqs_scaled[node]);   // getFloatingBlockFreq
         sum = sn_add(sum, freq[k]);
     }
@@ -1077,7 +1119,7 @@ bfi_apply_iterative_inference :: (c: *Bfi_Impl) {
     bfi_init_transition_probabilities(c, blocks, *index, *prob_matrix);
     bfi_iterative_inference(prob_matrix, freq);
     for bb: fn_blocks(c.f) {
-        found_node, node := table_find(*c.node_of, bb);
+        found_node, node := bfi_node_of(c, bb);
         if !found_node continue;
         found, k := table_find(*index, bb);
         c.freqs_scaled[node] = ifx found then freq[k] else sn_zero();

@@ -376,8 +376,94 @@ mdt_calculate :: (dt: *Mdom_Tree, post: bool) {
     mdt_update_dfs_numbers(dt);
 }
 
-mdt_compute :: () { mdt_calculate(*mdt, false); }
-mpdt_compute :: () { mdt_calculate(*mpdt, true); }
+mdt_compute :: () {
+    if mca_is_current(.MDT) return;
+    mdt_calculate(*mdt, false);
+    mca_mark_computed(.MDT);
+}
+mpdt_compute :: () {
+    if mca_is_current(.MPDT) return;
+    mdt_calculate(*mpdt, true);
+    mca_mark_computed(.MPDT);
+}
+
+// ---------------------------------------------------------------- reusing the machine CFG analyses
+//
+// The legacy pass manager keeps MachineDominatorTree, MachinePostDominatorTree, MachineLoopInfo and
+// MachineBlockFrequencyInfo from one pass to the next until a pass doesn't preserve them; the next pass that asks
+// gets a fresh computation. mdt_compute / mpdt_compute / mloop_compute / mbfi_compute ask for the analysis: they
+// compute it unless the result is still the one LLVM would hand out, i.e. it was computed after LLVM's last fresh
+// computation point (mca_before_pass: the "-debug-pass=Structure" listing of llc -O2 says where the pipeline
+// computes them anew) and the CFG it was computed from is unchanged. The CFG check makes this exact whatever the
+// passes do in between: the analyses are functions of the snapshot below (blocks in layout order with their
+// successors, probabilities, predecessors and IR blocks), so a recomputation would give the same result. A pass
+// that changed the CFG gets a recomputation (as before; LLVM updates them incrementally there), and
+// mbfi_set_block_freq (MBFIWrapper's setBlockFreq) drops the MBFI.
+Mca_Kind :: enum u8 { MDT; MPDT; MLOOPS; MBFI; }
+mca_valid: [4] bool;
+mca_snap: [4] [..] u32;
+mca_scratch: [..] u32;
+
+mca_cfg_snapshot :: (out: *[..] u32) {
+    if !out.allocator.proc out.allocator = context.default_allocator;
+    out.count = 0;
+    n := 3;
+    b := mfn.first_block;
+    while b != MI_NONE { bb := *mfn.blocks[b]; n += 6 + bb.succs.count + max(bb.succs.count, bb.succ_probs.count) + bb.preds.count; b = bb.next; }
+    array_reserve(out, n);
+    out.count = n;
+    d := out.data;
+    k := 0;
+    d[k] = cast(u32) mfn.ir_func; d[k + 1] = cast(u32) mfn.blocks.count; d[k + 2] = cast(u32) mfn.first_block; k += 3;
+    b = mfn.first_block;
+    while b != MI_NONE {
+        bb := *mfn.blocks[b];
+        d[k] = b; d[k + 1] = cast(u32) bb.ir_block;
+        d[k + 2] = cast(u32) bb.succs.count; d[k + 3] = cast(u32) bb.succ_probs.count; d[k + 4] = cast(u32) bb.preds.count;
+        d[k + 5] = 0xFFFF_FFFF;
+        k += 6;
+        for bb.succs { d[k] = it; k += 1; }
+        for bb.succ_probs { d[k] = it; k += 1; }
+        for bb.preds { d[k] = it; k += 1; }
+        // succ_probs is empty or one per successor; pad so the layout is fixed by the counts above
+        for bb.succ_probs.count + 1..bb.succs.count { d[k] = 0; k += 1; }
+        b = bb.next;
+    }
+    out.count = k;
+}
+mca_is_current :: (kind: Mca_Kind) -> bool {
+    if !mca_valid[kind] return false;
+    mca_cfg_snapshot(*mca_scratch);
+    snap := *mca_snap[kind];
+    if snap.count != mca_scratch.count return false;
+    return memcmp(snap.data, mca_scratch.data, snap.count * size_of(u32)) == 0;
+}
+mca_mark_computed :: (kind: Mca_Kind) {
+    mca_cfg_snapshot(*mca_snap[kind]);
+    mca_valid[kind] = true;
+}
+mca_invalidate :: (kind: Mca_Kind) { mca_valid[kind] = false; }
+mca_invalidate_all :: () { for * mca_valid it.* = false; }
+
+// Where llc -O2's legacy pipeline computes the analyses anew (they were not preserved by some pass before), as
+// listed by -debug-pass=Structure for X86 (LLVM 23.1.5): called by mi_run_machine_pass before every pass.
+mca_before_pass :: (p: Mi_Pass) {
+    if p == {
+        case .X86_ISEL; mca_invalidate_all();   // a new function
+        case .FINALIZE_ISEL; mca_invalidate_all();
+        case .MACHINE_COMBINER;      mca_invalidate(.MDT); mca_invalidate(.MLOOPS);   // (for Early If-Conversion)
+        case .EARLY_MACHINE_LICM;    mca_invalidate(.MDT); mca_invalidate(.MLOOPS); mca_invalidate(.MBFI);
+        case .MACHINE_CSE;           mca_invalidate(.MDT); mca_invalidate(.MBFI);
+        case .MACHINE_SINK;          mca_invalidate(.MPDT);
+        case .PROCESS_IMP_DEFS;      mca_invalidate(.MDT); mca_invalidate(.MLOOPS);   // (after the DynAlloca expander)
+        case .MACHINE_SCHEDULER;     mca_invalidate(.MBFI);
+        case .REG_ALLOC_FAST;        mca_invalidate_all();
+        case .X86_FP_STACKIFIER;     mca_invalidate(.MDT);   // (Machine Dominance Frontier Construction)
+        case .PR_SHRINK_WRAP;        mca_invalidate(.MBFI); mca_invalidate(.MPDT);
+        case .PR_POST_RA_SCHED;      mca_invalidate(.MDT); mca_invalidate(.MLOOPS);
+        case .PR_BLOCK_PLACEMENT;    mca_invalidate(.MBFI); mca_invalidate(.MPDT);
+    }
+}
 
 // ---------------------------------------------------------------- MachineLoopInfo
 
@@ -385,9 +471,16 @@ mloops: *Loop_Info;
 
 // LoopInfoBase::analyze over the machine CFG (needs mdt)
 mloop_compute :: () {
+    if mca_is_current(.MLOOPS) return;
+    mloop_compute_fresh();
+    mca_mark_computed(.MLOOPS);
+}
+mloop_compute_fresh :: () {
     if mloops li_free(mloops);
     mloops = li_new(mfn.ir_func);
     li := mloops;
+    array_resize(*li.loop_of_dense, mfn.blocks.count, initialize = false);
+    for * li.loop_of_dense it.* = NONE;
     dt := *mdt;
     if dt.root_node < 0 return;
     // dominator tree post-order: reverse of the DFSNumIn preorder is not post-order; walk it explicitly

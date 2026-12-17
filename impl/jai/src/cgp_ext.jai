@@ -690,7 +690,8 @@ cgp_optimize_load_ext :: (load: Value_Id) -> bool {
     if k != .INT && k != .PTR return false;
     if has_one_use(load) && table_contains(*cgp.inserted_insts, ir.u_user[ir.v_first_use[load]]) return false;
     worklist: [..] Value_Id; worklist.allocator = temp;
-    visited: Table(Value_Id, bool); visited.allocator = temp;
+    visited := vset_acquire();   // SmallPtrSet<Instruction *, 16> Visited
+    defer vset_release(visited);
     ands_to_maybe_remove: [..] Value_Id; ands_to_maybe_remove.allocator = temp;
     drop_flags: [..] Value_Id; drop_flags.allocator = temp;
     u := ir.v_first_use[load];
@@ -702,8 +703,7 @@ cgp_optimize_load_ext :: (load: Value_Id) -> bool {
     widest := ap_zero(bw);
     while worklist.count {
         i := pop(*worklist);
-        if table_contains(*visited, i) continue;
-        table_set(*visited, i, true);
+        if !vset_insert(visited, i) continue;
         if inst_op(i) == .PHI {
             w := ir.v_first_use[i];
             while w != NONE { array_add(*worklist, ir.u_user[w]); w = ir.u_next[w]; }
