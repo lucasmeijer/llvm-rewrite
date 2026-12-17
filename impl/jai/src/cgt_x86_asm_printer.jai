@@ -144,7 +144,7 @@ x86att_op :: (p: *X86_Att_Printer, i: s64) -> *Mc_Operand {
     return *p.mi.ops[i];
 }
 // MCInstPrinter::formatImm (decimal; PrintImmHex is off by default).
-x86att_format_imm :: (p: *X86_Att_Printer, v: s64) { print_to_builder(p.sb, "%", v); }
+x86att_format_imm :: (p: *X86_Att_Printer, v: s64) { sb_append_int(p.sb, v); }
 x86att_print_reg_name :: (p: *X86_Att_Printer, reg: u32) { append(p.sb, "%"); append(p.sb, x86att_register_name(reg)); }
 // printExprOperand: an expression that starts with '$' is parenthesized.
 x86att_print_expr_operand :: (p: *X86_Att_Printer, e: string) {
@@ -203,7 +203,7 @@ x86att_printMemReference :: (p: *X86_Att_Printer, op: s64) {
             append(p.sb, ",");
             x86att_printOperand(p, op + X86_ADDR.IndexReg);
             scale := x86att_op(p, op + X86_ADDR.ScaleAmt).imm;
-            if scale != 1 print_to_builder(p.sb, ",%", scale);
+            if scale != 1 { append(p.sb, ","); sb_append_int(p.sb, scale); }
         }
         append(p.sb, ")");
     }

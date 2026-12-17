@@ -52,7 +52,7 @@ ASM_SPACES :: "                                        ";   // 40
 asm_comment :: (c: string) { array_add(*A.comments, copy_string(c,, allocator = temp)); }
 
 asm_directive :: (name: string, args: string = "") {
-    if args.count asm_line(tprint("\t%\t%", name, args)); else asm_line(tprint("\t%", name));
+    if args.count asm_line(str_join("\t", name, "\t", args)); else asm_line(str_join("\t", name));
 }
 
 asm_blank_line :: () { append(*A.sb, "\n"); }
@@ -103,7 +103,14 @@ asm_quote_symbol :: (s: string) -> string {
 }
 
 asm_fn_label_prefix :: () -> string { return tprint(".LBB%_", mfn.function_number); }
-asm_block_label :: (b: Mbb) -> string { return tprint(".LBB%_%", mfn.function_number, mbb(b).number); }
+asm_block_label :: (b: Mbb) -> string {   // ".LBB<function number>_<block number>"
+    p := cast(*u8) ptemp_alloc(48);
+    memcpy(p, ".LBB".data, 4);
+    n := 4 + fmt_int_to(p + 4, mfn.function_number);
+    p[n] = #char "_"; n += 1;
+    n += fmt_int_to(p + n, mbb(b).number);
+    return string.{n, p};
+}
 
 // ---------------------------------------------------------------- module begin / end
 
@@ -699,8 +706,8 @@ asm_paren :: (s: string) -> string {
 
 asm_add_offset :: (base: string, off: s64) -> string {
     if off == 0 return base;
-    if off > 0 return tprint("%+%", base, off);
-    return tprint("%-%", base, -off);
+    if off > 0 return str_join(base, "+", int_to_tstr(off));
+    return str_join(base, "-", int_to_tstr(-off));
 }
 
 // ---------------------------------------------------------------- functions
@@ -765,17 +772,17 @@ asm_needs_cfi :: (f: Value_Id) -> bool { return true; }
 // AsmPrinter::emitBasicBlockStart
 asm_emit_block_start :: (b: Mbb) {
     bb := mbb(b);
-    if bb.align_log2 asm_directive(".p2align", tprint("%", bb.align_log2));
+    if bb.align_log2 asm_directive(".p2align", int_to_tstr(bb.align_log2));
     if bb.address_taken_ir_block != NONE {
         // the block's blockaddress label (AsmPrinter::emitBasicBlockStart, isIRBlockAddressTaken)
         asm_comment("Block address taken");
         asm_line(tprint("%:", asm_block_address_symbol(bb.address_taken_ir_block)));
     }
-    if bb.ir_block != NONE && vname(bb.ir_block).count asm_comment(tprint("%%", PCT, mi_ir_name_without_prefix(vname(bb.ir_block))));
+    if bb.ir_block != NONE && vname(bb.ir_block).count asm_comment(str_join("%", mi_ir_name_without_prefix(vname(bb.ir_block))));
     if bb.preds.count == 0 || (asm_only_reachable_by_fallthrough(b) && !bb.label_must_be_emitted) {
-        if A.comments.count || true asm_line(tprint("# %bb.%:", PCT, bb.number));
+        if A.comments.count || true asm_line(str_join("# %bb.", int_to_tstr(bb.number), ":"));
     } else {
-        asm_line(tprint("%:", asm_block_label(b)));
+        asm_line(str_join(asm_block_label(b), ":"));
     }
 }
 

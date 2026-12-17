@@ -47,25 +47,26 @@ MO_RENAMABLE      :: cast(u16) 0x0100;
 MO_IMPLICIT_DEF   :: MO_IMPLICIT | MO_DEF;
 
 Mach_Operand :: struct {
+    // (field order: 72 bytes with no padding holes; was 80)
     kind:         Mo_Kind;
+    tied_to:      u8;       // REGISTER: index of the tied operand + 1, 0 = not tied
     flags:        u16;
     sub_reg:      u16;      // REGISTER: subregister index (target enum), 0 = none
-    tied_to:      u8;       // REGISTER: index of the tied operand + 1, 0 = not tied
     target_flags: u32;      // MO_* target flags (X86II::MO_GOTPCREL, ...)
     parent:       Mi = MI_NONE;
     reg:          Mreg;     // REGISTER, REGISTER_LIVE_OUT n/a
+    value:        u32 = NONE;   // GLOBAL_ADDRESS / BLOCK_ADDRESS / CIMMEDIATE / FP_IMMEDIATE: IR Value_Id;
+                                // BLOCK_ADDRESS: the blockaddress constant; METADATA: Md_Id
+    // MachineRegisterInfo use/def list (REGISTER only): LLVM's order (defs at the front, uses at the back).
+    reg_prev:     Mo = MI_NONE;
+    reg_next:     Mo = MI_NONE;
     imm:          s64;      // IMMEDIATE value; offset of GLOBAL_ADDRESS/EXTERNAL_SYMBOL/CONSTANT_POOL_INDEX/
                             // TARGET_INDEX/BLOCK_ADDRESS
     index:        s64;      // FRAME_INDEX, CONSTANT_POOL_INDEX, JUMP_TABLE_INDEX, TARGET_INDEX, CFI_INDEX,
                             // INTRINSIC_ID, PREDICATE, DBG_INSTR_REF (instr number), MBB (block id),
                             // REGISTER_MASK (index into mfn.reg_masks)
     index2:       s64;      // DBG_INSTR_REF operand number
-    value:        u32 = NONE;   // GLOBAL_ADDRESS / BLOCK_ADDRESS / CIMMEDIATE / FP_IMMEDIATE: IR Value_Id;
-                                // BLOCK_ADDRESS: the blockaddress constant; METADATA: Md_Id
     sym:          string;   // EXTERNAL_SYMBOL / MC_SYMBOL name
-    // MachineRegisterInfo use/def list (REGISTER only): LLVM's order (defs at the front, uses at the back).
-    reg_prev:     Mo = MI_NONE;
-    reg_next:     Mo = MI_NONE;
 }
 
 // ---------------------------------------------------------------- memory operands
@@ -360,22 +361,58 @@ Machine_Function :: struct {
 }
 
 mfn: Machine_Function;   // the current machine function ("mf" is taken by MergeFunctions)
+// The current machine function's small per-row arrays (block succs/preds/live-ins, instruction memoperand lists,
+// vreg hint lists): a bump arena emptied by mf_reset, instead of a malloc and a free per row and function.
+mf_arena: Arena;
 
 // MachineFunction::init for a new function (the previous one's tables are dropped).
 mf_reset :: (ir_func: Value_Id, name: string, function_number: s32) {
-    for * mfn.blocks { array_free(it.succs); array_free(it.succ_probs); array_free(it.preds); array_free(it.live_ins); }
-    for * mfn.instrs array_free(it.mem_ops);
-    for * mfn.vregs array_free(it.hints);
-    array_free(mfn.blocks); array_free(mfn.numbering); array_free(mfn.instrs); array_free(mfn.operands);
-    array_free(mfn.mem_operands); array_free(mfn.reg_masks); array_free(mfn.vregs); array_free(mfn.phys_heads);
-    array_free(mfn.phys_tails); array_free(mfn.live_ins); array_free(mfn.frame.objects); array_free(mfn.frame.csi);
-    array_free(mfn.frame.savepoints); array_free(mfn.frame.restorepoints);
-    array_free(mfn.constant_pool);
+    // The rows' small arrays live in mf_arena (set by mbb_create, mi_create, mri_create_vreg) and go with it; one
+    // that got another allocator (array_reset keeps it; a [..] assigned whole) is freed here as before.
+    for * mfn.blocks {
+        if it.succs.allocator.proc != arena_proc array_free(it.succs);
+        if it.succ_probs.allocator.proc != arena_proc array_free(it.succ_probs);
+        if it.preds.allocator.proc != arena_proc array_free(it.preds);
+        if it.live_ins.allocator.proc != arena_proc array_free(it.live_ins);
+    }
+    for * mfn.instrs if it.mem_ops.allocator.proc != arena_proc array_free(it.mem_ops);
+    for * mfn.vregs if it.hints.allocator.proc != arena_proc array_free(it.hints);
     for * mfn.jump_tables array_free(it.blocks);
-    array_free(mfn.jump_tables);
-    array_free(mfn.frame_insts);
+    arena_reset_keep(*mf_arena);
+    // The function-sized tables keep their memory for the next function (count = 0): growing them again from 8
+    // rows, with a realloc copy per doubling, was ~1.5% of llc. The rows' own arrays were freed above.
+    Kept :: struct {
+        blocks: type_of(mfn.blocks); numbering: type_of(mfn.numbering); instrs: type_of(mfn.instrs);
+        operands: type_of(mfn.operands); mem_operands: type_of(mfn.mem_operands); reg_masks: type_of(mfn.reg_masks);
+        vregs: type_of(mfn.vregs); phys_heads: type_of(mfn.phys_heads); phys_tails: type_of(mfn.phys_tails);
+        live_ins: type_of(mfn.live_ins); objects: type_of(mfn.frame.objects); csi: type_of(mfn.frame.csi);
+        savepoints: type_of(mfn.frame.savepoints); restorepoints: type_of(mfn.frame.restorepoints);
+        constant_pool: type_of(mfn.constant_pool); jump_tables: type_of(mfn.jump_tables);
+        frame_insts: type_of(mfn.frame_insts);
+    }
+    k: Kept = ---;
+    k.blocks = mfn.blocks; k.numbering = mfn.numbering; k.instrs = mfn.instrs; k.operands = mfn.operands;
+    k.mem_operands = mfn.mem_operands; k.reg_masks = mfn.reg_masks; k.vregs = mfn.vregs;
+    k.phys_heads = mfn.phys_heads; k.phys_tails = mfn.phys_tails; k.live_ins = mfn.live_ins;
+    k.objects = mfn.frame.objects; k.csi = mfn.frame.csi; k.savepoints = mfn.frame.savepoints;
+    k.restorepoints = mfn.frame.restorepoints; k.constant_pool = mfn.constant_pool; k.jump_tables = mfn.jump_tables;
+    k.frame_insts = mfn.frame_insts;
     new_mf: Machine_Function;
     mfn = new_mf;
+    mfn.blocks = k.blocks; mfn.numbering = k.numbering; mfn.instrs = k.instrs; mfn.operands = k.operands;
+    mfn.mem_operands = k.mem_operands; mfn.reg_masks = k.reg_masks; mfn.vregs = k.vregs;
+    mfn.phys_heads = k.phys_heads; mfn.phys_tails = k.phys_tails; mfn.live_ins = k.live_ins;
+    mfn.frame.objects = k.objects; mfn.frame.csi = k.csi; mfn.frame.savepoints = k.savepoints;
+    mfn.frame.restorepoints = k.restorepoints; mfn.constant_pool = k.constant_pool; mfn.jump_tables = k.jump_tables;
+    mfn.frame_insts = k.frame_insts;
+    mfn.blocks.count = 0; mfn.numbering.count = 0; mfn.instrs.count = 0; mfn.operands.count = 0;
+    mfn.mem_operands.count = 0; mfn.reg_masks.count = 0; mfn.vregs.count = 0; mfn.live_ins.count = 0;
+    mfn.frame.objects.count = 0; mfn.frame.csi.count = 0; mfn.frame.savepoints.count = 0;
+    mfn.frame.restorepoints.count = 0; mfn.constant_pool.count = 0; mfn.jump_tables.count = 0;
+    mfn.frame_insts.count = 0;
+    // the physical registers' use lists: same rows as before (grown on demand by mri_list_ends), all empty
+    if mfn.phys_heads.count memset(mfn.phys_heads.data, 0xFF, mfn.phys_heads.count * size_of(Mo));
+    if mfn.phys_tails.count memset(mfn.phys_tails.data, 0xFF, mfn.phys_tails.count * size_of(Mo));
     mfn.ir_func = ir_func;
     mfn.name = name;
     mfn.function_number = function_number;
@@ -390,6 +427,8 @@ mf_reset :: (ir_func: Value_Id, name: string, function_number: s32) {
 mbb_create :: (ir_block: Value_Id = NONE) -> Mbb {
     b: Mach_Block;
     b.ir_block = ir_block;
+    a := arena_allocator(*mf_arena);
+    b.succs.allocator = a; b.succ_probs.allocator = a; b.preds.allocator = a; b.live_ins.allocator = a;
     array_add(*mfn.blocks, b);
     return cast(Mbb) (mfn.blocks.count - 1);
 }
@@ -571,6 +610,7 @@ mi_create :: (opcode: u32, debug_loc: Md_Id = NONE) -> Mi {
     m.opcode = opcode;
     m.debug_loc = debug_loc;
     m.ops_start = cast(u32) mfn.operands.count;
+    m.mem_ops.allocator = arena_allocator(*mf_arena);
     array_add(*mfn.instrs, m);
     return cast(Mi) (mfn.instrs.count - 1);
 }
@@ -646,9 +686,11 @@ mi_grow_operands :: (i: Mi) {
     m := mi(i);
     if m.num_ops < m.ops_cap return;
     if m.ops_start + m.num_ops == cast(u32) mfn.operands.count {
-        // last array in the table: just extend
-        empty: Mach_Operand;
-        array_add(*mfn.operands, empty);
+        // last array in the table: just extend (the new row is written whole before it is read: by the caller's
+        // store or by the shift's mo_move)
+        if mfn.operands.count >= mfn.operands.allocated
+            array_grow_for_add(cast(*Resizable_Array) *mfn.operands, size_of(Mach_Operand));
+        mfn.operands.count += 1;
         m.ops_cap = m.num_ops + 1;
         return;
     }
@@ -677,41 +719,29 @@ mo_move :: (from: Mo, to: Mo) {
 // MachineInstr::addOperand: explicit operands go before implicit register operands (LLVM keeps implicit operands
 // at the end; a new explicit operand is inserted before them).
 mi_add_operand :: (i: Mi, op: Mach_Operand) -> Mo {
-    mi_grow_operands(i);
+    if mfn.instrs[i].num_ops >= mfn.instrs[i].ops_cap  mi_grow_operands(i);
     m := mi(i);
+    ops := mfn.operands.data;
     pos := m.num_ops;
     is_implicit := op.kind == .REGISTER && (op.flags & MO_IMPLICIT) != 0;
     // inline asm keeps its operands in order (its clobbers are implicit defs among the flag words)
-    is_inline_asm := m.opcode == X86.INLINEASM || m.opcode == X86.INLINEASM_BR;
-    if !is_implicit && !is_inline_asm {
+    if !is_implicit && pos > 0 && m.opcode != X86.INLINEASM && m.opcode != X86.INLINEASM_BR {
         while pos > 0 {
-            p := *mfn.operands[m.ops_start + pos - 1];
+            p := *ops[m.ops_start + pos - 1];
             if !(p.kind == .REGISTER && (p.flags & MO_IMPLICIT) != 0) break;
             pos -= 1;
         }
     }
-    // shift the tail up by one (moveOperands)
-    k := cast(s64) m.num_ops - 1;
-    while k >= pos {
-        mo_move(m.ops_start + cast(u32) k, m.ops_start + cast(u32) k + 1);
-        k -= 1;
-    }
-    // tied_to indices of shifted operands are 1-based operand numbers: renumber
-    if pos < m.num_ops {
-        for kk: 0..cast(s64)m.num_ops {
-            if kk == pos continue;
-            t := *mfn.operands[m.ops_start + cast(u32) kk];
-            if t.kind == .REGISTER && t.tied_to != 0 && cast(s64) t.tied_to - 1 >= pos t.tied_to += 1;
-        }
-    }
+    if pos < m.num_ops  mi_add_operand_shift(m, pos);
     o := m.ops_start + pos;
-    mfn.operands[o] = op;
-    mfn.operands[o].parent = i;
-    mfn.operands[o].reg_prev = MI_NONE;
-    mfn.operands[o].reg_next = MI_NONE;
+    d := *ops[o];
+    d.* = op;
+    d.parent = i;
+    d.reg_prev = MI_NONE;
+    d.reg_next = MI_NONE;
     m.num_ops += 1;
     if op.kind == .REGISTER {
-        mfn.operands[o].tied_to = 0;   // existing ties are not copied
+        d.tied_to = 0;   // existing ties are not copied
         if m.parent != MI_NONE mri_add_to_use_list(o);
         // The MCInstrDesc ties uses to defs (TIED_TO) and marks early-clobber defs, for explicit operands.
         if !is_implicit {
@@ -719,11 +749,25 @@ mi_add_operand :: (i: Mi, op: Mach_Operand) -> Mo {
                 def_idx := mcid_tied_to(m.opcode, cast(u32) pos);
                 if def_idx != -1 && def_idx < cast(s64) pos mi_tie_operands(i, def_idx, cast(s64) pos);
             }
-            if pos < mcid_num_operands(m.opcode) && mcoi_early_clobber(mcid_operands(m.opcode)[pos]) mfn.operands[o].flags |= MO_EARLY_CLOBBER;
+            if pos < mcid_num_operands(m.opcode) && mcoi_early_clobber(mcid_operands(m.opcode)[pos]) d.flags |= MO_EARLY_CLOBBER;
         }
-        if !(op.flags & MO_DEF) && mi_is_debug_instr(i) mfn.operands[o].flags |= MO_DEBUG;
+        if !(op.flags & MO_DEF) && mi_is_debug_instr(i) d.flags |= MO_DEBUG;
     }
     return o;
+}
+// mi_add_operand inserting at pos < num_ops: shift the tail up by one (moveOperands) and renumber the ties
+// (tied_to holds 1-based operand numbers). Row num_ops (free capacity) receives the last operand.
+mi_add_operand_shift :: (m: *Mach_Instr, pos: u32) {
+    k := cast(s64) m.num_ops - 1;
+    while k >= pos {
+        mo_move(m.ops_start + cast(u32) k, m.ops_start + cast(u32) k + 1);
+        k -= 1;
+    }
+    for kk: 0..cast(s64)m.num_ops {
+        if kk == pos continue;
+        t := *mfn.operands[m.ops_start + cast(u32) kk];
+        if t.kind == .REGISTER && t.tied_to != 0 && cast(s64) t.tied_to - 1 >= pos t.tied_to += 1;
+    }
 }
 
 // MachineInstr::removeOperand
@@ -826,6 +870,7 @@ mi_is_debug_instr :: (i: Mi) -> bool {
 mri_create_vreg :: (rc: u32, name := "") -> Mreg {
     v: Vreg_Info;
     v.rc = rc; v.name = name;
+    v.hints.allocator = arena_allocator(*mf_arena);
     array_add(*mfn.vregs, v);
     return mreg_from_virt_index(cast(u32) (mfn.vregs.count - 1));
 }
@@ -844,10 +889,13 @@ mri_set_hint :: (r: Mreg, hint_type: u32, hint: Mreg) {   // setRegAllocationHin
 mri_add_live_in :: (phys: Mreg, virt: Mreg = 0) { array_add(*mfn.live_ins, .{phys, virt}); }
 mri_live_in_virt_reg :: (phys: Mreg) -> Mreg { for mfn.live_ins if it.phys == phys return it.virt; return 0; }
 
-mri_list_ends :: (reg: Mreg) -> head: *Mo, tail: *Mo {
+mri_list_ends :: inline (reg: Mreg) -> head: *Mo, tail: *Mo {
     if mreg_is_virtual(reg) { v := mri_vreg(reg); return *v.head, *v.tail; }
-    while mfn.phys_heads.count <= reg { array_add(*mfn.phys_heads, MI_NONE); array_add(*mfn.phys_tails, MI_NONE); }
+    if mfn.phys_heads.count <= reg  mri_grow_phys_lists(reg);
     return *mfn.phys_heads[reg], *mfn.phys_tails[reg];
+}
+mri_grow_phys_lists :: (reg: Mreg) {
+    while mfn.phys_heads.count <= reg { array_add(*mfn.phys_heads, MI_NONE); array_add(*mfn.phys_tails, MI_NONE); }
 }
 
 // MachineRegisterInfo::addRegOperandToUseList: defs go to the front, uses to the back

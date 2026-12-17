@@ -35,7 +35,23 @@ c_isalpha :: inline (c: u8) -> bool { return (c >= #char "a" && c <= #char "z") 
 c_isdigit :: inline (c: u8) -> bool { return c >= #char "0" && c <= #char "9"; }
 c_isalnum :: inline (c: u8) -> bool { return c_isalpha(c) || c_isdigit(c); }
 c_isxdigit :: inline (c: u8) -> bool { return c_isdigit(c) || (c >= #char "a" && c <= #char "f") || (c >= #char "A" && c <= #char "F"); }
-is_label_char :: inline (c: u8) -> bool { return c_isalnum(c) || c == #char "-" || c == #char "$" || c == #char "." || c == #char "_"; }
+is_label_char :: inline (c: u8) -> bool { return (LX_CLASS[c] & LXC_LABEL) != 0; }
+// character classes by table (one load per character in the identifier loops)
+LXC_DIGIT :: cast(u8) 1;   // 0-9
+LXC_KW    :: cast(u8) 2;   // alnum or '_' (a keyword character)
+LXC_LABEL :: cast(u8) 4;   // alnum or - $ . _ (is_label_char)
+LX_CLASS := #run lx_build_class();
+lx_build_class :: () -> [256] u8 {
+    t: [256] u8;
+    for c: 0..255 {
+        b := cast(u8) c;
+        alnum := (b >= #char "a" && b <= #char "z") || (b >= #char "A" && b <= #char "Z") || (b >= #char "0" && b <= #char "9");
+        if b >= #char "0" && b <= #char "9" t[c] |= LXC_DIGIT;
+        if alnum || b == #char "_" t[c] |= LXC_KW;
+        if alnum || b == #char "-" || b == #char "$" || b == #char "." || b == #char "_" t[c] |= LXC_LABEL;
+    }
+    return t;
+}
 hex_val :: inline (c: u8) -> u32 {
     if c_isdigit(c) return cast(u32)(c - #char "0");
     if c >= #char "a" && c <= #char "f" return cast(u32)(c - #char "a" + 10);
@@ -170,7 +186,9 @@ lex_read_var_name :: (l: *Lexer) -> bool, string {
     c := lx_at(l, s);
     if c_isalpha(c) || c == #char "-" || c == #char "$" || c == #char "." || c == #char "_" {
         l.pos += 1;
-        while is_label_char(lx_at(l, l.pos)) l.pos += 1;
+        p := l.pos;
+        while p < l.src.count && is_label_char(l.src[p]) p += 1;
+        l.pos = p;
         return true, slice(l.src, s, l.pos - s);
     }
     return false, "";
@@ -258,10 +276,13 @@ lex_identifier :: (l: *Lexer, start: s64) -> Token {
     int_end: s64 = ifx (first == #char "i" || first == #char "b") then -1 else l.pos;
     kw_end: s64 = -1;
     p := l.pos;
-    while is_label_char(lx_at(l, p)) {
-        c := l.src[p];
-        if int_end < 0 && !c_isdigit(c) int_end = p;
-        if kw_end < 0 && !c_isalnum(c) && c != #char "_" kw_end = p;
+    src := l.src.data;
+    n := l.src.count;
+    while p < n {
+        cl := LX_CLASS[src[p]];
+        if !(cl & LXC_LABEL) break;
+        if int_end < 0 && !(cl & LXC_DIGIT) int_end = p;
+        if kw_end < 0 && !(cl & LXC_KW) kw_end = p;
         p += 1;
     }
     if !l.ignore_colon && lx_at(l, p) == #char ":" {

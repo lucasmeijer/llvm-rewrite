@@ -28,9 +28,9 @@ mc_symbol_expr :: (o: *Mach_Operand, sym: string) -> string {
         case X86II_MO_ABS8; spec = "@ABS8";
         case; fatal("unsupported: operand target flag % in the asm printer", o.target_flags);
     }
-    s := tprint("%1%2", sym, spec);
+    s := ifx spec.count then str_join(sym, spec) else sym;
     if o.kind != .JUMP_TABLE_INDEX && o.kind != .MBB && o.imm != 0 {
-        s = ifx o.imm > 0 then tprint("%+%", s, o.imm) else tprint("%-%", s, -o.imm);
+        s = ifx o.imm > 0 then str_join(s, "+", int_to_tstr(o.imm)) else str_join(s, "-", int_to_tstr(-o.imm));
     }
     return s;
 }
@@ -152,8 +152,8 @@ asm_emit_spill_comments :: (i: Mi) {
         fi := m.ptr_fi;
         if !mfi_object(fi).is_spill_slot continue;
         size := mfi_object(fi).size;
-        if m.flags & MMO_LOAD asm_comment(tprint("%-byte Reload", size));
-        else if m.flags & MMO_STORE asm_comment(tprint("%-byte Spill", size));
+        if m.flags & MMO_LOAD asm_comment(str_join(int_to_tstr(size), "-byte Reload"));
+        else if m.flags & MMO_STORE asm_comment(str_join(int_to_tstr(size), "-byte Spill"));
         break;
     }
 }

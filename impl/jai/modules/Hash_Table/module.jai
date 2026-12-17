@@ -4,7 +4,8 @@
 //     fresh table, which has no removed slots and cannot expand again) instead of calling table_add, which hashed
 //     the key again and re-checked the load factor per entry;
 //   - _internal_resize_memory no longer clears every hash a second time after NewArray zeroed the entries;
-//   - table_set and find_or_add walk the probe sequence once (find_or_add_slot), filling the slot table_add would.
+//   - table_set and find_or_add walk the probe sequence once (find_or_add_slot), filling the slot table_add would;
+//   - new entry arrays are zeroed with one memset (no per-slot initializer).
 // NOTES.md "Performance, round 3". Keep the rest identical to the original.
 
 /*
@@ -612,7 +613,10 @@ _internal_resize_memory :: (using table: *Table, slots_to_allocate: s64 = 0) {
     // try to copy the uninitialized strings and crash (because it has no way
     // to know they are uninitialized). For now we will go back to zero-initializing
     // by putting 'true' here, but I don't love this.  -jblow, 24 November 2024.
-    entries = Basic.NewArray(n, Entry, true,, table.allocator);   // (zeroed: every hash is 0)
+    // (zeroed with one memset: every hash is 0. NewArray(initialized = true) ran Entry's initializer per slot when
+    // the key or value type has one; empty slots' keys and values are never read.)
+    entries = Basic.NewArray(n, Entry, false,, table.allocator);
+    memset(entries.data, 0, n * size_of(Entry));
 }
 
 Hash  :: #import "Hash";

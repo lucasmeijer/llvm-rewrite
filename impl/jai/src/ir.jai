@@ -759,8 +759,13 @@ symtab_str_hash :: (s: string) -> u32 {
         p += 8; n -= 8;
     }
     if n > 0 {
-        w: u64 = 0;
-        for 0..n-1 w |= (cast(u64) p[it]) << (8 * cast(u64) it);
+        // w = the n tail bytes little-endian (two overlapping loads; the same value as a byte loop)
+        w: u64 = ---;
+        if n >= 4 {
+            w = cast(u64) (cast(*u32) p).* | ((cast(u64) (cast(*u32) (p + n - 4)).*) << (8 * cast(u64) (n - 4)));
+        } else {
+            w = cast(u64) p[0] | ((cast(u64) p[n / 2]) << (8 * cast(u64) (n / 2))) | ((cast(u64) p[n - 1]) << (8 * cast(u64) (n - 1)));
+        }
         h = (h ^ w) * 0xFF51AFD7ED558CCD;
         h ^= h >> 32;
     }
@@ -1903,7 +1908,7 @@ tool_name := "opt";
 // same name; Basic's own procedures such as tprint keep using Basic's temporary storage). The other files of the
 // program rely on this import; they must not `#import "Basic"` themselves (that would bring Basic's `temp` back).
 Basic :: #import "Basic";
-using,except(temp, reset_temporary_storage, assert, array_add, tprint) Basic;
+using,except(temp, reset_temporary_storage, assert, array_add, array_reserve, array_resize, array_copy, append, tprint) Basic;
 
 // A String_Builder declared the usual way zero-fills its 4 KB inline buffer (~1000 instructions with memset);
 // declare it `sb: String_Builder = ---;` and call this instead (same state as a fresh builder: the buffer is set
@@ -1922,6 +1927,35 @@ tprint :: (format_string: string, args: .. Any) -> string {
     print_to_builder(*builder, format_string, ..args);
     return builder_to_string(*builder,, Basic.temp);
 } @PrintLike
+
+// append replaces Basic's (same result): the common case, an initialized builder whose current buffer has room, is
+// a copy here; anything else goes to Basic's append (~65 instructions per call before; ~1.3M calls for lua's .s).
+append :: inline (builder: *String_Builder, s: string) {
+    if builder.initialized {
+        b := builder.current_buffer;
+        if !b  b = cast(*String_Builder.Buffer) builder.initial_bytes.data;
+        if s.count <= b.allocated - b.count {
+            memcpy((cast(*u8) b) + size_of(String_Builder.Buffer) + b.count, s.data, s.count);
+            b.count += s.count;
+            return;
+        }
+    }
+    Basic.append(builder, s.data, s.count);
+}
+append :: inline (builder: *String_Builder, byte: u8) {
+    if builder.initialized {
+        b := builder.current_buffer;
+        if !b  b = cast(*String_Builder.Buffer) builder.initial_bytes.data;
+        if b.count < b.allocated {
+            ((cast(*u8) b) + size_of(String_Builder.Buffer) + b.count).* = byte;
+            b.count += 1;
+            return;
+        }
+    }
+    local_byte := byte;
+    Basic.append(builder, *local_byte, 1);
+}
+append :: inline (builder: *String_Builder, s: *u8, length: s64) { append(builder, string.{length, s}); }
 
 // assert and array_add replace Basic's (performance only, same behaviour). Basic's assert is a macro whose failure
 // path (assert_helper -> tprint, a 4 KB String_Builder) the LLVM backend inlines into the caller: ~1000 of our
@@ -1953,13 +1987,15 @@ array_add :: (array: *[..] $T, to_append: ..T) {   // the multi-argument version
     new_count := array.count + to_append.count;
     if new_count > array.allocated {
         reserve := max(8, 2 * new_count);
-        Basic.array_reserve(cast(*Resizable_Array) array, reserve, size_of(T));
+        array_grow_heap(cast(*Resizable_Array) array, reserve, size_of(T));
     }
     memcpy(array.data + array.count, to_append.data, to_append.count * size_of(T));
     array.count += to_append.count;
 }
 // Basic's maybe_grow, out of line. Arrays in `temp` (most scratch arrays) go straight to ptemp's bump allocation:
 // through Basic.array_reserve and the allocator interface this was ~100 instructions per growth, ~6% of -O2.
+// The heap path is a separate procedure without Basic.array_reserve's inlined assert (whose failure path gave this
+// procedure a 4 KB frame and six saved registers: ~45 instructions of overhead per growth, 3.4% of llc -O2).
 array_grow_for_add :: (array: *Resizable_Array, element_size: s64) {
     reserve := max(8, 2 * array.count);
     if array.allocator.proc == ptemp_proc {
@@ -1967,7 +2003,82 @@ array_grow_for_add :: (array: *Resizable_Array, element_size: s64) {
         array.allocated = reserve;
         return;
     }
-    Basic.array_reserve(array, reserve, element_size);
+    no_inline array_grow_heap(array, reserve, element_size);
+}
+// Basic.array_reserve(array, reserve, element_size) for reserve > array.allocated (Basic.realloc's RESIZE call).
+array_grow_heap :: (array: *Resizable_Array, reserve: s64, element_size: s64) {
+    if !array.allocator.proc  remember_allocators(array);
+    a := array.allocator;
+    data := a.proc(.RESIZE, reserve * element_size, array.allocated * element_size, array.data, a.data);
+    if !data  no_inline array_grow_failed();
+    array.data = data;
+    array.allocated = reserve;
+}
+array_grow_failed :: () { Basic.assert(false, "array_grow_for_add: out of memory"); }
+
+// array_reserve, array_resize and array_copy replace Basic's (same behaviour, same capacities): Basic's inline the
+// assert of array_reserve (a 4 KB String_Builder frame and its register saves in every caller); here the growth is
+// array_grow_heap, out of line.
+array_reserve :: inline (array: *[..] $T, desired_items: s64) {
+    if desired_items > array.allocated  array_grow_heap(cast(*Resizable_Array) array, desired_items, size_of(T));
+}
+array_reserve :: inline (array: *Resizable_Array, desired_items: s64, element_size: s64) {
+    if desired_items > array.allocated  array_grow_heap(array, desired_items, element_size);
+}
+array_resize :: (array: *[..] $T, new_count: s64, $initialize := true) {
+    old_count := array.count;
+    if old_count == new_count return;
+    if new_count > array.allocated  array_grow_heap(cast(*Resizable_Array) array, new_count, size_of(T));
+    array.count = new_count;
+    #if initialize {
+        if new_count > old_count {
+            ini :: initializer_of(T);
+            #if ini {
+                for old_count..new_count-1  inline ini(array.data + it);
+            } else {
+                memset(array.data + old_count, 0, (new_count - old_count) * size_of(T));
+            }
+        }
+    }
+}
+array_resize :: (array: *[] $T, new_count: s64, $initialize := true) { Basic.array_resize(array, new_count, initialize); }
+array_copy :: (dest: *[..] $T, source: [] T) {
+    array_reserve(dest, source.count);
+    memcpy(dest.data, source.data, source.count * size_of(T));
+    dest.count = source.count;
+}
+array_copy :: (array: [] $T) -> [] T { return Basic.array_copy(array); }
+
+// Decimal formatting without print's format-string machinery (~600 instructions per tprint): the same text as
+// print("%", v) for an s64. fmt_int_to writes at most 20 bytes and returns the count.
+fmt_int_to :: (dst: *u8, v: s64) -> s64 {
+    buf: [20] u8 = ---;
+    u: u64 = ifx v < 0 then (~cast,no_check(u64) v) + 1 else cast(u64) v;
+    n := 20;
+    while true { n -= 1; buf[n] = cast(u8) (#char "0" + u % 10); u /= 10; if u == 0 break; }
+    k := 0;
+    if v < 0 { dst[0] = #char "-"; k = 1; }
+    memcpy(dst + k, buf.data + n, 20 - n);
+    return k + 20 - n;
+}
+sb_append_int :: (sb: *String_Builder, v: s64) {
+    buf: [20] u8 = ---;
+    n := fmt_int_to(buf.data, v);
+    append(sb, string.{n, buf.data});
+}
+// tprint("%", v) / tprint("%%..", parts...) equivalents in `temp` (ptemp: released with Basic's temp storage by
+// reset_temporary_storage and the per-function marks of llc)
+int_to_tstr :: (v: s64) -> string {
+    p := cast(*u8) ptemp_alloc(20);
+    return string.{fmt_int_to(p, v), p};
+}
+str_join :: (parts: .. string) -> string {
+    n := 0;
+    for parts n += it.count;
+    p := cast(*u8) ptemp_alloc(n);
+    k := 0;
+    for parts { memcpy(p + k, it.data, it.count); k += it.count; }
+    return string.{n, p};
 }
 
 // SmallVector<Value *, 8> (and the visited sets SmallPtrSet<Value *, 8> made of one): 8 values inline, then temp.

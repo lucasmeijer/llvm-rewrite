@@ -197,6 +197,34 @@ Remaining / next:
 - Per-block costs left in isel: sd_get_leaf builds its CSE key twice, single-VT lists go through the VT-list hash.
 - Per-function: mf_reset frees and regrows every MachineFunction array.
 
+## Compile time / llc speed (2026-12-17 swarm)
+
+### Machine IR core, containers, parser, asm printer (jai_speed_mcore)
+
+Measured by callgrind on lua/sqlite3 (LLVM's opt -O2 output). Every change was checked byte-identical on the
+.s files of SPASS/lua/oggenc/sqlite3 (-O2, -O0 -fast-isel=false) and on jai opt -O2 output.
+- `array_grow_for_add` (3.4% self) was ~45 instructions of overhead per growth, because Basic.array_reserve's inlined
+  assert gave it a 4 KB String_Builder frame. The heap path is now `array_grow_heap` (out of line, no assert).
+  ir.jai also overrides `array_reserve`, `array_resize` and `array_copy` for `[..]` (same capacities) for the same
+  reason. A Basic procedure with an `assert` inlined into a hot caller costs that caller the frame plus its saves,
+  so check the disassembly for `sub $0x10..,%rsp`.
+- `mf_reset` keeps the function-sized mfn tables (count = 0). Growing operands (80-byte rows) and instrs again from
+  8 rows, with a realloc copy per doubling, was ~1.5%. The rows' small arrays (succs/preds/live_ins/succ_probs,
+  mem_ops, hints) live in `mf_arena`, which mf_reset empties, instead of a malloc and a free per row.
+- `Mach_Operand` reordered to 72 bytes. `mi_add_operand`: the shift/tie renumbering is out of line, and the
+  "extend the last operand array" path no longer zero-fills a row it overwrites. `mri_list_ends` is inline.
+- Basic `append(*String_Builder, ...)` is overridden in ir.jai with an inline fast path (copy into the current
+  buffer). The asm printer's hot `tprint`s (block labels, spill comments, symbol+offset, directives, imm and
+  scale) now use `fmt_int_to` / `int_to_tstr` / `str_join` (ptemp, the same lifetime as tprint's storage in llc).
+  print_to_builder costs ~600 instructions per call.
+- `symtab_str_hash` (SelectionDAG CSE keys, symbol tables): the byte loop over the tail is replaced by two
+  overlapping loads. The hash values are identical.
+- Hash_Table: new entry arrays are zeroed with one memset instead of running Entry's initializer per slot.
+- Lexer: character classes come from a 256-entry table (lex_identifier, lex_read_var_name).
+Result (instructions): lua -O2 6.486G -> 6.225G (-4.0%), -O0 3.168G -> 2.877G (-9.2%); sqlite3 -O2 -3.6%,
+-O0 -9.2%. The parser (5% of lua -O2) is already below LLVM's LLParser (476M vs 329M), and the asm printer is at
+par (LLVM emitFunctionBody 176M).
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,
