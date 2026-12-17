@@ -1209,16 +1209,38 @@ cgp_create_pointer_cast :: (b: *Irb, v: Value_Id, t: Type_Id, name := "") -> Val
     return irb_pointer_bitcast_or_addrspacecast(b, v, t, name);
 }
 
+// optimizeMemoryInst's SmallVectors (worklist, AddrModeInsts, the AddressingModeCombiner's modes), kept between
+// calls instead of growing fresh temp arrays per memory instruction; one set per nesting level
+Cgp_Mem_Scratch :: struct { worklist: [..] Value_Id; insts: [..] Value_Id; modes: [..] Cgp_Addr_Mode; }
+cgp_mem_scratch: [4] Cgp_Mem_Scratch;
+cgp_mem_depth: s64;
+
 cgp_optimize_memory_inst :: (mi: Value_Id, addr: Value_Id, access_ty: Type_Id, as: u32) -> bool {
     repl := addr;
     worklist: [..] Value_Id; worklist.allocator = temp;
+    addr_mode_insts: [..] Value_Id; addr_mode_insts.allocator = temp;
+    modes: Cgp_Am_Combiner;
+    modes.modes.allocator = temp;
+    sc: *Cgp_Mem_Scratch = null;
+    if cgp_mem_depth < cgp_mem_scratch.count {
+        sc = *cgp_mem_scratch[cgp_mem_depth];
+        if !sc.worklist.allocator.proc {
+            sc.worklist.allocator = context.default_allocator; sc.insts.allocator = context.default_allocator;
+            sc.modes.allocator = context.default_allocator;
+        }
+        worklist = sc.worklist; worklist.count = 0;
+        addr_mode_insts = sc.insts; addr_mode_insts.count = 0;
+        modes.modes = sc.modes; modes.modes.count = 0;
+    }
+    cgp_mem_depth += 1;
+    defer {
+        cgp_mem_depth -= 1;
+        if sc { sc.worklist = worklist; sc.insts = addr_mode_insts; sc.modes = modes.modes; }
+    }
     visited := vset_acquire();   // SmallPtrSet<Value *, 16> Visited
     defer vset_release(visited);
     array_add(*worklist, addr);
     phi_or_select_seen := false;
-    addr_mode_insts: [..] Value_Id; addr_mode_insts.allocator = temp;
-    modes: Cgp_Am_Combiner;
-    modes.modes.allocator = temp;
     modes.original = addr;
     defer amc_destroy(*modes);
     cgp_tpt.count = 0;

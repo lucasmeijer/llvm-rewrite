@@ -439,9 +439,33 @@ mca_scope_begin :: () {
     mca_scope_depth += 1;
 }
 mca_scope_end :: () { mca_scope_depth -= 1; }
+// mca_cfg_snapshot(x) == snap, without writing x: stops at the first difference
+mca_cfg_matches :: (snap: [] u32) -> bool {
+    if snap.count < 3 return false;
+    d := snap.data;
+    n := snap.count;
+    if d[0] != cast(u32) mfn.ir_func || d[1] != cast(u32) mfn.blocks.count || d[2] != cast(u32) mfn.first_block return false;
+    k := 3;
+    b := mfn.first_block;
+    while b != MI_NONE {
+        bb := *mfn.blocks[b];
+        ns := bb.succs.count; np := bb.succ_probs.count; npr := bb.preds.count;
+        if k + 6 > n return false;
+        if d[k] != b || d[k + 1] != cast(u32) bb.ir_block || d[k + 2] != cast(u32) ns || d[k + 3] != cast(u32) np ||
+           d[k + 4] != cast(u32) npr return false;
+        k += 6;
+        if k + ns + max(ns, np) + npr > n return false;
+        for bb.succs { if d[k] != it return false; k += 1; }
+        for bb.succ_probs { if d[k] != it return false; k += 1; }
+        for bb.preds { if d[k] != it return false; k += 1; }
+        for np + 1..ns { if d[k] != 0 return false; k += 1; }
+        b = bb.next;
+    }
+    return k == n;
+}
 mca_is_current :: (kind: Mca_Kind) -> bool {
     if !mca_valid[kind] return false;
-    if mca_scope_depth == 0 mca_cfg_snapshot(*mca_scratch);
+    if mca_scope_depth == 0 return mca_cfg_matches(mca_snap[kind]);
     snap := *mca_snap[kind];
     if snap.count != mca_scratch.count return false;
     return memcmp(snap.data, mca_scratch.data, snap.count * size_of(u32)) == 0;

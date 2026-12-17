@@ -15,8 +15,45 @@ x86_is_cmovcc :: (o: u32) -> bool {
            o == X86.CMOV64rm || o == X86.CMOV16rr_ND || o == X86.CMOV32rr_ND || o == X86.CMOV64rr_ND ||
            o == X86.CMOV16rm_ND || o == X86.CMOV32rm_ND || o == X86.CMOV64rm_ND;
 }
-x86_is_cfcmovcc :: (o: u32) -> bool { n := x86_opcode_name(o); return begins_with(n, "CFCMOV"); }
-x86_is_ccmpcc :: (o: u32) -> bool { n := x86_opcode_name(o); return begins_with(n, "CCMP") || begins_with(n, "CTEST"); }
+x86_is_cfcmovcc :: (o: u32) -> bool { return (x86_opc_name_flags(o) & OPCN_CFCMOV) != 0; }
+x86_is_ccmpcc :: (o: u32) -> bool { return (x86_opc_name_flags(o) & OPCN_CCMP) != 0; }
+
+// The opcode-name tests above and below (LLVM switches over opcode lists), evaluated once per opcode
+OPCN_KNOWN :: 0x1;
+OPCN_CFCMOV :: 0x2;
+OPCN_CCMP :: 0x4;
+OPCN_AND :: 0x8;
+OPCN_SHIFT_ROTATE :: 0x10;
+OPCN_DEF_CONVERTIBLE :: 0x20;        // the name-based cases of isDefConvertible
+OPCN_CLEARS_OVERFLOW :: 0x40;
+OPCN_NO_SIGN_FLAG :: 0x80;
+x86_opc_name_memo: [..] u8;
+x86_opc_name_flags :: inline (o: u32) -> u8 {
+    if o < x86_opc_name_memo.count { f := x86_opc_name_memo[o]; if f return f; }
+    return x86_opc_name_flags_compute(o);
+}
+x86_opc_name_flags_compute :: (o: u32) -> u8 {
+    n := x86_opcode_name(o);
+    f: u8 = OPCN_KNOWN;
+    if begins_with(n, "CFCMOV") f |= OPCN_CFCMOV;
+    if begins_with(n, "CCMP") || begins_with(n, "CTEST") f |= OPCN_CCMP;
+    if n.count > 3 && begins_with(n, "AND") && n[3] >= #char "0" && n[3] <= #char "9" f |= OPCN_AND;
+    for p: string.["SHL", "SHR", "SAR", "ROL", "ROR", "RCL", "RCR"] if begins_with(n, p) { f |= OPCN_SHIFT_ROTATE; break; }
+    no_sign := false; clears := false;
+    if tii_is_def_convertible_by_name(n, *no_sign, *clears) {
+        f |= OPCN_DEF_CONVERTIBLE;
+        if clears f |= OPCN_CLEARS_OVERFLOW;
+        if no_sign f |= OPCN_NO_SIGN_FLAG;
+    }
+    if o >= x86_opc_name_memo.count {
+        if !x86_opc_name_memo.allocator.proc x86_opc_name_memo.allocator = context.default_allocator;
+        old := x86_opc_name_memo.count;
+        array_resize(*x86_opc_name_memo, max(cast(s64) o + 1, cast(s64) X86.INSTRUCTION_LIST_END));
+        for old..x86_opc_name_memo.count-1 x86_opc_name_memo[it] = 0;
+    }
+    x86_opc_name_memo[o] = f;
+    return f;
+}
 
 // X86::getCondSrcNoFromDesc
 x86_get_cond_src_no_from_desc :: (o: u32) -> s64 {
@@ -142,10 +179,7 @@ tii_truncated_shift_count :: (i: Mi, k: s64) -> u64 {
     return (cast,no_check(u64) mi_op(i, k).imm) & mask;
 }
 
-x86_is_and_opcode :: (o: u32) -> bool {
-    n := x86_opcode_name(o);
-    return n.count > 3 && begins_with(n, "AND") && n[3] >= #char "0" && n[3] <= #char "9";
-}
+x86_is_and_opcode :: (o: u32) -> bool { return (x86_opc_name_flags(o) & OPCN_AND) != 0; }
 
 // isDefConvertible (X86InstrInfo.cpp)
 tii_is_def_convertible :: (i: Mi, no_sign_flag: *bool, clears_overflow_flag: *bool) -> bool {
@@ -166,7 +200,14 @@ tii_is_def_convertible :: (i: Mi, no_sign_flag: *bool, clears_overflow_flag: *bo
     if o == X86.SHRD16rri8 || o == X86.SHRD32rri8 || o == X86.SHRD64rri8 ||
        o == X86.SHLD16rri8 || o == X86.SHLD32rri8 || o == X86.SHLD64rri8
         return tii_truncated_shift_count(i, 3) != 0;
-    n := x86_opcode_name(o);
+    f := x86_opc_name_flags(o);
+    if !(f & OPCN_DEF_CONVERTIBLE) return false;
+    clears_overflow_flag.* = (f & OPCN_CLEARS_OVERFLOW) != 0;
+    no_sign_flag.* = (f & OPCN_NO_SIGN_FLAG) != 0;
+    return true;
+}
+// the opcode-name part of isDefConvertible (x86_opc_name_flags evaluates it once per opcode)
+tii_is_def_convertible_by_name :: (n: string, no_sign_flag: *bool, clears_overflow_flag: *bool) -> bool {
     // SUB/ADD/ADC/SBB {64ri32,32ri,16ri,8ri,rr,rm}, DEC/INC/NEG r, LZCNT/POPCNT/TZCNT rr/rm
     for p: string.["SUB", "ADD", "ADC", "SBB"] {
         if !begins_with(n, p) continue;
@@ -520,11 +561,7 @@ tii_convert_alu_rr_2_ri :: (o: u32) -> u32 {
     return 0;
 }
 
-tii_is_shift_rotate_cl :: (o: u32) -> bool {
-    n := x86_opcode_name(o);
-    for p: string.["SHL", "SHR", "SAR", "ROL", "ROR", "RCL", "RCR"] if begins_with(n, p) return true;
-    return false;
-}
+tii_is_shift_rotate_cl :: (o: u32) -> bool { return (x86_opc_name_flags(o) & OPCN_SHIFT_ROTATE) != 0; }
 
 mri_has_one_non_dbg_use_ :: (r: Mreg) -> bool { return mri_has_one_non_dbg_use(r); }
 
