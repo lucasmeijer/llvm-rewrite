@@ -10,7 +10,6 @@
 Xl_Dag_Legalizer :: struct {
     dag: *Sel_Dag;
     st: *X86_Lowering;
-    legalized: Table(u32, bool);
     changed: bool;
     // SelectionDAG::LegalizeOp(N, UpdatedNodes) (the combiner after LegalizeDAG): the replacement nodes, and whether
     // N itself was replaced (ReplacedNode erases it from LegalizedNodes)
@@ -36,9 +35,7 @@ xl_legalize_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32, updated: *[..] u3
     lz: Xl_Dag_Legalizer;
     lz.dag = dag; lz.st = st; lz.updated = updated;
     lz.replaced.allocator = temp;
-    table_set(*lz.legalized, n, true);
     xl_legalize_op(*lz, n);
-    deinit(*lz.legalized);
     return !array_find(lz.replaced, n) && dag.n_opc[n] != ISD.DELETED_NODE;
 }
 
@@ -49,7 +46,6 @@ xl_legalize_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32, updated: *[..] u3
 xl_legalize_dag :: (dag: *Sel_Dag, st: *X86_Lowering) {
     lz: Xl_Dag_Legalizer;
     lz.dag = dag; lz.st = st;
-    lz.legalized.allocator = temp;
     sd_assign_topological_order(dag);
     done: [..] bool; done.allocator = temp;   // LegalizedNodes, by node row
     is_dead :: (dag: *Sel_Dag, n: u32) -> bool #expand { return sd_use_empty(dag, n) && n != dag.root.node; }

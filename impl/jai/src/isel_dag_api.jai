@@ -31,7 +31,7 @@ isel_users :: (dag: *Sel_Dag, n: u32) -> [] u32 {
     out: [..] u32;
     out.allocator = temp;
     u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { if dag.u_user[u] != SD_NULL_NODE array_add(*out, dag.u_user[u]); u = dag.u_next[u]; }
+    while u != SD_NULL_NODE { if dag.uses[u].user != SD_NULL_NODE array_add(*out, dag.uses[u].user); u = dag.uses[u].next; }
     return out;
 }
 // More than one use of a non-chain value of n (CheckFoldableChainNode)
@@ -39,8 +39,8 @@ isel_num_non_chain_uses_exceeds_one :: (dag: *Sel_Dag, n: u32) -> bool {
     k := 0;
     u := dag.n_first_use[n];
     while u != SD_NULL_NODE {
-        if sd_node_vt(dag, n, dag.u_res[u]) != .Other { k += 1; if k > 1 return true; }
-        u = dag.u_next[u];
+        if sd_node_vt(dag, n, dag.uses[u].res) != .Other { k += 1; if k > 1 return true; }
+        u = dag.uses[u].next;
     }
     return false;
 }
@@ -49,9 +49,9 @@ isel_is_only_user_of :: (dag: *Sel_Dag, user: u32, def: u32) -> bool {
     seen := false;
     u := dag.n_first_use[def];
     while u != SD_NULL_NODE {
-        if dag.u_user[u] != user return false;
+        if dag.uses[u].user != user return false;
         seen = true;
-        u = dag.u_next[u];
+        u = dag.uses[u].next;
     }
     return seen;
 }
@@ -61,8 +61,8 @@ isel_glued_user :: (dag: *Sel_Dag, n: u32) -> u32 {
     if nv == 0 || sd_node_vt(dag, n, nv - 1) != .Glue return SD_NULL_NODE;
     u := dag.n_first_use[n];
     while u != SD_NULL_NODE {
-        if dag.u_res[u] == nv - 1 && dag.u_user[u] != SD_NULL_NODE return dag.u_user[u];
-        u = dag.u_next[u];
+        if dag.uses[u].res == nv - 1 && dag.uses[u].user != SD_NULL_NODE return dag.uses[u].user;
+        u = dag.uses[u].next;
     }
     return SD_NULL_NODE;
 }
@@ -73,7 +73,7 @@ isel_is_operand_of :: (dag: *Sel_Dag, v: SDValue, user: u32) -> bool {
 }
 isel_has_any_use_of_value :: (dag: *Sel_Dag, n: u32, res: u32) -> bool {
     u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { if dag.u_res[u] == res return true; u = dag.u_next[u]; }
+    while u != SD_NULL_NODE { if dag.uses[u].res == res return true; u = dag.uses[u].next; }
     return false;
 }
 isel_register_of :: inline (dag: *Sel_Dag, n: u32) -> u32 { return sd_reg(dag, n); }

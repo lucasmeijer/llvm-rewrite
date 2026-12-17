@@ -481,7 +481,7 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
     }
     try_add :: (c: *Xl_Combiner, u: u32, base: Xl_Base_Index_Offset, mem_vt: MVT, nt: bool, root: u32, nodes: *[..] Xl_Mem_Op_Link) {
         dag := c.dag;
-        user := dag.u_user[u];
+        user := dag.uses[u].user;
         if user == SD_NULL_NODE return;
         if u - dag.n_ops[user] != 0 return;   // This must be a chain use.
         if dag.n_opc[user] != ISD.STORE return;
@@ -494,22 +494,22 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
         if array_find(c.sm.chains_without_mergeable, root) return SD_NULL_NODE;
         u := dag.n_first_use[root];
         while u != SD_NULL_NODE && explored < 1024 {
-            user := dag.u_user[u];
+            user := dag.uses[u].user;
             if user != SD_NULL_NODE && u - dag.n_ops[user] == 0 {
                 if dag.n_opc[user] == ISD.LOAD {   // walk down chain
                     u2 := dag.n_first_use[user];
-                    while u2 != SD_NULL_NODE { try_add(c, u2, base, mem_vt, nt, root, nodes); u2 = dag.u_next[u2]; }
+                    while u2 != SD_NULL_NODE { try_add(c, u2, base, mem_vt, nt, root, nodes); u2 = dag.uses[u2].next; }
                 }
                 if dag.n_opc[user] == ISD.STORE try_add(c, u, base, mem_vt, nt, root, nodes);
             }
-            u = dag.u_next[u];
+            u = dag.uses[u].next;
             explored += 1;
         }
     } else {
         u := dag.n_first_use[root];
         while u != SD_NULL_NODE && explored < 1024 {
             try_add(c, u, base, mem_vt, nt, root, nodes);
-            u = dag.u_next[u];
+            u = dag.uses[u].next;
             explored += 1;
         }
     }
@@ -787,7 +787,7 @@ xl_visit_load :: (c: *Xl_Combiner, n: u32) -> SDValue {
         // uses of the chain input (i.e. delete the dead load).
         has_value_use := false;
         u := dag.n_first_use[n];
-        while u != SD_NULL_NODE { if dag.u_res[u] == 0 { has_value_use = true; break; } u = dag.u_next[u]; }
+        while u != SD_NULL_NODE { if dag.uses[u].res == 0 { has_value_use = true; break; } u = dag.uses[u].next; }
         if !has_value_use {
             mark := dag.deleted_log.count;
             sd_replace_all_uses_with(dag, .{n, 1}, chain);

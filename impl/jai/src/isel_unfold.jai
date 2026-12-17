@@ -314,9 +314,9 @@ isel_cluster_neighboring_loads :: (dag: *Sel_Dag, node: u32) {
     use_count := 0;
     u := dag.n_first_use[chain.node];
     while u != SD_NULL_NODE && use_count < 100 {
-        defer { u = dag.u_next[u]; use_count += 1; }
-        if dag.u_res[u] != chain.res continue;
-        user := dag.u_user[u];
+        defer { u = dag.uses[u].next; use_count += 1; }
+        if dag.uses[u].res != chain.res continue;
+        user := dag.uses[u].user;
         if user == node || array_find(visited, user) continue;
         array_add(*visited, user);
         ok, off1, off2 := x86_are_loads_from_same_base_ptr(dag, base, user);

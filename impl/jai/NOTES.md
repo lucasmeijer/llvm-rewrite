@@ -4875,3 +4875,21 @@ Not ported / next steps:
 - The MIR driver (ra_mir_parse.jai) follows MIParser: blocks are numbered in layout order (printed bb.N are names),
   fixed objects are created in yaml order (yaml id k = FI -(k+1), llc prints them back reversed), %stack ids may have
   holes, quoted constant-expression memory-operand pointers go through the IR parser.
+
+## Compile time / llc speed (2026-12-17 swarm)
+
+### jai_speed_sdag (SelectionDAG, isel)
+- The CSE map (FoldingSet) is a dense open-addressing table of (gen, hash, node) slots. Keys are u32 words in a per-DAG
+  pool, not strings in a generic Table. sd_reset empties it by bumping `cse_gen`, without clearing anything.
+  Node and use rows are written in place: capacity is reserved for all n_* arrays at once, and the use rows are one
+  `Sd_Use` struct, so a use-list walk reads one row. Interned VT lists survive sd_reset; their ids only need to be
+  stable within one DAG.
+- SelectCodeCommon: the opcode dispatch is an `if opcode == { case }` switch (a jump table), not an if-chain. The
+  scratch vectors are reused across calls, one set per nesting depth, and the MatchScope NodeStack copies live in a
+  single flat buffer.
+- Write-only or membership-only Tables became dense bool arrays by node row: xl_legalize_node `legalized` (per-node
+  heap table, removed), isel BuildSchedUnits visited, live-out vreg info, the type legalizer's `handled`.
+  sd_is_commutative_binop is a switch, not a linear scan (it was 70M instructions of xl_dag_combine on lua).
+- lua -O2: isel (SelectAllBasicBlocks) went from 2.31G to about 1.70G instructions; LLVM's is 1.47G. Unpublished
+  next steps (in wip/jai_speed_sdag): a pruning-set flag in the combiner, size-once sd_users/isel_users, inline
+  NodeStack restore, a 2-VT-list cache, cached OS flags in X86_Lowering.

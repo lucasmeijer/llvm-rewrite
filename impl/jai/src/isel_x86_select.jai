@@ -545,15 +545,15 @@ isel_x86_has_no_sign_flag_uses :: (st: *Isel_State, flags: SDValue) -> bool {
     dag := st.dag;
     u := dag.n_first_use[flags.node];
     while u != SD_NULL_NODE {
-        defer u = dag.u_next[u];
-        if dag.u_res[u] != flags.res continue;
-        user := dag.u_user[u];
+        defer u = dag.uses[u].next;
+        if dag.uses[u].res != flags.res continue;
+        user := dag.uses[u].user;
         if isel_opcode(dag, user) != ISD.CopyToReg || isel_register_of(dag, isel_operand(dag, user, 1).node) != X86.EFLAGS return false;
         fu := dag.n_first_use[user];
         while fu != SD_NULL_NODE {
-            defer fu = dag.u_next[fu];
-            if dag.u_res[fu] != 1 continue;
-            fuser := dag.u_user[fu];
+            defer fu = dag.uses[fu].next;
+            if dag.uses[fu].res != 1 continue;
+            fuser := dag.uses[fu].user;
             if !isel_is_machine_node(dag, fuser) return false;
             cc := isel_x86_cond_from_node(dag, fuser);
             if cc == X86.COND_A || cc == X86.COND_AE || cc == X86.COND_B || cc == X86.COND_BE || cc == X86.COND_E ||

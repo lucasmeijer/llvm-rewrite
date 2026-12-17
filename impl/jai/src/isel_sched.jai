@@ -115,8 +115,11 @@ isel_new_sunit :: (s: *Isel_Sched, n: u32) -> u32 {
 isel_build_sched_units :: (s: *Isel_Sched) {
     dag := s.st.dag;
     // Reset the node ids (used as SUnit numbers) and the worklist marks.
-    visited: Table(u32, bool);
+    // visited set: dense by node row (rows are < n_opc.count)
+    visited: [..] bool;
     visited.allocator = temp;
+    array_resize(*visited, dag.n_opc.count, initialize = false);
+    memset(visited.data, 0, visited.count);
     n := isel_all_nodes_first(dag);
     while n != ISEL_NO_NODE { isel_set_node_id(dag, n, -1); n = isel_all_nodes_next(dag, n); }
 
@@ -126,14 +129,14 @@ isel_build_sched_units :: (s: *Isel_Sched) {
     call_sunits.allocator = temp;
     root := isel_root(dag).node;
     array_add(*worklist, root);
-    table_set(*visited, root, true);
+    visited[root] = true;
     while worklist.count {
         ni := pop(*worklist);
         // Add all operands to the worklist unless they've already been added.
         for i: 0..(cast(s64) isel_num_operands(dag, ni)) - 1 {
             op := isel_operand(dag, ni, cast(u32) i).node;
-            if table_find_pointer(*visited, op) continue;
-            table_set(*visited, op, true);
+            if visited[op] continue;
+            visited[op] = true;
             array_add(*worklist, op);
         }
         if isel_is_passive_node(dag, ni) continue;   // Leaf node, e.g. a TargetImmediate.

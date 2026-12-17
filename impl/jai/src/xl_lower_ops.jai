@@ -175,13 +175,13 @@ xl_cc_const :: (dag: *Sel_Dag, cc: s64) -> SDValue { return sd_get_target_consta
 xl_has_non_flags_use :: (dag: *Sel_Dag, op: SDValue) -> bool {
     u := dag.n_first_use[op.node];
     while u != SD_NULL_NODE {
-        defer u = dag.u_next[u];
-        user := dag.u_user[u];
+        defer u = dag.uses[u].next;
+        user := dag.uses[u].user;
         uop := u - dag.n_ops[user];   // the operand number
         if sd_opc(dag, user) == ISD.TRUNCATE && sd_has_one_use(dag, user) {
             uu := dag.n_first_use[user];
-            uop = uu - dag.n_ops[dag.u_user[uu]];
-            user = dag.u_user[uu];
+            uop = uu - dag.n_ops[dag.uses[uu].user];
+            user = dag.uses[uu].user;
         }
         o := sd_opc(dag, user);
         if o != ISD.BRCOND && o != ISD.SETCC && !(o == ISD.SELECT && uop == 0) return true;
