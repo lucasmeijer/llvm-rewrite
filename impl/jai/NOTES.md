@@ -225,6 +225,22 @@ Result (instructions): lua -O2 6.486G -> 6.225G (-4.0%), -O0 3.168G -> 2.877G (-
 -O0 -9.2%. The parser (5% of lua -O2) is already below LLVM's LLParser (476M vs 329M), and the asm printer is at
 par (LLVM emitFunctionBody 176M).
 
+### FastISel (jai_speed_o0)
+
+- llc -O0 now selects with FastISel like LLVM (`fi_core.jai` FastISel.cpp, `fi_x86.jai` X86FastISel.cpp,
+  `fi_driver.jai` SelectAllBasicBlocks' FastISel path, `cgt_x86_fast_isel.jai` generated from X86GenFastISel.inc
+  by `gen/gen_x86_fast_isel.py`). `-fast-isel=false` keeps the old SelectionDAG-only path byte-identically.
+  `-jai-fast-isel-stats` prints FastISel's statistics; on lua and sqlite3 every count equals `llc -O0 -stats`
+  (lua: 37214 selected, 521 DAG blocks, 8269 fast blocks, 99 argument fallbacks), so the fallback points are LLVM's.
+- Hooks into sdag files: `Sd_Fli.fast_isel` (getValueImpl of a not-yet-selected instruction creates its vreg;
+  SelectionDAG LowerArguments exports every used argument), `isel_finish_basic_block` / `isel_function_end`
+  factored out of isel_select_all_basic_blocks; the stack protector uses the IR check under FastISel.
+- Not ported (falls back to the SelectionDAG exactly where these would have been handled, so output differs there):
+  inline asm with an empty constraint string, stackprotector / dbg_declare / SSE cvtt / crc32 intrinsics,
+  AVX-512 SSE selects (fatal), x87 rounding of call results (fatal; not reachable on SysV x86-64).
+- Remaining -O0 .s differences against LLVM are in SelectionDAG-selected parts (e.g. `select i1` becomes a CMOV
+  instead of and/or, constant-pool section grouping, PHI-copy order of switch blocks), not FastISel.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,
