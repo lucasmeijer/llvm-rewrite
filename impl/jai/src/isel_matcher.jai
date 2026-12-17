@@ -301,13 +301,19 @@ isel_decode_child_type :: (st: *Isel_State, opcode: u32, table: [] u8, idx: *s64
 
 // EnforceNodeIdInvariant: all users of a node that is going to be selected have invalidated (negative) ids.
 isel_enforce_node_id_invariant :: (st: *Isel_State, node: u32) {
+    dag := st.dag;
     work: [..] u32;
     work.allocator = temp;
     array_add(*work, node);
     while work.count {
         n := pop(*work);
-        for u: isel_users(st.dag, n) {
-            uid := isel_node_id(st.dag, u);
+        // (the users in use-list order, walked in place: isel_users would copy them)
+        r := dag.n_first_use[n];
+        while r != SD_NULL_NODE {
+            u := dag.uses[r].user;
+            r = dag.uses[r].next;
+            if u == SD_NULL_NODE continue;   // a handle
+            uid := isel_node_id(dag, u);
             if uid > 0 {
                 isel_invalidate_node_id(st, u);
                 array_add(*work, u);
@@ -1353,8 +1359,9 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             // Restore the interpreter state back to the point where the scope was formed.
             last := *match_scopes[match_scopes.count - 1];
             recorded.count = last.num_recorded;
-            array_resize(*node_stack, last.ns_count, initialize = false);
-            memcpy(node_stack.data, saved_stacks.data + last.ns_off, last.ns_count * size_of(SDValue));
+            // (node_stack held ns_count entries when the scope was pushed, so its capacity suffices; stacks are short)
+            node_stack.count = last.ns_count;
+            for k: 0..last.ns_count - 1 node_stack.data[k] = saved_stacks.data[last.ns_off + k];
             n = node_stack[node_stack.count - 1];
             if last.num_matched_mem_refs != matched_mem_refs.count matched_mem_refs.count = last.num_matched_mem_refs;
             idx = last.fail_index;
@@ -1378,11 +1385,11 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
 }
 
 // appends all of b to a (one capacity check, one copy)
-isel_append_values :: (a: *[..] $T, b: [] T) {
+isel_append_values :: inline (a: *[..] $T, b: [] T) {
     old := a.count;
     if old + b.count > a.allocated array_reserve(a, max(old + b.count, a.allocated * 2, 16));
     a.count = old + b.count;
-    if b.count memcpy(a.data + old, b.data, b.count * size_of(T));
+    for k: 0..b.count - 1 a.data[old + k] = b.data[k];   // (short: a NodeStack)
 }
 
 isel_trace := false;   // set by llc -jai-isel-trace (debugging aid)

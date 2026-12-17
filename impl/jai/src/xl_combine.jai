@@ -35,6 +35,7 @@ Xl_Combiner :: struct {
     worklist: [..] u32;        // SD_NULL_NODE = removed entry
     wl_index: [..] s32;        // CombinerWorklistIndex per node row
     pruning: [..] u32;         // PruningList (insertion order, unique)
+    in_pruning: [..] bool;     // per node row: in pruning (the SetVector's set; same size as wl_index)
     sm: Xl_Store_Merge_State;  // store merging state (xl_combine_store.jai)
 }
 
@@ -46,6 +47,8 @@ xl_cmb_grow_index :: (c: *Xl_Combiner, n: u32) {
     old := c.wl_index.count;
     array_resize(*c.wl_index, max(cast(s64) n + 1, c.dag.n_opc.count, old * 2), initialize = false);
     for i: old..c.wl_index.count - 1 c.wl_index[i] = -1;
+    array_resize(*c.in_pruning, c.wl_index.count, initialize = false);
+    memset(c.in_pruning.data + old, 0, c.in_pruning.count - old);
 }
 
 // AddToWorklist
@@ -53,7 +56,7 @@ xl_cmb_add :: (c: *Xl_Combiner, n: u32, candidate_for_pruning := true, skip_if_c
     if c.dag.n_opc[n] == ISD.DELETED_NODE return;
     idx := xl_cmb_index(c, n);
     if skip_if_combined_before && idx.* == -2 return;
-    if candidate_for_pruning && !array_find(c.pruning, n) array_add(*c.pruning, n);
+    if candidate_for_pruning && !c.in_pruning[n] { array_add(*c.pruning, n); c.in_pruning[n] = true; }
     if idx.* < 0 {
         idx.* = cast(s32) c.worklist.count;
         array_add(*c.worklist, n);
@@ -62,8 +65,11 @@ xl_cmb_add :: (c: *Xl_Combiner, n: u32, candidate_for_pruning := true, skip_if_c
 
 // removeFromWorklist
 xl_cmb_remove :: (c: *Xl_Combiner, n: u32) {
-    for c.pruning if it == n { array_ordered_remove_by_index(*c.pruning, it_index); break; }
     idx := xl_cmb_index(c, n);
+    if c.in_pruning[n] {
+        c.in_pruning[n] = false;
+        for c.pruning if it == n { array_ordered_remove_by_index(*c.pruning, it_index); break; }
+    }
     if idx.* >= 0 c.worklist[idx.*] = SD_NULL_NODE;
     idx.* = -2;   // (LLVM sets -1 after erasing; a deleted node is never re-added)
 }
@@ -101,6 +107,7 @@ xl_cmb_delete_unused :: (c: *Xl_Combiner, n_in: u32) -> bool {
 xl_cmb_next :: (c: *Xl_Combiner) -> u32 {
     while c.pruning.count {
         n := pop(*c.pruning);
+        c.in_pruning[n] = false;
         if c.dag.n_opc[n] != ISD.DELETED_NODE && sd_use_empty(c.dag, n) xl_cmb_delete_unused(c, n);
     }
     n: u32 = SD_NULL_NODE;
@@ -117,7 +124,7 @@ xl_dag_combine :: (dag: *Sel_Dag, st: *X86_Lowering, level: Xl_Combine_Level) {
     c.dag = dag; c.st = st; c.level = level;
     c.legal_operations = level >= .AfterLegalizeVectorOps;
     c.legal_types = level >= .AfterLegalizeTypes;
-    c.worklist.allocator = temp; c.wl_index.allocator = temp; c.pruning.allocator = temp;
+    c.worklist.allocator = temp; c.wl_index.allocator = temp; c.pruning.allocator = temp; c.in_pruning.allocator = temp;
     c.sm.chains_without_mergeable.allocator = temp; c.sm.root_count.allocator = temp;
     // X86 useTopologicalSorting() is true: AssignTopologicalOrder, then add all nodes in reverse.
     sd_assign_topological_order(dag);

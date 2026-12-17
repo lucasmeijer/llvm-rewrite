@@ -25,6 +25,9 @@ MVT_SCALABLE :: 1 << 30;
 X86_Lowering :: struct {
     feat: [X86_FEATURE_WORDS] u64;
     triple: string;
+    os_cache_triple: string;     // the triple os_is_windows / os_is_darwin were computed for (Triple parses the OS once)
+    os_is_windows: bool;
+    os_is_darwin: bool;
     tune_cpu: string;            // the TuneCPU the scheduling model comes from (MCSubtargetInfo::InitMCProcessorInfo)
     prefer_vector_width: u32 = 0xFFFF_FFFF;
     required_vector_width: u32 = 0xFFFF_FFFF;
@@ -216,12 +219,19 @@ st_triple_part :: (t: string, k: s64) -> string {
 }
 st_os :: (st: *X86_Lowering) -> string { return st_triple_part(st.triple, 2); }
 st_env :: (st: *X86_Lowering) -> string { return st_triple_part(st.triple, 3); }
-st_isOSWindows :: (st: *X86_Lowering) -> bool { return begins_with(st_os(st), "windows") || begins_with(st_os(st), "win32"); }
+st_os_flags :: inline (st: *X86_Lowering) {
+    if st.os_cache_triple.data == st.triple.data && st.os_cache_triple.count == st.triple.count return;
+    o := st_os(st);
+    st.os_is_windows = begins_with(o, "windows") || begins_with(o, "win32");
+    st.os_is_darwin = begins_with(o, "darwin") || begins_with(o, "macos") || begins_with(o, "ios") || begins_with(o, "tvos") || begins_with(o, "watchos");
+    st.os_cache_triple = st.triple;
+}
+st_isOSWindows :: (st: *X86_Lowering) -> bool { st_os_flags(st); return st.os_is_windows; }
 st_isTargetWin64 :: (st: *X86_Lowering) -> bool { return st_is64Bit(st) && st_isOSWindows(st); }
 st_isTargetWindowsMSVC :: (st: *X86_Lowering) -> bool { e := st_env(st); return st_isOSWindows(st) && (e == "" || begins_with(e, "msvc")); }
 st_isTargetWindowsItanium :: (st: *X86_Lowering) -> bool { return st_isOSWindows(st) && begins_with(st_env(st), "itanium"); }
 st_isTargetCygMing :: (st: *X86_Lowering) -> bool { e := st_env(st); return st_isOSWindows(st) && (begins_with(e, "gnu") || begins_with(e, "cygnus")); }
-st_isTargetDarwin :: (st: *X86_Lowering) -> bool { o := st_os(st); return begins_with(o, "darwin") || begins_with(o, "macos") || begins_with(o, "ios") || begins_with(o, "tvos") || begins_with(o, "watchos"); }
+st_isTargetDarwin :: (st: *X86_Lowering) -> bool { st_os_flags(st); return st.os_is_darwin; }
 st_isTargetELF :: (st: *X86_Lowering) -> bool { return !st_isOSWindows(st) && !st_isTargetDarwin(st); }
 st_isTargetPS :: (st: *X86_Lowering) -> bool { o := st_os(st); return begins_with(o, "ps4") || begins_with(o, "ps5"); }
 
