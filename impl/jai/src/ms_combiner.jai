@@ -795,8 +795,7 @@ mc_combine_instructions :: (b: Mbb) -> bool {
 
 ms_machine_combiner_run :: () -> bool {
     tsm_init();
-    mdt_compute();
-    mloop_compute();
+    mca_scope_begin(); mdt_compute(); mloop_compute(); mca_scope_end();
     mtm_init();
     changed := false;
     b := mfn.first_block;

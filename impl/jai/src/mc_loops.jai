@@ -431,15 +431,29 @@ mca_cfg_snapshot :: (out: *[..] u32) {
     }
     out.count = k;
 }
+// Inside mca_scope_begin / mca_scope_end (several analyses asked for in a row, nothing changes the CFG in
+// between) one snapshot of the current CFG serves every check.
+mca_scope_depth: s32;
+mca_scope_begin :: () {
+    if mca_scope_depth == 0 mca_cfg_snapshot(*mca_scratch);
+    mca_scope_depth += 1;
+}
+mca_scope_end :: () { mca_scope_depth -= 1; }
 mca_is_current :: (kind: Mca_Kind) -> bool {
     if !mca_valid[kind] return false;
-    mca_cfg_snapshot(*mca_scratch);
+    if mca_scope_depth == 0 mca_cfg_snapshot(*mca_scratch);
     snap := *mca_snap[kind];
     if snap.count != mca_scratch.count return false;
     return memcmp(snap.data, mca_scratch.data, snap.count * size_of(u32)) == 0;
 }
 mca_mark_computed :: (kind: Mca_Kind) {
-    mca_cfg_snapshot(*mca_snap[kind]);
+    snap := *mca_snap[kind];
+    if mca_scope_depth > 0 {
+        if !snap.allocator.proc snap.allocator = context.default_allocator;
+        array_reserve(snap, mca_scratch.count);
+        snap.count = mca_scratch.count;
+        memcpy(snap.data, mca_scratch.data, mca_scratch.count * size_of(u32));
+    } else mca_cfg_snapshot(snap);
     mca_valid[kind] = true;
 }
 mca_invalidate :: (kind: Mca_Kind) { mca_valid[kind] = false; }

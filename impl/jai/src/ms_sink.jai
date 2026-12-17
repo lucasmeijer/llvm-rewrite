@@ -57,6 +57,8 @@ ms_sink_run :: () -> bool {
 }
 
 ms_sink_compute_analyses :: () {
+    mca_scope_begin();
+    defer mca_scope_end();
     mdt_compute();
     mpdt_compute();
     mloop_compute();   // MBFI's loops

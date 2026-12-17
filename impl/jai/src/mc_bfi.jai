@@ -51,6 +51,8 @@ mbb_irr_loop_header_weight :: (b: Mbb) -> (bool, u64) {
 
 // MachineBlockFrequencyInfo::calculate (recomputes the dominator tree and loops it depends on)
 mbfi_compute :: () {
+    mca_scope_begin();
+    defer mca_scope_end();
     mdt_compute();
     mloop_compute();
     if mca_is_current(.MBFI) return;

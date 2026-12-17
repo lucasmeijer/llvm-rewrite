@@ -136,16 +136,24 @@ bpi_is_edge_hot :: (b: *Bpi, src: Value_Id, dst: Value_Id) -> bool { return bpi_
 cfg_sccs :: (entry: Value_Id, out: *[..] [..] Value_Id) {
     Elem :: struct { node: Value_Id; next_child: u32; min_visited: u32; }
     visit_num: u32 = 0;
-    numbers: Table(Value_Id, u32); numbers.allocator = temp;
+    // nodeVisitNumbers by block number (0 = not visited yet; visit numbers start at 1)
+    f := block_fn(entry);
+    ensure_block_numbers(f);
+    numbers := NewArray(cast(s64) fn_max_block_number(f), u32,, allocator = temp);
+    num_of :: inline (b: Value_Id) -> s64 {
+        n := block(b).number;
+        if n == BLOCK_NUMBER_NONE || n == BLOCK_NUMBER_PENDING fatal("cfg_sccs: a block without a block number");
+        return cast(s64) n;
+    }
     scc_stack: [..] Value_Id; scc_stack.allocator = temp;
     visit_stack: [..] Elem; visit_stack.allocator = temp;
-    visit_one :: (n: Value_Id, visit_num: *u32, numbers: *Table(Value_Id, u32), scc_stack: *[..] Value_Id, visit_stack: *[..] Elem) {
+    visit_one :: (n: Value_Id, visit_num: *u32, numbers: [] u32, scc_stack: *[..] Value_Id, visit_stack: *[..] Elem) {
         visit_num.* += 1;
-        table_set(numbers, n, visit_num.*);
+        numbers[num_of(n)] = visit_num.*;
         array_add(scc_stack, n);
         array_add(visit_stack, .{n, 0, visit_num.*});
     }
-    visit_one(entry, *visit_num, *numbers, *scc_stack, *visit_stack);
+    visit_one(entry, *visit_num, numbers, *scc_stack, *visit_stack);
     while visit_stack.count {
         // DFSVisitChildren
         while true {
@@ -155,21 +163,21 @@ cfg_sccs :: (entry: Value_Id, out: *[..] [..] Value_Id) {
             if top.next_child >= n break;
             child := get_successor(t, top.next_child);
             top.next_child += 1;
-            found, cn := table_find(*numbers, child);
-            if !found { visit_one(child, *visit_num, *numbers, *scc_stack, *visit_stack); continue; }
+            cn := numbers[num_of(child)];
+            if cn == 0 { visit_one(child, *visit_num, numbers, *scc_stack, *visit_stack); continue; }
             if top.min_visited > cn top.min_visited = cn;
         }
         visiting := visit_stack[visit_stack.count - 1].node;
         min_visit := visit_stack[visit_stack.count - 1].min_visited;
         visit_stack.count -= 1;
         if visit_stack.count && visit_stack[visit_stack.count - 1].min_visited > min_visit visit_stack[visit_stack.count - 1].min_visited = min_visit;
-        _, vn := table_find(*numbers, visiting);
+        vn := numbers[num_of(visiting)];
         if min_visit != vn continue;
         scc: [..] Value_Id; scc.allocator = temp;
         while true {
             x := pop(*scc_stack);
             array_add(*scc, x);
-            table_set(*numbers, x, 0xFFFF_FFFF);
+            numbers[num_of(x)] = 0xFFFF_FFFF;
             if x == visiting break;
         }
         array_add(out, scc);

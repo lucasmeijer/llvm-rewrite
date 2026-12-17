@@ -18,8 +18,7 @@ ms_peephole_run :: () -> bool {
     st.local_mis.allocator = temp; st.imm_def_regs.allocator = temp; st.fold_as_load_def_candidates.allocator = temp;
     st.imm_def_mis.allocator = temp; st.na_phys_to_virt.allocator = temp; st.copy_src_mis.allocator = temp;
     changed := false;
-    mdt_compute();
-    mloop_compute();
+    mca_scope_begin(); mdt_compute(); mloop_compute(); mca_scope_end();
     b := mfn.first_block;
     while b != MI_NONE {
         changed |= ms_peephole_block(*st, b);
