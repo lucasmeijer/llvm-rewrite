@@ -205,27 +205,18 @@ popcount :: (x: u64) -> s64 {
     x = (x + (x >> 4)) & 0x0F0F_0F0F_0F0F_0F0F;
     return cast(s64)((x * 0x0101_0101_0101_0101) >> 56);
 }
-clz64 :: (x: u64) -> u32 {
+// countl_zero / countr_zero: the bsr / bsf instructions (LLVM's llvm::countl_zero is __builtin_clzll)
+clz64 :: inline (x: u64) -> u32 {
     if x == 0 return 64;
-    n: u32 = 0;
-    if (x & 0xFFFF_FFFF_0000_0000) == 0 { n += 32; x <<= 32; }
-    if (x & 0xFFFF_0000_0000_0000) == 0 { n += 16; x <<= 16; }
-    if (x & 0xFF00_0000_0000_0000) == 0 { n += 8; x <<= 8; }
-    if (x & 0xF000_0000_0000_0000) == 0 { n += 4; x <<= 4; }
-    if (x & 0xC000_0000_0000_0000) == 0 { n += 2; x <<= 2; }
-    if (x & 0x8000_0000_0000_0000) == 0 { n += 1; }
-    return n;
+    r: u64 = 0;
+    #asm { bsr.q r, x; }
+    return cast(u32) (63 - r);
 }
-ctz64 :: (x: u64) -> u32 {
+ctz64 :: inline (x: u64) -> u32 {
     if x == 0 return 64;
-    n: u32 = 0;
-    if (x & 0xFFFF_FFFF) == 0 { n += 32; x >>= 32; }
-    if (x & 0xFFFF) == 0 { n += 16; x >>= 16; }
-    if (x & 0xFF) == 0 { n += 8; x >>= 8; }
-    if (x & 0xF) == 0 { n += 4; x >>= 4; }
-    if (x & 0x3) == 0 { n += 2; x >>= 2; }
-    if (x & 0x1) == 0 { n += 1; }
-    return n;
+    r: u64 = 0;
+    #asm { bsf.q r, x; }
+    return cast(u32) r;
 }
 
 ap_popcount :: inline (a: APInt) -> u32 {

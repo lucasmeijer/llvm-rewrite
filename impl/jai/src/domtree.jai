@@ -51,8 +51,11 @@ Dom_Tree :: struct {
 BLOCK_NUMBER_NONE :: 0xFFFF_FFFF;
 BLOCK_NUMBER_PENDING :: 0xFFFF_FFFE;   // note_block_created: skipped by the replay
 
-ensure_block_numbers :: (f: Value_Id) {
+ensure_block_numbers :: inline (f: Value_Id) {
     if glob(f).next_block_num >= 0 return;
+    ensure_block_numbers_slow(f);
+}
+ensure_block_numbers_slow :: (f: Value_Id) {
     n: u32 = 0;
     num :: (b: Value_Id, n: *u32) {
         br := block(b);
@@ -210,7 +213,12 @@ dt_create_node :: (dt: *Dom_Tree, b: Value_Id, idom: s32 = -1) -> s32 {
     // getNodeIndexForInsert: resize to max(getMaxBlockNumber(), Idx + 1) when Idx doesn't fit
     ensure_block_numbers(dt.fn);
     dt_map_set(dt, b, id);
-    idx: u32 = ifx b == NONE then 0 else block_number(b) + 1;
+    idx: u32 = 0;
+    if b != NONE {   // block_number(b) + 1 (the block's function numbers it when it is not numbered yet)
+        num := block(b).number;
+        if num == BLOCK_NUMBER_NONE || num == BLOCK_NUMBER_PENDING num = block_number(b);
+        idx = num + 1;
+    }
     if idx >= dt.vec_size {
         dt.vec_size = max(fn_max_block_number(dt.fn), idx + 1);
     }
