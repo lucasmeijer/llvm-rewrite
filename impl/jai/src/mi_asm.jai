@@ -34,10 +34,10 @@ A: Asm_State;
 // one line: text (already including its leading tab) and the pending comments, MCAsmStreamer::EmitEOL
 asm_line :: (text: string) {
     append(*A.sb, text);
+    if A.comments.count == 0 { append(*A.sb, #char "\n"); return; }
     // formatted_raw_ostream::UpdatePosition: a tab advances to the next multiple of 8, and not at all on one
     col := 0;
     for i: 0..text.count-1 { if text[i] == #char "\t" col += (8 - (col & 7)) & 7; else col += 1; }
-    if A.comments.count == 0 { append(*A.sb, "\n"); return; }
     for c, k: A.comments {
         if k > 0 col = 0;
         if col < 40 append(*A.sb, slice(ASM_SPACES, 0, 40 - col)); else append(*A.sb, " ");

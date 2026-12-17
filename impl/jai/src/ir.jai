@@ -1963,8 +1963,7 @@ append :: inline (builder: *String_Builder, s: *u8, length: s64) { append(builde
 
 slice :: inline (s: string, index: s64, count_in: s64) -> string {   // String's slice with this file's assert
     count := count_in;
-    assert(index >= 0, "index = %", index);
-    assert(count >= 0, "count = %", count);
+    assert(index >= 0 && count >= 0);   // (no message arguments: they would be built before the test, every call)
     if index >= s.count  return "";
     if index + count > s.count  count = s.count - index;
     c: string = ---;
@@ -1994,6 +1993,17 @@ begins_with :: inline (s: string, prefix: string) -> bool {
 ends_with :: inline (s: string, suffix: string) -> bool {
     if s.count < suffix.count  return false;
     return string.{suffix.count, s.data + s.count - suffix.count} == suffix;
+}
+
+// A builder's text without builder_to_string's copy (and its reset): a view of the inline buffer when nothing
+// spilled into further buffers (valid while the builder is unchanged), else builder_to_string in temp.
+sb_view :: (sb: *String_Builder) -> string {
+    if !sb.initialized return "";
+    if sb.current_buffer == null {
+        b := cast(*String_Builder.Buffer) sb.initial_bytes.data;
+        return string.{b.count, (cast(*u8) b) + size_of(String_Builder.Buffer)};
+    }
+    return builder_to_string(sb,, allocator = temp);
 }
 
 // assert and array_add replace Basic's (performance only, same behaviour). Basic's assert is a macro whose failure
@@ -2127,8 +2137,7 @@ str_join :: (parts: .. string) -> string {
 array_view :: inline (array: [] $T, index: int) -> [] T { return array_view(array, index, array.count - index); }
 array_view :: inline (array: [] $T, index: int, count_in: int) -> [] T {
     count := count_in;
-    assert(index >= 0, "index = %", index);
-    assert(count >= 0, "count = %", count);
+    assert(index >= 0 && count >= 0);
     if index >= array.count  return .[];
     if index + count > array.count  count = array.count - index;
     result: [] T = ---;

@@ -273,17 +273,20 @@ lex_exclaim :: (l: *Lexer, start: s64) -> Token {
 lex_identifier :: (l: *Lexer, start: s64) -> Token {
     t: Token; t.pos = start;
     first := l.src[start];
-    int_end: s64 = ifx (first == #char "i" || first == #char "b") then -1 else l.pos;
-    kw_end: s64 = -1;
-    p := l.pos;
+    // p: end of the label characters; kw_end: the first non-keyword character before p (-1: none); int_end (iN /
+    // bN): the first non-digit before p (-1: none), else l.pos
     src := l.src.data;
     n := l.src.count;
-    while p < n {
-        cl := LX_CLASS[src[p]];
-        if !(cl & LXC_LABEL) break;
-        if int_end < 0 && !(cl & LXC_DIGIT) int_end = p;
-        if kw_end < 0 && !(cl & LXC_KW) kw_end = p;
-        p += 1;
+    p := l.pos;
+    while p < n && (LX_CLASS[src[p]] & LXC_KW) p += 1;
+    kw_scan := p;
+    while p < n && (LX_CLASS[src[p]] & LXC_LABEL) p += 1;
+    kw_end: s64 = ifx kw_scan < p then kw_scan else -1;
+    int_end: s64 = l.pos;
+    if first == #char "i" || first == #char "b" {
+        q := l.pos;
+        while q < p && (LX_CLASS[src[q]] & LXC_DIGIT) q += 1;
+        int_end = ifx q < p then q else -1;
     }
     if !l.ignore_colon && lx_at(l, p) == #char ":" {
         t.kind = .LABEL_STR; t.text = slice(l.src, start, p - start);

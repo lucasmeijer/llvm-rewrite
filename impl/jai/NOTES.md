@@ -235,7 +235,12 @@ Result (instructions): lua -O2 6.486G -> 6.225G (-4.0%), -O0 3.168G -> 2.877G (-
   Trap: making array_grow_for_add small enough to be inlined (a fast path in front of no_inline slow paths) made
   LLVM inline it into every array_add site. Callers like xl_cmb_index and sd_all_nodes were then no longer inlined
   into theirs: +1.6% overall. Keep growth paths `no_inline`.
-  lua -O2 6.163G (-5.0% from the start of the day), -O0 2.836G (-10.5%); sqlite3 -O2 -4.4%, -O0 -10.5%. The parser (5% of lua -O2) is already below LLVM's LLParser (476M vs 329M), and the asm printer is at
+  lua -O2 6.163G (-5.0% from the start of the day), -O0 2.836G (-10.5%); sqlite3 -O2 -4.4%, -O0 -10.5%.
+- Round 3: asm_emit_mc_inst reads the instruction text from the builder's inline buffer (`sb_view`, no
+  builder_to_string copy); asm_line counts columns only when comments follow; "%reg" texts are cached per
+  register; lex_identifier scans in two passes (keyword chars, then label chars). Also: an `assert` with message
+  arguments builds its `..Any` array on every call, before the test, so keep message arguments off hot asserts
+  (slice / array_view now have none). lua -O2 6.134G (-5.4%), -O0 2.796G (-11.7%); sqlite3 -O2 -4.8%, -O0 -11.7%. The parser (5% of lua -O2) is already below LLVM's LLParser (476M vs 329M), and the asm printer is at
 par (LLVM emitFunctionBody 176M).
 
 ### FastISel (jai_speed_o0)
