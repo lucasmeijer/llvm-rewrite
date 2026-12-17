@@ -259,6 +259,23 @@ par (LLVM emitFunctionBody 176M).
 - Remaining -O0 .s differences against LLVM are in SelectionDAG-selected parts (e.g. `select i1` becomes a CMOV
   instead of and/or, constant-pool section grouping, PHI-copy order of switch blocks), not FastISel.
 
+### Register allocation pipeline: scheduler, LV, LIS, coalescer, greedy, two-address (jai_speed_ra)
+
+Callgrind on lua -O2, base 2a4b6d1f: msched 474M -> 190M (LLVM 194M), LiveVariables 218M -> 173M (LLVM 191M),
+LIS 150M -> 106M (LLVM 93M), coalescer 182M -> 167M (LLVM 124M), greedy 352M -> 308M (LLVM 261M), two-address
+58M -> 52M (LLVM 38M), virtregrewriter 70M -> 50M (LLVM 37M). Whole llc: lua -O2 -7.3%, sqlite3 -O2 -5.7%.
+- rp_get_pset_limit was 2.2%: the per-function cache recomputed every limit (2300 instructions each). The pressure
+  limits and allocatable-register counts are now cached until lis.reserved changes, as RegisterClassInfo does.
+- Per-call loops over all 135 register classes (isInAllocatableClass) and string prefix matching per opcode
+  (isHighLatencyDef: 52M in the scheduler's latency computation) are now tables.
+- ScheduleDAGInstrs: dense per-unit and per-vreg lists cleared through touched lists, instead of temp arrays grown
+  per region and Tables. SUnit edge arrays are reused, the MISUnitMap is dense, LiveRegSet is a sparse set.
+- InterferenceCache: lrm_tag_gen skips the per-unit tag check when no union changed. UsableRegs is a bit vector.
+  UsedPhysRegMask skips masks already applied. LIS intervals and unit ranges come from free lists.
+- Left: greedy +47M (InterferenceCache update 56M vs 37M, spread), coalescer +43M (spread over joinCopy;
+  no single hot loop), two-address/vrm about +14M each. Array growth sites from mcore's list are still open:
+  lv_run_on_instr, handle_phys_reg_def, lis_reg_nodbg_operands, jv_erase_instrs scratch arrays.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,
