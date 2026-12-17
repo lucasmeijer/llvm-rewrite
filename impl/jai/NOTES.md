@@ -259,6 +259,23 @@ par (LLVM emitFunctionBody 176M).
 - Remaining -O0 .s differences against LLVM are in SelectionDAG-selected parts (e.g. `select i1` becomes a CMOV
   instead of and/or, constant-pool section grouping, PHI-copy order of switch blocks), not FastISel.
 
+### Post-RA passes (jai_speed_postra)
+
+Measured by callgrind on lua -O2 (LLVM's opt -O2 output); post-RA region (pr_run_pass inclusive) 763M -> 543M.
+- ReachingDefs (`pr_rda`, pr_break_false_deps.jai) is computed once per function by x86-execution-domain-fix and
+  reused by break-false-deps (like LLVM, whose EDF preserves all analyses; knowledge/llvm/compile-time.md). The rows
+  are dense per (block, unit) heap buffers reused across functions (incoming defs with RDA_DEFAULT = none, out regs);
+  a block's own defs are one shared list, sorted by (unit, def) only when a query first touches the block (few
+  blocks are ever queried). The per-unit loops use local pointers (the Jai LLVM backend reloads `r.x.data` per
+  iteration otherwise). rda_compute 226M -> 45M self (LLVM ReachingDefInfo::run 89M).
+- MachineCopyPropagation's tracker cleared all 221 units (104-byte rows) twice per block (45M); it now keeps the
+  list of units made present and clears only those.
+- CFIInstrInserter: the CSR saved/restored sets are two u64 words instead of 128 bools (29M -> ~3M).
+- What is left in the post-RA region is mostly shared helpers: mbfi/mdt/mloop recomputation (irpasses caches them),
+  mi_add_operand / mc_insert_branch building (mcore), LiveRegUnits stepping (lru_*, FixupBW, ~50M vs LLVM's whole
+  FixupBW 36M; irpasses). The passes themselves are at LLVM's level: MCP ~90M vs 98M, BranchFolder 114M vs 105M,
+  ExecutionDomainFix ~20M vs 20M.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,

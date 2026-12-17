@@ -29,3 +29,8 @@ times approximate.
   0.66 s, with 125 0.03 s (k ≈ 2). isValidAssumeForContext's same-block scan
   (isGuaranteedToTransferExecutionToSuccessor over at most 15 instructions) is false for every assume 15 or more
   instructions after the context, whatever the instructions are.
+- **llc -O2 computes ReachingDefInfo once per function on x86**, not once per user: X86's ExecutionDomainFix
+  (`x86-execution-domain-fix`) requires it and `setPreservesAll()` (include/llvm/CodeGen/ExecutionDomainFix.h), so the
+  following `break-false-deps` gets the same result from the legacy pass manager. It is computed even for functions
+  where ExecutionDomainFix returns early (no VR128X register used). Verified with callgrind on lua: 504 calls of
+  `ReachingDefInfoWrapperPass::runOnMachineFunction` for 504 functions, ~89 M instructions (1.8% of llc -O2).
