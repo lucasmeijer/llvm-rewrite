@@ -197,6 +197,26 @@ Remaining / next:
 - Per-block costs left in isel: sd_get_leaf builds its CSE key twice, single-VT lists go through the VT-list hash.
 - Per-function: mf_reset frees and regrows every MachineFunction array.
 
+### IR codegen passes, SSA machine passes, CFG analyses (jai_speed_irpasses)
+
+Instruction counts by callgrind, lua -O2: 6.486G -> 6.120G with the three commits (sqlite3 16.71G -> 15.87G).
+Every change was checked byte-identical on SPASS/lua/oggenc/sqlite3 (-O2, -O0 -fast-isel=false, also with
+JAI_TEMP_POISON=1) and on jai opt -O2 output.
+- Machine CFG analyses were recomputed by every pass that asks (MDT ~20x/function, MLI ~14x, MBFI ~6x vs
+  LLVM's 10/4/5). mdt/mpdt/mloop/mbfi_compute now reuse the last result unless `mca_before_pass` (mc_loops.jai,
+  called from mi_run_machine_pass) marks one of LLVM's recompute points (taken from `llc -O2
+  -debug-pass=Structure`), or the CFG snapshot changed (layout, succs, probs, preds, IR blocks). mbfi_set_block_freq
+  drops the MBFI. A pass that changed the CFG still gets a recomputation. Use mca_scope_begin/end around
+  several requests in a row so one snapshot serves them all. To force a recomputation, call mca_invalidate(.X).
+- Hash tables replaced by dense arrays: BFI's BlockNode map, MBFI output (Bfi.dense), SemiNCA NodeInfos (by
+  block number), MachineLoopInfo's BBMap (Loop_Info.loop_of_dense) and BPI's scc_iterator numbers. Per-call
+  visited sets in CGP (optimizeMemoryInst, optimizeLoadExt, FindAllMemoryUses) and IVUsers use pooled Vstamp_Sets.
+- clz64/ctz64 (apint.jai) are bsr/bsf. The software version made ScaledNumber compares ~110 instructions.
+- Left (vs LLVM, lua -O2): LSR 253M vs 150M and CGP 168M vs 100M are spread over SCEV/IR infrastructure. Per-node
+  heap arrays are in Tables of [..] (users, dispositions), 128-bit APInt division loops bit by bit, and many hot
+  procedures have >= 4 KB frames from inlined assert/tprint (check with objdump, see mcore's note above).
+  IR DomTree construction is ~2.5x LLVM per tree.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,

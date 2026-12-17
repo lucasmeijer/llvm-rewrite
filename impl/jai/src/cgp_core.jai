@@ -1669,8 +1669,11 @@ cgp_bitreverse_possible :: () -> bool {
 }
 
 // fixupDbgVariableRecordsOnInst / fixupDbgVariableRecord
-cgp_fixup_dbg_variable_records_on_inst :: (i: Value_Id) -> bool {
+cgp_fixup_dbg_variable_records_on_inst :: inline (i: Value_Id) -> bool {
     if inst(i).records == 0 || cgp.sunk_addrs.count == 0 return false;
+    return cgp_fixup_dbg_variable_records_on_inst_slow(i);
+}
+cgp_fixup_dbg_variable_records_on_inst_slow :: (i: Value_Id) -> bool {
     any := false;
     r := inst(i).records;
     while r != 0 {

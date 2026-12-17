@@ -299,10 +299,14 @@ lru_accumulate :: (l: *Live_Reg_Units, i: Mi) {
 // addPristines: nothing while the callee-saved info is not computed (before PEI)
 lru_add_pristines :: (l: *Live_Reg_Units) {
     if !mfn.frame.csi_valid return;
-    pristine: Live_Reg_Units;
-    lru_add_callee_saved_regs(*pristine);
-    for mfn.frame.csi lru_remove_reg(*pristine, it.reg);
-    for pristine.units if it l.units[it_index] = true;
+    // Pristine = units of the callee-saved list minus the units of the saved registers (MFI.getPristineRegs),
+    // added without materializing (and then scanning) a whole 221-unit set
+    saved: [X86_NUM_REG_UNITS] bool;
+    for mfn.frame.csi for u: x86_reg_regunits(it.reg) saved[u] = true;
+    for csr: ra_callee_saved_regs() {
+        if csr == 0 break;
+        for u: x86_reg_regunits(csr) if !saved[u] l.units[u] = true;
+    }
 }
 lru_add_callee_saved_regs :: (l: *Live_Reg_Units) {
     for csr: ra_callee_saved_regs() {
