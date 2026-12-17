@@ -61,6 +61,7 @@ mc_lower_operand :: (i: Mi, k: s64) -> bool, Mc_Operand {
 mc_lower :: (i: Mi) -> Mc_Inst {
     out: Mc_Inst;
     out.ops.allocator = temp;
+    array_reserve(*out.ops, mi_num_operands(i));
     out.opcode = mi(i).opcode;
     for k: 0..mi_num_operands(i)-1 {
         ok, op := mc_lower_operand(i, k);
@@ -134,14 +135,14 @@ asm_emit_mc_inst :: (m: *Mc_Inst) {
     comments: String_Builder = ---;
     sb_init_fast(*comments, temp);
     x86_att_print_inst(*sb, m, true, 0, *comments);
-    c := builder_to_string(*comments,, allocator = temp);
+    c := sb_view(*comments);
     while c.count {
         nl := find_index_from_left(c, #char "\n");
         line := ifx nl < 0 then c else slice(c, 0, nl);
         c = ifx nl < 0 then "" else slice(c, nl + 1, c.count - nl - 1);
         if line.count asm_comment(line);
     }
-    asm_line(builder_to_string(*sb,, allocator = temp));
+    asm_line(sb_view(*sb));
 }
 
 // AsmPrinter::emitComments: "N-byte Spill" / "N-byte Reload" for stores/loads of spill slots

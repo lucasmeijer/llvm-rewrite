@@ -146,7 +146,18 @@ x86att_op :: (p: *X86_Att_Printer, i: s64) -> *Mc_Operand {
 }
 // MCInstPrinter::formatImm (decimal; PrintImmHex is off by default).
 x86att_format_imm :: (p: *X86_Att_Printer, v: s64) { sb_append_int(p.sb, v); }
-x86att_print_reg_name :: (p: *X86_Att_Printer, reg: u32) { append(p.sb, "%"); append(p.sb, x86att_register_name(reg)); }
+x86att_print_reg_name :: (p: *X86_Att_Printer, reg: u32) {
+    // "%" + the register's name, built once per register (x86att_register_name measures a C string per call)
+    if reg < x86att_reg_text.count && x86att_reg_text[reg].count { append(p.sb, x86att_reg_text[reg]); return; }
+    t := sprint("%%", "%", x86att_register_name(reg),, allocator = context.default_allocator);   // (lives for the process)
+    if x86att_reg_text.count <= reg {
+        x86att_reg_text.allocator = context.default_allocator;
+        array_resize(*x86att_reg_text, X86.NUM_TARGET_REGS + 1);
+    }
+    x86att_reg_text[reg] = t;
+    append(p.sb, t);
+}
+x86att_reg_text: [..] string;
 // printExprOperand: an expression that starts with '$' is parenthesized.
 x86att_print_expr_operand :: (p: *X86_Att_Printer, e: string) {
     if begins_with(e, "$") { append(p.sb, "("); append(p.sb, e); append(p.sb, ")"); }
