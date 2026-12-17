@@ -101,7 +101,9 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
     tl: Xl_Type_Legalizer;
     tl.dag = dag; tl.st = st;
     any := false;
-    handled: Table(u32, bool);   // nodes already legalized (their illegal values live in the maps)
+    // nodes already legalized (their illegal values live in the maps): dense by node row
+    handled: [..] bool; handled.allocator = temp;
+    is_handled :: inline (h: *[..] bool, n: u32) -> bool { return cast(s64) n < h.count && h.*[n]; }
     for iter: 0..1_000_000 {
         if iter == 1_000_000 xl_fatal("type legalization did not converge");
         tl.changed = false;
@@ -109,7 +111,7 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
         order := sd_all_nodes(dag);
         restart := false;
         for n: order { while true {   // (node n until it has nothing left to legalize)
-            if table_contains(*handled, n) break;
+            if is_handled(*handled, n) break;
             if sd_is_machine_opcode(sd_opc(dag, n)) break;
             if sd_use_empty(dag, n) && n != dag.root.node break;   // dead (replaced): removed at the end
             done := false;
@@ -126,14 +128,19 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                     case TA_SCALARIZE_VECTOR; xl_scalarize_vector_result(*tl, n, r);
                     case; xl_fatal(tprint("unsupported: type legalization action % for % (%)", a, mvt_name(vt), isd_node_name(sd_opc(dag, n))));
                 }
-                table_set(*handled, n, true);
+                if cast(s64) n >= handled.count {
+                    old := handled.count;
+                    array_resize(*handled, max(cast(s64) n + 1, dag.n_opc.count), initialize = false);
+                    memset(handled.data + old, 0, handled.count - old);
+                }
+                handled[n] = true;
                 done = true;
                 break;
             }
             if done break;
             for i: 0..cast(s64) sd_nops(dag, n) - 1 {
                 op := sd_op(dag, n, cast(u32) i);
-                if !table_contains(*handled, op.node) continue;
+                if !is_handled(*handled, op.node) continue;
                 vt := sd_vt(dag, op);
                 a := xl_tl_type_action(*tl, vt);
                 if a == TA_LEGAL continue;

@@ -38,9 +38,14 @@ Xl_Combiner :: struct {
     sm: Xl_Store_Merge_State;  // store merging state (xl_combine_store.jai)
 }
 
-xl_cmb_index :: (c: *Xl_Combiner, n: u32) -> *s32 {
-    while c.wl_index.count <= cast(s64) n array_add(*c.wl_index, -1);
+xl_cmb_index :: inline (c: *Xl_Combiner, n: u32) -> *s32 {
+    if c.wl_index.count <= cast(s64) n xl_cmb_grow_index(c, n);
     return *c.wl_index[n];
+}
+xl_cmb_grow_index :: (c: *Xl_Combiner, n: u32) {
+    old := c.wl_index.count;
+    array_resize(*c.wl_index, max(cast(s64) n + 1, c.dag.n_opc.count, old * 2), initialize = false);
+    for i: old..c.wl_index.count - 1 c.wl_index[i] = -1;
 }
 
 // AddToWorklist

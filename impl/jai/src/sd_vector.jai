@@ -116,9 +116,9 @@ sd_get_vector_shuffle :: (dag: *Sel_Dag, vt: MVT, n1_in: SDValue, n2_in: SDValue
 
     vts := sd_get_vt_list(dag, vt);
     ops: [2] SDValue; ops[0] = n1; ops[1] = n2;
-    build_key :: (dag: *Sel_Dag, vts: u32, ops: [] SDValue, mask: [] s32) -> *Key {
+    build_key :: (dag: *Sel_Dag, vts: u32, ops: [] SDValue, mask: [] s32) -> *Sd_Key {
         k := sd_key_build(dag, ISD.VECTOR_SHUFFLE, vts, ops, 0, 0, 0, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
-        for mask key_u32(k, cast,no_check(u32) it);
+        for mask sd_key_add(k, cast,no_check(u32) it);
         return k;
     }
     e := sd_cse_find(dag, build_key(dag, vts, ops, mask));

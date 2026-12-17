@@ -33,7 +33,8 @@ Isel_Recorded :: struct { v: SDValue; parent: u32; }
 
 Isel_Match_Scope :: struct {
     fail_index: s64;
-    node_stack: [..] SDValue;
+    ns_off: s64;              // the saved NodeStack: isel_scratch saved_stacks[ns_off .. ns_off + ns_count - 1]
+    ns_count: s64;
     num_recorded: s64;
     num_matched_mem_refs: s64;
     input_chain: SDValue;
@@ -585,6 +586,18 @@ isel_is_legal_to_fold :: (st: *Isel_State, n: SDValue, u: u32, root_in: u32, opt
 
 // ---------------------------------------------------------------- SelectCodeCommon
 
+// SelectCodeCommon's working vectors, kept across calls (by nesting depth) so their memory is reused
+Isel_Scratch :: struct {
+    node_stack: [..] SDValue;
+    match_scopes: [..] Isel_Match_Scope;
+    saved_stacks: [..] SDValue;     // the NodeStack copies of all open MatchScopes, innermost last
+    recorded: [..] Isel_Recorded;
+    matched_mem_refs: [..] u32;
+    chain_nodes_matched: [..] u32;
+}
+isel_scratch: [..] Isel_Scratch;
+isel_scratch_depth: s64;
+
 isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8, operand_lists: [] u8) {
     dag := st.dag;
     node_to_match := node_to_match_in;
@@ -632,22 +645,29 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
     assert(!isel_is_machine_opcode(opc0), "Node already selected!");
 
     // Set up the node stack with NodeToMatch as the only node on the stack.
-    node_stack: [..] SDValue;
-    node_stack.allocator = temp;
+    if isel_scratch.count <= isel_scratch_depth array_add(*isel_scratch);
+    scratch_depth := isel_scratch_depth;
+    isel_scratch_depth += 1;
+    sc := *isel_scratch[scratch_depth];
+    node_stack := sc.node_stack; node_stack.count = 0;
+    match_scopes := sc.match_scopes; match_scopes.count = 0;
+    saved_stacks := sc.saved_stacks; saved_stacks.count = 0;
+    recorded := sc.recorded; recorded.count = 0;               // RecordedNodes: (value, parent)
+    matched_mem_refs := sc.matched_mem_refs; matched_mem_refs.count = 0;
+    chain_nodes_matched := sc.chain_nodes_matched; chain_nodes_matched.count = 0;
+    defer {
+        // hand the (possibly grown) buffers back for the next call
+        isel_scratch_depth -= 1;
+        sc := *isel_scratch[scratch_depth];
+        sc.node_stack = node_stack; sc.match_scopes = match_scopes; sc.saved_stacks = saved_stacks;
+        sc.recorded = recorded; sc.matched_mem_refs = matched_mem_refs; sc.chain_nodes_matched = chain_nodes_matched;
+    }
     n := SDValue.{node_to_match, 0};
     array_add(*node_stack, n);
 
-    match_scopes: [..] Isel_Match_Scope;
-    match_scopes.allocator = temp;
-    recorded: [..] Isel_Recorded;            // RecordedNodes: (value, parent)
-    recorded.allocator = temp;
-    matched_mem_refs: [..] u32;
-    matched_mem_refs.allocator = temp;
     input_chain := ISEL_NULL_SDV;
     input_glue := ISEL_NULL_SDV;
     deactivation_symbol := ISEL_NULL_SDV;
-    chain_nodes_matched: [..] u32;
-    chain_nodes_matched.allocator = temp;
 
     // Determine where to start the interpreter. Normally we start at opcode #0, but if the state machine starts
     // with an OPC_SwitchOpcode, then we accelerate the first lookup (which is guaranteed to be hot) with the
@@ -683,7 +703,8 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
         idx += 1;
         ok := true;      // false = this check failed: backtrack ("break" in SelectionDAGISel.cpp)
 
-        if opcode == OPC.Scope {
+        if opcode == {
+          case OPC.Scope;
             // Okay, the semantics of this operation are that we should push a scope then evaluate the first child.
             // However, pushing a scope only to have the first check fail (which then pops it) is inefficient. If
             // we can determine immediately that the first check (or first several) will immediately fail, don't
@@ -711,8 +732,9 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 // Push a MatchScope which indicates where to go if the first child fails to match.
                 ns := array_add(*match_scopes);
                 ns.fail_index = fail_index;
-                ns.node_stack.allocator = temp;
-                array_copy(*ns.node_stack, node_stack);
+                ns.ns_off = saved_stacks.count;
+                ns.ns_count = node_stack.count;
+                isel_append_values(*saved_stacks, node_stack);
                 ns.num_recorded = recorded.count;
                 ns.num_matched_mem_refs = matched_mem_refs.count;
                 ns.input_chain = input_chain;
@@ -720,20 +742,27 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 ns.has_chain_nodes_matched = chain_nodes_matched.count != 0;
                 continue;
             }
-        } else if opcode == OPC.RecordNode {
+          case OPC.RecordNode;
             // Remember this node, it may end up being an operand in the pattern.
             parent := ISEL_NO_NODE;
             if node_stack.count > 1 parent = node_stack[node_stack.count - 2].node;
             array_add(*recorded, .{n, parent});
             continue;
-        } else if opcode >= OPC.RecordChild0 && opcode <= OPC.RecordChild7 {
+          case OPC.RecordChild0; #through;
+          case OPC.RecordChild1; #through;
+          case OPC.RecordChild2; #through;
+          case OPC.RecordChild3; #through;
+          case OPC.RecordChild4; #through;
+          case OPC.RecordChild5; #through;
+          case OPC.RecordChild6; #through;
+          case OPC.RecordChild7;
             child := opcode - OPC.RecordChild0;
             if child >= isel_num_operands(dag, n.node) ok = false;   // Match fails if out of range child #.
             else { array_add(*recorded, .{isel_operand(dag, n.node, child), n.node}); continue; }
-        } else if opcode == OPC.RecordMemRef {
+          case OPC.RecordMemRef;
             if isel_is_mem_node(dag, n.node) isel_append_memoperands(dag, n.node, *matched_mem_refs);
             continue;
-        } else if opcode == OPC.CaptureGlueInput {
+          case OPC.CaptureGlueInput;
             // If the current node has an input glue, capture it in InputGlue.
             nops := isel_num_operands(dag, n.node);
             if nops != 0 {
@@ -741,18 +770,34 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 if isel_value_type(dag, last) == .Glue input_glue = last;
             }
             continue;
-        } else if opcode == OPC.CaptureDeactivationSymbol {
+          case OPC.CaptureDeactivationSymbol;
             nops := isel_num_operands(dag, n.node);
             if nops != 0 {
                 last := isel_operand(dag, n.node, nops - 1);
                 if isel_opcode(dag, last.node) == ISD.DEACTIVATION_SYMBOL deactivation_symbol = last;
             }
             continue;
-        } else if opcode == OPC.MoveChild || (opcode >= OPC.MoveChild0 && opcode <= OPC.MoveChild7) {
+          case OPC.MoveChild; #through;
+          case OPC.MoveChild0; #through;
+          case OPC.MoveChild1; #through;
+          case OPC.MoveChild2; #through;
+          case OPC.MoveChild3; #through;
+          case OPC.MoveChild4; #through;
+          case OPC.MoveChild5; #through;
+          case OPC.MoveChild6; #through;
+          case OPC.MoveChild7;
             child := ifx opcode == OPC.MoveChild then isel_get_u8(table, *idx) else opcode - OPC.MoveChild0;
             if child >= isel_num_operands(dag, n.node) ok = false;
             else { n = isel_operand(dag, n.node, child); array_add(*node_stack, n); continue; }
-        } else if opcode >= OPC.MoveSibling && opcode <= OPC.MoveSibling7 {
+          case OPC.MoveSibling; #through;
+          case OPC.MoveSibling0; #through;
+          case OPC.MoveSibling1; #through;
+          case OPC.MoveSibling2; #through;
+          case OPC.MoveSibling3; #through;
+          case OPC.MoveSibling4; #through;
+          case OPC.MoveSibling5; #through;
+          case OPC.MoveSibling6; #through;
+          case OPC.MoveSibling7;
             // Pop the current node off the NodeStack.
             pop(*node_stack);
             assert(node_stack.count > 0, "Node stack imbalance!");
@@ -760,25 +805,45 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             sib := ifx opcode == OPC.MoveSibling then isel_get_u8(table, *idx) else opcode - OPC.MoveSibling0;
             if sib >= isel_num_operands(dag, n.node) ok = false;
             else { n = isel_operand(dag, n.node, sib); array_add(*node_stack, n); continue; }
-        } else if opcode == OPC.MoveParent {
+          case OPC.MoveParent;
             // Pop the current node off the NodeStack.
             pop(*node_stack);
             assert(node_stack.count > 0, "Node stack imbalance!");
             n = node_stack[node_stack.count - 1];
             continue;
-        } else if opcode == OPC.CheckSame {
+          case OPC.CheckSame;
             if isel_check_same(table, *idx, n, recorded) continue;
             ok = false;
-        } else if opcode >= OPC.CheckChild0Same && opcode <= OPC.CheckChild3Same {
+          case OPC.CheckChild0Same; #through;
+          case OPC.CheckChild1Same; #through;
+          case OPC.CheckChild2Same; #through;
+          case OPC.CheckChild3Same;
             if isel_check_child_same(st, table, *idx, n, recorded, opcode - OPC.CheckChild0Same) continue;
             ok = false;
-        } else if opcode >= OPC.CheckPatternPredicate && opcode <= OPC.CheckPatternPredicateTwoByte {
+          case OPC.CheckPatternPredicate; #through;
+          case OPC.CheckPatternPredicate0; #through;
+          case OPC.CheckPatternPredicate1; #through;
+          case OPC.CheckPatternPredicate2; #through;
+          case OPC.CheckPatternPredicate3; #through;
+          case OPC.CheckPatternPredicate4; #through;
+          case OPC.CheckPatternPredicate5; #through;
+          case OPC.CheckPatternPredicate6; #through;
+          case OPC.CheckPatternPredicate7; #through;
+          case OPC.CheckPatternPredicateTwoByte;
             if isel_check_pattern_predicate(st, opcode, table, *idx) continue;
             ok = false;
-        } else if opcode >= OPC.CheckPredicate && opcode <= OPC.CheckPredicate7 {
+          case OPC.CheckPredicate; #through;
+          case OPC.CheckPredicate0; #through;
+          case OPC.CheckPredicate1; #through;
+          case OPC.CheckPredicate2; #through;
+          case OPC.CheckPredicate3; #through;
+          case OPC.CheckPredicate4; #through;
+          case OPC.CheckPredicate5; #through;
+          case OPC.CheckPredicate6; #through;
+          case OPC.CheckPredicate7;
             if isel_check_node_predicate(st, opcode, table, *idx, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckPredicateWithOperands {
+          case OPC.CheckPredicateWithOperands;
             op_num := isel_get_u8(table, *idx);
             operands: [..] SDValue;
             operands.allocator = temp;
@@ -786,7 +851,15 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             pred_no := isel_get_u8(table, *idx);
             if x86_isel_check_node_predicate_with_operands(st, n, pred_no, operands) continue;
             ok = false;
-        } else if opcode >= OPC.CheckComplexPat && opcode <= OPC.CheckComplexPat7 {
+          case OPC.CheckComplexPat; #through;
+          case OPC.CheckComplexPat0; #through;
+          case OPC.CheckComplexPat1; #through;
+          case OPC.CheckComplexPat2; #through;
+          case OPC.CheckComplexPat3; #through;
+          case OPC.CheckComplexPat4; #through;
+          case OPC.CheckComplexPat5; #through;
+          case OPC.CheckComplexPat6; #through;
+          case OPC.CheckComplexPat7;
             cp_num := ifx opcode == OPC.CheckComplexPat then isel_get_u8(table, *idx) else opcode - OPC.CheckComplexPat0;
             rec_no := isel_get_u8(table, *idx);
             assert(rec_no < recorded.count, "Invalid CheckComplexPat");
@@ -797,15 +870,18 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 if d.e == ISEL_NO_NODE || isel_is_machine_opcode(isel_opcode(dag, d.e)) continue;
                 if d.n == node_to_match node_to_match = d.e;
                 for * r: recorded if r.v.node == d.n r.v.node = d.e;
-                for * sc: match_scopes for * j: sc.node_stack if j.node == d.n j.node = d.e;
+                for * j: saved_stacks if j.node == d.n j.node = d.e;
             }
             if matched continue;
             ok = false;
-        } else if opcode == OPC.CheckOpcode {
+          case OPC.CheckOpcode;
             if isel_check_opcode(st, table, *idx, n.node) continue;
             ok = false;
-        } else if opcode == OPC.CheckType || opcode == OPC.CheckTypeI32 || opcode == OPC.CheckTypeI64 ||
-                  opcode == OPC.CheckTypeByHwMode || opcode == OPC.CheckTypeByHwMode0 {
+          case OPC.CheckType; #through;
+          case OPC.CheckTypeI32; #through;
+          case OPC.CheckTypeI64; #through;
+          case OPC.CheckTypeByHwMode; #through;
+          case OPC.CheckTypeByHwMode0;
             vt: MVT;
             if opcode == {
                 case OPC.CheckTypeI32;       vt = .i32;
@@ -816,12 +892,13 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             }
             if isel_check_type(st, vt, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckTypeRes || opcode == OPC.CheckTypeResByHwMode {
+          case OPC.CheckTypeRes; #through;
+          case OPC.CheckTypeResByHwMode;
             res := isel_get_u8(table, *idx);
             vt := ifx opcode == OPC.CheckTypeResByHwMode then isel_get_hw_mode_vt(st, table, *idx) else isel_get_simple_vt(table, *idx);
             if isel_check_type(st, vt, SDValue.{n.node, res}) continue;
             ok = false;
-        } else if opcode == OPC.SwitchOpcode {
+          case OPC.SwitchOpcode;
             cur := isel_opcode(dag, n.node);
             case_size: u64;
             while true {
@@ -838,7 +915,7 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             // If no cases matched, bail out.
             if case_size == 0 ok = false;
             else continue;
-        } else if opcode == OPC.SwitchType {
+          case OPC.SwitchType;
             cur_vt := isel_value_type(dag, n);
             case_size: u64;
             while true {
@@ -852,38 +929,81 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             }
             if case_size == 0 ok = false;
             else continue;
-        } else if opcode >= OPC.CheckChild0Type && opcode <= OPC.CheckChild7TypeByHwMode0 {
+          case OPC.CheckChild0Type; #through;
+          case OPC.CheckChild1Type; #through;
+          case OPC.CheckChild2Type; #through;
+          case OPC.CheckChild3Type; #through;
+          case OPC.CheckChild4Type; #through;
+          case OPC.CheckChild5Type; #through;
+          case OPC.CheckChild6Type; #through;
+          case OPC.CheckChild7Type; #through;
+          case OPC.CheckChild0TypeI32; #through;
+          case OPC.CheckChild1TypeI32; #through;
+          case OPC.CheckChild2TypeI32; #through;
+          case OPC.CheckChild3TypeI32; #through;
+          case OPC.CheckChild4TypeI32; #through;
+          case OPC.CheckChild5TypeI32; #through;
+          case OPC.CheckChild6TypeI32; #through;
+          case OPC.CheckChild7TypeI32; #through;
+          case OPC.CheckChild0TypeI64; #through;
+          case OPC.CheckChild1TypeI64; #through;
+          case OPC.CheckChild2TypeI64; #through;
+          case OPC.CheckChild3TypeI64; #through;
+          case OPC.CheckChild4TypeI64; #through;
+          case OPC.CheckChild5TypeI64; #through;
+          case OPC.CheckChild6TypeI64; #through;
+          case OPC.CheckChild7TypeI64; #through;
+          case OPC.CheckChild0TypeByHwMode; #through;
+          case OPC.CheckChild1TypeByHwMode; #through;
+          case OPC.CheckChild2TypeByHwMode; #through;
+          case OPC.CheckChild3TypeByHwMode; #through;
+          case OPC.CheckChild4TypeByHwMode; #through;
+          case OPC.CheckChild5TypeByHwMode; #through;
+          case OPC.CheckChild6TypeByHwMode; #through;
+          case OPC.CheckChild7TypeByHwMode; #through;
+          case OPC.CheckChild0TypeByHwMode0; #through;
+          case OPC.CheckChild1TypeByHwMode0; #through;
+          case OPC.CheckChild2TypeByHwMode0; #through;
+          case OPC.CheckChild3TypeByHwMode0; #through;
+          case OPC.CheckChild4TypeByHwMode0; #through;
+          case OPC.CheckChild5TypeByHwMode0; #through;
+          case OPC.CheckChild6TypeByHwMode0; #through;
+          case OPC.CheckChild7TypeByHwMode0;
             vt, child := isel_decode_child_type(st, opcode, table, *idx);
             if isel_check_child_type(st, vt, n, child) continue;
             ok = false;
-        } else if opcode == OPC.CheckCondCode {
+          case OPC.CheckCondCode;
             if isel_check_cond_code(st, table, *idx, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckChild2CondCode {
+          case OPC.CheckChild2CondCode;
             if isel_check_child2_cond_code(st, table, *idx, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckValueType {
+          case OPC.CheckValueType;
             if isel_check_value_type(st, table, *idx, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckInteger {
+          case OPC.CheckInteger;
             if isel_check_integer(st, table, *idx, n) continue;
             ok = false;
-        } else if opcode >= OPC.CheckChild0Integer && opcode <= OPC.CheckChild4Integer {
+          case OPC.CheckChild0Integer; #through;
+          case OPC.CheckChild1Integer; #through;
+          case OPC.CheckChild2Integer; #through;
+          case OPC.CheckChild3Integer; #through;
+          case OPC.CheckChild4Integer;
             if isel_check_child_integer(st, table, *idx, n, opcode - OPC.CheckChild0Integer) continue;
             ok = false;
-        } else if opcode == OPC.CheckAndImm {
+          case OPC.CheckAndImm;
             if isel_check_and_imm(st, table, *idx, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckOrImm {
+          case OPC.CheckOrImm;
             if isel_check_or_imm(st, table, *idx, n) continue;
             ok = false;
-        } else if opcode == OPC.CheckImmAllOnesV {
+          case OPC.CheckImmAllOnesV;
             if isel_is_constant_splat_vector_all_ones(dag, n.node) continue;
             ok = false;
-        } else if opcode == OPC.CheckImmAllZerosV {
+          case OPC.CheckImmAllZerosV;
             if isel_is_constant_splat_vector_all_zeros(dag, n.node) continue;
             ok = false;
-        } else if opcode == OPC.CheckFoldableChainNode {
+          case OPC.CheckFoldableChainNode;
             assert(node_stack.count != 1, "No parent node");
             // Verify that all intermediate nodes between the root and this one have a single use (ignoring
             // chains, which are handled in UpdateChains).
@@ -900,7 +1020,13 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                    !isel_is_legal_to_fold(st, n, parent, node_to_match, st.opt_level, true) ok = false;
                 else continue;
             }
-        } else if opcode >= OPC.EmitInteger && opcode <= OPC.EmitIntegerByHwMode0 {
+          case OPC.EmitInteger; #through;
+          case OPC.EmitIntegerI8; #through;
+          case OPC.EmitIntegerI16; #through;
+          case OPC.EmitIntegerI32; #through;
+          case OPC.EmitIntegerI64; #through;
+          case OPC.EmitIntegerByHwMode; #through;
+          case OPC.EmitIntegerByHwMode0;
             vt: MVT;
             if opcode == {
                 case OPC.EmitIntegerI8;  vt = .i8;
@@ -915,7 +1041,10 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             val = isel_sign_extend64(val, mvt_size_in_bits(vt));
             array_add(*recorded, .{isel_get_signed_target_constant(dag, val, node_to_match, vt), ISEL_NO_NODE});
             continue;
-        } else if opcode >= OPC.EmitRegister && opcode <= OPC.EmitRegisterByHwMode {
+          case OPC.EmitRegister; #through;
+          case OPC.EmitRegisterI32; #through;
+          case OPC.EmitRegisterI64; #through;
+          case OPC.EmitRegisterByHwMode;
             vt: MVT;
             if opcode == {
                 case OPC.EmitRegisterI32; vt = .i32;
@@ -926,14 +1055,23 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             reg := isel_get_u8(table, *idx);
             array_add(*recorded, .{isel_get_register(dag, reg, vt), ISEL_NO_NODE});
             continue;
-        } else if opcode == OPC.EmitRegister2 || opcode == OPC.EmitRegisterByHwMode2 {
+          case OPC.EmitRegister2; #through;
+          case OPC.EmitRegisterByHwMode2;
             // For targets w/ more than 256 register names, the register enum values are stored in two bytes in
             // the matcher table (just like opcodes).
             vt := ifx opcode == OPC.EmitRegisterByHwMode2 then isel_get_hw_mode_vt(st, table, *idx) else isel_get_simple_vt(table, *idx);
             reg := isel_get_u16(table, *idx);
             array_add(*recorded, .{isel_get_register(dag, reg, vt), ISEL_NO_NODE});
             continue;
-        } else if opcode >= OPC.EmitConvertToTarget && opcode <= OPC.EmitConvertToTarget7 {
+          case OPC.EmitConvertToTarget; #through;
+          case OPC.EmitConvertToTarget0; #through;
+          case OPC.EmitConvertToTarget1; #through;
+          case OPC.EmitConvertToTarget2; #through;
+          case OPC.EmitConvertToTarget3; #through;
+          case OPC.EmitConvertToTarget4; #through;
+          case OPC.EmitConvertToTarget5; #through;
+          case OPC.EmitConvertToTarget6; #through;
+          case OPC.EmitConvertToTarget7;
             // Convert from IMM/FPIMM to target version.
             rec_no := ifx opcode == OPC.EmitConvertToTarget then isel_get_u8(table, *idx) else opcode - OPC.EmitConvertToTarget0;
             assert(rec_no < recorded.count, "Invalid EmitConvertToTarget");
@@ -943,7 +1081,9 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             else if o == ISD.ConstantFP imm = isel_get_target_constant_fp_from(dag, imm, node_to_match);
             array_add(*recorded, .{imm, recorded[rec_no].parent});
             continue;
-        } else if opcode >= OPC.EmitMergeInputChains1_0 && opcode <= OPC.EmitMergeInputChains1_2 {
+          case OPC.EmitMergeInputChains1_0; #through;
+          case OPC.EmitMergeInputChains1_1; #through;
+          case OPC.EmitMergeInputChains1_2;
             // OPC_EmitMergeInputChains, 1, N: the common single-chain case
             assert(isel_is_null(input_chain), "EmitMergeInputChains should be the first chain producing node");
             assert(chain_nodes_matched.count == 0, "Should only have one EmitMergeInputChains per match");
@@ -960,7 +1100,7 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 if isel_is_null(input_chain) ok = false;   // Failed to merge.
                 else continue;
             }
-        } else if opcode == OPC.EmitMergeInputChains {
+          case OPC.EmitMergeInputChains;
             assert(isel_is_null(input_chain), "EmitMergeInputChains should be the first chain producing node");
             // This node gets a list of nodes we matched in the input that have chains. We want to token factor all
             // of the input chains to these nodes together.
@@ -985,7 +1125,16 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 if isel_is_null(input_chain) ok = false;
                 else continue;
             }
-        } else if opcode >= OPC.EmitCopyToReg && opcode <= OPC.EmitCopyToRegTwoByte {
+          case OPC.EmitCopyToReg; #through;
+          case OPC.EmitCopyToReg0; #through;
+          case OPC.EmitCopyToReg1; #through;
+          case OPC.EmitCopyToReg2; #through;
+          case OPC.EmitCopyToReg3; #through;
+          case OPC.EmitCopyToReg4; #through;
+          case OPC.EmitCopyToReg5; #through;
+          case OPC.EmitCopyToReg6; #through;
+          case OPC.EmitCopyToReg7; #through;
+          case OPC.EmitCopyToRegTwoByte;
             rec_no := ifx opcode >= OPC.EmitCopyToReg0 && opcode <= OPC.EmitCopyToReg7 then opcode - OPC.EmitCopyToReg0 else isel_get_u8(table, *idx);
             assert(rec_no < recorded.count, "Invalid EmitCopyToReg");
             dest := isel_get_u8(table, *idx);
@@ -994,19 +1143,42 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             input_chain = isel_get_copy_to_reg_glued(dag, input_chain, node_to_match, dest, recorded[rec_no].v, input_glue);
             input_glue = SDValue.{input_chain.node, 1};
             continue;
-        } else if opcode == OPC.EmitNodeXForm {
+          case OPC.EmitNodeXForm;
             xform := isel_get_u8(table, *idx);
             rec_no := isel_get_u8(table, *idx);
             assert(rec_no < recorded.count, "Invalid EmitNodeXForm");
             res := x86_isel_run_sdnode_xform(st, recorded[rec_no].v, xform);
             array_add(*recorded, .{res, ISEL_NO_NODE});
             continue;
-        } else if opcode == OPC.Coverage {
+          case OPC.Coverage;
             // This is emitted right before MorphNode/EmitNode. So it should be safe to assume that this node has
             // been selected.
             idx += 4;
             continue;
-        } else if opcode >= OPC.EmitNode && opcode <= OPC.MorphNodeTo2GlueOutput {
+          case OPC.EmitNode; #through;
+          case OPC.EmitNodeByHwMode; #through;
+          case OPC.EmitNode0; #through;
+          case OPC.EmitNode1; #through;
+          case OPC.EmitNode2; #through;
+          case OPC.EmitNode1None; #through;
+          case OPC.EmitNode2None; #through;
+          case OPC.EmitNode0Chain; #through;
+          case OPC.EmitNode1Chain; #through;
+          case OPC.EmitNode2Chain; #through;
+          case OPC.MorphNodeTo; #through;
+          case OPC.MorphNodeToByHwMode; #through;
+          case OPC.MorphNodeTo0; #through;
+          case OPC.MorphNodeTo1; #through;
+          case OPC.MorphNodeTo2; #through;
+          case OPC.MorphNodeTo1None; #through;
+          case OPC.MorphNodeTo2None; #through;
+          case OPC.MorphNodeTo0Chain; #through;
+          case OPC.MorphNodeTo1Chain; #through;
+          case OPC.MorphNodeTo2Chain; #through;
+          case OPC.MorphNodeTo1GlueInput; #through;
+          case OPC.MorphNodeTo2GlueInput; #through;
+          case OPC.MorphNodeTo1GlueOutput; #through;
+          case OPC.MorphNodeTo2GlueOutput;
             target_opc := isel_get_u16(table, *idx);
             emit_node_info: u32;
             if opcode >= OPC.EmitNode1None && opcode <= OPC.EmitNode2Chain {
@@ -1146,7 +1318,7 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 return;
             }
             continue;
-        } else if opcode == OPC.CompleteMatch {
+          case OPC.CompleteMatch;
             // The match has been completed, and any new nodes (if any) have been created. Patch up references to
             // the matched dag to use the newly created nodes.
             num_results := isel_get_u8(table, *idx);
@@ -1166,7 +1338,7 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             assert(isel_use_empty(dag, node_to_match), "Didn't replace all uses of the node?");
             isel_remove_dead_node(dag, node_to_match);
             return;
-        } else {
+          case;
             isel_fatal(tprint("SelectCodeCommon: invalid matcher opcode % at index %", opcode, idx - 1));
         }
 
@@ -1181,7 +1353,8 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             // Restore the interpreter state back to the point where the scope was formed.
             last := *match_scopes[match_scopes.count - 1];
             recorded.count = last.num_recorded;
-            array_copy(*node_stack, last.node_stack);
+            array_resize(*node_stack, last.ns_count, initialize = false);
+            memcpy(node_stack.data, saved_stacks.data + last.ns_off, last.ns_count * size_of(SDValue));
             n = node_stack[node_stack.count - 1];
             if last.num_matched_mem_refs != matched_mem_refs.count matched_mem_refs.count = last.num_matched_mem_refs;
             idx = last.fail_index;
@@ -1198,9 +1371,18 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 break;
             }
             // End of this scope, pop it and try the next child in the containing scope.
+            saved_stacks.count = last.ns_off;
             pop(*match_scopes);
         }
     }
+}
+
+// appends all of b to a (one capacity check, one copy)
+isel_append_values :: (a: *[..] $T, b: [] T) {
+    old := a.count;
+    if old + b.count > a.allocated array_reserve(a, max(old + b.count, a.allocated * 2, 16));
+    a.count = old + b.count;
+    if b.count memcpy(a.data + old, b.data, b.count * size_of(T));
 }
 
 isel_trace := false;   // set by llc -jai-isel-trace (debugging aid)

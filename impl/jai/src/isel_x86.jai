@@ -76,10 +76,10 @@ isel_x86_has_no_carry_flag_uses :: (st: *Isel_State, flags: SDValue) -> bool {
     dag := st.dag;
     u := dag.n_first_use[flags.node];
     while u != SD_NULL_NODE {
-        defer u = dag.u_next[u];
+        defer u = dag.uses[u].next;
         // Only check things that use the flags.
-        if dag.u_res[u] != flags.res continue;
-        user := dag.u_user[u];
+        if dag.uses[u].res != flags.res continue;
+        user := dag.uses[u].user;
         if user == SD_NULL_NODE return false;
         cc_op_no: u32;
         uo := isel_opcode(dag, user);
@@ -93,9 +93,9 @@ isel_x86_has_no_carry_flag_uses :: (st: *Isel_State, flags: SDValue) -> bool {
                 if isel_register_of(dag, isel_operand(dag, user, 1).node) != X86.EFLAGS return false;
                 fu := dag.n_first_use[user];
                 while fu != SD_NULL_NODE {
-                    defer fu = dag.u_next[fu];
-                    if dag.u_res[fu] != 1 continue;
-                    fuser := dag.u_user[fu];
+                    defer fu = dag.uses[fu].next;
+                    if dag.uses[fu].res != 1 continue;
+                    fuser := dag.uses[fu].user;
                     if !isel_is_machine_node(dag, fuser) return false;
                     if isel_x86_may_use_carry_flag(isel_x86_cond_from_node(dag, fuser)) return false;
                 }
@@ -298,16 +298,16 @@ isel_x86_only_uses_zero_flag :: (st: *Isel_State, flags: SDValue) -> bool {
     dag := st.dag;
     u := dag.n_first_use[flags.node];
     while u != SD_NULL_NODE {
-        defer u = dag.u_next[u];
-        if dag.u_res[u] != flags.res continue;
-        user := dag.u_user[u];
+        defer u = dag.uses[u].next;
+        if dag.uses[u].res != flags.res continue;
+        user := dag.uses[u].user;
         // Only examine CopyToReg uses that copy to EFLAGS.
         if isel_opcode(dag, user) != ISD.CopyToReg || isel_register_of(dag, isel_operand(dag, user, 1).node) != X86.EFLAGS return false;
         fu := dag.n_first_use[user];
         while fu != SD_NULL_NODE {
-            defer fu = dag.u_next[fu];
-            if dag.u_res[fu] != 1 continue;
-            fuser := dag.u_user[fu];
+            defer fu = dag.uses[fu].next;
+            if dag.uses[fu].res != 1 continue;
+            fuser := dag.uses[fu].user;
             if !isel_is_machine_node(dag, fuser) return false;
             cc := isel_x86_cond_from_node(dag, fuser);
             if cc != X86.COND_E && cc != X86.COND_NE return false;

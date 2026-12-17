@@ -459,16 +459,18 @@ fli_compute_phi_live_out_reg_info :: (fli: *Sd_Fli, phi: Value_Id) {
 // SelectionDAGISel::ComputeLiveOutVRegInfo: the known bits / sign bits of every value copied into a vreg along the
 // chains from the root
 sd_compute_live_out_vreg_info :: (dag: *Sel_Dag, fli: *Sd_Fli) {
-    added: Table(u32, bool); added.allocator = temp;
+    added: [..] bool; added.allocator = temp;   // by node row
+    array_resize(*added, dag.n_opc.count, initialize = false);
+    memset(added.data, 0, added.count);
     worklist: [..] u32; worklist.allocator = temp;
     array_add(*worklist, dag.root.node);
-    table_set(*added, dag.root.node, true);
+    added[dag.root.node] = true;
     while worklist.count {
         n := pop(*worklist);
         for i: 0..cast(s64) sd_nops(dag, n) - 1 {
             o := sd_op(dag, n, cast(u32) i);
-            if sd_vt(dag, o) == .Other && !table_contains(*added, o.node) {
-                table_set(*added, o.node, true);
+            if sd_vt(dag, o) == .Other && !added[o.node] {
+                added[o.node] = true;
                 array_add(*worklist, o.node);
             }
         }

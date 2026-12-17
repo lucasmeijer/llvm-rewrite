@@ -5,7 +5,7 @@
 //
 // A node is a u32 index into the struct-of-arrays in `Sel_Dag` (n_*). Operands are contiguous use rows (u_*):
 // operand i of node n is use row n_ops[n] + i. Every use row is also linked into the use list of the node it
-// refers to (u_next/u_prev, head = n_first_use), new uses at the front as SDUse::addToList. AllNodes is the
+// refers to (next/prev, head = n_first_use), new uses at the front as SDUse::addToList. AllNodes is the
 // doubly linked list n_prev/n_next (dag.first/dag.last) in creation order. Opcodes are ISD_* (u32); a machine
 // opcode is stored as ~opc (high bit set), as LLVM's NodeType = ~MachineOpcode. Value types are MVT_* (u32).
 // Per-kind payloads (ConstantSDNode, RegisterSDNode, ...) are n_aux / n_aux2; memory nodes use n_mmo/n_mem_vt.
@@ -60,6 +60,26 @@ Sd_Mem_Operand :: struct {
 
 // SDDbgValue and SDNodeExtraInfo are not ported yet.
 
+Sd_Cse_Slot :: struct {
+    gen: u32;                 // live in this DAG only when == Sel_Dag.cse_gen
+    hash: u32;
+    node: u32;                // SD_CSE_TOMB = removed
+}
+SD_CSE_TOMB :: 0xFFFF_FFFE;
+Sd_Key :: struct {
+    w: [..] u32;
+    hash: u32;
+    hashed: bool;
+}
+
+Sd_Use :: struct {
+    node: u32;
+    res:  u32;
+    user: u32;
+    next: u32;
+    prev: u32;
+}
+
 Sel_Dag :: struct {
     // nodes (SoA)
     n_opc:   [..] u32;
@@ -78,17 +98,17 @@ Sel_Dag :: struct {
     n_mem_vt: [..] MVT;       // MemSDNode::MemoryVT
     n_prev:  [..] u32;        // AllNodes list
     n_next:  [..] u32;
-    n_key:   [..] string;     // CSE map key ("" = not in the CSE map)
+    n_key_off: [..] u32;      // CSE map key: words key_pool[off .. off+len-1] (len 0 = not in the CSE map)
+    n_key_len: [..] u32;
+    n_key_hash: [..] u32;
+    node_cap: s64;            // capacity reserved in every n_* array (sd_new_node_row writes rows without array_add)
     first: u32 = SD_NULL_NODE;
     last:  u32 = SD_NULL_NODE;
     num_nodes: u32;           // allnodes_size()
 
-    // use rows (SoA): u_user's operand pointing at (u_node, u_res)
-    u_user:  [..] u32;
-    u_node:  [..] u32;
-    u_res:   [..] u32;
-    u_next:  [..] u32;
-    u_prev:  [..] u32;
+    // use rows: user's operand pointing at (node, res), linked into node's use list (one row = one SDUse; a use-list
+    // walk reads node/res/user/next together, so they share a row)
+    uses: [..] Sd_Use;
 
     // interned value type lists
     vt_pool: [..] MVT;
@@ -97,8 +117,14 @@ Sel_Dag :: struct {
     vtl_map: Table(string, u32, given_hash_function = symtab_str_hash);
     vt1_ids: [..] u32;        // single-VT lists by MVT: id + 1 (sd_get_vt_list_arr)   // (word-at-a-time hash: keys are u32 rows)
 
-    cse: Table(string, u32, given_hash_function = symtab_str_hash);
-    key: Key;
+    // the CSE map (FoldingSet): open addressing over (hash, node); a slot is live only when its gen is cse_gen, so
+    // sd_reset empties it by bumping cse_gen instead of clearing it. Keys are u32 words in key_pool.
+    cse_slots: [] Sd_Cse_Slot;
+    cse_gen: u32 = 1;
+    cse_used: s64;            // slots of this generation that are live or tombstones
+    ckey: Sd_Key;             // the key being built (sd_key_build)
+    key_pool: [..] u32;
+    key: Key;                 // VT list keys
 
     mmos: [..] Sd_Mem_Operand;
     memref_pool: [..] u32;
@@ -115,6 +141,7 @@ Sel_Dag :: struct {
     cur_order: u32;           // SDLoc IROrder used for new nodes (SelectionDAGBuilder::getCurSDLoc)
     xl: *X86_Lowering;        // TargetLowering + subtarget
     mf: u32 = NONE;           // MachineFunction (jai_cg_mir's id)
+    vtl_strings: Arena;       // vtl_map keys (kept across sd_reset, like the VT lists)
     strings: Arena;           // CSE keys, symbol names, shuffle masks: released by sd_reset / sd_free
 }
 
@@ -125,7 +152,7 @@ sd_vopc :: inline (dag: *Sel_Dag, v: SDValue) -> u32 { return dag.n_opc[v.node];
 sd_nops :: inline (dag: *Sel_Dag, n: u32) -> u32 { return dag.n_nops[n]; }
 sd_op :: inline (dag: *Sel_Dag, n: u32, i: u32) -> SDValue {
     u := dag.n_ops[n] + i;
-    return .{ dag.u_node[u], dag.u_res[u] };
+    return .{ dag.uses[u].node, dag.uses[u].res };
 }
 sd_nvals :: inline (dag: *Sel_Dag, n: u32) -> u32 { return dag.vtl_count[dag.n_vts[n]]; }
 sd_node_vt :: inline (dag: *Sel_Dag, n: u32, i: u32) -> MVT { return dag.vt_pool[dag.vtl_start[dag.n_vts[n]] + i]; }
@@ -139,19 +166,19 @@ sd_is_target_opcode :: (opc: u32) -> bool { return !sd_is_machine_opcode(opc) &&
 sd_use_empty :: inline (dag: *Sel_Dag, n: u32) -> bool { return dag.n_first_use[n] == SD_NULL_NODE; }
 sd_has_one_use :: (dag: *Sel_Dag, n: u32) -> bool {
     u := dag.n_first_use[n];
-    return u != SD_NULL_NODE && dag.u_next[u] == SD_NULL_NODE;
+    return u != SD_NULL_NODE && dag.uses[u].next == SD_NULL_NODE;
 }
 sd_num_uses :: (dag: *Sel_Dag, n: u32) -> u32 {
     c: u32; u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { c += 1; u = dag.u_next[u]; }
+    while u != SD_NULL_NODE { c += 1; u = dag.uses[u].next; }
     return c;
 }
 // SDNode::hasNUsesOfValue
 sd_has_n_uses_of_value :: (dag: *Sel_Dag, n: u32, nuses: u32, value: u32) -> bool {
     c: u32; u := dag.n_first_use[n];
     while u != SD_NULL_NODE {
-        if dag.u_res[u] == value { if c == nuses return false; c += 1; }
-        u = dag.u_next[u];
+        if dag.uses[u].res == value { if c == nuses return false; c += 1; }
+        u = dag.uses[u].next;
     }
     return c == nuses;
 }
@@ -160,7 +187,7 @@ sd_value_has_one_use :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_has_n_us
 sd_users :: (dag: *Sel_Dag, n: u32) -> [] u32 {
     out: [..] u32; out.allocator = temp;
     u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { array_add(*out, dag.u_user[u]); u = dag.u_next[u]; }
+    while u != SD_NULL_NODE { array_add(*out, dag.uses[u].user); u = dag.uses[u].next; }
     return out;
 }
 // AllNodes in list order (a temp copy: safe against modification while iterating)
@@ -212,12 +239,20 @@ sd_reset :: (dag: *Sel_Dag) {
         if m.type.type != .ARRAY || (cast(*Type_Info_Array) m.type).array_type != .RESIZABLE continue;
         src := cast(*Resizable_Array) ((cast(*u8) *old) + m.offset_in_bytes);
         dst := cast(*Resizable_Array) ((cast(*u8) dag) + m.offset_in_bytes);
+        // the interned VT lists are kept: a list's id only has to be stable inside one DAG
+        if m.name == "vt_pool" || m.name == "vtl_start" || m.name == "vtl_count" || m.name == "vt1_ids" { dst.* = src.*; continue; }
         if ptemp_poison > 0 && src.data memset(src.data, 0xA5, src.count * (cast(*Type_Info_Array) m.type).element_type.runtime_size);
         dst.* = src.*;
         dst.count = 0;
     }
-    dag.vtl_map = old.vtl_map; sd_table_clear(*dag.vtl_map);
-    dag.cse = old.cse; sd_table_clear(*dag.cse);
+    dag.node_cap = old.node_cap;
+    dag.vtl_map = old.vtl_map;
+    dag.vtl_strings = old.vtl_strings;
+    // the CSE map: a new generation empties it without touching its slots
+    dag.cse_slots = old.cse_slots;
+    dag.cse_gen = old.cse_gen + 1;
+    if dag.cse_gen == 0 { memset(dag.cse_slots.data, 0, dag.cse_slots.count * size_of(Sd_Cse_Slot)); dag.cse_gen = 1; }
+    dag.ckey = old.ckey; dag.ckey.w.count = 0;
     dag.symbol_map = old.symbol_map; sd_table_clear(*dag.symbol_map);
     dag.key = old.key;
     dag.strings = old.strings;
@@ -239,9 +274,12 @@ sd_free :: (dag: *Sel_Dag) {
         if m.type.type != .ARRAY || (cast(*Type_Info_Array) m.type).array_type != .RESIZABLE continue;
         array_free((cast(*[..] u8) ((cast(*u8) dag) + m.offset_in_bytes)).*);
     }
-    table_reset(*dag.vtl_map); table_reset(*dag.cse); table_reset(*dag.symbol_map);
+    table_reset(*dag.vtl_map); table_reset(*dag.symbol_map);
     array_free(dag.key.buf);
+    array_free(dag.ckey.w);
+    if dag.cse_slots.data free(dag.cse_slots.data);
     arena_release(*dag.strings);
+    arena_release(*dag.vtl_strings);
     xl := dag.xl; mf := dag.mf;
     dag.* = .{};
     dag.xl = xl; dag.mf = mf;
@@ -261,7 +299,13 @@ sd_set_root :: inline (dag: *Sel_Dag, v: SDValue) { dag.root = v; }
 
 // ---------------------------------------------------------------- VT lists
 
-sd_get_vt_list :: (dag: *Sel_Dag, vts: .. MVT) -> u32 { return sd_get_vt_list_arr(dag, vts); }
+sd_get_vt_list :: inline (dag: *Sel_Dag, vts: .. MVT) -> u32 {
+    if vts.count == 1 {   // the single-VT cache, inline (most nodes)
+        m := cast(s64) vts[0];
+        if m < dag.vt1_ids.count { id := dag.vt1_ids[m]; if id return id - 1; }
+    }
+    return sd_get_vt_list_arr(dag, vts);
+}
 sd_get_vt_list_arr :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
     // single-VT lists (most nodes) are cached by MVT: id + 1, 0 = not interned yet
     if vts.count == 1 && cast(s64) vts[0] < cast(s64) MVT.VALUETYPE_SIZE {
@@ -278,6 +322,7 @@ sd_get_vt_list_arr :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
     }
     return sd_get_vt_list_arr_slow(dag, vts);
 }
+sd_key_copy :: inline (dag: *Sel_Dag, k: *Key) -> string { return copy_string(key_view(k),, allocator = arena_allocator(*dag.strings)); }
 sd_get_vt_list_arr_slow :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
     k := *dag.key; key_reset(k);
     for vts key_u32(k, cast(u32) it);
@@ -287,69 +332,95 @@ sd_get_vt_list_arr_slow :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
     array_add(*dag.vtl_start, cast(u32) dag.vt_pool.count);
     array_add(*dag.vtl_count, cast(u32) vts.count);
     for vts array_add(*dag.vt_pool, it);
-    table_set(*dag.vtl_map, sd_key_copy(dag, k), id);
+    table_set(*dag.vtl_map, copy_string(key_view(k),, allocator = arena_allocator(*dag.vtl_strings)), id);
     return id;
 }
 
 // ---------------------------------------------------------------- node creation and use lists
 
 sd_use_add_to_list :: (dag: *Sel_Dag, u: u32) {
-    n := dag.u_node[u];
+    n := dag.uses[u].node;
     h := dag.n_first_use[n];
-    dag.u_next[u] = h;
-    dag.u_prev[u] = SD_NULL_NODE;
-    if h != SD_NULL_NODE dag.u_prev[h] = u;
+    dag.uses[u].next = h;
+    dag.uses[u].prev = SD_NULL_NODE;
+    if h != SD_NULL_NODE dag.uses[h].prev = u;
     dag.n_first_use[n] = u;
 }
 sd_use_remove_from_list :: (dag: *Sel_Dag, u: u32) {
-    n := dag.u_node[u];
+    n := dag.uses[u].node;
     if n == SD_NULL_NODE return;
-    p := dag.u_prev[u]; x := dag.u_next[u];
-    if p != SD_NULL_NODE dag.u_next[p] = x; else dag.n_first_use[n] = x;
-    if x != SD_NULL_NODE dag.u_prev[x] = p;
-    dag.u_next[u] = SD_NULL_NODE; dag.u_prev[u] = SD_NULL_NODE;
+    p := dag.uses[u].prev; x := dag.uses[u].next;
+    if p != SD_NULL_NODE dag.uses[p].next = x; else dag.n_first_use[n] = x;
+    if x != SD_NULL_NODE dag.uses[x].prev = p;
+    dag.uses[u].next = SD_NULL_NODE; dag.uses[u].prev = SD_NULL_NODE;
 }
 // SDUse::set
 sd_use_set :: (dag: *Sel_Dag, u: u32, v: SDValue) {
     sd_use_remove_from_list(dag, u);
-    dag.u_node[u] = v.node; dag.u_res[u] = v.res;
+    dag.uses[u].node = v.node; dag.uses[u].res = v.res;
     if v.node != SD_NULL_NODE sd_use_add_to_list(dag, u);
 }
 
 sd_alloc_uses :: (dag: *Sel_Dag, user: u32, ops: [] SDValue) -> u32 {
-    start := cast(u32) dag.u_user.count;
+    start := dag.uses.count;
+    end := start + ops.count;
+    if end > dag.uses.allocated array_reserve(*dag.uses, max(end, dag.uses.allocated * 2, 256));
+    dag.uses.count = end;
+    us := dag.uses.data;
+    fu := dag.n_first_use.data;
     for ops {
-        array_add(*dag.u_user, user);
-        array_add(*dag.u_node, it.node);
-        array_add(*dag.u_res, it.res);
-        array_add(*dag.u_next, SD_NULL_NODE);
-        array_add(*dag.u_prev, SD_NULL_NODE);
-        sd_use_add_to_list(dag, start + cast(u32) it_index);
+        u := start + it_index;
+        r := *us[u];
+        r.node = it.node; r.res = it.res; r.user = user; r.prev = SD_NULL_NODE;
+        if it.node == SD_NULL_NODE { r.next = SD_NULL_NODE; continue; }
+        // sd_use_add_to_list
+        h := fu[it.node];
+        r.next = h;
+        if h != SD_NULL_NODE us[h].prev = cast(u32) u;
+        fu[it.node] = cast(u32) u;
     }
-    return start;
+    return cast(u32) start;
+}
+
+// every n_* array has capacity node_cap
+sd_grow_node_arrays :: (dag: *Sel_Dag, need: s64) {
+    cap := max(need, dag.node_cap * 2, 256);
+    array_reserve(*dag.n_opc, cap); array_reserve(*dag.n_vts, cap); array_reserve(*dag.n_ops, cap);
+    array_reserve(*dag.n_nops, cap); array_reserve(*dag.n_first_use, cap); array_reserve(*dag.n_id, cap);
+    array_reserve(*dag.n_order, cap); array_reserve(*dag.n_flags, cap); array_reserve(*dag.n_aux, cap);
+    array_reserve(*dag.n_aux2, cap); array_reserve(*dag.n_sub, cap); array_reserve(*dag.n_mmo, cap);
+    array_reserve(*dag.n_nmmo, cap); array_reserve(*dag.n_mem_vt, cap); array_reserve(*dag.n_prev, cap);
+    array_reserve(*dag.n_next, cap); array_reserve(*dag.n_key_off, cap); array_reserve(*dag.n_key_len, cap);
+    array_reserve(*dag.n_key_hash, cap);
+    dag.node_cap = cap;
 }
 
 // creates the node row (not in the CSE map, not yet in AllNodes: sd_insert_node does that)
 sd_new_node_row :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue) -> u32 {
-    n := cast(u32) dag.n_opc.count;
-    array_add(*dag.n_opc, opc);
-    array_add(*dag.n_vts, vts);
-    array_add(*dag.n_ops, 0);
-    array_add(*dag.n_nops, cast(u32) ops.count);
-    array_add(*dag.n_first_use, SD_NULL_NODE);
-    array_add(*dag.n_id, -1);
-    array_add(*dag.n_order, dag.cur_order);
-    array_add(*dag.n_flags, 0);
-    array_add(*dag.n_aux, 0);
-    array_add(*dag.n_aux2, 0);
-    array_add(*dag.n_sub, 0);
-    array_add(*dag.n_mmo, NONE);
-    array_add(*dag.n_nmmo, 0);
-    array_add(*dag.n_mem_vt, .INVALID_SIMPLE_VALUE_TYPE);
-    array_add(*dag.n_prev, SD_NULL_NODE);
-    array_add(*dag.n_next, SD_NULL_NODE);
-    array_add(*dag.n_key, "");
-    dag.n_ops[n] = sd_alloc_uses(dag, n, ops);
+    i := dag.n_opc.count;
+    if i >= dag.node_cap sd_grow_node_arrays(dag, i + 1);
+    c := i + 1;
+    dag.n_opc.count = c; dag.n_opc.data[i] = opc;
+    dag.n_vts.count = c; dag.n_vts.data[i] = vts;
+    dag.n_ops.count = c; dag.n_ops.data[i] = 0;
+    dag.n_nops.count = c; dag.n_nops.data[i] = cast(u32) ops.count;
+    dag.n_first_use.count = c; dag.n_first_use.data[i] = SD_NULL_NODE;
+    dag.n_id.count = c; dag.n_id.data[i] = -1;
+    dag.n_order.count = c; dag.n_order.data[i] = dag.cur_order;
+    dag.n_flags.count = c; dag.n_flags.data[i] = 0;
+    dag.n_aux.count = c; dag.n_aux.data[i] = 0;
+    dag.n_aux2.count = c; dag.n_aux2.data[i] = 0;
+    dag.n_sub.count = c; dag.n_sub.data[i] = 0;
+    dag.n_mmo.count = c; dag.n_mmo.data[i] = NONE;
+    dag.n_nmmo.count = c; dag.n_nmmo.data[i] = 0;
+    dag.n_mem_vt.count = c; dag.n_mem_vt.data[i] = .INVALID_SIMPLE_VALUE_TYPE;
+    dag.n_prev.count = c; dag.n_prev.data[i] = SD_NULL_NODE;
+    dag.n_next.count = c; dag.n_next.data[i] = SD_NULL_NODE;
+    dag.n_key_off.count = c; dag.n_key_off.data[i] = 0;
+    dag.n_key_len.count = c; dag.n_key_len.data[i] = 0;
+    dag.n_key_hash.count = c; dag.n_key_hash.data[i] = 0;
+    n := cast(u32) i;
+    dag.n_ops.data[i] = sd_alloc_uses(dag, n, ops);
     return n;
 }
 
@@ -397,21 +468,50 @@ sd_do_not_cse :: (dag: *Sel_Dag, opc: u32, vts: u32) -> bool {
     return false;
 }
 
-// AddNodeIDNode (+ AddNodeIDCustom): the identity of a node; payload fields are always part of the key
-sd_key_build :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, aux: u64, aux2: u64, sub: u8, mem_vt: MVT, mmo_key: u64, flags_key: u32) -> *Key {
-    k := *dag.key; key_reset(k);
-    key_u32(k, opc); key_u32(k, vts);
-    for ops { key_u32(k, it.node); key_u32(k, it.res); }
-    key_u64(k, aux); key_u64(k, aux2); key_u8(k, sub); key_u32(k, cast(u32) mem_vt); key_u64(k, mmo_key); key_u32(k, flags_key);
-    return k;
+// AddNodeIDNode (+ AddNodeIDCustom): the identity of a node as u32 words; payload fields are always part of the key.
+// Layout: opc, vts, (node, res) per operand, aux lo/hi, aux2 lo/hi, sub | mem_vt << 8, mmo lo/hi, flags.
+sd_key_begin :: inline (dag: *Sel_Dag, opc: u32, vts: u32, nops: s64) -> *u32 {
+    k := *dag.ckey;
+    need := 10 + 2 * nops;
+    if k.w.allocated < need array_reserve(*k.w, max(need, 64));
+    k.w.count = need;
+    k.hashed = false;
+    w := k.w.data;
+    w[0] = opc; w[1] = vts;
+    return w + 2;
 }
+sd_key_end :: inline (p: *u32, aux: u64, aux2: u64, sub: u8, mem_vt: MVT, mmo_key: u64, flags_key: u32) {
+    p[0] = cast,no_check(u32) aux; p[1] = cast,no_check(u32) (aux >> 32);
+    p[2] = cast,no_check(u32) aux2; p[3] = cast,no_check(u32) (aux2 >> 32);
+    p[4] = (cast(u32) sub) | ((cast(u32) mem_vt) << 8);
+    p[5] = cast,no_check(u32) mmo_key; p[6] = cast,no_check(u32) (mmo_key >> 32);
+    p[7] = flags_key;
+}
+sd_key_build :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, aux: u64, aux2: u64, sub: u8, mem_vt: MVT, mmo_key: u64, flags_key: u32) -> *Sd_Key {
+    p := sd_key_begin(dag, opc, vts, ops.count);
+    for ops { p[0] = it.node; p[1] = it.res; p += 2; }
+    sd_key_end(p, aux, aux2, sub, mem_vt, mmo_key, flags_key);
+    return *dag.ckey;
+}
+// appends a word to the key being built (VECTOR_SHUFFLE masks)
+sd_key_add :: (k: *Sd_Key, x: u32) { array_add(*k.w, x); k.hashed = false; }
 sd_mmo_key :: (dag: *Sel_Dag, opc: u32, mmo: u32) -> u64 {
     // MemSDNode: AddNodeIDCustom adds the memory VT, the raw subclass data (volatile etc.) and the address space
     if mmo == NONE return 0;
     m := *dag.mmos[mmo];
     return (cast(u64) m.flags) | (cast(u64) m.ordering << 32);
 }
-sd_node_key :: (dag: *Sel_Dag, n: u32, ops: [] SDValue) -> *Key {
+// the key of node n with its current operands (read from its use rows)
+sd_node_key_current :: (dag: *Sel_Dag, n: u32) -> *Sd_Key {
+    opc := dag.n_opc[n];
+    nops := dag.n_nops[n];
+    p := sd_key_begin(dag, opc, dag.n_vts[n], nops);
+    u0 := dag.n_ops[n];
+    for i: 0..cast(s64) nops - 1 { u := u0 + cast(u32) i; p[0] = dag.uses[u].node; p[1] = dag.uses[u].res; p += 2; }
+    sd_key_end(p, dag.n_aux[n], dag.n_aux2[n], dag.n_sub[n], dag.n_mem_vt[n], sd_mmo_key(dag, opc, dag.n_mmo[n]), 0);
+    return *dag.ckey;
+}
+sd_node_key :: (dag: *Sel_Dag, n: u32, ops: [] SDValue) -> *Sd_Key {
     opc := dag.n_opc[n];
     flags_key: u32 = 0;
     return sd_key_build(dag, opc, dag.n_vts[n], ops, dag.n_aux[n], dag.n_aux2[n], dag.n_sub[n], dag.n_mem_vt[n],
@@ -423,25 +523,101 @@ sd_node_ops :: (dag: *Sel_Dag, n: u32) -> [] SDValue {
     return out;
 }
 
-sd_cse_find :: (dag: *Sel_Dag, k: *Key) -> u32 {
-    found, n := table_find(*dag.cse, key_view(k));
-    if found return n;
-    return SD_NULL_NODE;
+sd_hash_words :: (w: *u32, n: s64) -> u32 {
+    h: u64 = 0x9E3779B97F4A7C15 ^ cast(u64) n;
+    i := 0;
+    while i + 2 <= n {
+        h = (h ^ (cast(*u64) (w + i)).*) * 0xFF51AFD7ED558CCD;
+        h ^= h >> 32;
+        i += 2;
+    }
+    if i < n { h = (h ^ cast(u64) w[i]) * 0xFF51AFD7ED558CCD; h ^= h >> 32; }
+    return cast,no_check(u32) h;
 }
-sd_key_copy :: inline (dag: *Sel_Dag, k: *Key) -> string { return copy_string(key_view(k),, allocator = arena_allocator(*dag.strings)); }
-sd_cse_insert :: (dag: *Sel_Dag, n: u32, k: *Key) {
-    s := sd_key_copy(dag, k);
-    dag.n_key[n] = s;
-    table_set(*dag.cse, s, n);
+sd_key_hash :: inline (k: *Sd_Key) -> u32 {
+    if !k.hashed { k.hash = sd_hash_words(k.w.data, k.w.count); k.hashed = true; }
+    return k.hash;
+}
+sd_cse_key_eq :: inline (dag: *Sel_Dag, node: u32, w: *u32, n: s64) -> bool {
+    if dag.n_key_len[node] != cast(u32) n return false;
+    return memcmp(dag.key_pool.data + dag.n_key_off[node], w, n * size_of(u32)) == 0;
+}
+// the slot holding key (w, n, h), or -1
+sd_cse_find_slot :: (dag: *Sel_Dag, w: *u32, n: s64, h: u32) -> s64 {
+    if dag.cse_slots.count == 0 return -1;
+    mask := dag.cse_slots.count - 1;
+    gen := dag.cse_gen;
+    i := cast(s64) h & mask;
+    slots := dag.cse_slots.data;
+    while true {
+        s := *slots[i];
+        if s.gen != gen return -1;
+        if s.node != SD_CSE_TOMB && s.hash == h && sd_cse_key_eq(dag, s.node, w, n) return i;
+        i = (i + 1) & mask;
+    }
+    return -1;
+}
+sd_cse_find :: (dag: *Sel_Dag, k: *Sd_Key) -> u32 {
+    i := sd_cse_find_slot(dag, k.w.data, k.w.count, sd_key_hash(k));
+    if i < 0 return SD_NULL_NODE;
+    return dag.cse_slots[i].node;
+}
+sd_cse_rehash :: (dag: *Sel_Dag, live: s64) {
+    cap := 1024;
+    while cap < live * 4 cap *= 2;
+    old := dag.cse_slots;
+    gen := dag.cse_gen;
+    dag.cse_slots = NewArray(cap, Sd_Cse_Slot, initialized = false);
+    memset(dag.cse_slots.data, 0, cap * size_of(Sd_Cse_Slot));
+    mask := cap - 1;
+    for old {
+        if it.gen != gen || it.node == SD_CSE_TOMB continue;
+        i := cast(s64) it.hash & mask;
+        while dag.cse_slots[i].gen == gen i = (i + 1) & mask;
+        dag.cse_slots[i] = it;
+    }
+    dag.cse_used = live;
+    if old.data free(old.data);
+}
+// records n's key (the words of k) and maps it to n (FoldingSet::InsertNode; an existing entry for the key is replaced)
+sd_cse_insert :: (dag: *Sel_Dag, n: u32, k: *Sd_Key) {
+    h := sd_key_hash(k);
+    sd_set_node_key(dag, n, k, h);
+    if (dag.cse_used + 1) * 4 > dag.cse_slots.count * 3 {
+        live := 0;
+        for dag.cse_slots if it.gen == dag.cse_gen && it.node != SD_CSE_TOMB live += 1;
+        sd_cse_rehash(dag, live + 1);
+    }
+    mask := dag.cse_slots.count - 1;
+    gen := dag.cse_gen;
+    i := cast(s64) h & mask;
+    tomb := -1;
+    slots := dag.cse_slots.data;
+    while true {
+        s := *slots[i];
+        if s.gen != gen break;
+        if s.node == SD_CSE_TOMB { if tomb < 0 tomb = i; }
+        else if s.hash == h && sd_cse_key_eq(dag, s.node, k.w.data, k.w.count) { s.node = n; return; }
+        i = (i + 1) & mask;
+    }
+    if tomb >= 0 i = tomb; else dag.cse_used += 1;
+    slots[i] = .{ gen, h, n };
+}
+// sets n's recorded key to k (n_key = copy of the key) without touching the map
+sd_set_node_key :: (dag: *Sel_Dag, n: u32, k: *Sd_Key, h: u32) {
+    off := dag.key_pool.count;
+    array_resize(*dag.key_pool, off + k.w.count, initialize = false);
+    memcpy(dag.key_pool.data + off, k.w.data, k.w.count * size_of(u32));
+    dag.n_key_off[n] = cast(u32) off; dag.n_key_len[n] = cast(u32) k.w.count; dag.n_key_hash[n] = h;
 }
 // RemoveNodeFromCSEMaps
 sd_remove_from_cse :: (dag: *Sel_Dag, n: u32) -> bool {
-    s := dag.n_key[n];
-    if s.count == 0 return false;
-    found, m := table_find(*dag.cse, s);
+    len := dag.n_key_len[n];
+    if len == 0 return false;
+    i := sd_cse_find_slot(dag, dag.key_pool.data + dag.n_key_off[n], len, dag.n_key_hash[n]);
     erased := false;
-    if found && m == n { table_remove(*dag.cse, s); erased = true; }
-    dag.n_key[n] = "";
+    if i >= 0 && dag.cse_slots[i].node == n { dag.cse_slots[i].node = SD_CSE_TOMB; erased = true; }
+    dag.n_key_len[n] = 0;
     return erased;
 }
 
@@ -456,8 +632,7 @@ sd_get_node_raw :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u
         if e != SD_NULL_NODE { sd_update_loc_on_merge(dag, e); sd_intersect_flags(dag, e, flags); return e; }
         n := sd_new_node(dag, opc, vts, ops);
         dag.n_flags[n] = flags;
-        k = sd_key_build(dag, opc, vts, ops, 0, 0, 0, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
-        sd_cse_insert(dag, n, k);
+        sd_cse_insert(dag, n, k);   // (dag.ckey still holds this node's key: sd_new_node builds no key)
         return n;
     }
     n := sd_new_node(dag, opc, vts, ops);
@@ -691,8 +866,45 @@ sd_get_node_vts :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u
 
 // TargetLoweringBase::isCommutativeBinOp
 sd_is_commutative_binop :: (opc: u32) -> bool {
-    COMMUTATIVE :: u32.[ISD.ADD, ISD.SMIN, ISD.SMAX, ISD.UMIN, ISD.UMAX, ISD.MUL, ISD.MULHU, ISD.MULHS, ISD.SMUL_LOHI, ISD.UMUL_LOHI, ISD.FADD, ISD.FMUL, ISD.AND, ISD.OR, ISD.XOR, ISD.SADDO, ISD.UADDO, ISD.ADDC, ISD.ADDE, ISD.SADDSAT, ISD.UADDSAT, ISD.FMINNUM, ISD.FMAXNUM, ISD.FMINNUM_IEEE, ISD.FMAXNUM_IEEE, ISD.FMINIMUM, ISD.FMAXIMUM, ISD.FMINIMUMNUM, ISD.FMAXIMUMNUM, ISD.AVGFLOORS, ISD.AVGFLOORU, ISD.AVGCEILS, ISD.AVGCEILU, ISD.ABDS, ISD.ABDU];
-    for COMMUTATIVE if opc == it return true;
+    // (a switch: this runs for every combined node)
+    if opc == {
+      case ISD.ADD; #through;
+      case ISD.SMIN; #through;
+      case ISD.SMAX; #through;
+      case ISD.UMIN; #through;
+      case ISD.UMAX; #through;
+      case ISD.MUL; #through;
+      case ISD.MULHU; #through;
+      case ISD.MULHS; #through;
+      case ISD.SMUL_LOHI; #through;
+      case ISD.UMUL_LOHI; #through;
+      case ISD.FADD; #through;
+      case ISD.FMUL; #through;
+      case ISD.AND; #through;
+      case ISD.OR; #through;
+      case ISD.XOR; #through;
+      case ISD.SADDO; #through;
+      case ISD.UADDO; #through;
+      case ISD.ADDC; #through;
+      case ISD.ADDE; #through;
+      case ISD.SADDSAT; #through;
+      case ISD.UADDSAT; #through;
+      case ISD.FMINNUM; #through;
+      case ISD.FMAXNUM; #through;
+      case ISD.FMINNUM_IEEE; #through;
+      case ISD.FMAXNUM_IEEE; #through;
+      case ISD.FMINIMUM; #through;
+      case ISD.FMAXIMUM; #through;
+      case ISD.FMINIMUMNUM; #through;
+      case ISD.FMAXIMUMNUM; #through;
+      case ISD.AVGFLOORS; #through;
+      case ISD.AVGFLOORU; #through;
+      case ISD.AVGCEILS; #through;
+      case ISD.AVGCEILU; #through;
+      case ISD.ABDS; #through;
+      case ISD.ABDU;
+        return true;
+    }
     // X86TargetLowering::isCommutativeBinOp adds PCMPEQ, PMULDQ, PMULUDQ, FMAXC, FMINC, FAND, FOR, FXOR
     if opc == X86ISD.PCMPEQ || opc == X86ISD.PMULDQ || opc == X86ISD.PMULUDQ || opc == X86ISD.FMAXC
         || opc == X86ISD.FMINC || opc == X86ISD.FAND || opc == X86ISD.FOR || opc == X86ISD.FXOR return true;
@@ -1118,8 +1330,7 @@ sd_get_mem_node :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, mem_vt: 
     }
     n := sd_new_node(dag, opc, vts, ops);
     dag.n_mem_vt[n] = mem_vt; dag.n_mmo[n] = mmo; dag.n_sub[n] = sub;
-    k = sd_key_build(dag, opc, vts, ops, 0, 0, sub, mem_vt, sd_mmo_key(dag, opc, mmo), 0);
-    sd_cse_insert(dag, n, k);
+    sd_cse_insert(dag, n, k);   // (dag.ckey still holds this node's key)
     return n;
 }
 
@@ -1210,7 +1421,7 @@ sd_drop_operands :: (dag: *Sel_Dag, n: u32) {
     for i: 0..cast(s64) dag.n_nops[n] - 1 {
         u := dag.n_ops[n] + cast(u32) i;
         sd_use_remove_from_list(dag, u);
-        dag.u_node[u] = SD_NULL_NODE;
+        dag.uses[u].node = SD_NULL_NODE;
     }
     dag.n_nops[n] = 0;
 }
@@ -1223,7 +1434,7 @@ sd_remove_dead_nodes_list :: (dag: *Sel_Dag, dead: *[..] u32) {
         sd_remove_from_cse(dag, n);
         for i: 0..cast(s64) dag.n_nops[n] - 1 {
             u := dag.n_ops[n] + cast(u32) i;
-            opn := dag.u_node[u];
+            opn := dag.uses[u].node;
             sd_use_set(dag, u, SD_NULL);
             if opn != SD_NULL_NODE && sd_use_empty(dag, opn) array_add(dead, opn);
         }
@@ -1239,15 +1450,15 @@ sd_handle_begin :: (dag: *Sel_Dag, v: SDValue) -> u32 {
     return sd_alloc_uses(dag, SD_NULL_NODE, tmp);
 }
 sd_handle_end :: (dag: *Sel_Dag, h: u32) -> SDValue {
-    v := SDValue.{ dag.u_node[h], dag.u_res[h] };
+    v := SDValue.{ dag.uses[h].node, dag.uses[h].res };
     sd_use_remove_from_list(dag, h);
-    dag.u_node[h] = SD_NULL_NODE;
+    dag.uses[h].node = SD_NULL_NODE;
     return v;
 }
 
 // HandleSDNode for clients (SelectionDAGISel::DoInstructionSelection)
 sd_make_handle :: (dag: *Sel_Dag, v: SDValue) -> u32 { return sd_handle_begin(dag, v); }
-sd_handle_value :: (dag: *Sel_Dag, h: u32) -> SDValue { return .{ dag.u_node[h], dag.u_res[h] }; }
+sd_handle_value :: (dag: *Sel_Dag, h: u32) -> SDValue { return .{ dag.uses[h].node, dag.uses[h].res }; }
 sd_remove_handle :: (dag: *Sel_Dag, h: u32) { sd_handle_end(dag, h); }
 
 // RemoveDeadNodes()
@@ -1279,7 +1490,7 @@ sd_delete_node :: (dag: *Sel_Dag, n: u32) {
 // by it (ReplaceAllUsesWith(N, Existing)) and deleted.
 sd_add_modified_node_to_cse :: (dag: *Sel_Dag, n: u32) {
     if !sd_do_not_cse(dag, dag.n_opc[n], dag.n_vts[n]) && dag.n_opc[n] != ISD.EntryToken {
-        k := sd_node_key(dag, n, sd_node_ops(dag, n));
+        k := sd_node_key_current(dag, n);
         e := sd_cse_find(dag, k);
         if e != SD_NULL_NODE && e != n {
             sd_rauw_node(dag, n, e);
@@ -1288,7 +1499,7 @@ sd_add_modified_node_to_cse :: (dag: *Sel_Dag, n: u32) {
             return;
         }
         if e == SD_NULL_NODE sd_cse_insert(dag, n, k);
-        else dag.n_key[n] = sd_key_copy(dag, k);
+        else sd_set_node_key(dag, n, k, sd_key_hash(k));
     }
 }
 
@@ -1299,15 +1510,15 @@ sd_replace_all_uses_with :: (dag: *Sel_Dag, from: SDValue, to: SDValue) {
     n := from.node;
     while true {
         u := dag.n_first_use[n];
-        while u != SD_NULL_NODE && dag.u_res[u] != from.res u = dag.u_next[u];
+        while u != SD_NULL_NODE && dag.uses[u].res != from.res u = dag.uses[u].next;
         if u == SD_NULL_NODE break;
-        user := dag.u_user[u];
+        user := dag.uses[u].user;
         if user == SD_NULL_NODE { sd_use_set(dag, u, to); continue; }   // a handle
         sd_remove_from_cse(dag, user);
         uu := dag.n_first_use[n];
         while uu != SD_NULL_NODE {
-            nx := dag.u_next[uu];
-            if dag.u_user[uu] == user && dag.u_res[uu] == from.res sd_use_set(dag, uu, to);
+            nx := dag.uses[uu].next;
+            if dag.uses[uu].user == user && dag.uses[uu].res == from.res sd_use_set(dag, uu, to);
             uu = nx;
         }
         sd_add_modified_node_to_cse(dag, user);
@@ -1344,7 +1555,7 @@ sd_update_node_operands :: (dag: *Sel_Dag, n: u32, ops: [] SDValue) -> u32 {
     sd_remove_from_cse(dag, n);
     for ops {
         u := dag.n_ops[n] + cast(u32) it_index;
-        if dag.u_node[u] != it.node || dag.u_res[u] != it.res sd_use_set(dag, u, it);
+        if dag.uses[u].node != it.node || dag.uses[u].res != it.res sd_use_set(dag, u, it);
     }
     if !sd_do_not_cse(dag, dag.n_opc[n], dag.n_vts[n]) {
         k := sd_node_key(dag, n, ops);
@@ -1374,16 +1585,13 @@ sd_morph_node_to :: (dag: *Sel_Dag, n: u32, opc: u32, vts: u32, ops: [] SDValue)
     dead_candidates: [..] u32; dead_candidates.allocator = temp;
     for i: 0..cast(s64) dag.n_nops[n] - 1 {
         u := dag.n_ops[n] + cast(u32) i;
-        used := dag.u_node[u];
+        used := dag.uses[u].node;
         sd_use_set(dag, u, SD_NULL);
         if used != SD_NULL_NODE && sd_use_empty(dag, used) array_add(*dead_candidates, used);
     }
     dag.n_ops[n] = sd_alloc_uses(dag, n, ops);
     dag.n_nops[n] = cast(u32) ops.count;
-    if do_cse {
-        k := sd_key_build(dag, opc, vts, ops, 0, 0, 0, .INVALID_SIMPLE_VALUE_TYPE, 0, 0);
-        sd_cse_insert(dag, n, k);
-    }
+    if do_cse sd_cse_insert(dag, n, *dag.ckey);   // (dag.ckey still holds the key built above)
     // Delete any nodes that are still dead after adding the uses for the new operands.
     if dead_candidates.count {
         dead: [..] u32; dead.allocator = temp;
@@ -1433,8 +1641,8 @@ sd_assign_topological_order :: (dag: *Sel_Dag) -> u32 {
     while n != SD_NULL_NODE {
         u := dag.n_first_use[n];
         while u != SD_NULL_NODE {
-            p := dag.u_user[u];
-            u = dag.u_next[u];
+            p := dag.uses[u].user;
+            u = dag.uses[u].next;
             if p == SD_NULL_NODE continue;
             degree := dag.n_id[p] - 1;
             if degree == 0 {
