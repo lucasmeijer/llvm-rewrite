@@ -262,8 +262,7 @@ ms_cmov_conversion_run :: () -> bool {
             ms_cmov_convert_group(g);
         }
     }
-    mdt_compute();
-    mloop_compute();
+    mca_scope_begin(); mdt_compute(); mloop_compute(); mca_scope_end();
     loops: [..] Loop_Id; loops.allocator = temp;
     for mloops.top_level array_add(*loops, it);
     k := 0;

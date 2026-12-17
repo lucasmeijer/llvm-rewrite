@@ -27,8 +27,7 @@ ms_licm_run :: () -> bool {
     st: Ms_Licm;
     st.reg_seen.allocator = temp; st.back_trace.allocator = temp; st.cse_map.allocator = temp;
     st.cse_map_blocks.allocator = temp; st.allowed_to_hoist_loads.allocator = temp; st.exit_blocks.allocator = temp;
-    mdt_compute();
-    mloop_compute();
+    mca_scope_begin(); mdt_compute(); mloop_compute(); mca_scope_end();
     for k: 0..X86_NUM_PRESSURE_SETS-1 st.reg_limit[k] = cast(s32) x86_pressure_set_limit(k);
     ms_licm_init_loads_hoistable_loops(*st);
     // the worklist holds loop headers: a preheader split recomputes MachineLoopInfo (new Loop_Ids)
@@ -611,8 +610,7 @@ ms_is_frame_load_opcode :: (o: u32) -> bool {
 // MachineDomTreeUpdater::splitCriticalEdge + the MachineLoopInfo update of SplitCriticalEdge: recompute both
 // (Loop_Ids change: callers look loops up again by header)
 ms_licm_after_split :: () {
-    mdt_compute();
-    mloop_compute();
+    mca_scope_begin(); mdt_compute(); mloop_compute(); mca_scope_end();
 }
 
 // ExtractHoistableLoad: unfold a loop-invariant load out of MI and hoist the load
