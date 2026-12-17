@@ -5,7 +5,8 @@
 //     the key again and re-checked the load factor per entry;
 //   - _internal_resize_memory no longer clears every hash a second time after NewArray zeroed the entries;
 //   - table_set and find_or_add walk the probe sequence once (find_or_add_slot), filling the slot table_add would;
-//   - new entry arrays are zeroed with one memset (no per-slot initializer).
+//   - new entry arrays are zeroed with one memset (no per-slot initializer);
+//   - asserts use table_assert (failure path out of line).
 // NOTES.md "Performance, round 3". Keep the rest identical to the original.
 
 /*
@@ -319,7 +320,7 @@ table_add :: (table: *Table, key: table.Key_Type, value: table.Value_Type) -> *t
 
     if (table.slots_filled + 1)*100 >= table.allocated*table.LOAD_FACTOR_PERCENT  expand(table);
 
-    Basic.assert(table.slots_filled < table.allocated);
+    table_assert(table.slots_filled < table.allocated);
 
     Walk_Table(#code {
         #if table.REFILL_REMOVED {
@@ -542,7 +543,7 @@ expand :: (table: *Table, new_allocated := -1) {
         }
     } else {
         // new_allocated must be a power of two if you pass it manually.
-        if (new_allocated) Basic.assert(new_allocated & (new_allocated - 1) == 0);
+        if (new_allocated) table_assert(new_allocated & (new_allocated - 1) == 0);
     }
     
     if new_allocated < table.SIZE_MIN  new_allocated = table.SIZE_MIN;
@@ -579,7 +580,7 @@ expand :: (table: *Table, new_allocated := -1) {
 next_power_of_two :: inline (x : int) -> int {
     // @Speed: This could certainly be faster.
     // There is probably something in Hacker's Delight for this.
-    Basic.assert(x != 0);
+    table_assert(x != 0);
     p := 1;
     while x > p p += p;
     return p;
@@ -617,6 +618,12 @@ _internal_resize_memory :: (using table: *Table, slots_to_allocate: s64 = 0) {
     // the key or value type has one; empty slots' keys and values are never read.)
     entries = Basic.NewArray(n, Entry, false,, table.allocator);
     memset(entries.data, 0, n * size_of(Entry));
+}
+
+// Basic.assert with its failure path out of line: inlined, Basic's assert_helper (a 4 KB String_Builder) gave
+// table_add and its callers a 4 KB stack frame and register saves on every call.
+table_assert :: (arg: bool, loc := #caller_location) #expand {
+    if !arg && no_inline Basic.assert_helper("", loc = loc) then debug_break();
 }
 
 Hash  :: #import "Hash";
