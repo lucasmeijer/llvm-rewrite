@@ -13,10 +13,12 @@ Ra_Cfa_Info :: struct {
     outgoing_offset: s64 = -1;
     incoming_reg: u32;
     outgoing_reg: u32;
-    incoming_csr: [RA_CFI_NUM_REGS] bool;
-    outgoing_csr: [RA_CFI_NUM_REGS] bool;
+    incoming_csr: Ra_Cfi_Set;
+    outgoing_csr: Ra_Cfi_Set;
     processed: bool;
 }
+// a set of DWARF registers, word-wise like LLVM's BitVector
+Ra_Cfi_Set :: [RA_CFI_NUM_REGS / 64] u64;
 Ra_Csr_Loc :: struct { kind: u8; reg: u32; offset: s64; }   // kind 1 = register, 2 = CFA offset
 
 ra_cfi_instr_inserter_run :: () {
@@ -70,12 +72,24 @@ ra_cfi_instr_inserter_run :: () {
         } else if prev.outgoing_reg != info.incoming_reg {
             ra_build_cfi(b, at, ra_cfi_def_cfa_register(info.incoming_reg));
         }
-        for r: 0..RA_CFI_NUM_REGS - 1 if prev.outgoing_csr[r] && !info.incoming_csr[r] ra_build_cfi(b, at, ra_cfi_restore(cast(u32) r));
-        for r: 0..RA_CFI_NUM_REGS - 1 if info.incoming_csr[r] && !prev.outgoing_csr[r] {
+        for w: 0..RA_CFI_NUM_REGS / 64 - 1 {
+            bits := prev.outgoing_csr[w] & ~info.incoming_csr[w];
+            while bits {
+                r := w * 64 + cast(s64) ctz64(bits);
+                bits &= bits - 1;
+                ra_build_cfi(b, at, ra_cfi_restore(cast(u32) r));
+            }
+        }
+        for w: 0..RA_CFI_NUM_REGS / 64 - 1 {
+          bits := info.incoming_csr[w] & ~prev.outgoing_csr[w];
+          while bits {
+            r := w * 64 + cast(s64) ctz64(bits);
+            bits &= bits - 1;
             l := csr_loc[r];
             if l.kind == 2 ra_build_cfi(b, at, ra_cfi_offset(cast(u32) r, l.offset));
             else if l.kind == 1 { c: Mc_Cfi; c.op = .REGISTER; c.reg = cast(u32) r; c.reg2 = l.reg; ra_build_cfi(b, at, c); }
             else ra_fatal("CFIInstrInserter: no saved location for a callee-saved register");
+          }
         }
         prev = info;
         b = ra_mbb_next(b);
@@ -86,8 +100,8 @@ ra_cfi_instr_inserter_run :: () {
 ra_cfi_calculate_outgoing :: (b: Mbb, info: *Ra_Cfa_Info, csr_loc: *[RA_CFI_NUM_REGS] Ra_Csr_Loc) {
     set_offset := info.incoming_offset;
     set_reg := info.incoming_reg;
-    saved: [RA_CFI_NUM_REGS] bool;
-    restored: [RA_CFI_NUM_REGS] bool;
+    saved: Ra_Cfi_Set;
+    restored: Ra_Cfi_Set;
     i := ra_mbb_first(b);
     while i != MI_NONE {
         if ra_mi_opcode(i) == X86.CFI_INSTRUCTION {
@@ -101,7 +115,7 @@ ra_cfi_calculate_outgoing :: (b: Mbb, info: *Ra_Cfa_Info, csr_loc: *[RA_CFI_NUM_
                 case .OFFSET; loc = .{2, 0, c.offset};
                 case .REGISTER; loc = .{1, c.reg2, 0};
                 case .REL_OFFSET; loc = .{2, 0, c.offset - set_offset};
-                case .RESTORE; if c.reg < RA_CFI_NUM_REGS restored[c.reg] = true;
+                case .RESTORE; if c.reg < RA_CFI_NUM_REGS restored[c.reg / 64] |= (cast(u64) 1) << cast(u64) (c.reg % 64);
             }
             if loc.kind {
                 if c.reg >= RA_CFI_NUM_REGS ra_fatal("CFIInstrInserter: DWARF register out of range");
@@ -109,7 +123,7 @@ ra_cfi_calculate_outgoing :: (b: Mbb, info: *Ra_Cfa_Info, csr_loc: *[RA_CFI_NUM_
                 if old.kind && (old.kind != loc.kind || old.reg != loc.reg || old.offset != loc.offset)
                     ra_fatal("Different saved locations for the same CSR");
                 csr_loc.*[c.reg] = loc;
-                saved[c.reg] = true;
+                saved[c.reg / 64] |= (cast(u64) 1) << cast(u64) (c.reg % 64);
             }
         }
         i = ra_mi_next(i);
@@ -117,5 +131,6 @@ ra_cfi_calculate_outgoing :: (b: Mbb, info: *Ra_Cfa_Info, csr_loc: *[RA_CFI_NUM_
     info.processed = true;
     info.outgoing_offset = set_offset;
     info.outgoing_reg = set_reg;
-    for r: 0..RA_CFI_NUM_REGS - 1 info.outgoing_csr[r] = (info.incoming_csr[r] || saved[r]) && !restored[r];
+    for w: 0..RA_CFI_NUM_REGS / 64 - 1 info.outgoing_csr[w] = (info.incoming_csr[w] | saved[w]) & ~restored[w];
 }
+

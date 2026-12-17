@@ -114,7 +114,7 @@ Edf :: struct {
     out: [] [..] s32;            // MBBOutRegsInfos by block number
     rc_regs: [] u16;             // VR128X
     alias_map: [] [..] s32;      // register -> indices in rc_regs
-    rda: Rda;
+    rda: *Rda;                   // pr_rda
 }
 
 edf_retain :: (e: *Edf, dv: s32) -> s32 { e.dvs[dv].refs += 1; return dv; }
@@ -264,10 +264,10 @@ edf_visit_soft_instr :: (e: *Edf, i: Mi, mask: u32) {
     for rx: used {
         lr := e.live[rx];
         if !(e.dvs[lr].avail & available) { edf_kill(e, rx); continue; }
-        def := rda_get_reaching_def(*e.rda, i, e.rc_regs[rx]);
+        def := rda_get_reaching_def(e.rda, i, e.rc_regs[rx]);
         // partition_point: the first position whose reaching def is > Def
         pos := 0;
-        while pos < regs.count && rda_get_reaching_def(*e.rda, i, e.rc_regs[regs[pos]]) <= def pos += 1;
+        while pos < regs.count && rda_get_reaching_def(e.rda, i, e.rc_regs[regs[pos]]) <= def pos += 1;
         array_insert_at(*regs, rx, pos);
     }
     dv: s32 = -1;
@@ -304,6 +304,7 @@ edf_process_defs :: (e: *Edf, i: Mi, kill: bool) {
 }
 
 pr_execution_domain_fix_run :: () {
+    pr_rda.valid_func = NONE;
     if mfn.first_block == MI_NONE return;
     e := New(Edf,, temp);
     e.dvs.allocator = temp; e.free.allocator = temp; e.live.allocator = temp;
@@ -319,7 +320,8 @@ pr_execution_domain_fix_run :: () {
         if any break;
     }
     if !any return;
-    rda_compute(*e.rda);
+    e.rda = *pr_rda;
+    rda_compute(e.rda);
     // AliasMap: computed once (heap), like the pass object's member in LLVM
     if edf_alias_map.count == 0 {
         array_resize(*edf_alias_map, X86.NUM_TARGET_REGS);

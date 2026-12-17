@@ -21,6 +21,7 @@ Mcp_Copy_Info :: struct {
 Mcp :: struct {
     copies: [X86_NUM_REG_UNITS] Mcp_Copy_Info;
     num_present: s64;
+    present_units: [..] u16;      // units made present since the last clear (may repeat): clear touches only these
     maybe_dead: [..] Mi;          // SmallSetVector: insertion order, unique
     reserved: [..] bool;
     const_cache: [..] s8;                 // isConstantPhysReg per register: 0 unknown, 1 yes, 2 no
@@ -46,10 +47,14 @@ mcp_get_or_add :: (t: *Mcp, u: u16) -> *Mcp_Copy_Info {
         c.present = true; c.mi = MI_NONE; c.last_seen_use_in_copy = MI_NONE;
         c.src_users.count = 0; c.def_regs.count = 0; c.avail = false;
         t.num_present += 1;
+        array_add(*t.present_units, u);
     }
     return c;
 }
-mcp_clear :: (t: *Mcp) { for u: 0..X86_NUM_REG_UNITS-1 mcp_erase_unit(t, cast(u16) u); }
+mcp_clear :: (t: *Mcp) {
+    for t.present_units mcp_erase_unit(t, it);
+    t.present_units.count = 0;
+}
 
 mcp_mark_regs_unavailable :: (t: *Mcp, r: Mreg) {
     for u: x86_reg_regunits(r) if t.copies[u].present t.copies[u].avail = false;
@@ -591,6 +596,7 @@ pr_machine_cp_run :: () {
     t := New(Mcp,, temp);
     for * t.copies { it.src_users.allocator = temp; it.def_regs.allocator = temp; }
     t.maybe_dead.allocator = temp;
+    t.present_units.allocator = temp;
     t.reserved.allocator = temp;
     ra_init_reserved(*t.reserved);
     t.const_cache.allocator = temp;
