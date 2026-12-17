@@ -256,10 +256,21 @@ mri_has_one_non_dbg_use_rc :: (reg: Mreg) -> bool {
     return n == 1;
 }
 // MRI->isConstantPhysReg: mri_is_constant_phys_reg (ms_peephole.jai; reserved registers via mri_is_reserved)
+// TargetRegisterInfo::isInAllocatableClass: a per-register table (LLVM's is generated; here built on first use)
 lv_is_allocatable_reg :: (r: u32) -> bool {
-    for rc: 0..X86.NUM_REG_CLASSES-1 if x86_rc_is_allocatable(cast(u32) rc) && x86_rc_contains(cast(u32) rc, r) return true;
-    return false;
+    if !lv_allocatable_table_built {
+        for reg: 0..X86.NUM_TARGET_REGS-1 {
+            a := false;
+            for rc: 0..X86.NUM_REG_CLASSES-1 if x86_rc_is_allocatable(cast(u32) rc) && x86_rc_contains(cast(u32) rc, cast(u32) reg) { a = true; break; }
+            lv_allocatable_table[reg] = a;
+        }
+        lv_allocatable_table_built = true;
+    }
+    if r >= X86.NUM_TARGET_REGS return false;
+    return lv_allocatable_table[r];
 }
+lv_allocatable_table: [X86.NUM_TARGET_REGS] bool;
+lv_allocatable_table_built := false;
 // MachineInstr::isMoveReg / TII->isCopyInstr (X86: MoveReg instructions, not an undef subreg def)
 rc_is_copy_instr :: (m: Mi) -> bool {
     opc := mi(m).opcode;
@@ -281,11 +292,7 @@ mi_reads_phys_register :: (m: Mi, reg: Mreg) -> bool {
     return false;
 }
 // RegisterClassInfo::getNumAllocatableRegs (only compared with 0 here)
-rc_num_allocatable_regs :: (rc: u32) -> s64 {
-    n := 0;
-    for r: x86_rc_raw_allocation_order(rc, true) if !lis.reserved[r] n += 1;
-    return n;
-}
+rc_num_allocatable_regs :: (rc: u32) -> s64 { return rc_num_allocatable_regs_order(rc); }
 
 // MachineLoopInfo::getLoopDepth by block number (natural loops from back edges to dominating headers)
 rc_compute_loop_depths :: (depth: *[..] u32) {
@@ -1210,8 +1217,8 @@ rc_join_reserved_phys_reg :: (c: *Reg_Coalescer, cp: *Coalescer_Pair) -> bool {
             for root: lis_reg_unit_roots(unit) if !lis.reserved[root] return false;
             if lr_overlaps(rhs, lis_get_reg_unit(unit)) return false;
         }
-        usable: [..] bool; usable.allocator = temp;
-        if lis_check_reg_mask_interference(rhs, *usable) && !usable[dst_reg] return false;
+        usable: [..] u32; usable.allocator = temp;
+        if lis_check_reg_mask_interference(rhs, *usable) && !lis_usable_reg(usable, dst_reg) return false;
     }
     copy_mi: Mi;
     if cp.flipped {

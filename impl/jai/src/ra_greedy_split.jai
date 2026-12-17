@@ -250,6 +250,7 @@ Ic_Entry :: struct {
     block_first: [..] Slot_Index;
     block_last: [..] Slot_Index;
     prev_pos: Slot_Index = SI_INVALID;   // PrevPos: the iterators below are positioned for it
+    valid_gen: u64;                       // lrm_tag_gen when the unit tags were last checked / taken
     vi: [..] s64;                         // per unit: LiveIntervalUnion segment iterator
     fi: [..] s64;                         // per unit: fixed (register unit) range segment iterator
 }
@@ -267,7 +268,11 @@ ic_move_to_block :: (c: *Intf_Cursor, num: s32) {
     units := x86_reg_regunits(c.phys);
     nb := mfn.numbering.count;
     valid := e.block_tag.count == nb && e.unit_tags.count == units.count + 1 && e.unit_tags[units.count] == ic_function_gen;
-    if valid for u: units if e.unit_tags[it_index] != lrm.matrix[u].tag { valid = false; break; }
+    // the per-unit tag comparison is needed only if some union changed since this entry was last validated
+    if valid && e.valid_gen != lrm_tag_gen {
+        for u: units if e.unit_tags[it_index] != lrm.matrix[u].tag { valid = false; break; }
+    }
+    e.valid_gen = lrm_tag_gen;
     if !valid {
         e.tag += 1;
         e.unit_tags.count = 0;

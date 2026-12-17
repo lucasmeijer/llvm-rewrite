@@ -88,9 +88,22 @@ ra_mri_clear_virt_regs :: () {
 
 // UsedPhysRegMask: registers clobbered by a regmask count as modified for determineCalleeSaves
 ra_used_phys_reg_mask: [..] bool;
+ra_used_phys_reg_masks_applied: [..] [] u32;   // copies of the masks applied since ra_used_phys_reg_mask was reset
 ra_mri_add_phys_regs_used_from_regmask :: (mo: Mo) {
-    mask := mfn.reg_masks[mfn.operands[mo].index];
-    if ra_used_phys_reg_mask.count < X86.NUM_TARGET_REGS array_resize(*ra_used_phys_reg_mask, X86.NUM_TARGET_REGS);
+    mask_idx := mfn.operands[mo].index;
+    mask := mfn.reg_masks[mask_idx];
+    if ra_used_phys_reg_mask.count < X86.NUM_TARGET_REGS {
+        // (re)started (the users reset the count to 0 per function): no mask applied yet
+        array_resize(*ra_used_phys_reg_mask, X86.NUM_TARGET_REGS);
+        for ra_used_phys_reg_masks_applied array_free(it);
+        ra_used_phys_reg_masks_applied.count = 0;
+    }
+    // setBitsNotInMask is idempotent: a mask equal to one already applied (every call of a function has its own copy
+    // of the few distinct masks; they are immutable and live as long as the function) adds nothing
+    for a: ra_used_phys_reg_masks_applied
+        if a.count == mask.count && memcmp(a.data, mask.data, mask.count * size_of(u32)) == 0 return;
+    if !ra_used_phys_reg_masks_applied.allocator.proc ra_used_phys_reg_masks_applied.allocator = context.default_allocator;
+    array_add(*ra_used_phys_reg_masks_applied, array_copy(mask,, allocator = context.default_allocator));
     for r: 1..X86.NUM_TARGET_REGS-1 if !((mask[r / 32] >> (r % 32)) & 1) ra_used_phys_reg_mask[r] = true;
 }
 

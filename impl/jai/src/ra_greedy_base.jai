@@ -211,10 +211,7 @@ mri_is_allocatable :: (r: Mreg) -> bool {
     return x86_min_phys_reg_class(r) >= 0 && x86_reg_in_allocatable_class(r);
 }
 
-x86_reg_in_allocatable_class :: (r: Mreg) -> bool {
-    for rc: 0..X86.NUM_REG_CLASSES-1 if x86_rc_is_allocatable(xx rc) && x86_rc_contains(xx rc, r) return true;
-    return false;
-}
+x86_reg_in_allocatable_class :: (r: Mreg) -> bool { return lv_is_allocatable_reg(r); }
 
 // ---------------------------------------------------------------- AllocationOrder
 
@@ -273,6 +270,9 @@ ao_items :: (ao: *Allocation_Order, limit: s64 = -1) -> [..] Ao_Item {
 
 Liu_Segment :: struct { start, stop: Slot_Index; vreg: Mreg; }
 
+// bumped whenever any union's tag changes: an InterferenceCache entry validated at the current value is still valid
+lrm_tag_gen: u64 = 1;
+
 Live_Interval_Union :: struct {
     segs: [..] Liu_Segment;   // sorted, disjoint, adjacent segments of one vreg coalesced (IntervalMap)
     tag: u32;
@@ -309,13 +309,13 @@ liu_insert :: (u: *Live_Interval_Union, start: Slot_Index, stop: Slot_Index, vre
 
 liu_unify :: (u: *Live_Interval_Union, vreg: Mreg, lr: *Live_Range) {
     if !lr.segments.count return;
-    u.tag += 1;
+    u.tag += 1; lrm_tag_gen += 1;
     for lr.segments liu_insert(u, it.start, it.end, vreg);
 }
 
 liu_extract :: (u: *Live_Interval_Union, vreg: Mreg, lr: *Live_Range) {
     if !lr.segments.count return;
-    u.tag += 1;
+    u.tag += 1; lrm_tag_gen += 1;
     for lr.segments {
         p := liu_find(u, it.start);
         if p < u.segs.count && u.segs[p].vreg == vreg && si_le(u.segs[p].start, it.start)
@@ -324,7 +324,7 @@ liu_extract :: (u: *Live_Interval_Union, vreg: Mreg, lr: *Live_Range) {
 }
 
 liu_clear_all_segments_referencing :: (u: *Live_Interval_Union, vreg: Mreg) {
-    u.tag += 1;
+    u.tag += 1; lrm_tag_gen += 1;
     w := 0;
     for u.segs if it.vreg != vreg { u.segs[w] = it; w += 1; }
     u.segs.count = w;
@@ -429,7 +429,7 @@ Live_Reg_Matrix :: struct {
     user_tag: u32;
     reg_mask_tag: u32;
     reg_mask_virt_reg: Mreg;
-    reg_mask_usable: [..] bool;          // empty = no reg mask interference at all
+    reg_mask_usable: [..] u32;           // bit vector by register; empty = no reg mask interference at all
 }
 lrm: Live_Reg_Matrix;
 
@@ -439,6 +439,7 @@ lrm_init :: () {
         array_resize(*lrm.queries, X86_NUM_REG_UNITS);
     }
     for * lrm.matrix { it.segs.count = 0; it.tag += 1; }
+    lrm_tag_gen += 1;
     for * lrm.queries { it.unit = -1; it.lr = null; }
     lrm.reg_mask_virt_reg = 0;
     lrm_invalidate_virt_regs();
@@ -475,7 +476,7 @@ lrm_check_reg_mask_interference :: (vreg: Mreg, phys: Mreg) -> bool {
         lrm.reg_mask_usable.count = 0;
         lis_check_reg_mask_interference(lis_get_interval(vreg), *lrm.reg_mask_usable);
     }
-    return lrm.reg_mask_usable.count != 0 && (!phys || !lrm.reg_mask_usable[phys]);
+    return lrm.reg_mask_usable.count != 0 && (!phys || !lis_usable_reg(lrm.reg_mask_usable, phys));
 }
 
 lrm_check_reg_unit_interference :: (vreg: Mreg, phys: Mreg) -> bool {

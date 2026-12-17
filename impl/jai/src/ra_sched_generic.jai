@@ -46,7 +46,10 @@ ms: struct {
     rp_tracker: Reg_Pressure_Tracker;      // the region tracker used while building the DAG
     bot_rp_tracker: Reg_Pressure_Tracker;
     region_critical_psets: [..] Pressure_Change;
-    vreg_uses: Table(Mreg, [..] u32);      // VRegUses: SUs reading each vreg
+    // VRegUses (SparseMultiSet over the vregs): SUs reading each vreg, dense by vreg index; only the vregs touched
+    // since the last msched_init_reg_pressure are cleared (vreg_uses_touched)
+    vreg_uses: [..] [..] u32;
+    vreg_uses_touched: [..] u32;
     bot_cluster_id: u32;
     bot_idx: s64;
 };
@@ -427,6 +430,11 @@ next_if_debug :: (i_in: Mi, end: Mi) -> Mi {
     return i;
 }
 
+msched_vreg_uses_of :: (vu: Vreg_Or_Unit) -> *[..] u32 {
+    vi := mreg_virt_index(vu);
+    if vi >= ms.vreg_uses.count || !ms.vreg_uses[vi].count return null;
+    return *ms.vreg_uses[vi];
+}
 // collectVRegUses
 msched_collect_vreg_uses :: (id: u32) {
     m := su(id).instr;
@@ -435,8 +443,15 @@ msched_collect_vreg_uses :: (id: u32) {
         if !ra_mo_is_reg(o) || !ra_mo_reads_reg(o) continue;
         r := ra_mo_reg(o);
         if !ra_is_virtual(r) continue;
-        l := table_find_pointer(*ms.vreg_uses, r);
-        if !l { nl: [..] u32; table_add(*ms.vreg_uses, r, nl); l = table_find_pointer(*ms.vreg_uses, r); }
+        vi := mreg_virt_index(r);
+        if vi >= ms.vreg_uses.count {
+            if !ms.vreg_uses.allocator.proc { ms.vreg_uses.allocator = context.default_allocator; ms.vreg_uses_touched.allocator = context.default_allocator; }
+            old := ms.vreg_uses.count;
+            array_resize(*ms.vreg_uses, vi + 1);
+            for i: old..ms.vreg_uses.count-1 ms.vreg_uses[i].allocator = context.default_allocator;
+        }
+        l := *ms.vreg_uses[vi];
+        if !l.count array_add(*ms.vreg_uses_touched, vi);
         found := false;
         for l.* if it == id { found = true; break; }
         if !found array_add(l, id);
@@ -462,7 +477,7 @@ msched_update_pressure_diffs :: (live_uses: [] Vreg_Or_Unit) {
         i := next_if_debug(ms.bot_rp_tracker.curr_pos, MI_NONE);
         if i == MI_NONE v = lr_get_vn_info_before(li, sl_get_mbb_end_idx(sd.bb));
         else v = lq_value_in(lr_query(li, sl_get_instruction_index(i)));
-        l := table_find_pointer(*ms.vreg_uses, vu);
+        l := msched_vreg_uses_of(vu);
         if !l continue;
         for id: l.* {
             s := su(id);
@@ -488,8 +503,8 @@ msched_update_scheduled_pressure :: (id: u32, new_max: [] u32) {
 }
 
 msched_init_reg_pressure :: () {
-    for *ms.vreg_uses array_free(it.*);
-    table_reset(*ms.vreg_uses);
+    for ms.vreg_uses_touched ms.vreg_uses[it].count = 0;
+    ms.vreg_uses_touched.count = 0;
     for i: 0..sd.sus.count-1 msched_collect_vreg_uses(cast(u32) i);
     rpt_init(*ms.bot_rp_tracker, sd.bb, ms.live_region_end, false);
     rpt_close_region(*ms.rp_tracker);
@@ -523,7 +538,7 @@ msched_compute_cyclic_critical_path :: () -> u32 {
         if def_su == SU_NONE continue;
         live_out_height := su_get_height(def_su);
         live_out_depth := su_get_depth(def_su) + su(def_su).latency;
-        l := table_find_pointer(*ms.vreg_uses, vu);
+        l := msched_vreg_uses_of(vu);
         if !l continue;
         for id: l.* {
             if id == SU_EXIT continue;

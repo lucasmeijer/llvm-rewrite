@@ -98,7 +98,25 @@ lis_def_operands :: (reg: Mreg) -> [..] Mo {
     return out;
 }
 lis_reg_empty :: (reg: Mreg) -> bool { return mri_reg_list_head(reg) == MI_NONE; }
-lis_reg_nodbg_empty :: (reg: Mreg) -> bool { return lis_reg_nodbg_operands(reg).count == 0; }
+lis_reg_nodbg_empty :: (reg: Mreg) -> bool {
+    o := mri_reg_list_head(reg);
+    while o != MI_NONE {
+        op := *mfn.operands[o];
+        if !(op.flags & MO_DEBUG) && !mi_is_debug_instr(op.parent) return false;
+        o = op.reg_next;
+    }
+    return true;
+}
+// MRI.hasOneDef(Reg) without building the def list
+lis_has_one_def :: (reg: Mreg) -> bool {
+    n := 0;
+    o := mri_reg_list_head(reg);
+    while o != MI_NONE {
+        if mfn.operands[o].flags & MO_DEF { n += 1; if n > 1 return false; }
+        o = mfn.operands[o].reg_next;
+    }
+    return n == 1;
+}
 // reg_instructions(reg): one entry per operand (not unique), like MRI's reg_instr_iterator
 lis_reg_instructions :: (reg: Mreg) -> [..] Mi {
     out: [..] Mi; out.allocator = temp;
@@ -461,7 +479,12 @@ lic_create_dead_defs :: (c: *Live_Range_Calc, lr: *Live_Range, reg: Mreg) {
 
 lic_extend_to_uses :: (c: *Live_Range_Calc, lr: *Live_Range, reg: Mreg) {
     undefs: [] Slot_Index;
-    for o: lis_reg_nodbg_operands(reg) {
+    // reg_nodbg_operands, walked in place (extending the range does not change the operand lists)
+    next_o := mri_reg_list_head(reg);
+    while next_o != MI_NONE {
+        o := next_o;
+        next_o = mfn.operands[o].reg_next;
+        if (mfn.operands[o].flags & MO_DEBUG) || mi_is_debug_instr(mfn.operands[o].parent) continue;
         if !ra_mo_is_def(o) ra_mo_set_kill(o, false);
         if !ra_mo_reads_reg(o) continue;
         m := mfn.operands[o].parent;
@@ -492,8 +515,13 @@ lis_clear :: () {
     vn_table.count = 0;
     lis.valid = false;
 }
+// Freed intervals go to a free list with their segment / value arrays emptied (capacity kept): intervals are
+// created and freed per vreg for every function, and reusing them avoids a malloc / free and the array regrowth.
+lis_interval_pool: [..] *Live_Interval;
 lis_free_interval :: (li: *Live_Interval) {
-    array_free(li.segments); array_free(li.valnos); free(li);
+    li.segments.count = 0; li.valnos.count = 0;
+    if !lis_interval_pool.allocator.proc lis_interval_pool.allocator = context.default_allocator;
+    array_add(*lis_interval_pool, li);
 }
 
 lis_calc: Live_Range_Calc;
@@ -505,6 +533,7 @@ lis_analyze :: () {
     lis_dom_compute();
     lis.reserved.count = 0;
     ra_init_reserved(*lis.reserved);
+    rp_pset_cache_check();   // RegisterClassInfo: revalidate against the (re)computed reserved registers
     lis.num_reg_units = lis_num_reg_units();
     array_resize(*lis.vreg_intervals, ra_num_vregs());
     for *lis.vreg_intervals it.* = null;
@@ -516,7 +545,13 @@ lis_analyze :: () {
 }
 
 lis_create_interval :: (reg: Mreg) -> *Live_Interval {
-    li := New(Live_Interval);
+    li: *Live_Interval;
+    if lis_interval_pool.count {
+        li = pop(*lis_interval_pool);
+        segs := li.segments; vals := li.valnos;
+        li.* = .{};
+        li.segments = segs; li.valnos = vals;
+    } else li = New(Live_Interval);
     li.reg = reg;
     li.weight = ifx ra_is_physical(reg) then HUGE_VALF else 0.0;
     return li;
@@ -920,7 +955,9 @@ lis_add_segment_to_end_of_block :: (reg: Mreg, start_inst: Mi) -> Live_Segment {
 }
 
 // checkRegMaskInterference: usable[r] = false for registers clobbered by some regmask the interval crosses
-lis_check_reg_mask_interference :: (li: *Live_Interval, usable: *[..] bool) -> bool {
+// UsableRegs as a bit vector (32 registers per word, as BitVector): lis_usable_reg tests one register
+lis_usable_reg :: inline (usable: [] u32, r: u32) -> bool { return (usable[r / 32] >> (r % 32)) & 1 != 0; }
+lis_check_reg_mask_interference :: (li: *Live_Interval, usable: *[..] u32) -> bool {
     if lr_empty(li) return false;
     live_i: s64 = 0; live_e := li.segments.count;
     slots: [] Slot_Index; bits: [] s64;
@@ -950,8 +987,7 @@ lis_check_reg_mask_interference :: (li: *Live_Interval, usable: *[..] bool) -> b
     expand :: () #expand {
         if `found {
             `usable.count = 0;
-            array_resize(`usable, X86.NUM_TARGET_REGS);
-            for r: 0..X86.NUM_TARGET_REGS-1 `usable.*[r] = (`words[r / 32] >> (r % 32)) & 1 != 0;
+            for w: `words array_add(`usable, w);
         }
     }
     while true {

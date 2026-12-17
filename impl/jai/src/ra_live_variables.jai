@@ -342,8 +342,8 @@ lv_analyze_phi_nodes :: () {
 }
 
 lv_clear :: () {
-    for *lv.var_info { array_free(it.alive_blocks); array_free(it.kills); }
-    lv.var_info.count = 0;
+    // keep the per-vreg arrays' memory for the next function: an emptied VarInfo is a fresh one
+    for *lv.var_info { it.alive_blocks.count = 0; it.kills.count = 0; }
     for *lv.phi_var_info array_free(it.*);
     lv.phi_var_info.count = 0;
     lv.valid = false;
@@ -359,6 +359,8 @@ lv_analyze :: () {
     reset_phys();
     lv.reserved.count = 0;
     ra_init_reserved(*lv.reserved);
+    // DistanceMap: sized once for the function's instructions (entries are written before they are read)
+    if lv.distance.count < mfn.instrs.count array_resize(*lv.distance, mfn.instrs.count);
     if lv.allocatable.count == 0 {
         array_resize(*lv.allocatable, X86.NUM_TARGET_REGS);
         for rc: 0..X86.NUM_REG_CLASSES-1 {
@@ -542,12 +544,12 @@ lis_block_numbered :: (n: s64) -> Mbb {
 // addNewBlock(BB, DomBB, SuccBB): after critical edge splitting
 lv_add_new_block :: (bb: Mbb, dom_bb: Mbb, succ_bb: Mbb) {
     num_new := mbb(bb).number;
-    defs: [..] Mreg; defs.allocator = temp;
-    kills: [..] Mreg; kills.allocator = temp;
-    has :: (s: *[..] Mreg, r: Mreg) -> bool { for s.* if it == r return true; return false; }
+    // Defs / Kills (sets of vregs): flags by vreg index, 1 = in Defs, 2 = in Kills
+    flags := NewArray(ra_num_vregs(), u8,, allocator = temp);
+    LV_DEF :: cast(u8) 1; LV_KILL :: cast(u8) 2;
     m := ra_mbb_first(succ_bb);
     while m != MI_NONE && mi(m).opcode == X86.PHI {
-        if !has(*defs, ra_mo_reg(ra_op(m, 0))) array_add(*defs, ra_mo_reg(ra_op(m, 0)));
+        flags[mreg_virt_index(ra_mo_reg(ra_op(m, 0)))] |= LV_DEF;
         i: u32 = 1;
         while i < ra_nops(m) {
             if ra_mo_mbb(ra_op(m, i + 1)) == bb lv_bit_set(*lv_get_var_info(ra_mo_reg(ra_op(m, i))).alive_blocks, num_new);
@@ -559,17 +561,17 @@ lv_add_new_block :: (bb: Mbb, dom_bb: Mbb, succ_bb: Mbb) {
         if ra_nops(m) for k: 0..ra_nops(m)-1 {
             o := ra_op(m, k);
             if !ra_mo_is_reg(o) || !ra_is_virtual(ra_mo_reg(o)) continue;
-            r := ra_mo_reg(o);
-            if ra_mo_is_def(o) { if !has(*defs, r) array_add(*defs, r); }
-            else if ra_mo_is_kill(o) { if !has(*kills, r) array_add(*kills, r); }
+            r := mreg_virt_index(ra_mo_reg(o));
+            if ra_mo_is_def(o) flags[r] |= LV_DEF;
+            else if ra_mo_is_kill(o) flags[r] |= LV_KILL;
         }
         m = ra_mi_next(m);
     }
     sn := mbb(succ_bb).number;
     for i: 0..ra_num_vregs()-1 {
+        if flags[i] & LV_DEF continue;
         reg := mreg_from_virt_index(cast(u32) i);
-        if has(*defs, reg) continue;
         vi := lv_get_var_info(reg);
-        if has(*kills, reg) || lv_bit_test(*vi.alive_blocks, sn) lv_bit_set(*vi.alive_blocks, num_new);
+        if (flags[i] & LV_KILL) || lv_bit_test(*vi.alive_blocks, sn) lv_bit_set(*vi.alive_blocks, num_new);
     }
 }

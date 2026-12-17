@@ -14,18 +14,32 @@ rp_pressure_sets :: (vu: Vreg_Or_Unit) -> [] s16, u32 {
     return x86_unit_pressure_sets(vu), 1;   // getRegUnitWeight: 1 for every X86 unit
 }
 
-// RegisterClassInfo::getRegPressureSetLimit (cached per function)
-rp_pset_limits: [..] u32;
-rp_pset_limits_fn: s64 = -1;
+// RegisterClassInfo::getRegPressureSetLimit / getNumAllocatableRegs on lis.reserved. As in
+// RegisterClassInfo::runOnMachineFunction, the cached values are only invalidated when the reserved registers differ
+// from the ones they were computed for (checked at the first query of every function and whenever lis_analyze
+// recomputes the reserved set; they depend on nothing else). `computed` / -1 replace LLVM's "0 = not computed".
+rp_pset_cache: struct {
+    fn: s64 = -1;
+    reserved: [..] bool;
+    limits: [X86_NUM_PRESSURE_SETS] u32;
+    computed: [X86_NUM_PRESSURE_SETS] bool;
+    n_alloc: [X86.NUM_REG_CLASSES] s32;
+};
+rp_pset_cache_check :: () {
+    c := *rp_pset_cache;
+    c.fn = mfn_serial();
+    if c.reserved.count && c.reserved.count == lis.reserved.count && memcmp(c.reserved.data, lis.reserved.data, lis.reserved.count) == 0 return;
+    if !c.reserved.allocator.proc c.reserved.allocator = context.default_allocator;
+    c.reserved.count = 0;
+    array_add(*c.reserved, ..lis.reserved);
+    for *c.computed it.* = false;
+    for *c.n_alloc it.* = -1;
+}
 rp_get_pset_limit :: (idx: s64) -> u32 {
-    if rp_pset_limits_fn != mfn_serial() {
-        rp_pset_limits.count = 0;
-        array_resize(*rp_pset_limits, X86_NUM_PRESSURE_SETS);
-        for *rp_pset_limits it.* = 0;
-        rp_pset_limits_fn = mfn_serial();
-    }
-    if !rp_pset_limits[idx] rp_pset_limits[idx] = rp_compute_pset_limit(idx);
-    return rp_pset_limits[idx];
+    c := *rp_pset_cache;
+    if c.fn != mfn_serial() rp_pset_cache_check();
+    if !c.computed[idx] { c.limits[idx] = rp_compute_pset_limit(idx); c.computed[idx] = true; }
+    return c.limits[idx];
 }
 rp_compute_pset_limit :: (idx: s64) -> u32 {
     best: s32 = -1;
@@ -45,9 +59,14 @@ rp_compute_pset_limit :: (idx: s64) -> u32 {
 }
 // RegisterClassInfo::getNumAllocatableRegs: the allocation order (raw order without reserved registers)
 rc_num_allocatable_regs_order :: (rc: u32) -> u32 {
-    n: u32 = 0;
-    for r: x86_rc_raw_allocation_order(rc, true) if !lis.reserved[r] n += 1;
-    return n;
+    c := *rp_pset_cache;
+    if c.fn != mfn_serial() rp_pset_cache_check();
+    if c.n_alloc[rc] < 0 {
+        n: s32 = 0;
+        for r: x86_rc_raw_allocation_order(rc, true) if !lis.reserved[r] n += 1;
+        c.n_alloc[rc] = n;
+    }
+    return cast(u32) c.n_alloc[rc];
 }
 
 
@@ -149,28 +168,43 @@ pd_add_instruction :: (idx: u32, ro: *Register_Operands) {
 }
 
 // ---------------------------------------------------------------- RegPressureTracker (intervals)
+// LiveRegSet: a SparseSet over register units and virtual registers (universe NumRegUnits + NumVirtRegs, as
+// LiveRegSet::init). `sparse` lives on the heap and is kept across rpt_init (a SparseSet never clears it: an entry
+// is valid only if dense[sparse[i]] points back at it).
 Live_Reg_Set :: struct {
     dense: [..] Vreg_Or_Unit;
-    pos: Table(Vreg_Or_Unit, s64);   // SparseSet index
+    sparse: [..] u32;
 }
-lrs_contains :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool { return table_find_pointer(*s.pos, vu) != null; }
+lrs_sparse_index :: inline (vu: Vreg_Or_Unit) -> u32 {
+    if mreg_is_virtual(vu) return X86_NUM_REG_UNITS + mreg_virt_index(vu);
+    return vu;
+}
+lrs_contains :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool {
+    i := lrs_sparse_index(vu);
+    if i >= s.sparse.count return false;
+    d := s.sparse[i];
+    return d < s.dense.count && s.dense[d] == vu;
+}
 // insert: returns the previous "mask" (true = was live)
 lrs_insert :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool {
-    if table_find_pointer(*s.pos, vu) return true;
+    if lrs_contains(s, vu) return true;
+    i := lrs_sparse_index(vu);
+    if i >= s.sparse.count {
+        if !s.sparse.allocator.proc s.sparse.allocator = context.default_allocator;
+        array_resize(*s.sparse, max(cast(s64) i + 1, cast(s64) X86_NUM_REG_UNITS + ra_num_vregs()));
+    }
+    s.sparse[i] = cast(u32) s.dense.count;
     array_add(*s.dense, vu);
-    table_set(*s.pos, vu, s.dense.count - 1);
     return false;
 }
 // erase (SparseSet: swap with the last)
 lrs_erase :: (s: *Live_Reg_Set, vu: Vreg_Or_Unit) -> bool {
-    p := table_find_pointer(*s.pos, vu);
-    if !p return false;
-    i := p.*;
+    if !lrs_contains(s, vu) return false;
+    d := s.sparse[lrs_sparse_index(vu)];
     last := s.dense[s.dense.count - 1];
-    s.dense[i] = last;
-    table_set(*s.pos, last, i);
+    s.dense[d] = last;
+    s.sparse[lrs_sparse_index(last)] = d;
     s.dense.count -= 1;
-    table_remove(*s.pos, vu);
     return true;
 }
 
@@ -190,8 +224,9 @@ Reg_Pressure_Tracker :: struct {
 }
 
 rpt_init :: (t: *Reg_Pressure_Tracker, b: Mbb, pos: Mi, track_untied: bool) {
-    deinit(*t.live_regs.pos);
+    sparse := t.live_regs.sparse;
     t.* = .{};
+    t.live_regs.sparse = sparse;
     t.curr_set_pressure.allocator = temp; t.max_set_pressure.allocator = temp; t.live_thru_pressure.allocator = temp;
     t.live_in_regs.allocator = temp; t.live_out_regs.allocator = temp; t.live_regs.dense.allocator = temp;
     t.untied_defs.allocator = temp;

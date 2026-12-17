@@ -82,8 +82,16 @@ tsm_sc_instr_latency :: (sc: *Mc_Sched_Class_Desc) -> s32 {
 tii_default_def_latency :: (m: Mi) -> u32 {
     if mi_is_transient(m) return 0;
     if mi_may_load(m) return X86_SCHED_MODEL.LOAD_LATENCY;
-    if x86_is_high_latency_def(mi(m).opcode) return X86_SCHED_MODEL.HIGH_LATENCY;
+    if tii_is_high_latency_def(mi(m).opcode) return X86_SCHED_MODEL.HIGH_LATENCY;
     return 1;
+}
+// X86InstrInfo::isHighLatencyDef is a switch on the opcode: x86_is_high_latency_def's answer (prefix matches on the
+// opcode name) memoized per opcode (0 = not yet computed, 1 = no, 2 = yes).
+tii_high_latency_memo: [X86.INSTRUCTION_LIST_END] u8;
+tii_is_high_latency_def :: (opc: u32) -> bool {
+    v := tii_high_latency_memo[opc];
+    if !v { v = ifx x86_is_high_latency_def(opc) then cast(u8) 2 else 1; tii_high_latency_memo[opc] = v; }
+    return v == 2;
 }
 
 tsm_compute_instr_latency :: (m: Mi) -> u32 {
@@ -207,7 +215,7 @@ Sched_Dag :: struct {
     sus: [..] S_Unit;
     entry: S_Unit;
     exit: S_Unit;
-    mi_su: Table(Mi, u32);
+    mi_su: [..] u32;    // MISUnitMap, dense by Mi (SU_NONE = none); entries reset through `sus` in sd_reset
     bb: Mbb;
     region_begin: Mi;   // first instruction
     region_end: Mi;     // MI_NONE = BB->end()
@@ -366,10 +374,6 @@ Phys_Reg_SU_Oper :: struct { su: u32; op_idx: s32; }
 V_Reg_SU :: struct { su: u32; op_idx: u32; }
 
 Build_State :: struct {
-    defs: [..] [..] Phys_Reg_SU_Oper;   // by register unit (SparseMultiSet: insertion order)
-    uses: [..] [..] Phys_Reg_SU_Oper;
-    cur_vreg_defs: Table(Mreg, u32);    // CurrentVRegDefs (no lane masks: one def per vreg)
-    cur_vreg_uses: Table(Mreg, [..] V_Reg_SU);
     barrier_chain: u32 = SU_NONE;
     stores, loads, non_alias_stores, non_alias_loads: Value_2_SUs_Map;
     fp_exceptions: [..] u32;
@@ -485,20 +489,36 @@ llt_size_in_bytes :: (t: Llt) -> s64 {
     return (bits + 7) / 8;
 }
 
+// the pred / succ arrays of the SUnits, kept (emptied) for the next region's SUnit with the same NodeNum
+sd_su_edge_pool: [..] struct { preds: [..] S_Dep; succs: [..] S_Dep; };
 sd_reset :: () {
-    for *sd.sus { array_free(it.preds); array_free(it.succs); }
+    if sd_su_edge_pool.count < sd.sus.count {
+        if !sd_su_edge_pool.allocator.proc sd_su_edge_pool.allocator = context.default_allocator;
+        array_resize(*sd_su_edge_pool, sd.sus.count);
+    }
+    for *sd.sus {
+        it.preds.count = 0; it.succs.count = 0;
+        sd_su_edge_pool[it_index].preds = it.preds;
+        sd_su_edge_pool[it_index].succs = it.succs;
+        if it.instr < sd.mi_su.count sd.mi_su[it.instr] = SU_NONE;
+    }
     sd.sus.count = 0;
+    if sd.mi_su.count < mfn.instrs.count {
+        if !sd.mi_su.allocator.proc sd.mi_su.allocator = context.default_allocator;
+        old := sd.mi_su.count;
+        array_resize(*sd.mi_su, mfn.instrs.count, initialize = false);
+        for i: old..sd.mi_su.count-1 sd.mi_su[i] = SU_NONE;
+    }
     array_free(sd.entry.preds); array_free(sd.entry.succs);
     array_free(sd.exit.preds); array_free(sd.exit.succs);
     sd.entry = .{}; sd.exit = .{};
-    table_reset(*sd.mi_su);
     sd.first_dbg_value = MI_NONE;
     sd.clusters = 0;
 }
 
 sd_get_su :: (m: Mi) -> u32 {
-    found, v := table_find(*sd.mi_su, m);
-    return ifx found then v else SU_NONE;
+    if m >= sd.mi_su.count return SU_NONE;
+    return sd.mi_su[m];
 }
 
 sd_init_sunits :: () {
@@ -509,6 +529,11 @@ sd_init_sunits :: () {
         s: S_Unit;
         s.instr = m;
         s.node_num = cast(u32) sd.sus.count;
+        if s.node_num < sd_su_edge_pool.count {
+            e := *sd_su_edge_pool[s.node_num];
+            s.preds = e.preds; s.succs = e.succs;
+            e.* = .{};
+        }
         s.is_call = mi_is_call(m);
         s.is_commutable = mi_is_commutable(m);
         s.latency = tsm_compute_instr_latency(m);
@@ -520,14 +545,35 @@ sd_init_sunits :: () {
             if b == 0 s.has_reserved_resource = true;
             else if b == 1 s.is_unbuffered = true;
         }
-        table_set(*sd.mi_su, m, cast(u32) sd.sus.count);
+        sd.mi_su[m] = cast(u32) sd.sus.count;
         array_add(*sd.sus, s);
     }
 }
 
-bs_units_list :: (lists: *[..] [..] Phys_Reg_SU_Oper, unit: u32) -> *[..] Phys_Reg_SU_Oper {
-    while lists.count <= unit { e: [..] Phys_Reg_SU_Oper; e.allocator = temp; array_add(lists, e); }
+// Defs / Uses by register unit (SparseMultiSet with a universe of NumRegUnits: insertion order). The per-unit lists
+// live on the heap across regions and functions; only the units touched by the previous region are cleared.
+bs_units: struct {
+    defs: [X86_NUM_REG_UNITS] [..] Phys_Reg_SU_Oper;
+    uses: [X86_NUM_REG_UNITS] [..] Phys_Reg_SU_Oper;
+    touched: [..] u16;
+    is_touched: [X86_NUM_REG_UNITS] bool;
+};
+bs_units_list :: inline (lists: *[X86_NUM_REG_UNITS] [..] Phys_Reg_SU_Oper, unit: u32) -> *[..] Phys_Reg_SU_Oper {
+    if !bs_units.is_touched[unit] bs_units_touch(unit);
     return *lists.*[unit];
+}
+bs_units_touch :: (unit: u32) {
+    bs_units.is_touched[unit] = true;
+    if !bs_units.touched.allocator.proc bs_units.touched.allocator = context.default_allocator;
+    array_add(*bs_units.touched, cast(u16) unit);
+    if !bs_units.defs[unit].allocator.proc {
+        bs_units.defs[unit].allocator = context.default_allocator;
+        bs_units.uses[unit].allocator = context.default_allocator;
+    }
+}
+bs_units_clear :: () {
+    for t: bs_units.touched { bs_units.defs[t].count = 0; bs_units.uses[t].count = 0; bs_units.is_touched[t] = false; }
+    bs_units.touched.count = 0;
 }
 
 sd_add_sched_barrier_deps :: (bs: *Build_State) {
@@ -546,7 +592,7 @@ sd_add_sched_barrier_deps :: (bs: *Build_State) {
             r := ra_mo_reg(o);
             if ra_is_physical(r) {
                 real_use := k < mcid_num_operands(opc) || mcid_has_implicit_use(opc, r);
-                for u: x86_reg_regunits(r) array_add(bs_units_list(*bs.uses, u), .{SU_EXIT, ifx real_use then cast(s32) k else -1});
+                for u: x86_reg_regunits(r) array_add(bs_units_list(*bs_units.uses, u), .{SU_EXIT, ifx real_use then cast(s32) k else -1});
             } else if ra_is_virtual(r) && ra_mo_reads_reg(o) {
                 sd_add_vreg_use_deps(bs, SU_EXIT, k);
             }
@@ -555,7 +601,7 @@ sd_add_sched_barrier_deps :: (bs: *Build_State) {
     if exit_mi == MI_NONE || (!mi_is_call(exit_mi) && !mi_is_barrier(exit_mi)) {
         for s: ra_mbb_succs(sd.bb) for li: mbb(s).live_ins {
             for u: x86_reg_regunits(li.reg) {
-                l := bs_units_list(*bs.uses, u);
+                l := bs_units_list(*bs_units.uses, u);
                 if l.count == 0 array_add(l, .{SU_EXIT, -1});
             }
         }
@@ -568,7 +614,7 @@ sd_add_phys_reg_data_deps :: (bs: *Build_State, su_id: u32, oper: u32) {
     opc := mi(m).opcode;
     implicit_pseudo_def := oper >= mcid_num_operands(opc) && !mcid_has_implicit_def(opc, reg);
     for unit: x86_reg_regunits(reg) {
-        l := bs_units_list(*bs.uses, unit);
+        l := bs_units_list(*bs_units.uses, unit);
         for e: l.* {
             use_su := e.su;
             if use_su == su_id continue;
@@ -600,7 +646,7 @@ sd_add_phys_reg_deps :: (bs: *Build_State, su_id: u32, oper: u32) {
     is_use := !ra_mo_is_def(o);
     kind := ifx is_use then cast(u8) SD_ANTI else SD_OUTPUT;
     for unit: x86_reg_regunits(reg) {
-        l := bs_units_list(*bs.defs, unit);
+        l := bs_units_list(*bs_units.defs, unit);
         for e: l.* {
             def_su := e.su;
             if def_su == SU_EXIT continue;
@@ -615,61 +661,91 @@ sd_add_phys_reg_deps :: (bs: *Build_State, su_id: u32, oper: u32) {
     }
     if is_use {
         su(su_id).has_phys_reg_uses = true;
-        for unit: x86_reg_regunits(reg) array_add(bs_units_list(*bs.uses, unit), .{su_id, cast(s32) oper});
+        for unit: x86_reg_regunits(reg) array_add(bs_units_list(*bs_units.uses, unit), .{su_id, cast(s32) oper});
     } else {
         sd_add_phys_reg_data_deps(bs, su_id, oper);
         for unit: x86_reg_regunits(reg) {
-            bs_units_list(*bs.uses, unit).count = 0;
-            if !ra_mo_is_dead(o) bs_units_list(*bs.defs, unit).count = 0;
+            bs_units_list(*bs_units.uses, unit).count = 0;
+            if !ra_mo_is_dead(o) bs_units_list(*bs_units.defs, unit).count = 0;
         }
         if ra_mo_is_dead(o) && su(su_id).is_call {
             // drop the trailing call defs of these units
             for unit: x86_reg_regunits(reg) {
-                l := bs_units_list(*bs.defs, unit);
+                l := bs_units_list(*bs_units.defs, unit);
                 while l.count && su(l.*[l.count - 1].su).is_call l.count -= 1;
             }
         }
-        for unit: x86_reg_regunits(reg) array_add(bs_units_list(*bs.defs, unit), .{su_id, cast(s32) oper});
+        for unit: x86_reg_regunits(reg) array_add(bs_units_list(*bs_units.defs, unit), .{su_id, cast(s32) oper});
     }
+}
+
+// CurrentVRegDefs / CurrentVRegUses (SparseSet / SparseMultiSet over the virtual registers; no lane masks: one def
+// per vreg), dense by virtual register index. Kept on the heap across regions; only the vregs the previous region
+// touched are cleared.
+bs_vregs: struct {
+    defs: [..] u32;                // SU_NONE = no current def
+    uses: [..] [..] V_Reg_SU;
+    touched: [..] u32;
+    is_touched: [..] bool;
+};
+bs_vregs_clear :: () {
+    v := *bs_vregs;
+    for t: v.touched { v.defs[t] = SU_NONE; v.uses[t].count = 0; v.is_touched[t] = false; }
+    v.touched.count = 0;
+    n := ra_num_vregs();
+    if v.defs.count < n {
+        if !v.defs.allocator.proc {
+            v.defs.allocator = context.default_allocator; v.uses.allocator = context.default_allocator;
+            v.touched.allocator = context.default_allocator; v.is_touched.allocator = context.default_allocator;
+        }
+        old := v.defs.count;
+        array_resize(*v.defs, n, initialize = false);
+        array_resize(*v.uses, n);
+        array_resize(*v.is_touched, n);
+        for i: old..n-1 { v.defs[i] = SU_NONE; v.uses[i].allocator = context.default_allocator; }
+    }
+}
+bs_vreg_idx :: inline (reg: Mreg) -> u32 {
+    i := mreg_virt_index(reg);
+    if !bs_vregs.is_touched[i] { bs_vregs.is_touched[i] = true; array_add(*bs_vregs.touched, i); }
+    return i;
 }
 
 sd_add_vreg_def_deps :: (bs: *Build_State, su_id: u32, oper: u32) {
     m := su(su_id).instr;
     o := ra_op(m, oper);
     reg := ra_mo_reg(o);
+    vi := bs_vreg_idx(reg);
     if !ra_mo_is_dead(o) {
-        uses := table_find_pointer(*bs.cur_vreg_uses, reg);
-        if uses {
-            for u: uses.* {
-                dep := sdep_make(su_id, SD_DATA, reg);
-                dep.latency = tsm_compute_operand_latency(m, oper, su(u.su).instr, u.op_idx);
-                su_add_pred(u.su, dep);
-            }
-            uses.count = 0;   // KillLaneMask = all: every use is killed
+        uses := *bs_vregs.uses[vi];
+        for u: uses.* {
+            dep := sdep_make(su_id, SD_DATA, reg);
+            dep.latency = tsm_compute_operand_latency(m, oper, su(u.su).instr, u.op_idx);
+            su_add_pred(u.su, dep);
         }
+        uses.count = 0;   // KillLaneMask = all: every use is killed
     }
     // MRI.hasOneDef(Reg)
-    if lis_def_operands(reg).count == 1 return;
-    p := table_find_pointer(*bs.cur_vreg_defs, reg);
-    if p {
+    if lis_has_one_def(reg) return;
+    p := *bs_vregs.defs[vi];
+    if p.* != SU_NONE {
         def_su := p.*;
         if def_su != su_id {
             dep := sdep_make(su_id, SD_OUTPUT, reg);
             dep.latency = tsm_compute_output_latency(m, oper, su(def_su).instr);
             su_add_pred(def_su, dep);
         }
-        p.* = su_id;
-    } else table_add(*bs.cur_vreg_defs, reg, su_id);
+    }
+    p.* = su_id;
 }
 
 sd_add_vreg_use_deps :: (bs: *Build_State, su_id: u32, oper: u32) {
     m := su(su_id).instr;
     reg := ra_mo_reg(ra_op(m, oper));
-    uses := table_find_pointer(*bs.cur_vreg_uses, reg);
-    if !uses { nu: [..] V_Reg_SU; table_add(*bs.cur_vreg_uses, reg, nu); uses = table_find_pointer(*bs.cur_vreg_uses, reg); }
-    array_add(uses, .{su_id, oper});
-    p := table_find_pointer(*bs.cur_vreg_defs, reg);
-    if p && p.* != su_id su_add_pred(p.*, sdep_make(su_id, SD_ANTI, reg));
+    vi := bs_vreg_idx(reg);
+    array_add(*bs_vregs.uses[vi], .{su_id, oper});
+    d := bs_vregs.defs[vi];
+    if d != SU_NONE && d != su_id su_add_pred(d, sdep_make(su_id, SD_ANTI, reg));
 }
 
 // MachineInstr::mayAlias(AA = null, Other, UseTBAA); X86's areMemAccessesTriviallyDisjoint is not ported
@@ -719,7 +795,8 @@ HUGE_REGION :: 500;
 // buildSchedGraph(AA, RPTracker, PDiffs, LIS, TrackLaneMasks=false); the pressure hooks are the callbacks below
 sd_build_sched_graph :: (track_pressure: bool) {
     bs: Build_State;
-    bs.defs.allocator = temp; bs.uses.allocator = temp;
+    bs_units_clear();
+    bs_vregs_clear();
     bs.fp_exceptions.allocator = temp;
     bs.loads.true_mem_order_latency = 1; bs.non_alias_loads.true_mem_order_latency = 1;
     sd_reset();
@@ -819,7 +896,4 @@ sd_build_sched_graph :: (track_pressure: bool) {
             }
         }
     }
-    for *bs.cur_vreg_uses array_free(it.*);
-    deinit(*bs.cur_vreg_uses);
-    deinit(*bs.cur_vreg_defs);
 }

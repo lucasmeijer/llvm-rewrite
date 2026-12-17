@@ -730,6 +730,9 @@ ra_two_address_lv_run :: () {
     t: Ra_Two_Addr;
     t.distance.allocator = temp; t.distance_touched.allocator = temp;
     t.processed.allocator = temp; t.processed_touched.allocator = temp;
+    // sized once for the function's instructions (the setters still grow for instructions created on the way)
+    array_resize(*t.distance, mfn.instrs.count);
+    array_resize(*t.processed, mfn.instrs.count);
     groups: [..] Ra_Tied_Group; groups.allocator = temp;
     b := ra_mf_first_block();
     while b != MBB_NONE {
