@@ -222,7 +222,20 @@ Measured by callgrind on lua/sqlite3 (LLVM's opt -O2 output). Every change was c
 - Hash_Table: new entry arrays are zeroed with one memset instead of running Entry's initializer per slot.
 - Lexer: character classes come from a 256-entry table (lex_identifier, lex_read_var_name).
 Result (instructions): lua -O2 6.486G -> 6.225G (-4.0%), -O0 3.168G -> 2.877G (-9.2%); sqlite3 -O2 -3.6%,
--O0 -9.2%. The parser (5% of lua -O2) is already below LLVM's LLParser (476M vs 329M), and the asm printer is at
+-O0 -9.2%.
+- Round 2: **4 KB stack frames from inlined failure paths.** Basic's / String's `assert` is a macro whose failure
+  path (assert_helper -> tprint, a 4 KB String_Builder) is inlined; so are `fatal` and `tprint`. Any procedure that
+  inlines one (String's `slice`, `begins_with`, Basic's `array_view`, `array_insert_at`, `*_remove_by_index`,
+  `alloc_string`, Hash_Table's `table_add`, ...) gets a 4 KB+ frame and saves every callee-saved register: lex paid
+  ~50 instructions per token, begins_with ~45 per call. ir.jai now overrides these with its own assert (failure
+  path out of line), `fatal` / `tprint` / `array_grow_*` are declared `no_inline`, Hash_Table uses `table_assert`.
+  This cut the optimized llc's procedures with a >= 4 KB frame from 1197 to ~440. To find more:
+  list them with `objdump -d bin/llc` (functions with `sub $0x1xxx,%rsp`), then check which inlined callee brought
+  the frame in.
+  Trap: making array_grow_for_add small enough to be inlined (a fast path in front of no_inline slow paths) made
+  LLVM inline it into every array_add site. Callers like xl_cmb_index and sd_all_nodes were then no longer inlined
+  into theirs: +1.6% overall. Keep growth paths `no_inline`.
+  lua -O2 6.163G (-5.0% from the start of the day), -O0 2.836G (-10.5%); sqlite3 -O2 -4.4%, -O0 -10.5%. The parser (5% of lua -O2) is already below LLVM's LLParser (476M vs 329M), and the asm printer is at
 par (LLVM emitFunctionBody 176M).
 
 ## Layout of the code

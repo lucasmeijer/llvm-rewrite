@@ -533,6 +533,5 @@ demangle_lines_main :: (args: [] string) {
     }
 }
 
-// (Basic: imported once, in ir.jai)
+// (Basic and String: imported once, in ir.jai)
 #import "File";
-#import "String";

@@ -1890,7 +1890,9 @@ append_s64 :: (sb: *String_Builder, x: s64) {
     else append_u64(sb, cast(u64) x);
 }
 
-fatal :: (fmt: string, args: .. Any) {
+// no_inline: inlined, its two tprints (4 KB String_Builders, their memsets) gave every caller a 4+ KB frame and
+// saved registers on its hot path (lex: ~50 instructions of overhead per token).
+fatal :: no_inline (fmt: string, args: .. Any) {
     s := tprint(fmt, ..args);
     write_string(tprint("%: error: %\n", tool_name, s), to_standard_error = true);
     fatal_cleanup();
@@ -1908,7 +1910,9 @@ tool_name := "opt";
 // same name; Basic's own procedures such as tprint keep using Basic's temporary storage). The other files of the
 // program rely on this import; they must not `#import "Basic"` themselves (that would bring Basic's `temp` back).
 Basic :: #import "Basic";
-using,except(temp, reset_temporary_storage, assert, array_add, array_reserve, array_resize, array_copy, append, tprint) Basic;
+using,except(temp, reset_temporary_storage, assert, array_add, array_reserve, array_resize, array_copy, append, tprint,
+             array_insert_at, array_unordered_remove_by_index, array_ordered_remove_by_index, array_ordered_remove_by_value,
+             array_add_if_unique, array_view, alloc_string, copy_string) Basic;
 
 // A String_Builder declared the usual way zero-fills its 4 KB inline buffer (~1000 instructions with memset);
 // declare it `sb: String_Builder = ---;` and call this instead (same state as a fresh builder: the buffer is set
@@ -1921,7 +1925,7 @@ sb_init_fast :: inline (sb: *String_Builder, allocator: Allocator) {
     sb.current_buffer = null;
 }
 // Basic's tprint (same result, same storage: Basic's temporary storage) without zero-filling the builder.
-tprint :: (format_string: string, args: .. Any) -> string {
+tprint :: no_inline (format_string: string, args: .. Any) -> string {   // (no_inline: its 4 KB builder would become the frame of every caller it is inlined into)
     builder: String_Builder = ---;
     sb_init_fast(*builder, Basic.temp);
     print_to_builder(*builder, format_string, ..args);
@@ -1940,7 +1944,7 @@ append :: inline (builder: *String_Builder, s: string) {
             return;
         }
     }
-    Basic.append(builder, s.data, s.count);
+    no_inline Basic.append(builder, s.data, s.count);
 }
 append :: inline (builder: *String_Builder, byte: u8) {
     if builder.initialized {
@@ -1953,9 +1957,44 @@ append :: inline (builder: *String_Builder, byte: u8) {
         }
     }
     local_byte := byte;
-    Basic.append(builder, *local_byte, 1);
+    no_inline Basic.append(builder, *local_byte, 1);
 }
 append :: inline (builder: *String_Builder, s: *u8, length: s64) { append(builder, string.{length, s}); }
+
+slice :: inline (s: string, index: s64, count_in: s64) -> string {   // String's slice with this file's assert
+    count := count_in;
+    assert(index >= 0, "index = %", index);
+    assert(count >= 0, "count = %", count);
+    if index >= s.count  return "";
+    if index + count > s.count  count = s.count - index;
+    c: string = ---;
+    c.data  = s.data + index;
+    c.count = count;
+    return c;
+}
+// Basic's alloc_string / copy_string with this file's assert (same allocation through context.allocator)
+alloc_string :: (count: int) -> string {
+    assert(count >= 0);
+    if !count return "";
+    s: string = ---;
+    s.data  = alloc(count);
+    s.count = count;
+    return s;
+}
+copy_string :: (s: string) -> string {
+    if !s.count return "";
+    copy := alloc_string(s.count);
+    memcpy(copy.data, s.data, s.count);
+    return copy;
+}
+begins_with :: inline (s: string, prefix: string) -> bool {
+    if s.count < prefix.count  return false;
+    return string.{prefix.count, s.data} == prefix;
+}
+ends_with :: inline (s: string, suffix: string) -> bool {
+    if s.count < suffix.count  return false;
+    return string.{suffix.count, s.data + s.count - suffix.count} == suffix;
+}
 
 // assert and array_add replace Basic's (performance only, same behaviour). Basic's assert is a macro whose failure
 // path (assert_helper -> tprint, a 4 KB String_Builder) the LLVM backend inlines into the caller: ~1000 of our
@@ -1996,7 +2035,7 @@ array_add :: (array: *[..] $T, to_append: ..T) {   // the multi-argument version
 // through Basic.array_reserve and the allocator interface this was ~100 instructions per growth, ~6% of -O2.
 // The heap path is a separate procedure without Basic.array_reserve's inlined assert (whose failure path gave this
 // procedure a 4 KB frame and six saved registers: ~45 instructions of overhead per growth, 3.4% of llc -O2).
-array_grow_for_add :: (array: *Resizable_Array, element_size: s64) {
+array_grow_for_add :: no_inline (array: *Resizable_Array, element_size: s64) {
     reserve := max(8, 2 * array.count);
     if array.allocator.proc == ptemp_proc {
         array.data = ptemp_resize(array.data, reserve * element_size, array.allocated * element_size);
@@ -2006,10 +2045,12 @@ array_grow_for_add :: (array: *Resizable_Array, element_size: s64) {
     no_inline array_grow_heap(array, reserve, element_size);
 }
 // Basic.array_reserve(array, reserve, element_size) for reserve > array.allocated (Basic.realloc's RESIZE call).
-array_grow_heap :: (array: *Resizable_Array, reserve: s64, element_size: s64) {
+array_grow_heap :: no_inline (array: *Resizable_Array, reserve: s64, element_size: s64) {
     if !array.allocator.proc  remember_allocators(array);
     a := array.allocator;
-    data := a.proc(.RESIZE, reserve * element_size, array.allocated * element_size, array.data, a.data);
+    data: *void = ---;
+    if a.proc == ptemp_proc  data = ptemp_resize(array.data, reserve * element_size, array.allocated * element_size);
+    else data = a.proc(.RESIZE, reserve * element_size, array.allocated * element_size, array.data, a.data);
     if !data  no_inline array_grow_failed();
     array.data = data;
     array.allocated = reserve;
@@ -2081,6 +2122,60 @@ str_join :: (parts: .. string) -> string {
     return string.{n, p};
 }
 
+// Basic's array procedures that assert, with this file's assert (failure path out of line; Basic's inlined
+// assert_helper and its 4 KB String_Builder into every caller). Same behaviour.
+array_view :: inline (array: [] $T, index: int) -> [] T { return array_view(array, index, array.count - index); }
+array_view :: inline (array: [] $T, index: int, count_in: int) -> [] T {
+    count := count_in;
+    assert(index >= 0, "index = %", index);
+    assert(count >= 0, "count = %", count);
+    if index >= array.count  return .[];
+    if index + count > array.count  count = array.count - index;
+    result: [] T = ---;
+    result.data = array.data + index;
+    result.count = count;
+    return result;
+}
+array_add_if_unique :: (array: *[..] $T, item: T, $compare: (T, T) -> bool = null) -> bool, s64 {
+    found, index := array_find(array.*, item, compare);
+    if found return false, index;
+    array_add(array, item);
+    return true, array.count-1;
+}
+array_insert_at :: (array: *[..] $T, item: T, index: int) {
+    assert(index >= 0);
+    assert(index <= array.count);
+    if array.count >= array.allocated  array_grow_for_add(cast(*Resizable_Array) array, size_of(T));
+    array.count += 1;
+    i := array.count-1;
+    while i > index {
+        (array.data + i).* = (array.data + i - 1).*;
+        i -= 1;
+    }
+    (array.data + index).* = item;
+}
+array_unordered_remove_by_index :: inline (array_pointer: *[] $T, index: s64) {
+    assert(index >= 0);
+    assert(index < array_pointer.count);
+    array := array_pointer.*;
+    last_index := array_pointer.count - 1;
+    if index != last_index  array[index] = array[last_index];
+    array_pointer.count -= 1;
+}
+array_ordered_remove_by_value :: inline (array_pointer: *[] $T, item: T) -> bool {
+    found, index := array_find(array_pointer.*, item);
+    if found array_ordered_remove_by_index(array_pointer, index);
+    return found;
+}
+array_ordered_remove_by_index :: inline (array_pointer: *[] $T, index: s64) {
+    assert(index >= 0);
+    assert(index < array_pointer.count);
+    array := array_pointer.*;
+    for i : index..array.count-2
+        array[i] = array[i+1];
+    array_pointer.count -= 1;
+}
+
 // SmallVector<Value *, 8> (and the visited sets SmallPtrSet<Value *, 8> made of one): 8 values inline, then temp.
 // For the tiny visited sets and work lists of hot queries (stripPointerCasts, getUnderlyingObjects, ...), where a
 // temp [..] cost an allocation on its first add. Iterate with `for`; add with smallv_add, smallv_pop.
@@ -2116,5 +2211,9 @@ for_expansion :: (s: *Small_Vec, body: Code, flags: For_Flags) #expand {
         #insert body;
     }
 }
-#import "String";
+// String without slice, begins_with, ends_with (ir.jai defines them): String's slice asserts with Basic's assert, whose
+// inlined failure path (tprint, a 4 KB String_Builder) became the frame of every hot procedure using slice (lex:
+// ~50 instructions per token; begins_with ~45 per call, 0.9M calls on lua -O2).
+String :: #import "String";
+using,except(begins_with, ends_with, slice) String;
 #import "Hash_Table";

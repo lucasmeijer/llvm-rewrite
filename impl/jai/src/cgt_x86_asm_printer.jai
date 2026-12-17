@@ -94,6 +94,7 @@ x86att_print_vec_compare_instr :: (p: *X86_Att_Printer) -> bool {
     if mi.ops.count == 0 || mi.ops[mi.ops.count - 1].kind != .IMM return false;
     imm := mi.ops[mi.ops.count - 1].imm;
     n := x86_opcode_name(mi.opcode);
+    if !n.count || (n[0] != #char "V" && n[0] != #char "C") return false;   // (every prefix below starts with V or C)
     is_vcmp := begins_with(n, "VCMP");
     is_cmp := begins_with(n, "CMPPD") || begins_with(n, "CMPPS") || begins_with(n, "CMPSD") || begins_with(n, "CMPSS");
     if !is_cmp && !is_vcmp {
