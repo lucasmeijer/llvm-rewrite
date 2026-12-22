@@ -32,6 +32,7 @@ import aa;
 import bpi;
 import laa;
 import scev;
+import scev_create;
 import flags;
 import tti;
 import tti_x86;
@@ -158,13 +159,67 @@ fn slp_vectorize_store_chains() {
     slp_vectorize_store_chains_r(slp_store_keys.len, slp_store_k, slp_store_i);
 }
 
-// vectorizeGEPIndices(BB, R): a list of two or more GEPs asks BoUpSLP::getVectorElementSize
+// vectorizeGEPIndices(BB, R)
 fn slp_vectorize_gep_indices() {
     for k in slp_gep_keys.len {
-        var n: i64 = 0;
-        for j in slp_gep_k.len { if slp_gep_k[j] as i64 == k { n++; } }
-        if n < 2 { continue; }
-        slp_not_ported("vectorizeGEPIndices (BoUpSLP::getVectorElementSize)");
+        var list: i32[>..<] = [];
+        for j in slp_gep_k.len { if slp_gep_k[j] as i64 == k { list.push(slp_gep_i[j]); } }
+        if list.len < 2 { continue; }
+        if slp_dbg_on { errs("SLP: Analyzing a getelementptr list of length "); errs_int(list.len); errs(".\n"); slp_dbg_flush(); }
+        var first: i32 = -1;
+        for g in list { if !slp_is_deleted(g) { first = g; break; } }
+        if first < 0 { continue; }
+        let elt = slp_vector_element_size(op(first, 1));
+        if slp_max_vreg < elt { continue; }
+        let max_elts = slp_max_vreg / elt;
+        var bi: i64 = 0;
+        let be = list.len;
+        while bi < be {
+            let len = if be - bi < max_elts { be - bi } else { max_elts };
+            // SetVector of candidates in program order; removed ones are marked
+            var cand: i32[>..<] = [];
+            var live: bool[>..<] = [];
+            var ncand: i64 = 0;
+            for j in len {
+                let g = list[bi + j];
+                var dup = false;
+                for c in cand { if c == g { dup = true; } }
+                if dup { continue; }
+                cand.push(g);
+                let keep = !slp_is_deleted(g) && !is_constant(op(g, 1));
+                live.push(keep);
+                if keep { ncand++; }
+            }
+            fn cidx(cand: const i32[:], g: i32) -> i64 { for x in cand.len { if cand[x] == g { return x; } } return -1; }
+            var i: i64 = 0;
+            while i < len && ncand > 1 {
+                let gi = list[bi + i];
+                let ci = cidx(cand, gi);
+                if !live[ci] { i++; continue; }
+                let si = sc_get_scev(gi);
+                var j = i + 1;
+                while j < len && ncand > 1 {
+                    let gj = list[bi + j];
+                    let cj = cidx(cand, gj);
+                    if !live[cj] { j++; continue; }
+                    let sj = sc_get_scev(gj);
+                    if sc_kind(sc_minus(si, sj)) == SC_CONST {
+                        if live[ci] { live[ci] = false; ncand--; }
+                        if live[cj] { live[cj] = false; ncand--; }
+                    } else if op(gi, 1) == op(gj, 1) {
+                        live[cj] = false; ncand--;
+                    }
+                    j++;
+                }
+                i++;
+            }
+            if ncand >= 2 {
+                var bundle: i32[>..<] = [];
+                for x in cand.len { if live[x] { bundle.push(op(cand[x], 1)); } }
+                slp_try_to_vectorize_list(bundle);
+            }
+            bi += max_elts;
+        }
     }
 }
 
@@ -664,7 +719,7 @@ fn slp_vectorize_chains_in_block(bb: i32) {
     var p_cmps: i32[>..<] = [];
     var p_insts: i32[>..<] = [];
     var p_stores: i32[>..<] = [];
-    var poor: i64 = 0;
+    var poor: i32[>..<] = [];
     slp_cheap_kind.clear(); slp_cheap_a.clear(); slp_cheap_b.clear();
     fn contains(xs: const i32[:], v: i32) -> bool { for y in xs { if y == v { return true; } } return false; }
     var i = block_first(bb);
@@ -722,7 +777,7 @@ fn slp_vectorize_chains_in_block(bb: i32) {
         else if o == OP_ICMP || o == OP_FCMP { if !contains(p_cmps, cur) { p_cmps.push(cur); } }
         else if o == OP_STORE && !ty_is_vector(vals[op(cur, 0)].ty) && is_inst(op(cur, 0)) { if !contains(p_stores, cur) { p_stores.push(cur); } }
         else if slp_is_non_vectorizable_inst(cur) { if !contains(p_insts, cur) { p_insts.push(cur); } }
-        else if flag_bool("slp-vectorize-poor-throughput", true) && slp_is_poor_throughput_op(cur) { poor++; }
+        else if flag_bool("slp-vectorize-poor-throughput", true) && slp_is_poor_throughput_op(cur) { if !contains(poor, cur) { poor.push(cur); } }
     }
     // late post-process of the stores' operand chains
     let nonvect = flag_bool("slp-non-vectorizables-as-reductions", false);
@@ -757,7 +812,22 @@ fn slp_vectorize_chains_in_block(bb: i32) {
         if slp_is_deleted(fi) { continue; }
         slp_try_to_vectorize(fi, true);
     }
-    if poor >= 2 { slp_not_ported("vectorizeChainsInBlock's poor-throughput seeds (tryToVectorizeSequence)"); }
+    if poor.len >= 2 {
+        var seeds: i32[>..<] = [];
+        for x in poor {
+            if slp_is_deleted(x) || !slp_is_valid_element_type(slp_value_type(x, false)) { continue; }
+            var resolved = false;
+            var u = vals[x].first_use;
+            while u >= 0 {
+                let usr = uses[u].user;
+                if is_inst(usr) && (slp_is_deleted(usr) || slp_is_vectorized(usr)) { resolved = true; break; }
+                u = uses[u].next;
+            }
+            if resolved { continue; }
+            seeds.push(x);
+        }
+        if seeds.len >= 2 { slp_try_vectorize_value_sequence(seeds, 3); }
+    }
 }
 
 // ---------------------------------------------------------------- the pass

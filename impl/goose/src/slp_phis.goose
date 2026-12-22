@@ -12,6 +12,8 @@ import slp_util;
 import slp_tree;
 import slp_build;
 import slp_stores;
+import laa;
+import instinfo;
 
 // PHIToOpcodes: phi -> run of its non-phi incoming values (through phi chains)
 var slp_p2o_v: i32[>..<];
@@ -230,8 +232,40 @@ fn slp_nvk_less(a: i64, b: i64) -> bool {
     if c != 0 { return c < 0; }
     return slp_nvk_pos[a] < slp_nvk_pos[b];
 }
+// getSeedGroupKey(I, TLI) of the poor-throughput seeds (kind 3): (opcode, intrinsic id, callee)
+fn slp_seed_key(i: i32) -> i64, i64, i32 {
+    var id: i64 = 0;
+    var f: i32 = -1;
+    if iop(i) == OP_CALL {
+        id = laa_vector_intrinsic_id_for_call(i) as i64;
+        f = called_function(i);
+    }
+    return iop(i), id, f;
+}
+fn slp_seed_key_eq(a: i32, b: i32) -> bool {
+    let o1, i1, f1 = slp_seed_key(a);
+    let o2, i2, f2 = slp_seed_key(b);
+    return o1 == o2 && i1 == i2 && slp_fn_name_cmp(f1, f2) == 0;
+}
 fn slp_seq_less(kind: i64, a: i32, b: i32) -> bool {
     if kind == 0 { return slp_phi_less(a, b); }
+    if kind == 3 {
+        // SeedSorter
+        if a == b { return false; }
+        let ta = slp_type_id(vals[a].ty);
+        let tb = slp_type_id(vals[b].ty);
+        if ta != tb { return ta < tb; }
+        let sa = tt_scalar_bits(vals[a].ty);
+        let sb = tt_scalar_bits(vals[b].ty);
+        if sa != sb { return sa < sb; }
+        let o1, i1, f1 = slp_seed_key(a);
+        let o2, i2, f2 = slp_seed_key(b);
+        if o1 != o2 { return o1 < o2; }
+        if i1 != i2 { return i1 < i2; }
+        let c = slp_fn_name_cmp(f1, f2);
+        if c != 0 { return c < 0; }
+        return slp_comes_before(a, b);
+    }
     if kind == 2 {
         // OperandSorter
         if a == b { return false; }
@@ -253,6 +287,10 @@ fn slp_seq_less(kind: i64, a: i32, b: i32) -> bool {
 // AreCompatible(VL with back `v2` (-1: empty), V1)
 fn slp_seq_compatible(kind: i64, v2: i32, v1: i32) -> bool {
     if kind == 0 { return slp_phis_compatible(v2, v1); }
+    if kind == 3 {
+        if v2 < 0 || v2 == v1 { return true; }
+        return vals[v2].ty as i32 == vals[v1].ty as i32 && slp_seed_key_eq(v2, v1);
+    }
     if kind == 2 {
         if v2 < 0 || v2 == v1 { return true; }
         let kb = sh_get(SH_NVK, v2 as i64, 0, -1);
@@ -275,7 +313,7 @@ fn slp_seq_helper(kind: i64, cands: const i32[:], max_vf_only: bool) -> bool {
             }
         }
     }
-    return slp_try_to_vectorize_list_r(cands, max_vf_only, false);
+    return slp_try_to_vectorize_list_r(cands, max_vf_only, kind == 3);
 }
 // tryToVectorizeSequence<Value>(Incoming, Comparator, AreCompatible, TryToVectorizeHelper, MaxVFOnly = true, R)
 fn slp_try_vectorize_value_sequence(incoming: i32[>..<]&, kind: i64) -> bool {
@@ -299,7 +337,7 @@ fn slp_try_vectorize_value_sequence(incoming: i32[>..<]&, kind: i64) -> bool {
         }
         let n = vl.len;
         if slp_dbg_on { errs("SLP: Trying to vectorize starting at nodes ("); errs_int(n); errs(")\n"); slp_dbg_flush(); }
-        if n > 1 && slp_seq_helper(kind, vl, true) {
+        if n > 1 && slp_seq_helper(kind, vl, kind != 3) {
             changed = true;
             cands.clear();
             for v in vl { if is_inst(v) && !slp_is_deleted(v) { cands.push(v); } }
@@ -313,7 +351,7 @@ fn slp_try_vectorize_value_sequence(incoming: i32[>..<]&, kind: i64) -> bool {
         if cands.len > 1 && (st == e || vals[incoming[st]].ty as i32 != vals[incoming[it]].ty as i32) {
             if slp_seq_helper(kind, cands, false) {
                 changed = true;
-            } else {
+            } else if kind != 3 {
                 // MaxVFOnly: retry each compatible sub-sequence
                 var vl2: i32[>..<] = [];
                 var it2: i64 = 0;
