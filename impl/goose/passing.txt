@@ -1190,11 +1190,13 @@ tests/e2e/pipeline/float/long_double_ops.ll::roundtrip
 tests/e2e/pipeline/intrinsics/bits_sizes.ll::roundtrip
 tests/e2e/pipeline/intrinsics/builtins.ll::opt
 tests/e2e/pipeline/intrinsics/builtins.ll::roundtrip
+tests/e2e/pipeline/intrinsics/frame_return_address.ll::opt
 tests/e2e/pipeline/intrinsics/frame_return_address.ll::roundtrip
 tests/e2e/pipeline/intrinsics/funnel_shifts.ll::opt
 tests/e2e/pipeline/intrinsics/funnel_shifts.ll::roundtrip
 tests/e2e/pipeline/intrinsics/rotates_minmax.ll::opt
 tests/e2e/pipeline/intrinsics/rotates_minmax.ll::roundtrip
+tests/e2e/pipeline/intrinsics/saturating.ll::opt
 tests/e2e/pipeline/intrinsics/saturating.ll::roundtrip
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::opt
 tests/e2e/pipeline/intrinsics/struct_copy_memset.ll::roundtrip
@@ -1214,6 +1216,7 @@ tests/e2e/pipeline/memory/local_array.ll::opt
 tests/e2e/pipeline/memory/local_array.ll::roundtrip
 tests/e2e/pipeline/memory/matrix.ll::roundtrip
 tests/e2e/pipeline/memory/memops_sizes.ll::roundtrip
+tests/e2e/pipeline/memory/pointers.ll::opt
 tests/e2e/pipeline/memory/pointers.ll::roundtrip
 tests/e2e/pipeline/memory/stack_realign.ll::opt
 tests/e2e/pipeline/memory/stack_realign.ll::roundtrip
@@ -1257,10 +1260,13 @@ tests/e2e/pipeline/structs/union_bitfields.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/BenchmarkGame/n-body.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/BenchmarkGame/partialsums.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/BenchmarkGame/puzzle.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/BenchmarkGame/recursive.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/BenchmarkGame/recursive.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/BenchmarkGame/spectral-norm.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/CoyoteBench/almabench.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/dry.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Dhrystone/fldry.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Linpack/linpack-pc.ll::roundtrip
@@ -1274,6 +1280,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/ffbench.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-1.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-2.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-3.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-3.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-4.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/flops-5.ll::roundtrip
@@ -1289,6 +1296,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/mandel.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/matmul_f64_4x4.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/oourafft.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/perlin.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/pi.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/pi.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::roundtrip
@@ -1301,9 +1309,11 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/fib2.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/fib2.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/hash.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/hash.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/heapsort.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/heapsort.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/hello.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/hello.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/lists.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/random.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Shootout/random.ll::roundtrip
@@ -1425,6 +1435,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-04-22-Switch.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-04-22-Switch.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-05-02-DependentPHI.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-05-02-DependentPHI.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-05-07-VarArgs.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-05-07-VarArgs.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-05-12-MinIntProblem.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-05-12-MinIntProblem.ll::roundtrip
@@ -1438,6 +1449,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-07-10-SignConversions.
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-07-10-SignConversions.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-08-05-CastFPToUint.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-08-05-CastFPToUint.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-08-11-VaListArg.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-08-11-VaListArg.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-08-20-FoldBug.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2003-08-20-FoldBug.ll::roundtrip
@@ -1453,6 +1465,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldIn
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-06-20-StaticBitfieldInit.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2004-11-28-GlobalBoolLayout.ll::roundtrip
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-11-Popcount-ffs-fls.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-12-Int64ToFP.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/2005-05-12-Int64ToFP.ll::roundtrip
@@ -1610,6 +1623,7 @@ tests/function/pipeline-g/memory/buffers.ll::roundtrip
 tests/function/pipeline/abi/byval_calls.ll::roundtrip
 tests/function/pipeline/abi/callbacks.ll::opt
 tests/function/pipeline/abi/callbacks.ll::roundtrip
+tests/function/pipeline/abi/fp_abi.ll::opt
 tests/function/pipeline/abi/fp_abi.ll::roundtrip
 tests/function/pipeline/abi/int128.ll::opt
 tests/function/pipeline/abi/int128.ll::roundtrip
@@ -1618,6 +1632,7 @@ tests/function/pipeline/abi/odd_ints.ll::roundtrip
 tests/function/pipeline/abi/struct_shapes.ll::roundtrip
 tests/function/pipeline/abi/varargs_callee.ll::opt
 tests/function/pipeline/abi/varargs_callee.ll::roundtrip
+tests/function/pipeline/abi/varargs_int.ll::opt
 tests/function/pipeline/abi/varargs_int.ll::roundtrip
 tests/function/pipeline/arith/float_ops.ll::roundtrip
 tests/function/pipeline/arith/int_ops.ll::opt
@@ -16185,6 +16200,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/different-vec-widths.ll::roundt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/disjoint-or-reductions.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/div-possibly-extended-with-poisons.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/dot-product.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/empty-vectorizable-tree.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/empty-vectorizable-tree.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/entries-different-vf.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/entries-shuffled-diff-sizes.ll::roundtrip
@@ -16386,6 +16402,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/parent-node-schedulable-with-mu
 tests/imported/llvm/Transforms/SLPVectorizer/X86/parent-node-split-non-schedulable.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/parent-non-schedule-multi-use-in-binop.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/parent-phi-node-reordered.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/partail.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/partail.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/perfect-matched-reused-bv.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/phi-comparator-fix-vec-ops-compare.ll::opt
@@ -16519,6 +16536,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/revectorize-phis.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reverse_extract_elements.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/root-gather-reused-scalar.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/root-node-reordered-reused.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/runtime-alias-checks.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/runtime-alias-checks.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/same-last-instruction-different-parents.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/same-operands-but-copyable.ll::roundtrip
