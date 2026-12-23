@@ -11,7 +11,7 @@
 // splitBranchCondition needs FastISel (never at -O1 and above).
 // Also optimizeInlineAsmInst / IsOperandAMemoryOperand (with the constraint parsing below),
 // tryUnmergingGEPsAcrossIndirectBr and SplitIndirectBrCriticalEdges.
-// Not ported (fail loudly): gather / scatter GEP rewriting, moving debug records (placeDbgValues / fixupDbgVariableRecord),
+// Not ported (fail loudly): gather / scatter GEP rewriting, fixupDbgVariableRecord of a sunk address,
 // pseudo probes, select operands that are loads or calls expensive to speculate.
 import std;
 import ir;
@@ -51,6 +51,7 @@ import cgp;
 import cgp_tl;
 import cgp_inst;
 import cgp_addr;
+import salvage;
 import bpi;
 import clone_function;
 import value_mapper;
@@ -451,34 +452,53 @@ fn cgp_fixup_dbg_records_on_inst(i: i32) -> bool {
     return false;
 }
 
-// placeDbgValues: dbg_value records using an instruction that doesn't dominate them
+// DbgInserterHelper(DVR, VI)
+fn cgp_dbg_inserter_helper(r: i32, vi: i32) {
+    dbg_erase_record(r);
+    let vbb = inst_parent(vi);
+    if iop(vi) == OP_PHI {
+        // insertDbgRecordBefore(DVR, getFirstInsertionPt()): at the end of that marker
+        marker_absorb(vbb, first_insertion_pt(vbb), r, false);
+    } else {
+        // insertDbgRecordAfter(DVR, VI): at the head of the next marker
+        marker_absorb(vbb, inst_next(vi), r, true);
+    }
+}
+// placeDbgValues: dbg_value records using an instruction that doesn't dominate them move after it
 fn cgp_place_dbg_values(fv: i32) -> bool {
     if dbgrecs.len == 0 { return false; }
     dtu_get_dt();
+    var made = false;
+    var vis: i32[>..<] = [];
     var b = func_first_block(fv);
     while b >= 0 {
         var i = block_first(b);
         while i >= 0 {
+            let ni = inst_next(i);
             var r = inst_first_dbg(i);
             while r >= 0 {
+                let nr = dbgrecs[r].next;
                 if dbgrecs[r].kind as i64 == DR_VALUE {
+                    vis.clear();
                     var ops: i32[>..<] = [];
                     dbg_location_ops(r, ops);
-                    for vi in ops {
-                        if !is_inst(vi) { continue; }
+                    for v in ops { if v >= 0 && is_inst(v) { vis.push(v); } }
+                    for vi in vis {
                         if is_terminator_op(iop(vi)) { continue; }
                         if iop(vi) == OP_PHI && inst_is_eh_pad(block_terminator(inst_parent(vi))) { continue; }
                         if dt_value_dominates_inst(vi, i) { continue; }
-                        cgp_np("placeDbgValues (moving a debug record)");
+                        if vis.len > 1 { sv_set_kill_location(r); break; }
+                        cgp_dbg_inserter_helper(r, vi);
+                        made = true;
                     }
                 }
-                r = dbgrecs[r].next;
+                r = nr;
             }
-            i = inst_next(i);
+            i = ni;
         }
         b = block_next(b);
     }
-    return false;
+    return made;
 }
 
 fn cgp_place_pseudo_probes(fv: i32) -> bool {

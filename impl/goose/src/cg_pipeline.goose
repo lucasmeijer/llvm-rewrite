@@ -98,7 +98,11 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "disable-lsr", "disable-cgp", "disable-constant-hoisting", "disable-partial-libcall-inlining",
     "disable-expand-reductions", "disable-replace-with-veclib", "lower-interleaved-accesses",
     "debug-only",                                        // -debug-only=loop-reduce: LSR traces (release LLVM rejects it)
-    "lsr-complexity-limit", "enable-lsr-phielim", "lsr-filter-same-scaled-reg", "lsr-exp-narrow",
+    "lsr-complexity-limit", "enable-lsr-phielim", "lsr-filter-same-scaled-reg", "lsr-exp-narrow", "lsr-insns-cost",
+    "lsr-setupcost-depth-limit", "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates",
+    "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
+    "disable-cgp-ext-ld-promotion", "disable-preheader-protect", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
+    "cgp-max-address-users-to-scan", "cgpp-huge-func",
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {

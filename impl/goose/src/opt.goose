@@ -50,6 +50,13 @@ fn main() {
             pipeline.append(a[8..]);
             have_pipeline = true;
         }
+        else if a == "-passes" {
+            // cl::opt<std::string> also takes its value as the next argument
+            if have_pipeline { write_stderr("opt: -passes may only be given once\n"); exit(1); }
+            i++;
+            if i < av.len { pipeline.append(av[i]); }
+            have_pipeline = true;
+        }
         else if a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz" {
             // optdriver.cpp: -O# is -passes="default<O#>"
             if olevel.len > 0 { write_stderr("Cannot specify multiple -O#\n"); exit(1); }

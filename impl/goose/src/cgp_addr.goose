@@ -6,8 +6,7 @@
 // The matcher is recursive (matchAddr -> matchOperationAddr -> matchAddr, and isProfitableToFoldIntoAddressingMode
 // runs a second matcher with IgnoreProfitability), so its state is a frame (cgp_mf[0] = the outer matcher,
 // cgp_mf[1] = the profitability check's); each frame's AddrModeInsts list is cgp_ami0 / cgp_ami1.
-// Not ported (fail loudly): debug records next to an instruction the
-// promotion removes or whose uses it replaces, scalable vector GEPs.
+// Not ported (fail loudly): scalable vector GEPs.
 import std;
 import ir;
 import irutil;
@@ -29,6 +28,7 @@ import gen_x86target;
 import cfgutil;
 import wvh;
 import dinfo;
+import salvage;
 import vt;
 import sroa;
 import cfold;
@@ -115,9 +115,11 @@ fn cgp_tpt_record_uses(i: i32) -> i32, i32 {
         n++;
         u = uses[u].next;
     }
+    // the debug users (not in the use list; RAUW replaces them too): their count, then the records
     var dvrs: i32[>..<] = [];
     find_dbg_values(i, dvrs);
-    if dvrs.len > 0 { cgp_np("type promotion of a value used by debug records"); }
+    cgp_act_pool.push(dvrs.len as i32);
+    for r in dvrs { cgp_act_pool.push(r); }
     return at, n;
 }
 fn cgp_tpt_rauw(i: i32, nv: i32) {
@@ -160,11 +162,14 @@ fn cgp_tpt_erase(i: i32, nv: i32) {
     // InsertionHandler
     let bb = inst_parent(i);
     let prev = inst_prev(i);
+    // getDbgReinsertionPosition: the first record on the next marker (the next instruction's, or the block's
+    // trailing records), -1 = none
     let nx = inst_next(i);
-    if nx >= 0 && inst_first_dbg(nx) >= 0 { cgp_np("type promotion removing an instruction in front of debug records"); }
+    let reins = if dbgrecs.len > 0 { marker_first(bb, nx) } else { -1 };
     let at = cgp_act_pool.len as i32;
     cgp_act_pool.push(prev);
     cgp_act_pool.push(bb);
+    cgp_act_pool.push(reins);
     // OperandsHider
     let n = nops(i);
     for k in n { cgp_act_pool.push(op(i, k)); }
@@ -182,20 +187,48 @@ fn cgp_tpt_erase(i: i32, nv: i32) {
     cgp_acts.push(TpAct { kind: TPA_REMOVE, inst: i, idx: 0, val: 0, at: at, n: n as i32, at2: at2, n2: n2, rnew: nv });
 }
 
-fn cgp_tpt_undo_uses(i: i32, at: i32, n: i32) {
+fn cgp_tpt_undo_uses(i: i32, nv: i32, at: i32, n: i32) {
     for k in n {
         let us = cgp_act_pool[at + 2 * k];
         let ix = cgp_act_pool[at + 2 * k + 1];
         set_op(us, ix as i64, i);
     }
+    // DVR->replaceVariableLocationOp(New, Inst)
+    let nd = cgp_act_pool[at + 2 * n];
+    for k in nd {
+        let r = cgp_act_pool[at + 2 * n + 1 + k];
+        if dbgrecs[r].dead == 0 { sv_replace_location_op(r, nv, i); }
+    }
 }
-// Instruction::insert at the recorded position, back in the function's symbol table
-fn cgp_tpt_reinsert(i: i32, prev: i32, bb: i32) {
+// Instruction::insert at the recorded position, back in the function's symbol table, then
+// BasicBlock::reinsertInstInDbgRecords(Inst, BeforeDbgRecord)
+fn cgp_tpt_reinsert(i: i32, prev: i32, bb: i32, reins: i32) {
     if prev >= 0 {
         inst_insert_after(i, prev);
     } else {
         let p = first_insertion_pt(bb);
         if p >= 0 { inst_insert_before_head(i, p); } else { block_append_inst(bb, i); }
+    }
+    if dbgrecs.len > 0 {
+        let nx = inst_next(i);
+        if reins < 0 {
+            // the records on the next marker fell down from Inst
+            let list = marker_take(bb, nx);
+            if list >= 0 { marker_absorb(bb, i, list, false); }
+        } else {
+            // the records in front of BeforeDbgRecord on its marker were Inst's
+            let o = dbgrecs[reins].owner;
+            let mpos = if o >= 0 { o } else { -1 };
+            let mbb = if o >= 0 { inst_parent(o) } else { -2 - o };
+            let first = marker_first(mbb, mpos);
+            if first != reins {
+                var p = first;
+                while dbgrecs[p].next != reins { p = dbgrecs[p].next; }
+                dbgrecs[p].next = -1;
+                marker_set_first(mbb, mpos, reins);
+                marker_absorb(bb, i, first, true);
+            }
+        }
     }
     if vals[i].name >= 0 {
         var nm: u8[>..] = [];
@@ -212,13 +245,14 @@ fn cgp_tpt_undo(a: TpAct) {
         if is_inst(a.val) { inst_erase_from_parent(a.val); }
     }
     else if k == TPA_MUTATE { vals[a.inst].ty = a.val as TyId; }
-    else if k == TPA_USES_REPLACE { cgp_tpt_undo_uses(a.inst, a.at, a.n); }
+    else if k == TPA_USES_REPLACE { cgp_tpt_undo_uses(a.inst, a.val, a.at, a.n); }
     else if k == TPA_REMOVE {
         let prev = cgp_act_pool[a.at];
         let bb = cgp_act_pool[a.at + 1];
-        cgp_tpt_reinsert(a.inst, prev, bb);
-        if a.rnew >= 0 { cgp_tpt_undo_uses(a.inst, a.at2, a.n2); }
-        for j in a.n { set_op(a.inst, j as i64, cgp_act_pool[a.at + 2 + j]); }
+        let reins = cgp_act_pool[a.at + 2];
+        cgp_tpt_reinsert(a.inst, prev, bb, reins);
+        if a.rnew >= 0 { cgp_tpt_undo_uses(a.inst, a.rnew, a.at2, a.n2); }
+        for j in a.n { set_op(a.inst, j as i64, cgp_act_pool[a.at + 3 + j]); }
         hm_del(cgp_removed, a.inst as u64);
     }
 }
@@ -891,7 +925,8 @@ fn cgp_amc_combine() -> bool {
     if cgp_ams.len == 0 { return false; }
     if cgp_ams.len == 1 || cgp_amc_diff == AMF_NONE { return true; }
     if cgp_amc_all_trivial { return false; }
-    // addrModeCombiningAllowed (every -addr-sink-combine-* defaults to true, -disable-complex-addr-modes false)
+    // addrModeCombiningAllowed (every -addr-sink-combine-* defaults to true)
+    if flag_bool("disable-complex-addr-modes", false) { return false; }
     let d = cgp_amc_diff;
     if !(d == AMF_BASE_REG || d == AMF_BASE_GV || d == AMF_BASE_OFFS || d == AMF_SCALED_REG) { return false; }
     // initializeMap: Map lives in cgp_amc_map (original value -> field value)

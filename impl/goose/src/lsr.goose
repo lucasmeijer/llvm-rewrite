@@ -910,8 +910,9 @@ fn lc_is_loser(c: LsrCost) -> bool { c.nregs == 0xFFFFFFFF }
 // Cost::isLess: -lsr-insns-cost given explicitly compares Insns first; else TTI.isLSRCostLess (X86: Insns first,
 // then NumRegs, AddRecCost, NumIVMuls, NumBaseAdds, ScaleCost, ImmCost, SetupCost)
 fn lc_is_less(a: LsrCost, b: LsrCost) -> bool {
-    if tti_kind != TTI_X86 { lsr_np("isLSRCostLess without a target"); }
-    if a.insns != b.insns { return a.insns < b.insns; }
+    if flag_given("lsr-insns-cost") && flag_bool("lsr-insns-cost", true) && a.insns != b.insns { return a.insns < b.insns; }
+    // TargetTransformInfoImplBase::isLSRCostLess (no target): the same tuple without Insns
+    if tti_kind == TTI_X86 && a.insns != b.insns { return a.insns < b.insns; }
     if a.nregs != b.nregs { return a.nregs < b.nregs; }
     if a.addrec != b.addrec { return a.addrec < b.addrec; }
     if a.ivmuls != b.ivmuls { return a.ivmuls < b.ivmuls; }

@@ -20,6 +20,11 @@ let KNOWN_FLAGS: const u8[:][] = [
     "slp-non-vectorizables-as-reductions", "slp-vectorize-poor-throughput", "slp-threshold", "slp-recursion-max-depth",
     "slp-max-reg-size", "slp-min-reg-size", "slp-reorder-debug",
     "debug-only",                                        // -debug-only=SLP: SLPVectorizer traces (release LLVM rejects it)
+    "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates", "codegen-opt-level",   // llc IR passes
+    "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
+    "disable-cgp-ext-ld-promotion", "disable-preheader-protect", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
+    "cgp-max-address-users-to-scan", "cgpp-huge-func", "enable-lsr-phielim", "lsr-exp-narrow", "lsr-filter-same-scaled-reg",
+    "lsr-insns-cost", "lsr-complexity-limit", "lsr-setupcost-depth-limit",
     "disable-vector-combine", "disable-binop-extract-shuffle", "vector-combine-max-scan-instrs",   // vector-combine
     "adce-remove-loops", "adce-remove-control-flow",
     "verify-dom-info",                                   // no-op: extra verification only

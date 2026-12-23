@@ -4,8 +4,8 @@
 // LoopStrengthReduce::runOnLoop) and of llvm/lib/Analysis/LoopPass.cpp (LPPassManager's loop queue: the legacy
 // loop pass manager llc runs canon-freeze, iv-users and loop-reduce in).
 // X86: no indexed loads/stores (getFixupInsertPos always answers IVIncInsertPos), no hardware loops, AMK_None.
-// Not ported (fail loudly): debug value salvaging (DbgGatherSalvagableDVI finds #dbg_value records in the loop),
-// splitting a landing pad's critical edge in RewriteForPHI.
+// Debug value salvaging is lsr_dvi.goose. Not ported (fails loudly): splitting a landing pad's critical edge in
+// RewriteForPHI.
 import std;
 import ir;
 import irutil;
@@ -40,6 +40,7 @@ import lsr_chain;
 import lsr_gen;
 import lsr_solve;
 import lsr_debug;
+import lsr_dvi;
 
 var lsr_preserve_lcssa: bool = false;   // ReduceLoopStrength's PreserveLCSSA: false in llc, true in the new PM
 var lsr_dead: i32[>..<];           // DeadInsts (WeakTrackingVH handles)
@@ -636,27 +637,13 @@ fn lsr_is_recursively_lcssa(l: i32) -> bool {
     return true;
 }
 
-// DbgGatherSalvagableDVI: a #dbg_value in the loop would be salvaged
-fn lsr_check_no_dbg_values(l: i32) {
-    if dbgrecs.len == 0 { return; }
-    for k in loop_nblocks(l) {
-        var i = block_first(loop_block(l, k));
-        while i >= 0 {
-            var r = inst_first_dbg(i);
-            while r >= 0 {
-                let dk = dbgrecs[r].kind as i64;
-                if dk == DR_VALUE || dk == DR_ASSIGN { lsr_np("debug value salvaging (DbgGatherSalvagableDVI / DbgRewriteSalvageableDVIs)"); }
-                r = dbgrecs[r].next;
-            }
-            i = inst_next(i);
-        }
-    }
-}
 
 // ReduceLoopStrength(L, IU, SE, DT, LI, TTI, AC, TLI, MSSA, PreserveLCSSA = false)
 fn lsr_reduce_loop_strength(l: i32) -> bool {
-    lsr_check_no_dbg_values(l);
+    let hmark = wvh_mark();
     lsr_reset(l);
+    // DbgGatherSalvagableDVI (its getSCEV calls come first, as in LLVM)
+    dvi_gather(l);
     sx_begin("lsr", lsr_preserve_lcssa);
     lsr_instance_body(l);
     var changed = lsr_changed;
@@ -692,6 +679,15 @@ fn lsr_reduce_loop_strength(l: i32) -> bool {
         lsr_dead.clear();
         sx_end();
     }
+    if lsr_dvis.len > 0 {
+        let fv = block_func(loop_header(l));
+        for k in li_ntop(fv) {
+            let iv = dvi_get_induction_variable(li_top(fv, k), lsr_scev_ivs);
+            if iv >= 0 { dvi_rewrite_salvageable(iv); }
+        }
+        lsr_dvis.clear();
+    }
+    wvh_release(hmark);
     return changed;
 }
 

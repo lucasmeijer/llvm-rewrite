@@ -7,6 +7,8 @@ import std;
 import ir;
 import irutil;
 import analyses;
+import tti;
+import loopinfo;
 import flags;
 import cgp;
 import cgp_tl;
@@ -76,6 +78,7 @@ fn cgo_class_name(p: i64) -> const u8[:] {
 }
 
 fn cgo_run_function(p: i64, arg: i32, fv: i32) -> u32 {
+    tti_init_function(fv, globs[glob_of(fv)].module);
     match p {
         CGO_CODEGENPREPARE => {
             cgp_tl_opt_level = flag_int("codegen-opt-level", 0);
@@ -94,6 +97,8 @@ fn cgo_run_function(p: i64, arg: i32, fv: i32) -> u32 {
 }
 
 fn cgo_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
+    let fv = block_func(loop_header(l));
+    tti_init_function(fv, globs[glob_of(fv)].module);
     match p {
         CGO_LOOP_REDUCE => { return lsr_loop_pass_run(l); },
         CGO_CANON_FREEZE => { return canon_freeze_loop_pass_run(l); },
