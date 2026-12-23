@@ -152,6 +152,8 @@ def write_artifacts(impl, outcomes):
         d.mkdir(parents=True, exist_ok=True)
         (d / "message.txt").write_text(o.message + "\n")
         for name, text in o.artifacts.items():
+            # names can contain a '/' (link inputs such as input-Inputs/x.ll)
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
             (d / name).write_text(text)
 
 
