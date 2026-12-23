@@ -293,6 +293,34 @@ LIS 150M -> 106M (LLVM 93M), coalescer 182M -> 167M (LLVM 124M), greedy 352M -> 
   no single hot loop), two-address/vrm about +14M each. Array growth sites from mcore's list are still open:
   lv_run_on_instr, handle_phys_reg_def, lis_reg_nodbg_operands, jv_erase_instrs scratch arrays.
 
+### Machine passes and core, round 2 (jai_machine, 2026-12-23)
+
+- InterferenceCache entries keep LLVM's RegUnitInfo rows (union pointer, fixed range pointer, both iterators, the
+  union's tag) and one BlockInterference row (tag, first, last) per block, instead of re-deriving units, unions and
+  fixed ranges on every moveToBlock and keeping three parallel per-block arrays. The validity check runs only when
+  some union changed (lrm_tag_gen) or a new greedy run started; moveToBlock's hit path is a tag compare.
+  On sqlite3 -O2 the cache was ~430M instructions against LLVM's 298M (Entry::update), most of the greedy gap
+  (1.77G vs 1.41G).
+- Call regmasks are shared: mf_add_reg_mask returns the existing mfn.reg_masks entry for an equal mask (LLVM's calls
+  point at the target's static mask arrays). MachineInstr::isIdenticalTo's pointer-equality fast path then applies;
+  before, BranchFolder's tail merging compared every call's private copy word by word (mi_is_identical_to 233
+  instructions per call on sqlite3, LLVM 137).
+- array_grow_for_add: 83% of the 3.5M growths of llc -O2 lua are the first growth of a fresh temp array (where
+  LLVM's SmallVector uses its inline storage). That case is now leaf code (8 elements bumped from the ptemp block,
+  no register saves); the rest is array_grow_for_add_slow. The procedure stays no_inline (see the trap above).
+- The reserved-register set (X86RegisterInfo::getReservedRegs) depends only on hasFP and hasBasePointer: the four
+  sets are computed once and copied. It was ~17K instructions per call and ~11 passes ask per function.
+- Lexer: lex() writes the token in place (the parser's current token) and skips whitespace with a local position;
+  returning a 48-byte Token by value from every sub-lexer gave lex a 664-byte frame and a copy per token.
+- Smaller: LivePhysRegs' sparse set validates through the dense array (no 388-entry refill per init); LiveVariables'
+  per-instruction and per-block SmallVectors are reused heap buffers; coalescer Visited and LIS LiveOut sets are
+  generation stamps; LiveRange segment insert/erase use memmove; addPristines ORs eight units at a time;
+  mi_add_operand skips tie renumbering when no moved operand is tied (ties are recorded on both operands); the
+  post-RA passes are called no_inline from pr_run_pass so profiles attribute them (they were 108M of "self" there).
+- Profiling without new builds: `valgrind --tool=callgrind --dump-instr=yes --dump-line=no` on an optimized llc, then
+  per-instruction costs of one procedure joined with `objdump -d` (a 60-line script) shows which loop or copy is hot
+  even though the binary has no line tables.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,
