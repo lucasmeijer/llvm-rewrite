@@ -17,6 +17,7 @@ import passmgr;
 import loopinfo;
 import loopsimplify_pass;
 import gen_iids;
+import intrinsics;
 import gen_attrs;
 import tti;
 import tti_x86;
@@ -226,4 +227,23 @@ fn cg_set_function_attributes(m: i32) {
         globs[g].attrs = alist_with_fn(l, aset_get(xs));
         f = globs[g].next;
     }
+}
+
+// ModuleHasARC(M) (llvm/include/llvm/Analysis/ObjCARCAnalysisUtils.h): a declaration of one of these
+// non-overloaded intrinsics exists
+let CG_ARC_IIDS: const i32[] = [
+    IID_objc_retain, IID_objc_release, IID_objc_autorelease, IID_objc_retainAutoreleasedReturnValue,
+    IID_objc_retainBlock, IID_objc_autoreleaseReturnValue, IID_objc_autoreleasePoolPush,
+    IID_objc_loadWeakRetained, IID_objc_loadWeak, IID_objc_destroyWeak, IID_objc_initWeak, IID_objc_copyWeak,
+    IID_objc_retainedObject, IID_objc_unretainedObject, IID_objc_unretainedPointer,
+    IID_objc_clang_arc_noop_use, IID_objc_clang_arc_use,
+];
+fn cg_module_has_arc(m: i32) -> bool {
+    var f = modules[m].first_func;
+    while f >= 0 {
+        let id = func_iid(f) as i32;
+        for k in CG_ARC_IIDS { if k == id { return true; } }
+        f = globs[glob_of(f)].next;
+    }
+    return false;
 }

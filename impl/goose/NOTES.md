@@ -13,7 +13,8 @@
   into parallel ThinLTO translation units; `GOOSE_BUILD=whole` (what perf.env sets) runs plain `goose build`. See
   "Build" below. `goose build --debug` (or `tools/gb.sh src/opt.goose /tmp/opt --debug`) turns on overflow, range
   and tag checks. Use it when chasing a crash.
-- `llc` and `llvm-link` are still placeholders that exit with "not implemented yet". `opt` runs `-passes=`
+- `llc` runs only the IR half of the codegen pipeline (`-stop-before=x86-isel`, see "llc's IR pipeline" below);
+  `llvm-link` is still a placeholder that exits with "not implemented yet". `opt` runs `-passes=`
   pipelines (DESIGN.md §9) with dce, adce, bdce and the domtree/postdomtree/demanded-bits printers; `-O<n>` and
   unported passes exit 1 with "not implemented yet".
 
@@ -1747,3 +1748,16 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   edges answer 1/n like LLVM's map); BFI is dropped after every CFG change. Trap: `IndVarStartV->setName("indvar.start")`
   also renames a function argument the expander returned as is.
 
+## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
+
+- `llc` only supports `-stop-before=x86-isel` and prints the IR module (the harness's `extract_ir` passes plain IR
+  through; LLVM prints MIR with the IR in a YAML block). Anything else exits 1.
+- llc.cpp's SetDataLayout callback replaces the module's data layout with the target's: `llc_prescan_triple` reads
+  the `target triple` line before parsing and `cl_datalayout` overrides the parsed one (`-mtriple` wins).
+- cg_pipeline.goose mirrors `TargetPassConfig::addISelPasses` for X86 (checked against `llc -debug-pass=Structure`).
+  The legacy PM runs consecutive function passes per function (all passes on F1, then F2, ...); the module pass
+  PreISelIntrinsicLowering splits the runs. Passes not ported yet fail loudly as soon as they could change the IR
+  (`cg_np`, `cg_check_*`): at -O0 only UnreachableBlockElim changes IR on the corpus.
+- `src/llc.build` names hostmath.c like opt.build (the APFloat host math); without it the link fails.
+- Building all three tools at once was OOM-killed on the shared machine (137); `TOOLS=llc` builds with a copy of
+  build.sh whose tool list is `${TOOLS}` and `GOOSE_BUILD_JOBS=6` were fine for iteration.
