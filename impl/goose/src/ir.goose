@@ -192,7 +192,20 @@ fn ty_get(t0: Ty) -> i32 {
 }
 
 fn ty_simple(kind: i64) -> i32 { ty_get(Ty { kind: kind as u8, flags: 0, n: 0, a: 0, cnt: 0, name: -1, hash: 0 }) }
-fn ty_int(bits: i64) -> i32 { ty_get(Ty { kind: TK_INT, flags: 0, n: bits as i32, a: 0, cnt: 0, name: -1, hash: 0 }) }
+// IntegerType::get: LLVMContextImpl keeps i1..i128 as fixed members; here every width up to 256 has a slot
+// (type id + 1, 0 = not created yet), wider ones go through the type table.
+var ty_int_slot: i32[>..];
+fn ty_int(bits: i64) -> i32 {
+    if bits >= 0 && bits <= 256 {
+        while ty_int_slot.len <= bits { ty_int_slot.push(0); }
+        let c = ty_int_slot[bits];
+        if c > 0 { return c - 1; }
+        let t = ty_get(Ty { kind: TK_INT, flags: 0, n: bits as i32, a: 0, cnt: 0, name: -1, hash: 0 });
+        ty_int_slot[bits] = t + 1;
+        return t;
+    }
+    return ty_get(Ty { kind: TK_INT, flags: 0, n: bits as i32, a: 0, cnt: 0, name: -1, hash: 0 });
+}
 fn ty_byte(bits: i64) -> i32 { ty_get(Ty { kind: TK_BYTE, flags: 0, n: bits as i32, a: 0, cnt: 0, name: -1, hash: 0 }) }
 fn ty_ptr(as_: i64) -> i32 { ty_get(Ty { kind: TK_PTR, flags: 0, n: as_ as i32, a: 0, cnt: 0, name: -1, hash: 0 }) }
 fn ty_array(elem: i32, n: i64) -> i32 { ty_get(Ty { kind: TK_ARRAY, flags: 0, n: 0, a: elem, cnt: n, name: -1, hash: 0 }) }

@@ -216,7 +216,17 @@ fn int_pred(kind: i64, c: i32) -> bool {
 }
 
 // cst_pred_ty<P, AllowPoison>: scalar ConstantInt, splat, or fixed vector whose (non-poison) elements match.
-fn m_cint_pred(v: i32, kind: i64, allow_poison: bool) -> bool {
+// The scalar <= 64-bit ConstantInt case is inlined at every caller (kind is a constant there, so the predicate
+// folds to a compare or two, as LLVM's templated matcher does); everything else goes to m_cint_pred_slow.
+inline fn m_cint_pred(v: i32, kind: i64, allow_poison: bool) -> bool {
+    if v < 0 { return false; }
+    let x = vals[v];
+    if x.kind == VK_CINT && types[x.ty].kind == TK_INT && types[x.ty].n <= 64 {
+        return int_pred64(kind, csts[x.sub].lo, types[x.ty].n as i64);
+    }
+    return m_cint_pred_slow(v, kind, allow_poison);
+}
+fn m_cint_pred_slow(v: i32, kind: i64, allow_poison: bool) -> bool {
     if v < 0 { return false; }
     let k = vals[v].kind;
     let ty = vals[v].ty;

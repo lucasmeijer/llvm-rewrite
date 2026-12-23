@@ -175,7 +175,10 @@ fn kn_try_preserve_without_assume(kind: i64, on: i32, arg: u64) -> bool {
     var to_assume: i32 = -1;
     let save = sq_no_dt;
     sq_no_dt = true;
-    for e in ac_val.len {
+    var kn = ac_first_for(on);
+    while kn >= 0 {
+        let e = kn;
+        kn = ac_next_for(kn);
         if ac_val[e] != on { continue; }
         let a = ac_asm[e];
         let idx = ac_idx[e] as i64;

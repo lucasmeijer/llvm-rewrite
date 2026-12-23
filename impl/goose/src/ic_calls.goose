@@ -530,7 +530,10 @@ fn fold_intrinsic_with_overflow_common(ii: i32) -> i32 {
         // AC.assumptionsFor(U)
         kb_cxt = ii;
         if !ac_ready() { continue; }
-        for k in ac_val.len {
+        var kn = ac_first_for(us);
+        while kn >= 0 {
+            let k = kn;
+            kn = ac_next_for(kn);
             if ac_val[k] != us { continue; }
             let a = ac_asm[k];
             if is_dead(a) { continue; }
