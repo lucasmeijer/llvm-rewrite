@@ -203,7 +203,13 @@ ra_may_live_out :: (ra: *Ra_Fast, vreg: Mreg) -> bool {
     if ra.may_live_across_blocks[vi] return ra_mbb_succ_count(ra.mbb) != 0;
     self_loop_def := MI_NONE;
     if ra_mbb_is_successor(ra.mbb, ra.mbb) {
-        for d: ra_vreg_def_instrs(vreg) {
+        // def_instructions (walked in place: defs are at the front of the register's operand list)
+        o := mri_reg_list_head(vreg);
+        while o != MI_NONE {
+            op := *mfn.operands[o];
+            if !(op.flags & MO_DEF) break;
+            o = op.reg_next;
+            d := op.parent;
             if ra_mi_parent(d) != ra.mbb { ra.may_live_across_blocks[vi] = true; return true; }
             if self_loop_def == MI_NONE || ra_dominates(*ra.pos, d, self_loop_def) self_loop_def = d;
         }
@@ -211,7 +217,15 @@ ra_may_live_out :: (ra: *Ra_Fast, vreg: Mreg) -> bool {
     }
     LIMIT :: 8;
     c := 0;
-    for u: ra_vreg_use_nodbg_instrs(vreg) {
+    // use_nodbg_instructions, walked lazily like LLVM's iterator (consecutive operands of one instruction count once)
+    o := mri_reg_list_head(vreg);
+    prev := MI_NONE;
+    while o != MI_NONE {
+        op := *mfn.operands[o];
+        o = op.reg_next;
+        if (op.flags & MO_DEF) || (op.flags & MO_DEBUG) || op.parent == prev continue;
+        u := op.parent;
+        prev = u;
         c += 1;
         if ra_mi_parent(u) != ra.mbb || c >= LIMIT {
             ra.may_live_across_blocks[vi] = true;
@@ -720,7 +734,8 @@ ra_allocate_instruction :: (ra: *Ra_Fast, mi: Mi) {
 ra_allocate_basic_block :: (ra: *Ra_Fast, mbb: Mbb) {
     ra.mbb = mbb;
     ra.pos.initialized = false;
-    for * ra.reg_unit_states it.* = RA_REG_FREE;
+    #assert RA_REG_FREE == 0;
+    memset(ra.reg_unit_states.data, 0, ra.reg_unit_states.count * size_of(u32));   // RegUnitStates.assign(NumRegUnits, regFree)
     // MBB.liveouts(): the live-ins of the successors
     for s: ra_mbb_succs(mbb) for r: ra_mbb_live_ins(s) ra_set_phys_reg_state(ra, r, RA_REG_PREASSIGNED);
     ra.coalesced.count = 0;
@@ -737,13 +752,16 @@ ra_allocate_basic_block :: (ra: *Ra_Fast, mbb: Mbb) {
     for ra.coalesced ra_mi_erase(it);
 }
 
+ra_fast_num_reg_units: u32;
+
 // RegAllocFastImpl::runOnMachineFunction
 ra_regalloc_fast_run :: () {
     ra: Ra_Fast;
     ra_init_reserved(*ra.reserved);
     ra_compute_alloc_order(*ra);
-    max_unit: u32 = 0;
-    for r: 1..X86.NUM_TARGET_REGS-1 for u: x86_reg_regunits(xx r) if u + 1 > max_unit max_unit = u + 1;
+    // TRI->getNumRegUnits() (computed once)
+    if !ra_fast_num_reg_units for r: 1..X86.NUM_TARGET_REGS-1 for u: x86_reg_regunits(xx r) if u + 1 > ra_fast_num_reg_units ra_fast_num_reg_units = u + 1;
+    max_unit := ra_fast_num_reg_units;
     array_resize(*ra.used_in_instr, max_unit);
     array_resize(*ra.reg_unit_states, max_unit);
     ra.instr_gen = 0;

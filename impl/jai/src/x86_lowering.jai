@@ -33,6 +33,11 @@ X86_Lowering :: struct {
     required_vector_width: u32 = 0xFFFF_FFFF;
     reg_class: [] bool;          // by MVT ordinal: addRegisterClass was called
     op_actions: [] u8;           // [ordinal * ISD_COUNT + isd]
+    // LoadExtActions / TruncStoreActions: dense rows like LLVM's [ValVT][MemVT] arrays, by ordinal
+    // ([ext slot][val ord][mem ord] / [val ord][mem ord]; 0 = LA_LEGAL). The tables keep what has no row (an MVT
+    // without an ordinal, an unexpected extension type).
+    load_ext_rows: [] u8;
+    trunc_store_rows: [] u8;
     load_ext: Table(u64, u8);    // (ext, val ord, mem ord)
     trunc_store: Table(u64, u8); // (val ord, mem ord)
     cond_code: Table(u64, u8);   // (cc, ord)
@@ -41,6 +46,7 @@ X86_Lowering :: struct {
     transform_to: [] u32;        // by ordinal: MVT
     num_registers: [] u32;
     register_type: [] u32;
+    vt_ord: [] s32;              // by MVT (cast(s64) vt, simple types): the ordinal of its TTI MVT, -1 if it has none
 }
 
 // ---------------------------------------------------------------- MVTs
@@ -253,12 +259,30 @@ sopt :: (st: *X86_Lowering, isd: u32, vt: u32, to: u32) {
 }
 sopt :: (st: *X86_Lowering, isds: [] u32, vt: u32, to: u32) { for isds sopt(st, it, vt, to); }
 slea :: (st: *X86_Lowering, ext: u32, val: u32, mem: u32, a: u8) {
+    i := xl_load_ext_row(st, ext, val, mem);
+    if i >= 0 { st.load_ext_rows[i] = a; return; }
     table_set(*st.load_ext, ((cast(u64) ext) << 40) | (cast(u64) xl_ord(val) << 20) | cast(u64) xl_ord(mem), a);
+}
+// the dense row index of (ext, val, mem), or -1
+xl_load_ext_row :: inline (st: *X86_Lowering, ext: u32, val: u32, mem: u32) -> s64 {
+    e: s64 = -1;
+    if ext == ISD_EXTLOAD e = 0; else if ext == ISD_SEXTLOAD e = 1; else if ext == ISD_ZEXTLOAD e = 2;
+    vo := xl_ord(val); mo := xl_ord(mem);
+    if e < 0 || vo < 0 || mo < 0 return -1;
+    n := MVT_ALL.count;
+    return (e * n + vo) * n + mo;
+}
+xl_trunc_store_row :: inline (st: *X86_Lowering, val: u32, mem: u32) -> s64 {
+    vo := xl_ord(val); mo := xl_ord(mem);
+    if vo < 0 || mo < 0 return -1;
+    return cast(s64) vo * MVT_ALL.count + mo;
 }
 slea :: (st: *X86_Lowering, exts: [] u32, val: u32, mem: u32, a: u8) { for exts slea(st, it, val, mem, a); }
 slea :: (st: *X86_Lowering, exts: [] u32, val: u32, mems: [] u32, a: u8) { for e: exts for m: mems slea(st, e, val, m, a); }
 slea :: (st: *X86_Lowering, ext: u32, val: u32, mems: [] u32, a: u8) { for mems slea(st, ext, val, it, a); }
 stsa :: (st: *X86_Lowering, val: u32, mem: u32, a: u8) {
+    i := xl_trunc_store_row(st, val, mem);
+    if i >= 0 { st.trunc_store_rows[i] = a; return; }
     table_set(*st.trunc_store, (cast(u64) xl_ord(val) << 20) | cast(u64) xl_ord(mem), a);
 }
 scca :: (st: *X86_Lowering, cc: u32, vt: u32, a: u8) { table_set(*st.cond_code, ((cast(u64) cc) << 32) | cast(u64) xl_ord(vt), a); }
@@ -305,10 +329,14 @@ is_op_expand_or_libcall :: (st: *X86_Lowering, isd: u32, vt: u32) -> bool {
     return a == LA_EXPAND || a == LA_LIBCALL;
 }
 xl_load_ext_action :: (st: *X86_Lowering, ext: u32, val: u32, mem: u32) -> u8 {
+    i := xl_load_ext_row(st, ext, val, mem);
+    if i >= 0 return st.load_ext_rows[i];
     found, a := table_find(*st.load_ext, ((cast(u64) ext) << 40) | (cast(u64) xl_ord(val) << 20) | cast(u64) xl_ord(mem));
     return ifx found then a else LA_LEGAL;
 }
 xl_trunc_store_action :: (st: *X86_Lowering, val: u32, mem: u32) -> u8 {
+    i := xl_trunc_store_row(st, val, mem);
+    if i >= 0 return st.trunc_store_rows[i];
     found, a := table_find(*st.trunc_store, (cast(u64) xl_ord(val) << 20) | cast(u64) xl_ord(mem));
     return ifx found then a else LA_LEGAL;
 }
@@ -569,7 +597,12 @@ x86_lowering_init :: (st: *X86_Lowering) {
     st.transform_to = NewArray(N, u32);
     st.num_registers = NewArray(N, u32);
     st.register_type = NewArray(N, u32);
+    st.load_ext_rows = NewArray(3 * N * N, u8);
+    st.trunc_store_rows = NewArray(N * N, u8);
     tlb_init_actions(st);
     x86_lowering_actions(st);
     xl_compute_register_properties(st);
+    // the MVT -> ordinal step of every type query, computed once (LLVM indexes its tables by MVT directly)
+    st.vt_ord = NewArray(LLVM_MVT_TO_TTI_MVT.count, s32);
+    for LLVM_MVT_TO_TTI_MVT st.vt_ord[it_index] = ifx it == 0 then -1 else xl_ord(it);
 }

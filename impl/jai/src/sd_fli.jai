@@ -268,10 +268,10 @@ fli_set :: (fli: *Sd_Fli, f: Value_Id, xl: *X86_Lowering) {
         // goes through a hidden sret pointer (sret demotion)
         ret_attrs := attr_list_ret(glob(f).attrs);
         outs: [..] Isd_Output_Arg; outs.allocator = temp;
-        dummy: Sel_Dag; dummy.xl = xl;
-        sd_get_return_info(*dummy, glob(f).cc, fn_ret_type(f), attr_set_has(ret_attrs, .SExt), attr_set_has(ret_attrs, .ZExt),
+        dummy := *fi_cc_dag; dummy.xl = xl;   // (only .xl is read; fi_x86.jai)
+        sd_get_return_info(dummy, glob(f).cc, fn_ret_type(f), attr_set_has(ret_attrs, .SExt), attr_set_has(ret_attrs, .ZExt),
                            attr_set_has(ret_attrs, .InReg), attr_set_has(ret_attrs, .NoExt), *outs);
-        fli.can_lower_return = xl_can_lower_return(*dummy, glob(f).cc, (ir.types[glob(f).value_type].flags & TYF_VARARG) != 0, outs);
+        fli.can_lower_return = xl_can_lower_return(dummy, glob(f).cc, (ir.types[glob(f).value_type].flags & TYF_VARARG) != 0, outs);
     }
     fli.fn = f;
     fli.xl = xl;

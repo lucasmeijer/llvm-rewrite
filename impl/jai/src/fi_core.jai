@@ -20,7 +20,10 @@ Fast_Isel :: struct {
     saved_insert_pt: Mi = MI_NONE;       // SavedInsertPt
     orig_num_phi_nodes_to_update: s64;   // FuncInfo.OrigNumPHINodesToUpdate
     reg_fixups: [..] struct { from: Mreg; to: Mreg; };   // FuncInfo.RegFixups (insertion order; last wins)
-    regs_with_fixups: Table(Mreg, bool); // FuncInfo.RegsWithFixups
+    // FuncInfo.RegFixups' DenseMap lookups and FuncInfo.RegsWithFixups, as dense rows by virtual register index
+    // (heap, freed by fi_free_fixups at the end of the function)
+    fixup_pos: [..] u32;                 // reg_fixups index + 1 of the fixup from this register (0 = none)
+    regs_with_fixups: [..] bool;         // FuncInfo.RegsWithFixups
     debug_loc: Md_Id = NONE;             // MIMD
 }
 
@@ -266,7 +269,7 @@ fi_flush_local_value_map :: (fi: *Fast_Isel) {
         while i != MI_NONE && i != fi.emit_start_pt {
             prev := mi(i).prev;
             def_reg := fi_find_local_reg_def(i);
-            if def_reg && !table_contains(*fi.regs_with_fixups, def_reg) {
+            if def_reg && !fi_reg_has_fixups(fi, def_reg) {
                 if !fi_is_reg_used_by_phi_nodes(fi, def_reg) && fi_use_nodbg_empty(def_reg) {
                     if fi.emit_start_pt == i fi.emit_start_pt = mi(i).prev;
                     mi_erase(i);
@@ -460,14 +463,50 @@ fi_update_value_map :: (fi: *Fast_Isel, i: Value_Id, reg: Mreg, num_regs: u32 = 
         // Arrange for uses of AssignedReg to be replaced by uses of Reg.
         for k: 0..num_regs - 1 {
             fi_set_reg_fixup(fi, slot.* + k, reg + k);
-            table_set(*fi.regs_with_fixups, reg + k, true);
+            fi_set_reg_has_fixups(fi, reg + k);
         }
         slot.* = reg;
     }
 }
 fi_set_reg_fixup :: (fi: *Fast_Isel, from: Mreg, to: Mreg) {
-    for *fi.reg_fixups if it.from == from { it.to = to; return; }
+    assert(mreg_is_virtual(from));
+    x := mreg_virt_index(from);
+    fi_fixup_rows_grow(fi, x);
+    p := fi.fixup_pos[x];
+    if p { fi.reg_fixups[p - 1].to = to; return; }
     array_add(*fi.reg_fixups, .{from, to});
+    fi.fixup_pos[x] = cast(u32) fi.reg_fixups.count;
+}
+// the register that from is to be replaced by (RegFixups.find), or 0
+fi_reg_fixup_of :: inline (fi: *Fast_Isel, from: Mreg) -> Mreg {
+    if !mreg_is_virtual(from) return 0;
+    x := mreg_virt_index(from);
+    if x >= fi.fixup_pos.count return 0;
+    p := fi.fixup_pos[x];
+    return ifx p then fi.reg_fixups[p - 1].to else 0;
+}
+fi_reg_has_fixups :: inline (fi: *Fast_Isel, r: Mreg) -> bool {
+    if !mreg_is_virtual(r) return false;
+    x := mreg_virt_index(r);
+    return x < fi.regs_with_fixups.count && fi.regs_with_fixups[x];
+}
+fi_set_reg_has_fixups :: (fi: *Fast_Isel, r: Mreg) {
+    assert(mreg_is_virtual(r));
+    x := mreg_virt_index(r);
+    fi_fixup_rows_grow(fi, x);
+    fi.regs_with_fixups[x] = true;
+}
+fi_fixup_rows_grow :: (fi: *Fast_Isel, x: u32) {
+    if x < fi.fixup_pos.count return;
+    old := fi.fixup_pos.count;
+    n := max(cast(s64) x + 1, old * 2, 256);
+    array_resize(*fi.fixup_pos, n, initialize = false);
+    array_resize(*fi.regs_with_fixups, n, initialize = false);
+    memset(fi.fixup_pos.data + old, 0, (n - old) * size_of(u32));
+    memset(fi.regs_with_fixups.data + old, 0, n - old);
+}
+fi_free_fixups :: (fi: *Fast_Isel) {
+    array_free(fi.fixup_pos); array_free(fi.regs_with_fixups); array_free(fi.reg_fixups);
 }
 
 // getRegForGEPIndex
@@ -1051,7 +1090,7 @@ fi_try_to_fold_load :: (fi: *Fast_Isel, li: Value_Id, fold_inst: Value_Id) -> bo
     if o == MI_NONE || mfn.operands[o].reg_next != MI_NONE return false;   // MRI.hasOneUse (any operand)
     if mfn.operands[o].flags & MO_DEF return false;
     // If the register has fixups, there may be additional uses through a different alias of the register.
-    if table_contains(*fi.regs_with_fixups, load_reg) return false;
+    if fi_reg_has_fixups(fi, load_reg) return false;
     user := mfn.operands[o].parent;
     // Set the insertion point properly. Folding the load can cause generation of other random instructions (like
     // sign extends) for addressing modes; make sure they get inserted in a logical place before the new

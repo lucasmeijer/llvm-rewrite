@@ -17,6 +17,9 @@ xl_fatal :: (msg: string) {
 
 xl_to_tti_mvt :: inline (vt: MVT) -> u32 { if mvt_is_extended(vt) return 0; return LLVM_MVT_TO_TTI_MVT[cast(s64) vt]; }
 
+// the ordinal of a simple MVT's TTI MVT (-1: none)
+xl_vt_ord :: inline (st: *X86_Lowering, vt: MVT) -> s32 { return st.vt_ord[cast(s64) vt]; }
+
 xl_tti_to_mvt_table: [..] MVT;
 xl_from_tti_mvt :: (m: u32) -> MVT {
     if xl_tti_to_mvt_table.count == 0 {
@@ -41,9 +44,13 @@ xl_operation_action :: (st: *X86_Lowering, op: u32, vt: MVT) -> u8 {
     if op >= XL_ISD_BUILTIN_OP_END return LA_CUSTOM;
     t := XL_ISD_TO_TTI[op];
     if t == 0xFFFF_FFFF return LA_LEGAL;
-    m := xl_to_tti_mvt(vt);
-    if m == 0 || xl_ord(m) < 0 return LA_LEGAL;
-    return xl_op_action(st, t, m);
+    o := xl_vt_ord(st, vt);
+    if o < 0 return LA_LEGAL;
+    // xl_op_action(st, t, m) with the ordinal known
+    if isd_is_target(t) return LA_CUSTOM;
+    m := LLVM_MVT_TO_TTI_MVT[cast(s64) vt];
+    if m == MVT_i2 || m == MVT_i4 return LA_EXPAND;
+    return st.op_actions[cast(s64) o * ISD_COUNT + t];
 }
 mvt_is_extended_or_invalid :: inline (vt: MVT) -> bool { return cast(s64) vt == 0 || mvt_is_extended(vt); }
 
@@ -122,9 +129,9 @@ xl_is_type_legal :: (st: *X86_Lowering, vt: MVT) -> bool {
 xl_type_action_mvt :: (st: *X86_Lowering, vt: MVT) -> s64 {
     // getTypeConversion for an extended integer: promote to the round type first (never a legal type here)
     if mvt_is_extended(vt) return TA_PROMOTE_INTEGER;
-    m := xl_to_tti_mvt(vt);
-    if m == 0 xl_fatal(tprint("unsupported: type action for MVT %", cast(s64) vt));
-    return st.type_action[xl_ord(m)];
+    o := xl_vt_ord(st, vt);
+    if o < 0 xl_fatal(tprint("unsupported: type action for MVT %", cast(s64) vt));
+    return st.type_action[o];
 }
 xl_type_to_transform_to_mvt :: (st: *X86_Lowering, vt: MVT) -> MVT {
     if mvt_is_extended(vt) {
@@ -135,17 +142,17 @@ xl_type_to_transform_to_mvt :: (st: *X86_Lowering, vt: MVT) -> MVT {
         if xl_type_action_mvt(st, nvt) == TA_PROMOTE_INTEGER return xl_type_to_transform_to_mvt(st, nvt);
         return nvt;
     }
-    m := xl_to_tti_mvt(vt);
-    if m == 0 xl_fatal(tprint("unsupported: type transform for MVT %", cast(s64) vt));
-    return xl_from_tti_mvt(st.transform_to[xl_ord(m)]);
+    o := xl_vt_ord(st, vt);
+    if o < 0 xl_fatal(tprint("unsupported: type transform for MVT %", cast(s64) vt));
+    return xl_from_tti_mvt(st.transform_to[o]);
 }
 // getRegisterType(MVT) / getNumRegisters(MVT)
 xl_register_type :: (st: *X86_Lowering, vt: MVT) -> MVT {
     // getRegisterType(Context, EVT) for an extended integer: the register type of what it transforms to
     if mvt_is_extended(vt) return xl_register_type(st, xl_type_to_transform_to_mvt(st, vt));
-    m := xl_to_tti_mvt(vt);
-    if m == 0 xl_fatal(tprint("unsupported: register type for MVT %", cast(s64) vt));
-    return xl_from_tti_mvt(st.register_type[xl_ord(m)]);
+    o := xl_vt_ord(st, vt);
+    if o < 0 xl_fatal(tprint("unsupported: register type for MVT %", cast(s64) vt));
+    return xl_from_tti_mvt(st.register_type[o]);
 }
 xl_num_registers :: (st: *X86_Lowering, vt: MVT) -> u32 {
     if mvt_is_extended(vt) {
@@ -153,7 +160,7 @@ xl_num_registers :: (st: *X86_Lowering, vt: MVT) -> u32 {
         rbits := mvt_size_in_bits(xl_register_type(st, vt));
         return (mvt_size_in_bits(vt) + rbits - 1) / rbits;
     }
-    m := xl_to_tti_mvt(vt);
-    if m == 0 xl_fatal(tprint("unsupported: register count for MVT %", cast(s64) vt));
-    return st.num_registers[xl_ord(m)];
+    o := xl_vt_ord(st, vt);
+    if o < 0 xl_fatal(tprint("unsupported: register count for MVT %", cast(s64) vt));
+    return st.num_registers[o];
 }

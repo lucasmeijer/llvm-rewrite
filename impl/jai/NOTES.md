@@ -5046,3 +5046,23 @@ Not ported / next steps:
 - lua -O2: isel (SelectAllBasicBlocks) went from 2.31G to about 1.70G instructions; LLVM's is 1.47G. Unpublished
   next steps (in wip/jai_speed_sdag): a pruning-set flag in the combiner, size-once sd_users/isel_users, inline
   NodeStack restore, a 2-VT-list cache, cached OS flags in X86_Lowering.
+
+### jai_isel (swarm 2, 2026-12-23: SelectionDAG, isel, FastISel, RegAllocFast)
+- Where lua stands against LLVM (callgrind, before this batch): -O2 total 4.61G vs LLVM 4.89G, SelectAllBasicBlocks
+  1.587G vs 1.447G (combine 382M vs 503M, schedule ~= LLVM; select 328M vs ~250M, of it MorphNodeTo 57M vs 41M and
+  SelectCodeCommon self 123M vs 107M; type legalization 131M vs 98M; DAG building 258M vs 230M; emit 134M vs 115M,
+  most of the emit gap is mi_add_operand / mbb_insert in mi_core). -O0 (FastISel) total 1.02G vs 1.66G;
+  SelectAllBasicBlocks 325M vs 274M (call lowering 54M vs 41M), RegAllocFast 163M vs 137M (ra_init_reserved alone was
+  8.5M of it: jai_machine caches it now). The rest is spread thin: no single item above ~10M.
+- Type queries: X86_Lowering.vt_ord maps an MVT straight to its ordinal (the getTypeAction/getOperationAction
+  tables are by ordinal); it was LLVM_MVT_TO_TTI_MVT then a hashed ordinal cache per query (300k queries on lua).
+- sd_reset's member loop is generated at compile time from Sel_Dag's members (#insert #run): a reflection walk over
+  ~60 members per block was 1800 instructions per reset. Members listed in SD_RESET_KEEP survive; resizable arrays
+  are emptied, everything else gets its default.
+- Jai passes struct arguments by reference. `f(arr[i].v)` where `f` grows `arr` reads freed memory
+  (SelectCodeCommon's CheckComplexPat passed `recorded[rec_no].v` to x86_isel_check_complex_pattern, which
+  array_resizes `recorded`: a garbage node index, crash only when the array moved). Copy the element first.
+- Type legalizer: a value stored in the promoted/expanded/widened/scalarized maps can be CSE-merged into an equal
+  node and deleted by a later ReplaceAllUsesWith (AddModifiedNodeToCSEMaps). LLVM's NoteDeletion records
+  ReplacedValues and the lookups RemapValue; xl_tl_remap does the same from dag.deleted_log. Without it the DAG
+  got a use of a deleted node and AssignTopologicalOrder reported a "cycle" (v8i1 splat mask of a v8i32 vselect).

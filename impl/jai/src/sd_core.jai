@@ -82,6 +82,9 @@ Sd_Use :: struct {
 }
 
 Sel_Dag :: struct {
+    // MorphNodeTo's DeadNodeSet / DeadNodes (kept across calls so their memory is reused)
+    morph_dead_candidates: [..] u32;
+    morph_dead: [..] u32;
     // nodes (SoA)
     n_opc:   [..] u32;
     n_vts:   [..] u32;        // SDVTList id
@@ -242,34 +245,37 @@ sd_is_mem_opcode :: (opc: u32) -> bool {
 // contents are overwritten with 0xA5 first, so a stale use of a previous block's DAG shows up.
 sd_reset :: (dag: *Sel_Dag) {
     if ptemp_poison < 0 ptemp_poison = ifx tp_c_getenv("JAI_TEMP_POISON") then 1 else 0;
-    old := dag.*;
-    dag.* = .{};
+    // Every member not in SD_RESET_KEEP: a resizable array is emptied (its memory kept), anything else gets its
+    // default value. The code is generated at compile time from Sel_Dag's members (no per-reset reflection).
+    #insert #run sd_reset_code();
+    // the CSE map: a new generation empties it without touching its slots
+    dag.cse_gen += 1;
+    if dag.cse_gen == 0 { memset(dag.cse_slots.data, 0, dag.cse_slots.count * size_of(Sd_Cse_Slot)); dag.cse_gen = 1; }
+    dag.ckey.w.count = 0;
+    sd_table_clear(*dag.symbol_map);
+    arena_reset_keep(*dag.strings);
+}
+// kept by sd_reset: the interned VT lists (a list's id only has to be stable inside one DAG), the CSE slots, the
+// key builders and arenas, the target
+SD_RESET_KEEP :: string.["vt_pool", "vtl_start", "vtl_count", "vt1_ids", "vtl_map", "vt2_cache", "vtl_strings", "node_cap",
+                         "cse_slots", "cse_gen", "ckey", "symbol_map", "key", "strings", "xl", "mf"];
+sd_reset_default: Sel_Dag;   // (never written: the default member values)
+sd_reset_code :: () -> string {
+    sb: String_Builder;
     ti := type_info(Sel_Dag);
     for m: ti.members {
-        if m.type.type != .ARRAY || (cast(*Type_Info_Array) m.type).array_type != .RESIZABLE continue;
-        src := cast(*Resizable_Array) ((cast(*u8) *old) + m.offset_in_bytes);
-        dst := cast(*Resizable_Array) ((cast(*u8) dag) + m.offset_in_bytes);
-        // the interned VT lists are kept: a list's id only has to be stable inside one DAG
-        if m.name == "vt_pool" || m.name == "vtl_start" || m.name == "vtl_count" || m.name == "vt1_ids" { dst.* = src.*; continue; }
-        if ptemp_poison > 0 && src.data memset(src.data, 0xA5, src.count * (cast(*Type_Info_Array) m.type).element_type.runtime_size);
-        dst.* = src.*;
-        dst.count = 0;
+        if m.flags & .CONSTANT continue;
+        keep := false;
+        for SD_RESET_KEEP if it == m.name keep = true;
+        if keep continue;
+        if m.type.type == .ARRAY && (cast(*Type_Info_Array) m.type).array_type == .RESIZABLE {
+            print_to_builder(*sb, "if ptemp_poison > 0 && dag.%1.data memset(dag.%1.data, 0xA5, dag.%1.count * size_of(type_of(dag.%1.data.*)));\n", m.name);
+            print_to_builder(*sb, "dag.%1.count = 0;\n", m.name);
+        } else {
+            print_to_builder(*sb, "dag.%1 = sd_reset_default.%1;\n", m.name);
+        }
     }
-    dag.node_cap = old.node_cap;
-    dag.vtl_map = old.vtl_map;
-    dag.vt2_cache = old.vt2_cache;
-    dag.vtl_strings = old.vtl_strings;
-    // the CSE map: a new generation empties it without touching its slots
-    dag.cse_slots = old.cse_slots;
-    dag.cse_gen = old.cse_gen + 1;
-    if dag.cse_gen == 0 { memset(dag.cse_slots.data, 0, dag.cse_slots.count * size_of(Sd_Cse_Slot)); dag.cse_gen = 1; }
-    dag.ckey = old.ckey; dag.ckey.w.count = 0;
-    dag.symbol_map = old.symbol_map; sd_table_clear(*dag.symbol_map);
-    dag.key = old.key;
-    dag.strings = old.strings;
-    arena_reset_keep(*dag.strings);
-    dag.xl = old.xl;
-    dag.mf = old.mf;
+    return builder_to_string(*sb);
 }
 
 // empties a table, keeping its memory unless it is much bigger than what was in it (clearing costs its capacity)
@@ -1604,21 +1610,23 @@ sd_morph_node_to :: (dag: *Sel_Dag, n: u32, opc: u32, vts: u32, ops: [] SDValue)
     dag.n_aux[n] = 0; dag.n_aux2[n] = 0; dag.n_sub[n] = 0; dag.n_mem_vt[n] = .INVALID_SIMPLE_VALUE_TYPE; dag.n_mmo[n] = NONE; dag.n_nmmo[n] = 0;
     // Clear the operands list, updating used nodes to remove this from their use list. Keep track of any operands
     // that become dead as a result.
-    dead_candidates: [..] u32; dead_candidates.allocator = temp;
+    dead_candidates := *dag.morph_dead_candidates;
+    dead_candidates.count = 0;
     for i: 0..cast(s64) dag.n_nops[n] - 1 {
         u := dag.n_ops[n] + cast(u32) i;
         used := dag.uses[u].node;
         sd_use_set(dag, u, SD_NULL);
-        if used != SD_NULL_NODE && sd_use_empty(dag, used) array_add(*dead_candidates, used);
+        if used != SD_NULL_NODE && sd_use_empty(dag, used) array_add(dead_candidates, used);
     }
     dag.n_ops[n] = sd_alloc_uses(dag, n, ops);
     dag.n_nops[n] = cast(u32) ops.count;
     if do_cse sd_cse_insert(dag, n, *dag.ckey);   // (dag.ckey still holds the key built above)
     // Delete any nodes that are still dead after adding the uses for the new operands.
     if dead_candidates.count {
-        dead: [..] u32; dead.allocator = temp;
-        for dead_candidates if sd_use_empty(dag, it) array_add(*dead, it);
-        sd_remove_dead_nodes_list(dag, *dead);
+        dead := *dag.morph_dead;
+        dead.count = 0;
+        for dead_candidates.* if sd_use_empty(dag, it) array_add(dead, it);
+        sd_remove_dead_nodes_list(dag, dead);
     }
     return n;
 }

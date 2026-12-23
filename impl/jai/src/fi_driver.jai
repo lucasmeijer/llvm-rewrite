@@ -166,9 +166,9 @@ fi_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx) {
         to := fx.to;
         // If To is also scheduled to be replaced, find what its ultimate replacement is.
         while true {
-            found := false;
-            for fi.reg_fixups if it.from == to { to = it.to; found = true; break; }
-            if !found break;
+            t := fi_reg_fixup_of(*fi, to);
+            if !t break;
+            to = t;
         }
         // Make sure the new register has a sufficiently constrained register class.
         if mreg_is_virtual(from) && mreg_is_virtual(to) isel_constrain_reg_class(to, mri_reg_class(from), 0);
@@ -177,6 +177,7 @@ fi_select_all_basic_blocks :: (f: Value_Id, ctx: *X86_Pattern_Pred_Ctx) {
         if !mri_use_empty(to) fi_clear_kill_flags(from);
         mri_replace_reg_with(from, to);
     }
+    fi_free_fixups(*fi);
     isel_function_end();
 }
 
