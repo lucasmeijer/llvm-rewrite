@@ -120,6 +120,7 @@ fn main() {
     cl_ci_fixed_splat = flag_bool("use-constant-int-for-fixed-length-splat", false);
     cl_ci_scalable_splat = flag_bool("use-constant-int-for-scalable-splat", false);
     init_ir();
+    parse_no_upgrade_debug_info = flag_bool("disable-upgrade-debug-info", false);
     parse_module(input);
     // optdriver.cpp: -strip-debug runs StripDebugInfo right after parsing
     if flag_bool("strip-debug", false) { strip_debug_info(); }

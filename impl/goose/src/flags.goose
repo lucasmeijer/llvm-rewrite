@@ -173,6 +173,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "loop-predication-latch-probability-scale", "loop-predication-predicate-widenable-branches-to-deopt",
     "loop-predication-insert-assumes-of-predicated-guards-conditions",
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path",        // forceattrs (lto_passes.goose)
+    "disable-upgrade-debug-info",                                              // opt: parse with an index
     "mergefunc-use-aliases", "mergefunc-preserve-debug-info", "mergefunc-verify",  // mergefunc
     "likely-branch-weight", "unlikely-branch-weight",                      // lower-expect
     "spec-exec-max-speculation-cost", "spec-exec-max-not-hoisted", "spec-exec-only-if-divergent-target",

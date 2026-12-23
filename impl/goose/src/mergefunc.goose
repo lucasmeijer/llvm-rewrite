@@ -33,6 +33,8 @@ import ipo_globals;
 import ipo_args;
 import psi;
 import inline_function;
+import instident;
+import constfold;
 
 // ---------------------------------------------------------------------------------------------
 // xxh3_64bits (scalar path) and stable_hash_combine
@@ -348,8 +350,8 @@ fn fc_attrs(l: i32, r: i32) -> i64 {
                 if ta != tb { return fc_num(ta as i64, tb as i64); }
                 continue;
             }
-            // range / constant range list attributes compare their ranges: equal ranges are the same attribute
-            return 1;
+            // range / constant range list attributes compare their ranges (their payloads are not uniqued)
+            if !ii_attr_same(a, b) { return 1; }
         }
         if j < n1 { return 1; }
         if j < n2 { return -1; }
@@ -551,13 +553,12 @@ fn fc_elem_bits(t: i32) -> i64 {
     if ty_kind(t) == TK_PTR { return dl_ptr(types[t].n as i64).bits; }
     return ty_prim_bits_mf(t);
 }
-// GEPOperator::getInRange of two constant GEPs (cst.inr: index into `words` of the range, lo/hi pairs)
+// GEPOperator::getInRange of two constant GEPs (cst.inr: index of the (lo, hi) pair in gep_inranges)
 fn fc_same_inrange(l: i32, r: i32) -> bool {
     let a = csts[vals[l].sub].inr;
     let b = csts[vals[r].sub].inr;
     if a == b { return true; }
-    for k in 4 { if words[a + k] != words[b + k] { return false; } }
-    return true;
+    return gep_inranges[2 * a] == gep_inranges[2 * b] && gep_inranges[2 * a + 1] == gep_inranges[2 * b + 1];
 }
 
 // cmpInlineAsm
@@ -627,7 +628,7 @@ fn fc_geps(l: i32, r: i32) -> i64 {
     return 0;
 }
 
-fn fc_tail_kind(i: i32) -> u8 { insts[inst_of(i)].bits & (4 | 8 | 16) }
+fn fc_tail_kind(i: i32) -> u8 { insts[inst_of(i)].pred }   // CallInst tail kind: 1 tail, 2 musttail, 3 notail
 
 // cmpOperations
 fn fc_operations(l: i32, r: i32, need_ops: bool&) -> i64 {
@@ -984,6 +985,7 @@ fn mf_write_thunk(f: i32, g: i32) {
     globs[glob_of(ng)].comdat = globs[gg].comdat;
     let bb = new_block(-1);
     func_append_block(ng, bb);
+    globs[glob_of(ng)].is_decl = 0;
     let ffty = func_type(f);
     var argv: i32[>..<] = [];
     for k in func_nargs(ng) { argv.push(mf_aggregate_cast(bb, func_arg(ng, k), ty_fn_param(ffty, k))); }
@@ -994,7 +996,7 @@ fn mf_write_thunk(f: i32, g: i32) {
     insts[cx].ty2 = ffty;
     // CallingConv::SwiftTail = 16
     let swift_tail = globs[glob_of(f)].cc == 16 && globs[gg].cc == 16;
-    insts[cx].bits = if swift_tail { 8 } else { 4 };
+    insts[cx].pred = if swift_tail { 2 } else { 1 };   // TCK_MustTail / TCK_Tail
     insts[cx].cc = globs[glob_of(f)].cc;
     insts[cx].attrs = globs[glob_of(f)].attrs;
     mf_append(bb, ci);
