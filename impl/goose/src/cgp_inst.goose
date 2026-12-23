@@ -488,7 +488,9 @@ fn cgp_fold_fcmp_to_fp_class_test(cmp: i32) -> bool {
     // IRBuilder::createIsFPClass(ClassVal, ClassTest)
     irb_set_prefix("");
     irb_set_before(cmp);
-    let c = irb_intrinsic_call(IID_is_fpclass as i64, [vals[cv].ty as i32], [cv, c_int(T_I32, test as i64)], []);
+    let tc = c_int(T_I32, test as i64);
+    let cty = vals[cv].ty as i32;
+    let c = irb_intrinsic_call(IID_is_fpclass as i64, [cty], [cv, tc], []);
     rauw(cmp, c);
     cu_recursively_delete_dead(cmp);
     return true;

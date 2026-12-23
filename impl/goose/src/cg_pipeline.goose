@@ -27,6 +27,7 @@ import cg_preisel;
 import cg_simple;
 import consthoist;
 import pilc;
+import scalarize_masked;
 import expand_reductions;
 import cgp;
 import cgp_tl;
@@ -243,7 +244,7 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions
     if p == CG_PARTIALLY_INLINE_LIBCALLS { if cg_skip_function(fv) { return PA_ALL; } return pilc_run(fv); }
     if p == CG_POST_INLINE_EE { cg_check_post_inline_ee(fv); return PA_ALL; }
-    if p == CG_SCALARIZE_MASKED { cg_check_scalarize_masked(fv); return PA_ALL; }
+    if p == CG_SCALARIZE_MASKED { return scalarize_masked_run(fv); }
     if p == CG_EXPAND_REDUCTIONS { return expand_reductions_run(fv); }
     if p == CG_INTERLEAVED_ACCESS { if !cg_skip_function(fv) { cg_np("interleaved-access"); } return PA_ALL; }
     if p == CG_X86_PARTIAL_REDUCTION { if !cg_skip_function(fv) { cg_np("x86-partial-reduction"); } return PA_ALL; }
