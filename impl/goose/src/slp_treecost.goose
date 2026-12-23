@@ -642,9 +642,75 @@ fn slp_calculate_tree_cost_and_trim(vvals: const i32[:], rdx_root: i32) -> i64 {
         wl_pop(tk);
     }
     if !changed { return st_cost[0]; }
+    // GatheredLoadsToDelete: delete the whole gathered-loads subtree when all its loads are trimmed; keep a
+    // partially vectorized node if its extracts are cheaper than the gathers
+    var gl_delete: i32[>..<] = [];
+    var loads_extracts: i64 = 0;
     for t in gl_nodes {
         if slp_is_deleted_node(t) || slp_is_transformed_to_gather(t) { continue; }
-        slp_fail("calculateTreeCostAndTrimNonProfitable: trimming gathered-loads nodes");
+        gl_delete.push(t);
+        let vf = te_vector_factor(t);
+        var dem: bool[>..<] = [];
+        for k in vf { dem.push(false); }
+        var any = false;
+        var pv_bve: i32[>..<] = [];   // ValuesToInsert as (entry, value) pairs
+        var pv_v: i32[>..<] = [];
+        for v in te_scalars(t) {
+            let pos = te_find_lane(t, v);
+            var c = slp_lk_head(SH_V2G, v as i64);
+            while c >= 0 {
+                let bve = slp_lk[c].x;
+                c = slp_lk[c].next;
+                if slp_is_deleted_node(bve) { continue; }
+                dem[pos] = true;
+                any = true;
+                pv_bve.push(bve);
+                pv_v.push(v);
+            }
+        }
+        if any {
+            var sty: i32 = vals[te_scalar(t, 0)].ty;
+            if slp_te[t].mbw > 0 { sty = ty_int(slp_te[t].mbw as i64); }
+            let vecty = slp_widened_type(sty, vf);
+            let ext = slp_scalarization_overhead(sty, vecty, dem, false, true, true);
+            var bvc: i64 = 0;
+            var done_bve: i32[>..<] = [];
+            for j in pv_bve.len {
+                let bve = pv_bve[j];
+                if slp_contains(done_bve, bve) { continue; }
+                done_bve.push(bve);
+                let bvf = te_vector_factor(bve);
+                var bdem: bool[>..<] = [];
+                var bvals: i32[>..<] = [];
+                for k in bvf { bdem.push(false); bvals.push(c_poison(sty)); }
+                for j2 in pv_bve.len {
+                    if pv_bve[j2] != bve { continue; }
+                    let pos = te_find_lane(bve, pv_v[j2]);
+                    bvals[pos] = pv_v[j2];
+                    bdem[pos] = true;
+                }
+                var all = true;
+                for x in bdem { if !x { all = false; break; } }
+                bvc = tc_add(bvc, slp_scalarization_overhead_vl(sty, slp_widened_type(sty, bvf), bdem, true, false, all, bvals));
+            }
+            if ext < bvc {
+                loads_extracts = tc_add(loads_extracts, ext);
+                gl_delete.pop();
+                continue;
+            }
+            loads_extracts = tc_add(loads_extracts, bvc);
+        }
+        slp_nodes_cost[t as i64] = SLP_NC_NONE;
+    }
+    // Deleted all subtrees rooted at gathered loads nodes.
+    for t0 in slp_te.len {
+        let t = t0 as i32;
+        if slp_te[t].ui_te >= 0 && slp_contains(gl_delete, slp_te[t].ui_te) {
+            sh_add(SH_DELNODES, t as i64, 0);
+            slp_nodes_cost[t0] = SLP_NC_NONE;
+            gl_delete.push(t);
+        }
+        if slp_contains(gl_delete, t) { sh_add(SH_DELNODES, t as i64, 0); }
     }
     for t0 in slp_te.len {
         let t = t0 as i32;
@@ -671,7 +737,7 @@ fn slp_calculate_tree_cost_and_trim(vvals: const i32[:], rdx_root: i32) -> i64 {
             errs("SLP: Current total cost = "); slp_errs_cost(ncost); errs("\n"); slp_dbg_flush();
         }
     }
-    if ncost > cost || (!prefer_trimmed && ncost == cost) {
+    if tc_add(ncost, loads_extracts) > cost || (!prefer_trimmed && tc_add(ncost, loads_extracts) == cost) {
         sh_clear(SH_DELNODES);
         sh_clear(SH_T2G);
         ncost = cost;

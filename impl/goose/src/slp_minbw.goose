@@ -63,12 +63,7 @@ fn mb_masked_zero_from(v: i32, obw: i64, lo: i64) -> bool {
 // the number of significant demanded bits: Mask.getBitWidth() - Mask.countl_zero()
 fn mb_demanded_width(i: i32) -> i64 {
     let w = ty_bits(ty_scalar(vals[i].ty));
-    if w > 64 { slp_fail("DemandedBits of a value wider than 64 bits"); }
-    let m = db_demanded_bits(i);
-    var b = w - 1;
-    var lz: i64 = 0;
-    while b >= 0 && ((m >> (b as u64)) & 1) == 0 { lz++; b--; }
-    return w - lz;
+    return w - ap_countl_zero(db_demanded_bits_ap(i));
 }
 fn mb_known_bits_max_ult(v: i32, bw: i64) -> bool {
     let k = mb_kb(v);

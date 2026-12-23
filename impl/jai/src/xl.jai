@@ -22,12 +22,6 @@
 #load "xl_combine.jai";
 #load "xl_combine_div.jai";
 #load "xl_combine_store.jai";
-#load "xl_shuffle_combine.jai";
-#load "xl_demanded_elts.jai";
-#load "xl_demanded_bits.jai";
-#load "xl_visit_shifts.jai";
-#load "xl_visit_select.jai";
-#load "xl_demanded_multi.jai";
 #load "xl_combine_x86.jai";
 #load "xl_check_dag.jai";
 

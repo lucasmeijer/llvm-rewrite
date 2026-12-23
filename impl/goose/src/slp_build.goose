@@ -1652,12 +1652,7 @@ recursive fn slp_build_tree_rec(vat0: i32, vn0: i64, depth: i64, ui_te: i32, ui_
         } else if o == OP_SITOFP || o == OP_UITOFP {
             var nsb = slp_num_sign_bits(op(vl0, 0));
             if is_inst(op(vl0, 0)) {
-                let w = ty_bits(ty_scalar(vals[op(vl0, 0)].ty));
-                if w > 64 { slp_fail("DemandedBits of a value wider than 64 bits"); }
-                let m = db_demanded_bits(op(vl0, 0));
-                var lz: i64 = 0;
-                var b = w - 1;
-                while b >= 0 && ((m >> (b as u64)) & 1) == 0 { lz++; b--; }
+                let lz = ap_countl_zero(db_demanded_bits_ap(op(vl0, 0)));
                 if lz > nsb { nsb = lz; }
             }
             if nsb * 2 >= slp_dl_bits(vals[op(vl0, 0)].ty) { slp_extra_bw_insert(slp_operand_entry(te, 0)); }

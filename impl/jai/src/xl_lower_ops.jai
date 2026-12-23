@@ -44,7 +44,6 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.CTTZ;           return xl_lower_cttz(dag, st, op);
         case ISD.ABS;            return xl_lower_abs(dag, st, op);
         case ISD.CTPOP;          return xl_lower_ctpop(dag, st, op);
-        case ISD.PARITY;         return xl_lower_parity(dag, st, op);   // (xl_demanded_bits.jai)
         case ISD.FSHL; #through;
         case ISD.FSHR;           return xl_lower_funnel_shift(dag, st, op);
         case ISD.SSUBSAT;        return xl_lower_ssubsat(dag, st, op);

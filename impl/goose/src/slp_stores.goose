@@ -654,9 +654,12 @@ fn slp_try_vectorize_store_sequence(incoming: i32[>..<]&, allow_masked: bool) ->
         let n = vl.len;
         if slp_dbg_on { errs("SLP: Trying to vectorize starting at nodes ("); errs_int(n); errs(")\n"); slp_dbg_flush(); }
         if n > 1 && slp_vectorize_stores(vl, allow_masked) {
+            // VL.swap(Candidates): keep the previous candidates that were not deleted
             changed = true;
+            var old: i32[>..<] = [];
+            for v in cands { old.push(v); }
             cands.clear();
-            for v in vl { if !slp_is_deleted(v) { cands.push(v); } }
+            for v in old { if !slp_is_deleted(v) { cands.push(v); } }
         } else {
             let es = slp_vector_element_size(incoming[it]);
             let mn = if slp_max_vreg / es > 2 { slp_max_vreg / es } else { 2 };

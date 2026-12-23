@@ -402,10 +402,6 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             res = xl_get_promoted(tl, sd_op(dag, n, r));
         case ISD.FREEZE;
             res = sd_get_node(dag, ISD.FREEZE, nvt, xl_get_promoted(tl, sd_op(dag, n, 0)));
-        case ISD.SIGN_EXTEND_INREG;
-            // PromoteIntRes_SIGN_EXTEND_INREG (SimplifyDemandedBits forms it from sra (shl x, c), c)
-            p := xl_get_promoted(tl, sd_op(dag, n, 0));
-            res = sd_get_node(dag, ISD.SIGN_EXTEND_INREG, sd_vt(dag, p), p, sd_op(dag, n, 1));
         case ISD.FP_TO_SINT; #through;
         case ISD.FP_TO_UINT;
             // PromoteIntRes_FP_TO_XINT: FP_TO_SINT to the wider type (FP_TO_UINT -> FP_TO_SINT when legal) + assert

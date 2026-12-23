@@ -869,7 +869,5 @@ xl_visit_srl :: (c: *Xl_Combiner, n: u32) -> SDValue {
             }
         }
     }
-    // fold operands of srl based on knowledge that the low bits are not demanded. (xl_demanded_bits.jai)
-    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     return SD_NULL;
 }

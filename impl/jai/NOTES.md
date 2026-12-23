@@ -95,43 +95,6 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   `--rich`/`--kernels`, ~800 programs) through clang -O2 IR, both llc's, run and compare stdout; no mismatch (the
   only failures were existing "unsupported" errors).
 
-### Code quality, swarm 2 (jai_codegen, 2026-12-23)
-
-- **Measuring**: `/tmp`-style scripts: build both binaries from the test's IR, `valgrind --tool=callgrind
-  --dump-instr=yes`, join per-instruction counts with `objdump -d` and diff the hottest ~60 instructions of LLVM's
-  build against ours. Equal instruction counts mean the gap is scheduling, register allocation or alignment
-  (lpbench, heapsort, flops-3/-8 have equal counts). Runtime fuzz for llc changes: gen_c.py `--rich`/`--kernels`
-  and gen_vec.py through clang -O2 IR, both llc's, link, run, compare stdout; plus gen/fuzz_llc_vectors.py.
-- **Target shuffle combining** (xl_shuffle_combine.jai, from X86ISelLowering.cpp combineX86ShufflesRecursively /
-  combineX86ShuffleChain and their helpers; dispatched from xl_x86_perform_dag_combine for every target shuffle
-  opcode). SSE2/SSE3 128-bit only; with SSSE3+/AVX it returns at once (PSHUFB, PALIGNR, BLENDI, INSERTPS and the
-  SSE4.1 extension matches are not ported). It turns the `SHUFPD $0` splats of our lowering into UNPCKLPD and merges
-  shuffle chains: ffbench 1.458G -> 1.326G instructions (LLVM 1.326G), matmul_f64_4x4 and fourn now have llc's
-  shuffles. The file header lists the getFauxShuffleMask cases and DAG queries that are not ported or are
-  conservative (MaskedVectorIsZero, isGuaranteedNotToBeUndefOrPoison).
-- **SimplifyDemandedVectorElts** (xl_demanded_elts.jai: TargetLowering's generic cases, X86's target-node part with
-  the target-shuffle tail, DAGCombiner's wrapper and CommitTargetLoweringOpt as `Xl_Tlo` / xl_commit_tlo; called from
-  combineShuffle after the recursive combine and from a new visitEXTRACT_VECTOR_ELT that ports the visitor up to its
-  demanded-elements step). `extract_elt (shufpd $1 x), 0` becomes UNPCKHPD and its store MOVHPD (ffbench, n-body now
-  have llc's unpck/movhpd counts). The SimplifyDemandedBits / SimplifyMultipleUse* calls inside it are stubs
-  (xl_sdb_stub, xl_smudve_stub) until those are ported.
-- **SimplifyDemandedBits** (xl_demanded_bits.jai: TargetLowering::SimplifyDemandedBits with ShrinkDemandedConstant,
-  ShrinkDemandedOp, X86 targetShrinkDemandedConstant and the CMOV target case; scalars of at most 64 bits on the u64
-  `Sd_Known` of sd_known_bits.jai, vectors return no change) and **SimplifyMultipleUseDemandedBits /
-  ...VectorElts** (xl_demanded_multi.jai: scalars plus the structural vector cases). DAGCombiner calls it at LLVM's
-  positions in visitADD/MUL/UDIV/AND/XOR/SRL/TRUNCATE/SIGN_EXTEND_INREG and in new visitSHL (xl_visit_shifts.jai)
-  / visitOR / visitSRA (SimplifyDemandedBits step only). Side ports it needed: LowerPARITY (CTPOP with one demanded
-  bit becomes PARITY), PromoteIntRes_SIGN_EXTEND_INREG (sra (shl x, c), c on an illegal type: e2e
-  2003-05-21-BitfieldHandling at -O0 failed without it).
-- **visitXOR** (xl_combine.jai) now ports the scalar folds in LLVM's order (reassociation, disjoint OR, the `not`
-  folds, abs, rotl) and **visitSELECT** (xl_visit_select.jai: simplifySelect, foldBoolSelectToLogic with getFreeze
-  and a scalar isGuaranteedNotToBeUndefOrPoison, extractBooleanFlip, foldSelectOfConstants, the i1 sequence folds,
-  UADDO). jai_isel measured foldBoolSelectToLogic as the biggest -O0 DAG-fallback difference (lua).
-- **Not yet** (uint64_to_float's remaining gap): SimplifySetCC's shift hoisting (`(and (srl C, x), y) != 0`),
-  visitShiftByConstant, SimplifySelectCC, vector SimplifyDemandedBits.
-- **Pre-existing crash** (reported to jai_isel): x86_select_addr reads a garbage node index on some vector inputs
-  (fuzz_llc_vectors seeds 9/44, gen_c --kernels 24/48, gen_vec 12), on origin/main too.
-
 ## Compile time of llc (L5.compile-time; /root/jai_l5_compile, 2026-12-16)
 
 Tools: `llc -time-passes` (new: every machine pass by its `Mi_Pass` name, the IR passes as `cg:<PASS>`, the
