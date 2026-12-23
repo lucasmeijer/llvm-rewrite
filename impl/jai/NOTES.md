@@ -115,7 +115,20 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   demanded-elements step). `extract_elt (shufpd $1 x), 0` becomes UNPCKHPD and its store MOVHPD (ffbench, n-body now
   have llc's unpck/movhpd counts). The SimplifyDemandedBits / SimplifyMultipleUse* calls inside it are stubs
   (xl_sdb_stub, xl_smudve_stub) until those are ported.
-- **Not yet**: SimplifyDemandedBits (uint64_to_float: `xor $63` of BSR and 64-bit shift amounts).
+- **SimplifyDemandedBits** (xl_demanded_bits.jai: TargetLowering::SimplifyDemandedBits with ShrinkDemandedConstant,
+  ShrinkDemandedOp, X86 targetShrinkDemandedConstant and the CMOV target case; scalars of at most 64 bits on the u64
+  `Sd_Known` of sd_known_bits.jai, vectors return no change) and **SimplifyMultipleUseDemandedBits /
+  ...VectorElts** (xl_demanded_multi.jai: scalars plus the structural vector cases). DAGCombiner calls it at LLVM's
+  positions in visitADD/MUL/UDIV/AND/XOR/SRL/TRUNCATE/SIGN_EXTEND_INREG and in new visitSHL (xl_visit_shifts.jai)
+  / visitOR / visitSRA (SimplifyDemandedBits step only). Side ports it needed: LowerPARITY (CTPOP with one demanded
+  bit becomes PARITY), PromoteIntRes_SIGN_EXTEND_INREG (sra (shl x, c), c on an illegal type: e2e
+  2003-05-21-BitfieldHandling at -O0 failed without it).
+- **visitXOR** (xl_combine.jai) now ports the scalar folds in LLVM's order (reassociation, disjoint OR, the `not`
+  folds, abs, rotl) and **visitSELECT** (xl_visit_select.jai: simplifySelect, foldBoolSelectToLogic with getFreeze
+  and a scalar isGuaranteedNotToBeUndefOrPoison, extractBooleanFlip, foldSelectOfConstants, the i1 sequence folds,
+  UADDO). jai_isel measured foldBoolSelectToLogic as the biggest -O0 DAG-fallback difference (lua).
+- **Not yet** (uint64_to_float's remaining gap): SimplifySetCC's shift hoisting (`(and (srl C, x), y) != 0`),
+  visitShiftByConstant, SimplifySelectCC, vector SimplifyDemandedBits.
 - **Pre-existing crash** (reported to jai_isel): x86_select_addr reads a garbage node index on some vector inputs
   (fuzz_llc_vectors seeds 9/44, gen_c --kernels 24/48, gen_vec 12), on origin/main too.
 

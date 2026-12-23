@@ -290,6 +290,8 @@ xl_visit_add :: (c: *Xl_Combiner, n: u32) -> SDValue {
         ra := xl_reassociate_ops(c, ISD.ADD, n0, n1, dag.n_flags[n]);
         if !sd_is_null(ra) return ra;
     }
+    // (xl_demanded_bits.jai)
+    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     r := xl_visit_add_like_commutative(c, n0, n1, n);
     if !sd_is_null(r) return r;
     return xl_visit_add_like_commutative(c, n1, n0, n);
@@ -434,6 +436,36 @@ xl_visit_sub :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // fold (sub Sym+c1, Sym+c2) -> c1-c2
     if !c.legal_operations && sd_is_foldable_global_address(dag, n0) && o1 == ISD.GlobalAddress && dag.n_aux[n0.node] == dag.n_aux[n1.node]
         return sd_get_constant(dag, (dag.n_aux2[n0.node] - dag.n_aux2[n1.node]) & m, vt);
+    // sub X, (sextinreg Y i1) -> add X, (and Y 1)
+    if o1 == ISD.SIGN_EXTEND_INREG && cast(MVT) dag.n_aux[sd_op(dag, n1.node, 1).node] == .i1 {
+        zext := sd_get_node(dag, ISD.AND, vt, sd_op(dag, n1.node, 0), sd_get_constant(dag, 1, vt));
+        return sd_get_node(dag, ISD.ADD, vt, n0, zext);
+    }
+    // (the vscale and step_vector canonicalizations: no such nodes)
+    // Prefer an add for more folding potential: sub N0, (lshr N10, width-1) --> add N0, (ashr N10, width-1)
+    if !c.legal_operations && o1 == ISD.SRL && sd_value_has_one_use(dag, n1) {
+        sh := sd_op(dag, n1.node, 1);
+        if sd_vopc(dag, sh) == ISD.Constant && dag.n_aux[sh.node] == cast(u64) (bits - 1)
+            return sd_get_node(dag, ISD.ADD, vt, n0, sd_get_node(dag, ISD.SRA, vt, sd_op(dag, n1.node, 0), sh));
+    }
+    // N0 - (X << BW-1) --> N0 + (X << BW-1)
+    if o1 == ISD.SHL {
+        sh := sd_op(dag, n1.node, 1);
+        if sd_vopc(dag, sh) == ISD.Constant && dag.n_aux[sh.node] == cast(u64) (bits - 1) return sd_get_node(dag, ISD.ADD, vt, n1, n0);
+    }
+    // (the usubo_carry / uaddo_carry forms: not ported)
+    if sd_vopc(dag, n0) == ISD.Constant {
+        c0 := dag.n_aux[n0.node] & m;
+        // sub nuw C, x --> xor x, C when C is a mask (2^k - 1)
+        if (dag.n_flags[n] & SDF_NUW) && c0 != 0 && (c0 & (c0 + 1)) == 0 return sd_get_node(dag, ISD.XOR, vt, n1, n0);
+        // If there's no chance of borrowing from adjacent bits, then sub is xor: sub C0, X --> xor X, C0
+        if !sd_is_opaque(dag, n0.node) {
+            k := sd_compute_known_bits(dag, n1);
+            maybe_ones := ifx k.bits == 0 then m else ~k.zero & m;
+            if ((c0 - maybe_ones) & m) == (c0 ^ maybe_ones) return sd_get_node(dag, ISD.XOR, vt, n1, n0);
+        }
+    }
+    // (the ABDS/ABDU min/max folds: ABD is not legal for X86 scalars)
     return SD_NULL;
 }
 
@@ -594,6 +626,11 @@ xl_visit_sign_extend_inreg :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if xl_is_undef(dag, n0) return sd_get_constant(dag, 0, vt);
     // If the input is already sign extended, just drop the extension.
     if sd_compute_num_sign_bits(dag, n0) >= vt_bits - ext_bits + 1 return n0;
+    // fold (sext_in_reg x) -> (zext_in_reg x) if the sign bit is known zero.
+    if !mvt_is_vector(vt) && vt_bits <= 64 && sd_masked_value_is_zero(dag, n0, (cast(u64) 1) << (ext_bits - 1))
+        return sd_get_node(dag, ISD.AND, vt, n0, sd_get_constant(dag, kb_mask(ext_bits), vt));
+    // fold operands of sext_in_reg based on knowledge that the top bits are not demanded. (xl_demanded_bits.jai)
+    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     return SD_NULL;
 }
 

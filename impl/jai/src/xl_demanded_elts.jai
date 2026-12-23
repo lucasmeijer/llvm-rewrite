@@ -7,8 +7,9 @@
 // scalarizeExtractedBinOp).
 //
 // Not ported yet (each returns "no change", so the result is only less simplified than LLVM's):
-// - SimplifyDemandedBits / SimplifyMultipleUseDemandedBits / SimplifyMultipleUseDemandedVectorElts: the calls stay in
-//   place as xl_sdb_stub / xl_smudve_stub. Without them the BITCAST case also cannot learn known-zero sub-elements.
+// - SimplifyDemandedBits of vector values (xl_demanded_bits.jai handles scalars), SimplifyMultipleUseDemandedBits and
+//   SimplifyMultipleUseDemandedVectorElts: those calls stay in place as xl_sdb_stub / xl_smudve_stub. Without them the
+//   BITCAST case also cannot learn known-zero sub-elements.
 // - the ZERO_EXTEND_VECTOR_INREG (and x, c) mask fold (needs vector FoldConstantArithmetic).
 // - X86: VPMADDWD/VPMADDUBSW, PCLMULQDQ, PSADBW, KSHIFTL/R, VPSHA/VSHLV..., PACKSS/PACKUS, HADD/HSUB, VTRUNC*,
 //   BLENDI/BLENDV, VZEXT_LOAD, VBROADCAST, the variable-mask shuffles and the 256/512-bit narrowing (none is created
@@ -29,7 +30,7 @@ xl_tlo_combine_to :: (tlo: *Xl_Tlo, old: SDValue, new: SDValue) -> bool { tlo.ol
 // (TargetLowering::SimplifyDemandedBits: not ported yet)
 xl_sdb_stub :: (c: *Xl_Combiner, tlo: *Xl_Tlo, op: SDValue, demanded_bits_all: bool, demanded_elts: u64, depth: s64) -> bool { return false; }
 // (SimplifyMultipleUseDemandedVectorElts / SimplifyMultipleUseDemandedBits: not ported yet)
-xl_smudve_stub :: (c: *Xl_Combiner, op: SDValue, demanded_elts: u64, depth: s64) -> SDValue { return SD_NULL; }
+xl_smudve_stub :: (c: *Xl_Combiner, op: SDValue, demanded_elts: u64, depth: s64) -> SDValue { return xl_smudve(c, op, demanded_elts, depth); }   // (xl_demanded_multi.jai)
 
 xl_is_null_fp_constant :: (dag: *Sel_Dag, v: SDValue) -> bool {
     if sd_vopc(dag, v) != ISD.ConstantFP return false;
@@ -131,7 +132,13 @@ xl_sdve :: (c: *Xl_Combiner, tlo: *Xl_Tlo, op: SDValue, orig_demanded: u64, know
         nse := ifx mvt_is_vector(svt) then cast(s64) mvt_vector_num_elements(svt) else 0;
         if !mvt_is_vector(svt) {
             // (little endian) the demanded bits of the scalar source
-            if xl_sdb_stub(c, tlo, src, false, 1, depth + 1) return true;
+            sbits := xl_value_bits(dag, src);
+            if sbits <= 64 {
+                dsb: u64 = 0;
+                for i: 0..ne - 1 if demanded & xl_bit(i) dsb |= xl_db_mask(elt_bits) << cast(u64) (i * elt_bits);
+                ks: Sd_Known;
+                if xl_sdb(c, tlo, src, dsb, *ks, depth + 1) return true;
+            }
         } else if nse == ne {
             // Fast handling of 'identity' bitcasts.
             return xl_sdve(c, tlo, src, demanded, known_undef, known_zero, depth + 1);
