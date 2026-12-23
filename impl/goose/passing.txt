@@ -16085,6 +16085,7 @@ tests/imported/llvm/Transforms/LowerGuardIntrinsic/with-calling-conv.ll::opt
 tests/imported/llvm/Transforms/LowerGuardIntrinsic/with-calling-conv.ll::roundtrip
 tests/imported/llvm/Transforms/LowerIFunc/ifunc-alias.ll::roundtrip
 tests/imported/llvm/Transforms/LowerIFunc/ifunc-nonsense-resolvers.ll::roundtrip
+tests/imported/llvm/Transforms/LowerIFunc/ifunc-program-addrspace.ll::roundtrip
 tests/imported/llvm/Transforms/LowerIFunc/lower-ifunc.ll::roundtrip
 tests/imported/llvm/Transforms/LowerInvoke/2003-12-10-Crash.ll::roundtrip
 tests/imported/llvm/Transforms/LowerInvoke/lowerinvoke.ll::roundtrip
@@ -17246,6 +17247,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/min_max_loop.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/min_max_loop.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/minmax.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/minmax.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/openmp-opt-module.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/partialord-ule.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/partialord-ule.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/phi-protected-field-ptr.ll::roundtrip
@@ -20801,6 +20803,9 @@ tests/imported/llvm/Verifier/invalid-warn-stack-size.ll::error
 tests/imported/llvm/Verifier/invariant-load-metadata-invalid.ll::error
 tests/imported/llvm/Verifier/invariant.group.ll::error
 tests/imported/llvm/Verifier/invoke.ll::error
+tests/imported/llvm/Verifier/issue176674.ll::error
+tests/imported/llvm/Verifier/issue176674_1.ll::error
+tests/imported/llvm/Verifier/issue176674_2.ll::error
 tests/imported/llvm/Verifier/jumptable.ll::error
 tests/imported/llvm/Verifier/kcfi-operand-bundles.ll::error
 tests/imported/llvm/Verifier/llvm.compiler_used-invalid-type.ll::error
@@ -21186,6 +21191,7 @@ tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::roundtrip
 tests/pass/function-import/missing-summary-file.ll::error
 tests/pass/function-import/textual-summary-file.ll::roundtrip
 tests/pass/gc-lowering/gc-lowering.ll::roundtrip
+tests/pass/global-merge-func/blockaddress-addrspace.ll::roundtrip
 tests/pass/global-merge-func/cgdata-merge-crash.ll::roundtrip
 tests/pass/global-merge-func/cgdata-merge-gvar-nsconst.ll::roundtrip
 tests/pass/global-merge-func/cgdata-merge-gvar-objc.ll::roundtrip
