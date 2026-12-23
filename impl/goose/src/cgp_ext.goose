@@ -50,6 +50,9 @@ import cgp;
 import cgp_tl;
 import cgp_inst;
 import cgp_addr;
+import bpi;
+import clone_function;
+import value_mapper;
 
 fn cgp_tl_optimize_extend_or_truncate_conversion(i: i32) -> bool { false }
 fn cgp_val_to_sext_nonempty() -> bool { false }
@@ -64,20 +67,117 @@ fn cgp_optimize_mul_with_overflow(ci: i32, signed: bool) -> bool, i64 { return f
 // splitBranchCondition: TM->Options.EnableFastISel is false at -O1 and above
 fn cgp_split_branch_condition(fv: i32) -> bool { false }
 
-// SplitIndirectBrCriticalEdges(F, IgnoreBlocksWithoutPHI = true, BPI, BFI, DTU)
+// SplitIndirectBrCriticalEdges(F, IgnoreBlocksWithoutPHI = true, BPI, BFI, DTU) (BreakCriticalEdges.cpp, with
+// findIBRPredecessor): CodeGenPrepare's own BPI / BFI are updated (ShouldUpdateAnalysis)
 fn cgp_split_indirectbr_critical_edges(fv: i32) -> bool {
+    var targets: i32[>..<] = [];
     var b = func_first_block(fv);
     while b >= 0 {
         let t = block_terminator(b);
         if t >= 0 && iop(t) == OP_INDIRECTBR {
-            for k in term_nsucc(t) {
-                let s = term_succ(t, k);
-                if iop(block_first(s)) == OP_PHI && pred_count(s) > 1 { cgp_np("SplitIndirectBrCriticalEdges"); }
-            }
+            for k in term_nsucc(t) { let s = term_succ(t, k); if position(targets, s) < 0 { targets.push(s); } }
         }
         b = block_next(b);
     }
-    return false;
+    if targets.len == 0 { return false; }
+    var changed = false;
+    for target in targets {
+        if iop(block_first(target)) != OP_PHI { continue; }
+        // findIBRPredecessor(Target, OtherPreds)
+        var other: i32[>..<] = [];
+        var ibr: i32 = -1;
+        var bad = false;
+        each_pred(target) { pb =>
+            if !bad {
+                let o = iop(block_terminator(pb));
+                if o == OP_INDIRECTBR { if ibr >= 0 { bad = true; } else { ibr = pb; } }
+                else if o == OP_BR || o == OP_CONDBR || o == OP_SWITCH { other.push(pb); }
+                else { bad = true; }
+            }
+        };
+        if bad || ibr < 0 || other.len == 0 { continue; }
+        let fnp = first_non_phi(target);
+        if inst_is_eh_pad(fnp) { continue; }
+        if !bpi_valid(fv) { cgp_np("SplitIndirectBrCriticalEdges without a BranchProbabilityInfo"); }
+        var probs: u32[>..<] = [];
+        for k in term_nsucc(block_terminator(target)) { probs.push(bpi_edge_prob_idx(target, k)); }
+        bpi_erase_block(target);
+        // SplitBlock(Target, FirstNonPHIIt, DTU, nullptr, nullptr, ".split")
+        let body = split_block(target, fnp, ".split");
+        var ups: DTUpdate[>..<] = [];
+        ups.push(DTUpdate { kind: DT_INSERT, from: target, to: body });
+        var seen: i32[>..<] = [];
+        let bt = block_terminator(body);
+        for k in term_nsucc(bt) {
+            let sc = term_succ(bt, k);
+            if position(seen, sc) >= 0 { continue; }
+            seen.push(sc);
+            ups.push(DTUpdate { kind: DT_INSERT, from: body, to: sc });
+            ups.push(DTUpdate { kind: DT_DELETE, from: target, to: sc });
+        }
+        dtu_apply_updates(ups);
+        bpi_set_edge_probability(body, probs);
+        bfi_set_freq(body, bfi_freq(target));
+        if ibr == target { ibr = body; }
+        let vmark = vmm_mark();
+        let vm = vmm_new();
+        let direct = clone_basic_block(target, vm, ".clone", fv, false);
+        vmm_release(vmark);
+        var freq_direct: u64 = 0;
+        ups.clear();
+        seen.clear();
+        for pred in other {
+            let src = if pred != target { pred } else { body };
+            term_replace_uses_of_with(block_terminator(src), target, direct);
+            let add = bf_mul(bfi_freq(src), bpi_edge_prob_to(src, direct));
+            freq_direct = if freq_direct + add < freq_direct { 0xFFFFFFFFFFFFFFFF } else { freq_direct + add };
+            if position(seen, src) < 0 {
+                seen.push(src);
+                ups.push(DTUpdate { kind: DT_INSERT, from: src, to: direct });
+                ups.push(DTUpdate { kind: DT_DELETE, from: src, to: target });
+            }
+        }
+        bfi_set_freq(direct, freq_direct);
+        let ft = bfi_freq(target);
+        bfi_set_freq(target, if ft > freq_direct { ft - freq_direct } else { 0 });
+        ups.push(DTUpdate { kind: DT_INSERT, from: direct, to: body });
+        dtu_apply_updates(ups);
+        var ind = block_first(target);
+        var dir = block_first(direct);
+        let merge_at = sx_first_insertion_pt_cgp(body);
+        while ind >= 0 && iop(ind) == OP_PHI {
+            let dphi = dir;
+            let iphi = ind;
+            phi_remove_incoming_block(dphi, ibr, true);
+            dir = inst_next(dir);
+            ind = inst_next(ind);
+            let nind = new_inst(OP_PHI, vals[iphi].ty, 1);
+            vals[nind].nops = 0;
+            inst_insert_before(nind, iphi);
+            set_name(nind, "ind");
+            phi_add_incoming(nind, phi_value(iphi, phi_block_index(iphi, ibr)), ibr);
+            let idl = inst_get_md(iphi, 0);
+            if idl >= 0 { inst_set_md(nind, 0, idl); }
+            let mp = new_inst(OP_PHI, vals[iphi].ty, 2);
+            vals[mp].nops = 0;
+            if merge_at >= 0 { inst_insert_before(mp, merge_at); } else { block_append_inst(body, mp); }
+            set_name(mp, "merge");
+            phi_add_incoming(mp, nind, target);
+            phi_add_incoming(mp, dphi, direct);
+            // applyMergedLocation(DirPHI->getDebugLoc(), IndPHI->getDebugLoc())
+            if inst_get_md(dphi, 0) >= 0 || idl >= 0 { cgp_np("SplitIndirectBrCriticalEdges of phis with debug locations (getMergedLocation)"); }
+            rauw(iphi, mp);
+            inst_erase_from_parent(iphi);
+        }
+        changed = true;
+    }
+    return changed;
+}
+// BasicBlock::getFirstInsertionPt (an instruction; -1 = end())
+fn sx_first_insertion_pt_cgp(bb: i32) -> i32 {
+    var i = block_first(bb);
+    while i >= 0 && (iop(i) == OP_PHI || inst_is_eh_pad(i)) { i = inst_next(i); }
+    return i;
 }
 
 // tryUnmergingGEPsAcrossIndirectBr: only for a block ending in an indirectbr
