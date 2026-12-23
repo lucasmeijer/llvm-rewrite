@@ -136,7 +136,12 @@ fn slp_vector_spill_reload_cost(e: i32, sty: i32, vecty: i32, final_vecty: i32) 
     for k in rc_k.len {
         let avail = tv_number_of_registers(rc_k[k]);
         if avail == 0 || rc_n[k] <= avail { continue; }
-        slp_fail("getVectorSpillReloadCost with more registers than available (getRegisterClassSpillCost / ReloadCost)");
+        let spill_count = rc_n[k] - avail;
+        // getRegisterClassReloadCost / getRegisterClassSpillCost: TCC_Basic (neither X86 nor the base TTI override them)
+        var single: i64 = 1;
+        // no spill cost for the root entry of a reduction with a void scalar
+        if e > 0 || !slp_uil_on || vals[te_scalar(e, 0)].ty as i32 != T_VOID { single = single + 1; }
+        sr = tc_add(sr, single * spill_count);
     }
     return sr;
 }

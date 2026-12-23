@@ -401,10 +401,24 @@ fn lvp_make_mem_op_widening_decisions() {
         return true;
     }
     var rem: i32[>..<] = [];
-    // lowerMemoryIdioms
+    // lowerMemoryIdioms; FinalRedStoresBuilder inserts before the middle block's first non-phi
+    let mid = vp_middle_block();
+    let fin_pos = vp_first_non_phi(mid);
     for vpi in memops {
         let i = vp_underlying_instr(vpi);
-        if iop(i) == OP_STORE && lvl_is_invariant_address_of_reduction(op(i, 1)) { vp_unported("final invariant stores of reductions"); }
+        // replaceWithFinalIfReductionStore: only the final invariant store of the reduction gets a recipe
+        if iop(i) == OP_STORE && lvl_is_invariant_address_of_reduction(op(i, 1)) {
+            if lvl_is_invariant_store_of_reduction(i) {
+                var v = vp_op(vpi, 0);
+                let a = vp_op(vpi, 1);
+                // the exiting value of the reduction: the blend if tail folded (findUserOf<VPBlendRecipe>)
+                for j in vp_num_users(v) { let u = vp_user(v, j); if vpr[u].kind == VPR_BLEND { v = vp_val(u); break; } }
+                let nr = vp_new_replicate(i, [v, a], true, -1, vpr[vpi].f, vpi, vpr[vpi].dl);
+                vp_insert_recipe(nr, mid, fin_pos);
+            }
+            vp_erase_recipe(vpi);
+            continue;
+        }
         let scal = lvp_decide() { vf => vf == 1 };
         if !scal && flag_bool("enable-histogram-loop-vectorization", false) { vp_unported("histograms"); }
         rem.push(vpi);

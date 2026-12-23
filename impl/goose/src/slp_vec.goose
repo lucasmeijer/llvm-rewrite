@@ -1243,9 +1243,7 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         return vec;
     }
     let st = slp_te[e].state;
-    // slp_vt_split ports this, but 4 SLPVectorizer tests still differ with it (split-node-num-operands.ll,
-    // matched-nodes-updated.ll, ...): fail loudly until that is understood
-    if st == TE_SPLIT { sv_fail("vectorizeTree of split nodes (SplitVectorize)"); return slp_vt_split(e, sty); }
+    if st == TE_SPLIT { return slp_vt_split(e, sty); }
     if st != TE_VECTORIZE { sv_fail("vectorizeTree of strided / scatter / compress / expand nodes"); }
     if slp_te[e].cop != CO_NONE && !te_is_alt_shuffle(e) && slp_te[e].cop != CO_MINMAX && slp_te[e].cop != CO_FMULADD {
         sv_fail("vectorizeTree of the ReducedBitcast / ReducedCmpBitcast combined nodes");

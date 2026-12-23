@@ -1449,9 +1449,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   WeakTrackingVH handles, VectorizedVals, RequiredExtract, LocalExternallyUsedValues, getReductionCost, the
   emission: createOp, createSingleOp, both emitReduction, emitScaleForReusedOps, emitReusedOps, FinalGen /
   FixBoolLogicalOps) and tryToReduceOrdered; slp_vec.goose's slp_vectorize_tree_rdx is vectorizeTree(
-  ExternallyUsedValues, ReductionRoot, VectorValuesAndScales). SplitVectorize codegen is ported (slp_vt_split) but
-  still disabled (sv_fail): it was blamed for 4 diffs that turned out to be a tryToVectorizeSequence bug (after a
-  success LLVM keeps the *previous* candidates via VL.swap(Candidates)); re-enable it and check. Traps:
+  ExternallyUsedValues, ReductionRoot, VectorValuesAndScales) and SplitVectorize nodes are emitted (slp_vt_split).
+  Trap met: after a successful TryToVectorizeHelper, tryToVectorizeSequence keeps the *previous* candidates
+  (VL.swap(Candidates)), not the vectorized list; getting that wrong produced wrong output. Traps:
   - The HorizontalReduction has its own IRBuilder (insert point, debug location, FastMathFlags) next to BoUpSLP's;
     both are vcb_*, so hr_try_to_reduce saves/restores the insert point around vectorizeTree and applies its FMF
     (`hrb_fmf`) to every FP instruction it creates (IRBuilder::setFPAttrs).

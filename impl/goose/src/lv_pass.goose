@@ -657,7 +657,6 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         if rk_is_find_iv(k) || rk_is_find_last(k) { lvx_unported("find-iv / find-last reductions"); }
         if rk_is_fp_minmax_num(k) { lvx_unported("fmaxnum / fminnum reductions (handleMaxMinNumReductions)"); }
         if rdx_descs[d].multi_use { lvx_unported("multi-use reductions (handleMultiUseReductions)"); }
-        if rdx_descs[d].store >= 0 { lvx_unported("reductions stored to an invariant address"); }
     }
     if max_vf > 1 { lvl_collect_unit_stride_predicates(); }
     vp_reset();
