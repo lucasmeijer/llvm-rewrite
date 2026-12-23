@@ -13,7 +13,8 @@
 // does not depend on GlobalNumberState's numbering (two globals are equal iff they are the same global), and the
 // serial numbers of cmpValues are equal at every step iff the operands pair up one to one, whatever order the
 // operands are visited in. Deferred entries are WeakTrackingVHs (wvh.goose).
-// -mergefunc-preserve-debug-info (MergeFunctionsPDI) fails loudly.
+// -mergefunc-preserve-debug-info (MergeFunctionsPDI): the thunk is written into G's entry block, keeping the
+// parameter debug info (filterInstsUnrelatedToPDI).
 import std;
 import os;
 import ir;
@@ -35,6 +36,9 @@ import psi;
 import inline_function;
 import instident;
 import constfold;
+import dinfo;
+import debugify;
+import loop_unroll;
 
 // ---------------------------------------------------------------------------------------------
 // xxh3_64bits (scalar path) and stable_hash_combine
@@ -933,6 +937,68 @@ fn mf_new_function(fty: i32, linkage: i64, as_: i64) -> i32 {
 fn mf_append(bb: i32, i: i32) -> i32 { block_append_inst(bb, i); return i; }
 
 // IRBuilder::CreateBitOrPointerCast
+var mf_pdi = false;               // -mergefunc-preserve-debug-info
+
+// filterInstsUnrelatedToPDI: the instructions and records of G's entry block that are not parameter debug info
+fn mf_filter_pdi(entry: i32, insts_out: i32[>..<]&, recs_out: i32[>..<]&) {
+    var rel_i: i32[>..<] = [];
+    var rel_r: i32[>..<] = [];
+    var i = block_first(entry);
+    while i >= 0 {
+        var r = inst_first_dbg(i);
+        while r >= 0 {
+            let k = dbgrecs[r].kind as i64;
+            if k != DR_LABEL {
+                let v = dbgrecs[r].dvar;
+                let is_param = v >= 0 && di_int(v, "arg") != 0;
+                if k == DR_VALUE || k == DR_ASSIGN {
+                    if is_param { rel_r.push(r); }
+                } else if k == DR_DECLARE && is_param {
+                    var ops: i32[>..<] = [];
+                    dbg_location_ops(r, ops);
+                    let ai = if ops.len > 0 { ops[0] } else { -1 };
+                    if ai >= 0 && is_inst(ai) && iop(ai) == OP_ALLOCA {
+                        var u = first_use(ai);
+                        while u >= 0 {
+                            let us = use_user(u);
+                            if is_inst(us) && iop(us) == OP_STORE {
+                                let sv = op(us, 0);
+                                if sv >= 0 && vals[sv].kind == VK_ARG { rel_i.push(ai); rel_i.push(us); rel_r.push(r); }
+                            }
+                            u = use_next(u);
+                        }
+                    }
+                }
+            }
+            r = dbgrecs[r].next;
+        }
+        if block_terminator(entry) == i { rel_i.push(i); }
+        i = inst_next(i);
+    }
+    i = block_first(entry);
+    while i >= 0 {
+        var r = inst_first_dbg(i);
+        while r >= 0 {
+            var found = false;
+            for x in rel_r { if x == r { found = true; } }
+            if !found { recs_out.push(r); }
+            r = dbgrecs[r].next;
+        }
+        var found = false;
+        for x in rel_i { if x == i { found = true; } }
+        if !found { insts_out.push(i); }
+        i = inst_next(i);
+    }
+}
+
+// DILocation::get(Ctx, Line, 0, Scope)
+fn mf_dilocation(line: i64, scope: i32) -> i32 {
+    dbgify_slots_begin(DIK_LOCATION);
+    dbgify_set_int(DIK_LOCATION, "line", line);
+    dbgify_set(DIK_LOCATION, "scope", scope);
+    return dbgify_node(DIK_LOCATION, false);
+}
+
 fn mf_bit_or_pointer_cast(bb: i32, v: i32, dt: i32) -> i32 {
     let st = vals[v].ty as i32;
     if st == dt { return v; }
@@ -977,18 +1043,30 @@ fn mf_set_index(i: i32, k: i64) {
     insts[inst_of(i)].naux = 1;
 }
 
-// writeThunk (without -mergefunc-preserve-debug-info)
+// writeThunk
 fn mf_write_thunk(f: i32, g: i32) {
     let gec_ok, gec = fn_entry_count(g);
     let gg = glob_of(g);
-    let ng = mf_new_function(globs[gg].vty, gv_linkage(g), globs[gg].addrspace as i64);
-    globs[glob_of(ng)].comdat = globs[gg].comdat;
-    let bb = new_block(-1);
-    func_append_block(ng, bb);
-    globs[glob_of(ng)].is_decl = 0;
+    var ng: i32 = -1;
+    var bb: i32 = -1;
+    var pdi_insts: i32[>..<] = [];
+    var pdi_recs: i32[>..<] = [];
+    if mf_pdi {
+        let entry = func_entry(g);
+        mf_filter_pdi(entry, pdi_insts, pdi_recs);
+        inst_erase_from_parent(block_terminator(entry));
+        bb = entry;
+    } else {
+        ng = mf_new_function(globs[gg].vty, gv_linkage(g), globs[gg].addrspace as i64);
+        globs[glob_of(ng)].comdat = globs[gg].comdat;
+        bb = new_block(-1);
+        func_append_block(ng, bb);
+        globs[glob_of(ng)].is_decl = 0;
+    }
+    let h = if mf_pdi { g } else { ng };
     let ffty = func_type(f);
     var argv: i32[>..<] = [];
-    for k in func_nargs(ng) { argv.push(mf_aggregate_cast(bb, func_arg(ng, k), ty_fn_param(ffty, k))); }
+    for k in func_nargs(h) { argv.push(mf_aggregate_cast(bb, func_arg(h, k), ty_fn_param(ffty, k))); }
     let ci = new_inst(OP_CALL, ty_fn_ret(ffty), argv.len + 1);
     for k in argv.len { set_op(ci, k, argv[k]); }
     set_op(ci, argv.len, f);
@@ -1000,14 +1078,40 @@ fn mf_write_thunk(f: i32, g: i32) {
     insts[cx].cc = globs[glob_of(f)].cc;
     insts[cx].attrs = globs[glob_of(f)].attrs;
     mf_append(bb, ci);
-    let rty = ty_fn_ret(globs[glob_of(ng)].vty);
+    let rty = ty_fn_ret(globs[glob_of(h)].vty);
+    var ri: i32 = -1;
     if rty == T_VOID {
-        mf_append(bb, new_inst(OP_RET, T_VOID, 0));
+        ri = mf_append(bb, new_inst(OP_RET, T_VOID, 0));
     } else {
         let rv = mf_aggregate_cast(bb, ci, rty);
-        let ri = new_inst(OP_RET, T_VOID, 1);
+        ri = new_inst(OP_RET, T_VOID, 1);
         set_op(ri, 0, rv);
         mf_append(bb, ri);
+    }
+    if mf_pdi {
+        let sp = func_subprogram(g);
+        if sp >= 0 {
+            let line = di_int(sp, "scopeLine");
+            inst_set_md(ci, 0, mf_dilocation(line, sp));
+            inst_set_md(ri, 0, mf_dilocation(line, sp));
+        }
+        // eraseTail(G): every block but the entry
+        var tail: i32[>..<] = [];
+        var b = block_next(func_entry(g));
+        while b >= 0 {
+            var i = block_first(b);
+            while i >= 0 { drop_all_refs(i); i = inst_next(i); }
+            tail.push(b);
+            b = block_next(b);
+        }
+        var t = tail.len - 1;
+        while t >= 0 { block_erase(tail[t]); t--; }
+        // eraseInstsUnrelatedToPDI: from the back
+        var q = pdi_insts.len - 1;
+        while q >= 0 { inst_erase_from_parent(pdi_insts[q]); q--; }
+        q = pdi_recs.len - 1;
+        while q >= 0 { dbg_erase_record(pdi_recs[q]); q--; }
+        return;
     }
     ig_fn_copy_attributes_from(ng, g);
     if gec_ok { fn_set_entry_count(ng, gec); }
@@ -1045,7 +1149,7 @@ fn mf_write_alias(f: i32, g: i32) {
 
 // writeThunkOrAliasIfNeeded
 fn mf_write_thunk_or_alias_if_needed(f: i32, g: i32) -> bool {
-    if gv_is_discardable_if_unused(g) && ig_use_empty(g) {
+    if gv_is_discardable_if_unused(g) && ig_use_empty(g) && !mf_pdi {
         func_erase_from_parent(g);
         return true;
     }
@@ -1094,7 +1198,7 @@ fn mf_merge_two_functions(f: i32, g: i32) {
         mf_merge_entry_counts_into(f, fec_ok, fec, gec_ok, gec);
         return;
     }
-    if !gv_is_interposable(g, true) {
+    if !gv_is_interposable(g, true) && !mf_pdi {
         if mf_has_global_unnamed_addr(g) && !mf_is_used(g) {
             mf_remove_users(g);
             rauw(g, f);
@@ -1102,7 +1206,7 @@ fn mf_merge_two_functions(f: i32, g: i32) {
             mf_replace_direct_callers(g, f);
         }
     }
-    if gv_is_discardable_if_unused(g) && ig_use_empty(g) {
+    if gv_is_discardable_if_unused(g) && ig_use_empty(g) && !mf_pdi {
         mf_merge_entry_counts_into(f, fec_ok, fec, gec_ok, gec);
         func_erase_from_parent(g);
         return;
@@ -1159,7 +1263,7 @@ fn mf_insert(nf0: i32) -> bool {
 
 // MergeFunctionsPass::runOnModule / MergeFunctions::run
 fn mergefunc_run(m: i32) -> bool {
-    if flag_bool("mergefunc-preserve-debug-info", false) { fc_fail("-mergefunc-preserve-debug-info"); }
+    mf_pdi = flag_bool("mergefunc-preserve-debug-info", false);
     mf_module = m;
     let mark = wvh_mark();
     var used: i32[>..<] = [];

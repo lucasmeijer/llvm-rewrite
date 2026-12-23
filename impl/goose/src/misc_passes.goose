@@ -34,6 +34,7 @@ import libcalls_shrinkwrap;
 import lcg;
 import lto_passes;
 import mergefunc;
+import summary;
 
 let MP_LOWER_EXPECT = 1400;
 let MP_LOWER_CONSTANT_INTRINSICS = 1401;
@@ -87,6 +88,7 @@ let MP_EXPAND_VARIADICS = 1519;         // lto_passes.goose
 let MP_PGO_ICALL_PROM = 1520;           // lto_passes.goose
 let MP_MERGEFUNC = 1521;                // mergefunc.goose
 let MP_FUNCTION_IMPORT = 1522;          // lto_passes.goose
+let MP_REQUIRE_MODULE_SUMMARY = 1523;   // summary.goose (require<module-summary>; invalidate<> is a no-op)
 // CGSCC passes
 let MP_CORO_SPLIT = 1550;
 let MP_CORO_ANNOTATION_ELIDE = 1551;
@@ -214,6 +216,8 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "pgo-icall-prom" { return MP_PGO_ICALL_PROM as i32, 0, false; }
     if name == "mergefunc" { return MP_MERGEFUNC as i32, 0, false; }
     if name == "function-import" { return MP_FUNCTION_IMPORT as i32, 0, false; }
+    if name == "require<module-summary>" { return MP_REQUIRE_MODULE_SUMMARY as i32, 0, true; }
+    if name == "invalidate<module-summary>" { return MP_REQUIRE_MODULE_SUMMARY as i32, 1, true; }
     if mp_param_name_is(name, "drop-type-tests") {
         // parseDropTypeTestsPassOptions: default Assume
         var all: i32 = 0;
@@ -296,6 +300,7 @@ fn mp_class_name(p: i64) -> const u8[:] {
         MP_PGO_ICALL_PROM => "PGOIndirectCallPromotion",
         MP_MERGEFUNC => "MergeFunctionsPass",
         MP_FUNCTION_IMPORT => "FunctionImportPass",
+        MP_REQUIRE_MODULE_SUMMARY => "RequireAnalysisPass<ModuleSummaryIndexAnalysis>",
         MP_FORCEATTRS => "ForceFunctionAttrsPass",
         MP_MEMPROF_REMOVE_ATTRIBUTES => "MemProfRemoveInfo",
         MP_RECOMPUTE_GLOBALSAA => "RecomputeGlobalsAAPass",
@@ -374,6 +379,8 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_PGO_ICALL_PROM => { return if pgo_icall_prom_run(m) { PA_NONE } else { PA_ALL }; },
         MP_MERGEFUNC => { return if mergefunc_run(m) { PA_NONE } else { PA_ALL }; },
         MP_FUNCTION_IMPORT => { function_import_run(m); return PA_ALL; },
+        // ModuleSummaryIndexAnalysis: nothing is printed unless -module-summary-dot-file names a file
+        MP_REQUIRE_MODULE_SUMMARY => { if arg == 0 { sm_build(m); } return PA_ALL; },
         _ => { fatal("internal: unknown misc module pass id"); return PA_ALL; },
     }
 }

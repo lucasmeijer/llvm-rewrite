@@ -7,7 +7,7 @@
 //   llvm/lib/IR/ModuleSummaryIndex.cpp          (ModuleSummaryIndex::getFlags)
 // Not ported (fail loudly): value profiles on
 // calls (indirect call candidates, vtable refs), MemProf allocation / callsite metadata, stack safety parameter
-// accesses, module inline asm symbols.
+// accesses, module inline asm beyond what asm_symbols.goose scans.
 import std;
 import os;
 import ir;
@@ -26,6 +26,7 @@ import vt;
 import pm;
 import datalayout;
 import cfold;
+import asm_symbols;
 
 fn sm_fail(what: const u8[:]) {
     write_stderr(str("opt: module summary: ", what, " is not implemented yet in the Goose opt\n"));
@@ -807,7 +808,38 @@ fn sm_build(m: i32) {
             hm_put(sm_cant_be_promoted, sm_guid_of(u), 1);
         }
     }
-    if modules[m].asm_ >= 0 && strs[modules[m].asm_].len > 0 { sm_fail("module inline asm (ModuleSymbolTable::CollectAsmSymbols)"); }
+    // the local symbols of module inline asm (ModuleSymbolTable::CollectAsmSymbols)
+    var has_local_asm = false;
+    if modules[m].asm_ >= 0 && strs[modules[m].asm_].len > 0 {
+        collect_asm_symbols(sbytes(modules[m].asm_));
+        for k in as_names.len {
+            // only Defined has neither SF_Weak nor SF_Global
+            if as_states[k] != RS_DEFINED { continue; }
+            has_local_asm = true;
+            let gv = symtab_lookup(modules[m].symtab, as_names[k]);
+            if gv < 0 { continue; }
+            if !ig_is_declaration(gv) { fatal("internal: module summary: Def in module asm already has definition"); }
+            let isf = vals[gv].kind == VK_FUNC;
+            let s = sm_new_summary(if isf { SK_FUNCTION } else { SK_VARIABLE }, gv, true);
+            sm_sums[s].linkage = LK_INTERNAL as u8;
+            sm_sums[s].vis = 0;
+            sm_sums[s].live = true;
+            hm_put(sm_cant_be_promoted, sm_guid_of(gv), 1);
+            if isf {
+                var ff: u32 = FF_MAY_THROW | FF_HAS_UNKNOWN_CALL;
+                if sm_fn_has(gv, AK_ReadNone) { ff |= FF_READ_NONE; }
+                if sm_fn_has(gv, AK_ReadOnly) { ff |= FF_READ_ONLY; }
+                if sm_fn_has(gv, AK_NoRecurse) { ff |= FF_NO_RECURSE; }
+                if aset_has(alist_ret(globs[glob_of(gv)].attrs), AK_NoAlias) { ff |= FF_RETURN_DOES_NOT_ALIAS; }
+                if sm_fn_has(gv, AK_AlwaysInline) { ff |= FF_ALWAYS_INLINE; }
+                if sm_fn_has(gv, AK_NoUnwind) { ff |= FF_NO_UNWIND; }
+                sm_sums[s].fflags = ff;
+            } else {
+                sm_sums[s].constant = globs[glob_of(gv)].is_const != 0;
+            }
+            sm_add_summary(gv, s);
+        }
+    }
     var is_thin = true;
     let s3, v3 = sm_module_flag_int(m, "ThinLTO");
     if s3 { is_thin = v3 != 0; }
@@ -822,7 +854,7 @@ fn sm_build(m: i32) {
     let force_cold = sm_force_cold();
     f = modules[m].first_func;
     while f >= 0 {
-        if !func_is_decl(f) { sm_function_summary(f, locals_used.len > 0, is_thin, force_cold); }
+        if !func_is_decl(f) { sm_function_summary(f, locals_used.len > 0 || has_local_asm, is_thin, force_cold); }
         f = globs[glob_of(f)].next;
     }
     var v = modules[m].first_gvar;
@@ -861,7 +893,141 @@ fn sm_build(m: i32) {
             if !ok { sm_sums[s].not_eligible = true; }
         }
     }
-    if flag_given("module-summary-dot-file") { sm_fail("-module-summary-dot-file (ModuleSummaryIndex::exportToDot)"); }
+    if flag_given("module-summary-dot-file") && flag_str("module-summary-dot-file").len > 0 {
+        var dot: u8[>..] = [];
+        sm_export_to_dot(dot);
+        if !write_file(flag_str("module-summary-dot-file"), dot) {
+            write_stderr(str("LLVM ERROR: Failed to open dot file ", flag_str("module-summary-dot-file"), "\n"));
+            exit(1);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// ModuleSummaryIndex::exportToDot (one module, ID 0, path "": the per-module index has no module paths yet)
+
+let SM_DOT_LINKAGE: const u8[:][] = ["extern", "av_ext", "linkonce", "linkonce_odr", "weak", "weak_odr", "appending",
+    "internal", "private", "extern_weak", "common"];
+let SM_DOT_EDGE: const u8[:][] = [" [style=dotted]; // alias", " [style=dashed]; // ref",
+    " [style=dashed,color=forestgreen]; // const-ref", " [style=dashed,color=violetred]; // writeOnly-ref",
+    " // call (hotness : Unknown)", " [color=blue]; // call (hotness : Cold)", " // call (hotness : None)",
+    " [color=brown]; // call (hotness : Hot)", " [style=bold,color=red]; // call (hotness : Critical)"];
+
+// getNodeVisualName(VI)
+fn sm_dot_name(vi: i32, out: u8[>..]&) {
+    let x = sm_vis[vi];
+    if x.gv >= 0 && vals[x.gv].name >= 0 && strs[vals[x.gv].name].len > 0 { out.append(sbytes(vals[x.gv].name)); }
+    else { out.push('@'); format_u64_dec(out, x.guid); }
+}
+// NodeId(ModId, Id): M<mod>_<guid>, or the bare GUID for an external node
+fn sm_dot_node(m: i64, g: u64, out: u8[>..]&) {
+    if m >= 0 { out.append("M"); format_u64_dec(out, m as u64); out.push('_'); }
+    format_u64_dec(out, g);
+}
+fn sm_dot_comment(c: u8[>..]&, t: const u8[:]) {
+    if c.len == 0 { c.append(" // "); } else { c.append(", "); }
+    c.append(t);
+}
+fn sm_dot_edge(out: u8[>..]&, pfx: const u8[:], sm: i64, sg: u64, dm: i64, dg: u64, kind: i64) {
+    out.append(pfx);
+    sm_dot_node(sm, sg, out);
+    out.append(" -> ");
+    sm_dot_node(dm, dg, out);
+    out.append(SM_DOT_EDGE[kind + 4]);
+    out.push('\n');
+}
+
+fn sm_export_to_dot(out: u8[>..]&) {
+    // the defined summaries in GUID order (std::map)
+    var order: i32[>..<] = [];
+    for k in sm_vis.len { if sm_vis[k].sum >= 0 { order.push(k as i32); } }
+    sm_sort_by_guid(order);
+    var cross_src: u64[>..<] = [];
+    var cross_dst: i32[>..<] = [];
+    var cross_kind: i64[>..<] = [];
+    out.append("digraph Summary {\n");
+    if order.len > 0 {
+        out.append("  // Module: \n  subgraph cluster_0 {\n    style = filled;\n    color = lightgrey;\n    label = \"\";\n");
+        out.append("    node [style=filled,fillcolor=lightblue];\n");
+        for e in order {
+            let x = sm_sums[sm_vis[e].sum];
+            let k = x.kind as i64;
+            var attrs: u8[>..] = [];
+            var comments: u8[>..] = [];
+            if k == SK_FUNCTION { attrs.append("shape=\"record\","); sm_dot_comment(comments, "function"); }
+            else if k == SK_ALIAS { attrs.append("style=\"dotted,filled\","); sm_dot_comment(comments, "alias"); attrs.append("shape=\"box\","); }
+            else {
+                attrs.append("shape=\"Mrecord\","); sm_dot_comment(comments, "variable");
+                if x.live && x.ro { sm_dot_comment(comments, "immutable"); }
+                if x.live && x.wo { sm_dot_comment(comments, "writeOnly"); }
+                if x.live && x.constant { sm_dot_comment(comments, "constant"); }
+            }
+            if x.vis != 0 { sm_dot_comment(comments, "visibility"); }
+            if x.dso_local { sm_dot_comment(comments, "dsoLocal"); }
+            if x.can_auto_hide { sm_dot_comment(comments, "canAutoHide"); }
+            sm_dot_comment(comments, "definition");
+            // getNodeLabel
+            attrs.append("label=\"");
+            sm_dot_name(e, attrs);
+            if k != SK_ALIAS {
+                attrs.push('|');
+                attrs.append(SM_DOT_LINKAGE[x.linkage as i64]);
+                if k == SK_FUNCTION {
+                    attrs.append(" (inst: "); format_u64_dec(attrs, x.insts as u64); attrs.append(", ffl: ");
+                    for j in 10 { attrs.push(if (x.fflags & ((1 as u32) << (j as u32))) != 0 { '1' } else { '0' }); }
+                    attrs.push(')');
+                }
+                attrs.push('}');
+            }
+            attrs.append("\",");
+            if !x.live { attrs.append("fillcolor=\"red\","); sm_dot_comment(comments, "dead"); }
+            else if x.not_eligible { attrs.append("fillcolor=\"yellow\","); sm_dot_comment(comments, "not eligible to import"); }
+            attrs.resize(attrs.len - 1);
+            out.append("    ");
+            sm_dot_node(0, sm_vis[e].guid, out);
+            out.append(" [");
+            out.append(attrs);
+            out.append("];");
+            out.append(comments);
+            out.push('\n');
+        }
+        out.append("    // Edges:\n");
+        for e in order {
+            let x = sm_sums[sm_vis[e].sum];
+            let src = sm_vis[e].guid;
+            var draws: i32[>..<] = [];
+            var kinds: i64[>..<] = [];
+            for j in x.nrefs {
+                let r = sm_refs[x.refs_at + j];
+                draws.push(r.vi);
+                kinds.push(if r.wo { -1 } else if r.ro { -2 } else { -3 });
+            }
+            if x.kind as i64 == SK_ALIAS { draws.push(x.aliasee); kinds.push(-4); }
+            else if x.kind as i64 == SK_FUNCTION {
+                for j in x.ncalls { let c = sm_calls[x.calls_at + j]; draws.push(c.vi); kinds.push(c.hot as i64); }
+            }
+            for q in draws.len {
+                let d = draws[q];
+                if sm_vis[d].sum < 0 { cross_src.push(src); cross_dst.push(d); cross_kind.push(kinds[q]); continue; }
+                sm_dot_edge(out, "    ", 0, src, 0, sm_vis[d].guid, kinds[q]);
+            }
+        }
+        out.append("  }\n");
+    }
+    out.append("  // Cross-module edges:\n");
+    var external: bool[>..<] = [];
+    external.resize(sm_vis.len, false);
+    for q in cross_dst.len {
+        let d = cross_dst[q];
+        if !external[d] {
+            out.append("  "); format_u64_dec(out, sm_vis[d].guid); out.append(" [label=\"");
+            sm_dot_name(d, out);
+            out.append("\"]; // defined externally\n");
+            external[d] = true;
+        }
+        sm_dot_edge(out, "  ", 0, cross_src[q], -1, sm_vis[d].guid, cross_kind[q]);
+    }
+    out.push('}');
 }
 
 // ---------------------------------------------------------------------------------------------
