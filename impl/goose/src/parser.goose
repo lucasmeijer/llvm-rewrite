@@ -1158,6 +1158,18 @@ fn parse_md_def() {
             // make the old id the canonical uniqued node if the new one was freshly created
             md_rebuild_tab_prefer(old, m);
         }
+        if d.distinct != 0 && m >= before {
+            // the placeholder is the node from now on: an ODR-uniqued DICompositeType must be found as it
+            var k: i64 = 1;
+            while k < odr_types.len { if odr_types[k] == m { odr_types[k] = old; } k += 2; }
+        }
+        if d.distinct != 0 && m < before {
+            // an existing distinct node (an ODR-uniqued DICompositeType of an earlier module): the references to
+            // the placeholder must reach that node itself, not a copy; md_merge_uniqued redirects them
+            md_redirect.push(old);
+            md_redirect.push(m);
+            idx_set(md_slots, n as i32, m);
+        }
         // otherwise the placeholder is now a copy of an existing uniqued node; md_merge_uniqued merges them
         return;
     }
@@ -3358,6 +3370,7 @@ fn tstr_id_kw() -> i32 { intern(tok_text()) }
 // re-uniquing on operand change (MDNode::handleChangedOperand -> RAUW to the existing node) does.
 var md_canon: i32[>..<];
 var md_ktab: i32[>..<];
+var md_redirect: i32[>..];   // pairs (placeholder, existing distinct node) for md_merge_uniqued
 
 fn md_canon_of(m: i32) -> i32 { if m < 0 { return m; } return md_canon[m]; }
 
@@ -3377,6 +3390,9 @@ fn md_merge_uniqued() {
     let n = mds.len;
     md_canon.clear();
     for i in n { md_canon.push(i as i32); }
+    var k: i64 = 0;
+    while k < md_redirect.len { md_canon[md_redirect[k]] = md_redirect[k + 1]; k += 2; }
+    md_redirect.clear();
     var cap: i64 = 64;
     while cap < n * 2 + 2 { cap *= 2; }
     loop {
@@ -3408,6 +3424,11 @@ fn md_merge_uniqued() {
         for j in mds[i].nops { let x = md_ops[mds[i].ops + j]; if x >= 0 { md_ops[mds[i].ops + j] = md_canon[x]; } }
     }
     for &x in md_slots { if x >= 0 { x = md_canon[x]; } }
+    // named metadata operands live in md_ops too (a module parsed after another one can define a node equal to one
+    // of the earlier module's, which then replaces the placeholder its named metadata points at)
+    for nm in named_mds {
+        for j in nm.nops { let x = md_ops[nm.ops + j]; if x >= 0 { md_ops[nm.ops + j] = md_canon[x]; } }
+    }
     for k in md_att.len / 2 { let x = md_att[2 * k + 1]; if x >= 0 { md_att[2 * k + 1] = md_canon[x]; } }
     for &v in vals { if v.kind == VK_MDVAL && v.sub >= 0 { v.sub = md_canon[v.sub]; } }
     for &r in dbgrecs {

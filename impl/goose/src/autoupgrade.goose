@@ -650,32 +650,90 @@ fn upgrade_dbg_intrinsic_to_record(kind: const u8[:], ci: i32) {
 
 fn au_erase_inst(ci: i32) { dbg_records_to_next(ci); inst_erase(ci); }
 
-// UpgradeModuleFlags (the behaviour upgrades; ObjC/Swift/amdgpu flags fail loudly).
+// UpgradeModuleFlags (upgradePtrauthInitFiniArrays is AArch64-only and not ported).
 fn upgrade_module_flags() {
-    for &nm in named_mds {
-        if nm.module != cur_module || sbytes(nm.name) != "llvm.module.flags" { continue; }
-        for i in nm.nops {
-            let op = md_ops[nm.ops + i];
-            if op < 0 || mds[op].kind != MK_TUPLE || mds[op].nops != 3 { continue; }
-            let id = md_op(op, 1);
-            if id < 0 || mds[id].kind != MK_STRING { continue; }
-            let s = sbytes(mds[id].extra);
-            let b = md_op(op, 0);
-            var beh: i64 = -1;
-            if b >= 0 && mds[b].kind == MK_VALUE && vals[mds[b].extra].kind == VK_CINT { beh = cint_lo(mds[b].extra) as! i64; }
-            var nb: i64 = -1;
-            if s == "PIC Level" && (beh == 1 || beh == 7) { nb = 8; }
-            if s == "PIE Level" && beh == 1 { nb = 7; }
-            if (s == "branch-target-enforcement" || starts_with(s, "sign-return-address")) && beh == 1 { nb = 8; }
-            if s == "Objective-C Image Info Version" || s == "Objective-C Garbage Collection" || s == "amdgpu_code_object_version" || s == "Objective-C Image Info Section" {
-                fatal(str("module flag upgrade for '", s, "' is not supported yet"));
-            }
-            if nb >= 0 {
-                let nv = md_value(c_int(T_I32, nb));
-                md_ops[nm.ops + i] = md_get(MK_TUPLE, -1, [nv, id, md_op(op, 2)], false);
+    var mf: i64 = -1;
+    for nm, k in named_mds { if nm.module == cur_module && sbytes(nm.name) == "llvm.module.flags" { mf = k; } }
+    if mf < 0 { return; }
+    var has_objc = false;
+    var has_class_props = false;
+    var has_swift = false;
+    var swift_abi: i64 = 0;
+    var swift_major: i64 = 0;
+    var swift_minor: i64 = 0;
+    for i in named_mds[mf].nops {
+        let at = named_mds[mf].ops + i;
+        let op = md_ops[at];
+        if op < 0 || mds[op].nops != 3 { continue; }
+        let id = md_op(op, 1);
+        if id < 0 || mds[id].kind != MK_STRING { continue; }
+        let s = sbytes(mds[id].extra);
+        let b = md_op(op, 0);
+        var beh: i64 = -1;
+        if b >= 0 && mds[b].kind == MK_VALUE && vals[mds[b].extra].kind == VK_CINT { beh = cint_lo(mds[b].extra) as! i64; }
+        var nb: i64 = -1;
+        if s == "Objective-C Image Info Version" { has_objc = true; }
+        if s == "Objective-C Class Properties" { has_class_props = true; }
+        if s == "PIC Level" && (beh == 1 || beh == 7) { nb = 8; }
+        if s == "PIE Level" && beh == 1 { nb = 7; }
+        if (s == "branch-target-enforcement" || starts_with(s, "sign-return-address")) && beh == 1 { nb = 8; }
+        if nb >= 0 {
+            let nv = md_value(c_int(T_I32, nb));
+            md_ops[at] = md_get(MK_TUPLE, -1, [nv, id, md_op(op, 2)], false);
+        }
+        // Objective-C Image Info Section: the spaces in the section name go
+        if s == "Objective-C Image Info Section" {
+            let v = md_op(md_ops[at], 2);
+            if v >= 0 && mds[v].kind == MK_STRING {
+                let vs = sbytes(mds[v].extra);
+                var nv: u8[>..] = [];
+                var parts = 1;
+                for c in vs { if c == ' ' { parts++; } else { nv.push(c); } }
+                if parts != 1 {
+                    md_ops[at] = md_get(MK_TUPLE, -1, [md_op(md_ops[at], 0), md_op(md_ops[at], 1), md_string(nv)], false);
+                }
             }
         }
+        // Objective-C Garbage Collection: an i32 becomes an i8 (the high bits are the Swift version)
+        if s == "Objective-C Garbage Collection" {
+            let v = md_op(md_ops[at], 2);
+            if v >= 0 && mds[v].kind == MK_VALUE {
+                let c = mds[v].extra;
+                if vals[c].ty as i32 == T_I8 { continue; }
+                if vals[c].kind != VK_CINT { fatal("module flag 'Objective-C Garbage Collection' with a non-integer value"); }
+                let val = (cint_lo(c) & 0xffffffff) as! i64;
+                if (val & 0xff) != val {
+                    has_swift = true;
+                    swift_abi = (val & 0xff00) >> 8;
+                    swift_major = (val & 0xff000000) >> 24;
+                    swift_minor = (val & 0xff0000) >> 16;
+                }
+                md_ops[at] = md_get(MK_TUPLE, -1, [md_value(c_int(T_I32, 1)), md_op(md_ops[at], 1), md_value(c_int(T_I8, val & 0xff))], false);
+            }
+        }
+        if s == "amdgpu_code_object_version" {
+            md_ops[at] = md_get(MK_TUPLE, -1, [md_op(md_ops[at], 0), md_string("amdhsa_code_object_version"), md_op(md_ops[at], 2)], false);
+        }
     }
+    if has_objc && !has_class_props { au_add_module_flag(mf, 4, "Objective-C Class Properties", c_int(T_I32, 0)); }
+    if has_swift {
+        au_add_module_flag(mf, 1, "Swift ABI Version", c_int(T_I32, swift_abi));
+        au_add_module_flag(mf, 1, "Swift Major Version", c_int(T_I8, swift_major));
+        au_add_module_flag(mf, 1, "Swift Minor Version", c_int(T_I8, swift_minor));
+    }
+}
+
+// Module::addModuleFlag: append !{i32 behavior, !"key", value} to the named node nm (NamedMDNode::addOperand)
+fn au_add_module_flag(nm: i64, behavior: i64, key: const u8[:], val: i32) {
+    let flag = md_get(MK_TUPLE, -1, [md_value(c_int(T_I32, behavior)), md_string(key), md_value(val)], false);
+    let x = named_mds[nm];
+    if (x.ops + x.nops) as i64 != md_ops.len {
+        let at = md_ops.len as i32;
+        for k in x.nops { md_ops.push(md_ops[x.ops + k]); }
+        named_mds[nm].ops = at;
+    }
+    md_ops.push(flag);
+    named_mds[nm].nops = x.nops + 1;
 }
 
 // UpgradeTBAANode on every instruction's !tbaa (LLParser's InstsWithTBAATag).

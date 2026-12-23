@@ -32,6 +32,8 @@ import drop_unnecessary_assumes;
 import move_auto_init;
 import libcalls_shrinkwrap;
 import lcg;
+import lto_passes;
+import mergefunc;
 
 let MP_LOWER_EXPECT = 1400;
 let MP_LOWER_CONSTANT_INTRINSICS = 1401;
@@ -74,6 +76,16 @@ let MP_OPENMP_OPT = 1508;
 let MP_CALLED_VALUE_PROPAGATION = 1509;
 let MP_CG_PROFILE = 1510;
 let MP_REL_LOOKUP_TABLE_CONVERTER = 1511;
+let MP_CANONICALIZE_ALIASES = 1512;     // lto_passes.goose
+let MP_NAME_ANON_GLOBALS = 1513;        // lto_passes.goose
+let MP_CROSS_DSO_CFI = 1514;            // lto_passes.goose
+let MP_GLOBALSPLIT = 1515;              // lto_passes.goose
+let MP_WHOLEPROGRAMDEVIRT = 1516;       // lto_passes.goose
+let MP_LOWERTYPETESTS = 1517;           // lto_passes.goose
+let MP_DROP_TYPE_TESTS = 1518;          // lto_passes.goose; arg: 1 = all
+let MP_EXPAND_VARIADICS = 1519;         // lto_passes.goose
+let MP_PGO_ICALL_PROM = 1520;           // lto_passes.goose
+let MP_MERGEFUNC = 1521;                // mergefunc.goose
 // CGSCC passes
 let MP_CORO_SPLIT = 1550;
 let MP_CORO_ANNOTATION_ELIDE = 1551;
@@ -191,6 +203,25 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
         return MP_CG_PROFILE as i32, 0, false;
     }
     if name == "rel-lookup-table-converter" { return MP_REL_LOOKUP_TABLE_CONVERTER as i32, 0, false; }
+    if name == "canonicalize-aliases" { return MP_CANONICALIZE_ALIASES as i32, 0, false; }
+    if name == "name-anon-globals" { return MP_NAME_ANON_GLOBALS as i32, 0, false; }
+    if name == "cross-dso-cfi" { return MP_CROSS_DSO_CFI as i32, 0, false; }
+    if name == "globalsplit" { return MP_GLOBALSPLIT as i32, 0, false; }
+    if name == "wholeprogramdevirt" { return MP_WHOLEPROGRAMDEVIRT as i32, 0, false; }
+    if name == "lowertypetests" { return MP_LOWERTYPETESTS as i32, 0, false; }
+    if name == "expand-variadics" { return MP_EXPAND_VARIADICS as i32, 0, false; }
+    if name == "pgo-icall-prom" { return MP_PGO_ICALL_PROM as i32, 0, false; }
+    if name == "mergefunc" { return MP_MERGEFUNC as i32, 0, false; }
+    if mp_param_name_is(name, "drop-type-tests") {
+        // parseDropTypeTestsPassOptions: default Assume
+        var all: i32 = 0;
+        each_split(mp_params(name, "drop-type-tests"), ';') {
+            if it == "all" { all = 1; }
+            else if it == "assume" { all = 0; }
+            else if it.len > 0 { mp_perr(str("invalid DropTypeTestsPass parameter '", it, "'")); }
+        };
+        return MP_DROP_TYPE_TESTS as i32, all, false;
+    }
     return -1, 0, false;
 }
 
@@ -252,6 +283,16 @@ fn mp_class_name(p: i64) -> const u8[:] {
         MP_CALLED_VALUE_PROPAGATION => "CalledValuePropagationPass",
         MP_CG_PROFILE => "CGProfilePass",
         MP_REL_LOOKUP_TABLE_CONVERTER => "RelLookupTableConverterPass",
+        MP_CANONICALIZE_ALIASES => "CanonicalizeAliasesPass",
+        MP_NAME_ANON_GLOBALS => "NameAnonGlobalPass",
+        MP_CROSS_DSO_CFI => "CrossDSOCFIPass",
+        MP_GLOBALSPLIT => "GlobalSplitPass",
+        MP_WHOLEPROGRAMDEVIRT => "WholeProgramDevirtPass",
+        MP_LOWERTYPETESTS => "LowerTypeTestsPass",
+        MP_DROP_TYPE_TESTS => "DropTypeTestsPass",
+        MP_EXPAND_VARIADICS => "ExpandVariadicsPass",
+        MP_PGO_ICALL_PROM => "PGOIndirectCallPromotion",
+        MP_MERGEFUNC => "MergeFunctionsPass",
         MP_FORCEATTRS => "ForceFunctionAttrsPass",
         MP_MEMPROF_REMOVE_ATTRIBUTES => "MemProfRemoveInfo",
         MP_RECOMPUTE_GLOBALSAA => "RecomputeGlobalsAAPass",
@@ -307,7 +348,7 @@ fn mp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
 // Returns the module pass's preserved set (PA_ALL = no change).
 fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
     match p {
-        MP_FORCEATTRS => { return PA_ALL; },
+        MP_FORCEATTRS => { return if forceattrs_run(m) { PA_NONE } else { PA_ALL }; },
         MP_MEMPROF_REMOVE_ATTRIBUTES => { return memprof_remove_info_run(m); },
         MP_RECOMPUTE_GLOBALSAA => { return recompute_globalsaa_run(m); },
         MP_LOWER_COMMENT_STRING => { return lower_comment_string_run(m); },
@@ -319,6 +360,16 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_CALLED_VALUE_PROPAGATION => { return called_value_propagation_run(m); },
         MP_CG_PROFILE => { return cg_profile_run(m); },
         MP_REL_LOOKUP_TABLE_CONVERTER => { return rel_lookup_table_converter_run(m); },
+        MP_CANONICALIZE_ALIASES => { return if canonicalize_aliases_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_NAME_ANON_GLOBALS => { return if name_anon_globals_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_CROSS_DSO_CFI => { return if cross_dso_cfi_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_GLOBALSPLIT => { return if globalsplit_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_WHOLEPROGRAMDEVIRT => { return if wholeprogramdevirt_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_LOWERTYPETESTS => { return if lowertypetests_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_DROP_TYPE_TESTS => { return if drop_type_tests_run(m, arg != 0) { PA_NONE } else { PA_ALL }; },
+        MP_EXPAND_VARIADICS => { return if expand_variadics_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_PGO_ICALL_PROM => { return if pgo_icall_prom_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_MERGEFUNC => { return if mergefunc_run(m) { PA_NONE } else { PA_ALL }; },
         _ => { fatal("internal: unknown misc module pass id"); return PA_ALL; },
     }
 }

@@ -1048,7 +1048,7 @@ recursive fn parse_module_elem(e: i32) -> i32 {
         }
         perr_pipeline(str("invalid use of '", name, "' pass as module pipeline"));
     }
-    if starts_with(name, "default<") && name[name.len - 1] == '>' {
+    if (starts_with(name, "default<") || starts_with(name, "lto-pre-link<") || starts_with(name, "lto<")) && name[name.len - 1] == '>' {
         // a placeholder module pass manager, built by parse_pass_pipeline once parsing is done (pipelines.goose)
         let ph = new_pnode(PK_MODULE, 0, 0, true, pelems[e].name);
         pb_pending.push(ph);
@@ -1162,7 +1162,7 @@ recursive fn parse_module_list(parent: i32, first: i32) {
     }
 }
 
-var pb_pending: i32[>..];   // `default<On>` placeholders
+var pb_pending: i32[>..];   // `default<On>` / `lto-pre-link<On>` placeholders
 
 // PassBuilder::parsePassPipeline(MPM, Text): returns the root module pass manager node.
 fn parse_pass_pipeline(text: const u8[:]) -> i32 {

@@ -3,8 +3,8 @@
 // PassBuilder.cpp's setupOptionsForPipelineAlias), buildPerModuleDefaultPipeline, buildModuleSimplificationPipeline,
 // buildInlinerPipeline (ModuleInlinerWrapperPass), buildModuleInlinerPipeline, buildFunctionSimplificationPipeline,
 // buildO1FunctionSimplificationPipeline, addVectorPasses, buildModuleOptimizationPipeline, buildO0DefaultPipeline
-// (with buildCoroWrapper) and the cl::opts of PassBuilderPipelines.cpp. Phase is always ThinOrFullLTOPhase::None,
-// there is no PGOOptions, and every extension point (invoke*EPCallbacks) is empty: opt registers no callbacks
+// (with buildCoroWrapper) and the cl::opts of PassBuilderPipelines.cpp. The phase (pb_phase) is None or, for
+// `lto-pre-link<On>` (buildLTOPreLinkDefaultPipeline), FullLTOPreLink; there is no PGOOptions, and every extension point (invoke*EPCallbacks) is empty: opt registers no callbacks
 // without plugins / -passes-ep-* options. Os / Oz fail like parseOptLevel.
 //
 // The pipeline is built as PNode trees (passmgr.goose, DESIGN.md §9). Leaf passes are created from the name LLVM's
@@ -33,6 +33,20 @@ var pto_call_graph_profile: bool = true;
 var pto_merge_functions: bool = false;
 var pto_eager_inv: bool = true;
 var pto_devirt_spec: bool = false;
+
+// ThinOrFullLTOPhase
+let PH_NONE = 0;
+let PH_THIN_PRE = 1;
+let PH_THIN_POST = 2;
+let PH_FULL_PRE = 3;
+let PH_FULL_POST = 4;
+var pb_phase: i64 = 0;
+fn pb_is_lto_pre_link() -> bool { pb_phase == PH_THIN_PRE || pb_phase == PH_FULL_PRE }
+// LoopRotatePass(EnableHeaderDuplication = true, PrepareForLTO = isLTOPreLink(Phase)) as printPipeline prints it
+fn pb_rotate(check_exit_count: bool) -> u8[] {
+    str("loop-rotate<header-duplication;", if pb_is_lto_pre_link() { "" } else { "no-" }, "prepare-for-lto;",
+        if check_exit_count { "" } else { "no-" }, "check-exit-count>")
+}
 
 fn pb_init_pto(level: i64) {
     pto_loop_interleaving = true;
@@ -74,7 +88,6 @@ fn pb_check_cl_opts() {
     if flag_bool("enable-knowledge-retention", false) { pb_unsupported("assume-simplify (-enable-knowledge-retention)"); }
     if flag_given("attributor-enable") && flag_str("attributor-enable") != "none" { pb_unsupported("the Attributor (-attributor-enable)"); }
     if pto_loop_fusion { pb_unsupported("loop-fusion (-enable-loopfusion)"); }
-    if pto_merge_functions { pb_unsupported("mergefunc (-enable-merge-functions)"); }
     if pto_devirt_spec { pb_unsupported("wholeprogramdevirt (-enable-devirtualize-speculatively)"); }
     if flag_given("inline-threshold-pipeline") { pb_unsupported("-inline-threshold-pipeline"); }
 }
@@ -179,7 +192,7 @@ fn pb_o1_function_simplification(fpm: i32, level: i64) {
     pb_add(lpm1, "loop-instsimplify");
     pb_add(lpm1, "loop-simplifycfg");
     pb_add(lpm1, pb_licm(false));
-    pb_add(lpm1, "loop-rotate<header-duplication;no-prepare-for-lto;no-check-exit-count>");
+    pb_add(lpm1, pb_rotate(false));
     pb_add(lpm1, pb_licm(true));
     pb_add(lpm1, "simple-loop-unswitch<no-nontrivial;trivial>");
     pb_end_loop_adaptor(lpm1);
@@ -223,7 +236,7 @@ fn pb_function_simplification(fpm: i32, level: i64) {
     pb_add(lpm1, "loop-instsimplify");
     pb_add(lpm1, "loop-simplifycfg");
     pb_add(lpm1, pb_licm(false));
-    pb_add(lpm1, "loop-rotate<header-duplication;no-prepare-for-lto;no-check-exit-count>");
+    pb_add(lpm1, pb_rotate(false));
     pb_add(lpm1, pb_licm(true));
     pb_add(lpm1, unswitch);
     pb_end_loop_adaptor(lpm1);
@@ -316,7 +329,8 @@ fn pb_module_simplification(mpm: i32, level: i64) {
         if level == 3 { pb_add(fa, "callsite-splitting"); }
     }
     pb_add(mpm, "openmp-opt");
-    pb_add(mpm, "ipsccp");          // IPSCCPOptions(AllowFuncSpec = !isLTOPreLink(Phase))
+    let sccp = pb_add(mpm, "ipsccp");   // IPSCCPOptions(AllowFuncSpec = !isLTOPreLink(Phase))
+    if pb_is_lto_pre_link() { pnodes[sccp].arg = 0; }
     pb_add(mpm, "called-value-propagation");
     pb_add(mpm, "globalopt");
     {
@@ -334,21 +348,34 @@ fn pb_module_simplification(mpm: i32, level: i64) {
 }
 
 fn pb_add_vector_passes(fpm: i32, level: i64) {
+    let post = pb_phase == PH_FULL_POST;
     pb_add(fpm, str("loop-vectorize<", if pto_loop_interleaving { "no-" } else { "" }, "interleave-forced-only;",
         if pto_loop_vectorization { "no-" } else { "" }, "vectorize-forced-only;>"));
-    pb_add(fpm, "drop-unnecessary-assumes<drop-deref>");
+    if !pb_is_lto_pre_link() { pb_add(fpm, "drop-unnecessary-assumes<drop-deref>"); }
     pb_add(fpm, "infer-alignment");
-    pb_add(fpm, "loop-load-elim");
+    if post {
+        pb_loop_unroll(fpm, level);
+        pb_add(fpm, "transform-warning");
+        pb_add(fpm, "sroa<preserve-cfg;aggregate-to-vector>");
+    }
+    if !post { pb_add(fpm, "loop-load-elim"); }
     pb_add(fpm, PB_INSTCOMBINE);
     var o = pb_scfg_range();
     o.fwd = true; o.arith = true; o.lookup = true; o.keep_loops = false; o.hoist = true; o.sink = true;
     pb_add(fpm, pb_simplifycfg(o));
+    if post {
+        pb_add(fpm, "sccp");
+        pb_add(fpm, PB_INSTCOMBINE);
+        pb_add(fpm, "bdce");
+    }
     if pto_slp_vectorization { pb_add(fpm, "slp-vectorizer"); }
     pb_add(fpm, "vector-combine");
-    pb_add(fpm, PB_INSTCOMBINE);
-    pb_loop_unroll(fpm, level);
-    pb_add(fpm, "transform-warning");
-    pb_add(fpm, "sroa<preserve-cfg;aggregate-to-vector>");
+    if !post {
+        pb_add(fpm, PB_INSTCOMBINE);
+        pb_loop_unroll(fpm, level);
+        pb_add(fpm, "transform-warning");
+        pb_add(fpm, "sroa<preserve-cfg;aggregate-to-vector>");
+    }
     pb_add(fpm, "infer-alignment");
     pb_add(fpm, PB_INSTCOMBINE);
     let lp = pb_loop_adaptor(fpm, true);
@@ -358,17 +385,17 @@ fn pb_add_vector_passes(fpm: i32, level: i64) {
 }
 
 fn pb_module_optimization(mpm: i32, level: i64) {
-    pb_add(mpm, "elim-avail-extern");
+    if !pb_is_lto_pre_link() { pb_add(mpm, "elim-avail-extern"); }
     pb_add(mpm, "rpo-function-attrs");
     if flag_bool("enable-global-analyses", true) { pb_add(mpm, "recompute-globalsaa"); }
     let fa = pb_function_adaptor(mpm, pto_eager_inv);
-    pb_add(fa, "drop-unnecessary-assumes");
+    if !pb_is_lto_pre_link() { pb_add(fa, "drop-unnecessary-assumes"); }
     pb_add(fa, "float2int");
     pb_add(fa, "lower-constant-intrinsics");
     if flag_bool("enable-chr", true) && level == 3 { pb_add(fa, "chr"); }
     {
         let la = pb_loop_adaptor(fa, false);
-        pb_add(la, "loop-rotate<header-duplication;no-prepare-for-lto;check-exit-count>");
+        pb_add(la, pb_rotate(true));
         pb_add(la, "loop-deletion");
         if pto_loop_interchange { pb_add(la, "loop-interchange"); }
         pb_end_loop_adaptor(la);
@@ -385,11 +412,12 @@ fn pb_module_optimization(mpm: i32, level: i64) {
     var o = pb_scfg_range();
     o.arith = true; o.spec_unpred = true; o.hoist_ldst = true;
     pb_add(fa, pb_simplifycfg(o));
-    pb_add(mpm, "alloc-token");
+    if !pb_is_lto_pre_link() { pb_add(mpm, "alloc-token"); }
     pb_add(mpm, "globaldce");
     pb_add(mpm, "constmerge");
-    if pto_call_graph_profile { pb_add(mpm, "cg-profile"); }
-    pb_add(mpm, "rel-lookup-table-converter");
+    if pto_merge_functions { pb_add(mpm, "mergefunc"); }
+    if pto_call_graph_profile && !pb_is_lto_pre_link() { pb_add(mpm, "cg-profile"); }
+    if !pb_is_lto_pre_link() { pb_add(mpm, "rel-lookup-table-converter"); }
     pb_add(mpm, "lower-comment-string");
 }
 
@@ -397,21 +425,31 @@ fn pb_o0_pipeline(mpm: i32) {
     pb_add(mpm, "function(ee-instrument<>)");
     let ai = pb_add(mpm, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = false)
     pnodes[ai].arg = 1;
+    if pto_merge_functions { pb_add(mpm, "mergefunc"); }
     // buildCoroWrapper
     let cw = pb_link(mpm, new_pnode(PK_CORO_COND, 0, 0, true, intern("coro-cond")));
     pb_add(cw, "coro-early");
     pb_add(cw, "cgscc(coro-split)");
     pb_add(cw, "coro-cleanup");
     pb_add(cw, "globaldce");
-    pb_add(mpm, "alloc-token");
+    if !pb_is_lto_pre_link() { pb_add(mpm, "alloc-token"); }
     pb_add(mpm, "lower-comment-string");
+    if pb_is_lto_pre_link() {
+        // addRequiredLTOPreLinkPasses
+        pb_add(mpm, "canonicalize-aliases");
+        pb_add(mpm, "name-anon-globals");
+        pb_add(mpm, "assign-guid");
+    }
     pb_add(mpm, "function(annotation-remarks)");
 }
 
-// `default<On>` (parseModulePass: the per-module aliases): setupOptionsForPipelineAlias, then
-// buildPerModuleDefaultPipeline; the result is a nested ModulePassManager (required, not counted).
+// `default<On>` / `lto-pre-link<On>` (parseModulePass: the per-module aliases): setupOptionsForPipelineAlias, then
+// buildPerModuleDefaultPipeline (buildLTOPreLinkDefaultPipeline: the same with Phase = FullLTOPreLink); the result
+// is a nested ModulePassManager (required, not counted).
 fn pb_default_pipeline(name: const u8[:]) -> i32 {
-    let s = name[8..name.len - 1];
+    let open = find(name, "<");
+    let alias = name[..open];
+    let s = name[open + 1..name.len - 1];
     if s == "Os" || s == "Oz" {
         write_stderr(str("LLVM ERROR: The optimization level \"", s, "\" is no longer supported. Use O2 in conjunction with the ",
             if s == "Os" { "optsize" } else { "minsize" }, " attribute instead.\n"));
@@ -422,15 +460,160 @@ fn pb_default_pipeline(name: const u8[:]) -> i32 {
     if level < 0 { perr_pipeline(str("invalid optimization level '", s, "'")); }
     pb_init_pto(level);
     pb_check_cl_opts();
+    pb_phase = PH_NONE;
+    if alias == "lto" {
+        pb_phase = PH_FULL_POST;
+        let lm = new_pnode(PK_MODULE, 0, 0, true, intern("module"));
+        pb_lto_pipeline(lm, level);
+        pb_phase = PH_NONE;
+        return lm;
+    }
+    if alias == "lto-pre-link" {
+        if flag_bool("unified-lto", false) { pb_unsupported("lto-pre-link with -unified-lto (the ThinLTO pre-link pipeline)"); }
+        pb_phase = PH_FULL_PRE;
+    }
     let mpm = new_pnode(PK_MODULE, 0, 0, true, intern("module"));
-    if level == 0 { pb_o0_pipeline(mpm); return mpm; }
-    pb_add(mpm, "memprof-remove-attributes");
+    if level == 0 { pb_o0_pipeline(mpm); pb_phase = PH_NONE; return mpm; }
+    if pb_phase == PH_NONE { pb_add(mpm, "memprof-remove-attributes"); }
     pb_add(mpm, "annotation2metadata");
     pb_add(mpm, "forceattrs");
     pb_module_simplification(mpm, level);
     pb_module_optimization(mpm, level);
     pb_add(mpm, "function(annotation-remarks)");   // addAnnotationRemarksPass
+    if pb_is_lto_pre_link() {
+        // addRequiredLTOPreLinkPasses
+        pb_add(mpm, "canonicalize-aliases");
+        pb_add(mpm, "name-anon-globals");
+        pb_add(mpm, "assign-guid");
+    }
+    pb_phase = PH_NONE;
     return mpm;
+}
+
+// buildLTODefaultPipeline(Level, ExportSummary = nullptr): `lto<On>`. Phase FullLTOPostLink.
+fn pb_lto_pipeline(mpm: i32, level: i64) {
+    pb_add(mpm, "memprof-remove-attributes");   // no ExportSummary
+    pb_add(mpm, "cross-dso-cfi");
+    if level == 0 {
+        pb_add(mpm, "wholeprogramdevirt");
+        pb_add(mpm, "lowertypetests");
+        pb_add(mpm, "drop-type-tests<assume>");
+        pb_lto_coro_wrapper(mpm);
+        pb_add(mpm, "alloc-token");
+        pb_add(mpm, "function(annotation-remarks)");
+        return;
+    }
+    pb_add(mpm, "openmp-opt");
+    pb_add(mpm, "globaldce<vfe-linkage-unit-visibility>");   // GlobalDCEPass(InLTOPostLink = true)
+    pb_add(mpm, "inferattrs");
+    if level >= 2 {
+        let fa = pb_function_adaptor(mpm, pto_eager_inv);
+        pb_add(fa, "callsite-splitting");
+        pb_add(mpm, "pgo-icall-prom");             // PGOIndirectCallPromotion(InLTO = true, SamplePGO = false)
+        pb_add(mpm, "cgscc(function-attrs,argpromotion,function(sroa<modify-cfg>))");
+        pb_add(mpm, "ipsccp");                     // IPSCCPOptions(AllowFuncSpec = true)
+        pb_add(mpm, "called-value-propagation");
+    }
+    pb_add(mpm, "rpo-function-attrs");
+    pb_add(mpm, "globalsplit");
+    pb_add(mpm, "wholeprogramdevirt");
+    pb_add(mpm, "norecurse-lto-inference");
+    if level == 1 {
+        pb_add(mpm, "lowertypetests");
+        pb_add(mpm, "drop-type-tests<assume>");
+        pb_lto_coro_wrapper(mpm);
+        pb_add(mpm, "alloc-token");
+        pb_add(mpm, "function(annotation-remarks)");
+        return;
+    }
+    pb_add(mpm, "coro-early");
+    pb_add(mpm, "globalopt");
+    pb_add(mpm, "function(mem2reg)");
+    pb_add(mpm, "constmerge");
+    pb_add(mpm, "deadargelim");
+    {
+        let fa = pb_function_adaptor(mpm, pto_eager_inv);
+        pb_add(fa, PB_INSTCOMBINE);
+        if level >= 2 { pb_add(fa, "aggressive-instcombine"); }
+    }
+    pb_add(mpm, "expand-variadics");                // ExpandVariadicsPass(ExpandVariadicsMode::Optimize)
+    {
+        // ModuleInlinerWrapperPass(getInlineParamsFromOptLevel(Level), MandatoryFirst = true,
+        // InlineContext{FullLTOPostLink, CGSCCInliner}), MaxDevirtIterations = 0: no devirt repeater, no module
+        // passes before the CGSCC adaptor, an empty AfterCGMPM
+        let w = pb_link(mpm, new_pnode(PK_MODULE, 0, (level + 1) as i32, false, intern("inliner-ml-advisor-release")));
+        let ad = pb_link(w, new_pnode(PK_CGSCC, 0, 0, true, intern("cgscc")));
+        pb_add(ad, "inline<only-mandatory>");
+        pb_add(ad, "inline");
+        pb_link(w, new_pnode(PK_MODULE, 0, 0, true, intern("module")));
+    }
+    pb_add(mpm, "globalopt");
+    pb_add(mpm, "openmp-opt");
+    pb_add(mpm, "globaldce<vfe-linkage-unit-visibility>");
+    pb_add(mpm, "cgscc(argpromotion,coro-split,coro-annotation-elide)");
+    {
+        let fa = pb_function_adaptor(mpm, pto_eager_inv);
+        pb_add(fa, PB_INSTCOMBINE);
+        if flag_bool("enable-constraint-elimination", true) { pb_add(fa, "constraint-elimination"); }
+        pb_add(fa, "jump-threading");
+        pb_add(fa, "sroa<modify-cfg>");
+        pb_tailcallelim(fa);
+    }
+    pb_add(mpm, "cgscc(function-attrs)");
+    if flag_bool("enable-global-analyses", true) {
+        pb_add(mpm, "require<globals-aa>");
+        pb_add(mpm, "function(invalidate<aa>)");
+    }
+    // the CGSCC OpenMPOpt adaptor goes in before the MainFPM adaptor
+    pb_add(mpm, "cgscc(openmp-opt-cgscc)");
+    {
+        let fa = pb_function_adaptor(mpm, pto_eager_inv);
+        let lp = pb_loop_adaptor(fa, true);
+        pb_add(lp, pb_licm(true));
+        pb_end_loop_adaptor(lp);
+        pb_add(fa, "gvn<>");
+        pb_add(fa, "memcpyopt");
+        pb_add(fa, "dse");
+        pb_add(fa, "move-auto-init");
+        pb_add(fa, "mldst-motion<no-split-footer-bb>");
+        let la = pb_loop_adaptor(fa, false);
+        pb_add(la, "indvars");
+        pb_add(la, "loop-deletion");
+        pb_loop_unroll_full(la, level);
+        pb_end_loop_adaptor(la);
+        pb_add(fa, "loop-distribute");
+        pb_add_vector_passes(fa, level);
+        pb_add(fa, "jump-threading");
+    }
+    pb_add(mpm, "lowertypetests");
+    pb_add(mpm, "drop-type-tests<assume>");
+    {
+        let fa = pb_function_adaptor(mpm, false);
+        pb_add(fa, "loop-sink");
+        pb_add(fa, "div-rem-pairs");
+        if flag_bool("enable-mergeicmps", true) { pb_add(fa, "mergeicmps"); }
+        pb_add(fa, "expand-memcmp");
+        var o = pb_scfg_range();
+        o.arith = true; o.hoist = true; o.spec_unpred = true;
+        pb_add(fa, pb_simplifycfg(o));
+    }
+    pb_add(mpm, "elim-avail-extern");
+    pb_add(mpm, "globaldce<vfe-linkage-unit-visibility>");
+    if pto_merge_functions { pb_add(mpm, "mergefunc"); }
+    pb_add(mpm, "rel-lookup-table-converter");
+    if pto_call_graph_profile { pb_add(mpm, "cg-profile"); }   // CGProfilePass(InLTOPostLink = true): only the VP symtab differs
+    pb_add(mpm, "coro-cleanup");
+    pb_add(mpm, "alloc-token");
+    pb_add(mpm, "function(annotation-remarks)");
+}
+
+// buildCoroWrapper(FullLTOPostLink)
+fn pb_lto_coro_wrapper(mpm: i32) {
+    let cw = pb_link(mpm, new_pnode(PK_CORO_COND, 0, 0, true, intern("coro-cond")));
+    pb_add(cw, "coro-early");
+    pb_add(cw, "cgscc(coro-split)");
+    pb_add(cw, "coro-cleanup");
+    pb_add(cw, "globaldce");
 }
 
 // ---------------------------------------------------------------------------------------------
