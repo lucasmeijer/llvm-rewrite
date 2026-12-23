@@ -60,6 +60,23 @@ except parser gaps).
 
 ## Semantics that are easy to get wrong
 
+- Check scoping, concretely: `visitMemProfMetadata`, `visitCallsiteMetadata`, `visitMMRAMetadata`,
+  `visitNofreeMetadata`, `visitDereferenceableMetadata`, `visitAliasScopeListMetadata` -> `visitAliasScopeMetadata`,
+  `visitCallStackMetadata`, `TBAAVerifier::visitTBAAMetadata`, `visitDIType` (called first by every DI type visitor),
+  `visitDIScope`, `visitTemplateParams`, `visitConstantExpr` / `visitConstantPtrAuth` (inside the constant-expression
+  walk, which goes on with the operands) and the `VisitDebugLoc` lambda of visitFunction are all separate methods:
+  one instruction can get both "!memprof metadata should only exist on calls" and "!callsite metadata should only
+  exist on calls" (tests/imported/llvm/Verifier/memprof-metadata-bad.ll).
+- `call token @llvm.call.preallocated.arg(...)` against a declaration returning `ptr`: getIntrinsicID() still says
+  call_preallocated_arg (so the setup's user walk reports "llvm.call.preallocated.alloc arg index must be a constant"
+  first), and visitFunction reports "Invalid user of intrinsic instruction!" because `hasAddressTaken` compares the
+  call's function type (IgnoreCastedDirectCall=false) (preallocated-invalid.ll).
+- `!mmra` on a call is allowed only if the call may read or write memory or its memory effects are not `none`
+  (canInstructionHaveMMRAs): `llvm.sqrt` gets "!mmra metadata attached to unexpected instruction kind" (mmra.ll).
+- Token-like target extension types (TargetExtType::IsTokenLike): `dx.*` except `dx.Padding`, and
+  `amdgpu.stridemark` (Type.cpp getTargetTypeInfo); they trip the token checks ("Function takes token but isn't an
+  intrinsic", tokenlike*.ll).
+
 - `CallBase::getIntrinsicID()` is the callee operand's intrinsic even when the call's function type differs;
   `getCalledFunction()` (and so `isa<IntrinsicInst>`, `isa<GCRelocateInst>`, ...) requires the types to match.
 - `IntrinsicInst::mayLowerToFunctionCall` is true only for the ObjC ARC runtime intrinsics (objc.retain,

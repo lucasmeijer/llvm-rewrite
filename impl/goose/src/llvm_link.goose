@@ -41,6 +41,8 @@ fn llvm_link_main() {
     if !emit_text { write_stderr("llvm-link: only textual output (-S) is supported\n"); exit(1); }
     if files.len == 0 { write_stderr("llvm-link: Not enough positional command line arguments specified!\n"); exit(1); }
     init_ir();
+    // llvm-link.cpp: Context.enableDebugTypeODRUniquing() (-disable-debug-info-type-map fails loudly above)
+    odr_uniquing_types = true;
     perr_prog.append("llvm-link");
     parse_infer_datalayout = false;
     // the composite: Module("llvm-link", Context)

@@ -445,10 +445,41 @@ frontend cost each: then consider one multi-call binary dispatching on `argv[0]`
   `tools/gen_iids.py` (IID_* constants are derived from the names table). Big generated tables are hex strings:
   Goose takes minutes to compile array literals with tens of thousands of elements, seconds for one long string.
 - **Not parsed yet** (fail loudly): `GenericDINode`, hex float literals (`0x1.8p+1`), most x86 intrinsic call
-  upgrades (see autoupgrade_x86.goose for the ported ones), arm/aarch64/nvvm/amdgcn upgrades, `llvm.dbg.addr`, most of the Verifier's debug-info checks (only "inlinable call
-  without !dbg" strips debug info), ppc_fp128 values that need two doubles.
+  upgrades (see autoupgrade_x86.goose for the ported ones), arm/aarch64/nvvm/amdgcn upgrades, `llvm.dbg.addr`,
+  ppc_fp128 values that need two doubles.
 - **DataLayout inference** only knows x86 triples; other triples fail loudly.
-- No verifier yet.
+- The IR Verifier: see "The IR Verifier" below.
+
+## The IR Verifier (L1.verifier; verifier*.goose, goose_verify 2026-12-23)
+
+- Port of lib/IR/Verifier.cpp in eight files: `verifier.goose` (module, globals, functions, blocks, instructions,
+  printing of values/metadata/types into `errbuf` with the all-metadata slot tracker), `verifier_md.goose`
+  (metadata and debug info), `verifier_calls.goose` (calls, attributes, inline asm, musttail), `verifier_intr.goose`
+  (visitIntrinsicCall, verifyStatepoint, VP and constrained-FP checks, frame escape, deoptimize CCs,
+  noalias.scope.decl, the funclet-token check), `verifier_sig.goose` (the matchIntrinsicType *messages*; it runs only
+  after `intrinsics.goose`'s `intr_signature_valid` failed, on the same decoded table), `verifier_tbaa.goose`
+  (TBAAVerifier), `verifier_eh.goose` (catchpad/cleanuppad/catchswitch/catchret/cleanupret, sibling unwinds),
+  `verifier_conv.goose` (GenericConvergenceVerifier).
+- Hooks: opt verifies its input after parsing (`verify_input_module`), `UpgradeDebugInfo` verifies with broken debug
+  info allowed and strips it (`autoupgrade.goose`, which also ports `stripDebugLocFromLoopID`), `-passes=verify` is
+  `verify_pass`. `odr_uniquing_types` (parser.goose) is opt's `enableDebugTypeODRUniquing` (off with
+  `-disable-debug-info-type-map`): it makes identified DICompositeTypes distinct ODR types and turns
+  verifyCompileUnits off. A tool that parses IR without it (llc) leaves it false, as LLVM does.
+- **Check scoping is the main trap**: `Check` returns from the visit method it is written in. Every
+  `visitXMetadata`, `visitDIType`, `visitConstantExpr`, the `VisitDebugLoc` lambda, `visitCallStackMetadata`,
+  `visitAliasScopeMetadata`, ... is its own method, so a failed check there must not stop the caller (the goose
+  helpers return a bool that callers of those must ignore: `let _ = vf_visit_x(...)`). Only checks written inline
+  in visitInstruction / visitIntrinsicCall end those.
+- `vf_call_iid` is CallBase::getIntrinsicID (the callee operand's intrinsic even when the call's type differs);
+  `vf_typed_iid` is getCalledFunction()-based, for `isa<IntrinsicInst>` / `isa<GCStatepointInst>` / `isa<GCRelocateInst>`.
+- Not ported: verifyAMDGPUIntrinsicCall,
+  `convert.{to,from}.arbitrary.fp` (fails loudly), the noalias.scope.decl domination check (off by default).
+- Globals of all goose files share one namespace: prefix new verifier globals (`vcv_`, `ve_`, `vt_`, `sg_`).
+- Parser: when a `!N = !{...}` definition equals an existing uniqued node (it has the placeholder of !N as an
+  operand, like `!1 = !{!2}` `!2 = !{!2}`), LLParser's MDTuple::get returns that node, the RAUW of the placeholder
+  makes it self-referencing and so distinct, and !1 and !2 are one node (`md_alias_from`, parse_md_def).
+- L1.verifier failures left that are not the verifier's: issue176674* (x86 intrinsic upgrades),
+  memset-pattern-unsized (mangling of a target extension type).
 
 ## Pass infrastructure (L1.dce)
 

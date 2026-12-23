@@ -11,7 +11,9 @@ import datalayout;
 import dinfo;
 import constfold;
 import autoupgrade_x86;
+import autoupgrade_x86c;
 import flags;
+import verifier;
 
 // ---------------------------------------------------------------------------------------------
 // Small IR helpers
@@ -257,14 +259,8 @@ fn upgrade_intrinsic_function1(f: i32) -> bool, i32 {
         // upgradeX86IntrinsicFunction
         let xn = name[4..];
         if x86_should_upgrade(xn) { return true, -1; }
-        if starts_with(xn, "xop.") && np == 2 && (xn == "xop.vfrcz.ss" || xn == "xop.vfrcz.sd") {
-            au_rename_old(f);
-            return true, au_get_declaration(au_intr_id(if xn == "xop.vfrcz.ss" { "llvm.x86.xop.vfrcz.ss" } else { "llvm.x86.xop.vfrcz.sd" }), []);
-        }
-        // the remaining cases of upgradeX86IntrinsicFunction rewrite old signatures of known intrinsics
-        if id != 0 && !intr_signature_valid(id, globs[glob_of(f)].vty) {
-            fatal(str("x86 intrinsic auto-upgrade is not supported yet (@", full, ")"));
-        }
+        let up, nf = x86_upgrade_function(f, xn);
+        if up { return true, nf; }
     }
     if c == 'a' && (starts_with(name, "arm.") || starts_with(name, "aarch64.") || starts_with(name, "amdgcn.")) {
         fatal(str("arm/aarch64/amdgcn intrinsic auto-upgrade is not supported (@", full, ")"));
@@ -429,13 +425,7 @@ fn upgrade_intrinsic_call(ci: i32, nf: i32) {
     let id = func_iid(nf);
     let iname = intr_name(id);
     let nargs = cb_nargs(ci);
-    if iname == "llvm.x86.xop.vfrcz.ss" || iname == "llvm.x86.xop.vfrcz.sd" {
-        if nargs == 2 {
-            let nc = au_create_call(ci, nf, [op(ci, 1)]);
-            au_replace_call(ci, nc);
-            return;
-        }
-    }
+    if upgrade_x86_newfn_call(ci, nf) { return; }
     if iname == "llvm.coro.end" {
         var a: i32[>..] = [];
         for k in nargs { a.push(op(ci, k)); }
@@ -772,7 +762,6 @@ fn upgrade_tbaa() {
 }
 
 // UpgradeDebugInfo: without "Debug Info Version" 3 in llvm.module.flags, StripDebugInfo (DebugInfo.cpp).
-// (LLVM also strips debug info that fails the verifier; that part is not ported.)
 fn upgrade_debug_info() {
     var version: i64 = 0;
     for nm in named_mds {
@@ -787,7 +776,13 @@ fn upgrade_debug_info() {
         }
     }
     if version == 3 {
-        if !debug_info_broken() { return; }
+        // verifyModule(M, &errs(), &BrokenDebugInfo)
+        if verify_module(true) {
+            errs("LLVM ERROR: Broken module found, compilation aborted!\n");
+            write_stderr(errbuf);
+            exit(1);
+        }
+        if !vf_broken_di { return; }
         // DiagnosticInfoIgnoringInvalidDebugMetadata (the Verifier printed its findings first)
         errs(str("warning: ignoring invalid debug info in ", sbytes(modules[cur_module].module_id), "\n"));
     }
@@ -851,17 +846,104 @@ fn att_remove_kind(at: i32, n: i32, kind: i32) -> i32 {
 
 fn is_dilocation(m: i32) -> bool { m >= 0 && mds[m].kind == MK_DI && di_kind(m) == DIK_LOCATION }
 
-// stripDebugLocFromLoopID (direct DILocation operands only)
+// stripDebugLocFromLoopID and its helpers (lib/IR/DebugInfo.cpp). The pointer sets are small lists.
+var sl_visited: i32[>..];
+var loop_map_from: i32[>..];
+var loop_map_to: i32[>..];
+var sl_reach: i32[>..];
+var sl_all: i32[>..];
+fn sl_has(set: const i32[:], m: i32) -> bool { for x in set { if x == m { return true; } } return false; }
+fn sl_is_node(m: i32) -> bool { m >= 0 && md_is_node(m) }
+
+recursive fn sl_di_reachable(m: i32) -> bool {
+    if !sl_is_node(m) { return false; }
+    if is_dilocation(m) || sl_has(sl_reach, m) { return true; }
+    if sl_has(sl_visited, m) { return false; }
+    sl_visited.push(m);
+    for k in mds[m].nops {
+        if sl_di_reachable(md_op(m, k)) { if !sl_has(sl_reach, m) { sl_reach.push(m); } }
+    }
+    return sl_has(sl_reach, m);
+}
+
+recursive fn sl_all_diloc(m: i32) -> bool {
+    if !sl_is_node(m) { return false; }
+    if is_dilocation(m) || sl_has(sl_all, m) { return true; }
+    if !sl_has(sl_reach, m) { return false; }
+    if sl_has(sl_visited, m) { return false; }
+    sl_visited.push(m);
+    for k in mds[m].nops {
+        let o = md_op(m, k);
+        if o == m { continue; }
+        if !sl_all_diloc(o) { return false; }
+    }
+    sl_all.push(m);
+    return true;
+}
+
+// stripLoopMDLoc; -1 = nullptr. Operand lists are built on sl_stk (recursion keeps it balanced).
+var sl_stk: i32[>..];
+recursive fn sl_strip(m: i32) -> i32 {
+    if is_dilocation(m) || sl_has(sl_all, m) { return -1; }
+    if !sl_has(sl_reach, m) { return m; }
+    if !sl_is_node(m) { return m; }
+    let mark = sl_stk.len;
+    var self_ref = false;
+    for i in mds[m].nops {
+        let a = md_op(m, i);
+        if a < 0 { sl_stk.push(-1); }
+        else if a == m { self_ref = true; sl_stk.push(-1); }
+        else { let na = sl_strip(a); if na >= 0 { sl_stk.push(na); } }
+    }
+    let n = sl_stk.len - mark;
+    if n == 0 || (self_ref && n == 1) { sl_stk.resize(mark); return -1; }
+    let r = md_get(mds[m].kind as i64, mds[m].extra, sl_stk[mark..], mds[m].distinct != 0);
+    sl_stk.resize(mark);
+    if self_ref { md_ops[mds[r].ops] = r; }
+    return r;
+}
+
+// updateLoopMetadataDebugLocationsRecursive with stripLoopMDLoc as the updater
+recursive fn sl_update_rec(m: i32) -> i32 {
+    if m < 0 || mds[m].kind != MK_TUPLE || mds[m].nops < 1 { return m; }
+    let o0 = md_op(m, 0);
+    if o0 < 0 || mds[o0].kind != MK_STRING { return m; }
+    let mark = sl_stk.len;
+    sl_stk.push(o0);
+    var updated = false;
+    for k in 1..mds[m].nops {
+        let o = md_op(m, k);
+        if o < 0 { sl_stk.push(-1); continue; }
+        let nm = sl_strip(sl_update_rec(o));
+        if nm >= 0 { sl_stk.push(nm); }
+        if nm != o { updated = true; }
+    }
+    if !updated { sl_stk.resize(mark); return m; }
+    let r = md_get(MK_TUPLE, -1, sl_stk[mark..], false);
+    sl_stk.resize(mark);
+    return r;
+}
+
 fn strip_loop_id_locs(n: i32) -> i32 {
     if n < 0 || mds[n].kind != MK_TUPLE || mds[n].nops == 0 { return n; }
-    var any = false;
+    sl_visited.clear(); sl_reach.clear(); sl_all.clear();
+    sl_visited.push(n);
+    var cnt = 0;
+    for k in 1..mds[n].nops { if sl_di_reachable(md_op(n, k)) { cnt++; } }
+    if cnt == 0 { return n; }
+    sl_visited.clear();
     var all = true;
-    for k in 1..mds[n].nops { if is_dilocation(md_op(n, k)) { any = true; } else { all = false; } }
-    if !any { return n; }
+    for k in 1..mds[n].nops { if !sl_all_diloc(md_op(n, k)) { all = false; break; } }
     if all { return -1; }
+    // updateLoopMetadataDebugLocationsImpl
     var opsv: i32[>..] = [];
     opsv.push(-1);
-    for k in 1..mds[n].nops { let o = md_op(n, k); if !is_dilocation(o) { opsv.push(o); } }
+    for k in 1..mds[n].nops {
+        let o = md_op(n, k);
+        if o < 0 { opsv.push(-1); continue; }
+        let nm = sl_strip(sl_update_rec(o));
+        if nm >= 0 { opsv.push(nm); }
+    }
     let r = md_get(MK_TUPLE, -1, opsv, true);
     md_ops[mds[r].ops] = r;
     return r;
@@ -889,6 +971,7 @@ fn strip_debug_info() -> bool {
         let g = glob_of(f);
         if has_dbg_att(globs[g].md, globs[g].nmd) { changed = true; }
         globs[g].nmd = att_remove_kind(globs[g].md, globs[g].nmd, 0);
+        loop_map_from.clear(); loop_map_to.clear();
         var b = globs[g].first_block;
         while b >= 0 {
             var iv = blocks[block_of(b)].first;
@@ -900,7 +983,17 @@ fn strip_debug_info() -> bool {
                 n = att_remove_kind(insts[ii].md, n, k_assign);
                 for k in n {
                     let at = insts[ii].md + 2 * k;
-                    if md_att[at] == k_loop { md_att[at + 1] = strip_loop_id_locs(md_att[at + 1]); }
+                    if md_att[at] == k_loop {
+                        // LoopIDsMap: one rewritten loop ID per original, per function
+                        let lid = md_att[at + 1];
+                        var found = false;
+                        for j in loop_map_from.len { if loop_map_from[j] == lid { md_att[at + 1] = loop_map_to[j]; found = true; break; } }
+                        if !found {
+                            let nl = strip_loop_id_locs(lid);
+                            loop_map_from.push(lid); loop_map_to.push(nl);
+                            md_att[at + 1] = nl;
+                        }
+                    }
                 }
                 // a loop ID reduced to nothing is removed
                 var w2 = 0;

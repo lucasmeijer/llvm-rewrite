@@ -1,6 +1,6 @@
-// x86 intrinsic auto-upgrades. Port of AutoUpgrade.cpp: shouldUpgradeX86Intrinsic (all of it) and the
-// upgradeX86IntrinsicCall cases the corpus uses (scalar sse/sse2 arithmetic and sqrt, packed sqrt, pmuldq/pmuludq,
-// vcvtph2ps, xop vpcom, bmi pdep/pext, xop vfrcz). Other upgraded names fail loudly.
+// x86 intrinsic auto-upgrades. Port of AutoUpgrade.cpp: shouldUpgradeX86Intrinsic (all of it) and the IRBuilder
+// subset the upgrades use; upgradeX86IntrinsicCall, upgradeX86IntrinsicFunction and the x86 cases of
+// UpgradeIntrinsicCall are in autoupgrade_x86c.goose.
 // New instructions are built like IRBuilder<> with the default ConstantFolder: constant operands fold,
 // everything gets the call's !dbg and (for FP math) its fast-math flags.
 import std;
@@ -444,87 +444,3 @@ fn xb_intrinsic(ci: i32, iname: const u8[:], ov: const i32[:], argsv: const i32[
 }
 
 fn xb_i32(k: i64) -> i32 { c_int(T_I32, k) }
-
-// ---------------------------------------------------------------------------------------------
-// upgradeX86IntrinsicCall (subset); name without "llvm.x86."
-
-fn upgrade_x86_call(name: const u8[:], ci: i32) -> i32 {
-    let a0 = op(ci, 0);
-    let ty: i32 = vals[ci].ty;
-    if name == "sse.sqrt.ss" || name == "sse2.sqrt.sd" {
-        let e0 = xb_extractelement(ci, a0, c_int(T_I64, 0));
-        let s = xb_intrinsic(ci, "llvm.sqrt", [vals[e0].ty as i32], [e0]);
-        return xb_insertelement(ci, a0, s, c_int(T_I64, 0));
-    }
-    if starts_with(name, "avx.sqrt.p") || starts_with(name, "sse2.sqrt.p") || starts_with(name, "sse.sqrt.p") {
-        return xb_intrinsic(ci, "llvm.sqrt", [ty], [a0]);
-    }
-    if name == "sse.add.ss" || name == "sse2.add.sd" || name == "sse.sub.ss" || name == "sse2.sub.sd" ||
-       name == "sse.mul.ss" || name == "sse2.mul.sd" || name == "sse.div.ss" || name == "sse2.div.sd" {
-        let e0 = xb_extractelement(ci, a0, xb_i32(0));
-        let e1 = xb_extractelement(ci, op(ci, 1), xb_i32(0));
-        var o = OP_FDIV;
-        if find(name, ".add.") >= 0 { o = OP_FADD; } else if find(name, ".sub.") >= 0 { o = OP_FSUB; } else if find(name, ".mul.") >= 0 { o = OP_FMUL; }
-        let r = xb_binop(ci, o, e0, e1);
-        return xb_insertelement(ci, a0, r, xb_i32(0));
-    }
-    let unsigned_mul = name == "sse2.pmulu.dq" || name == "avx2.pmulu.dq" || name == "avx512.pmulu.dq.512";
-    let signed_mul = name == "sse41.pmuldq" || name == "avx2.pmul.dq" || name == "avx512.pmul.dq.512";
-    if unsigned_mul || signed_mul {
-        // upgradePMULDQ
-        var l = xb_cast(ci, OP_BITCAST, a0, ty, "");
-        var r = xb_cast(ci, OP_BITCAST, op(ci, 1), ty, "");
-        if signed_mul {
-            let sh = c_splat(ty, c_int(types[ty].a, 32));
-            l = xb_binop(ci, OP_SHL, l, sh);
-            l = xb_binop(ci, OP_ASHR, l, sh);
-            r = xb_binop(ci, OP_SHL, r, sh);
-            r = xb_binop(ci, OP_ASHR, r, sh);
-        } else {
-            let m = c_splat(ty, c_int(types[ty].a, 0xffffffff));
-            l = xb_binop(ci, OP_AND, l, m);
-            r = xb_binop(ci, OP_AND, r, m);
-        }
-        return xb_binop(ci, OP_MUL, l, r);
-    }
-    if starts_with(name, "vcvtph2ps.") {
-        var rep = a0;
-        let n = types[ty].cnt;
-        if n != types[vals[rep].ty].cnt { rep = xb_shuffle(ci, rep, rep, [0, 1, 2, 3]); }
-        rep = xb_cast(ci, OP_BITCAST, rep, ty_vector(ty_simple(TK_HALF), n, false), "");
-        return xb_cast(ci, OP_FPEXT, rep, ty, "cvtph2ps");
-    }
-    if starts_with(name, "xop.vpcom") {
-        var signed = false;
-        if ends_with(name, "ub") || ends_with(name, "uw") || ends_with(name, "ud") || ends_with(name, "uq") { signed = false; }
-        else if ends_with(name, "b") || ends_with(name, "w") || ends_with(name, "d") || ends_with(name, "q") { signed = true; }
-        else { fatal("Intrinsic has unknown suffix"); }
-        var imm: i64 = 0;
-        if cb_nargs(ci) == 3 { imm = cint_lo(op(ci, 2)) as! i64; }
-        else {
-            let r = name[9..];
-            if starts_with(r, "lt") { imm = 0; } else if starts_with(r, "le") { imm = 1; } else if starts_with(r, "gt") { imm = 2; }
-            else if starts_with(r, "ge") { imm = 3; } else if starts_with(r, "eq") { imm = 4; } else if starts_with(r, "ne") { imm = 5; }
-            else if starts_with(r, "false") { imm = 6; } else if starts_with(r, "true") { imm = 7; }
-            else { fatal("Unknown condition"); }
-        }
-        // upgradeX86vpcom
-        if imm == 6 { return c_null(ty); }
-        if imm == 7 { return c_all_ones(ty); }
-        var pred: i64 = 0;
-        if imm == 0 { pred = if signed { 40 } else { 36 }; }
-        else if imm == 1 { pred = if signed { 41 } else { 37 }; }
-        else if imm == 2 { pred = if signed { 38 } else { 34 }; }
-        else if imm == 3 { pred = if signed { 39 } else { 35 }; }
-        else if imm == 4 { pred = 32; }
-        else { pred = 33; }
-        let c = xb_icmp(ci, pred, a0, op(ci, 1));
-        return xb_cast(ci, OP_SEXT, c, ty, "");
-    }
-    if starts_with(name, "bmi.pdep.") || starts_with(name, "bmi.pext.") {
-        let iname = if starts_with(name, "bmi.pdep.") { "llvm.pdep" } else { "llvm.pext" };
-        return xb_intrinsic(ci, iname, [ty], [a0, op(ci, 1)]);
-    }
-    fatal(str("x86 intrinsic call upgrade is not supported yet (@llvm.x86.", name, ")"));
-    return -1;
-}

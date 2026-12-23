@@ -13,6 +13,7 @@ import pipelines;
 import llvm_link;
 import summary;
 import ipo_globals;
+import verifier;
 
 fn main() {
     let av = args();
@@ -123,11 +124,15 @@ fn main() {
     cl_ci_scalable_splat = flag_bool("use-constant-int-for-scalable-splat", false);
     init_ir();
     parse_no_upgrade_debug_info = flag_bool("disable-upgrade-debug-info", false);
+    // optdriver.cpp: Context.enableDebugTypeODRUniquing() unless -disable-debug-info-type-map
+    odr_uniquing_types = !flag_bool("disable-debug-info-type-map", false);
     parse_module(input);
     // optdriver.cpp: -strip-debug runs StripDebugInfo right after parsing
     if flag_bool("strip-debug", false) { strip_debug_info(); }
     // -mtriple overrides the module's triple (M->setTargetTriple(Triple::normalize(TargetTriple)))
     if cl_mtriple.len > 0 { modules[cur_module].triple = intern(cl_mtriple); }
+    // optdriver.cpp: verify the input before running any pass (unless -disable-verify)
+    if !flag_bool("disable-verify", false) { verify_input_module(input); }
     if march.len > 0 && modules[cur_module].triple >= 0 {
         let ts = sbytes(modules[cur_module].triple);
         let e = find(ts, "-");

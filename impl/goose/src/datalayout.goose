@@ -200,13 +200,15 @@ fn target_layout_type(t: i32) -> i32 {
         if size > 0 && al > 0 { return ty_array(ty_int(al), size * 8 / al); }
         return T_I32;
     }
+    if nm == "spirv.IntegralConstant" || nm == "spirv.Literal" { return T_VOID; }
     if nm == "spirv.Padding" || nm == "dx.Padding" { return ty_array(T_I8, ty_target_int(t, 0)); }
     if starts_with(nm, "spirv.") || starts_with(nm, "dx.") || nm == "wasm.funcref" || nm == "wasm.externref" { return T_PTR; }
     if nm == "aarch64.svcount" { return ty_vector(T_I1, 16, true); }
     if nm == "amdgcn.named.barrier" { return ty_vector(T_I32, 4, false); }
     if nm == "llvm.test.vectorelement" { return T_I32; }
-    fatal(str("layout of target extension type \"", nm, "\" is not supported"));
-    return -1;
+    if nm == "riscv.vector.tuple" { fatal("layout of target extension type \"riscv.vector.tuple\" is not supported"); }
+    // spirv.IntegralConstant, spirv.Literal, amdgpu.stridemark and every unknown name: void
+    return T_VOID;
 }
 
 recursive fn dl_size_bits(t: i32) -> i64 {

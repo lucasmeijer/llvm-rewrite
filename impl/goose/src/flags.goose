@@ -150,6 +150,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "cost-kind", "intrinsic-cost-strategy",               // read by print<cost-model> (tti.goose)
     "costmodel-reduxcost",                               // no-op: declared but unused in TargetTransformInfo.cpp
     "disable-verify",                                    // no-op: opt only skips its own input/output verification
+    "disable-debug-info-type-map",                       // optdriver.cpp: no enableDebugTypeODRUniquing()
     "disable-loop-unrolling",                            // PipelineTuningOptions of -O<n> (pipelines.goose)
     // PassBuilderPipelines.cpp / PipelineTuningOptions cl::opts (pipelines.goose; non-default values that add
     // passes we don't build fail loudly there)

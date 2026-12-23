@@ -402,6 +402,7 @@ fn resolve_global_fwd(gv: i32, nm: i32, num: i64) {
     }
     if f >= 0 {
         rauw_with_constants(f, gv);
+        md_value_resolve(f, gv);
         vals[f].kind = VK_DEAD;
     }
 }
@@ -1146,6 +1147,22 @@ fn parse_md_def() {
         m = parse_md_tuple(distinct);
     }
     let old = idx_get(md_slots, n as i32);
+    if old >= 0 && mds[old].kind == MK_TEMP && mds[m].distinct == 0 && m < before {
+        // LLParser: the definition is an existing uniqued node X (its operands, the placeholder included, equal
+        // X's), and the placeholder is RAUW'd with X. If X has the placeholder as an operand, X now references
+        // itself and becomes distinct (MDNode::handleChangedOperand). md_merge_uniqued redirects the placeholder.
+        for j in mds[m].nops { if md_op(m, j) == old { mds[m].distinct = 1; } }
+        let d = mds[m];
+        mds[old].kind = d.kind;
+        mds[old].distinct = 1;
+        mds[old].ops = d.ops;
+        mds[old].nops = d.nops;
+        mds[old].extra = d.extra;
+        mds[old].hash = d.hash;
+        md_alias_from.push(old);
+        md_alias_to.push(m);
+        return;
+    }
     if old >= 0 && mds[old].kind == MK_TEMP {
         // overwrite the placeholder in place with the definition, so references stay valid
         let d = mds[m];
@@ -1794,6 +1811,7 @@ fn parse_global_def(nm: i32, num: i64) {
         let v = new_glob(if is_alias { VK_ALIAS } else { VK_IFUNC }, pt, -1, 1);
         globs[glob_of(v)].vty = vt;
         apply_glob_flags(v, f);
+        globs[glob_of(v)].addrspace = types[pt].n;
         if nm >= 0 { symtab_set_name(modules[cur_module].symtab, v, sbytes(nm), true); }
         else { idx_set(gnum, num as i32, v); }
         set_op(v, 0, aliasee);
@@ -2333,9 +2351,15 @@ fn parse_inst_body(bb: i32) -> i32 {
     let cop = cast_from_kw(w);
     if cop >= 0 {
         lex();
-        let fl = parse_wrap_flags(cop);
+        // LLParser::parseInstruction: uitofp takes fast-math flags then nneg; fptrunc, fpext and sitofp
+        // fast-math flags; zext nneg; trunc nuw/nsw
+        var fl: u8 = 0;
         var fm: u8 = 0;
-        if cop == OP_FPTRUNC || cop == OP_FPEXT || cop == OP_UITOFP || cop == OP_SITOFP || cop == OP_FPTOUI || cop == OP_FPTOSI { fm = parse_fmf(); }
+        if cop == OP_UITOFP {
+            fm = parse_fmf();
+            if tok_is("nneg") { lex(); fl = FL_NNEG; }
+        } else if cop == OP_FPTRUNC || cop == OP_FPEXT || cop == OP_SITOFP { fm = parse_fmf(); }
+        else { fl = parse_wrap_flags(cop); }
         let a = parse_type_and_value();
         expect_kw("to");
         let dt = parse_type();
@@ -2364,7 +2388,7 @@ fn parse_inst_body(bb: i32) -> i32 {
     }
     if w == "phi" {
         lex();
-        let fm = parse_fmf();
+        var fm = parse_fmf();
         let t = parse_type();
         let mark = vstack.len;
         loop {
@@ -2379,7 +2403,9 @@ fn parse_inst_body(bb: i32) -> i32 {
             // ", [" continues; ", !md" ends
             let sts = ts;
             lex();
-            if !tok_punct('[') { lpos = sts; lex(); break; }
+            // parsePHI returns InstExtraComma here, and parseInstruction returns before setFastMathFlags:
+            // a phi followed by metadata loses its fast-math flags (LLVM 23.1.5)
+            if !tok_punct('[') { lpos = sts; lex(); fm = 0; break; }
         }
         let n = (vstack.len - mark) / 2;
         let v = new_inst(OP_PHI, t, n);
@@ -2917,15 +2943,35 @@ fn parse_module(path: const u8[:]) {
             continue;
         }
         if tok_is("module") {
+            // LLParser::parseModuleAsm: optional properties, then one or more strings (one fragment)
             lex();
             expect_kw("asm");
-            if tk != T_STR { perr("expected string"); }
-            var buf: u8[>..] = [];
-            if modules[cur_module].asm_ >= 0 { buf.append(sbytes(modules[cur_module].asm_)); }
-            buf.append(tstr);
-            buf.push('\n');
-            modules[cur_module].asm_ = intern(buf);
-            lex();
+            var feat: u8[>..] = [];
+            var cpu: u8[>..] = [];
+            if eat_punct('(') {
+                loop {
+                    if tk != T_LABELSTR { perr("expected property name followed by ':'"); }
+                    var key: u8[>..] = [];
+                    key.append(tstr);
+                    lex();
+                    if tk != T_STR { perr("expected string constant"); }
+                    if key[..] == "target_features" { feat.clear(); feat.append(tstr); }
+                    else if key[..] == "target_cpu" { cpu.clear(); cpu.append(tstr); }
+                    else { perr("unknown property name"); }
+                    lex();
+                    if eat_punct(')') { break; }
+                    expect_punct(',', "',' or ')'");
+                }
+            }
+            var frag: u8[>..] = [];
+            loop {
+                if tk != T_STR { perr("expected string"); }
+                frag.append(tstr);
+                frag.push('\n');
+                lex();
+                if tk != T_STR { break; }
+            }
+            module_append_asm(cur_module, frag, feat, cpu);
             continue;
         }
         if tok_is("define") { parse_function(true); continue; }
@@ -2999,10 +3045,18 @@ fn parse_module(path: const u8[:]) {
             var n = 0;
             if !tok_punct('}') {
                 loop {
-                    if tk != T_EXCL { perr("expected '!' here"); }
-                    lex();
-                    let id = parse_uint();
-                    md_ops.push(get_md_slot(id));
+                    // LLParser::parseNamedMetadata: DIExpressions inline as a special case
+                    if tk == T_MDVAR && tstr == "DIExpression" {
+                        let e = parse_di_expression(false);
+                        md_ops.push(e);
+                    } else if tk == T_MDVAR && tstr == "DIArgList" {
+                        perr("found DIArgList outside of function");
+                    } else {
+                        if tk != T_EXCL { perr("Expected '!' here"); }
+                        lex();
+                        let id = parse_uint();
+                        md_ops.push(get_md_slot(id));
+                    }
                     n++;
                     if !eat_punct(',') { break; }
                 }
@@ -3344,7 +3398,7 @@ recursive fn parse_di_node(distinct: bool) -> i32 {
     if kind == DIK_COMPOSITETYPE {
         // opt enables ODR uniquing of debug types (DICompositeType::buildODRType)
         let ident = mstack[mark + di_field_index(kind, "identifier")];
-        if ident >= 0 {
+        if ident >= 0 && odr_uniquing_types {
             var ct: i32 = -1;
             var k = 0;
             while k < odr_types.len { if odr_types[k] == ident { ct = odr_types[k + 1]; } k += 2; }
@@ -3394,6 +3448,10 @@ fn md_key_eq(a: i32, b: i32) -> bool {
     return true;
 }
 
+// placeholders resolved to an existing uniqued node (parse_md_def)
+var md_alias_from: i32[>..];
+var md_alias_to: i32[>..];
+
 fn md_merge_uniqued() {
     let n = mds.len;
     md_canon.clear();
@@ -3401,6 +3459,9 @@ fn md_merge_uniqued() {
     var k: i64 = 0;
     while k < md_redirect.len { md_canon[md_redirect[k]] = md_redirect[k + 1]; k += 2; }
     md_redirect.clear();
+    for a, k in md_alias_from { md_canon[a] = md_alias_to[k]; }
+    md_alias_from.clear();
+    md_alias_to.clear();
     var cap: i64 = 64;
     while cap < n * 2 + 2 { cap *= 2; }
     loop {
@@ -3423,6 +3484,8 @@ fn md_merge_uniqued() {
         }
         if !changed { break; }
     }
+    // canonical ids may chain (a merged node's canonical one was an alias target that merged too)
+    for i in n { var c = md_canon[i]; while md_canon[c] != c { c = md_canon[c]; } md_canon[i] = c; }
     var any = false;
     for i in n { if md_canon[i] != i as i32 { any = true; } }
     if !any { return; }
@@ -3456,12 +3519,15 @@ fn md_merge_uniqued() {
 // Debug records (LLParser::parseDebugRecord) and LocalAsMetadata of forward-referenced values.
 
 var pending_dbg: i32[>..<];
+// LLVMContext::isODRUniquingDebugTypes (opt and llvm-link enable it unless -disable-debug-info-type-map)
+var odr_uniquing_types: bool = false;
 var odr_types: i32[>..];      // pairs (identifier MDString, DICompositeType) for ODR uniquing
 var fwd_md_vals: i32[>..<];   // pairs (md id, placeholder value)
 
 fn md_value_fwd(v: i32) -> i32 {
     let m = md_value(v);
-    if vals[v].kind == VK_FWD { fwd_md_vals.push(m); fwd_md_vals.push(v); }
+    // a local placeholder, or a global that may be a forward-reference placeholder (resolve_global_fwd)
+    if vals[v].kind == VK_FWD || vals[v].kind == VK_GVAR { fwd_md_vals.push(m); fwd_md_vals.push(v); }
     return m;
 }
 

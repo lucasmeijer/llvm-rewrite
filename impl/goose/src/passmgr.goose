@@ -4,6 +4,7 @@
 // (ModuleToFunctionPassAdaptor: functions in module order, declarations skipped) and llvm/lib/IR/OptBisect.cpp.
 // Passes are dispatched by a match on a pass id (no function pointers); see DESIGN.md §9 "How to add a pass".
 import std;
+import verifier;
 import os;
 import ir;
 import misc_passes;
@@ -1623,7 +1624,8 @@ recursive fn run_module_node(n: i32, m: i32) {
     }
     let p = pnodes[n].pass as i64;
     if !should_run(n, "[module]") { return; }
-    if p == P_VERIFY_MODULE || p == P_NOOP_MODULE { return; }
+    if p == P_VERIFY_MODULE { verify_pass(); return; }
+    if p == P_NOOP_MODULE { return; }
     // module passes: call ap_pool_reset() after each one (apint.goose: no AP outlives its pass)
     if p == P_IPSCCP {
         var tf = modules[m].first_func;

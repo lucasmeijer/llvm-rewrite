@@ -55,7 +55,8 @@ lib/Transforms/InstCombine/InstCombineShifts.cpp 0.9
 lib/Analysis/BasicAliasAnalysis.cpp 0.85
 lib/Transforms/Scalar/EarlyCSE.cpp 0.95
 lib/Analysis/TargetLibraryInfo.cpp 0.85  # manual: initializeBase/initializeLibCalls for every triple, custom names, getLibFunc, isValidProtoForLibFunc, has/getName/hasOptimizedCodeGen, getWCharSize; no vector function libraries (VecFuncs.def, -vector-library) (heuristic 0.88)
-lib/IR/Intrinsics.cpp 0.7
+lib/IR/Intrinsics.cpp 0.75  # + the matchIntrinsicType messages (verifier_sig.goose)
+lib/IR/Verifier.cpp 0.95  # all but the AMDGPU checks and the arbitrary-fp conversion checks
 lib/IR/IRBuilder.cpp 0.15
 lib/AsmParser/LLLexer.cpp 0.7  # manual: own lexer structure, lexes all IR tokens (heuristic 0.19)
 lib/Analysis/IVDescriptors.cpp 0.9  # RecurrenceDescriptor / InductionDescriptor (iv_descriptors.goose); not the printing helpers
@@ -124,7 +125,7 @@ lib/Analysis/InstructionPrecedenceTracking.cpp 0.6  # no validate()
 lib/IR/DebugLoc.cpp 0.1  # getMergedLocations
 # debug-record infrastructure (dinfo.goose, dbgutil.goose, ir/irutil insertion API)
 lib/IR/DebugProgramInstruction.cpp 0.35
-lib/IR/DebugInfo.cpp 0.1
+lib/IR/DebugInfo.cpp 0.15  # + stripDebugLocFromLoopID
 lib/IR/BasicBlock.cpp 0.3
 lib/TargetParser/Triple.cpp 0.3  # manual: Triple(Str) parsing, normalize, OS/environment versions, isMacOSXVersionLT, pointer widths, default wchar size, the Triple.h predicates; not the arch-variant/sub-arch/name helpers (heuristic 0.29)
 lib/Transforms/Scalar/LoopRotation.cpp 1
@@ -236,7 +237,6 @@ lib/Transforms/Scalar/LoopInterchange.cpp 0.97  # all but optimization remarks
 lib/Analysis/LoopCacheAnalysis.cpp 0.95  # all but the debug dumps / operator<< of IndexedReference
 lib/Passes/PassBuilderPipelines.cpp 0.55  # default<O0..O3> (per-module, inliner/MIWP, simplification, optimization, vector passes); not LTO/ThinLTO/FatLTO/PGO pipelines
 lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.02  # the no-profile-summary early exit only (pipelines.goose)
-
 lib/Transforms/Vectorize/VPlanPredicator.cpp 0.85  # VPPredicator, introduceMasksAndLinearize (vplan_predicate.goose); no switch edge masks
 lib/Transforms/Scalar/Scalarizer.cpp 0.98  # all but the DirectX intrinsics of isTriviallyScalarizable (fail loudly)
 lib/Transforms/Scalar/GuardWidening.cpp 0.99  # all but combineRangeChecks with more than 16 checks on one base (std::sort order; fails loudly)

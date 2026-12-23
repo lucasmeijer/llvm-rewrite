@@ -2118,6 +2118,47 @@ fn print_inst(iv: i32) {
     put_attachments(x.md, x.nmd, ", ");
 }
 
+// Module::appendModuleInlineAsm: a fragment with the same properties as the last one extends it. modules[].asm_
+// stays the concatenation of all fragments (Module::getModuleInlineAsm).
+var masm_mod: i32[>..];
+var masm_text: i32[>..];
+var masm_feat: i32[>..];
+var masm_cpu: i32[>..];
+fn module_append_asm(m: i32, frag: const u8[:], feat: const u8[:], cpu: const u8[:]) {
+    if frag.len == 0 { return; }
+    let fi = intern(feat);
+    let ci = intern(cpu);
+    var last: i64 = -1;
+    for x, i in masm_mod { if x == m { last = i as i64; } }
+    if last >= 0 && masm_feat[last] == fi && masm_cpu[last] == ci {
+        var t: u8[>..] = [];
+        t.append(sbytes(masm_text[last]));
+        t.append(frag);
+        masm_text[last] = intern(t);
+    } else {
+        masm_mod.push(m); masm_text.push(intern(frag)); masm_feat.push(fi); masm_cpu.push(ci);
+    }
+    var all: u8[>..] = [];
+    if modules[m].asm_ >= 0 { all.append(sbytes(modules[m].asm_)); }
+    all.append(frag);
+    modules[m].asm_ = intern(all);
+}
+
+// the do/while split of AsmWriter's module asm: a trailing '\n' ends the last line
+fn put_asm_lines(a0: const u8[:]) {
+    var a = a0;
+    loop {
+        var k: i64 = 0;
+        while k < a.len && a[k] != '\n' { k++; }
+        put("    \"");
+        put_escaped(a[..k]);
+        put("\"\n");
+        if k >= a.len { break; }
+        a = a[k + 1..];
+        if a.len == 0 { break; }
+    }
+}
+
 fn print_module(m: i32) {
     out.clear();
     mnext = 0;
@@ -2133,15 +2174,25 @@ fn print_module(m: i32) {
     if tt >= 0 && strs[tt].len > 0 { put("target triple = \""); put(sbytes(tt)); put("\"\n"); }
     let ma = modules[m].asm_;
     if ma >= 0 {
-        put("\nmodule asm\n");
-        // the stored text ends with '\n' per line
-        var a = sbytes(ma);
-        if a.len > 0 && a[a.len - 1] == '\n' { a = a[..a.len - 1]; }
-        each_split(a, '\n') {
-            put("    \"");
-            put_escaped(it);
-            put("\"\n");
-        };
+        putc('\n');
+        var nfrag = 0;
+        for x, i in masm_mod {
+            if x != m { continue; }
+            nfrag++;
+            put("module asm");
+            let fe = sbytes(masm_feat[i]);
+            let cp = sbytes(masm_cpu[i]);
+            if fe.len > 0 || cp.len > 0 {
+                putc('(');
+                if fe.len > 0 { put("target_features: \""); put_escaped(fe); putc('"'); }
+                if cp.len > 0 { if fe.len > 0 { put(", "); } put("target_cpu: \""); put_escaped(cp); putc('"'); }
+                putc(')');
+            }
+            putc('\n');
+            put_asm_lines(sbytes(masm_text[i]));
+        }
+        // a module whose asm was set without fragments (one fragment without properties)
+        if nfrag == 0 { put("module asm\n"); put_asm_lines(sbytes(ma)); }
     }
     // type identities
     var nnum = 0;
@@ -2218,7 +2269,10 @@ fn print_module(m: i32) {
         put(" = !{");
         for k in nm.nops {
             if k > 0 { put(", "); }
-            let s = mdslot[md_ops[nm.ops + k]];
+            // AsmWriter printNamedMDNode: DIExpressions inline
+            let op = md_ops[nm.ops + k];
+            if mds[op].kind == MK_DIEXPR { put_diexpr(op); continue; }
+            let s = mdslot[op];
             if s < 0 { put("<badref>"); } else { putc('!'); put_int(s as i64); }
         }
         put("}\n");

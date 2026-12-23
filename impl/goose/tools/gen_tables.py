@@ -33,6 +33,15 @@ out.append("let ATTR_NAMES: const u8[:][] = [\"\", " + ", ".join(f'"{s}"' for _,
 IK = {"IntersectPreserve": 0, "IntersectAnd": 1, "IntersectMin": 2, "IntersectCustom": 3}
 out.append("// Intersection rule (Attributes.td): 0 IntersectPreserve, 1 IntersectAnd, 2 IntersectMin, 3 IntersectCustom")
 out.append("let ATTR_INTERSECT: u8[] = [0, " + ", ".join(str(IK[inter[n]]) for n, _ in names) + "];")
+props = {}
+for m in re.finditer(r"\bdef\s+(\w+)\s*:\s*(\w+)\s*<\s*\"([^\"]*)\"\s*,\s*(\w+)\s*,\s*\[([^\]]*)\]", src):
+    pl = m.group(5)
+    props[m.group(1)] = (1 if "FnAttr" in pl else 0) | (2 if "ParamAttr" in pl else 0) | (4 if "RetAttr" in pl else 0)
+out.append("// Where an attribute may appear (Attributes.td properties): 1 FnAttr, 2 ParamAttr, 4 RetAttr")
+out.append("let ATTR_PROPS: u8[] = [0, " + ", ".join(str(props[n]) for n, _ in names) + "];")
+strbool = re.findall(r'StrBoolAttr<"([^"]*)">', src)
+out.append("// StrBoolAttr names (Attributes.td)")
+out.append("let ATTR_STRBOOL: const u8[:][] = [" + ", ".join(f'"{s}"' for s in strbool) + "];")
 out.append("let ATTR_CLASSES: u8[] = [0, " + ", ".join(str(c) for c in cls_of) + "];")
 md = open("/opt/llvm-project-23.1.5/llvm/include/llvm/IR/FixedMetadataKinds.def").read()
 kinds = sorted((int(n), s) for s, n in re.findall(r'LLVM_FIXED_MD_KIND\(\s*MD_\w+\s*,\s*"([^"]*)"\s*,\s*(\d+)\s*\)', md))

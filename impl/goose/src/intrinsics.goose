@@ -531,7 +531,15 @@ recursive fn mangled_type(out: u8[>..]&, t: i32) {
         mangled_type(out, types[t].a);
         return;
     }
-    if k == TK_TARGETEXT { fatal("intrinsic overloaded on a target extension type is not supported"); }
+    if k == TK_TARGETEXT {
+        // getMangledTypeStr: t<name>_<type params>_<int params>t
+        out.push('t');
+        out.append(sbytes(types[t].name));
+        for j in ty_target_ntypes(t) { out.push('_'); mangled_type(out, ty_target_type(t, j)); }
+        for j in ty_target_nints(t) { out.push('_'); format_u64_dec(out, (ty_target_int(t, j) as! u64) & 0xFFFFFFFF); }
+        out.push('t');
+        return;
+    }
     if k == TK_VOID { out.append("isVoid"); return; }
     if k == TK_METADATA { out.append("Metadata"); return; }
     if k == TK_HALF { out.append("f16"); return; }
@@ -579,10 +587,13 @@ fn intr_attr_set(text: const u8[:], ty: i32) -> i32 {
                 let lo = parse_dec_i64(rest[..d]);
                 let hi = parse_dec_i64(rest[d + 1..]);
                 let it_ = ty_scalar(ty);
+                // the constants first: a ConstantInt wider than 128 bits keeps its words in `words` too
+                let clo = c_int(it_, lo);
+                let chi = c_int(it_, hi);
                 let at = words.len;
                 words.push(ty_bits(it_) as u64);
-                words.push(c_int(it_, lo) as u64);
-                words.push(c_int(it_, hi) as u64);
+                words.push(clo as u64);
+                words.push(chi as u64);
                 xs.push(attr_int(AK_Range, at as u64));
             } else {
                 let v = parse_dec_i64(rest) as u64;
