@@ -2,8 +2,8 @@
 // reorderGatherNode, canConvertToFMA, matchesInversedZExtSelect, matchesSelectOfBits, and
 // llvm::canConvertToMinOrMaxIntrinsic (llvm/lib/Analysis/ValueTracking.cpp).
 //
-// Not ported (fail loudly): matchesShlZExt (the reduced-disjoint-or bitcast nodes) and tryToVectorizeGatheredLoads
-// (gatherPossiblyVectorizableLoads).
+// Not ported (fail loudly): matchesShlZExt (the reduced-disjoint-or bitcast nodes). The gathered loads at the end
+// (tryToVectorizeGatheredLoads) are in slp_gload.goose.
 import std;
 import ir;
 import irutil;
@@ -29,6 +29,7 @@ import slp_build;
 import slp_keys;
 import slp_gather;
 import slp_reorder;
+import slp_gload;
 
 // canConvertToFMA(VL, S, DT, DL, TTI, TLI): the FMA cost or TTI_INVALID
 fn slp_can_convert_to_fma(vl: const i32[:], s: SIS) -> i64 {
@@ -574,22 +575,7 @@ fn slp_transform_nodes() {
             if c == 1 { slp_graph_transform_mode = false; return; }
         }
     }
-    var any_gathered = false;
-    for t in slp_te.len {
-        let x = t as i32;
-        if !te_is_gather(x) || slp_is_splat(te_scalars(x)) { continue; }
-        var cand = te_has_state(x) && te_opcode(x) == OP_LOAD;
-        if !cand && !te_has_state(x) {
-            for v in te_scalars(x) { if is_inst_op(v, OP_LOAD) && !slp_is_vectorized(v) && !slp_is_deleted(v) { cand = true; break; } }
-        }
-        if !cand { continue; }
-        for v in te_scalars(x) {
-            if !is_inst_op(v, OP_LOAD) { continue; }
-            if slp_is_deleted(v) || slp_is_vectorized(v) || !ld_is_simple(v) { continue; }
-            any_gathered = true;
-        }
-    }
-    if any_gathered { slp_fail("tryToVectorizeGatheredLoads (gatherPossiblyVectorizableLoads)"); }
+    slp_transform_gathered_loads();
     slp_graph_transform_mode = false;
 }
 // CmpPredicate::getMatching(A, B) has a value

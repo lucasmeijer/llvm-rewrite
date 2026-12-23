@@ -1433,20 +1433,20 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 - **Sweeps** `--passes slp-vectorizer` (0 differs / 0 bad-ir everywhere; the rest loud): whole-file 7233 identical
   of 8594, `--per-function` 67526 of 71571, `--with-test-flags` 8495 of 10974, tests/perf/compile 4/4 loud; no
   failure group other than "not ported" / "not supported".
+- **Codegen (2026-12-23, goose_vector):** slp_vec.goose ports vectorizeTree() / vectorizeTree(E), the
+  ShuffleInstructionBuilder, gather, processBuildVector's codegen, the postponed gathers (needToDelay: a stub
+  `load <VF x ty>, ptr poison` replaced after the root is emitted), optimizeGatherSequence and the deferred deletion.
+  slp_gload.goose ports gatherPossiblyVectorizableLoads + tryToVectorizeGatheredLoads (its segmented-load branch is
+  dead on X86: isLegalInterleavedAccessType is false). Note LLVM 23.1.5's gatherPossiblyVectorizableLoads appends
+  *two* identical new lists for a load that matches no list (`emplace_back().append(Data)` then
+  `AddNewLoads(emplace_back())`); ported as is. L1.vectorize.slp opt 61 -> 360, L2.pipeline-O2 201 -> 232.
 - **Next steps, in order:**
-  1. Codegen: vectorizeTree() (24621-25490: scheduleBlock is ported (slp_schedule_block, verified by the trace: the
-     "SLP:   schedule" lines of the real scheduling; slot numbers must be invalidated after moving instructions), then the gather entries with external uses, the
-     postponed gathers, the external-use extracts, deleting the scalars), vectorizeTree(TreeEntry*) (23272-24620),
-     ShuffleInstructionBuilder (22131-22670, shares BaseShuffleAnalysis::createShuffle with slp_bvcost.goose: port
-     the Value-building variant next to it), gather (21931), processBuildVector's codegen instantiation (make the
-     estimator calls in slp_pbv_cost a dispatch on the builder kind), setInsertPointAfterBundle, scheduleBlock
-     (26676), optimizeGatherSequence (25489). The IRBuilder<TargetFolder>: vector_combine.goose's vcb_* is the model
-     (constant folding only). Verify with the tests (opt checks) and the sweeps.
-  2. HorizontalReduction's cost and emission (getReductionCost, emitReduction, const.rdx, emitScaleForReusedOps,
-     tryToReduceOrdered) and slp_after_tree_reduction's cost part (getTreeCost with the reduction cost / root).
-  3. tryToVectorizeGatheredLoads + gatherPossiblyVectorizableLoads (transformNodes' tail), matchesShlZExt, the
-     strided / compressed / interleaved memory costs, getVectorSpillReloadCost's spill costs.
-  4. The remaining seeds: vectorizeGEPIndices, poor-throughput seeds, struct-typed scalars.
+  1. HorizontalReduction after the tree (tryToReduce from `V.reorderTopToBottom()` on: LocalExternallyUsedValues,
+     getReductionCost, getTreeCost with the reduction cost and InsertPt, vectorizeTree(ExternallyUsedValues,
+     ReductionRoot, VectorValuesAndScales), emitReduction / createSingleOp / emitReusedOps / emitScaleForReusedOps,
+     FinalGen, const.rdx) and tryToReduceOrdered. ~110 slp test lines fail at "BoUpSLP's cost model".
+  2. Strided / compressed / interleaved memory costs and codegen, split nodes, createInsertVector in
+     ShuffleInstructionBuilder::finalize, the remaining flags (-slp-revec, -slp-max-vf, ...).
 - **Design notes:** buildTreeRec can't hold growable locals across its recursion, so every list it passes down is a
   run of the tree pools (appended, never shrunk until deleteTree); the operand lists built for a node *are* the node's
   operands (TreeEntry::setOperands copies in LLVM, but nothing changes the local copy afterwards). Helpers it calls
