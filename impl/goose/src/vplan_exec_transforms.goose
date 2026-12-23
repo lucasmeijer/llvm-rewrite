@@ -817,27 +817,32 @@ fn vpx_optimize_vector_induction_width(vf: i64, uf: i64) -> bool {
     if vp_vector_loop_region() < 0 { return false; }
     if !vp_is_constant_int(vph.trip_count) { return false; }
     let tcv = vp_ir(vph.trip_count);
-    let w = ty_bits(vals[tcv].ty);
-    if w > 64 { vp_unported("optimizeVectorInductionWidthForTCAndVFUF with a trip count wider than 64 bits"); }
-    // ComputeBitWidth(TC, VF * UF): the minimum power-of-2 width that fits the aligned trip count, at least 8
-    let wmask: u64 = if w == 64 { 0xFFFFFFFFFFFFFFFF } else { ((1 as u64) << (w as u64)) - 1 };
-    let tc = (ci_ap(tcv).lo as u64) & wmask;
-    let al = ((vf * uf) as u64) & wmask;
-    var q = tc / al;
-    if tc % al != 0 { q += 1; }
-    let max_val = (al * q - 1) & wmask;
-    var active: i64 = 0;
-    var x = max_val;
-    while x != 0 { active++; x = x >> 1; }
-    var nbw: i64 = 1;
-    if active == 0 { nbw = 0; } else { while nbw < active { nbw *= 2; } }
-    if nbw < 8 { nbw = 8; }
-    let new_ty = ty_int(nbw);
+    // ComputeBitWidth(TC, VF * UF): the minimum power-of-2 width that fits the aligned trip count, at least 8 (it has
+    // no side effects: computed once a canonical widened IV needs it)
+    fn compute_bit_width() -> i64 {
+        let w = ty_bits(vals[tcv].ty);
+        if w > 64 { vp_unported("optimizeVectorInductionWidthForTCAndVFUF with a trip count wider than 64 bits"); }
+        let wmask: u64 = if w == 64 { 0xFFFFFFFFFFFFFFFF } else { ((1 as u64) << (w as u64)) - 1 };
+        let tc = (ci_ap(tcv).lo as u64) & wmask;
+        let al = ((vf * uf) as u64) & wmask;
+        var q = tc / al;
+        if tc % al != 0 { q += 1; }
+        let max_val = (al * q - 1) & wmask;
+        var active: i64 = 0;
+        var x = max_val;
+        while x != 0 { active++; x = x >> 1; }
+        var nbw: i64 = 1;
+        if active == 0 { nbw = 0; } else { while nbw < active { nbw *= 2; } }
+        if nbw < 8 { nbw = 8; }
+        return nbw;
+    }
+    var new_ty: i32 = -1;
     var changed = false;
     var phis: i32[>..<] = [];
     vp_block_phis(vp_entry_basic_block(vp_vector_loop_region()), phis);
     for p in phis {
         if !vp_is_canonical_widen_iv(p) { continue; }
+        if new_ty < 0 { new_ty = ty_int(compute_bit_width()); }
         let wv = vp_val(p);
         if vp_has_more_than_one_unique_user(wv) || new_ty == vp_scalar_type(wv) { continue; }
         // the single user must be a header-mask comparison with the backedge-taken count
