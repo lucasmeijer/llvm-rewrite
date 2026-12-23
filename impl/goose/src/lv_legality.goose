@@ -657,7 +657,11 @@ fn lv_valid_elem_ty(t: i32) -> bool { ty_is_int(t) || ty_is_fp(t) || ty_kind(t) 
 // canVectorizeTy
 fn lv_can_vectorize_ty(t: i32) -> bool {
     if ty_is_struct(t) {
-        lvx_unported("struct-typed values in a vectorizable loop");
+        // canVectorizeStructTy: an unpacked literal struct of valid vector element types
+        let n = ty_count(t);
+        if n == 0 || (types[t].flags & TF_NAMED) != 0 || (types[t].flags & TF_PACKED) != 0 { return false; }
+        for k in n { if !lv_valid_elem_ty(ty_field(t, k)) { return false; } }
+        return true;
     }
     return ty_kind(t) == TK_VOID || lv_valid_elem_ty(t);
 }
@@ -712,7 +716,12 @@ fn lvl_can_vectorize_instr(i: i32) -> bool {
     let t = vals[i].ty;
     var can_widen = true;
     if ty_is_struct(t) {
-        lvx_unported("struct-typed values in a vectorizable loop");
+        // struct values returned from calls whose users are all extractvalues
+        can_widen = iop(i) == OP_CALL && lv_can_vectorize_ty(t);
+        if can_widen {
+            var u = vals[i].first_use;
+            while u >= 0 { if !is_inst_op(uses[u].user, OP_EXTRACTVALUE) { can_widen = false; break; } u = uses[u].next; }
+        }
     } else {
         can_widen = lv_can_vectorize_ty(t);
     }

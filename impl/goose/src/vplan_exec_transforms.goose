@@ -29,9 +29,13 @@ import vplan_utils;
 import vplan_props;
 import vplan_predicate;
 import vplan_transforms;
+import tti;
+import tti_x86;
+import tti_vec;
+import vplan_cost;
 
 // replaceWideCanonicalIVWithWideIV(Plan, SE, TTI, CostKind, VF, UF, ValuesToIgnore)
-fn vpx_replace_wide_canonical_iv_with_wide_iv() {
+fn vpx_replace_wide_canonical_iv_with_wide_iv(vf: i64, uf: i64) {
     let region = vp_vector_loop_region();
     if region < 0 { return; }
     let can_iv = vpb[region].can_iv;
@@ -57,7 +61,41 @@ fn vpx_replace_wide_canonical_iv_with_wide_iv() {
         vp_erase_recipe(w);
         return;
     }
-    vp_unported("a new wide induction for the wide canonical IV (spill cost)");
+    // Introduce a new VPWidenIntOrFpInductionRecipe if profitable.
+    let vecty = ty_vector(cty, vf, false);
+    let nomask: i32[1] = [0];
+    let bcast = tv_shuffle_simple(SK_BROADCAST, vecty, vecty, nomask[..0], TCK_RECIP_THROUGHPUT);
+    let phic = if tti_kind == TTI_X86 { x86_cf_cost(OP_PHI, TCK_RECIP_THROUGHPUT) } else { 0 };
+    if phic > bcast { return; }
+    // Bail out if the additional wide induction phi increases the expected spill cost.
+    vru_calculate(vf);
+    var bcls: i64[>..<] = [];
+    var bn: i64[>..<] = [];
+    for k in vru_max_cls.len { bcls.push(vru_max_cls[k]); bn.push(vru_max_n[k] * uf); }
+    let rc = tv_register_class_for_type(true, vecty);
+    var pcls: i64[>..<] = [];
+    var pn: i64[>..<] = [];
+    for k in bcls.len { pcls.push(bcls[k]); pn.push(bn[k]); }
+    var found = false;
+    for k in pcls.len { if pcls[k] == rc { pn[k] += tti_reg_usage_for_type(vecty); found = true; } }
+    if !found { pcls.push(rc); pn.push(tti_reg_usage_for_type(vecty)); }
+    // VPRegisterUsage::spillCost: one spill and one reload (TCC_Basic each) per register over the budget
+    fn spill_cost(cls: const i64[:], ns: const i64[:]) -> i64 {
+        var c: i64 = 0;
+        for k in cls.len {
+            let avail = tv_number_of_registers(cls[k]);
+            if ns[k] > avail { c += (ns[k] - avail) * 2; }
+        }
+        return c;
+    }
+    if spill_cost(pcls, pn) > spill_cost(bcls, bn) { return; }
+    // InductionDescriptor::getCanonicalIntInduction(CanIVTy, SE)
+    let none_: i32[1] = [0];
+    let d = ind_new(c_null(cty), IK_INT, sc_get_constant_ty(cty, 1, false), -1, none_[..0], none_[..0]);
+    let nw = vp_new_widen_int_or_fp_induction(-1, vp_const_int(cty, 0), vp_const_int(cty, 1), vph.vf, d, vpr[w].f, vpr[w].dl, -1);
+    vp_insert_before(nw, vp_first_non_phi(header));
+    vp_rauw(vpr[w].def, vpr[nw].def);
+    vp_erase_recipe(w);
 }
 
 // unrollByUF (VPlanUnroll.cpp, UnrollState)
@@ -1121,7 +1159,11 @@ fn vpx_materialize_vector_trip_count(vector_ph: i32, tail_by_masking: bool, rse:
     if sr >= 0 { ip = vpr[sr].next; }
     vpb_set_at(vector_ph, ip);
     // (no vscale_range: MaxRuntimeStep is std::nullopt on X86 / NoTTI)
-    if tail_by_masking { vp_unported("tail folding (n.rnd.up)"); }
+    // tail folded: round N up to a multiple of Step (adding Step - 1 may wrap; the vector IV then wraps to zero)
+    if tail_by_masking {
+        let sm1 = vpb_sub(step, vp_const_int(tcty, 1), -1, "", false, false);
+        tc = vp_val(vpb_add(tc, vp_val(sm1), -1, "n.rnd.up", false, false));
+    }
     var r = vp_val(vpb_nary(OP_UREM as i32, [tc, step], vpf_none(), -1, "n.mod.vf", -1));
     if rse {
         let z = vpb_icmp(32, r, vp_const_int(tcty, 0), -1, "");

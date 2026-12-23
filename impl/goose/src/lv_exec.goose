@@ -293,7 +293,7 @@ fn lvx_expanded_scev(e: i32) -> i32 {
 // executePlan(BestVF, BestUF, BestVPlan, ILV, DT, EpilogueVecKind)
 fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
     let pse = lvx_pse;
-    vpx_replace_wide_canonical_iv_with_wide_iv();
+    vpx_replace_wide_canonical_iv_with_wide_iv(vf, uf);
     vpx_unroll_by_uf(uf);
     vpx_materialize_packs_and_unpacks();
     vpx_materialize_broadcasts();
