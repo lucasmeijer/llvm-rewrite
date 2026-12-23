@@ -917,7 +917,9 @@ fn irce_run(fv: i32) -> u32 {
         ls_se = false;
         let s = lcssa_se;
         lcssa_se = true;
-        if form_lcssa_recursively(l) { changed = true; }
+        // `for (const auto &L : LI)`: L refers to the TopLevelLoops slot, which separateNestedLoop may have
+        // pointed at a new outer loop
+        if form_lcssa_recursively(li_top(fv, k)) { changed = true; }
         lcssa_se = s;
     }
     if cfg_changed { changed = true; }
