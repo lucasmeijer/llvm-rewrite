@@ -29,10 +29,10 @@ lib/Analysis/CmpInstAnalysis.cpp 0.35
 # in part). Legacy-PM wrappers and print/dump are left out. fraction = matched function lines / all function lines,
 # rounded down to 0.05. "manual" lines were spot-checked by hand where the port does not follow LLVM's structure.
 lib/Analysis/ScalarEvolution.cpp 0.88
-lib/AsmParser/LLParser.cpp 0.7  # manual: own parser structure; all IR constructs, no summary-index parsing (~19% of LLParser) (heuristic 0.18)
+lib/AsmParser/LLParser.cpp 0.85  # manual: own parser structure; all IR constructs; summary entries validated (summary_parser.goose) but the index is not built
 lib/IR/AutoUpgrade.cpp 0.25
 lib/Analysis/InstructionSimplify.cpp 0.9
-lib/IR/AsmWriter.cpp 0.75  # manual: own printer structure, table-driven DI nodes; no summary-index printing or use-list-order prediction (~17%) (heuristic 0.17)
+lib/IR/AsmWriter.cpp 0.85  # manual: own printer structure, table-driven DI nodes; per-module summary-index printing (summary.goose: no typeids, memprof, params); no use-list-order prediction
 lib/Transforms/InstCombine/InstructionCombining.cpp 0.85
 lib/Support/APFloat.cpp 0.25
 lib/Transforms/Scalar/SROA.cpp 0.85
@@ -159,7 +159,7 @@ lib/Transforms/Scalar/LoopUnrollPass.cpp 0.9  # all decisions; no optimization r
 lib/Transforms/Utils/LoopUnroll.cpp 0.9  # all but parallel reduction phis (canParallelizeReductionWhenUnrolling), FS discriminators
 lib/Transforms/Utils/LoopUnrollRuntime.cpp 0.97  # all; breakLoopBackedge of an unconditional latch is loud
 lib/Transforms/Utils/LoopPeel.cpp 0.95  # all; -disable-advanced-peeling loud
-lib/Transforms/Utils/ValueMapper.cpp 0.3  # mapValue/remapInstruction/remapDbgRecord under RF_NoModuleLevelChanges; no MDNodeMapper, global/function remapping, type remapping
+lib/Transforms/Utils/ValueMapper.cpp 0.6  # mapValue/remapInstruction/remapDbgRecord; linker.goose has the MDNodeMapper and global/type remapping the IRMover uses (RF_ReuseAndMutateDistinctMDs)
 lib/Transforms/Utils/CloneFunction.cpp 0.65  # + CloneFunction / CloneFunctionInto(LocalChangesOnly) in funcspec.goose; (clone_function.goose; loop_versioning.goose has its own copy) CloneBasicBlock, remapInstructionsInBlocks, cloneLoopWithPreheader, the noalias-scope cloning; PruningFunctionCloner incl. strictfp cloneInstruction / CloneAndPruneIntoFromInst (inline_function.goose); no CloneFunctionInto / CloneFunction / CloneModule
 lib/Transforms/Scalar/SimpleLoopUnswitch.cpp 0.97  # all; injected conditions over several compared values loud (DenseMap order)
 lib/Analysis/LoopIterator.cpp 0.8
@@ -240,3 +240,22 @@ lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.02  # the no-profile
 lib/Transforms/Vectorize/VPlanPredicator.cpp 0.85  # VPPredicator, introduceMasksAndLinearize (vplan_predicate.goose); no switch edge masks
 lib/Transforms/Scalar/Scalarizer.cpp 0.98  # all but the DirectX intrinsics of isTriviallyScalarizable (fail loudly)
 lib/Transforms/Scalar/GuardWidening.cpp 0.99  # all but combineRangeChecks with more than 16 checks on one base (std::sort order; fails loudly)
+lib/Linker/IRMover.cpp 0.85  # linker.goose: no ARM/AArch64 copyModuleAttrToFunctions, no lazy loading (DelayedBBs blockaddresses fail loudly)
+lib/Linker/LinkModules.cpp 0.9  # linker.goose: no -override / -import modes
+lib/Analysis/ModuleSummaryAnalysis.cpp 0.75  # summary.goose: no value-profile ICP candidates, MemProf allocs/callsites, stack safety params
+lib/IR/ModuleSummaryIndex.cpp 0.2  # getFlags, exportToDot for a per-module index
+lib/Transforms/IPO/MergeFunctions.cpp 0.95
+lib/Transforms/IPO/LowerTypeTests.cpp 0.05  # lto_passes.goose: lower() up to its early exit, dropTypeTests in full
+lib/Transforms/IPO/WholeProgramDevirt.cpp 0.02  # DevirtModule::run up to its early exit
+lib/Transforms/IPO/GlobalSplit.cpp 0.1  # up to its early exit
+lib/Transforms/IPO/CrossDSOCFI.cpp 0.15  # up to its early exit
+lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # the x86 no-VariadicABIInfo exit
+lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.05  # without value profiles
+lib/Transforms/IPO/FunctionImport.cpp 0.03  # the -summary-file errors of doImportingForModuleForTest
+lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.85  # no -forceattrs-csv-path
+lib/IR/StructuralHash.cpp 0.4  # StructuralHash(F) without DetailedHash
+lib/Support/xxhash.cpp 0.4  # xxh3_64bits
+lib/Analysis/TypeMetadataUtils.cpp 0.6  # findDevirtualizableCalls*; no getPointerAtOffset / replaceRelativePointerUsersWithZero
+lib/Object/ModuleSymbolTable.cpp 0.2  # CollectAsmSymbols over a statement scanner (asm_symbols.goose), no symver
+lib/Object/RecordStreamer.cpp 0.5  # the symbol states; no symver aliases
+tools/llvm-link/llvm-link.cpp 0.5  # -S output, -only-needed, -internalize, -suppress-warnings; no -override, -import, archives, bitcode

@@ -108,7 +108,11 @@ fn sm_vi_for_guid(g: u64, gv: i32) -> i32 {
     hm_put(sm_vi_map, g, id as i64);
     return id;
 }
-fn sm_vi(gv: i32) -> i32 { sm_vi_for_guid(sm_guid_of(gv), gv) }
+fn sm_vi(gv: i32) -> i32 {
+    // AssignGUIDPass skips ifuncs and GlobalValue::getGUID of one reads an empty optional (an assertion)
+    if vals[gv].kind == VK_IFUNC { sm_fail("a reference to an ifunc (it has no GUID)"); }
+    return sm_vi_for_guid(sm_guid_of(gv), gv);
+}
 
 // SetVector<ValueInfo>: insertion order, each once. Three sets per function summary (RefEdges, LoadRefEdges,
 // StoreRefEdges): items in sm_set_items[sid], membership by stamp per (set, ValueInfo).
@@ -274,16 +278,47 @@ fn sm_force_cold() -> i64 {
     return 0;
 }
 
-// Function::getImportGUIDs: the GUIDs after the count in !prof !{!"function_entry_count", count, guids...}
+// Function::getImportGUIDs: the GUIDs after the count in !prof !{!"function_entry_count", count, guids...}, as the
+// DenseSet<GUID> iterates them (bucket order: mix() hash, linear probing, 64 buckets at the first insert,
+// doubling when 3/4 full; a rehash re-inserts in old bucket order)
+fn dm_mix(x0: u64) -> u64 { var x = x0 * 0xbf58476d1ce4e5b9; x ^= x >> 31; return x; }
+fn sm_dm_place(buckets: u64[>..<]&, used: bool[>..<]&, k: u64) {
+    let mask = (buckets.len - 1) as u64;
+    var b = ((dm_mix(k) & 0xFFFFFFFF) & mask) as i64;
+    while used[b] { b = ((b as u64 + 1) & mask) as i64; }
+    used[b] = true;
+    buckets[b] = k;
+}
 fn sm_import_guids(f: i32, out: u64[>..<]&) {
     let p = ig_get_md(f, md_kind_id("prof"));
     if p < 0 || mds[p].nops < 2 { return; }
     let s = md_op(p, 0);
     if s < 0 || mds[s].kind != MK_STRING || sbytes(mds[s].extra) != "function_entry_count" { return; }
+    var buckets: u64[>..<] = [];
+    var used: bool[>..<] = [];
+    var count: i64 = 0;
     for k in 2..(mds[p].nops as i64) {
         let c = md_op(p, k);
-        if c >= 0 && mds[c].kind == MK_VALUE { out.push(cint_lo(mds[c].extra)); }
+        if c < 0 || mds[c].kind != MK_VALUE { continue; }
+        let g = cint_lo(mds[c].extra);
+        if buckets.len == 0 { buckets.resize(64, 0); used.resize(64, false); }
+        var dup = false;
+        for x, j in buckets { if used[j] && x == g { dup = true; } }
+        if dup { continue; }
+        if (count + 1) * 4 >= buckets.len * 3 {
+            var nb: u64[>..<] = [];
+            var nu: bool[>..<] = [];
+            nb.resize(buckets.len * 2, 0);
+            nu.resize(buckets.len * 2, false);
+            for x, j in buckets { if used[j] { sm_dm_place(nb, nu, x); } }
+            buckets.clear(); used.clear();
+            for x in nb { buckets.push(x); }
+            for x in nu { used.push(x); }
+        }
+        sm_dm_place(buckets, used, g);
+        count++;
     }
+    for x, j in buckets { if used[j] { out.push(x); } }
 }
 
 // The TypeIdInfo SetVectors of the function being summarized

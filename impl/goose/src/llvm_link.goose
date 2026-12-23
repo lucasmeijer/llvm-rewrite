@@ -19,6 +19,7 @@ fn llvm_link_main() {
     var emit_text = false;
     var only_needed = false;
     var internalize = false;
+    var no_type_map = false;
     var i = 1;
     while i < av.len {
         var a = av[i];
@@ -30,7 +31,7 @@ fn llvm_link_main() {
         else if a == "-internalize" { internalize = true; }
         else if a == "-suppress-warnings" { lk_suppress_warnings = true; }
         else if a == "-f" || a == "-disable-lazy-loading" || a == "-disable-verify" || a == "-v" { }
-        else if a == "-disable-debug-info-type-map" { write_stderr("llvm-link: -disable-debug-info-type-map is not supported yet\n"); exit(1); }
+        else if a == "-disable-debug-info-type-map" { no_type_map = true; }
         else if starts_with(a, "-") && a.len > 1 {
             write_stderr(str("llvm-link: unsupported option '", av[i], "'\n"));
             exit(1);
@@ -41,8 +42,8 @@ fn llvm_link_main() {
     if !emit_text { write_stderr("llvm-link: only textual output (-S) is supported\n"); exit(1); }
     if files.len == 0 { write_stderr("llvm-link: Not enough positional command line arguments specified!\n"); exit(1); }
     init_ir();
-    // llvm-link.cpp: Context.enableDebugTypeODRUniquing() (-disable-debug-info-type-map fails loudly above)
-    odr_uniquing_types = true;
+    // llvm-link.cpp: if (!DisableDITypeMap) Context.enableDebugTypeODRUniquing()
+    odr_uniquing_types = !no_type_map;
     perr_prog.append("llvm-link");
     parse_infer_datalayout = false;
     // the composite: Module("llvm-link", Context)

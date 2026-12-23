@@ -349,12 +349,29 @@ fn forceattrs_run(m: i32) -> bool {
 
 // ---------------------------------------------------------------------------------------------
 // FunctionImportPass (llvm/lib/Transforms/IPO/FunctionImport.cpp, doImportingForModuleForTest): opt's form reads
-// the index from -summary-file. Only the missing-file error is ported; importing fails loudly.
+// the index from -summary-file as bitcode (getModuleSummaryIndexForFile). The missing-file and load errors are
+// ported (logAllUnhandledErrors: the module stays unchanged); importing from a bitcode index fails loudly.
 fn function_import_run(m: i32) {
-    if flag_str("summary-file").len == 0 {
+    let path = flag_str("summary-file");
+    if path.len == 0 {
         // report_fatal_error("error: -function-import requires -summary-file\n")
         write_stderr("LLVM ERROR: error: -function-import requires -summary-file\n\n");
         exit(1);
     }
-    lto_unsupported("function-import", "importing functions from a -summary-file index");
+    var buf: u8[>..] = [];
+    if !read_file(path, buf) {
+        write_stderr(str("Error loading file '", path, "': No such file or directory\n"));
+        return;
+    }
+    // BitcodeReader initStream / hasInvalidBitcodeHeader
+    var err: const u8[:] = "";
+    if (buf.len & 3) != 0 { err = "Invalid bitcode signature"; }
+    else if buf.len >= 4 && buf[0] == 0xDE && buf[1] == 0xC0 && buf[2] == 0x17 && buf[3] == 0x0B { err = ""; }
+    else if buf.len < 4 { err = "file too small to contain bitcode header"; }
+    else if !(buf[0] == 'B' && buf[1] == 'C' && buf[2] == 0xC0 && buf[3] == 0xDE) { err = "file doesn't start with bitcode header"; }
+    if err.len > 0 {
+        write_stderr(str("Error loading file '", path, "': ", err, "\n"));
+        return;
+    }
+    lto_unsupported("function-import", "reading a bitcode -summary-file");
 }

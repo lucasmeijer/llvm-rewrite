@@ -630,11 +630,12 @@ fn parse_summary_entry() {
         if !(tok_is("gv") || tok_is("module") || tok_is("typeid") || tok_is("typeidCompatibleVTable") || tok_is("flags") || tok_is("blockcount")) {
             perr("Expected 'gv', 'module', 'typeid', 'typeidCompatibleVTable', 'flags' or 'blockcount' at the start of summary entry");
         }
+        // like LLParser, the skip path returns without resetting IgnoreColonInIdentifiers: the rest of the
+        // file lexes "name:" as an identifier and ':'
         if tok_is("flags") || tok_is("blockcount") {
             lex();
             sp_expect(':', "expected ':' here");
             sp_uint64();
-            ignore_colon = false;
             return;
         }
         lex();
@@ -648,7 +649,6 @@ fn parse_summary_entry() {
             lex();
             if open == 0 { break; }
         }
-        ignore_colon = false;
         return;
     }
     if tok_is("gv") { sp_gv_entry(id); }

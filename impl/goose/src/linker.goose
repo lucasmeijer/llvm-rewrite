@@ -1752,13 +1752,13 @@ fn lk_irlinker_run() -> bool {
         if is_dead(ngo) { continue; }
         if ig_is_declaration(ngo) { lk_remap_global_object_metadata(ngo); lk_flush(); }
     }
-    // module inline asm
+    // module inline asm: every fragment, with its properties (appendModuleInlineAsm merges equal neighbours);
+    // adjustInlineAsm only changes ARM / Thumb asm, which fails loudly above
     let sa = modules[lk_src].asm_;
     if sa >= 0 && strs[sa].len > 0 {
-        var buf: u8[>..] = [];
-        if modules[lk_dst].asm_ >= 0 { buf.append(sbytes(modules[lk_dst].asm_)); }
-        buf.append(sbytes(sa));
-        modules[lk_dst].asm_ = intern(buf);
+        var frags: i64[>..<] = [];
+        for x, i in masm_mod { if x == lk_src { frags.push(i as i64); } }
+        for i in frags { module_append_asm(lk_dst, sbytes(masm_text[i]), sbytes(masm_feat[i]), sbytes(masm_cpu[i])); }
     }
     // reorder the globals just added to match the source order
     var g = modules[lk_src].first_gvar;
