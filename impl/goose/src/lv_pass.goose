@@ -672,6 +672,9 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     lvp_l = lv_l;
     lvp_pse = lv_pse;
     lvp_epilogue_allowed = cm_is_epilogue_allowed();
+    // useActiveLaneMask / useActiveLaneMaskForControlFlow from the tail-folding style
+    lvp_use_alm = cm_tfs == TFS_DATA || cm_tfs == TFS_DATA_AND_CONTROL_FLOW || cm_tfs == TFS_DATA_AND_CONTROL_FLOW_WITHOUT_RT_CHECK;
+    lvp_use_alm_cf = cm_tfs == TFS_DATA_AND_CONTROL_FLOW || cm_tfs == TFS_DATA_AND_CONTROL_FLOW_WITHOUT_RT_CHECK;
     lvp_plans.clear();
     lve_reset();
     let force = lvh_get_force() == FK_ENABLED;

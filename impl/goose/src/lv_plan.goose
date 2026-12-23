@@ -42,6 +42,8 @@ import lv_cost;
 import vplan_cost;
 import loop_versioning;
 
+var lvp_use_alm: bool = false;     // CM.useActiveLaneMask()
+var lvp_use_alm_cf: bool = false;  // CM.useActiveLaneMaskForControlFlow()
 var lvp_plans: i32[>..<];        // VPlans (archive slots)
 var lvp_plan1: i32 = -1;         // VPlan1's slot
 var lvp_pse: i32 = -1;
@@ -164,7 +166,7 @@ fn lvp_build_vplans(min_vf: i64, max_vf: i64) {
         if cm_fold_tail_with_evl() { vp_unported("EVL tail folding"); }
         let np = vpt_narrow_interleave_groups();
         if np >= 0 { lvp_plans.push(np); }
-        vpt_materialize_header_mask(false, false);
+        vpt_materialize_header_mask(lvp_use_alm, lvp_use_alm_cf);
         lvp_plans.push(vp_save());
     }
 }
