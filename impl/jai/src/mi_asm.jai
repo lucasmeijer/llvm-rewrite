@@ -807,12 +807,17 @@ asm_only_reachable_by_fallthrough :: (b: Mbb) -> bool {
     return true;
 }
 
-// emitConstantPool: one section per entry kind (mergeable by size), labels .LCPI<fn>_<i>
+// AsmPrinter::emitConstantPool: the entries are grouped by section (in the order each section is first used), each
+// section is aligned once to its largest entry alignment, and entries inside it are padded with zeros
+// (labels .LCPI<fn>_<i>)
 asm_emit_constant_pool :: () {
     if mfn.constant_pool.count == 0 return;
+    // Calculate sections for constant pool entries. We collect entries to go into the same section together to
+    // reduce amount of section switch statements.
+    Section_Cps :: struct { section: string; align: u64; cpes: [..] s64; }
+    cp_sections: [..] Section_Cps; cp_sections.allocator = temp;
     for e, idx: mfn.constant_pool {
-        t := vtype(e.value);
-        size := dl_type_alloc_size(t);
+        size := dl_type_alloc_size(vtype(e.value));
         section := "\t.section\t.rodata,\"a\",@progbits";
         if !const_needs_relocation(e.value) {
             if size == 4 section = "\t.section\t.rodata.cst4,\"aM\",@progbits,4";
@@ -820,10 +825,33 @@ asm_emit_constant_pool :: () {
             else if size == 16 section = "\t.section\t.rodata.cst16,\"aM\",@progbits,16";
             else if size == 32 section = "\t.section\t.rodata.cst32,\"aM\",@progbits,32";
         }
-        asm_switch_section(section);
-        asm_emit_alignment((cast(u64) 1) << e.align_log2);
-        asm_line(tprint(".LCPI%_%:", mfn.function_number, idx));
-        asm_emit_global_constant(e.value, 0);
+        align := (cast(u64) 1) << e.align_log2;
+        // The number of sections are small, just do a linear search from the last section to the first.
+        sec_idx := cp_sections.count - 1;
+        while sec_idx >= 0 && cp_sections[sec_idx].section != section sec_idx -= 1;
+        if sec_idx < 0 {
+            sec_idx = cp_sections.count;
+            ns := array_add(*cp_sections);
+            ns.section = section; ns.align = align; ns.cpes.allocator = temp;
+        }
+        if align > cp_sections[sec_idx].align cp_sections[sec_idx].align = align;
+        array_add(*cp_sections[sec_idx].cpes, idx);
+    }
+    // Now print stuff into the calculated sections.
+    for cs: cp_sections {
+        asm_switch_section(cs.section);
+        asm_emit_alignment(cs.align);
+        offset: u64 = 0;
+        for cpi: cs.cpes {
+            e := mfn.constant_pool[cpi];
+            align := (cast(u64) 1) << e.align_log2;
+            // Emit inter-object padding for alignment.
+            new_offset := (offset + align - 1) & ~(align - 1);
+            asm_emit_zeros(new_offset - offset);
+            offset = new_offset + dl_type_alloc_size(vtype(e.value));
+            asm_line(tprint(".LCPI%_%:", mfn.function_number, cpi));
+            asm_emit_global_constant(e.value, 0);
+        }
     }
 }
 
