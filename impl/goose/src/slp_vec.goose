@@ -35,6 +35,7 @@ import ic_builder;
 import vecutils;
 import vector_combine;
 import vplan_interleave;
+import constfold;
 import tti;
 import tti_vec;
 import slp_util;
@@ -355,9 +356,76 @@ fn sib_finalize_action_begin(vf: i64) -> i32 {
     return vec;
 }
 fn sib_finalize_action_end(vec: i32) { sib_in[0] = vec; }
+// createInsertVector(Builder, Vec, V, Index) without a generator: resize V, then insert it with a shuffle
+fn sv_create_insert_vector_plain(vec: i32, v: i32, index: i64) -> i32 {
+    if is_poison(vec) && is_poison(v) { return vec; }
+    let subvf = sv_vf(v);
+    let vecvf = sv_vf(vec);
+    var mask: i32[>..<] = [];
+    sv_poison_mask(vecvf, mask);
+    if is_poison(vec) {
+        for j in subvf { mask[index + j] = j as i32; }
+        return vcb_shuffle1(v, mask, "");
+    }
+    for j in vecvf { mask[j] = j as i32; }
+    for j in subvf { mask[index + j] = (vecvf + j) as i32; }
+    var rm: i32[>..<] = [];
+    sv_poison_mask(vecvf, rm);
+    for j in subvf { rm[j] = j as i32; }
+    let r = vcb_shuffle1(v, rm, "");
+    return vcb_shuffle(vec, r, mask, "");
+}
+// createInsertVector(Builder, Vec, V, Index, Generator = ShuffleInstructionBuilder::createShuffle)
+fn sv_create_insert_vector(vec: i32, v: i32, index: i64) -> i32 {
+    if is_poison(vec) && is_poison(v) { return vec; }
+    let subvf = sv_vf(v);
+    let vecvf = sv_vf(vec);
+    var mask: i32[>..<] = [];
+    sv_poison_mask(vecvf, mask);
+    if is_poison(vec) {
+        for j in subvf { mask[index + j] = j as i32; }
+        return vcb_shuffle1(v, mask, "");
+    }
+    for j in vecvf { mask[j] = j as i32; }
+    for j in subvf { mask[index + j] = (vecvf + j) as i32; }
+    return sib_create_shuffle(vec, v, mask);
+}
 // finalize(ExtMask, SubVectors, SubVectorsMask)
 fn sib_finalize(ext: const i32[:], sub_te: const i32[:], sub_idx: const i64[:], sub_mask: const i32[:]) -> i32 {
-    if sub_te.len > 0 { sv_fail("ShuffleInstructionBuilder::finalize with combined subvectors (createInsertVector)"); }
+    if sub_te.len > 0 {
+        var vec = sib_in[0];
+        if sib_in.len == 2 {
+            vec = sib_create_shuffle(vec, sib_in[1], sib_cm);
+            sib_in.pop();
+        } else {
+            vec = sib_create_shuffle(vec, -1, sib_cm);
+        }
+        sib_transform_after(true);
+        if ty_is_vector(sib_sty) { sv_fail("REVEC (finalize with combined subvectors)"); }
+        fn create_sub_vectors(v0: i32) -> i32 {
+            var v = v0;
+            for k in sub_te.len {
+                let e = sub_te[k];
+                let idx = sub_idx[k];
+                let sv = sib_vectorized_value(e);
+                v = sv_create_insert_vector(v, sv, idx);
+                if sib_cm.len > 0 { for j in te_vector_factor(e) { sib_cm[idx + j] = (idx + j) as i32; } }
+            }
+            return v;
+        }
+        if sub_mask.len == 0 {
+            vec = create_sub_vectors(vec);
+        } else {
+            var svm: i32[>..<] = [];
+            sv_poison_mask(sib_cm.len, svm);
+            for k in sub_mask.len { svm[k] = sub_mask[k]; }
+            for k in sib_cm.len { if sib_cm[k] != -1 { svm[k] = sib_cm[k] + sib_cm.len as i32; } }
+            let ins = create_sub_vectors(c_poison(vals[vec].ty));
+            vec = sib_create_shuffle(ins, vec, svm);
+            for k in sib_cm.len { if svm[k] != -1 { sib_cm[k] = k as i32; } }
+        }
+        sib_in[0] = vec;
+    }
     if ext.len > 0 {
         if sib_cm.len == 0 {
             slp_copy_list(ext, sib_cm);
@@ -889,7 +957,6 @@ fn slp_pbv_gen(e: i32, sty: i32) -> i32 {
         if plain {
             res = sib_finalize(te_reuse(e), sub_te, sub_idx, svmask);
         } else {
-            if sub_te.len > 0 { sv_fail("ShuffleInstructionBuilder::finalize with combined subvectors (createInsertVector)"); }
             var vec = sib_finalize_action_begin(te_nscalars(e));
             let splat = slp_is_splat(nonc);
             var bvm: i32[>..<] = [];
@@ -1010,6 +1077,54 @@ recursive fn slp_vt(e: i32) -> i32 {
     sip_restore(saved);
     return r;
 }
+// vectorizeTree(E) of a SplitVectorize node
+recursive fn slp_vt_split(e: i32, sty: i32) -> i32 {
+    if ty_is_vector(sty) { sv_fail("REVEC (split nodes)"); }
+    slp_set_insert_point_after_bundle(e);
+    let t1 = te_comb_idx(e, 0);
+    let t2 = te_comb_idx(e, te_comb_n(e) - 1);
+    var op1 = slp_vt(t1);
+    var op2 = slp_vt(t2);
+    let v0 = te_scalar(e, 0);
+    fn signedness(t: i32) -> bool {
+        if slp_te[t].mbw > 0 { return slp_te[t].mbw_s; }
+        // LLVM tests the entry's first scalar for poison here, not R
+        if is_poison(v0) { return false; }
+        for r in te_scalars(t) { if !sv_known_non_negative(r) { return true; } }
+        return false;
+    }
+    if ty_elem(vals[op1].ty) != ty_scalar(sty) { op1 = sv_int_cast(op1, slp_widened_type(sty, sv_vf(op1)), signedness(t1)); }
+    if ty_elem(vals[op2].ty) != ty_scalar(sty) { op2 = sv_int_cast(op2, slp_widened_type(sty, sv_vf(op2)), signedness(t2)); }
+    let off = te_comb_off(e, te_comb_n(e) - 1) as i64;
+    if slp_te[e].nreord == 0 {
+        var mask: i32[>..<] = [];
+        sv_poison_mask(te_vector_factor(e), mask);
+        for j in off { mask[j] = j as i32; }
+        var vec = vcb_shuffle1(op1, mask, "");
+        vec = sv_create_insert_vector_plain(vec, op2, off);
+        slp_te[e].vv = vec;
+        return vec;
+    }
+    var cvf = te_vector_factor(t1);
+    if te_vector_factor(t2) > cvf { cvf = te_vector_factor(t2); }
+    if sv_vf(op1) != cvf {
+        var mask: i32[>..<] = [];
+        sv_poison_mask(cvf, mask);
+        for j in te_vector_factor(t1) { mask[j] = j as i32; }
+        op1 = vcb_shuffle1(op1, mask, "");
+    }
+    if sv_vf(op2) != cvf {
+        var mask: i32[>..<] = [];
+        sv_poison_mask(cvf, mask);
+        for j in te_vector_factor(t2) { mask[j] = j as i32; }
+        op2 = vcb_shuffle1(op2, mask, "");
+    }
+    var sm: i32[>..<] = [];
+    te_split_mask(e, sm);
+    let vec = vcb_shuffle(op1, op2, sm, "");
+    slp_te[e].vv = vec;
+    return vec;
+}
 // vectorizeOperand(E, NodeIdx)
 recursive fn slp_vop(e: i32, k: i64) -> i32 { slp_vt(slp_operand_entry(e, k)) }
 // the ScalarTy of E (getValueType of the first scalar, narrowed by MinBWs)
@@ -1128,7 +1243,9 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         return vec;
     }
     let st = slp_te[e].state;
-    if st == TE_SPLIT { sv_fail("vectorizeTree of split nodes (SplitVectorize)"); }
+    // slp_vt_split ports this, but 4 SLPVectorizer tests still differ with it (split-node-num-operands.ll,
+    // matched-nodes-updated.ll, ...): fail loudly until that is understood
+    if st == TE_SPLIT { sv_fail("vectorizeTree of split nodes (SplitVectorize)"); return slp_vt_split(e, sty); }
     if st != TE_VECTORIZE { sv_fail("vectorizeTree of strided / scatter / compress / expand nodes"); }
     if slp_te[e].cop != CO_NONE && !te_is_alt_shuffle(e) && slp_te[e].cop != CO_MINMAX && slp_te[e].cop != CO_FMULADD {
         sv_fail("vectorizeTree of the ReducedBitcast / ReducedCmpBitcast combined nodes");
@@ -1746,8 +1863,10 @@ fn sv_set_after(veci: i32) {
     }
 }
 
-fn slp_vectorize_tree() -> i32 {
-    if slp_uil_on { sv_fail("vectorizeTree of reductions"); }
+fn slp_vectorize_tree() -> i32 { let none_: i32[1] = [0]; return slp_vectorize_tree_rdx(-1, none_[..0]); }
+// vectorizeTree(ExternallyUsedValues, ReductionRoot, VectorValuesAndScales) (the vectors of VectorValuesAndScales
+// are `vvas`; ExternallyUsedValues only feed an assertion)
+fn slp_vectorize_tree_rdx(rdx_root: i32, vvas: const i32[:]) -> i32 {
     sh_clear(SH_E2LI);
     slp_postponed.clear();
     for b in slp_bs.len { slp_schedule_block(b as i32); }
@@ -1762,7 +1881,8 @@ fn slp_vectorize_tree() -> i32 {
         slp_last_instruction_in_bundle(te);
     }
     vcb_cf = true;
-    sv_set_entry_begin();
+    vcb_tf = true;
+    if rdx_root >= 0 { sip_set_inst(rdx_root); } else { sv_set_entry_begin(); }
     // gather operands of nodes with external uses only
     var ge_te: i32[>..<] = [];
     var ge_last: i32[>..<] = [];
@@ -1941,13 +2061,74 @@ fn slp_vectorize_tree() -> i32 {
     }
     let k_assign = md_kind_id("DIAssignID");
     for r in removed { if inst_get_md(r, k_assign) >= 0 { sv_fail("mergeDIAssignID"); } }
-    slp_remove_instructions_and_operands(removed);
+    // Clear up reduction references, if any.
+    if slp_uil_on {
+        for i in removed {
+            let c0 = slp_tree_entries_head(i);
+            if c0 < 0 { continue; }
+            var ie = slp_lk[c0].x;
+            let cs = slp_lk_head(SH_SPLIT, i as i64);
+            if cs >= 0 && slp_lk[cs].x < ie { ie = slp_lk[cs].x; }
+            let g0 = te_is_gather(0);
+            let has_user = slp_te[ie].ui_te >= 0;
+            let keep = ie != 0 &&
+                !(g0 && has_user && (slp_lk_contains(SH_V2G, i as i64, 0) || (slp_te[ie].ui_te == 0 && slp_te[ie].ui_edge < 0))) &&
+                !(slp_te[0].state == TE_SPLIT && has_user && slp_contains(te_scalars(0), i)) &&
+                !(slp_gathered_loads_first >= 0 && (ie as i64) >= slp_gathered_loads_first && g0 && slp_contains(te_scalars(0), i)) &&
+                !(!g0 && te_is_copyable_element(0, i));
+            if keep { continue; }
+            // replaceUsesWithIf(poison, user in UserIgnoreList), except the condition of a logical and/or select
+            var lsel: i32[>..<] = [];
+            var us_u: i32[>..<] = [];
+            var us_k: i64[>..<] = [];
+            var u = vals[i].first_use;
+            while u >= 0 {
+                let usr = uses[u].user;
+                let k = (u - vals[usr].ops) as i64;
+                u = uses[u].next;
+                if is_inst_op(usr, OP_SELECT) && k == 0 && (sv_is_logical_and(usr) || sv_is_logical_or(usr)) {
+                    lsel.push(usr);
+                    continue;
+                }
+                if slp_uil_contains(usr) { us_u.push(usr); us_k.push(k); }
+            }
+            for j in us_u.len { set_op(us_u[j], us_k[j], c_poison(vals[i].ty)); }
+            for sel in lsel { set_op(sel, 0, c_null(vals[op(sel, 0)].ty)); }
+        }
+    }
+    slp_remove_instructions_and_operands_vvas(removed, vvas);
     sh_clear(SH_INSTRSZ);
     slots_invalidate();
-    return slp_te[0].vv;
+    var vec = slp_te[0].vv;
+    if slp_reduction_bw != 0 && slp_te[0].mbw > 0 && slp_reduction_bw != slp_te[0].mbw as i64 {
+        let saved = sip_save();
+        sip_set_inst(rdx_root);
+        if slp_is_reduced_bitcast_root() || (te_has_state(0) && slp_te[0].cop == CO_RCMP_BITCAST && slp_te[0].state == TE_VECTORIZE) {
+            vec = sv_int_cast(vec, ty_int(slp_reduction_bw), slp_te[0].mbw_s);
+        } else {
+            vec = sv_int_cast(vec, ty_vector(ty_int(slp_reduction_bw), ty_count(vals[vec].ty), false), slp_te[0].mbw_s);
+        }
+        sip_restore(saved);
+    }
+    vcb_tf = false;
+    return vec;
+}
+// Constant::isOneValue for an i1 / <N x i1> constant
+fn sv_is_one_value(c: i32) -> bool {
+    if vals[c].kind == VK_CINT { return ap_is_one(ci_ap(c)); }
+    if ty_is_vector(vals[c].ty) && is_constant(c) { let sp = c_splat_value(c); return sp >= 0 && vals[sp].kind == VK_CINT && ap_is_one(ci_ap(sp)); }
+    return false;
+}
+// m_LogicalAnd / m_LogicalOr of a select
+fn sv_is_logical_and(s: i32) -> bool {
+    let c = op(s, 0);
+    return vals[c].ty == vals[s].ty && ty_bits(ty_scalar(vals[s].ty)) == 1 && ty_is_int(ty_scalar(vals[s].ty)) && is_null_value(op(s, 2));
+}
+fn sv_is_logical_or(s: i32) -> bool {
+    let c = op(s, 0);
+    return vals[c].ty == vals[s].ty && ty_bits(ty_scalar(vals[s].ty)) == 1 && ty_is_int(ty_scalar(vals[s].ty)) && sv_is_one_value(op(s, 1));
 }
 
-// removeInstructionsAndOperands(DeadVals, {})
 // vectorizeTree(): run through the list of postponed gathers and emit them, replacing the stub loads
 fn slp_emit_postponed_gathers() {
     var pv_vec: i32[>..<] = [];   // PostponedValues: vector -> entries
@@ -2014,7 +2195,9 @@ fn slp_emit_postponed_gathers() {
         slp_erase_instruction(prev);
     }
 }
-fn slp_remove_instructions_and_operands(dead_vals: const i32[:]) {
+// removeInstructionsAndOperands(DeadVals, VectorValuesAndScales)
+fn slp_remove_instructions_and_operands(dead_vals: const i32[:]) { let none_: i32[1] = [0]; slp_remove_instructions_and_operands_vvas(dead_vals, none_[..0]); }
+fn slp_remove_instructions_and_operands_vvas(dead_vals: const i32[:], vvas: const i32[:]) {
     var dead: i32[>..<] = [];
     for i in dead_vals { slp_erase_instruction(i); }
     sh_clear(SH_VTMP);
@@ -2045,7 +2228,7 @@ fn slp_remove_instructions_and_operands(dead_vals: const i32[:]) {
             if ov < 0 { continue; }
             set_op(vi, k, -1);
             if !has_use_list(ov) || vals[ov].first_use >= 0 { continue; }
-            if is_inst(ov) && !slp_is_deleted(ov) && is_instruction_trivially_dead(ov) { dead.push(ov); }
+            if is_inst(ov) && !slp_is_deleted(ov) && (!ty_is_vector(vals[ov].ty) || !slp_contains(vvas, ov)) && is_instruction_trivially_dead(ov) { dead.push(ov); }
         }
         inst_remove_from_parent(vi);
         slp_erase_instruction(vi);

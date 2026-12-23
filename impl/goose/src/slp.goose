@@ -250,23 +250,32 @@ fn slp_vectorize_hor_reduction(p: i32, root: i32, bb: i32, postponed: i32[>..<]&
     q_l.push(0);
     var visited: i32[>..<] = [];
     let maxd = slp_recursion_max_depth();
+    var res = false;
     while qh < q_i.len {
         let inst = q_i[qh];
         var level = q_l[qh];
         qh++;
         if slp_is_deleted(inst) { continue; }
-        // TryToReduce(Inst): nothing is vectorized yet (a tree that is not tiny fails loudly), so it never returns
-        // a value
         let red = slp_try_to_reduce_inst(inst);
-        if red >= 0 { fatal("internal: SLP: unexpected reduced value"); }
-        // TryAppendToPostponedInsts(Inst)
-        var seed = inst;
-        if try_ops_as_new_seeds && seed == root {
-            seed = slp_non_phi_operand(root, p);
-            if seed < 0 { break; }
+        if red >= 0 {
+            res = true;
+            if is_inst(red) && red != inst {
+                // Try to find another reduction.
+                q_i.push(red);
+                q_l.push(level);
+                continue;
+            }
+            if slp_is_deleted(inst) { continue; }
+        } else {
+            // TryAppendToPostponedInsts(Inst)
+            var seed = inst;
+            if try_ops_as_new_seeds && seed == root {
+                seed = slp_non_phi_operand(root, p);
+                if seed < 0 { break; }
+            }
+            let so = iop(seed);
+            if so != OP_ICMP && so != OP_FCMP && so != OP_INSERTELEMENT && so != OP_INSERTVALUE { postponed.push(seed); }
         }
-        let so = iop(seed);
-        if so != OP_ICMP && so != OP_FCMP && so != OP_INSERTELEMENT && so != OP_INSERTVALUE { postponed.push(seed); }
         level++;
         if level < maxd {
             for k in nops(inst) {
@@ -278,14 +287,14 @@ fn slp_vectorize_hor_reduction(p: i32, root: i32, bb: i32, postponed: i32[>..<]&
                 if !is_inst(o) { continue; }
                 let oo = iop(o);
                 if oo != OP_PHI && oo != OP_ICMP && oo != OP_FCMP && oo != OP_INSERTELEMENT && oo != OP_INSERTVALUE &&
-                   inst_parent(o) == bb {
+                   !slp_is_deleted(o) && inst_parent(o) == bb {
                     q_i.push(o);
                     q_l.push(level);
                 }
             }
         }
     }
-    return false;
+    return res;
 }
 
 // tryToVectorize(I, R, FMACandidates, AllowFMACandidates)
@@ -305,8 +314,8 @@ fn slp_try_to_reduce_pair(inst: i32, a: i32, b: i32) -> bool {
     hr_new_group();
     hr_group_push(a);
     hr_group_push(b);
-    hr_r2o_add(a);
-    hr_r2o_add(b);
+    hr_r2o_add(a, inst);
+    hr_r2o_add(b, inst);
     // matchReductionForOperands()
     hr_rk = hr_is_vectorizable(hr_kind, inst, true);
     if hr_rk == RO_NONE { return false; }

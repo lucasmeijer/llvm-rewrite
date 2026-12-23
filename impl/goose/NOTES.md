@@ -1443,13 +1443,25 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   dead on X86: isLegalInterleavedAccessType is false). Note LLVM 23.1.5's gatherPossiblyVectorizableLoads appends
   *two* identical new lists for a load that matches no list (`emplace_back().append(Data)` then
   `AddNewLoads(emplace_back())`); ported as is. L1.vectorize.slp opt 61 -> 360, L2.pipeline-O2 201 -> 232.
+- **Reductions (2026-12-23, goose_vector):** slp_hr.goose now ports all of tryToReduce (TrackedVals as
+  WeakTrackingVH handles, VectorizedVals, RequiredExtract, LocalExternallyUsedValues, getReductionCost, the
+  emission: createOp, createSingleOp, both emitReduction, emitScaleForReusedOps, emitReusedOps, FinalGen /
+  FixBoolLogicalOps) and tryToReduceOrdered; slp_vec.goose's slp_vectorize_tree_rdx is vectorizeTree(
+  ExternallyUsedValues, ReductionRoot, VectorValuesAndScales) and SplitVectorize nodes are emitted. Traps:
+  - The HorizontalReduction has its own IRBuilder (insert point, debug location, FastMathFlags) next to BoUpSLP's;
+    both are vcb_*, so hr_try_to_reduce saves/restores the insert point around vectorizeTree and applies its FMF
+    (`hrb_fmf`) to every FP instruction it creates (IRBuilder::setFPAttrs).
+  - Both builders are IRBuilder<TargetFolder>: `vcb_tf` (vector_combine.goose) makes vcb_* fold intrinsics with all
+    constant operands, casts via ConstantFoldCastOperand and runs ConstantFoldConstant on folded constant
+    expressions (that is what turns a `gep (i8, @a, i16 1)` element into `i64 1`).
+  - Never hold a SH_TMP* slot across transformNodes / the cost model: tryToReduce's sets have slots 57-62.
+  - tryToReduce calls calculateTreeCostAndTrimNonProfitable(VL) without the RdxRoot (only tryToReduceOrdered
+    passes it); matchOrderedReduction reverses the leaves to the accumulation order.
 - **Next steps, in order:**
-  1. HorizontalReduction after the tree (tryToReduce from `V.reorderTopToBottom()` on: LocalExternallyUsedValues,
-     getReductionCost, getTreeCost with the reduction cost and InsertPt, vectorizeTree(ExternallyUsedValues,
-     ReductionRoot, VectorValuesAndScales), emitReduction / createSingleOp / emitReusedOps / emitScaleForReusedOps,
-     FinalGen, const.rdx) and tryToReduceOrdered. ~110 slp test lines fail at "BoUpSLP's cost model".
-  2. Strided / compressed / interleaved memory costs and codegen, split nodes, createInsertVector in
-     ShuffleInstructionBuilder::finalize, the remaining flags (-slp-revec, -slp-max-vf, ...).
+  1. The remaining loud failures in L1.vectorize.slp: ReducedBitcast / ReducedCmpBitcast codegen, struct-typed
+     scalars (getWidenedType of a struct), getVectorSpillReloadCost over the register budget, strided / scatter /
+     compress memory nodes (cost + codegen), adjustExtracts over several registers, trimming gathered-loads nodes,
+     matchesShlZExt, REVEC, the -slp-* flags still unknown (-slp-revec, -slp-max-vf, ...).
 - **Design notes:** buildTreeRec can't hold growable locals across its recursion, so every list it passes down is a
   run of the tree pools (appended, never shrunk until deleteTree); the operand lists built for a node *are* the node's
   operands (TreeEntry::setOperands copies in LLVM, but nothing changes the local copy afterwards). Helpers it calls

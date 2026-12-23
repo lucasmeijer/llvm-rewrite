@@ -67,13 +67,3 @@ fn slp_after_tree_list(first: i32, vf: i64) -> bool {
     }
     return false;
 }
-// HorizontalReduction::tryToReduce; `int_minmax` are the reduction ops whose getRdxKind is an integer min/max
-fn slp_after_tree_reduction(ignore_reorder: bool, int_minmax: const i32[:]) {
-    slp_reorder_top_to_bottom();
-    slp_reorder_bottom_to_top(ignore_reorder);
-    sh_clear(SH_UILMM);
-    for v in int_minmax { sh_add(SH_UILMM, v as i64, 0); }
-    slp_transform_nodes();
-    slp_compute_minimum_value_sizes();
-    slp_cost_model_not_ported();
-}

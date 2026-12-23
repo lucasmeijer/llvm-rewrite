@@ -159,6 +159,7 @@ var vcb_pos: i32 = -1;         // insert before this instruction; -1 = the end o
 var vcb_head: bool = false;    // the iterator's head bit
 var vcb_dl: i32 = -1;          // StoredDL (!dbg md id)
 var vcb_cf: bool = false;      // ConstantFolder (a local IRBuilder<>) instead of InstSimplifyFolder
+var vcb_tf: bool = false;      // with vcb_cf: a TargetFolder (SLPVectorizer's builders), which also folds intrinsics
 
 // SetInsertPoint(I)
 fn vcb_set(i: i32) { vcb_bb = inst_parent(i); vcb_pos = i; vcb_head = false; vcb_dl = inst_get_md(i, 0); }
@@ -188,10 +189,12 @@ fn vcf_begin() -> SQ {
 fn vcf_end() { sq_no_dt = vcf_save_dt; sq_no_ac = vcf_save_ac; sq_no_tli = vcf_save_tli; dc_active = vcf_save_dc; }
 
 // Folder.FoldBinOp / FoldBinOpFMF
+// TargetFolder::Fold(C) = ConstantFoldConstant(C, DL) on the folded constant expression
+fn vcf_tf(c: i32) -> i32 { if vcb_tf && c >= 0 { cf_fold_constant(c) } else { c } }
 fn vcf_binop(o: i64, a: i32, b: i32, fmf: u8) -> i32 {
     if vcb_cf {
         if !is_constant(a) || !is_constant(b) { return -1; }
-        if is_desirable_binop(o) { return ce_binop(o, a, b, 0); }
+        if is_desirable_binop(o) { return vcf_tf(ce_binop(o, a, b, 0)); }
         return cf_binop(o, a, b);
     }
     let q = vcf_begin();
@@ -261,7 +264,11 @@ fn vcb_select(c: i32, t: i32, f: i32, fmf: u8, name: const u8[:]) -> i32 {
 fn vcb_cast(o: i64, v: i32, ty: i32, name: const u8[:]) -> i32 {
     if vals[v].ty == ty { return v; }
     if vcb_cf {
-        if is_constant(v) { let r = ce_cast(o, v, ty); if r >= 0 { return r; } }
+        if is_constant(v) {
+            // TargetFolder::FoldCast: ConstantFoldCastOperand
+            let r = if vcb_tf { cf_fold_cast_operand(o, v, ty) } else { ce_cast(o, v, ty) };
+            if r >= 0 { return r; }
+        }
     } else {
         let q = vcf_begin();
         let r = simplify_cast(o, v, ty, q, RECURSION_LIMIT);
@@ -288,7 +295,7 @@ fn vcb_shuffle(v1: i32, v2: i32, mask: const i32[:], name: const u8[:]) -> i32 {
             var tmp: i32[>..<] = [];
             for m in mask { tmp.push(m); }
             let r = ce_shufflevector(v1, v2, tmp);
-            if r >= 0 { return r; }
+            if r >= 0 { return vcf_tf(r); }
         }
     } else {
         let mark = is_ops.len;
@@ -310,7 +317,7 @@ fn vcb_shuffle1(v: i32, mask: const i32[:], name: const u8[:]) -> i32 { vcb_shuf
 // CreateExtractElement(Vec, Idx, Name)
 fn vcb_extract(vec: i32, idx: i32, name: const u8[:]) -> i32 {
     if vcb_cf {
-        if is_constant(vec) && is_constant(idx) { return ce_extractelement(vec, idx); }
+        if is_constant(vec) && is_constant(idx) { return vcf_tf(ce_extractelement(vec, idx)); }
     } else {
         let q = vcf_begin();
         let r = simplify_extractelement(vec, idx, q);
@@ -322,7 +329,7 @@ fn vcb_extract(vec: i32, idx: i32, name: const u8[:]) -> i32 {
 // CreateInsertElement(Vec, NewElt, Idx, Name)
 fn vcb_insert_elt(vec: i32, elt: i32, idx: i32, name: const u8[:]) -> i32 {
     if vcb_cf {
-        if is_constant(vec) && is_constant(elt) && is_constant(idx) { return ce_insertelement(vec, elt, idx); }
+        if is_constant(vec) && is_constant(elt) && is_constant(idx) { return vcf_tf(ce_insertelement(vec, elt, idx)); }
     } else {
         let q = vcf_begin();
         let r = simplify_insertelement(vec, elt, idx, q);
@@ -401,7 +408,18 @@ fn vcb_extract_value(agg: i32, idx: i64, name: const u8[:]) -> i32 {
 
 // Folder.FoldIntrinsic(ID, Ops, RetTy, FMF, CtxF): ConstantFolder does not fold intrinsics
 fn vcf_intrinsic(id: i64, argsv: const i32[:], rty: i32, fmf: u8) -> i32 {
-    if vcb_cf { return -1; }
+    if vcb_cf {
+        if !vcb_tf { return -1; }
+        // TargetFolder::FoldIntrinsic: ConstantFoldIntrinsic when every operand is a constant
+        for a in argsv { if !is_constant(a) { return -1; } }
+        let mark = is_ops.len;
+        for a in argsv { is_ops.push(a); }
+        var cx = vcb_pos;
+        if cx < 0 { cx = block_last(vcb_bb); }
+        let r = cf_fold_scalar_call(cx, id as i32, rty, mark, argsv.len);
+        is_ops.resize(mark);
+        return r;
+    }
     let mark = is_ops.len;
     for a in argsv { is_ops.push(a); }
     let q = vcf_begin();

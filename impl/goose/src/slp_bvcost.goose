@@ -1331,5 +1331,6 @@ fn slp_no_imask() -> const i64[:] { slp_no_i64_buf[..0] }
 var slp_no_i64_buf: i64[1];
 // shortBundleName(VL, Idx)
 fn slp_short_bundle_name(vl: const i32[:], idx: i32) {
-    errs("Idx: "); errs_int(idx as i64); errs(", n="); errs_int(vl.len); errs(" ["); slp_dv(vl[0]); errs(", ..]");
+    if idx >= 0 { errs("Idx: "); errs_int(idx as i64); errs(", "); }
+    errs("n="); errs_int(vl.len); errs(" ["); slp_dv(vl[0]); errs(", ..]");
 }

@@ -1140,7 +1140,19 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
             break;
         }
     }
-    if vvals.len > 0 && slp_te[0].mbw > 0 { slp_fail("getTreeCost: the reduced value resize cost"); }
+    // Add reduced value cost, if resized.
+    if vvals.len > 0 && slp_te[0].mbw > 0 {
+        let dst: i32 = vals[te_scalar(0, 0)].ty;
+        let osz = dl_size_bits(ty_scalar(dst));
+        let ssz = if slp_reduction_bw == 0 { slp_te[0].mbw as i64 } else { slp_reduction_bw };
+        if osz != ssz {
+            var o = OP_TRUNC;
+            if osz > ssz { o = if slp_te[0].mbw_s { OP_SEXT } else { OP_ZEXT }; }
+            if ty_is_vector(dst) { slp_fail("REVEC reductions"); }
+            let cc = tv_cast(o, dst, ty_int(ssz), 0, TCK_RECIP_THROUGHPUT, -1);
+            cost = tc_add(cost, scale_cost(cc, 0, -1, rdx_root));
+        }
+    }
     if thr < 0 && slp_te.len > 1 && is_inst_op(te_scalar(0, 0), OP_INSERTELEMENT) && te_has_state(1) && slp_te[1].state == TE_VECTORIZE {
         var all = true;
         for v in te_scalars(1) { if !sh_has(SH_EUORIG, v as i64, 0) { all = false; break; } }
@@ -1274,8 +1286,30 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
         let ic = tv_scalarization_overhead(fty, si_dem[si_dem_at[si]..(si_dem_at[si] + n)], true, false, TCK_RECIP_THROUGHPUT);
         cost = tc_sub(cost, ic);
     }
+    // Add the cost for reduced value resize (if required).
     if slp_reduction_bw != 0 && slp_te[0].mbw > 0 && slp_te[0].mbw as i64 != slp_reduction_bw {
-        slp_fail("getTreeCost: the reduced value resize cost (ReductionBitWidth)");
+        let src = slp_te[0].mbw as i64;
+        let dst = slp_reduction_bw;
+        var o = OP_TRUNC;
+        if src < dst {
+            var arith = true;
+            for v in slp_uil_vals {
+                let x = iop(v);
+                if !(x == OP_ADD || x == OP_FADD || x == OP_MUL || x == OP_FMUL || x == OP_AND || x == OP_OR || x == OP_XOR) { arith = false; break; }
+            }
+            if arith { o = OP_BITCAST; } else { o = if slp_te[0].mbw_s { OP_SEXT } else { OP_ZEXT }; }
+        }
+        if o != OP_BITCAST {
+            let svt = slp_widened_type(ty_int(src), te_vector_factor(0));
+            let dvt = slp_widened_type(ty_int(dst), te_vector_factor(0));
+            var cch = slp_te_cast_context_hint(0);
+            let eo = te_opcode(0);
+            if eo == OP_SEXT || eo == OP_ZEXT || eo == OP_TRUNC { cch = slp_te_cast_context_hint(slp_operand_entry(0, 0)); }
+            var cc = tv_cast(o, dvt, svt, cch, TCK_RECIP_THROUGHPUT, -1);
+            cc = scale_cost(cc, 0, -1, rdx_root);
+            cost = tc_add(cost, cc);
+            if slp_dbg_on { errs("SLP: Adding cost "); slp_errs_cost(cc); errs(" for final resize for reduction from <type> to <type>\n"); slp_dbg_flush(); }
+        }
     }
     var spill: i64 = -1;
     if cost < -thr {
