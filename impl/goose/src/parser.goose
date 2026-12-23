@@ -2853,6 +2853,9 @@ fn parse_module(path: const u8[:]) {
     src_name.clear();
     src_name.append(path);
     cur_module = new_module();
+    // LLParser's per-module state (a fresh LLParser per file; llvm-link parses several into one context)
+    gnum.clear(); gfwd_num.clear(); name2type.clear(); numbered_types.clear(); md_slots.clear();
+    attr_grps.clear(); name2comdat.clear(); grp_refs.clear(); ba_fwd.clear();
     modules[cur_module].module_id = intern(path);
     modules[cur_module].source_filename = intern(path);
     gfwd_st = new_symtab();
@@ -3071,6 +3074,8 @@ fn declare_forward_intrinsics() {
 
 // opt's DataLayout callback: no datalayout in the IR but a triple -> Triple::computeDataLayout.
 var cl_mtriple: u8[>..];
+// opt's parseIR DataLayout callback infers one from the triple; llvm-link passes no callback (false there)
+var parse_infer_datalayout = true;
 var cl_datalayout: u8[>..];     // -data-layout: overrides the module's (highest priority in opt's callback)
 fn infer_datalayout() {
     if cl_datalayout.len > 0 {
@@ -3082,7 +3087,7 @@ fn infer_datalayout() {
     var t: u8[>..] = [];
     if cl_mtriple.len > 0 { t.append(cl_mtriple); }
     else if modules[cur_module].triple >= 0 { t.append(sbytes(modules[cur_module].triple)); }
-    if t.len == 0 { return; }
+    if t.len == 0 || !parse_infer_datalayout { return; }
     var d: u8[>..] = [];
     if !compute_x86_datalayout(t, d) { fatal(str("cannot infer a data layout for target triple '", t, "' (only x86 is supported)")); }
     modules[cur_module].datalayout = intern(d);

@@ -220,12 +220,50 @@ fn ty_target_type(t: i32, k: i64) -> i32 { ints[types[t].a + 1 + k] }
 fn ty_target_nints(t: i32) -> i64 { types[t].cnt - 1 - ty_target_ntypes(t) }
 fn ty_target_int(t: i32, k: i64) -> i64 { ints[types[t].a + 1 + ty_target_ntypes(t) + k] as i64 }
 
+// StructType::create(Context, Name): the name goes through ty_set_struct_name, so a name already taken in the
+// context (llvm-link parses every module into one context) becomes "name.N".
 fn ty_named_struct(name: i32) -> i32 {
     let id = types.len as i32;
     ty_check_room();
-    types.push(Ty { kind: TK_STRUCT, flags: TF_NAMED | TF_OPAQUE, n: 0, a: 0, cnt: 0, name: name, hash: 0 });
+    types.push(Ty { kind: TK_STRUCT, flags: TF_NAMED | TF_OPAQUE, n: 0, a: 0, cnt: 0, name: -1, hash: 0 });
     named_types.push(id);
+    if name >= 0 { ty_set_struct_name(id, sbytes(name)); }
     return id;
+}
+
+// LLVMContextImpl::NamedStructTypes (string id -> struct type, -1 = free) and NamedStructTypesUniqueID.
+var struct_by_name: i32[>..];
+var struct_name_uid: i64 = 0;
+
+fn ty_struct_named(name: i32) -> i32 { if name >= 0 && name < struct_by_name.len { struct_by_name[name] } else { -1 } }
+fn ty_struct_name_free(name: i32) -> bool { ty_struct_named(name) < 0 }
+fn ty_struct_name_claim(name: i32, t: i32) {
+    while struct_by_name.len <= name { struct_by_name.push(-1); }
+    struct_by_name[name] = t;
+}
+
+// StructType::setName: an empty name removes it; a name in use gets ".N" with the context-wide counter.
+fn ty_set_struct_name(t: i32, nm: const u8[:]) {
+    let old = types[t].name;
+    if old >= 0 && sbytes(old) == nm { return; }
+    if nm.len == 0 && old < 0 { return; }
+    if old >= 0 && ty_struct_named(old) == t { struct_by_name[old] = -1; }
+    if nm.len == 0 { types[t].name = -1; return; }
+    var id = intern(nm);
+    if !ty_struct_name_free(id) {
+        var buf: u8[>..] = [];
+        loop {
+            buf.clear();
+            buf.append(nm);
+            buf.push('.');
+            format_u64_dec(buf, struct_name_uid as u64);
+            struct_name_uid += 1;
+            id = intern(buf);
+            if ty_struct_name_free(id) { break; }
+        }
+    }
+    ty_struct_name_claim(id, t);
+    types[t].name = id;
 }
 fn ty_set_body(t: i32, at: i32, n: i64, packed: bool) {
     types[t].a = at;

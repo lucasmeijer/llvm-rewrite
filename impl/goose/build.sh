@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds bin/{opt,llc,llvm-link}. Called by the harness before every check; keep it incremental and quick.
+# Builds bin/{opt,llc} and bin/llvm-link (a link to bin/opt). Called by the harness before every check; keep it incremental and quick.
 # NOTES.md "Build" has the measurements behind this script.
 #
 # Up to date check: a SHA-256 of every input (all of src/, this script, tools/splitc.py, the goose and clang
@@ -103,7 +103,7 @@ build_whole() {  # $1 = tool, $2 = output path
   goose build --stack-reserve "$reserve" --cc "$cc" -o "$2" "src/$1.goose" >/dev/null
 }
 
-for tool in opt llc llvm-link; do
+for tool in opt llc; do
   h=$(inputs_hash "$tool")
   if [ -x "bin/$tool" ] && [ "$(cat "bin/.$tool.stamp" 2>/dev/null || true)" = "$h" ]; then continue; fi
   rm -f "bin/.$tool.stamp"
@@ -124,6 +124,12 @@ for tool in opt llc llvm-link; do
   fi
   echo "$h" > "bin/.$tool.stamp"
 done
+# llvm-link is opt's binary (opt.goose's main dispatches on argv[0]): one goose frontend run and one C compile
+# instead of two, since llvm-link needs most of the IR core. A hard link keeps argv[0] = .../llvm-link.
+if [ -x bin/opt ] && ! [ bin/llvm-link -ef bin/opt ]; then
+  rm -f bin/llvm-link bin/.llvm-link.stamp
+  ln -f bin/opt bin/llvm-link 2>/dev/null || cp -f bin/opt bin/llvm-link
+fi
 rm -f bin/.stack-reserve   # the old mtime-based scheme's stamp
 
 # Keep the cache bounded: objects and binaries unused for two days go.

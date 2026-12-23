@@ -10,9 +10,17 @@ import layoutstats;
 import tli;
 import triple;
 import pipelines;
+import llvm_link;
 
 fn main() {
     let av = args();
+    // one binary for opt and llvm-link (build.sh links bin/llvm-link to bin/opt): dispatch on argv[0]'s base name
+    if av.len > 0 {
+        let a0 = av[0];
+        var b: i64 = 0;
+        for c, k in a0 { if c == '/' { b = k + 1; } }
+        if a0[b..] == "llvm-link" { llvm_link_main(); return; }
+    }
     var input: u8[>..] = [];
     var output: u8[>..] = [];
     var pipeline: u8[>..] = [];

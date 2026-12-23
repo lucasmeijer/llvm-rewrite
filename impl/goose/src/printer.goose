@@ -178,6 +178,7 @@ var tf_seen_val: bool[>..];
 var tf_seen_md: bool[>..];
 var tf_seen_al: bool[>..];
 var tf_structs: i32[>..];
+var tf_identified: i32[>..];          // TypeFinder::run(M, OnlyNamed = false): every identified struct, in order
 var tf_work: i32[>..<];
 var numbered_struct_slot: i32[>..];   // type id -> number for unnamed identified structs
 
@@ -320,9 +321,11 @@ fn type_finder(m: i32) {
     numbered_struct_slot.resize(types.len, -1);
     var nn: i32 = 0;
     var keep = 0;
+    tf_identified.clear();
     for k in tf_structs.len {
         let t = tf_structs[k];
         if (types[t].flags & TF_NAMED) == 0 { continue; }
+        tf_identified.push(t);
         if types[t].name < 0 { numbered_struct_slot[t] = nn; nn++; }
         else { tf_structs[keep] = t; keep++; }
     }
