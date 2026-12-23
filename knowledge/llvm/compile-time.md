@@ -34,3 +34,31 @@ times approximate.
   following `break-false-deps` gets the same result from the legacy pass manager. It is computed even for functions
   where ExecutionDomainFix returns early (no VR128X register used). Verified with callgrind on lua: 504 calls of
   `ReachingDefInfoWrapperPass::runOnMachineFunction` for 504 functions, ~89 M instructions (1.8% of llc -O2).
+
+## Caches LLVM keeps that a port easily misses (found profiling goose, 2026-12-23)
+
+Each of these made a faithful-but-uncached port several times slower on some input; the source line says where
+LLVM keeps the cache. Reproducing them changes no output.
+
+- **TargetLibraryInfo: `Function::LibFuncCache`** (TargetLibraryInfo.cpp `getLibFunc(const Function &)`): the
+  name lookup is done once per Function (reset when the name changes, Function.cpp `LibFuncCache =
+  UnknownLibFunc`); the CallAnalyzer asks it for every call site it visits.
+- **`WithCache<const Value *>`** (Analysis/WithCache.h): InstCombinerImpl::visitAdd wraps LHS/RHS once and
+  getNoCommonBitsSetResult, computeOverflowForSignedAdd and computeOverflowForUnsignedAdd share their KnownBits
+  (computed by the first query; ComputeNumSignBits does not use it). SimplifyDemanded's disjoint-or check and
+  foldFBinOpOfIntCasts seed WithCache with KnownBits they already have.
+- **LCSSA `LoopExitBlocks`** (LCSSA.cpp, a SmallDenseMap<Loop*, exit blocks>): one map per formLCSSA /
+  formLCSSARecursively / formLCSSAForInstructions call, shared through the recursion and the whole worklist.
+- **StructLayout member offsets** (DataLayout::getStructLayout caches the layout with every element offset) and
+  **StructType's contains-scalable bit** (SCDB_ContainsScalableVector / SCDB_NotContainsScalableVector): BasicAA's
+  DecomposeGEPExpression asks for both per GEP index.
+- **AssumptionCache affected values** (`assumptionsFor(V)`): queries walk only V's assumptions (the quadratic case
+  above is many assumes about one value).
+- **TargetIRAnalysis** results never invalidate (TargetTransformInfo::invalidate returns false), so a function's
+  subtarget (getSubtargetImpl: five string attributes and a StringMap key) is set up once per function per FAM.
+- **AliasScopeTracker::analyse** (InstructionCombining.cpp) and **Instruction::getAAMetadata** return at once when
+  the instruction has no metadata other than !dbg.
+- Containers that keep big-switch inputs linear: hoistCommonCodeFromSuccessors' UniqueSuccessors (SmallSetVector),
+  sinkCommonCodeFromPredecessors' IncomingVals (SmallDenseMap block -> first use) and InstructionsToSink
+  (SmallPtrSet). With linear searches instead, a switch with 8000 cases made `-passes=simplifycfg` 1.6x LLVM's
+  instructions and `-O2` 3.4x (goose, scaling/switch).
