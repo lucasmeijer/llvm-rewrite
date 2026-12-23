@@ -72,6 +72,7 @@ Sd_Key :: struct {
     hashed: bool;
 }
 
+SD_VT2_CACHE :: 256;
 Sd_Use :: struct {
     node: u32;
     res:  u32;
@@ -115,6 +116,7 @@ Sel_Dag :: struct {
     vtl_start: [..] u32;
     vtl_count: [..] u32;
     vtl_map: Table(string, u32, given_hash_function = symtab_str_hash);
+    vt2_cache: [SD_VT2_CACHE] struct { a: u32; b: u32; id: u32; };   // (a, b) -> id + 1 (sd_get_vt_list_arr)
     vt1_ids: [..] u32;        // single-VT lists by MVT: id + 1 (sd_get_vt_list_arr)   // (word-at-a-time hash: keys are u32 rows)
 
     // the CSE map (FoldingSet): open addressing over (hash, node); a slot is live only when its gen is cse_gen, so
@@ -185,14 +187,22 @@ sd_has_n_uses_of_value :: (dag: *Sel_Dag, n: u32, nuses: u32, value: u32) -> boo
 sd_value_has_one_use :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_has_n_uses_of_value(dag, v.node, 1, v.res); }
 // SDNode::users(): the user of each use, in use-list order (a user appears once per operand)
 sd_users :: (dag: *Sel_Dag, n: u32) -> [] u32 {
-    out: [..] u32; out.allocator = temp;
+    c := 0;
     u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { array_add(*out, dag.uses[u].user); u = dag.uses[u].next; }
+    while u != SD_NULL_NODE { c += 1; u = dag.uses[u].next; }
+    out: [] u32;
+    if c == 0 return out;
+    out.data = cast(*u32) alloc(c * size_of(u32),, temp);   // (sized once: no growth)
+    out.count = c;
+    u = dag.n_first_use[n];
+    i := 0;
+    while u != SD_NULL_NODE { out.data[i] = dag.uses[u].user; i += 1; u = dag.uses[u].next; }
     return out;
 }
 // AllNodes in list order (a temp copy: safe against modification while iterating)
 sd_all_nodes :: (dag: *Sel_Dag) -> [] u32 {
     out: [..] u32; out.allocator = temp;
+    array_reserve(*out, dag.num_nodes);
     n := dag.first;
     while n != SD_NULL_NODE { array_add(*out, n); n = dag.n_next[n]; }
     return out;
@@ -247,6 +257,7 @@ sd_reset :: (dag: *Sel_Dag) {
     }
     dag.node_cap = old.node_cap;
     dag.vtl_map = old.vtl_map;
+    dag.vt2_cache = old.vt2_cache;
     dag.vtl_strings = old.vtl_strings;
     // the CSE map: a new generation empties it without touching its slots
     dag.cse_slots = old.cse_slots;
@@ -318,6 +329,14 @@ sd_get_vt_list_arr :: (dag: *Sel_Dag, vts: [] MVT) -> u32 {
             memset(dag.vt1_ids.data + old, 0, (dag.vt1_ids.count - old) * size_of(u32));
         }
         dag.vt1_ids[m] = id + 1;
+        return id;
+    }
+    if vts.count == 2 {   // two-VT lists (value + chain, value + glue, ...): a small direct-mapped cache
+        a := cast(u32) vts[0]; b := cast(u32) vts[1];
+        e := *dag.vt2_cache[(a * 31 + b) & (SD_VT2_CACHE - 1)];
+        if e.id && e.a == a && e.b == b return e.id - 1;
+        id := sd_get_vt_list_arr_slow(dag, vts);
+        e.a = a; e.b = b; e.id = id + 1;
         return id;
     }
     return sd_get_vt_list_arr_slow(dag, vts);
@@ -519,6 +538,7 @@ sd_node_key :: (dag: *Sel_Dag, n: u32, ops: [] SDValue) -> *Sd_Key {
 }
 sd_node_ops :: (dag: *Sel_Dag, n: u32) -> [] SDValue {
     out: [..] SDValue; out.allocator = temp;
+    array_reserve(*out, dag.n_nops[n]);
     for i: 0..cast(s64) dag.n_nops[n] - 1 array_add(*out, sd_op(dag, n, cast(u32) i));
     return out;
 }
@@ -540,7 +560,9 @@ sd_key_hash :: inline (k: *Sd_Key) -> u32 {
 }
 sd_cse_key_eq :: inline (dag: *Sel_Dag, node: u32, w: *u32, n: s64) -> bool {
     if dag.n_key_len[node] != cast(u32) n return false;
-    return memcmp(dag.key_pool.data + dag.n_key_off[node], w, n * size_of(u32)) == 0;
+    p := dag.key_pool.data + dag.n_key_off[node];
+    for i: 0..n - 1 if p[i] != w[i] return false;
+    return true;
 }
 // the slot holding key (w, n, h), or -1
 sd_cse_find_slot :: (dag: *Sel_Dag, w: *u32, n: s64, h: u32) -> s64 {

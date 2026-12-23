@@ -28,10 +28,14 @@ isel_value_has_one_use :: inline (dag: *Sel_Dag, v: SDValue) -> bool { return sd
 // The distinct user nodes of n (SDNode::users(), with repeats as LLVM iterates uses)
 isel_users :: (dag: *Sel_Dag, n: u32) -> [] u32 {
     // handles (HandleSDNode) are use rows owned by no node: skip them
-    out: [..] u32;
-    out.allocator = temp;
+    c := 0;
     u := dag.n_first_use[n];
-    while u != SD_NULL_NODE { if dag.uses[u].user != SD_NULL_NODE array_add(*out, dag.uses[u].user); u = dag.uses[u].next; }
+    while u != SD_NULL_NODE { c += 1; u = dag.uses[u].next; }
+    out: [] u32;
+    if c == 0 return out;
+    out.data = cast(*u32) alloc(c * size_of(u32),, temp);   // (sized once: no growth)
+    u = dag.n_first_use[n];
+    while u != SD_NULL_NODE { if dag.uses[u].user != SD_NULL_NODE { out.data[out.count] = dag.uses[u].user; out.count += 1; } u = dag.uses[u].next; }
     return out;
 }
 // More than one use of a non-chain value of n (CheckFoldableChainNode)
