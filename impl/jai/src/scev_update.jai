@@ -50,7 +50,7 @@ scev_note_rauw :: (old: Value_Id, new: Value_Id) {
 sc_forget_all_loops :: () {
     table_reset(*se.btc); table_reset(*se.pred_btc); table_reset(*se.be_count_users); table_reset(*se.loop_props);
     table_reset(*se.const_evolution); table_reset(*se.value_expr); table_reset(*se.values_at_scopes);
-    table_reset(*se.values_at_scopes_users); table_reset(*se.loop_disp); table_reset(*se.block_disp);
+    table_reset(*se.values_at_scopes_users); smap_reset(*se.loop_disp); smap_reset(*se.block_disp);
     smap_reset(*se.unsigned_ranges); smap_reset(*se.signed_ranges); table_reset(*se.expr_values);
     smap_reset(*se.has_rec); smap_reset(*se.const_multiple); table_reset(*se.predicated_rewrites);
     table_reset(*se.fold_cache); table_reset(*se.fold_cache_user);
@@ -150,13 +150,13 @@ sc_forget_lcssa_phi_with_new_predecessor :: (l: Loop_Id, v: Value_Id) {
     sc_forget_value(v);
 }
 
-sc_forget_loop_dispositions :: () { table_reset(*se.loop_disp); }
+sc_forget_loop_dispositions :: () { smap_reset(*se.loop_disp); }
 
 // forgetBlockAndLoopDispositions(V = nullptr)
 sc_forget_block_and_loop_dispositions :: (v: Value_Id = NONE) {
     if v == NONE {
-        table_reset(*se.block_disp);
-        table_reset(*se.loop_disp);
+        smap_reset(*se.block_disp);
+        smap_reset(*se.loop_disp);
         return;
     }
     if !sc_is_scevable(vtype(v)) return;
@@ -168,10 +168,10 @@ sc_forget_block_and_loop_dispositions :: (v: Value_Id = NONE) {
     table_set(*seen, s, true);
     while work.count > 0 {
         curr := pop(*work);
-        a := table_remove(*se.loop_disp, curr);
-        b := table_remove(*se.block_disp, curr);
+        a := smap_contains(*se.loop_disp, curr); smap_remove(*se.loop_disp, curr);
+        b := smap_contains(*se.block_disp, curr); smap_remove(*se.block_disp, curr);
         if !a && !b continue;
-        users := table_find_pointer(*se.users, curr);
+        users := smap_list_find(*se.users, curr);
         if users for u: users.* {
             if !table_contains(*seen, u) { table_set(*seen, u, true); array_add(*work, u); }
         }

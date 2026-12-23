@@ -65,11 +65,11 @@ Scev_State :: struct {
     unsigned_ranges: Scev_Map(Const_Range);
     signed_ranges: Scev_Map(Const_Range);
     const_multiple: Scev_Map(APInt);
-    loop_disp: Table(Scev_Id, [..] Disp_Entry);
-    block_disp: Table(Scev_Id, [..] Disp_Entry);
+    loop_disp: Scev_Map([..] Disp_Entry);
+    block_disp: Scev_Map([..] Disp_Entry);
     values_at_scopes: Table(Scev_Id, [..] Scope_Entry);
     values_at_scopes_users: Table(Scev_Id, [..] Scope_Entry);   // (L, V) pairs
-    users: Table(Scev_Id, [..] Scev_Id);            // SCEVUsers
+    users: Scev_Map([..] Scev_Id);                  // SCEVUsers
     fold_cache_user: Table(Scev_Id, [..] u64);      // FoldCacheUser
     be_count_users: Table(Scev_Id, [..] u64);       // BECountUsers: (L << 1) | Predicated
     loop_users: Table(Loop_Id, [..] Scev_Id);       // LoopUsers
@@ -121,6 +121,22 @@ smap_grow :: no_inline (m: *Scev_Map($T), s: Scev_Id) {
 smap_remove :: inline (m: *Scev_Map($T), s: Scev_Id) { if cast(s64) s < m.has.count m.has[s] = false; }
 smap_reset :: (m: *Scev_Map($T)) { if m.has.count memset(m.has.data, 0, m.has.count); }
 smap_free :: (m: *Scev_Map($T)) { array_free(m.has); array_free(m.val); }
+// maps to lists: an erased entry keeps its list's buffer for the next one (count reset on re-creation)
+smap_list_find :: inline (m: *Scev_Map([..] $E), s: Scev_Id) -> *[..] E {
+    if cast(s64) s < m.has.count && m.has[s] return *m.val[s];
+    return null;
+}
+smap_list_get :: (m: *Scev_Map([..] $E), s: Scev_Id) -> *[..] E {
+    if cast(s64) s >= m.has.count smap_grow(m, s);
+    l := *m.val[s];
+    if !m.has[s] {
+        m.has[s] = true;
+        l.count = 0;
+        if !l.allocator.proc l.allocator = context.default_allocator;
+    }
+    return l;
+}
+smap_free_lists :: (m: *Scev_Map([..] $E)) { for * m.val array_free(it.*); smap_free(m); }
 Scev_Const_Cache_Entry :: struct { v: u64; bits: u32; id: Scev_Id; }
 SCEV_CONST_CACHE_SIZE :: 1024;
 Scope_Entry :: struct { l: Loop_Id; s: Scev_Id; }   // s == NONE: pending
@@ -185,8 +201,8 @@ scev_free :: (s: *Scev_State) {
     array_free(s.nodes); array_free(s.ops); array_free(s.const_cache);
     deinit(*s.unique); deinit(*s.value_expr); free_lists(*s.expr_values); deinit(*s.fold_cache);
     smap_free(*s.has_rec); smap_free(*s.unsigned_ranges); smap_free(*s.signed_ranges); smap_free(*s.const_multiple);
-    free_lists(*s.loop_disp); free_lists(*s.block_disp); free_lists(*s.values_at_scopes); free_lists(*s.values_at_scopes_users);
-    free_lists(*s.users); free_lists(*s.fold_cache_user); free_lists(*s.be_count_users); free_lists(*s.loop_users);
+    smap_free_lists(*s.loop_disp); smap_free_lists(*s.block_disp); free_lists(*s.values_at_scopes); free_lists(*s.values_at_scopes_users);
+    smap_free_lists(*s.users); free_lists(*s.fold_cache_user); free_lists(*s.be_count_users); free_lists(*s.loop_users);
     smap_free(*s.signed_wrap_tried); smap_free(*s.unsigned_wrap_tried);
     free_btc(*s.btc); free_btc(*s.pred_btc); deinit(*s.const_evolution); deinit(*s.loop_props);
     deinit(*s.pending_loop_predicates); deinit(*s.pending_phi_ranges); deinit(*s.pending_merges); deinit(*s.pending_phi_range_iter);

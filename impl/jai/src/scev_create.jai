@@ -18,8 +18,7 @@ ac_has_assumptions :: (ac: *Assumption_Cache) -> bool { return ac != null && ac_
 sc_register_user :: (user: Scev_Id, ops: [] Scev_Id) {
     for o: ops {
         if sc_is_const(o) continue;
-        p := table_find_pointer(*se.users, o);
-        if !p { blank: [..] Scev_Id; table_set(*se.users, o, blank); p = table_find_pointer(*se.users, o); }
+        p := smap_list_get(*se.users, o);
         found := false;
         for p.* if it == user { found = true; break; }
         if !found array_add(p, user);
@@ -77,7 +76,7 @@ sc_forget_memoized_results :: (scevs: [] Scev_Id) {
     for scevs if !table_contains(*to_forget, it) { table_set(*to_forget, it, true); array_add(*order, it); array_add(*work, it); }
     while work.count > 0 {
         curr := pop(*work);
-        users := table_find_pointer(*se.users, curr);
+        users := smap_list_find(*se.users, curr);
         if users for u: users.* {
             if !table_contains(*to_forget, u) { table_set(*to_forget, u, true); array_add(*order, u); array_add(*work, u); }
         }
@@ -90,8 +89,8 @@ sc_forget_memoized_results :: (scevs: [] Scev_Id) {
 }
 
 sc_forget_memoized_results_impl :: (s: Scev_Id) {
-    table_remove(*se.loop_disp, s);
-    table_remove(*se.block_disp, s);
+    smap_remove(*se.loop_disp, s);
+    smap_remove(*se.block_disp, s);
     smap_remove(*se.unsigned_ranges, s);
     smap_remove(*se.signed_ranges, s);
     smap_remove(*se.has_rec, s);

@@ -249,7 +249,7 @@ scev_verify :: () {
         for k: 0..cast(s64) r.nops - 1 {
             o := se.ops[r.ops + k];
             if sc_is_const(o) continue;
-            u := table_find_pointer(*se.users, o);
+            u := smap_list_find(*se.users, o);
             ok := false;
             if u for u.* if it == cast(Scev_Id) id ok = true;
             if !ok fatal("ScalarEvolution::verify: use of operand % by user % is not being tracked", sc_to_string(o), sc_to_string(cast(Scev_Id) id));

@@ -677,7 +677,7 @@ gvn_hoist_run :: (f: Value_Id) -> Preserved {
     gv.f = f; gv.dt = g.dt; gv.aar = g.aar; gv.md = g.md; gv.ac = ac;
     gv.vn_md_enabled = true;
     vt := *gv.vn;
-    vt.value_numbering.allocator = temp; vt.expr_heads.allocator = temp; vt.expr_entries.allocator = temp;
+    vt.value_numbering.allocator = temp; vt.expr_heads.allocator = temp; vt.expr_entries.allocator = temp; vt.key_words.allocator = temp;
     vt.expressions.allocator = temp; vt.expr_idx.allocator = temp; vt.numbering_phi.allocator = temp;
     vt.numbering_bb.allocator = temp; vt.phi_translate_table.allocator = temp;
     g.gvn = gv;

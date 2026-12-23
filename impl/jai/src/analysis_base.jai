@@ -57,7 +57,7 @@ dc_register_branch :: (dc: *Dom_Cond_Cache, br: Value_Id) {
     }
 }
 dc_conditions_for :: (dc: *Dom_Cond_Cache, v: Value_Id) -> [] Value_Id {
-    if !dc return .[];
+    if !dc || dc.affected.count == 0 return .[];
     p := table_find_pointer(*dc.affected, v);
     if !p return .[];
     return p.*;
@@ -329,6 +329,7 @@ ac_free :: (ac: *Assumption_Cache) {
 }
 ac_assumptions_for :: (ac: *Assumption_Cache, v: Value_Id) -> [] Ac_Elem {
     ac_scan(ac);
+    if ac.affected.count == 0 return .[];   // (no assumptions: most functions)
     p := table_find_pointer(*ac.affected, v);
     if !p return .[];
     return p.*;

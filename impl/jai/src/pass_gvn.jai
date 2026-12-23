@@ -86,11 +86,12 @@ GVN_CMP_OPC :: (op: Opcode, pred: u8) -> u32 { return ((cast(u32) op) << 8) | ca
 // ExpressionNumbering: the DenseMap's equality also intersects call attributes, so entries with the same
 // (opcode, type, varargs) are chained in insertion order and the first compatible one wins (DenseMap's probe
 // sequence meets equal-hash keys in insertion order: the map is never erased from).
-Gvn_Expr_Entry :: struct { attrs: u32; value: u32; next: s64 = -1; }
+Gvn_Expr_Entry :: struct { attrs: u32; value: u32; next: s64 = -1; key: s64; key_len: s64; }   // key: in key_words
 
 Gvn_Vt :: struct {
     value_numbering: Table(Value_Id, u32);
-    expr_heads: Table(string, s64);
+    expr_heads: Table(u64, s64);     // hash of (opcode, type, varargs) -> first entry with that hash
+    key_words: [..] u32;             // the entries' keys: opcode, type, varargs
     expr_entries: [..] Gvn_Expr_Entry;
     next_expr_number: u32;
     expressions: [..] Gvn_Expr;
@@ -179,27 +180,36 @@ gvn_add_dead :: (g: *Gvn, bb: Value_Id) {
 
 gvn_aaq :: inline (g: *Gvn) -> *Aa_Query { return aa_query_new(*g.aar); }
 
-// ---- key of an expression for the hash table (opcode, type, varargs)
-gvn_expr_key :: (e: *Gvn_Expr) -> string {
-    n := 8 + 4 * e.varargs.count;
-    s := alloc_string(n,, allocator = temp);
-    p := cast(*u32) s.data;
-    p[0] = e.opcode; p[1] = e.ty;
-    for e.varargs p[2 + it_index] = it;
-    return s;
+// ---- key of an expression for the hash table (opcode, type, varargs). Entries with the same hash are chained in
+// insertion order; equal keys are compared word by word, so the entries of one key keep their insertion order.
+gvn_expr_hash :: (e: *Gvn_Expr) -> u64 {
+    h: u64 = 0xCBF2_9CE4_8422_2325;
+    h = (h ^ cast(u64) e.opcode) * 0x100_0000_01B3;
+    h = (h ^ cast(u64) e.ty) * 0x100_0000_01B3;
+    for e.varargs h = (h ^ cast(u64) it) * 0x100_0000_01B3;
+    return h ^ (h >> 29);
+}
+gvn_expr_key_eq :: (vt: *Gvn_Vt, x: *Gvn_Expr_Entry, e: *Gvn_Expr) -> bool {
+    if x.key_len != 2 + e.varargs.count return false;
+    w := vt.key_words.data + x.key;
+    if w[0] != e.opcode || w[1] != e.ty return false;
+    for e.varargs if w[2 + it_index] != it return false;
+    return true;
 }
 // ExpressionNumbering.find / operator[]: index of the entry, or -1 (insert = false) / a new 0-valued entry
 gvn_expr_lookup :: (vt: *Gvn_Vt, e: *Gvn_Expr, insert: bool) -> s64 {
-    key := gvn_expr_key(e);
-    found, head := table_find(*vt.expr_heads, key);
+    h := gvn_expr_hash(e);
+    found, head := table_find(*vt.expr_heads, h);
     last: s64 = -1;
     if found {
         k := head;
         while k >= 0 {
             x := *vt.expr_entries[k];
-            ok := true;
-            if x.attrs != 0 || e.attrs != 0 { ok2, _ := attr_list_intersect(x.attrs, e.attrs); ok = ok2; }
-            if ok return k;
+            if gvn_expr_key_eq(vt, x, e) {
+                ok := true;
+                if x.attrs != 0 || e.attrs != 0 { ok2, _ := attr_list_intersect(x.attrs, e.attrs); ok = ok2; }
+                if ok return k;
+            }
             last = k;
             k = x.next;
         }
@@ -207,9 +217,13 @@ gvn_expr_lookup :: (vt: *Gvn_Vt, e: *Gvn_Expr, insert: bool) -> s64 {
     if !insert return -1;
     idx := vt.expr_entries.count;
     ne: Gvn_Expr_Entry; ne.attrs = e.attrs; ne.value = 0;
+    ne.key = vt.key_words.count; ne.key_len = 2 + e.varargs.count;
+    if !vt.key_words.allocator.proc vt.key_words.allocator = vt.expr_entries.allocator;
+    array_add(*vt.key_words, e.opcode); array_add(*vt.key_words, e.ty);
+    for e.varargs array_add(*vt.key_words, it);
     array_add(*vt.expr_entries, ne);
     if last >= 0 vt.expr_entries[last].next = idx;
-    else table_add(*vt.expr_heads, key, idx);
+    else table_add(*vt.expr_heads, h, idx);
     return idx;
 }
 
@@ -552,6 +566,7 @@ gvn_vt_clear :: (vt: *Gvn_Vt) {
     table_reset(*vt.value_numbering);
     table_reset(*vt.expr_heads);
     vt.expr_entries.count = 0;
+    vt.key_words.count = 0;
     table_reset(*vt.numbering_phi);
     table_reset(*vt.numbering_bb);
     table_reset(*vt.phi_translate_table);
@@ -2277,7 +2292,7 @@ gvn_run :: (f: Value_Id, name: string) -> Preserved {
     g.dead_blocks.allocator = temp; g.dead_set.allocator = temp;
     g.leader_heads.allocator = temp; g.leader_nodes.allocator = temp; g.block_rpo.allocator = temp; g.to_split.allocator = temp;
     vt := *g.vn;
-    vt.value_numbering.allocator = temp; vt.expr_heads.allocator = temp; vt.expr_entries.allocator = temp;
+    vt.value_numbering.allocator = temp; vt.expr_heads.allocator = temp; vt.expr_entries.allocator = temp; vt.key_words.allocator = temp;
     vt.expressions.allocator = temp; vt.expr_idx.allocator = temp; vt.numbering_phi.allocator = temp;
     vt.numbering_bb.allocator = temp; vt.phi_translate_table.allocator = temp;
     g.ac = get_assumption_cache(f);

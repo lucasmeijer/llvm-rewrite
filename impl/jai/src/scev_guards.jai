@@ -8,12 +8,11 @@
 // ---------------------------------------------------------------- dispositions
 
 sc_get_loop_disposition :: (s: Scev_Id, l: Loop_Id) -> Loop_Disposition {
-    p := table_find_pointer(*se.loop_disp, s);
-    if !p { blank: [..] Disp_Entry; table_set(*se.loop_disp, s, blank); p = table_find_pointer(*se.loop_disp, s); }
+    p := smap_list_get(*se.loop_disp, s);
     for p.* if it.key == l return cast(Loop_Disposition) it.d;
     array_add(p, .{l, cast(u8) Loop_Disposition.VARIANT});
     d := sc_compute_loop_disposition(s, l);
-    p = table_find_pointer(*se.loop_disp, s);
+    p = smap_list_find(*se.loop_disp, s);
     if p for < k: 0..p.count-1 if p.*[k].key == l { p.*[k].d = cast(u8) d; break; }
     return d;
 }
@@ -61,12 +60,11 @@ sc_is_loop_invariant :: (s: Scev_Id, l: Loop_Id) -> bool { return sc_get_loop_di
 sc_has_computable_loop_evolution :: (s: Scev_Id, l: Loop_Id) -> bool { return sc_get_loop_disposition(s, l) == .COMPUTABLE; }
 
 sc_get_block_disposition :: (s: Scev_Id, bb: Value_Id) -> Block_Disposition {
-    p := table_find_pointer(*se.block_disp, s);
-    if !p { blank: [..] Disp_Entry; table_set(*se.block_disp, s, blank); p = table_find_pointer(*se.block_disp, s); }
+    p := smap_list_get(*se.block_disp, s);
     for p.* if it.key == bb return cast(Block_Disposition) it.d;
     array_add(p, .{bb, cast(u8) Block_Disposition.DOES_NOT_DOMINATE});
     d := sc_compute_block_disposition(s, bb);
-    p = table_find_pointer(*se.block_disp, s);
+    p = smap_list_find(*se.block_disp, s);
     if p for < k: 0..p.count-1 if p.*[k].key == bb { p.*[k].d = cast(u8) d; break; }
     return d;
 }

@@ -280,27 +280,31 @@ ec_key_equal :: (a: Ec_Key, b: Ec_Key) -> bool {
 // ---------------------------------------------------------------- ScopedHashTable
 
 ec_find :: (s: *Early_Cse, k: Ec_Key) -> s32 {
-    h := ec_hash(k);
-    found, b := table_find(*s.by_hash, h);
-    if !found return -1;
+    b, _ := ec_find_h(s, k, ec_hash(k));
+    return b;
+}
+// the bucket of k (or -1) and the head of its hash chain (or -1)
+ec_find_h :: (s: *Early_Cse, k: Ec_Key, h: u64) -> (s32, s32) {
+    found, head := table_find(*s.by_hash, h);
+    if !found return -1, -1;
+    b := head;
     while b >= 0 {
         x := *s.buckets[b];
-        if x.live && ec_key_equal(k, x.key) return b;
+        if x.live && ec_key_equal(k, x.key) return b, head;
         b = x.chain;
     }
-    return -1;
+    return -1, head;
 }
 
 // TopLevelMap[Key]: the bucket, inserted empty when absent
 ec_find_or_add :: (s: *Early_Cse, k: Ec_Key) -> s32 {
-    b := ec_find(s, k);
-    if b >= 0 return b;
     h := ec_hash(k);
+    b, first := ec_find_h(s, k, h);
+    if b >= 0 return b;
     nb: Ec_Bucket;
     nb.key = k; nb.hash = h; nb.live = true;
     id := cast(s32) s.buckets.count;
-    found, first := table_find(*s.by_hash, h);
-    if found {
+    if first >= 0 {
         x := first;
         while s.buckets[x].chain >= 0 x = s.buckets[x].chain;
         array_add(*s.buckets, nb);
