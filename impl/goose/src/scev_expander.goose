@@ -12,7 +12,7 @@
 // Also Loop::getCanonicalInductionVariable and LoopInfo::replacementPreservesLCSSAForm /
 // movementPreservesLCSSAForm (LoopInfo.cpp, LoopInfo.h), Loop::isLoopSimplifyForm.
 // Not ported (fail loudly): the predicate expansions (expandCodeForPredicate, generateOverflowCheck: used by the
-// vectorizers' runtime checks) and post-increment normalization (normalizeForPostIncUse: LSR).
+// vectorizers' runtime checks).
 //
 // One expander exists at a time (`sx_begin` / `sx_end`; SCEVExpander's members are the sx_* globals). The
 // expansion functions form one recursive cycle (expand -> visit* -> expand), so their SmallVectors are runs on
@@ -137,6 +137,7 @@ fn sx_disable_canonical_mode() { sx_canonical = false; }
 fn sx_enable_lsr_mode() { sx_lsr = true; }
 fn sx_set_iv_inc_insert_pos(l: i32, pos: i32) { sx_ivinc_loop = l; sx_ivinc_pos = pos; }
 fn sx_set_chained_phi(pn: i32) { hm_put(sx_chained, pn as u64, 1); }
+fn sx_set_post_inc(ls: const i32[:]) { sx_post_inc.clear(); for x in ls { sx_post_inc.push(x); } }
 fn sx_clear_post_inc() { sx_post_inc.clear(); hm_clear(sx_ipvals); sx_ipvals_order.clear(); }
 recursive fn sx_post_inc_has(l: i32) -> bool { for x in sx_post_inc { if x == l { return true; } } return false; }
 
@@ -1140,11 +1141,46 @@ recursive fn sx_addrec_phi_literally(norm: i32, l: i32) -> i32, i32, bool {
 // expandAddRecExprLiterally(S)
 recursive fn sx_expand_addrec_literally(s: i32) -> i32 {
     let l = sc_loop(s);
-    if sx_post_inc_has(l) { fatal("SCEVExpander: post-increment expansion (normalizeForPostIncUse) is not ported yet"); }
-    let norm = s;
+    let post = sx_post_inc_has(l);
+    var norm = s;
+    if post {
+        // normalizeForPostIncUse(S, {L}, SE, /*CheckInvertible=*/false)
+        let nlm = sx_tmp.len;
+        for x in sc_norm_loops { sx_tmp.push(x); }
+        sc_norm_loops.clear();
+        sc_norm_loops.push(l);
+        norm = sc_normalize_for_post_inc_use(s, false);
+        sc_norm_loops.clear();
+        for j in nlm..sx_tmp.len { sc_norm_loops.push(sx_tmp[j]); }
+        sx_tmp.resize(nlm);
+    }
     var step = sc_get_step_recurrence(norm);
     let pn, trunc_ty, invert = sx_addrec_phi_literally(norm, l);
     var result = pn;
+    if post {
+        // In PostInc mode, use the post-incremented value.
+        let latch = loop_latch(l);
+        if latch < 0 { fatal("PostInc mode requires a unique loop latch!"); }
+        result = sx_phi_in(pn, latch);
+        if is_inst(result) && sx_is_obo(result) {
+            if !sc_has_nuw(s) { sx_set_nuw(result, false); }
+            if !sc_has_nsw(s) { sx_set_nsw(result, false); }
+        }
+        var dom = true;
+        if is_inst(result) {
+            if sxb_pos >= 0 { dom = dt_value_dominates_inst(result, sxb_pos); }
+            else { dom = dt_inst_dominates_block(result, sxb_bb); }
+        }
+        if !dom {
+            let use_subtract = ty_kind(sc_ty(s)) != TK_PTR && sx_non_constant_negative(step);
+            if use_subtract { step = sc_get_negative(step, SF_ANY); }
+            sx_guard_push();
+            sxb_set_it(sx_first_insertion_pt(loop_header(l)));
+            let stepv = sx_expand(step);
+            sx_guard_pop();
+            result = sx_expand_iv_inc(pn, stepv, use_subtract);
+        }
+    }
     if trunc_ty >= 0 {
         if trunc_ty != vals[result].ty || invert { result = sx_fixup_lcssa_form_for(result); }
         if trunc_ty != vals[result].ty { result = sxb_trunc(result, trunc_ty, "", false, false); }

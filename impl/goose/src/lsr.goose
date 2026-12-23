@@ -8,7 +8,7 @@
 // (X86TargetTransformInfo.cpp: isLSRCostLess, canMacroFuseCmp, getNumberOfRegisters, getRegisterClassForType,
 // getScalingFactorCost; X86ISelLowering.cpp: isLegalICmpImmediate, isLegalAddImmediate).
 // Representation: SCEVs are scev.goose ids; a Formula's BaseRegs are a run in lsr_rp (copied before any change);
-// an LSRUse's fixups and formulae are growable runs (LRun) in lsr_fxi / lsr_fp; its Regs set and Uniquifier are
+// an LSRUse's fixups and formulae are growable runs (LsrRun) in lsr_fxi / lsr_fp; its Regs set and Uniquifier are
 // keyed by the use's stable id (uid), which survives DeleteUse's swap with the last use.
 // x86-64 has no scalable vectors, so every Immediate is fixed: a vscale SCEV fails loudly.
 import std;
@@ -37,8 +37,8 @@ fn lsr_np(what: const u8[:]) { fatal(str("loop-reduce: ", what, " is not ported 
 // ---------------------------------------------------------------------------------------------
 // Growable runs in shared pools
 
-struct LRun { at: i32, n: i32, cap: i32 }
-fn lrun0() -> LRun { LRun { at: 0, n: 0, cap: 0 } }
+struct LsrRun { at: i32, n: i32, cap: i32 }
+fn lrun0() -> LsrRun { LsrRun { at: 0, n: 0, cap: 0 } }
 
 var lsr_rp: i32[>..<];        // BaseRegs runs (and other SCEV lists)
 
@@ -514,8 +514,8 @@ let LU_ICMPZERO: i32 = 3;
 struct LFX { user: i32, oper: i32, pil: i32, npil: i32, off: i64 }
 var lsr_pil: i32[>..<];       // PostIncLoops runs
 
-struct LU { uid: i32, kind: i32, mty: i32, mas: i64, fx: LRun, minoff: i64, maxoff: i64, all_out: bool, all_uncond: bool,
-            rigid: bool, fs: LRun, regs: LRun }
+struct LU { uid: i32, kind: i32, mty: i32, mas: i64, fx: LsrRun, minoff: i64, maxoff: i64, all_out: bool, all_uncond: bool,
+            rigid: bool, fs: LsrRun, regs: LsrRun }
 
 var lsr_uses: LU[>..<];
 var lsr_next_uid: i32 = 0;
@@ -530,7 +530,7 @@ var lsr_uq: LUq[>..<];
 var lsr_uqr: i32[>..<];
 
 // growable runs: index pools
-fn lrun_push_i32(r: LRun&, pool: i32[>..<]&, x: i32) {
+fn lrun_push_i32(r: LsrRun&, pool: i32[>..<]&, x: i32) {
     if r.n == r.cap {
         let ncap = if r.cap == 0 { 4 } else { r.cap * 2 };
         let at = pool.len as i32;
@@ -542,7 +542,7 @@ fn lrun_push_i32(r: LRun&, pool: i32[>..<]&, x: i32) {
     pool[r.at + r.n] = x;
     r.n += 1;
 }
-fn lrun_push_lf(r: LRun&, f: LF) {
+fn lrun_push_lf(r: LsrRun&, f: LF) {
     if r.n == r.cap {
         let ncap = if r.cap == 0 { 4 } else { r.cap * 2 };
         let at = lsr_fp.len as i32;
@@ -683,7 +683,7 @@ fn lu_recompute_regs(u: i64) {
 // ---------------------------------------------------------------------------------------------
 // RegUseTracker: RegUsesMap (SCEV -> UsedByIndices bit vector) and RegSequence (insertion order)
 
-struct RUE { words: LRun, size: i32 }   // bit vector of `size` bits in lsr_ruw
+struct RUE { words: LsrRun, size: i32 }   // bit vector of `size` bits in lsr_ruw
 var lsr_ru_seq: i32[>..<];
 var lsr_ru_map = hm_new();              // scev -> index in lsr_ru
 var lsr_ru: RUE[>..<];
@@ -691,7 +691,7 @@ var lsr_ruw: i32[>..<];                 // 32-bit words
 
 fn ru_bit(e: RUE, k: i64) -> bool {
     if k >= e.size as i64 { return false; }
-    return ((lsr_ruw[e.words.at + k / 32] >> ((k % 32) as i32)) & 1) != 0;
+    return (((lsr_ruw[e.words.at + k / 32] as! u32) >> ((k % 32) as u32)) & 1) != 0;
 }
 fn ru_resize(ix: i64, n: i64) {
     var e = lsr_ru[ix];
@@ -701,7 +701,7 @@ fn ru_resize(ix: i64, n: i64) {
     if n < e.size as i64 {
         for k in n..(e.size as i64) {
             let w = e.words.at + k / 32;
-            lsr_ruw[w] = lsr_ruw[w] & ((1 << ((k % 32) as i32)) ^ -1);
+            lsr_ruw[w] = lsr_ruw[w] & ((((1 as u32) << ((k % 32) as u32)) as! i32) ^ -1);
         }
     }
     e.size = n as i32;
@@ -710,7 +710,7 @@ fn ru_resize(ix: i64, n: i64) {
 fn ru_set(ix: i64, k: i64, v: bool) {
     let e = lsr_ru[ix];
     let w = e.words.at + k / 32;
-    let m = 1 << ((k % 32) as i32);
+    let m = ((1 as u32) << ((k % 32) as u32)) as! i32;
     if v { lsr_ruw[w] = lsr_ruw[w] | m; } else { lsr_ruw[w] = lsr_ruw[w] & (m ^ -1); }
 }
 // countRegister
@@ -900,16 +900,16 @@ fn lsr_is_always_foldable_s(minoff: i64, maxoff: i64, kind: i32, mty: i32, mas: 
 // ---------------------------------------------------------------------------------------------
 // Cost
 
-struct LCost { insns: u32, nregs: u32, addrec: u32, ivmuls: u32, baseadds: u32, imm: u32, setup: u32, scale: u32 }
-fn lc_new() -> LCost { LCost { insns: 0, nregs: 0, addrec: 0, ivmuls: 0, baseadds: 0, imm: 0, setup: 0, scale: 0 } }
-fn lc_lose(c: LCost&) {
+struct LsrCost { insns: u32, nregs: u32, addrec: u32, ivmuls: u32, baseadds: u32, imm: u32, setup: u32, scale: u32 }
+fn lc_new() -> LsrCost { LsrCost { insns: 0, nregs: 0, addrec: 0, ivmuls: 0, baseadds: 0, imm: 0, setup: 0, scale: 0 } }
+fn lc_lose(c: LsrCost&) {
     c.insns = 0xFFFFFFFF; c.nregs = 0xFFFFFFFF; c.addrec = 0xFFFFFFFF; c.ivmuls = 0xFFFFFFFF;
     c.baseadds = 0xFFFFFFFF; c.imm = 0xFFFFFFFF; c.setup = 0xFFFFFFFF; c.scale = 0xFFFFFFFF;
 }
-fn lc_is_loser(c: LCost) -> bool { c.nregs == 0xFFFFFFFF }
+fn lc_is_loser(c: LsrCost) -> bool { c.nregs == 0xFFFFFFFF }
 // Cost::isLess: -lsr-insns-cost given explicitly compares Insns first; else TTI.isLSRCostLess (X86: Insns first,
 // then NumRegs, AddRecCost, NumIVMuls, NumBaseAdds, ScaleCost, ImmCost, SetupCost)
-fn lc_is_less(a: LCost, b: LCost) -> bool {
+fn lc_is_less(a: LsrCost, b: LsrCost) -> bool {
     if tti_kind != TTI_X86 { lsr_np("isLSRCostLess without a target"); }
     if a.insns != b.insns { return a.insns < b.insns; }
     if a.nregs != b.nregs { return a.nregs < b.nregs; }
@@ -966,7 +966,7 @@ fn lsr_regs_insert(s: i32) -> bool {
 }
 
 // Cost::RateRegister(F, Reg, Regs, LU, HardwareLoopProfitable)
-recursive fn lc_rate_register(c: LCost&, f: LF, reg: i32, u: i64, hwloop: bool) {
+recursive fn lc_rate_register(c: LsrCost&, f: LF, reg: i32, u: i64, hwloop: bool) {
     if sc_is_addrec(reg) {
         if sc_loop(reg) != lsr_l {
             // AMK_PostIndexed is not X86's preferred mode
@@ -994,7 +994,7 @@ recursive fn lc_rate_register(c: LCost&, f: LF, reg: i32, u: i64, hwloop: bool) 
     if sc_kind(reg) == SC_MUL && sc_has_computable_loop_evolution(reg, lsr_l) { c.ivmuls += 1; }
 }
 // Cost::RatePrimaryRegister
-fn lc_rate_primary_register(c: LCost&, f: LF, reg: i32, u: i64, hwloop: bool, use_losers: bool) {
+fn lc_rate_primary_register(c: LsrCost&, f: LF, reg: i32, u: i64, hwloop: bool, use_losers: bool) {
     if use_losers && hm_has(lsr_losers, reg as u64) { lc_lose(c); return; }
     if lsr_regs_insert(reg) {
         lc_rate_register(c, f, reg, u, hwloop);
@@ -1002,7 +1002,7 @@ fn lc_rate_primary_register(c: LCost&, f: LF, reg: i32, u: i64, hwloop: bool, us
     }
 }
 // Cost::RateFormula(F, Regs, VisitedRegs, LU, HardwareLoopProfitable, LoserRegs)
-fn lc_rate_formula(c: LCost&, f: LF, u: i64, hwloop: bool, use_losers: bool) {
+fn lc_rate_formula(c: LsrCost&, f: LF, u: i64, hwloop: bool, use_losers: bool) {
     if lc_is_loser(c) { return; }
     let prev_addrec = c.addrec;
     let prev_nregs = c.nregs;

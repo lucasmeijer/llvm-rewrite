@@ -382,7 +382,7 @@ fn lsr_factor_insert(f: i64) {
 // ---------------------------------------------------------------------------------------------
 // Fixups and initial formulae
 
-var lsr_baseline: LCost;
+var lsr_baseline: LsrCost;
 var lsr_hwloop: bool = false;
 
 // CountRegisters(F, LUIdx)

@@ -465,9 +465,59 @@ fn ivs_can_loop_be_deleted(l: i32, set: RewritePhi[>..<]&) -> bool {
     return true;
 }
 
+// checkIsIndPhi(Phi, L, SE, ID) with InductionDescriptor::isInductionPHI(Phi, L, SE, ID) (IVDescriptors.cpp):
+// (is an induction phi, ID.getInductionBinOp())
+fn ivs_check_is_ind_phi(phi: i32, l: i32) -> bool, i32 {
+    if phi < 0 || !is_inst(phi) || iop(phi) != OP_PHI { return false, -1; }
+    let ph = loop_preheader(l);
+    if ph < 0 { return false, -1; }
+    if inst_parent(phi) != loop_header(l) { return false, -1; }
+    let ty = vals[phi].ty;
+    if !sc_is_scevable(ty) { return false, -1; }
+    let s = sc_get_scev(phi);
+    if !sc_is_addrec(s) || !sc_is_affine(s) || sc_loop(s) != l { return false, -1; }
+    let latch = loop_latch(l);
+    if latch < 0 { return false, -1; }
+    if ty_is_int(ty) {
+        let b = sx_phi_in(phi, latch);
+        return true, if is_inst(b) && is_binary_op(iop(b)) { b } else { -1 };
+    }
+    return true, -1;
+}
+// The ReplaceExitValue == UnusedIndVarInLoop filter of rewriteLoopExitValues: an induction phi whose only users
+// are phis and its update, or that update with only induction phi users.
+fn ivs_unused_ind_var_in_loop(inst: i32, pn: i32, l: i32) -> bool {
+    var id_binop: i32 = -1;
+    if iop(inst) == OP_PHI {
+        let ok, b = ivs_check_is_ind_phi(inst, l);
+        if !ok { return false; }
+        id_binop = b;
+        var u = vals[inst].first_use;
+        while u >= 0 {
+            let us = uses[u].user;
+            if iop(us) != OP_PHI && !is_binary_op(iop(us)) { return false; }
+            if is_binary_op(iop(us)) && us != id_binop { return false; }
+            u = uses[u].next;
+        }
+        return true;
+    }
+    if !is_binary_op(iop(inst)) { return false; }
+    var u = vals[inst].first_use;
+    while u >= 0 {
+        let us = uses[u].user;
+        let phi = if iop(us) == OP_PHI { us } else { -1 };
+        if phi != pn {
+            let ok, b = ivs_check_is_ind_phi(phi, l);
+            if !ok { return false; }
+            id_binop = b;
+        }
+        u = uses[u].next;
+    }
+    return inst == id_binop;
+}
+
 // rewriteLoopExitValues(L, LI, TLI, SE, TTI, Rewriter, DT, ReplaceExitValue, DeadInsts): NumReplaced
 fn rewrite_loop_exit_values(l: i32, repl: i64) -> i64 {
-    if repl == REPL_UNUSED_IV { fatal("rewriteLoopExitValues: -replexitval=unusedindvarinloop (InductionDescriptor) is not ported yet"); }
     var exits: i32[>..<] = [];
     ivs_unique_exit_blocks(l, exits);
     var set: RewritePhi[>..<] = [];
@@ -487,6 +537,7 @@ fn rewrite_loop_exit_values(l: i32, repl: i64) -> i64 {
                 if li_loop_for(phi_block(cur, i)) != l { continue; }
                 let inst = inval;
                 if !loop_contains(l, inst_parent(inst)) { continue; }
+                if repl == REPL_UNUSED_IV && !ivs_unused_ind_var_in_loop(inst, cur, l) { continue; }
                 var ev = sc_get_scev_at_scope(sc_get_scev(inst), loop_parent(l));
                 if sc_is_cnc(ev) || !sc_is_loop_invariant(ev, l) || !sx_is_safe_to_expand(ev) {
                     let ec = sc_get_exit_count(l, phi_block(cur, i), BTC_EXACT, false);

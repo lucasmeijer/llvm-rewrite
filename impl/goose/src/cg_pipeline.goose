@@ -28,6 +28,7 @@ import cg_simple;
 import consthoist;
 import pilc;
 import cg_atomic;
+import lsr_impl;
 import x86_partial_reduction;
 import interleaved_access;
 import scalarize_masked;
@@ -237,9 +238,7 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_LOOP_SIMPLIFY { return loop_simplify_run(fv); }
     if p == CG_LSR {
         if cg_skip_function(fv) { return PA_ALL; }
-        li_get(fv);
-        if li_ntop(fv) > 0 { cg_np("loop-reduce (LoopStrengthReduce)"); }
-        return PA_ALL;
+        return lsr_run(fv);
     }
     if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no GC (checked at initialization)
     if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }
