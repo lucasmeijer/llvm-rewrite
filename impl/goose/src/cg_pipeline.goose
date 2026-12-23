@@ -1,0 +1,229 @@
+// llc's IR pipeline up to instruction selection: port of the IR half of llvm/lib/CodeGen/TargetPassConfig.cpp
+// (addISelPasses -> addIRPasses, addCodeGenPrepare, addPassesToHandleExceptions, addISelPrepare) with
+// llvm/lib/Target/X86/X86TargetMachine.cpp (X86PassConfig::addIRPasses / addISelPrepare), and
+// codegen::setFunctionAttributes (llvm/lib/CodeGen/CommandFlags.cpp) as llc.cpp calls it.
+//
+// The legacy pass manager runs consecutive function passes as one FPPassManager: every pass on the first function,
+// then every pass on the second, ... The module pass PreISelIntrinsicLowering splits the function pass runs.
+// Passes not ported yet fail loudly as soon as they would look at IR they could change (cg_np).
+import std;
+import ir;
+import irutil;
+import instinfo;
+import calls;
+import flags;
+import analyses;
+import passmgr;
+import loopinfo;
+import loopsimplify_pass;
+import gen_iids;
+import gen_attrs;
+import tti;
+import tti_x86;
+import gen_x86target;
+import triple;
+import cg_preisel;
+import cg_simple;
+
+// TargetMachine::getOptLevel(): llc's -O level (CodeGenOptLevel: 0 None, 1 Less, 2 Default, 3 Aggressive)
+var cg_opt_level: i64 = 2;
+
+let CG_OBJC_ARC_CONTRACT = 0;
+let CG_PRE_ISEL = 1;   // module pass
+let CG_EXPAND_IR_INSTS = 2;
+let CG_ATOMIC_EXPAND = 3;
+let CG_X86_LOWER_AMX_INTRINSICS = 4;
+let CG_X86_LOWER_AMX_TYPE = 5;
+let CG_LOOP_SIMPLIFY = 6;
+let CG_LSR = 7;   // LPPassManager { canon-freeze, iv-users, loop-reduce }
+let CG_GC_LOWERING = 8;
+let CG_SHADOW_STACK_GC = 9;
+let CG_UNREACHABLE_BLOCK_ELIM = 10;
+let CG_CONSTANT_HOISTING = 11;
+let CG_REPLACE_WITH_VECLIB = 12;
+let CG_PARTIALLY_INLINE_LIBCALLS = 13;
+let CG_POST_INLINE_EE = 14;
+let CG_SCALARIZE_MASKED = 15;
+let CG_EXPAND_REDUCTIONS = 16;
+let CG_INTERLEAVED_ACCESS = 17;
+let CG_X86_PARTIAL_REDUCTION = 18;
+let CG_INDIRECTBR_EXPAND = 19;
+let CG_CODEGENPREPARE = 20;
+let CG_DWARF_EH_PREPARE = 21;
+let CG_INLINE_ASM_PREPARE = 22;
+let CG_SAFE_STACK = 23;
+let CG_STACK_PROTECTOR = 24;
+
+// cl::opts of TargetPassConfig and the codegen IR passes that llc accepts
+let CG_KNOWN_FLAGS: const u8[:][] = [
+    "disable-lsr", "disable-cgp", "disable-constant-hoisting", "disable-partial-libcall-inlining",
+    "disable-expand-reductions", "disable-replace-with-veclib", "lower-interleaved-accesses",
+];
+
+fn cg_flag_known(name: const u8[:]) -> bool {
+    for k in CG_KNOWN_FLAGS { if k == name { return true; } }
+    return false;
+}
+
+fn cg_is_x86_64_elf(t: const u8[:]) -> bool {
+    let tr = triple_parse(t);
+    return tr.arch == TA_x86_64 && tt_is_elf(tr) && tr.env != TENV_GNUX32;
+}
+
+// TargetPassConfig::addISelPasses for X86 up to (not including) x86-isel. SelectOptimize is off
+// (-disable-select-optimize defaults to true), LoopTermFold too (-enable-loop-term-fold=false).
+fn cg_build_pipeline(out: i32[>..<]&) {
+    let o = cg_opt_level;
+    if o > 0 { out.push(CG_OBJC_ARC_CONTRACT); }
+    out.push(CG_PRE_ISEL);
+    out.push(CG_EXPAND_IR_INSTS);
+    out.push(CG_ATOMIC_EXPAND);
+    out.push(CG_X86_LOWER_AMX_INTRINSICS);
+    out.push(CG_X86_LOWER_AMX_TYPE);
+    if o > 0 && !flag_bool("disable-lsr", false) { out.push(CG_LOOP_SIMPLIFY); out.push(CG_LSR); }
+    out.push(CG_GC_LOWERING);
+    out.push(CG_SHADOW_STACK_GC);
+    out.push(CG_UNREACHABLE_BLOCK_ELIM);
+    if o > 0 && !flag_bool("disable-constant-hoisting", false) { out.push(CG_CONSTANT_HOISTING); }
+    if o > 0 && !flag_bool("disable-replace-with-veclib", false) { out.push(CG_REPLACE_WITH_VECLIB); }
+    if o > 0 && !flag_bool("disable-partial-libcall-inlining", false) { out.push(CG_PARTIALLY_INLINE_LIBCALLS); }
+    out.push(CG_POST_INLINE_EE);
+    out.push(CG_SCALARIZE_MASKED);
+    if !flag_bool("disable-expand-reductions", false) { out.push(CG_EXPAND_REDUCTIONS); }
+    if o > 0 {
+        if flag_bool("lower-interleaved-accesses", true) { out.push(CG_INTERLEAVED_ACCESS); }
+        out.push(CG_X86_PARTIAL_REDUCTION);
+    }
+    out.push(CG_INDIRECTBR_EXPAND);
+    if o > 0 && !flag_bool("disable-cgp", false) { out.push(CG_CODEGENPREPARE); }
+    out.push(CG_DWARF_EH_PREPARE);
+    out.push(CG_INLINE_ASM_PREPARE);
+    out.push(CG_SAFE_STACK);
+    out.push(CG_STACK_PROTECTOR);
+}
+
+fn cg_run(m: i32) {
+    flags_check_unsupported();
+    st_init_target_machine(m);
+    var passes: i32[>..<] = [];
+    cg_build_pipeline(passes);
+    var i: i64 = 0;
+    while i < passes.len {
+        if passes[i] == CG_PRE_ISEL {
+            if pre_isel_intrinsic_lowering_run(m) { invalidate_module_functions(m, PA_NONE); }
+            i++;
+            continue;
+        }
+        var j = i;
+        while j < passes.len && passes[j] != CG_PRE_ISEL { j++; }
+        cg_do_initialization(m, passes[i..j]);
+        // FPPassManager::runOnModule: function definitions in module order
+        var f = modules[m].first_func;
+        while f >= 0 {
+            let nf = globs[glob_of(f)].next;
+            if !func_is_decl(f) {
+                for k in i..j {
+                    fam_enter(f);
+                    tti_init_function(f, m);
+                    let pa = cg_run_function_pass(passes[k], f);
+                    invalidate_function(f, pa);
+                }
+            }
+            f = nf;
+        }
+        i = j;
+    }
+}
+
+// FPPassManager::doInitialization: every function pass's doInitialization(M), in pass order
+fn cg_do_initialization(m: i32, passes: const i32[:]) {
+    for p in passes {
+        if p == CG_OBJC_ARC_CONTRACT {
+            // ObjCARCContract::init: Run = ModuleHasARC(M)
+            if cg_module_has_arc(m) { cg_np("objc-arc-contract (a module with ObjC ARC calls)"); }
+        }
+        if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC {
+            // LowerIntrinsics::doInitialization / ShadowStackGCLowering::doInitialization: functions with a GC
+            var f = modules[m].first_func;
+            while f >= 0 {
+                if !func_is_decl(f) && globs[glob_of(f)].gc >= 0 { cg_np("gc-lowering (a function with a garbage collector)"); }
+                f = globs[glob_of(f)].next;
+            }
+        }
+    }
+}
+
+fn cg_np(what: const u8[:]) {
+    fatal(str("llc: ", what, " is not implemented yet in the Goose llc"));
+}
+
+// skipFunction(F) of a legacy FunctionPass: optnone (OptBisect is not used by llc)
+fn cg_skip_function(fv: i32) -> bool { func_has_fn_attr(fv, AK_OptimizeNone) }
+
+fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
+    if p == CG_OBJC_ARC_CONTRACT { return PA_ALL; }   // init found no ARC (else cg_do_initialization failed)
+    if p == CG_EXPAND_IR_INSTS { cg_check_expand_ir_insts(fv); return PA_ALL; }
+    if p == CG_ATOMIC_EXPAND { cg_check_atomic_expand(fv); return PA_ALL; }
+    if p == CG_X86_LOWER_AMX_INTRINSICS || p == CG_X86_LOWER_AMX_TYPE { cg_check_amx(fv); return PA_ALL; }
+    if p == CG_LOOP_SIMPLIFY { return loop_simplify_run(fv); }
+    if p == CG_LSR {
+        if cg_skip_function(fv) { return PA_ALL; }
+        li_get(fv);
+        if li_ntop(fv) > 0 { cg_np("loop-reduce (LoopStrengthReduce)"); }
+        return PA_ALL;
+    }
+    if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no GC (checked at initialization)
+    if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }
+    if p == CG_CONSTANT_HOISTING { if !cg_skip_function(fv) { cg_np("consthoist (ConstantHoisting)"); } return PA_ALL; }
+    if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions
+    if p == CG_PARTIALLY_INLINE_LIBCALLS { cg_np("partially-inline-libcalls"); return PA_ALL; }
+    if p == CG_POST_INLINE_EE { cg_check_post_inline_ee(fv); return PA_ALL; }
+    if p == CG_SCALARIZE_MASKED { cg_check_scalarize_masked(fv); return PA_ALL; }
+    if p == CG_EXPAND_REDUCTIONS { cg_check_expand_reductions(fv); return PA_ALL; }
+    if p == CG_INTERLEAVED_ACCESS { if !cg_skip_function(fv) { cg_np("interleaved-access"); } return PA_ALL; }
+    if p == CG_X86_PARTIAL_REDUCTION { if !cg_skip_function(fv) { cg_np("x86-partial-reduction"); } return PA_ALL; }
+    if p == CG_INDIRECTBR_EXPAND {
+        // IndirectBrExpandLegacyPass: STI.enableIndirectBrExpand() = useIndirectThunkBranches()
+        if xst_useRetpolineIndirectBranches() || xst_useLVIControlFlowIntegrity() { cg_np("indirectbr-expand"); }
+        return PA_ALL;
+    }
+    if p == CG_CODEGENPREPARE { if !cg_skip_function(fv) { cg_np("codegenprepare"); } return PA_ALL; }
+    if p == CG_DWARF_EH_PREPARE { cg_check_dwarf_eh_prepare(fv); return PA_ALL; }
+    if p == CG_INLINE_ASM_PREPARE { cg_check_inline_asm_prepare(fv); return PA_ALL; }
+    if p == CG_SAFE_STACK {
+        if func_has_fn_attr(fv, AK_SafeStack) { cg_np("safe-stack"); }
+        return PA_ALL;
+    }
+    if p == CG_STACK_PROTECTOR {
+        if func_has_fn_attr(fv, AK_StackProtect) || func_has_fn_attr(fv, AK_StackProtectReq) || func_has_fn_attr(fv, AK_StackProtectStrong) {
+            cg_np("stack-protector");
+        }
+        return PA_ALL;
+    }
+    fatal("llc: internal: unknown codegen pass");
+    return PA_ALL;
+}
+
+// codegen::setFunctionAttributes(CPU, Features, M): -mcpu becomes "target-cpu" (unless present); -mattr is
+// appended to "target-features". The other codegen flags it reads (-frame-pointer, ...) are not accepted.
+fn cg_set_function_attributes(m: i32) {
+    if cl_mcpu.len == 0 && cl_mattr.len == 0 { return; }
+    var f = modules[m].first_func;
+    while f >= 0 {
+        let g = glob_of(f);
+        let l = globs[g].attrs;
+        let s = alist_fn(l);
+        var xs: i32[>..] = [];
+        for k in aset_n(s) { xs.push(aset_attr(s, k)); }
+        if cl_mcpu.len > 0 && aset_find_str(s, "target-cpu") < 0 { xs.push(attr_str("target-cpu", cl_mcpu, true)); }
+        if cl_mattr.len > 0 {
+            let old = aset_find_str(s, "target-features");
+            var nf: u8[>..] = [];
+            if old >= 0 && attrs[old].sval >= 0 && sbytes(attrs[old].sval).len > 0 { nf.append(sbytes(attrs[old].sval)); nf.push(','); }
+            nf.append(cl_mattr);
+            xs.push(attr_str("target-features", nf, true));
+        }
+        globs[g].attrs = alist_with_fn(l, aset_get(xs));
+        f = globs[g].next;
+    }
+}

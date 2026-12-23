@@ -835,7 +835,7 @@ fn ap_from_cint(v: i32) -> AP {
     return ap_fin(w, ix);
 }
 // ConstantInt::get(Ty, APInt) (a splat for vector types)
-fn ap_to_cint(ty: i32, a: AP) -> i32 {
+recursive fn ap_to_cint(ty: i32, a: AP) -> i32 {
     let st = ty_scalar(ty);
     let w = a.w as i64;
     if ty_bits(st) != w { fatal(str("APInt: ConstantInt::get with an i", w, " value for i", ty_bits(st))); }
