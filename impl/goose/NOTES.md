@@ -301,6 +301,8 @@
 | `src/slp*.goose` | SLPVectorizer: driver, tree building, scheduling, reduction matching (fails loudly before the reordering / cost model) |
 | `src/tti_vec.goose` | the vectorizers' TTI front end `tv_*` (X86 or NoTTIImpl): shuffle / insert-extract / arith / cast / memory / scalarization / intrinsic / reduction costs, register queries |
 | `src/vecutils.goose` | VectorUtils + LoopUtils helpers `vu_*`: scalar-op / overload-type intrinsic args, splat values, mask narrowing/widening, reduction intrinsic mapping, copyIRFlags/andIRFlags/propagateIRFlags, getLosslessInvCast |
+| `src/extra_passes.goose` | registration and dispatch of the L1.extra.* passes (pass ids 1600..1999, `xp_*`; passmgr.goose calls it after misc_passes) |
+| `src/scalarizer.goose`, `src/scalarize_masked.goose` | Scalarizer (Scalarizer.cpp) and ScalarizeMaskedMemIntrin (ScalarizeMaskedMemIntrin.cpp, whole; entry `scalarize_masked_run`) |
 | `tools/splitc.py` | used by build.sh: splits goose's generated C into parallel translation units ("Build") |
 | `tools/gb.sh` | `tools/gb.sh src/opt.goose bin/opt` builds with warnings hidden (Goose has no `-w`) |
 
@@ -1702,3 +1704,19 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   SplitEdge's non-critical split names the new block `<old>.split` before DuplicateInstructionsInSplitBetween renames it
   (the second name bumps the function's unique counter: lua's `.split14` vs `.split13`).
 - Speed: not measured with `perf` (no @perf line times these passes); the sweeps over tests/perf/compile run in seconds.
+
+## Passes outside the default pipelines (L1.extra.*: extra_passes.goose and the files it imports)
+
+- Registration: `xp_parse_function` / `xp_parse_module` map a pass name (with parameters) to an id in 1600..1999;
+  `xp_run_function` / `xp_run_module` dispatch. Add a pass there, not in passmgr.goose.
+- Scalarizer (L1.extra.scalarizer, 2026-12-23): sweeps `scalarizer`, `scalarizer<load-store;min-bits=32>` and
+  `scalarize-masked-mem-intrin -mtriple=x86_64-linux-gnu` over the whole corpus: 0 differs, 0 bad-ir. Traps the sweep
+  found: `unsigned Idx = CI->getZExtValue()` truncates a constant insert/extractelement index to 32 bits (an
+  `i64 4294967296` index is element 0); `ConstantInt::get(IdxTy, I)` without ImplicitTrunc keeps the bits above an
+  i1 index's width in a release build, so the `.is.N` compares print `true` for every N >= 1; `Value::takeName` onto
+  a folded constant only clears the source's name; byte types (`bN`) have a scalar size (intrinsics.goose's
+  `ty_scalar_bits` returns 0 for them; scalarizer.goose has its own `sz_scalar_bits`).
+- Namespaces: ic_*.goose declare `namespace ic;`. Calling their helpers (cb_param_align, inst_copy_metadata,
+  vu_is_splat_value(v, index, depth), aset_int) from elsewhere needs `ic::`, else "unknown function".
+- Whole builds (`tools/gb.sh`, one 64 MB translation unit) get OOM-killed when the machine is busy; use build.sh.
+

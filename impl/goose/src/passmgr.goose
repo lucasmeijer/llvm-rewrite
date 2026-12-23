@@ -76,6 +76,7 @@ import cgscc;
 import inliner;
 import function_attrs;
 import psi;
+import extra_passes;
 import loop_unroll_pass;
 import lv_pass;
 import simple_loop_unswitch_nt;
@@ -91,7 +92,7 @@ import psi;
 // run_module_pass), and the analyses it preserves.
 
 let P_NONE = 0;
-// ids 1400..1599 belong to misc_passes.goose (mp_is_ours)
+// ids 1400..1599 belong to misc_passes.goose (mp_is_ours), 1600..1999 to extra_passes.goose (xp_is_ours)
 // module passes
 let P_VERIFY_MODULE = 1;
 let P_NOOP_MODULE = 2;
@@ -336,7 +337,7 @@ fn pass_class_name(p: i64) -> const u8[:] {
         P_LOOP_UNROLL => "LoopUnrollPass",
         P_CHR => "ControlHeightReductionPass",
         P_EXPAND_MEMCMP => "ExpandMemCmpPass",
-        _ => mp_class_name(p),
+        _ => if xp_is_ours(p) { xp_class_name(p) } else { mp_class_name(p) },
     }
 }
 
@@ -774,6 +775,8 @@ recursive fn parse_function_elem(e: i32) -> i32 {
     if r >= 0 { return new_pnode(PK_PASS, row_id(r), 0, row_required(r), pelems[e].name); }
     let mpid, mparg, mpreq = mp_parse_function(name);
     if mpid >= 0 { return new_pnode(PK_PASS, mpid, mparg, mpreq, pelems[e].name); }
+    let xpid, xparg, xpreq = xp_parse_function(name);
+    if xpid >= 0 { return new_pnode(PK_PASS, xpid, xparg, xpreq, pelems[e].name); }
     if llvm_knows(name, 'f') { not_implemented(name); }
     if is_loop_pass_name(name) {
         // LOOP_PASS / LOOPNEST_PASS in a function pipeline: its own adaptor (createFunctionToLoopPassAdaptor)
@@ -1119,6 +1122,8 @@ recursive fn parse_module_elem(e: i32) -> i32 {
     if r >= 0 { return new_pnode(PK_PASS, row_id(r), 0, row_required(r), pelems[e].name); }
     let mmid, mmarg, mmreq = mp_parse_module(name);
     if mmid >= 0 { return new_pnode(PK_PASS, mmid, mmarg, mmreq, pelems[e].name); }
+    let xmid, xmarg, xmreq = xp_parse_module(name);
+    if xmid >= 0 { return new_pnode(PK_PASS, xmid, xmarg, xmreq, pelems[e].name); }
     // module VerifierAnalysis: nothing to compute (no verifier yet; the harness verifies our output)
     if name == "require<verify>" || name == "invalidate<verify>" { return new_pnode(PK_PASS, P_NOOP_MODULE as i32, 0, true, pelems[e].name); }
     if name == "require<globals-aa>" { return new_pnode(PK_PASS, P_REQUIRE_GLOBALS_AA as i32, 0, true, pelems[e].name); }
@@ -1385,6 +1390,7 @@ fn run_function_pass(n: i32, fv: i32) -> u32 {
         P_LOOP_UNROLL => { let pa = loop_unroll_pass_run(fv, lu_opt_table[pnodes[n].arg]); ap_pool_reset(); return pa; },
         _ => {
             if mp_is_ours(p) { let pa = mp_run_function(p, pnodes[n].arg, fv); ap_pool_reset(); return pa; }
+            if xp_is_ours(p) { let pa = xp_run_function(p, pnodes[n].arg, fv); ap_pool_reset(); return pa; }
             fatal("internal: unknown function pass id");
             return PA_ALL;
         },
@@ -1680,6 +1686,12 @@ recursive fn run_module_node(n: i32, m: i32) {
     }
     if mp_is_ours(p) {
         let pa = mp_run_module(p, pnodes[n].arg, m);
+        if pa != PA_ALL { module_invalidate(m, pa); }
+        ap_pool_reset();
+        return;
+    }
+    if xp_is_ours(p) {
+        let pa = xp_run_module(p, pnodes[n].arg, m);
         if pa != PA_ALL { module_invalidate(m, pa); }
         ap_pool_reset();
         return;

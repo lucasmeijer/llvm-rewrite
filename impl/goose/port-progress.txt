@@ -238,3 +238,4 @@ lib/Passes/PassBuilderPipelines.cpp 0.55  # default<O0..O3> (per-module, inliner
 lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.02  # the no-profile-summary early exit only (pipelines.goose)
 
 lib/Transforms/Vectorize/VPlanPredicator.cpp 0.85  # VPPredicator, introduceMasksAndLinearize (vplan_predicate.goose); no switch edge masks
+lib/Transforms/Scalar/Scalarizer.cpp 0.98  # all but the DirectX intrinsics of isTriviallyScalarizable (fail loudly)
