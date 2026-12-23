@@ -3,7 +3,7 @@
 // FindUseWithSimilarFormula, CollectInterestingTypesAndFactors) and the parts of llvm/lib/Analysis/IVUsers.cpp
 // ivusers.goose leaves out (IVUsers::getExpr, findAddRecForLoop, getStride, AddUser, IVStrideUse::
 // transformToPostInc / setUser; an IVStrideUse whose user is deleted leaves the list, as its CallbackVH does:
-// lsr_iu_live).
+// lsr_iu_live). Not ported (fails loudly): OptimizeMax's rewrite of a max-based trip count compare.
 import std;
 import ir;
 import irutil;
@@ -115,7 +115,37 @@ fn lsr_optimize_shadow_iv() {
         if phi_block(ph, 0) == loop_preheader(lsr_l) { entry = 0; latch = 1; }
         let init = phi_value(ph, entry);
         if !is_cint(init) { continue; }
-        lsr_np("OptimizeShadowIV (an int-to-fp cast of an IV)");
+        let iap = ci_ap(init);
+        let ninit = c_fp_from_f64(dest, if signed { ap_sext64(iap) as f64 } else { ap_zext64(iap) as f64 });
+        let incr = phi_value(ph, latch);
+        if !is_inst(incr) || !is_binary_op(iop(incr)) { continue; }
+        if iop(incr) != OP_ADD && iop(incr) != OP_SUB { continue; }
+        var c: i32 = -1;
+        if op(incr, 0) == ph { c = op(incr, 1); }
+        else if op(incr, 1) == ph { c = op(incr, 0); }
+        else { continue; }
+        if !is_cint(c) { continue; }
+        let cap = ci_ap(c);
+        if ap_is_zero(cap) || ap_is_neg(cap) { continue; }
+        // PHINode::Create(DestTy, 2, "IV.S.", PH)
+        let nph = new_inst(OP_PHI, dest, 2);
+        vals[nph].nops = 0;
+        inst_insert_before(nph, ph);
+        set_name(nph, "IV.S.");
+        let pdl = inst_get_md(ph, 0);
+        if pdl >= 0 { inst_set_md(nph, 0, pdl); }
+        let cfp = c_fp_from_f64(dest, ap_zext64(cap) as f64);
+        let ninc = create_inst(if iop(incr) == OP_ADD { OP_FADD } else { OP_FSUB }, dest, [nph, cfp]);
+        inst_insert_before(ninc, incr);
+        set_name(ninc, "IV.S.next.");
+        let idl = inst_get_md(incr, 0);
+        if idl >= 0 { inst_set_md(ninc, 0, idl); }
+        phi_add_incoming(nph, ninit, phi_block(ph, entry));
+        phi_add_incoming(nph, ninc, phi_block(ph, latch));
+        rauw(shadow, nph);
+        inst_erase_from_parent(shadow);
+        lsr_changed = true;
+        break;
     }
 }
 

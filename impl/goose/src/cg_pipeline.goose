@@ -97,6 +97,8 @@ fn cg_set_stop(name: const u8[:], after: bool) -> bool {
 let CG_KNOWN_FLAGS: const u8[:][] = [
     "disable-lsr", "disable-cgp", "disable-constant-hoisting", "disable-partial-libcall-inlining",
     "disable-expand-reductions", "disable-replace-with-veclib", "lower-interleaved-accesses",
+    "debug-only",                                        // -debug-only=loop-reduce: LSR traces (release LLVM rejects it)
+    "lsr-complexity-limit", "enable-lsr-phielim", "lsr-filter-same-scaled-reg", "lsr-exp-narrow",
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {

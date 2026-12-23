@@ -130,8 +130,9 @@ fn lsr_generate_iv_chain(c: i64) {
     bases_s.push(accum);
     bases_v.push(ivsrc);
     let latch = loop_latch(lsr_l);
-    for j in lsr_chains[c].n {
-        let inc = lsr_chain_inc(c, j as i64);
+    // `for (const IVInc &Inc : Chain)`: IVChain's iterators skip the head
+    for j in 1..lsr_chains[c].n as i64 {
+        let inc = lsr_chain_inc(c, j);
         var ip = inc.user;
         if iop(ip) == OP_PHI { ip = block_terminator(latch); }
         var ivoper = ivsrc;
@@ -335,10 +336,11 @@ fn lsr_expand(u: i64, fxid: i32, f: LF, ip0: i32) -> i32 {
                 icmp_scaled = c_int(intty, off);
             }
         } else {
-            xops.push(lsr_cst(intty, off, false));
+            // Immediate::getUnknownSCEV: a SCEVUnknown of the ConstantInt, not a SCEVConstant
+            xops.push(sc_get_unknown(c_int(intty, off)));
         }
     }
-    if f.unf != 0 { xops.push(lsr_cst(intty, f.unf, false)); }
+    if f.unf != 0 { xops.push(sc_get_unknown(c_int(intty, f.unf))); }
     let fulls = if xops.len == 0 { lsr_cst(intty, 0, false) } else { lsr_add_list(xops) };
     let fullv = sx_expand_code_for(fulls, ty);
     sx_clear_post_inc();
