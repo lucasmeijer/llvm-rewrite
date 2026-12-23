@@ -219,6 +219,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.AND;   return xl_visit_and(c, n);
         case ISD.TRUNCATE; return xl_visit_truncate(c, n);
         case ISD.INSERT_VECTOR_ELT; return xl_visit_insert_vector_elt(c, n);
+        case ISD.EXTRACT_VECTOR_ELT; return xl_visit_extract_vector_elt(c, n);   // (xl_demanded_elts.jai)
         case ISD.STORE; return xl_visit_store(c, n);   // (xl_combine_store.jai)
         case ISD.LOAD;  return xl_visit_load(c, n);    // (xl_combine_store.jai)
         case ISD.SRL;   return xl_visit_srl(c, n);     // (xl_combine_store.jai)

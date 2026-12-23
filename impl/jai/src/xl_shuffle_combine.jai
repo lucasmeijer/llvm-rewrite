@@ -1801,13 +1801,18 @@ xl_combine_x86_shuffles_recursively_root :: (c: *Xl_Combiner, op: SDValue) -> SD
 }
 
 // combineShuffle, the target shuffle part (narrowShuffle, combineShuffleToAddSubOrFMAddSub and
-// combineToConsecutiveLoads are not ported; nor is combineTargetShuffle, the per-opcode peepholes,
-// SimplifyDemandedVectorElts or canonicalizeShuffleWithOp)
+// combineToConsecutiveLoads are not ported; nor are combineTargetShuffle, the per-opcode peepholes, and
+// canonicalizeShuffleWithOp)
 xl_x86_combine_target_shuffle_node :: (c: *Xl_Combiner, n: u32) -> SDValue {
     st := c.st;
     // (SSSE3+ and AVX targets: see the file header)
     if st_hasSSSE3(st) || st_hasAVX(st) return SD_NULL;
     vt := sd_node_vt(c.dag, n, 0);
     if !mvt_is_vector(vt) || mvt_size_in_bits(vt) != 128 return SD_NULL;
-    return xl_combine_x86_shuffles_recursively_root(c, .{n, 0});
+    r := xl_combine_x86_shuffles_recursively_root(c, .{n, 0});
+    if !sd_is_null(r) return r;
+    // Simplify source operands based on shuffle mask (xl_demanded_elts.jai).
+    if xl_cmb_simplify_demanded_vector_elts(c, .{n, 0}, xl_low_bits(cast(s64) mvt_vector_num_elements(vt))) return .{n, 0};
+    // (canonicalizeShuffleWithOp: not ported)
+    return SD_NULL;
 }

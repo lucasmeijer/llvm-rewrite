@@ -109,9 +109,13 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   shuffle chains: ffbench 1.458G -> 1.326G instructions (LLVM 1.326G), matmul_f64_4x4 and fourn now have llc's
   shuffles. The file header lists the getFauxShuffleMask cases and DAG queries that are not ported or are
   conservative (MaskedVectorIsZero, isGuaranteedNotToBeUndefOrPoison).
-- **Not yet**: SimplifyDemandedVectorElts (X86's target-shuffle part turns `extract_elt (shufpd $1 x), 0` into
-  UNPCKHPD and the store of it into MOVHPD: ffbench, n-body), SimplifyDemandedBits (uint64_to_float: `xor $63` of
-  BSR and 64-bit shift amounts).
+- **SimplifyDemandedVectorElts** (xl_demanded_elts.jai: TargetLowering's generic cases, X86's target-node part with
+  the target-shuffle tail, DAGCombiner's wrapper and CommitTargetLoweringOpt as `Xl_Tlo` / xl_commit_tlo; called from
+  combineShuffle after the recursive combine and from a new visitEXTRACT_VECTOR_ELT that ports the visitor up to its
+  demanded-elements step). `extract_elt (shufpd $1 x), 0` becomes UNPCKHPD and its store MOVHPD (ffbench, n-body now
+  have llc's unpck/movhpd counts). The SimplifyDemandedBits / SimplifyMultipleUse* calls inside it are stubs
+  (xl_sdb_stub, xl_smudve_stub) until those are ported.
+- **Not yet**: SimplifyDemandedBits (uint64_to_float: `xor $63` of BSR and 64-bit shift amounts).
 - **Pre-existing crash** (reported to jai_isel): x86_select_addr reads a garbage node index on some vector inputs
   (fuzz_llc_vectors seeds 9/44, gen_c --kernels 24/48, gen_vec 12), on origin/main too.
 
