@@ -239,3 +239,4 @@ lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.02  # the no-profile
 
 lib/Transforms/Vectorize/VPlanPredicator.cpp 0.85  # VPPredicator, introduceMasksAndLinearize (vplan_predicate.goose); no switch edge masks
 lib/Transforms/Scalar/Scalarizer.cpp 0.98  # all but the DirectX intrinsics of isTriviallyScalarizable (fail loudly)
+lib/Transforms/Scalar/GuardWidening.cpp 0.99  # all but combineRangeChecks with more than 16 checks on one base (std::sort order; fails loudly)

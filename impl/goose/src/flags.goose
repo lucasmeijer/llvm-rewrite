@@ -167,6 +167,11 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // L1.extra.guards (guard_utils, guard_widening, loop_predication)
+    "guard-widening-widen-branch-guards", "guards-predicate-pass-branch-weight", "loop-predication-enable-iv-truncation",
+    "loop-predication-enable-count-down-loop", "loop-predication-skip-profitability-checks",
+    "loop-predication-latch-probability-scale", "loop-predication-predicate-widenable-branches-to-deopt",
+    "loop-predication-insert-assumes-of-predicated-guards-conditions",
     "likely-branch-weight", "unlikely-branch-weight",                      // lower-expect
     "spec-exec-max-speculation-cost", "spec-exec-max-not-hoisted", "spec-exec-only-if-divergent-target",
     "float2int-max-integer-bw", "tre-disable-entrycount-recompute", "callsite-splitting-duplication-threshold",

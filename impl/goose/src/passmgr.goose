@@ -836,6 +836,8 @@ recursive fn parse_loop_elem(e: i32) -> i32 {
     // parsed from text, ExtraLoopPassManager<ShouldRunExtraSimpleLoopUnswitch> has no passes (scalar-misc.md)
     if name == "extra-simple-loop-unswitch-passes" { return new_pnode(PK_EXTRA, 0, 0, true, pelems[e].name); }
     if name == "require<iv-users>" { return new_pnode(PK_PASS, P_LREQUIRE as i32, 1, true, pelems[e].name); }
+    let xlid, xlarg, xlreq = xp_parse_loop(name);
+    if xlid >= 0 { return new_pnode(PK_PASS, xlid, xlarg, xlreq, pelems[e].name); }
     if starts_with(name, "require<") || starts_with(name, "invalidate<") {
         if llvm_knows(name, 'l') { not_implemented(name); }
         perr_pipeline(str("unknown loop pass '", name, "'"));
@@ -1459,7 +1461,11 @@ fn run_loop_pass(n: i32, l: i32, fv: i32) -> u32 {
             if !changed { return PA_ALL; }
             return ((1 as u32) << A_DOMTREE) | ((1 as u32) << A_LOOPS) | ((1 as u32) << A_SCEV);
         },
-        _ => { fatal("internal: unknown loop pass id"); return PA_ALL; },
+        _ => {
+            if xp_is_ours(p) { let pa = xp_run_loop(p, pnodes[n].arg, l, lpm_use_mssa); ap_pool_reset(); return pa; }
+            fatal("internal: unknown loop pass id");
+            return PA_ALL;
+        },
     }
 }
 

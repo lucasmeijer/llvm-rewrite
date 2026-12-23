@@ -303,6 +303,7 @@
 | `src/vecutils.goose` | VectorUtils + LoopUtils helpers `vu_*`: scalar-op / overload-type intrinsic args, splat values, mask narrowing/widening, reduction intrinsic mapping, copyIRFlags/andIRFlags/propagateIRFlags, getLosslessInvCast |
 | `src/extra_passes.goose` | registration and dispatch of the L1.extra.* passes (pass ids 1600..1999, `xp_*`; passmgr.goose calls it after misc_passes) |
 | `src/scalarizer.goose`, `src/scalarize_masked.goose` | Scalarizer (Scalarizer.cpp) and ScalarizeMaskedMemIntrin (ScalarizeMaskedMemIntrin.cpp, whole; entry `scalarize_masked_run`) |
+| `src/guard_utils.goose`, `src/guards.goose`, `src/guard_widening.goose`, `src/loop_predication.goose` | GuardUtils (Analysis + Utils), LowerGuardIntrinsic / MakeGuardsExplicit / LowerWidenableCondition, GuardWidening (function and loop pass), LoopPredication |
 | `tools/splitc.py` | used by build.sh: splits goose's generated C into parallel translation units ("Build") |
 | `tools/gb.sh` | `tools/gb.sh src/opt.goose bin/opt` builds with warnings hidden (Goose has no `-w`) |
 
@@ -1719,4 +1720,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 - Namespaces: ic_*.goose declare `namespace ic;`. Calling their helpers (cb_param_align, inst_copy_metadata,
   vu_is_splat_value(v, index, depth), aset_int) from elsewhere needs `ic::`, else "unknown function".
 - Whole builds (`tools/gb.sh`, one 64 MB translation unit) get OOM-killed when the machine is busy; use build.sh.
+- Guards (L1.extra.guards, 2026-12-23): loop passes of extra_passes.goose go through `xp_parse_loop` /
+  `xp_run_loop` (passmgr.goose parse_loop_elem / run_loop_pass). Sweeps of guard-widening, loop-predication (also
+  in loop-mssa), lower-guard-intrinsic, make-guards-explicit, lower-widenable-condition over the 76 corpus files that
+  contain guards or widenable conditions: all identical. Traps: `-loop-predication-latch-probability-scale` is a
+  float but `LatchExitProbability * ScaleFactor` uses BranchProbability::operator*(uint32_t), so 1.9 acts as 1;
+  GuardWidening's combineRangeChecks sorts with std::sort (insertion sort, stable, below 17 elements: more fail
+  loudly).
+- Sweeping the whole corpus takes about an hour per pipeline when the machine is loaded; for passes that do nothing
+  without some intrinsic, sweep only the files that mention it (`sweep ... <paths>`).
 

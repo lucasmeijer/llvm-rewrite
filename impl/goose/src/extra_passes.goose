@@ -8,9 +8,19 @@ import analyses;
 import flags;
 import scalarizer;
 import scalarize_masked;
+import guards;
+import guard_widening;
+import loop_predication;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
+let XP_LOWER_GUARD_INTRINSIC = 1602;
+let XP_MAKE_GUARDS_EXPLICIT = 1603;
+let XP_LOWER_WIDENABLE_CONDITION = 1604;
+let XP_GUARD_WIDENING = 1605;
+// loop passes
+let XP_GUARD_WIDENING_LOOP = 1800;
+let XP_LOOP_PREDICATION = 1801;
 
 fn xp_params(name: const u8[:], base: const u8[:]) -> const u8[:] {
     if name.len <= base.len { return ""; }
@@ -84,6 +94,17 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
         return XP_SCALARIZER as i32, xp_parse_scalarizer(xp_params(name, "scalarizer")), false;
     }
     if name == "scalarize-masked-mem-intrin" { return XP_SCALARIZE_MASKED as i32, 0, false; }
+    if name == "lower-guard-intrinsic" { return XP_LOWER_GUARD_INTRINSIC as i32, 0, false; }
+    if name == "make-guards-explicit" { return XP_MAKE_GUARDS_EXPLICIT as i32, 0, false; }
+    if name == "lower-widenable-condition" { return XP_LOWER_WIDENABLE_CONDITION as i32, 0, false; }
+    if name == "guard-widening" { return XP_GUARD_WIDENING as i32, 0, false; }
+    return -1, 0, false;
+}
+
+// A loop pass name -> (pass id, arg, required); pass id -1 if not ours.
+fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
+    if name == "guard-widening" { return XP_GUARD_WIDENING_LOOP as i32, 0, false; }
+    if name == "loop-predication" { return XP_LOOP_PREDICATION as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -98,6 +119,12 @@ fn xp_class_name(p: i64) -> const u8[:] {
     return match p {
         XP_SCALARIZER => "ScalarizerPass",
         XP_SCALARIZE_MASKED => "ScalarizeMaskedMemIntrinPass",
+        XP_LOWER_GUARD_INTRINSIC => "LowerGuardIntrinsicPass",
+        XP_MAKE_GUARDS_EXPLICIT => "MakeGuardsExplicitPass",
+        XP_LOWER_WIDENABLE_CONDITION => "LowerWidenableConditionPass",
+        XP_GUARD_WIDENING => "GuardWideningPass",
+        XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
+        XP_LOOP_PREDICATION => "LoopPredicationPass",
         _ => "Pass",
     };
 }
@@ -106,7 +133,19 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
     match p {
         XP_SCALARIZER => { return scalarizer_run(fv, (arg & 1) != 0, (arg & 2) != 0, (arg >> 8) as i64); },
         XP_SCALARIZE_MASKED => { return scalarize_masked_run(fv); },
+        XP_LOWER_GUARD_INTRINSIC => { return lower_guard_intrinsic_run(fv); },
+        XP_MAKE_GUARDS_EXPLICIT => { return make_guards_explicit_run(fv); },
+        XP_LOWER_WIDENABLE_CONDITION => { return lower_widenable_condition_run(fv); },
+        XP_GUARD_WIDENING => { return guard_widening_run(fv); },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
+    }
+}
+
+fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
+    match p {
+        XP_GUARD_WIDENING_LOOP => { return guard_widening_loop_run(l, use_mssa); },
+        XP_LOOP_PREDICATION => { return loop_predication_run(l, use_mssa); },
+        _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
 
