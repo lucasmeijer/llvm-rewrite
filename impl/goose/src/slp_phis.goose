@@ -19,6 +19,7 @@ import instinfo;
 var slp_p2o_v: i32[>..<];
 var slp_p2o_at: i64[>..<];
 var slp_p2o_n: i64[>..<];
+var slp_p2o_key: i32[>..<];
 let SH_P2O: i64 = 27;
 let SH_PHIVIS: i64 = 28;
 fn slp_p2o_index(p: i32) -> i64 { sh_get(SH_P2O, p as i64, 0, -1) }
@@ -30,7 +31,7 @@ fn slp_p2o(p: i32) -> const i32[:] {
 fn slp_p2o_build(v: i32) {
     if slp_p2o_index(v) >= 0 && slp_p2o_n[slp_p2o_index(v)] > 0 { return; }
     var k = slp_p2o_index(v);
-    if k < 0 { k = slp_p2o_at.len; slp_p2o_at.push(slp_p2o_v.len); slp_p2o_n.push(0); sh_set(SH_P2O, v as i64, 0, k); }
+    if k < 0 { k = slp_p2o_at.len; slp_p2o_at.push(slp_p2o_v.len); slp_p2o_n.push(0); slp_p2o_key.push(v); sh_set(SH_P2O, v as i64, 0, k); }
     slp_p2o_at[k] = slp_p2o_v.len;
     var nodes: i32[>..<] = [];
     nodes.push(v);
@@ -338,9 +339,13 @@ fn slp_try_vectorize_value_sequence(incoming: i32[>..<]&, kind: i64) -> bool {
         let n = vl.len;
         if slp_dbg_on { errs("SLP: Trying to vectorize starting at nodes ("); errs_int(n); errs(")\n"); slp_dbg_flush(); }
         if n > 1 && slp_seq_helper(kind, vl, kind != 3) {
+            // Success start over because instructions might have been changed: VL.swap(Candidates), then the
+            // previous candidates that were not deleted
             changed = true;
+            var old: i32[>..<] = [];
+            for v in cands { old.push(v); }
             cands.clear();
-            for v in vl { if is_inst(v) && !slp_is_deleted(v) { cands.push(v); } }
+            for v in old { if is_inst(v) && !slp_is_deleted(v) { cands.push(v); } }
         } else {
             let es = slp_vector_element_size(incoming[it]);
             let mn = if slp_max_vreg / es > 2 { slp_max_vreg / es } else { 2 };
@@ -381,7 +386,7 @@ fn slp_try_vectorize_value_sequence(incoming: i32[>..<]&, kind: i64) -> bool {
 fn slp_vectorize_block_phis(bb: i32) -> bool {
     var changed = false;
     sh_clear(SH_P2O);
-    slp_p2o_v.clear(); slp_p2o_at.clear(); slp_p2o_n.clear();
+    slp_p2o_v.clear(); slp_p2o_at.clear(); slp_p2o_n.clear(); slp_p2o_key.clear();
     sh_clear(SH_PHIVIS);   // VisitedInstrs
     var have = false;
     loop {
@@ -396,6 +401,12 @@ fn slp_vectorize_block_phis(bb: i32) -> bool {
         for v in incoming { slp_p2o_build(v); }
         have = slp_try_vectorize_phi_sequence(incoming);
         changed = changed || have;
+        // PHIToOpcodes.clear() when a cached operand got deleted
+        if have {
+            var any_del = false;
+            for x2 in slp_p2o_key { if !is_inst_op(x2, OP_PHI) || slp_is_deleted(x2) { any_del = true; break; } }
+            if any_del { sh_clear(SH_P2O); slp_p2o_v.clear(); slp_p2o_at.clear(); slp_p2o_n.clear(); slp_p2o_key.clear(); }
+        }
         for v in incoming { sh_add(SH_PHIVIS, v as i64, 0); }
         if !have { break; }
     }

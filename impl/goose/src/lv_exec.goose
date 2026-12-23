@@ -44,13 +44,7 @@ fn lvx_requires_scalar_epilogue() -> bool { vp_single_succ(vp_middle_block()) ==
 // the processLoop tail for the loaded best plan with VF `vf` and interleave count `ic` (user-forced)
 fn lv_execute_best_plan(vf: i64, ic: i64, min_profitable_tc: i64) -> bool {
     if vf == 1 && ic <= 1 { return false; }
-    // VPTransformState::setDebugLocFrom multiplies the duplication factor of the locations (DILocation discriminators)
-    if func_subprogram(lvx_fv) >= 0 && di_debug_info_for_profiling(func_subprogram(lvx_fv)) && !flag_bool("enable-fs-discriminator", false) {
-        vp_unported("duplication-factor discriminators (debug-info-for-profiling)");
-    }
-
-    // selectBestEpiloguePlan: preferEpilogueVectorization is getMaxInterleaveFactor(VF * IC) > 1
-    if lvx_epilogue_candidate(vf, ic) { vp_unported("epilogue vectorization"); }
+    lvx_check_discriminators();
     let latch = loop_latch(lvx_l);
     let has_bw = inst_get_md(block_terminator(latch), md_kind_id("prof")) >= 0;
     let pred = loop_predecessor(lvx_l);
@@ -61,6 +55,12 @@ fn lv_execute_best_plan(vf: i64, ic: i64, min_profitable_tc: i64) -> bool {
     return true;
 }
 
+// VPTransformState::setDebugLocFrom multiplies the duplication factor of the locations (DILocation discriminators)
+fn lvx_check_discriminators() {
+    if func_subprogram(lvx_fv) >= 0 && di_debug_info_for_profiling(func_subprogram(lvx_fv)) && !flag_bool("enable-fs-discriminator", false) {
+        vp_unported("duplication-factor discriminators (debug-info-for-profiling)");
+    }
+}
 // attachRuntimeChecks(Plan, RTChecks, HasBranchWeights)
 fn lvx_attach_runtime_checks(has_bw: bool) {
     let sc, sb = lrt_scev_checks();
@@ -88,7 +88,8 @@ fn lvx_attach_check_block(cond: i32, bb: i32, has_bw: bool) {
     let dl = vpv[vpb[vp_vector_loop_region()].can_iv].dl;
     vpb_set_at_end(cb);
     let t = vpb_nary(VPI_BRANCH_ON_COND, [cv], vpf_none(), dl, "", -1);
-    if has_bw { vp_unported("branch weights on runtime check blocks"); }
+    // CheckBypassWeights
+    if has_bw { let ws: u64[2] = [1, 127]; vp_md_set(t, md_kind_id("prof"), pd_create(ws, false)); }
 }
 
 fn lvx_epilogue_candidate(vf: i64, ic: i64) -> bool {
@@ -107,6 +108,37 @@ fn lvx_exiting_block(l: i32) -> i32 {
     var ex: i32[>..<] = [];
     loop_exiting_blocks(l, ex);
     return if ex.len == 1 { ex[0] } else { -1 };
+}
+
+// EpilogueVectorizerEpilogueLoop::createVectorizedLoopSkeleton: a new scalar preheader; the previous one becomes the
+// epilogue plan's entry (vec.epilog.iter.check)
+fn lvx_epilogue_skeleton() -> i32 {
+    let ph = loop_preheader(lvx_l);
+    let nsph = lu_split_block_named(ph, block_terminator(ph), "vec.epilog.scalar.ph", false);
+    let osph = single_pred(nsph);
+    set_name(osph, "vec.epilog.iter.check");
+    let ne = vp_create_ir_basic_block(osph);
+    let oe = vph.entry;
+    var rs: i32[>..<] = [];
+    vp_block_recipes(oe, rs);
+    for r in rs {
+        if vpr[r].kind == VPR_IR_INSTRUCTION { continue; }
+        vp_move_before(r, ne, -1);
+    }
+    // reassociateBlocks(OldEntry, NewEntry)
+    var ps: i32[>..<] = [];
+    xv_to(vpb[oe].preds, ps);
+    var ss: i32[>..<] = [];
+    xv_to(vpb[oe].succs, ss);
+    for p in ps { vp_replace_succ(p, oe, ne); }
+    for x in ss { vp_replace_pred(x, oe, ne); }
+    for p in ps { xv_push(vpb[ne].preds, p); }
+    for x in ss { xv_push(vpb[ne].succs, x); }
+    xv_clear(vpb[oe].preds);
+    xv_clear(vpb[oe].succs);
+    vpb[oe].dead = true;
+    vph.entry = ne;
+    return osph;
 }
 
 // replaceVPBBWithIRVPBB
@@ -171,11 +203,11 @@ fn lvx_add_runtime_unroll_disable_metadata(l: i32) {
 
 // updateLoopMetadataAndProfileInfo
 fn lvx_update_loop_metadata(vloop: i32, has_header: bool, orig_id: i32, disable_runtime_unroll: bool, has_avg: bool, avg0: u64,
-                            weight0: u64, vfxuf: i64) {
+                            weight0: u64, vfxuf: i64, epilogue: bool) {
     let l = lvx_l;
     let sph = vp_scalar_preheader();
     let fu_all: const u8[:] = "llvm.loop.vectorize.followup_all";
-    if sph >= 0 {
+    if sph >= 0 && !epilogue {
         let opts: const u8[:][2] = ["llvm.loop.vectorize.followup_all", "llvm.loop.vectorize.followup_epilogue"];
         let has, rid = lvx_make_followup_loop_id(orig_id, opts);
         if has { lmd_set_loop_id(l, rid); }
@@ -190,7 +222,7 @@ fn lvx_update_loop_metadata(vloop: i32, has_header: bool, orig_id: i32, disable_
     if has2 { lmd_set_loop_id(vloop, vid); }
     else {
         if orig_id >= 0 { lmd_set_loop_id(vloop, orig_id); }
-        lvx_set_already_vectorized(vloop);
+        if !epilogue { lvx_set_already_vectorized(vloop); }
     }
     lvx_add_runtime_unroll_disable_metadata(vloop);
     // set/update profile weights for the vector and remainder loops
@@ -249,7 +281,17 @@ fn lvx_legacy_cse(bb: i32) {
 }
 
 // LoopVectorizationPlanner::executePlan
-fn lvx_execute_plan(vf: i64, uf: i64) {
+let LVX_KIND_NONE: i64 = 0;
+let LVX_KIND_MAIN: i64 = 1;
+let LVX_KIND_EPILOGUE: i64 = 2;
+fn lvx_execute_plan(vf: i64, uf: i64) { lvx_execute_plan_kind(vf, uf, LVX_KIND_NONE); }
+// the ExpandedSCEVs that executePlan returns (vpx_expand_scevs records them)
+fn lvx_expanded_scev(e: i32) -> i32 {
+    for k in vpx_exp_scev.len { if vpx_exp_scev[k] == e { return vpx_exp_val[k]; } }
+    return -1;
+}
+// executePlan(BestVF, BestUF, BestVPlan, ILV, DT, EpilogueVecKind)
+fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
     let pse = lvx_pse;
     vpx_replace_wide_canonical_iv_with_wide_iv();
     vpx_unroll_by_uf(uf);
@@ -257,13 +299,22 @@ fn lvx_execute_plan(vf: i64, uf: i64) {
     vpx_materialize_broadcasts();
     vpx_replicate_by_vf(vf);
     let latch = loop_latch(lvx_l);
-    if inst_get_md(block_terminator(latch), md_kind_id("prof")) >= 0 { vp_unported("branch weights (addBranchWeightToMiddleTerminator)"); }
+    if inst_get_md(block_terminator(latch), md_kind_id("prof")) >= 0 {
+        // addBranchWeightToMiddleTerminator: TripCount % VectorStep assumed equally distributed
+        let mb = vp_middle_block();
+        let mt = vpb[mb].last;
+        if mt >= 0 && vpr[mt].kind == VPR_INSTRUCTION {
+            if vpr[mt].opcode != VPI_BRANCH_ON_COND { fatal("internal: loop-vectorize: must have a BranchOnCond"); }
+            let ws: u64[2] = [1, (uf * vf - 1) as u64];
+            vp_md_set(mt, md_kind_id("prof"), pd_create(ws, false));
+        }
+    }
     let vector_ph = vp_vector_preheader();
     vpx_materialize_constant_vector_trip_count(vf, uf);
     vpx_optimize_for_vf_and_uf(vf, uf, pse);
     vpt_simplify_recipes();
     let rse = lvx_requires_scalar_epilogue();
-    vpt_remove_branch_on_const(false);
+    if kind == LVX_KIND_NONE { vpt_remove_branch_on_const(false); }
     if vp_single_succ(vph.entry) == vp_scalar_preheader() { vp_unported("a vector loop that never executes"); }
     vpt_remove_dead_recipes();
     vpx_convert_to_concrete_recipes();
@@ -274,18 +325,23 @@ fn lvx_execute_plan(vf: i64, uf: i64) {
     vpx_materialize_backedge_taken_count(vector_ph);
     vpx_materialize_vector_trip_count(vector_ph, tail_folded, rse, vph.vfxuf);
     vpx_materialize_factors(vector_ph, vf);
-    vpx_expand_scevs_to_vp_instructions();
+    if kind == LVX_KIND_NONE { vpx_expand_scevs_to_vp_instructions(); }
     vpx_cse();
     vpt_simplify_recipes();
-    if vpt_remove_branch_on_const(false) { vpt_simplify_recipes(); }
+    // removeBranchOnConst(OnlyLatches = Kind != None)
+    if vpt_remove_branch_on_const_latches_or_all(kind != LVX_KIND_NONE) { vpt_simplify_recipes(); }
     let entry_irbb = vpb[vph.entry].irbb;
     vpx_expand_scevs(entry_irbb);
     vts_reset(vf, lvx_fv, loop_parent(lvx_l));
     dtu_begin(lvx_fv, true, false, true);
-    // createVectorizedLoopSkeleton: createScalarPreheader("")
-    let ph = loop_preheader(lvx_l);
-    let sph_bb = lu_split_block_named(ph, block_terminator(ph), "scalar.ph", false);
-    vts_prev_bb = single_pred(sph_bb);
+    if kind == LVX_KIND_EPILOGUE {
+        vts_prev_bb = lvx_epilogue_skeleton();
+    } else {
+        // createVectorizedLoopSkeleton: createScalarPreheader("")
+        let ph = loop_preheader(lvx_l);
+        let sph_bb = lu_split_block_named(ph, block_terminator(ph), "scalar.ph", false);
+        vts_prev_bb = single_pred(sph_bb);
+    }
     let sph = vp_scalar_preheader();
     if sph >= 0 { lvx_replace_vpbb_with_irvpbb(sph, vts_single_succ_bb(vts_prev_bb)); }
     vpt_remove_dead_recipes();
@@ -309,21 +365,21 @@ fn lvx_execute_plan(vf: i64, uf: i64) {
     let disable_runtime_unroll = !lrt_has_checks() && vf > 1;
     var vloop: i32 = -1;
     if header_vpbb >= 0 { vloop = li_loop_for(vts_bb_of(header_vpbb)); }
-    lvx_update_loop_metadata(vloop, header_vpbb >= 0, lid, disable_runtime_unroll, has_avg, avg, weight, vf * uf);
+    lvx_update_loop_metadata(vloop, header_vpbb >= 0, lid, disable_runtime_unroll, has_avg, avg, weight, vf * uf, kind == LVX_KIND_EPILOGUE);
     if header_vpbb >= 0 { lvx_legacy_cse(vts_bb_of(header_vpbb)); }
 }
 // removeBranchOnConst(Plan, OnlyLatches = true)
-fn vpt_remove_branch_on_const_latches() {
+fn vpt_remove_branch_on_const_latches_or_all(only_latches: bool) -> bool {
+    if only_latches { return vpt_remove_branch_on_const_latches(); }
+    return vpt_remove_branch_on_const(false);
+}
+fn vpt_remove_branch_on_const_latches() -> bool {
     var bs: i32[>..<] = [];
     vp_depth_first(vph.entry, false, bs);
     vp_dt_build();
-    for b in bs {
-        if !vp_is_basic(b) || vp_block_empty(b) { continue; }
-        let t = vpb[b].last;
-        if !vpm_vpi_r(t, VPI_BRANCH_ON_COND, 1) { continue; }
-        if !vp_is_latch_block(b) { continue; }
-        if vp_is_constant_int(vp_op(t, 0)) { vp_unported("removing a constant latch branch"); }
-    }
+    var latches: i32[>..<] = [];
+    for b in bs { if vp_is_basic(b) && vp_is_latch_block(b) { latches.push(b); } }
+    return vpt_remove_branch_on_const_only(true, latches);
 }
 
 // Instruction::isIdenticalTo for the instructions legacyCSE handles (insertelement, extractelement, shufflevector, GEP)

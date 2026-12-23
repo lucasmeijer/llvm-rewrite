@@ -24,6 +24,7 @@ import scev_expander;
 import pse;
 import iv_descriptors;
 import vplan;
+import profdata;
 import vplan_utils;
 import vplan_props;
 import vplan_predicate;
@@ -1316,7 +1317,11 @@ fn vpx_cse() {
 
 // expandSCEVs: the remaining VPExpandSCEVRecipes become IR in the entry block; new entry instructions get
 // VPIRInstructions
+var vpx_exp_scev: i32[>..<];   // expandSCEVs' result: SCEV -> expanded value
+var vpx_exp_val: i32[>..<];
 fn vpx_expand_scevs(entry_irbb: i32) {
+    vpx_exp_scev.clear();
+    vpx_exp_val.clear();
     let entry = vph.entry;
     var rs: i32[>..<] = [];
     vp_block_recipes(entry, rs);
@@ -1326,6 +1331,8 @@ fn vpx_expand_scevs(entry_irbb: i32) {
         if !started { sx_begin("induction", false); started = true; }
         let e = vpr[r].expr;
         let res = sx_expand_code_for_at(e, sc_ty(e), block_terminator(entry_irbb));
+        vpx_exp_scev.push(e);
+        vpx_exp_val.push(res);
         let ex = vp_live_in(res);
         vp_rauw(vpr[r].def, ex);
         if vph.trip_count == vpr[r].def { vph.trip_count = ex; }
@@ -1345,6 +1352,9 @@ fn vpx_expand_scevs(entry_irbb: i32) {
 
 // addMinimumIterationCheck (into the plan entry)
 fn vpx_add_minimum_iteration_check(vf: i64, uf: i64, min_profitable: i64, rse: bool, tail_folded: bool, l: i32, dl: i32, pse: i32, bw: bool) {
+    vpx_add_minimum_iteration_check_in(vf, uf, min_profitable, rse, tail_folded, l, dl, pse, bw, vph.entry);
+}
+fn vpx_add_minimum_iteration_check_in(vf: i64, uf: i64, min_profitable: i64, rse: bool, tail_folded: bool, l: i32, dl: i32, pse: i32, bw: bool, check: i32) {
     let pred: i64 = if rse { 37 } else { 36 };
     let tcv = vph.trip_count;
     let tc = vp_scev_for_value(tcv, pse, -1);
@@ -1353,7 +1363,6 @@ fn vpx_add_minimum_iteration_check(vf: i64, uf: i64, min_profitable: i64, rse: b
     var step = vfxuf;
     // max(MinProfitableTripCount, UF * VF): both constants, so the umax folds
     if uf * vf < min_profitable { step = sc_get_constant_ty(tc_ty, min_profitable as u64, false); }
-    let check = vph.entry;
     vpb_set_at_end(check);
     var tc_check = vp_false();
     if !tail_folded {
@@ -1370,7 +1379,8 @@ fn vpx_add_minimum_iteration_check(vf: i64, uf: i64, min_profitable: i64, rse: b
     }
     vpb_set_at_end(check);
     let term = vpb_nary(VPI_BRANCH_ON_COND, [tc_check], vpf_none(), dl, "", -1);
-    if bw { vp_unported("branch weights on the minimum iteration check"); }
+    // MinItersBypassWeights
+    if bw { let ws: u64[2] = [1, 127]; vp_md_set(term, md_kind_id("prof"), pd_create(ws, false)); }
 }
 fn pred_inverse_lv(p: i64) -> i64 {
     if p == 32 { return 33; } if p == 33 { return 32; }

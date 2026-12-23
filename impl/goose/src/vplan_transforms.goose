@@ -799,7 +799,13 @@ fn vpt_remove_redundant_expand_scev_recipes() {
 
 // removeBranchOnConst(Plan, OnlyLatches)
 fn vpt_remove_branch_on_const(only_latches: bool) -> bool {
-    if only_latches { vp_unported("removeBranchOnConst(OnlyLatches)"); }
+    if only_latches { fatal("internal: loop-vectorize: removeBranchOnConst(OnlyLatches) needs the latches (vpt_remove_branch_on_const_only)"); }
+    let none_: i32[1] = [0];
+    return vpt_remove_branch_on_const_only(false, none_[..0]);
+}
+// removeBranchOnConst(Plan, OnlyLatches): with `only`, the branches of the blocks in `latches` (VPBlockUtils::isLatch
+// with the VPDT of the plan before the changes)
+fn vpt_remove_branch_on_const_only(only: bool, latches: const i32[:]) -> bool {
     var all: i32[>..<] = [];
     vp_depth_first(vph.entry, false, all);
     var simplified = false;
@@ -807,6 +813,11 @@ fn vpt_remove_branch_on_const(only_latches: bool) -> bool {
         if !vp_is_basic(b) || vp_block_empty(b) { continue; }
         let t = vpb[b].last;
         if !vpm_vpi_r(t, VPI_BRANCH_ON_COND, 1) { continue; }
+        if only {
+            var is_latch = false;
+            for x in latches { if x == b { is_latch = true; break; } }
+            if !is_latch { continue; }
+        }
         let c = vp_op(t, 0);
         var removed: i64 = -1;
         if vp_is_constant_int(c) && ty_bits(vp_scalar_type(c)) == 1 {

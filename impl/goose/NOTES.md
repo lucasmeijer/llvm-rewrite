@@ -1449,7 +1449,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   WeakTrackingVH handles, VectorizedVals, RequiredExtract, LocalExternallyUsedValues, getReductionCost, the
   emission: createOp, createSingleOp, both emitReduction, emitScaleForReusedOps, emitReusedOps, FinalGen /
   FixBoolLogicalOps) and tryToReduceOrdered; slp_vec.goose's slp_vectorize_tree_rdx is vectorizeTree(
-  ExternallyUsedValues, ReductionRoot, VectorValuesAndScales) and SplitVectorize nodes are emitted. Traps:
+  ExternallyUsedValues, ReductionRoot, VectorValuesAndScales). SplitVectorize codegen is ported (slp_vt_split) but
+  still disabled (sv_fail): it was blamed for 4 diffs that turned out to be a tryToVectorizeSequence bug (after a
+  success LLVM keeps the *previous* candidates via VL.swap(Candidates)); re-enable it and check. Traps:
   - The HorizontalReduction has its own IRBuilder (insert point, debug location, FastMathFlags) next to BoUpSLP's;
     both are vcb_*, so hr_try_to_reduce saves/restores the insert point around vectorizeTree and applies its FMF
     (`hrb_fmf`) to every FP instruction it creates (IRBuilder::setFPAttrs).
@@ -1608,6 +1610,17 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   stop when they don't fit).
 
 ## LoopVectorize (in progress; DESIGN.md §17)
+
+- **Epilogue vectorization (2026-12-23, goose_vector): lv_epilogue.goose.** selectBestEpiloguePlan (ProfitableVFs
+  are recorded in lv_pass's computeBestVF loop; the epilogue plan is a duplicated archive slot), preparePlanForMain/
+  EpilogueVectorLoop, the epilogue skeleton (lv_exec's lvx_epilogue_skeleton), connectEpilogueVectorLoop.
+  lvx_execute_plan_kind is executePlan with its EpilogueVectorizationKind (no expandSCEVsToVPInstructions for the
+  main/epilogue kinds, removeBranchOnConst(OnlyLatches)). Only one plan is loaded at a time, so what the epilogue
+  needs from the executed main plan (the ResumeForEpilogue IR values, keyed by the scalar header's IR phis) is read
+  out before switching (lve_read_main_resume_values). With -force-vector-width and -epilogue-vectorization-force-VF
+  plan() builds the epilogue VF's plan first and computeBestVF picks the second one, as LLVM does. VP branch weights
+  (min-iteration check, runtime check blocks, middle terminator, the epilogue check) are vp_md_set + pd_create.
+  Not supported (loud): any-of / find-IV reductions in the epilogue, partial sub-reductions.
 
 - Files: iv_descriptors (RecurrenceDescriptor / InductionDescriptor), lv_legality (hints, legality, LAA glue),
   lv_interleave (InterleavedAccessInfo), lv_cm (widening / uniform / scalar decisions), lv_cost (the legacy

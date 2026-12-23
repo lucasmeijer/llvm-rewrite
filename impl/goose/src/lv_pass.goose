@@ -55,6 +55,7 @@ import vplan_construct;
 import vplan_transforms;
 import lv_plan;
 import lv_exec;
+import lv_epilogue;
 
 // EpilogueLowering
 let CM_EPILOGUE_ALLOWED: i64 = 0;
@@ -534,7 +535,6 @@ fn lv_get_epilogue_lowering() -> i64 {
 // processLoop
 
 fn lv_check_flags() {
-    if flag_given("epilogue-vectorization-force-VF") { lvx_unported("-epilogue-vectorization-force-VF"); }
 }
 
 // processLoop(L): true when the IR changed
@@ -668,6 +668,7 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     lvp_pse = lv_pse;
     lvp_epilogue_allowed = cm_is_epilogue_allowed();
     lvp_plans.clear();
+    lve_reset();
     let force = lvh_get_force() == FK_ENABLED;
     let osz = cm_epilogue == CM_EPILOGUE_NOT_ALLOWED_OPT_SIZE || cm_epilogue == CM_EPILOGUE_NOT_ALLOWED_LOW_TRIP_LOOP;
     if !lvp_try_to_build_vplan1(lvh_allow_reordering(), force, osz) { lv_dbg("LV: tryToBuildVPlan1 failed\n"); return lv_no_plan_result(user_ic); }
@@ -683,8 +684,11 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     var have_user_plan = false;
     if user_vf != 0 && user_vf <= max_vf {
         cm_collect_non_vectorized_and_set_widening_decisions(user_vf);
-        if flag_given("epilogue-vectorization-force-VF") && flag_int("epilogue-vectorization-force-VF", 1) > 1 &&
-           flag_int("epilogue-vectorization-force-VF", 1) < user_vf { lvx_unported("-epilogue-vectorization-force-VF"); }
+        let epi_user_vf = flag_int("epilogue-vectorization-force-VF", 0);
+        if epi_user_vf > 1 && epi_user_vf < user_vf {
+            cm_collect_non_vectorized_and_set_widening_decisions(epi_user_vf);
+            lvp_build_vplans(epi_user_vf, epi_user_vf);
+        }
         lvp_build_vplans(user_vf, user_vf);
         if lvp_plans.len != 0 {
             vp_load(lvp_plans[lvp_plans.len - 1]);
@@ -705,9 +709,19 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     var best_cost: i64 = 0;
     var best_scalar: i64 = 0;
     var best_plan = lvp_plans[0];
+    let forced_epi = flag_int("epilogue-vectorization-force-VF", 0);
+    var user_plan: i32 = -1;
+    if user_vf != 0 && lvp_plans.len > 1 {
+        for p in lvp_plans { vp_load(p); for j in xv_len(vph.vfs) { if xv_get(vph.vfs, j) as i64 == user_vf { user_plan = p; } } if user_plan >= 0 { break; } }
+    }
     if lvp_plans.len == 1 {
         vp_load(best_plan);
         best_vf = vp_single_vf();
+    } else if user_plan >= 0 && forced_epi != 0 && forced_epi != 1 {
+        // the plans for the forced epilogue VF and the user VF
+        best_plan = lvp_plans[1];
+        vp_load(best_plan);
+        best_vf = user_vf;
     } else {
         let scalar_cost = cm_expected_cost(1);
         if lv_dbg_on() { var s: u8[>..] = []; s.append("LV: Scalar loop costs: "); lc_str(scalar_cost, s); s.append(".\n"); write_stderr(s); }
@@ -735,6 +749,8 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
                 if vpc_is_more_profitable(c, v, scalar_cost, best_cost, best_vf, best_scalar, max_tc, has_tail) {
                     best_vf = v; best_cost = c; best_scalar = scalar_cost; best_plan = p;
                 }
+                // If profitable add it to ProfitableVF list.
+                if vpc_is_more_profitable(c, v, scalar_cost, scalar_cost, 1, scalar_cost, max_tc, has_tail) { lve_add_profitable(v, c, scalar_cost, p); }
             }
         }
         if lv_dbg_on() { var s: u8[>..] = []; s.append("LV: Selecting VF: "); format(s, best_vf); s.append(".\n"); write_stderr(s); }
@@ -777,7 +793,8 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     if !vectorize && !interleave { lrt_destroy(); return false; }
 
     if !interleave { ic = 1; }
-    let r = lv_execute_best_plan(best_vf, ic, min_profitable_tc);
+    lve_set_plans(lvp_plans);
+    let r = lve_execute_best_plan(best_vf, ic, min_profitable_tc);
     lrt_destroy();
     return r;
 }

@@ -351,6 +351,7 @@ fn vpi_generate(r: i32) -> i32 {
         return br;
     }
     if o == VPI_BROADCAST { return vxb_splat(vts_vf, vts_get(vp_op(r, 0), true), "broadcast"); }
+    if o == VPI_RESUME_FOR_EPILOGUE { return vts_get(vp_op(r, 0), true); }
     if o == VPI_BUILD_VECTOR {
         let sty = vp_scalar_type(vp_op(r, 0));
         var res = c_poison(ty_vector(sty, vp_nops(r), false));
