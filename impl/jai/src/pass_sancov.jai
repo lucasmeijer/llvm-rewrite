@@ -244,7 +244,7 @@ sancov_local_array :: (s: *Sancov, n: u64, f: Value_Id, ty: Type_Id, sec: string
         c := get_or_create_function_comdat(f);
         if c >= 0 glob(a).comdat = c;
     }
-    glob(a).section = sancov_section_name(sec);
+    glob(a).section = intern_str(sancov_section_name(sec));   // (tconcat: temp storage)
     // Align(StoreSize): a release build keeps 1 << Log2(n) for a size that is not a power of two (40-bit pointers)
     sz := dl_type_store_size(ty);
     al: u64 = 1;
@@ -601,7 +601,7 @@ sancov_run :: () -> Preserved {
         if !s.o.trace_pc_guard && !s.o.trace_cmp
             fatal("error: 'sanitizer-coverage-gated-trace-callbacks' is only supported with trace-pc-guard or trace-cmp");
         s.callback_gate = module_get_or_insert_global("__sancov_should_track", i64);
-        glob(s.callback_gate).section = sancov_section_name("sancov_gate");
+        glob(s.callback_gate).section = intern_str(sancov_section_name("sancov_gate"));
         gv_set_initializer(s.callback_gate, const_int(i64, 0));
         gv_set_linkage(s.callback_gate, .LINKONCE_ANY);
         glob(s.callback_gate).visibility = 1;
