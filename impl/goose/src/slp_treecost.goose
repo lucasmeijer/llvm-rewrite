@@ -756,8 +756,16 @@ fn slp_get_tree_cost_rest(tree_cost: i64, vvals: const i32[:], rdx_cost0: i64, r
     return slp_get_tree_cost_extracts(cost, vvals, rdx_cost, rdx_root);
 }
 // areTwoInsertFromSameBuildVector(VU, V, GetBaseOperand) with getTreeCost's GetBaseOperand
+var slp_tc_plain_base: bool = false;
+fn slp_two_inserts_same_bv_g(vu: i32, v: i32, plain: bool) -> bool {
+    slp_tc_plain_base = plain;
+    let r = slp_two_inserts_same_bv(vu, v);
+    slp_tc_plain_base = false;
+    return r;
+}
 fn slp_tc_base_operand(ii: i32) -> i32 {
     let o0 = op(ii, 0);
+    if slp_tc_plain_base { return o0; }
     if slp_is_vectorized(ii) && !slp_is_vectorized(o0) { return -1; }
     return o0;
 }

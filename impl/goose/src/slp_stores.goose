@@ -743,7 +743,11 @@ fn slp_try_to_vectorize_list_r(vl: const i32[:], max_vf_only: bool, limit_reg_vf
             let none_: i32[1] = [0];
             slp_build_tree(ops, false, none_[..0]);
             if slp_is_tree_tiny_and_not_fully_vectorizable(false) { i++; continue; }
-            slp_after_tree_list(ops[0], avf);
+            if slp_after_tree_list(ops[0], avf) {
+                i += vf - 1;
+                next_inst = i + 1;
+                changed = true;
+            }
             i++;
         }
         vf = slp_floor_full_vector_number_of_elements(vals[i0].ty, vf - 1);

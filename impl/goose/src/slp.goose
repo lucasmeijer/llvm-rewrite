@@ -49,6 +49,8 @@ import slp_hr;
 import slp_phis;
 import slp_transform;
 import slp_treecost;
+import slp_pipeline;
+import slp_vec;
 
 fn slp_not_ported(what: const u8[:]) { fatal(str("SLPVectorizer: ", what, " is not ported yet")); }
 
@@ -378,7 +380,7 @@ fn slp_try_to_vectorize(i: i32, allow_fma: bool) -> bool {
 fn slp_vectorize_root_instruction(p: i32, root: i32, bb: i32) -> bool {
     var postponed: i32[>..<] = [];
     var res = slp_vectorize_hor_reduction(p, root, bb, postponed);
-    for x in postponed { if slp_try_to_vectorize(x, false) { res = true; } }
+    for x in postponed { if is_inst(x) && !slp_is_deleted(x) && slp_try_to_vectorize(x, false) { res = true; } }
     return res;
 }
 
@@ -524,24 +526,26 @@ fn slp_vectorize_insert(i: i32, max_vf_only: bool) -> bool {
 // vectorizeInserts(Instructions, BB, R, FMACandidates)
 fn slp_vectorize_inserts(insts_: i32[>..<]&, bb: i32) -> bool {
     var postponed: i32[>..<] = [];
+    var changed = false;
     var k = insts_.len;
     while k > 0 {
         k--;
         let i = insts_[k];
         if slp_is_deleted(i) { continue; }
-        slp_vectorize_insert(i, true);
+        if slp_vectorize_insert(i, true) { changed = true; }
         if slp_is_deleted(i) { continue; }
-        slp_vectorize_hor_reduction(-1, i, bb, postponed);
+        if slp_vectorize_hor_reduction(-1, i, bb, postponed) { changed = true; }
         if slp_is_deleted(i) { continue; }
-        slp_vectorize_insert(i, false);
+        if slp_vectorize_insert(i, false) { changed = true; }
     }
-    for x in postponed { slp_try_to_vectorize(x, false); }
+    for x in postponed { if is_inst(x) && !slp_is_deleted(x) && slp_try_to_vectorize(x, false) { changed = true; } }
     insts_.clear();
-    return false;
+    return changed;
 }
 
 // vectorizeCmpInsts(reverse(CmpInsts), BB, R, FMACandidates)
 fn slp_vectorize_cmp_insts(cmps: const i32[:], bb: i32) -> bool {
+    var changed = false;
     var k = cmps.len;
     while k > 0 {
         k--;
@@ -549,13 +553,13 @@ fn slp_vectorize_cmp_insts(cmps: const i32[:], bb: i32) -> bool {
         if slp_is_deleted(i) { continue; }
         for j in nops(i) {
             if is_inst(op(i, j)) {
-                slp_vectorize_root_instruction(-1, op(i, j), bb);
+                if slp_vectorize_root_instruction(-1, op(i, j), bb) { changed = true; }
                 if slp_is_deleted(i) { break; }
             }
         }
     }
     k = cmps.len;
-    while k > 0 { k--; if !slp_is_deleted(cmps[k]) { slp_try_to_vectorize(cmps[k], false); } }
+    while k > 0 { k--; if !slp_is_deleted(cmps[k]) && slp_try_to_vectorize(cmps[k], false) { changed = true; } }
     var vals_: i32[>..<] = [];
     k = cmps.len;
     while k > 0 {
@@ -563,8 +567,9 @@ fn slp_vectorize_cmp_insts(cmps: const i32[:], bb: i32) -> bool {
         let c = cmps[k];
         if !slp_is_deleted(c) && slp_is_valid_element_type(slp_value_type(c, true)) { vals_.push(c); }
     }
-    if vals_.len <= 1 { return false; }
-    return slp_try_vectorize_value_sequence(vals_, 1);
+    if vals_.len <= 1 { return changed; }
+    if slp_try_vectorize_value_sequence(vals_, 1) { changed = true; }
+    return changed;
 }
 
 // AnyMemIntrinsic
@@ -657,18 +662,21 @@ fn slp_vectorize_non_vectorizable_insts(range: const i32[:], bb: i32) -> bool {
     }
     var cands: i32[>..<] = [];
     var seen: i32[>..<] = [];
+    var changed = false;
     for i in insts_ {
+        if slp_is_deleted(i) { continue; }
         slp_operand_chain_candidates(i, true, cands);
         for x in cands {
-            if !is_inst(x) || inst_parent(x) != bb || iop(x) == OP_SHUFFLEVECTOR || !slp_is_valid_element_type(vals[x].ty) { continue; }
+            if !is_inst(x) || inst_parent(x) != bb || slp_is_deleted(x) || iop(x) == OP_SHUFFLEVECTOR || !slp_is_valid_element_type(vals[x].ty) { continue; }
             var s = false;
             for y in seen { if y == x { s = true; } }
             if s { continue; }
             seen.push(x);
-            slp_vectorize_root_instruction(-1, x, bb);
+            if slp_vectorize_root_instruction(-1, x, bb) { changed = true; }
+            if slp_is_deleted(i) { break; }
         }
     }
-    if insts_.len < 2 { return false; }
+    if insts_.len < 2 { return changed; }
     // OperandGroupKey (RootKind, KindID, SubOp, FuncName, Position) per operand, as parallel arrays
     var ops_: i32[>..<] = [];
     var kk: i64[>..<] = [];
@@ -704,13 +712,16 @@ fn slp_vectorize_non_vectorizable_insts(range: const i32[:], bb: i32) -> bool {
             ops_.push(x); kk.push(rk); kid.push(id); ksub.push(sub); kfn.push(fname); kpos.push(pos);
         }
     }
-    if ops_.len <= 1 { return false; }
+    if ops_.len <= 1 { return changed; }
     slp_nv_keys_set(ops_, kk, kid, ksub, kfn, kpos);
-    return slp_try_vectorize_value_sequence(ops_, 2);
+    if slp_try_vectorize_value_sequence(ops_, 2) { changed = true; }
+    return changed;
 }
 
 // isPoorThroughputOp's cache: (opcode or intrinsic id or callee, type key) pairs found cheap
 // vectorizeChainsInBlock(BB, R)
+let SH_CHVIS: i64 = 55;
+var slp_changed_chains: bool = false;
 fn slp_vectorize_chains_in_block(bb: i32) {
     slp_fma_cands.clear();
     // the PHI pass (slp_phis.goose)
@@ -722,29 +733,54 @@ fn slp_vectorize_chains_in_block(bb: i32) {
     var poor: i32[>..<] = [];
     slp_cheap_kind.clear(); slp_cheap_a.clear(); slp_cheap_b.clear();
     fn contains(xs: const i32[:], v: i32) -> bool { for y in xs { if y == v { return true; } } return false; }
-    var i = block_first(bb);
-    while i >= 0 {
-        let cur = i;
-        i = inst_next(i);
-        if ty_kind(vals[cur].ty) == TK_SVEC { continue; }
+    sh_clear(SH_CHVIS);   // VisitedInstrs
+    // VectorizeInsertsAndCmps(AtTerminator)
+    fn inserts_and_cmps(at_term: bool) -> bool {
+        var ch = slp_vectorize_inserts(p_inserts, bb);
+        if at_term {
+            if slp_vectorize_cmp_insts(p_cmps, bb) { ch = true; }
+            p_cmps.clear();
+            if p_insts.len > 0 && slp_vectorize_non_vectorizable_insts(p_insts, bb) { ch = true; }
+            p_insts.clear();
+        }
+        p_inserts.clear();
+        return ch;
+    }
+    fn has_no_users(x: i32) -> bool { vals[x].first_use < 0 && (vals[x].ty == T_VOID || iop(x) == OP_CALL || iop(x) == OP_INVOKE) }
+    var cur = block_first(bb);
+    // "It = BB->begin(); continue;": the loop's ++It skips the first instruction
+    fn restart() -> i32 { slp_changed_chains = true; return inst_next(block_first(bb)); }
+    while cur >= 0 {
+        if ty_kind(vals[cur].ty) == TK_SVEC { cur = inst_next(cur); continue; }
+        if slp_is_deleted(cur) { cur = inst_next(cur); continue; }
+        if !sh_add(SH_CHVIS, cur as i64, 0) {
+            if has_no_users(cur) && inserts_and_cmps(is_terminator_op(iop(cur))) { cur = restart(); continue; }
+            cur = inst_next(cur);
+            continue;
+        }
         let o = iop(cur);
         if o == OP_PHI {
             if phi_nincoming(cur) == 2 {
                 let root = slp_reduction_instr(cur, bb);
-                if root >= 0 { slp_vectorize_root_instruction(cur, root, bb); }
+                if root >= 0 && slp_vectorize_root_instruction(cur, root, bb) { cur = restart(); continue; }
             }
+            var restarted = false;
             for k in phi_nincoming(cur) {
                 let ib = phi_block(cur, k);
                 if bb == ib || !dt_has_node(DT_DOM, ib) { continue; }
                 let pi = phi_value(cur, k);
                 if is_inst(pi) && !(contains(p_cmps, pi) || contains(p_insts, pi) || contains(p_stores, pi) || contains(p_inserts, pi)) {
-                    slp_vectorize_root_instruction(-1, pi, ib);
+                    let res = slp_vectorize_root_instruction(-1, pi, ib);
+                    if res { slp_changed_chains = true; }
+                    if res && slp_is_deleted(cur) { restarted = true; break; }
                 }
             }
+            if restarted { cur = restart(); continue; }
+            cur = inst_next(cur);
             continue;
         }
-        let no_users = vals[cur].first_use < 0 && (vals[cur].ty == T_VOID || o == OP_CALL || o == OP_INVOKE);
-        if no_users {
+        if has_no_users(cur) {
+            var ops_changed = false;
             var try_root = flag_bool("slp-vectorize-hor-store", false) || o != OP_STORE;
             if o == OP_STORE {
                 let key = get_underlying_object(op(cur, 1), 6);
@@ -760,24 +796,19 @@ fn slp_vectorize_chains_in_block(bb: i32) {
                 for k in nops(cur) {
                     let v = op(cur, k);
                     if is_inst(v) && !(contains(p_cmps, v) || contains(p_insts, v) || contains(p_stores, v) || contains(p_inserts, v)) {
-                        slp_vectorize_root_instruction(-1, v, bb);
+                        if slp_vectorize_root_instruction(-1, v, bb) { ops_changed = true; }
                     }
                 }
             }
-            // VectorizeInsertsAndCmps(AtTerminator)
-            slp_vectorize_inserts(p_inserts, bb);
-            if is_terminator_op(o) {
-                slp_vectorize_cmp_insts(p_cmps, bb);
-                p_cmps.clear();
-                if p_insts.len > 0 { slp_vectorize_non_vectorizable_insts(p_insts, bb); }
-                p_insts.clear();
-            }
+            if inserts_and_cmps(is_terminator_op(o)) { ops_changed = true; }
+            if ops_changed { cur = restart(); continue; }
         }
         if o == OP_INSERTELEMENT || o == OP_INSERTVALUE { if !contains(p_inserts, cur) { p_inserts.push(cur); } }
         else if o == OP_ICMP || o == OP_FCMP { if !contains(p_cmps, cur) { p_cmps.push(cur); } }
         else if o == OP_STORE && !ty_is_vector(vals[op(cur, 0)].ty) && is_inst(op(cur, 0)) { if !contains(p_stores, cur) { p_stores.push(cur); } }
         else if slp_is_non_vectorizable_inst(cur) { if !contains(p_insts, cur) { p_insts.push(cur); } }
         else if flag_bool("slp-vectorize-poor-throughput", true) && slp_is_poor_throughput_op(cur) { if !contains(poor, cur) { poor.push(cur); } }
+        cur = inst_next(cur);
     }
     // late post-process of the stores' operand chains
     let nonvect = flag_bool("slp-non-vectorizables-as-reductions", false);
@@ -848,6 +879,8 @@ fn slp_vectorizer_run(fv: i32) -> u32 {
     scev_get(fv);
     slp_dbg_init();
     slp_r_begin(fv);
+    slp_vec_function_begin();
+    slp_changed = false;
     slp_aaq = aq_push(CA_SIMPLE);
     if slp_dbg_on { errs("SLP: Analyzing blocks in "); errs(sbytes(vals[fv].name)); errs(".\n"); slp_dbg_flush(); }
     var po: i32[>..<] = [];
@@ -864,8 +897,13 @@ fn slp_vectorizer_run(fv: i32) -> u32 {
         slp_vectorize_chains_in_block(bb);
         if slp_gep_keys.len > 0 { slp_vectorize_gep_indices(); }
     }
+    if slp_changed {
+        slp_optimize_gather_sequence();
+        if slp_dbg_on { errs("SLP: vectorized \""); errs(sbytes(vals[fv].name)); errs("\"\n"); slp_dbg_flush(); }
+    }
     aq_pop(slp_aaq);
     slp_aaq = -1;
     slp_delete_tree();
-    return PA_ALL;
+    slp_r_end();
+    return if slp_changed { PA_CFG } else { PA_ALL };
 }
