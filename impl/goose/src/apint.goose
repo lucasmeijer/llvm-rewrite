@@ -485,6 +485,29 @@ fn ap_udivrem(a: AP, b: AP) -> AP, AP {
         }
         return ap_fin(w, q0), ap_u64(r, w);
     }
+    if n == 2 && ap_fits_u64(b) {
+        // two words by one: the high word by machine division, then the low word bit by bit with the running
+        // remainder in a register (r < d throughout; a carry out of r's top bit means r >= 2^64 > d)
+        let d = b.lo;
+        let ax0 = a.ix as i64;
+        let ah = apw[ax0 + 1];
+        let al = apw[ax0];
+        let qh = ah / d;
+        var r = ah % d;
+        var ql: u64 = 0;
+        var i: i64 = 63;
+        while i >= 0 {
+            let carry = r >> 63;
+            r = (r << 1) | ((al >> (i as u64)) & 1);
+            ql = ql << 1;
+            if carry != 0 || r >= d { r = r - d; ql = ql | 1; }
+            i--;
+        }
+        let q0 = ap_alloc(w);
+        apw[q0 as i64] = ql;
+        apw[(q0 as i64) + 1] = qh;
+        return ap_fin(w, q0), ap_u64(r, w);
+    }
     let qx = ap_alloc(w);
     let rx = apw.len;              // n + 1 scratch words for the running remainder
     apw.resize(rx + n + 1, 0);

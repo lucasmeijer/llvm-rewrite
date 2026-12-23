@@ -92,14 +92,21 @@ fn ml_with_tags(p: i32, s: u64, tags: ML) -> ML {
 // Fixed metadata kind ids (FixedMetadataKinds.def)
 
 // Instruction::getAAMetadata (the tags only; ptr/size unset)
+// Instruction::getAAMetadata: one pass over the attachments (the first of each kind, as getMetadata finds it)
 fn ml_aa_tags(iv: i32) -> ML {
     var r = ml_null();
     if !is_inst(iv) { return r; }
-    r.tbaa = inst_get_md(iv, MDK_TBAA);
-    r.tbaa_struct = inst_get_md(iv, MDK_TBAA_STRUCT);
-    r.scope = inst_get_md(iv, MDK_ALIAS_SCOPE);
-    r.noalias = inst_get_md(iv, MDK_NOALIAS);
-    r.noalias_as = inst_get_md(iv, MDK_NOALIAS_ADDRSPACE);
+    let ii = inst_of(iv);
+    let at = insts[ii].md;
+    for k in insts[ii].nmd {
+        let kind = md_att[at + 2 * k];
+        let m = md_att[at + 2 * k + 1];
+        if kind == MDK_TBAA { if r.tbaa < 0 { r.tbaa = m; } }
+        else if kind == MDK_TBAA_STRUCT { if r.tbaa_struct < 0 { r.tbaa_struct = m; } }
+        else if kind == MDK_ALIAS_SCOPE { if r.scope < 0 { r.scope = m; } }
+        else if kind == MDK_NOALIAS { if r.noalias < 0 { r.noalias = m; } }
+        else if kind == MDK_NOALIAS_ADDRSPACE { if r.noalias_as < 0 { r.noalias_as = m; } }
+    }
     return r;
 }
 
