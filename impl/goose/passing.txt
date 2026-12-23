@@ -5064,6 +5064,7 @@ tests/imported/llvm/LTO/Resolution/X86/load-sample-prof-icp.ll::opt
 tests/imported/llvm/LTO/Resolution/X86/load-sample-prof-icp.ll::roundtrip
 tests/imported/llvm/LTO/Resolution/X86/load-sample-prof.ll::opt
 tests/imported/llvm/LTO/Resolution/X86/load-sample-prof.ll::roundtrip
+tests/imported/llvm/LTO/Resolution/X86/mod-asm-used.ll::opt
 tests/imported/llvm/LTO/Resolution/X86/mod-asm-used.ll::roundtrip
 tests/imported/llvm/LTO/Resolution/X86/multi-thinlto.ll::opt
 tests/imported/llvm/LTO/Resolution/X86/multi-thinlto.ll::roundtrip
@@ -5718,6 +5719,7 @@ tests/imported/llvm/ThinLTO/X86/ditemplatevalueparameter-remap.ll::opt
 tests/imported/llvm/ThinLTO/X86/ditemplatevalueparameter-remap.ll::roundtrip
 tests/imported/llvm/ThinLTO/X86/dot-dumper-full-lto.ll::opt
 tests/imported/llvm/ThinLTO/X86/dot-dumper-full-lto.ll::roundtrip
+tests/imported/llvm/ThinLTO/X86/dot-dumper.ll::opt
 tests/imported/llvm/ThinLTO/X86/dot-dumper.ll::roundtrip
 tests/imported/llvm/ThinLTO/X86/dot-dumper2.ll::opt
 tests/imported/llvm/ThinLTO/X86/dot-dumper2.ll::roundtrip
@@ -5795,7 +5797,9 @@ tests/imported/llvm/ThinLTO/X86/mangled_symbol.ll::opt
 tests/imported/llvm/ThinLTO/X86/mangled_symbol.ll::roundtrip
 tests/imported/llvm/ThinLTO/X86/merge-triple.ll::opt
 tests/imported/llvm/ThinLTO/X86/merge-triple.ll::roundtrip
+tests/imported/llvm/ThinLTO/X86/module_asm2.ll::opt
 tests/imported/llvm/ThinLTO/X86/module_asm2.ll::roundtrip
+tests/imported/llvm/ThinLTO/X86/module_asm_glob.ll::opt
 tests/imported/llvm/ThinLTO/X86/module_asm_glob.ll::roundtrip
 tests/imported/llvm/ThinLTO/X86/module_summary_graph_traits.ll::opt
 tests/imported/llvm/ThinLTO/X86/module_summary_graph_traits.ll::roundtrip
@@ -6363,6 +6367,7 @@ tests/imported/llvm/Transforms/CallSiteSplitting/noduplicate.ll::opt
 tests/imported/llvm/Transforms/CallSiteSplitting/noduplicate.ll::roundtrip
 tests/imported/llvm/Transforms/CallSiteSplitting/split-loop.ll::opt
 tests/imported/llvm/Transforms/CallSiteSplitting/split-loop.ll::roundtrip
+tests/imported/llvm/Transforms/CanonicalizeAliases/canonicalize.ll::opt
 tests/imported/llvm/Transforms/CanonicalizeAliases/canonicalize.ll::roundtrip
 tests/imported/llvm/Transforms/CanonicalizeFreezeInLoops/duplicate_remove.ll::roundtrip
 tests/imported/llvm/Transforms/CanonicalizeFreezeInLoops/nonsteps-preserve-flags.ll::roundtrip
@@ -16192,6 +16197,7 @@ tests/imported/llvm/Transforms/MergeFunc/merge-weak-odr-used.ll::opt
 tests/imported/llvm/Transforms/MergeFunc/merge-weak-odr-used.ll::roundtrip
 tests/imported/llvm/Transforms/MergeFunc/merge-weak-odr.ll::opt
 tests/imported/llvm/Transforms/MergeFunc/merge-weak-odr.ll::roundtrip
+tests/imported/llvm/Transforms/MergeFunc/mergefunc-preserve-debug-info.ll::opt
 tests/imported/llvm/Transforms/MergeFunc/mergefunc-preserve-debug-info.ll::roundtrip
 tests/imported/llvm/Transforms/MergeFunc/mergefunc-preserve-nonnull.ll::opt
 tests/imported/llvm/Transforms/MergeFunc/mergefunc-preserve-nonnull.ll::roundtrip
@@ -20324,6 +20330,7 @@ tests/imported/llvm/Verifier/vp-intrinsics.ll::opt
 tests/imported/llvm/Verifier/vp-intrinsics.ll::roundtrip
 tests/imported/llvm/Verifier/weak-dllimport.ll::analysis
 tests/imported/llvm/Verifier/weak-dllimport.ll::roundtrip
+tests/imported/llvm/tools/gold/X86/asm_undefined2.ll::opt
 tests/imported/llvm/tools/gold/X86/asm_undefined2.ll::roundtrip
 tests/imported/llvm/tools/gold/X86/cache.ll::opt
 tests/imported/llvm/tools/gold/X86/cache.ll::roundtrip
