@@ -4,9 +4,10 @@
 // shouldExpandAtomicLoadInIR / StoreInIR / RMWInIR, lowerIdempotentRMWIntoFencedLoad's early exits; the
 // TargetLowering defaults of shouldCastAtomic*InIR, shouldInsertFencesForAtomic,
 // shouldInsertTrailingSeqCstFenceForAtomicStore and shouldExpandAtomicCmpXchgInIR).
-// Every expansion itself (libcalls, integer casts, cmpxchg loops, fenced loads, X86's bit-test and cmp-arith
-// intrinsics) is not ported: an instruction AtomicExpand would change fails loudly (getCmpArithCC and
-// shouldExpandLogicAtomicRMWInIR are checked by a superset of their patterns).
+// Ported expansion: X86's CmpArithIntrinsic (getCmpArithCC, emitCmpArithAtomicRMWIntrinsic). Every other
+// expansion (libcalls, integer casts, cmpxchg loops, fenced loads, the bit-test intrinsics) is not ported: an
+// instruction AtomicExpand would change that way fails loudly (shouldExpandLogicAtomicRMWInIR is checked by a
+// superset of its patterns).
 import std;
 import ir;
 import irutil;
@@ -17,6 +18,11 @@ import gen_attrs;
 import gen_x86target;
 import tti_x86;
 import cgp_inst;
+import implied;
+import sroa;
+import apint;
+import gen_iids;
+import pm;
 
 fn cga_np(what: const u8[:]) { fatal(str("llc: atomic-expand (", what, ") is not implemented yet in the Goose llc")); }
 
@@ -126,13 +132,9 @@ fn cga_process(fv: i32, i: i32) {
         }
         if rop == RMW_XCHG { return; }
         if rop == RMW_ADD || rop == RMW_SUB || rop == RMW_OR || rop == RMW_AND || rop == RMW_XOR {
-            // getCmpArithCC: a single use that is a compare or a single-use binop feeding one
-            if cgp_one_use(i) {
-                let u = uses[vals[i].first_use].user;
-                if iop(u) == OP_ICMP || iop(u) == OP_ADD || iop(u) == OP_SUB || iop(u) == OP_OR || iop(u) == OP_AND || iop(u) == OP_XOR {
-                    cga_np("an atomicrmw whose result feeds a compare (CmpArithIntrinsic)");
-                }
-            }
+            // shouldExpandCmpArithRMWInIR (and / or / xor: shouldExpandLogicAtomicRMWInIR checks it first too)
+            let cc = cga_cmp_arith_cc(i);
+            if cc >= 0 { cga_emit_cmp_arith_intrinsic(i, cc); return; }
             if rop == RMW_ADD || rop == RMW_SUB { return; }
             // shouldExpandLogicAtomicRMWInIR
             if vals[i].first_use < 0 { return; }
@@ -148,4 +150,129 @@ fn cga_process(fv: i32, i: i32) {
         // shouldExpandAtomicCmpXchgInIR: None; no fences, no trailing fence
         return;
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// X86ISelLowering.cpp: getCmpArithCC (matchAddCC / matchSubCC / matchOrCC / matchAndCC / matchXorCC,
+// matchSignedNewValueCC) and emitCmpArithAtomicRMWIntrinsic. X86::CondCode: E = 4, NE = 5, S = 8, NS = 9.
+
+fn cga_is_zero_int(v: i32) -> bool { is_cint(v) && ap_is_zero(ci_ap(v)) }
+fn cga_is_all_ones(v: i32) -> bool { is_cint(v) && ap_is_all_ones(ci_ap(v)) }
+fn cga_icmp_pred(i: i32) -> i64 { insts[inst_of(i)].pred as i64 }
+// m_Neg(m_Specific(x))
+fn cga_is_neg_of(v: i32, x: i32) -> bool { is_inst(v) && iop(v) == OP_SUB && cga_is_zero_int(op(v, 0)) && op(v, 1) == x }
+fn cga_one_use(v: i32) -> bool { let u = vals[v].first_use; u >= 0 && uses[u].next < 0 }
+fn cga_user_back(v: i32) -> i32 { uses[vals[v].first_use].user }
+// matchSignedNewValueCC(I)
+fn cga_signed_new_value_cc(i: i32) -> i64 {
+    let u = cga_user_back(i);
+    if iop(u) == OP_ICMP && cga_icmp_pred(u) == P_SLT && cga_is_zero_int(op(u, 1)) { return 8; }
+    if iop(u) == OP_ICMP && cga_icmp_pred(u) == P_SGT && cga_is_all_ones(op(u, 1)) { return 9; }
+    return -1;
+}
+// m_c_ICmp(Pred, L, m_Value()) with L a predicate on one operand: the matched predicate (swapped for the commuted
+// order), -1 if no match
+fn cga_c_icmp_neg(i: i32, x: i32) -> i64 {
+    if iop(i) != OP_ICMP { return -1; }
+    if cga_is_neg_of(op(i, 0), x) { return cga_icmp_pred(i); }
+    if cga_is_neg_of(op(i, 1), x) { return pred_swapped(cga_icmp_pred(i)); }
+    return -1;
+}
+fn cga_c_icmp_specific(i: i32, x: i32) -> i64 {
+    if iop(i) != OP_ICMP { return -1; }
+    if op(i, 0) == x { return cga_icmp_pred(i); }
+    if op(i, 1) == x { return pred_swapped(cga_icmp_pred(i)); }
+    return -1;
+}
+fn cga_eq_ne_cc(p: i64) -> i64 { if p == P_EQ { 4 } else if p == P_NE { 5 } else { -1 } }
+// m_OneUse(m_c_<op>(m_Specific(x), m_Value()))
+fn cga_one_use_c_binop(i: i32, o: i64, x: i32) -> bool { iop(i) == o && cga_one_use(i) && (op(i, 0) == x || op(i, 1) == x) }
+// the user of an or / and result: m_ICmp(Pred, m_Value(), m_ZeroInt()) / m_SpecificICmp(SGT, m_Value(), m_AllOnes())
+fn cga_logic_user_cc(i: i32) -> i64 {
+    let u = cga_user_back(i);
+    if iop(u) == OP_ICMP && cga_is_zero_int(op(u, 1)) {
+        let p = cga_icmp_pred(u);
+        if p == P_EQ { return 4; }
+        if p == P_NE { return 5; }
+        if p == P_SLT { return 8; }
+    }
+    if iop(u) == OP_ICMP && cga_icmp_pred(u) == P_SGT && cga_is_all_ones(op(u, 1)) { return 9; }
+    return -1;
+}
+// getCmpArithCC(AI): -1 = COND_INVALID
+fn cga_cmp_arith_cc(ai: i32) -> i64 {
+    if !cga_one_use(ai) { return -1; }
+    let i = cga_user_back(ai);
+    let x = op(ai, 1);
+    let rop = insts[inst_of(ai)].pred as i64;
+    if rop == RMW_ADD {
+        let p = cga_c_icmp_neg(i, x);
+        if p >= 0 && cga_eq_ne_cc(p) >= 0 { return cga_eq_ne_cc(p); }
+        if cga_one_use_c_binop(i, OP_ADD, x) { return cga_signed_new_value_cc(i); }
+        return -1;
+    }
+    if rop == RMW_SUB {
+        let p = cga_c_icmp_specific(i, x);
+        if p >= 0 && cga_eq_ne_cc(p) >= 0 { return cga_eq_ne_cc(p); }
+        if iop(i) == OP_SUB && cga_one_use(i) && op(i, 1) == x { return cga_signed_new_value_cc(i); }
+        return -1;
+    }
+    if rop == RMW_OR {
+        if !cga_one_use_c_binop(i, OP_OR, x) { return -1; }
+        return cga_logic_user_cc(i);
+    }
+    if rop == RMW_AND {
+        if cga_one_use_c_binop(i, OP_AND, x) { return cga_logic_user_cc(i); }
+        if !is_cint(x) { return -1; }
+        let c = ci_ap(x);
+        let negc = ap_neg(c);
+        if !ap_is_pow2(negc) { return -1; }
+        // m_c_ICmp(Pred, m_Specific(AI), m_APInt(K))
+        if iop(i) != OP_ICMP { return -1; }
+        var p: i64 = -1;
+        var k: i32 = -1;
+        if op(i, 0) == ai && is_cint(op(i, 1)) { p = cga_icmp_pred(i); k = op(i, 1); }
+        else if op(i, 1) == ai && is_cint(op(i, 0)) { p = pred_swapped(cga_icmp_pred(i)); k = op(i, 0); }
+        if k < 0 { return -1; }
+        let kv = ci_ap(k);
+        if p == P_ULT && ap_eq(kv, negc) { return 4; }
+        if p == P_UGT && ap_eq(kv, ap_not(c)) { return 5; }
+        return -1;
+    }
+    if rop == RMW_XOR {
+        let p = cga_c_icmp_specific(i, x);
+        if p >= 0 && cga_eq_ne_cc(p) >= 0 { return cga_eq_ne_cc(p); }
+        if cga_one_use_c_binop(i, OP_XOR, x) { return cga_signed_new_value_cc(i); }
+        return -1;
+    }
+    return -1;
+}
+
+// X86TargetLowering::emitCmpArithAtomicRMWIntrinsic(AI)
+fn cga_emit_cmp_arith_intrinsic(ai: i32, cc: i64) {
+    irb_set_before(ai);
+    irb_set_prefix("");
+    var temp: i32 = -1;
+    var ici = cga_user_back(ai);
+    if iop(ici) != OP_ICMP {
+        temp = ici;
+        ici = cga_user_back(temp);
+    }
+    let rop = insts[inst_of(ai)].pred as i64;
+    let id: i64 = if rop == RMW_ADD { IID_x86_atomic_add_cc } else if rop == RMW_SUB { IID_x86_atomic_sub_cc }
+                  else if rop == RMW_OR { IID_x86_atomic_or_cc } else if rop == RMW_AND { IID_x86_atomic_and_cc }
+                  else { IID_x86_atomic_xor_cc };
+    let pcs = inst_get_md(ai, MDK_PCSECTIONS);
+    let addr = op(ai, 0);
+    let ccv = c_int(T_I32, cc);
+    let aty = vals[ai].ty as i32;
+    let val = op(ai, 1);
+    let call = irb_intrinsic_call(id, [aty], [addr, val, ccv], []);
+    if pcs >= 0 { inst_set_md(call, MDK_PCSECTIONS, pcs); }
+    let res = irb_cast(OP_TRUNC, call, T_I1, "", false);
+    if pcs >= 0 && is_inst(res) { inst_set_md(res, MDK_PCSECTIONS, pcs); }
+    rauw(ici, res);
+    inst_erase_from_parent(ici);
+    if temp >= 0 { inst_erase_from_parent(temp); }
+    inst_erase_from_parent(ai);
 }

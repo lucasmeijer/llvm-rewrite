@@ -9,8 +9,9 @@
 // mergeSExts never run), shouldConvertSplatType, canCombineStoreAndExtract, isMultiStoresCheaperThanBitsMerge,
 // preferZeroCompareBranch, shouldOptimizeMulOverflowWithZeroHighBits, optimizeExtendOrTruncateConversion;
 // splitBranchCondition needs FastISel (never at -O1 and above).
-// Not ported (fail loudly): inline asm memory operands, gather / scatter GEP rewriting, GEP unmerging across an
-// indirectbr, critical edges of an indirectbr, moving debug records (placeDbgValues / fixupDbgVariableRecord),
+// Also optimizeInlineAsmInst / IsOperandAMemoryOperand (with the constraint parsing below),
+// tryUnmergingGEPsAcrossIndirectBr and SplitIndirectBrCriticalEdges.
+// Not ported (fail loudly): gather / scatter GEP rewriting, moving debug records (placeDbgValues / fixupDbgVariableRecord),
 // pseudo probes, select operands that are loads or calls expensive to speculate.
 import std;
 import ir;
@@ -180,20 +181,244 @@ fn sx_first_insertion_pt_cgp(bb: i32) -> i32 {
     return i;
 }
 
-// tryUnmergingGEPsAcrossIndirectBr: only for a block ending in an indirectbr
+// GEPSequentialConstIndexed: one index (the first index of a GEP is always sequential), a ConstantInt
+fn cgp_gep_seq_const_indexed(g: i32) -> bool { nops(g) == 2 && is_cint(op(g, 1)) }
+fn cgp_imm_cost_ok(a: AP, ty: i32) -> bool { x86_int_imm_cost(a, ty, TCK_SIZE_AND_LATENCY) <= TCC_BASIC }
+// tryUnmergingGEPsAcrossIndirectBr(GEPI, TTI)
 fn cgp_try_unmerging_geps_across_indirectbr(g: i32) -> bool {
-    let t = block_terminator(inst_parent(g));
+    let src = inst_parent(g);
+    let t = block_terminator(src);
     if t < 0 || iop(t) != OP_INDIRECTBR { return false; }
-    if nops(g) == 2 && is_cint(op(g, 1)) { cgp_np("tryUnmergingGEPsAcrossIndirectBr"); }
-    return false;
+    if !cgp_gep_seq_const_indexed(g) { return false; }
+    let gidx = op(g, 1);
+    let ity = vals[gidx].ty as i32;
+    if !cgp_imm_cost_ok(ci_ap(gidx), ity) { return false; }
+    let base = op(g, 0);
+    if !is_inst(base) || inst_parent(base) != src { return false; }
+    var outside = false;
+    var u = vals[g].first_use;
+    while u >= 0 { let us = uses[u].user; if is_inst(us) && inst_parent(us) != src { outside = true; break; } u = uses[u].next; }
+    if !outside { return false; }
+    var ug: i32[>..<] = [];
+    u = vals[base].first_use;
+    while u >= 0 {
+        let us = uses[u].user;
+        u = uses[u].next;
+        if us == g { continue; }
+        if !is_inst(us) { return false; }
+        if inst_parent(us) == src { continue; }
+        if iop(us) != OP_GEP { return false; }
+        if !cgp_gep_seq_const_indexed(us) { return false; }
+        if op(us, 0) != base { return false; }
+        if insts[inst_of(us)].ty2 != insts[inst_of(g)].ty2 { return false; }
+        if vals[op(us, 1)].ty != vals[gidx].ty { return false; }
+        if !cgp_imm_cost_ok(ci_ap(op(us, 1)), vals[op(us, 1)].ty as i32) { return false; }
+        ug.push(us);
+    }
+    if ug.len == 0 { return false; }
+    for x in ug {
+        if !cgp_imm_cost_ok(ap_sub(ci_ap(op(x, 1)), ci_ap(gidx)), ity) { return false; }
+    }
+    for x in ug {
+        set_op(x, 0, g);
+        let ni = ap_sub(ci_ap(op(x, 1)), ci_ap(gidx));
+        set_op(x, 1, c_int_ap(ity, ni));
+        // UGEPI->getNoWrapFlags().intersectForOffsetAdd(GEPI->getNoWrapFlags())
+        var tf = insts[inst_of(x)].flags & insts[inst_of(g)].flags;
+        if (tf & GEP_INBOUNDS) == 0 && (tf & GEP_NUSW) != 0 { tf = tf & (GEP_NUSW ^ 0xFF); }
+        if ap_is_neg(ni) && (tf & GEP_NUW) != 0 { tf = tf & (GEP_NUW ^ 0xFF); }
+        insts[inst_of(x)].flags = tf;
+    }
+    return true;
 }
 
-// optimizeInlineAsmInst: only indirect memory constraints ('*') sink addresses
-fn cgp_optimize_inline_asm_inst(ci: i32) -> bool {
-    let ia = cb_callee(ci);
-    let cs = sbytes(asms[vals[ia].sub].cons);
-    for c in cs { if c == '*' { cgp_np("inline asm memory operands (optimizeInlineAsmInst)"); } }
+// ---------------------------------------------------------------------------------------------
+// Inline asm constraints: InlineAsm::ParseConstraints / ConstraintInfo::Parse (InlineAsm.cpp), the parts of
+// TargetLowering::ParseConstraints, ComputeConstraintToUse and getConstraintPreferences (TargetLowering.cpp) that
+// pick the constraint type with no SelectionDAG operand, and X86TargetLowering::getConstraintType. Multiple
+// alternatives ('|') fail loudly.
+
+let CGP_C_REGISTER: i64 = 0;
+let CGP_C_REGCLASS: i64 = 1;
+let CGP_C_MEMORY: i64 = 2;
+let CGP_C_ADDRESS: i64 = 3;
+let CGP_C_IMMEDIATE: i64 = 4;
+let CGP_C_OTHER: i64 = 5;
+let CGP_C_UNKNOWN: i64 = 6;
+let CGP_ASM_IN: i32 = 0;
+let CGP_ASM_OUT: i32 = 1;
+let CGP_ASM_CLOBBER: i32 = 2;
+let CGP_ASM_LABEL: i32 = 3;
+struct CgpAsmOp { kind: i32, indirect: bool, codes_at: i32, codes_n: i32, matching: i32, ctype: i64, val: i32 }
+var cgp_asm_ops: CgpAsmOp[>..<];
+var cgp_asm_codes: i32[>..<];     // (start, length) pairs into the constraint string
+var cgp_asm_str: u8[>..];
+
+fn cgp_x86_cc_code(m: const u8[:]) -> bool {
+    let ccs: const u8[:][] = ["a", "ae", "b", "be", "c", "e", "g", "ge", "l", "le", "na", "nae", "nb", "nbe", "nc", "ne",
+                              "ng", "nge", "nl", "nle", "no", "np", "ns", "nz", "o", "p", "pe", "po", "s", "z"];
+    for c in ccs { if c == m { return true; } }
     return false;
+}
+// X86TargetLowering::getConstraintType(Constraint), then TargetLowering::getConstraintType
+fn cgp_asm_constraint_type(c: const u8[:]) -> i64 {
+    let n = c.len;
+    if n == 1 {
+        let x = c[0];
+        if x == 'R' || x == 'q' || x == 'Q' || x == 'f' || x == 't' || x == 'u' || x == 'y' || x == 'x' || x == 'v' ||
+           x == 'l' || x == 'k' { return CGP_C_REGCLASS; }
+        if x == 'a' || x == 'b' || x == 'c' || x == 'd' || x == 'S' || x == 'D' || x == 'A' { return CGP_C_REGISTER; }
+        if x == 'I' || x == 'J' || x == 'K' || x == 'N' || x == 'G' || x == 'L' || x == 'M' { return CGP_C_IMMEDIATE; }
+        if x == 'C' || x == 'e' || x == 'Z' { return CGP_C_OTHER; }
+    } else if n == 2 {
+        if c[0] == 'W' && c[1] == 's' { return CGP_C_OTHER; }
+        if c[0] == 'Y' {
+            if c[1] == 'z' { return CGP_C_REGISTER; }
+            if c[1] == 'i' || c[1] == 'm' || c[1] == 'k' || c[1] == 't' || c[1] == '2' { return CGP_C_REGCLASS; }
+        }
+        if c[0] == 'j' && (c[1] == 'r' || c[1] == 'R') { return CGP_C_REGCLASS; }
+    } else if n > 5 && c[0] == '{' && c[1] == '@' && c[2] == 'c' && c[3] == 'c' && c[n - 1] == '}' && cgp_x86_cc_code(c[4..n - 1]) {
+        return CGP_C_OTHER;
+    }
+    if n == 1 {
+        let x = c[0];
+        if x == 'r' { return CGP_C_REGCLASS; }
+        if x == 'm' || x == 'o' || x == 'V' { return CGP_C_MEMORY; }
+        if x == 'p' { return CGP_C_ADDRESS; }
+        if x == 'n' || x == 'E' || x == 'F' { return CGP_C_IMMEDIATE; }
+        if x == 'i' || x == 's' || x == 'X' || x == 'I' || x == 'J' || x == 'K' || x == 'L' || x == 'M' || x == 'N' ||
+           x == 'O' || x == 'P' || x == '<' || x == '>' { return CGP_C_OTHER; }
+    }
+    if n > 1 && c[0] == '{' && c[n - 1] == '}' {
+        if n == 8 && c[1..7] == "memory" { return CGP_C_MEMORY; }
+        return CGP_C_REGISTER;
+    }
+    return CGP_C_UNKNOWN;
+}
+fn cgp_asm_code(k: i64) -> const u8[:] { cgp_asm_str[cgp_asm_codes[2 * k]..cgp_asm_codes[2 * k] + cgp_asm_codes[2 * k + 1]] }
+fn cgp_asm_prio(t: i64) -> i64 {
+    if t == CGP_C_IMMEDIATE || t == CGP_C_OTHER { return 4; }
+    if t == CGP_C_MEMORY || t == CGP_C_ADDRESS { return 3; }
+    if t == CGP_C_REGCLASS { return 2; }
+    if t == CGP_C_REGISTER { return 1; }
+    return 0;
+}
+// TargetLowering::ParseConstraints(DL, TRI, Call) + ComputeConstraintToUse(OpInfo, SDValue()) for every operand
+fn cgp_parse_asm_constraints(ci: i32) {
+    cgp_asm_ops.clear();
+    cgp_asm_codes.clear();
+    cgp_asm_str.resize(0);
+    let ia = cb_callee(ci);
+    cgp_asm_str.append(sbytes(asms[vals[ia].sub].cons));
+    let e = cgp_asm_str.len;
+    var i: i64 = 0;
+    var ok = true;
+    while i < e {
+        var ce = i;
+        while ce < e && cgp_asm_str[ce] != ',' { ce++; }
+        if ce == i { ok = false; break; }
+        // ConstraintInfo::Parse(StringRef(I, ConstraintEnd))
+        var kind = CGP_ASM_IN;
+        var ind = false;
+        var p = i;
+        if cgp_asm_str[p] == '~' { kind = CGP_ASM_CLOBBER; p++; if p < ce && cgp_asm_str[p] != '{' { ok = false; break; } }
+        else if cgp_asm_str[p] == '=' { p++; kind = CGP_ASM_OUT; }
+        else if cgp_asm_str[p] == '!' { p++; kind = CGP_ASM_LABEL; }
+        if p < ce && cgp_asm_str[p] == '*' { ind = true; p++; }
+        if p == ce { ok = false; break; }
+        loop {
+            let x = cgp_asm_str[p];
+            if x == '&' || x == '%' { p++; if p == ce { ok = false; break; } continue; }
+            if x == '#' || x == '*' { ok = false; }
+            break;
+        }
+        if !ok { break; }
+        let cat = (cgp_asm_codes.len / 2) as i32;
+        while p < ce {
+            let x = cgp_asm_str[p];
+            if x == '{' {
+                var q = p + 1;
+                while q < ce && cgp_asm_str[q] != '}' { q++; }
+                if q == ce { ok = false; break; }
+                cgp_asm_codes.push(p as i32); cgp_asm_codes.push((q + 1 - p) as i32);
+                p = q + 1;
+            } else if x >= '0' && x <= '9' {
+                let ns = p;
+                var num: i64 = 0;
+                while p < ce && cgp_asm_str[p] >= '0' && cgp_asm_str[p] <= '9' { num = num * 10 + (cgp_asm_str[p] - '0') as i64; p++; }
+                cgp_asm_codes.push(ns as i32); cgp_asm_codes.push((p - ns) as i32);
+                if num >= cgp_asm_ops.len || cgp_asm_ops[num].kind != CGP_ASM_OUT || kind != CGP_ASM_IN { ok = false; break; }
+                if cgp_asm_ops[num].matching >= 0 { ok = false; break; }
+                cgp_asm_ops[num].matching = cgp_asm_ops.len as i32;
+            } else if x == '|' {
+                cgp_np("inline asm constraints with multiple alternatives");
+            } else if x == '^' {
+                cgp_asm_codes.push((p + 1) as i32); cgp_asm_codes.push(2);
+                p += 3;
+            } else if x == '@' {
+                p++;
+                let nn = (cgp_asm_str[p] - '0') as i64;
+                p++;
+                cgp_asm_codes.push(p as i32); cgp_asm_codes.push(nn as i32);
+                p += nn;
+            } else {
+                cgp_asm_codes.push(p as i32); cgp_asm_codes.push(1);
+                p++;
+            }
+        }
+        if !ok { break; }
+        cgp_asm_ops.push(CgpAsmOp { kind: kind, indirect: ind, codes_at: cat, codes_n: (cgp_asm_codes.len / 2) as i32 - cat,
+                                    matching: -1, ctype: CGP_C_UNKNOWN, val: -1 });
+        i = ce;
+        if i < e { i++; if i == e { ok = false; break; } }
+    }
+    if !ok { cgp_asm_ops.clear(); return; }
+    // CallOperandVal: indirect outputs and inputs consume a call argument
+    var argno: i64 = 0;
+    for k in cgp_asm_ops.len {
+        let o = cgp_asm_ops[k];
+        if (o.kind == CGP_ASM_OUT && o.indirect) || o.kind == CGP_ASM_IN {
+            cgp_asm_ops[k].val = cb_arg(ci, argno);
+            argno++;
+        }
+    }
+    // ComputeConstraintToUse(OpInfo, SDValue())
+    for k in cgp_asm_ops.len {
+        let o = cgp_asm_ops[k];
+        if o.codes_n == 1 { cgp_asm_ops[k].ctype = cgp_asm_constraint_type(cgp_asm_code(o.codes_at as i64)); continue; }
+        // getConstraintPreferences: stable-sorted by priority (highest first); the first that is not
+        // C_Other / C_Immediate wins, else the first
+        var best_t: i64 = -1;
+        var best_p: i64 = -1;
+        var first_t: i64 = -1;
+        var first_p: i64 = -1;
+        for j in o.codes_n {
+            let t = cgp_asm_constraint_type(cgp_asm_code((o.codes_at + j) as i64));
+            if o.indirect && !(t == CGP_C_MEMORY || t == CGP_C_REGISTER || t == CGP_C_REGCLASS) { continue; }
+            if t == CGP_C_MEMORY && o.matching >= 0 { continue; }
+            let pr = cgp_asm_prio(t);
+            if pr > first_p { first_p = pr; first_t = t; }
+            if t != CGP_C_OTHER && t != CGP_C_IMMEDIATE && pr > best_p { best_p = pr; best_t = t; }
+        }
+        if first_t < 0 { continue; }
+        cgp_asm_ops[k].ctype = if best_t >= 0 { best_t } else { first_t };
+    }
+}
+
+// optimizeInlineAsmInst(CS)
+fn cgp_optimize_inline_asm_inst(ci: i32) -> bool {
+    var made = false;
+    cgp_parse_asm_constraints(ci);
+    var mem: i32[>..<] = [];
+    for o in cgp_asm_ops { if o.ctype == CGP_C_MEMORY && o.indirect { mem.push(o.val); } }
+    for v in mem { if cgp_optimize_memory_inst(ci, v, vals[v].ty as i32, 4294967295) { made = true; } }
+    return made;
+}
+// IsOperandAMemoryOperand(CI, IA, OpVal, TLI, TRI)
+fn cgp_is_operand_a_memory_operand(ci: i32, v: i32) -> bool {
+    cgp_parse_asm_constraints(ci);
+    for o in cgp_asm_ops { if o.val == v && (o.ctype != CGP_C_MEMORY || !o.indirect) { return false; } }
+    return true;
 }
 
 fn cgp_optimize_gather_scatter_inst(ci: i32, p: i32) -> bool {

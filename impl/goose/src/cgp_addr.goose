@@ -6,7 +6,7 @@
 // The matcher is recursive (matchAddr -> matchOperationAddr -> matchAddr, and isProfitableToFoldIntoAddressingMode
 // runs a second matcher with IgnoreProfitability), so its state is a frame (cgp_mf[0] = the outer matcher,
 // cgp_mf[1] = the profitability check's); each frame's AddrModeInsts list is cgp_ami0 / cgp_ami1.
-// Not ported (fail loudly): inline asm memory operands (ParseConstraints), debug records next to an instruction the
+// Not ported (fail loudly): debug records next to an instruction the
 // promotion removes or whose uses it replaces, scalable vector GEPs.
 import std;
 import ir;
@@ -787,7 +787,9 @@ recursive fn cgp_find_all_memory_uses(i: i32) -> bool {
                 if !should_optimize_for_size_bb(inst_parent(ui), true, true) { u = nu; continue; }
             }
             if vals[cb_callee(ui)].kind != VK_INLINEASM { return true; }
-            cgp_np("inline asm memory operands in FindAllMemoryUses");
+            if !cgp_is_operand_a_memory_operand(ui, i) { return true; }
+            u = nu;
+            continue;
         }
         if cgp_find_all_memory_uses(ui) { return true; }
         u = nu;
