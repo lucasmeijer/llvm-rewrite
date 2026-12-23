@@ -39,6 +39,7 @@ import lsr_collect;
 import lsr_chain;
 import lsr_gen;
 import lsr_solve;
+import lsr_debug;
 
 var lsr_dead: i32[>..<];           // DeadInsts (WeakTrackingVH handles)
 var lsr_nonlcssa: i32[>..<];       // InsertedNonLCSSAInsts (a SetVector)
@@ -569,6 +570,7 @@ fn lsr_iu_count() -> i64 { var n: i64 = 0; for k in iu_uses.len { if lsr_iu_live
 fn lsr_instance_body(l: i32) {
     if !loop_is_simplify_form(l) { return; }
     if lsr_iu_count() == 0 { return; }
+    if lsr_dbg_on { errs("\nLSR on loop "); errs_operand(loop_header(l), sc_fv, false); errs(":\n"); lsr_dbg_flush(); }
     var nusers: i64 = 0;
     for k in iu_uses.len {
         if !lsr_iu_live(k) { continue; }
@@ -593,11 +595,15 @@ fn lsr_instance_body(l: i32) {
     lsr_collect_interesting_types_and_factors();
     lsr_collect_fixups_and_initial_formulae();
     lsr_collect_loop_invariant_fixups_and_formulae();
+    lsr_dbg_uses("LSR is examining the following uses:");
     if lsr_uses.len == 0 { return; }
     lsr_generate_all_reuse_formulae();
+    lsr_dbg_uses("\nAfter generating reuse formulae:");
     lsr_filter_out_undesirable_dedicated_registers();
+    lsr_dbg_uses("\nAfter filtering out undesirable candidates:");
     lsr_narrow_search_space_using_heuristics();
     lsr_solve();
+    lsr_dbg_solution();
     lsr_factors.clear();
     lsr_types.clear();
     ru_clear();
@@ -701,6 +707,7 @@ recursive fn lsr_add_subloops(l: i32, q: i32[>..<]&) {
     }
 }
 fn lsr_run(fv: i32) -> u32 {
+    lsr_dbg_init();
     li_get(fv);
     if li_ntop(fv) == 0 { return PA_ALL; }
     scev_get(fv);
