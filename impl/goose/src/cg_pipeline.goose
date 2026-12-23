@@ -25,6 +25,8 @@ import gen_x86target;
 import triple;
 import cg_preisel;
 import cg_simple;
+import consthoist;
+import pilc;
 
 // TargetMachine::getOptLevel(): llc's -O level (CodeGenOptLevel: 0 None, 1 Less, 2 Default, 3 Aggressive)
 var cg_opt_level: i64 = 2;
@@ -54,6 +56,25 @@ let CG_DWARF_EH_PREPARE = 21;
 let CG_INLINE_ASM_PREPARE = 22;
 let CG_SAFE_STACK = 23;
 let CG_STACK_PROTECTOR = 24;
+
+// The legacy pass names (-stop-after / -stop-before), indexed by CG_* id
+let CG_PASS_NAMES: const u8[:][] = [
+    "objc-arc-contract", "pre-isel-intrinsic-lowering", "expand-ir-insts", "atomic-expand",
+    "x86-lower-amx-intrinsics", "x86-lower-amx-type", "loop-simplify", "loop-reduce", "gc-lowering",
+    "shadow-stack-gc-lowering", "unreachableblockelim", "consthoist", "replace-with-veclib",
+    "partially-inline-libcalls", "post-inline-ee-instrument", "scalarize-masked-mem-intrin", "expand-reductions",
+    "interleaved-access", "x86-partial-reduction", "indirectbr-expand", "codegenprepare", "dwarf-eh-prepare",
+    "inline-asm-prepare", "safe-stack", "stack-protector",
+];
+// -stop-after=<pass> / -stop-before=<pass> of an IR pass: the pipeline is cut there (-1 = run everything)
+var cg_stop_at: i64 = -1;
+
+fn cg_set_stop(name: const u8[:], after: bool) -> bool {
+    for k in CG_PASS_NAMES.len {
+        if CG_PASS_NAMES[k] == name { cg_stop_at = if after { (k as i64) * 2 + 1 } else { (k as i64) * 2 }; return true; }
+    }
+    return false;
+}
 
 // cl::opts of TargetPassConfig and the codegen IR passes that llc accepts
 let CG_KNOWN_FLAGS: const u8[:][] = [
@@ -101,6 +122,18 @@ fn cg_build_pipeline(out: i32[>..<]&) {
     out.push(CG_INLINE_ASM_PREPARE);
     out.push(CG_SAFE_STACK);
     out.push(CG_STACK_PROTECTOR);
+    if cg_stop_at >= 0 {
+        let id = cg_stop_at / 2;
+        let after = cg_stop_at % 2 == 1;
+        for k in out.len {
+            if out[k] as i64 == id {
+                let n = if after { k + 1 } else { k };
+                while out.len > n { out.pop(); }
+                return;
+            }
+        }
+        fatal(str("llc: the pass '", CG_PASS_NAMES[id], "' is not in the pipeline"));
+    }
 }
 
 fn cg_run(m: i32) {
@@ -112,6 +145,7 @@ fn cg_run(m: i32) {
     while i < passes.len {
         if passes[i] == CG_PRE_ISEL {
             if pre_isel_intrinsic_lowering_run(m) { invalidate_module_functions(m, PA_NONE); }
+            ap_pool_reset();
             i++;
             continue;
         }
@@ -128,6 +162,7 @@ fn cg_run(m: i32) {
                     tti_init_function(f, m);
                     let pa = cg_run_function_pass(passes[k], f);
                     invalidate_function(f, pa);
+                    ap_pool_reset();
                 }
             }
             f = nf;
@@ -175,9 +210,9 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     }
     if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no GC (checked at initialization)
     if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }
-    if p == CG_CONSTANT_HOISTING { if !cg_skip_function(fv) { cg_np("consthoist (ConstantHoisting)"); } return PA_ALL; }
+    if p == CG_CONSTANT_HOISTING { if cg_skip_function(fv) { return PA_ALL; } return consthoist_run(fv); }
     if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions
-    if p == CG_PARTIALLY_INLINE_LIBCALLS { cg_np("partially-inline-libcalls"); return PA_ALL; }
+    if p == CG_PARTIALLY_INLINE_LIBCALLS { if cg_skip_function(fv) { return PA_ALL; } return pilc_run(fv); }
     if p == CG_POST_INLINE_EE { cg_check_post_inline_ee(fv); return PA_ALL; }
     if p == CG_SCALARIZE_MASKED { cg_check_scalarize_masked(fv); return PA_ALL; }
     if p == CG_EXPAND_REDUCTIONS { cg_check_expand_reductions(fv); return PA_ALL; }

@@ -269,7 +269,7 @@ fn x86_int_imm_cost_inst(o: i64, idx: i64, imm: AP, ty: i32, kind: i64, inst: i3
         }
         immidx = 1;
     } else if o == OP_AND {
-        if idx == 1 && iw == 64 && ap_is_signed_int_n(imm, 32) { return TCC_FREE; }
+        if idx == 1 && iw == 64 && ap_is_int_n(imm, 32) { return TCC_FREE; }
         if idx == 1 && iw == 64 && x86_is64() && xst_hasBMI() && ap_is_mask(imm) {
             return x86_int_imm_cost_val(if xst_hasBMI2() { 255 } else { 65535 });
         }

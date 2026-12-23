@@ -59,7 +59,17 @@ fn main() {
         else if a == "-O1" { cg_opt_level = 1; }
         else if a == "-O2" { cg_opt_level = 2; }
         else if a == "-O3" { cg_opt_level = 3; }
-        else if starts_with(a, "-stop-before=") { stop_before.clear(); stop_before.append(a[13..]); }
+        else if starts_with(a, "-stop-before=") {
+            stop_before.clear(); stop_before.append(a[13..]);
+            if stop_before != "x86-isel" {
+                if !cg_set_stop(stop_before, false) { write_stderr(str("llc: unsupported -stop-before=", stop_before, "\n")); exit(1); }
+                stop_before.clear(); stop_before.append("x86-isel");
+            }
+        }
+        else if starts_with(a, "-stop-after=") {
+            if !cg_set_stop(a[12..], true) { write_stderr(str("llc: unsupported ", a, "\n")); exit(1); }
+            stop_before.clear(); stop_before.append("x86-isel");
+        }
         else if starts_with(a, "-mtriple=") { mtriple.clear(); triple_normalize(a[9..], mtriple); }
         else if a == "-mtriple" { i++; if i < av.len { mtriple.clear(); triple_normalize(av[i], mtriple); } }
         else if starts_with(a, "-mcpu=") { let v = av[i][6 + (av[i].len - a.len)..]; cl_mcpu.clear(); cl_mcpu.append(v); }
