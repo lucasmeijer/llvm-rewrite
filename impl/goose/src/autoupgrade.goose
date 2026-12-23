@@ -1068,3 +1068,154 @@ fn au_build_cast(ci: i32, opc: i64, v: i32, ty: i32) -> i32 {
     inst_insert_before(n, ci);
     return n;
 }
+
+// ---------------------------------------------------------------------------------------------
+// UpgradeNVVMAnnotations (AutoUpgrade.cpp): nvvm.annotations entries become function attributes and the
+// ptx_kernel calling convention; the entries that were not upgraded stay.
+
+fn nv_set_fn_attrs(f: i32, s: i32) {
+    let g = glob_of(f);
+    var xs: i32[>..] = [];
+    let l = globs[g].attrs;
+    xs.push(s);
+    xs.push(alist_ret(l));
+    for j in (alists[l].n as i64) - 2 { xs.push(alist_param(l, j)); }
+    globs[g].attrs = alist_get(xs);
+}
+fn nv_fn_str(f: i32, key: const u8[:]) -> i32 {
+    let s = alist_fn(globs[glob_of(f)].attrs);
+    for k in aset_n(s) { let a = aset_attr(s, k); if attrs[a].kind == 0 && sbytes(attrs[a].skey) == key { return a; } }
+    return -1;
+}
+// Function::addFnAttr(Kind, Value)
+fn nv_add_fn_str(f: i32, key: const u8[:], val: const u8[:]) {
+    let s = alist_fn(globs[glob_of(f)].attrs);
+    var xs: i32[>..] = [];
+    for k in aset_n(s) { let a = aset_attr(s, k); if attrs[a].kind == 0 && sbytes(attrs[a].skey) == key { continue; } xs.push(a); }
+    xs.push(attr_str(key, val, true));
+    nv_set_fn_attrs(f, aset_get(xs));
+}
+fn nv_md_zext(m: i32) -> u64 { cint_lo(mds[m].extra) }
+
+// upgradeNVVMFnVectorAttr: Vect3 is kept as three ranges of one buffer
+fn nv_fn_vector_attr(attr: const u8[:], dim: u8, f: i32, v: i32) {
+    var buf: u8[>..] = [];
+    var st: i64[3] = [0, 0, 0];
+    var ln: i64[3] = [0, 0, 0];
+    var dflt: bool[3] = [true, true, true];
+    var length: i64 = 0;
+    let a = nv_fn_str(f, attr);
+    if a >= 0 {
+        var s = if attrs[a].sval >= 0 { sbytes(attrs[a].sval) } else { "" };
+        while length < 3 && s.len > 0 {
+            var k: i64 = 0;
+            while k < s.len && s[k] != ',' { k++; }
+            var p = s[..k];
+            while p.len > 0 && (p[0] == ' ' || p[0] == '\t') { p = p[1..]; }
+            while p.len > 0 && (p[p.len - 1] == ' ' || p[p.len - 1] == '\t') { p = p[..p.len - 1]; }
+            st[length] = buf.len; ln[length] = p.len; dflt[length] = false;
+            buf.append(p);
+            s = if k < s.len { s[k + 1..] } else { s[s.len..] };
+            length++;
+        }
+    }
+    let d = (dim - 'x') as i64;
+    var vs: u8[>..] = [];
+    format_u64_dec(vs, nv_md_zext(v));
+    st[d] = buf.len; ln[d] = vs.len; dflt[d] = false;
+    buf.append(vs);
+    if d + 1 > length { length = d + 1; }
+    var joined: u8[>..] = [];
+    for i in length {
+        if i > 0 { joined.push(','); }
+        if dflt[i] { joined.push('1'); } else { joined.append(buf[st[i]..st[i] + ln[i]]); }
+    }
+    nv_add_fn_str(f, attr, joined);
+}
+
+fn nv_is_xyz(s: const u8[:]) -> bool { s == "x" || s == "y" || s == "z" }
+
+// upgradeSingleNVVMAnnotation
+fn nv_upgrade_single(gv: i32, k: const u8[:], v: i32) -> bool {
+    if k == "kernel" {
+        if cint_lo(mds[v].extra) != 0 { globs[glob_of(gv)].cc = 71; }   // CallingConv::PTX_Kernel
+        return true;
+    }
+    if k == "align" {
+        let pair = nv_md_zext(v);
+        let idx = (pair >> 16) as! i64;
+        let al = pair & 0xFFFF;
+        // addAttributeAtIndex(Idx, alignstack): 0 = return, i + 1 = parameter i
+        let g = glob_of(gv);
+        let l = globs[g].attrs;
+        let a = attr_int(AK_StackAlignment, al);
+        if idx == 0 {
+            var xs: i32[>..] = [];
+            xs.push(alist_fn(l)); xs.push(aset_with(alist_ret(l), a));
+            for j in (alists[l].n as i64) - 2 { xs.push(alist_param(l, j)); }
+            globs[g].attrs = alist_get(xs);
+        } else {
+            globs[g].attrs = alist_set_param(l, idx - 1, aset_with(alist_param(l, idx - 1), a));
+        }
+        return true;
+    }
+    var vs: u8[>..] = [];
+    if k == "maxclusterrank" || k == "cluster_max_blocks" { format_u64_dec(vs, nv_md_zext(v)); nv_add_fn_str(gv, "nvvm.maxclusterrank", vs); return true; }
+    if k == "minctasm" { format_u64_dec(vs, nv_md_zext(v)); nv_add_fn_str(gv, "nvvm.minctasm", vs); return true; }
+    if k == "maxnreg" { format_u64_dec(vs, nv_md_zext(v)); nv_add_fn_str(gv, "nvvm.maxnreg", vs); return true; }
+    if starts_with(k, "maxntid") && nv_is_xyz(k[7..]) { nv_fn_vector_attr("nvvm.maxntid", k[7], gv, v); return true; }
+    if starts_with(k, "reqntid") && nv_is_xyz(k[7..]) { nv_fn_vector_attr("nvvm.reqntid", k[7], gv, v); return true; }
+    if starts_with(k, "cluster_dim_") && nv_is_xyz(k[12..]) { nv_fn_vector_attr("nvvm.cluster_dim", k[12], gv, v); return true; }
+    if k == "grid_constant" {
+        let a = attr_str("nvvm.grid_constant", "", false);
+        let g = glob_of(gv);
+        for j in mds[v].nops {
+            let ix = (cint_lo(mds[md_op(v, j)].extra) as! i64) - 1;
+            let l = globs[g].attrs;
+            globs[g].attrs = alist_set_param(l, ix, nv_aset_with_str(alist_param(l, ix), a));
+        }
+        return true;
+    }
+    return false;
+}
+// AttributeSet::addAttribute for a string attribute (replaces the same key)
+fn nv_aset_with_str(s: i32, a: i32) -> i32 {
+    var xs: i32[>..] = [];
+    for k in aset_n(s) { let x = aset_attr(s, k); if !(attrs[x].kind == 0 && attrs[x].skey == attrs[a].skey) { xs.push(x); } }
+    xs.push(a);
+    return aset_get(xs);
+}
+
+fn upgrade_nvvm_annotations() {
+    var k: i64 = -1;
+    for nm, i in named_mds { if nm.module == cur_module && sbytes(nm.name) == "nvvm.annotations" { k = i as i64; } }
+    if k < 0 { return; }
+    var nodes: i32[>..] = [];
+    var seen: i32[>..] = [];
+    let nm = named_mds[k];
+    for i in nm.nops {
+        let md = md_ops[nm.ops + i];
+        var dup = false;
+        for x in seen { if x == md { dup = true; } }
+        if dup { continue; }
+        seen.push(md);
+        let o0 = md_op(md, 0);
+        if !(o0 >= 0 && mds[o0].kind == MK_VALUE && is_global(mds[o0].extra)) { continue; }
+        let gv = mds[o0].extra;
+        var nops_: i32[>..] = [];
+        nops_.push(o0);
+        var j: i64 = 1;
+        while j < mds[md].nops as i64 {
+            let kk = md_op(md, j);
+            let v = md_op(md, j + 1);
+            if !nv_upgrade_single(gv, sbytes(mds[kk].extra), v) { nops_.push(kk); nops_.push(v); }
+            j += 2;
+        }
+        if nops_.len > 1 { nodes.push(md_get(MK_TUPLE, -1, nops_, false)); }
+    }
+    // clearOperands + addOperand
+    let at = md_ops.len as i32;
+    for n in nodes { md_ops.push(n); }
+    named_mds[k].ops = at;
+    named_mds[k].nops = nodes.len as i32;
+}

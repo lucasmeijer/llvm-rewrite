@@ -1614,7 +1614,7 @@ fn print_function(f: i32) {
     putc(')');
     let ua = unnamed_addr_str(x.unnamed);
     if ua.len > 0 { putc(' '); put(ua); }
-    if x.addrspace != 0 { put(" addrspace("); put_int(x.addrspace as i64); putc(')'); }
+    if x.addrspace != 0 || dl_prog_as != 0 { put(" addrspace("); put_int(x.addrspace as i64); putc(')'); }
     if fa != 0 { put(" #"); put_int(asslot[fa] as i64); }
     if x.section >= 0 { put(" section \""); put_escaped(sbytes(x.section)); putc('"'); }
     if x.partition >= 0 { put(" partition \""); put_escaped(sbytes(x.partition)); putc('"'); }

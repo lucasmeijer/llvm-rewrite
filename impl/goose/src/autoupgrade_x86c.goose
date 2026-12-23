@@ -14,6 +14,8 @@ import autoupgrade_x86;
 import gen_iids;
 import gen_attrs;
 import memintr;
+import os;
+import verifier;
 
 // ---------------------------------------------------------------------------------------------
 // More of the IRBuilder subset
@@ -518,7 +520,7 @@ fn xc_by_width(vw: i64, a: i64, b: i64, c: i64) -> i64 {
     if vw == 128 { return a; }
     if vw == 256 { return b; }
     if vw == 512 { return c; }
-    fatal("Unexpected intrinsic");
+    xc_fatal("Unexpected intrinsic");
     return 0;
 }
 
@@ -531,7 +533,17 @@ fn xc_nontemporal(si: i32) {
     inst_set_md(si, md_kind_id("nontemporal"), node);
 }
 
+// reportFatalUsageErrorWithCI: the call (CI->print), then "LLVM ERROR: <reason>", exit 1
+var xc_cur_ci: i32 = -1;
+fn xc_fatal(reason: const u8[:]) {
+    if xc_cur_ci >= 0 { vf_wv(xc_cur_ci); }
+    write_stderr(errbuf);
+    write_stderr(str("LLVM ERROR: ", reason, "\n"));
+    exit(1);
+}
+
 fn upgrade_x86_call(name: const u8[:], ci: i32) -> i32 {
+    xc_cur_ci = ci;
     let rt = xc_rty(ci);
     let na = cb_nargs(ci);
     var rep: i32 = -1;
@@ -664,7 +676,7 @@ fn upgrade_x86_call2(name: const u8[:], ci: i32) -> i32 {
         if vw == 128 && ew == 32 { id = IID_x86_avx512_fpclass_ps_128; } else if vw == 256 && ew == 32 { id = IID_x86_avx512_fpclass_ps_256; }
         else if vw == 512 && ew == 32 { id = IID_x86_avx512_fpclass_ps_512; } else if vw == 128 && ew == 64 { id = IID_x86_avx512_fpclass_pd_128; }
         else if vw == 256 && ew == 64 { id = IID_x86_avx512_fpclass_pd_256; } else if vw == 512 && ew == 64 { id = IID_x86_avx512_fpclass_pd_512; }
-        else { fatal("Unexpected intrinsic"); }
+        else { xc_fatal("Unexpected intrinsic"); }
         rep = xc_intrinsic(ci, id, [], [op(ci, 0), op(ci, 1)], "");
         rep = x86_mask_on_1bits(ci, rep, op(ci, 2));
     } else if starts_with(name, "avx512.cmp.p") {
@@ -677,7 +689,7 @@ fn upgrade_x86_call2(name: const u8[:], ci: i32) -> i32 {
         if vw == 128 && ew == 32 { id = IID_x86_avx512_mask_cmp_ps_128; } else if vw == 256 && ew == 32 { id = IID_x86_avx512_mask_cmp_ps_256; }
         else if vw == 512 && ew == 32 { id = IID_x86_avx512_mask_cmp_ps_512; } else if vw == 128 && ew == 64 { id = IID_x86_avx512_mask_cmp_pd_128; }
         else if vw == 256 && ew == 64 { id = IID_x86_avx512_mask_cmp_pd_256; } else if vw == 512 && ew == 64 { id = IID_x86_avx512_mask_cmp_pd_512; }
-        else { fatal("Unexpected intrinsic"); }
+        else { xc_fatal("Unexpected intrinsic"); }
         var mask = c_all_ones(rt);
         if vw == 512 { let t = mask; mask = args[args.len - 1]; args[args.len - 1] = t; }
         args.push(mask);
@@ -779,7 +791,7 @@ fn upgrade_x86_call3(name: const u8[:], ci: i32) -> i32 {
         var signed = false;
         if ends_with(name, "ub") || ends_with(name, "uw") || ends_with(name, "ud") || ends_with(name, "uq") { signed = false; }
         else if ends_with(name, "b") || ends_with(name, "w") || ends_with(name, "d") || ends_with(name, "q") { signed = true; }
-        else { fatal("Intrinsic has unknown suffix"); }
+        else { xc_fatal("Intrinsic has unknown suffix"); }
         var imm: u64 = 0;
         if na == 3 { imm = cint_lo(op(ci, 2)) & 0xFFFFFFFF; }
         else {
@@ -787,7 +799,7 @@ fn upgrade_x86_call3(name: const u8[:], ci: i32) -> i32 {
             if starts_with(r, "lt") { imm = 0; } else if starts_with(r, "le") { imm = 1; } else if starts_with(r, "gt") { imm = 2; }
             else if starts_with(r, "ge") { imm = 3; } else if starts_with(r, "eq") { imm = 4; } else if starts_with(r, "ne") { imm = 5; }
             else if starts_with(r, "false") { imm = 6; } else if starts_with(r, "true") { imm = 7; }
-            else { fatal("Unknown condition"); }
+            else { xc_fatal("Unknown condition"); }
         }
         rep = x86_vpcom(ci, imm, signed);
     } else if starts_with(name, "xop.vpcmov") {
@@ -961,7 +973,7 @@ fn upgrade_x86_call4(name: const u8[:], ci: i32) -> i32 {
         let op0 = op(ci, 0);
         let imm = xc_imm(ci, 1);
         let n = xc_nelts(rt);
-        if name == "sse2.pshufl.w" && n % 8 != 0 { fatal("Intrinsic has invalid signature"); }
+        if name == "sse2.pshufl.w" && n % 8 != 0 { xc_fatal("Intrinsic has invalid signature"); }
         var m: i32[>..<] = [];
         m.resize(n, 0);
         var l: i64 = 0;
@@ -976,7 +988,7 @@ fn upgrade_x86_call4(name: const u8[:], ci: i32) -> i32 {
         let op0 = op(ci, 0);
         let imm = xc_imm(ci, 1);
         let n = xc_nelts(rt);
-        if name == "sse2.pshufh.w" && n % 8 != 0 { fatal("Intrinsic has invalid signature"); }
+        if name == "sse2.pshufh.w" && n % 8 != 0 { xc_fatal("Intrinsic has invalid signature"); }
         var m: i32[>..<] = [];
         m.resize(n, 0);
         var l: i64 = 0;
@@ -1128,7 +1140,7 @@ fn x86_mask_shift_id(name: const u8[:], kind: i64) -> i64 {
             if sz == 'h' && c17 == '1' { return IID_x86_avx512_psrav_w_256; }
             if c17 == '3' && c18 == '2' { return IID_x86_avx512_psrav_w_512; }
         }
-        fatal("Intrinsic has unexpected size");
+        xc_fatal("Intrinsic has unexpected size");
     } else if ends_with(name, ".128") {
         if kind == 0 {
             if sz == 'd' { return if imm { IID_x86_sse2_pslli_d } else { IID_x86_sse2_psll_d }; }
@@ -1143,7 +1155,7 @@ fn x86_mask_shift_id(name: const u8[:], kind: i64) -> i64 {
             if sz == 'q' { return if imm { IID_x86_avx512_psrai_q_128 } else if var_ { IID_x86_avx512_psrav_q_128 } else { IID_x86_avx512_psra_q_128 }; }
             if sz == 'w' { return if imm { IID_x86_sse2_psrai_w } else { IID_x86_sse2_psra_w }; }
         }
-        fatal("Intrinsic has unexpected size");
+        xc_fatal("Intrinsic has unexpected size");
     } else if ends_with(name, ".256") {
         if kind == 0 {
             if sz == 'd' { return if imm { IID_x86_avx2_pslli_d } else { IID_x86_avx2_psll_d }; }
@@ -1158,7 +1170,7 @@ fn x86_mask_shift_id(name: const u8[:], kind: i64) -> i64 {
             if sz == 'q' { return if imm { IID_x86_avx512_psrai_q_256 } else if var_ { IID_x86_avx512_psrav_q_256 } else { IID_x86_avx512_psra_q_256 }; }
             if sz == 'w' { return if imm { IID_x86_avx2_psrai_w } else { IID_x86_avx2_psra_w }; }
         }
-        fatal("Intrinsic has unexpected size");
+        xc_fatal("Intrinsic has unexpected size");
     } else {
         if kind == 0 {
             if sz == 'd' { return if imm { IID_x86_avx512_pslli_d_512 } else if var_ { IID_x86_avx512_psllv_d_512 } else { IID_x86_avx512_psll_d_512 }; }
@@ -1173,7 +1185,7 @@ fn x86_mask_shift_id(name: const u8[:], kind: i64) -> i64 {
             if sz == 'q' { return if imm { IID_x86_avx512_psrai_q_512 } else if var_ { IID_x86_avx512_psrav_q_512 } else { IID_x86_avx512_psra_q_512 }; }
             if sz == 'w' { return if imm { IID_x86_avx512_psrai_w_512 } else { IID_x86_avx512_psra_w_512 }; }
         }
-        fatal("Intrinsic has unexpected size");
+        xc_fatal("Intrinsic has unexpected size");
     }
     return 0;
 }
@@ -1282,7 +1294,7 @@ fn upgrade_x86_call7(name0: const u8[:], ci: i32) -> i32 {
         var id: i64 = 0;
         if vw == 128 && ew == 32 { id = IID_x86_fma_vfmaddsub_ps; } else if vw == 256 && ew == 32 { id = IID_x86_fma_vfmaddsub_ps_256; }
         else if vw == 128 && ew == 64 { id = IID_x86_fma_vfmaddsub_pd; } else if vw == 256 && ew == 64 { id = IID_x86_fma_vfmaddsub_pd_256; }
-        else { fatal("Unexpected intrinsic"); }
+        else { xc_fatal("Unexpected intrinsic"); }
         let o2 = xc_fneg(ci, op(ci, 2));
         rep = xc_intrinsic(ci, id, [], [op(ci, 0), op(ci, 1), o2], "");
     } else if starts_with(name, "avx512.mask.vfmaddsub.p") || starts_with(name, "avx512.mask3.vfmaddsub.p") ||
@@ -1337,7 +1349,7 @@ fn upgrade_x86_call8(name: const u8[:], ci: i32) -> i32 {
         if vw == 128 && ew == 32 { id = IID_x86_avx512_pternlog_d_128; } else if vw == 256 && ew == 32 { id = IID_x86_avx512_pternlog_d_256; }
         else if vw == 512 && ew == 32 { id = IID_x86_avx512_pternlog_d_512; } else if vw == 128 && ew == 64 { id = IID_x86_avx512_pternlog_q_128; }
         else if vw == 256 && ew == 64 { id = IID_x86_avx512_pternlog_q_256; } else if vw == 512 && ew == 64 { id = IID_x86_avx512_pternlog_q_512; }
-        else { fatal("Unexpected intrinsic"); }
+        else { xc_fatal("Unexpected intrinsic"); }
         rep = xc_intrinsic(ci, id, [], [op(ci, 0), op(ci, 1), op(ci, 2), op(ci, 3)], "");
         let pt = if zm { c_null(rt) } else { op(ci, 0) };
         rep = x86_select(ci, op(ci, 4), rep, pt);
@@ -1370,7 +1382,7 @@ fn upgrade_x86_call8(name: const u8[:], ci: i32) -> i32 {
         if ty_is_vector(t1) && ty_is_int(ty_elem(t1)) && ty_bits(ty_elem(t1)) == 32 && ty_is_vector(t2) && ty_is_int(ty_elem(t2)) && ty_bits(ty_elem(t2)) == 32 {
             let et = if bytes { T_I8 } else { ty_int(16) };
             let nt = ty_vector(et, vw / ty_bits(et), false);
-            if !(vw == 128 || vw == 256 || vw == 512) { fatal("Intrinsic has unexpected vector bit width"); }
+            if !(vw == 128 || vw == 256 || vw == 512) { xc_fatal("Intrinsic has unexpected vector bit width"); }
             a1 = xc_bitcast(ci, a1, nt, "");
             a2 = xc_bitcast(ci, a2, nt, "");
         }
@@ -1402,7 +1414,7 @@ fn upgrade_x86_call8(name: const u8[:], ci: i32) -> i32 {
 fn upgrade_x86_call9(name: const u8[:], ci: i32) -> i32 {
     if starts_with(name, "bmi.pdep.") { return x86_binary_intr(ci, "llvm.pdep"); }
     if starts_with(name, "bmi.pext.") { return x86_binary_intr(ci, "llvm.pext"); }
-    fatal(str("Unexpected intrinsic (llvm.x86.", name, ")"));
+    xc_fatal("Unexpected intrinsic");
     return -1;
 }
 

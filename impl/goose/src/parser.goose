@@ -3096,6 +3096,7 @@ fn parse_module(path: const u8[:]) {
     upgrade_module_intrinsics();
     if !parse_no_upgrade_debug_info { upgrade_debug_info(); }
     upgrade_module_flags();
+    upgrade_nvvm_annotations();
     summary_validate_end_of_index();
     dbg_track_module(cur_module);
 }
