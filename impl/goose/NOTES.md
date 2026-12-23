@@ -417,6 +417,45 @@ frontend cost each: then consider one multi-call binary dispatching on `argv[0]`
 - Instruction counts change whenever main moves; compare a change against a binary built from the commit it is
   based on (a second worktree), not against an older baseline.
 
+## Compile time: opt vs LLVM's opt (goose_speed, 2026-12-23)
+
+Report with before/after numbers: `reports/compile-time-goose-vs-llvm.md`. Rule for this work (the user's): only
+changes C++ LLVM could not equally have made (layout, caching exactly what LLVM caches, removing overhead the port
+added); opt output stays byte-identical.
+
+- **How to profile.** Instruction counts with callgrind against `/opt/llvm-23.1.5/bin/opt` (it has symbols). For
+  line-level goose profiles build the C yourself with line tables: `goose -O2 --stack-reserve 64M -o x.c
+  src/opt.goose`, `goose --emit-runtime rt.c`, `tools/splitc.py x.c parts 16`, compile the parts and rt.c and
+  src/hostmath.c with `clang -O2 -flto=thin -gline-tables-only`, link with lld. `-g` on the whole 70 MB C file
+  is OOM-killed on this machine; the split build is ~2-4% slower than the whole one but profiles the same.
+  GOOSE_STACK_RESERVE must be <= 64M under valgrind now (1400 data stacks).
+- **The gap is mostly uniform.** On calls/n500 `-passes=inline` and lua `-O2` every big LLVM function has a goose
+  counterpart 2.5-4x as expensive (simplifyXorInst, visitAdd, BasicAA, MemDep, ...), with no single hot spot: the
+  per-operation tax of the generated C (bounds checks, `gs_sp` threading, 28-byte `Val` copies, calls goose does not
+  inline). What *was* concentrated: work LLVM caches and the port recomputed, and a few port-made O(n^2) loops.
+- **Caches LLVM has that the port lacked** (now ported): Function::LibFuncCache (tli_get_libfunc), WithCache
+  KnownBits in visitAdd (no-common-bits + both overflow checks), LCSSA's LoopExitBlocks map (lua recomputed exit
+  blocks 1.57M times), StructLayout member offsets (dl_struct_offset recomputed them per GEP index: BasicAA's
+  DecomposeGEP), StructType's contains-scalable bit, a function's TTI/subtarget (set up per pass before; LLVM's
+  TargetIRAnalysis result never invalidates), LLVMContext::MD_* fixed kind ids (md_kind_id("x") interned the name),
+  AssumptionCache's per-value lists (`ac_first_for` / `ac_next_for` in assume.goose: walk only V's entries, in
+  registration order; every KnownBits query used to scan all of the function's assumption entries), the fixed
+  IntegerTypes (ty_int: a slot per width up to 256).
+- **Port-made quadratic loops** with a switch of n cases (scaling/switch k 1.5 vs LLVM 1.1): hoistCommonCode's
+  UniqueSuccessors and sinkCommonCode's IncomingVals / InstructionsToSink were linear searches where LLVM has
+  SetVector / DenseMap / SmallPtrSet; the SCCP edge set's hash used the middle bits of one multiply (long probe
+  chains for the edges of one block). `cu_push_unique` is O(n) per insert: fine for small sets, wrong for successor
+  or predecessor lists of a big switch (simplifycfg.goose still has a few, used once per fold).
+- **ConstantInt::get** went through the generic constant table (hash of a 43-byte Cst, two dependent loads per
+  probe): ~200 instructions. ConstantInts of <= 128 bits now have their own table (ci_tab in ir.goose, entries
+  inline), like LLVMContextImpl::IntConstants; rebuild_cst_tab skips them.
+- **Goose trap: cold-arm callees are GS_NOINLINE.** Goose treats an arm that ends in `return` while the other path
+  continues as cold, and a callee used only there (and above the size thresholds) is emitted out of line and
+  `GS_NOINLINE` (implementation.md "cold branch"). So `if fast { return helper(...); }` keeps `helper` a call even on
+  the hot path. Mark such fast-path helpers `inline fn` (int_pred64, m_cint_pred's scalar path).
+- **CallAnalyzer maps**: one shared hash map keyed (analyzer, kind, value); a per-analyzer bit mask of kinds that have
+  entries makes lookups in still-empty maps free (LLVM's separate DenseMaps return at once when empty).
+
 ## Design debts / things a pass porter must know
 
 - **Ids, not references.** Every entity is an `i32` index; `-1` is none. `vals[v].sub` points into the kind's

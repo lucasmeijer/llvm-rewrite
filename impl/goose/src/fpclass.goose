@@ -847,10 +847,10 @@ recursive fn kfc_from_context(v: i32) -> KFC {
     known = kfc_from_dom_conditions(v, known);
     if !ac_ready() { return known; }
     let cx = kb_cxt;
-    var k: i64 = 0;
-    while k < ac_val.len {
+    var k = ac_first_for(v);
+    while k >= 0 {
         let ent = k;
-        k++;
+        k = ac_next_for(k);
         if ac_val[ent] != v { continue; }
         let a = ac_asm[ent];
         if a < 0 || is_dead(a) { continue; }

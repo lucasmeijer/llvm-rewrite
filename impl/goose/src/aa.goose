@@ -728,7 +728,10 @@ fn bas_separate_storage(o1: i32, o2: i32, v1: i32, v2: i32, cxt: i32) -> bool {
     if !flag_bool("basic-aa-separate-storage", true) { return false; }
     ac_build(aa_cur_fn);
     let n = ac_val.len;
-    for k in n {
+    var kn = ac_first_for(o1);
+    while kn >= 0 && kn < n {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != o1 || ac_idx[k] < 0 { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }

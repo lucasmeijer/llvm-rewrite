@@ -175,7 +175,10 @@ fn spec_deref_via_assumption(v: i32, align: i64, size: AP) -> bool {
     let can_free = spec_can_be_freed(v);
     var aligned = pointer_alignment(v) >= align;
     var derefable = false;
-    for k in ac_val.len {
+    var kn = ac_first_for(v);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v || ac_idx[k] < 0 { continue; }
         let a = ac_asm[k];
         if a < 0 || is_dead(a) { continue; }

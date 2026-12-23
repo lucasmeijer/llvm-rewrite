@@ -619,7 +619,8 @@ recursive fn lv_intersect_assume_or_guard(v: i32, bblv: VL&, bbi0: i32) {
     // AC->assumptionsFor(Val), in the cache's order (copied first: lv_tmp is a stack with a mark, as this is
     // part of the recursive solver)
     let mark = lv_tmp.len;
-    for k in ac_val.len { if ac_val[k] == v { lv_tmp.push(ac_asm[k]); lv_tmp.push(ac_idx[k]); } }
+    var kn = ac_first_for(v);
+    while kn >= 0 { let k = kn; kn = ac_next_for(kn); if ac_val[k] == v { lv_tmp.push(ac_asm[k]); lv_tmp.push(ac_idx[k]); } }
     let end = lv_tmp.len;
     var j = mark;
     while j < end {

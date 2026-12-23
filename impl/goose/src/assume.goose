@@ -31,6 +31,45 @@ var ac_idx: i32[>..<];
 var ac_has_any: bool = false;
 var ac_handles: i32[>..<];   // AssumeHandles (AssumptionCache::assumptions()), registration order
 
+// AffectedValues (AssumptionCache::assumptionsFor(V)): each value's entries in registration order, chained
+// through acx_next, heads per value id with an epoch stamp (as domcond.goose keeps its per-value lists). Built
+// incrementally as entries are pushed; ac_gen counts replacements of the tables (scan, unstash), which reset it.
+// A query walks only V's entries, instead of every entry of the function.
+var ac_gen: i32 = 0;
+var acx_gen: i32 = -1;
+var acx_epoch: i32 = 0;
+var acx_stamp: i32[>..<];
+var acx_head: i32[>..<];
+var acx_tail: i32[>..<];
+var acx_next: i32[>..<];
+var acx_n: i64 = 0;          // entries indexed: acx_next[0..acx_n) (never shrunk: callers may hold i32 slices)
+fn acx_sync() {
+    if acx_gen != ac_gen || acx_n > ac_val.len {
+        acx_gen = ac_gen;
+        acx_epoch += 1;
+        acx_n = 0;
+    }
+    while acx_n < ac_val.len {
+        let k = acx_n as i32;
+        if acx_n < acx_next.len { acx_next[acx_n] = -1; } else { acx_next.push(-1); }
+        acx_n += 1;
+        let v = ac_val[k];
+        if v < 0 { continue; }
+        let vi = v as i64;
+        while acx_stamp.len <= vi { acx_stamp.push(-1); acx_head.push(-1); acx_tail.push(-1); }
+        if acx_stamp[vi] != acx_epoch { acx_stamp[vi] = acx_epoch; acx_head[vi] = k; }
+        else { acx_next[acx_tail[vi]] = k; }
+        acx_tail[vi] = k;
+    }
+}
+// the first entry registered for v (-1 = none); entries whose ac_val was reset to -1 stay on the chain
+fn ac_first_for(v: i32) -> i64 {
+    acx_sync();
+    if v < 0 || (v as i64) >= acx_stamp.len || acx_stamp[v] != acx_epoch { return -1; }
+    return acx_head[v] as i64;
+}
+fn ac_next_for(k: i64) -> i64 { acx_sync(); return acx_next[k] as i64; }
+
 // One AssumptionCache per function (AssumptionAnalysis results in the FunctionAnalysisManager): the loaded one is
 // in the tables above (ac_fn = the function it scanned), the others are archived (archive.goose) and swapped in
 // on use. A cache exists once its function was scanned (LLVM scans lazily, on the first query; registerAssumption
@@ -75,6 +114,7 @@ fn ac_stash() {
 fn ac_unstash(fv: i32) -> bool {
     let s = aca_find(fv);
     if s < 0 { return false; }
+    ac_gen += 1;
     ar_get(aca_dir, ACA_NT, s, 0, aca_i32, ac_val);
     ar_get(aca_dir, ACA_NT, s, 1, aca_i32, ac_asm);
     ar_get(aca_dir, ACA_NT, s, 2, aca_i32, ac_idx);
@@ -110,7 +150,8 @@ var ac_coll: i32[>..<];
 fn ac_push(v: i32, a: i32, idx: i64) {
     if ac_collecting { ac_coll.push(v); return; }
     // updateAffectedValues: dedupe (assume, index) per value
-    for k in ac_val.len { if ac_val[k] == v && ac_asm[k] == a && ac_idx[k] as i64 == idx { return; } }
+    var kn = ac_first_for(v);
+    while kn >= 0 { let k = kn; kn = ac_next_for(kn); if ac_val[k] == v && ac_asm[k] == a && ac_idx[k] as i64 == idx { return; } }
     ac_val.push(v);
     ac_asm.push(a);
     ac_idx.push(idx as i32);
@@ -203,6 +244,7 @@ fn ac_build(fv: i32) {
     if ac_load(fv) { return; }
     ac_stash();
     ac_fn = fv;
+    ac_gen += 1;
     ac_val.clear();
     ac_asm.clear();
     ac_idx.clear();
@@ -257,14 +299,21 @@ fn ac_rauw(old: i32, nv: i32) {
     if !is_inst(nv) && !is_arg(nv) { return; }
     let n = ac_val.len;
     var any = false;
-    for k in n {
+    var kn = ac_first_for(old);
+    while kn >= 0 && kn < n {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != old { continue; }
         any = true;
         var dup = false;
-        for j in ac_val.len { if ac_val[j] == nv && ac_asm[j] == ac_asm[k] && ac_idx[j] == ac_idx[k] { dup = true; } }
+        var jn = ac_first_for(nv);
+        while jn >= 0 { let j = jn; jn = ac_next_for(jn); if ac_val[j] == nv && ac_asm[j] == ac_asm[k] && ac_idx[j] == ac_idx[k] { dup = true; } }
         if !dup { ac_val.push(nv); ac_asm.push(ac_asm[k]); ac_idx.push(ac_idx[k]); }
     }
-    if any { for k in ac_val.len { if ac_val[k] == old { ac_val[k] = -1; } } }
+    if any {
+        var rn = ac_first_for(old);
+        while rn >= 0 { let k = rn; rn = ac_next_for(rn); if ac_val[k] == old { ac_val[k] = -1; } }
+    }
 }
 
 // The current function's assumption cache (context function), -1 when there is no context
@@ -334,7 +383,10 @@ recursive fn kb_from_assumptions(v: i32, known0: KB, depth: i64) -> KB {
     // with an AssumptionCache, conflicting known bits are reset even when there are no assumptions
     if !ac_ready() { if kb_has_conflict(known) { return kb_unknown(w); } return known; }
     let cx = kb_cxt;
-    for k in ac_val.len {
+    var kn = ac_first_for(v);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }
@@ -409,7 +461,10 @@ fn bundle_implies_nonnull(v: i32, fv: i32, a: i32, k: i64) -> bool {
 fn nonzero_from_assume(v: i32) -> bool {
     if !ac_ready() { return false; }
     let cx = kb_cxt;
-    for k in ac_val.len {
+    var kn = ac_first_for(v);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }
@@ -434,7 +489,10 @@ fn nonzero_from_assume(v: i32) -> bool {
 fn pow2_from_assume(v: i32, or_zero: bool) -> bool {
     if !ac_ready() { return false; }
     let cx = kb_cxt;
-    for k in ac_val.len {
+    var kn = ac_first_for(v);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v || ac_idx[k] >= 0 { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }
@@ -455,7 +513,10 @@ fn pow2_from_assume(v: i32, or_zero: bool) -> bool {
 fn nonequal_from_assume(v1: i32, v2: i32, depth: i64) -> bool {
     if !ac_ready() { return false; }
     let cx = kb_cxt;
-    for k in ac_val.len {
+    var kn = ac_first_for(v1);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v1 || ac_idx[k] >= 0 { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }
@@ -469,7 +530,10 @@ recursive fn range_from_assumptions(v: i32, cr0: CRange, depth: i64) -> CRange {
     var cr = cr0;
     if !ac_ready() { return cr; }
     let cx = kb_cxt;
-    for k in ac_val.len {
+    var kn = ac_first_for(v);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v || ac_idx[k] >= 0 { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }
@@ -498,7 +562,10 @@ fn icmp_from_dominating_assume(p: i64, l: i32, r: i32) -> i64 {
     let cx = kb_cxt;
     for side in 2 {
         let base = if side == 0 { l } else { r };
-        for k in ac_val.len {
+        var kn = ac_first_for(base);
+        while kn >= 0 {
+            let k = kn;
+            kn = ac_next_for(kn);
             if ac_val[k] != base || ac_idx[k] >= 0 { continue; }
             let a = ac_asm[k];
             if is_dead(a) { continue; }
@@ -514,7 +581,10 @@ fn noundef_from_assume(v: i32, cx: i32) -> bool {
     if cx < 0 { return false; }
     ac_build(inst_func(cx));
     if !ac_has_any { return false; }
-    for k in ac_val.len {
+    var kn = ac_first_for(v);
+    while kn >= 0 {
+        let k = kn;
+        kn = ac_next_for(kn);
         if ac_val[k] != v || ac_idx[k] < 0 { continue; }
         let a = ac_asm[k];
         if is_dead(a) { continue; }
