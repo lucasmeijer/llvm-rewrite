@@ -457,8 +457,8 @@ fn cgp_dbg_inserter_helper(r: i32, vi: i32) {
     dbg_erase_record(r);
     let vbb = inst_parent(vi);
     if iop(vi) == OP_PHI {
-        // insertDbgRecordBefore(DVR, getFirstInsertionPt()): at the end of that marker
-        marker_absorb(vbb, first_insertion_pt(vbb), r, false);
+        // insertDbgRecordBefore(DVR, getFirstInsertionPt()): the iterator has the head bit, so at the head
+        marker_absorb(vbb, first_insertion_pt(vbb), r, true);
     } else {
         // insertDbgRecordAfter(DVR, VI): at the head of the next marker
         marker_absorb(vbb, inst_next(vi), r, true);

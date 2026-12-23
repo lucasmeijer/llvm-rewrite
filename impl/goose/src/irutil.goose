@@ -393,14 +393,24 @@ fn create_block_after(fv: i32, after: i32, name: const u8[:]) -> i32 {
     return bv;
 }
 
+// DILocation::getWithoutAtom: the same location with atomGroup / atomRank 0 (uniqued)
+fn di_loc_without_atom(loc: i32) -> i32 {
+    if loc < 0 || mds[loc].kind != MK_DI || di_kind(loc) != DIK_LOCATION { return loc; }
+    if di_int(loc, "atomGroup") == 0 && di_int(loc, "atomRank") == 0 { return loc; }
+    var slots: i32[>..<] = [];
+    for k in mds[loc].nops as i64 { slots.push(md_op(loc, k)); }
+    slots[di_field_index(DIK_LOCATION, "atomGroup")] = -1;
+    slots[di_field_index(DIK_LOCATION, "atomRank")] = -1;
+    return md_get(MK_DI, DIK_LOCATION as i32, slots, false);
+}
+
 // BasicBlock::splitBasicBlock(I, Name): instructions from I to the end move to a new block inserted after
 // this one, this block branches to it, and successors' PHIs now see the new block.
 fn split_block(bv: i32, at: i32, name: const u8[:]) -> i32 {
     let fv = block_func(bv);
     let nb = create_block_after(fv, bv, name);
-    // DebugLoc Loc = I->getStableDebugLoc() (without its atom group)
-    let loc = inst_get_md(at, 0);
-    if loc >= 0 && mds[loc].kind == MK_DI && di_kind(loc) == DIK_LOCATION && di_int(loc, "atomGroup") != 0 { fatal("splitBasicBlock: key-instructions atom groups are not ported yet"); }
+    // DebugLoc Loc = I->getStableDebugLoc(); Loc = Loc->getWithoutAtom()
+    let loc = di_loc_without_atom(inst_get_md(at, 0));
     // New->splice(New->end(), this, I, end()) with I = I->getIterator() (no head bit): I's records stay
     // here and end up in front of the new branch
     block_splice(nb, -1, false, bv, at, false, -1, false);
@@ -415,8 +425,7 @@ fn split_block(bv: i32, at: i32, name: const u8[:]) -> i32 {
 fn split_block_head(bv: i32, at: i32, name: const u8[:]) -> i32 {
     let fv = block_func(bv);
     let nb = create_block_after(fv, bv, name);
-    let loc = inst_get_md(at, 0);
-    if loc >= 0 && mds[loc].kind == MK_DI && di_kind(loc) == DIK_LOCATION && di_int(loc, "atomGroup") != 0 { fatal("splitBasicBlock: key-instructions atom groups are not ported yet"); }
+    let loc = di_loc_without_atom(inst_get_md(at, 0));
     block_splice(nb, -1, false, bv, at, true, -1, false);
     let br = create_inst(OP_BR, T_VOID, [nb]);
     block_append_inst(bv, br);
