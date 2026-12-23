@@ -267,15 +267,29 @@ recursive fn dl_alloc_size(t: i32) -> i64 {
 // StructLayout cache by type id (LLVM caches StructLayouts in the DataLayout too); cleared by dl_reset.
 var dl_sl_size: i64[>..];
 var dl_sl_align: i64[>..];
-fn dl_cache_clear() { dl_sl_size.clear(); dl_sl_align.clear(); }
+// StructLayout's MemberOffsets: the run of a struct's field offsets in dl_sl_offs (-1 = not laid out)
+var dl_sl_off_at: i64[>..];
+var dl_sl_offs: i64[>..];
+fn dl_cache_clear() { dl_sl_size.clear(); dl_sl_align.clear(); dl_sl_off_at.clear(); dl_sl_offs.clear(); }
 
 // StructLayout: (size, alignment)
 recursive fn dl_struct_layout(t: i32) -> i64, i64 {
     if (t as i64) < dl_sl_size.len && dl_sl_size[t] >= 0 { return dl_sl_size[t], dl_sl_align[t]; }
     let s, a = dl_struct_layout_compute(t);
-    while dl_sl_size.len <= (t as i64) { dl_sl_size.push(-1); dl_sl_align.push(-1); }
+    while dl_sl_size.len <= (t as i64) { dl_sl_size.push(-1); dl_sl_align.push(-1); dl_sl_off_at.push(-1); }
     dl_sl_size[t] = s;
     dl_sl_align[t] = a;
+    // the member offsets, as StructLayout keeps them (the fields' layouts are cached by now)
+    dl_sl_off_at[t] = dl_sl_offs.len;
+    var size = 0;
+    let packed = (types[t].flags & TF_PACKED) != 0;
+    for k in types[t].cnt {
+        let et = ints[types[t].a + k];
+        let fa = if packed { 1 } else { dl_align(et, true) };
+        size = align_to(size, fa);
+        dl_sl_offs.push(size);
+        size += dl_alloc_size(et);
+    }
     return s, a;
 }
 recursive fn dl_struct_layout_compute(t: i32) -> i64, i64 {
@@ -294,7 +308,32 @@ recursive fn dl_struct_layout_compute(t: i32) -> i64, i64 {
 }
 recursive fn dl_struct_size(t: i32) -> i64 { let s, a = dl_struct_layout(t); return s; }
 recursive fn dl_struct_align(t: i32) -> i64 { let s, a = dl_struct_layout(t); return a; }
+// Type::isScalableTy / StructType::containsScalableVectorType: a scalable vector anywhere inside. LLVM keeps
+// the answer for a struct in the StructType (SCDB_ContainsScalableVector); here per type id, for structs with a
+// body (0 = not known yet, 1 = no, 2 = yes).
+var dl_scal: u8[>..];
+recursive fn dl_ty_scalable(t: i32) -> bool {
+    let k = types[t].kind;
+    if k == TK_SVEC { return true; }
+    if k == TK_ARRAY { return dl_ty_scalable(types[t].a); }
+    if k != TK_STRUCT { return false; }
+    let ti = t as i64;
+    if ti < dl_scal.len && dl_scal[ti] != 0 { return dl_scal[ti] == 2; }
+    var r = false;
+    for i in types[t].cnt { if dl_ty_scalable(ints[types[t].a + i]) { r = true; break; } }
+    if (types[t].flags & TF_OPAQUE) == 0 {
+        while dl_scal.len <= ti { dl_scal.push(0); }
+        dl_scal[ti] = if r { 2 } else { 1 };
+    }
+    return r;
+}
+
+// StructLayout::getElementOffset
 recursive fn dl_struct_offset(t: i32, idx: i64) -> i64 {
+    if idx >= 0 && idx < types[t].cnt {
+        dl_struct_layout(t);
+        return dl_sl_offs[dl_sl_off_at[t] + idx];
+    }
     var size = 0;
     let packed = (types[t].flags & TF_PACKED) != 0;
     for k in idx + 1 {

@@ -350,14 +350,20 @@ fn hm_grow(m: HMap&) {
         m.used++;
     }
 }
+// one probe: the key's slot if present, else the first tombstone or empty slot on its chain
 recursive fn hm_put(m: HMap&, k: u64, v: i64) {
-    let f = hm_find(m, k);
-    if f >= 0 { m.slots[f].val = v; return; }
     if (m.used + 1) * 4 > m.slots.len * 3 { hm_grow(m); }
     let mask = m.slots.len - 1;
     var j = (hm_hash(k) as! i64) & mask;
-    while m.slots[j].key != HM_EMPTY && m.slots[j].key != HM_TOMB { j = (j + 1) & mask; }
-    if m.slots[j].key == HM_EMPTY { m.used++; }
+    var tomb: i64 = -1;
+    loop {
+        let sk = m.slots[j].key;
+        if sk == k { m.slots[j].val = v; return; }
+        if sk == HM_EMPTY { break; }
+        if sk == HM_TOMB && tomb < 0 { tomb = j; }
+        j = (j + 1) & mask;
+    }
+    if tomb >= 0 { j = tomb; } else { m.used++; }
     m.slots[j] = HSlot { key: k, val: v };
     m.n++;
 }

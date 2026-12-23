@@ -1054,13 +1054,23 @@ fn lri_inc() {
 }
 
 // hoistCommonCodeFromSuccessors(TI, AllInstsEqOnly)
+// SmallSetVector<BasicBlock *> UniqueSuccessors: membership by a stamp per block record (a switch can have
+// thousands of successors; a linear search per insert made this quadratic)
+var hc_seen: i32[>..<];
+var hc_gen: i32 = 0;
+
 fn hoist_common_code_from_successors(ti: i32, all_eq_only: bool) -> bool {
     let bb = inst_parent(ti);
     if block_nsucc(bb) < 2 { return false; }
     var usucc: i32[>..<] = [];
     var succs: i32[>..<] = [];
     cu_succs(bb, succs);
-    for s in succs { cu_push_unique(usucc, s); }
+    hc_gen += 1;
+    for s in succs {
+        let k = block_of(s) as i64;
+        while hc_seen.len <= k { hc_seen.push(0); }
+        if hc_seen[k] != hc_gen { hc_seen[k] = hc_gen; usucc.push(s); }
+    }
     for s in usucc {
         if cu_has_address_taken(s) { return false; }
         if cu_unique_pred(s) >= 0 { continue; }
@@ -5076,6 +5086,54 @@ fn scf_first_insertion_pt(bb: i32) -> i32 {
 
 fn is_gep_operator(v: i32) -> bool { opcode_of(v) == OP_GEP }
 
+// sinkCommonCodeFromPredecessors' containers, which LLVM keeps in hash sets and maps (a block can have thousands
+// of predecessors): IncomingVals (block -> first incoming use of a phi) by a stamp per block record, and the
+// SmallPtrSets InstructionsToSink / InstructionsProfitableToSink by a stamp per instruction record (members also
+// listed, for the copy InstructionsToSink = InstructionsProfitableToSink).
+var sk_iv_stamp: i32[>..<];
+var sk_iv_k: i64[>..<];
+var sk_iv_gen: i32 = 0;
+var sk_ts_stamp: i32[>..<];
+var sk_ts_gen: i32 = 0;
+var sk_ps_stamp: i32[>..<];
+var sk_ps_list: i32[>..<];
+var sk_ps_gen: i32 = 0;
+
+// IncomingVals for phi p: built once per phi
+fn sk_iv_build(p: i32) {
+    sk_iv_gen += 1;
+    for k in nops(p) {
+        let b = block_of(phi_block(p, k)) as i64;
+        while sk_iv_stamp.len <= b { sk_iv_stamp.push(0); sk_iv_k.push(0); }
+        if sk_iv_stamp[b] != sk_iv_gen { sk_iv_stamp[b] = sk_iv_gen; sk_iv_k[b] = k; }
+    }
+}
+// IncomingVals[pb]: the operand index of pb's first incoming value, -1 when it has none
+fn sk_iv_get(pb: i32) -> i64 {
+    let b = block_of(pb) as i64;
+    if b < sk_iv_stamp.len && sk_iv_stamp[b] == sk_iv_gen { return sk_iv_k[b]; }
+    return -1;
+}
+fn sk_set_has(stamp: i32[>..<]&, gen: i32, v: i32) -> bool {
+    if v < 0 || !is_inst(v) { return false; }
+    let k = inst_of(v) as i64;
+    return k < stamp.len && stamp[k] == gen;
+}
+fn sk_set_put(stamp: i32[>..<]&, gen: i32, v: i32) {
+    let k = inst_of(v) as i64;
+    while stamp.len <= k { stamp.push(0); }
+    stamp[k] = gen;
+}
+fn sk_ts_clear() { sk_ts_gen += 1; }
+fn sk_ts_has(v: i32) -> bool { sk_set_has(sk_ts_stamp, sk_ts_gen, v) }
+fn sk_ts_add(v: i32) { sk_set_put(sk_ts_stamp, sk_ts_gen, v); }
+fn sk_ps_clear() { sk_ps_gen += 1; sk_ps_list.resize(0); }
+fn sk_ps_has(v: i32) -> bool { sk_set_has(sk_ps_stamp, sk_ps_gen, v) }
+fn sk_ps_add(v: i32) { if !sk_ps_has(v) { sk_set_put(sk_ps_stamp, sk_ps_gen, v); sk_ps_list.push(v); } }
+fn sk_ps_erase(v: i32) { if sk_ps_has(v) { sk_ps_stamp[inst_of(v) as i64] = 0; } }
+// InstructionsToSink = InstructionsProfitableToSink
+fn sk_ts_assign_ps() { sk_ts_clear(); for x in sk_ps_list { if sk_ps_has(x) { sk_ts_add(x); } } }
+
 fn sink_common_code_from_predecessors(bb: i32) -> bool {
     var upreds: i32[>..<] = [];
     var have_non_uncond = false;
@@ -5089,26 +5147,26 @@ fn sink_common_code_from_predecessors(bb: i32) -> bool {
     var p = block_first(bb);
     while p >= 0 && iop(p) == OP_PHI {
         // IncomingVals: first use per incoming block
-        var key_use: i32 = -1;
-        for k in nops(p) { if phi_block(p, k) == upreds[0] { key_use = vals[p].ops + k as i32; break; } }
+        sk_iv_build(p);
+        let k0 = sk_iv_get(upreds[0]);
+        let key_use: i32 = if k0 >= 0 { vals[p].ops + k0 as i32 } else { -1 };
         var e = po_find(key_use);
         if e < 0 { po_use.push(key_use); po_at.push(po_pool.len); po_n.push(0); e = po_use.len - 1; }
         for pb in upreds {
-            var v: i32 = -1;
-            for k in nops(p) { if phi_block(p, k) == pb { v = phi_value(p, k); break; } }
-            po_pool.push(v);
+            let k = sk_iv_get(pb);
+            po_pool.push(if k >= 0 { phi_value(p, k) } else { -1 });
             po_n[e] += 1;
         }
         p = inst_next(p);
     }
     var scan_idx: i64 = 0;
-    var to_sink: i32[>..<] = [];
+    sk_ts_clear();
     lri_init(upreds);
     while lri_valid {
         var cur: i32[>..<] = [];
         for x in lri_cur { cur.push(x); }
         if !can_sink_instructions(cur) { break; }
-        for x in cur { cu_push_unique(to_sink, x); }
+        for x in cur { sk_ts_add(x); }
         scan_idx++;
         lri_dec();
     }
@@ -5123,7 +5181,7 @@ fn sink_common_code_from_predecessors(bb: i32) -> bool {
                 let e = po_find(u);
                 if e < 0 { continue; }
                 var all = true;
-                for j in po_n[e] { if position(to_sink, po_value(e, j)) < 0 { all = false; } }
+                for j in po_n[e] { if !sk_ts_has(po_value(e, j)) { all = false; } }
                 if all { continue; }
                 nphi++;
                 let o = iop(i0);
@@ -5136,26 +5194,24 @@ fn sink_common_code_from_predecessors(bb: i32) -> bool {
         }
         lri_reset();
         var idx: i64 = 0;
-        var prof_set: i32[>..<] = [];
+        sk_ps_clear();
         while idx < scan_idx {
             if !profitable() { break; }
-            for x in lri_cur { cu_push_unique(prof_set, x); }
+            for x in lri_cur { sk_ps_add(x); }
             lri_dec();
             idx++;
         }
         if idx == 0 { return false; }
         if idx < scan_idx {
             scan_idx = idx;
-            to_sink.clear();
-            for x in prof_set { to_sink.push(x); }
+            sk_ts_assign_ps();
             lri_inc();
             idx--;
             while idx >= 0 {
-                for x in lri_cur { let j = position(prof_set, x); if j >= 0 { prof_set.remove_at(j); } }
+                for x in lri_cur { sk_ps_erase(x); }
                 if !profitable() {
                     scan_idx = idx;
-                    to_sink.clear();
-                    for x in prof_set { to_sink.push(x); }
+                    sk_ts_assign_ps();
                 }
                 lri_inc();
                 idx--;

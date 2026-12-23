@@ -3069,13 +3069,7 @@ fn gep_indexed_type_idx(srcty: i32, mark: i64, n: i64) -> i32 {
     }
     return t;
 }
-recursive fn ty_contains_scalable(t: i32) -> bool {
-    let k = types[t].kind;
-    if k == TK_SVEC { return true; }
-    if k == TK_ARRAY { return ty_contains_scalable(types[t].a); }
-    if k == TK_STRUCT { for i in types[t].cnt { if ty_contains_scalable(ty_field(t, i)) { return true; } } }
-    return false;
-}
+recursive fn ty_contains_scalable(t: i32) -> bool { dl_ty_scalable(t) }
 
 fn extractvalue_indices_eq(a: i32, b: i32) -> bool {
     let x = insts[inst_of(a)];

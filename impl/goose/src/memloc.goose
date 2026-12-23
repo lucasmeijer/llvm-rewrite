@@ -68,13 +68,7 @@ fn ml_put_typesize(out: u8[>..]&, s: u64) {
 }
 
 // Does the type's size scale with vscale (TypeSize::isScalable)?
-recursive fn ty_size_scalable(t: i32) -> bool {
-    let k = ty_kind(t);
-    if k == TK_SVEC { return true; }
-    if k == TK_ARRAY { return ty_size_scalable(ty_elem(t)); }
-    if k == TK_STRUCT { for i in ty_count(t) { if ty_size_scalable(ty_field(t, i)) { return true; } } }
-    return false;
-}
+recursive fn ty_size_scalable(t: i32) -> bool { dl_ty_scalable(t) }
 // LocationSize::precise(DL.getTypeStoreSize(T)) (known minimum size for scalable types)
 fn ls_store_size(t: i32) -> u64 { ls_precise_ts(dl_store_size(t) as u64, ty_size_scalable(t)) }
 

@@ -96,7 +96,12 @@ fn sc_new_vl(l: VL) -> i32 { let i = sc_vls.len as i32; sc_vls.push(l); return i
 fn sc_edge_key(a: i32, b: i32) -> i64 { ((a as i64) << 32) | (b as i64) }
 fn sc_edge_slot(k: i64) -> i64 {
     let mask = sc_edges.len - 1;
-    var h = ((k as! u64) * 0x9E3779B97F4A7C15) >> 20;
+    // splitmix64's finalizer: the edges of one block differ only in the low word, and a plain multiply with the
+    // middle bits taken left them in a few long probe chains (a switch with 8000 cases: 170M probe steps)
+    var h = (k as! u64) * 0x9E3779B97F4A7C15;
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9;
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EB;
+    h = h ^ (h >> 31);
     var j = (h as! i64) & mask;
     while sc_edges[j] != -1 && sc_edges[j] != k { j = (j + 1) & mask; }
     return j;
