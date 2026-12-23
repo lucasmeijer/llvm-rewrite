@@ -18,3 +18,13 @@
 - **What you did instead:** wrote larger batches of code between builds, checked every new top-level name for
   clashes with grep before compiling (two of the first errors were name clashes), and started builds with
   `setsid nohup`.
+
+## Also: a squash with `git reset --soft origin/main` almost reverted other agents' work
+
+publish.sh runs `git fetch` in the shared repository, so `origin/main` can move under a worktree between a
+rebase and a later `git reset --soft origin/main` (which I used to squash WIP commits). The squash commit then
+carried my old tree on top of the new origin/main: 62 files, -9461 lines of other agents' changes. I noticed it
+from `git diff --stat` before the queued publish got the lock and killed it. Squash with
+`git reset --soft $(git merge-base HEAD origin/main)` (or rebase -i's equivalent) instead, and always look at
+`git diff --stat HEAD~1` before publishing; publish.sh could refuse a commit whose diff touches other
+implementations' `impl/<lang>/` directories.
