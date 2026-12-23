@@ -15,6 +15,7 @@ import dinfo;
 import gen_dwarf;
 import constfold;
 import gen_cc;
+import summary_parser;
 
 // ---------------------------------------------------------------------------------------------
 // Parser state
@@ -1177,48 +1178,9 @@ fn parse_md_def() {
     idx_set(md_slots, n as i32, m);
 }
 
-// LLParser::parseSummaryEntry without an index (opt parses into one only with -disable-upgrade-debug-info, which
-// fails loudly): skipModuleSummaryEntry. The lexer has no colon mode; "tag:" comes as a label token.
-// opt -disable-upgrade-debug-info: parseAssemblyFileWithIndexNoUpgradeDebugInfo (summary entries go into an index;
-// UpgradeDebugInfo does not run)
+// opt -disable-upgrade-debug-info: parseAssemblyFileWithIndexNoUpgradeDebugInfo (summary entries go into an index,
+// summary_parser.goose; UpgradeDebugInfo does not run)
 var parse_no_upgrade_debug_info = false;
-fn sum_tag() -> const u8[:] {
-    if tk == T_LABELSTR { return tstr[..]; }
-    if tk == T_KW { return src[ts..te]; }
-    return "";
-}
-fn parse_summary_entry() {
-    if parse_no_upgrade_debug_info {
-        write_stderr("opt: parsing summary entries into a module summary index (-disable-upgrade-debug-info) is not implemented yet in the Goose opt\n");
-        exit(1);
-    }
-    lex();
-    expect_punct('=', "'=' here");
-    let tag = sum_tag();
-    if tag != "gv" && tag != "module" && tag != "typeid" && tag != "typeidCompatibleVTable" && tag != "flags" && tag != "blockcount" {
-        perr("Expected 'gv', 'module', 'typeid', 'typeidCompatibleVTable', 'flags' or 'blockcount' at the start of summary entry");
-    }
-    let labeled = tk == T_LABELSTR;
-    if tag == "flags" || tag == "blockcount" {
-        // parseSummaryIndexFlags / parseBlockCount: ':' UInt64
-        lex();
-        if !labeled { expect_punct(':', "':' here"); }
-        if tk != T_INT || tneg { perr("expected integer"); }
-        lex();
-        return;
-    }
-    lex();
-    if !labeled { expect_punct(':', "':' at start of summary entry"); }
-    expect_punct('(', "'(' at start of summary entry");
-    var open: i64 = 1;
-    loop {
-        if tk == T_EOF { perr("found end of file while parsing summary entry"); }
-        if tok_punct('(') { open++; }
-        else if tok_punct(')') { open--; }
-        lex();
-        if open == 0 { break; }
-    }
-}
 
 fn md_rebuild_tab_prefer(keep: i32, drop: i32) {
     // mark the duplicate as distinct garbage so it is never found again; the table entry points at keep
@@ -2908,6 +2870,7 @@ fn parse_module(path: const u8[:]) {
     src_name.clear();
     src_name.append(path);
     cur_module = new_module();
+    sp_with_index = parse_no_upgrade_debug_info;
     // LLParser's per-module state (a fresh LLParser per file; llvm-link parses several into one context)
     gnum.clear(); gfwd_num.clear(); name2type.clear(); numbered_types.clear(); md_slots.clear();
     attr_grps.clear(); name2comdat.clear(); grp_refs.clear(); ba_fwd.clear();
@@ -3079,6 +3042,7 @@ fn parse_module(path: const u8[:]) {
     upgrade_module_intrinsics();
     if !parse_no_upgrade_debug_info { upgrade_debug_info(); }
     upgrade_module_flags();
+    summary_validate_end_of_index();
     dbg_track_module(cur_module);
 }
 

@@ -346,3 +346,15 @@ fn forceattrs_run(m: i32) -> bool {
     }
     return true;
 }
+
+// ---------------------------------------------------------------------------------------------
+// FunctionImportPass (llvm/lib/Transforms/IPO/FunctionImport.cpp, doImportingForModuleForTest): opt's form reads
+// the index from -summary-file. Only the missing-file error is ported; importing fails loudly.
+fn function_import_run(m: i32) {
+    if flag_str("summary-file").len == 0 {
+        // report_fatal_error("error: -function-import requires -summary-file\n")
+        write_stderr("LLVM ERROR: error: -function-import requires -summary-file\n\n");
+        exit(1);
+    }
+    lto_unsupported("function-import", "importing functions from a -summary-file index");
+}

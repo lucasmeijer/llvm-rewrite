@@ -1048,7 +1048,8 @@ recursive fn parse_module_elem(e: i32) -> i32 {
         }
         perr_pipeline(str("invalid use of '", name, "' pass as module pipeline"));
     }
-    if (starts_with(name, "default<") || starts_with(name, "lto-pre-link<") || starts_with(name, "lto<")) && name[name.len - 1] == '>' {
+    if (starts_with(name, "default<") || starts_with(name, "lto-pre-link<") || starts_with(name, "lto<") ||
+        starts_with(name, "thinlto-pre-link<")) && name[name.len - 1] == '>' {
         // a placeholder module pass manager, built by parse_pass_pipeline once parsing is done (pipelines.goose)
         let ph = new_pnode(PK_MODULE, 0, 0, true, pelems[e].name);
         pb_pending.push(ph);

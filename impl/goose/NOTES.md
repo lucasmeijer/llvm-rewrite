@@ -1790,3 +1790,31 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   preserves nothing, so later passes recompute the dominator tree. On x86-64 generic, BypassSlowDivision (64 -> 32)
   is active at -O2 and select-to-branch needs a one-use compare and an operand expensive to speculate (fdiv, div).
 - Volatile is `insts[].bits & 1` for load / store / atomicrmw / cmpxchg (not `flags`, which holds nuw/nsw/exact).
+
+
+## llvm-link, LTO pipelines, MergeFunctions, module summaries (goose_link, 2026-12-23)
+
+Files: linker.goose (IRMover + LinkModules + the ValueMapper/MDNodeMapper subset), llvm_link.goose (driver; opt's
+binary dispatches on argv[0], build.sh hard-links bin/llvm-link to bin/opt), lto_passes.goose, mergefunc.goose,
+summary.goose (ModuleSummaryAnalysis + the index printer), summary_parser.goose (`^N = ...` entries),
+pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
+
+- **One context for every module**: llvm-link parses all files into the same IR tables, so anything the parser keeps
+  per module (md_slots, numbered types, attribute groups) is reset in parse_module, and anything that is per
+  context in LLVM (struct names: `ty_set_struct_name` with the context-wide `.N` counter; uniqued metadata; the ODR
+  type map `odr_types`) is not. Two parser traps this exposed: md_merge_uniqued must also remap named-metadata
+  operands (a later module can define a node equal to an earlier module's, which replaces the placeholder), and a
+  forward-referenced ODR-uniqued DICompositeType must redirect to the node in `odr_types` (`md_redirect`), not
+  become a copy.
+- **MergeFunctions**: the FnTree is buckets of equal StructuralHash searched for an *equal* node (see the header of
+  mergefunc.goose for why ordering doesn't matter). Goose encodings that bit me: the call tail kind is
+  `insts[].pred` (1 tail, 2 musttail, 3 notail), not `bits`; range / initializes attribute payloads are not uniqued
+  by content (compare with `ii_attr_same`); a function that gets a body must have `globs[].is_decl = 0` or it
+  prints as a declaration; GEP inrange is an index into `gep_inranges`.
+- **Module summary** (`opt -module-summary -S`): AssignGUIDPass runs first (the `!guid` attachments are part of
+  the output), then the module, then the index. The GUID entries print in GUID order with slots after the single
+  "[Regular LTO]" module path. Fail loudly: value profiles (VP) on calls, MemProf metadata, module inline asm
+  (CollectAsmSymbols needs an asm parser), vtables with `!type` and no EnableSplitLTOUnit, stack safety.
+- **Builds on a loaded machine**: `goose check src/opt.goose` reports parse/type errors in seconds and full
+  checks in 5-10 min; a full build took 30-45 min while 4-5 agents built at once, and twice the goose frontend
+  was OOM-killed (`build.sh: line 62: ... Killed`), once inside a publish. Always `goose check` before building.

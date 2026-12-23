@@ -56,10 +56,39 @@ fn line_col(p: i64) -> i64, i64 {
     return line, col;
 }
 
+// The program name SMDiagnostic::print starts with (argv[0]; the harness normalizes the path)
+var perr_prog: u8[>..];
+
+// SMDiagnostic::print(ProgName, errs()): "prog: file:line:col: error: msg", then the source line with its tabs
+// expanded to 8 columns and the caret line under it (SourceMgr's printSourceLine)
 fn perr_at(p: i64, msg: const u8[:]) {
     let line, col = line_col(p);
     var o: u8[>..] = [];
+    o.append(if perr_prog.len > 0 { perr_prog[..] } else { "opt" });
+    o.append(": ");
     format(o, src_name, ":", line, ":", col, ": error: ", msg, "\n");
+    // the line containing p
+    var b = if p < src.len { p } else { src.len };
+    while b > 0 && src[b - 1] != '\n' { b--; }
+    var e = b;
+    while e < src.len && src[e] != '\n' { e++; }
+    let lc = src[b..e];
+    var out_col: i64 = 0;
+    for c in lc {
+        if c == '\t' { loop { o.push(' '); out_col++; if out_col % 8 == 0 { break; } } }
+        else { o.push(c); out_col++; }
+    }
+    o.push('\n');
+    // the caret line: '^' at the column (or past the end), trailing spaces dropped, tabs matched
+    let cno = col - 1;
+    let caret_at = if cno <= lc.len { cno } else { lc.len };
+    out_col = 0;
+    for i in caret_at + 1 {
+        let ch_: u8 = if i == caret_at { '^' } else { ' ' };
+        if i < lc.len && lc[i] == '\t' { loop { o.push(ch_); out_col++; if out_col % 8 == 0 { break; } } }
+        else { o.push(ch_); out_col++; }
+    }
+    o.push('\n');
     write_stderr(o);
     exit(1);
 }

@@ -11,6 +11,8 @@ import tli;
 import triple;
 import pipelines;
 import llvm_link;
+import summary;
+import ipo_globals;
 
 fn main() {
     let av = args();
@@ -132,6 +134,11 @@ fn main() {
         let arch = if e < 0 { ts } else { ts[..e] };
         if arch.len > 0 && arch != "unknown" { write_stderr("opt: -march with a target triple is not supported yet\n"); exit(1); }
     }
+    if flag_bool("thinlto-bc", false) {
+        // optdriver: M->addModuleFlag(Module::Error, "EnableSplitLTOUnit", SplitLTOUnit) (+ "UnifiedLTO")
+        opt_add_module_flag(cur_module, "EnableSplitLTOUnit", if flag_bool("thinlto-split-lto-unit", false) { 1 } else { 0 });
+        if flag_bool("unified-lto", false) { opt_add_module_flag(cur_module, "UnifiedLTO", 1); }
+    }
     set_function_attributes(cur_module);
     var tli_err: u8[>..] = [];
     tli_check_cl_builtins(tli_err);
@@ -143,9 +150,35 @@ fn main() {
     if errbuf.len > 0 { write_stderr(errbuf); }
     if layout_stats { layout_stats_print(); }
     if disable_output { return; }
-    print_module(cur_module);
+    if flag_bool("module-summary", false) {
+        // NewPMDriver: AssignGUIDPass, then PrintModulePass(EmitSummaryIndex = true)
+        assign_guid_run(cur_module);
+        print_module(cur_module);
+        module_summary_print(cur_module, out);
+    } else {
+        print_module(cur_module);
+    }
     if output.len == 0 || output == "-" { write_stdout(out); }
     else if !write_file(output, out) { write_stderr("opt: cannot write output\n"); exit(1); }
+}
+
+// Module::addModuleFlag(Module::Error, Key, uint32 Val): appended to !llvm.module.flags (created if missing)
+fn opt_add_module_flag(m: i32, key: const u8[:], v: i64) {
+    let flag = md_get(MK_TUPLE, -1, [md_value(c_int(T_I32, 1)), md_string(key), md_value(c_int(T_I32, v))], false);
+    var nm: i64 = -1;
+    for x, k in named_mds { if x.module == m && sbytes(x.name) == "llvm.module.flags" { nm = k; } }
+    if nm < 0 {
+        named_mds.push(NamedMd { name: intern("llvm.module.flags"), ops: md_ops.len as i32, nops: 0, module: m });
+        nm = named_mds.len - 1;
+    }
+    let x = named_mds[nm];
+    if (x.ops + x.nops) as i64 != md_ops.len {
+        let at = md_ops.len as i32;
+        for k in x.nops { md_ops.push(md_ops[x.ops + k]); }
+        named_mds[nm].ops = at;
+    }
+    md_ops.push(flag);
+    named_mds[nm].nops = x.nops + 1;
 }
 
 // codegen::setFunctionAttributes(M, CPU, Features, TuneCPU) as opt does it after parsing: only when the module

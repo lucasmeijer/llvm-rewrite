@@ -307,8 +307,10 @@ fn pb_inliner_pipeline(mpm: i32, level: i64) {
     pb_function_simplification(fa, level);
     pb_add(cg, "function-attrs");
     pb_add(cg, "function(require<should-not-run-function-passes>)");
-    pb_add(cg, "coro-split");
-    pb_add(cg, "coro-annotation-elide");
+    if pb_phase != PH_THIN_PRE {
+        pb_add(cg, "coro-split");
+        pb_add(cg, "coro-annotation-elide");
+    }
     // MIWP.addLateModulePass
     pb_add(w, "function(invalidate<should-not-run-function-passes>)");
 }
@@ -342,7 +344,7 @@ fn pb_module_simplification(mpm: i32, level: i64) {
     pb_add(mpm, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = true)
     pb_inliner_pipeline(mpm, level);
     pb_add(mpm, "deadargelim");
-    pb_add(mpm, "coro-cleanup");
+    if pb_phase != PH_THIN_PRE { pb_add(mpm, "coro-cleanup"); }
     pb_add(mpm, "globalopt");
     pb_add(mpm, "globaldce");
 }
@@ -467,6 +469,22 @@ fn pb_default_pipeline(name: const u8[:]) -> i32 {
         pb_lto_pipeline(lm, level);
         pb_phase = PH_NONE;
         return lm;
+    }
+    if alias == "thinlto-pre-link" {
+        // buildThinLTOPreLinkDefaultPipeline
+        pb_phase = PH_THIN_PRE;
+        let tm = new_pnode(PK_MODULE, 0, 0, true, intern("module"));
+        if level == 0 { pb_o0_pipeline(tm); pb_phase = PH_NONE; return tm; }
+        pb_add(tm, "annotation2metadata");
+        pb_add(tm, "forceattrs");
+        pb_module_simplification(tm, level);
+        pb_add(tm, "function(annotation-remarks)");   // addAnnotationRemarksPass
+        pb_add(tm, "lower-comment-string");
+        pb_add(tm, "canonicalize-aliases");          // addRequiredLTOPreLinkPasses
+        pb_add(tm, "name-anon-globals");
+        pb_add(tm, "assign-guid");
+        pb_phase = PH_NONE;
+        return tm;
     }
     if alias == "lto-pre-link" {
         if flag_bool("unified-lto", false) { pb_unsupported("lto-pre-link with -unified-lto (the ThinLTO pre-link pipeline)"); }

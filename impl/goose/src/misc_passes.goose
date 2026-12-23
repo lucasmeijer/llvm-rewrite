@@ -86,6 +86,7 @@ let MP_DROP_TYPE_TESTS = 1518;          // lto_passes.goose; arg: 1 = all
 let MP_EXPAND_VARIADICS = 1519;         // lto_passes.goose
 let MP_PGO_ICALL_PROM = 1520;           // lto_passes.goose
 let MP_MERGEFUNC = 1521;                // mergefunc.goose
+let MP_FUNCTION_IMPORT = 1522;          // lto_passes.goose
 // CGSCC passes
 let MP_CORO_SPLIT = 1550;
 let MP_CORO_ANNOTATION_ELIDE = 1551;
@@ -212,6 +213,7 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "expand-variadics" { return MP_EXPAND_VARIADICS as i32, 0, false; }
     if name == "pgo-icall-prom" { return MP_PGO_ICALL_PROM as i32, 0, false; }
     if name == "mergefunc" { return MP_MERGEFUNC as i32, 0, false; }
+    if name == "function-import" { return MP_FUNCTION_IMPORT as i32, 0, false; }
     if mp_param_name_is(name, "drop-type-tests") {
         // parseDropTypeTestsPassOptions: default Assume
         var all: i32 = 0;
@@ -293,6 +295,7 @@ fn mp_class_name(p: i64) -> const u8[:] {
         MP_EXPAND_VARIADICS => "ExpandVariadicsPass",
         MP_PGO_ICALL_PROM => "PGOIndirectCallPromotion",
         MP_MERGEFUNC => "MergeFunctionsPass",
+        MP_FUNCTION_IMPORT => "FunctionImportPass",
         MP_FORCEATTRS => "ForceFunctionAttrsPass",
         MP_MEMPROF_REMOVE_ATTRIBUTES => "MemProfRemoveInfo",
         MP_RECOMPUTE_GLOBALSAA => "RecomputeGlobalsAAPass",
@@ -370,6 +373,7 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_EXPAND_VARIADICS => { return if expand_variadics_run(m) { PA_NONE } else { PA_ALL }; },
         MP_PGO_ICALL_PROM => { return if pgo_icall_prom_run(m) { PA_NONE } else { PA_ALL }; },
         MP_MERGEFUNC => { return if mergefunc_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_FUNCTION_IMPORT => { function_import_run(m); return PA_ALL; },
         _ => { fatal("internal: unknown misc module pass id"); return PA_ALL; },
     }
 }

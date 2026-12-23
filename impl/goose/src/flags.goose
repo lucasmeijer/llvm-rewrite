@@ -177,6 +177,10 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "loop-predication-insert-assumes-of-predicated-guards-conditions",
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path",        // forceattrs (lto_passes.goose)
     "disable-upgrade-debug-info",                                              // opt: parse with an index
+    "module-summary", "module-hash", "force-summary-edges-cold", "module-summary-dot-file",  // summary.goose
+    "thinlto-bc", "thinlto-split-lto-unit",                                    // opt: -thinlto-bc module flags
+    "summary-file",                                                            // function-import
+    "scale-partial-sample-profile-working-set-size", "supports-hot-cold-new", "stack-safety-run",
     "mergefunc-use-aliases", "mergefunc-preserve-debug-info", "mergefunc-verify",  // mergefunc
     "likely-branch-weight", "unlikely-branch-weight",                      // lower-expect
     "spec-exec-max-speculation-cost", "spec-exec-max-not-hoisted", "spec-exec-only-if-divergent-target",
@@ -215,6 +219,7 @@ fn flags_check_unsupported() {
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path", "mergefunc-verify",
+    "force-summary-edges-cold", "module-summary-dot-file", "summary-file",
     "spec-exec-max-speculation-cost", "spec-exec-max-not-hoisted", "float2int-max-integer-bw",
     "callsite-splitting-duplication-threshold", "likely-branch-weight", "unlikely-branch-weight",
     "move-auto-init-threshold", "cvp-max-functions-per-value",

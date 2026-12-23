@@ -9,6 +9,7 @@ import ir;
 import parser;
 import printer;
 import linker;
+import lexer;
 
 fn llvm_link_main() {
     let av = args();
@@ -40,6 +41,7 @@ fn llvm_link_main() {
     if !emit_text { write_stderr("llvm-link: only textual output (-S) is supported\n"); exit(1); }
     if files.len == 0 { write_stderr("llvm-link: Not enough positional command line arguments specified!\n"); exit(1); }
     init_ir();
+    perr_prog.append("llvm-link");
     parse_infer_datalayout = false;
     // the composite: Module("llvm-link", Context)
     let composite = new_module();
