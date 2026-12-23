@@ -393,6 +393,22 @@ sd_known_bits_impl :: (dag: *Sel_Dag, v: SDValue, bits: u32, depth: s64) -> Sd_K
         k1 := kb(1);
         if kb_is_unknown(k1) return known;
         return kb_intersect(k1, kb(0));
+      case X86ISD.BSF; #through; case X86ISD.BSR;
+        // (jai_codegen) the result value; operand 0 is the pass-through for a zero input
+        if v.res != 0 return known;
+        lg: u32 = 0; while ((cast(u32) 1) << (lg + 1)) <= bits lg += 1;   // Log2_32(BitWidth)
+        known.zero = m & ~kb_mask(lg);
+        k_in := kb(1);
+        never_zero := k_in.bits != 0 && k_in.one != 0;   // (isKnownNeverZero: the known-bits form only)
+        if opc == X86ISD.BSF && never_zero {
+            // If we have a known 1, its position is our upper bound.
+            possible_tz := kb_count_max_trailing_zeros(k_in);
+            low_bits: u32 = 0; while (cast(u64) possible_tz >> low_bits) != 0 low_bits += 1;   // bit_width
+            known.zero |= m & ~kb_mask(low_bits);
+        } else if !never_zero && !sd_is_undef(dag, sd_op(dag, n, 0)) {
+            known = kb_intersect(known, kb(0));
+        }
+        return known;
     }
     return known;
 }

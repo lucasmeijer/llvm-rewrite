@@ -19,6 +19,7 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case X86ISD.CMOV; return xl_x86_combine_cmov(c, n);
         case ISD.AND; return xl_x86_combine_and(c, n);
         case ISD.SUB; return xl_x86_combine_sub(c, n);
+        case ISD.EXTRACT_VECTOR_ELT; return xl_x86_combine_extract_vector_elt(c, n);   // (xl_demanded_elts.jai)
         case;
             // combineShuffle for the target shuffle nodes (xl_shuffle_combine.jai)
             if xl_is_target_shuffle(opc) return xl_x86_combine_target_shuffle_node(c, n);
@@ -607,10 +608,30 @@ xl_x86_combine_sub :: (c: *Xl_Combiner, n: u32) -> SDValue {
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) return SD_NULL;
     op0 := sd_op(dag, n, 0); op1 := sd_op(dag, n, 1);
-    // (sub(C1, xor(X, C2)), combineSubABS, SUB(X,SBB(..)), combineXorSubCTLZ, combineSubSetcc: not ported)
+    // X86 can't encode an immediate LHS of a sub: sub(C1, xor(X, C2)) -> add(xor(X, ~C2), C1+1)
+    non_opaque :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_vopc(dag, v) == ISD.Constant && !sd_is_opaque(dag, v.node); }
+    if sd_vopc(dag, op1) == ISD.XOR && non_opaque(dag, op0) && !xl_is_null_constant(dag, op0) && non_opaque(dag, sd_op(dag, op1.node, 1)) && sd_has_one_use(dag, op1.node) {
+        saved := dag.cur_order; dag.cur_order = dag.n_order[op1.node];
+        new_xor := sd_get_node(dag, ISD.XOR, vt, sd_op(dag, op1.node, 0), sd_get_not(dag, sd_op(dag, op1.node, 1), vt));
+        dag.cur_order = saved;
+        new_add := sd_get_node(dag, ISD.ADD, vt, op0, sd_get_constant(dag, 1, vt));
+        return sd_get_node(dag, ISD.ADD, vt, new_xor, new_add);
+    }
+    // (combineSubABS, combineToHorizontalAddSub: not ported)
+    // Fold SUB(X,ADC(Y,0,W)) -> SBB(X,Y,W)
     if sd_vopc(dag, op1) == X86ISD.ADC && sd_has_one_use(dag, op1.node) && xl_is_null_constant(dag, sd_op(dag, op1.node, 1)) {
         return .{sd_get_node_vts(dag, X86ISD.SBB, dag.n_vts[op1.node], .[op0, sd_op(dag, op1.node, 0), sd_op(dag, op1.node, 2)]).node, 0};
     }
+    // Fold SUB(X,SBB(Y,Z,W)) -> SUB(ADC(X,Z,W),Y)
+    if sd_vopc(dag, op1) == X86ISD.SBB && sd_has_one_use(dag, op1.node) && !(xl_is_zero_node(dag, op0) && xl_is_zero_node(dag, sd_op(dag, op1.node, 1))) {
+        saved := dag.cur_order; dag.cur_order = dag.n_order[op1.node];
+        adc := sd_get_node_vts(dag, X86ISD.ADC, dag.n_vts[op1.node], .[op0, sd_op(dag, op1.node, 1), sd_op(dag, op1.node, 2)]);
+        dag.cur_order = saved;
+        return sd_get_node(dag, ISD.SUB, vt, .{adc.node, 0}, sd_op(dag, op1.node, 0));
+    }
+    r := xl_x86_combine_xor_sub_ctlz(c, n);
+    if !sd_is_null(r) return r;
+    // (combineSubSetcc after the ADC/SBB formation: not ported)
     return xl_x86_add_sub_to_adc_sbb(c, n);
 }
 
@@ -886,6 +907,31 @@ xl_cheaper_negated :: (c: *Xl_Combiner, op: SDValue) -> SDValue {
 }
 
 xl_is_fp_const :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_vopc(dag, v) == ISD.ConstantFP; }
+// isConstantFPBuildVectorOrConstantFP: a ConstantFP or a BUILD_VECTOR of ConstantFPs and undefs
+xl_is_fp_const_or_bv :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    if sd_vopc(dag, v) == ISD.ConstantFP return true;
+    if sd_vopc(dag, v) != ISD.BUILD_VECTOR return false;
+    for i: 0..cast(s64) sd_nops(dag, v.node) - 1 {
+        e := sd_op(dag, v.node, cast(u32) i);
+        if !sd_is_undef(dag, e) && sd_vopc(dag, e) != ISD.ConstantFP return false;
+    }
+    return true;
+}
+// isConstOrConstSplatFP(V, AllowUndefs = true): the bits of a scalar f32/f64 constant or of a splat BUILD_VECTOR of one
+xl_fp_splat_constant_bits :: (dag: *Sel_Dag, v: SDValue) -> (bool, u64) {
+    if sd_vopc(dag, v) == ISD.ConstantFP { ok, b := xl_fp_constant_bits(dag, v); return ok, b; }
+    if sd_vopc(dag, v) != ISD.BUILD_VECTOR return false, 0;
+    found := false; bits: u64 = 0;
+    for i: 0..cast(s64) sd_nops(dag, v.node) - 1 {
+        e := sd_op(dag, v.node, cast(u32) i);
+        if sd_is_undef(dag, e) continue;
+        ok, b := xl_fp_constant_bits(dag, e);
+        if !ok return false, 0;
+        if found && b != bits return false, 0;
+        found = true; bits = b;
+    }
+    return found, bits;
+}
 
 // DAGCombiner::visitFADD (scalars; the subset: constant to the RHS, N0 + -0.0, the fneg folds, fmul by -2.0)
 xl_visit_fadd :: (c: *Xl_Combiner, n: u32) -> SDValue {
@@ -950,12 +996,18 @@ xl_visit_fmul :: (c: *Xl_Combiner, n: u32) -> SDValue {
     vt := sd_node_vt(dag, n, 0);
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     flags := dag.n_flags[n];
-    if xl_is_fp_const(dag, n0) && !xl_is_fp_const(dag, n1) return sd_get_node_flags(dag, ISD.FMUL, vt, .[n1, n0], flags);
-    ok, b := xl_fp_constant_bits(dag, n1);
-    if ok && xl_fp_bits_is(b, vt, 2.0) return sd_get_node_flags(dag, ISD.FADD, vt, .[n0, n0], flags);
-    if ok && xl_fp_bits_is(b, vt, -1.0) {
+    // canonicalize constant to RHS (isConstantFPBuildVectorOrConstantFP)
+    if xl_is_fp_const_or_bv(dag, n0) && !xl_is_fp_const_or_bv(dag, n1) return sd_get_node_flags(dag, ISD.FMUL, vt, .[n1, n0], flags);
+    // (SimplifyVBinOp, foldBinOpIntoSelect and the reassoc folds: not ported)
+    ok, b := xl_fp_splat_constant_bits(dag, n1);   // isConstOrConstSplatFP(N1, AllowUndefs)
+    evt := mvt_scalar_type(vt);
+    // fold (fmul X, 2.0) -> (fadd X, X)
+    if ok && xl_fp_bits_is(b, evt, 2.0) return sd_get_node_flags(dag, ISD.FADD, vt, .[n0, n0], flags);
+    // fold (fmul X, -1.0) -> (fsub -0.0, X)
+    if ok && xl_fp_bits_is(b, evt, -1.0) {
         if !c.legal_operations || xl_is_operation_legal(c.st, ISD.FSUB, vt) {
-            mz := sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(vt), .[ifx vt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000]), vt);
+            mz := sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(evt), .[ifx evt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000]), evt);
+            if mvt_is_vector(vt) mz = sd_get_splat_build_vector(dag, vt, mz);
             return sd_get_node_flags(dag, ISD.FSUB, vt, .[mz, n0], flags);
         }
     }
@@ -1120,9 +1172,44 @@ xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
     return SD_NULL;
 }
 
-// combineXor (the ported part: foldXor1SetCC, (xor (X86setcc cc, flags), 1) --> X86setcc !cc)
+// combineXorSubCTLZ: xor(ctlz_zero_poison(x), size-1) / sub(size-1, ctlz_zero_poison(x)) -> bsr(x)
+xl_x86_combine_xor_sub_ctlz :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    if xs_has(st, X86FLD_HasFastLZCNT) return SD_NULL;
+    vt := sd_node_vt(dag, n, 0);
+    if vt != .i8 && vt != .i16 && vt != .i32 && vt != .i64 return SD_NULL;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    if sd_vopc(dag, n0) != ISD.CTLZ_ZERO_POISON && sd_vopc(dag, n1) != ISD.CTLZ_ZERO_POISON return SD_NULL;
+    op_ctlz: SDValue; op_size_tm1: SDValue;
+    if sd_vopc(dag, n1) == ISD.CTLZ_ZERO_POISON { op_ctlz = n1; op_size_tm1 = n0; }
+    else if sd_opc(dag, n) == ISD.SUB return SD_NULL;
+    else { op_ctlz = n0; op_size_tm1 = n1; }
+    if !sd_value_has_one_use(dag, op_ctlz) return SD_NULL;
+    if sd_vopc(dag, op_size_tm1) != ISD.Constant return SD_NULL;
+    if dag.n_aux[op_size_tm1.node] != cast(u64) (mvt_size_in_bits(sd_vt(dag, op_ctlz)) - 1) return SD_NULL;
+    saved := dag.cur_order; dag.cur_order = dag.n_order[n]; defer dag.cur_order = saved;
+    op_vt := vt;
+    op := sd_op(dag, op_ctlz.node, 0);
+    if vt == .i8 {
+        // Zero extend to i32 since there is not an i8 bsr.
+        op_vt = .i32;
+        op = sd_get_node(dag, ISD.ZERO_EXTEND, op_vt, op);
+    }
+    bsr := sd_get_node_vts(dag, X86ISD.BSR, sd_get_vt_list(dag, op_vt, .i32), .[sd_get_undef(dag, op_vt), op]);
+    r := SDValue.{bsr.node, 0};
+    if vt == .i8 r = sd_get_node(dag, ISD.TRUNCATE, .i8, r);
+    return r;
+}
+
+// combineXor (the ported part: combineXorSubCTLZ, foldXor1SetCC (xor (X86setcc cc, flags), 1) --> X86setcc !cc;
+// foldVectorXorShiftIntoCmp, combineMaskBitOp, combineBitOpWith*, convertIntLogicToFPLogic before it and the rest
+// after it are not ported)
 xl_x86_combine_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
+    r := xl_x86_combine_xor_sub_ctlz(c, n);
+    if !sd_is_null(r) return r;
+    // (DCI.isBeforeLegalizeOps() returns here in LLVM)
+    if !c.legal_operations return SD_NULL;
     lhs := sd_op(dag, n, 0);
     if !xl_is_one_constant(dag, sd_op(dag, n, 1)) || sd_vopc(dag, lhs) != X86ISD.SETCC return SD_NULL;
     ncc := xl_opposite_cc(cast(s64) dag.n_aux[sd_op(dag, lhs.node, 0).node]);

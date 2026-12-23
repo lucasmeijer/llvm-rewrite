@@ -2242,6 +2242,8 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
     if call_iid(i) != NOT_INTRINSIC && is_declaration(f) { sdb_visit_intrinsic_call(b, i, call_iid(i)); return; }   // sd_intrinsics.jai
     callee_v := callee_operand(i);
     if vkind(callee_v) == .INLINE_ASM { sdb_visit_inline_asm(b, i); return; }   // sd_inline_asm.jai
+    // Check for well-known libc/libm calls (sd_libcalls.jai).
+    if sdb_lower_lib_call(b, i) return;
     if inst(i).nidx != 0 fatal("unsupported: operand bundles on calls in the SelectionDAG builder");
     callee := sdb_get_value(b, callee_v);
     sdb_cur_loc(b);

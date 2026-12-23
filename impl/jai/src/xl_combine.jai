@@ -479,7 +479,56 @@ xl_visit_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
         // If we have setugt X, Max-1, turn it into seteq X, Max
         if c1 == sd_trunc_to_bits(max_val - 1, cast(u32) bits) return sd_get_setcc(dag, vt, n0, k(dag, max_val, op_vt), ISD.SETEQ);
     }
+    if cond == ISD.SETEQ || cond == ISD.SETNE {
+        // (X & (C l>>/<< Y)) ==/!= 0  -->  ((X <</l>> Y) & C) ==/!= 0
+        if c1 == 0 {
+            r := xl_optimize_setcc_by_hoisting_and_by_const_from_logical_shift(c, vt, n0, n1, cond);
+            if !sd_is_null(r) return r;
+        }
+        // (the or(x, shl(y, bw/2)) all/any folds and the rest of SimplifySetCC: not ported)
+    }
     return SD_NULL;
+}
+
+// TargetLowering::optimizeSetCCByHoistingAndByConstFromLogicalShift with X86's
+// shouldProduceAndByConstByHoistingConstFromShiftsLHSOfAnd (scalars: hasBitTest, then always beneficial)
+xl_optimize_setcc_by_hoisting_and_by_const_from_logical_shift :: (c: *Xl_Combiner, scc_vt: MVT, n0: SDValue, n1c: SDValue, cond: u32) -> SDValue {
+    dag := c.dag;
+    // LHS of comparison should be an one-use 'and'.
+    if sd_vopc(dag, n0) != ISD.AND || !sd_has_one_use(dag, n0.node) return SD_NULL;
+    x := sd_op(dag, n0.node, 0);
+    mask := sd_op(dag, n0.node, 1);
+    match :: (dag: *Sel_Dag, v: SDValue, x: SDValue) -> (ok: bool, new_opc: u32, cv: SDValue, y: SDValue) {
+        if !sd_value_has_one_use(dag, v) return false, 0, SD_NULL, SD_NULL;
+        old := sd_vopc(dag, v);
+        new_opc: u32;
+        if old == ISD.SHL new_opc = ISD.SRL;
+        else if old == ISD.SRL new_opc = ISD.SHL;
+        else return false, 0, SD_NULL, SD_NULL;
+        cv := sd_op(dag, v.node, 0);
+        if sd_vopc(dag, cv) != ISD.Constant return false, 0, SD_NULL, SD_NULL;
+        y := sd_op(dag, v.node, 1);
+        xc := sd_vopc(dag, x) == ISD.Constant;
+        if mvt_is_scalar_integer(sd_vt(dag, x)) {
+            // hasBitTest: keep / form the 'bit test' pattern ((1 << Y) & C)
+            if old == ISD.SHL && xl_is_one_constant(dag, cv) return false, 0, SD_NULL, SD_NULL;
+            if xc && new_opc == ISD.SHL && xl_is_one_constant(dag, x) return true, new_opc, cv, y;
+        }
+        if xc return false, 0, SD_NULL, SD_NULL;
+        // (X86: always beneficial for scalars; the vector forms are not reached: scalars only here)
+        return true, new_opc, cv, y;
+    }
+    ok, nopc, cv, y := match(dag, mask, x);
+    if !ok {
+        t := x; x = mask; mask = t;
+        ok, nopc, cv, y = match(dag, mask, x);
+        if !ok return SD_NULL;
+    }
+    vt := sd_vt(dag, x);
+    // ((X 'OppositeShiftOpcode' Y) & C) Cond 0
+    t0 := sd_get_node(dag, nopc, vt, x, y);
+    t1 := sd_get_node(dag, ISD.AND, vt, t0, cv);
+    return sd_get_setcc(dag, scc_vt, t1, n1c, cond);
 }
 
 // The legalization part of SelectionDAGISel::CodeGenAndEmitDAG (no LegalizeVectorOps yet: vectors fail loudly in

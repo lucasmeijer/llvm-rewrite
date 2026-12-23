@@ -765,3 +765,87 @@ xl_visit_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // (refineExtractVectorEltIntoMultipleNarrowExtractVectorElts and the extract-of-load folds: not ported)
     return SD_NULL;
 }
+
+// ---------------------------------------------------------------- X86 combineExtractVectorElt
+
+// combineExtractVectorElt (X86ISelLowering.cpp) for EXTRACT_VECTOR_ELT: the out-of-range and integer constant
+// folds, the multi-use logic-op simplification and scalarizeExtEltFP. Not ported: combineExtractWithShuffle (it
+// runs first in LLVM), the i1-mask bitcast, MMX, SAD/VPDPBUSD, combinePredicateReduction, combineArithReduction,
+// combineExtractFromVectorLoad, the funnel-shift scalarization and the MOVMSK i1 extraction.
+xl_x86_combine_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vec := sd_op(dag, n, 0); idx := sd_op(dag, n, 1);
+    src_vt := sd_vt(dag, vec);
+    vt := sd_node_vt(dag, n, 0);
+    if !mvt_is_vector(src_vt) return SD_NULL;
+    ne := cast(s64) mvt_vector_num_elements(src_vt);
+    cidx := sd_vopc(dag, idx) == ISD.Constant;
+    saved := dag.cur_order; dag.cur_order = dag.n_order[vec.node]; defer dag.cur_order = saved;   // SDLoc(InputVector)
+    if cidx && (dag.n_aux[idx.node] >= cast(u64) ne || dag.n_aux2[idx.node] != 0) return sd_get_undef(dag, vt);
+    // Integer Constant Folding.
+    if cidx && mvt_is_integer(vt) {
+        ebits := xl_scalar_value_bits(dag, vec);
+        if ebits <= 64 && mvt_size_in_bits(vt) <= 64 {
+            ok, undefs, elts := xl_get_target_constant_bits(dag, vec, ebits, true, false);
+            if ok {
+                i := cast(s64) dag.n_aux[idx.node];
+                if undefs & xl_bit(i) return sd_get_undef(dag, vt);
+                return sd_get_constant(dag, elts[i], vt);   // (zext of the element to the result width)
+            }
+        }
+        // (extract_element(bitcast(<X x i1>)): no vXi1 types here)
+    }
+    // Attempt to avoid multi-use src if we don't need anything from it.
+    vo := sd_vopc(dag, vec);
+    if cidx && (vo == ISD.AND || vo == ISD.OR || vo == ISD.XOR) && ne <= 64 {
+        nv := xl_smudve(c, vec, xl_bit(cast(s64) dag.n_aux[idx.node]), 0);
+        if !sd_is_null(nv) && sd_vopc(dag, nv) == ISD.BUILD_VECTOR return sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, nv, idx);
+    }
+    return xl_scalarize_ext_elt_fp(c, n);
+}
+
+// scalarizeExtEltFP
+xl_scalarize_ext_elt_fp :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    vec := sd_op(dag, n, 0); index := sd_op(dag, n, 1);
+    vt := sd_node_vt(dag, n, 0);
+    vec_vt := sd_vt(dag, vec);
+    if !sd_value_has_one_use(dag, vec) || !xl_is_null_constant(dag, index) || mvt_scalar_type(vec_vt) != vt return SD_NULL;
+    saved := dag.cur_order; dag.cur_order = dag.n_order[n]; defer dag.cur_order = saved;   // SDLoc(ExtElt)
+    vo := sd_vopc(dag, vec);
+    // extract (setcc X, Y, CC), 0 --> setcc (extract X, 0), (extract Y, 0), CC
+    if vo == ISD.SETCC && vt == .i1 {
+        op_vt := mvt_scalar_type(sd_vt(dag, sd_op(dag, vec.node, 0)));
+        if op_vt != .f32 && op_vt != .f64 return SD_NULL;
+        e0 := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, op_vt, sd_op(dag, vec.node, 0), index);
+        e1 := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, op_vt, sd_op(dag, vec.node, 1), index);
+        return sd_get_node(dag, ISD.SETCC, vt, e0, e1, sd_op(dag, vec.node, 2));
+    }
+    if vt != .f32 && vt != .f64 return SD_NULL;
+    // ext (sel Cond, X, Y), 0 --> sel (ext Cond, 0), (ext X, 0), (ext Y, 0) (before type legalization)
+    if xl_cmb_is_before_legalize(c) && vo == ISD.VSELECT && sd_vopc(dag, sd_op(dag, vec.node, 0)) == ISD.SETCC {
+        cond := sd_op(dag, vec.node, 0);
+        if sd_vt(dag, sd_op(dag, cond.node, 0)) == vec_vt && mvt_scalar_type(sd_vt(dag, cond)) == .i1 {
+            e0 := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, mvt_scalar_type(sd_vt(dag, cond)), cond, index);
+            e1 := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, sd_op(dag, vec.node, 1), index);
+            e2 := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, sd_op(dag, vec.node, 2), index);
+            return sd_get_node(dag, ISD.SELECT, vt, e0, e1, e2);
+        }
+    }
+    if vo == {
+      case ISD.FMA; #through; case ISD.FMAD; #through; case ISD.FADD; #through; case ISD.FSUB; #through;
+      case ISD.FMUL; #through; case ISD.FDIV; #through; case ISD.FREM; #through; case ISD.FCOPYSIGN; #through;
+      case ISD.FMINNUM; #through; case ISD.FMAXNUM; #through; case ISD.FMINNUM_IEEE; #through; case ISD.FMAXNUM_IEEE; #through;
+      case ISD.FMAXIMUM; #through; case ISD.FMINIMUM; #through; case ISD.FMAXIMUMNUM; #through; case ISD.FMINIMUMNUM; #through;
+      case ISD.PSEUDO_FMAX; #through; case ISD.PSEUDO_FMIN; #through;
+      case ISD.FABS; #through; case ISD.FSQRT; #through; case ISD.FRINT; #through; case ISD.FCEIL; #through;
+      case ISD.FTRUNC; #through; case ISD.FNEARBYINT; #through; case ISD.FROUNDEVEN; #through; case ISD.FROUND; #through;
+      case ISD.FFLOOR; #through; case X86ISD.FRCP; #through; case X86ISD.FRSQRT;
+        // extract (fp X, Y, ...), 0 --> fp (extract X, 0), (extract Y, 0), ...
+        nops := cast(s64) sd_nops(dag, vec.node);
+        ops := NewArray(nops, SDValue,, allocator = temp);
+        for i: 0..nops - 1 ops[i] = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, sd_op(dag, vec.node, cast(u32) i), index);
+        return sd_get_node_flags(dag, vo, vt, ops, 0);
+    }
+    return SD_NULL;
+}

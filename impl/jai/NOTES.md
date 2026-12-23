@@ -127,8 +127,21 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   folds, abs, rotl) and **visitSELECT** (xl_visit_select.jai: simplifySelect, foldBoolSelectToLogic with getFreeze
   and a scalar isGuaranteedNotToBeUndefOrPoison, extractBooleanFlip, foldSelectOfConstants, the i1 sequence folds,
   UADDO). jai_isel measured foldBoolSelectToLogic as the biggest -O0 DAG-fallback difference (lua).
-- **Not yet** (uint64_to_float's remaining gap): SimplifySetCC's shift hoisting (`(and (srl C, x), y) != 0`),
-  visitShiftByConstant, SimplifySelectCC, vector SimplifyDemandedBits.
+- **Later the same day**: SimplifySetCC's optimizeSetCCByHoistingAndByConstFromLogicalShift (X86 hasBitTest for
+  scalars); X86 combineExtractVectorElt's constant fold, multi-use step and scalarizeExtEltFP (lane-0 FP math on
+  scalars: `addsd` instead of `addpd`); visitFMUL's splat constants (`x * 2.0` -> `x + x` for vectors);
+  X86ISD::BSR/BSF known bits (sd_known_bits.jai, with jai_isel's OK); X86 combineSub's `sub(C1, xor(X, C2))` and
+  SBB folds and combineXorSubCTLZ (combineXor now stops before foldXor1SetCC until LegalizeOps, like LLVM).
+  **visitCall's LibFunc lowering** (sd_libcalls.jai, hooked at the top of sdb_visit_call with jai_isel's OK):
+  sqrt/sin/cos/.../ldexp/copysign calls whose call site doesn't write memory become DAG nodes (FSQRT -> sqrtsd);
+  PartiallyInlineLibCalls leaves such a call in its fast path, so partialsums went from 2.5M sqrt calls to
+  none: 982.97M -> 955.47M instructions (LLVM 955.47M).
+- **Remaining gaps in the measured programs are mostly outside the DAG combiner**: n-body (a `xorps` dependency
+  break because sqrtsd's destination register differs from its source), flops-2 (a loop-carried `movapd` the
+  coalescer leaves), matmul_f64_4x4 (spills: same instruction count otherwise), lpbench/heapsort (identical counts:
+  schedule/layout). Reported to jai_machine / jai_isel.
+- **Not yet**: visitShiftByConstant, SimplifySelectCC, vector SimplifyDemandedBits, combineTargetShuffle's
+  per-opcode peepholes, combineExtractWithShuffle.
 - **Pre-existing crash** (reported to jai_isel): x86_select_addr reads a garbage node index on some vector inputs
   (fuzz_llc_vectors seeds 9/44, gen_c --kernels 24/48, gen_vec 12), on origin/main too.
 
