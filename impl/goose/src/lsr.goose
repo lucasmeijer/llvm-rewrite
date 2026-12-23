@@ -210,6 +210,8 @@ fn lf_initial_match(f: LF&, s: i32, l: i32) {
 // SCEV helpers
 
 fn lsr_int_ty(bits: i64) -> i32 { ty_int(bits) }
+// ScalarEvolution::getConstant(Ty, uint64_t V, isSigned)
+fn lsr_cst(t: i32, v: i64, signed: bool) -> i32 { sc_get_constant_ty(t, v as! u64, signed) }
 fn lsr_is_addrec_sextable(ar: i32) -> bool {
     let w = lsr_int_ty(sc_type_bits(sc_ty(ar)) + 1);
     return sc_is_addrec(sc_get_sign_extend(ar, w, 0));
