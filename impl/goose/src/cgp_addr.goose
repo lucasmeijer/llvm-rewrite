@@ -36,6 +36,7 @@ import constfold;
 import gen_iids;
 import gen_attrs;
 import instsimplify;
+import autoupgrade;
 import cgp;
 import cgp_tl;
 import cgp_inst;
@@ -650,8 +651,11 @@ recursive fn cgp_match_operation_addr(f: i64, ai: i32, o: i64, depth: i64) -> bo
         return true, true;
     }
     if o == OP_CALL {
+        // X86TargetLowering::addressingModeSupportsTLS: on x86-64 ELF the local-exec and initial-exec models (the only
+        // ones a non-PIC TargetMachine picks: getTLSModel) can use %fs in an address
         if is_inst(ai) && inst_iid(ai) == IID_threadlocal_address {
-            cgp_np("address mode matching through llvm.threadlocal.address");
+            if x86_pic { cgp_np("addressingModeSupportsTLS with a position-independent TargetMachine"); }
+            return cgp_match_addr(f, op(ai, 0), depth), false;
         }
     }
     return false, false;
@@ -1162,6 +1166,26 @@ fn cgp_irb_ptr_add(p: i32, off: i32, name: const u8[:], inbounds: bool) -> i32 {
     return irb_gep(T_I8, p, [off], fl, name, true);
 }
 
+// IRBuilder::CreateThreadLocalAddress(GV): the call gets align attributes from the global's alignment
+fn cgp_irb_threadlocal_address(gv: i32) -> i32 {
+    let c = irb_intrinsic_call(IID_threadlocal_address as i64, [vals[gv].ty as i32], [gv], []);
+    let al = globs[glob_of(gv)].align as i64;
+    if al > 0 {
+        let a = attr_int(AK_Alignment, ((1 as i64) << (al - 1)) as u64);
+        let l = insts[inst_of(c)].attrs;
+        var sets: i32[>..<] = [];
+        let n = if l == 0 { 0 } else { alists[l].n as i64 };
+        for j in 0..max(n, 3) {
+            var s: i32 = 0;
+            if j < n { s = alist_runs[alists[l].at + j]; }
+            if j == 1 || j == 2 { s = aset_with(s, a); }
+            sets.push(s);
+        }
+        insts[inst_of(c)].attrs = alist_get(sets);
+    }
+    return c;
+}
+
 // optimizeMemoryInst(MemoryInst, Addr, AccessTy, AddrSpace)
 fn cgp_optimize_memory_inst(mem: i32, addr: i32, access_ty: i32, as_: i64) -> bool {
     let repl = addr;
@@ -1248,8 +1272,7 @@ fn cgp_optimize_memory_inst(mem: i32, addr: i32, access_ty: i32, as_: i64) -> bo
         }
         if am.gv >= 0 {
             if rptr >= 0 { cgp_amc_end(); return modified; }
-            if globs[glob_of(am.gv)].tls != 0 { cgp_np("CreateThreadLocalAddress in address sinking"); }
-            rptr = am.gv;
+            if globs[glob_of(am.gv)].tls != 0 { rptr = cgp_irb_threadlocal_address(am.gv); } else { rptr = am.gv; }
         }
         if !dl_is_nonintegral_as(ptr_as(vals[addr].ty)) {
             if rptr < 0 && am.base >= 0 {

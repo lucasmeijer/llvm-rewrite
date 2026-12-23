@@ -469,16 +469,29 @@ fn cgp_swap_icmp_operands(cmp: i32) -> bool {
 // foldFCmpToFPClassTest
 fn cgp_fold_fcmp_to_fp_class_test(cmp: i32) -> bool {
     if iop(cmp) != OP_FCMP { return false; }
-    // isFAbsFree is false on X86, so the predicate's legality doesn't matter
-    let cv, test = fcmp_to_class_test(cgp_icmp_pred(cmp), inst_func(cmp), op(cmp, 0), op(cmp, 1));
+    // isFAbsFree is false on X86, so the predicate's legality doesn't matter.
+    // fcmpToClassTest(Pred, F, LHS, RHS): RHS must match m_APFloatAllowPoison
+    var rc = op(cmp, 1);
+    if ty_is_vector(vals[rc].ty) {
+        if !is_constant(rc) { return false; }
+        rc = cgp_splat_allow_poison(rc);
+        if rc < 0 { return false; }
+    }
+    if vals[rc].kind != VK_CFP { return false; }
+    let cv, test = fcmp_to_class_test(cgp_icmp_pred(cmp), inst_func(cmp), op(cmp, 0), rc);
     if cv < 0 { return false; }
     let fc_inf: u64 = 0x204;
     let fc_nan: u64 = 0x3;
     let all: u64 = 0x3FF;
     let nt = (test ^ 0xFFFFFFFFFFFFFFFF) & all;
     if !(test == fc_inf || test == (fc_inf | fc_nan) || nt == fc_inf || nt == (fc_inf | fc_nan)) { return false; }
-    cgp_np("foldFCmpToFPClassTest (createIsFPClass)");
-    return false;
+    // IRBuilder::createIsFPClass(ClassVal, ClassTest)
+    irb_set_prefix("");
+    irb_set_before(cmp);
+    let c = irb_intrinsic_call(IID_is_fpclass as i64, [vals[cv].ty as i32], [cv, c_int(T_I32, test as i64)], []);
+    rauw(cmp, c);
+    cu_recursively_delete_dead(cmp);
+    return true;
 }
 
 // isRemOfLoopIncrementWithLoopInvariant + foldURemOfLoopIncrement

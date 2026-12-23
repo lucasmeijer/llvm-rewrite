@@ -850,9 +850,23 @@ fn cgp_try_to_sink_free_operands(i: i32) -> bool {
         for k in nops(i) {
             let x = op(i, k);
             if cgp_match_not(x) >= 0 && !(ty_is_int(t) && ty_bits(t) == 8) {
-                return cgp_sink_ops_one(i, k);
+                var us: i32[>..<] = [];
+                var ix: i32[>..<] = [];
+                us.push(i); ix.push(k as i32);
+                return cgp_sink_ops(i, us, ix);
             }
-            if is_inst(x) && iop(x) == OP_SHUFFLEVECTOR { cgp_np("isProfitableToSinkOperands (and with a splat of a not)"); }
+            // (and X, (splat (not Y))): shufflevector (insertelement _, (not Y), 0), _, zeroinitializer
+            if is_inst(x) && iop(x) == OP_SHUFFLEVECTOR && cgp_zero_mask(x) {
+                let ie = op(x, 0);
+                if is_inst(ie) && iop(ie) == OP_INSERTELEMENT && cgp_is_zero_int(op(ie, 2)) && cgp_match_not(op(ie, 1)) >= 0 {
+                    var us: i32[>..<] = [];
+                    var ix: i32[>..<] = [];
+                    us.push(ie); ix.push(1);
+                    us.push(x); ix.push(0);
+                    us.push(i); ix.push(k as i32);
+                    return cgp_sink_ops(i, us, ix);
+                }
+            }
         }
     }
     if types[t].kind != TK_FVEC { return false; }
@@ -877,18 +891,51 @@ fn cgp_try_to_sink_free_operands(i: i32) -> bool {
     return false;
 }
 
-// tryToSinkFreeOperands with OpsToSink = [&I->getOperandUse(k)]
-fn cgp_sink_ops_one(i: i32, k: i64) -> bool {
-    let ui = op(i, k);
-    let tbb = inst_parent(i);
-    if iop(ui) == OP_PHI || inst_may_have_side_effects(ui) || inst_may_read_memory(ui) { return false; }
-    if inst_parent(ui) == tbb { return false; }
-    let ni = inst_clone(ui);
-    inst_insert_before(ni, i);
-    cgp_mark_inserted(ni);
-    set_op(i, k, ni);
-    if vals[ui].first_use < 0 { inst_erase_from_parent(ui); }
+// m_ZeroMask: every mask element is 0 or undef
+fn cgp_zero_mask(sv: i32) -> bool {
+    let ii = inst_of(sv);
+    for k in insts[ii].naux { let m = ints[insts[ii].aux + k]; if m != 0 && m != -1 { return false; } }
     return true;
+}
+
+// tryToSinkFreeOperands(I) with OpsToSink = the uses (us[k], operand ix[k])
+fn cgp_sink_ops(i: i32, us: i32[>..<]&, ix: i32[>..<]&) -> bool {
+    let tbb = inst_parent(i);
+    var ru: i32[>..<] = [];
+    var ri: i32[>..<] = [];
+    var ip = i;
+    var k = us.len - 1;
+    while k >= 0 {
+        let ui = op(us[k], ix[k] as i64);
+        k--;
+        if iop(ui) == OP_PHI || inst_may_have_side_effects(ui) || inst_may_read_memory(ui) { continue; }
+        if inst_parent(ui) == tbb {
+            if comes_before(ui, ip) { ip = ui; }
+            continue;
+        }
+        ru.push(us[k + 1]);
+        ri.push(ix[k + 1]);
+    }
+    var maybe_dead: i32[>..<] = [];
+    var from: i32[>..<] = [];
+    var to: i32[>..<] = [];
+    var changed = false;
+    for j in ru.len {
+        let ui = op(ru[j], ri[j] as i64);
+        let ni = inst_clone(ui);
+        from.push(ui);
+        to.push(ni);
+        if cgp_pos(maybe_dead, ui) < 0 { maybe_dead.push(ui); }
+        inst_insert_before(ni, ip);
+        ip = ni;
+        cgp_mark_inserted(ni);
+        let old = ru[j];
+        let m = cgp_pos(from, old);
+        if m >= 0 { set_op(to[m], ri[j] as i64, ni); } else { set_op(old, ri[j] as i64, ni); }
+        changed = true;
+    }
+    for d in maybe_dead { if vals[d].first_use < 0 { inst_erase_from_parent(d); } }
+    return changed;
 }
 
 // optimizeSwitchType

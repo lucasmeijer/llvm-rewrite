@@ -35,6 +35,8 @@ import gen_attrs;
 import loopsimplify;
 import knownbits;
 import vt;
+import simplifycfg;
+import inline_function;
 import cgp_tl;
 import cgp_inst;
 import cgp_addr;
@@ -211,11 +213,23 @@ fn cgp_reset_loop_info(fv: i32) {
     li_get(fv);
 }
 
-// The legacy pass: the "hot"/"unlikely"/"unknown" section prefix from the hot / cold attributes or the profile
+// -profile-guided-section-prefix (default on): without a profile summary only the hot / cold attributes count
+// (PSI's isFunctionHotInCallGraph / isFunctionColdInCallGraph are false without one)
 fn cgp_section_prefix(fv: i32) {
     if psi_has_summary { cgp_np("section prefixes from a profile summary"); }
-    if func_has_fn_attr(fv, AK_Hot) { cgp_np("section prefixes (hot)"); }
-    if func_has_fn_attr(fv, AK_Cold) { cgp_np("section prefixes (cold)"); }
+    if func_has_fn_attr(fv, AK_Hot) { cgp_set_section_prefix(fv, "hot"); }
+    else if func_has_fn_attr(fv, AK_Cold) { cgp_set_section_prefix(fv, "unlikely"); }
+}
+// GlobalObject::setSectionPrefix: !section_prefix !{!"section_prefix", !"<prefix>"}
+fn cgp_set_section_prefix(fv: i32, prefix: const u8[:]) {
+    let k = md_kind_id("section_prefix");
+    let old = func_get_md(fv, k);
+    if old >= 0 && mds[old].nops == 2 {
+        let p = md_op(old, 1);
+        if p >= 0 && mds[p].kind == MK_STRING && sbytes(mds[p].extra) == prefix { return; }
+    }
+    let node = md_get(MK_TUPLE, -1, [md_string("section_prefix"), md_string(prefix)], false);
+    glob_set_md(fv, k, node);
 }
 
 fn cgp_func_nblocks(fv: i32) -> i64 {
