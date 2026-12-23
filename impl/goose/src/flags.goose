@@ -168,6 +168,9 @@ let KNOWN_FLAGS: const u8[:][] = [
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
     // L1.extra.guards (guard_utils, guard_widening, loop_predication)
+    "irce-loop-size-cutoff", "irce-print-changed-loops", "irce-print-range-checks", "irce-skip-profitability-checks",
+    "irce-min-eliminated-checks", "irce-allow-unsigned-latch", "irce-allow-narrow-latch",
+    "irce-max-type-size-for-overflow-check", "irce-print-scaled-boundary-range-checks",
     "guard-widening-widen-branch-guards", "guards-predicate-pass-branch-weight", "loop-predication-enable-iv-truncation",
     "loop-predication-enable-count-down-loop", "loop-predication-skip-profitability-checks",
     "loop-predication-latch-probability-scale", "loop-predication-predicate-widenable-branches-to-deopt",

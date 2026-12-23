@@ -304,6 +304,7 @@
 | `src/extra_passes.goose` | registration and dispatch of the L1.extra.* passes (pass ids 1600..1999, `xp_*`; passmgr.goose calls it after misc_passes) |
 | `src/scalarizer.goose`, `src/scalarize_masked.goose` | Scalarizer (Scalarizer.cpp) and ScalarizeMaskedMemIntrin (ScalarizeMaskedMemIntrin.cpp, whole; entry `scalarize_masked_run`) |
 | `src/guard_utils.goose`, `src/guards.goose`, `src/guard_widening.goose`, `src/loop_predication.goose` | GuardUtils (Analysis + Utils), LowerGuardIntrinsic / MakeGuardsExplicit / LowerWidenableCondition, GuardWidening (function and loop pass), LoopPredication |
+| `src/irce.goose` | InductiveRangeCheckElimination (IRCE.cpp) and LoopConstrainer (Utils/LoopConstrainer.cpp), plus LoopUtils' isKnown{Non,}NegativeInLoop / cannotBe{Min,Max}InLoop |
 | `tools/splitc.py` | used by build.sh: splits goose's generated C into parallel translation units ("Build") |
 | `tools/gb.sh` | `tools/gb.sh src/opt.goose bin/opt` builds with warnings hidden (Goose has no `-w`) |
 
@@ -1741,4 +1742,8 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   loudly).
 - Sweeping the whole corpus takes about an hour per pipeline when the machine is loaded; for passes that do nothing
   without some intrinsic, sweep only the files that mention it (`sweep ... <paths>`).
+- IRCE (L1.extra.irce, 2026-12-23): IRCEPass keeps its own SmallPriorityWorklist (`ir_wl`); LPMAddNewLoop is called
+  before the cloned loop has subloops, so it never adds anything. BPI is computed before simplifyLoop and kept (stale
+  edges answer 1/n like LLVM's map); BFI is dropped after every CFG change. Trap: `IndVarStartV->setName("indvar.start")`
+  also renames a function argument the expander returned as is.
 

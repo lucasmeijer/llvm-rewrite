@@ -11,6 +11,7 @@ import scalarize_masked;
 import guards;
 import guard_widening;
 import loop_predication;
+import irce;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -18,6 +19,7 @@ let XP_LOWER_GUARD_INTRINSIC = 1602;
 let XP_MAKE_GUARDS_EXPLICIT = 1603;
 let XP_LOWER_WIDENABLE_CONDITION = 1604;
 let XP_GUARD_WIDENING = 1605;
+let XP_IRCE = 1606;
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
 let XP_LOOP_PREDICATION = 1801;
@@ -98,6 +100,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "make-guards-explicit" { return XP_MAKE_GUARDS_EXPLICIT as i32, 0, false; }
     if name == "lower-widenable-condition" { return XP_LOWER_WIDENABLE_CONDITION as i32, 0, false; }
     if name == "guard-widening" { return XP_GUARD_WIDENING as i32, 0, false; }
+    if name == "irce" { return XP_IRCE as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -123,6 +126,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_MAKE_GUARDS_EXPLICIT => "MakeGuardsExplicitPass",
         XP_LOWER_WIDENABLE_CONDITION => "LowerWidenableConditionPass",
         XP_GUARD_WIDENING => "GuardWideningPass",
+        XP_IRCE => "IRCEPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
         _ => "Pass",
@@ -137,6 +141,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_MAKE_GUARDS_EXPLICIT => { return make_guards_explicit_run(fv); },
         XP_LOWER_WIDENABLE_CONDITION => { return lower_widenable_condition_run(fv); },
         XP_GUARD_WIDENING => { return guard_widening_run(fv); },
+        XP_IRCE => { return irce_run(fv); },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
