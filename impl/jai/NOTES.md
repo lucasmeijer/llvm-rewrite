@@ -95,6 +95,26 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   `--rich`/`--kernels`, ~800 programs) through clang -O2 IR, both llc's, run and compare stdout; no mismatch (the
   only failures were existing "unsupported" errors).
 
+### Code quality, swarm 2 (jai_codegen, 2026-12-23)
+
+- **Measuring**: `/tmp`-style scripts: build both binaries from the test's IR, `valgrind --tool=callgrind
+  --dump-instr=yes`, join per-instruction counts with `objdump -d` and diff the hottest ~60 instructions of LLVM's
+  build against ours. Equal instruction counts mean the gap is scheduling, register allocation or alignment
+  (lpbench, heapsort, flops-3/-8 have equal counts). Runtime fuzz for llc changes: gen_c.py `--rich`/`--kernels`
+  and gen_vec.py through clang -O2 IR, both llc's, link, run, compare stdout; plus gen/fuzz_llc_vectors.py.
+- **Target shuffle combining** (xl_shuffle_combine.jai, from X86ISelLowering.cpp combineX86ShufflesRecursively /
+  combineX86ShuffleChain and their helpers; dispatched from xl_x86_perform_dag_combine for every target shuffle
+  opcode). SSE2/SSE3 128-bit only; with SSSE3+/AVX it returns at once (PSHUFB, PALIGNR, BLENDI, INSERTPS and the
+  SSE4.1 extension matches are not ported). It turns the `SHUFPD $0` splats of our lowering into UNPCKLPD and merges
+  shuffle chains: ffbench 1.458G -> 1.326G instructions (LLVM 1.326G), matmul_f64_4x4 and fourn now have llc's
+  shuffles. The file header lists the getFauxShuffleMask cases and DAG queries that are not ported or are
+  conservative (MaskedVectorIsZero, isGuaranteedNotToBeUndefOrPoison).
+- **Not yet**: SimplifyDemandedVectorElts (X86's target-shuffle part turns `extract_elt (shufpd $1 x), 0` into
+  UNPCKHPD and the store of it into MOVHPD: ffbench, n-body), SimplifyDemandedBits (uint64_to_float: `xor $63` of
+  BSR and 64-bit shift amounts).
+- **Pre-existing crash** (reported to jai_isel): x86_select_addr reads a garbage node index on some vector inputs
+  (fuzz_llc_vectors seeds 9/44, gen_c --kernels 24/48, gen_vec 12), on origin/main too.
+
 ## Compile time of llc (L5.compile-time; /root/jai_l5_compile, 2026-12-16)
 
 Tools: `llc -time-passes` (new: every machine pass by its `Mi_Pass` name, the IR passes as `cg:<PASS>`, the

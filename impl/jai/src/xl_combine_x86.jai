@@ -19,6 +19,9 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case X86ISD.CMOV; return xl_x86_combine_cmov(c, n);
         case ISD.AND; return xl_x86_combine_and(c, n);
         case ISD.SUB; return xl_x86_combine_sub(c, n);
+        case;
+            // combineShuffle for the target shuffle nodes (xl_shuffle_combine.jai)
+            if xl_is_target_shuffle(opc) return xl_x86_combine_target_shuffle_node(c, n);
     }
     return SD_NULL;
 }
