@@ -1046,19 +1046,25 @@ fn can_constant_fold_call_to(c: i32, f: i32) -> bool {
     }
     if vals[f].name < 0 || call_is_strictfp(c) { return false; }
     let nm = sbytes(vals[f].name);
-    return nm == "acos" || nm == "acosf" || nm == "asin" || nm == "asinf" || nm == "atan" || nm == "atanf" ||
-        nm == "atan2" || nm == "atan2f" || nm == "ceil" || nm == "ceilf" || nm == "cos" || nm == "cosf" ||
-        nm == "cosh" || nm == "coshf" || nm == "exp" || nm == "expf" || nm == "exp2" || nm == "exp2f" ||
-        nm == "erf" || nm == "erff" || nm == "fabs" || nm == "fabsf" || nm == "floor" || nm == "floorf" ||
-        nm == "fmod" || nm == "fmodf" || nm == "ilogb" || nm == "ilogbf" || nm == "log" || nm == "logf" ||
-        nm == "logl" || nm == "log2" || nm == "log2f" || nm == "log10" || nm == "log10f" || nm == "logb" ||
-        nm == "logbf" || nm == "log1p" || nm == "log1pf" || nm == "nearbyint" || nm == "nearbyintf" ||
-        nm == "nextafter" || nm == "nextafterf" || nm == "nexttoward" || nm == "nexttowardf" || nm == "pow" ||
-        nm == "powf" || nm == "remainder" || nm == "remainderf" || nm == "rint" || nm == "rintf" ||
-        nm == "round" || nm == "roundf" || nm == "roundeven" || nm == "roundevenf" || nm == "sin" ||
-        nm == "sinf" || nm == "sinh" || nm == "sinhf" || nm == "sqrt" || nm == "sqrtf" || nm == "tan" ||
-        nm == "tanf" || nm == "tanh" || nm == "tanhf" || nm == "trunc" || nm == "truncf" ||
-        nm == "__acos_finite" || nm == "__acosf_finite" || nm == "__asin_finite" || nm == "__asinf_finite" ||
+    // switch (Name[0]) as LLVM does, so a name is compared only with the candidates of its first letter
+    if nm.len == 0 { return false; }
+    let c0 = nm[0];
+    if c0 == 'a' { return nm == "acos" || nm == "acosf" || nm == "asin" || nm == "asinf" || nm == "atan" || nm == "atanf" || nm == "atan2" || nm == "atan2f"; }
+    if c0 == 'c' { return nm == "ceil" || nm == "ceilf" || nm == "cos" || nm == "cosf" || nm == "cosh" || nm == "coshf"; }
+    if c0 == 'e' { return nm == "exp" || nm == "expf" || nm == "exp2" || nm == "exp2f" || nm == "erf" || nm == "erff"; }
+    if c0 == 'f' { return nm == "fabs" || nm == "fabsf" || nm == "floor" || nm == "floorf" || nm == "fmod" || nm == "fmodf"; }
+    if c0 == 'i' { return nm == "ilogb" || nm == "ilogbf"; }
+    if c0 == 'l' {
+        return nm == "log" || nm == "logf" || nm == "logl" || nm == "log2" || nm == "log2f" || nm == "log10" ||
+            nm == "log10f" || nm == "logb" || nm == "logbf" || nm == "log1p" || nm == "log1pf";
+    }
+    if c0 == 'n' { return nm == "nearbyint" || nm == "nearbyintf" || nm == "nextafter" || nm == "nextafterf" || nm == "nexttoward" || nm == "nexttowardf"; }
+    if c0 == 'p' { return nm == "pow" || nm == "powf"; }
+    if c0 == 'r' { return nm == "remainder" || nm == "remainderf" || nm == "rint" || nm == "rintf" || nm == "round" || nm == "roundf" || nm == "roundeven" || nm == "roundevenf"; }
+    if c0 == 's' { return nm == "sin" || nm == "sinf" || nm == "sinh" || nm == "sinhf" || nm == "sqrt" || nm == "sqrtf"; }
+    if c0 == 't' { return nm == "tan" || nm == "tanf" || nm == "tanh" || nm == "tanhf" || nm == "trunc" || nm == "truncf"; }
+    if c0 != '_' || nm.len < 12 || nm[1] != '_' { return false; }
+    return nm == "__acos_finite" || nm == "__acosf_finite" || nm == "__asin_finite" || nm == "__asinf_finite" ||
         nm == "__atan2_finite" || nm == "__atan2f_finite" || nm == "__cosh_finite" || nm == "__coshf_finite" ||
         nm == "__exp_finite" || nm == "__expf_finite" || nm == "__exp2_finite" || nm == "__exp2f_finite" ||
         nm == "__log_finite" || nm == "__logf_finite" || nm == "__log10_finite" || nm == "__log10f_finite" ||

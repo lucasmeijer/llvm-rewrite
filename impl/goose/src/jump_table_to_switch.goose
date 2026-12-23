@@ -57,7 +57,7 @@ fn jt2_parse(gep: i32, pty: i32, cfty: i32, funcs: i32[>..<]&) -> bool {
 
 // GetGuidForFunction: !guid, else MD5 of getIRPGOFuncName (InLTO = false: the global identifier)
 fn jt2_guid(f: i32) -> u64 {
-    let m = func_get_md_jt2(f, md_kind_id("guid"));
+    let m = func_get_md_jt2(f, MDK_GUID);
     if m >= 0 {
         let o = md_op(m, 0);
         return cint_lo(mds[o].extra);

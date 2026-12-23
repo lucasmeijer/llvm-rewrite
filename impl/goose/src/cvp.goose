@@ -91,7 +91,7 @@ fn cvb_select_unknown_profile(c: i32, t: i32, f: i32) -> i32 {
     // setExplicitlyUnknownBranchWeightsIfProfiled(*Sel, PassName)
     if lv_fn_entry_count(inst_func(iv)) > 0 {
         let ops: i32[2] = [md_string("unknown"), md_string("correlated-value-propagation")];
-        inst_set_md(iv, md_kind_id("prof"), md_get(MK_TUPLE, -1, ops, false));
+        inst_set_md(iv, MDK_PROF, md_get(MK_TUPLE, -1, ops, false));
     }
     return iv;
 }

@@ -117,7 +117,7 @@ fn ig_create_call_like(cb: i32, fty: i32, callee: i32, args: const i32[:], befor
 }
 // copyMetadata(CB, {MD_prof, MD_dbg})
 fn ig_copy_prof_dbg(dst: i32, src: i32) {
-    let p = md_kind_id("prof");
+    let p = MDK_PROF;
     let pm = inst_get_md(src, p);
     if pm >= 0 { inst_set_md(dst, p, pm); }
     let d = inst_get_md(src, 0);

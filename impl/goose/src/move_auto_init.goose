@@ -17,7 +17,7 @@ import tli;
 import misc_util;
 
 fn ma_has_auto_init(i: i32) -> bool {
-    let m = inst_get_md(i, md_kind_id("annotation"));
+    let m = inst_get_md(i, MDK_ANNOTATION);
     if m < 0 { return false; }
     for k in mds[m].nops as i64 {
         let o = md_op(m, k);

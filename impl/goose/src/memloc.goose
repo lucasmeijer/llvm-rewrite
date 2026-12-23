@@ -96,16 +96,6 @@ fn ml_with_tags(p: i32, s: u64, tags: ML) -> ML {
 }
 
 // Fixed metadata kind ids (FixedMetadataKinds.def)
-let MDK_TBAA: i32 = 1;
-let MDK_TBAA_STRUCT: i32 = 5;
-let MDK_INVARIANT_LOAD: i32 = 6;
-let MDK_ALIAS_SCOPE: i32 = 7;
-let MDK_NOALIAS: i32 = 8;
-let MDK_DEREFERENCEABLE: i32 = 12;
-let MDK_DEREFERENCEABLE_OR_NULL: i32 = 13;
-let MDK_INVARIANT_GROUP: i32 = 16;
-let MDK_NOALIAS_ADDRSPACE: i32 = 41;
-let MDK_CAPTURES: i32 = 44;
 
 // Instruction::getAAMetadata (the tags only; ptr/size unset)
 fn ml_aa_tags(iv: i32) -> ML {

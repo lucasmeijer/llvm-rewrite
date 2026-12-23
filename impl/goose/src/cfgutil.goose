@@ -491,10 +491,9 @@ fn cu_copy_md_kinds(dst: i32, src: i32, kinds: const i32[:]) {
         if m >= 0 { inst_set_md(dst, k, m); }
     }
 }
-let MDK_DBG: i32 = 0;
 let MDK_LOOP_CU: i32 = 18;
-fn mdk_annotation() -> i32 { md_kind_id("annotation") }
-fn mdk_make_implicit() -> i32 { md_kind_id("make.implicit") }
+fn mdk_annotation() -> i32 { MDK_ANNOTATION }
+fn mdk_make_implicit() -> i32 { MDK_MAKE_IMPLICIT }
 
 // IRBuilder<> Builder(T) + CreateBr(Dest): an unconditional branch before t with t's debug location
 fn cu_create_br_before(dest: i32, t: i32) -> i32 {
@@ -1736,7 +1735,7 @@ fn cu_most_generic_alias_scope(a: i32, b: i32) -> i32 {
 
 // intersectAccessGroups(Inst1, Inst2)
 fn cu_intersect_access_groups(i1: i32, i2: i32) -> i32 {
-    let kind = md_kind_id("llvm.access.group");
+    let kind = MDK_LLVM_ACCESS_GROUP;
     let m1a = inst_may_read_or_write_memory(i1);
     let m2a = inst_may_read_or_write_memory(i2);
     if !m1a && !m2a { return -1; }
@@ -1871,7 +1870,7 @@ fn cu_combine_metadata(k: i32, j: i32, does_k_move: bool, aa_only: bool) {
         kinds.push(kind);
         nodes.push(md_att[insts[ki].md + 2 * x + 1]);
     }
-    let noundef_k = md_kind_id("noundef");
+    let noundef_k = MDK_NOUNDEF;
     for x in kinds.len {
         let kind = kinds[x];
         let kmd = nodes[x];
@@ -1904,18 +1903,18 @@ fn cu_combine_metadata(k: i32, j: i32, does_k_move: bool, aa_only: bool) {
         else if nm == "alloc_token" { if kmd != jmd { cu_set_md(k, kind, -1); } }
         else { cu_set_md(k, kind, -1); }
     }
-    let mmra = md_kind_id("mmra");
+    let mmra = MDK_MMRA;
     let jm = inst_get_md(j, mmra);
     let km = inst_get_md(k, mmra);
     if jm >= 0 || km >= 0 {
         if jm != km { cu_not_ported("MMRAMetadata::combine"); }
     }
-    let memprof = md_kind_id("memprof");
+    let memprof = MDK_MEMPROF;
     // MDNode::getMergedMemProfMetadata / getMergedCallsiteMetadata keep K's node, else J's
     let jmp = inst_get_md(j, memprof);
     let kmp = inst_get_md(k, memprof);
     if !aa_only && (jmp >= 0 || kmp >= 0) { cu_set_md(k, memprof, if kmp >= 0 { kmp } else { jmp }); }
-    let callsite = md_kind_id("callsite");
+    let callsite = MDK_CALLSITE;
     let jcs = inst_get_md(j, callsite);
     let kcs = inst_get_md(k, callsite);
     if !aa_only && (jcs >= 0 || kcs >= 0) { cu_set_md(k, callsite, if kcs >= 0 { kcs } else { jcs }); }

@@ -393,7 +393,7 @@ recursive fn sc_vscale_range(bw: i64) -> CRange {
 // GetRangeFromMetadata
 recursive fn sc_range_from_metadata(v: i32) -> bool, CRange {
     if is_inst(v) {
-        let md = inst_get_md(v, md_kind_id("range"));
+        let md = inst_get_md(v, MDK_RANGE);
         if md >= 0 { return true, rg_from_range_md(md); }
         if is_callbase(v) {
             // CallBase::getRange: the call-site range intersected with the callee's
@@ -454,10 +454,10 @@ recursive fn sc_pointer_dereferenceable_bytes(v: i32) -> i64 {
         }
         if o == OP_LOAD || o == OP_INTTOPTR {
             var d: i64 = 0;
-            let m1 = inst_get_md(v, md_kind_id("dereferenceable"));
+            let m1 = inst_get_md(v, MDK_DEREFERENCEABLE);
             if m1 >= 0 { d = ap_limited(ci_ap(mds[md_op(m1, 0)].extra), 0xFFFFFFFFFFFFFFFF) as! i64; }
             if d == 0 {
-                let m2 = inst_get_md(v, md_kind_id("dereferenceable_or_null"));
+                let m2 = inst_get_md(v, MDK_DEREFERENCEABLE_OR_NULL);
                 if m2 >= 0 { d = ap_limited(ci_ap(mds[md_op(m2, 0)].extra), 0xFFFFFFFFFFFFFFFF) as! i64; }
             }
             return d;

@@ -253,7 +253,7 @@ fn called_value_propagation_run(m: i32) -> u32 {
             while i >= 0 { cv_visit_inst(i); i = inst_next(i); }
         }
     }
-    let kc = md_kind_id("callees");
+    let kc = MDK_CALLEES;
     for c in cv_indirect {
         let j = hm_get(cv_states, cv_key(cb_callee(c), CV_REG), -1);
         if j < 0 { continue; }

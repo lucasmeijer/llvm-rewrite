@@ -59,8 +59,8 @@ fn os_not_ported(what: const u8[:]) { fatal(str(what, " is not implemented yet i
 // MemProfRemoveInfo::run
 fn memprof_remove_info_run(m: i32) -> u32 {
     var changed = false;
-    let kmp = md_kind_id("memprof");
-    let kcs = md_kind_id("callsite");
+    let kmp = MDK_MEMPROF;
+    let kcs = MDK_CALLSITE;
     var f = modules[m].first_func;
     while f >= 0 {
         if !func_is_decl(f) {
@@ -395,7 +395,7 @@ fn ee_instrument_run(f: i32, post_inline: bool) -> u32 {
 
 // Function::hasProfileData: a function_entry_count / synthetic_function_entry_count
 fn os_has_profile_data(f: i32) -> bool {
-    let m = func_get_md(f, md_kind_id("prof"));
+    let m = func_get_md(f, MDK_PROF);
     if m < 0 || mds[m].nops < 1 { return false; }
     let s = md_op(m, 0);
     if s < 0 || mds[s].kind != MK_STRING { return false; }
@@ -459,7 +459,7 @@ fn cg_profile_run(m: i32) -> u32 {
 }
 // getValueProfDataFromInst(CB, IPVK_IndirectCallTarget, ...) is non-empty: a !prof !{!"VP", i32 0, ...}
 fn os_has_vp_icall(i: i32) -> bool {
-    let p = inst_get_md(i, md_kind_id("prof"));
+    let p = inst_get_md(i, MDK_PROF);
     if p < 0 || mds[p].nops < 2 { return false; }
     let s = md_op(p, 0);
     if s < 0 || mds[s].kind != MK_STRING || sbytes(mds[s].extra) != "VP" { return false; }

@@ -705,7 +705,7 @@ fn ai_cast_or_self(v: i32) -> i32 { if is_inst(v) && is_cast_op(iop(v)) { op(v, 
 // createUnlikelyBranchWeights
 fn ai_set_unlikely(i: i32) {
     let ops: i32[3] = [md_string("branch_weights"), md_value(c_int(T_I32, 1)), md_value(c_int(T_I32, 1048575))];
-    inst_set_md(i, md_kind_id("prof"), md_get(MK_TUPLE, -1, ops, false));
+    inst_set_md(i, MDK_PROF, md_get(MK_TUPLE, -1, ops, false));
 }
 
 // tryToRecognizeTableBasedCttz
@@ -1090,7 +1090,7 @@ fn ai_merge_consecutive_part_stores(b: i64, e: i64, width: i64) -> bool {
         dl = merged_location_pair(dl, inst_get_md(p.st, 0));
     }
     ai_set_tags(st, tags);
-    for k in b..e { if inst_get_md(ai_parts[k].st, md_kind_id("DIAssignID")) >= 0 { ai_fail("mergeDIAssignID"); } }
+    for k in b..e { if inst_get_md(ai_parts[k].st, MDK_DIASSIGNID) >= 0 { ai_fail("mergeDIAssignID"); } }
     if dl >= 0 { inst_set_md(st, 0, dl); } else { inst_erase_md(st, 0); }
     for k in b..e { inst_erase_from_parent(ai_parts[k].st); }
     return true;
@@ -1297,7 +1297,7 @@ fn ai_split_block(old: i32, at: i32, name: const u8[:]) -> i32 {
 }
 
 fn ai_entry_count(fv: i32) -> u64 {
-    let m = func_get_md(fv, md_kind_id("prof"));
+    let m = func_get_md(fv, MDK_PROF);
     if m < 0 { return 0; }
     if mds[m].nops < 2 { return 0; }
     let s = md_op(m, 0);
@@ -1308,7 +1308,7 @@ fn ai_entry_count(fv: i32) -> u64 {
 // setExplicitlyUnknownBranchWeights(I, "aggressive-instcombine")
 fn ai_set_unknown_weights(i: i32) {
     let ops: i32[2] = [md_string("unknown"), md_string("aggressive-instcombine")];
-    inst_set_md(i, md_kind_id("prof"), md_get(MK_TUPLE, -1, ops, false));
+    inst_set_md(i, MDK_PROF, md_get(MK_TUPLE, -1, ops, false));
 }
 
 // StrNCmpInliner::optimizeStrNCmp

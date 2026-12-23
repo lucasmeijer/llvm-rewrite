@@ -225,7 +225,7 @@ fn bfi_block_profile_count(bb: i32) -> bool, u64 {
 
 // extractProfTotalWeight
 fn prof_extract_total_weight(i: i32) -> bool, u64 {
-    let m = inst_get_md(i, md_kind_id("prof"));
+    let m = inst_get_md(i, MDK_PROF);
     if m < 0 || mds[m].nops == 0 { return false, 0; }
     let s = md_op(m, 0);
     if s < 0 || mds[s].kind != MK_STRING { return false, 0; }
@@ -266,7 +266,7 @@ fn psi_is_cold_call_site(call: i32, has_bfi: bool) -> bool {
 // Function::hasProfileData(): an entry count (synthetic too), not -1
 fn fn_has_profile_data(f: i32) -> bool {
     let g = glob_of(f);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];

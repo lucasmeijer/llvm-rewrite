@@ -585,7 +585,7 @@ fn mb_set(s: i64, bv: i32, x: i32) { mb_add(s, bv); m2r_bdata[(block_of(bv) as i
 
 // convertMetadataToAssumes(LI, Val, DL, AC, DT)
 fn m2r_convert_metadata_to_assumes(li: i32, v: i32) {
-    let k_noundef = md_kind_id("noundef");
+    let k_noundef = MDK_NOUNDEF;
     if is_undef_or_poison(v) && inst_get_md(li, k_noundef) >= 0 {
         // store i1 true, ptr poison (a non-terminator unreachable), before LI
         let st = create_inst(OP_STORE, T_VOID, [c_true(), c_poison(ty_ptr(0))]);
@@ -593,7 +593,7 @@ fn m2r_convert_metadata_to_assumes(li: i32, v: i32) {
         inst_insert_before(st, li);
         return;
     }
-    if inst_get_md(li, md_kind_id("nonnull")) >= 0 && inst_get_md(li, k_noundef) >= 0 && !m2r_known_non_zero(v, li) {
+    if inst_get_md(li, MDK_NONNULL) >= 0 && inst_get_md(li, k_noundef) >= 0 && !m2r_known_non_zero(v, li) {
         // addAssumeNonNull
         let assume = au_get_declaration(IID_assume, []);
         let cmp = create_inst(OP_ICMP, T_I1, [li, c_null(vals[li].ty)]);
@@ -692,7 +692,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
                 dpusers.push(r);
             }
             // at::getDVRAssignmentMarkers(AI): DIAssignID attachments
-            if inst_get_md(ai, md_kind_id("DIAssignID")) >= 0 { m2r_not_ported("assignment tracking (DIAssignID)"); }
+            if inst_get_md(ai, MDK_DIASSIGNID) >= 0 { m2r_not_ported("assignment tracking (DIAssignID)"); }
         }
     }
 

@@ -312,7 +312,7 @@ fn fold_cttz_ctlz(ii: i32) -> i32 {
     if !nz { kb_cxt = ii; nz = is_known_non_zero(op0, 0); }
     if nz && !m_one(cb_arg(ii, 1)) { return icx_new_call_same(ii, [op0, c_true()]); }
     let bw = ty_scalar_bits(vals[op0].ty);
-    if bw != 1 && !icx_ret_has_attr(ii, AK_Range) && inst_get_md(ii, md_kind_id("range")) < 0 {
+    if bw != 1 && !icx_ret_has_attr(ii, AK_Range) && inst_get_md(ii, MDK_RANGE) < 0 {
         let cr = rg_new(ap_u64(definite as u64, bw), ap_u64((possible + 1) as u64, bw));
         icx_set_ret_attr(ii, rg_attr(cr));
         return ii;
@@ -2692,8 +2692,8 @@ fn assume_bundle_fold(ii: i32, idx: i64) -> i32, bool {
             vt_allow_ephemerals = save;
             if ok {
                 let e = md_node_empty();
-                inst_set_md(ptr, md_kind_id("nonnull"), e);
-                inst_set_md(ptr, md_kind_id("noundef"), e);
+                inst_set_md(ptr, MDK_NONNULL, e);
+                inst_set_md(ptr, MDK_NOUNDEF, e);
                 return assume_remove_bundle(ii, idx), true;
             }
         }
@@ -2712,7 +2712,7 @@ fn assume_bundle_fold(ii: i32, idx: i64) -> i32, bool {
             let ok = valid_assume_for_context(ii, v);
             vt_allow_ephemerals = save;
             if ok {
-                inst_set_md(v, md_kind_id("noundef"), md_node_empty());
+                inst_set_md(v, MDK_NOUNDEF, md_node_empty());
                 return assume_remove_bundle(ii, idx), true;
             }
         }
@@ -2789,8 +2789,8 @@ fn cb_set_param_align(ci: i32, k: i64, al: i64) {
 
 // AAMDNodes::adjustForAccess(AccessSize) applied to dst from src's AA metadata
 fn icx_set_aa_md_for_access(dst: i32, src: i32, size: u64) {
-    let ktbaa = md_kind_id("tbaa");
-    let kts = md_kind_id("tbaa.struct");
+    let ktbaa = MDK_TBAA;
+    let kts = MDK_TBAA_STRUCT;
     var tbaa = inst_get_md(src, ktbaa);
     let m = inst_get_md(src, kts);
     if tbaa < 0 && m >= 0 && mds[m].nops >= 3 {
@@ -2853,8 +2853,8 @@ fn simplify_any_mem_transfer(mi: i32) -> i32 {
     let dest = cb_arg(mi, 0);
     let l = icb_aligned_load(it, src, csa as i64, "");
     icx_set_aa_md_for_access(l, mi, size);
-    let kpar = md_kind_id("llvm.mem.parallel_loop_access");
-    let kag = md_kind_id("llvm.access.group");
+    let kpar = MDK_LLVM_MEM_PARALLEL_LOOP_ACCESS;
+    let kag = MDK_LLVM_ACCESS_GROUP;
     let lpm = inst_get_md(mi, kpar);
     if lpm >= 0 { inst_set_md(l, kpar, lpm); }
     let agm = inst_get_md(mi, kag);
@@ -2863,7 +2863,7 @@ fn simplify_any_mem_transfer(mi: i32) -> i32 {
     icx_set_aa_md_for_access(s, mi, size);
     if lpm >= 0 { inst_set_md(s, kpar, lpm); }
     if agm >= 0 { inst_set_md(s, kag, agm); }
-    let kda = md_kind_id("DIAssignID");
+    let kda = MDK_DIASSIGNID;
     if inst_get_md(mi, kda) >= 0 { ic_not_ported("SimplifyAnyMemTransfer with DIAssignID"); }
     if !atomic {
         let vol = mi_is_volatile(mi);
@@ -2904,7 +2904,7 @@ fn simplify_any_mem_set(mi: i32) -> i32 {
         let fill = c_int_ap(ty_int((len * 8) as i64), ap_splat((len * 8) as i64, ci_ap(val)));
         let s = icb_aligned_store(fill, dest, al as i64);
         if mi_is_volatile(mi) { insts[inst_of(s)].bits |= 1; }
-        let kda = md_kind_id("DIAssignID");
+        let kda = MDK_DIASSIGNID;
         if inst_get_md(mi, kda) >= 0 { ic_not_ported("SimplifyAnyMemSet with DIAssignID"); }
         if mi_is_atomic(call_iid(mi)) { insts[inst_of(s)].ord = 1; }
         mi_set_length_zero(mi);
@@ -3334,7 +3334,7 @@ fn visit_call_base(ci: i32) -> i32 {
         }
     }
     let indirect = cb_is_indirect_call(ci);
-    let kct = md_kind_id("callee_type");
+    let kct = MDK_CALLEE_TYPE;
     if inst_get_md(ci, kct) >= 0 && !indirect { inst_erase_md(ci, kct); changed = true; }
     for k in cb_nbundles(ci) {
         if sbytes(cb_bundle_tag(ci, k)) == "kcfi" && !indirect { return cb_remove_operand_bundle_at(ci, k); }
@@ -3619,7 +3619,7 @@ fn transform_const_expr_cast_call(ci: i32) -> bool {
     ic_take_name(nc, ci);
     insts[inst_of(nc)].cc = insts[inst_of(ci)].cc;
     insts[inst_of(nc)].attrs = npal;
-    let kp = md_kind_id("prof");
+    let kp = MDK_PROF;
     let pm = inst_get_md(ci, kp);
     if pm >= 0 { inst_set_md(nc, kp, pm); }
     var nv = nc;

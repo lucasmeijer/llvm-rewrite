@@ -801,8 +801,6 @@ fn sc_visit_store(si: i32) {
     if vl_is_overdefined(sc_vls[gi]) { sc_recs[p].glob = -1; }
 }
 
-let MDK_RANGE: i32 = 4;
-let MDK_NONNULL: i32 = 11;
 
 // getValueFromMetadata
 fn sc_value_from_metadata(i: i32) -> VL {
@@ -1358,7 +1356,7 @@ fn sc_simplify_insts_in_block(bb: i32) -> bool {
 fn sc_check_implicit_ref(cb: i32) {
     let f = called_function(cb);
     if f < 0 { return; }
-    let k = md_kind_id("implicit.ref");
+    let k = MDK_IMPLICIT_REF;
     let g = glob_of(f);
     var refs: i32[>..<] = [];
     for j in globs[g].nmd { if md_att[globs[g].md + 2 * j] == k { refs.push(md_att[globs[g].md + 2 * j + 1]); } }

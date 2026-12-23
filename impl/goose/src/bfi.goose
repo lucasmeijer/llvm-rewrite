@@ -903,7 +903,7 @@ fn bf_distribute_irr_loop_header_mass() {
 fn bf_irr_loop_header_weight(bb: i32) -> bool, u64 {
     let t = block_terminator(bb);
     if t < 0 { return false, 0; }
-    let m = inst_get_md(t, md_kind_id("irr_loop"));
+    let m = inst_get_md(t, MDK_IRR_LOOP);
     if m < 0 || mds[m].nops < 2 { return false, 0; }
     let s = md_op(m, 0);
     if s < 0 || mds[s].kind != MK_STRING || sbytes(mds[s].extra) != "loop_header_weight" { return false, 0; }
@@ -1152,7 +1152,7 @@ fn bfi_set_freq(bb: i32, f: u64) {
 // Function::getEntryCount() (AllowSynthetic = false): (has, count)
 fn bf_entry_count(fv: i32) -> bool, u64 {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];

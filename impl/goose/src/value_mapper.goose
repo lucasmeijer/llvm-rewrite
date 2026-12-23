@@ -27,7 +27,6 @@ let RF_NO_MODULE_LEVEL_CHANGES: i64 = 1;
 let RF_IGNORE_MISSING_LOCALS: i64 = 2;
 let RF_NULL_MAP_MISSING_GLOBAL_VALUES: i64 = 8;
 
-let MDK_CALLEE_TYPE: i32 = 42;
 
 fn vmp_not_ported(what: const u8[:]) { fatal(str("ValueMapper: ", what, " is not ported yet")); }
 

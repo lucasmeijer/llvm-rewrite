@@ -1231,11 +1231,11 @@ fn lc_aa_merge(a: ML, b: ML) -> ML {
 }
 // Instruction::setAAMetadata
 fn lc_set_aa_metadata(i: i32, t: ML) {
-    cu_set_md(i, md_kind_id("tbaa"), t.tbaa);
-    cu_set_md(i, md_kind_id("tbaa.struct"), t.tbaa_struct);
-    cu_set_md(i, md_kind_id("alias.scope"), t.scope);
-    cu_set_md(i, md_kind_id("noalias"), t.noalias);
-    cu_set_md(i, md_kind_id("noalias.addrspace"), t.noalias_as);
+    cu_set_md(i, MDK_TBAA, t.tbaa);
+    cu_set_md(i, MDK_TBAA_STRUCT, t.tbaa_struct);
+    cu_set_md(i, MDK_ALIAS_SCOPE, t.scope);
+    cu_set_md(i, MDK_NOALIAS, t.noalias);
+    cu_set_md(i, MDK_NOALIAS_ADDRSPACE, t.noalias_as);
 }
 
 // getLoadStoreType
@@ -1470,7 +1470,7 @@ fn lc_promoter_run(insts_: const i32[:], some_ptr: i32, exits: const i32[:], ins
 // LoopPromoter::insertStoresInLoopExitBlocks
 fn lc_insert_stores_in_exits(uses_: const i32[:], some_ptr: i32, exits: const i32[:], ins_pts: const i32[:], mssa_ins: i32[>..<]&,
                              dl: i32, alignment: i64, unordered_atomic: bool, tags: ML) {
-    let assign_id = md_kind_id("DIAssignID");
+    let assign_id = MDK_DIASSIGNID;
     for x in uses_ { if inst_get_md(x, assign_id) >= 0 { lc_not_ported("mergeDIAssignID of promoted stores"); } }
     for i in exits.len {
         let exit = exits[i];

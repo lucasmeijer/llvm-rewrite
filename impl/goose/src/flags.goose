@@ -239,10 +239,13 @@ fn flag_set(name: const u8[:], value: const u8[:]) {
 }
 
 // cl::opt<bool>: absent -> dflt; "-x" -> true; "-x=true/1/false/0".
+// A flag's name compared by length first: these run in per-instruction paths (cl::opt reads in LLVM).
+fn flag_is(f: Flag, name: const u8[:]) -> bool { strs[f.name].len as i64 == name.len && sbytes(f.name) == name }
+
 fn flag_bool(name: const u8[:], dflt: bool) -> bool {
     var r = dflt;
     for f in cl_flags {
-        if sbytes(f.name) != name { continue; }
+        if !flag_is(f, name) { continue; }
         let v = sbytes(f.value);
         if v == "" || v == "true" || v == "1" || v == "TRUE" || v == "True" { r = true; }
         else if v == "false" || v == "0" || v == "FALSE" || v == "False" { r = false; }
@@ -254,21 +257,21 @@ fn flag_bool(name: const u8[:], dflt: bool) -> bool {
 // cl::opt<std::string>: the last value given, "" when absent
 fn flag_str(name: const u8[:]) -> const u8[:] {
     var r: i32 = -1;
-    for f in cl_flags { if sbytes(f.name) == name { r = f.value; } }
+    for f in cl_flags { if flag_is(f, name) { r = f.value; } }
     if r < 0 { return ""; }
     return sbytes(r);
 }
 
 // cl::opt::getNumOccurrences() > 0
 fn flag_given(name: const u8[:]) -> bool {
-    for f in cl_flags { if sbytes(f.name) == name { return true; } }
+    for f in cl_flags { if flag_is(f, name) { return true; } }
     return false;
 }
 
 fn flag_int(name: const u8[:], dflt: i64) -> i64 {
     var r = dflt;
     for f in cl_flags {
-        if sbytes(f.name) != name { continue; }
+        if !flag_is(f, name) { continue; }
         let v, ok = parse_int(sbytes(f.value));
         if !ok { fatal(str("opt: for the --", name, " option: '", sbytes(f.value), "' value invalid for integer argument!")); }
         r = v;

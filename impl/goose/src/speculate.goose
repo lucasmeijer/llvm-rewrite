@@ -92,10 +92,10 @@ fn ptr_deref_bytes(v: i32) -> u64, bool {
         return d, cbn;
     }
     if is_inst_op(v, OP_LOAD) || is_inst_op(v, OP_INTTOPTR) {
-        let m = inst_get_md(v, md_kind_id("dereferenceable"));
+        let m = inst_get_md(v, MDK_DEREFERENCEABLE);
         if m >= 0 { d = md_limited_int(m); }
         if d == 0 {
-            let m2 = inst_get_md(v, md_kind_id("dereferenceable_or_null"));
+            let m2 = inst_get_md(v, MDK_DEREFERENCEABLE_OR_NULL);
             if m2 >= 0 { d = md_limited_int(m2); }
             cbn = true;
         }
@@ -226,7 +226,7 @@ fn spec_can_be_freed(v: i32) -> bool {
         if me_only_reads(aset_memory(alist_fn(func_attrs(f)))) || func_has_fn_attr(f, AK_NoFree) { return false; }
         if (ml_arg_has(v, AK_NoFree) || ml_arg_has(v, AK_ReadOnly) || ml_arg_has(v, AK_ReadNone)) && ml_arg_has(v, AK_NoAlias) { return false; }
     }
-    if is_inst_op(v, OP_INTTOPTR) && inst_get_md(v, md_kind_id("nofree")) >= 0 { return false; }
+    if is_inst_op(v, OP_INTTOPTR) && inst_get_md(v, MDK_NOFREE) >= 0 { return false; }
     if is_inst(v) { f = inst_func(v); }
     if f < 0 { return true; }
     if globs[glob_of(f)].gc < 0 { return true; }

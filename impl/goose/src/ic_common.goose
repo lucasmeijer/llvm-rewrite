@@ -630,9 +630,9 @@ fn replace_uses_of_with(i: i32, from: i32, to: i32) {
 fn drop_ub_implying_attrs_and_md(i: i32) {
     let ii = inst_of(i);
     var keep: i32[>..<] = [];
-    keep.push(md_kind_id("annotation")); keep.push(md_kind_id("range")); keep.push(md_kind_id("nonnull"));
-    keep.push(md_kind_id("align")); keep.push(md_kind_id("fpmath")); keep.push(md_kind_id("prof"));
-    keep.push(md_kind_id("DIAssignID"));
+    keep.push(MDK_ANNOTATION); keep.push(MDK_RANGE); keep.push(MDK_NONNULL);
+    keep.push(MDK_ALIGN); keep.push(MDK_FPMATH); keep.push(MDK_PROF);
+    keep.push(MDK_DIASSIGNID);
     var drop: i32[>..<] = [];
     for k in insts[ii].nmd {
         let kind = md_att[insts[ii].md + 2 * k];

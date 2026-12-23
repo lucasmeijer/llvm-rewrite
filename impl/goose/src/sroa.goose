@@ -420,8 +420,8 @@ fn irb_select(c: i32, a: i32, b: i32, name: const u8[:], mdfrom: i32) -> i32 {
     irb_insert(iv, name, true);
     if mdfrom >= 0 {
         // CreateSelect(..., MDFrom): copy !prof and !unpredictable
-        let k1 = md_kind_id("prof");
-        let k2 = md_kind_id("unpredictable");
+        let k1 = MDK_PROF;
+        let k2 = MDK_UNPREDICTABLE;
         let p = inst_get_md(mdfrom, k1);
         if p >= 0 { inst_set_md(iv, k1, p); }
         let u = inst_get_md(mdfrom, k2);
@@ -1393,17 +1393,17 @@ struct AAT { tbaa: i32, ts: i32, scope: i32, na: i32, naas: i32 }
 fn aa_none() -> AAT { AAT { tbaa: -1, ts: -1, scope: -1, na: -1, naas: -1 } }
 fn aa_any(a: AAT) -> bool { a.tbaa >= 0 || a.ts >= 0 || a.scope >= 0 || a.na >= 0 || a.naas >= 0 }
 fn aa_get(i: i32) -> AAT {
-    return AAT { tbaa: inst_get_md(i, md_kind_id("tbaa")), ts: inst_get_md(i, md_kind_id("tbaa.struct")),
-        scope: inst_get_md(i, md_kind_id("alias.scope")), na: inst_get_md(i, md_kind_id("noalias")),
-        naas: inst_get_md(i, md_kind_id("noalias.addrspace")) };
+    return AAT { tbaa: inst_get_md(i, MDK_TBAA), ts: inst_get_md(i, MDK_TBAA_STRUCT),
+        scope: inst_get_md(i, MDK_ALIAS_SCOPE), na: inst_get_md(i, MDK_NOALIAS),
+        naas: inst_get_md(i, MDK_NOALIAS_ADDRSPACE) };
 }
 fn sr_md_set_or_erase(i: i32, kind: i32, m: i32) { if m < 0 { inst_erase_md(i, kind); } else { inst_set_md(i, kind, m); } }
 fn aa_set(i: i32, a: AAT) {
-    sr_md_set_or_erase(i, md_kind_id("tbaa"), a.tbaa);
-    sr_md_set_or_erase(i, md_kind_id("tbaa.struct"), a.ts);
-    sr_md_set_or_erase(i, md_kind_id("alias.scope"), a.scope);
-    sr_md_set_or_erase(i, md_kind_id("noalias"), a.na);
-    sr_md_set_or_erase(i, md_kind_id("noalias.addrspace"), a.naas);
+    sr_md_set_or_erase(i, MDK_TBAA, a.tbaa);
+    sr_md_set_or_erase(i, MDK_TBAA_STRUCT, a.ts);
+    sr_md_set_or_erase(i, MDK_ALIAS_SCOPE, a.scope);
+    sr_md_set_or_erase(i, MDK_NOALIAS, a.na);
+    sr_md_set_or_erase(i, MDK_NOALIAS_ADDRSPACE, a.naas);
 }
 fn sr_mdconst_int(m: i32) -> i32 {
     if m < 0 || mds[m].kind != MK_VALUE { return -1; }
@@ -1466,8 +1466,8 @@ fn aa_adjust_n(a: AAT, off: i64, size: i64) -> AAT { return aa_adjust_size(aa_sh
 
 // Instruction::copyMetadata(Src, {mem_parallel_loop_access, access_group[, DIAssignID]})
 fn copy_loop_md(dst: i32, src: i32) {
-    let k1 = md_kind_id("llvm.mem.parallel_loop_access");
-    let k2 = md_kind_id("llvm.access.group");
+    let k1 = MDK_LLVM_MEM_PARALLEL_LOOP_ACCESS;
+    let k2 = MDK_LLVM_ACCESS_GROUP;
     let a = inst_get_md(src, k1);
     if a >= 0 { inst_set_md(dst, k1, a); }
     let b = inst_get_md(src, k2);
@@ -1504,7 +1504,7 @@ fn copy_metadata_for_load(dst: i32, src: i32) {
                 // copyRangeMetadata: !nonnull if the range excludes 0 and the widths match
                 let bw = dl_ptr(sr_ptr_as_of(nt)).bits;
                 if bw == ty_bits(ty_scalar(vals[src].ty)) && !sr_range_md_contains_zero(node) {
-                    inst_set_md(dst, md_kind_id("nonnull"), md_get(MK_TUPLE, -1, [], false));
+                    inst_set_md(dst, MDK_NONNULL, md_get(MK_TUPLE, -1, [], false));
                 }
             }
             continue;
@@ -2041,7 +2041,7 @@ fn rw_integer_store(v0: i32, si: i32, tags: AAT) -> bool {
 
 // migrateDebugInfo: only dbg.assign markers need work, and assignment tracking is not ported.
 fn sr_migrate_debug_info(old_inst: i32) {
-    if inst_get_md(old_inst, md_kind_id("DIAssignID")) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+    if inst_get_md(old_inst, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
 }
 
 // visitStoreInst
@@ -2169,7 +2169,7 @@ fn rw_visit_memtransfer(ii: i32) -> bool {
     if !rw_splittable {
         let adj = rw_new_slice_ptr(vals[rw_old_ptr].ty);
         if is_dest {
-            if inst_get_md(ii, md_kind_id("DIAssignID")) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+            if inst_get_md(ii, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
             set_op(ii, 0, adj);
             sr_call_set_param_align(ii, 0, salign);
         } else {
@@ -2412,7 +2412,7 @@ fn sr_ptr_deref_bytes(v: i32) -> i64, bool {
     if is_inst(v) {
         let o = iop(v);
         if o == OP_LOAD {
-            if inst_get_md(v, md_kind_id("dereferenceable")) >= 0 || inst_get_md(v, md_kind_id("dereferenceable_or_null")) >= 0 {
+            if inst_get_md(v, MDK_DEREFERENCEABLE) >= 0 || inst_get_md(v, MDK_DEREFERENCEABLE_OR_NULL) >= 0 {
                 sr_not_ported("!dereferenceable loads in isDereferenceableAndAlignedPointer");
             }
             return 0, false;
@@ -2885,7 +2885,7 @@ fn presplit_loads_and_stores(ai: i32) -> bool {
                 let ptr = sr_adjusted_ptr(sbase, po, vals[sbase].ty, pre, sr_dl_index_bits(sr_ptr_as_of(vals[sbase].ty)));
                 let ps = irb_store(pl, ptr, sr_commonalign(sr_inst_align(si), po as! u64), false);
                 copy_loop_md(ps, si);
-                let dk = md_kind_id("DIAssignID");
+                let dk = MDK_DIASSIGNID;
                 let da = inst_get_md(si, dk);
                 if da >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
                 if aa_any(tags) { aa_set(ps, aa_adjust(tags, po, vals[pl].ty)); }
@@ -3021,7 +3021,7 @@ fn split_alloca(ai: i32) -> bool {
         }
     }
     if dbgrecs.len > 0 {
-        if inst_get_md(ai, md_kind_id("DIAssignID")) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+        if inst_get_md(ai, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
         var recs: i32[>..<] = [];
         m2r_find_dbg_users(ai, recs);
         // findDVRDeclares, then findDVRValues
@@ -3246,7 +3246,7 @@ fn agg_unfold_gep_select(g: i32) -> bool {
 fn sr_select_unknown_profile(s: i32) {
     // setExplicitlyUnknownBranchWeightsIfProfiled: only when the function has an entry count
     let f = inst_func(s);
-    let pk = md_kind_id("prof");
+    let pk = MDK_PROF;
     let p = sr_func_get_md(f, pk);
     if p < 0 || mds[p].nops < 2 { return; }
     let o0 = md_op(p, 0);
@@ -3403,7 +3403,7 @@ fn delete_dead_instructions(deleted: i32[>..<]&) -> bool {
             m2r_find_dbg_users(i, recs);
             for r in recs { if dbgrecs[r].kind as i64 == DR_DECLARE { dbg_delete_record(r); } }
         }
-        if inst_get_md(i, md_kind_id("DIAssignID")) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+        if inst_get_md(i, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
         sr_rauw(i, c_undef(vals[i].ty));
         for k in nops(i) {
             let o = op(i, k);
@@ -3985,7 +3985,7 @@ fn sr_split_if_then_else(cond: i32, at: i32, want_then: bool, want_else: bool, p
     }
     // CondBrInst::Create(Cond, TrueBlock, FalseBlock) replacing the head's branch (ReplaceInstWithInst)
     let nb = create_inst(OP_CONDBR, T_VOID, [cond, tb, fb]);
-    if prof >= 0 { inst_set_md(nb, md_kind_id("prof"), prof); }
+    if prof >= 0 { inst_set_md(nb, MDK_PROF, prof); }
     inst_insert_before(nb, hbr);
     let odl = inst_get_md(hbr, 0);
     if odl >= 0 && inst_get_md(nb, 0) < 0 { inst_set_md(nb, 0, odl); }
@@ -3997,7 +3997,7 @@ fn sr_split_if_then_else(cond: i32, at: i32, want_then: bool, want_else: bool, p
 
 // rewriteMemOpOfSelect(SI, I, Spec, DTU)
 fn rewrite_mem_op_of_select(si: i32, i: i32, spec: i32) {
-    let prof = inst_get_md(si, md_kind_id("prof"));
+    let prof = inst_get_md(si, MDK_PROF);
     var head: i32 = -1;
     var tail: i32 = -1;
     if spec <= 0 {
@@ -4009,7 +4009,7 @@ fn rewrite_mem_op_of_select(si: i32, i: i32, spec: i32) {
         if (spec & 1) != 0 {
             // CondBrInst::swapSuccessors (with !prof swapped)
             let hb = block_terminator(head);
-            let pk = md_kind_id("prof");
+            let pk = MDK_PROF;
             let pm = inst_get_md(hb, pk);
             if pm >= 0 {
                 // swapProfMetadata: the two branch weights trade places

@@ -35,9 +35,25 @@ var tti_module: i32 = -1;
 fn tti_init(m: i32) { tti_init_function(-1, m); }
 
 // TargetIRAnalysis::run(F): the subtarget of an x86 target depends on the function's attributes.
+// The (triple, function attribute list) the TTI state was last set up for. LLVM computes a function's TTI once
+// (TargetIRAnalysis results are never invalidated) and the subtarget only from the triple and the function's
+// attributes, so setting it up again for the same pair finds the same state: skip it.
+var tti_last_triple: i32 = -2;
+var tti_last_alist: i32 = -2;
+var tti_last_kind: i64 = -1;
+
 fn tti_init_function(fv: i32, m: i32) {
     tti_module = m;
     let t = modules[m].triple;
+    let al = if fv >= 0 { globs[glob_of(fv)].attrs } else { -1 };
+    if t == tti_last_triple && al == tti_last_alist && tti_last_kind >= 0 { tti_kind = tti_last_kind; return; }
+    tti_last_kind = -1;
+    tti_init_function_uncached(fv, t);
+    tti_last_triple = t;
+    tti_last_alist = al;
+    tti_last_kind = tti_kind;
+}
+fn tti_init_function_uncached(fv: i32, t: i32) {
     if t < 0 || sbytes(t).len == 0 { tti_kind = TTI_NONE; return; }
     let s = sbytes(t);
     if starts_with(s, "x86_64") || starts_with(s, "i386") || starts_with(s, "i686") || starts_with(s, "i586") ||

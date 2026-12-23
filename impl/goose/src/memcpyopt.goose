@@ -157,12 +157,12 @@ fn mcb_select(c: i32, a: i32, b: i32) -> i32 {
 
 // copyMetadata(Src, {MD_DIAssignID})
 fn mc_copy_assign_id(dst: i32, src: i32) {
-    let k = md_kind_id("DIAssignID");
+    let k = MDK_DIASSIGNID;
     let m = inst_get_md(src, k);
     if m >= 0 { inst_set_md(dst, k, m); }
 }
 fn mc_check_no_assign_id(i: i32) {
-    if inst_get_md(i, md_kind_id("DIAssignID")) >= 0 { mc_not_ported("mergeDIAssignID"); }
+    if inst_get_md(i, MDK_DIASSIGNID) >= 0 { mc_not_ported("mergeDIAssignID"); }
 }
 
 // Value::getPointerOffsetFrom(Other, DL)
@@ -609,7 +609,7 @@ fn mc_has_one_use(v: i32) -> bool { let u = vals[v].first_use; return u >= 0 && 
 // processStore(SI, BBI)
 fn mc_process_store(si: i32) -> bool {
     if !mc_is_simple(si) { return false; }
-    if inst_get_md(si, md_kind_id("nontemporal")) >= 0 { return false; }
+    if inst_get_md(si, MDK_NONTEMPORAL) >= 0 { return false; }
     let sv = op(si, 0);
     let st = vals[sv].ty;
     if ty_kind(ty_scalar(st)) == TK_PTR && dl_is_nonintegral_as(ptr_as(st)) { return false; }
@@ -892,7 +892,7 @@ fn mc_memset_memcpy(mc: i32, ms: i32, q: i32) -> bool {
     let len = mcb_select(ule, c_null(vals[dest_size].ty), diff);
     if is_inst_op(len, OP_SELECT) && ic::ic_fn_entry_count(mc_fn) != 0 {
         let ops: i32[2] = [md_string("unknown"), md_string("memcpyopt")];
-        inst_set_md(len, md_kind_id("prof"), md_get(MK_TUPLE, -1, ops, false));
+        inst_set_md(len, MDK_PROF, md_get(MK_TUPLE, -1, ops, false));
     }
     let nms = mcb_memset(mcb_ptr_add(dest, src_size, false), op(ms, 1), len, align, false);
     let last = mssa_access_of(mc);
@@ -1094,7 +1094,7 @@ fn mc_stack_move(load: i32, store: i32, dptr: i32, sptr: i32, size: u64, scalabl
     rauw(da, nd);
     mc_erase(da);
     // dropUnknownNonDebugMetadata: keep !dbg and !DIAssignID
-    let kda = md_kind_id("DIAssignID");
+    let kda = MDK_DIASSIGNID;
     let si = inst_of(sa);
     var kinds: i32[>..<] = [];
     for x in insts[si].nmd {

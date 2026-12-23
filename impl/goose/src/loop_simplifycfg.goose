@@ -146,7 +146,7 @@ fn lsc_analyze() {
 // Function::hasProfileData: a function_entry_count other than -1
 fn lsc_has_profile_data(fv: i32) -> bool {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];

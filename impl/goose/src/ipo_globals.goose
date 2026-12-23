@@ -140,7 +140,7 @@ fn ig_comdat(v: i32) -> i32 {
 // GlobalObject::hasMetadataOtherThanDebugLocAndGuid
 fn ig_has_md_other_than_dbg_and_guid(v: i32) -> bool {
     let g = globs[glob_of(v)];
-    let guid = md_kind_id("guid");
+    let guid = MDK_GUID;
     for k in g.nmd { let kk = md_att[g.md + 2 * k]; if kk != 0 && kk != guid { return true; } }
     return false;
 }
@@ -993,12 +993,12 @@ recursive fn gd_pointer_at_offset(c0: i32, off: u64, top: i32) -> i32 {
     }
     return -1;
 }
-fn gd_md_type_kind() -> i32 { md_kind_id("type") }
+fn gd_md_type_kind() -> i32 { MDK_TYPE }
 
 // ScanVTables
 fn gd_scan_vtables(m: i32) {
     let tk = gd_md_type_kind();
-    let vk = md_kind_id("vcall_visibility");
+    let vk = MDK_VCALL_VISIBILITY;
     var gv = modules[m].first_gvar;
     while gv >= 0 {
         let g = globs[glob_of(gv)];
@@ -1219,7 +1219,7 @@ fn ig_global_identifier(v: i32, out: u8[>..]&) {
 }
 // GlobalValue::assignGUID
 fn ig_assign_guid(v: i32) {
-    let k = md_kind_id("guid");
+    let k = MDK_GUID;
     if ig_get_md(v, k) >= 0 { return; }
     var id: u8[>..] = [];
     ig_global_identifier(v, id);

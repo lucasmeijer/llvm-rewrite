@@ -1018,7 +1018,7 @@ recursive fn kfc_from_operator(v: i32, de: AP, interested: u64, knot: u64, depth
         return kfc_intersect_with(r1, r2);
     }
     if o == OP_LOAD {
-        let md = inst_get_md(v, md_kind_id("nofpclass"));
+        let md = inst_get_md(v, MDK_NOFPCLASS);
         if md < 0 { return known; }
         let mv = cint_lo(mds[md_op(md, 0)].extra);
         return kfc_known_not(known, mv & FCL_ALL);

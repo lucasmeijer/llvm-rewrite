@@ -935,7 +935,7 @@ fn av_materialize(a: AV, load: i32, insert_pt: i32) -> i32 {
             return cl;
         }
         let res = vnc_get_value_for_load(cl, a.off, lty, insert_pt, inst_func(load));
-        if inst_get_md(cl, md_kind_id("noundef")) < 0 {
+        if inst_get_md(cl, MDK_NOUNDEF) < 0 {
             let keep: i32[6] = [MDK_DEREFERENCEABLE, MDK_DEREFERENCEABLE_OR_NULL, MDK_INVARIANT_LOAD, MDK_INVARIANT_GROUP, MDK_ALIAS_SCOPE, MDK_NOALIAS];
             gvn_drop_unknown_md(cl, keep);
         }
@@ -1196,7 +1196,7 @@ fn gvn_eliminate_partially_redundant_load(load: i32, vpb: AVB[>..<]&, avail: BV[
         var any_tag = false;
         for k in aa_kinds { if inst_get_md(load, k) >= 0 { any_tag = true; } }
         if any_tag { for k in aa_kinds { let m = inst_get_md(load, k); if m >= 0 { inst_set_md(nl, k, m); } else { inst_erase_md(nl, k); } } }
-        let others: i32[4] = [MDK_INVARIANT_LOAD, MDK_INVARIANT_GROUP, MDK_RANGE, md_kind_id("nofpclass")];
+        let others: i32[4] = [MDK_INVARIANT_LOAD, MDK_INVARIANT_GROUP, MDK_RANGE, MDK_NOFPCLASS];
         for k in others { let m = inst_get_md(load, k); if m >= 0 { inst_set_md(nl, k, m); } }
         let ag = inst_get_md(load, MDK_ACCESS_GROUP);
         if ag >= 0 && li_loop_for(inst_parent(load)) == li_loop_for(ub) { inst_set_md(nl, MDK_ACCESS_GROUP, ag); }

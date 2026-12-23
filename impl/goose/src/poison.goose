@@ -57,8 +57,8 @@ fn has_poison_generating_attributes(v: i32) -> bool {
     return false;
 }
 fn has_poison_generating_metadata(v: i32) -> bool {
-    return inst_get_md(v, md_kind_id("range")) >= 0 || inst_get_md(v, md_kind_id("nonnull")) >= 0 ||
-           inst_get_md(v, md_kind_id("align")) >= 0 || inst_get_md(v, md_kind_id("nofpclass")) >= 0;
+    return inst_get_md(v, MDK_RANGE) >= 0 || inst_get_md(v, MDK_NONNULL) >= 0 ||
+           inst_get_md(v, MDK_ALIGN) >= 0 || inst_get_md(v, MDK_NOFPCLASS) >= 0;
 }
 fn has_poison_generating_annotations(v: i32) -> bool {
     if has_poison_generating_flags(v) { return true; }
@@ -314,8 +314,8 @@ recursive fn guaranteed_not_undef_or_poison_i(v: i32, cxt: i32, depth: i64, kind
         }
     }
     if is_inst_op(v, OP_LOAD) {
-        if inst_get_md(v, md_kind_id("noundef")) >= 0 || inst_get_md(v, md_kind_id("dereferenceable")) >= 0 ||
-           inst_get_md(v, md_kind_id("dereferenceable_or_null")) >= 0 { return true; }
+        if inst_get_md(v, MDK_NOUNDEF) >= 0 || inst_get_md(v, MDK_DEREFERENCEABLE) >= 0 ||
+           inst_get_md(v, MDK_DEREFERENCEABLE_OR_NULL) >= 0 { return true; }
     }
     if program_undefined_if_undef_or_poison(v, !inc_undef) { return true; }
     if cxt < 0 || sq_no_dt || gnp_no_dt { return false; }

@@ -332,7 +332,7 @@ fn ap_do_promotion(f: i32) -> i32 {
     let fg = globs[g];
     for k in fg.nmd {
         let kind = md_att[fg.md + 2 * k];
-        if kind == md_kind_id("type") { ap_fail("copyMetadata of !type attachments"); }
+        if kind == MDK_TYPE { ap_fail("copyMetadata of !type attachments"); }
         glob_add_md(nf, kind, md_att[fg.md + 2 * k + 1]);
     }
     // F->setSubprogram(nullptr)
@@ -404,7 +404,7 @@ fn ap_do_promotion(f: i32) -> i32 {
                         for kn in aa_kinds { let kid = md_kind_id(kn); inst_set_md(li, kid, inst_get_md(mx, kid)); }
                         let cp_kinds: const u8[:][] = ["dereferenceable", "dereferenceable_or_null", "noundef", "nontemporal"];
                         for kn in cp_kinds { let kid = md_kind_id(kn); let md = inst_get_md(mx, kid); if md >= 0 { inst_set_md(li, kid, md); } }
-                        if inst_get_md(li, md_kind_id("noundef")) >= 0 {
+                        if inst_get_md(li, MDK_NOUNDEF) >= 0 {
                             let pg_kinds: const u8[:][] = ["range", "nonnull", "align", "nofpclass"];
                             for kn in pg_kinds { let kid = md_kind_id(kn); let md = inst_get_md(mx, kid); if md >= 0 { inst_set_md(li, kid, md); } }
                         }

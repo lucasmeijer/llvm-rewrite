@@ -409,10 +409,14 @@ fn first_insertion_pt(bb: i32) -> i32 {
 }
 fn is_droppable_user(u: i32) -> bool { let id = inst_iid(u); id == IID_assume || id == IID_pseudoprobe }
 
+// -instcombine-code-sinking / -instcombine-max-sink-users (cl::opt globals in LLVM), read once per run
+var ic_code_sinking = true;
+var ic_max_sink_users: i64 = 32;
+
 // getOptionalSinkBlockForInst (the lambda in run()): -1 = none
 fn ic_sink_block_for(i: i32) -> i32 {
-    if !flag_bool("instcombine-code-sinking", true) { return -1; }
-    let max_users = flag_int("instcombine-max-sink-users", 32);
+    if !ic_code_sinking { return -1; }
+    let max_users = ic_max_sink_users;
     let bb = inst_parent(i);
     var user_parent: i32 = -1;
     var nusers: i64 = 0;
@@ -479,7 +483,7 @@ fn ic_try_to_sink(i: i32, dest: i32) -> bool {
     if inst_may_write_memory(i) {
         if !ic_sole_write_to_dead_local(i) { return false; }
     }
-    if inst_may_read_memory(i) && inst_get_md(i, md_kind_id("invariant.load")) < 0 {
+    if inst_may_read_memory(i) && inst_get_md(i, MDK_INVARIANT_LOAD) < 0 {
         if unique_predecessor(dest) != src { return false; }
         var s = inst_next(i);
         while s >= 0 {
@@ -644,8 +648,8 @@ fn ic_ast_track(l: i32, set: HMap&) {
     }
 }
 fn ic_ast_analyse(i: i32) {
-    ic_ast_track(inst_get_md(i, md_kind_id("alias.scope")), ic_ast_scopes);
-    ic_ast_track(inst_get_md(i, md_kind_id("noalias")), ic_ast_noalias);
+    ic_ast_track(inst_get_md(i, MDK_ALIAS_SCOPE), ic_ast_scopes);
+    ic_ast_track(inst_get_md(i, MDK_NOALIAS), ic_ast_noalias);
 }
 // isNoAliasScopeDeclDead
 fn ic_ast_decl_dead(i: i32) -> bool {
@@ -857,7 +861,7 @@ fn ic_run() -> bool {
 
 fn ic_register_assumption(a: i32) { ac_register_assumption(a); }
 fn ic_copy_annotation_md(dst: i32, src: i32) {
-    let k = md_kind_id("annotation");
+    let k: i32 = 30;   // MD_annotation (FixedMetadataKinds.def)
     let m = inst_get_md(src, k);
     if m >= 0 { ic_not_ported("!annotation metadata"); }
 }
@@ -959,6 +963,8 @@ fn instcombine_run(fv: i32, verify_fixpoint: bool, max_iter: i64) -> u32 {
     ic_fn = fv;
     ic_aa_fn = -1;
     ic_experiment_lenient = flag_bool("goose-ic-lenient", false);
+    ic_code_sinking = flag_bool("instcombine-code-sinking", true);
+    ic_max_sink_users = flag_int("instcombine-max-sink-users", 32);
     let vf = verify_fixpoint && aset_find_str(alist_fn(func_attrs(fv)), "instcombine-no-verify-fixpoint") < 0;
     // Lower dbg.declare records, otherwise their value may be clobbered by instcombine.
     var made = false;
@@ -1103,7 +1109,7 @@ fn visit_cond_br(bi: i32) -> i32 {
                 nm.append(val_name(a));
                 let notx = icb_not(a, nm);
                 let orv = icb_logical_or(notx, y, "");
-                if is_inst(orv) && is_inst(cond) && inst_get_md(cond, md_kind_id("prof")) >= 0 {
+                if is_inst(orv) && is_inst(cond) && inst_get_md(cond, MDK_PROF) >= 0 {
                     ic_not_ported("swapped branch weights on a canonicalized logical or");
                 }
                 ic_swap_successors(bi);

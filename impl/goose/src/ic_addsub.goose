@@ -772,7 +772,8 @@ fn visit_add(i: i32) -> i32 {
         }
     }
     // A+B --> A|B iff A and B have no bits set in common.
-    let ncb = no_common_bits_set_result(lhs, rhs, i);
+    wc_begin(lhs, rhs);   // WithCache<const Value *> LHSCache(LHS), RHSCache(RHS)
+    let ncb = no_common_bits_set_result_wc(i);
     if ncb == NCB_KNOWN { return ic_new_binop_flags(OP_OR, lhs, rhs, FL_DISJOINT); }
     if ncb == NCB_ONLY_IF_UNDEF_IGNORED { return ic_new_binop(OP_OR, lhs, rhs); }
     r = narrow_math_if_no_overflow(i);
@@ -916,8 +917,8 @@ fn visit_add(i: i32) -> i32 {
     r = try_fold_inst_with_ctpop_with_not(i);
     if r >= 0 { return r; }
     var changed = false;
-    if !op_nsw(i) && will_not_overflow_signed_add(lhs, rhs, i) { changed = true; set_nsw(i, true); }
-    if !op_nuw(i) && will_not_overflow_unsigned_add(lhs, rhs, i) { changed = true; set_nuw(i, true); }
+    if !op_nsw(i) && will_not_overflow_signed_add_wc(i) { changed = true; set_nsw(i, true); }
+    if !op_nuw(i) && will_not_overflow_unsigned_add_wc(i) { changed = true; set_nuw(i, true); }
     r = canonicalize_lowbit_mask(i);
     if r >= 0 { return r; }
     r = canonicalize_cond_signext_of_high_bit_extract(i);

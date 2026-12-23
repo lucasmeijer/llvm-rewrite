@@ -328,7 +328,7 @@ let LSK_UNORDERED_ATOMIC_MEMCPY = 4;
 fn lir_is_legal_store(si: i32) -> i64 {
     if inst_is_volatile(si) { return LSK_NONE; }
     if !ldst_is_unordered(si) { return LSK_NONE; }
-    if inst_get_md(si, md_kind_id("nontemporal")) >= 0 { return LSK_NONE; }
+    if inst_get_md(si, MDK_NONTEMPORAL) >= 0 { return LSK_NONE; }
     let sv = lir_store_val(si);
     let sp = lir_store_ptr(si);
     let svt: i32 = vals[sv].ty;

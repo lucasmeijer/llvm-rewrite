@@ -75,6 +75,68 @@ fn cr_including_known_bits(v: i32, for_signed: bool) -> CRange {
     return rg_intersect_t(cr1, cr2, if for_signed { RG_SIGNED } else { RG_UNSIGNED });
 }
 
+// WithCache<const Value *> (llvm/Analysis/WithCache.h) for a caller's two operands (slot 0 = LHS, 1 = RHS): the
+// KnownBits are computed by the first query that wants them and reused by the later ones, as in
+// InstCombinerImpl::visitAdd's LHSCache/RHSCache. wc_begin starts a pair; only the *_wc entry points read it.
+var wc_val: i32[2] = [-1, -1];
+var wc_has: bool[2] = [false, false];
+var wc_kbs: KB[2];
+
+fn wc_begin(l: i32, r: i32) { wc_val[0] = l; wc_val[1] = r; wc_has[0] = false; wc_has[1] = false; }
+// WithCache::getKnownBits(SQ) with the SimplifyQuery's context instruction cx
+fn wc_known(slot: i64, cx: i32) -> KB {
+    if !wc_has[slot] {
+        kb_cxt = cx;
+        wc_kbs[slot] = kb_compute_all(wc_val[slot], 0);
+        wc_has[slot] = true;
+    }
+    return wc_kbs[slot];
+}
+// computeConstantRangeIncludingKnownBits(WithCache V, ForSigned, SQ)
+fn cr_including_known_bits_wc(slot: i64, for_signed: bool, cx: i32) -> CRange {
+    let k = wc_known(slot, cx);
+    let cr1 = rg_from_kb(k, for_signed);
+    kb_cxt = cx;
+    let cr2 = compute_constant_range(wc_val[slot], for_signed, true, 0);
+    return rg_intersect_t(cr1, cr2, if for_signed { RG_SIGNED } else { RG_UNSIGNED });
+}
+// computeOverflowForUnsignedAdd(LHSCache, RHSCache, SQ)
+fn ovf_unsigned_add_wc(cx: i32) -> i64 {
+    let lr = cr_including_known_bits_wc(0, false, cx);
+    let rr = cr_including_known_bits_wc(1, false, cx);
+    return rg_unsigned_add_may_overflow(lr, rr);
+}
+// computeOverflowForSignedAdd(LHSCache, RHSCache, nullptr, SQ)
+fn ovf_signed_add_wc(cx: i32) -> i64 {
+    let l = wc_val[0];
+    let r = wc_val[1];
+    kb_cxt = cx;
+    let s1 = ncsb_q(l, 0);
+    if s1 > 1 {
+        kb_cxt = cx;
+        if ncsb_q(r, 0) > 1 { return OF_NEVER; }
+    }
+    let lr = cr_including_known_bits_wc(0, true, cx);
+    let rr = cr_including_known_bits_wc(1, true, cx);
+    return rg_signed_add_may_overflow(lr, rr);
+}
+fn will_not_overflow_signed_add_wc(cx: i32) -> bool { ovf_signed_add_wc(cx) == OF_NEVER }
+fn will_not_overflow_unsigned_add_wc(cx: i32) -> bool { ovf_unsigned_add_wc(cx) == OF_NEVER }
+// getNoCommonBitsSetResult(LHSCache, RHSCache, SQ)
+fn no_common_bits_set_result_wc(cx: i32) -> i64 {
+    let l = wc_val[0];
+    let r = wc_val[1];
+    let res = ncb_special_cases(l, r, cx);
+    if res == NCB_KNOWN { return NCB_KNOWN; }
+    let cres = ncb_special_cases(r, l, cx);
+    if cres == NCB_KNOWN { return NCB_KNOWN; }
+    let lk = wc_known(0, cx);
+    let rk = wc_known(1, cx);
+    if ap_is_all_ones(ap_or(lk.z, rk.z)) { return NCB_KNOWN; }
+    if res == NCB_ONLY_IF_UNDEF_IGNORED || cres == NCB_ONLY_IF_UNDEF_IGNORED { return NCB_ONLY_IF_UNDEF_IGNORED; }
+    return NCB_UNKNOWN;
+}
+
 fn ovf_unsigned_mul(l: i32, r: i32, cx: i32, nsw: bool) -> i64 {
     kb_cxt = cx;
     let lr = cr_including_known_bits(l, false);

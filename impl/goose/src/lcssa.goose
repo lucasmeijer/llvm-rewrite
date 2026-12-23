@@ -45,8 +45,39 @@ var lcssa_collect: bool = false;
 var lcssa_phis_to_remove: i32[>..<];
 var lcssa_inserted: i32[>..<];
 
+// LoopExitBlocksTy: each loop's exit blocks, computed once per formLCSSA* entry point and shared by the calls
+// below it (LLVM passes one map down through formLCSSARecursivelyImpl / formLCSSAImpl /
+// formLCSSAForInstructionsImpl). Indexed by loop id; an entry is valid when its stamp is the current lcx_gen.
+var lcx_gen: i32 = 0;
+var lcx_stamp: i32[>..<];
+var lcx_at: i32[>..<];
+var lcx_n: i32[>..<];
+var lcx_blocks: i32[>..<];
+
+fn lcx_new_map() { lcx_gen += 1; lcx_blocks.resize(0); }
+// LoopExitBlocks.try_emplace(L) (+ L->getExitBlocks when inserted), copied into out
+fn lcx_exit_blocks(l: i32, out: i32[>..<]&) {
+    let li = l as i64;
+    while lcx_stamp.len <= li { lcx_stamp.push(-1); lcx_at.push(0); lcx_n.push(0); }
+    if lcx_stamp[li] != lcx_gen {
+        loop_exit_blocks(l, out);
+        lcx_stamp[li] = lcx_gen;
+        lcx_at[li] = lcx_blocks.len as i32;
+        lcx_n[li] = out.len as i32;
+        for b in out { lcx_blocks.push(b); }
+        return;
+    }
+    out.clear();
+    let at = lcx_at[li] as i64;
+    for k in lcx_n[li] as i64 { out.push(lcx_blocks[at + k]); }
+}
+
 // formLCSSAForInstructions(Worklist, DT, LI, SE, PHIsToRemove, InsertedPHIs)
 fn form_lcssa_for_instructions(worklist: i32[>..<]&) -> bool {
+    lcx_new_map();
+    return form_lcssa_for_instructions_impl(worklist);
+}
+fn form_lcssa_for_instructions_impl(worklist: i32[>..<]&) -> bool {
     var changed = false;
     var to_rewrite: i32[>..<] = [];     // use ids
     var exits: i32[>..<] = [];
@@ -61,7 +92,7 @@ fn form_lcssa_for_instructions(worklist: i32[>..<]&) -> bool {
         let fv = block_func(ibb);
         let l = li_loop_for(ibb);
         if l < 0 { fatal("internal: LCSSA instruction is not in a loop"); }
-        loop_exit_blocks(l, exits);
+        lcx_exit_blocks(l, exits);
         if exits.len == 0 { continue; }
         var u = vals[iv].first_use;
         while u >= 0 {
@@ -153,8 +184,12 @@ fn blocks_dominating_exits(l: i32, exits: const i32[:], out: i32[>..<]&) {
 
 // formLCSSA(L, DT, LI, SE)
 fn form_lcssa(l: i32) -> bool {
+    lcx_new_map();
+    return form_lcssa_impl(l);
+}
+fn form_lcssa_impl(l: i32) -> bool {
     var exits: i32[>..<] = [];
-    loop_exit_blocks(l, exits);
+    lcx_exit_blocks(l, exits);
     if exits.len == 0 { return false; }
     var doms: i32[>..<] = [];
     blocks_dominating_exits(l, exits, doms);
@@ -173,14 +208,18 @@ fn form_lcssa(l: i32) -> bool {
             i = inst_next(i);
         }
     }
-    return form_lcssa_for_instructions(wl);
+    return form_lcssa_for_instructions_impl(wl);
 }
 
 // formLCSSARecursively
-recursive fn form_lcssa_recursively(l: i32) -> bool {
+fn form_lcssa_recursively(l: i32) -> bool {
+    lcx_new_map();
+    return form_lcssa_recursively_impl(l);
+}
+recursive fn form_lcssa_recursively_impl(l: i32) -> bool {
     var changed = false;
-    for k in loop_nsubs(l) { if form_lcssa_recursively(loop_sub(l, k)) { changed = true; } }
-    if form_lcssa(l) { changed = true; }
+    for k in loop_nsubs(l) { if form_lcssa_recursively_impl(loop_sub(l, k)) { changed = true; } }
+    if form_lcssa_impl(l) { changed = true; }
     return changed;
 }
 

@@ -179,7 +179,7 @@ fn lsa_copy_metadata_for_load(dst: i32, src: i32) {
             let pty = vals[op(src, 0)].ty;
             let null_int = tf_fold(ce_cast(OP_PTRTOINT, c_null(pty), nt));
             let nonnull_int = tf_fold(ce_binop(OP_ADD, null_int, c_int_ty(nt, 1), 0));
-            inst_set_md(dst, md_kind_id("range"), md_get(MK_TUPLE, -1, [md_value(nonnull_int), md_value(null_int)], false));
+            inst_set_md(dst, MDK_RANGE, md_get(MK_TUPLE, -1, [md_value(nonnull_int), md_value(null_int)], false));
             continue;
         }
         if nm == "align" || nm == "dereferenceable" || nm == "dereferenceable_or_null" {
@@ -192,7 +192,7 @@ fn lsa_copy_metadata_for_load(dst: i32, src: i32) {
             if ty_kind(nt) != TK_PTR { continue; }
             let bw = dl_ptr(types[nt].n).bits;
             if bw == ty_scalar_bits(vals[src].ty) && !lsa_range_md_contains(node, ap_zero(bw)) {
-                inst_set_md(dst, md_kind_id("nonnull"), md_get(MK_TUPLE, -1, [], false));
+                inst_set_md(dst, MDK_NONNULL, md_get(MK_TUPLE, -1, [], false));
             }
             continue;
         }
@@ -706,7 +706,7 @@ fn unpack_load_to_aggregate(li: i32) -> i32 {
         if n == 1 {
             let nl = combine_load_to_new_type(li, ty_field(t, 0), ".unpack");
             lsa_copy_aa_metadata(nl, li);
-            inst_copy_md_kind(nl, li, md_kind_id("invariant.load"));
+            inst_copy_md_kind(nl, li, MDK_INVARIANT_LOAD);
             return ic_replace_inst_uses_with(li, icb_insert_value(c_poison(t), nl, [0], name));
         }
         if lsa_struct_has_padding(t) { return -1; }
@@ -723,7 +723,7 @@ fn unpack_load_to_aggregate(li: i32) -> i32 {
             un.append(name); un.append(".unpack");
             let l = icb_aligned_load(ty_field(t, i), p, lsa_common_alignment(al, off), un);
             lsa_copy_aa_metadata(l, li);
-            inst_copy_md_kind(l, li, md_kind_id("invariant.load"));
+            inst_copy_md_kind(l, li, MDK_INVARIANT_LOAD);
             v = icb_insert_value(v, l, [i as i32], "");
         }
         ic_set_name_v(v, name);
@@ -1242,7 +1242,7 @@ fn ic_merge_store_into_successor(si: i32) -> bool {
     let nsi = ic_new_store_like(merged, op(si, 1), si);
     ic_insert_new_before_head(nsi, pos);
     if merged_loc >= 0 { inst_set_md(nsi, 0, merged_loc); } else { inst_erase_md(nsi, 0); }
-    let dia = md_kind_id("DIAssignID");
+    let dia = MDK_DIASSIGNID;
     if inst_get_md(si, dia) >= 0 || inst_get_md(other_store, dia) >= 0 { ic_not_ported("mergeDIAssignID in mergeStoreIntoSuccessor"); }
     lsa_merge_aa_metadata(nsi, si, other_store);
     ic_erase(si);
@@ -1252,11 +1252,11 @@ fn ic_merge_store_into_successor(si: i32) -> bool {
 
 // NewSI->setAAMetadata(SI.getAAMetadata().merge(Other.getAAMetadata())) when SI has AA tags
 fn lsa_merge_aa_metadata(dst: i32, a: i32, b: i32) {
-    let k_tbaa = md_kind_id("tbaa");
-    let k_tbs = md_kind_id("tbaa.struct");
-    let k_scope = md_kind_id("alias.scope");
-    let k_noalias = md_kind_id("noalias");
-    let k_nas = md_kind_id("noalias.addrspace");
+    let k_tbaa = MDK_TBAA;
+    let k_tbs = MDK_TBAA_STRUCT;
+    let k_scope = MDK_ALIAS_SCOPE;
+    let k_noalias = MDK_NOALIAS;
+    let k_nas = MDK_NOALIAS_ADDRSPACE;
     // AAMDNodes::operator bool: any of TBAA, TBAAStruct, Scope, NoAlias (NoAliasAddrSpace is not tested)
     if inst_get_md(a, k_tbaa) < 0 && inst_get_md(a, k_tbs) < 0 && inst_get_md(a, k_scope) < 0 && inst_get_md(a, k_noalias) < 0 { return; }
     let ta = inst_get_md(a, k_tbaa);

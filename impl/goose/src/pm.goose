@@ -160,7 +160,40 @@ let IP_NEG_POWER2 = 13;
 let IP_LOWBITMASK_OR_ZERO = 14;
 let IP_NEG_POWER2_OR_ZERO = 15;
 
+// int_pred on the value x of a ConstantInt of w <= 64 bits: the same predicates on the u64, without an AP
+inline fn int_pred64(kind: i64, x0: u64, w: i64) -> bool {
+    let m = ap_m64(w);
+    let x = x0 & m;
+    let sign = (1 as u64) << ((w - 1) as u64);
+    let neg = (x & sign) != 0;
+    if kind == IP_ZERO { return x == 0; }
+    if kind == IP_ONE { return x == 1; }
+    if kind == IP_ALLONES { return x == m; }
+    if kind == IP_SIGNMASK { return x == sign; }
+    if kind == IP_NEGATIVE { return neg; }
+    if kind == IP_NONNEG { return !neg; }
+    let pow2 = x != 0 && (x & (x - 1)) == 0;
+    let mask = x != 0 && (x == m || (x & (x + 1)) == 0);
+    var npow2 = false;
+    if neg { let t = ((~x) + 1) & m; npow2 = (t & (t - 1)) == 0; }
+    if kind == IP_POWER2 { return pow2; }
+    if kind == IP_POWER2_OR_ZERO { return x == 0 || pow2; }
+    if kind == IP_LOWBITMASK { return mask; }
+    if kind == IP_STRICTLYPOS { return !neg && x != 0; }
+    if kind == IP_NONPOS { return neg || x == 0; }
+    if kind == IP_MAXSIGNED { return x == sign - 1; }
+    if kind == IP_NOT_MINSIGNED { return x != sign; }
+    if kind == IP_NEG_POWER2 { return npow2; }
+    if kind == IP_LOWBITMASK_OR_ZERO { return x == 0 || mask; }
+    if kind == IP_NEG_POWER2_OR_ZERO { return x == 0 || npow2; }
+    fatal("internal: unknown int predicate");
+    return false;
+}
+
 fn int_pred(kind: i64, c: i32) -> bool {
+    let cv = vals[c];
+    let w = ty_bits(ty_scalar(cv.ty));
+    if w <= 64 { return int_pred64(kind, csts[cv.sub].lo, w); }
     let x = ci_ap(c);
     if kind == IP_ZERO { return ap_is_zero(x); }
     if kind == IP_ONE { return ap_is_one(x); }

@@ -342,7 +342,7 @@ fn lver_version_loop(defs: const i32[:]) {
 // setExplicitlyUnknownBranchWeightsIfProfiled(BI, "loop-versioning")
 fn lver_set_unknown_weights_if_profiled(i: i32, fv: i32) {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];

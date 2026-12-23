@@ -101,10 +101,10 @@ fn ab_select(c: i32, t: i32, f: i32, name: const u8[:], mdfrom: i32) -> i32 {
     }
     let iv = create_inst(OP_SELECT, vals[t].ty, [c, t, f]);
     if mdfrom >= 0 {
-        let prof = inst_get_md(mdfrom, md_kind_id("prof"));
-        let unp = inst_get_md(mdfrom, md_kind_id("unpredictable"));
-        if prof >= 0 { inst_set_md(iv, md_kind_id("prof"), prof); }
-        if unp >= 0 { inst_set_md(iv, md_kind_id("unpredictable"), unp); }
+        let prof = inst_get_md(mdfrom, MDK_PROF);
+        let unp = inst_get_md(mdfrom, MDK_UNPREDICTABLE);
+        if prof >= 0 { inst_set_md(iv, MDK_PROF, prof); }
+        if unp >= 0 { inst_set_md(iv, MDK_UNPREDICTABLE, unp); }
     }
     return ab_insert(iv, name);
 }

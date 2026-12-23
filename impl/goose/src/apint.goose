@@ -465,6 +465,26 @@ fn ap_udivrem(a: AP, b: AP) -> AP, AP {
     if ap_fits_u64(a) && ap_fits_u64(b) { return ap_u64(a.lo / b.lo, w), ap_u64(a.lo % b.lo, w); }
     if ap_ult(a, b) { return ap_zero(w), a; }
     let n = ap_nw(w);
+    if ap_fits_u64(b) && b.lo <= 0xFFFFFFFF {
+        // a one-digit divisor: short division over a's 32-bit digits, as APInt::divide does for n == 1
+        let d = b.lo;
+        let ax0 = a.ix as i64;
+        let q0 = ap_alloc(w);
+        var r: u64 = 0;
+        var i = n - 1;
+        while i >= 0 {
+            let x = apw[ax0 + i];
+            let hi = (r << 32) | (x >> 32);
+            let qh = hi / d;
+            r = hi % d;
+            let lo = (r << 32) | (x & 0xFFFFFFFF);
+            let ql = lo / d;
+            r = lo % d;
+            apw[(q0 as i64) + i] = (qh << 32) | ql;
+            i--;
+        }
+        return ap_fin(w, q0), ap_u64(r, w);
+    }
     let qx = ap_alloc(w);
     let rx = apw.len;              // n + 1 scratch words for the running remainder
     apw.resize(rx + n + 1, 0);

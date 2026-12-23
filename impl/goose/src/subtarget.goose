@@ -75,6 +75,7 @@ fn st_warn_features(fs: const u8[:]) {
 // opt's TargetMachine creation (codegen::createTargetMachineForTriple) for the module's triple
 fn st_init_target_machine(m: i32) {
     st_keys.clear();
+    st_touched.resize(0);
     let t = modules[m].triple;
     st_active = t >= 0 && st_is_x86_triple(sbytes(t));
     if !st_active { return; }
@@ -96,8 +97,17 @@ fn st_is_uint(s: const u8[:]) -> bool {
 }
 
 // X86TargetMachine::getSubtargetImpl(F): creates (and warns about) the subtarget the first time its key is seen
+// the attribute list each function (by glob id) was last touched with, + 1: its key depends on nothing else, and
+// a key is only acted on the first time it is seen, so touching the same function again is a no-op
+var st_touched: i32[>..<];
+
 fn st_touch(fv: i32) {
     if !st_active { return; }
+    let g = glob_of(fv) as i64;
+    let al1 = globs[g].attrs + 1;
+    while st_touched.len <= g { st_touched.push(0); }
+    if st_touched[g] == al1 { return; }
+    st_touched[g] = al1;
     let cpu_a = st_fn_str(fv, "target-cpu");
     let tune_a = st_fn_str(fv, "tune-cpu");
     let fs_a = st_fn_str(fv, "target-features");

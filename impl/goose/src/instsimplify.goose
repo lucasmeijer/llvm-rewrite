@@ -1484,9 +1484,9 @@ fn pointer_deref_bytes(v: i32) -> u64, bool {
             let c = mds[o].extra;
             return ap_limited(ci_ap(c), 0xFFFFFFFFFFFFFFFF);
         }
-        let b = md_bytes(md_kind_id("dereferenceable"));
+        let b = md_bytes(MDK_DEREFERENCEABLE);
         if b != 0 { return b, false; }
-        return md_bytes(md_kind_id("dereferenceable_or_null")), true;
+        return md_bytes(MDK_DEREFERENCEABLE_OR_NULL), true;
     }
     return 0, false;
 }
@@ -2043,7 +2043,7 @@ fn simplify_icmp_with_intrinsic_on_lhs(p: i64, l: i32, r: i32) -> i32 {
 // getRange(V, IIQ): range metadata, argument or call range attribute
 fn get_range_of(v: i32) -> bool {
     if is_inst(v) {
-        let md = inst_get_md(v, md_kind_id("range"));
+        let md = inst_get_md(v, MDK_RANGE);
         if md >= 0 { vt_cr = range_md_cr(md); return true; }
     }
     if is_arg(v) { return arg_range(v); }

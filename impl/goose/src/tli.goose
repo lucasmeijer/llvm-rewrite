@@ -444,15 +444,26 @@ fn tli_valid_proto(fty: i32, lf: i32) -> bool {
 
 // getLibFunc(const Function&): not for intrinsics; the name (minus a leading \1) must be known and the
 // prototype must match.
+// Function::LibFuncCache: the name lookup per function, kept with the name it was made for (LLVM resets the
+// cache when the name changes). Indexed by glob id; -2 = not looked up yet, -1 = NotLibFunc.
+var tli_lf_cache: i32[>..];
+var tli_lf_cache_name: i32[>..];
+
 fn tli_get_libfunc(fv: i32) -> i32 {
     let g = glob_of(fv);
     tli_init(globs[g].module);
     if globs[g].intrinsic != 0 { return -1; }
-    if vals[fv].name < 0 { return -1; }
-    var nm = sbytes(vals[fv].name);
-    if nm.len > 0 && nm[0] == 1 { nm = nm[1..]; }
-    if nm.len == 0 { return -1; }
-    let lf = tli_lookup_name(nm);
+    let name = vals[fv].name;
+    if name < 0 { return -1; }
+    let gi = g as i64;
+    while tli_lf_cache.len <= gi { tli_lf_cache.push(-2); tli_lf_cache_name.push(-1); }
+    if tli_lf_cache[gi] == -2 || tli_lf_cache_name[gi] != name {
+        var nm = sbytes(name);
+        if nm.len > 0 && nm[0] == 1 { nm = nm[1..]; }
+        tli_lf_cache[gi] = if nm.len == 0 { -1 } else { tli_lookup_name(nm) };
+        tli_lf_cache_name[gi] = name;
+    }
+    let lf = tli_lf_cache[gi];
     if lf < 0 { return -1; }
     if !tli_valid_proto(globs[g].vty, lf) { return -1; }
     return lf;

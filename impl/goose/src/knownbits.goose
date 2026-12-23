@@ -750,7 +750,7 @@ fn pointer_alignment(v: i32) -> i64 {
         return 1;
     }
     if is_inst_op(v, OP_LOAD) {
-        let md = inst_get_md(v, md_kind_id("align"));
+        let md = inst_get_md(v, MDK_ALIGN);
         if md >= 0 { return ap_limited(ci_ap(mds[md_op(md, 0)].extra), 0x7FFFFFFFFFFFFFFF) as i64; }
         return 1;
     }
@@ -1119,7 +1119,7 @@ recursive fn kb_from_operator(iv: i32, de: AP, known0: KB, depth: i64) -> KB {
     let o = opcode_of(iv);
     let is_i = vals[iv].kind == VK_INST;
     if o == OP_LOAD {
-        let rm = iiq_md(iv, md_kind_id("range"));
+        let rm = iiq_md(iv, MDK_RANGE);
         if rm >= 0 { known = kb_from_range_md(rm, w); }
         return known;
     }
@@ -1475,7 +1475,7 @@ recursive fn kb_phi(p: i32, de: AP, known0: KB, depth: i64) -> KB {
 recursive fn kb_call(iv: i32, de: AP, known0: KB, depth: i64) -> KB {
     var known = known0;
     let w = kb_bw(known);
-    let rm = iiq_md(iv, md_kind_id("range"));
+    let rm = iiq_md(iv, MDK_RANGE);
     if rm >= 0 { known = kb_from_range_md(rm, w); }
     if call_range(iv) { known = kb_union(known, rg_to_kb(vt_cr)); }
     let rv = returned_arg_operand(iv);

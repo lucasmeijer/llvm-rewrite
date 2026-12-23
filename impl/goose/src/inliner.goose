@@ -320,8 +320,8 @@ fn str_contains(h: const u8[:], n: const u8[:]) -> bool {
 // promoteCall: the call's function type equals the callee's here (isLegalToPromote fails loudly otherwise)
 fn promote_call(cb: i32, f: i32) {
     set_op(cb, nops(cb) - 1, f);
-    inst_erase_md(cb, md_kind_id("prof"));
-    inst_erase_md(cb, md_kind_id("callees"));
+    inst_erase_md(cb, MDK_PROF);
+    inst_erase_md(cb, MDK_CALLEES);
     if insts[inst_of(cb)].ty2 != globs[glob_of(f)].vty { inl_not_ported("promoteCall with a different function type"); }
 }
 

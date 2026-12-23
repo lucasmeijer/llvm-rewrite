@@ -706,7 +706,7 @@ recursive fn make_loop_invariant(l: i32, v: i32, ins_pt: i32, changed: bool&) ->
     // setExplicitlyUnknownBranchWeightsIfProfiled(*I, "LoopInfo") when no !prof was kept
     if iop(v) == OP_SELECT && orig != loop_header(l) && ls_fn_entry_count(inst_func(v)) > 0 {
         let ops: i32[2] = [md_string("unknown"), md_string("LoopInfo")];
-        inst_set_md(v, md_kind_id("prof"), md_get(MK_TUPLE, -1, ops, false));
+        inst_set_md(v, MDK_PROF, md_get(MK_TUPLE, -1, ops, false));
     }
     if mli_se { sc_forget_block_and_loop_dispositions(v); }
     changed = true;
@@ -718,7 +718,7 @@ var mli_se: bool = false;
 // Function::getEntryCount()->getCount() (0 when absent)
 fn ls_fn_entry_count(fv: i32) -> u64 {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];

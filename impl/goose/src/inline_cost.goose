@@ -495,7 +495,10 @@ struct CAS {
     static_bonus: i64, boost_indirect: bool, ignore_threshold: bool, cba_enabled: bool, cost: i64,
     cost_at_bb_start: i64, cold_size: i64, decided_by_cost_threshold: bool, decided_by_cb: bool, single_bb: bool,
     sroa_savings: i64, sroa_lost: i64, with_bfi: bool, with_psi: bool,
-    wl_base: i64
+    wl_base: i64,
+    // bit k set once the analyzer's map of kind K_* k got an entry: lookups in a map that is still empty return
+    // at once, as LLVM's separate DenseMaps / SmallPtrSets do, instead of hashing into the shared table
+    kmask: u32
 }
 var cas: CAS[>..<];
 var ca_next_ser: i32 = 1;
@@ -517,9 +520,11 @@ let K_BBWL: i64 = 9;
 
 fn ca_cur() -> i64 { cas.len - 1 }
 fn ca_key(k: i64, v: i32) -> u64 { hk2(((cas[ca_cur()].ser as i64) * 16 + k) as i32, v) }
-fn ca_get(k: i64, v: i32) -> i32 { hm_get(cam, ca_key(k, v), -1) as i32 }
-fn ca_has(k: i64, v: i32) -> bool { hm_has(cam, ca_key(k, v)) }
-fn ca_set(k: i64, v: i32, x: i64) { hm_put(cam, ca_key(k, v), x); }
+fn ca_kind_used(k: i64) -> bool { (cas[ca_cur()].kmask & ((1 as u32) << (k as u32))) != 0 }
+fn ca_mark_kind(k: i64) { let c = ca_cur(); cas[c].kmask = cas[c].kmask | ((1 as u32) << (k as u32)); }
+fn ca_get(k: i64, v: i32) -> i32 { if !ca_kind_used(k) { return -1; } return hm_get(cam, ca_key(k, v), -1) as i32; }
+fn ca_has(k: i64, v: i32) -> bool { ca_kind_used(k) && hm_has(cam, ca_key(k, v)) }
+fn ca_set(k: i64, v: i32, x: i64) { ca_mark_kind(k); hm_put(cam, ca_key(k, v), x); }
 fn ca_del(k: i64, v: i32) { hm_del(cam, ca_key(k, v)); }
 
 // SimplifiedValues
@@ -565,6 +570,7 @@ fn ca_add_cost(inc0: i64) {
     cas[c].cost = clamp32(inc + cas[c].cost);
 }
 fn ca_on_disable_sroa(a: i32) {
+    if !ca_kind_used(K_SROACOST) { return; }
     let k = ca_key(K_SROACOST, a);
     if !hm_has(cam, k) { return; }
     let x = hm_get(cam, k, 0);
@@ -592,6 +598,7 @@ fn ca_on_initialize_sroa_arg(a: i32) {
     ca_set(K_SROACOST, a, x);
 }
 fn ca_on_aggregate_sroa_use(a: i32) {
+    ca_mark_kind(K_SROACOST);
     let k = ca_key(K_SROACOST, a);
     hm_put(cam, k, hm_get(cam, k, 0) + ic_instr_cost());
     let c = ca_cur();
@@ -1292,7 +1299,7 @@ fn ca_visit_cmp(i: i32) -> bool {
         }
         // isImplicitNullCheckCmp: every user carries !make.implicit
         var all = true;
-        let mk = md_kind_id("make.implicit");
+        let mk = MDK_MAKE_IMPLICIT;
         var u = vals[i].first_use;
         while u >= 0 {
             let us = uses[u].user;
@@ -1608,7 +1615,7 @@ recursive fn ca_visit(i: i32) -> bool {
     }
     if o == OP_BR { return true; }
     if o == OP_CONDBR {
-        return ca_dos_cint(op(i, 0)) >= 0 || inst_get_md(i, md_kind_id("make.implicit")) >= 0;
+        return ca_dos_cint(op(i, 0)) >= 0 || inst_get_md(i, MDK_MAKE_IMPLICIT) >= 0;
     }
     if o == OP_SELECT { return ca_visit_select(i); }
     if o == OP_SWITCH { return ca_visit_switch(i); }
@@ -1757,7 +1764,7 @@ fn ca_push(callee: i32, cb: i32, p: IParams, with_bfi: bool, with_psi: bool, boo
         load_elim_cost: 0, vector_bonus: 0, single_bb_bonus: 0, threshold: p.default_threshold, static_bonus: 0,
         boost_indirect: boost, ignore_threshold: ignore_threshold, cba_enabled: cba, cost: 0, cost_at_bb_start: 0,
         cold_size: 0, decided_by_cost_threshold: false, decided_by_cb: false, single_bb: true, sroa_savings: 0,
-        sroa_lost: 0, with_bfi: with_bfi, with_psi: with_psi, wl_base: 0 });
+        sroa_lost: 0, with_bfi: with_bfi, with_psi: with_psi, wl_base: 0, kmask: 0 });
     tti_init_function(callee, globs[glob_of(callee)].module);
 }
 fn ca_pop() {

@@ -98,7 +98,7 @@ fn scf_is_loop_header(bb: i32) -> bool { position(scf_loop_headers, bb) >= 0 }
 
 let MDK_DBG_SC: i32 = 0;
 let MDK_PROF_SC: i32 = 2;
-fn mdk_unpredictable() -> i32 { md_kind_id("unpredictable") }
+fn mdk_unpredictable() -> i32 { MDK_UNPREDICTABLE }
 
 // ---------------------------------------------------------------------------------------------
 // IRBuilder (insertion point, current debug location; ConstantFolder or NoFolder)
@@ -940,7 +940,7 @@ fn are_identical_up_to_commutativity(i1: i32, i2: i32) -> bool {
     return false;
 }
 
-fn mmra_md(i: i32) -> i32 { inst_get_md(i, md_kind_id("mmra")) }
+fn mmra_md(i: i32) -> i32 { inst_get_md(i, MDK_MMRA) }
 
 // Instruction::andIRFlags(V): intersect the poison-generating and fast-math flags
 fn and_ir_flags(a: i32, b: i32) {

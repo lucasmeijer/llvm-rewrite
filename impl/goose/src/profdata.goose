@@ -9,7 +9,6 @@ import instinfo;
 import apint;
 import pm;
 
-let MDK_PROF: i32 = 2;
 
 fn pd_md_string_is(m: i32, s: const u8[:]) -> bool { m >= 0 && mds[m].kind == MK_STRING && sbytes(mds[m].extra) == s }
 

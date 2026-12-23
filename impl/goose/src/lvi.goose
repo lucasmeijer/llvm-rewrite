@@ -417,7 +417,7 @@ fn lv_is_cast_op(o: i64) -> bool { is_cast_op(o) }
 // Function::getEntryCount()->getCount() (0 when absent)
 fn lv_fn_entry_count(fv: i32) -> u64 {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];

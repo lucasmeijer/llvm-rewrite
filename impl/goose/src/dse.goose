@@ -351,7 +351,7 @@ fn ds_offset_to_alignment(v: u64, al: u64) -> u64 { ((al - (v % al)) % al) }
 
 fn ds_has_dbg_assign(i: i32) -> bool {
     // at::getDVRAssignmentMarkers(Inst): records linked through the instruction's DIAssignID
-    return inst_get_md(i, md_kind_id("DIAssignID")) >= 0;
+    return inst_get_md(i, MDK_DIASSIGNID) >= 0;
 }
 
 // tryToShorten(DeadI, DeadStart, DeadSize, KillingStart, KillingSize, IsOverwriteEnd) -> changed, start, size

@@ -103,7 +103,7 @@ fn mm_sink_stores_and_geps(bb: i32, s0: i32, s1: i32) {
     ii_and_ir_flags(s0, s1);
     cu_combine_metadata(s0, s1, true, false);
     mm_apply_merged_location(s0, s0, s1);
-    let dia = md_kind_id("DIAssignID");
+    let dia = MDK_DIASSIGNID;
     if inst_get_md(s0, dia) >= 0 || inst_get_md(s1, dia) >= 0 { fatal("mldst-motion: mergeDIAssignID is not ported yet"); }
     ab_set(s0);
     let v0 = op(s0, 0);

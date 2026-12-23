@@ -318,7 +318,7 @@ fn cg_build(m: i32) {
             if is_callbase(i) {
                 let c = called_function(i);
                 if c < 0 { cg_add_edge(n, calls_ext); } else { cg_add_edge(n, cg_node(c)); }
-                if inst_get_md(i, md_kind_id("callback")) >= 0 || (is_func(c) && globs[glob_of(c)].nmd > 0 && func_get_md_kind(c, "callback")) {
+                if inst_get_md(i, MDK_CALLBACK) >= 0 || (is_func(c) && globs[glob_of(c)].nmd > 0 && func_get_md_kind(c, "callback")) {
                     fatal("CallGraph: !callback metadata is not ported yet");
                 }
             }

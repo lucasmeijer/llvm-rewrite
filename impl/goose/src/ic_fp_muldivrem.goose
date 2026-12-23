@@ -164,7 +164,7 @@ fn convert_fsqrt_div_into_fmul(ci: i32, x: i32) -> i32 {
     for v in fsq_r1 { r1.push(v); }
     for v in fsq_r2 { r2.push(v); }
     icb_set_insert_point(x);
-    let fpk = md_kind_id("fpmath");
+    let fpk = MDK_FPMATH;
     let sq_op = op(ci, 0);
     let fdiv = icb_fbinop_fmf(OP_FDIV, c_fpd(vals[x].ty, 1.0), sq_op, icb_fmf, "");
     var r1md = inst_get_md(r1[0], fpk);
@@ -421,8 +421,8 @@ fn visit_fmul(i: i32) -> i32 {
             let c = op(i, 1 - k);
             if one_use(t) && is_intr(t, IID_tan) && one_use(c) && is_intr(c, IID_cos) && op(c, 0) == op(t, 0) {
                 let s = icb_unary_intrinsic_fmf(IID_sin, op(t, 0), fmf_of(i), "");
-                let md = inst_get_md(i, md_kind_id("fpmath"));
-                if md >= 0 && is_inst(s) { inst_set_md(s, md_kind_id("fpmath"), md); }
+                let md = inst_get_md(i, MDK_FPMATH);
+                if md >= 0 && is_inst(s) { inst_set_md(s, MDK_FPMATH, md); }
                 return ic_replace_inst_uses_with(i, s);
             }
         }

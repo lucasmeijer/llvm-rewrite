@@ -484,7 +484,7 @@ recursive fn ikz(v: i32, de: AP, depth0: i64) -> bool {
 fn glob_has_absolute_symbol(v: i32) -> bool {
     // GlobalValue::isAbsoluteSymbolRef: !absolute_symbol metadata on a global object
     let g = globs[glob_of(v)];
-    let kid = md_kind_id("absolute_symbol");
+    let kid = MDK_ABSOLUTE_SYMBOL;
     for i in g.nmd { if md_att[g.md + 2 * i] == kid { return true; } }
     return false;
 }
@@ -828,10 +828,10 @@ recursive fn ikz_operator(i: i32, de: AP, depth: i64) -> bool {
         return is_known_non_zero(op(i, 0), depth) && guaranteed_not_poison_hook(op(i, 0), depth);
     } else if o == OP_LOAD {
         if ty_kind(vals[i].ty) == TK_PTR {
-            if iiq_md(i, md_kind_id("nonnull")) >= 0 ||
-               (iiq_md(i, md_kind_id("dereferenceable")) >= 0 && !null_pointer_is_defined(inst_func(i), ptr_as(vals[i].ty))) { return true; }
+            if iiq_md(i, MDK_NONNULL) >= 0 ||
+               (iiq_md(i, MDK_DEREFERENCEABLE) >= 0 && !null_pointer_is_defined(inst_func(i), ptr_as(vals[i].ty))) { return true; }
         } else {
-            let rm = iiq_md(i, md_kind_id("range"));
+            let rm = iiq_md(i, MDK_RANGE);
             if rm >= 0 { return range_md_excludes_zero(rm); }
         }
         return false;
@@ -850,7 +850,7 @@ recursive fn ikz_operator(i: i32, de: AP, depth: i64) -> bool {
             let rp = arg_aliasing_returned_ptr(i, true);
             if rp >= 0 { return is_known_non_zero(rp, depth); }
         } else {
-            let rm = iiq_md(i, md_kind_id("range"));
+            let rm = iiq_md(i, MDK_RANGE);
             if rm >= 0 { return range_md_excludes_zero(rm); }
             if call_range(i) { if !rg_contains_ap(vt_cr, ap_zero(rg_w(vt_cr))) { return true; } }
             let rv = returned_arg_operand(i);
@@ -2105,7 +2105,7 @@ recursive fn compute_constant_range(v: i32, for_signed: bool, use_info: bool, de
         if arg_range(v) { cr = vt_cr; }
     }
     if is_inst(v) {
-        let md = iiq_md(v, md_kind_id("range"));
+        let md = iiq_md(v, MDK_RANGE);
         if md >= 0 { cr = rg_intersect(cr, rg_from_range_md(md)); }
         if is_callbase(v) {
             if call_range(v) { cr = rg_intersect(cr, vt_cr); }

@@ -105,8 +105,8 @@ fn inst_copy_metadata(dst: i32, src: i32) {
 }
 // IRBuilder::CreateSelect(..., MDFrom): only !prof and !unpredictable
 fn icb_copy_select_md(s: i32, from: i32) {
-    let kp = md_kind_id("prof");
-    let ku = md_kind_id("unpredictable");
+    let kp = MDK_PROF;
+    let ku = MDK_UNPREDICTABLE;
     let p = inst_get_md(from, kp);
     let u = inst_get_md(from, ku);
     if p >= 0 { inst_set_md(s, kp, p); }
@@ -123,12 +123,12 @@ fn ic_new_select_unknown_prof(c: i32, t: i32, f: i32) -> i32 {
 fn ic_set_unknown_branch_weights_if_profiled(i: i32) {
     if ic_fn < 0 || ic_fn_entry_count(ic_fn) == 0 { return; }
     let ops: i32[2] = [md_string("unknown"), md_string("instcombine")];
-    inst_set_md(i, md_kind_id("prof"), md_get(MK_TUPLE, -1, ops, false));
+    inst_set_md(i, MDK_PROF, md_get(MK_TUPLE, -1, ops, false));
 }
 // Function::getEntryCount()->getCount() (0 when absent)
 fn ic_fn_entry_count(fv: i32) -> u64 {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd {
         if md_att[globs[g].md + 2 * j] != k { continue; }
         let m = md_att[globs[g].md + 2 * j + 1];
@@ -147,7 +147,7 @@ fn ic_fn_entry_count(fv: i32) -> u64 {
 }
 fn ic_fn_has_entry_count(fv: i32) -> bool {
     let g = glob_of(fv);
-    let k = md_kind_id("prof");
+    let k = MDK_PROF;
     for j in globs[g].nmd { if md_att[globs[g].md + 2 * j] == k { return true; } }
     return false;
 }

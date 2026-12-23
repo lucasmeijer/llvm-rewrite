@@ -584,7 +584,7 @@ fn rebuild_cst_tab() {
     let mask = n - 1;
     for v, i in vals {
         if v.kind > VK_CTOKENNONE || v.kind <= VK_GVAR { continue; }
-        if v.kind == VK_BLOCKADDR { }
+        if v.kind == VK_CINT && cst_is_ci(VK_CINT, csts[v.sub], v.nops as i64) { continue; }   // in ci_tab
         var j = (csts[v.sub].hash as i64) & mask;
         while cst_tab[j] >= 0 { j = (j + 1) & mask; }
         cst_tab[j] = i as i32;
@@ -593,7 +593,59 @@ fn rebuild_cst_tab() {
 
 fn cst_none() -> Cst { Cst { lo: 0, hi: 0, ext: -1, op: 0, pred: 0, flags: 0, ty2: -1, aux: 0, naux: 0, hash: 0, inr: -1 } }
 
+// ConstantInt uniquing (LLVMContextImpl::IntConstants): integers of up to 128 bits have their own table keyed by
+// (type, lo, hi), entries inline, so ConstantInt::get neither builds nor hashes a whole Cst. Wider integers
+// (words in `words`) and every other constant go through cst_tab. Never removed (ConstantInts have no operands).
+struct CIEnt { lo: u64, hi: u64, ty: i32, id: i32 }
+var ci_tab: CIEnt[>..<];
+var ci_count: i64 = 0;
+
+fn ci_slot(ty: i32, lo: u64, hi: u64, mask: i64) -> i64 {
+    var x = (lo ^ (hi * 0xC2B2AE3D27D4EB4F) ^ ((ty as! u64) * 0x165667B19E3779F9)) * 0x9E3779B97F4A7C15;
+    x = x ^ (x >> 31);
+    return (x as! i64) & mask;
+}
+fn ci_rebuild() {
+    var n: i64 = 1024;
+    while n < (ci_count + 1) * 2 { n *= 2; }
+    var old: CIEnt[>..<] = [];
+    for e in ci_tab { if e.id >= 0 { old.push(e); } }
+    ci_tab.clear();
+    ci_tab.resize(n, CIEnt { lo: 0, hi: 0, ty: -1, id: -1 });
+    let mask = n - 1;
+    for e in old {
+        var j = ci_slot(e.ty, e.lo, e.hi, mask);
+        while ci_tab[j].id >= 0 { j = (j + 1) & mask; }
+        ci_tab[j] = e;
+    }
+}
+// a Cst that is a plain ConstantInt of up to 128 bits (what ci_tab holds)
+fn cst_is_ci(kind: i64, c: Cst, nops: i64) -> bool {
+    kind == VK_CINT && c.ext < 0 && nops == 0 && c.op == 0 && c.pred == 0 && c.flags == 0 && c.ty2 == -1 && c.naux == 0 && c.inr == -1
+}
+fn ci_get(ty: i32, lo: u64, hi: u64) -> i32 {
+    if (ci_count + 1) * 2 > ci_tab.len { ci_rebuild(); }
+    let mask = ci_tab.len - 1;
+    var j = ci_slot(ty, lo, hi, mask);
+    loop {
+        let e = ci_tab[j];
+        if e.id < 0 { break; }
+        if e.lo == lo && e.hi == hi && e.ty == ty { return e.id; }
+        j = (j + 1) & mask;
+    }
+    var c = cst_none();
+    c.lo = lo;
+    c.hi = hi;
+    let sub = csts.len as i32;
+    csts.push(c);
+    let id = new_val(VK_CINT, ty, sub, 0);
+    ci_tab[j] = CIEnt { lo: lo, hi: hi, ty: ty, id: id };
+    ci_count += 1;
+    return id;
+}
+
 fn cst_get(kind: i64, ty: i32, c0: Cst, opsv: const i32[:]) -> i32 {
+    if cst_is_ci(kind, c0, opsv.len) { return ci_get(ty, c0.lo, c0.hi); }
     var c = c0;
     c.hash = cst_hash(kind, ty, c, opsv);
     if cst_tab.len == 0 || (cst_count + 1) * 2 > cst_tab.len { rebuild_cst_tab(); }
@@ -622,16 +674,13 @@ fn cst_get(kind: i64, ty: i32, c0: Cst, opsv: const i32[:]) -> i32 {
 }
 
 fn c_int_words(ty: i32, lo: u64, hi: u64) -> i32 {
-    var c = cst_none();
     let bits = ty_bits(ty);
     var l = lo;
     var h = hi;
     if bits < 64 { l = l & ((1 << bits) - 1); h = 0; }
     else if bits == 64 { h = 0; }
     else if bits < 128 { h = h & ((1 << (bits - 64)) - 1); }
-    c.lo = l;
-    c.hi = h;
-    return cst_get(VK_CINT, ty, c, []);
+    return ci_get(ty, l, h);
 }
 fn c_int(ty: i32, v: i64) -> i32 {
     let hi: u64 = if v < 0 { 0xFFFFFFFFFFFFFFFF } else { 0 };
@@ -1629,6 +1678,64 @@ fn md_kind_id(name: const u8[:]) -> i32 {
     md_kind_names.push(s);
     return (md_kind_names.len - 1) as i32;
 }
+
+// The fixed kinds' ids (FixedMetadataKinds.def; md_kind_id(name) returns these), so that a pass asks for a
+// fixed kind without hashing its name, as LLVM's LLVMContext::MD_* enumerators do.
+let MDK_DBG: i32 = 0;
+let MDK_TBAA: i32 = 1;
+let MDK_PROF: i32 = 2;
+let MDK_FPMATH: i32 = 3;
+let MDK_RANGE: i32 = 4;
+let MDK_TBAA_STRUCT: i32 = 5;
+let MDK_INVARIANT_LOAD: i32 = 6;
+let MDK_ALIAS_SCOPE: i32 = 7;
+let MDK_NOALIAS: i32 = 8;
+let MDK_NONTEMPORAL: i32 = 9;
+let MDK_LLVM_MEM_PARALLEL_LOOP_ACCESS: i32 = 10;   // llvm.mem.parallel_loop_access
+let MDK_NONNULL: i32 = 11;
+let MDK_DEREFERENCEABLE: i32 = 12;
+let MDK_DEREFERENCEABLE_OR_NULL: i32 = 13;   // dereferenceable_or_null
+let MDK_MAKE_IMPLICIT: i32 = 14;
+let MDK_UNPREDICTABLE: i32 = 15;
+let MDK_INVARIANT_GROUP: i32 = 16;
+let MDK_ALIGN: i32 = 17;
+let MDK_LLVM_LOOP: i32 = 18;
+let MDK_TYPE: i32 = 19;
+let MDK_SECTION_PREFIX: i32 = 20;   // section_prefix
+let MDK_ABSOLUTE_SYMBOL: i32 = 21;   // absolute_symbol
+let MDK_ASSOCIATED: i32 = 22;
+let MDK_CALLEES: i32 = 23;
+let MDK_IRR_LOOP: i32 = 24;   // irr_loop
+let MDK_LLVM_ACCESS_GROUP: i32 = 25;
+let MDK_CALLBACK: i32 = 26;
+let MDK_LLVM_PRESERVE_ACCESS_INDEX: i32 = 27;
+let MDK_VCALL_VISIBILITY: i32 = 28;   // vcall_visibility
+let MDK_NOUNDEF: i32 = 29;
+let MDK_ANNOTATION: i32 = 30;
+let MDK_NOSANITIZE: i32 = 31;
+let MDK_FUNC_SANITIZE: i32 = 32;   // func_sanitize
+let MDK_EXCLUDE: i32 = 33;
+let MDK_MEMPROF: i32 = 34;
+let MDK_CALLSITE: i32 = 35;
+let MDK_KCFI_TYPE: i32 = 36;   // kcfi_type
+let MDK_PCSECTIONS: i32 = 37;
+let MDK_DIASSIGNID: i32 = 38;   // DIAssignID
+let MDK_CORO_OUTSIDE_FRAME: i32 = 39;
+let MDK_MMRA: i32 = 40;
+let MDK_NOALIAS_ADDRSPACE: i32 = 41;
+let MDK_CALLEE_TYPE: i32 = 42;   // callee_type
+let MDK_NOFREE: i32 = 43;
+let MDK_CAPTURES: i32 = 44;
+let MDK_ALLOC_TOKEN: i32 = 45;   // alloc_token
+let MDK_IMPLICIT_REF: i32 = 46;
+let MDK_NOFPCLASS: i32 = 47;
+let MDK_CALL_TARGET: i32 = 48;   // call_target
+let MDK_INLINE_HISTORY: i32 = 49;   // inline_history
+let MDK_ELF_SECTION_PROPERTIES: i32 = 50;   // elf_section_properties
+let MDK_GUID: i32 = 51;
+let MDK_MEM_CACHE_HINT: i32 = 52;   // mem.cache_hint
+let MDK_BLOCK_UNIFORMITY_PROFILE: i32 = 53;
+let MDK_CALLGRAPH: i32 = 54;
 
 fn init_md_kinds() {
     for f in FIXED_MD_KINDS { md_kind_names.push(intern(f)); }

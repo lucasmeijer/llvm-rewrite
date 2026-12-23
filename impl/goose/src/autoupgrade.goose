@@ -882,8 +882,8 @@ fn strip_debug_info() -> bool {
     }
     named_mds.resize(w);
     let k_heap = md_kind_id("heapallocsite");
-    let k_assign = md_kind_id("DIAssignID");
-    let k_loop = md_kind_id("llvm.loop");
+    let k_assign = MDK_DIASSIGNID;
+    let k_loop = MDK_LLVM_LOOP;
     var f = modules[cur_module].first_func;
     while f >= 0 {
         let g = glob_of(f);

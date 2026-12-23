@@ -874,8 +874,8 @@ fn vc_gen_finish(s: i64, n: i64, i: i32, mark: i64, nops_: i64) -> i32 {
     } else if o == OP_SELECT {
         r = vcb_select(vcg_ops[mark], vcg_ops[mark + 1], vcg_ops[mark + 2], 0, "");
         if is_inst_op(r, OP_SELECT) {
-            let pk = md_kind_id("prof");
-            let uk = md_kind_id("unpredictable");
+            let pk = MDK_PROF;
+            let uk = MDK_UNPREDICTABLE;
             let p = inst_get_md(i, pk);
             let u = inst_get_md(i, uk);
             if p >= 0 { inst_set_md(r, pk, p); }
