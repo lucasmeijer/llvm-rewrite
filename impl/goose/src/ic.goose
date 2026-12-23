@@ -648,6 +648,10 @@ fn ic_ast_track(l: i32, set: HMap&) {
     }
 }
 fn ic_ast_analyse(i: i32) {
+    // if (!I->hasMetadataOtherThanDebugLoc()) return; (attachments are sorted by kind, !dbg = 0 first)
+    let ii = inst_of(i);
+    let nmd = insts[ii].nmd;
+    if nmd == 0 || (nmd == 1 && md_att[insts[ii].md] == MDK_DBG) { return; }
     ic_ast_track(inst_get_md(i, MDK_ALIAS_SCOPE), ic_ast_scopes);
     ic_ast_track(inst_get_md(i, MDK_NOALIAS), ic_ast_noalias);
 }
