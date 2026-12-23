@@ -9,7 +9,7 @@
 xl_get_widened :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
     found, w := table_find(*tl.widened, xl_vkey(v));
     if !found xl_fatal(tprint("type legalizer: operand % of % was not widened", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
-    return w;
+    return xl_tl_remap(tl, w);
 }
 xl_set_widened :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
     table_set(*tl.widened, xl_vkey(from), to);
@@ -379,7 +379,7 @@ xl_get_split :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue, SDValue {
     found, lo := table_find(*tl.expanded_lo, xl_vkey(v));
     if !found xl_fatal(tprint("type legalizer: operand % of % was not split", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
     _, hi := table_find(*tl.expanded_hi, xl_vkey(v));
-    return lo, hi;
+    return xl_tl_remap(tl, lo), xl_tl_remap(tl, hi);
 }
 // GetSplitVector for an operand that may be legal (EXTRACT_SUBVECTOR halves) or split
 xl_split_any :: (tl: *Xl_Type_Legalizer, v: SDValue, half_vt: MVT) -> SDValue, SDValue {
@@ -618,7 +618,7 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
 xl_get_scalarized :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
     found, w := table_find(*tl.scalarized, xl_vkey(v));
     if !found xl_fatal(tprint("type legalizer: operand % of % was not scalarized", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
-    return w;
+    return xl_tl_remap(tl, w);
 }
 // GetScalarizedVector for an operand that may also be a legal vector (then element 0 is extracted)
 xl_scalar_of :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {

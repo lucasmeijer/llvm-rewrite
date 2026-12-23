@@ -20,9 +20,37 @@ Xl_Type_Legalizer :: struct {
     widened: Table(u64, SDValue);       // WidenedVectors (xl_legalize_vec_types.jai)
     scalarized: Table(u64, SDValue);    // ScalarizedVectors (v1 types)
     changed: bool;
+    // ReplacedValues (NoteDeletion): a node the maps above point to can be CSE-merged into an equal node and
+    // deleted while the type legalizer runs (AddModifiedNodeToCSEMaps during a ReplaceAllUsesWith); the lookups
+    // remap such values (RemapValue). Filled from dag.deleted_log, read up to log_seen.
+    replaced: Table(u64, SDValue);
+    log_seen: s64;
 }
 
 xl_vkey :: inline (v: SDValue) -> u64 { return ((cast(u64) v.node) << 32) | v.res; }
+
+// RemapValue: a value of a deleted node becomes the value of the node that replaced it (followed transitively)
+xl_tl_remap :: inline (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    if tl.dag.n_opc[v.node] != ISD.DELETED_NODE return v;
+    return xl_tl_remap_deleted(tl, v);
+}
+xl_tl_remap_deleted :: (tl: *Xl_Type_Legalizer, v_in: SDValue) -> SDValue {
+    dag := tl.dag;
+    // NoteDeletion(Old, New) for the deletions since the last lookup
+    while tl.log_seen < dag.deleted_log.count {
+        d := dag.deleted_log[tl.log_seen];
+        tl.log_seen += 1;
+        if d.e == SD_NULL_NODE continue;
+        for i: 0..cast(s64) sd_nvals(dag, d.n) - 1 table_set(*tl.replaced, xl_vkey(.{d.n, cast(u32) i}), SDValue.{d.e, cast(u32) i});
+    }
+    v := v_in;
+    while dag.n_opc[v.node] == ISD.DELETED_NODE {
+        found, r := table_find(*tl.replaced, xl_vkey(v));
+        if !found xl_fatal(tprint("type legalizer: a legalized value (result % of t%) was deleted", v.res, v.node));
+        v = r;
+    }
+    return v;
+}
 
 // MVT.Other / Glue / Untyped and friends are always legal for the type legalizer.
 xl_tl_type_action :: (tl: *Xl_Type_Legalizer, vt: MVT) -> s64 {
@@ -43,7 +71,7 @@ xl_setcc_result_type :: (st: *X86_Lowering, vt: MVT) -> MVT {
 xl_get_promoted :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
     found, p := table_find(*tl.promoted, xl_vkey(v));
     if !found xl_fatal(tprint("type legalizer: operand % of % was not promoted", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
-    return p;
+    return xl_tl_remap(tl, p);
 }
 // SExtPromotedInteger / ZExtPromotedInteger
 xl_sext_promoted :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
@@ -85,7 +113,7 @@ xl_get_expanded :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue, SDValue {
     f1, lo := table_find(*tl.expanded_lo, xl_vkey(v));
     f2, hi := table_find(*tl.expanded_hi, xl_vkey(v));
     if !f1 || !f2 xl_fatal(tprint("type legalizer: operand % of % was not expanded", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
-    return lo, hi;
+    return xl_tl_remap(tl, lo), xl_tl_remap(tl, hi);
 }
 // ReplaceValueWith
 xl_replace_value :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
@@ -100,6 +128,7 @@ XL_TL_RESTART_LIMIT :: 1000;
 xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
     tl: Xl_Type_Legalizer;
     tl.dag = dag; tl.st = st;
+    tl.log_seen = dag.deleted_log.count;
     any := false;
     // nodes already legalized (their illegal values live in the maps): dense by node row
     handled: [..] bool; handled.allocator = temp;

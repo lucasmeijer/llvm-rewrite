@@ -871,7 +871,10 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             assert(rec_no < recorded.count, "Invalid CheckComplexPat");
             // ComplexPatternFuncMutatesDAG() is true for X86: track deleted nodes (MatchStateUpdater).
             mark := isel_deleted_mark(dag);
-            matched := x86_isel_check_complex_pattern(st, node_to_match, recorded[rec_no].parent, recorded[rec_no].v, cp_num, *recorded);
+            // (a copy: the complex pattern appends its results to `recorded`, which can move it; Jai may pass the
+            // struct argument by reference)
+            rec := recorded[rec_no];
+            matched := x86_isel_check_complex_pattern(st, node_to_match, rec.parent, rec.v, cp_num, *recorded);
             for d: isel_deleted_since(dag, mark) {
                 if d.e == ISEL_NO_NODE || isel_is_machine_opcode(isel_opcode(dag, d.e)) continue;
                 if d.n == node_to_match node_to_match = d.e;
