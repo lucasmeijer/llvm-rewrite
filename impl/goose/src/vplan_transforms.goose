@@ -1222,12 +1222,29 @@ fn vpt_drop_poison_generating_recipes() {
             if vp_is_widen_memory_kind(k) || k == VPR_INTERLEAVE || k == VPR_SCALAR_IV_STEPS || vp_is_header_phi_kind(k) { continue; }
             if vp_is_recipe_with_ir_flags(k) {
                 if vpm_opcode(cur, true) == OP_OR as i32 && vpm_arity_ok(cur, 2) && vpr[cur].f.ot == VOT_DISJOINT && vpr[cur].f.disjoint {
-                    vp_unported("dropPoisonGeneratingRecipes of a disjoint or");
+                    // replace the disjoint or with an equivalent add (dropping disjoint may be incorrect)
+                    vpb_set_before(cur);
+                    let nw = vpb_add(vp_op(cur, 0), vp_op(cur, 1), vpr[cur].dl, "", false, false);
+                    vp_set_underlying(vpr[nw].def, vpv[vpr[cur].def].uv);
+                    vp_rauw(vpr[cur].def, vpr[nw].def);
+                    vp_erase_recipe(cur);
+                    cur = nw;
+                } else {
+                    vp_drop_poison_generating_flags(cur);
                 }
-                vp_drop_poison_generating_flags(cur);
             }
             for k2 in vp_nops(cur) { let d = vp_def(vp_op(cur, k2)); if d >= 0 { wl.push(d); } }
         }
+    }
+    // IsNotHeaderMask(Mask): a mask that is not the abstract header mask (or its Reverse)
+    let region = vp_vector_loop_region();
+    let hm = vpb[region].header_mask;
+    fn is_not_header_mask(m: i32) -> bool {
+        if m < 0 { return false; }
+        if hm >= 0 && m == hm { return false; }
+        let d = vp_def(m);
+        if hm >= 0 && d >= 0 && vpm_vpi_r(d, VPI_REVERSE, 1) && vp_op(d, 0) == hm { return false; }
+        return true;
     }
     var bs: i32[>..<] = [];
     vp_depth_first(vp_header_bb(), false, bs);
@@ -1239,8 +1256,7 @@ fn vpt_drop_poison_generating_recipes() {
             if vp_is_widen_memory_kind(k) {
                 let ad = vp_def(vp_op(r, 0));
                 let mask = if vpr[r].masked { vp_op(r, vp_nops(r) - 1) } else { -1 };
-                if mask >= 0 { vp_unported("dropPoisonGeneratingRecipes with masks"); }
-                if ad >= 0 && vpr[r].consecutive && mask >= 0 { collect(ad); }
+                if ad >= 0 && vpr[r].consecutive && is_not_header_mask(mask) { collect(ad); }
             } else if k == VPR_INTERLEAVE {
                 // IsNotHeaderMask(nullptr) is false: unmasked groups keep their address flags
                 if vpr[r].masked { vp_unported("dropPoisonGeneratingRecipes of masked interleave groups"); }
@@ -1272,15 +1288,9 @@ fn vpt_handle_max_min_num_reductions() -> bool { true }
 fn vpt_handle_find_last_reductions() -> bool { true }
 fn vpt_create_partial_reductions() {}
 fn vpt_convert_to_abstract_recipes() {}
-// convertToStridedAccesses: only non-consecutive widened loads (gathers) are candidates
-fn vpt_convert_to_strided_accesses() {
-    var bs: i32[>..<] = [];
-    vp_all_basic_blocks_deep(bs);
-    for b in bs {
-        var r = vpb[b].first;
-        while r >= 0 { if vpr[r].kind == VPR_WIDEN_LOAD && !vpr[r].consecutive { vp_unported("gathers (convertToStridedAccesses)"); } r = vpr[r].next; }
-    }
-}
+// convertToStridedAccesses: a gather becomes a strided load only if TTI::isLegalStridedLoadStore, which is false on
+// X86 and in the base TTI, so the transform never fires (its SCEV analysis has no effect on the output)
+fn vpt_convert_to_strided_accesses() {}
 // truncateToMinimalBitwidths(Plan, MinBWs)
 fn vpt_truncate_to_minimal_bitwidths() {
     if vp_has_scalar_vf_only() || lmb_keys.len == 0 { return; }

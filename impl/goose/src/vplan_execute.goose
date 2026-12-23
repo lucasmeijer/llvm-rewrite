@@ -25,6 +25,8 @@ import vplan_utils;
 import vplan_props;
 import vplan_interleave;
 import vecutils;
+import ic_visit_misc;
+import gen_attrs;
 
 // ---------------------------------------------------------------------------------------------
 // the IRBuilder<> (ConstantFolder) of the state
@@ -402,6 +404,18 @@ fn vpi_generate(r: i32) -> i32 {
     return -1;
 }
 // CreateIntrinsic(RetTy, ID, Args) at the insert point (FMF of the builder on FP results)
+// IRBuilder::CreateMaskedIntrinsic (no folding) + the alignment parameter attribute of the pointer argument
+fn vxb_masked_intrinsic(id: i64, ov: const i32[:], args: const i32[:], name: const u8[:], ptr_arg: i64, al: i64) -> i32 {
+    let f = au_get_declaration(id, ov);
+    let fty = globs[glob_of(f)].vty;
+    var opsv: i32[>..<] = [];
+    for a in args { opsv.push(a); }
+    opsv.push(f);
+    let ci = create_inst(OP_CALL, ty_fn_ret(fty), opsv);
+    insts[inst_of(ci)].ty2 = fty;
+    ic::ic_call_add_param_attr(ci, ptr_arg, attr_int(AK_Alignment, al as u64));
+    return vxb_insert(ci, name);
+}
 fn vxb_intrinsic(id: i64, ov: const i32[:], args: const i32[:], name: const u8[:]) -> i32 {
     let f = au_get_declaration(id, ov);
     let fty = globs[glob_of(f)].vty;
@@ -674,18 +688,42 @@ fn vp_execute_recipe(r: i32) {
     if k == VPR_WIDEN_LOAD {
         let sty = vpv[vpr[r].def].ty;
         let dty = ty_vector(sty, vts_vf, false);
-        if !vpr[r].consecutive || vpr[r].masked { vp_unported("gathers and masked loads"); }
-        let addr = vts_get(vp_op(r, 0), true);
-        let ld = vxb_load(dty, addr, vpr[r].align, "wide.load");
+        let gather = !vpr[r].consecutive;
+        let mask = if vpr[r].masked { vts_get(vp_op(r, vp_nops(r) - 1), false) } else { -1 };
+        let addr = vts_get(vp_op(r, 0), !gather);
+        var ld: i32 = -1;
+        if gather {
+            let m = if mask >= 0 { mask } else { c_all_ones(ty_vector(ty_int(1), vts_vf, false)) };
+            let pz = c_poison(dty);
+            let pty: i32 = vals[addr].ty;
+            ld = vxb_masked_intrinsic(IID_masked_gather, [dty, pty], [addr, m, pz], "wide.masked.gather", 0, vpr[r].align);
+        } else if mask >= 0 {
+            let pz = c_poison(dty);
+            let pty: i32 = vals[addr].ty;
+            ld = vxb_masked_intrinsic(IID_masked_load, [dty, pty], [addr, mask, pz], "wide.masked.load", 0, vpr[r].align);
+        } else {
+            ld = vxb_load(dty, addr, vpr[r].align, "wide.load");
+        }
         vp_apply_metadata(r, ld);
         vts_set(vpr[r].def, ld, false);
         return;
     }
     if k == VPR_WIDEN_STORE {
-        if !vpr[r].consecutive || vpr[r].masked { vp_unported("scatters and masked stores"); }
+        let scatter = !vpr[r].consecutive;
+        let mask = if vpr[r].masked { vts_get(vp_op(r, vp_nops(r) - 1), false) } else { -1 };
         let val = vts_get(vp_op(r, 1), false);
-        let addr = vts_get(vp_op(r, 0), true);
-        let st = vxb_store(val, addr, vpr[r].align);
+        let addr = vts_get(vp_op(r, 0), !scatter);
+        var st: i32 = -1;
+        let vty: i32 = vals[val].ty;
+        let pty: i32 = vals[addr].ty;
+        if scatter {
+            let m = if mask >= 0 { mask } else { c_all_ones(ty_vector(ty_int(1), ty_count(vty), false)) };
+            st = vxb_masked_intrinsic(IID_masked_scatter, [vty, pty], [val, addr, m], "", 1, vpr[r].align);
+        } else if mask >= 0 {
+            st = vxb_masked_intrinsic(IID_masked_store, [vty, pty], [val, addr, mask], "", 1, vpr[r].align);
+        } else {
+            st = vxb_store(val, addr, vpr[r].align);
+        }
         vp_apply_metadata(r, st);
         return;
     }
