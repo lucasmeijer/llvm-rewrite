@@ -1761,3 +1761,19 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 - `src/llc.build` names hostmath.c like opt.build (the APFloat host math); without it the link fails.
 - Building all three tools at once was OOM-killed on the shared machine (137); `TOOLS=llc` builds with a copy of
   build.sh whose tool list is `${TOOLS}` and `GOOSE_BUILD_JOBS=6` were fine for iteration.
+- Debugging one pass: llc accepts `-start-before/-start-after/-stop-before/-stop-after=<legacy pass name>` for the
+  IR passes (cg_pipeline.goose CG_PASS_NAMES). Take LLVM's IR right before the pass (`llc -stop-before=P`), then run
+  `llc -start-before=P -stop-after=P` with both llcs and diff after llvm-as | llvm-dis: every pass can be checked
+  in isolation even while a later or earlier one is missing.
+- Pass files: consthoist.goose (ConstantHoisting), pilc.goose (PartiallyInlineLibCalls), expand_reductions.goose,
+  interleaved_access.goose (the generic part; X86's lowering needs AVX and fails loudly), x86_partial_reduction.goose
+  (pmaddwd rewrite; psadbw fails loudly), cg_atomic.goose (AtomicExpand's X86 decisions only: anything it would
+  change fails loudly), cgp*.goose (CodeGenPrepare: cgp.goose driver, cgp_inst.goose instructions, cgp_addr.goose
+  address sinking with the TypePromotionTransaction undo log, cgp_ext.goose extensions / selects / switches /
+  BypassSlowDivision, cgp_tl.goose the X86TargetLowering hooks).
+- CodeGenPrepare traps: optimizeExtUses iterates `Src->uses()` while redirecting uses, so after `U = Trunc` the
+  iterator follows the trunc's use list (LLVM stops after the first new trunc per pass over the block); ported as
+  is. SplitBlock / getFirstInsertionPt iterators carry the head bit (inst_insert_before_head). The legacy CGP
+  preserves nothing, so later passes recompute the dominator tree. On x86-64 generic, BypassSlowDivision (64 -> 32)
+  is active at -O2 and select-to-branch needs a one-use compare and an operand expensive to speculate (fdiv, div).
+- Volatile is `insts[].bits & 1` for load / store / atomicrmw / cmpxchg (not `flags`, which holds nuw/nsw/exact).

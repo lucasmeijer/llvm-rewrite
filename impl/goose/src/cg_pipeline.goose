@@ -27,6 +27,7 @@ import cg_preisel;
 import cg_simple;
 import consthoist;
 import pilc;
+import cg_atomic;
 import x86_partial_reduction;
 import interleaved_access;
 import scalarize_masked;
@@ -231,7 +232,7 @@ fn cg_skip_function(fv: i32) -> bool { func_has_fn_attr(fv, AK_OptimizeNone) }
 fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_OBJC_ARC_CONTRACT { return PA_ALL; }   // init found no ARC (else cg_do_initialization failed)
     if p == CG_EXPAND_IR_INSTS { cg_check_expand_ir_insts(fv); return PA_ALL; }
-    if p == CG_ATOMIC_EXPAND { cg_check_atomic_expand(fv); return PA_ALL; }
+    if p == CG_ATOMIC_EXPAND { return cg_atomic_expand_run(fv); }
     if p == CG_X86_LOWER_AMX_INTRINSICS || p == CG_X86_LOWER_AMX_TYPE { cg_check_amx(fv); return PA_ALL; }
     if p == CG_LOOP_SIMPLIFY { return loop_simplify_run(fv); }
     if p == CG_LSR {

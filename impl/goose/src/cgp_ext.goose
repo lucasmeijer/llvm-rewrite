@@ -559,7 +559,7 @@ fn cgp_optimize_ext_uses(i: i32) -> bool {
 // optimizeLoadExt
 fn cgp_optimize_load_ext(ld: i32) -> bool {
     let ii = inst_of(ld);
-    if insts[ii].ord != 0 || (insts[ii].flags & 1) != 0 { return false; }   // isSimple: not atomic, not volatile
+    if insts[ii].ord != 0 || (insts[ii].bits & 1) != 0 { return false; }   // isSimple: not atomic, not volatile
     let t = vals[ld].ty;
     if !(ty_is_int(t) || ty_kind(t) == TK_PTR) { return false; }
     if cgp_one_use(ld) && cgp_is_inserted(uses[vals[ld].first_use].user) { return false; }
@@ -689,7 +689,7 @@ fn cgp_optimize_phi_type(i: i32) -> bool {
                     }
                 } else if cgp_is_load(v) {
                     let li = inst_of(v);
-                    if insts[li].ord != 0 || (insts[li].flags & 1) != 0 { return false; }
+                    if insts[li].ord != 0 || (insts[li].bits & 1) != 0 { return false; }
                     if cgp_pos(defs, v) < 0 { defs.push(v); wl.push(v); }
                 } else if is_inst(v) && iop(v) == OP_EXTRACTELEMENT {
                     if cgp_pos(defs, v) < 0 { defs.push(v); wl.push(v); }
@@ -722,7 +722,7 @@ fn cgp_optimize_phi_type(i: i32) -> bool {
                 }
             } else if iop(v) == OP_STORE {
                 let si = inst_of(v);
-                if insts[si].ord != 0 || (insts[si].flags & 1) != 0 || op(v, 0) != ii { return false; }
+                if insts[si].ord != 0 || (insts[si].bits & 1) != 0 || op(v, 0) != ii { return false; }
                 if cgp_pos(useset, v) < 0 { useset.push(v); }
             } else if iop(v) == OP_BITCAST {
                 if conv < 0 { conv = vals[v].ty; }

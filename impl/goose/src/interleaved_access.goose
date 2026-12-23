@@ -95,7 +95,7 @@ fn ia_lower_interleaved_load(ld: i32) -> bool {
     let t = vals[ld].ty;
     if types[t].kind == TK_SVEC { return false; }
     let li = inst_of(ld);
-    if insts[li].ord != 0 || (insts[li].flags & 1) != 0 { return false; }
+    if insts[li].ord != 0 || (insts[li].bits & 1) != 0 { return false; }
     var shuffles: i32[>..<] = [];
     var extracts: i32[>..<] = [];
     var binops: i32[>..<] = [];
@@ -222,7 +222,7 @@ fn ia_try_replace_extracts(extracts: i32[>..<]&, shuffles: i32[>..<]&) -> bool {
 // lowerInterleavedStore (stores only)
 fn ia_lower_interleaved_store(st: i32) -> bool {
     let si = inst_of(st);
-    if insts[si].ord != 0 || (insts[si].flags & 1) != 0 { return false; }
+    if insts[si].ord != 0 || (insts[si].bits & 1) != 0 { return false; }
     let sv = op(st, 0);
     if !is_inst(sv) || iop(sv) != OP_SHUFFLEVECTOR || !cgp_one_use(sv) || types[vals[sv].ty].kind == TK_SVEC { return false; }
     // isReInterleaveMask(SVI, Factor, MaxFactor)
