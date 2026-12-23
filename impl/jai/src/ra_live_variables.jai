@@ -226,23 +226,23 @@ lv_handle_reg_mask :: (o: Mo) {
 }
 
 lv_handle_phys_reg_def :: (reg: u32, m: Mi, defs: *[..] u32) {
-    live: [..] u32; live.allocator = temp;
+    live := *lv_scratch_live; live.count = 0;   // LLVM: SmallSet<unsigned, 32> on the stack
     has :: (s: *[..] u32, r: u32) -> bool { for s.* if it == r return true; return false; }
     if lv.phys_reg_def[reg] != MI_NONE || lv.phys_reg_use[reg] != MI_NONE {
-        array_add(*live, reg);
-        for x86_reg_subregs(reg) array_add(*live, it);
+        array_add(live, reg);
+        for x86_reg_subregs(reg) array_add(live, it);
     } else {
         for sub: x86_reg_subregs(reg) {
-            if has(*live, sub) continue;
+            if has(live, sub) continue;
             if lv.phys_reg_def[sub] != MI_NONE || lv.phys_reg_use[sub] != MI_NONE {
-                if !has(*live, sub) array_add(*live, sub);
-                for ss: x86_reg_subregs(sub) if !has(*live, ss) array_add(*live, ss);
+                if !has(live, sub) array_add(live, sub);
+                for ss: x86_reg_subregs(sub) if !has(live, ss) array_add(live, ss);
             }
         }
     }
     lv_handle_phys_reg_kill(reg, m);
     for sub: x86_reg_subregs(reg) {
-        if !has(*live, sub) continue;
+        if !has(live, sub) continue;
         lv_handle_phys_reg_kill(sub, m);
     }
     if m != MI_NONE array_add(defs, reg);
@@ -256,51 +256,59 @@ lv_update_phys_reg_defs :: (m: Mi, defs: *[..] u32) {
     }
 }
 
+lv_scratch_use_regs: [..] Mreg;
+lv_scratch_def_regs: [..] Mreg;
+lv_scratch_reg_masks: [..] u32;
+lv_scratch_live: [..] u32;
 lv_run_on_instr :: (m: Mi, defs: *[..] u32) {
     n := ra_nops(m);
     if mi(m).opcode == X86.PHI n = 1;
     if n == 0 { lv_update_phys_reg_defs(m, defs); return; }
-    use_regs: [..] Mreg; use_regs.allocator = temp;
-    def_regs: [..] Mreg; def_regs.allocator = temp;
-    reg_masks: [..] u32; reg_masks.allocator = temp;
+    // LLVM's SmallVectors live on the stack; ours are heap buffers reused across instructions
+    use_regs := *lv_scratch_use_regs; use_regs.count = 0;
+    def_regs := *lv_scratch_def_regs; def_regs.count = 0;
+    reg_masks := *lv_scratch_reg_masks; reg_masks.count = 0;
     for k: 0..n-1 {
         o := ra_op(m, k);
-        if ra_mo_is_regmask(o) { array_add(*reg_masks, k); continue; }
+        if ra_mo_is_regmask(o) { array_add(reg_masks, k); continue; }
         if !ra_mo_is_reg(o) || !ra_mo_reg(o) continue;
         r := ra_mo_reg(o);
         if !ra_mo_is_def(o) {
             if !(ra_is_physical(r) && lv.reserved[r]) ra_mo_set_kill(o, false);
-            if ra_mo_reads_reg(o) array_add(*use_regs, r);
+            if ra_mo_reads_reg(o) array_add(use_regs, r);
         } else {
             if ra_is_physical(r) && !lv.reserved[r] ra_mo_set_dead(o, false);
-            array_add(*def_regs, r);
+            array_add(def_regs, r);
         }
     }
     b := ra_mi_parent(m);
-    for r: use_regs {
+    for r: use_regs.* {
         if ra_is_virtual(r) lv_handle_virt_reg_use(r, b, m);
         else if !lv.reserved[r] lv_handle_phys_reg_use(r, m);
     }
-    for k: reg_masks lv_handle_reg_mask(ra_op(m, k));
-    for r: def_regs {
+    for k: reg_masks.* lv_handle_reg_mask(ra_op(m, k));
+    for r: def_regs.* {
         if ra_is_virtual(r) lv_handle_virt_reg_def(r, m);
         else if !lv.reserved[r] lv_handle_phys_reg_def(r, m, defs);
     }
     lv_update_phys_reg_defs(m, defs);
 }
 
+lv_scratch_defs: [..] u32;
+lv_scratch_live_outs: [..] u32;
 lv_run_on_block :: (b: Mbb) {
-    defs: [..] u32; defs.allocator = temp;
-    for li: mbb(b).live_ins lv_handle_phys_reg_def(li.reg, MI_NONE, *defs);
+    // Defs and LiveOuts: LLVM's stack SmallVectors; heap buffers reused across blocks here
+    defs := *lv_scratch_defs; defs.count = 0;
+    for li: mbb(b).live_ins lv_handle_phys_reg_def(li.reg, MI_NONE, defs);
     dist: u32 = 0;
     m := ra_mbb_first(b);
     while m != MI_NONE {
         nm := ra_mi_next(m);
         if !sl_is_debug_or_pseudo(m) {
-            while lv.distance.count <= cast(s64) m array_add(*lv.distance, 0);
+            if lv.distance.count <= cast(s64) m  lv_grow_distance(m);
             lv.distance[m] = dist;
             dist += 1;
-            lv_run_on_instr(m, *defs);
+            lv_run_on_instr(m, defs);
         }
         m = nm;
     }
@@ -308,23 +316,29 @@ lv_run_on_block :: (b: Mbb) {
     if lv.phi_var_info[bn].count {
         for r: lv.phi_var_info[bn] lv_mark_virt_reg_alive_in_block(lv_get_var_info(r), ra_mi_parent(mri_vreg_def(r)), b);
     }
-    live_outs: [..] u32; live_outs.allocator = temp;
+    live_outs := *lv_scratch_live_outs; live_outs.count = 0;
     for s: ra_mbb_succs(b) {
         if ra_mbb_is_eh_pad(s) continue;
         for li: mbb(s).live_ins {
             if !lv.allocatable[li.reg] {
                 dup := false;
-                for live_outs if it == li.reg dup = true;
-                if !dup array_add(*live_outs, li.reg);
+                for live_outs.* if it == li.reg dup = true;
+                if !dup array_add(live_outs, li.reg);
             }
         }
     }
     for i: 0..lv.num_regs-1 {
         if lv.phys_reg_def[i] == MI_NONE && lv.phys_reg_use[i] == MI_NONE continue;
         out := false;
-        for live_outs if it == i out = true;
-        if !out lv_handle_phys_reg_def(i, MI_NONE, *defs);
+        for live_outs.* if it == i out = true;
+        if !out lv_handle_phys_reg_def(i, MI_NONE, defs);
     }
+}
+// DistanceMap entries up to instruction m (zero-filled, as the per-instruction array_add was)
+lv_grow_distance :: no_inline (m: Mi) {
+    old := lv.distance.count;
+    array_resize(*lv.distance, max(cast(s64) m + 1, cast(s64) mfn.instrs.count), initialize = false);
+    memset(lv.distance.data + old, 0, (lv.distance.count - old) * size_of(type_of(lv.distance.data.*)));
 }
 
 lv_analyze_phi_nodes :: () {
@@ -352,6 +366,15 @@ lv_clear :: () {
 // LiveVariables::analyze
 lv_analyze :: () {
     lv_clear();
+    // the reused scratch buffers live on the heap (never in temp, which is reset after every pass)
+    if !lv_scratch_defs.allocator.proc {
+        lv_scratch_defs.allocator = context.default_allocator;
+        lv_scratch_live_outs.allocator = context.default_allocator;
+        lv_scratch_use_regs.allocator = context.default_allocator;
+        lv_scratch_def_regs.allocator = context.default_allocator;
+        lv_scratch_reg_masks.allocator = context.default_allocator;
+        lv_scratch_live.allocator = context.default_allocator;
+    }
     lv.num_regs = X86.R15WH + 1;   // getNumSupportedRegs without AVX / AVX-512 / AMX / APX
     array_resize(*lv.phys_reg_def, lv.num_regs);
     array_resize(*lv.phys_reg_use, lv.num_regs);

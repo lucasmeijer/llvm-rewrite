@@ -83,7 +83,7 @@ vrr_rewrite :: () {
             next := mfn.instrs[m].next;
             for k: 0..mi_num_operands(m)-1 {
                 o := mi_op_id(m, k);
-                op := mfn.operands[o];
+                op := *mfn.operands[o];   // (a pointer: the row is 72 bytes; is_def / sub are read before it changes)
                 if op.kind == .REGISTER_MASK ra_mri_add_phys_regs_used_from_regmask(o);
                 if op.kind != .REGISTER || !mreg_is_virtual(op.reg) continue;
                 vreg := op.reg;

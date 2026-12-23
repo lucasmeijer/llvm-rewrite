@@ -761,10 +761,23 @@ lis_create_segments_for_values :: (lr: *Live_Range, vnis: [] Vni) {
     }
 }
 
+lis_live_out_stamp: [..] u32;   // by block number
+lis_live_out_gen: u32;
+// LiveOut.insert(Pred).second
+lis_live_out_insert :: inline (n: s32) -> bool {
+    if n >= lis_live_out_stamp.count {
+        if !lis_live_out_stamp.allocator.proc lis_live_out_stamp.allocator = context.default_allocator;
+        array_resize(*lis_live_out_stamp, max(cast(s64) n + 1, cast(s64) mfn.numbering.count));
+    }
+    if lis_live_out_stamp[n] == lis_live_out_gen return false;
+    lis_live_out_stamp[n] = lis_live_out_gen;
+    return true;
+}
 lis_extend_segments_to_uses :: (segs: *Live_Range, work: *[..] Shrink_Work, reg: Mreg) {
     used_phis: [..] Vni; used_phis.allocator = temp;
-    live_out: Table(s32, bool);   // SmallPtrSet: only the visited blocks (an array per call is O(#blocks))
-    live_out.allocator = temp;
+    // LiveOut (SmallPtrSet of blocks): a stamp per block number, this call's = lis_live_out_gen
+    lis_live_out_gen += 1;
+    if lis_live_out_gen == 0 { for *lis_live_out_stamp it.* = 0; lis_live_out_gen = 1; }
     old_range := lis_get_interval(reg);
     while work.count {
         w := pop(work);
@@ -779,8 +792,7 @@ lis_extend_segments_to_uses :: (segs: *Live_Range, work: *[..] Shrink_Work, reg:
             if dup continue;
             array_add(*used_phis, v);
             for p: ra_mbb_preds(b) {
-                if table_find_pointer(*live_out, mbb(p).number) continue;
-                table_set(*live_out, mbb(p).number, true);
+                if !lis_live_out_insert(mbb(p).number) continue;
                 stop := sl_get_mbb_end_idx(p);
                 pv := lr_get_vn_info_before(old_range, stop);
                 if pv != VNI_NONE array_add(work, .{stop, pv});
@@ -789,8 +801,7 @@ lis_extend_segments_to_uses :: (segs: *Live_Range, work: *[..] Shrink_Work, reg:
         }
         lr_add_segment(segs, .{block_start, idx, v});
         for p: ra_mbb_preds(b) {
-            if table_find_pointer(*live_out, mbb(p).number) continue;
-            table_set(*live_out, mbb(p).number, true);
+            if !lis_live_out_insert(mbb(p).number) continue;
             stop := sl_get_mbb_end_idx(p);
             ov := lr_get_vn_info_before(old_range, stop);
             if ov != VNI_NONE array_add(work, .{stop, v});

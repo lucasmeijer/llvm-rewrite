@@ -352,27 +352,31 @@ ra_expand_tcreturn :: (b: Mbb, i: Mi, opc: u32) {
 // order matches LLVM's and with it the order of the live-ins addLiveIns adds)
 Ra_Live_Phys :: struct {
     dense: [..] u16;
-    sparse: [..] s32;    // reg -> index in dense, -1 when absent
+    sparse: [..] u32;    // reg -> index in dense; valid only when it is < dense.count and dense[index] == reg
 }
+// SparseSet::setUniverse: like LLVM's SparseSet, membership is validated through the dense array, so the sparse
+// array needs no initial fill (it is never read without that check)
 ra_lpr_init :: (l: *Ra_Live_Phys) {
     l.dense.allocator = temp; l.sparse.allocator = temp;
-    array_resize(*l.sparse, X86.NUM_TARGET_REGS);
-    for * l.sparse it.* = -1;
+    array_reserve(*l.sparse, X86.NUM_TARGET_REGS);
+    l.sparse.count = X86.NUM_TARGET_REGS;
 }
-ra_lpr_contains :: (l: *Ra_Live_Phys, r: u32) -> bool { return l.sparse[r] >= 0; }
+ra_lpr_contains :: inline (l: *Ra_Live_Phys, r: u32) -> bool {
+    p := l.sparse[r];
+    return p < cast(u32) l.dense.count && l.dense[p] == cast(u16) r;
+}
 ra_lpr_insert :: (l: *Ra_Live_Phys, r: u32) {
-    if l.sparse[r] >= 0 return;
-    l.sparse[r] = cast(s32) l.dense.count;
+    if ra_lpr_contains(l, r) return;
+    l.sparse[r] = cast(u32) l.dense.count;
     array_add(*l.dense, cast(u16) r);
 }
 ra_lpr_erase :: (l: *Ra_Live_Phys, r: u32) {
+    if !ra_lpr_contains(l, r) return;
     p := l.sparse[r];
-    if p < 0 return;
     last := l.dense[l.dense.count - 1];
     l.dense[p] = last;
     l.sparse[last] = p;
     l.dense.count -= 1;
-    l.sparse[r] = -1;
 }
 // addReg: subregs_inclusive
 ra_lpr_add_reg :: (l: *Ra_Live_Phys, r: u32) {

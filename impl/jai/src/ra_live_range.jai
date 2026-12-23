@@ -67,15 +67,18 @@ lq_end_point :: inline (q: Live_Query_Result) -> Slot_Index { return q.end_point
 // ---------------------------------------------------------------- small vector helpers
 seg_insert :: (lr: *Live_Range, at: s64, s: Live_Segment) {
     array_add(*lr.segments, s);
-    i := lr.segments.count - 1;
-    while i > at { lr.segments[i] = lr.segments[i - 1]; i -= 1; }
+    n := lr.segments.count - 1 - at;
+    if n > 4 c_memmove(lr.segments.data + at + 1, lr.segments.data + at, cast(u64) (n * size_of(Live_Segment)));
+    else { i := lr.segments.count - 1; while i > at { lr.segments[i] = lr.segments[i - 1]; i -= 1; } }
     lr.segments[at] = s;
 }
 // erase [a, b)
 seg_erase :: (lr: *Live_Range, a: s64, b: s64) {
     if a >= b return;
     n := b - a;
-    for i: a..lr.segments.count-1-n lr.segments[i] = lr.segments[i + n];
+    tail := lr.segments.count - b;
+    if tail > 4 c_memmove(lr.segments.data + a, lr.segments.data + b, cast(u64) (tail * size_of(Live_Segment)));
+    else for i: a..lr.segments.count-1-n lr.segments[i] = lr.segments[i + n];
     lr.segments.count -= n;
 }
 

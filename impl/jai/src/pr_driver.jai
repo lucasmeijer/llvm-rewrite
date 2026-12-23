@@ -77,22 +77,23 @@ pr_run_pass :: (p: Mi_Pass) -> bool {
         case; return false;
     }
     if !pr_pass_enabled(p) return true;
+    // no_inline: one procedure per pass (profiles attribute the cost to the pass, not to this dispatcher)
     if p == {
         case .PR_MACHINE_CP; #through;
-        case .PR_MACHINE_CP2; pr_machine_cp_run();   // pr_machine_cp.jai
-        case .PR_LATE_CLEANUP; pr_machine_late_cleanup_run();   // pr_late_cleanup.jai
-        case .PR_BRANCH_FOLDER; pr_branch_folder_run();   // pr_branch_folder.jai
-        case .PR_X86_AVOID_SFB; pr_avoid_sfb_run();   // pr_avoid_sfb.jai
-        case .PR_MACHINE_LICM; pr_machine_licm_run();   // pr_machine_licm.jai
-        case .PR_POSTRA_SINK; pr_postra_machine_sink_run();   // pr_postra_sink.jai
-        case .PR_SHRINK_WRAP; pr_shrink_wrap_run();   // pr_shrink_wrap.jai
-        case .PR_TAIL_DUP; pr_tail_duplication_run();   // pr_tail_dup.jai
-        case .PR_BLOCK_PLACEMENT; pr_block_placement_run();   // pr_block_placement.jai
-        case .PR_EXEC_DOMAIN_FIX; pr_execution_domain_fix_run();   // pr_exec_domain.jai
-        case .PR_BREAK_FALSE_DEPS; pr_break_false_deps_run();
-        case .PR_FIXUP_BW; pr_fixup_bw_insts_run();   // pr_fixup_bw.jai
-        case .PR_FIXUP_LEA; pr_fixup_leas_run();   // pr_fixup_lea.jai
-        case .PR_FIXUP_VECTOR_CONSTANTS; pr_fixup_vector_constants_run();   // pr_fixup_vec_const.jai
+        case .PR_MACHINE_CP2; no_inline pr_machine_cp_run();   // pr_machine_cp.jai
+        case .PR_LATE_CLEANUP; no_inline pr_machine_late_cleanup_run();   // pr_late_cleanup.jai
+        case .PR_BRANCH_FOLDER; no_inline pr_branch_folder_run();   // pr_branch_folder.jai
+        case .PR_X86_AVOID_SFB; no_inline pr_avoid_sfb_run();   // pr_avoid_sfb.jai
+        case .PR_MACHINE_LICM; no_inline pr_machine_licm_run();   // pr_machine_licm.jai
+        case .PR_POSTRA_SINK; no_inline pr_postra_machine_sink_run();   // pr_postra_sink.jai
+        case .PR_SHRINK_WRAP; no_inline pr_shrink_wrap_run();   // pr_shrink_wrap.jai
+        case .PR_TAIL_DUP; no_inline pr_tail_duplication_run();   // pr_tail_dup.jai
+        case .PR_BLOCK_PLACEMENT; no_inline pr_block_placement_run();   // pr_block_placement.jai
+        case .PR_EXEC_DOMAIN_FIX; no_inline pr_execution_domain_fix_run();   // pr_exec_domain.jai
+        case .PR_BREAK_FALSE_DEPS; no_inline pr_break_false_deps_run();
+        case .PR_FIXUP_BW; no_inline pr_fixup_bw_insts_run();   // pr_fixup_bw.jai
+        case .PR_FIXUP_LEA; no_inline pr_fixup_leas_run();   // pr_fixup_lea.jai
+        case .PR_FIXUP_VECTOR_CONSTANTS; no_inline pr_fixup_vector_constants_run();   // pr_fixup_vec_const.jai
     }
     return true;
 }

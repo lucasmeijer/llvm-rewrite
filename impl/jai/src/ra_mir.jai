@@ -332,8 +332,29 @@ ra_mfi_create_spill_stack_object :: (size: s64, align: s64) -> s32 {
 // X86RegisterInfo::getCalleeSavedRegs for the C calling convention on x86-64 SysV (CSR_64_SaveList)
 ra_callee_saved_regs :: () -> [] u16 { return X86_CSR_64_SAVE_LIST; }
 
-// X86RegisterInfo::getReservedRegs (x86-64, no AVX-512, no APX, no user-reserved registers)
+// X86RegisterInfo::getReservedRegs (x86-64, no AVX-512, no APX, no user-reserved registers). It depends only on
+// hasFP and hasBasePointer, so the four possible sets are
+// computed once and copied (LLVM computes it once per function, MRI::freezeReservedRegs; our passes ask again,
+// ~11 times per function, and each computation was ~17K instructions).
+ra_reserved_rows: [4] [..] bool;
 ra_init_reserved :: (reserved: *[..] bool) {
+    has_fp := ra_tfl_has_fp();
+    has_bp := ra_tfl_has_base_pointer();
+    row := *ra_reserved_rows[(cast(s64) has_fp) | ((cast(s64) has_bp) << 1)];
+    if row.count == 0 {
+        row.allocator = context.default_allocator;
+        ra_compute_reserved(row, has_fp, has_bp);
+    }
+    if reserved.count == 0 {
+        array_resize(reserved, X86.NUM_TARGET_REGS, initialize = false);
+        memcpy(reserved.data, row.data, X86.NUM_TARGET_REGS * size_of(bool));
+        return;
+    }
+    // an array that already has entries keeps them (true stays true), as before
+    array_resize(reserved, X86.NUM_TARGET_REGS);
+    for row.* if it reserved.*[it_index] = true;
+}
+ra_compute_reserved :: (reserved: *[..] bool, has_fp: bool, has_bp: bool) {
     array_resize(reserved, X86.NUM_TARGET_REGS);
     set_with_subs :: (reserved: *[..] bool, r: u32) {
         reserved.*[r] = true;
@@ -345,8 +366,8 @@ ra_init_reserved :: (reserved: *[..] bool) {
     set_with_subs(reserved, X86.RSP);
     reserved.*[X86.SSP] = true;
     set_with_subs(reserved, X86.RIP);
-    if ra_tfl_has_fp() set_with_subs(reserved, X86.RBP);
-    if ra_tfl_has_base_pointer() set_with_subs(reserved, RA_BASE_PTR);   // Set the base-pointer register and its aliases as reserved
+    if has_fp set_with_subs(reserved, X86.RBP);
+    if has_bp set_with_subs(reserved, RA_BASE_PTR);   // Set the base-pointer register and its aliases as reserved
     for r: u32.[X86.CS, X86.SS, X86.DS, X86.ES, X86.FS, X86.GS] reserved.*[r] = true;
     for n: 0..7 reserved.*[X86.ST0 + cast(u32) n] = true;
     // !hasAVX512: XMM16-31 and their aliases (YMM/ZMM16-31)

@@ -813,6 +813,8 @@ rc_eliminate_undef_copy :: (c: *Reg_Coalescer, copy_mi: Mi) -> Mi {
 }
 
 // updateRegDefsUses (no subranges)
+rc_visit_stamp: [..] u32;   // by Mi
+rc_visit_gen: u32;
 rc_update_reg_defs_uses :: (c: *Reg_Coalescer, src_reg: Mreg, dst_reg: Mreg, sub_idx: u32) {
     dst_is_phys := ra_is_physical(dst_reg);
     dst_int: *Live_Interval = ifx dst_is_phys then null else lis_get_interval(dst_reg);
@@ -828,15 +830,21 @@ rc_update_reg_defs_uses :: (c: *Reg_Coalescer, src_reg: Mreg, dst_reg: Mreg, sub
             if !ra_mo_is_def(o) && sub == 0 && !lr_live_at(dst_int, use_idx) ra_mo_set_undef(o, true);
         }
     }
-    visited: [..] Mi; visited.allocator = temp;
+    // Visited (SmallPtrSet of instructions, used when SrcReg == DstReg): a stamp per Mi, this call's = rc_visit_gen
+    if src_reg == dst_reg {
+        rc_visit_gen += 1;
+        if rc_visit_gen == 0 { for *rc_visit_stamp it.* = 0; rc_visit_gen = 1; }
+        if rc_visit_stamp.count < mfn.instrs.count {
+            if !rc_visit_stamp.allocator.proc rc_visit_stamp.allocator = context.default_allocator;
+            array_resize(*rc_visit_stamp, mfn.instrs.count);
+        }
+    }
     // reg_instr_iterator over SrcReg; operands are rewritten as we go, so take the instruction list first
     instrs := lis_reg_instructions(src_reg);
     for use_mi: instrs {
         if src_reg == dst_reg {
-            seen := false;
-            for visited if it == use_mi { seen = true; break; }
-            if seen continue;
-            array_add(*visited, use_mi);
+            if rc_visit_stamp[use_mi] == rc_visit_gen continue;
+            rc_visit_stamp[use_mi] = rc_visit_gen;
         }
         // readsWritesVirtualRegister(SrcReg, &Ops): one scan collects the operands and the read / write flags
         ops: [..] u32; ops.allocator = temp;

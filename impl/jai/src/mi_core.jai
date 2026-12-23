@@ -759,10 +759,16 @@ mi_add_operand :: (i: Mi, op: Mach_Operand) -> Mo {
 // (tied_to holds 1-based operand numbers). Row num_ops (free capacity) receives the last operand.
 mi_add_operand_shift :: (m: *Mach_Instr, pos: u32) {
     k := cast(s64) m.num_ops - 1;
+    any_tied := false;
     while k >= pos {
-        mo_move(m.ops_start + cast(u32) k, m.ops_start + cast(u32) k + 1);
+        o := m.ops_start + cast(u32) k;
+        any_tied |= mfn.operands[o].kind == .REGISTER && mfn.operands[o].tied_to != 0;
+        mo_move(o, o + 1);
         k -= 1;
     }
+    // Ties are recorded on both operands, so when no moved operand is tied no tie points at a moved one (LLVM
+    // asserts that the implicit operands moved here are never tied)
+    if !any_tied return;
     for kk: 0..cast(s64)m.num_ops {
         if kk == pos continue;
         t := *mfn.operands[m.ops_start + cast(u32) kk];
@@ -832,8 +838,14 @@ mi_add_target_index :: (i: Mi, idx: s32, offset: s64 = 0, target_flags: u32 = 0)
 }
 mi_add_cfi_index :: (i: Mi, idx: s32) -> Mo { op: Mach_Operand; op.kind = .CFI_INDEX; op.index = idx; return mi_add_operand(i, op); }
 
-// register a call-preserved mask (a copy is kept in mfn.reg_masks); returns its index for mi_add_regmask
+// register a call-preserved mask (a copy is kept in mfn.reg_masks); returns its index for mi_add_regmask.
+// Masks are immutable and a function has only a few distinct ones: equal masks share one entry, as LLVM's calls
+// share the target's static mask arrays (so MachineOperand::isIdenticalTo's pointer-equality fast path applies
+// instead of a word-by-word compare, and no copy is made per call).
 mf_add_reg_mask :: (mask: [] u32) -> s64 {
+    for m, k: mfn.reg_masks {
+        if m.count == mask.count && memcmp(m.data, mask.data, mask.count * size_of(u32)) == 0 return k;
+    }
     c := array_copy(mask);
     array_add(*mfn.reg_masks, c);
     return mfn.reg_masks.count - 1;

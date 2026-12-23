@@ -45,7 +45,7 @@ P: Parser;
 
 // ---------------------------------------------------------------- token helpers
 
-next :: inline () { P.tok = lex(*P.lx); }
+next :: inline () { lex(*P.lx, *P.tok); }
 is_kw :: inline (s: string) -> bool { return P.tok.kind == .KW && P.tok.text == s; }
 eat_kw :: (s: string) -> bool { if is_kw(s) { next(); return true; } return false; }
 eat :: (k: Tok) -> bool { if P.tok.kind == k { next(); return true; } return false; }

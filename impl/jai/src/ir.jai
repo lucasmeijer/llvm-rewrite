@@ -1903,6 +1903,8 @@ fatal_cleanup_path: string;
 fatal_cleanup :: () { if fatal_cleanup_path.count ir_c_unlink(temp_c_string(fatal_cleanup_path)); }
 ir_c_unlink :: (path: *u8) -> s32 #foreign ir_libc "unlink";
 ir_libc :: #system_library "libc";
+// overlapping moves (std::move / memmove in LLVM's SmallVector insert and erase)
+c_memmove :: (dst: *void, src: *void, n: u64) -> *void #foreign ir_libc "memmove";
 
 tool_name := "opt";
 
@@ -2045,7 +2047,25 @@ array_add :: (array: *[..] $T, to_append: ..T) {   // the multi-argument version
 // through Basic.array_reserve and the allocator interface this was ~100 instructions per growth, ~6% of -O2.
 // The heap path is a separate procedure without Basic.array_reserve's inlined assert (whose failure path gave this
 // procedure a 4 KB frame and six saved registers: ~45 instructions of overhead per growth, 3.4% of llc -O2).
+// The first growth of a fresh `temp` array (83% of the 3.5M growths of llc -O2 lua; LLVM's SmallVectors use their
+// inline storage there) takes 8 elements from the current ptemp block in leaf code: no register saves, no calls.
+// Everything else (same result as ptemp_alloc / ptemp_resize) is array_grow_for_add_slow.
 array_grow_for_add :: no_inline (array: *Resizable_Array, element_size: s64) {
+    if array.data == null && array.allocator.proc == ptemp_proc {
+        size := (8 * element_size + 7) & ~7;
+        p := ptemp_state.cur;
+        if size <= ptemp_state.end - p {
+            ptemp_state.cur = p + size;
+            ptemp_state.last = p;
+            ptemp_state.bytes += size;
+            array.data = p;
+            array.allocated = 8;
+            return;
+        }
+    }
+    no_inline array_grow_for_add_slow(array, element_size);
+}
+array_grow_for_add_slow :: no_inline (array: *Resizable_Array, element_size: s64) {
     reserve := max(8, 2 * array.count);
     if array.allocator.proc == ptemp_proc {
         array.data = ptemp_resize(array.data, reserve * element_size, array.allocated * element_size);

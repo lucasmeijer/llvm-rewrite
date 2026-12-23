@@ -302,7 +302,14 @@ lru_add_pristines :: (l: *Live_Reg_Units) {
     pristine: Live_Reg_Units;
     lru_add_callee_saved_regs(*pristine);
     for mfn.frame.csi lru_remove_reg(*pristine, it.reg);
-    for pristine.units if it l.units[it_index] = true;
+    lru_add_units(l, *pristine);
+}
+// addUnits(BitVector): the bool rows are ORed eight units at a time (LLVM's BitVector |=)
+lru_add_units :: (l: *Live_Reg_Units, o: *Live_Reg_Units) {
+    W :: X86_NUM_REG_UNITS / 8;
+    dst := cast(*u64) l.units.data; src := cast(*u64) o.units.data;
+    for w: 0..W-1 dst[w] |= src[w];
+    for u: W*8..X86_NUM_REG_UNITS-1 if o.units[u] l.units[u] = true;
 }
 lru_add_callee_saved_regs :: (l: *Live_Reg_Units) {
     for csr: ra_callee_saved_regs() {
