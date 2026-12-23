@@ -83,15 +83,14 @@ iiq_nsw :: (q: Simplify_Query, v: Value_Id) -> bool { return q.use_instr_info &&
 iiq_exact :: (q: Simplify_Query, v: Value_Id) -> bool { return q.use_instr_info && (opr_flags(v) & F_EXACT) != 0; }
 iiq_disjoint :: (q: Simplify_Query, v: Value_Id) -> bool { return q.use_instr_info && (opr_flags(v) & F_EXACT) != 0; }
 iiq_samesign :: (q: Simplify_Query, v: Value_Id) -> bool { return q.use_instr_info && (opr_flags(v) & F_EXACT) != 0; }
-iiq_metadata :: (q: Simplify_Query, i: Value_Id, kind_name: string) -> Md_Id {
+// kind_name is a fixed metadata kind (md_fixed: its id is resolved at compile time, not looked up by name per call)
+iiq_metadata :: inline (q: Simplify_Query, i: Value_Id, $kind_name: string) -> Md_Id {
     if !q.use_instr_info return NONE;
     return inst_md(i, kind_name);
 }
-inst_md :: (i: Value_Id, kind_name: string) -> Md_Id {
-    if ir.v_md[i] == NONE return NONE;   // no attachments (most values): skip the kind name lookup
-    found, k := table_find(*ir.md_kind_map, kind_name);
-    if !found return NONE;
-    return get_metadata(i, k);
+inst_md :: inline (i: Value_Id, $kind_name: string) -> Md_Id {
+    if ir.v_md[i] == NONE return NONE;   // no attachments (most values)
+    return get_metadata(i, md_fixed(kind_name));
 }
 
 // ---------------------------------------------------------------- intrinsics

@@ -10,18 +10,18 @@ Preferred_Range :: enum u8 { SMALLEST; UNSIGNED; SIGNED; }
 
 cr_full :: (bits: u32) -> Const_Range { r: Const_Range; r.lo = ap_all_ones(bits); r.hi = r.lo; return r; }
 cr_empty :: (bits: u32) -> Const_Range { r: Const_Range; r.lo = ap_zero(bits); r.hi = r.lo; return r; }
-cr_new :: (lo: APInt, hi: APInt) -> Const_Range {
+cr_new :: inline (lo: APInt, hi: APInt) -> Const_Range {
     assert(lo.bits == hi.bits);
     assert(!ap_eq(lo, hi) || ap_is_all_ones(lo) || ap_is_zero(lo), "ConstantRange: Lower == Upper, but not min or max");
     r: Const_Range; r.lo = lo; r.hi = hi; return r;
 }
-cr_single :: (v: APInt) -> Const_Range { return cr_new(v, ap_add_u64(v, 1)); }
+cr_single :: inline (v: APInt) -> Const_Range { return cr_new(v, ap_add_u64(v, 1)); }
 cr_non_empty :: (lo: APInt, hi: APInt) -> Const_Range { if ap_eq(lo, hi) return cr_full(lo.bits); return cr_new(lo, hi); }
 cr_bits :: inline (r: Const_Range) -> u32 { return r.lo.bits; }
 cr_eq :: (a: Const_Range, b: Const_Range) -> bool { return ap_eq(a.lo, b.lo) && ap_eq(a.hi, b.hi); }
 
-cr_is_full_set :: (r: Const_Range) -> bool { return ap_eq(r.lo, r.hi) && ap_is_all_ones(r.lo); }
-cr_is_empty_set :: (r: Const_Range) -> bool { return ap_eq(r.lo, r.hi) && ap_is_zero(r.lo); }
+cr_is_full_set :: inline (r: Const_Range) -> bool { return ap_eq(r.lo, r.hi) && ap_is_all_ones(r.lo); }
+cr_is_empty_set :: inline (r: Const_Range) -> bool { return ap_eq(r.lo, r.hi) && ap_is_zero(r.lo); }
 cr_is_wrapped_set :: (r: Const_Range) -> bool { return ap_ugt(r.lo, r.hi) && !ap_is_zero(r.hi); }
 cr_is_upper_wrapped :: (r: Const_Range) -> bool { return ap_ugt(r.lo, r.hi); }
 cr_is_sign_wrapped_set :: (r: Const_Range) -> bool { return ap_sgt(r.lo, r.hi) && !ap_is_min_signed(r.hi); }

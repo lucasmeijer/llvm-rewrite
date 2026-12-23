@@ -23,6 +23,7 @@ TYF_PACKED  :: 1;
 TYF_VARARG  :: 2;
 TYF_OPAQUE  :: 4;   // identified struct without a body
 TYF_LITERAL :: 8;   // literal (anonymous) struct
+TYF_SIZED   :: 16;  // struct found sized by type_is_sized (StructType's SCDB_IsSized: cached once true)
 
 Type_Row :: struct {
     kind:  Type_Kind;
@@ -467,7 +468,7 @@ type_named_struct :: (name: string) -> Type_Id {
 }
 set_struct_body :: (t: Type_Id, elts: [] Type_Id, packed: bool) {
     r := *ir.types[t];
-    r.flags &= ~cast(u8)(TYF_OPAQUE | TYF_PACKED);
+    r.flags &= ~cast(u8)(TYF_OPAQUE | TYF_PACKED | TYF_SIZED);
     if packed r.flags |= TYF_PACKED;
     r.sub = cast(u32) ir.type_list.count; r.nsub = cast(u32) elts.count;
     for elts array_add(*ir.type_list, it);

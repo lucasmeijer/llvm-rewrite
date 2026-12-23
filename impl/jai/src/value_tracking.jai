@@ -58,9 +58,11 @@ known_bits_de :: (v: Value_Id, de: APInt, q: Simplify_Query, depth: u32) -> Know
     known := kb_new(bits);
     if ap_is_zero(de) return known;
     assert(depth <= MAX_ANALYSIS_RECURSION_DEPTH);
+    k := vkind(v);
+    // (an instruction at the depth limit: nothing below applies before the `depth == MAX` return)
+    if k == .INST && depth == MAX_ANALYSIS_RECURSION_DEPTH return known;
     ok, c := pm_apint(v);
     if ok return kb_from_const(c);
-    k := vkind(v);
     if k == .C_NULL || k == .C_ZERO { kb_set_all_zero(*known); return known; }
     if k == .C_DATA {
         if !is_int_type(scalar_type(vtype(v))) { return known; }   // (ConstantDataVector of FP: no ConstantInt elements)

@@ -92,13 +92,13 @@ sc_forget_memoized_results :: (scevs: [] Scev_Id) {
 sc_forget_memoized_results_impl :: (s: Scev_Id) {
     table_remove(*se.loop_disp, s);
     table_remove(*se.block_disp, s);
-    table_remove(*se.unsigned_ranges, s);
-    table_remove(*se.signed_ranges, s);
-    table_remove(*se.has_rec, s);
-    table_remove(*se.const_multiple, s);
+    smap_remove(*se.unsigned_ranges, s);
+    smap_remove(*se.signed_ranges, s);
+    smap_remove(*se.has_rec, s);
+    smap_remove(*se.const_multiple, s);
     if sc_is_addrec(s) {
-        table_remove(*se.unsigned_wrap_tried, s);
-        table_remove(*se.signed_wrap_tried, s);
+        smap_remove(*se.unsigned_wrap_tried, s);
+        smap_remove(*se.signed_wrap_tried, s);
     }
     ev := table_find_pointer(*se.expr_values, s);
     if ev {

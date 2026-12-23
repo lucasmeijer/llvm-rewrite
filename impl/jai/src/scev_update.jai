@@ -51,8 +51,8 @@ sc_forget_all_loops :: () {
     table_reset(*se.btc); table_reset(*se.pred_btc); table_reset(*se.be_count_users); table_reset(*se.loop_props);
     table_reset(*se.const_evolution); table_reset(*se.value_expr); table_reset(*se.values_at_scopes);
     table_reset(*se.values_at_scopes_users); table_reset(*se.loop_disp); table_reset(*se.block_disp);
-    table_reset(*se.unsigned_ranges); table_reset(*se.signed_ranges); table_reset(*se.expr_values);
-    table_reset(*se.has_rec); table_reset(*se.const_multiple); table_reset(*se.predicated_rewrites);
+    smap_reset(*se.unsigned_ranges); smap_reset(*se.signed_ranges); table_reset(*se.expr_values);
+    smap_reset(*se.has_rec); smap_reset(*se.const_multiple); table_reset(*se.predicated_rewrites);
     table_reset(*se.fold_cache); table_reset(*se.fold_cache_user);
 }
 

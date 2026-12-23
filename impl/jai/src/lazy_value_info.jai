@@ -30,15 +30,73 @@ lvi_pred_map_find :: (m: [] Lvi_Pred_Result, pred: Value_Id) -> (bool, Vle) {
     return false, .{};
 }
 
-// LazyValueInfoCache::BlockCacheEntry
+// LazyValueInfoCache::BlockCacheEntry. LLVM's LatticeElements / OverDefined are SmallDenseMap / SmallDenseSet with 4
+// inline buckets; ours are arrays searched linearly while small, with a hash index once they grow past LVI_SMALL
+// (a Hash_Table's first 32-slot entry array was ~1200 instructions per block entry, mostly its memset).
 Lvi_Block_Entry :: struct {
-    lattice: Table(Value_Id, Vle);       // LatticeElements
-    overdefined: Table(Value_Id, bool);  // OverDefined
+    lattice: Lvi_Val_Map;                // LatticeElements
+    overdefined: Lvi_Val_Set;            // OverDefined (items in insertion order, unordered removal)
     nonnull_computed: bool;              // NonNullPointers has a value
     nonnull: Table(Value_Id, bool);      // NonNullPointers
-    order: [..] Value_Id;                // insertion order of OverDefined (DenseSet order is only used for erasing)
     pred_elements: Table(Value_Id, [..] Lvi_Pred_Result);   // PredecessorLatticeElements (-lvi-per-pred-ranges)
 }
+
+LVI_SMALL :: 8;
+Lvi_Val_Set :: struct {
+    items: [..] Value_Id;
+    indexed: bool;
+    index: Table(Value_Id, bool);
+}
+lvs_contains :: (s: *Lvi_Val_Set, v: Value_Id) -> bool {
+    if s.indexed return table_contains(*s.index, v);
+    for s.items if it == v return true;
+    return false;
+}
+// insert; false if present
+lvs_insert :: (s: *Lvi_Val_Set, v: Value_Id) -> bool {
+    if lvs_contains(s, v) return false;
+    array_add(*s.items, v);
+    if s.indexed table_set(*s.index, v, true);
+    else if s.items.count > LVI_SMALL { s.indexed = true; for s.items table_set(*s.index, it, true); }
+    return true;
+}
+lvs_remove :: (s: *Lvi_Val_Set, v: Value_Id) -> bool {
+    if !lvs_contains(s, v) return false;
+    if s.indexed table_remove(*s.index, v);
+    array_unordered_remove_by_value(*s.items, v);
+    return true;
+}
+lvs_free :: (s: *Lvi_Val_Set) { array_free(s.items); deinit(*s.index); }
+
+Lvi_Val_Map :: struct {
+    keys: [..] Value_Id;
+    vals: [..] Vle;
+    indexed: bool;
+    index: Table(Value_Id, s32);   // key -> position
+}
+lvm_find :: (m: *Lvi_Val_Map, v: Value_Id) -> s64 {
+    if m.indexed { found, k := table_find(*m.index, v); return ifx found then cast(s64) k else -1; }
+    for m.keys if it == v return it_index;
+    return -1;
+}
+lvm_insert :: (m: *Lvi_Val_Map, v: Value_Id, r: Vle) {
+    array_add(*m.keys, v);
+    array_add(*m.vals, r);
+    if m.indexed table_set(*m.index, v, cast(s32) (m.keys.count - 1));
+    else if m.keys.count > LVI_SMALL { m.indexed = true; for m.keys table_set(*m.index, it, cast(s32) it_index); }
+}
+lvm_remove :: (m: *Lvi_Val_Map, v: Value_Id) {
+    k := lvm_find(m, v);
+    if k < 0 return;
+    last := m.keys.count - 1;
+    if m.indexed table_remove(*m.index, v);
+    if k != last {
+        m.keys[k] = m.keys[last]; m.vals[k] = m.vals[last];
+        if m.indexed table_set(*m.index, m.keys[k], cast(s32) k);
+    }
+    m.keys.count -= 1; m.vals.count -= 1;
+}
+lvm_free :: (m: *Lvi_Val_Map) { array_free(m.keys); array_free(m.vals); deinit(*m.index); }
 
 Lvi :: struct {
     f: Value_Id;
@@ -65,7 +123,7 @@ lvi_free :: (l: *Lvi) {
     free(l);
 }
 lvi_block_entry_free :: (e: *Lvi_Block_Entry) {
-    deinit(*e.lattice); deinit(*e.overdefined); deinit(*e.nonnull); array_free(e.order);
+    lvm_free(*e.lattice); lvs_free(*e.overdefined); deinit(*e.nonnull);
     for e.pred_elements array_free(it);
     deinit(*e.pred_elements);
     free(e);
@@ -103,9 +161,9 @@ lvi_add_value_handle :: (l: *Lvi, v: Value_Id) {
 lvi_insert_result :: (l: *Lvi, v: Value_Id, bb: Value_Id, r: Vle) {
     e := lvi_get_or_create_block_entry(l, bb);
     if r.tag == .OVERDEFINED {
-        if !table_contains(*e.overdefined, v) { table_set(*e.overdefined, v, true); array_add(*e.order, v); }
+        lvs_insert(*e.overdefined, v);
     } else {
-        if !table_contains(*e.lattice, v) table_set(*e.lattice, v, vle_heap_copy(r));
+        if lvm_find(*e.lattice, v) < 0 lvm_insert(*e.lattice, v, vle_heap_copy(r));
     }
     lvi_add_value_handle(l, v);
 }
@@ -130,10 +188,10 @@ lvi_get_cached_predecessor_info :: (l: *Lvi, v: Value_Id, bb: Value_Id) -> (bool
 lvi_get_cached_value_info :: (l: *Lvi, v: Value_Id, bb: Value_Id) -> (bool, Vle) {
     e := lvi_get_block_entry(l, bb);
     if !e return false, .{};
-    if table_contains(*e.overdefined, v) return true, vle_get_overdefined();
-    found, r := table_find(*e.lattice, v);
-    if !found return false, .{};
-    return true, r;
+    if lvs_contains(*e.overdefined, v) return true, vle_get_overdefined();
+    k := lvm_find(*e.lattice, v);
+    if k < 0 return false, .{};
+    return true, e.lattice.vals[k];
 }
 lvi_cache_is_non_null_at_end_of_block :: (l: *Lvi, v: Value_Id, bb: Value_Id) -> bool {
     e := lvi_get_or_create_block_entry(l, bb);
@@ -157,8 +215,8 @@ lvi_clear :: (l: *Lvi) {
 // LazyValueInfoCache::eraseValue
 lvi_erase_value :: (l: *Lvi, v: Value_Id) {
     for e: l.blocks {
-        table_remove(*e.lattice, v);
-        if table_remove(*e.overdefined, v) array_unordered_remove_by_value(*e.order, v);
+        lvm_remove(*e.lattice, v);
+        lvs_remove(*e.overdefined, v);
         if e.nonnull_computed table_remove(*e.nonnull, v);
         if lvi_cl.per_pred_ranges {
             found, m := table_find(*e.pred_elements, v);
@@ -187,9 +245,9 @@ lvi_erase_block :: (l: *Lvi, bb: Value_Id) {
 lvi_thread_edge :: (l: *Lvi, pred_bb: Value_Id, old_succ: Value_Id, new_succ: Value_Id) {
     if !l.has_impl return;
     e := lvi_get_block_entry(l, old_succ);
-    if !e || e.overdefined.count == 0 return;
+    if !e || e.overdefined.items.count == 0 return;
     vals_to_clear: [..] Value_Id; vals_to_clear.allocator = temp;
-    for e.order array_add(*vals_to_clear, it);
+    for e.overdefined.items array_add(*vals_to_clear, it);
     worklist: [..] Value_Id; worklist.allocator = temp;
     array_add(*worklist, old_succ);
     succs: [..] Value_Id; succs.allocator = temp;
@@ -197,11 +255,10 @@ lvi_thread_edge :: (l: *Lvi, pred_bb: Value_Id, old_succ: Value_Id, new_succ: Va
         to_update := pop(*worklist);
         if to_update == new_succ continue;
         we := lvi_get_block_entry(l, to_update);
-        if !we || we.overdefined.count == 0 continue;
+        if !we || we.overdefined.items.count == 0 continue;
         changed := false;
         for v: vals_to_clear {
-            if !table_remove(*we.overdefined, v) continue;
-            array_unordered_remove_by_value(*we.order, v);
+            if !lvs_remove(*we.overdefined, v) continue;
             changed = true;
         }
         if !changed continue;

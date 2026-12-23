@@ -910,19 +910,22 @@ type_is_sized :: (t: Type_Id) -> bool {
     if k == .INT || k == .BYTE || is_fp_kind(k) || k == .PTR || k == .X86_AMX return true;
     if k == .ARRAY || k == .VECTOR || k == .SVECTOR return type_is_sized(type_elem(t));
     if k == .STRUCT {
+        // StructType::isSized: a struct found sized is marked (SCDB_IsSized), so later queries don't walk it again
+        if ir.types[t].flags & TYF_SIZED return true;
         if ir.types[t].flags & TYF_OPAQUE return false;
         n := type_nsub(t);
         // containsHomogeneousScalableVectorTypes: the only sized struct with scalable members
         if n > 0 && type_kind(type_sub(t, 0)) == .SVECTOR {
             homogeneous := true;
             for i: 1..cast(s64) n - 1 if type_sub(t, cast(u32) i) != type_sub(t, 0) { homogeneous = false; break; }
-            if homogeneous return true;
+            if homogeneous { ir.types[t].flags |= TYF_SIZED; return true; }
         }
         for i: 0..cast(s64) n - 1 {
             e := type_sub(t, cast(u32) i);
             if type_is_scalable_ty(e) return false;
             if !type_is_sized(e) return false;
         }
+        ir.types[t].flags |= TYF_SIZED;
         return true;
     }
     if k == .TARGET_EXT return type_kind(target_ext_layout_type(t)) != .VOID;

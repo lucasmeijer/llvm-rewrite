@@ -125,7 +125,20 @@ dt_node :: inline (dt: *Dom_Tree, b: Value_Id) -> s32 {
     if found return n;
     return -1;
 }
-dt_map_set :: (dt: *Dom_Tree, b: Value_Id, n: s32) {
+dt_map_set :: inline (dt: *Dom_Tree, b: Value_Id, n: s32) {
+    if b != NONE && ir.v_kind[b] == .BLOCK && dt.node_of.count == 0 {
+        num := cast(s64) block(b).number;
+        if num < dt.node_dense.count {
+            sl := *dt.node_dense[num];
+            if sl.b == b || sl.b == NONE {
+                if n < 0 { sl.b = NONE; sl.n = -1; } else { sl.b = b; sl.n = n; }
+                return;
+            }
+        }
+    }
+    dt_map_set_slow(dt, b, n);
+}
+dt_map_set_slow :: no_inline (dt: *Dom_Tree, b: Value_Id, n: s32) {
     if b != NONE && ir.v_kind[b] == .BLOCK && block(b).number != BLOCK_NUMBER_NONE {
         num := cast(s64) block(b).number;
         if num >= dt.node_dense.count {
@@ -505,25 +518,43 @@ Snca :: struct {
     infos: [..] Info_Rec;
     info_of: Table(Value_Id, s32);   // blocks without a slot of their own in info_slot
     info_slot: [..] Snca_Slot;       // NodeInfos by block number + 1 (0 = the virtual root): the slot names its block
-    info_block: [..] Value_Id;       // the block of each infos row (snca_clear resets only those slots)
+    info_kslot: [..] s32;            // the info_slot index each infos row claimed, -1 = none (snca_clear resets those)
     reverse_children: [..] struct { parent: u32; next: u32; };
+    // scratch of snca_run / snca_run_dfs
+    wl: [..] Snca_Item;
+    children: [..] Value_Id;
+    num_to_info: [..] s32;
+    idoms: [..] u32;
+    eval_stack: [..] s32;
 }
 Snca_Slot :: struct { b: Value_Id = NONE; i: s32 = -1; }
+Snca_Item :: struct { b: Value_Id; parent: u32; }
 
-snca_make :: (dt: *Dom_Tree, bui: *Batch_Update_Info) -> Snca {
-    s: Snca;
+// SemiNCAInfo objects are reused (a pool, since a construction can nest another one): their arrays keep their
+// capacity and snca_clear resets only the slots that were claimed, instead of fresh temp arrays per tree.
+snca_pool: [..] *Snca;
+snca_acquire :: (dt: *Dom_Tree, bui: *Batch_Update_Info) -> *Snca {
+    s: *Snca;
+    if snca_pool.count s = pop(*snca_pool);
+    else {
+        s = New(Snca,, allocator = context.default_allocator);
+        a := context.default_allocator;
+        s.num_to_node.allocator = a; s.infos.allocator = a; s.info_of.allocator = a; s.info_slot.allocator = a;
+        s.info_kslot.allocator = a; s.reverse_children.allocator = a; s.wl.allocator = a;
+        s.children.allocator = a; s.num_to_info.allocator = a; s.idoms.allocator = a; s.eval_stack.allocator = a;
+    }
     s.dt = dt; s.bui = bui;
-    s.num_to_node.allocator = temp; s.infos.allocator = temp; s.info_of.allocator = temp;
-    s.reverse_children.allocator = temp; s.info_slot.allocator = temp; s.info_block.allocator = temp;
     return s;
+}
+snca_release :: (s: *Snca) {
+    snca_clear(s);
+    snca_pool.allocator = context.default_allocator;
+    array_add(*snca_pool, s);
 }
 snca_clear :: (s: *Snca) {
     s.num_to_node.count = 0;
-    for s.info_block {
-        k := snca_slot_index(it);
-        if k >= 0 && k < s.info_slot.count && s.info_slot[k].b == it s.info_slot[k] = .{};
-    }
-    s.info_block.count = 0;
+    for s.info_kslot if it >= 0 s.info_slot[it] = .{};
+    s.info_kslot.count = 0;
     s.infos.count = 0;
     if s.info_of.count table_reset(*s.info_of);
     s.reverse_children.count = 0;
@@ -536,14 +567,18 @@ snca_slot_index :: inline (b: Value_Id) -> s64 {
     if num == BLOCK_NUMBER_NONE || num == BLOCK_NUMBER_PENDING return -1;
     return cast(s64) num + 1;
 }
-snca_info :: (s: *Snca, b: Value_Id) -> s32 {
+snca_info :: inline (s: *Snca, b: Value_Id) -> s32 {
     k := snca_slot_index(b);
     if k >= 0 && k < s.info_slot.count { sl := s.info_slot[k]; if sl.i >= 0 && sl.b == b return sl.i; }
+    return snca_info_slow(s, b, k);
+}
+// a block without a row yet (or without a slot of its own)
+snca_info_slow :: no_inline (s: *Snca, b: Value_Id, k: s64) -> s32 {
     if s.info_of.count { found, fi := table_find(*s.info_of, b); if found return fi; }
     i := cast(s32) s.infos.count;
     r: Info_Rec;
     array_add(*s.infos, r);
-    array_add(*s.info_block, b);
+    array_add(*s.info_kslot, -1);
     if k >= 0 {
         if k >= s.info_slot.count {
             old := s.info_slot.count;
@@ -554,7 +589,7 @@ snca_info :: (s: *Snca, b: Value_Id) -> s32 {
             for j: old..n-1 s.info_slot[j] = .{};
         }
         sl := *s.info_slot[k];
-        if sl.i < 0 { sl.b = b; sl.i = i; return i; }
+        if sl.i < 0 { sl.b = b; sl.i = i; s.info_kslot[i] = cast(s32) k; return i; }
     }
     table_set(*s.info_of, b, i);
     return i;
@@ -602,13 +637,12 @@ descend :: (s: *Snca, d: *Descend, from: Value_Id, to: Value_Id) -> bool {
 snca_run_dfs :: (s: *Snca, v: Value_Id, last_num_in: u32, d: *Descend, attach_to: u32, reverse := false,
                  succ_order: *Table(Value_Id, u32) = null) -> u32 {
     last_num := last_num_in;
-    Item :: struct { b: Value_Id; parent: u32; }
-    wl: [..] Item; wl.allocator = temp;
-    array_add(*wl, .{v, attach_to});
+    wl := *s.wl; wl.count = 0;
+    array_add(wl, .{v, attach_to});
     s.infos[snca_info(s, v)].parent = attach_to;
-    children: [..] Value_Id; children.allocator = temp;
+    children := *s.children;
     while wl.count {
-        top := pop(*wl);
+        top := pop(wl);
         bi := snca_info(s, top.b);
         array_add(*s.reverse_children, .{top.parent, s.infos[bi].rev_children_start});
         s.infos[bi].rev_children_start = cast(u32) s.reverse_children.count;
@@ -619,24 +653,24 @@ snca_run_dfs :: (s: *Snca, v: Value_Id, last_num_in: u32, d: *Descend, attach_to
         s.infos[bi].dfs_num_plus1 = num + 1;
         array_add(*s.num_to_node, top.b);
         direction := reverse != s.dt.post;
-        dt_children(s.dt, top.b, direction, s.bui, *children);
+        dt_children(s.dt, top.b, direction, s.bui, children);
         if succ_order && children.count > 1 {
             // llvm::sort by SuccOrder (stable insertion sort; equal keys are equal nodes)
             for i: 1..children.count-1 {
-                x := children[i];
+                x := children.*[i];
                 _, kx := table_find(succ_order, x);
                 j := i - 1;
                 while j >= 0 {
-                    _, kj := table_find(succ_order, children[j]);
+                    _, kj := table_find(succ_order, children.*[j]);
                     if kj <= kx break;
-                    children[j + 1] = children[j]; j -= 1;
+                    children.*[j + 1] = children.*[j]; j -= 1;
                 }
-                children[j + 1] = x;
+                children.*[j + 1] = x;
             }
         }
-        for c: children {
+        for c: children.* {
             if !descend(s, d, top.b, c) continue;
-            array_add(*wl, .{c, num});
+            array_add(wl, .{c, num});
         }
     }
     return last_num;
@@ -667,14 +701,16 @@ snca_eval :: (s: *Snca, v: u32, last_linked: u32, num_to_info: [] s32, stack: *[
 
 snca_run :: (s: *Snca) {
     n := cast(u32) s.num_to_node.count;
-    num_to_info := NewArray(n, s32,, allocator = temp);
-    idoms := NewArray(n, u32,, allocator = temp);
+    array_resize(*s.num_to_info, n, initialize = false);
+    array_resize(*s.idoms, n, initialize = false);
+    num_to_info := s.num_to_info;
+    idoms := s.idoms;
     for i: 0..cast(s64)n-1 {
         ii := snca_info(s, s.num_to_node[i]);
         idoms[i] = s.infos[ii].parent;
         num_to_info[i] = ii;
     }
-    stack: [..] s32; stack.allocator = temp;
+    stack := *s.eval_stack; stack.count = 0;
     i := n;
     while i > 1 {
         i -= 1;
@@ -684,7 +720,7 @@ snca_run :: (s: *Snca) {
         while rc != 0 {
             e := s.reverse_children[rc - 1];
             rc = e.next;
-            semi_u := snca_eval(s, e.parent, i + 1, num_to_info, *stack);
+            semi_u := snca_eval(s, e.parent, i + 1, num_to_info, stack);
             if semi_u < s.infos[wi].semi s.infos[wi].semi = semi_u;
         }
         s.infos[wi].label = s.infos[wi].semi;
@@ -706,6 +742,7 @@ snca_add_virtual_root :: (s: *Snca) {
 }
 
 has_forward_successors :: (dt: *Dom_Tree, n: Value_Id, bui: *Batch_Update_Info) -> bool {
+    if bui == null return block_num_successors(n) > 0;   // (dt_children without a GraphDiff: the successors)
     c: [..] Value_Id; c.allocator = temp;
     dt_children(dt, n, false, bui, *c);
     return c.count > 0;
@@ -715,8 +752,8 @@ has_forward_successors :: (dt: *Dom_Tree, n: Value_Id, bui: *Batch_Update_Info) 
 find_roots :: (dt: *Dom_Tree, bui: *Batch_Update_Info, roots: *[..] Value_Id) {
     roots.count = 0;
     if !dt.post { array_add(roots, dt_entry(dt)); return; }
-    s := snca_make(dt, bui);
-    snca_add_virtual_root(*s);
+    s := snca_acquire(dt, bui); defer snca_release(s);
+    snca_add_virtual_root(s);
     num: u32 = 1;
     always: Descend;
     total: u32 = 0;
@@ -724,7 +761,7 @@ find_roots :: (dt: *Dom_Tree, bui: *Batch_Update_Info, roots: *[..] Value_Id) {
         total += 1;
         if !has_forward_successors(dt, it, bui) {
             array_add(roots, it);
-            num = snca_run_dfs(*s, it, num, *always, 0);
+            num = snca_run_dfs(s, it, num, *always, 0);
         }
     }
     has_non_trivial := false;
@@ -734,11 +771,11 @@ find_roots :: (dt: *Dom_Tree, bui: *Batch_Update_Info, roots: *[..] Value_Id) {
         have_order := false;
         c: [..] Value_Id; c.allocator = temp;
         for i: fn_blocks(dt.fn) {
-            if s.infos[snca_info(*s, i)].dfs_num_plus1 != 0 continue;
+            if s.infos[snca_info(s, i)].dfs_num_plus1 != 0 continue;
             if !have_order {
                 have_order = true;
                 for node: fn_blocks(dt.fn) {
-                    if s.infos[snca_info(*s, node)].dfs_num_plus1 != 0 continue;
+                    if s.infos[snca_info(s, node)].dfs_num_plus1 != 0 continue;
                     dt_children(dt, node, false, s.bui, *c);
                     for c if !table_contains(*succ_order, it) table_set(*succ_order, it, 0);
                 }
@@ -748,17 +785,17 @@ find_roots :: (dt: *Dom_Tree, bui: *Batch_Update_Info, roots: *[..] Value_Id) {
                     if table_contains(*succ_order, node) table_set(*succ_order, node, node_num);
                 }
             }
-            new_num := snca_run_dfs(*s, i, num, *always, num, true, *succ_order);
+            new_num := snca_run_dfs(s, i, num, *always, num, true, *succ_order);
             furthest := s.num_to_node[new_num - 1];
             array_add(roots, furthest);
             k := new_num;
             while k > num {
                 k -= 1;
                 nd := s.num_to_node[k];
-                s.infos[snca_info(*s, nd)] = .{};
+                s.infos[snca_info(s, nd)] = .{};
                 s.num_to_node.count -= 1;
             }
-            num = snca_run_dfs(*s, furthest, num, *always, 0);
+            num = snca_run_dfs(s, furthest, num, *always, 0);
         }
     }
     assert(total + 1 == num, "Everything should have been visited");
@@ -767,14 +804,14 @@ find_roots :: (dt: *Dom_Tree, bui: *Batch_Update_Info, roots: *[..] Value_Id) {
 
 // RemoveRedundantRoots
 remove_redundant_roots :: (dt: *Dom_Tree, bui: *Batch_Update_Info, roots: *[..] Value_Id) {
-    s := snca_make(dt, bui);
+    s := snca_acquire(dt, bui); defer snca_release(s);
     always: Descend;
     i := 0;
     while i < roots.count {
         root := roots.*[i];
         if !has_forward_successors(dt, root, bui) { i += 1; continue; }
-        snca_clear(*s);
-        num := snca_run_dfs(*s, root, 0, *always, 0, true);
+        snca_clear(s);
+        num := snca_run_dfs(s, root, 0, *always, 0, true);
         removed := false;
         for x: 1..cast(s64)num-1 {
             n := s.num_to_node[x];
@@ -851,16 +888,17 @@ calculate_from_scratch :: (dt: *Dom_Tree, bui: *Batch_Update_Info) {
     // with a PostViewCFG, PreViewCFG = *PostViewCFG and the post view is used; otherwise the current CFG
     post_bui: *Batch_Update_Info = null;
     if bui && bui.post_view { bui.pre_view = bui.post_view; post_bui = bui; }
-    s := snca_make(dt, post_bui);
+    s := snca_acquire(dt, post_bui); defer snca_release(s);
     find_roots(dt, post_bui, *dt.roots);
     always: Descend;
-    snca_full_dfs(*s, dt, *always);
-    snca_run(*s);
+    snca_full_dfs(s, dt, *always);
+    snca_run(s);
     if bui bui.is_recalculated = true;
     if dt.roots.count == 0 return;
     root := ifx dt.post then NONE else dt.roots[0];
+    array_reserve(*dt.nodes, s.num_to_node.count + 1);
     dt.root_node = dt_create_node(dt, root);
-    snca_attach_new_subtree(*s, dt.root_node);
+    snca_attach_new_subtree(s, dt.root_node);
 }
 
 // DominatorTreeBase::recalculate
@@ -1007,10 +1045,10 @@ insert_unreachable :: (dt: *Dom_Tree, bui: *Batch_Update_Info, from: s32, to: Va
     edges: [..] Edge_To_Node; edges.allocator = temp;
     // ComputeUnreachableDominators
     d: Descend; d.kind = .UNREACHABLE; d.edges = *edges;
-    s := snca_make(dt, bui);
-    snca_run_dfs(*s, to, 0, *d, 0);
-    snca_run(*s);
-    snca_attach_new_subtree(*s, from);
+    s := snca_acquire(dt, bui); defer snca_release(s);
+    snca_run_dfs(s, to, 0, *d, 0);
+    snca_run(s);
+    snca_attach_new_subtree(s, from);
     for edges insert_reachable(dt, bui, dt_node(dt, it.from), it.to);
 }
 
@@ -1036,10 +1074,10 @@ delete_reachable :: (dt: *Dom_Tree, bui: *Batch_Update_Info, from: s32, to: s32)
     prev_idom_subtree := dt.nodes[to_idom_tn].idom;
     if prev_idom_subtree < 0 { calculate_from_scratch(dt, bui); return; }
     d: Descend; d.kind = .BELOW_LEVEL; d.level = dt.nodes[to_idom_tn].level;
-    s := snca_make(dt, bui);
-    snca_run_dfs(*s, to_idom, 0, *d, 0);
-    snca_run(*s);
-    snca_reattach_existing_subtree(*s, prev_idom_subtree);
+    s := snca_acquire(dt, bui); defer snca_release(s);
+    snca_run_dfs(s, to_idom, 0, *d, 0);
+    snca_run(s);
+    snca_reattach_existing_subtree(s, prev_idom_subtree);
 }
 
 has_proper_support :: (dt: *Dom_Tree, bui: *Batch_Update_Info, tn: s32) -> bool {
@@ -1063,8 +1101,8 @@ delete_unreachable :: (dt: *Dom_Tree, bui: *Batch_Update_Info, to_tn: s32) {
     affected: [..] Value_Id; affected.allocator = temp;
     level := dt.nodes[to_tn].level;
     d: Descend; d.kind = .COLLECT; d.level = level; d.affected = *affected;
-    s := snca_make(dt, bui);
-    last := snca_run_dfs(*s, dt.nodes[to_tn].block, 0, *d, 0);
+    s := snca_acquire(dt, bui); defer snca_release(s);
+    last := snca_run_dfs(s, dt.nodes[to_tn].block, 0, *d, 0);
     min_node := to_tn;
     for n: affected {
         tn := dt_node(dt, n);
@@ -1078,11 +1116,11 @@ delete_unreachable :: (dt: *Dom_Tree, bui: *Batch_Update_Info, to_tn: s32) {
     if min_node == to_tn return;
     min_level := dt.nodes[min_node].level;
     prev_idom := dt.nodes[min_node].idom;
-    snca_clear(*s);
+    snca_clear(s);
     d2: Descend; d2.kind = .BELOW_CREATE; d2.level = min_level;
-    snca_run_dfs(*s, dt.nodes[min_node].block, 0, *d2, 0);
-    snca_run(*s);
-    snca_reattach_existing_subtree(*s, prev_idom);
+    snca_run_dfs(s, dt.nodes[min_node].block, 0, *d2, 0);
+    snca_run(s);
+    snca_reattach_existing_subtree(s, prev_idom);
 }
 
 // DominatorTreeBase::applyUpdates(Updates) -> DomTreeBuilder::ApplyUpdates(DT, PreViewCFG, nullptr)

@@ -24,7 +24,7 @@ cr_heap :: (r: Const_Range) -> Const_Range {
 // setRange
 sc_set_range :: (s: Scev_Id, signed: bool, r: Const_Range) -> Const_Range {
     h := cr_heap(r);
-    if signed table_set(*se.signed_ranges, s, h); else table_set(*se.unsigned_ranges, s, h);
+    if signed smap_set(*se.signed_ranges, s, h); else smap_set(*se.unsigned_ranges, s, h);
     return r;
 }
 
@@ -120,10 +120,10 @@ sc_get_constant_multiple_impl :: (s: Scev_Id, cxt: Value_Id) -> APInt {
 }
 sc_get_constant_multiple :: (s: Scev_Id, cxt: Value_Id = NONE) -> APInt {
     if cxt != NONE return sc_get_constant_multiple_impl(s, cxt);
-    found, r := table_find(*se.const_multiple, s);
+    found, r := smap_find(*se.const_multiple, s);
     if found return r;
     res := sc_get_constant_multiple_impl(s, cxt);
-    table_set(*se.const_multiple, s, ap_heap_copy(res));
+    smap_set(*se.const_multiple, s, ap_heap_copy(res));
     return res;
 }
 sc_get_non_zero_constant_multiple :: (s: Scev_Id) -> APInt {
@@ -201,10 +201,10 @@ sc_get_range_ref_iter :: (s: Scev_Id, signed: bool) -> Const_Range {
     cache := ifx signed then *se.signed_ranges else *se.unsigned_ranges;
     work: [..] Scev_Id; work.allocator = temp;
     seen: Table(Scev_Id, bool); seen.allocator = temp;
-    add_to_worklist :: (e: Scev_Id, work: *[..] Scev_Id, seen: *Table(Scev_Id, bool), cache: *Table(Scev_Id, Const_Range)) {
+    add_to_worklist :: (e: Scev_Id, work: *[..] Scev_Id, seen: *Table(Scev_Id, bool), cache: *Scev_Map(Const_Range)) {
         if table_contains(seen, e) return;
         table_set(seen, e, true);
-        if table_contains(cache, e) return;
+        if smap_contains(cache, e) return;
         if sc_is_unknown(e) {
             v := sc_value(e);
             if !(is_inst(v) && inst_op(v) == .PHI) return;
@@ -237,7 +237,7 @@ sc_get_range_ref_iter :: (s: Scev_Id, signed: bool) -> Const_Range {
 sc_get_range_ref :: (s: Scev_Id, signed: bool, depth: u32 = 0) -> Const_Range {
     cache := ifx signed then *se.signed_ranges else *se.unsigned_ranges;
     range_type := ifx signed then Preferred_Range.SIGNED else .UNSIGNED;
-    found, cached := table_find(cache, s);
+    found, cached := smap_find(cache, s);
     if found return cached;
     if sc_is_const(s) return sc_set_range(s, signed, cr_single(sc_ap(s)));
     if cast(u64) depth > scev_opts.range_iter_threshold return sc_get_range_ref_iter(s, signed);
@@ -555,8 +555,8 @@ prove_no_signed_wrap_via_induction :: (ar: Scev_Id) -> u8 {
     result := sc_flags(ar);
     if sc_has_nsw(ar) return result;
     if !sc_is_affine(ar) return result;
-    if table_contains(*se.signed_wrap_tried, ar) return result;
-    table_set(*se.signed_wrap_tried, ar, true);
+    if smap_contains(*se.signed_wrap_tried, ar) return result;
+    smap_set(*se.signed_wrap_tried, ar, true);
     step := sc_step_recurrence(ar);
     l := sc_loop(ar);
     max_be_count := sc_get_constant_max_backedge_taken_count(l);
@@ -572,8 +572,8 @@ prove_no_unsigned_wrap_via_induction :: (ar: Scev_Id) -> u8 {
     result := sc_flags(ar);
     if sc_has_nuw(ar) return result;
     if !sc_is_affine(ar) return result;
-    if table_contains(*se.unsigned_wrap_tried, ar) return result;
-    table_set(*se.unsigned_wrap_tried, ar, true);
+    if smap_contains(*se.unsigned_wrap_tried, ar) return result;
+    smap_set(*se.unsigned_wrap_tried, ar, true);
     step := sc_step_recurrence(ar);
     bits := sc_bits(ar);
     l := sc_loop(ar);

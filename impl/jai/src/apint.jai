@@ -164,9 +164,9 @@ ap_signed_max :: (bits: u32) -> APInt { r := ap_all_ones(bits); ap_clear_bit(*r,
 ap_one :: (bits: u32) -> APInt { return ap_from_u64(bits, 1); }
 
 ap_is_zero :: inline (a: APInt) -> bool { if a.bits <= 64 return a.v == 0; for a.w if it != 0 return false; return true; }
-ap_is_all_ones :: (a: APInt) -> bool {
+ap_is_all_ones :: inline (a: APInt) -> bool {
     if a.bits <= 64 return a.v == ap_mask64(a.bits);
-    return ap_popcount(a) == a.bits;
+    return ap_popcount_slow(a) == a.bits;
 }
 ap_is_one :: (a: APInt) -> bool {
     if a.bits <= 64 return a.v == 1;
@@ -229,11 +229,14 @@ ap_popcount_slow :: (a: APInt) -> u32 {
 }
 
 // countl_zero
-ap_clz :: (a: APInt) -> u32 {
+ap_clz :: inline (a: APInt) -> u32 {
     if a.bits <= 64 {
         if a.bits == 0 return 0;
         return clz64(a.v) - (64 - a.bits);
     }
+    return ap_clz_slow(a);
+}
+ap_clz_slow :: (a: APInt) -> u32 {
     n: u32 = 0;
     i := a.w.count - 1;
     rem := a.bits % 64;
@@ -255,13 +258,14 @@ ap_ctz_slow :: (a: APInt) -> u32 {
     for a.w { if it != 0 { n += ctz64(it); return min(n, a.bits); } n += 64; }
     return a.bits;
 }
-ap_clo :: (a: APInt) -> u32 {
+ap_clo :: inline (a: APInt) -> u32 {
     if a.bits <= 64 {
         if a.bits == 0 return 0;
         return clz64(~(a.v << cast(u64)(64 - a.bits)));
     }
-    return ap_clz(ap_not(a));
+    return ap_clo_slow(a);
 }
+ap_clo_slow :: (a: APInt) -> u32 { return ap_clz(ap_not(a)); }
 ap_cto :: inline (a: APInt) -> u32 {
     if a.bits <= 64 return min(ctz64(~a.v), a.bits);
     return ap_cto_slow(a);
@@ -520,7 +524,17 @@ ap_trunc_slow :: (a: APInt, bits: u32) -> APInt {
     if bits <= 64 { r: APInt; r.bits = bits; r.v = ap_word(a, 0) & ap_mask64(bits); return r; }
     return ap_from_words(bits, a.w);
 }
-ap_sext :: (a: APInt, bits: u32) -> APInt {
+// small fast path: sign-extend within one word
+ap_sext :: inline (a: APInt, bits: u32) -> APInt {
+    if bits <= 64 {
+        assert(bits >= a.bits);
+        r := a; r.bits = bits;
+        if a.bits > 0 && a.bits < bits && ((a.v >> cast(u64)(a.bits - 1)) & 1) != 0 r.v |= ap_mask64(bits) & ~ap_mask64(a.bits);
+        return r;
+    }
+    return ap_sext_slow(a, bits);
+}
+ap_sext_slow :: (a: APInt, bits: u32) -> APInt {
     assert(bits >= a.bits);
     neg := ap_is_negative(a);
     r := ap_zext(a, bits);
@@ -574,7 +588,14 @@ ap_ult_slow :: (a: APInt, b: APInt) -> bool {
 ap_ule :: (a: APInt, b: APInt) -> bool { return !ap_ult(b, a); }
 ap_ugt :: (a: APInt, b: APInt) -> bool { return ap_ult(b, a); }
 ap_uge :: (a: APInt, b: APInt) -> bool { return !ap_ult(a, b); }
-ap_slt :: (a: APInt, b: APInt) -> bool {
+ap_slt :: inline (a: APInt, b: APInt) -> bool {
+    if a.bits <= 64 && a.bits > 0 {
+        sh := cast(u64)(64 - a.bits);
+        return (cast,no_check(s64)(a.v << sh)) < (cast,no_check(s64)(b.v << sh));
+    }
+    return ap_slt_slow(a, b);
+}
+ap_slt_slow :: (a: APInt, b: APInt) -> bool {
     na := ap_is_negative(a); nb := ap_is_negative(b);
     if na != nb return na;
     return ap_ult(a, b);
@@ -704,25 +725,8 @@ ap_udivrem :: (a: APInt, b: APInt) -> (q: APInt, r: APInt) {
     for k: 1..a.w.count - 1 if a.w[k] != 0 || b.w[k] != 0 { small = false; break; }
     if small return ap_from_u64(a.bits, a.w[0] / b.w[0]), ap_from_u64(a.bits, a.w[0] % b.w[0]);
     if a.w.count == 2 {
-        // two words (SCEV's ranges in doubled widths of i64): the same shift-subtract in registers, without the
-        // temp APInt per step (the loop below was ~1.4% of -O2 on lua)
-        ah := a.w[1]; al := a.w[0]; bh := b.w[1]; bl := b.w[0];
-        qh, ql, rh, rl: u64;
-        i := cast(s64) a.bits - 1;
-        while i >= 0 {
-            top := (rh >> 63) != 0;
-            rh = (rh << 1) | (rl >> 63);
-            rl = rl << 1;
-            abit := ifx i >= 64 then (ah >> cast(u64) (i - 64)) & 1 else (al >> cast(u64) i) & 1;
-            rl |= abit;
-            if top || rh > bh || (rh == bh && rl >= bl) {
-                borrow: u64 = ifx rl < bl then cast(u64) 1 else 0;
-                rl -= bl;
-                rh = rh - bh - borrow;
-                if i >= 64 qh |= (cast(u64) 1) << cast(u64) (i - 64); else ql |= (cast(u64) 1) << cast(u64) i;
-            }
-            i -= 1;
-        }
+        // two words (SCEV's ranges in doubled widths of i64): word-wise division like APInt's divide()
+        qh, ql, rh, rl := udivrem128(a.w[1], a.w[0], b.w[1], b.w[0]);
         q := ap_alloc(a.bits); r := ap_alloc(a.bits);
         q.w[0] = ql; q.w[1] = qh; r.w[0] = rl; r.w[1] = rh;
         ap_normalize(*q); ap_normalize(*r);
@@ -739,6 +743,69 @@ ap_udivrem :: (a: APInt, b: APInt) -> (q: APInt, r: APInt) {
         i -= 1;
     }
     return q, r;
+}
+// 128 / 64 -> 64 (u1 < v): Hacker's Delight divlu (2nd ed., fig. 9-3) with 32-bit digits
+div128_64 :: (u1: u64, u0: u64, v_in: u64) -> (q: u64, r: u64) {
+    B :: cast(u64) 0x1_0000_0000;
+    M :: cast(u64) 0xFFFF_FFFF;
+    s := clz64(v_in);
+    v := v_in << s;
+    vn1 := v >> 32; vn0 := v & M;
+    un32 := u1 << s;
+    if s != 0 un32 |= u0 >> (64 - s);
+    un10 := u0 << s;
+    un1 := un10 >> 32; un0 := un10 & M;
+    q1 := un32 / vn1;
+    rhat := un32 - q1 * vn1;
+    while q1 >= B || q1 * vn0 > B * rhat + un1 {
+        q1 -= 1; rhat += vn1;
+        if rhat >= B break;
+    }
+    un21 := un32 * B + un1 - q1 * v;
+    q0 := un21 / vn1;
+    rhat = un21 - q0 * vn1;
+    while q0 >= B || q0 * vn0 > B * rhat + un0 {
+        q0 -= 1; rhat += vn1;
+        if rhat >= B break;
+    }
+    return q1 * B + q0, (un21 * B + un0 - q0 * v) >> s;
+}
+// high 64 bits of a 64 x 64 product
+mulhi64 :: (a: u64, b: u64) -> u64 {
+    M :: cast(u64) 0xFFFF_FFFF;
+    a0 := a & M; a1 := a >> 32; b0 := b & M; b1 := b >> 32;
+    p00 := a0 * b0; p01 := a0 * b1; p10 := a1 * b0; p11 := a1 * b1;
+    mid := (p00 >> 32) + (p01 & M) + (p10 & M);
+    return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+// (ah:al) / (bh:bl), b != 0: quotient and remainder (Hacker's Delight 9-5, doubleword division from divlu)
+udivrem128 :: (ah: u64, al: u64, bh: u64, bl: u64) -> (qh: u64, ql: u64, rh: u64, rl: u64) {
+    if bh == 0 {
+        if ah < bl { q, r := div128_64(ah, al, bl); return 0, q, 0, r; }
+        qh := ah / bl;
+        q, r := div128_64(ah % bl, al, bl);
+        return qh, q, 0, r;
+    }
+    n := clz64(bh);
+    v1 := bh << n;
+    if n != 0 v1 |= bl >> (64 - n);
+    // u >> 1
+    u1 := ah >> 1; u0 := (al >> 1) | (ah << 63);
+    q1, _ := div128_64(u1, u0, v1);
+    q0 := q1 >> (63 - n);   // (q1 << n) >> 63 in 128-bit arithmetic
+    if q0 != 0 q0 -= 1;
+    // r = u - q0 * v (mod 2^128)
+    pl := q0 * bl;
+    ph := mulhi64(q0, bl) + q0 * bh;
+    rl := al - pl;
+    rh := ah - ph - (ifx al < pl then cast(u64) 1 else 0);
+    // if r >= v: q0 += 1, r -= v
+    if rh > bh || (rh == bh && rl >= bl) {
+        q0 += 1;
+        borrow: u64 = ifx rl < bl then cast(u64) 1 else 0;
+        rl -= bl; rh = rh - bh - borrow;
+    }
+    return 0, q0, rh, rl;
 }
 ap_udiv :: (a: APInt, b: APInt) -> APInt { q, r := ap_udivrem(a, b); return q; }
 ap_urem :: (a: APInt, b: APInt) -> APInt { q, r := ap_udivrem(a, b); return r; }

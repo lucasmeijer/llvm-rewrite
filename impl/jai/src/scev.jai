@@ -61,10 +61,10 @@ Scev_State :: struct {
     value_expr: Table(Value_Id, Scev_Id);           // ValueExprMap
     expr_values: Table(Scev_Id, [..] Value_Id);     // ExprValueMap
     fold_cache: Table(u64, Scev_Id);                // FoldCache: (kind, op, type)
-    has_rec: Table(Scev_Id, bool);                  // HasRecMap
-    unsigned_ranges: Table(Scev_Id, Const_Range);
-    signed_ranges: Table(Scev_Id, Const_Range);
-    const_multiple: Table(Scev_Id, APInt);
+    has_rec: Scev_Map(bool);                        // HasRecMap
+    unsigned_ranges: Scev_Map(Const_Range);
+    signed_ranges: Scev_Map(Const_Range);
+    const_multiple: Scev_Map(APInt);
     loop_disp: Table(Scev_Id, [..] Disp_Entry);
     block_disp: Table(Scev_Id, [..] Disp_Entry);
     values_at_scopes: Table(Scev_Id, [..] Scope_Entry);
@@ -73,8 +73,8 @@ Scev_State :: struct {
     fold_cache_user: Table(Scev_Id, [..] u64);      // FoldCacheUser
     be_count_users: Table(Scev_Id, [..] u64);       // BECountUsers: (L << 1) | Predicated
     loop_users: Table(Loop_Id, [..] Scev_Id);       // LoopUsers
-    signed_wrap_tried: Table(Scev_Id, bool);        // SignedWrapViaInductionTried
-    unsigned_wrap_tried: Table(Scev_Id, bool);      // UnsignedWrapViaInductionTried
+    signed_wrap_tried: Scev_Map(bool);              // SignedWrapViaInductionTried (present = tried)
+    unsigned_wrap_tried: Scev_Map(bool);            // UnsignedWrapViaInductionTried
     btc: Table(Loop_Id, *Backedge_Taken_Info);      // BackedgeTakenCounts
     pred_btc: Table(Loop_Id, *Backedge_Taken_Info); // PredicatedBackedgeTakenCounts
     const_evolution: Table(Value_Id, Value_Id);     // ConstantEvolutionLoopExitValue (NONE = null)
@@ -95,6 +95,32 @@ Scev_State :: struct {
 }
 
 Disp_Entry :: struct { key: u32; d: u8; }
+
+// A DenseMap<const SCEV *, T> that is only looked up, set and erased (never iterated): SCEV ids are dense, so a
+// vector indexed by id with a presence flag instead of a hash table.
+Scev_Map :: struct (T: Type) {
+    has: [..] bool;
+    val: [..] T;
+}
+smap_find :: inline (m: *Scev_Map($T), s: Scev_Id) -> (bool, T) {
+    if cast(s64) s < m.has.count && m.has[s] return true, m.val[s];
+    dummy: T;
+    return false, dummy;
+}
+smap_contains :: inline (m: *Scev_Map($T), s: Scev_Id) -> bool { return cast(s64) s < m.has.count && m.has[s]; }
+smap_set :: (m: *Scev_Map($T), s: Scev_Id, v: T) {
+    if cast(s64) s >= m.has.count smap_grow(m, s);
+    m.has[s] = true; m.val[s] = v;
+}
+smap_grow :: no_inline (m: *Scev_Map($T), s: Scev_Id) {
+    if !m.has.allocator.proc { m.has.allocator = context.default_allocator; m.val.allocator = context.default_allocator; }
+    n := max(cast(s64) s + 1, se.nodes.count, 2 * m.has.count);
+    array_resize(*m.has, n);
+    array_resize(*m.val, n);
+}
+smap_remove :: inline (m: *Scev_Map($T), s: Scev_Id) { if cast(s64) s < m.has.count m.has[s] = false; }
+smap_reset :: (m: *Scev_Map($T)) { if m.has.count memset(m.has.data, 0, m.has.count); }
+smap_free :: (m: *Scev_Map($T)) { array_free(m.has); array_free(m.val); }
 Scev_Const_Cache_Entry :: struct { v: u64; bits: u32; id: Scev_Id; }
 SCEV_CONST_CACHE_SIZE :: 1024;
 Scope_Entry :: struct { l: Loop_Id; s: Scev_Id; }   // s == NONE: pending
@@ -158,10 +184,10 @@ scev_free :: (s: *Scev_State) {
     }
     array_free(s.nodes); array_free(s.ops); array_free(s.const_cache);
     deinit(*s.unique); deinit(*s.value_expr); free_lists(*s.expr_values); deinit(*s.fold_cache);
-    deinit(*s.has_rec); deinit(*s.unsigned_ranges); deinit(*s.signed_ranges); deinit(*s.const_multiple);
+    smap_free(*s.has_rec); smap_free(*s.unsigned_ranges); smap_free(*s.signed_ranges); smap_free(*s.const_multiple);
     free_lists(*s.loop_disp); free_lists(*s.block_disp); free_lists(*s.values_at_scopes); free_lists(*s.values_at_scopes_users);
     free_lists(*s.users); free_lists(*s.fold_cache_user); free_lists(*s.be_count_users); free_lists(*s.loop_users);
-    deinit(*s.signed_wrap_tried); deinit(*s.unsigned_wrap_tried);
+    smap_free(*s.signed_wrap_tried); smap_free(*s.unsigned_wrap_tried);
     free_btc(*s.btc); free_btc(*s.pred_btc); deinit(*s.const_evolution); deinit(*s.loop_props);
     deinit(*s.pending_loop_predicates); deinit(*s.pending_phi_ranges); deinit(*s.pending_merges); deinit(*s.pending_phi_range_iter);
     for s.predicated_rewrites array_free(it.preds);
@@ -1972,9 +1998,9 @@ sc_set_no_wrap_flags :: (ar: Scev_Id, flags_in: u8) {
         if SCEV_DEBUG print("setNoWrapFlags % += %\n", sc_to_string(ar), flags);
         if flags & (SF_NUW | SF_NSW) flags |= SF_NW;
         sc_row(ar).flags |= flags;
-        table_remove(*se.unsigned_ranges, ar);
-        table_remove(*se.signed_ranges, ar);
-        table_remove(*se.const_multiple, ar);
+        smap_remove(*se.unsigned_ranges, ar);
+        smap_remove(*se.signed_ranges, ar);
+        smap_remove(*se.const_multiple, ar);
     }
 }
 
@@ -2773,10 +2799,10 @@ sc_get_minus :: (lhs_in: Scev_Id, rhs_in: Scev_Id, flags: u8 = SF_ANY, depth: u3
 
 // containsAddRecurrence
 sc_contains_add_recurrence :: (s: Scev_Id) -> bool {
-    found, v := table_find(*se.has_rec, s);
+    found, v := smap_find(*se.has_rec, s);
     if found return v;
     r := sc_expr_contains(s, .CONTAINS_ADDREC);
-    table_set(*se.has_rec, s, r);
+    smap_set(*se.has_rec, s, r);
     return r;
 }
 
