@@ -946,8 +946,27 @@ recursive fn lsr_setup_cost(reg: i32, depth: i64) -> i64 {
 // The Cost's loop and the (X86: AMK_None) preferred addressing mode
 var lsr_l: i32 = -1;
 
+// The register sets RateFormula works on: Regs is lsr_regs_hm (mode 0) or the run lsr_sv[lsr_regs_mark..] (mode 1,
+// SolveRecurse's per-level copies); VisitedRegs is lsr_visited; LoserRegs is lsr_losers.
+var lsr_regs_mode: i64 = 0;
+var lsr_regs_hm = hm_new();
+var lsr_sv: i32[>..<];
+var lsr_regs_mark: i64 = 0;
+var lsr_visited = hm_new();
+var lsr_losers = hm_new();
+fn lsr_regs_has(s: i32) -> bool {
+    if lsr_regs_mode == 0 { return hm_has(lsr_regs_hm, s as u64); }
+    for k in lsr_regs_mark..lsr_sv.len { if lsr_sv[k] == s { return true; } }
+    return false;
+}
+fn lsr_regs_insert(s: i32) -> bool {
+    if lsr_regs_has(s) { return false; }
+    if lsr_regs_mode == 0 { hm_put(lsr_regs_hm, s as u64, 1); } else { lsr_sv.push(s); }
+    return true;
+}
+
 // Cost::RateRegister(F, Reg, Regs, LU, HardwareLoopProfitable)
-recursive fn lc_rate_register(c: LCost&, f: LF, reg: i32, regs: HMap&, u: i64, hwloop: bool) {
+recursive fn lc_rate_register(c: LCost&, f: LF, reg: i32, u: i64, hwloop: bool) {
     if sc_is_addrec(reg) {
         if sc_loop(reg) != lsr_l {
             // AMK_PostIndexed is not X86's preferred mode
@@ -963,8 +982,8 @@ recursive fn lc_rate_register(c: LCost&, f: LF, reg: i32, regs: HMap&, u: i64, h
         let step = sc_op(reg, 1);
         if !sc_is_affine(reg) || !sc_is_const(step) {
             if sc_kind(step) == SC_MUL && sc_nops(step) == 2 && sc_kind(sc_op(step, 1)) == SC_VSCALE { lsr_np("vscale steps"); }
-            if !hm_has(regs, step as u64) {
-                lc_rate_register(c, f, step, regs, u, hwloop);
+            if !lsr_regs_has(step) {
+                lc_rate_register(c, f, step, u, hwloop);
                 if lc_is_loser(c) { return; }
             }
         }
@@ -975,29 +994,28 @@ recursive fn lc_rate_register(c: LCost&, f: LF, reg: i32, regs: HMap&, u: i64, h
     if sc_kind(reg) == SC_MUL && sc_has_computable_loop_evolution(reg, lsr_l) { c.ivmuls += 1; }
 }
 // Cost::RatePrimaryRegister
-fn lc_rate_primary_register(c: LCost&, f: LF, reg: i32, regs: HMap&, u: i64, hwloop: bool, losers: HMap&, use_losers: bool) {
-    if use_losers && hm_has(losers, reg as u64) { lc_lose(c); return; }
-    if !hm_has(regs, reg as u64) {
-        hm_put(regs, reg as u64, 1);
-        lc_rate_register(c, f, reg, regs, u, hwloop);
-        if use_losers && lc_is_loser(c) { hm_put(losers, reg as u64, 1); }
+fn lc_rate_primary_register(c: LCost&, f: LF, reg: i32, u: i64, hwloop: bool, use_losers: bool) {
+    if use_losers && hm_has(lsr_losers, reg as u64) { lc_lose(c); return; }
+    if lsr_regs_insert(reg) {
+        lc_rate_register(c, f, reg, u, hwloop);
+        if use_losers && lc_is_loser(c) { hm_put(lsr_losers, reg as u64, 1); }
     }
 }
 // Cost::RateFormula(F, Regs, VisitedRegs, LU, HardwareLoopProfitable, LoserRegs)
-fn lc_rate_formula(c: LCost&, f: LF, regs: HMap&, visited: HMap&, u: i64, hwloop: bool, losers: HMap&, use_losers: bool) {
+fn lc_rate_formula(c: LCost&, f: LF, u: i64, hwloop: bool, use_losers: bool) {
     if lc_is_loser(c) { return; }
     let prev_addrec = c.addrec;
     let prev_nregs = c.nregs;
     let prev_baseadds = c.baseadds;
     if f.sreg >= 0 {
-        if hm_has(visited, f.sreg as u64) { lc_lose(c); return; }
-        lc_rate_primary_register(c, f, f.sreg, regs, u, hwloop, losers, use_losers);
+        if hm_has(lsr_visited, f.sreg as u64) { lc_lose(c); return; }
+        lc_rate_primary_register(c, f, f.sreg, u, hwloop, use_losers);
         if lc_is_loser(c) { return; }
     }
     for k in f.n {
         let br = lf_reg(f, k);
-        if hm_has(visited, br as u64) { lc_lose(c); return; }
-        lc_rate_primary_register(c, f, br, regs, u, hwloop, losers, use_losers);
+        if hm_has(lsr_visited, br as u64) { lc_lose(c); return; }
+        lc_rate_primary_register(c, f, br, u, hwloop, use_losers);
         if lc_is_loser(c) { return; }
     }
     let nparts = lf_num_regs(f);

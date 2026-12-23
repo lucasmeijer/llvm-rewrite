@@ -418,9 +418,10 @@ fn lsr_last_formula(u: i64) -> LF { lu_f(u, lu_nf(u) - 1) }
 
 // CollectFixupsAndInitialFormulae (canSaveCmp is false on X86)
 fn lsr_collect_fixups_and_initial_formulae() {
-    var regs = hm_new();
-    var visited = hm_new();
-    var losers = hm_new();
+    // Regs (shared by every use) and an empty VisitedRegs
+    lsr_regs_mode = 0;
+    hm_clear(lsr_regs_hm);
+    hm_clear(lsr_visited);
     var visited_lu = hm_new();
     for k in iu_uses.len {
         if !lsr_iu_live(k) { continue; }
@@ -489,7 +490,7 @@ fn lsr_collect_fixups_and_initial_formulae() {
         if !hm_has(visited_lu, u as u64) && !lfx_is_use_fully_outside_loop(fx, lsr_l) {
             var f = lf_new();
             lf_initial_match(f, s, lsr_l);
-            lc_rate_formula(lsr_baseline, f, regs, visited, u, lsr_hwloop, losers, false);
+            lc_rate_formula(lsr_baseline, f, u, lsr_hwloop, false);
             hm_put(visited_lu, u as u64, 1);
         }
         if lu_nf(u) == 0 {
