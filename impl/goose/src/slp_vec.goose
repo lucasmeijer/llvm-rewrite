@@ -4,7 +4,7 @@
 // ShuffleInstructionBuilder (22673), createBuildVector, setInsertPointAfterBundle (21888), optimizeGatherSequence
 // (25489), removeInstructionsAndOperands and ~BoUpSLP (the deferred deletion).
 //
-// Not ported yet (each fails loudly): REVEC, the postponed gathers (needToDelay), the insertelement users of external
+// Not ported yet (each fails loudly): REVEC, the insertelement users of external
 // uses (ShuffledInserts / performExtractsShuffleAction), strided / scatter / compress / expand loads and stores,
 // the ReducedBitcast* combined nodes, split nodes, struct-typed scalars, vector-library calls, insertvalue
 // entries, the reduction-root variant (vectorizeTree with ExternallyUsedValues / ReductionRoot).
@@ -58,6 +58,7 @@ let SH_VTMP2: i64 = 54;
 var slp_gses: i32[>..<];    // GatherShuffleExtractSeq (SetVector order)
 var slp_cseb: i32[>..<];    // CSEBlocks
 var slp_dels: i32[>..<];    // DeletedInstructions, insertion order
+var slp_postponed: i32[>..<]; // PostponedGathers (SetVector order)
 var svt_stk: i32[>..<];     // operand vectors across recursive vectorizeTree calls
 
 fn slp_vec_function_begin() {
@@ -472,6 +473,14 @@ fn sv_gather(vl: const i32[:], root0: i32, sty: i32) -> i32 {
 fn lu_loop_inv(l: i32, v: i32) -> bool { !is_inst(v) || !loop_contains(l, inst_parent(v)) }
 // the builder's gather(VL, MaskVF, Root)
 fn sib_gather(vl: const i32[:], root: i32) -> i32 { sv_gather(vl, root, sib_sty) }
+// needToDelay(E, Deps) once a dependency has no vector value yet: the stub `load <VF x ScalarTy>, ptr poison`, and
+// processBuildVector's PostponedGathers.insert(E)
+fn sib_need_to_delay(e: i32) -> i32 {
+    if !slp_contains(slp_postponed, e) { slp_postponed.push(e); }
+    let vt = slp_widened_type(sib_sty, te_vector_factor(e));
+    let pt = ty_ptr(0);
+    return vcb_load(vt, c_poison(pt), dl_align(vt, true), "");
+}
 
 // ---------------------------------------------------------------- adjustExtracts (codegen)
 fn sib_adjust_extracts(e: i32, mask: i32[>..<]&, kinds: const i64[:], nparts: i64) -> i32, bool {
@@ -618,14 +627,16 @@ fn slp_pbv_gen(e: i32, sty: i32) -> i32 {
         var resized = false;
         slp_gather_extract_elements(gs, emask, nparts, eshuf);
         if eshuf.len > 0 {
+            var delay = false;
             for idx in emask.len {
                 if emask[idx] == -1 { continue; }
                 var c = slp_tree_entries_head(op(stored[idx], 0));
                 while c >= 0 {
-                    if slp_te[slp_lk[c].x].vv < 0 { sv_fail("postponed gathers (needToDelay)"); }
+                    if slp_te[slp_lk[c].x].vv < 0 { delay = true; }
                     c = slp_lk[c].next;
                 }
             }
+            if delay { return sib_need_to_delay(e); }
             let vb, ub = sib_adjust_extracts(e, emask, eshuf, nparts);
             use_vb = ub;
             if vb >= 0 {
@@ -655,7 +666,9 @@ fn slp_pbv_gen(e: i32, sty: i32) -> i32 {
         if !go && !slp_lists_equal(te_scalars(e), gs) && gs.len <= 2 { go = true; }
         if go { slp_gather_shuffled_entry(e, gs, mask, ents, nents, nparts, false, gshuf); }
         if gshuf.len > 0 {
-            for p in nents.len { for j in nents[p] { if slp_te[ents[2 * p + j as i64]].vv < 0 { sv_fail("postponed gathers (needToDelay)"); } } }
+            var delay = false;
+            for p in nents.len { for j in nents[p] { if slp_te[ents[2 * p + j as i64]].vv < 0 { delay = true; } } }
+            if delay { return sib_need_to_delay(e); }
             let f0 = ents[0];
             if gshuf.len == 1 && gshuf[0] == SK_PERMUTESINGLESRC && (te_is_same(f0, te_scalars(e)) || te_is_same(e, te_scalars(f0))) {
                 if slp_dbg_on { errs("SLP: perfect diamond match for gather bundle "); slp_short_bundle_name(te_scalars(e), e); errs(".\n"); slp_dbg_flush(); }
@@ -1736,6 +1749,7 @@ fn sv_set_after(veci: i32) {
 fn slp_vectorize_tree() -> i32 {
     if slp_uil_on { sv_fail("vectorizeTree of reductions"); }
     sh_clear(SH_E2LI);
+    slp_postponed.clear();
     for b in slp_bs.len { slp_schedule_block(b as i32); }
     for t in slp_te.len {
         let te = t as i32;
@@ -1786,6 +1800,7 @@ fn slp_vectorize_tree() -> i32 {
         }
     }
     slp_vt(0);
+    slp_emit_postponed_gathers();
     if slp_dbg_on { errs("SLP: Extracting "); errs_int(slp_eu.len); errs(" values .\n"); slp_dbg_flush(); }
     s2ee_s.clear(); s2ee_b.clear(); s2ee_ex.clear(); s2ee_exv.clear();
     slp_ignored_extracts.clear();
@@ -1933,6 +1948,72 @@ fn slp_vectorize_tree() -> i32 {
 }
 
 // removeInstructionsAndOperands(DeadVals, {})
+// vectorizeTree(): run through the list of postponed gathers and emit them, replacing the stub loads
+fn slp_emit_postponed_gathers() {
+    var pv_vec: i32[>..<] = [];   // PostponedValues: vector -> entries
+    var pv_te: i32[>..<] = [];
+    let n = slp_postponed.len;
+    for k in n {
+        let te = slp_postponed[k];
+        let prev = slp_te[te].vv;
+        slp_te[te].vv = -1;
+        let ut = slp_te[te].ui_te;
+        let useri = slp_te[ut].vv;
+        if iop(useri) == OP_PHI || (te_has_state(ut) && slp_te[ut].state != TE_SPLIT && te_opcode(ut) == OP_PHI) {
+            var ip = block_terminator(inst_parent(prev));
+            var u = vals[prev].first_use;
+            while u >= 0 {
+                let usr = uses[u].user;
+                u = uses[u].next;
+                if usr == useri { continue; }
+                if !is_inst(usr) || iop(usr) == OP_PHI || inst_parent(usr) != inst_parent(ip) { continue; }
+                if comes_before(usr, ip) { ip = usr; }
+            }
+            sip_set_inst(ip);
+        } else {
+            sip_set_inst(prev);
+        }
+        vcb_dl = inst_get_md(useri, 0);
+        var vec = slp_vt(te);
+        if is_inst(vec) && inst_parent(vec) == sip_insert_block() && sip_pos() >= 0 && comes_before(sip_pos(), vec) {
+            inst_move_before_preserving(vec, sip_pos());
+        }
+        if vals[vec].ty != vals[prev].ty {
+            var known = false;
+            var signed = false;
+            for v in te_scalars(te) {
+                if !slp_is_vectorized(v) { continue; }
+                var c = slp_tree_entries_head(v);
+                while c >= 0 {
+                    let m = slp_lk[c].x;
+                    c = slp_lk[c].next;
+                    if slp_te[m].mbw > 0 { signed = signed || slp_te[m].mbw_s; known = true; if signed { break; } }
+                }
+                if known && signed { break; }
+                c = slp_lk_head(SH_V2G, v as i64);
+                while c >= 0 {
+                    let m = slp_lk[c].x;
+                    c = slp_lk[c].next;
+                    if slp_te[m].mbw > 0 { signed = signed || slp_te[m].mbw_s; known = true; if signed { break; } }
+                }
+                if known && signed { break; }
+                if is_inst_op(v, OP_EXTRACTELEMENT) {
+                    signed = signed || !sv_known_non_negative(op(v, 0));
+                    known = true;
+                    continue;
+                }
+            }
+            if known && signed && slp_te[ut].mbw > 0 { signed = slp_te[ut].mbw_s; }
+            if !known { fatal("internal: SLP: expected user node or perfect diamond match in MinBWs"); }
+            vec = sv_int_cast(vec, vals[prev].ty, signed);
+        }
+        rauw(prev, vec);
+        pv_vec.push(vec);
+        pv_te.push(te);
+        for j in pv_vec.len { if pv_vec[j] == prev { slp_te[pv_te[j]].vv = vec; } }
+        slp_erase_instruction(prev);
+    }
+}
 fn slp_remove_instructions_and_operands(dead_vals: const i32[:]) {
     var dead: i32[>..<] = [];
     for i in dead_vals { slp_erase_instruction(i); }

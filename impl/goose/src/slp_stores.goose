@@ -38,7 +38,7 @@ fn slp_maximum_vf(ew: i64, o: i64) -> i64 {
     return if m != 0 { m } else { 0xFFFFFFFF };
 }
 fn slp_vectorize_non_pow2() -> bool { flag_bool("slp-vectorize-non-power-of-2", false) }
-fn slp_allowed_non_pow2_vf(n: i64) -> bool { slp_vectorize_non_pow2() && !slp_is_pow2(n + 1) }
+fn slp_allowed_non_pow2_vf(n: i64) -> bool { slp_vectorize_non_pow2() && slp_is_pow2(n + 1) }
 fn slp_inst_is_safe_to_remove(i: i32) -> bool {
     return (iop(i) != OP_CALL || !inst_may_have_side_effects(i)) && !is_terminator(i) && !inst_is_eh_pad(i);
 }

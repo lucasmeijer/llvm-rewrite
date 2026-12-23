@@ -807,10 +807,59 @@ fn vpx_optimize_for_vf_and_uf(vf: i64, uf: i64, pse: i32) {
     vp_block_phis(vp_entry_basic_block(vp_vector_loop_region()), phis);
     for p in phis {
         if vpr[p].kind == VPR_ACTIVE_LANE_MASK_PHI { vp_unported("active lane masks"); }
-        if vp_is_canonical_widen_iv(p) && vp_is_constant_int(vph.trip_count) { vp_unported("optimizeVectorInductionWidthForTCAndVFUF"); }
     }
-    let changed = vpx_simplify_branch_condition_for_vf_and_uf(vf, uf, pse);
+    var changed = vpx_simplify_branch_condition_for_vf_and_uf(vf, uf, pse);
+    if vpx_optimize_vector_induction_width(vf, uf) { changed = true; }
     if changed { vp_set_vf(vf); }
+}
+// optimizeVectorInductionWidthForTCAndVFUF
+fn vpx_optimize_vector_induction_width(vf: i64, uf: i64) -> bool {
+    if vp_vector_loop_region() < 0 { return false; }
+    if !vp_is_constant_int(vph.trip_count) { return false; }
+    let tcv = vp_ir(vph.trip_count);
+    let w = ty_bits(vals[tcv].ty);
+    if w > 64 { vp_unported("optimizeVectorInductionWidthForTCAndVFUF with a trip count wider than 64 bits"); }
+    // ComputeBitWidth(TC, VF * UF): the minimum power-of-2 width that fits the aligned trip count, at least 8
+    let wmask: u64 = if w == 64 { 0xFFFFFFFFFFFFFFFF } else { ((1 as u64) << (w as u64)) - 1 };
+    let tc = (ci_ap(tcv).lo as u64) & wmask;
+    let al = ((vf * uf) as u64) & wmask;
+    var q = tc / al;
+    if tc % al != 0 { q += 1; }
+    let max_val = (al * q - 1) & wmask;
+    var active: i64 = 0;
+    var x = max_val;
+    while x != 0 { active++; x = x >> 1; }
+    var nbw: i64 = 1;
+    if active == 0 { nbw = 0; } else { while nbw < active { nbw *= 2; } }
+    if nbw < 8 { nbw = 8; }
+    let new_ty = ty_int(nbw);
+    var changed = false;
+    var phis: i32[>..<] = [];
+    vp_block_phis(vp_entry_basic_block(vp_vector_loop_region()), phis);
+    for p in phis {
+        if !vp_is_canonical_widen_iv(p) { continue; }
+        let wv = vp_val(p);
+        if vp_has_more_than_one_unique_user(wv) || new_ty == vp_scalar_type(wv) { continue; }
+        // the single user must be a header-mask comparison with the backedge-taken count
+        let cmp = vp_single_user(wv);
+        if cmp < 0 || vpr[cmp].kind != VPR_INSTRUCTION || vpr[cmp].opcode != OP_ICMP as i32 { continue; }
+        if vp_op(cmp, 0) != wv || vph.btc < 0 { continue; }
+        let b = vp_def(vp_op(cmp, 1));
+        if b < 0 || vpr[b].kind != VPR_INSTRUCTION || vpr[b].opcode != VPI_BROADCAST || vp_op(b, 0) != vph.btc { continue; }
+        let zero = vp_const_int(new_ty, 0);
+        let one = vp_const_int(new_ty, 1);
+        let nw = vp_new_widen_int_or_fp_induction(vpv[wv].uv, zero, one, vp_op(p, 2), vpr[p].ind, vpr[p].f, vpr[p].dl, -1);
+        vp_insert_before(nw, p);
+        let nbtc = vp_new_single_def(VPR_WIDEN_CAST, [vp_or_create_backedge_taken_count()], new_ty, -1, -1);
+        vpr[nbtc].opcode = OP_TRUNC as i32;
+        vpr[nbtc].f = vp_default_flags(OP_TRUNC as i32, new_ty);
+        vp_append_recipe(vp_vector_preheader(), nbtc);
+        vpb_set_before(cmp);
+        let ncmp = vpb_icmp(vpr[cmp].f.pred as i64, vp_val(nw), vp_val(nbtc), -1, "");
+        vp_rauw(vp_val(cmp), vp_val(ncmp));
+        changed = true;
+    }
+    return changed;
 }
 
 // convertToConcreteRecipes
