@@ -391,6 +391,31 @@ JAI_TEMP_POISON=1) and on jai opt -O2 output.
   procedures have >= 4 KB frames from inlined assert/tprint (check with objdump, see mcore's note above).
   IR DomTree construction is ~2.5x LLVM per tree.
 
+### opt -O2 middle end (jai_ir, 2026-12-23)
+
+Callgrind, opt -O2 lua (tests/perf/compile/lua.ll): jai 7.76G vs LLVM 4.52G instructions. The gap is spread
+evenly: nearly every pass is 2.0-2.8x LLVM (InstCombine 1757M/738M, GVN 733/388, SimplifyCFG 466/164, EarlyCSE
+294/133, DSE 228/100, LICM 216/94, CVP 215/92, InferAlignment 85/38) while call counts match LLVM's. Per call, the
+shared analyses are 2.5-3x LLVM (computeKnownBits 2.6x in InferAlignment, isImpliedCondition 2.6x,
+isKnownNonZero 2.6x). There is no single hot spot left; what was found and fixed:
+- Dominator trees: same number of constructions as LLVM (7893 vs 7906 incl. the verifier's) but 3.2x per tree
+  (139M vs 44M). The SemiNCA state is pooled (snca_acquire/release; claimed NodeInfo slots recorded and cleared
+  exactly), with inline fast paths for snca_info / dt_map_set.
+- ScalarEvolution maps keyed by SCEV id that are never iterated (ranges, HasRec, constant multiples, wrap-tried,
+  dispositions, SCEVUsers) are `Scev_Map`s: vectors indexed by id with a presence flag. Maps that scev_print or
+  forgetting iterates stay Tables.
+- `iiq_metadata` / `inst_md` take a fixed kind name at compile time (md_fixed); the name lookup per call was 31M.
+- `type_is_sized` caches sized structs (TYF_SIZED, LLVM's SCDB_IsSized; set_struct_body clears it).
+- 128-bit APInt division is word-wise (udivrem128: Hacker's Delight divlu), checked against the shift-subtract
+  loop on 5M random pairs.
+- Trap: a pass that stores a tprint/tconcat string in the IR (a global's section, a name) works until some
+  unrelated change moves temp allocations; sancov's section names did this (tracing-comdat.ll). intern_str them.
+- Effect (callgrind on x64 builds, the only ones that survived the OOM kills; opt -O2 lua): 64.50G -> 63.21G
+  (-2.0%) for 3aa59269: dominator trees -14%, known bits -27%, SCEV getRangeRef -22%, CVP -10%, type_is_sized gone.
+- Measuring was blocked most of the day: optimized (~6 GB) and even x64 (~3 GB) Jai compiles were OOM-killed
+  whenever goose compiles filled the shared cgroup. Byte-identity checks work with x64 builds (slower, bounds
+  checked); build from a frozen `git archive` copy so the worktree can change meanwhile.
+
 ## Layout of the code
 
 - `src/opt.jai` `#load`s the shared core: `ir.jai` (tables, use lists, RAUW, interning), `apfloat.jai` (bignum,
