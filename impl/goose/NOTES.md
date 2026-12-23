@@ -1863,6 +1863,29 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   preserves nothing, so later passes recompute the dominator tree. On x86-64 generic, BypassSlowDivision (64 -> 32)
   is active at -O2 and select-to-branch needs a one-use compare and an operand expensive to speculate (fdiv, div).
 - Volatile is `insts[].bits & 1` for load / store / atomicrmw / cmpxchg (not `flags`, which holds nuw/nsw/exact).
+- Status 2026-12-24: on the 261 O2 inputs (tests/e2e/O2, tests/function/O2) and the 86 pipeline inputs with an
+  `@llc` line, the IR at `-stop-before=x86-isel` is identical to LLVM's for every file (isolation scripts under
+  /tmp are throwaway: `llc -stop-before=P` with LLVM, then both llcs `-start-before=P -stop-after=P`).
+- **LoopStrengthReduce** (lsr.goose data structures and cost model, lsr_collect.goose IVUsers extras and use
+  collection, lsr_chain.goose IV chains, lsr_gen.goose formula generation, lsr_solve.goose narrowing heuristics and
+  the solver, lsr_impl.goose rewriting and the pass, lsr_debug.goose `-debug-only=loop-reduce` traces,
+  canon_freeze.goose CanonicalizeFreezeInLoops). llc runs it in the legacy LPPassManager: loops are queued as
+  reverse(top-level loops), each followed by reverse(its subloops) recursively, and popped from the back; canon-freeze,
+  IVUsers and LSR run per loop. Traps that cost time:
+  - `Immediate::getUnknownSCEV` is `SE.getUnknown(ConstantInt)`, a SCEVUnknown, not a SCEVConstant: Expand adds the
+    fixup offset that way, so StrengthenNoWrapFlags sees no constant operand and the expanded add / GEP gets no
+    nuw/nsw. With a SCEVConstant ours inferred flags LLVM doesn't (a dozen files differed only in `nuw`/`nsw`).
+  - `for (const IVInc &Inc : Chain)` skips the head: IVChain::begin() is `std::next(Incs.begin())`.
+  - Expand uses SCEVExpander post-increment mode (setPostInc + expandAddRecExprLiterally's post-inc branch), now in
+    scev_expander.goose; rewriteLoopExitValues runs with UnusedIndVarInLoop (indvars.goose ivs_unused_ind_var_in_loop).
+  - The NarrowSearchSpace heuristics trigger often (search space >= 65535 formula combinations is common in
+    unrolled loops); all of them except -lsr-exp-narrow are ported.
+  - ScalarEvolutionIVs are only read by debug-value salvaging, which fails loudly (any #dbg_value in the loop).
+- opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
+  canon-freeze, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist, interleaved-access,
+  expand-reductions, x86-partial-reduction and require<libcall-lowering-info> into passmgr.goose. opt's
+  TargetMachine has CodeGenOptLevel `-codegen-opt-level` (unset = 0 = None, optdriver.cpp), so X86's
+  BypassSlowDivision is off under opt; the new-PM LSR preserves LCSSA (SCEVExpander and SplitCriticalEdge).
 
 
 ## llvm-link, LTO pipelines, MergeFunctions, module summaries (goose_link, 2026-12-23)

@@ -41,6 +41,7 @@ import lsr_gen;
 import lsr_solve;
 import lsr_debug;
 
+var lsr_preserve_lcssa: bool = false;   // ReduceLoopStrength's PreserveLCSSA: false in llc, true in the new PM
 var lsr_dead: i32[>..<];           // DeadInsts (WeakTrackingVH handles)
 var lsr_nonlcssa: i32[>..<];       // InsertedNonLCSSAInsts (a SetVector)
 fn lsr_dead_push(v: i32) { lsr_dead.push(wvh_new(v, WVH_WEAK_TRACKING)); }
@@ -385,6 +386,7 @@ fn lsr_rewrite_for_phi(pn: i32, u: i64, fxid: i32, f: LF) {
                     var o = ces_opts(true, true, false);
                     o.merge_identical = true;
                     o.keep_one_input_phis = true;
+                    if lsr_preserve_lcssa { o.preserve_lcssa = true; }
                     var k: i64 = 0;
                     while term_succ(t, k) != parent { k++; }
                     nbb = split_critical_edge(t, k, o, "");
@@ -655,7 +657,7 @@ fn lsr_check_no_dbg_values(l: i32) {
 fn lsr_reduce_loop_strength(l: i32) -> bool {
     lsr_check_no_dbg_values(l);
     lsr_reset(l);
-    sx_begin("lsr", false);
+    sx_begin("lsr", lsr_preserve_lcssa);
     lsr_instance_body(l);
     var changed = lsr_changed;
     sx_end();
@@ -730,4 +732,25 @@ fn lsr_run(fv: i32) -> u32 {
     iu_uses.clear();
     if !changed { return PA_ALL; }
     return PA_NONE;
+}
+
+// LoopStrengthReducePass::run(L, AM, AR, U) (opt -passes=loop-reduce): PreserveLCSSA = true; the preserved set is
+// getLoopPassPreservedAnalyses()
+fn lsr_loop_pass_run(l: i32) -> u32 {
+    let fv = block_func(loop_header(l));
+    lsr_dbg_init();
+    scev_get(fv);
+    iu_build(l);
+    lsr_preserve_lcssa = true;
+    let changed = lsr_reduce_loop_strength(l);
+    lsr_preserve_lcssa = false;
+    iu_uses.clear();
+    if !changed { return PA_ALL; }
+    return ((1 as u32) << A_DOMTREE) | ((1 as u32) << A_LOOPS) | ((1 as u32) << A_SCEV);
+}
+// CanonicalizeFreezeInLoopsPass::run
+fn canon_freeze_loop_pass_run(l: i32) -> u32 {
+    scev_get(block_func(loop_header(l)));
+    if !canon_freeze_run(l) { return PA_ALL; }
+    return ((1 as u32) << A_DOMTREE) | ((1 as u32) << A_LOOPS) | ((1 as u32) << A_SCEV);
 }

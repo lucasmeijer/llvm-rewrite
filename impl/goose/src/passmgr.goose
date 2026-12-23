@@ -78,6 +78,7 @@ import inliner;
 import function_attrs;
 import psi;
 import extra_passes;
+import cg_opt_passes;
 import loop_unroll_pass;
 import lv_pass;
 import simple_loop_unswitch_nt;
@@ -93,7 +94,8 @@ import psi;
 // run_module_pass), and the analyses it preserves.
 
 let P_NONE = 0;
-// ids 1400..1599 belong to misc_passes.goose (mp_is_ours), 1600..1999 to extra_passes.goose (xp_is_ours)
+// ids 1400..1599 belong to misc_passes.goose (mp_is_ours), 1600..1999 to extra_passes.goose (xp_is_ours),
+// 2000..2199 to cg_opt_passes.goose (cgo_is_ours: llc's IR passes)
 // module passes
 let P_VERIFY_MODULE = 1;
 let P_NOOP_MODULE = 2;
@@ -338,7 +340,7 @@ fn pass_class_name(p: i64) -> const u8[:] {
         P_LOOP_UNROLL => "LoopUnrollPass",
         P_CHR => "ControlHeightReductionPass",
         P_EXPAND_MEMCMP => "ExpandMemCmpPass",
-        _ => if xp_is_ours(p) { xp_class_name(p) } else { mp_class_name(p) },
+        _ => if xp_is_ours(p) { xp_class_name(p) } else if cgo_is_ours(p) { cgo_class_name(p) } else { mp_class_name(p) },
     }
 }
 
@@ -778,6 +780,8 @@ recursive fn parse_function_elem(e: i32) -> i32 {
     if mpid >= 0 { return new_pnode(PK_PASS, mpid, mparg, mpreq, pelems[e].name); }
     let xpid, xparg, xpreq = xp_parse_function(name);
     if xpid >= 0 { return new_pnode(PK_PASS, xpid, xparg, xpreq, pelems[e].name); }
+    let cgid, cgarg, cgreq = cgo_parse_function(name);
+    if cgid >= 0 { return new_pnode(PK_PASS, cgid, cgarg, cgreq, pelems[e].name); }
     if llvm_knows(name, 'f') { not_implemented(name); }
     if is_loop_pass_name(name) {
         // LOOP_PASS / LOOPNEST_PASS in a function pipeline: its own adaptor (createFunctionToLoopPassAdaptor)
@@ -839,6 +843,8 @@ recursive fn parse_loop_elem(e: i32) -> i32 {
     if name == "require<iv-users>" { return new_pnode(PK_PASS, P_LREQUIRE as i32, 1, true, pelems[e].name); }
     let xlid, xlarg, xlreq = xp_parse_loop(name);
     if xlid >= 0 { return new_pnode(PK_PASS, xlid, xlarg, xlreq, pelems[e].name); }
+    let cglid, cglarg, cglreq = cgo_parse_loop(name);
+    if cglid >= 0 { return new_pnode(PK_PASS, cglid, cglarg, cglreq, pelems[e].name); }
     if starts_with(name, "require<") || starts_with(name, "invalidate<") {
         if llvm_knows(name, 'l') { not_implemented(name); }
         perr_pipeline(str("unknown loop pass '", name, "'"));
@@ -1128,6 +1134,8 @@ recursive fn parse_module_elem(e: i32) -> i32 {
     if mmid >= 0 { return new_pnode(PK_PASS, mmid, mmarg, mmreq, pelems[e].name); }
     let xmid, xmarg, xmreq = xp_parse_module(name);
     if xmid >= 0 { return new_pnode(PK_PASS, xmid, xmarg, xmreq, pelems[e].name); }
+    let cgmid, cgmarg, cgmreq = cgo_parse_module(name);
+    if cgmid >= 0 { return new_pnode(PK_PASS, cgmid, cgmarg, cgmreq, pelems[e].name); }
     // module VerifierAnalysis: nothing to compute (no verifier yet; the harness verifies our output)
     if name == "require<verify>" || name == "invalidate<verify>" { return new_pnode(PK_PASS, P_NOOP_MODULE as i32, 0, true, pelems[e].name); }
     if name == "require<globals-aa>" { return new_pnode(PK_PASS, P_REQUIRE_GLOBALS_AA as i32, 0, true, pelems[e].name); }
@@ -1395,6 +1403,7 @@ fn run_function_pass(n: i32, fv: i32) -> u32 {
         _ => {
             if mp_is_ours(p) { let pa = mp_run_function(p, pnodes[n].arg, fv); ap_pool_reset(); return pa; }
             if xp_is_ours(p) { let pa = xp_run_function(p, pnodes[n].arg, fv); ap_pool_reset(); return pa; }
+            if cgo_is_ours(p) { let pa = cgo_run_function(p, pnodes[n].arg, fv); ap_pool_reset(); return pa; }
             fatal("internal: unknown function pass id");
             return PA_ALL;
         },
@@ -1465,6 +1474,7 @@ fn run_loop_pass(n: i32, l: i32, fv: i32) -> u32 {
         },
         _ => {
             if xp_is_ours(p) { let pa = xp_run_loop(p, pnodes[n].arg, l, lpm_use_mssa); ap_pool_reset(); return pa; }
+            if cgo_is_ours(p) { let pa = cgo_run_loop(p, pnodes[n].arg, l, lpm_use_mssa); ap_pool_reset(); return pa; }
             fatal("internal: unknown loop pass id");
             return PA_ALL;
         },
@@ -1701,6 +1711,12 @@ recursive fn run_module_node(n: i32, m: i32) {
     }
     if xp_is_ours(p) {
         let pa = xp_run_module(p, pnodes[n].arg, m);
+        if pa != PA_ALL { module_invalidate(m, pa); }
+        ap_pool_reset();
+        return;
+    }
+    if cgo_is_ours(p) {
+        let pa = cgo_run_module(p, pnodes[n].arg, m);
         if pa != PA_ALL { module_invalidate(m, pa); }
         ap_pool_reset();
         return;

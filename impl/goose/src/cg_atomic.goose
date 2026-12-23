@@ -58,7 +58,9 @@ fn cga_needs_cmpxchg_nb(bits: i64) -> bool {
 }
 fn cga_no_implicit_float(fv: i32) -> bool { func_has_fn_attr(fv, AK_NoImplicitFloat) }
 
+var cga_changed: bool = false;
 fn cg_atomic_expand_run(fv: i32) -> u32 {
+    cga_changed = false;
     var b = func_first_block(fv);
     while b >= 0 {
         var i = block_last(b);
@@ -69,7 +71,7 @@ fn cg_atomic_expand_run(fv: i32) -> u32 {
         }
         b = block_next(b);
     }
-    return PA_ALL;
+    return if cga_changed { PA_NONE } else { PA_ALL };
 }
 
 fn cga_process(fv: i32, i: i32) {
@@ -275,4 +277,5 @@ fn cga_emit_cmp_arith_intrinsic(ai: i32, cc: i64) {
     inst_erase_from_parent(ici);
     if temp >= 0 { inst_erase_from_parent(temp); }
     inst_erase_from_parent(ai);
+    cga_changed = true;
 }

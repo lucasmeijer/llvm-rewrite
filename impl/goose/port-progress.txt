@@ -147,7 +147,7 @@ lib/Analysis/BranchProbabilityInfo.cpp 0.95  # manual: BPIConstruction whole, th
 lib/Analysis/BlockFrequencyInfoImpl.cpp 0.9  # + the BasicBlock instantiation of BlockFrequencyInfoImpl.h; no -use-iterative-bfi-inference, debug dumps (heuristic 0.85)
 lib/Analysis/BlockFrequencyInfo.cpp 0.5  # analysis (cached per function, kept stale until invalidated), calculate, getBlockFreq/setBlockFreq/setBlockFreqAndScale, getBlockProfileCount (psi.goose), printer; no view/DOT, legacy wrapper
 lib/Transforms/Scalar/ConstraintElimination.cpp 0.9  # all but generateReproducer (-constraint-elimination-dump-reproducers fails loudly) and the LLVM_DEBUG dumps
-lib/Transforms/Utils/ScalarEvolutionExpander.cpp 0.9  # manual: predicate expansion (expandCodeForPredicate & co.) ported (loop-versioning); no post-inc expansion (normalizeForPostIncUse fails loudly) (heuristic 0.93)
+lib/Transforms/Utils/ScalarEvolutionExpander.cpp 0.95  # manual: predicate expansion (expandCodeForPredicate & co.) ported (loop-versioning); post-inc expansion ported (LSR)
 lib/Analysis/IVUsers.cpp 0.8  # manual: print<iv-users> path whole; not getExpr/getStride/findAddRecForLoop/IVStrideUse callbacks (LSR) (heuristic 0.95)
 lib/Analysis/ScalarEvolutionNormalization.cpp 1  # manual: NormalizeDenormalizeRewriter is scev_create.goose's RW_NORMALIZE (heuristic 0.6)
 lib/Analysis/HashRecognize.cpp 0.85  # all but the print<hash-recognize> printer
@@ -259,3 +259,9 @@ lib/Analysis/TypeMetadataUtils.cpp 0.6  # findDevirtualizableCalls*; no getPoint
 lib/Object/ModuleSymbolTable.cpp 0.2  # CollectAsmSymbols over a statement scanner (asm_symbols.goose), no symver
 lib/Object/RecordStreamer.cpp 0.5  # the symbol states; no symver aliases
 tools/llvm-link/llvm-link.cpp 0.5  # -S output, -only-needed, -internalize, -suppress-warnings; no -override, -import, archives, bitcode
+lib/CodeGen/CodeGenPrepare.cpp 0.85  # goose_cgir: cgp*.goose; not select-of-loads operands, FortifiedLibCallSimplifier, statepoint relocates, huge functions (FreshBBs)
+lib/Transforms/Scalar/LoopStrengthReduce.cpp 0.85  # goose_cgir: lsr*.goose; not OptimizeMax's rewrite, landing-pad edge splitting, NarrowSearchSpaceByDeletingCostlyFormulas, loop-term-fold
+lib/CodeGen/AtomicExpandPass.cpp 0.25  # goose_cgir: cg_atomic.goose: X86 decisions and the CmpArithIntrinsic expansion; other expansions fail loudly
+lib/CodeGen/PreISelIntrinsicLowering.cpp 0.35  # goose_cgir: cg_preisel.goose: constant intrinsics, mem intrinsics kept as libcalls, load.relative
+lib/CodeGen/InterleavedAccessPass.cpp 0.6  # goose_cgir: interleaved_access.goose: the generic part (X86 lowering needs AVX: loud)
+lib/Target/X86/X86PartialReduction.cpp 0.6  # goose_cgir: x86_partial_reduction.goose: the pmaddwd rewrite; psadbw loud
