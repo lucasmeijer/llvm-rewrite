@@ -43,6 +43,24 @@ fn slp_dump_tree_costs(e: i32, reuse: i64, vec: i64, scal: i64, banner: const u8
     slp_dbg_flush();
 }
 
+// CompressEntryToData: entry -> (CompressMask, LoadVecTy, InterleaveFactor, IsMasked); try_emplace semantics
+var slp_ced_te: i32[>..<];
+var slp_ced_at: i64[>..<];
+var slp_ced_n: i64[>..<];
+var slp_ced_lvt: i32[>..<];
+var slp_ced_inter: i64[>..<];
+var slp_ced_masked: bool[>..<];
+var slp_ced_pool: i32[>..<];
+fn slp_ced_clear() { slp_ced_te.clear(); slp_ced_at.clear(); slp_ced_n.clear(); slp_ced_lvt.clear(); slp_ced_inter.clear(); slp_ced_masked.clear(); slp_ced_pool.clear(); }
+fn slp_ced_find(e: i32) -> i64 {
+    if slp_ced_reset_hook { slp_ced_clear(); slp_ced_reset_hook = false; }
+    for k in slp_ced_te.len { if slp_ced_te[k] == e { return k; } } return -1; }
+fn slp_ced_add(e: i32, cmask: const i32[:], lvt: i32, inter: i64, masked: bool) {
+    if slp_ced_find(e) >= 0 { return; }
+    slp_ced_te.push(e); slp_ced_at.push(slp_ced_pool.len); slp_ced_n.push(cmask.len);
+    for x in cmask { slp_ced_pool.push(x); }
+    slp_ced_lvt.push(lvt); slp_ced_inter.push(inter); slp_ced_masked.push(masked);
+}
 // getCastContextHint(TE)
 fn slp_te_cast_context_hint(t: i32) -> i64 {
     let st = slp_te[t].state;
@@ -730,8 +748,34 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
             vlc = slp_mem_i(OP_LOAD, vecty, slp_ld_align(li0), slp_ptr_as(op(li0, 0)), 0, -1);
         } else if st == TE_SCATTER {
             vlc = slp_mem_intrinsic_cost(IID_masked_gather, vecty, op(li0, 0), false, slp_common_alignment(uniq), slp_ptr_as(op(li0, 0)));
+        } else if st == TE_COMPRESS {
+            var scal: i32[>..<] = [];
+            for x in vl { scal.push(x); }
+            if slp_te[e].nreord > 0 {
+                var m: i32[>..<] = [];
+                for x in te_reorder(e) { m.push(x); }
+                slp_reorder_scalars(scal, m);
+            }
+            var ptrs: i32[>..<] = [];
+            for x in scal { ptrs.push(op(x, 0)); }
+            var cmask: i32[>..<] = [];
+            var ord: i32[>..<] = [];
+            for x in te_reorder(e) { ord.push(x); }
+            let ok, masked, inter = slp_is_masked_load_compress_p(scal, ptrs, ord, cmask, true);
+            let lvt = slp_lc_vecty;
+            slp_ced_add(e, cmask, lvt, inter, masked);
+            let calign = slp_ld_align(li0);
+            if inter > 0 {
+                slp_fail("the cost of interleaved compressed loads (getInterleavedMemoryOpCost)");
+            } else if masked {
+                vlc = slp_mem_intrinsic_cost(IID_masked_load, lvt, -1, false, calign, slp_ptr_as(op(li0, 0)));
+                vlc = tc_add(vlc, slp_shuffle_cost(SK_PERMUTESINGLESRC, lvt, cmask, 0, -1));
+            } else {
+                vlc = slp_mem_i(OP_LOAD, lvt, calign, slp_ptr_as(op(li0, 0)), 0, -1);
+                vlc = tc_add(vlc, slp_shuffle_cost(SK_PERMUTESINGLESRC, lvt, cmask, 0, -1));
+            }
         } else {
-            slp_fail("the cost of strided / compressed loads");
+            slp_fail("the cost of strided loads");
         }
         let c = cost_diff(sum_scalar(per), tc_add(vlc, common));
         if st == TE_SCATTER { return c; }

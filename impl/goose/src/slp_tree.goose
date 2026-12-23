@@ -557,7 +557,9 @@ fn slp_delete_tree() {
     slp_uil_vals.clear();
     slp_loop_nest.clear();
     slp_merged_btcs.clear();
+    slp_ced_reset_hook = true;
 }
+var slp_ced_reset_hook: bool = false;   // deleteTree cleared the tree: CompressEntryToData is stale (slp_entrycost)
 
 // newTreeEntry(VL, EntryState, Bundle, S, UserTreeIdx, ReuseShuffleIndices, ReorderIndices): bundle is a schedule
 // bundle id (-1 = none / invalid). Returns -1 when a gathered-loads entry is not re-created.

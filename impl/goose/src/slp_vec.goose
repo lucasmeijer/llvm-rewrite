@@ -32,6 +32,8 @@ import laa;
 import scev_update;
 import ic_common;
 import ic_builder;
+import ic_visit_misc;
+import gen_attrs;
 import vecutils;
 import vector_combine;
 import vplan_interleave;
@@ -1244,7 +1246,9 @@ recursive fn slp_vt_body(e: i32) -> i32 {
     }
     let st = slp_te[e].state;
     if st == TE_SPLIT { return slp_vt_split(e, sty); }
-    if st != TE_VECTORIZE { sv_fail("vectorizeTree of strided / scatter / compress / expand nodes"); }
+    if st != TE_VECTORIZE && !((st == TE_COMPRESS || st == TE_SCATTER) && te_has_state(e) && te_opcode(e) == OP_LOAD) {
+        sv_fail("vectorizeTree of strided / scatter / compress / expand nodes");
+    }
     if slp_te[e].cop != CO_NONE && !te_is_alt_shuffle(e) && slp_te[e].cop != CO_MINMAX && slp_te[e].cop != CO_FMULADD {
         sv_fail("vectorizeTree of the ReducedBitcast / ReducedCmpBitcast combined nodes");
     }
@@ -1429,8 +1433,47 @@ recursive fn slp_vt_body(e: i32) -> i32 {
     if opc == OP_LOAD {
         slp_set_insert_point_after_bundle(e);
         let li = vl0;
-        let newli = vcb_load(vecty, op(li, 0), vc_align_of(li), "");
-        var v = slp_propagate_flags(e, newli, 0, slp_no_mask(), false);
+        var v: i32 = -1;
+        if st == TE_VECTORIZE {
+            let newli = vcb_load(vecty, op(li, 0), vc_align_of(li), "");
+            v = slp_propagate_flags(e, newli, 0, slp_no_mask(), false);
+        } else if st == TE_COMPRESS {
+            let k = slp_ced_find(e);
+            if k < 0 { fatal("internal: SLP: no CompressEntryToData for a compress node"); }
+            let lvt = slp_ced_lvt[k];
+            var cmask: i32[>..<] = [];
+            for j in slp_ced_n[k] { cmask.push(slp_ced_pool[slp_ced_at[k] + j]); }
+            if ty_is_vector(vals[li].ty) { sv_fail("REVEC (compressed loads)"); }
+            var nl: i32 = -1;
+            if slp_ced_masked[k] {
+                let vfn = ty_count(lvt);
+                var mv: i32[>..<] = [];
+                for j in vfn { mv.push(c_int(ty_int(1), 0)); }
+                for x in cmask { mv[x as i64] = c_int(ty_int(1), 1); }
+                let maskc = c_aggregate(ty_vector(ty_int(1), vfn, false), mv);
+                let pt: i32 = vals[op(li, 0)].ty;
+                let pz = c_poison(lvt);
+                let c = ic::ic_new_intrinsic(IID_masked_load, [lvt, pt], [op(li, 0), maskc, pz]);
+                ic::ic_call_add_param_attr(c, 0, attr_int(AK_Alignment, vc_align_of(li) as u64));
+                nl = vcb_insert(c, "");
+            } else {
+                nl = vcb_load(lvt, op(li, 0), vc_align_of(li), "");
+            }
+            nl = slp_propagate_flags(e, nl, 0, slp_no_mask(), false);
+            v = vcb_shuffle1(nl, cmask, "");
+        } else {
+            // ScatterVectorize: a masked gather of the vectorized pointers
+            let vecptr = slp_vop(e, 0);
+            let calign = slp_common_alignment(te_scalars(e));
+            let n = ty_count(vecty);
+            let allones = c_all_ones(ty_vector(ty_int(1), n, false));
+            let pvt: i32 = vals[vecptr].ty;
+            let pz = c_poison(vecty);
+            let c = ic::ic_new_intrinsic(IID_masked_gather, [vecty, pvt], [vecptr, allones, pz]);
+            ic::ic_call_add_param_attr(c, 0, attr_int(AK_Alignment, calign as u64));
+            let g = vcb_insert(c, "");
+            v = slp_propagate_flags(e, g, 0, slp_no_mask(), false);
+        }
         v = slp_final_shuffle(v, e, sty);
         slp_te[e].vv = v;
         return v;

@@ -270,6 +270,10 @@ fn slp_build_compress_mask(ptrs: const i32[:], order: const i32[:], sty: i32, ma
 // LoadVecTy in slp_lc_vecty
 var slp_lc_vecty: i32 = -1;
 fn slp_is_masked_load_compress(vl: const i32[:], ptrs: const i32[:], order: const i32[:], cmask: i32[>..<]&) -> bool, bool, i64 {
+    return slp_is_masked_load_compress_p(vl, ptrs, order, cmask, false);
+}
+// with all_users_vectorized: AreAllUsersVectorized always true (getEntryCost passes [](Value *) { return true; })
+fn slp_is_masked_load_compress_p(vl: const i32[:], ptrs: const i32[:], order: const i32[:], cmask: i32[>..<]&, all_users_vectorized: bool) -> bool, bool, i64 {
     let sty: i32 = vals[vl[0]].ty;
     let sz = vl.len;
     let vecty = slp_widened_type(sty, sz);
@@ -277,7 +281,7 @@ fn slp_is_masked_load_compress(vl: const i32[:], ptrs: const i32[:], order: cons
     if order.len > 0 { slp_inverse_permutation(order, mask); }
     for i in vl.len {
         let v = vl[i];
-        if slp_are_all_users_vectorized(v, slp_uil_on) { continue; }
+        if all_users_vectorized || slp_are_all_users_vectorized(v, slp_uil_on) { continue; }
         let ec = tv_vec_inst(OP_EXTRACTELEMENT, vecty, if mask.len == 0 { i } else { mask[i] as i64 }, -1, -1, TCK_RECIP_THROUGHPUT);
         let scost = tv_inst_cost(v, TCK_RECIP_THROUGHPUT);
         if ec <= scost { return false, false, 0; }
