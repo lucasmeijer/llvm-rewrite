@@ -66,6 +66,12 @@ fn main() {
                 stop_before.clear(); stop_before.append("x86-isel");
             }
         }
+        else if starts_with(a, "-start-after=") {
+            if !cg_set_start(a[13..], true) { write_stderr(str("llc: unsupported ", a, "\n")); exit(1); }
+        }
+        else if starts_with(a, "-start-before=") {
+            if !cg_set_start(a[14..], false) { write_stderr(str("llc: unsupported ", a, "\n")); exit(1); }
+        }
         else if starts_with(a, "-stop-after=") {
             if !cg_set_stop(a[12..], true) { write_stderr(str("llc: unsupported ", a, "\n")); exit(1); }
             stop_before.clear(); stop_before.append("x86-isel");

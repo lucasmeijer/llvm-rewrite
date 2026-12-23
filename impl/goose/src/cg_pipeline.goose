@@ -27,6 +27,8 @@ import cg_preisel;
 import cg_simple;
 import consthoist;
 import pilc;
+import cgp;
+import cgp_tl;
 
 // TargetMachine::getOptLevel(): llc's -O level (CodeGenOptLevel: 0 None, 1 Less, 2 Default, 3 Aggressive)
 var cg_opt_level: i64 = 2;
@@ -68,6 +70,15 @@ let CG_PASS_NAMES: const u8[:][] = [
 ];
 // -stop-after=<pass> / -stop-before=<pass> of an IR pass: the pipeline is cut there (-1 = run everything)
 var cg_stop_at: i64 = -1;
+// -start-after=<pass> / -start-before=<pass>: the passes before it are skipped (same encoding)
+var cg_start_at: i64 = -1;
+
+fn cg_set_start(name: const u8[:], after: bool) -> bool {
+    for k in CG_PASS_NAMES.len {
+        if CG_PASS_NAMES[k] == name { cg_start_at = if after { (k as i64) * 2 + 1 } else { (k as i64) * 2 }; return true; }
+    }
+    return false;
+}
 
 fn cg_set_stop(name: const u8[:], after: bool) -> bool {
     for k in CG_PASS_NAMES.len {
@@ -125,10 +136,27 @@ fn cg_build_pipeline(out: i32[>..<]&) {
     if cg_stop_at >= 0 {
         let id = cg_stop_at / 2;
         let after = cg_stop_at % 2 == 1;
+        var found = false;
         for k in out.len {
             if out[k] as i64 == id {
                 let n = if after { k + 1 } else { k };
                 while out.len > n { out.pop(); }
+                found = true;
+                break;
+            }
+        }
+        if !found { fatal(str("llc: the pass '", CG_PASS_NAMES[id], "' is not in the pipeline")); }
+    }
+    if cg_start_at >= 0 {
+        let id = cg_start_at / 2;
+        let after = cg_start_at % 2 == 1;
+        for k in out.len {
+            if out[k] as i64 == id {
+                let n = if after { k + 1 } else { k };
+                var rest: i32[>..<] = [];
+                for j in n..out.len { rest.push(out[j]); }
+                out.clear();
+                for x in rest { out.push(x); }
                 return;
             }
         }
@@ -223,7 +251,11 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
         if xst_useRetpolineIndirectBranches() || xst_useLVIControlFlowIntegrity() { cg_np("indirectbr-expand"); }
         return PA_ALL;
     }
-    if p == CG_CODEGENPREPARE { if !cg_skip_function(fv) { cg_np("codegenprepare"); } return PA_ALL; }
+    if p == CG_CODEGENPREPARE {
+        if cg_skip_function(fv) { return PA_ALL; }
+        cgp_tl_opt_level = cg_opt_level;
+        return cgp_entry(fv);
+    }
     if p == CG_DWARF_EH_PREPARE { cg_check_dwarf_eh_prepare(fv); return PA_ALL; }
     if p == CG_INLINE_ASM_PREPARE { cg_check_inline_asm_prepare(fv); return PA_ALL; }
     if p == CG_SAFE_STACK {

@@ -1,0 +1,975 @@
+// The rest of CodeGenPrepare: port of llvm/lib/CodeGen/CodeGenPrepare.cpp (tryToPromoteExts, hasSameExtUse,
+// canFormExtLd, optimizeExt, optimizeExtUses, optimizeLoadExt, optimizePhiType(s), sinkSelectOperand,
+// isFormingBranchFromSelectProfitable, getTrueOrFalseValue, optimizeSelectInst, optimizeShiftInst,
+// optimizeFunnelShift, tryToSinkFreeOperands, optimizeSwitchType, optimizeSwitchPhiConstants, fixupDbgVariableRecord,
+// placeDbgValues, placePseudoProbes) and of llvm/lib/Transforms/Utils/BypassSlowDivision.cpp (bypassSlowDivision),
+// with the X86 hooks: X86TTIImpl::isProfitableToSinkOperands / isVectorShiftByScalarCheap /
+// isExpensiveToSpeculativelyExecute (llvm/lib/Target/X86/X86TargetTransformInfo.cpp).
+// What X86 turns off is a constant here: shouldConsiderAddressTypePromotion (so performAddressTypePromotion and
+// mergeSExts never run), shouldConvertSplatType, canCombineStoreAndExtract, isMultiStoresCheaperThanBitsMerge,
+// preferZeroCompareBranch, shouldOptimizeMulOverflowWithZeroHighBits, optimizeExtendOrTruncateConversion;
+// splitBranchCondition needs FastISel (never at -O1 and above).
+// Not ported (fail loudly): inline asm memory operands, gather / scatter GEP rewriting, GEP unmerging across an
+// indirectbr, critical edges of an indirectbr, moving debug records (placeDbgValues / fixupDbgVariableRecord),
+// pseudo probes, select operands that are loads or calls expensive to speculate.
+import std;
+import ir;
+import irutil;
+import instinfo;
+import calls;
+import flags;
+import analyses;
+import apint;
+import pm;
+import domtree;
+import dtu;
+import loopinfo;
+import bfi;
+import psi;
+import tli;
+import tti;
+import tti_x86;
+import x86_lower;
+import gen_x86target;
+import datalayout;
+import cfgutil;
+import wvh;
+import dinfo;
+import knownbits;
+import vt;
+import constfold;
+import cfold;
+import gen_iids;
+import gen_attrs;
+import sroa;
+import loopsimplify;
+import profdata;
+import instsimplify;
+import ic_vectorops;
+import cgp;
+import cgp_tl;
+import cgp_inst;
+import cgp_addr;
+
+fn cgp_tl_optimize_extend_or_truncate_conversion(i: i32) -> bool { false }
+fn cgp_val_to_sext_nonempty() -> bool { false }
+fn cgp_merge_sexts(fv: i32) -> bool { false }
+fn cgp_seen_chains_clear() { }
+fn cgp_val_to_sext_clear() { }
+fn cgp_split_merged_val_store(i: i32) -> bool { false }
+fn cgp_optimize_shuffle_vector_inst(i: i32) -> bool { false }
+fn cgp_optimize_extract_element_inst(i: i32) -> bool { false }
+fn cgp_optimize_branch(i: i32) -> bool { false }
+fn cgp_optimize_mul_with_overflow(ci: i32, signed: bool) -> bool, i64 { return false, CGP_NOT_MODIFY_DT; }
+// splitBranchCondition: TM->Options.EnableFastISel is false at -O1 and above
+fn cgp_split_branch_condition(fv: i32) -> bool { false }
+
+// SplitIndirectBrCriticalEdges(F, IgnoreBlocksWithoutPHI = true, BPI, BFI, DTU)
+fn cgp_split_indirectbr_critical_edges(fv: i32) -> bool {
+    var b = func_first_block(fv);
+    while b >= 0 {
+        let t = block_terminator(b);
+        if t >= 0 && iop(t) == OP_INDIRECTBR {
+            for k in term_nsucc(t) {
+                let s = term_succ(t, k);
+                if iop(block_first(s)) == OP_PHI && pred_count(s) > 1 { cgp_np("SplitIndirectBrCriticalEdges"); }
+            }
+        }
+        b = block_next(b);
+    }
+    return false;
+}
+
+// tryUnmergingGEPsAcrossIndirectBr: only for a block ending in an indirectbr
+fn cgp_try_unmerging_geps_across_indirectbr(g: i32) -> bool {
+    let t = block_terminator(inst_parent(g));
+    if t < 0 || iop(t) != OP_INDIRECTBR { return false; }
+    if nops(g) == 2 && is_cint(op(g, 1)) { cgp_np("tryUnmergingGEPsAcrossIndirectBr"); }
+    return false;
+}
+
+// optimizeInlineAsmInst: only indirect memory constraints ('*') sink addresses
+fn cgp_optimize_inline_asm_inst(ci: i32) -> bool {
+    let ia = cb_callee(ci);
+    let cs = sbytes(asms[vals[ia].sub].cons);
+    for c in cs { if c == '*' { cgp_np("inline asm memory operands (optimizeInlineAsmInst)"); } }
+    return false;
+}
+
+fn cgp_optimize_gather_scatter_inst(ci: i32, p: i32) -> bool {
+    cgp_np("optimizeGatherScatterInst");
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Debug records and pseudo probes
+
+// fixupDbgVariableRecordsOnInst: a dbg_value / dbg_assign whose location is a sunk address
+fn cgp_fixup_dbg_records_on_inst(i: i32) -> bool {
+    if inst_first_dbg(i) < 0 { return false; }
+    var r = inst_first_dbg(i);
+    while r >= 0 {
+        let k = dbgrecs[r].kind as i64;
+        if k == DR_VALUE || k == DR_ASSIGN {
+            var ops: i32[>..<] = [];
+            dbg_location_ops(r, ops);
+            for v in ops {
+                if v >= 0 && hm_has(cgp_sunk, v as u64) {
+                    let h = hm_get(cgp_sunk, v as u64, -1) as i32;
+                    let sv = wvh_get(h);
+                    if sv >= 0 && !is_dead(sv) { cgp_np("fixupDbgVariableRecord (a debug record of a sunk address)"); }
+                }
+            }
+        }
+        r = dbgrecs[r].next;
+    }
+    return false;
+}
+
+// placeDbgValues: dbg_value records using an instruction that doesn't dominate them
+fn cgp_place_dbg_values(fv: i32) -> bool {
+    if dbgrecs.len == 0 { return false; }
+    dtu_get_dt();
+    var b = func_first_block(fv);
+    while b >= 0 {
+        var i = block_first(b);
+        while i >= 0 {
+            var r = inst_first_dbg(i);
+            while r >= 0 {
+                if dbgrecs[r].kind as i64 == DR_VALUE {
+                    var ops: i32[>..<] = [];
+                    dbg_location_ops(r, ops);
+                    for vi in ops {
+                        if !is_inst(vi) { continue; }
+                        if is_terminator_op(iop(vi)) { continue; }
+                        if iop(vi) == OP_PHI && inst_is_eh_pad(block_terminator(inst_parent(vi))) { continue; }
+                        if dt_value_dominates_inst(vi, i) { continue; }
+                        cgp_np("placeDbgValues (moving a debug record)");
+                    }
+                }
+                r = dbgrecs[r].next;
+            }
+            i = inst_next(i);
+        }
+        b = block_next(b);
+    }
+    return false;
+}
+
+fn cgp_place_pseudo_probes(fv: i32) -> bool {
+    each_inst(fv) { i => if inst_iid(i) == IID_pseudoprobe { cgp_np("placePseudoProbes"); } };
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// BypassSlowDivision
+
+// isHashLikeValue / getValueRange: 0 VALRNG_KNOWN_SHORT, 1 VALRNG_UNKNOWN, 2 VALRNG_LIKELY_LONG
+recursive fn bsd_is_hash_like(v: i32, short_bits: i64, visited: HMap&) -> bool {
+    if !is_inst(v) { return false; }
+    let o = iop(v);
+    if o == OP_XOR { return true; }
+    if o == OP_MUL {
+        let o1 = op(v, 1);
+        var c: i32 = if is_cint(o1) { o1 } else { -1 };
+        if c < 0 && is_inst(o1) && iop(o1) == OP_BITCAST && is_cint(op(o1, 0)) { c = op(o1, 0); }
+        return c >= 0 && ap_sig_bits(ci_ap(c)) > short_bits;
+    }
+    if o == OP_PHI {
+        if visited.n >= 16 { return false; }
+        if hm_has(visited, v as u64) { return true; }
+        hm_put(visited, v as u64, 1);
+        for k in nops(v) {
+            let x = op(v, k);
+            if !(bsd_value_range(x, short_bits, visited) == 2 || cf_is_undef(x)) { return false; }
+        }
+        return true;
+    }
+    return false;
+}
+recursive fn bsd_value_range(v: i32, short_bits: i64, visited: HMap&) -> i64 {
+    let long_bits = ty_bits(vals[v].ty);
+    let hi = long_bits - short_bits;
+    // computeKnownBits(V, Known, DL): no context, assumptions or DT
+    let sc = kb_cxt; let sdt = sq_no_dt; let sac = sq_no_ac;
+    kb_cxt = -1; sq_no_dt = true; sq_no_ac = true;
+    let k = kb_compute_all(v, 0);
+    kb_cxt = sc; sq_no_dt = sdt; sq_no_ac = sac;
+    if kb_min_lz(k) >= hi { return 0; }
+    if kb_max_lz(k) < hi { return 2; }
+    if bsd_is_hash_like(v, short_bits, visited) { return 2; }
+    return 1;
+}
+
+// SplitBlock(Old, SplitPt, DTU, LI): ".split" name, the new block in Old's loop
+fn cgp_split_block(old: i32, at0: i32, name: const u8[:]) -> i32 {
+    var at = at0;
+    while iop(at) == OP_PHI || inst_is_eh_pad(at) { at = inst_next(at); }
+    var nm: u8[>..] = [];
+    if name.len == 0 { nm.append(val_name(old)); nm.append(".split"); } else { nm.append(name); }
+    let nb = split_block(old, at, nm);
+    let l = li_loop_for(old);
+    if l >= 0 { loop_add_basic_block_to_loop(l, nb); }
+    var ups: DTUpdate[>..<] = [];
+    var uniq: i32[>..<] = [];
+    ups.push(DTUpdate { kind: DT_INSERT, from: old, to: nb });
+    for k in block_nsucc(nb) {
+        let s = block_succ(nb, k);
+        if cgp_pos(uniq, s) >= 0 { continue; }
+        uniq.push(s);
+        ups.push(DTUpdate { kind: DT_INSERT, from: nb, to: s });
+        ups.push(DTUpdate { kind: DT_DELETE, from: old, to: s });
+    }
+    dtu_apply_updates(ups);
+    return nb;
+}
+
+// The div / rem of a task in the per-block cache: (signed, dividend, divisor) -> (quotient, remainder)
+struct BsdEnt { signed: bool, a: i32, b: i32, q: i32, r: i32 }
+var bsd_cache: BsdEnt[>..<];
+
+fn bsd_irb_init(bb: i32, at: i32, dl: i32) {
+    irb_set_prefix("");
+    irb_bb = bb; irb_pos = at; irb_head = at >= 0;
+    irb_dl = dl;
+}
+
+// insertFastDivAndRem: (ok, quotient, remainder)
+fn bsd_insert_fast_div_and_rem(i: i32, short_bits: i64) -> bool, i32, i32 {
+    let a = op(i, 0);
+    let b = op(i, 1);
+    let o = iop(i);
+    let signed = o == OP_SDIV || o == OP_SREM;
+    let slow_ty = vals[i].ty;
+    let bt = ty_int(short_bits);
+    let dl = inst_get_md(i, 0);
+    let main = inst_parent(i);
+    var setl = hm_new();
+    let dr = bsd_value_range(a, short_bits, setl);
+    if dr == 2 { return false, -1, -1; }
+    var setr = hm_new();
+    let vr = bsd_value_range(b, short_bits, setr);
+    if vr == 2 { return false, -1, -1; }
+    let dshort = dr == 0;
+    let vshort = vr == 0;
+    if dshort && vshort {
+        irb_set_prefix("");
+        irb_set_before(i);
+        let ta = irb_cast(OP_TRUNC, a, bt, "", false);
+        let tb = irb_cast(OP_TRUNC, b, bt, "", false);
+        let td = irb_binop(OP_UDIV, ta, tb, "", false);
+        let tr = irb_binop(OP_UREM, ta, tb, "", false);
+        let ed = irb_cast(OP_ZEXT, td, slow_ty, "", false);
+        let er = irb_cast(OP_ZEXT, tr, slow_ty, "", false);
+        return true, ed, er;
+    }
+    if is_cint(b) { return false, -1, -1; }
+    if is_inst(b) && iop(b) == OP_BITCAST && inst_parent(b) == inst_parent(i) && is_cint(op(b, 0)) { return false, -1, -1; }
+    let fv = block_func(main);
+    if dshort && !signed {
+        let succ = cgp_split_block(main, i, "");
+        inst_erase_from_parent(block_last(main));
+        // createFastBB
+        let fbb = create_block_before(fv, succ, "");
+        let fq, fr = bsd_fill_fast_bb(fbb, succ, a, b, bt, slow_ty, dl);
+        // createDivRemPhiNodes(Fast, Long)
+        bsd_irb_init(succ, block_first(succ), dl);
+        let qp = irb_phi(slow_ty, 2, "");
+        phi_add_incoming(qp, fq, fbb);
+        phi_add_incoming(qp, c_int(slow_ty, 0), main);
+        let rp = irb_phi(slow_ty, 2, "");
+        phi_add_incoming(rp, fr, fbb);
+        phi_add_incoming(rp, a, main);
+        bsd_irb_init(main, -1, dl);
+        let cmp = cgp_irb_icmp(P_UGE, a, b);
+        let br = create_inst(OP_CONDBR, T_VOID, [cmp, fbb, succ]);
+        irb_insert(br, "", false);
+        let ups: DTUpdate[2] = [DTUpdate { kind: DT_INSERT, from: main, to: fbb }, DTUpdate { kind: DT_INSERT, from: fbb, to: succ }];
+        dtu_apply_updates(ups);
+        let l = li_loop_for(main);
+        if l >= 0 { loop_add_basic_block_to_loop(l, fbb); }
+        return true, qp, rp;
+    }
+    let succ = cgp_split_block(main, i, "");
+    inst_erase_from_parent(block_last(main));
+    let fbb = create_block_before(fv, succ, "");
+    let fq, fr = bsd_fill_fast_bb(fbb, succ, a, b, bt, slow_ty, dl);
+    // createSlowBB
+    let sbb = create_block_before(fv, succ, "");
+    bsd_irb_init(sbb, -1, dl);
+    let sq = irb_binop(if signed { OP_SDIV } else { OP_UDIV }, a, b, "", false);
+    let sr = irb_binop(if signed { OP_SREM } else { OP_UREM }, a, b, "", false);
+    irb_insert(create_inst(OP_BR, T_VOID, [succ]), "", false);
+    bsd_irb_init(succ, block_first(succ), dl);
+    let qp = irb_phi(slow_ty, 2, "");
+    phi_add_incoming(qp, fq, fbb);
+    phi_add_incoming(qp, sq, sbb);
+    let rp = irb_phi(slow_ty, 2, "");
+    phi_add_incoming(rp, fr, fbb);
+    phi_add_incoming(rp, sr, sbb);
+    // insertOperandRuntimeCheck
+    bsd_irb_init(main, -1, dl);
+    let op1 = if dshort { -1 } else { a };
+    let op2 = if vshort { -1 } else { b };
+    var orv: i32 = -1;
+    if op1 >= 0 && op2 >= 0 { orv = irb_binop(OP_OR, op1, op2, "", false); }
+    else { orv = if op1 >= 0 { op1 } else { op2 }; }
+    let w = ty_bits(vals[orv].ty);
+    let mask = c_int_ap(vals[orv].ty, ap_shl(ap_zext(ap_ones(w - short_bits), w), short_bits));
+    let andv = irb_binop(OP_AND, orv, mask, "", false);
+    let cmp = cgp_irb_icmp(P_EQ, andv, c_int(slow_ty, 0));
+    bsd_irb_init(main, -1, dl);
+    let br = create_inst(OP_CONDBR, T_VOID, [cmp, fbb, sbb]);
+    irb_insert(br, "", false);
+    let ups: DTUpdate[5] = [DTUpdate { kind: DT_INSERT, from: main, to: fbb }, DTUpdate { kind: DT_INSERT, from: main, to: sbb },
+        DTUpdate { kind: DT_INSERT, from: fbb, to: succ }, DTUpdate { kind: DT_INSERT, from: sbb, to: succ },
+        DTUpdate { kind: DT_DELETE, from: main, to: succ }];
+    dtu_apply_updates(ups);
+    let l = li_loop_for(main);
+    if l >= 0 { loop_add_basic_block_to_loop(l, fbb); loop_add_basic_block_to_loop(l, sbb); }
+    return true, qp, rp;
+}
+
+// createFastBB's body
+fn bsd_fill_fast_bb(fbb: i32, succ: i32, a: i32, b: i32, bt: i32, slow_ty: i32, dl: i32) -> i32, i32 {
+    bsd_irb_init(fbb, -1, dl);
+    let sb = irb_cast(OP_TRUNC, b, bt, "", false);
+    let sa = irb_cast(OP_TRUNC, a, bt, "", false);
+    let q = irb_binop(OP_UDIV, sa, sb, "", false);
+    let r = irb_binop(OP_UREM, sa, sb, "", false);
+    let zq = irb_cast(OP_ZEXT, q, slow_ty, "", false);
+    let zr = irb_cast(OP_ZEXT, r, slow_ty, "", false);
+    irb_insert(create_inst(OP_BR, T_VOID, [succ]), "", false);
+    return zq, zr;
+}
+
+// bypassSlowDivision(BB, BypassWidths, DTU, LI)
+fn cgp_bypass_slow_division(bb: i32) -> bool {
+    bsd_cache.clear();
+    var made = false;
+    var nx = block_first(bb);
+    while nx >= 0 {
+        let i = nx;
+        nx = inst_next(nx);
+        if vals[i].first_use < 0 { continue; }
+        let o = iop(i);
+        if !(o == OP_UDIV || o == OP_SDIV || o == OP_UREM || o == OP_SREM) { continue; }
+        let t = vals[i].ty;
+        if !ty_is_int(t) { continue; }
+        let short = cgp_tl_bypass_width(ty_bits(t));
+        if short == 0 { continue; }
+        // getReplacement(Cache)
+        let signed = o == OP_SDIV || o == OP_SREM;
+        let a = op(i, 0);
+        let b = op(i, 1);
+        var e: i64 = -1;
+        for k in bsd_cache.len { if bsd_cache[k].signed == signed && bsd_cache[k].a == a && bsd_cache[k].b == b { e = k; break; } }
+        if e < 0 {
+            let ok, q, r = bsd_insert_fast_div_and_rem(i, short);
+            if !ok { continue; }
+            bsd_cache.push(BsdEnt { signed: signed, a: a, b: b, q: q, r: r });
+            e = bsd_cache.len - 1;
+        }
+        let repl = if o == OP_SDIV || o == OP_UDIV { bsd_cache[e].q } else { bsd_cache[e].r };
+        rauw(i, repl);
+        inst_erase_from_parent(i);
+        made = true;
+    }
+    for c in bsd_cache {
+        if is_inst(c.q) && !is_dead(c.q) { cu_recursively_delete_dead(c.q); }
+        if is_inst(c.r) && !is_dead(c.r) { cu_recursively_delete_dead(c.r); }
+    }
+    bsd_cache.clear();
+    return made;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Extension promotion
+
+// hasSameExtUse
+fn cgp_has_same_ext_use(v: i32) -> bool {
+    let fu = uses[vals[v].first_use].user;
+    let is_sext = iop(fu) == OP_SEXT;
+    let ext_ty = vals[fu].ty;
+    var u = vals[v].first_use;
+    while u >= 0 {
+        let ui = uses[u].user;
+        if (is_sext && iop(ui) != OP_SEXT) || (!is_sext && iop(ui) != OP_ZEXT) { return false; }
+        let cur = vals[ui].ty;
+        if cur != ext_ty {
+            if is_sext { return false; }
+            let a = ty_bits(ty_scalar(ext_ty));
+            let b = ty_bits(ty_scalar(cur));
+            let narrow = if a > b { cur } else { ext_ty };
+            let large = if a > b { ext_ty } else { cur };
+            if !cgp_tl_is_zext_free(narrow, large) { return false; }
+        }
+        u = uses[u].next;
+    }
+    return true;
+}
+
+var cgp_xs: i32[>..<];
+var cgp_pme: i32[>..<];
+fn cgp_is_load(v: i32) -> bool { is_inst(v) && iop(v) == OP_LOAD }
+
+// tryToPromoteExts(TPT, Exts = cgp_xs[at, at + n), ProfitablyMovedExts appended to cgp_pme, CreatedInstsCost)
+recursive fn cgp_try_to_promote_exts(at: i64, n: i64, created: i64) -> bool {
+    var promoted = false;
+    for j in n {
+        let i = cgp_xs[at + j];
+        if cgp_is_load(op(i, 0)) { cgp_pme.push(i); continue; }
+        // enableExtLdPromotion is true on X86
+        if flag_bool("disable-cgp-ext-ld-promotion", false) { return false; }
+        let act = cgp_tph_get_action(i);
+        if act == 0 { cgp_pme.push(i); continue; }
+        let lkg = cgp_tpt_point();
+        let ext_cost: i64 = if cgp_tl_is_ext_free(i) { 0 } else { 1 };
+        cgp_tph_exts.clear();
+        cgp_tph_collect = true;
+        let pv, new_cost = cgp_tph_run(act, i);
+        cgp_tph_collect = false;
+        let nat = cgp_xs.len;
+        for x in cgp_tph_exts { cgp_xs.push(x); }
+        let nn = cgp_xs.len - nat;
+        var total = created + new_cost - ext_cost;
+        if total < 0 { total = 0; }
+        if total > 1 || !cgp_is_promoted_instruction_legal(pv) || (ext_cost == 0 && nn > 1) {
+            cgp_tpt_rollback(lkg);
+            cgp_xs.resize(nat);
+            cgp_pme.push(i);
+            continue;
+        }
+        let pm = cgp_pme.len;
+        cgp_try_to_promote_exts(nat, nn, total);
+        var w = pm;
+        var new_promoted = false;
+        let end = cgp_pme.len;
+        var q = pm;
+        while q < end {
+            let e = cgp_pme[q];
+            q++;
+            let eo = op(e, 0);
+            if cgp_is_load(eo) && !(new_cost <= ext_cost || cgp_one_use(eo) || cgp_has_same_ext_use(eo)) { continue; }
+            cgp_pme[w] = e;
+            w++;
+            new_promoted = true;
+        }
+        cgp_pme.resize(w);
+        cgp_xs.resize(nat);
+        if !new_promoted {
+            cgp_tpt_rollback(lkg);
+            cgp_pme.push(i);
+            continue;
+        }
+        promoted = true;
+    }
+    return promoted;
+}
+
+// TargetLowering::isExtLoad(Load, Ext, DL)
+fn cgp_tl_is_ext_load(ld: i32, ext: i32) -> bool {
+    let vt = x86_value_type(vals[ext].ty, false);
+    let lvt = x86_value_type(vals[ld].ty, false);
+    if !cgp_one_use(ld) && (tl_is_type_legal(lvt) || !tl_is_type_legal(vt)) && !cgp_tl_is_truncate_free(vals[ext].ty, vals[ld].ty) { return false; }
+    // ISD::ZEXTLOAD = 3, SEXTLOAD = 2
+    let lt: i32 = if iop(ext) == OP_ZEXT { 3 } else { 2 };
+    return tl_load_legal(vt, lvt, lt);
+}
+
+// optimizeExt(Inst): (Inst after the promotion, changed)
+fn cgp_optimize_ext(i: i32) -> i32, bool {
+    // shouldConsiderAddressTypePromotion is false on X86
+    cgp_acts.clear();
+    cgp_act_pool.clear();
+    let lkg = cgp_tpt_point();
+    cgp_xs.clear();
+    cgp_pme.clear();
+    cgp_xs.push(i);
+    let has_promoted = cgp_try_to_promote_exts(0, 1, 0);
+    // canFormExtLd(SpeculativelyMovedExts, LI, ExtFedByLoad, HasPromoted)
+    var ld: i32 = -1;
+    var ext: i32 = -1;
+    for m in cgp_pme {
+        if cgp_is_load(op(m, 0)) { ld = op(m, 0); ext = m; break; }
+    }
+    var can = ld >= 0;
+    if can && !has_promoted && inst_parent(ld) == inst_parent(ext) { can = false; }
+    if can { can = cgp_tl_is_ext_load(ld, ext); }
+    if can {
+        cgp_tpt_commit();
+        inst_move_after(ext, ld);
+        cgp_xs.clear();
+        cgp_pme.clear();
+        return ext, true;
+    }
+    cgp_tpt_rollback(lkg);
+    cgp_xs.clear();
+    cgp_pme.clear();
+    return i, false;
+}
+
+// optimizeExtUses
+fn cgp_optimize_ext_uses(i: i32) -> bool {
+    let def_bb = inst_parent(i);
+    let src = op(i, 0);
+    if cgp_one_use(src) { return false; }
+    if !cgp_tl_is_truncate_free(vals[i].ty, vals[src].ty) { return false; }
+    if !is_inst(src) || def_bb != inst_parent(src) { return false; }
+    var live_out = false;
+    var u = vals[i].first_use;
+    while u >= 0 { if inst_parent(uses[u].user) != def_bb { live_out = true; break; } u = uses[u].next; }
+    if !live_out { return false; }
+    u = vals[src].first_use;
+    while u >= 0 {
+        let ui = uses[u].user;
+        if inst_parent(ui) != def_bb {
+            let o = iop(ui);
+            if o == OP_PHI || o == OP_LOAD || o == OP_STORE { return false; }
+        }
+        u = uses[u].next;
+    }
+    var tb: i32[>..<] = [];
+    var tt: i32[>..<] = [];
+    var made = false;
+    // for (Use &U : Src->uses()) { ... U = InsertedTrunc; }: the iterator then follows the use in the trunc's list
+    u = vals[src].first_use;
+    while u >= 0 {
+        let user = uses[u].user;
+        let ubb = inst_parent(user);
+        if ubb == def_bb { u = uses[u].next; continue; }
+        var k = cgp_pos(tb, ubb);
+        if k < 0 {
+            let ip = first_insertion_pt(ubb);
+            let tr = create_inst(OP_TRUNC, vals[src].ty, [i]);
+            inst_insert_before_head(tr, ip);
+            cgp_mark_inserted(tr);
+            tb.push(ubb);
+            tt.push(tr);
+            k = tt.len - 1;
+        }
+        use_set(u, tt[k]);
+        made = true;
+        u = uses[u].next;
+    }
+    if made { drop_poison_generating_flags(i); }
+    return made;
+}
+
+// optimizeLoadExt
+fn cgp_optimize_load_ext(ld: i32) -> bool {
+    let ii = inst_of(ld);
+    if insts[ii].ord != 0 || (insts[ii].flags & 1) != 0 { return false; }   // isSimple: not atomic, not volatile
+    let t = vals[ld].ty;
+    if !(ty_is_int(t) || ty_kind(t) == TK_PTR) { return false; }
+    if cgp_one_use(ld) && cgp_is_inserted(uses[vals[ld].first_use].user) { return false; }
+    var wl: i32[>..<] = [];
+    var visited = hm_new();
+    var ands: i32[>..<] = [];
+    var drop: i32[>..<] = [];
+    var u = vals[ld].first_use;
+    while u >= 0 { wl.push(uses[u].user); u = uses[u].next; }
+    let lrvt = x86_value_type(t, false);
+    let bw = evt_bits(lrvt);
+    if bw == 0 { return false; }
+    var demand = ap_zero(bw);
+    var widest = ap_zero(bw);
+    while wl.len > 0 {
+        let i = wl.pop();
+        if hm_has(visited, i as u64) { continue; }
+        hm_put(visited, i as u64, 1);
+        if iop(i) == OP_PHI {
+            var pu = vals[i].first_use;
+            while pu >= 0 { wl.push(uses[pu].user); pu = uses[pu].next; }
+            continue;
+        }
+        let o = iop(i);
+        if o == OP_AND {
+            let c = op(i, 1);
+            if !is_cint(c) { return false; }
+            let ab = ci_ap(c);
+            demand = ap_or(demand, ab);
+            if ap_ugt(ab, widest) { widest = ab; }
+            if ap_eq(ab, widest) && op(i, 0) == ld { ands.push(i); }
+        } else if o == OP_SHL {
+            let c = op(i, 1);
+            if !is_cint(c) { return false; }
+            let lim = cgp_ap_limited(ci_ap(c));
+            let sh = if lim > ((bw - 1) as u64) { bw - 1 } else { lim as i64 };
+            demand = ap_or(demand, ap_low_bits(bw, bw - sh));
+            drop.push(i);
+        } else if o == OP_TRUNC {
+            let tbw = evt_bits(x86_value_type(vals[i].ty, false));
+            demand = ap_or(demand, ap_low_bits(bw, tbw));
+            drop.push(i);
+        } else {
+            return false;
+        }
+    }
+    let active = ap_active_bits(demand);
+    if active <= 1 || !ap_eq(demand, ap_low_bits(bw, active)) || !ap_eq(widest, demand) { return false; }
+    let truncvt = x86_value_type(ty_int(active), false);
+    // EVT::isRound: a power of two of at least 8 bits
+    let tb = evt_bits(truncvt);
+    let is_round = tb >= 8 && (tb & (tb - 1)) == 0;
+    if !(evt_bits(lrvt) > tb) || !is_round || !tl_load_legal(lrvt, truncvt, 3) { return false; }
+    irb_set_prefix("");
+    irb_set_before(inst_next(ld));
+    let na = irb_binop(OP_AND, ld, c_int_ap(t, demand), "", false);
+    cgp_mark_inserted(na);
+    cgp_rauw(ld, na);
+    set_op(na, 0, ld);
+    for a in ands {
+        if ap_eq(ci_ap(op(a, 1)), demand) {
+            cgp_rauw(a, na);
+            if cgp_cur == a { cgp_cur = inst_next(a); }
+            inst_erase_from_parent(a);
+        }
+    }
+    for x in drop { insts[inst_of(x)].flags = insts[inst_of(x)].flags & 0xFD; }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// optimizePhiTypes
+
+var cgp_pt_visited = hm_new();
+var cgp_pt_deleted: i32[>..<];
+var cgp_pt_deleted_set = hm_new();
+fn cgp_pt_delete(i: i32) { if !hm_has(cgp_pt_deleted_set, i as u64) { hm_put(cgp_pt_deleted_set, i as u64, 1); cgp_pt_deleted.push(i); } }
+
+fn cgp_optimize_phi_types(fv: i32) -> bool {
+    if !flag_bool("cgp-optimize-phi-types", true) { return false; }
+    var changed = false;
+    hm_clear(cgp_pt_visited);
+    cgp_pt_deleted.clear();
+    hm_clear(cgp_pt_deleted_set);
+    var b = func_first_block(fv);
+    while b >= 0 {
+        var p = block_first(b);
+        while p >= 0 && iop(p) == OP_PHI {
+            if cgp_optimize_phi_type(p) { changed = true; }
+            p = inst_next(p);
+        }
+        b = block_next(b);
+    }
+    for i in cgp_pt_deleted {
+        cgp_rauw(i, c_poison(vals[i].ty));
+        inst_erase_from_parent(i);
+    }
+    cgp_pt_deleted.clear();
+    hm_clear(cgp_pt_deleted_set);
+    return changed;
+}
+
+fn cgp_optimize_phi_type(i: i32) -> bool {
+    let phi_ty = vals[i].ty;
+    var conv: i32 = -1;
+    if hm_has(cgp_pt_visited, i as u64) || (!ty_is_int(phi_ty) && !ty_is_fp(phi_ty)) { return false; }
+    var wl: i32[>..<] = [];
+    wl.push(i);
+    var phis: i32[>..<] = [];
+    var consts: i32[>..<] = [];
+    var defs: i32[>..<] = [];
+    var useset: i32[>..<] = [];
+    phis.push(i);
+    hm_put(cgp_pt_visited, i as u64, 1);
+    var anchored = false;
+    while wl.len > 0 {
+        let ii = wl.pop();
+        if iop(ii) == OP_PHI {
+            for k in nops(ii) {
+                let v = op(ii, k);
+                if is_phi(v) {
+                    if cgp_pos(phis, v) < 0 {
+                        if hm_has(cgp_pt_visited, v as u64) { return false; }
+                        hm_put(cgp_pt_visited, v as u64, 1);
+                        phis.push(v);
+                        wl.push(v);
+                    }
+                } else if cgp_is_load(v) {
+                    let li = inst_of(v);
+                    if insts[li].ord != 0 || (insts[li].flags & 1) != 0 { return false; }
+                    if cgp_pos(defs, v) < 0 { defs.push(v); wl.push(v); }
+                } else if is_inst(v) && iop(v) == OP_EXTRACTELEMENT {
+                    if cgp_pos(defs, v) < 0 { defs.push(v); wl.push(v); }
+                } else if is_inst(v) && iop(v) == OP_BITCAST {
+                    let st = vals[op(v, 0)].ty;
+                    if conv < 0 { conv = st; }
+                    if st != conv { return false; }
+                    if cgp_pos(defs, v) < 0 {
+                        defs.push(v);
+                        wl.push(v);
+                        let s0 = op(v, 0);
+                        anchored = anchored || (!cgp_is_load(s0) && !(is_inst(s0) && iop(s0) == OP_EXTRACTELEMENT));
+                    }
+                } else if cgp_is_constant_data(v) {
+                    if cgp_pos(consts, v) < 0 { consts.push(v); }
+                } else {
+                    return false;
+                }
+            }
+        }
+        var u = vals[ii].first_use;
+        while u >= 0 {
+            let v = uses[u].user;
+            if is_phi(v) {
+                if cgp_pos(phis, v) < 0 {
+                    if hm_has(cgp_pt_visited, v as u64) { return false; }
+                    phis.push(v);
+                    hm_put(cgp_pt_visited, v as u64, 1);
+                    wl.push(v);
+                }
+            } else if iop(v) == OP_STORE {
+                let si = inst_of(v);
+                if insts[si].ord != 0 || (insts[si].flags & 1) != 0 || op(v, 0) != ii { return false; }
+                if cgp_pos(useset, v) < 0 { useset.push(v); }
+            } else if iop(v) == OP_BITCAST {
+                if conv < 0 { conv = vals[v].ty; }
+                if vals[v].ty != conv { return false; }
+                if cgp_pos(useset, v) < 0 { useset.push(v); }
+                var bu = vals[v].first_use;
+                while bu >= 0 { if iop(uses[bu].user) != OP_STORE { anchored = true; } bu = uses[bu].next; }
+            } else {
+                return false;
+            }
+            u = uses[u].next;
+        }
+    }
+    if conv < 0 || !anchored || phi_ty == conv || !cgp_tl_should_convert_phi_type(phi_ty, conv) { return false; }
+    // The sets are SmallPtrSets: the new instructions' order (and names) would follow pointer order in LLVM
+    if defs.len + phis.len + useset.len > 2 || consts.len > 1 { cgp_np("optimizePhiType with several nodes (SmallPtrSet order)"); }
+    cgp_np("optimizePhiType");
+    return false;
+}
+
+// isa<ConstantData>
+fn cgp_is_constant_data(v: i32) -> bool {
+    let k = vals[v].kind;
+    return k == VK_CINT || k == VK_CFP || k == VK_CNULL || k == VK_UNDEF || k == VK_POISON || k == VK_AGGZERO ||
+        k == VK_CDVECTOR;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Selects
+
+// TTI.isExpensiveToSpeculativelyExecute (X86: fdiv, else getInstructionCost(SizeAndLatency) >= TCC_Expensive)
+fn cgp_tti_expensive_to_speculate(i: i32) -> bool {
+    if iop(i) == OP_FDIV { return true; }
+    return tti_instruction_cost(i, TCK_SIZE_AND_LATENCY) >= TCC_EXPENSIVE;
+}
+
+// sinkSelectOperand(TTI, V)
+fn cgp_sink_select_operand(v: i32) -> bool {
+    if !is_inst(v) || !cgp_one_use(v) { return false; }
+    let o = iop(v);
+    if o == OP_LOAD || o == OP_CALL {
+        if cgp_tti_expensive_to_speculate(v) { cgp_np("isSafeToSpeculativelyExecute of a load or call select operand"); }
+        return false;
+    }
+    if !safe_to_speculate(v) { return false; }
+    return cgp_tti_expensive_to_speculate(v);
+}
+
+// isFormingBranchFromSelectProfitable
+fn cgp_select_to_branch_profitable(si: i32) -> bool {
+    if !cgp_tl_predictable_select_expensive() { return false; }
+    var ws: u64[>..<] = [];
+    if pd_extract(si, ws) && ws.len == 2 {
+        let mx = if ws[0] > ws[1] { ws[0] } else { ws[1] };
+        let sum = ws[0] + ws[1];
+        if sum != 0 {
+            if bp_get(mx, sum) > tti_predictable_branch_threshold() { return true; }
+        }
+    }
+    let c = op(si, 0);
+    if !(is_inst(c) && (iop(c) == OP_ICMP || iop(c) == OP_FCMP)) || !cgp_one_use(c) { return false; }
+    if cgp_sink_select_operand(op(si, 1)) || cgp_sink_select_operand(op(si, 2)) { return true; }
+    return false;
+}
+
+// optimizeSelectInst: (changed, ModifiedDT)
+fn cgp_optimize_select_inst(si: i32) -> bool, i64 {
+    // -disable-select-optimize (default true) leaves the select to branch conversion to CodeGenPrepare
+    var asi: i32[>..<] = [];
+    asi.push(si);
+    var it = inst_next(si);
+    while it >= 0 {
+        if iop(it) == OP_SELECT && op(it, 0) == op(si, 0) { asi.push(it); } else { break; }
+        it = inst_next(it);
+    }
+    let last = asi[asi.len - 1];
+    cgp_cur = inst_next(last);
+    for k in 1..asi.len { cgp_fixup_dbg_records_on_inst(asi[k]); }
+    let cond = op(si, 0);
+    let vector_cond = !(ty_is_int(vals[cond].ty) && ty_bits(vals[cond].ty) == 1);
+    if vector_cond || inst_get_md(si, md_kind_id("unpredictable")) >= 0 { return false, CGP_NOT_MODIFY_DT; }
+    // isSelectSupported: true
+    if !cgp_select_to_branch_profitable(si) || should_optimize_for_size_bb(inst_parent(si), true, true) {
+        return false, CGP_NOT_MODIFY_DT;
+    }
+    cgp_np("optimizeSelectInst (select to branch)");
+    return false, CGP_NOT_MODIFY_DT;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shifts, operand sinking, switches
+
+// X86TTIImpl::isVectorShiftByScalarCheap
+fn cgp_tti_vector_shift_by_scalar_cheap(t: i32) -> bool {
+    let bits = ty_bits(ty_scalar(t));
+    if xst_hasXOP() && (bits == 8 || bits == 16 || bits == 32 || bits == 64) { return false; }
+    if x86_avx2() && (bits == 32 || bits == 64) { return false; }
+    if xst_hasBWI() && bits == 16 { return false; }
+    return true;
+}
+
+// optimizeShiftInst / optimizeFunnelShift: a vector shift by a one-use select of splats
+fn cgp_optimize_shift_inst(sh: i32) -> bool {
+    let t = vals[sh].ty;
+    if !ty_is_vector(t) || !cgp_tti_vector_shift_by_scalar_cheap(t) { return false; }
+    let s = op(sh, 1);
+    if !(is_inst(s) && iop(s) == OP_SELECT && cgp_one_use(s)) { return false; }
+    cgp_np("optimizeShiftInst (vector shift by a select)");
+    return false;
+}
+fn cgp_optimize_funnel_shift(f: i32) -> bool {
+    let t = vals[f].ty;
+    if !ty_is_vector(t) || !cgp_tti_vector_shift_by_scalar_cheap(t) { return false; }
+    let s = cb_arg(f, 2);
+    if !(is_inst(s) && iop(s) == OP_SELECT && cgp_one_use(s)) { return false; }
+    cgp_np("optimizeFunnelShift (vector funnel shift by a select)");
+    return false;
+}
+
+// X86TTIImpl::isProfitableToSinkOperands + tryToSinkFreeOperands
+fn cgp_try_to_sink_free_operands(i: i32) -> bool {
+    let o = iop(i);
+    let t = vals[i].ty;
+    if o == OP_AND && (xst_hasBMI() || (ty_is_vector(t) && x86_sse2())) {
+        for k in nops(i) {
+            let x = op(i, k);
+            if cgp_match_not(x) >= 0 && !(ty_is_int(t) && ty_bits(t) == 8) {
+                return cgp_sink_ops_one(i, k);
+            }
+            if is_inst(x) && iop(x) == OP_SHUFFLEVECTOR { cgp_np("isProfitableToSinkOperands (and with a splat of a not)"); }
+        }
+    }
+    if types[t].kind != TK_FVEC { return false; }
+    if o == OP_MUL && ty_is_int(ty_scalar(t)) && ty_bits(ty_scalar(t)) == 64 {
+        for k in nops(i) {
+            let x = op(i, k);
+            if x86_sse41() && is_inst(x) && iop(x) == OP_ASHR { cgp_np("isProfitableToSinkOperands (PMULDQ)"); }
+            if x86_sse2() && is_inst(x) && iop(x) == OP_AND && is_cint(op(x, 1)) && ap_zext64(ci_ap(op(x, 1))) == 0xffffffff &&
+               ap_active_bits(ci_ap(op(x, 1))) <= 32 { cgp_np("isProfitableToSinkOperands (PMULUDQ)"); }
+        }
+        return false;
+    }
+    var sh_op: i64 = -1;
+    if o == OP_SHL || o == OP_LSHR || o == OP_ASHR { sh_op = 1; }
+    else {
+        let id = inst_iid(i);
+        if id == IID_fshl || id == IID_fshr { sh_op = 2; }
+    }
+    if sh_op < 0 { return false; }
+    let s = op(i, sh_op);
+    if is_inst(s) && iop(s) == OP_SHUFFLEVECTOR { cgp_np("isProfitableToSinkOperands (a splat shift amount)"); }
+    return false;
+}
+
+// tryToSinkFreeOperands with OpsToSink = [&I->getOperandUse(k)]
+fn cgp_sink_ops_one(i: i32, k: i64) -> bool {
+    let ui = op(i, k);
+    let tbb = inst_parent(i);
+    if iop(ui) == OP_PHI || inst_may_have_side_effects(ui) || inst_may_read_memory(ui) { return false; }
+    if inst_parent(ui) == tbb { return false; }
+    let ni = inst_clone(ui);
+    inst_insert_before(ni, i);
+    cgp_mark_inserted(ni);
+    set_op(i, k, ni);
+    if vals[ui].first_use < 0 { inst_erase_from_parent(ui); }
+    return true;
+}
+
+// optimizeSwitchType
+fn cgp_optimize_switch_type(si: i32) -> bool {
+    let cond = op(si, 0);
+    let old_ty = vals[cond].ty;
+    let old_vt = x86_value_type(old_ty, false);
+    let rw = cgp_tl_preferred_switch_cond_bits(old_vt);
+    if rw <= ty_bits(old_ty) { return false; }
+    let nt = ty_int(rw);
+    // isSExtCheaperThanZExt is false on X86
+    var ext = OP_ZEXT;
+    if is_arg(cond) {
+        let fv = args_parent[vals[cond].sub];
+        let s = alist_param(func_attrs(fv), args_no[vals[cond].sub] as i64);
+        if aset_has(s, AK_SExt) { ext = OP_SEXT; }
+        if aset_has(s, AK_ZExt) { ext = OP_ZEXT; }
+    }
+    let e = create_inst(ext, nt, [cond]);
+    inst_insert_before(e, si);
+    let dl = inst_get_md(si, 0);
+    if dl >= 0 { inst_set_md(e, 0, dl); }
+    set_op(si, 0, e);
+    for k in sw_ncases(si) {
+        let c = sw_case_val(si, k);
+        let wide = if ext == OP_ZEXT { ap_zext(ci_ap(c), rw) } else { ap_sext(ci_ap(c), rw) };
+        set_op(si, 2 + 2 * k, c_int_ap(nt, wide));
+    }
+    return true;
+}
+
+// optimizeSwitchPhiConstants
+fn cgp_optimize_switch_phi_constants(si: i32) -> bool {
+    let cond = op(si, 0);
+    if is_cint(cond) { return false; }
+    var changed = false;
+    let sbb = inst_parent(si);
+    let cty = vals[cond].ty;
+    for ci in sw_ncases(si) {
+        let cv = sw_case_val(si, ci);
+        let cbb = sw_case_dest(si, ci);
+        var checked = false;
+        var p = block_first(cbb);
+        while p >= 0 && iop(p) == OP_PHI {
+            let pty = vals[p].ty;
+            let try_zext = ty_is_int(pty) && ty_bits(pty) > ty_bits(cty) && cgp_tl_is_zext_free(cty, pty);
+            if pty == cty || try_zext {
+                var skip = false;
+                var repl: i32 = -1;
+                for k in nops(p) {
+                    let pv = op(p, k);
+                    if pv != cv {
+                        if !try_zext { continue; }
+                        if !is_cint(pv) || !ap_eq(ci_ap(pv), ap_zext(ci_ap(cv), ty_bits(pty))) { continue; }
+                    }
+                    if phi_block(p, k) != sbb { continue; }
+                    if !checked {
+                        checked = true;
+                        if sw_find_case_dest(si, cbb) < 0 { skip = true; break; }
+                    }
+                    if repl < 0 {
+                        if pv == cv { repl = cond; }
+                        else {
+                            irb_set_prefix("");
+                            irb_set_before(si);
+                            repl = irb_cast(OP_ZEXT, cond, pty, "", false);
+                        }
+                    }
+                    set_op(p, k, repl);
+                    changed = true;
+                }
+                if skip { break; }
+            }
+            p = inst_next(p);
+        }
+    }
+    return changed;
+}
+
+fn cgp_optimize_switch_inst(si: i32) -> bool {
+    var c = cgp_optimize_switch_type(si);
+    if cgp_optimize_switch_phi_constants(si) { c = true; }
+    return c;
+}

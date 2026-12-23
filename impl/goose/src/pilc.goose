@@ -25,9 +25,9 @@ import apfloat;
 import loopsimplify;
 import simplifycfg;
 import aggressive_instcombine;
+import simplify_libcalls_str;
 import sroa;
 import ic_fp_addsub;
-import inliner;
 
 // TTI.haveFastSqrt(Ty)
 fn pilc_have_fast_sqrt(ty: i32) -> bool {
@@ -65,10 +65,10 @@ fn pilc_optimize_sqrt(call: i32, cur: i32) -> i32 {
     irb_set_before(lib_term);
     let lib_call = irb_insert(inst_clone(call), "", false);
     // setDoesNotAccessMemory
-    call_add_fn_attr(call, attr_int(AK_Memory, 0));
+    ic::call_add_fn_attr(call, attr_int(AK_Memory, 0));
     // CreateFCmpOGE(Call->getOperand(0), ConstantFP::get(Ty, 0.0)) (X86: isFCmpOrdCheaperThanFCmpZero is false)
     irb_set_before(cur_term);
-    let fc = create_inst(OP_FCMP, T_I1, [op(call, 0), c_fp_zero_ty(ty, false)]);
+    let fc = create_inst(OP_FCMP, T_I1, [op(call, 0), ic::c_fp_zero_ty(ty, false)]);
     insts[inst_of(fc)].pred = 3;   // FCMP_OGE
     irb_insert(fc, "", false);
     br_set_cond(cur_term, fc);

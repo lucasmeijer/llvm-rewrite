@@ -445,6 +445,7 @@ fn ch_emit_base_constants(fv: i32, entry: i32) -> bool {
         ips.clear();
         vs_clear(VS_PASS0);
         for p in mat_pts { let pb = inst_parent(p); if vs_add(VS_PASS0, pb) { bbs.push(pb); } }
+        // the insertion points come from begin() / getFirstInsertionPt(): iterators with the head bit
         if vs_has(VS_PASS0, entry) {
             ips.push(block_first(entry));
         } else {
@@ -468,7 +469,9 @@ fn ch_emit_base_constants(fv: i32, entry: i32) -> bool {
                 }
             }
             let ty = vals[info.base].ty;
-            let base = build_before(OP_BITCAST, ty, [info.base], "const", ip);
+            let base = create_inst(OP_BITCAST, ty, [info.base]);
+            inst_insert_before_head(base, ip);
+            set_name(base, "const");
             ch_set_dbg(base, ch_dbg(ip));
             for a in todo {
                 ch_emit_adj(base, a);
