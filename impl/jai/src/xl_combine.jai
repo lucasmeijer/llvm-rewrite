@@ -196,7 +196,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.XOR;   return xl_visit_xor(c, n);
         case ISD.ADD;   return xl_visit_add(c, n);
         case ISD.SUB;   return xl_visit_sub(c, n);
-        case ISD.SELECT; #through;
+        case ISD.SELECT; return xl_visit_select(c, n);   // (xl_visit_select.jai)
         case ISD.VSELECT; return xl_combine_select_to_pseudo_min_max(c, n);
         case ISD.FADD;  return xl_visit_fadd(c, n);
         case ISD.FSUB;  return xl_visit_fsub(c, n);
@@ -219,6 +219,9 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.AND;   return xl_visit_and(c, n);
         case ISD.TRUNCATE; return xl_visit_truncate(c, n);
         case ISD.INSERT_VECTOR_ELT; return xl_visit_insert_vector_elt(c, n);
+        case ISD.EXTRACT_VECTOR_ELT; return xl_visit_extract_vector_elt(c, n);   // (xl_demanded_elts.jai)
+        case ISD.OR; #through; case ISD.SRA; return xl_visit_demanded_bits_only(c, n);   // (xl_demanded_bits.jai)
+        case ISD.SHL;   return xl_visit_shl(c, n);     // (xl_visit_shifts.jai)
         case ISD.STORE; return xl_visit_store(c, n);   // (xl_combine_store.jai)
         case ISD.LOAD;  return xl_visit_load(c, n);    // (xl_combine_store.jai)
         case ISD.SRL;   return xl_visit_srl(c, n);     // (xl_combine_store.jai)
@@ -237,9 +240,11 @@ xl_setcc_inverse :: (cc: u32, op_vt: MVT) -> u32 {
     return op;
 }
 
-// visitXOR
+// visitXOR (scalars: the folds listed in order; foldBinOpIntoSelect, the min-signed visitADDLike call, the
+// SELECT_CC/STRICT setcc equivalents, hoistLogicOpWithSameOpcodeHands, foldLogicOfShifts, foldLogicTreeOfShifts,
+// unfoldMaskedMerge, combineCarryDiamond and the min/max fold are not ported)
 xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
+    dag := c.dag; st := c.st;
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
     vt := sd_vt(dag, n0);
     if mvt_is_vector(vt) return SD_NULL;
@@ -248,10 +253,18 @@ xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // fold (xor x, undef) -> undef
     if xl_is_undef(dag, n0) return n0;
     if xl_is_undef(dag, n1) return n1;
-    // (constant folding, constant to the RHS and xor x, 0 happen in getNode; foldBinOpIntoSelect, reassociation,
-    //  the no-common-bits and add-like folds need known bits: not ported)
+    // (constant folding, constant to the RHS and xor x, 0 happen in getNode)
+    bits := mvt_size_in_bits(vt);
+    if bits > 64 return SD_NULL;
+    // reassociate xor
+    rx := xl_reassociate_ops(c, ISD.XOR, n0, n1, dag.n_flags[n]);
+    if !sd_is_null(rx) return rx;
+    // fold (a^b) -> (a|b) iff a and b share no bits.
+    if (!c.legal_operations || xl_is_operation_legal(st, ISD.OR, vt)) && sd_have_no_common_bits_set(dag, n0, n1)
+        return sd_get_node_flags(dag, ISD.OR, vt, .[n0, n1], SDF_DISJOINT);
+    n0_opc := sd_vopc(dag, n0);
     // fold not (setcc x, y, cc) -> setcc x y !cc
-    if xl_is_const_true_val(dag, n1) && sd_vopc(dag, n0) == ISD.SETCC {
+    if xl_is_const_true_val(dag, n1) && n0_opc == ISD.SETCC {
         lhs := sd_op(dag, n0.node, 0); rhs := sd_op(dag, n0.node, 1);
         cc := sd_cond_code(dag, sd_op(dag, n0.node, 2));
         not_cc := xl_setcc_inverse(cc, sd_vt(dag, lhs));
@@ -263,6 +276,78 @@ xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
             return r;
         }
     }
+    one_use_setcc :: (dag: *Sel_Dag, v: SDValue) -> bool { return sd_vopc(dag, v) == ISD.SETCC && sd_value_has_one_use(dag, v); }
+    // fold (not (zext (setcc x, y))) -> (zext (not (setcc x, y)))
+    if xl_is_one_constant(dag, n1) && n0_opc == ISD.ZERO_EXTEND && sd_value_has_one_use(dag, n0) && sd_vopc(dag, sd_op(dag, n0.node, 0)) == ISD.SETCC {
+        v := sd_op(dag, n0.node, 0);
+        saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+        v = sd_get_node(dag, ISD.XOR, sd_vt(dag, v), v, sd_get_constant(dag, 1, sd_vt(dag, v)));
+        dag.cur_order = saved;
+        xl_cmb_add(c, v.node);
+        return sd_get_node(dag, ISD.ZERO_EXTEND, vt, v);
+    }
+    // fold (not (or x, y)) -> (and (not x), (not y)) iff x or y are setcc
+    // fold (not (and x, y)) -> (or (not x), (not y)) iff x or y are setcc
+    if xl_is_one_constant(dag, n1) && vt == .i1 && sd_value_has_one_use(dag, n0) && (n0_opc == ISD.OR || n0_opc == ISD.AND) {
+        n00 := sd_op(dag, n0.node, 0); n01 := sd_op(dag, n0.node, 1);
+        if one_use_setcc(dag, n01) || one_use_setcc(dag, n00) {
+            nop: u32 = ifx n0_opc == ISD.AND then cast(u32) ISD.OR else ISD.AND;
+            a := sd_get_node(dag, ISD.XOR, vt, n00, n1);
+            b := sd_get_node(dag, ISD.XOR, vt, n01, n1);
+            xl_cmb_add(c, a.node); xl_cmb_add(c, b.node);
+            return sd_get_node(dag, nop, vt, a, b);
+        }
+    }
+    // fold (not (or x, y)) -> (and (not x), (not y)) iff x or y are constants
+    // fold (not (and x, y)) -> (or (not x), (not y)) iff x or y are constants
+    if xl_is_all_ones_constant(dag, n1) && sd_value_has_one_use(dag, n0) && (n0_opc == ISD.OR || n0_opc == ISD.AND) {
+        n00 := sd_op(dag, n0.node, 0); n01 := sd_op(dag, n0.node, 1);
+        if sd_vopc(dag, n01) == ISD.Constant || sd_vopc(dag, n00) == ISD.Constant {
+            nop: u32 = ifx n0_opc == ISD.AND then cast(u32) ISD.OR else ISD.AND;
+            a := sd_get_node(dag, ISD.XOR, vt, n00, n1);
+            b := sd_get_node(dag, ISD.XOR, vt, n01, n1);
+            xl_cmb_add(c, a.node); xl_cmb_add(c, b.node);
+            return sd_get_node(dag, nop, vt, a, b);
+        }
+    }
+    // fold (not (sub Y, X)) -> (add X, ~Y) if Y is a constant
+    if n0_opc == ISD.SUB && xl_is_all_ones_constant(dag, n1) {
+        y := sd_op(dag, n0.node, 0); x := sd_op(dag, n0.node, 1);
+        if sd_vopc(dag, y) == ISD.Constant
+            return sd_get_node_flags(dag, ISD.ADD, vt, .[x, sd_get_constant(dag, ~dag.n_aux[y.node] & kb_mask(cast(u32) bits), vt)], dag.n_flags[n]);
+    }
+    // fold (not (add X, -1)) -> (neg X)
+    if n0_opc == ISD.ADD && sd_value_has_one_use(dag, n0) && xl_is_all_ones_constant(dag, n1) && xl_is_all_ones_constant(dag, sd_op(dag, n0.node, 1))
+        return sd_get_node(dag, ISD.SUB, vt, sd_get_constant(dag, 0, vt), sd_op(dag, n0.node, 0));
+    // fold (xor (and x, y), y) -> (and (not x), y)
+    if n0_opc == ISD.AND && sd_value_has_one_use(dag, n0) && sd_op(dag, n0.node, 1) == n1 {
+        x := sd_op(dag, n0.node, 0);
+        saved := dag.cur_order; dag.cur_order = dag.n_order[x.node];
+        not_x := sd_get_not(dag, x, vt);
+        dag.cur_order = saved;
+        xl_cmb_add(c, not_x.node);
+        return sd_get_node(dag, ISD.AND, vt, not_x, n1);
+    }
+    // fold Y = sra (X, size(X)-1); xor (add (X, Y), Y) -> (abs X)
+    if !c.legal_operations || xl_is_operation_legal_or_custom(st, ISD.ABS, vt) {
+        a := ifx n0_opc == ISD.ADD then n0 else n1;
+        s := ifx n0_opc == ISD.SRA then n0 else n1;
+        if sd_vopc(dag, a) == ISD.ADD && sd_vopc(dag, s) == ISD.SRA {
+            a0 := sd_op(dag, a.node, 0); a1 := sd_op(dag, a.node, 1); s0 := sd_op(dag, s.node, 0);
+            if (a0 == s && a1 == s0) || (a1 == s && a0 == s0) {
+                sc := sd_op(dag, s.node, 1);
+                if sd_vopc(dag, sc) == ISD.Constant && dag.n_aux[sc.node] == cast(u64) (bits - 1)
+                    return sd_get_node(dag, ISD.ABS, vt, s0);
+            }
+        }
+    }
+    // fold (xor x, x) -> 0
+    if n0 == n1 return sd_get_constant(dag, 0, vt);
+    // fold (xor (shl 1, x), -1) -> (rotl ~1, x)
+    if xl_is_operation_legal_or_custom(st, ISD.ROTL, vt) && n0_opc == ISD.SHL && xl_is_all_ones_constant(dag, n1) && xl_is_one_constant(dag, sd_op(dag, n0.node, 0))
+        return sd_get_node(dag, ISD.ROTL, vt, sd_get_constant(dag, ~cast(u64) 1 & kb_mask(cast(u32) bits), vt), sd_op(dag, n0.node, 1));
+    // Simplify the expression using non-local knowledge. (xl_demanded_bits.jai)
+    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     return SD_NULL;
 }
 
@@ -284,7 +369,11 @@ xl_visit_mul :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // fold (mul x, undef) -> 0
     if xl_is_undef(dag, n0) || xl_is_undef(dag, n1) return sd_get_constant(dag, 0, vt);
     // (constant folding and the canonicalization happen in getNode)
-    if sd_vopc(dag, n1) != ISD.Constant || bits > 64 return SD_NULL;
+    if sd_vopc(dag, n1) != ISD.Constant || bits > 64 {
+        // (reassociateOps for MUL: not ported) Simplify the operands using demanded-bits information.
+        if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
+        return SD_NULL;
+    }
     k := sd_trunc_to_bits(dag.n_aux[n1.node], cast(u32) bits);
     opaque := sd_is_opaque(dag, n1.node);
     all_ones := sd_trunc_to_bits(0xFFFF_FFFF_FFFF_FFFF, cast(u32) bits);
@@ -320,6 +409,8 @@ xl_visit_mul :: (c: *Xl_Combiner, n: u32) -> SDValue {
         return sd_get_node(dag, ISD.ADD, vt, sd_get_node(dag, ISD.MUL, vt, sd_op(dag, n0.node, 0), n1),
                            sd_get_node(dag, ISD.MUL, vt, sd_op(dag, n0.node, 1), n1));
     }
+    // (reassociateOps for MUL: not ported) Simplify the operands using demanded-bits information.
+    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     return SD_NULL;
 }
 
@@ -428,31 +519,103 @@ xl_is_mul_add_with_const_profitable :: (dag: *Sel_Dag, mul_node: u32, add_node: 
     return false;
 }
 
-// DAGCombiner::visitTRUNCATE, a subset. getNode already folds trunc(undef), trunc(trunc), trunc(constant) and
-// trunc(ext); ported here: trunc (select c, a, b) -> select c, (trunc a), (trunc b) and the narrowing of a binary
-// operation with a constant operand. Not ported (so these cases stay as they are): foldToSaturated,
-// sext_in_reg narrowing, extract-and-trunc, trunc(shl), foldSubToUSubSat/ABD, the vector folds, reduceLoadWidth,
-// trunc(bitcast vector), SimplifyDemandedBits, matchVSelectOpSizesWithSetCC, the ADDE/UADDO_CARRY/USUBSAT folds.
+// visitTRUNCATE (in LLVM's order; not ported: foldToSaturated, foldSubToUSubSat, foldABSToABD, the BUILD_VECTOR /
+// SPLAT_VECTOR / CONCAT_VECTORS / buildvector-bitcast folds, reduceLoadWidth and the load re-typing, and everything
+// after the narrowing of a binop with a constant)
 xl_visit_truncate :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
+    dag := c.dag; st := c.st;
     n0 := sd_op(dag, n, 0);
     vt := sd_node_vt(dag, n, 0);
     src_vt := sd_vt(dag, n0);
+    // trunc(undef) = undef
+    if sd_is_undef(dag, n0) return sd_get_undef(dag, vt);
     if mvt_is_extended(vt) || mvt_is_extended(src_vt) return SD_NULL;
     o0 := sd_vopc(dag, n0);
+    // fold (truncate (truncate x)) -> (truncate x)
+    if o0 == ISD.TRUNCATE return sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 0));
+    // (fold (truncate c1) -> c1 happens in getNode)
+    // fold (truncate (ext x)) -> (ext x) or (truncate x) or x
+    if o0 == ISD.ZERO_EXTEND || o0 == ISD.SIGN_EXTEND || o0 == ISD.ANY_EXTEND {
+        x := sd_op(dag, n0.node, 0);
+        xb := mvt_size_in_bits(mvt_scalar_type(sd_vt(dag, x)));
+        vb := mvt_size_in_bits(mvt_scalar_type(vt));
+        // if the source is smaller than the dest, we still need an extend.
+        if xb < vb {
+            flags: u32 = 0;
+            if o0 == ISD.ZERO_EXTEND flags = dag.n_flags[n0.node] & SDF_NONNEG;
+            return sd_get_node_flags(dag, o0, vt, .[x], flags);
+        }
+        // if the source is larger than the dest, than we just need the truncate.
+        if xb > vb return sd_get_node(dag, ISD.TRUNCATE, vt, x);
+        // if the source and dest are the same type, we can drop both the extend and the truncate.
+        return x;
+    }
+    // Try to narrow a truncate-of-sext_in_reg to the destination type (X86 preferSextInRegOfTruncate: scalars).
+    if !c.legal_types && o0 == ISD.SIGN_EXTEND_INREG && sd_value_has_one_use(dag, n0) && !mvt_is_vector(src_vt) {
+        x := sd_op(dag, n0.node, 0); ext_val := sd_op(dag, n0.node, 1);
+        ext_vt := cast(MVT) dag.n_aux[ext_val.node];
+        if mvt_size_in_bits(ext_vt) < mvt_size_in_bits(vt) {
+            trx := sd_get_node(dag, ISD.TRUNCATE, vt, x);
+            return sd_get_node(dag, ISD.SIGN_EXTEND_INREG, vt, trx, ext_val);
+        }
+    }
     // If this is anyext(trunc), don't fold it, allow ourselves to be folded.
     if sd_has_one_use(dag, n) {
         for u: sd_users(dag, n) if u != SD_NULL_NODE && sd_opc(dag, u) == ISD.ANY_EXTEND return SD_NULL;
     }
-    // trunc (select c, a, b) -> select c, (trunc a), (trunc b)
-    // (TLI.isTruncateFree: X86 says yes for scalar integers getting narrower; only before LegalOperations here, the
-    // isNarrowingProfitable path after it is not ported)
-    if o0 == ISD.SELECT && sd_has_one_use(dag, n0.node) && !c.legal_operations &&
-       !mvt_is_vector(vt) && !mvt_is_vector(src_vt) && mvt_is_integer(vt) && mvt_size_in_bits(src_vt) > mvt_size_in_bits(vt) {
-        t0 := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 1));
-        t1 := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 2));
-        return sd_get_node(dag, ISD.SELECT, vt, sd_op(dag, n0.node, 0), t0, t1);
+    // Fold extract-and-trunc into a narrow extract.
+    if c.legal_types && !c.legal_operations && mvt_is_scalar_integer(vt) && vt != .i1 && sd_has_one_use(dag, n0.node) {
+        src := n0;
+        elt_offset: s64 = 0;
+        tr_bits := cast(s64) mvt_size_in_bits(vt);
+        if sd_vopc(dag, src) == ISD.SRL && sd_has_one_use(dag, sd_op(dag, src.node, 0).node) {
+            ok, sh := xl_db_valid_shift_amount(dag, src, 0);
+            if ok && sh % tr_bits == 0 { src = sd_op(dag, src.node, 0); elt_offset = sh / tr_bits; }
+        }
+        if sd_vopc(dag, src) == ISD.EXTRACT_VECTOR_ELT {
+            vec_ty := sd_vt(dag, sd_op(dag, src.node, 0));
+            ex_bits := cast(s64) mvt_size_in_bits(sd_vt(dag, src));
+            ratio := ex_bits / tr_bits;
+            nvt := mvt_get_vector_vt(vt, cast(u32) (cast(s64) mvt_vector_num_elements(vec_ty) * ratio));
+            elt_no := sd_op(dag, src.node, 1);
+            if sd_vopc(dag, elt_no) == ISD.Constant && nvt != .INVALID_SIMPLE_VALUE_TYPE && xl_is_type_legal(st, nvt) {
+                index := cast(s64) dag.n_aux[elt_no.node] * ratio + elt_offset;
+                return sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, xl_bitcast(dag, nvt, sd_op(dag, src.node, 0)), sd_get_vector_idx_constant(dag, cast(u64) index));
+            }
+        }
     }
+    // trunc (select c, a, b) -> select c, (trunc a), (trunc b)
+    if o0 == ISD.SELECT && sd_has_one_use(dag, n0.node) && xl_is_truncate_free_vt(src_vt, vt) {
+        if !c.legal_operations || (xl_is_operation_legal(st, ISD.SELECT, src_vt) && xl_is_narrowing_profitable(src_vt, vt)) {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+            t0 := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 1));
+            t1 := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 2));
+            dag.cur_order = saved;
+            return sd_get_node(dag, ISD.SELECT, vt, sd_op(dag, n0.node, 0), t0, t1);
+        }
+    }
+    // trunc (shl x, K) -> shl (trunc x), K => K < VT.getScalarSizeInBits()
+    if o0 == ISD.SHL && sd_has_one_use(dag, n0.node) && (!c.legal_operations || xl_is_operation_legal(st, ISD.SHL, vt)) && xl_is_type_desirable_for_op(st, ISD.SHL, vt) {
+        amt := sd_op(dag, n0.node, 1);
+        k := sd_compute_known_bits(dag, amt);
+        size := mvt_size_in_bits(mvt_scalar_type(vt));
+        lg: u32 = 0; while (cast(u64) 1 << (lg + 1)) <= cast(u64) size lg += 1;
+        if k.bits != 0 && kb_clz(k.one | (~k.zero & kb_mask(k.bits)), k.bits) >= k.bits - lg && !mvt_is_vector(vt) {
+            amt_vt := xl_shift_amount_ty(vt);
+            tr := sd_get_node(dag, ISD.TRUNCATE, vt, sd_op(dag, n0.node, 0));
+            if amt_vt != sd_vt(dag, amt) { amt = sd_get_zext_or_trunc(dag, amt, amt_vt); xl_cmb_add(c, amt.node); }
+            return sd_get_node(dag, ISD.SHL, vt, tr, amt);
+        }
+    }
+    // Fold truncate of a bitcast of a vector to an extract of the low vector element.
+    if o0 == ISD.BITCAST && !mvt_is_vector(vt) {
+        vec_src := sd_op(dag, n0.node, 0);
+        vsvt := sd_vt(dag, vec_src);
+        if mvt_is_vector(vsvt) && mvt_vector_element_type(vsvt) == vt && (!c.legal_operations || xl_is_operation_legal(st, ISD.EXTRACT_VECTOR_ELT, vsvt))
+            return sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, vec_src, sd_get_vector_idx_constant(dag, 0));
+    }
+    // Simplify the operands using demanded-bits information. (xl_demanded_bits.jai)
+    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     // Narrow a suitable binary operation with a non-opaque constant operand by moving it ahead of the truncate.
     // This is limited to pre-legalization because targets may prefer a wider type during later combines and
     // invert this transform.
@@ -463,7 +626,12 @@ xl_visit_truncate :: (c: *Xl_Combiner, n: u32) -> SDValue {
             if (!mvt_is_vector(vt) && mvt_is_integer(vt)) || xl_is_operation_legal(c.st, o0, vt) {
                 nl := sd_get_node(dag, ISD.TRUNCATE, vt, a);
                 nr := sd_get_node(dag, ISD.TRUNCATE, vt, b);
-                return sd_get_node(dag, o0, vt, nl, nr);
+                flags: u32 = 0;
+                // Propagate nuw for sub.
+                if o0 == ISD.SUB && (dag.n_flags[n0.node] & SDF_NUW) && mvt_size_in_bits(src_vt) <= 64 &&
+                   sd_masked_value_is_zero(dag, a, kb_mask(cast(u32) mvt_size_in_bits(src_vt)) & ~kb_mask(cast(u32) mvt_size_in_bits(vt)))
+                    flags = SDF_NUW;
+                return sd_get_node_flags(dag, o0, vt, .[nl, nr], flags);
             }
         }
     }
