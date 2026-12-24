@@ -26,6 +26,7 @@ import dwarf_eh_prepare;
 import safe_stack;
 import x86_lower_amx_type;
 import objcarc_contract;
+import objcarc_expand;
 import cg_simple;
 import replace_with_veclib;
 
@@ -44,6 +45,7 @@ let CGO_UNREACHABLE_BLOCK_ELIM = 2011;
 let CGO_OBJC_ARC_CONTRACT = 2012;
 let CGO_X86_LOWER_AMX_TYPE = 2013;
 let CGO_X86_LOWER_AMX_INTRINSICS = 2014;
+let CGO_OBJC_ARC_EXPAND = 2015;
 let CGO_LOOP_REDUCE = 2050;           // loop passes
 let CGO_CANON_FREEZE = 2051;
 let CGO_LOOP_TERM_FOLD = 2052;
@@ -68,6 +70,7 @@ fn cgo_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "replace-with-veclib" { return CGO_REPLACE_WITH_VECLIB as i32, 0, true; }
     if name == "unreachableblockelim" { return CGO_UNREACHABLE_BLOCK_ELIM as i32, 0, true; }
     if name == "objc-arc-contract" { return CGO_OBJC_ARC_CONTRACT as i32, 0, false; }
+    if name == "objc-arc-expand" { return CGO_OBJC_ARC_EXPAND as i32, 0, false; }
     if name == "x86-lower-amx-type" { return CGO_X86_LOWER_AMX_TYPE as i32, 0, true; }
     if name == "x86-lower-amx-intrinsics" { return CGO_X86_LOWER_AMX_INTRINSICS as i32, 0, true; }
     return -1, 0, false;
@@ -102,6 +105,7 @@ fn cgo_class_name(p: i64) -> const u8[:] {
         CGO_REPLACE_WITH_VECLIB => "ReplaceWithVeclib",
         CGO_UNREACHABLE_BLOCK_ELIM => "UnreachableBlockElimPass",
         CGO_OBJC_ARC_CONTRACT => "ObjCARCContractPass",
+        CGO_OBJC_ARC_EXPAND => "ObjCARCExpandPass",
         CGO_X86_LOWER_AMX_TYPE => "X86LowerAMXTypePass",
         CGO_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         CGO_LOOP_REDUCE => "LoopStrengthReducePass",
@@ -145,6 +149,8 @@ fn cgo_run_function(p: i64, arg: i32, fv: i32) -> u32 {
             if flag_bool("enable-x86-scalar-amx", false) { fatal("opt: x86-lower-amx-intrinsics with -enable-x86-scalar-amx is not implemented yet in the Goose opt"); }
             return PA_ALL;
         },
+        // ObjCARCExpandPass::run: the CFG analyses are preserved
+        CGO_OBJC_ARC_EXPAND => { if objcarc_expand_run(fv) { return PA_CFG; } return PA_ALL; },
         // ObjCARCContractPass::run: the CFG analyses survive unless an invoke's normal edge was split
         CGO_OBJC_ARC_CONTRACT => {
             let ch, cfg = objcarc_contract_run(fv);
