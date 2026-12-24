@@ -5138,3 +5138,17 @@ Not ported / next steps:
   node and deleted by a later ReplaceAllUsesWith (AddModifiedNodeToCSEMaps). LLVM's NoteDeletion records
   ReplacedValues and the lookups RemapValue; xl_tl_remap does the same from dag.deleted_log. Without it the DAG
   got a use of a deleted node and AssignTopologicalOrder reported a "cycle" (v8i1 splat mask of a v8i32 vselect).
+- Measured after the batches (callgrind, optimized builds): lua -O2 4.608G -> 4.314G, lua -O0 1.020G -> 0.972G,
+  sqlite3 -O2 12.46G -> 11.26G (LLVM 11.88G); these totals include other agents' commits. Per item on lua: sd_reset
+  30M -> 4.5M, sdb_clear 33M -> 7.6M, type-action queries 12M -> 0, x86_lowering_actions 17M -> 6.9M once per
+  process (48k setLoadExtAction calls; the remaining cost is two hashed ordinal lookups per call).
+- Fidelity fixes found while profiling: isSExtAbsoluteSymbolRef always said no, so `cmpq $sym, %reg` was never
+  selected (lua -O2: 0 vs llc's 194); MorphNodeTo re-inserted nodes that weren't in the CSE map (LLVM: IP =
+  nullptr); FastISel's CMOV select tested the CMOV feature bit instead of canUseCMOV() (x86-64 implies it), so
+  every select became a pseudo that EmitLoweredSelect expanded into branches. Together with the per-instruction
+  remove+insert in that expansion (now a splice: relink + parents, use lists untouched, like ilist
+  transferNodesFromList) this made scaling/diamonds `llc -O0` quadratic (n8000 5.7 s, llc 0.2 s).
+- mi_move_before (mi_core) re-adds every operand to its use list, which reorders the lists. LLVM's splice within a
+  function keeps them. Where a port moves many instructions (block splits), use a real splice.
+- Debug builds: a scratch copy of src/ with `isel_trace := true` (isel_matcher.jai) and a DAG dump on topological
+  sort failure (sd_dump) found both crashes quickly. The binary is multi-call: name it `llc`, or it runs as opt.
