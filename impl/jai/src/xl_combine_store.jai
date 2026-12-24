@@ -1,4 +1,4 @@
-// DAGCombiner::visitSTORE's chain improvement and store merging: findBetterNeighborChains /
+// visitSTORE's chain improvement and store merging: findBetterNeighborChains /
 // parallelizeChainedStores / FindBetterChain / GatherAllAliases / mayAlias, and mergeConsecutiveStores for stores
 // of constants and of extracted vector elements (getStoreMergeCandidates, checkMergeStoreCandidatesForDependencies,
 // getConsecutiveStores, tryStoreMergeOfConstants, tryStoreMergeOfExtracts, mergeStoresOfConstantsOrVecElts,
@@ -10,9 +10,8 @@
 // Not ported (each only costs merges, never correctness): merging stores of loads (tryStoreMergeOfLoads), stores of
 // constants whose memory type is a vector, stores of constant BUILD_VECTORs, truncating merged stores (never legal
 // on x86-64: the promoted widths i24/i40/... have no simple MVT), vector merges wider than 128 bits or after
-// operation legalization, and looking through LIFETIME_START/END in GatherAllAliases (treated as aliasing). The
-// other visitSTORE folds before findBetterNeighborChains (bitcast stores, InferPtrAlign, TransformFPLoadStorePair,
-// mergeTruncStores) are not ported either.
+// operation legalization, and looking through LIFETIME_START/END in GatherAllAliases (treated as aliasing).
+// visitSTORE itself is in xl_visit_store.jai.
 
 // state kept for one combiner run (DAGCombiner::ChainsWithoutMergeableStores, StoreRootCountMap)
 Xl_Store_Merge_State :: struct {
@@ -844,30 +843,6 @@ xl_merge_consecutive_stores :: (c: *Xl_Combiner, st: u32) -> bool {
     }
     if !made_change array_add(*c.sm.chains_without_mergeable, root);
     return made_change;
-}
-
-// DAGCombiner::visitSTORE (the ported part)
-xl_visit_store :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
-    chain := sd_op(dag, n, 0);
-    value := sd_op(dag, n, 1);
-    unindexed := sd_indexed_mode(dag, n) == ISD.UNINDEXED;
-    // Turn 'store undef, Ptr' -> nothing.
-    if sd_is_undef(dag, value) && unindexed && (sd_mmo(dag, n).flags & SD_MMO_VOLATILE) == 0 return chain;
-    if xl_cmb_opt_none() return SD_NULL;
-    if unindexed {
-        // Walk up chain skipping non-aliasing memory nodes, on this store and any adjacent stores.
-        if xl_find_better_neighbor_chains(c, n) return .{n, 0};
-    }
-    // Always perform this optimization before types are legal. X86 mergeStoresAfterLegalization: !MemVT.isVector()
-    if !c.legal_types || !mvt_is_vector(dag.n_mem_vt[n]) {
-        while true {
-            changed := xl_merge_consecutive_stores(c, n);
-            if !changed break;
-            if dag.n_opc[n] != ISD.STORE return .{n, 0};
-        }
-    }
-    return SD_NULL;
 }
 
 // DAGCombiner::visitLOAD (the ported part: dead simple unindexed loads, FindBetterChain). Not ported:

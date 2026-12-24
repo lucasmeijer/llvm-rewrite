@@ -5254,3 +5254,11 @@ Not ported / next steps:
   (xl_combine_store.jai, with the vector-element half of mergeStoresOfConstantsOrVecElts) then pairs the
   `store (extractelt v, 0)` stores into 16-byte stores like llc: cft1st has llc's movlpd/movupd/unpcklpd counts and
   oourafft is 27.04G (llc 27.03G). Static O2 corpus 1.0040x llc.
+- visitSTORE in LLVM's order (xl_visit_store.jai): store-of-bitcast (X86 isLoadBitCastBeneficial), truncstore of
+  an extend, truncstore SimplifyDemandedBits / SimplifyMultipleUseDemandedBits / constant shrinking, dead store of
+  a just-loaded value, store-after-store elimination (BaseIndexOffset contains), FP_ROUND/TRUNCATE folded into a
+  truncstore, replaceStoreOfFPConstant (`movq $0, mem` instead of xorps + movsd), splitMergedValStore and
+  ReduceLoadOpStoreWidth (`orb $1, 1(%rdi)` for `or i32 (load), 256`, ShrinkLoadReplaceStoreWithStore). These now
+  also run at -O0 as in LLVM (only the chain walk and merging are gated on the opt level). Not ported:
+  InferPtrAlign, mergeTruncStores, combineStoreConcatTruncVector, replaceStoreOfInsertLoad, foldToMaskedStore.
+  Trap met: a store MMO built "without flags" must still carry SD_MMO_STORE (getStore ORs in MOStore).
