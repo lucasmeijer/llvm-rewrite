@@ -26096,6 +26096,12 @@ tests/pass/remarks-yaml/pgo-memop-opt.ll::opt
 tests/pass/remarks-yaml/pgo-memop-opt.ll::roundtrip
 tests/pass/remarks-yaml/sample-profile.ll::opt
 tests/pass/remarks-yaml/sample-profile.ll::roundtrip
+tests/pass/replace-with-veclib/amdlibm.ll::opt
+tests/pass/replace-with-veclib/amdlibm.ll::roundtrip
+tests/pass/replace-with-veclib/libmvec.ll::opt
+tests/pass/replace-with-veclib/libmvec.ll::roundtrip
+tests/pass/replace-with-veclib/svml.ll::opt
+tests/pass/replace-with-veclib/svml.ll::roundtrip
 tests/pass/rtsan/demangle-names.ll::opt
 tests/pass/rtsan/demangle-names.ll::roundtrip
 tests/pass/select-optimize/aarch64-highly-predictable.ll::opt
