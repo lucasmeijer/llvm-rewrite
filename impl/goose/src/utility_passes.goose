@@ -50,6 +50,12 @@ import speculate;
 import cfgutil;
 import knownbits;
 import vt;
+import cg_atomic;
+import tti;
+import tti_x86;
+import gen_x86target;
+import profdata;
+import parser;
 import local;
 import ssaupdater;
 import inline_function;
@@ -2990,4 +2996,245 @@ fn shadow_stack_gc_lowering_run(m: i32) -> u32 {
         f = globs[glob_of(f)].next;
     }
     return if changed { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// LowerInvoke: port of llvm/lib/Transforms/Utils/LowerInvoke.cpp (runImpl, LowerInvokePass::run); the call is
+// createCallMatchingInvoke (cfgutil.goose's cu_change_to_call does the same steps).
+
+fn lower_invoke_run(fv: i32) -> u32 {
+    var changed = false;
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let t = block_terminator(bb);
+        if t >= 0 && iop(t) == OP_INVOKE { cu_change_to_call(t); changed = true; }
+        bb = block_next(bb);
+    }
+    return if changed { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// LowerAtomic: port of llvm/lib/Transforms/Scalar/LowerAtomicPass.cpp (runOnBasicBlock, lowerAtomics,
+// LowerAtomicPass::run) and llvm/lib/Transforms/Utils/LowerAtomic.cpp (lowerAtomicCmpXchgInst,
+// buildCmpXchgValue, buildAtomicRMWValue, lowerAtomicRMWInst) with a plain IRBuilder (ConstantFolder).
+
+fn la_icmp(p: i64, a: i32, b: i32) -> i32 {
+    if is_constant(a) && is_constant(b) { fatal("LowerAtomic: a constant-folded icmp in the IRBuilder is not ported"); }
+    let c = create_inst(OP_ICMP, T_I1, [a, b]);
+    insts[inst_of(c)].pred = p as u8;
+    return irb_insert(c, "", false);
+}
+fn la_select(c: i32, a: i32, b: i32, name: const u8[:]) -> i32 { irb_select(c, a, b, name, -1) }
+fn la_intrinsic(id: i64, a: i32, b: i32, name: const u8[:]) -> i32 {
+    if is_constant(a) && is_constant(b) { fatal("LowerAtomic: a constant-folded intrinsic in the IRBuilder is not ported"); }
+    let t: i32 = vals[a].ty;
+    let c = irb_intrinsic_call(id, [t], [a, b], []);
+    if name.len > 0 { set_name(c, name); }
+    return c;
+}
+
+fn la_rmw_value(rop: i64, l: i32, v: i32) -> i32 {
+    let t: i32 = vals[l].ty;
+    if rop == RMW_XCHG { return v; }
+    if rop == RMW_ADD { return irb_binop(OP_ADD, l, v, "new", true); }
+    if rop == RMW_SUB { return irb_binop(OP_SUB, l, v, "new", true); }
+    if rop == RMW_AND { return irb_binop(OP_AND, l, v, "new", true); }
+    if rop == RMW_NAND {
+        let a = irb_binop(OP_AND, l, v, "", false);
+        return irb_binop(OP_XOR, a, c_all_ones(vals[a].ty), "new", true);
+    }
+    if rop == RMW_OR { return irb_binop(OP_OR, l, v, "new", true); }
+    if rop == RMW_XOR { return irb_binop(OP_XOR, l, v, "new", true); }
+    if rop == RMW_MAX { return la_select(la_icmp(P_SGT, l, v), l, v, "new"); }
+    if rop == RMW_MIN { return la_select(la_icmp(P_SLE, l, v), l, v, "new"); }
+    if rop == RMW_UMAX { return la_select(la_icmp(P_UGT, l, v), l, v, "new"); }
+    if rop == RMW_UMIN { return la_select(la_icmp(P_ULE, l, v), l, v, "new"); }
+    if rop == RMW_FADD { return irb_binop(OP_FADD, l, v, "new", true); }
+    if rop == RMW_FSUB { return irb_binop(OP_FSUB, l, v, "new", true); }
+    if rop == RMW_FMAX { return la_intrinsic(IID_maxnum, l, v, ""); }
+    if rop == RMW_FMIN { return la_intrinsic(IID_minnum, l, v, ""); }
+    if rop == RMW_FMAXIMUM { return la_intrinsic(IID_maximum, l, v, ""); }
+    if rop == RMW_FMINIMUM { return la_intrinsic(IID_minimum, l, v, ""); }
+    if rop == RMW_UINC_WRAP {
+        let inc = irb_binop(OP_ADD, l, c_int(t, 1), "", false);
+        let cmp = la_icmp(P_UGE, l, v);
+        return la_select(cmp, c_int(t, 0), inc, "new");
+    }
+    if rop == RMW_UDEC_WRAP {
+        let dec = irb_binop(OP_SUB, l, c_int(t, 1), "", false);
+        let eq0 = la_icmp(P_EQ, l, c_int(t, 0));
+        let gt = la_icmp(P_UGT, l, v);
+        let o = irb_binop(OP_OR, eq0, gt, "", false);
+        return la_select(o, v, dec, "new");
+    }
+    if rop == RMW_USUB_COND {
+        let cmp = la_icmp(P_UGE, l, v);
+        let sub = irb_binop(OP_SUB, l, v, "", false);
+        return la_select(cmp, sub, l, "new");
+    }
+    if rop == RMW_USUB_SAT { return la_intrinsic(IID_usub_sat, l, v, "new"); }
+    fatal("LowerAtomic: this atomicrmw operation is not ported");
+    return v;
+}
+
+fn lower_atomic_run(fv: i32) -> u32 {
+    let strict = func_has_fn_attr(fv, AK_StrictFP);
+    var changed = false;
+    irb_set_prefix("");
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            let next = inst_next(i);
+            let o = iop(i);
+            if o == OP_FENCE {
+                inst_erase_from_parent(i);
+                changed = true;
+            } else if o == OP_CMPXCHG {
+                irb_set_before(i);
+                let p = op(i, 0);
+                let c = op(i, 1);
+                let v = op(i, 2);
+                let al = insts[inst_of(i)].align;
+                let orig = irb_load(vals[v].ty, p, if al == 0 { 1 } else { 1 << (al - 1) }, false, "", false);
+                let eq = la_icmp(P_EQ, orig, c);
+                let r = la_select(eq, v, orig, "");
+                irb_store(r, p, if al == 0 { 1 } else { 1 << (al - 1) }, false);
+                var res = irb_insertvalue(c_poison(vals[i].ty), orig, [0], "");
+                res = irb_insertvalue(res, eq, [1], "");
+                rauw(i, res);
+                inst_erase_from_parent(i);
+                changed = true;
+            } else if o == OP_ATOMICRMW {
+                irb_set_before(i);
+                let rop = insts[inst_of(i)].pred as i64;
+                if strict && (rop == RMW_FADD || rop == RMW_FSUB || rop == RMW_FMAX || rop == RMW_FMIN || rop == RMW_FMAXIMUM || rop == RMW_FMINIMUM) {
+                    fatal("LowerAtomic: a floating-point atomicrmw in a strictfp function (constrained IRBuilder) is not ported");
+                }
+                let p = op(i, 0);
+                let v = op(i, 1);
+                let orig = irb_load(vals[v].ty, p, dl_align(vals[v].ty, true), false, "", false);
+                let r = la_rmw_value(rop, orig, v);
+                irb_store(r, p, dl_align(vals[r].ty, true), false);
+                rauw(i, orig);
+                inst_erase_from_parent(i);
+                changed = true;
+            } else if (o == OP_LOAD || o == OP_STORE) && insts[inst_of(i)].ord != 0 {
+                // setAtomic(NotAtomic): the ordering and the syncscope (System); not reported as a change
+                insts[inst_of(i)].ord = 0;
+                insts[inst_of(i)].ss = -1;
+            }
+            i = next;
+        }
+        bb = block_next(bb);
+    }
+    return if changed { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// IndirectBrExpand: port of llvm/lib/CodeGen/IndirectBrExpandPass.cpp (IndirectBrExpandPass::run, runImpl) with
+// X86Subtarget::enableIndirectBrExpand (useIndirectThunkBranches: retpoline-indirect-branches or lvi-cfi) and
+// Constant::isConstantUsed. The cached DominatorTree is not updated: the pass reports nothing preserved.
+
+recursive fn ibe_constant_used(c: i32) -> bool {
+    var u = vals[c].first_use;
+    while u >= 0 {
+        let user = uses[u].user;
+        if !is_constant(user) || is_global(user) { return true; }
+        if ibe_constant_used(user) { return true; }
+        u = uses[u].next;
+    }
+    return false;
+}
+
+fn ibe_replace_with_unreachable(ibr: i32) {
+    let un = create_inst(OP_UNREACHABLE, T_VOID, []);
+    inst_insert_before(un, ibr);
+    inst_erase_from_parent(ibr);
+}
+
+fn ibe_switch_value(ibr: i32, ity: i32) -> i32 {
+    let a = op(ibr, 0);
+    let c = create_inst(OP_PTRTOINT, ity, [a]);
+    inst_insert_before(c, ibr);
+    var nm: u8[>..] = [];
+    nm.append(val_name(a));
+    nm.append(".switch_cast");
+    set_name(c, nm);
+    return c;
+}
+
+fn indirectbr_expand_run(fv: i32) -> u32 {
+    let m = globs[glob_of(fv)].module;
+    tti_init_function(fv, m);
+    if tti_kind != TTI_X86 { fatal("indirectbr-expand needs an X86 target machine"); }
+    if !(xst_useRetpolineIndirectBranches() || xst_useLVIControlFlowIntegrity()) { return PA_ALL; }
+    var ibrs: i32[>..<] = [];
+    var succs: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let t = block_terminator(bb);
+        if t >= 0 && iop(t) == OP_INDIRECTBR {
+            if term_nsucc(t) == 0 { ibe_replace_with_unreachable(t); }
+            else {
+                ibrs.push(t);
+                for k in term_nsucc(t) { let s = term_succ(t, k); if !fcfg_contains(succs, s) { succs.push(s); } }
+            }
+        }
+        bb = block_next(bb);
+    }
+    if ibrs.len == 0 { return PA_ALL; }
+    var bbs: i32[>..<] = [];
+    bb = func_first_block(fv);
+    while bb >= 0 {
+        if fcfg_contains(succs, bb) {
+            let ba = cu_block_address(bb);
+            if ba >= 0 && ibe_constant_used(ba) {
+                let idx = bbs.len as i64 + 1;
+                bbs.push(bb);
+                let ity = ty_int(dl_ptr(ptr_as(vals[ba].ty)).bits);
+                rauw_with_constants(ba, ce_cast(OP_INTTOPTR, c_int(ity, idx), vals[ba].ty));
+            }
+        }
+        bb = block_next(bb);
+    }
+    if bbs.len == 0 {
+        for t in ibrs { ibe_replace_with_unreachable(t); }
+        return PA_NONE;
+    }
+    var cty: i32 = -1;
+    for t in ibrs {
+        let ity = ty_int(dl_ptr(ptr_as(vals[op(t, 0)].ty)).bits);
+        if cty < 0 || ty_bits(ity) > ty_bits(cty) { cty = ity; }
+    }
+    var sbb: i32 = -1;
+    var sv: i32 = -1;
+    if ibrs.len == 1 {
+        let t = ibrs[0];
+        sbb = inst_parent(t);
+        sv = ibe_switch_value(t, cty);
+        inst_erase_from_parent(t);
+    } else {
+        sbb = new_block(intern("switch_bb"));
+        func_append_block(fv, sbb);
+        let pn = new_inst(OP_PHI, cty, ibrs.len);
+        vals[pn].nops = 0;
+        block_append_inst(sbb, pn);
+        set_name(pn, "switch_value_phi");
+        sv = pn;
+        for t in ibrs {
+            let v = ibe_switch_value(t, cty);
+            phi_add_incoming(pn, v, inst_parent(t));
+            let br = create_inst(OP_BR, T_VOID, [sbb]);
+            inst_insert_before(br, t);
+            inst_erase_from_parent(t);
+        }
+    }
+    let si = create_inst(OP_SWITCH, T_VOID, [sv, bbs[0]]);
+    // SwitchInst::Create(Value, Default, NumCases): ReservedSpace 2 + NumCases
+    let reserved = 2 + bbs.len;
+    grow_ops(si, 2 * reserved - 2);
+    block_append_inst(sbb, si);
+    for i in 1..bbs.len { sw_add_case_raw(si, c_int(cty, i as i64 + 1), bbs[i]); }
+    return PA_NONE;
 }
