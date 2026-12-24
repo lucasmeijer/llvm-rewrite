@@ -28,6 +28,7 @@
 #load "xl_visit_shifts.jai";
 #load "xl_visit_select.jai";
 #load "xl_visit_ext.jai";
+#load "xl_lower_uint_to_fp.jai";
 #load "xl_lower_bt.jai";
 #load "xl_simplify_setcc.jai";
 #load "xl_visit_add.jai";

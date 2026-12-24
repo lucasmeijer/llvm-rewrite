@@ -302,9 +302,8 @@ xl_lower_uint_to_fp :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValu
     if src_vt == .i32
         return sd_get_node(dag, ISD.SINT_TO_FP, dst_vt, sd_get_node(dag, ISD.ZERO_EXTEND, .i64, src));
     if src_vt == .i64 && dst_vt == .f64 && st_hasSSE2(st) {
-        // LowerUINT_TO_FP_i64 does __floatundidf's algorithm in vector registers (punpckldq/subpd/addpd). We emit
-        // the same algorithm in scalar form (TargetLowering::expandUINT_TO_FP): identical results for every input.
-        return xl_expand_uint_to_fp_i64_f64(dag, src);
+        // LowerUINT_TO_FP_i64 (xl_lower_uint_to_fp.jai, jai_codegen)
+        return xl_lower_uint_to_fp_i64(dag, st, src);
     }
     if src_vt == .i64 && (dst_vt == .f32 || dst_vt == .f64) return SD_NULL;
     if src_vt != .i64 xl_fatal(tprint("unsupported: UINT_TO_FP from %", mvt_name(src_vt)));
