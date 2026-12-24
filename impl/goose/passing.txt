@@ -15886,6 +15886,7 @@ tests/imported/llvm/Transforms/LoopVectorize/fixed-order-recurrences-memory-inst
 tests/imported/llvm/Transforms/LoopVectorize/fixed-order-recurrences-memory-instructions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/flags.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/flags.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/float-induction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/float-induction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/float-minmax-instruction-flag.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/float-minmax-instruction-flag.ll::roundtrip
@@ -15999,6 +16000,7 @@ tests/imported/llvm/Transforms/LoopVectorize/iv-select-cmp-trunc.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/iv-select-cmp-trunc.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/iv-select-cmp.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/iv-select-cmp.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/iv_outside_user.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/iv_outside_user.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/lcssa-crashes.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/lcssa-crashes.ll::roundtrip
