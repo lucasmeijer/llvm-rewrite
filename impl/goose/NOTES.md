@@ -1902,9 +1902,20 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   - The NarrowSearchSpace heuristics trigger often (search space >= 65535 formula combinations is common in
     unrolled loops); all of them except -lsr-exp-narrow are ported.
   - ScalarEvolutionIVs are only read by debug-value salvaging, which fails loudly (any #dbg_value in the loop).
+- More CodeGenPrepare traps found by the imported ::opt tests (each silently wrong before):
+  `GetElementPtrInst::hasAllZeroIndices` wants ConstantInt indices (a vector zeroinitializer is not one, so a
+  `gep T, p, <4 x i64> zeroinitializer` must not become a bitcast); optimizeInlineAsmInst advances ArgNo only for
+  indirect C_Memory operands and inputs, so after an indirect non-memory output ("=*imr" tied to an input) it
+  optimizes the wrong argument, as LLVM does; X86's PredictableSelectIsExpensive is MicroOpBufferSize > 1 of the
+  tuning model (not LoopMicroOpBufferSize); splitMergedValStore was stubbed to false and is ported now.
+- Not ported in the llc IR passes (fail loudly; the imported tests that need them): ExpandVectorPredication
+  (vp.* in PreISel), memcpy/memset.inline with a variable length and memset.pattern (LowerMemIntrinsics loops,
+  value-profile weights), ObjC ARC lowering, AtomicExpand's cmpxchg loops / casts / libcalls, CGP's
+  FortifiedLibCallSimplifier (OnlyLowerUnknownSize) and simplifyOffsetableRelocate (gc.statepoint).
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
-  canon-freeze, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist, interleaved-access,
-  expand-reductions, x86-partial-reduction and require<libcall-lowering-info> into passmgr.goose. opt's
+  canon-freeze, loop-term-fold, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist,
+  interleaved-access, expand-reductions, x86-partial-reduction and require<libcall-lowering-info> into
+  passmgr.goose. opt's
   TargetMachine has CodeGenOptLevel `-codegen-opt-level` (unset = 0 = None, optdriver.cpp), so X86's
   BypassSlowDivision is off under opt; the new-PM LSR preserves LCSSA (SCEVExpander and SplitCriticalEdge).
 

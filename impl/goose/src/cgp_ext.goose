@@ -11,8 +11,7 @@
 // splitBranchCondition needs FastISel (never at -O1 and above).
 // Also optimizeInlineAsmInst / IsOperandAMemoryOperand (with the constraint parsing below),
 // tryUnmergingGEPsAcrossIndirectBr and SplitIndirectBrCriticalEdges.
-// Not ported (fail loudly): fixupDbgVariableRecord of a sunk address,
-// pseudo probes.
+// Not ported (fail loudly): pseudo probes.
 import std;
 import ir;
 import irutil;
@@ -173,8 +172,9 @@ fn cgp_split_indirectbr_critical_edges(fv: i32) -> bool {
         var probs: u32[>..<] = [];
         for k in term_nsucc(block_terminator(target)) { probs.push(bpi_edge_prob_idx(target, k)); }
         bpi_erase_block(target);
-        // SplitBlock(Target, FirstNonPHIIt, DTU, nullptr, nullptr, ".split")
-        let body = split_block(target, fnp, ".split");
+        // SplitBlock(Target, FirstNonPHIIt, DTU, nullptr, nullptr, ".split"): getFirstNonPHIIt has the head bit,
+        // so the records in front of the first non-phi move into the body
+        let body = split_block_head(target, fnp, ".split");
         var ups: DTUpdate[>..<] = [];
         ups.push(DTUpdate { kind: DT_INSERT, from: target, to: body });
         var seen: i32[>..<] = [];
@@ -591,23 +591,34 @@ fn cgp_optimize_gather_scatter_inst(ci: i32, p: i32) -> bool {
 // fixupDbgVariableRecordsOnInst: a dbg_value / dbg_assign whose location is a sunk address
 fn cgp_fixup_dbg_records_on_inst(i: i32) -> bool {
     if inst_first_dbg(i) < 0 { return false; }
+    var any = false;
     var r = inst_first_dbg(i);
     while r >= 0 {
-        let k = dbgrecs[r].kind as i64;
-        if k == DR_VALUE || k == DR_ASSIGN {
-            var ops: i32[>..<] = [];
-            dbg_location_ops(r, ops);
-            for v in ops {
-                if v >= 0 && hm_has(cgp_sunk, v as u64) {
-                    let h = hm_get(cgp_sunk, v as u64, -1) as i32;
-                    let sv = wvh_get(h);
-                    if sv >= 0 && !is_dead(sv) { cgp_np("fixupDbgVariableRecord (a debug record of a sunk address)"); }
-                }
-            }
-        }
-        r = dbgrecs[r].next;
+        let nr = dbgrecs[r].next;
+        if cgp_fixup_dbg_variable_record(r) { any = true; }
+        r = nr;
     }
-    return false;
+    return any;
+}
+// fixupDbgVariableRecord(DVR): a location that is a sunk address calculation points at the local one
+fn cgp_fixup_dbg_variable_record(r: i32) -> bool {
+    let k = dbgrecs[r].kind as i64;
+    if k != DR_VALUE && k != DR_ASSIGN { return false; }
+    var ops: i32[>..<] = [];
+    dbg_location_ops(r, ops);
+    var seen: i32[>..<] = [];
+    var any = false;
+    for v in ops {
+        if v < 0 || cgp_pos(seen, v) >= 0 { continue; }
+        seen.push(v);
+        if !hm_has(cgp_sunk, v as u64) { continue; }
+        let sv = wvh_get(hm_get(cgp_sunk, v as u64, -1) as i32);
+        if sv >= 0 && !is_dead(sv) {
+            sv_replace_location_op(r, v, sv);
+            any = true;
+        }
+    }
+    return any;
 }
 
 // DbgInserterHelper(DVR, VI)

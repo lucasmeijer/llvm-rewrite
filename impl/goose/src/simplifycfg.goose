@@ -2153,8 +2153,7 @@ fn split_block_and_insert_if_then_at(cond: i32, before: i32, head_bit: bool, unr
     let head = inst_parent(before);
     if cu_dtu { var ss: i32[>..<] = []; cu_succs(head, ss); for s in ss { cu_push_unique(orig, s); } }
     // splitBasicBlock(SplitBefore): unnamed, the branch gets the split point's location without its atom
-    var loc = inst_get_md(before, MDK_DBG_SC);
-    if loc >= 0 && scf_atom_group(loc) != 0 { scf_not_ported("DILocation::getWithoutAtom"); }
+    let loc = di_loc_without_atom(inst_get_md(before, MDK_DBG_SC));
     let tail = if head_bit { split_block_head(head, before, "") } else { split_block(head, before, "") };
     let hbr = block_terminator(head);
     if loc >= 0 { inst_set_md(hbr, MDK_DBG_SC, loc); }
