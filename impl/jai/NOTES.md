@@ -5350,3 +5350,8 @@ Not ported / next steps:
   zext(shl nuw) and masked shifts become the address scale, `(x >> 6) & 1020` an %ah extract with scale 4.
   Static: computed_goto -4, frame_return_address -3; dmxpy +4 is register allocation (one shl less, as llc, but 9
   more spill accesses).
+- X86 128-bit shuffles (xl_shuffle_insert.jai + xl_vector.jai): computeZeroableShuffleElements is per element now
+  (BUILD_VECTOR operands, constants), and lowerShuffleAsElementInsertion runs where LLVM's lowerV2F64 / V2I64 /
+  V4F32 / V4I32Shuffle call it (plus v2f64's MOVSD and the v2i64 / v4i32 shift step): an insert into a zero vector is
+  a plain movd/movq (VZEXT_MOVL of scalar_to_vector), not xorps + movss. Still skipped in those lowerings:
+  lowerShuffleAsZeroOrAnyExtend, lowerShuffleAsBitMask, lowerShuffleAsPermuteAndUnpack, broadcasts (SSE3+).
