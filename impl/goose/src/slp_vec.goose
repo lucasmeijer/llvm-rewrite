@@ -13,6 +13,7 @@
 // is recursive (through vectorizeOperand and createBuildVector): its cases bind the operand vectors first and only
 // then use growable locals; lists that span recursive calls live on `svt_stk`.
 import std;
+import loads;
 import apfloat;
 import ir;
 import irutil;
@@ -1300,8 +1301,52 @@ recursive fn slp_vt_body(e: i32) -> i32 {
     if st != TE_VECTORIZE && st != TE_COMBINED && !((st == TE_COMPRESS || st == TE_SCATTER) && te_has_state(e) && te_opcode(e) == OP_LOAD) {
         sv_fail("vectorizeTree of strided / scatter / compress / expand nodes");
     }
-    if slp_te[e].cop != CO_NONE && !te_is_alt_shuffle(e) && slp_te[e].cop != CO_MINMAX && slp_te[e].cop != CO_FMULADD {
-        sv_fail("vectorizeTree of the ReducedBitcast / ReducedCmpBitcast combined nodes");
+    let cop = slp_te[e].cop;
+    if !te_is_alt_shuffle(e) && (cop == CO_RBITCAST || cop == CO_RBITCAST_BSWAP) {
+        slp_set_insert_point_after_bundle(e);
+        let ze = slp_operand_entry(e, 0);
+        slp_te[ze].vv = c_poison(slp_widened_type(vals[te_main(ze)].ty as i32, te_vector_factor(ze)));
+        let ce = slp_operand_entry(e, 1);
+        slp_te[ce].vv = c_poison(slp_widened_type(vals[te_scalar(ce, 0)].ty as i32, te_vector_factor(ce)));
+        var opv = slp_vop(ze, 0);
+        let zsrc = vals[op(te_main(ze), 0)].ty as i32;
+        let src_type = ty_int(dl_size_bits(zsrc) * te_vector_factor(e));
+        opv = slp_final_shuffle(opv, e, zsrc);
+        var v = vcb_cast(OP_BITCAST, opv, src_type, "");
+        if cop == CO_RBITCAST_BSWAP { v = vcb_intrinsic(IID_bswap, [src_type], [v], 0, ""); }
+        if src_type != sty { v = sv_int_cast(v, sty, false); }
+        slp_te[e].vv = v;
+        return v;
+    }
+    if !te_is_alt_shuffle(e) && (cop == CO_RBITCAST_LOADS || cop == CO_RBITCAST_BSWAP_LOADS) {
+        let ze = slp_operand_entry(e, 0);
+        let le = slp_operand_entry(ze, 0);
+        slp_set_insert_point_after_bundle(le);
+        slp_te[ze].vv = c_poison(slp_widened_type(vals[te_main(ze)].ty as i32, te_vector_factor(ze)));
+        let ce = slp_operand_entry(e, 1);
+        slp_te[ce].vv = c_poison(slp_widened_type(vals[te_scalar(ce, 0)].ty as i32, te_vector_factor(ce)));
+        slp_te[le].vv = c_poison(slp_widened_type(vals[te_main(le)].ty as i32, te_vector_factor(le)));
+        let li = te_main(le);
+        let zsrc = vals[op(te_main(ze), 0)].ty as i32;
+        let src_type = ty_int(dl_size_bits(zsrc) * te_vector_factor(e));
+        var v = vcb_load(src_type, op(li, 0), ld_inst_align(li), "");
+        if cop == CO_RBITCAST_BSWAP_LOADS { v = vcb_intrinsic(IID_bswap, [src_type], [v], 0, ""); }
+        if src_type != sty { v = sv_int_cast(v, sty, false); }
+        slp_te[e].vv = v;
+        return v;
+    }
+    if !te_is_alt_shuffle(e) && cop == CO_RCMP_BITCAST {
+        slp_set_insert_point_after_bundle(e);
+        let o1 = slp_operand_entry(e, 1);
+        let o2 = slp_operand_entry(e, 2);
+        slp_te[o1].vv = c_poison(slp_widened_type(sty, te_vector_factor(o1)));
+        slp_te[o2].vv = c_poison(slp_widened_type(sty, te_vector_factor(o2)));
+        let cmp = slp_vop(e, 0);
+        let dst = ty_int(te_vector_factor(e));
+        var v = vcb_cast(OP_BITCAST, cmp, dst, "");
+        if dst != sty { v = sv_int_cast(v, sty, false); }
+        slp_te[e].vv = v;
+        return v;
     }
     if ty_is_struct(sty) { sv_fail("vectorizeTree of struct-typed scalars"); }
     let opc = if te_is_alt_shuffle(e) { OP_SHUFFLEVECTOR } else { te_opcode(e) };
@@ -2142,7 +2187,14 @@ fn slp_vectorize_tree_rdx(rdx_root: i32, vvas: const i32[:]) -> i32 {
         if te_is_gather(te) || slp_te[te].state == TE_SPLIT || slp_is_deleted_node(te) || slp_is_transformed_to_gather(te) { continue; }
         let cop = slp_te[te].cop;
         if cop == CO_RBITCAST || cop == CO_RBITCAST_BSWAP || cop == CO_RBITCAST_LOADS || cop == CO_RBITCAST_BSWAP_LOADS || cop == CO_RCMP_BITCAST {
-            sv_fail("removing the scalars of ReducedBitcast nodes");
+            // the constant node is skipped; the scalars of the other combined nodes are erased
+            if !te_has_state(te) { continue; }
+            for lane in te_nscalars(te) {
+                let s = te_scalar(te, lane);
+                if !is_inst(s) || (te_has_copyable_elements(te) && te_is_copyable_element(te, s)) { continue; }
+                removed.push(s);
+            }
+            continue;
         }
         for lane in te_nscalars(te) {
             let s = te_scalar(te, lane);

@@ -2,6 +2,7 @@
 // getEntryCost (17029-18290), getCastContextHint, getVectorSpillReloadCost, getInsertBuildVectorSrcTy,
 // canVectorStoreInsertValue, TreeEntry::hasEqualOperands / getSplitMask, dumpTreeCosts.
 import std;
+import loads;
 import ir;
 import irutil;
 import calls;
@@ -690,7 +691,44 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
     }
     if sop == CO_RBITCAST as i64 || sop == CO_RBITCAST_BSWAP as i64 || sop == CO_RBITCAST_LOADS as i64 ||
        sop == CO_RBITCAST_BSWAP_LOADS as i64 || sop == CO_RCMP_BITCAST as i64 {
-        if sop != CO_RCMP_BITCAST as i64 { slp_fail("the cost of reduced bitcast nodes"); }
+        if sop != CO_RCMP_BITCAST as i64 {
+            let with_loads = sop == CO_RBITCAST_LOADS as i64 || sop == CO_RBITCAST_BSWAP_LOADS as i64;
+            for i in sz {
+                if used[i] { continue; }
+                let v = uniq[i];
+                if is_poison(v) || !is_inst(v) { per[i] = 0; continue; }
+                var c = tv_inst_cost(v, TCK_RECIP_THROUGHPUT);
+                let z = op(v, 0);
+                if is_inst(z) {
+                    c = tc_add(c, tv_inst_cost(z, TCK_RECIP_THROUGHPUT));
+                    if with_loads && is_inst(op(z, 0)) { c = tc_add(c, tv_inst_cost(op(z, 0), TCK_RECIP_THROUGHPUT)); }
+                }
+                per[i] = c;
+            }
+            let lhs = slp_operand_entry(e, 0);
+            var vc: i64 = 0;
+            if !with_loads {
+                let cctx = slp_te_cast_context_hint(slp_operand_entry(lhs, 0));
+                let src_sty = vals[op(te_main(lhs), 0)].ty as i32;
+                let src_vecty = slp_widened_type(src_sty, te_vector_factor(lhs));
+                vc = tv_cast(OP_BITCAST, sty, src_vecty, cctx, TCK_RECIP_THROUGHPUT, -1);
+                if sop == CO_RBITCAST_BSWAP as i64 {
+                    let st = ty_int(dl_size_bits(src_sty) * entry_vf);
+                    vc = tc_add(vc, tv_intrinsic_types(IID_bswap as i32, st, [st], 0, TCK_RECIP_THROUGHPUT));
+                    if st != sty { vc = tc_add(vc, tv_cast(OP_ZEXT, sty, st, 0, TCK_RECIP_THROUGHPUT, -1)); }
+                }
+            } else {
+                let lt = slp_operand_entry(lhs, 0);
+                let li0 = te_main(lt);
+                let st = ty_int(dl_size_bits(vals[li0].ty as i32) * entry_vf);
+                vc = tv_mem(OP_LOAD, st, ld_inst_align(li0), ptr_as(vals[op(li0, 0)].ty), TCK_RECIP_THROUGHPUT);
+                if sop == CO_RBITCAST_BSWAP_LOADS as i64 {
+                    vc = tc_add(vc, tv_intrinsic_types(IID_bswap as i32, st, [st], 0, TCK_RECIP_THROUGHPUT));
+                    if st != sty { vc = tc_add(vc, tv_cast(OP_ZEXT, sty, st, 0, TCK_RECIP_THROUGHPUT, -1)); }
+                }
+            }
+            return cost_diff(sum_scalar(per), tc_add(vc, common));
+        }
         for i in sz {
             if used[i] { continue; }
             let v = uniq[i];

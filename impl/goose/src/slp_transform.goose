@@ -2,7 +2,7 @@
 // reorderGatherNode, canConvertToFMA, matchesInversedZExtSelect, matchesSelectOfBits, and
 // llvm::canConvertToMinOrMaxIntrinsic (llvm/lib/Analysis/ValueTracking.cpp).
 //
-// Not ported (fail loudly): matchesShlZExt (the reduced-disjoint-or bitcast nodes). The gathered loads at the end
+// The gathered loads at the end
 // (tryToVectorizeGatheredLoads) are in slp_gload.goose.
 import std;
 import ir;
@@ -30,6 +30,10 @@ import slp_keys;
 import slp_gather;
 import slp_reorder;
 import slp_gload;
+import slp_entrycost;
+import apint;
+import loads;
+import tti_x86_vec;
 
 // canConvertToFMA(VL, S, DT, DL, TTI, TLI): the FMA cost or TTI_INVALID
 fn slp_can_convert_to_fma(vl: const i32[:], s: SIS) -> i64 {
@@ -560,7 +564,22 @@ fn slp_transform_nodes() {
             var all_disjoint = true;
             for v in slp_uil_vals { if !(is_inst_op(v, OP_OR) && op_disjoint(v)) { all_disjoint = false; break; } }
             if !all_disjoint { continue; }
-            slp_fail("matchesShlZExt (reduced disjoint-or bitcast nodes)");
+            var order: i32[>..<] = [];
+            let ok, is_bswap, for_loads = slp_matches_shl_zext(e, order);
+            if !ok { continue; }
+            // a (reduced disjoint or) bitcast node
+            let code = if is_bswap { if for_loads { CO_RBITCAST_BSWAP_LOADS } else { CO_RBITCAST_BSWAP } }
+                       else { if for_loads { CO_RBITCAST_LOADS } else { CO_RBITCAST } };
+            slp_te[e].cop = code;
+            te_set_reorder(e, order);
+            let ze = slp_operand_entry(e, 0);
+            slp_te[ze].state = TE_COMBINED; slp_te[ze].cop = code;
+            if for_loads {
+                let le = slp_operand_entry(ze, 0);
+                slp_te[le].state = TE_COMBINED; slp_te[le].cop = code;
+            }
+            let ce = slp_operand_entry(e, 1);
+            slp_te[ce].state = TE_COMBINED; slp_te[ce].cop = code;
         }
     }
     if slp_load_entries.len == 0 {
@@ -594,4 +613,110 @@ fn slp_pop_tree_entry() {
     for v in te_scalars(te) { sh_del(SH_COPYABLE, te as i64, v as i64); sh_del(SH_LANE, te as i64, v as i64); }
     sh_del(SH_E2LI, te as i64, 0);
     slp_te.pop();
+}
+
+// matchesShlZExt(TE, Order, IsBSwap, ForLoads): (matched, IsBSwap, ForLoads)
+fn slp_matches_shl_zext(e: i32, order: i32[>..<]&) -> bool, bool, bool {
+    if slp_te[e].state != TE_VECTORIZE || slp_te[e].nreord > 0 || slp_te[e].nreuse > 0 || slp_te[e].mbw > 0 { return false, false, false; }
+    for v in te_scalars(e) { if !slp_has_one_use(v) { return false, false, false; } }
+    let sty = vals[te_main(e)].ty as i32;
+    if !ty_is_int(sty) { return false, false, false; }
+    let sz = dl_size_bits(sty);
+    let lhs = slp_operand_entry(e, 0);
+    let rhs = slp_operand_entry(e, 1);
+    if !(slp_te[lhs].state == TE_VECTORIZE && te_opcode(lhs) == OP_ZEXT && slp_te[lhs].nreord == 0 && slp_te[lhs].nreuse == 0 &&
+         slp_te[lhs].mbw == 0) { return false, false, false; }
+    for v in te_scalars(lhs) { if !slp_has_one_use(v) { return false, false, false; } }
+    let src_sty = vals[op(te_main(lhs), 0)].ty as i32;
+    let stride = dl_size_bits(src_sty);
+    let lvf = te_vector_factor(lhs);
+    if !slp_is_pow2(stride) || stride >= sz || sz % stride != 0 || !slp_is_pow2(lvf) { return false, false, false; }
+    if !(te_is_gather(rhs) && slp_te[rhs].nreord == 0 && slp_te[rhs].nreuse == 0 && slp_te[rhs].mbw == 0) { return false, false, false; }
+    order.clear();
+    var cur: i64 = 0;
+    var seq = true;
+    for v in te_scalars(rhs) {
+        cur += stride;
+        if vals[v].kind == VK_UNDEF || vals[v].kind == VK_POISON { continue; }
+        if vals[v].kind != VK_CINT { seq = false; break; }
+        let a = ci_ap(v);
+        if !ap_eq(a, ap_u64((cur - stride) as u64, a.w as i64)) { seq = false; break; }
+    }
+    if !(seq && cur <= sz) {
+        let vf = te_vector_factor(rhs);
+        order.clear();
+        for k in vf { order.push(vf as i32); }
+        if vf * stride > sz { return false, false, false; }
+        var seen: bool[>..<] = [];
+        for k in vf { seen.push(false); }
+        var idx: i64 = 0;
+        for v in te_scalars(rhs) {
+            let i = idx;
+            idx++;
+            if vals[v].kind == VK_UNDEF || vals[v].kind == VK_POISON { continue; }
+            if vals[v].kind != VK_CINT { return false, false, false; }
+            let a = ci_ap(v);
+            if ap_is_neg(a) || ap_uge(a, ap_u64(sz as u64, a.w as i64)) { return false, false, false; }
+            let x = ap_zext64(a) as i64;
+            if x % stride != 0 { return false, false, false; }
+            let pos = x / stride;
+            if order[i] != vf as i32 || pos >= vf { return false, false, false; }
+            if seen[pos] { return false, false, false; }
+            seen[pos] = true;
+            order[i] = pos as i32;
+        }
+        for o in order { if o == vf as i32 { return false, false, false; } }
+    }
+    let k = TCK_RECIP_THROUGHPUT;
+    let src_type = ty_int(stride * lvf);
+    let vecty = slp_widened_type(sty, te_vector_factor(e));
+    let src_vecty = slp_widened_type(src_sty, lvf);
+    let cctx = slp_te_cast_context_hint(slp_operand_entry(lhs, 0));
+    var vec_cost = tc_add(tv_arith_reduction(OP_OR, vecty, true, k),
+                          tc_add(slp_arith_args(OP_SHL, vecty, slp_operand_info(te_scalars(lhs)), 0, -1, -1, 0),
+                                 tv_cast(OP_ZEXT, vecty, src_vecty, cctx, k, -1)));
+    var bc_cost = tv_cast(OP_BITCAST, src_type, src_vecty, cctx, k, -1);
+    if order.len > 0 {
+        slp_fixup_ordering_indices(order);
+        var m: i32[>..<] = [];
+        slp_inverse_permutation(order, m);
+        bc_cost = tc_add(bc_cost, slp_shuffle_cost(SK_PERMUTESINGLESRC, src_vecty, m, 0, -1));
+    }
+    var is_bswap = false;
+    var for_loads = false;
+    let byte_sz: i64 = 8;
+    let src_te = slp_operand_entry(lhs, 0);
+    fn loads_ok() -> bool {
+        if !(slp_te[src_te].state == TE_VECTORIZE && slp_te[src_te].nreord == 0 && slp_te[src_te].nreuse == 0 &&
+             te_has_state(src_te) && te_opcode(src_te) == OP_LOAD && !te_is_alt_shuffle(src_te)) { return false; }
+        for v in te_scalars(src_te) { if !slp_has_one_use(v) { return false; } }
+        return true;
+    }
+    if order.len > 0 && slp_is_reverse_order(order) && dl_size_bits(src_sty) == byte_sz {
+        let bsw = tc_add(tv_cast(OP_BITCAST, src_type, src_vecty, cctx, k, -1), tv_intrinsic_types(IID_bswap as i32, src_type, [src_type], 0, k));
+        if bsw <= bc_cost {
+            bc_cost = bsw;
+            is_bswap = true;
+            order.clear();
+            if loads_ok() {
+                let li = te_main(src_te);
+                let bsw2 = tc_add(tv_mem(OP_LOAD, src_type, ld_inst_align(li), ptr_as(vals[op(li, 0)].ty), k),
+                                  tv_intrinsic_types(IID_bswap as i32, src_type, [src_type], 0, k));
+                if bsw2 <= bc_cost {
+                    vec_cost = tc_add(vec_cost, tv_mem(OP_LOAD, src_vecty, ld_inst_align(li), ptr_as(vals[op(li, 0)].ty), k));
+                    bc_cost = bsw2;
+                    for_loads = true;
+                }
+            }
+        }
+    } else if order.len == 0 && dl_size_bits(src_sty) == byte_sz {
+        if loads_ok() {
+            let li = te_main(src_te);
+            bc_cost = tv_mem(OP_LOAD, src_type, ld_inst_align(li), ptr_as(vals[op(li, 0)].ty), k);
+            vec_cost = tc_add(vec_cost, tv_mem(OP_LOAD, src_vecty, ld_inst_align(li), ptr_as(vals[op(li, 0)].ty), k));
+            for_loads = true;
+        }
+    }
+    if src_type != sty { bc_cost = tc_add(bc_cost, tv_cast(OP_ZEXT, sty, src_type, 0, k, -1)); }
+    return bc_cost < vec_cost, is_bswap, for_loads;
 }
