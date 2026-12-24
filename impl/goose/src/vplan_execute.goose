@@ -28,6 +28,7 @@ import vecutils;
 import ic_visit_misc;
 import gen_attrs;
 import lv_plan;
+import lv_cost;
 import psi;
 import assume;
 
@@ -99,6 +100,31 @@ fn vxb_cast(o: i64, v: i32, ty: i32, name: const u8[:]) -> i32 {
 fn vxb_extract(vec: i32, idx: i32, name: const u8[:]) -> i32 {
     if is_constant(vec) && is_constant(idx) { return ce_extractelement(vec, idx); }
     return vxb_insert(create_inst(OP_EXTRACTELEMENT, ty_elem(vals[vec].ty), [vec, idx]), name);
+}
+// CreateExtractValue(Agg, {Idx}) / CreateInsertValue(Agg, Val, {Idx}) with the ConstantFolder
+fn vxb_extract_value(agg: i32, idx: i64) -> i32 {
+    if is_constant(agg) {
+        let f = cf_extractvalue(agg, [idx as i32]);
+        if f >= 0 { return f; }
+    }
+    let e = create_inst(OP_EXTRACTVALUE, ty_index(vals[agg].ty, idx), [agg]);
+    let at = ints.len as i32;
+    ints.push(idx as i32);
+    insts[inst_of(e)].aux = at;
+    insts[inst_of(e)].naux = 1;
+    return vxb_insert(e, "");
+}
+fn vxb_insert_value(agg: i32, v: i32, idx: i64) -> i32 {
+    if is_constant(agg) && is_constant(v) {
+        let f = cf_insertvalue(agg, v, [idx as i32]);
+        if f >= 0 { return f; }
+    }
+    let e = create_inst(OP_INSERTVALUE, vals[agg].ty as i32, [agg, v]);
+    let at = ints.len as i32;
+    ints.push(idx as i32);
+    insts[inst_of(e)].aux = at;
+    insts[inst_of(e)].naux = 1;
+    return vxb_insert(e, "");
 }
 fn vxb_insert_elt(vec: i32, elt: i32, idx: i32, name: const u8[:]) -> i32 {
     if is_constant(vec) && is_constant(elt) && is_constant(idx) { return ce_insertelement(vec, elt, idx); }
@@ -445,6 +471,20 @@ fn vpi_generate(r: i32) -> i32 {
         for j in n { m.push((n - 1 + j) as i32); }
         return vxb_shuffle(v1, v2, m, "");
     }
+    if o == VPI_BUILD_STRUCT_VECTOR {
+        // a struct of vectors, filled field by field for each lane
+        let sty = vp_scalar_type(vp_op(r, 0));
+        var res = c_poison(lv_vec_ty(sty, vts_vf));
+        for lane in vp_nops(r) {
+            for f in ty_count(sty) {
+                let sv = vxb_extract_value(vts_get(vp_op(r, lane), true), f);
+                var vv = vxb_extract_value(res, f);
+                vv = vxb_insert_elt(vv, sv, c_int(T_I64, lane), "");
+                res = vxb_insert_value(res, vv, f);
+            }
+        }
+        return res;
+    }
     if o == VPI_BUILD_VECTOR {
         let sty = vp_scalar_type(vp_op(r, 0));
         var res = c_poison(ty_vector(sty, vp_nops(r), false));
@@ -683,6 +723,12 @@ fn vp_widen_execute(r: i32) {
     if o == OP_FREEZE {
         let a = vts_get(vp_op(r, 0), false);
         vts_set(d, vxb_insert(create_inst(OP_FREEZE, vals[a].ty as i32, [a]), ""), false);
+        return;
+    }
+    if o == OP_EXTRACTVALUE {
+        if vp_nops(r) != 2 { fatal("internal: loop-vectorize: expected single level extractvalue"); }
+        let a = vts_get(vp_op(r, 0), false);
+        vts_set(d, vxb_extract_value(a, cint_lo(vp_ir(vp_op(r, 1))) as i64), false);
         return;
     }
     vp_unported(str("widening opcode ", o));
@@ -1079,8 +1125,10 @@ fn vp_widen_intrinsic_execute(r: i32) {
     var tys: i32[>..<] = [];
     let sty = vpv[vpr[r].def].ty;
     if vu_overload_type_at_arg(id, -1, true) {
-        if ty_is_struct(sty) { vp_unported("struct-returning vector intrinsics"); }
-        tys.push(ty_vector(sty, vts_vf, false));
+        // getContainedTypes(toVectorizedTy(RetTy, VF)) with the struct-return overload fields
+        var cts: i32[>..<] = [];
+        lv_contained_types(lv_vec_ty(sty, vts_vf), cts);
+        for f in cts.len { if vu_struct_return_overload_at_field(id, f, true) { tys.push(cts[f]); } }
     }
     var args: i32[>..<] = [];
     for k in vp_nops(r) {

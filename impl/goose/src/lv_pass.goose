@@ -649,12 +649,6 @@ fn loop_vectorize_run(fv: i32, interleave_only_when_forced: bool, vectorize_only
 
 // LVP.plan(UserVF, UserIC), computeBestVF, selectInterleaveCount and the processLoop tail up to executePlan
 fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> bool {
-    // struct-returning calls passed legality (canVectorizeInstr), but planning and costing them is not ported
-    for bk in loop_nblocks(lv_l) {
-        let b = loop_block(lv_l, bk);
-        var i = block_first(b);
-        while i >= 0 { if ty_is_struct(vals[i].ty) { lvx_unported("struct-typed values in a vectorizable loop"); } i = inst_next(i); }
-    }
     // VFSelectionContext::CostKind is TCK_CodeSize for minsize functions; the X86 TTI here models reciprocal throughput
     lv_code_size_kind = func_has_fn_attr(lv_fv, AK_MinSize);
     if lv_code_size_kind && tti_kind == TTI_X86 { lvx_unported("the code-size cost model (TCK_CodeSize) of minsize functions"); }

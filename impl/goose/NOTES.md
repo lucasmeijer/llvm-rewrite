@@ -1734,7 +1734,8 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   TCK_CodeSize in LLVM: the tie-break and pred-block divisor are ported, X86 costs fail loudly (the X86 TTI here only
   models reciprocal throughput). Still loud: outer loops (VPlan-native path; every VPlan transform would need
   nested regions), scalable VFs, VPExpressionRecipe, active lane masks, masked
-  interleave groups, partial-alias masking, struct-typed values (BuildStructVector), struct-returning vector variants.
+  interleave groups, partial-alias masking, struct-returning vector variants. Struct-typed values (with.overflow /
+  sincos-style calls: toVectorizedTy of a struct = lv_vec_ty, BuildStructVector, widened extractvalue) are ported.
   Switches in the loop (plain-CFG Switch VPInstruction, createSwitchEdgeMasks) and followup loop metadata
   (loop_md make_followup_loop_id) are ported.
 - -vector-library: veclib.goose (the TLI vector tables, from gen_vecfuncs.goose = tools/gen_vecfuncs.py over

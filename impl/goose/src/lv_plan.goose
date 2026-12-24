@@ -361,7 +361,14 @@ fn lvp_try_to_widen(vpi: i32) -> i32 {
         vp_ops_without_mask(vpi, ops);
         return vp_new_widen(i, ops, vpr[vpi].f, vpi, vpr[vpi].dl);
     }
-    if o == OP_EXTRACTVALUE { vp_unported("widening extractvalue"); }
+    if o == OP_EXTRACTVALUE {
+        var ops: i32[>..<] = [];
+        vp_ops_without_mask(vpi, ops);
+        let x = insts[inst_of(i)];
+        if x.naux != 1 { fatal("internal: loop-vectorize: Expected one extractvalue index"); }
+        ops.push(vp_const_int(T_I32, ints[x.aux] as u64));
+        return vp_new_widen(i, ops, vpr[vpi].f, vpi, vpr[vpi].dl);
+    }
     return -1;
 }
 

@@ -479,8 +479,8 @@ fn vpx_materialize_packs_and_unpacks() {
             var any = false;
             for j in vp_num_users(d) { let u = vp_user(d, j); if !vp_uses_scalars(u, d) || vp_recipe_region(u) != region { any = true; } }
             if !any { continue; }
-            if ty_is_struct(vp_scalar_type(d)) { vp_unported("struct build vectors"); }
-            let bv = vp_new_instruction(VPI_BUILD_VECTOR, [d], vpf_none(), -1, "", -1);
+            let bvo = if ty_is_struct(vp_scalar_type(d)) { VPI_BUILD_STRUCT_VECTOR } else { VPI_BUILD_VECTOR };
+            let bv = vp_new_instruction(bvo, [d], vpf_none(), -1, "", -1);
             vp_insert_after(bv, r);
             let bvd = vpr[bv].def;
             vp_replace_uses_with_if(d, bvd) { u, i => u != bv && (!vp_uses_scalars(u, d) || vp_recipe_region(u) != region) };
@@ -756,12 +756,12 @@ fn vpx_dissolve_replicate_region(reg: i32, vf: i64, idx_ty: i32) {
     for p in phis {
         if vp_only_first_lane_used(vpr[p].def) { continue; }
         let sty = vpv[vpr[p].def].ty;
-        if ty_is_struct(sty) { vp_unported("struct build vectors of replicate regions"); }
+        let is_struct = ty_is_struct(sty);
         let pz = vp_poison(sty);
         var ops: i32[>..<] = [];
         for k in vf { ops.push(pz); }
-        let bv = vp_new_instruction(VPI_BUILD_VECTOR, ops, vpf_none(), -1, "", -1);
-        bvs.push(bv);
+        let bv = vp_new_instruction(if is_struct { VPI_BUILD_STRUCT_VECTOR } else { VPI_BUILD_VECTOR }, ops, vpf_none(), -1, "", -1);
+        if !is_struct { bvs.push(bv); }
         vp_rauw(vpr[p].def, vpr[bv].def);
         vp_set_operand(bv, 0, vpr[p].def);
         vp_insert_recipe(bv, succ, vp_first_non_phi(succ));

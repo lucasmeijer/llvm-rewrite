@@ -833,9 +833,12 @@ fn vpc_will_generate_vectors(vf: i64) -> bool {
             for t in visited { if t == sty { dup = true; } }
             if !dup {
                 visited.push(sty);
-                let wide = lv_vec_ty(sty, vf);
-                let parts = lt_number_of_parts(wide);
-                if parts != 0 && parts < vf { return true; }
+                var cts: i32[>..<] = [];
+                lv_contained_types(lv_vec_ty(sty, vf), cts);
+                for wide in cts {
+                    let parts = lt_number_of_parts(wide);
+                    if parts != 0 && parts < vf { return true; }
+                }
             }
             r = nx;
         }

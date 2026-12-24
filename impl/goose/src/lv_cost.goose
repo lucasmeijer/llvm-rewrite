@@ -167,7 +167,12 @@ fn lt_mem(o: i64, ty: i32, align: i64, as_: i64, opinfo: i64, i: i32) -> i64 {
 }
 fn lt_shuffle(sk: i64, ty: i32, index: i64) -> i64 { lcv(tv_shuffle(sk, ty, ty, [], LV_KIND, index, -1, -1, -1, 0, -1)) }
 // getScalarizationOverhead(Ty, all ones, Insert, Extract, CostKind)
-fn lt_scalarization_all(ty: i32, insert: bool, extract: bool) -> i64 {
+recursive fn lt_scalarization_all(ty: i32, insert: bool, extract: bool) -> i64 {
+    if ty_is_struct(ty) {
+        var c: i64 = 0;
+        for k in ty_count(ty) { c = lc_add(c, lt_scalarization_all(ty_field(ty, k), insert, extract)); }
+        return c;
+    }
     if !ty_is_vector(ty) { return 0; }
     if tti_kind != TTI_X86 { return 0; }
     let m = mk_mark();
@@ -227,11 +232,21 @@ fn lt_is_legal_masked_scatter(ty: i32) -> bool { tti_kind == TTI_X86 && x86_is_l
 fn lv_has_forced_cost() -> bool { flag_given("force-target-instruction-cost") }
 fn lv_forced_cost() -> i64 { lcv(flag_int("force-target-instruction-cost", 0)) }
 
-// toVectorTy / toVectorizedTy (struct-typed values fail loudly)
+// toVectorTy / toVectorizedTy: a literal struct becomes a struct of vectors (toVectorizedStructTy)
 fn lv_vec_ty(t: i32, vf: i64) -> i32 {
     if vf == 1 || t == T_VOID || ty_kind(t) == TK_METADATA { return t; }
-    if ty_is_struct(t) { vp_unported_cm("struct-typed values in the cost model (toVectorizedTy)"); }
+    if ty_is_struct(t) {
+        let at = ints.len as i32;
+        for k in ty_count(t) { ints.push(-1); }
+        for k in ty_count(t) { let f = ty_vector(ty_field(t, k), vf, false); ints[at + k] = f; }
+        return ty_struct_run(at, ty_count(t), false);
+    }
     return ty_vector(t, vf, false);
+}
+// getContainedTypes(Ty): the fields of a struct, else Ty
+fn lv_contained_types(t: i32, out: i32[>..<]&) {
+    out.clear();
+    if ty_is_struct(t) { for k in ty_count(t) { out.push(ty_field(t, k)); } } else { out.push(t); }
 }
 fn lv_maybe_vectorize_type(t: i32, vf: i64) -> i32 { if vf == 1 || !lv_can_vectorize_ty(t) { t } else { lv_vec_ty(t, vf) } }
 // CmpInst::makeCmpResultType
