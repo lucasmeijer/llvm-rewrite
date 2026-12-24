@@ -842,6 +842,8 @@ fn optimize_fputs(ci: i32) -> i32 {
 // ---------------------------------------------------------------------------------------------
 // FortifiedLibCallSimplifier (OnlyLowerUnknownSize = false: InstCombine's)
 
+var fortified_only_lower_unknown_size = false;   // OnlyLowerUnknownSize (CodeGenPrepare's simplifier)
+
 // isFortifiedCallFoldable(CI, ObjSizeOp, SizeOp, StrOp, FlagOp); -1 = std::nullopt
 fn is_fortified_call_foldable(ci: i32, objop: i64, sizeop: i64, strop: i64, flagop: i64) -> bool {
     if flagop >= 0 {
@@ -852,6 +854,8 @@ fn is_fortified_call_foldable(ci: i32, objop: i64, sizeop: i64, strop: i64, flag
     let os = cb_arg(ci, objop);
     if is_cint_scalar(os) {
         if ap_is_all_ones(ci_ap(os)) { return true; }
+        // If the object size wasn't -1 (unknown), bail out if we were asked to.
+        if fortified_only_lower_unknown_size { return false; }
         if strop >= 0 {
             let len = get_string_length(cb_arg(ci, strop), 8);
             if len != 0 { annotate_dereferenceable_bytes(ci, strop, len); } else { return false; }

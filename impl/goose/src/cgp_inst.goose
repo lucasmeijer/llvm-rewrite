@@ -46,6 +46,10 @@ import ic_combining;
 import cgp;
 import cgp_tl;
 import cgp_addr;
+import ic;
+import ic_builder;
+import simplify_libcalls;
+import simplify_libcalls_str;
 
 fn cgp_sq_begin() -> i32, bool, bool, bool {
     let sc = kb_cxt; let sdt = sq_no_dt; let sac = sq_no_ac;
@@ -701,7 +705,12 @@ fn cgp_optimize_call_inst(ci: i32) -> bool, i64 {
     let callee = called_function(ci);
     if callee < 0 { return false, CGP_NOT_MODIFY_DT; }
     // FortifiedLibCallSimplifier(TLInfo, OnlyLowerUnknownSize = true)
-    cgp_check_fortified(ci, callee);
+    let fv = cgp_lower_fortified(ci, callee);
+    if fv >= 0 {
+        cgp_rauw(ci, fv);
+        inst_erase_from_parent(ci);
+        return true, CGP_NOT_MODIFY_DT;
+    }
     // GetUniformReturnValue for an exact definition
     if cgp_has_exact_definition(callee) {
         let rv = cgp_uniform_return_value(callee);
@@ -781,18 +790,34 @@ fn cgp_uniform_return_value(f: i32) -> i32 {
     return uv;
 }
 
-// FortifiedLibCallSimplifier::optimizeCall with OnlyLowerUnknownSize: a fortified call whose object size is the
-// size argument or -1 would be lowered (not ported: fail loudly then)
-fn cgp_check_fortified(ci: i32, callee: i32) {
-    let lf = tli_lib_func_available(callee);
-    if lf < 0 { return; }
-    if lf == LF_memcpy_chk || lf == LF_memmove_chk || lf == LF_mempcpy_chk || lf == LF_memset_chk ||
-       lf == LF_stpcpy_chk || lf == LF_strcpy_chk || lf == LF_stpncpy_chk || lf == LF_strncpy_chk ||
-       lf == LF_memccpy_chk || lf == LF_snprintf_chk || lf == LF_sprintf_chk || lf == LF_strcat_chk ||
-       lf == LF_strlcat_chk || lf == LF_strncat_chk || lf == LF_strlcpy_chk || lf == LF_vsnprintf_chk ||
-       lf == LF_vsprintf_chk || lf == LF_strlen_chk {
-        cgp_np(str("FortifiedLibCallSimplifier (", val_name(callee), ")"));
-    }
+// FortifiedLibCallSimplifier(TLInfo, OnlyLowerUnknownSize = true).optimizeCall(CI, IRBuilder<>(CI)): the
+// replacement or -1. The simplifier is InstCombine's (simplify_libcalls_str.goose) on InstCombine's builder,
+// pointed at CI; the instructions it creates go to the InstCombine worklist, which is emptied again here.
+fn cgp_lower_fortified(ci: i32, callee: i32) -> i32 {
+    let lf = tli_get_libfunc(callee);
+    if lf < 0 { return -1; }
+    let is_ccc = ic::is_calling_conv_c_compatible(insts[inst_of(ci)].cc as i64, insts[inst_of(ci)].ty2, inst_func(ci));
+    let save_bb = ic::icb_bb;
+    let save_pos = ic::icb_pos;
+    let save_head = ic::icb_head;
+    let save_dl = ic::icb_dl;
+    let save_fmf = ic::icb_fmf;
+    let save_ci = ic::lcs_ci;
+    ic::icb_set_insert_point(ci);
+    ic::icb_fmf = 0;
+    ic::lcs_ci = ci;
+    ic::fortified_only_lower_unknown_size = true;
+    let v = ic::fortified_optimize_call(ci, lf as i64, is_ccc);
+    ic::fortified_only_lower_unknown_size = false;
+    ic::icb_bb = save_bb;
+    ic::icb_pos = save_pos;
+    ic::icb_head = save_head;
+    ic::icb_dl = save_dl;
+    ic::icb_fmf = save_fmf;
+    ic::lcs_ci = save_ci;
+    for x in ic::icw_def { ic::icw_in_def[x] = false; }
+    ic::icw_def.clear();
+    return v;
 }
 
 // isIntrinsicOrLFToBeTailCalled

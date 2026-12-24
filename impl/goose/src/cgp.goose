@@ -42,6 +42,8 @@ import cgp_tl;
 import cgp_inst;
 import cgp_addr;
 import cgp_ext;
+import printer;
+import constfold;
 
 // ModifyDT
 let CGP_NOT_MODIFY_DT: i64 = 0;
@@ -202,10 +204,117 @@ fn cgp_run_impl(fv: i32) -> bool {
         if made2 { ever = true; }
     }
     // simplifyOffsetableRelocate (DisableGCOpts is false): statepoints
-    each_inst(fv) { i => if inst_iid(i) == IID_experimental_gc_statepoint { cgp_np("simplifyOffsetableRelocate (gc.statepoint)"); } };
+    var sps: i32[>..<] = [];
+    each_inst(fv) { i => if inst_iid(i) == IID_experimental_gc_statepoint { sps.push(i); } };
+    for sp in sps { if cgp_simplify_offsetable_relocate(sp) { ever = true; } }
     if cgp_place_dbg_values(fv) { ever = true; }
     if cgp_place_pseudo_probes(fv) { ever = true; }
     return ever;
+}
+
+// computeBaseDerivedRelocateMap + simplifyOffsetableRelocate(I): relocates of a GEP with small constant indices
+// off a relocated base become a GEP off the relocated base.
+fn cgp_simplify_offsetable_relocate(sp: i32) -> bool {
+    var all: i32[>..<] = [];
+    var u = vals[sp].first_use;
+    while u >= 0 {
+        let us = uses[u].user;
+        if is_inst(us) && iop(us) == OP_CALL && inst_iid(us) == IID_experimental_gc_relocate { all.push(us); }
+        u = uses[u].next;
+    }
+    if all.len < 2 { return false; }
+    // RelocateIdxMap: MapVector<(base idx, derived idx), first relocate>
+    var keys: i64[>..<] = [];
+    var firsts: i32[>..<] = [];
+    for r in all {
+        let k = (cgp_gc_base_idx(r) << 32) | cgp_gc_derived_idx(r);
+        if position(keys, k) < 0 { keys.push(k); firsts.push(r); }
+    }
+    // RelocateInstMap: MapVector<base relocate, targets>
+    var bases: i32[>..<] = [];
+    var tstart: i64[>..<] = [];
+    var tlist: i32[>..<] = [];
+    var towner: i32[>..<] = [];
+    for n in keys.len {
+        let b = keys[n] >> 32;
+        let d = keys[n] & 0xffffffff;
+        if b == d { continue; }
+        let bi = position(keys, (b << 32) | b);
+        if bi < 0 { continue; }
+        if position(bases, firsts[bi]) < 0 { bases.push(firsts[bi]); }
+        tlist.push(firsts[n]);
+        towner.push(firsts[bi]);
+    }
+    if bases.len == 0 { return false; }
+    var made = false;
+    for rb in bases {
+        var targets: i32[>..<] = [];
+        for n in tlist.len { if towner[n] == rb { targets.push(tlist[n]); } }
+        made = cgp_simplify_relocates_off_a_base(rb, targets);
+    }
+    return made;
+}
+fn cgp_gc_base_idx(r: i32) -> i64 { cint_lo(op(r, 1)) as! i64 }
+fn cgp_gc_derived_idx(r: i32) -> i64 { cint_lo(op(r, 2)) as! i64 }
+
+// getGEPSmallConstantIntOffsetV
+fn cgp_gep_small_const_offsets(g: i32) -> bool {
+    for k in 1..nops(g) {
+        let o = op(g, k);
+        if !is_cint(o) || ty_bits(vals[o].ty as i32) > 64 || cint_lo(o) > 20 { return false; }
+    }
+    return true;
+}
+
+// simplifyRelocatesOffABase
+fn cgp_simplify_relocates_off_a_base(rb: i32, targets: const i32[:]) -> bool {
+    var made = false;
+    var r = first_insertion_pt(inst_parent(rb));
+    while r != rb {
+        if iop(r) == OP_CALL && inst_iid(r) == IID_experimental_gc_relocate && gc_statepoint_of(r) == gc_statepoint_of(rb)
+            && cgp_gc_base_idx(r) == cgp_gc_base_idx(rb) {
+            inst_move_before(rb, r);
+            made = true;
+            break;
+        }
+        r = inst_next(r);
+    }
+    for tr in targets {
+        if cgp_gc_base_idx(tr) == cgp_gc_derived_idx(tr) { continue; }
+        if inst_parent(rb) != inst_parent(tr) { continue; }
+        let base = gc_ptr_operand(tr, 1);
+        let derived = gc_ptr_operand(tr, 2);
+        if !(derived >= 0 && is_inst(derived) && iop(derived) == OP_GEP) || op(derived, 0) != base { continue; }
+        if !cgp_gep_small_const_offsets(derived) { continue; }
+        let at = inst_next(rb);
+        let dl = inst_get_md(tr, MDK_DBG);
+        var arb = rb;
+        if vals[rb].ty != vals[base].ty {
+            arb = create_inst(OP_BITCAST, vals[base].ty as i32, [rb]);
+            inst_insert_before(arb, at);
+            if dl >= 0 { inst_set_md(arb, MDK_DBG, dl); }
+        }
+        var idxs: i32[>..<] = [];
+        for k in 1..nops(derived) { idxs.push(op(derived, k)); }
+        var opsv: i32[>..<] = [];
+        opsv.push(arb);
+        for x in idxs { opsv.push(x); }
+        let g = create_inst(OP_GEP, gep_ret_type(arb, idxs), opsv);
+        insts[inst_of(g)].ty2 = insts[inst_of(derived)].ty2;
+        inst_insert_before(g, at);
+        if dl >= 0 { inst_set_md(g, MDK_DBG, dl); }
+        cu_take_name(g, tr);
+        var rep = g;
+        if vals[g].ty != vals[tr].ty {
+            rep = create_inst(OP_BITCAST, vals[tr].ty as i32, [g]);
+            inst_insert_before(rep, at);
+            if dl >= 0 { inst_set_md(rep, MDK_DBG, dl); }
+        }
+        rauw(tr, rep);
+        inst_erase_from_parent(tr);
+        made = true;
+    }
+    return made;
 }
 
 fn cgp_reset_loop_info(fv: i32) {
