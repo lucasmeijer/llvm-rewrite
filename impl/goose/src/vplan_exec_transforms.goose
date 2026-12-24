@@ -1041,7 +1041,28 @@ fn vpx_convert_to_concrete_recipes() {
                 continue;
             }
             if k == VPR_EXPRESSION { vp_unported("expression recipes (convertToConcreteRecipes)"); }
-            if vp_is_vpi(r, VPI_LAST_ACTIVE_LANE) || vp_is_vpi(r, VPI_MASKED_COND) { vp_unported("last-active-lane / masked-cond"); }
+            // expand LastActiveLane into Not + FirstActiveLane + Sub
+            if vp_is_vpi(r, VPI_LAST_ACTIVE_LANE) {
+                vpb_set_before(r);
+                var nots: i32[>..<] = [];
+                for k in vp_nops(r) { nots.push(vp_val(vpb_not(vp_op(r, k), vpr[r].dl, ""))); }
+                let idx_ty = ty_int(dl_ptr(0).idx);
+                let fil = vp_val(vpb_nary(VPI_FIRST_ACTIVE_LANE, nots, vpf_none(), vpr[r].dl, "first.inactive.lane", idx_ty));
+                let one = vp_const_int(vp_scalar_type(fil), 1);
+                let ll = vpb_sub(fil, one, vpr[r].dl, "last.active.lane", false, false);
+                vp_rauw(vpr[r].def, vp_val(ll));
+                vp_erase_recipe(r);
+                continue;
+            }
+            // lower MaskedCond with a block mask to LogicalAnd
+            if vp_is_vpi(r, VPI_MASKED_COND) {
+                if !vp_is_masked(r) { fatal("internal: loop-vectorize: Unmasked MaskedCond should be simplified earlier"); }
+                vpb_set_before(r);
+                let la = vpb_nary(VPI_LOGICAL_AND, [vp_mask_of(r), vp_op(r, 0)], vpf_none(), -1, "", -1);
+                vp_rauw(vpr[r].def, vp_val(la));
+                vp_erase_recipe(r);
+                continue;
+            }
             if vp_is_vpi(r, VPI_CANONICAL_IV_INCREMENT_FOR_PART) {
                 vpb_set_before(r);
                 let f = vpr[r].f;
@@ -1134,11 +1155,44 @@ fn vpx_dissolve_loop_regions() {
 
 // expandBranchOnTwoConds
 fn vpx_expand_branch_on_two_conds() {
+    var wl: i32[>..<] = [];
     var bs: i32[>..<] = [];
     vp_depth_first(vph.entry, false, bs);
     for b in bs {
         if !vp_is_basic(b) || vp_block_empty(b) { continue; }
-        if vpm_vpi_r(vpb[b].last, VPI_BRANCH_ON_TWO_CONDS, 2) { vp_unported("branch-on-two-conds (early exits)"); }
+        if vpm_vpi_r(vpb[b].last, VPI_BRANCH_ON_TWO_CONDS, 2) { wl.push(vpb[b].last); }
+    }
+    for br in wl {
+        let dl = vpr[br].dl;
+        let bb = vpr[br].parent;
+        var succs: i32[>..<] = [];
+        xv_to(vpb[bb].succs, succs);
+        if succs.len != 3 { fatal("internal: loop-vectorize: BranchOnTwoConds must have exactly 3 successors"); }
+        for sc in succs { vpbu_disconnect(bb, sc); }
+        let c0 = vp_op(br, 0);
+        let c1 = vp_op(br, 1);
+        if succs[0] == succs[1] {
+            vpb_set_before(br);
+            let comb = vpb_nary(OP_OR as i32, [c0, c1], vpf_disjoint(false), dl, "", -1);
+            vpb_nary(VPI_BRANCH_ON_COND, [vp_val(comb)], vpf_none(), dl, "", -1);
+            vpbu_connect(bb, succs[0]);
+            vpbu_connect(bb, succs[2]);
+            vp_erase_recipe(br);
+            continue;
+        }
+        var nm: u8[>..<] = [];
+        nm.append(sbytes(vpb[bb].name));
+        nm.append(".interim");
+        let interim = vp_create_basic_block(nm);
+        vp_erase_recipe(br);
+        vpb_set_at_end(bb);
+        vpb_nary(VPI_BRANCH_ON_COND, [c0], vpf_none(), dl, "", -1);
+        vpbu_connect(bb, succs[0]);
+        vpbu_connect(bb, interim);
+        vpb_set_at_end(interim);
+        vpb_nary(VPI_BRANCH_ON_COND, [c1], vpf_none(), dl, "", -1);
+        vpbu_connect(interim, succs[1]);
+        vpbu_connect(interim, succs[2]);
     }
 }
 

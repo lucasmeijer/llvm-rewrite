@@ -1699,8 +1699,22 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   out before switching (lve_read_main_resume_values). With -force-vector-width and -epilogue-vectorization-force-VF
   plan() builds the epilogue VF's plan first and computeBestVF picks the second one, as LLVM does. VP branch weights
   (min-iteration check, runtime check blocks, middle terminator, the epilogue check) are vp_md_set + pd_create.
-  Not supported (loud): any-of / find-IV reductions in the epilogue, partial sub-reductions.
+  Not supported (loud): FindIV reductions with a sunk expression in the epilogue (LLVM rejects them too), partial
+  sub-reductions.
 
+- **Reductions, recurrences, early exits (2026-12-25, goose_vector).** Fixed-order recurrences (vplan_construct
+  sink/hoist + FirstOrderRecurrenceSplice; vplan_transforms adjustFirstOrderRecurrenceMiddleUsers); AnyOf in
+  lv_plan's addReductionResultComputation; FindLast -> FindIV with a sentinel or a boolean any-of fallback
+  (vpt_optimize_find_iv_reductions), handleFindLastReductions (ExtractLastActive), handleMultiUseReductions +
+  handleFirstArgMinOrMax (argmin/argmax), the epilogue resume values and frozen starts of AnyOf / FindIV
+  (lv_epilogue). Uncountable early exits, read-only style (vplan_early_exit.goose: areAllLoadsDereferenceable,
+  handleUncountableEarlyExits with the vector.early.exit dispatch chain; expandBranchOnTwoConds; FirstActiveLane /
+  ExtractLane / LastActiveLane / MaskedCond lowering and execution; the dispatch blocks' LoopInfo;
+  optimizeEarlyExitInductionUser). The side-effect style (MaskedHandleExitInScalarLoop) fails loudly.
+  Traps found on the way: `ty_bits` is 0 for FP types (use `cf_prim_bits` for getScalarSizeInBits); `vp_live_in(-1)`
+  used to alias another VPValue silently (now fatal); addReductionResultComputation must keep the exiting value it
+  read *before* dropping the header-mask select from the phi (tail-folded reductions reduce the select);
+  LoopVectorize's OptForSize uses shouldOptimizeForSize with the cached PSI (PGSO with require<profile-summary>).
 - Files: iv_descriptors (RecurrenceDescriptor / InductionDescriptor), lv_legality (hints, legality, LAA glue),
   lv_interleave (InterleavedAccessInfo), lv_cm (widening / uniform / scalar decisions), lv_cost (the legacy
   LoopVectorizationCostModel costs, incl. interleave groups and minimal-bitwidth truncation), lv_minbw

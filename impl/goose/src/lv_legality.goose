@@ -359,8 +359,11 @@ fn lv_deref_aligned_in_loop(li: i32, l: i32, preds: bool) -> bool {
     if ivd_loop_invariant(l, ptr) {
         return lv_deref_aligned_ptr(ptr, align, esz, first_non_phi(loop_header(l)));
     }
+    return lv_deref_aligned_in_loop_scev(ptr_scev, align, esz, l, preds);
+}
+// isDereferenceableAndAlignedInLoop(PtrSCEV, Alignment, EltSizeSCEV, L, SE, DT, AC, Predicates) (EltSizeSCEV constant)
+fn lv_deref_aligned_in_loop_scev(ptr_scev: i32, align: i64, esz: AP, l: i32, preds: bool) -> bool {
     let esz_scev = sc_get_constant(esz);
-    // isDereferenceableAndAlignedInLoop(PtrSCEV, ...)
     if !sc_is_addrec(ptr_scev) || sc_loop(ptr_scev) != l || !sc_is_affine(ptr_scev) { return false; }
     let step = sc_get_step_recurrence(ptr_scev);
     if !sc_is_const(step) { return false; }

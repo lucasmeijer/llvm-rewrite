@@ -68,6 +68,16 @@ fn vxb_cmp(p: i64, a: i32, b: i32, name: const u8[:]) -> i32 {
     if o == OP_FCMP { insts[inst_of(i)].fmf = vxb_fmf; }
     return vxb_insert(i, name);
 }
+// LoopInfo::getSmallestCommonLoop
+fn vts_smallest_common_loop(a0: i32, b0: i32) -> i32 {
+    var a = a0;
+    var b = b0;
+    if a < 0 || b < 0 { return -1; }
+    while loop_depth(a) > loop_depth(b) { a = loop_parent(a); }
+    while loop_depth(b) > loop_depth(a) { b = loop_parent(b); }
+    while a != b { a = loop_parent(a); b = loop_parent(b); }
+    return a;
+}
 // IRBuilder::CreateFreeze (never folded)
 fn vxb_freeze(v: i32) -> i32 { vxb_insert(create_inst(OP_FREEZE, vals[v].ty as i32, [v]), "") }
 fn vxb_select(c: i32, t: i32, f: i32, name: const u8[:]) -> i32 {
@@ -364,6 +374,50 @@ fn vpi_generate(r: i32) -> i32 {
         var res = vxb_freeze(vts_get(vp_op(r, 0), false));
         for k in 1..vp_nops(r) { res = vxb_binop(OP_OR, res, vxb_freeze(vts_get(vp_op(r, k), false)), ""); }
         return if vts_vf == 1 { res } else { vxb_simple_reduction(res, RK_OR) };
+    }
+    if o == VPI_FIRST_ACTIVE_LANE {
+        let ty = vpv[vpr[r].def].ty;
+        let c_false = c_int(T_I1, 0);
+        if vp_nops(r) == 1 {
+            let m = vts_get(vp_op(r, 0), false);
+            let mty = vals[m].ty as i32;
+            return vxb_intrinsic(IID_experimental_cttz_elts, [ty, mty], [m, c_false], name);
+        }
+        // a chain of selects picks the first operand with an active lane (adding the lanes of the preceding ones)
+        let rvf = c_int(ty, vts_vf);
+        var res: i32 = -1;
+        var idx = vp_nops(r) - 1;
+        while idx >= 0 {
+            var tz: i32 = -1;
+            if vts_vf == 1 {
+                let x = vts_get(vp_op(r, idx), false);
+                tz = vxb_cast(OP_ZEXT, vxb_cmp(32, x, c_false, ""), ty, "");
+            } else {
+                let m = vts_get(vp_op(r, idx), false);
+                let mty = vals[m].ty as i32;
+                tz = vxb_intrinsic(IID_experimental_cttz_elts, [ty, mty], [m, c_false], name);
+            }
+            let ci = c_int(ty, idx);
+            let cur = vxb_binop(OP_ADD, vxb_binop(OP_MUL, rvf, ci, ""), tz, "");
+            if res >= 0 { res = vxb_select(vxb_cmp(33, tz, rvf, ""), cur, res, ""); } else { res = cur; }
+            idx--;
+        }
+        return res;
+    }
+    if o == VPI_EXTRACT_LANE {
+        if vp_nops(r) == 2 { fatal("internal: loop-vectorize: ExtractLane from single source should be simplified to ExtractElement."); }
+        let lane = vts_get(vp_op(r, 0), true);
+        let ity = vp_scalar_type(vp_op(r, 0));
+        let rvf = c_int(ity, vts_vf);
+        var res: i32 = -1;
+        for idx in 1..vp_nops(r) {
+            let ci = c_int(ity, idx - 1);
+            let vs = vxb_binop(OP_MUL, rvf, ci, "");
+            let vi = if idx == 1 { lane } else { vxb_binop(OP_SUB, lane, vs, "") };
+            let ext = if vts_vf == 1 { vts_get(vp_op(r, idx), false) } else { vxb_extract(vts_get(vp_op(r, idx), false), vi, "") };
+            if res >= 0 { res = vxb_select(vxb_cmp(35, lane, vs, ""), ext, res, ""); } else { res = ext; }
+        }
+        return res;
     }
     if o == VPI_EXTRACT_LAST_ACTIVE {
         var res = vts_get(vp_op(r, 0), true);
@@ -905,7 +959,30 @@ fn vts_execute_plan() {
     for b in rpo {
         if vp_is_ir_basic(b) { vts_execute_ir_block(b); } else { vts_execute_basic_block(b); }
     }
-    if vp_has_early_exit() { vp_unported("early exits (dispatch block loop info)"); }
+    if vp_has_early_exit() {
+        // LoopInfo for the extra dispatch blocks: the innermost loop containing all successors that are in a loop
+        var k = rpo.len - 1;
+        while k >= 0 {
+            let b = rpo[k];
+            k--;
+            if !vp_is_basic(b) || vp_is_ir_basic(b) { continue; }
+            let bb = vts_bb_of(b);
+            let l = li_loop_for(bb);
+            if l < 0 { continue; }
+            let t = block_terminator(bb);
+            var inside = false;
+            for j in term_nsucc(t) { if loop_contains(l, term_succ(t, j)) { inside = true; } }
+            if inside { continue; }
+            var target: i32 = -1;
+            for j in term_nsucc(t) {
+                let sl = li_loop_for(term_succ(t, j));
+                if sl < 0 { continue; }
+                target = if target < 0 { sl } else { vts_smallest_common_loop(target, sl) };
+            }
+            li_remove_block(bb);
+            if target >= 0 { loop_add_basic_block_to_loop(target, bb); }
+        }
+    }
     if sph < 0 {
         // the original loop is unreachable: delete it and all its blocks
         for j in xv_len(vph.exit_blocks) {

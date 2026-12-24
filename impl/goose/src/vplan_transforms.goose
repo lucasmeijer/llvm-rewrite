@@ -296,7 +296,7 @@ fn vpt_simplify_recipe(r: i32) {
         vpt_replace_all(r, x);
         return;
     }
-    if opc == VPI_MASKED_COND { vp_unported("simplifying masked-cond"); }
+    if opc == VPI_MASKED_COND && !vp_is_masked(r) { vpt_replace_all(r, vp_op(r, 0)); return; }
     if opc == VPI_EXTRACT_LAST_LANE && vpm_arity_ok(r, 1) {
         let a = vp_op(r, 0);
         let ad = vp_def(a);
@@ -1180,7 +1180,8 @@ fn vpt_optimize_induction_live_out_users(pse: i32) {
                     let esc = vpt_optimize_latch_exit_induction_user(vp_op(p, idx), ends, pse);
                     if esc >= 0 { vp_set_operand(p, idx, esc); }
                 } else {
-                    vp_unported("induction users in early exits (optimizeEarlyExitInductionUser)");
+                    let esc = vpt_optimize_early_exit_induction_user(vp_op(p, idx));
+                    if esc >= 0 { vp_set_operand(p, idx, esc); }
                 }
             }
         }
@@ -1211,14 +1212,50 @@ fn vpt_optimizable_iv_of(v: i32) -> i32 {
     return if is_inc { w } else { -1 };
 }
 
+// optimizeEarlyExitInductionUser(Plan, Op, PSE)
+fn vpt_optimize_early_exit_induction_user(opv: i32) -> i32 {
+    let ex = vp_def(opv);
+    if !vpm_vpi_r(ex, VPI_EXTRACT_LANE, 2) { return -1; }
+    let fl = vp_def(vp_op(ex, 0));
+    if !vpm_vpi_r(fl, VPI_FIRST_ACTIVE_LANE, 1) { return -1; }
+    let mask = vp_op(fl, 0);
+    let incoming = vp_op(ex, 1);
+    let w = vpt_optimizable_iv_of(incoming);
+    if w < 0 { return -1; }
+    if vpr[w].kind == VPR_WIDEN_INT_OR_FP_INDUCTION && vpr[w].ir_inst >= 0 { return -1; }
+    let region = vp_vector_loop_region();
+    let can_iv = vpb[region].can_iv;
+    let cty = vpv[can_iv].ty;
+    let dl = vpr[ex].dl;
+    vpb_set_before(ex);
+    let idx_ty = ty_int(dl_ptr(0).idx);
+    var fal = vp_val(vpb_nary(VPI_FIRST_ACTIVE_LANE, [mask], vpf_none(), dl, "", idx_ty));
+    fal = vpb_scalar_zext_or_trunc(fal, cty, vp_scalar_type(fal), dl);
+    var end = vp_val(vpb_add(can_iv, fal, dl, "", false, false));
+    if incoming != vpr[w].def { end = vp_val(vpb_add(end, vp_const_int(cty, 1), dl, "", false, false)); }
+    if !(vpr[w].kind == VPR_WIDEN_INT_OR_FP_INDUCTION && vpt_widen_iv_is_canonical(w)) {
+        let d = vpr[w].ind;
+        let b = ind_descs[d].binop;
+        let fpb = if b >= 0 && is_fp_math_operator(b) { b } else { -1 };
+        let dr = vpb_insert(vp_new_derived_iv(ind_descs[d].kind, fpb, vp_op(w, 0), end, vp_op(w, 1)));
+        end = vpr[dr].def;
+    }
+    return end;
+}
 // optimizeLatchExitInductionUser
 fn vpt_optimize_latch_exit_induction_user(opv: i32, ends: HMap&, pse: i32) -> i32 {
     // m_ExtractLastLaneOfLastPart
     let r = vp_def(opv);
-    if !vpm_vpi_r(r, VPI_EXTRACT_LAST_LANE, 1) { return -1; }
-    let r2 = vp_def(vp_op(r, 0));
-    if !vpm_vpi_r(r2, VPI_EXTRACT_LAST_PART, 1) { return -1; }
-    let incoming = vp_op(r2, 0);
+    var incoming: i32 = -1;
+    let r2 = if vpm_vpi_r(r, VPI_EXTRACT_LAST_LANE, 1) { vp_def(vp_op(r, 0)) } else { -1 };
+    if vpm_vpi_r(r2, VPI_EXTRACT_LAST_PART, 1) { incoming = vp_op(r2, 0); }
+    else {
+        // m_ExtractLane(m_LastActiveLane(m_VPValue(Mask)), m_VPValue(Incoming)) with Mask the header mask
+        if !vpm_vpi_r(r, VPI_EXTRACT_LANE, 2) { return -1; }
+        let la = vp_def(vp_op(r, 0));
+        if !vpm_vpi_r(la, VPI_LAST_ACTIVE_LANE, 1) || !vp_is_header_mask(vp_op(la, 0)) { return -1; }
+        incoming = vp_op(r, 1);
+    }
     let w = vpt_optimizable_iv_of(incoming);
     if w < 0 { return -1; }
     let e = hm_get(ends, w as u64, -1) as i32;

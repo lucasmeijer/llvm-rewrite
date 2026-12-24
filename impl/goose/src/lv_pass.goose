@@ -7,6 +7,7 @@
 // CFG.h) and LoopBlocksDFS (llvm/lib/Analysis/LoopIterator.cpp).
 // Vector factors are fixed (X86 has no scalable vectors; scalable requests fail loudly): a VF is an i64.
 import std;
+import psi;
 import ir;
 import irutil;
 import instinfo;
@@ -546,8 +547,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     lv_pse = pse_new(l);
     lv_pse_max_tc = -1;
     // shouldOptimizeForSize(Header, PSI, BFI): F->hasOptSize(), then PSI (only cached with require<profile-summary>)
-    lv_opt_for_size = func_has_fn_attr(lv_fv, AK_OptimizeForSize) || func_has_fn_attr(lv_fv, AK_MinSize);
-    if !lv_opt_for_size && lv_psi_cached() { lvx_unported("profile-guided size optimization (a cached ProfileSummaryAnalysis)"); }
+    lv_opt_for_size = should_optimize_for_size_bb(loop_header(l), psi_cached(), psi_cached() && psi_has_summary);
     lvl_reset(l, lv_pse, !lv_opt_for_size);
     if !lvl_can_vectorize() { return false; }
     let inner = loop_is_innermost(l);
@@ -602,7 +602,6 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     return lv_plan_and_execute(max_vf, user_vf, user_ic, sel);
 }
 
-fn lv_psi_cached() -> bool { false }
 
 // ---------------------------------------------------------------------------------------------
 // LoopVectorizePass::run / runImpl

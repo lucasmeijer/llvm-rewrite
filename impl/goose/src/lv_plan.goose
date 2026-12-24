@@ -85,7 +85,7 @@ fn lvp_try_to_build_vplan1(allow_reordering: bool, force: bool, epilogue_status_
     vp_add_middle_check();
     var ee: i64 = 0;
     if lvl_has_uncountable_early_exit() { ee = if lvl_has_uncountable_exit_with_side_effects() { 2 } else { 1 }; }
-    if !vp_handle_early_exits(ee) { return false; }
+    if !vp_handle_early_exits(ee, lvp_pse, lvp_l) { return false; }
     let prim = lvl_primary;
     var dl: i32 = -1;
     if prim >= 0 {
@@ -788,12 +788,13 @@ fn lvp_add_reduction_result_computation() {
             vp_rauw(vpr[bd0].def, vpr[sel].def);
             vp_erase_recipe(bd0);
         }
+        let orig_exiting = vp_op(phir, 1);
         // remove the predicated select unless the target wants it (usePredicatedReductionSelect: false on X86)
         if hm >= 0 && !rk_is_find_last(rk) && !flag_bool("prefer-predicated-reduction-select", false) {
             let oks, c, t, f = vpm_select(vp_op(phir, 1));
             if oks && c == hm && f == vpr[phir].def { vp_set_operand(phir, 1, t); }
         }
-        let be = vp_op(phir, 1);
+        let be = orig_exiting;
         var finv: i32 = -1;
         var fin: i32 = -1;
         if rk_is_any_of(rk) {

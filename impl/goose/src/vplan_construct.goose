@@ -4,6 +4,7 @@
 // (canonicalHeaderAndLatch, createLoopRegion). Ported from llvm/lib/Transforms/Vectorize/VPlanConstruction.cpp;
 // introduceMasksAndLinearize from llvm/lib/Transforms/Vectorize/VPlanPredicator.cpp (single-block loop bodies).
 import std;
+import vplan_early_exit;
 import stdsort;
 import ir;
 import irutil;
@@ -554,9 +555,14 @@ fn vp_finalize_scev_predicates(pse: i32, opt_for_size: bool, threshold: i64) -> 
 }
 
 // handleEarlyExits(NoUncountableExit): disconnect countable early exits
-fn vp_handle_early_exits(style: i64) -> bool {
+fn vp_handle_early_exits(style: i64, pse: i32, l: i32) -> bool {
     let middle = vpbu_plain_cfg_middle_block();
-    if style != 0 { vp_unported("uncountable early exits"); }
+    if style != 0 {
+        let header = vpbu_plain_cfg_header();
+        let latch = vpbu_plain_cfg_latch();
+        if style == 1 && !vp_are_all_loads_dereferenceable(header, pse, l) { return false; }
+        return vp_handle_uncountable_early_exits(header, latch, middle, style);
+    }
     for j in xv_len(vph.exit_blocks) {
         let eb = xv_get(vph.exit_blocks, j);
         var ps: i32[>..<] = [];
