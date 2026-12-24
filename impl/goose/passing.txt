@@ -17764,9 +17764,13 @@ tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/objc-arc.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/objc-arc.ll::roundtrip
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/constant-intrinscs-dead-code.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/constant-intrinscs-dead-code.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp-fp-intrinsics.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp-fp-intrinsics.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp-gather-scatter.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp-gather-scatter.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp-load-store.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp-load-store.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/expand-vp.ll::roundtrip
 tests/imported/llvm/Transforms/Reassociate/2002-05-15-AgressiveSubMove.ll::opt
 tests/imported/llvm/Transforms/Reassociate/2002-05-15-AgressiveSubMove.ll::roundtrip
