@@ -140,6 +140,11 @@ Sel_Dag :: struct {
     entry: SDValue;           // EntryNode
     root: SDValue;
     deleted_log: [..] struct { n: u32; e: u32; };
+    // DAGUpdateListener events for a listening client (the type legalizer's NodeUpdateListener), recorded only while
+    // listen_events is set: NodeDeleted(N, E) with E != SD_NULL_NODE from a CSE merge, NodeUpdated(N) with
+    // e == SD_NULL_NODE, in the order LLVM's listeners would see them
+    listen_events: bool;
+    events: [..] struct { n: u32; e: u32; };
     shuffle_masks: [..] [] s32;   // VECTOR_SHUFFLE masks (n_aux = index; sd_vector.jai)   // DAGUpdateListener::NodeDeleted(N, E)
     isel_pos: u32 = SD_NULL_NODE;   // SelectionDAGISel's ISelUpdater: advanced past a node before it is unlinked
     new_nodes_must_have_legal_types: bool;
@@ -1462,6 +1467,16 @@ sd_drop_operands :: (dag: *Sel_Dag, n: u32) {
     dag.n_nops[n] = 0;
 }
 
+// SDNode::hasAnyUseOfValue
+sd_has_any_use_of_value :: (dag: *Sel_Dag, v: SDValue) -> bool {
+    u := dag.n_first_use[v.node];
+    while u != SD_NULL_NODE {
+        if dag.uses[u].res == v.res return true;
+        u = dag.uses[u].next;
+    }
+    return false;
+}
+
 sd_remove_dead_nodes_list :: (dag: *Sel_Dag, dead: *[..] u32) {
     while dead.count {
         n := pop(dead);
@@ -1531,12 +1546,15 @@ sd_add_modified_node_to_cse :: (dag: *Sel_Dag, n: u32) {
         if e != SD_NULL_NODE && e != n {
             sd_rauw_node(dag, n, e);
             sd_log_deleted(dag, n, e);
+            if dag.listen_events array_add(*dag.events, .{ n, e });   // NodeDeleted(N, Existing)
             sd_deallocate_node(dag, n);
             return;
         }
         if e == SD_NULL_NODE sd_cse_insert(dag, n, k);
         else sd_set_node_key(dag, n, k, sd_key_hash(k));
     }
+    // If the node doesn't already exist, we updated it. Inform listeners.
+    if dag.listen_events array_add(*dag.events, .{ n, SD_NULL_NODE });   // NodeUpdated(N)
 }
 
 // ReplaceAllUsesWith(SDValue From, SDValue To): every use of result From.res of From.node, one user at a time (all
@@ -1582,18 +1600,22 @@ sd_update_node_operands :: (dag: *Sel_Dag, n: u32, ops: [] SDValue) -> u32 {
     same := true;
     for ops if sd_op(dag, n, cast(u32) it_index) != it { same = false; break; }
     if same return n;
-    // FindModifiedNodeSlot
+    // FindModifiedNodeSlot (doNotCSE nodes have no slot: they are neither looked up nor removed and re-inserted)
+    insert_pos := false;
     if !sd_do_not_cse(dag, dag.n_opc[n], dag.n_vts[n]) {
         k := sd_key_build(dag, dag.n_opc[n], dag.n_vts[n], ops, dag.n_aux[n], dag.n_aux2[n], dag.n_sub[n], dag.n_mem_vt[n], sd_mmo_key(dag, dag.n_opc[n], dag.n_mmo[n]), 0);
         e := sd_cse_find(dag, k);
         if e != SD_NULL_NODE return e;
+        insert_pos = true;
     }
-    sd_remove_from_cse(dag, n);
+    // Nope it doesn't. Remove the node from its current place in the maps (if it was not in them, it is not put in).
+    if insert_pos && !sd_remove_from_cse(dag, n) insert_pos = false;
     for ops {
         u := dag.n_ops[n] + cast(u32) it_index;
         if dag.uses[u].node != it.node || dag.uses[u].res != it.res sd_use_set(dag, u, it);
     }
-    if !sd_do_not_cse(dag, dag.n_opc[n], dag.n_vts[n]) {
+    // If this gets put into a CSE map, add it.
+    if insert_pos {
         k := sd_node_key(dag, n, ops);
         sd_cse_insert(dag, n, k);
     }

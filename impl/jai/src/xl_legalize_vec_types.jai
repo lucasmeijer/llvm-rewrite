@@ -11,8 +11,16 @@ xl_get_widened :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
     if !found xl_fatal(tprint("type legalizer: operand % of % was not widened", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
     return xl_tl_remap(tl, w);
 }
+// SetWidenedVector
 xl_set_widened :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
-    table_set(*tl.widened, xl_vkey(from), to);
+    r := xl_tl_analyze_new_value(tl, to);
+    table_set(*tl.widened, xl_vkey(from), r);
+    tl.changed = true;
+}
+// SetScalarizedVector
+xl_set_scalarized :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
+    r := xl_tl_analyze_new_value(tl, to);
+    table_set(*tl.scalarized, xl_vkey(from), r);
     tl.changed = true;
 }
 
@@ -250,7 +258,7 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
 }
 
 // WidenVectorOperand
-xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool {
     dag := tl.dag;
     opc := sd_opc(dag, n);
     ops := sd_node_ops(dag, n);
@@ -295,7 +303,7 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
                 }
             }
             xl_replace_value(tl, .{n, 0}, sd_get_token_factor(dag, stores));
-            return;
+            return false;
         }
         if bits != 64 && bits != 32 && bits != 16 xl_fatal(tprint("unsupported: widening a % store", mvt_name(vt)));
         svt := mvt_get_integer_vt(bits);
@@ -303,7 +311,7 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         e := sd_get_extract_vector_elt(dag, svt, xl_bitcast(dag, ivt, w), 0);
         st := sd_get_store(dag, ops[0], e, ops[2], dag.n_mmo[n]);
         xl_replace_value(tl, .{n, 0}, st);
-        return;
+        return false;
     } else if opc == ISD.EXTRACT_VECTOR_ELT {
         res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, sd_node_vt(dag, n, 0), w, ops[1]);
     } else if opc == ISD.CONCAT_VECTORS {
@@ -370,7 +378,11 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
     } else {
         xl_fatal(tprint("unsupported: widening operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }
+    // If the result is N, the sub-method updated N in place. Tell the legalizer core about this.
+    if res.node == n return true;
+    // Update the DAG with the new node.
     xl_replace_value(tl, .{n, 0}, res);
+    return false;
 }
 
 // ---------------------------------------------------------------- splitting
@@ -519,7 +531,7 @@ xl_split_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
 }
 
 // SplitVectorOperand
-xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool {
     dag := tl.dag;
     opc := sd_opc(dag, n);
     ops := sd_node_ops(dag, n);
@@ -560,7 +572,7 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             if rvt == evt res = sd_get_load(dag, evt, ch, ep, mmo);
             else res = sd_get_ext_load(dag, ISD.EXTLOAD, rvt, ch, ep, evt, mmo);
             xl_replace_value(tl, .{n, 0}, res);
-            return;
+            return false;
         }
         c := dag.n_aux[idx.node];
         if c < hn res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, rvt, lo, idx);
@@ -609,7 +621,11 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         xl_fatal(tprint("unsupported: splitting operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }
     _ = evt;
+    // If the result is N, the sub-method updated N in place. Tell the legalizer core about this.
+    if res.node == n return true;
+    // Update the DAG with the new node.
     xl_replace_value(tl, .{n, 0}, res);
+    return false;
 }
 
 // ---------------------------------------------------------------- scalarizing (v1 types; LegalizeVectorTypes.cpp
@@ -635,7 +651,7 @@ xl_scalarize_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
     res: SDValue;
     if opc == ISD.MERGE_VALUES {
         for j: 0..sd_nvals(dag, n) - 1 if j != r xl_replace_value(tl, .{n, j}, sd_op(dag, n, j));
-        table_set(*tl.scalarized, xl_vkey(.{n, r}), xl_scalar_of(tl, sd_op(dag, n, r)));
+        xl_set_scalarized(tl, .{n, r}, xl_scalar_of(tl, sd_op(dag, n, r)));
         tl.changed = true;
         return;
     }
@@ -685,11 +701,11 @@ xl_scalarize_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
     } else {
         xl_fatal(tprint("unsupported: scalarizing the % result of % (vector type legalization)", mvt_name(vt), isd_node_name(opc)));
     }
-    table_set(*tl.scalarized, xl_vkey(.{n, r}), res);
+    xl_set_scalarized(tl, .{n, r}, res);
     tl.changed = true;
 }
 
-xl_scalarize_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+xl_scalarize_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool {
     dag := tl.dag;
     opc := sd_opc(dag, n);
     ops := sd_node_ops(dag, n);
@@ -720,7 +736,11 @@ xl_scalarize_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
     } else {
         xl_fatal(tprint("unsupported: scalarizing operand % of % (vector type legalization)", op_no, isd_node_name(opc)));
     }
+    // If the result is N, the sub-method updated N in place. Tell the legalizer core about this.
+    if res.node == n return true;
+    // Update the DAG with the new node.
     xl_replace_value(tl, .{n, 0}, res);
+    return false;
 }
 
 // GenWidenVectorLoads for wider odd sizes (v3i32 / v5i32 / v7f32 ...): 128-bit vector loads for the whole chunks,

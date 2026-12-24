@@ -4,12 +4,11 @@
 // LegalizeIntegerTypes.cpp (PromoteIntegerResult / PromoteIntegerOperand / ExpandIntegerResult /
 // ExpandIntegerOperand for the node kinds below).
 //
-// Driver: LLVM keeps a worklist with NodeId states (ReadyToProcess / NewNode / Unanalyzed / Processed). We iterate:
-// assign a topological order, visit every node, legalize the first illegal result (or, if all results are legal,
-// the first illegal operand), and repeat until a sweep changes nothing. Values whose result got promoted/expanded
-// are remembered in `promoted` / `expanded` (keyed by node and result number) and read by their users when those
-// are visited; a node whose results were all replaced becomes dead and is removed at the end, as in LLVM.
-// Only the DAG after legalization has to behave like LLVM's, so node creation order may differ.
+// Driver: DAGTypeLegalizer::run's worklist with NodeId states (ReadyToProcess / NewNode / Unanalyzed / Processed,
+// kept in dag.n_id), AnalyzeNewNode / AnalyzeNewValue, ReplaceValueWith with the NodeUpdateListener (NodeDeleted /
+// NodeUpdated events come from dag.events while ReplaceValueWith runs), NoteDeletion and ReplacedValues / RemapValue.
+// The promoted / expanded / split / widened / scalarized values are keyed by value (node and result number) rather
+// than by TableId; node rows are never reused, so a deleted node's keys can stay.
 
 Xl_Type_Legalizer :: struct {
     dag: *Sel_Dag;
@@ -20,36 +19,98 @@ Xl_Type_Legalizer :: struct {
     widened: Table(u64, SDValue);       // WidenedVectors (xl_legalize_vec_types.jai)
     scalarized: Table(u64, SDValue);    // ScalarizedVectors (v1 types)
     changed: bool;
-    // ReplacedValues (NoteDeletion): a node the maps above point to can be CSE-merged into an equal node and
-    // deleted while the type legalizer runs (AddModifiedNodeToCSEMaps during a ReplaceAllUsesWith); the lookups
-    // remap such values (RemapValue). Filled from dag.deleted_log, read up to log_seen.
-    replaced: Table(u64, SDValue);
-    log_seen: s64;
+    replaced: Table(u64, SDValue);      // ReplacedValues
+    worklist: [..] u32;                 // Worklist (LIFO)
 }
+
+// DAGTypeLegalizer's NodeId states
+XL_TL_READY      :: 0;    // ReadyToProcess
+XL_TL_NEW        :: -1;   // NewNode (a new SDNode's NodeId)
+XL_TL_UNANALYZED :: -2;   // Unanalyzed
+XL_TL_PROCESSED  :: -3;   // Processed
 
 xl_vkey :: inline (v: SDValue) -> u64 { return ((cast(u64) v.node) << 32) | v.res; }
 
-// RemapValue: a value of a deleted node becomes the value of the node that replaced it (followed transitively)
+// RemapValue / RemapId: a value that was replaced becomes the value that replaced it, transitively
 xl_tl_remap :: inline (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
-    if tl.dag.n_opc[v.node] != ISD.DELETED_NODE return v;
-    return xl_tl_remap_deleted(tl, v);
+    if tl.replaced.count == 0 return v;
+    return xl_tl_remap_slow(tl, v);
 }
-xl_tl_remap_deleted :: (tl: *Xl_Type_Legalizer, v_in: SDValue) -> SDValue {
-    dag := tl.dag;
-    // NoteDeletion(Old, New) for the deletions since the last lookup
-    while tl.log_seen < dag.deleted_log.count {
-        d := dag.deleted_log[tl.log_seen];
-        tl.log_seen += 1;
-        if d.e == SD_NULL_NODE continue;
-        for i: 0..cast(s64) sd_nvals(dag, d.n) - 1 table_set(*tl.replaced, xl_vkey(.{d.n, cast(u32) i}), SDValue.{d.e, cast(u32) i});
-    }
+xl_tl_remap_slow :: (tl: *Xl_Type_Legalizer, v_in: SDValue) -> SDValue {
     v := v_in;
-    while dag.n_opc[v.node] == ISD.DELETED_NODE {
+    while true {
         found, r := table_find(*tl.replaced, xl_vkey(v));
-        if !found xl_fatal(tprint("type legalizer: a legalized value (result % of t%) was deleted", v.res, v.node));
+        if !found break;
+        assert(r != v, "Id is mapped to itself.");
         v = r;
     }
     return v;
+}
+
+// NoteDeletion(Old, New)
+xl_tl_note_deletion :: (tl: *Xl_Type_Legalizer, old: u32, new: u32) {
+    assert(old != new, "node replaced with self");
+    for i: 0..cast(s64) sd_nvals(tl.dag, old) - 1 {
+        o := SDValue.{old, cast(u32) i};
+        nv := SDValue.{new, cast(u32) i};
+        if o != nv table_set(*tl.replaced, xl_vkey(o), nv);
+    }
+}
+
+// AnalyzeNewNode: the specified node is the root of a subtree of potentially new nodes. Correct any processed
+// operands (this may change the node) and calculate the NodeId. If the node itself changes to a processed node, it
+// is not remapped - the caller needs to take care of this. Returns the potentially changed node.
+xl_tl_analyze_new_node :: (tl: *Xl_Type_Legalizer, n_in: u32) -> u32 {
+    dag := tl.dag;
+    n := n_in;
+    // If this was an existing node that is already done, we're done.
+    if dag.n_id[n] != XL_TL_NEW && dag.n_id[n] != XL_TL_UNANALYZED return n;
+    // Okay, we know that this node is new. Recursively walk all of its operands to see if they are new also.
+    new_ops: [..] SDValue; new_ops.allocator = temp;
+    num_processed: s32 = 0;
+    nops := cast(s64) sd_nops(dag, n);
+    for i: 0..nops - 1 {
+        orig := sd_op(dag, n, cast(u32) i);
+        op := xl_tl_analyze_new_value(tl, orig);   // Op may morph.
+        if dag.n_id[op.node] == XL_TL_PROCESSED num_processed += 1;
+        if new_ops.count {
+            // Some previous operand changed. Add this one to the list.
+            array_add(*new_ops, op);
+        } else if op != orig {
+            // This is the first operand to change - add all operands so far.
+            for k: 0..i - 1 array_add(*new_ops, sd_op(dag, n, cast(u32) k));
+            array_add(*new_ops, op);
+        }
+    }
+    // Some operands changed - update the node.
+    if new_ops.count {
+        m := sd_update_node_operands(dag, n, new_ops);
+        if m != n {
+            // The node morphed into a different node. Mark the original node NewNode to help basic correctness
+            // checking.
+            dag.n_id[n] = XL_TL_NEW;
+            // It morphed into a previously analyzed node - nothing more to do.
+            if dag.n_id[m] != XL_TL_NEW && dag.n_id[m] != XL_TL_UNANALYZED return m;
+            // It morphed into a different new node: calculate its NodeId (its operands are the ones remapped above).
+            n = m;
+        }
+    }
+    // Calculate the NodeId.
+    dag.n_id[n] = cast(s32) sd_nops(dag, n) - num_processed;
+    if dag.n_id[n] == XL_TL_READY array_add(*tl.worklist, n);
+    return n;
+}
+// AnalyzeNewValue: AnalyzeNewNode, updating the value; a processed node is remapped
+xl_tl_analyze_new_value :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue {
+    r := SDValue.{ xl_tl_analyze_new_node(tl, v.node), v.res };
+    if tl.dag.n_id[r.node] == XL_TL_PROCESSED r = xl_tl_remap(tl, r);   // We were passed a processed node, or it morphed into one
+    return r;
+}
+
+// IgnoreNodeResults: pretend all of this node's results are legal
+xl_tl_ignore_node_results :: inline (dag: *Sel_Dag, n: u32) -> bool {
+    o := dag.n_opc[n];
+    return o == ISD.TargetConstant || o == ISD.Register;
 }
 
 // MVT.Other / Glue / Untyped and friends are always legal for the type legalizer.
@@ -100,13 +161,18 @@ xl_promote_target_boolean :: (tl: *Xl_Type_Legalizer, b: SDValue, val_vt: MVT) -
     return sd_get_node(tl.dag, ISD.ZERO_EXTEND, bool_vt, b);
 }
 
+// SetPromotedInteger
 xl_set_promoted :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
-    table_set(*tl.promoted, xl_vkey(from), to);
+    r := xl_tl_analyze_new_value(tl, to);
+    table_set(*tl.promoted, xl_vkey(from), r);
     tl.changed = true;
 }
+// SetExpandedInteger / SetSplitVector
 xl_set_expanded :: (tl: *Xl_Type_Legalizer, from: SDValue, lo: SDValue, hi: SDValue) {
-    table_set(*tl.expanded_lo, xl_vkey(from), lo);
-    table_set(*tl.expanded_hi, xl_vkey(from), hi);
+    l := xl_tl_analyze_new_value(tl, lo);
+    h := xl_tl_analyze_new_value(tl, hi);
+    table_set(*tl.expanded_lo, xl_vkey(from), l);
+    table_set(*tl.expanded_hi, xl_vkey(from), h);
     tl.changed = true;
 }
 xl_get_expanded :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue, SDValue {
@@ -115,35 +181,112 @@ xl_get_expanded :: (tl: *Xl_Type_Legalizer, v: SDValue) -> SDValue, SDValue {
     if !f1 || !f2 xl_fatal(tprint("type legalizer: operand % of % was not expanded", v.res, isd_node_name(sd_opc(tl.dag, v.node))));
     return xl_tl_remap(tl, lo), xl_tl_remap(tl, hi);
 }
-// ReplaceValueWith
-xl_replace_value :: (tl: *Xl_Type_Legalizer, from: SDValue, to: SDValue) {
-    if from.node == to.node && from.res == to.res return;
-    sd_replace_all_uses_with(tl.dag, from, to);
+// ReplaceValueWith: the specified value was legalized to the specified other value. Update the DAG and NodeIds
+// replacing any uses of From to use To instead.
+xl_replace_value :: (tl: *Xl_Type_Legalizer, from: SDValue, to_in: SDValue) {
+    if from == to_in return;   // (a sub-method that updated the node in place)
+    assert(from.node != to_in.node, "Potential legalization loop!");
+    dag := tl.dag;
     tl.changed = true;
+    // If expansion produced new nodes, make sure they are properly marked.
+    to := xl_tl_analyze_new_value(tl, to_in);
+    // Anything that used the old node should now use the new one. Note that this can potentially cause recursive
+    // merging. (NodeUpdateListener: the DAG records its NodeDeleted / NodeUpdated events while we listen.)
+    nodes_to_analyze: [..] u32; nodes_to_analyze.allocator = temp;   // SmallSetVector: insertion order, unique
+    was_listening := dag.listen_events;
+    dag.listen_events = true;
+    events_start := dag.events.count;
+    rauw :: (from: SDValue, to: SDValue) #expand {
+        e0 := dag.events.count;
+        sd_replace_all_uses_with(dag, from, to);
+        xl_tl_listen(tl, *nodes_to_analyze, e0);
+    }
+    while true {
+        // The old node may be present in a map like ExpandedIntegers or PromotedIntegers. Inform maps about the
+        // replacement.
+        if from != to table_set(*tl.replaced, xl_vkey(from), to);
+        rauw(from, to);
+        // Process the list of nodes that need to be reanalyzed.
+        while nodes_to_analyze.count {
+            n := pop(*nodes_to_analyze);
+            // The node was analyzed while reanalyzing an earlier node - it is safe to skip.
+            if dag.n_id[n] != XL_TL_NEW continue;
+            // Analyze the node's operands and recalculate the node ID.
+            m := xl_tl_analyze_new_node(tl, n);
+            if m != n {
+                // The node morphed into a different node. Make everyone use the new node instead.
+                assert(dag.n_id[m] != XL_TL_NEW, "Analysis resulted in NewNode!");
+                assert(sd_nvals(dag, n) == sd_nvals(dag, m), "Node morphing changed the number of results!");
+                for i: 0..cast(s64) sd_nvals(dag, n) - 1 {
+                    old_val := SDValue.{n, cast(u32) i};
+                    new_val := SDValue.{m, cast(u32) i};
+                    if dag.n_id[m] == XL_TL_PROCESSED new_val = xl_tl_remap(tl, new_val);
+                    rauw(old_val, new_val);
+                    // Re-remap after the RAUW (it may have deleted nodes via CSE, adding ReplacedValues entries).
+                    o2 := xl_tl_remap(tl, old_val);
+                    n2 := xl_tl_remap(tl, new_val);
+                    if o2 != n2 table_set(*tl.replaced, xl_vkey(o2), n2);
+                }
+                // The original node continues to exist in the DAG, marked NewNode.
+            }
+        }
+        // When recursively update nodes with new nodes, it is possible to have new uses of From due to CSE. If this
+        // happens, replace the new uses of From with To.
+        if !sd_has_any_use_of_value(dag, from) break;
+    }
+    dag.listen_events = was_listening;
+    dag.events.count = events_start;
 }
-
-XL_TL_RESTART_LIMIT :: 1000;
+// NodeUpdateListener::NodeDeleted / NodeUpdated for the events since `from`
+xl_tl_listen :: (tl: *Xl_Type_Legalizer, nodes_to_analyze: *[..] u32, from: s64) {
+    dag := tl.dag;
+    set_insert :: (s: *[..] u32, n: u32) { for s.* if it == n return; array_add(s, n); }
+    set_remove :: (s: *[..] u32, n: u32) { for s.* if it == n { array_ordered_remove_by_index(s, it_index); return; } }
+    for k: from..dag.events.count - 1 {
+        ev := dag.events[k];
+        if ev.e != SD_NULL_NODE {
+            // NodeDeleted(N, E): note the replacement N -> E in ReplacedValues; the deleted node will not be analyzed.
+            xl_tl_note_deletion(tl, ev.n, ev.e);
+            set_remove(nodes_to_analyze, ev.n);
+            // The result of a ReplacedValues mapping is not allowed to be marked NewNode.
+            if dag.n_id[ev.e] == XL_TL_NEW set_insert(nodes_to_analyze, ev.e);
+        } else {
+            // NodeUpdated(N): an operand may now be processed already; recompute its flags.
+            dag.n_id[ev.n] = XL_TL_NEW;
+            set_insert(nodes_to_analyze, ev.n);
+        }
+    }
+}
 
 // DAGTypeLegalizer::run
 xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
     tl: Xl_Type_Legalizer;
     tl.dag = dag; tl.st = st;
-    tl.log_seen = dag.deleted_log.count;
-    any := false;
-    // nodes already legalized (their illegal values live in the maps): dense by node row
-    handled: [..] bool; handled.allocator = temp;
-    is_handled :: inline (h: *[..] bool, n: u32) -> bool { return cast(s64) n < h.count && h.*[n]; }
-    for iter: 0..1_000_000 {
-        if iter == 1_000_000 xl_fatal("type legalization did not converge");
-        tl.changed = false;
-        sd_assign_topological_order(dag);
-        order := sd_all_nodes(dag);
-        restart := false;
-        for n: order { while true {   // (node n until it has nothing left to legalize)
-            if is_handled(*handled, n) break;
-            if sd_is_machine_opcode(sd_opc(dag, n)) break;
-            if sd_use_empty(dag, n) && n != dag.root.node break;   // dead (replaced): removed at the end
-            done := false;
+    tl.worklist.allocator = temp;
+    changed := false;
+    // A dummy handle (not in AllNodes) references the root, preventing it from being deleted and tracking any changes
+    // of the root. (LLVM's HandleSDNode also passes through the worklist once the root is processed; it legalizes
+    // nothing and creates nothing, so leaving it out does not change the order of the other nodes.)
+    h := sd_handle_begin(dag, dag.root);
+    // The root of the dag may dangle to deleted nodes until the type legalizer is done. Set it to null to avoid
+    // confusion.
+    dag.root = SD_NULL;
+    // Walk all nodes in the graph, assigning them a NodeId of 'ReadyToProcess' (and remembering them) if they are
+    // leaves and assigning 'Unanalyzed' if non-leaves.
+    n := dag.first;
+    while n != SD_NULL_NODE {
+        if sd_nops(dag, n) == 0 { dag.n_id[n] = XL_TL_READY; array_add(*tl.worklist, n); }
+        else dag.n_id[n] = XL_TL_UNANALYZED;
+        n = dag.n_next[n];
+    }
+    // Now that we have a set of nodes to process, handle them all.
+    while tl.worklist.count {
+        n := pop(*tl.worklist);
+        assert(dag.n_id[n] == XL_TL_READY, "Node should be ready if on worklist!");
+        node_done := false;
+        if !xl_tl_ignore_node_results(dag, n) {
+            // Scan the values produced by the node, checking to see if any result types are illegal. The calls must
+            // take care of *all* of the node's results.
             for r_: 0..cast(s64) sd_nvals(dag, n) - 1 {
                 r := cast(u32) r_;
                 vt := sd_node_vt(dag, n, r);
@@ -157,47 +300,86 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
                     case TA_SCALARIZE_VECTOR; xl_scalarize_vector_result(*tl, n, r);
                     case; xl_fatal(tprint("unsupported: type legalization action % for % (%)", a, mvt_name(vt), isd_node_name(sd_opc(dag, n))));
                 }
-                if cast(s64) n >= handled.count {
-                    old := handled.count;
-                    array_resize(*handled, max(cast(s64) n + 1, dag.n_opc.count), initialize = false);
-                    memset(handled.data + old, 0, handled.count - old);
-                }
-                handled[n] = true;
-                done = true;
+                changed = true;
+                node_done = true;
                 break;
             }
-            if done break;
+        }
+        if !node_done {
+            // Scan the operand list for the node, handling any nodes with operands that are illegal. The calls must
+            // either replace all of the node's results using ReplaceValueWith and return false, or update the
+            // node's operands in place and return true.
+            needs_reanalyzing := false;
             for i: 0..cast(s64) sd_nops(dag, n) - 1 {
                 op := sd_op(dag, n, cast(u32) i);
-                if !is_handled(*handled, op.node) continue;
+                if xl_tl_ignore_node_results(dag, op.node) continue;
                 vt := sd_vt(dag, op);
                 a := xl_tl_type_action(*tl, vt);
                 if a == TA_LEGAL continue;
                 if a == {
-                    case TA_PROMOTE_INTEGER; xl_promote_integer_operand(*tl, n, cast(u32) i);
-                    case TA_EXPAND_INTEGER;  xl_expand_integer_operand(*tl, n, cast(u32) i);
-                    case TA_WIDEN_VECTOR;    xl_widen_vector_operand(*tl, n, cast(u32) i);
-                    case TA_SPLIT_VECTOR;    xl_split_vector_operand(*tl, n, cast(u32) i);
-                    case TA_SCALARIZE_VECTOR; xl_scalarize_vector_operand(*tl, n, cast(u32) i);
+                    case TA_PROMOTE_INTEGER; needs_reanalyzing = xl_promote_integer_operand(*tl, n, cast(u32) i);
+                    case TA_EXPAND_INTEGER;  needs_reanalyzing = xl_expand_integer_operand(*tl, n, cast(u32) i);
+                    case TA_WIDEN_VECTOR;    needs_reanalyzing = xl_widen_vector_operand(*tl, n, cast(u32) i);
+                    case TA_SPLIT_VECTOR;    needs_reanalyzing = xl_split_vector_operand(*tl, n, cast(u32) i);
+                    case TA_SCALARIZE_VECTOR; needs_reanalyzing = xl_scalarize_vector_operand(*tl, n, cast(u32) i);
                     case; xl_fatal(tprint("unsupported: type legalization action % for operand of %", a, isd_node_name(sd_opc(dag, n))));
                 }
-                done = true;
+                changed = true;
                 break;
             }
-            if !done break;
-            // An operand was legalized: the DAG changed. Small DAGs recompute the topological order and start over
-            // (the original driver; the order decides the nodes' creation order and so the schedule). That is
-            // quadratic in the block size, so a DAG of more than XL_TL_RESTART_LIMIT nodes looks at n again and
-            // goes on along the same order instead; new nodes are picked up by the next sweep. (Both are valid
-            // legalization orders; neither is LLVM's DAGTypeLegalizer worklist order, NOTES "Compile time of llc".)
-            if order.count <= XL_TL_RESTART_LIMIT { restart = true; break; }
+            // The sub-method updated N in place. Check to see if any operands are new, and if so, mark them. If the
+            // node needs revisiting, don't add all users to the worklist etc.
+            if needs_reanalyzing {
+                assert(dag.n_id[n] == XL_TL_READY, "Node ID recalculated?");
+                dag.n_id[n] = XL_TL_NEW;
+                // Recompute the NodeId and correct processed operands, adding the node to the worklist if ready.
+                m := xl_tl_analyze_new_node(*tl, n);
+                // The node didn't morph - nothing special to do, it will be revisited.
+                if m == n continue;
+                // The node morphed - this is equivalent to legalizing by replacing every value of N with the
+                // corresponding value of M. So do that now.
+                assert(sd_nvals(dag, n) == sd_nvals(dag, m), "Node morphing changed the number of results!");
+                for i: 0..cast(s64) sd_nvals(dag, n) - 1 xl_replace_value(*tl, .{n, cast(u32) i}, .{m, cast(u32) i});
+                assert(dag.n_id[n] == XL_TL_NEW, "Unexpected node state!");
+                // The node continues to live on as part of the NewNode fungus that grows on top of the useful nodes.
+                continue;
+            }
         }
-        if restart break; }
-        if !tl.changed break;
-        any = true;
+        // NodeDone: the node was processed, potentially creating new nodes. Mark it as processed and add its users to
+        // the worklist as appropriate.
+        assert(dag.n_id[n] == XL_TL_READY, "Node ID recalculated?");
+        dag.n_id[n] = XL_TL_PROCESSED;
+        u := dag.n_first_use[n];
+        while u != SD_NULL_NODE {
+            user := dag.uses[u].user;
+            u = dag.uses[u].next;
+            if user == SD_NULL_NODE continue;   // (the root handle)
+            node_id := dag.n_id[user];
+            // This node has two options: it can either be a new node or its Node ID may be a count of the number of
+            // operands it has that are not ready.
+            if node_id > 0 {
+                dag.n_id[user] = node_id - 1;
+                // If this was the last use it was waiting on, add it to the ready list.
+                if node_id - 1 == XL_TL_READY array_add(*tl.worklist, user);
+                continue;
+            }
+            // If this is an unreachable new node, then ignore it. If it ever becomes reachable by being used by a
+            // newly created node then it will be handled by AnalyzeNewNode.
+            if node_id == XL_TL_NEW continue;
+            // Otherwise, this node is new: this is the first operand of it that became ready. Its new NodeId is the
+            // number of operands it has minus 1 (as this node is now processed).
+            assert(node_id == XL_TL_UNANALYZED, "Unknown node ID!");
+            dag.n_id[user] = cast(s32) sd_nops(dag, user) - 1;
+            // If the node only has a single operand, it is now ready.
+            if sd_nops(dag, user) == 1 array_add(*tl.worklist, user);
+        }
     }
+    // If the root changed (e.g. it was a dead load) update the root.
+    dag.root = sd_handle_end(dag, h);
+    // Remove dead nodes. Implicit folding by the DAG.getNode operators and node morphing can cause unreachable nodes
+    // to be around with their flags set to new.
     sd_remove_dead_nodes(dag);
-    return any;
+    return changed;
 }
 
 // ---------------------------------------------------------------- PromoteIntegerResult
@@ -427,7 +609,7 @@ xl_promoted_shift_amount :: (tl: *Xl_Type_Legalizer, amt: SDValue) -> SDValue {
 
 // ---------------------------------------------------------------- PromoteIntegerOperand
 
-xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool {
     dag := tl.dag;
     opc := sd_opc(dag, n);
     res: SDValue;
@@ -438,15 +620,17 @@ xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
             new_ops := SDValue.[ops[0], xl_promote_target_boolean(tl, ops[1], .Other), ops[2]];
             nn := sd_update_node_operands(dag, n, new_ops);
             tl.changed = true;
-            if nn != n xl_replace_value(tl, .{n, 0}, .{nn, 0});   // CSE'd into an existing node
-            return;
+            // (UpdateNodeOperands: N itself when updated in place, else the existing equal node)
+            if nn == n return true;
+            xl_replace_value(tl, .{n, 0}, .{nn, 0});
+            return false;
         case ISD.STORE;
             // PromoteIntOp_STORE: truncating store of the promoted value
             assert(op_no == 1);
             val := xl_get_promoted(tl, ops[1]);
             st := sd_get_trunc_store(dag, ops[0], val, ops[2], dag.n_mem_vt[n], dag.n_mmo[n]);
             xl_replace_value(tl, .{n, 0}, st);
-            return;
+            return false;
         case ISD.ZERO_EXTEND;
             p := xl_get_promoted(tl, ops[0]);
             p = sd_get_any_ext_or_trunc(dag, p, sd_node_vt(dag, n, 0));
@@ -504,7 +688,11 @@ xl_promote_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         case;
             xl_fatal(tprint("unsupported: promoting operand % of %", op_no, isd_node_name(opc)));
     }
+    // If the result is N, the sub-method updated N in place. Tell the legalizer core about this.
+    if res.node == n return true;
+    // Update the DAG with the new node.
     xl_replace_value(tl, .{n, 0}, res);
+    return false;
 }
 
 // ---------------------------------------------------------------- ExpandIntegerResult / ExpandIntegerOperand
@@ -697,7 +885,7 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
     xl_set_expanded(tl, .{n, r}, lo, hi);
 }
 
-xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
+xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool {
     dag := tl.dag;
     opc := sd_opc(dag, n);
     ops := sd_node_ops(dag, n);
@@ -723,7 +911,7 @@ xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
                     res = sd_get_token_factor(dag, .[s0, s1]);
                 }
                 xl_replace_value(tl, .{n, 0}, res);
-                return;
+                return false;
             }
             lo, hi := xl_get_expanded(tl, ops[1]);
             nvt := sd_vt(dag, lo);
@@ -766,7 +954,11 @@ xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) {
         case;
             xl_fatal(tprint("unsupported: expanding operand % of %", op_no, isd_node_name(opc)));
     }
+    // If the result is N, the sub-method updated N in place. Tell the legalizer core about this.
+    if res.node == n return true;
+    // Update the DAG with the new node.
     xl_replace_value(tl, .{n, 0}, res);
+    return false;
 }
 
 // RTLIB::getFPTOSINT/getFPTOUINT (to_int) and getSINTTOFP/getUINTTOFP for i128 (x86-64 Linux names)
