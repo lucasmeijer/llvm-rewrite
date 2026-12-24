@@ -47,13 +47,14 @@ fn main() {
         else if a == "-o" { i++; if i < av.len { output.clear(); output.append(av[i]); } }
         else if starts_with(a, "-o=") { output.clear(); output.append(a[3..]); }
         else if starts_with(a, "-passes=") {
-            if have_pipeline { write_stderr("opt: -passes may only be given once\n"); exit(1); }
+            // cl::opt keeps the last occurrence (LLVM's opt runs only the last -passes)
+            pipeline.clear();
             pipeline.append(a[8..]);
             have_pipeline = true;
         }
         else if a == "-passes" {
             // cl::opt<std::string> also takes its value as the next argument
-            if have_pipeline { write_stderr("opt: -passes may only be given once\n"); exit(1); }
+            pipeline.clear();
             i++;
             if i < av.len { pipeline.append(av[i]); }
             have_pipeline = true;
