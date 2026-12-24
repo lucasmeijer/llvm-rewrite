@@ -1963,8 +1963,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   the OP_ / IID_ globals are not initialized yet when a generated table is: rerun gen_vp.py after gen_iids.goose or
   the opcodes change. vecutils.goose and ic_calls.goose still fail loudly on VP intrinsics; evp_row / VP_EVL_POS
   are what they need.
-- Not ported in the llc IR passes (fail loudly; the imported tests that need them): AtomicExpand's generic / RMW / cmpxchg libcalls, InterleavedAccess's AVX lowering
-  (X86InterleavedAccess.cpp). ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every
+- x86_interleaved.goose (X86InterleavedAccess.cpp) lowers interleaved loads / stores with AVX; checked on the
+  imported tests and the 261 O2 llc inputs with -mattr=+avx2 and +avx512f,+avx512bw,+avx512vl.
+- Not ported in the llc IR passes (fail loudly): AtomicExpand's generic / RMW / cmpxchg libcalls. ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every
   ConstantHoisting test and the 261 O2 llc inputs).
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
   canon-freeze, loop-term-fold, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist,

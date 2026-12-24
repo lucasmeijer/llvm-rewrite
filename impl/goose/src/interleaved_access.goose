@@ -2,8 +2,7 @@
 // lowerInterleavedLoad, replaceBinOpShuffles, tryReplaceExtracts, lowerInterleavedStore, lowerDeinterleaveIntrinsic,
 // lowerInterleaveIntrinsic, isDeInterleaveMask, isReInterleaveMask) with ShuffleVectorInst::isDeInterleaveMaskOfFactor
 // and isInterleaveMask (llvm/lib/IR/Instructions.cpp) and X86TargetLowering::getMaxSupportedInterleaveFactor (4).
-// X86's lowerInterleavedLoad / lowerInterleavedStore need AVX (X86InterleavedAccessGroup::isSupported): with AVX a
-// matched group fails loudly (X86InterleavedAccess.cpp is not ported). The (de)interleave intrinsics are never
+// X86's lowerInterleavedLoad / lowerInterleavedStore (AVX only) are in x86_interleaved.goose. The (de)interleave intrinsics are never
 // lowered on X86 (lower*IntrinsicTo* are TargetLowering's defaults), masked / vp accesses fail loudly.
 import std;
 import ir;
@@ -17,6 +16,7 @@ import gen_iids;
 import tti_x86;
 import sroa;
 import cgp_inst;
+import x86_interleaved;
 
 fn ia_np(what: const u8[:]) { fatal(str("interleaved-access: ", what, " is not ported yet")); }
 
@@ -147,9 +147,10 @@ fn ia_lower_interleaved_load(ld: i32) -> bool {
     }
     if !ia_try_replace_extracts(extracts, shuffles) { return false; }
     let bchanged = ia_replace_binop_shuffles(binops, shuffles, ld);
-    // TLI->lowerInterleavedLoad: X86InterleavedAccessGroup::isSupported needs AVX
-    if x86_avx() { ia_np("X86 interleaved load lowering (AVX)"); }
-    return extracts.len > 0 || bchanged;
+    if !x86_lower_interleaved_load(ld, shuffles, indices, factor) { return extracts.len > 0 || bchanged; }
+    for s in shuffles { ia_dead_add(s); }
+    ia_dead_add(ld);
+    return true;
 }
 
 // replaceBinOpShuffles
@@ -236,9 +237,10 @@ fn ia_lower_interleaved_store(st: i32) -> bool {
         f++;
     }
     if !found { return false; }
-    // TLI->lowerInterleavedStore: X86InterleavedAccessGroup::isSupported needs AVX
-    if x86_avx() { ia_np("X86 interleaved store lowering (AVX)"); }
-    return false;
+    if !x86_lower_interleaved_store(st, sv, f) { return false; }
+    ia_dead_add(st);
+    ia_dead_add(sv);
+    return true;
 }
 
 fn ia_deinterleave_factor(id: i32) -> i64 {
@@ -262,8 +264,13 @@ fn ia_interleave_factor(id: i32) -> i64 {
     return 0;
 }
 
+// DeadInsts (SmallSetVector): erased at the end of the function
+var ia_dead: i32[>..<];
+fn ia_dead_add(i: i32) { if position(ia_dead, i) < 0 { ia_dead.push(i); } }
+
 fn interleaved_access_run(fv: i32) -> u32 {
     dt_get(fv, DT_DOM);
+    ia_dead.clear();
     var changed = false;
     // instructions(F): the next instruction is taken after the current one is processed
     var b = func_first_block(fv);
@@ -298,6 +305,8 @@ fn interleaved_access_run(fv: i32) -> u32 {
       }
       b = block_next(b);
     }
+    for d in ia_dead { inst_erase_from_parent(d); }
+    ia_dead.clear();
     if !changed { return PA_ALL; }
     // the legacy pass preserves nothing besides its required DominatorTree's users' view; CFG unchanged
     return PA_CFG;
