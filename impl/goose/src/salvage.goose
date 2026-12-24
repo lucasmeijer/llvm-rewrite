@@ -5,8 +5,8 @@
 // GEPOperator::collectOffset (llvm/lib/IR/Operator.cpp) and the DbgVariableRecord location setters
 // (replaceVariableLocationOp, addVariableLocationOps, setKillLocation).
 //
-// Debug users come from the central metadata tracking (dinfo.goose find_dbg_users). dbg_assign address
-// salvaging is not ported (fails loudly).
+// Debug users come from the central metadata tracking (dinfo.goose find_dbg_users), salvageDbgAssignAddress
+// included.
 import std;
 import ir;
 import irutil;
@@ -492,12 +492,45 @@ fn sv_add_location_ops(r: i32, addl: const i32[:], e: i32) {
     dbg_set_loc(r, md_get(MK_DIARGLIST, -1, mdsv, false));
 }
 
+// DbgVariableRecord::getAddress of a dbg_assign: -1 when it is not a ValueAsMetadata
+fn sv_assign_address(r: i32) -> i32 {
+    let m = dbgrecs[r].addr;
+    if m >= 0 && mds[m].kind == MK_VALUE { return mds[m].extra; }
+    return -1;
+}
+// salvageDbgAssignAddress(Assign)
+fn sv_salvage_dbg_assign_address(r: i32) {
+    let a = sv_assign_address(r);
+    if a < 0 || !is_inst(a) { return; }
+    var ops: i64[>..<] = [];
+    var addl: i32[>..<] = [];
+    let nv = sv_salvage_impl(a, 0, ops, addl);
+    if nv < 0 { return; }
+    var e = sv_append_ops_to_arg(dbgrecs[r].aexpr, ops, 0, false);
+    e = sv_fold_constant_math(e);
+    if addl.len == 0 {
+        dbg_set_addr(r, md_value(nv));
+        dbgrecs[r].aexpr = e;
+    } else {
+        // setKillAddress
+        dbg_set_addr(r, md_value(c_poison(vals[a].ty)));
+    }
+}
+
 // salvageDebugInfoForDbgValues(I, DPUsers)
 fn salvage_debug_info_for(i: i32, users: const i32[:]) {
     var salvaged = false;
     for r in users {
         let kind = dbgrecs[r].kind as i64;
-        if kind == DR_ASSIGN { fatal("salvageDebugInfo: dbg_assign records are not ported yet"); }
+        if kind == DR_ASSIGN {
+            if sv_assign_address(r) == i {
+                sv_salvage_dbg_assign_address(r);
+                salvaged = true;
+            }
+            var vs: i32[>..<] = [];
+            sv_location_ops(r, vs);
+            if vs.len == 0 || vs[0] != i { continue; }
+        }
         let stack_value = kind != DR_DECLARE;
         var ls: i32[>..<] = [];
         sv_location_ops(r, ls);
