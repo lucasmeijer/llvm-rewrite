@@ -27,6 +27,7 @@ import loop_versioning_licm;
 import hardware_loops;
 import loop_unroll_and_jam;
 import lower_matrix;
+import utility_passes;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -46,6 +47,14 @@ let XP_SLSR = 1615;
 let XP_HARDWARE_LOOPS = 1616;   // arg: hwl_parse_options
 let XP_INVALIDATE_ALL = 1617;   // InvalidateAllAnalysesPass
 let XP_LOWER_MATRIX = 1618;     // arg: 1 = minimal
+let XP_INSTNAMER = 1619;
+let XP_STRIP_CONVERGENCE = 1620;
+let XP_REG2MEM = 1621;
+// module passes
+let XP_METARENAMER = 1900;
+let XP_STRIP = 1901;
+let XP_STRIP_NONDEBUG = 1902;
+let XP_STRIP_DEAD_CG_PROFILE = 1903;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -141,6 +150,9 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "nary-reassociate" { return XP_NARY_REASSOCIATE as i32, 0, false; }
     if name == "slsr" { return XP_SLSR as i32, 0, false; }
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL as i32, 0, false; }
+    if name == "instnamer" { return XP_INSTNAMER as i32, 0, false; }
+    if name == "strip-convergence-intrinsics" { return XP_STRIP_CONVERGENCE as i32, 0, false; }
+    if name == "reg2mem" { return XP_REG2MEM as i32, 0, false; }
     if xp_param_name_is(name, "lower-matrix-intrinsics") {
         // parseSinglePassOption(Params, "minimal", "LowerMatrixIntrinsics")
         var ps = xp_params(name, "lower-matrix-intrinsics");
@@ -200,6 +212,10 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
 
 // A module pass name -> (pass id, arg, required); pass id -1 if not ours.
 fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
+    if name == "metarenamer" { return XP_METARENAMER as i32, 0, false; }
+    if name == "strip" { return XP_STRIP as i32, 0, false; }
+    if name == "strip-nondebug" { return XP_STRIP_NONDEBUG as i32, 0, false; }
+    if name == "strip-dead-cg-profile" { return XP_STRIP_DEAD_CG_PROFILE as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -228,6 +244,13 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_HARDWARE_LOOPS => "HardwareLoopsPass",
         XP_INVALIDATE_ALL => "InvalidateAllAnalysesPass",
         XP_LOWER_MATRIX => "LowerMatrixIntrinsicsPass",
+        XP_INSTNAMER => "InstructionNamerPass",
+        XP_METARENAMER => "MetaRenamerPass",
+        XP_STRIP => "StripSymbolsPass",
+        XP_STRIP_NONDEBUG => "StripNonDebugSymbolsPass",
+        XP_STRIP_DEAD_CG_PROFILE => "StripDeadCGProfilePass",
+        XP_STRIP_CONVERGENCE => "StripConvergenceIntrinsicsPass",
+        XP_REG2MEM => "RegToMemPass",
         XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
@@ -260,6 +283,9 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_HARDWARE_LOOPS => { return hardware_loops_run(fv, arg); },
         XP_INVALIDATE_ALL => { return PA_NONE; },
         XP_LOWER_MATRIX => { return lower_matrix_intrinsics_run(fv, arg == 1); },
+        XP_INSTNAMER => { return instnamer_run(fv); },
+        XP_STRIP_CONVERGENCE => { return strip_convergence_intrinsics_run(fv); },
+        XP_REG2MEM => { return reg2mem_run(fv); },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -280,6 +306,10 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
 // Returns the module pass's preserved set (PA_ALL = no change).
 fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
     match p {
+        XP_METARENAMER => { return metarenamer_run(m); },
+        XP_STRIP => { return strip_symbols_run(m); },
+        XP_STRIP_NONDEBUG => { return strip_nondebug_run(m); },
+        XP_STRIP_DEAD_CG_PROFILE => { return strip_dead_cg_profile_run(m); },
         _ => { fatal("internal: unknown extra module pass id"); return PA_ALL; },
     }
 }
