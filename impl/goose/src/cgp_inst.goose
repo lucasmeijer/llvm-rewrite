@@ -661,7 +661,11 @@ fn cgp_optimize_call_inst(ci: i32) -> bool, i64 {
     if id != 0 {
         if id == IID_allow_runtime_check || id == IID_allow_ubsan_check || id == IID_experimental_widenable_condition {
             if vals[ci].first_use < 0 { inst_erase_from_parent(ci); return true, CGP_NOT_MODIFY_DT; }
-            cgp_np("replaceAndRecursivelySimplify of allow.runtime.check / allow.ubsan.check / widenable.condition");
+            // resetIteratorIfInvalidatedWhileCalling(BB, replaceAndRecursivelySimplify(CI, true, TLInfo, nullptr))
+            let h = cgp_iter_handle();
+            cgp_replace_and_recursively_simplify(ci, c_true());
+            cgp_iter_check(h, bb);
+            return true, CGP_NOT_MODIFY_DT;
         }
         if id == IID_launder_invariant_group || id == IID_strip_invariant_group {
             let av = cb_arg(ci, 0);
@@ -906,4 +910,24 @@ fn cgp_dup_ret_to_enable_tail_call_opts(bb: i32) -> bool, i64 {
 
 fn cgp_may_be_permitted_as_tail_call(fv: i32, ci: i32, reti: i32) -> bool {
     return cgp_tl_may_be_emitted_as_tail_call(ci) && cgp_attributes_permit_tail_call(fv, ci);
+}
+
+// replaceAndRecursivelySimplify(I, SimpleV, TLI, DT = nullptr, AC = nullptr) (InstructionSimplify.cpp)
+fn cgp_replace_and_recursively_simplify(i0: i32, simple: i32) {
+    var wl: i32[>..<] = [];
+    var u = vals[i0].first_use;
+    while u >= 0 { let us = uses[u].user; if us != i0 && cgp_pos(wl, us) < 0 { wl.push(us); } u = uses[u].next; }
+    rauw(i0, simple);
+    if !inst_is_eh_pad(i0) && !is_terminator_op(iop(i0)) && !inst_may_have_side_effects(i0) { inst_erase_from_parent(i0); }
+    var idx: i64 = 0;
+    while idx < wl.len {
+        let i = wl[idx];
+        idx++;
+        let sv = cgp_simplify_phi(i);
+        if sv < 0 { continue; }
+        var w = vals[i].first_use;
+        while w >= 0 { let us = uses[w].user; if cgp_pos(wl, us) < 0 { wl.push(us); } w = uses[w].next; }
+        rauw(i, sv);
+        if !inst_is_eh_pad(i) && !is_terminator_op(iop(i)) && !inst_may_have_side_effects(i) { inst_erase_from_parent(i); }
+    }
 }

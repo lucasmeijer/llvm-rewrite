@@ -1,4 +1,4 @@
-// opt -passes=... registration of the IR passes llc runs before instruction selection (the L1.codegen-ir and
+// opt -passes=... registration of the IR passes llc runs (or can run) before instruction selection (the L1.codegen-ir and
 // L1.extra.cg units; pass ids 2000..2199). passmgr.goose calls cgo_parse_* while parsing a pipeline and cgo_run_*
 // for these ids, like extra_passes.goose does for 1600..1999. The new-PM wrappers follow the passes' run()
 // methods (CodeGenPrepare.cpp, AtomicExpandPass.cpp, LoopStrengthReduce.cpp, PreISelIntrinsicLowering.cpp, ...);
@@ -20,6 +20,7 @@ import interleaved_access;
 import expand_reductions;
 import x86_partial_reduction;
 import lsr_impl;
+import loop_term_fold;
 
 let CGO_CODEGENPREPARE = 2000;
 let CGO_ATOMIC_EXPAND = 2001;
@@ -30,6 +31,7 @@ let CGO_EXPAND_REDUCTIONS = 2005;
 let CGO_X86_PARTIAL_REDUCTION = 2006;
 let CGO_LOOP_REDUCE = 2050;           // loop passes
 let CGO_CANON_FREEZE = 2051;
+let CGO_LOOP_TERM_FOLD = 2052;
 let CGO_PRE_ISEL = 2100;              // module passes
 let CGO_NOOP_MODULE = 2101;           // require<libcall-lowering-info> / invalidate<libcall-lowering-info>
 
@@ -50,6 +52,7 @@ fn cgo_parse_function(name: const u8[:]) -> i32, i32, bool {
 fn cgo_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "loop-reduce" { return CGO_LOOP_REDUCE as i32, 0, false; }
     if name == "canon-freeze" { return CGO_CANON_FREEZE as i32, 0, false; }
+    if name == "loop-term-fold" { return CGO_LOOP_TERM_FOLD as i32, 0, false; }
     return -1, 0, false;
 }
 // A module pass name -> (pass id, arg, required)
@@ -71,6 +74,7 @@ fn cgo_class_name(p: i64) -> const u8[:] {
         CGO_X86_PARTIAL_REDUCTION => "X86PartialReductionPass",
         CGO_LOOP_REDUCE => "LoopStrengthReducePass",
         CGO_CANON_FREEZE => "CanonicalizeFreezeInLoopsPass",
+        CGO_LOOP_TERM_FOLD => "LoopTermFoldPass",
         CGO_PRE_ISEL => "PreISelIntrinsicLoweringPass",
         CGO_NOOP_MODULE => "RequireAnalysisPass",
         _ => "Pass",
@@ -102,6 +106,7 @@ fn cgo_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
     match p {
         CGO_LOOP_REDUCE => { return lsr_loop_pass_run(l); },
         CGO_CANON_FREEZE => { return canon_freeze_loop_pass_run(l); },
+        CGO_LOOP_TERM_FOLD => { return loop_term_fold_loop_pass_run(l); },
         _ => { fatal("internal: unknown codegen loop pass id"); return PA_ALL; },
     }
 }

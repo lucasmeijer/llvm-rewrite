@@ -209,3 +209,30 @@ to x86 under `tests/pass/<pass>/`.
   discount are dead without indexed modes.
 - `-lower-interleaved-accesses` is read only by the legacy InterleavedAccess pass; `-bbsections-guided-section-prefix`
   only with a cached basic-block-sections profile reader: both change nothing in `opt -passes=...`.
+
+## Details that changed output (goose_cgir, verified by `-start-before=P -stop-after=P` isolation on the 261 O2 inputs)
+
+- **LSR Expand adds the fixup offset as `SE.getUnknown(ConstantInt)`** (`Immediate::getUnknownSCEV`), not as a
+  SCEVConstant, so `StrengthenNoWrapFlags` never sees a constant operand and the expanded `add` / `getelementptr`
+  carries no nuw/nsw. Using `getConstant` infers flags LLVM doesn't (about a dozen inputs differed only there).
+- **`for (const IVInc &Inc : Chain)` skips the head**: `IVChain::begin()` is `std::next(Incs.begin())`
+  (GenerateIVChain, isProfitableChain).
+- **NarrowSearchSpace heuristics run often**: unrolled loops easily reach the 65535-combination complexity limit
+  (13 of the 261 O2 inputs), so DetectingSupersets / CollapsingUnrolledCode / FilterSameScaledReg /
+  MergingUsesOutsideLoop / PickingWinnerRegs matter for ordinary code.
+- **opt's TargetMachine has CodeGenOptLevel None** unless `-codegen-opt-level` is given (optdriver.cpp
+  `GetCodeGenOptLevel` returns the unset cl::opt, 0), so `opt -passes=codegenprepare` never bypasses slow divisions
+  on x86 (X86TargetLowering only adds the bypass widths at CodeGenOptLevel::Default and above).
+- **X86 PredictableSelectIsExpensive = `getSchedModel().isOutOfOrder()`, i.e. MicroOpBufferSize > 1** of the
+  *tuning* CPU's model. Without `-mcpu`/`tune-cpu` the tuning CPU is "i586", a `Proc<>`, which uses GenericModel
+  (out of order), so CodeGenPrepare's select-to-branch is on (`-mcpu=i586` turns it off through the features, not
+  the model). LoopMicroOpBufferSize is a different field.
+- **placeDbgValues** moves a record after a phi with `insertDbgRecordBefore(DVR, getFirstInsertionPt())`; that
+  iterator has the head bit, so the record goes to the *head* of the marker (moving several records one by one
+  reverses them). After a non-phi it is `insertDbgRecordAfter` (head of the next marker).
+- **CodeGenPrepare type promotion**: instructions the TypePromotionTransaction removed are only deleted at the end
+  of the iteration (`deleteValue`), and `ValueAsMetadata::handleDeletion` turns debug records still pointing at them
+  into `poison`; a rolled-back UsesReplacer puts its records back (`replaceVariableLocationOp(New, Inst)`), and a
+  rolled-back InstructionRemover re-inserts the instruction and moves back the records that fell onto the next
+  marker (`getDbgReinsertionPosition` / `reinsertInstInDbgRecords`).
+- **splitBasicBlock** gives the new branch `I->getStableDebugLoc()->getWithoutAtom()` (atomGroup/atomRank dropped).

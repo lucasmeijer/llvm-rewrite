@@ -52,6 +52,7 @@ import cgp_tl;
 import cgp_inst;
 import cgp_addr;
 import vecutils;
+import mem2reg;
 import salvage;
 import bpi;
 import clone_function;
@@ -234,7 +235,7 @@ fn cgp_split_indirectbr_critical_edges(fv: i32) -> bool {
             phi_add_incoming(mp, nind, target);
             phi_add_incoming(mp, dphi, direct);
             // applyMergedLocation(DirPHI->getDebugLoc(), IndPHI->getDebugLoc())
-            if inst_get_md(dphi, 0) >= 0 || idl >= 0 { cgp_np("SplitIndirectBrCriticalEdges of phis with debug locations (getMergedLocation)"); }
+            inst_set_md(mp, 0, m2r_merged_location(inst_get_md(dphi, 0), idl));
             rauw(iphi, mp);
             inst_erase_from_parent(iphi);
         }

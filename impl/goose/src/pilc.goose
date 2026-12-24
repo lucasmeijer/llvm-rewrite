@@ -2,7 +2,6 @@
 // runPartiallyInlineLibCalls; the legacy pass llc runs and PartiallyInlineLibCallsPass::run), with
 // X86TTIImpl::isFCmpOrdCheaperThanFCmpZero (false) and BasicTTIImpl::haveFastSqrt.
 // The DominatorTree is updated (lazily, through the DomTreeUpdater) only when it is available, as in LLVM.
-// Not ported (fail loudly): branch weights for a function with an entry count.
 import std;
 import ir;
 import irutil;
@@ -73,7 +72,13 @@ fn pilc_optimize_sqrt(call: i32, cur: i32) -> i32 {
     irb_insert(fc, "", false);
     br_set_cond(cur_term, fc);
     let has_ec, ec = bf_entry_count(block_func(cur));
-    if has_ec { fatal("partially-inline-libcalls: branch weights for a function with an entry count are not ported yet"); }
+    if !flag_bool("profcheck-disable-metadata-fixes", false) && has_ec {
+        // MDBuilder::createLikelyBranchWeights(): (1 << 20) - 1, 1
+        let i1 = c_int(T_I32, 1048575);
+        let i2 = c_int(T_I32, 1);
+        let ops: i32[3] = [md_string("branch_weights"), md_value(i1), md_value(i2)];
+        inst_set_md(cur_term, MDK_PROF, md_get(MK_TUPLE, -1, ops[..], false));
+    }
     phi_add_incoming(phi, call, cur);
     phi_add_incoming(phi, lib_call, lib_bb);
     return join;

@@ -4,8 +4,7 @@
 // LoopStrengthReduce::runOnLoop) and of llvm/lib/Analysis/LoopPass.cpp (LPPassManager's loop queue: the legacy
 // loop pass manager llc runs canon-freeze, iv-users and loop-reduce in).
 // X86: no indexed loads/stores (getFixupInsertPos always answers IVIncInsertPos), no hardware loops, AMK_None.
-// Debug value salvaging is lsr_dvi.goose. Not ported (fails loudly): splitting a landing pad's critical edge in
-// RewriteForPHI.
+// Debug value salvaging is lsr_dvi.goose.
 import std;
 import ir;
 import irutil;
@@ -381,16 +380,18 @@ fn lsr_rewrite_for_phi(pn: i32, u: i64, fxid: i32, f: LF) {
                 if pnl < 0 || parent != loop_header(pnl) {
                     var nbb: i32 = -1;
                     let fnp = first_non_phi(parent);
-                    if fnp >= 0 && iop(fnp) == OP_LANDINGPAD {
-                        lsr_np("RewriteForPHI on a landing pad's edge (SplitLandingPadPredecessors)");
+                    if !(fnp >= 0 && iop(fnp) == OP_LANDINGPAD) {
+                        var o = ces_opts(true, true, false);
+                        o.merge_identical = true;
+                        o.keep_one_input_phis = true;
+                        if lsr_preserve_lcssa { o.preserve_lcssa = true; }
+                        var k: i64 = 0;
+                        while term_succ(t, k) != parent { k++; }
+                        nbb = split_critical_edge(t, k, o, "");
+                    } else {
+                        // SplitLandingPadPredecessors(Parent, BB, "", "", NewBBs, &DTU (eager), &LI)
+                        nbb = split_landing_pad_predecessors(parent, [bb], "", "", true, true, false);
                     }
-                    var o = ces_opts(true, true, false);
-                    o.merge_identical = true;
-                    o.keep_one_input_phis = true;
-                    if lsr_preserve_lcssa { o.preserve_lcssa = true; }
-                    var k: i64 = 0;
-                    while term_succ(t, k) != parent { k++; }
-                    nbb = split_critical_edge(t, k, o, "");
                     if nbb >= 0 {
                         if loop_contains(lsr_l, bb) && !loop_contains(lsr_l, parent) { block_move_before(nbb, parent); }
                         e = nops(pn);
