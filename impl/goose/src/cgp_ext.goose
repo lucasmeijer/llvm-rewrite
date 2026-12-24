@@ -12,7 +12,7 @@
 // Also optimizeInlineAsmInst / IsOperandAMemoryOperand (with the constraint parsing below),
 // tryUnmergingGEPsAcrossIndirectBr and SplitIndirectBrCriticalEdges.
 // Not ported (fail loudly): fixupDbgVariableRecord of a sunk address,
-// pseudo probes, select operands that are loads or calls expensive to speculate.
+// pseudo probes.
 import std;
 import ir;
 import irutil;
@@ -53,6 +53,7 @@ import cgp_inst;
 import cgp_addr;
 import vecutils;
 import mem2reg;
+import speculate;
 import salvage;
 import bpi;
 import clone_function;
@@ -478,8 +479,14 @@ fn cgp_parse_asm_constraints(ci: i32) {
 fn cgp_optimize_inline_asm_inst(ci: i32) -> bool {
     var made = false;
     cgp_parse_asm_constraints(ci);
+    // ArgNo advances only for indirect memory operands and inputs (an indirect output that is not C_Memory, e.g.
+    // "=*r", consumes a call argument without advancing it)
     var mem: i32[>..<] = [];
-    for o in cgp_asm_ops { if o.ctype == CGP_C_MEMORY && o.indirect { mem.push(o.val); } }
+    var argno: i64 = 0;
+    for o in cgp_asm_ops {
+        if o.ctype == CGP_C_MEMORY && o.indirect { mem.push(cb_arg(ci, argno)); argno++; }
+        else if o.kind == CGP_ASM_IN { argno++; }
+    }
     for v in mem { if cgp_optimize_memory_inst(ci, v, vals[v].ty as i32, 4294967295) { made = true; } }
     return made;
 }
@@ -1261,12 +1268,8 @@ fn cgp_tti_expensive_to_speculate(i: i32) -> bool {
 // sinkSelectOperand(TTI, V)
 fn cgp_sink_select_operand(v: i32) -> bool {
     if !is_inst(v) || !cgp_one_use(v) { return false; }
-    let o = iop(v);
-    if o == OP_LOAD || o == OP_CALL {
-        if cgp_tti_expensive_to_speculate(v) { cgp_np("isSafeToSpeculativelyExecute of a load or call select operand"); }
-        return false;
-    }
-    if !safe_to_speculate(v) { return false; }
+    // isSafeToSpeculativelyExecute(I): no context, AC, DT or TLI
+    if !spec_safe(v, -1, false) { return false; }
     return cgp_tti_expensive_to_speculate(v);
 }
 

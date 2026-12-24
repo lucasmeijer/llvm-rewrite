@@ -769,11 +769,11 @@ fn cgp_is_simple_const(v: i32) -> bool {
     return (k == VK_CINT || k == VK_CFP || k == VK_CNULL) && !ty_is_vector(vals[v].ty);
 }
 
-// GetElementPtrInst::hasAllZeroIndices
+// GetElementPtrInst::hasAllZeroIndices: every index a zero ConstantInt (a vector zeroinitializer is not one)
 fn cgp_gep_has_all_zero_indices(g: i32) -> bool {
     for k in 1..nops(g) {
         let x = op(g, k);
-        if !is_constant(x) || !is_null_value(x) { return false; }
+        if !(vals[x].kind == VK_CINT && !ty_is_vector(vals[x].ty) && ap_is_zero(ci_ap(x))) { return false; }
     }
     return true;
 }
