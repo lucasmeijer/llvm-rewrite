@@ -237,7 +237,8 @@ cost exponent; before the fixes diamonds k 3.45 and n8000 OOM-killed, switch -O0
 loops-many n8000 -O2 a segfault):
 - Type legalization restarted with a new topological order after every operand legalization: a DAG of more
   than XL_TL_RESTART_LIMIT (1000) nodes now goes on along the same order (identical output below the limit, where
-  all tests are; the diamonds shape's 8000-select block went from out-of-memory to linear).
+  all tests are; the diamonds shape's 8000-select block went from out-of-memory to linear). [2026-12-24: replaced
+  by the faithful DAGTypeLegalizer worklist driver, see "jai_isel (swarm 2)".]
 - Switch lowering: buildJumpTable's JTProbs / destination / Done lookups, HandlePHINodesInSuccessorBlocks'
   SuccsHandled, PHI incoming-value lookups (sd_phi_incoming_for_block indexes PHIs with > 32 operands), PHI
   elimination's per-PHI block set, RegAllocFast's mayLiveIn / traceCopies (lazy def walks, as LLVM's iterators):
@@ -279,9 +280,8 @@ and a callee table per function (Ir / calls = cost per call finds the outliers, 
 Remaining / next:
 - llc -O0 is ~1.9x LLVM's instructions because LLVM's -O0 uses FastISel (not ported: -O0 output is
   `-fast-isel=false`'s); against LLVM's SelectionDAG at -O0 we are at ~1.15x.
-- **Type legalization is still quadratic** in the block size (xl_legalize_types restarts with a new topological
-  order after every operand legalization: 2.75 s of the 4000-op i128 block). The faithful fix is DAGTypeLegalizer's
-  worklist (ReadyToProcess / NodeId states, ReplaceValueWith). The BURR scheduler's isel_is_reachable allocates and
+- ~~Type legalization is still quadratic~~ (fixed 2026-12-24: xl_legalize_types is now DAGTypeLegalizer's
+  worklist, see "jai_isel (swarm 2)"). The BURR scheduler's isel_is_reachable allocates and
   scans an N-sized `seen` array per query (0.76 s there); LLVM uses ScheduleDAGTopologicalSort (bounded DFS, reused
   BitVector).
 - Per-block costs left in isel: sd_get_leaf builds its CSE key twice, single-VT lists go through the VT-list hash.
@@ -5173,5 +5173,12 @@ Not ported / next steps:
   transferNodesFromList) this made scaling/diamonds `llc -O0` quadratic (n8000 5.7 s, llc 0.2 s).
 - mi_move_before (mi_core) re-adds every operand to its use list, which reorders the lists. LLVM's splice within a
   function keeps them. Where a port moves many instructions (block splits), use a real splice.
+- Type legalizer = DAGTypeLegalizer::run's worklist (xl_legalize_types.jai): NodeIds ReadyToProcess 0 / NewNode -1
+  (a new node's n_id) / Unanalyzed -2 / Processed -3 live in dag.n_id during the run; result setters
+  (xl_set_promoted / expanded / widened / scalarized) call AnalyzeNewValue; operand legalizers return true when they
+  updated the node in place; xl_replace_value is ReplaceValueWith and listens to dag.events (NodeDeleted from CSE
+  merges, NodeUpdated from AddModifiedNodeToCSEMaps; recorded only while dag.listen_events is set). Every map lookup
+  remaps through `replaced` (ReplacedValues). The restart driver's topological sorts are gone (lua -O2 type
+  legalization -21% instructions); output was unchanged on lua/SPASS/sqlite3 -O2.
 - Debug builds: a scratch copy of src/ with `isel_trace := true` (isel_matcher.jai) and a DAG dump on topological
   sort failure (sd_dump) found both crashes quickly. The binary is multi-call: name it `llc`, or it runs as opt.
