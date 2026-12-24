@@ -5301,3 +5301,6 @@ Not ported / next steps:
 - visitFunnelShift (xl_visit_funnel.jai): constant folds, amounts mod width, fsh of a zero half -> shift, the
   x>>C0 / x<<C1 identity, consecutive loads -> one offset load (areNonVolatileConsecutiveLoads,
   makeEquivalentMemoryOrdering), fsh(x, x) -> rotate.
+- visitEXTRACT_SUBVECTOR / visitINSERT_SUBVECTOR (xl_visit_subvector.jai) with narrowExtractedVectorLoad,
+  foldExtractSubvectorFromConcatVectors / FromShuffleVector, narrowExtractedVectorBinOp,
+  narrowInsertExtractVectorBinOp. No change on the O2 corpus (SSE-only targets rarely have wide vectors there).

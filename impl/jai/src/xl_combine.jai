@@ -262,6 +262,8 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.MERGE_VALUES; return xl_visit_merge_values(c, n);
         case ISD.ROTL; #through; case ISD.ROTR; return xl_visit_rotate(c, n);   // (xl_visit_rotate.jai)
         case ISD.FSHL; #through; case ISD.FSHR; return xl_visit_funnel_shift(c, n);   // (xl_visit_funnel.jai)
+        case ISD.EXTRACT_SUBVECTOR; return xl_visit_extract_subvector(c, n);   // (xl_visit_subvector.jai)
+        case ISD.INSERT_SUBVECTOR; return xl_visit_insert_subvector(c, n);
         case ISD.VECTOR_SHUFFLE; return xl_visit_vector_shuffle(c, n);   // (xl_visit_vector_shuffle.jai)
     }
     return SD_NULL;
