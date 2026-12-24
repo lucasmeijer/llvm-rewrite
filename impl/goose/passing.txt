@@ -4999,6 +4999,7 @@ tests/imported/llvm/DebugInfo/Generic/assignment-tracking/licm/merge.ll::roundtr
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/licm/multi-exit.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/loop-deletion/dead-loop.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/loop-deletion/dead-loop.ll::roundtrip
+tests/imported/llvm/DebugInfo/Generic/assignment-tracking/loop-vectorize/remove-redundant-dbg.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/loop-vectorize/remove-redundant-dbg.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/mem2reg/phi.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/mem2reg/single-block-alloca.ll::roundtrip
@@ -5012,13 +5013,16 @@ tests/imported/llvm/DebugInfo/Generic/assignment-tracking/parse-and-verify/instr
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/parse-and-verify/roundtrip.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/parse-and-verify/roundtrip.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/parse-and-verify/verify.ll::roundtrip
+tests/imported/llvm/DebugInfo/Generic/assignment-tracking/remove-redundant-fwd-scan-linked.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/remove-redundant-fwd-scan-linked.ll::roundtrip
+tests/imported/llvm/DebugInfo/Generic/assignment-tracking/remove-redundant.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/remove-redundant.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/salvage-value.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/salvage-value.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/simplifycfg/empty-block.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/simplifycfg/empty-block.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/simplifycfg/speculated-store.ll::roundtrip
+tests/imported/llvm/DebugInfo/Generic/assignment-tracking/slp-vectorizer/merge-scalars.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/slp-vectorizer/merge-scalars.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/sroa/after-inlining.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/sroa/alloca-single-slice.ll::roundtrip
@@ -19216,6 +19220,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/mask-size-less-common-mask.ll::
 tests/imported/llvm/Transforms/SLPVectorizer/X86/mask-size-less-common-mask.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/masked-load-compress-reordered.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/masked-load-compress-reordered.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/masked-stores.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/masked-stores.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/matched-bv-schedulable.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/matched-bv-schedulable.ll::roundtrip
