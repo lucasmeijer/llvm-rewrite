@@ -244,7 +244,10 @@ xl_lower_vector_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SD
         t := v1; v1 = v2; v2 = t;
     }
     if vt == .v8i16 || vt == .v16i8 {
-        // lowerV8I16Shuffle / lowerV16I8Shuffle: only the shift path (lowerShuffleAsShift) is ported
+        // lowerV8I16Shuffle / lowerV16I8Shuffle: zero / any extension first (xl_shuffle_insert.jai), then the shift
+        // path (lowerShuffleAsShift)
+        zx := xl_lower_shuffle_as_zero_or_any_extend(dag, st, vt, v1, v2, mask, zeroable);
+        if !sd_is_null(zx) return zx;
         sh := xl_lower_shuffle_as_shift(dag, vt, v1, v2, mask, xl_zeroable_bools(zeroable, mask.count));
         if !sd_is_null(sh) return sh;
         u := xl_lower_shuffle_with_unpck(dag, vt, v1, v2, mask);
@@ -356,7 +359,10 @@ xl_lower_v4f32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: S
         }
         return sd_get_node(dag, X86ISD.SHUFP, .v4f32, v1, v1, xl_imm8(dag, xl_shuffle_imm8(mask)));
     }
-    // (lowerShuffleAsZeroOrAnyExtend: not ported; the unpack / SHUFPS paths below give the same values)
+    // lowerShuffleAsZeroOrAnyExtend as v4i32 (LLVM passes the v4f32 inputs unchanged; bitcast here so the node types
+    // agree)
+    zx := xl_lower_shuffle_as_zero_or_any_extend(dag, st, .v4i32, xl_bitcast(dag, .v4i32, v1), xl_bitcast(dag, .v4i32, v2), mask, zeroable);
+    if !sd_is_null(zx) return xl_bitcast(dag, .v4f32, zx);
     // Use INSERTPS if we can complete the shuffle efficiently (SSE4.1: fails loudly above); else a single-element
     // insertion.
     if num_v2 == 1 && mask[0] >= 4 {
@@ -375,6 +381,9 @@ XL_DUP_ODD_V4 :: s32.[1, 1, 3, 3];
 xl_lower_v4i32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask_in: [] s32, v1: SDValue, v2: SDValue, zeroable: u64) -> SDValue {
     if st_hasSSE41(st) xl_fatal("unsupported: SSE4.1+ shuffle lowering");
     mask := mask_in;
+    // Whenever we can lower this as a zext, that instruction is strictly faster than any alternative.
+    zx := xl_lower_shuffle_as_zero_or_any_extend(dag, st, .v4i32, v1, v2, mask, zeroable);
+    if !sd_is_null(zx) return zx;
     num_v2 := 0; for mask if it >= 4 num_v2 += 1;
     if num_v2 == 0 {
         // isSingleElementRepeatedMask
@@ -394,7 +403,8 @@ xl_lower_v4i32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask_in: [] s32, v1
         ins := xl_lower_shuffle_as_element_insertion(dag, st, .v4i32, v1, v2, mask, zeroable);
         if !sd_is_null(ins) return ins;
     }
-    // (lowerShuffleAsBitMask: not ported)
+    bm := xl_lower_shuffle_as_bit_mask(dag, .v4i32, v1, v2, mask, zeroable);
+    if !sd_is_null(bm) return bm;
     u := xl_lower_shuffle_with_unpck(dag, .v4i32, v1, v2, mask);
     if !sd_is_null(u) return u;
     // (lowerShuffleAsPermuteAndUnpack for non-SHUFPS masks is skipped: SHUFPS handles every mask)
@@ -867,6 +877,8 @@ xl_expand_vector_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
         case ISD.CONCAT_VECTORS; return xl_expand_build_through_stack(dag, n);
         case ISD.VSELECT; return xl_expand_vselect(dag, n);
         case ISD.UINT_TO_FP; return xl_expand_legal_uint_to_fp(dag, st, n);   // ExpandUINT_TO_FLOAT (xl_lower_fp.jai)
+        case ISD.ANY_EXTEND_VECTOR_INREG; #through;
+        case ISD.ZERO_EXTEND_VECTOR_INREG; return xl_expand_extend_vector_inreg(dag, n);
         case ISD.ABS;
             // TargetLowering::expandABS (vectors)
             vt := sd_node_vt(dag, n, 0);
@@ -1053,6 +1065,31 @@ xl_lower_mul_v4i32 :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     return sd_get_vector_shuffle(dag, .v4i32, xl_bitcast(dag, .v4i32, evens), xl_bitcast(dag, .v4i32, odds), sm);
 }
 
+
+// VectorLegalizer::ExpandANY_EXTEND_VECTOR_INREG / ExpandZERO_EXTEND_VECTOR_INREG: a shuffle placing the low source
+// lanes at every ExtLaneScale-th position (of poison, or of a zero vector for zext), bitcast to the result
+xl_expand_extend_vector_inreg :: (dag: *Sel_Dag, n: u32) -> SDValue {
+    vt := sd_node_vt(dag, n, 0);
+    num_elements := cast(s32) mvt_vector_num_elements(vt);
+    src := sd_op(dag, n, 0);
+    src_vt := sd_vt(dag, src);
+    num_src := cast(s32) mvt_vector_num_elements(src_vt);
+    // *_EXTEND_VECTOR_INREG SrcVT can be smaller than VT - so insert the vector into a larger vector type.
+    if mvt_size_in_bits(src_vt) < mvt_size_in_bits(vt) xl_fatal("unsupported: *_EXTEND_VECTOR_INREG from a narrower vector");
+    ext_lane_scale := num_src / num_elements;
+    m := NewArray(num_src, s32,, allocator = temp);
+    if dag.n_opc[n] == ISD.ANY_EXTEND_VECTOR_INREG {
+        for * m it.* = -1;
+        for i: 0..num_elements - 1 m[i * ext_lane_scale] = i;   // (little endian: EndianOffset 0)
+        return sd_get_node(dag, ISD.BITCAST, vt, sd_get_vector_shuffle(dag, src_vt, src, sd_get_poison(dag, src_vt), m));
+    }
+    // Build up a zero vector to blend into this one; shuffle the incoming lanes into the correct position, and pull
+    // all other lanes from the zero vector.
+    zero := sd_get_splat_build_vector(dag, src_vt, sd_get_constant(dag, 0, mvt_vector_element_type(src_vt)));
+    for i: 0..num_src - 1 m[i] = i;
+    for i: 0..num_elements - 1 m[i * ext_lane_scale] = num_src + i;
+    return sd_get_node(dag, ISD.BITCAST, vt, sd_get_vector_shuffle(dag, src_vt, zero, src, m));
+}
 
 // TargetLowering::expandUINT_TO_FP for i64 -> f64 elements (__floatundidf in compiler_rt): the low and high 32-bit
 // halves as doubles via the 2^52 / 2^84 exponent tricks, (hi - (2^84 + 2^52)) + lo
