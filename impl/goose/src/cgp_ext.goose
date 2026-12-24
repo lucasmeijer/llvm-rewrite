@@ -1346,6 +1346,9 @@ fn cgp_optimize_select_inst(si: i32) -> bool, i64 {
     set_name(endb, "select.end");
     if tb >= 0 { set_name(tb, "select.true.sink"); }
     if fb >= 0 { set_name(fb, if fis.len == 0 { "select.false" } else { "select.false.sink" }); }
+    if tb >= 0 { cgp_fresh_insert(tb); }
+    if fb >= 0 { cgp_fresh_insert(fb); }
+    cgp_fresh_insert(endb);
     bfi_set_freq(endb, bfi_freq(start));
     // StartBlock->getTerminator()->copyMetadata(*SI, {prof, unpredictable, make_implicit, dbg})
     let st = block_terminator(start);
@@ -1631,6 +1634,8 @@ fn cgp_sink_ops(i: i32, us: i32[>..<]&, ix: i32[>..<]&) -> bool {
     for j in ru.len {
         let ui = op(ru[j], ri[j] as i64);
         let ni = inst_clone(ui);
+        // its operands' defs may sink to this block now
+        if cgp_huge { for k in nops(ni) { let od = op(ni, k); if is_inst(od) { cgp_fresh_insert(inst_parent(od)); } } }
         from.push(ui);
         to.push(ni);
         if cgp_pos(maybe_dead, ui) < 0 { maybe_dead.push(ui); }

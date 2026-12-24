@@ -595,7 +595,9 @@ fn cgp_despeculate_count_zeros(ii: i32) -> bool, i64 {
     let bits = ty_bits(ty);
     let start = inst_parent(ii);
     let callb = cgp_split_block_at(start, ii, "cond.false", false);
+    cgp_fresh_insert(callb);
     let endb = cgp_split_block_at(callb, inst_next(ii), "cond.end", true);
+    cgp_fresh_insert(endb);
     irb_set_prefix("");
     irb_set_before(block_terminator(start));
     irb_dl = inst_get_md(ii, 0);

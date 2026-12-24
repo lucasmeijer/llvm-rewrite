@@ -7,7 +7,7 @@
 //
 // State that LLVM keeps in the CodeGenPrepare object lives in globals here (one function at a time):
 // InsertedInsts, PromotedInsts, RemovedInsts, SunkAddrs, SeenChainsForSExt, ValToSExtendedUses, the large offset
-// GEP maps, FreshBBs (huge functions only: not ported, fail loudly) and CurInstIterator.
+// GEP maps, FreshBBs (huge functions only) and CurInstIterator.
 import std;
 import ir;
 import irutil;
@@ -66,8 +66,20 @@ fn cgp_np(what: const u8[:]) { fatal(str("codegenprepare: ", what, " is not port
 fn cgp_is_inserted(i: i32) -> bool { hm_has(cgp_inserted, i as u64) }
 fn cgp_mark_inserted(i: i32) { hm_put(cgp_inserted, i as u64, 1); }
 
-// Value::replaceAllUsesWith through the static replaceAllUsesWith helper (FreshBBs only for huge functions)
-fn cgp_rauw(old: i32, nv: i32) { rauw(old, nv); }
+// IsHugeFunc (F.size() > -cgpp-huge-func) and FreshBBs: in a huge function, only the blocks something changed
+// in are visited again
+var cgp_huge = false;
+var cgp_fresh = hm_new();
+fn cgp_fresh_insert(bb: i32) { if cgp_huge { hm_put(cgp_fresh, bb as u64, 1); } }
+
+// the static replaceAllUsesWith(Old, New, FreshBBs, IsHuge) helper
+fn cgp_rauw(old: i32, nv: i32) {
+    if cgp_huge && is_inst(old) {
+        var u = vals[old].first_use;
+        while u >= 0 { cgp_fresh_insert(inst_parent(uses[u].user)); u = uses[u].next; }
+    }
+    rauw(old, nv);
+}
 
 // resetIteratorIfInvalidatedWhileCalling: callers take a handle before and call this after
 fn cgp_iter_handle() -> i32 { if cgp_cur >= 0 { wvh_new(cgp_cur, WVH_WEAK_TRACKING) } else { -1 } }
@@ -135,20 +147,26 @@ fn cgp_run_impl(fv: i32) -> bool {
     }
     // SplitIndirectBrCriticalEdges(F, IgnoreBlocksWithoutPHI = true, BPI, BFI, DTU)
     if cgp_split_indirectbr_critical_edges(fv) { ever = true; cgp_reset_loop_info(fv); }
-    if cgp_func_nblocks(fv) > flag_int("cgpp-huge-func", 10000) { cgp_np("CodeGenPrepare on a huge function (FreshBBs)"); }
+    cgp_huge = cgp_func_nblocks(fv) > flag_int("cgpp-huge-func", 10000);
+    hm_clear(cgp_fresh);
 
     var made = true;
+    var iterated = false;
     while made {
         made = false;
         dtu_flush();
         var bb = func_first_block(fv);
         while bb >= 0 {
             let nx = block_next(bb);
+            if iterated && !hm_has(cgp_fresh, bb as u64) { bb = nx; continue; }
             let ch, mdt = cgp_optimize_block(bb);
             if ch { made = true; }
-            if mdt != CGP_NOT_MODIFY_DT { break; }
+            if cgp_huge {
+                if ch { hm_put(cgp_fresh, bb as u64, 1); } else if iterated { hm_del(cgp_fresh, bb as u64); }
+            } else if mdt != CGP_NOT_MODIFY_DT { break; }
             bb = nx;
         }
+        iterated = cgp_huge;
         if flag_bool("cgp-type-promotion-merge", true) && cgp_val_to_sext_nonempty() {
             if cgp_merge_sexts(fv) { made = true; }
         }
@@ -443,6 +461,7 @@ fn cgp_eliminate_fall_through(fv: i32) -> bool {
             changed = true;
             cgp_merge_block_into_predecessor(bb);
             if cgp_pos(preds, sp) < 0 { preds.push(sp); }
+            if cgp_huge { cgp_fresh_insert(sp); hm_del(cgp_fresh, bb as u64); }
         }
         bb = nx;
     }
@@ -730,7 +749,12 @@ fn cgp_optimize_block(bb: i32) -> bool, i64 {
             cgp_cur = inst_next(cgp_cur);
             let c, m = cgp_optimize_inst(i);
             if c { made = true; }
-            if m != CGP_NOT_MODIFY_DT { return true, m; }
+            if m != CGP_NOT_MODIFY_DT {
+                // a huge function goes back to the block's head instead of the function's
+                mdt = m;
+                if cgp_huge { break; }
+                return true, m;
+            }
         }
         again = mdt == CGP_MODIFY_INST_DT;
     }
