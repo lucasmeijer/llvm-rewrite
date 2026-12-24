@@ -4,9 +4,9 @@
 // llvm/lib/CodeGen/SelectionDAG/SelectionDAG.cpp (simplifySelect, isBoolConstant, getFreeze with getNode's FREEZE
 // fold, isGuaranteedNotToBeUndefOrPoison and canCreateUndefOrPoison for scalars); X86 hooks from
 // llvm/lib/Target/X86/X86ISelLowering.cpp (convertSelectOfConstantsToMath, shouldNormalizeToSelectSequence).
-// Not ported (each marked in place): SimplifySelectOps, visitANDLike/visitORLike in the i1 sequence folds,
-// combineMinNumMaxNum, foldSelectToABD, SimplifySelect (SimplifySelectCC), foldSelectToUMin, foldSelectOfBinops,
-// combineSelectAsExtAnd. VSELECT keeps only combineSelectToPseudoMinMax.
+// Also SimplifySelect (SimplifySelectCC is in xl_visit_ext.jai), foldSelectOfBinops (X86 isBinOp) and
+// combineSelectAsExtAnd. Not ported (each marked in place): SimplifySelectOps, combineMinNumMaxNum, foldSelectToABD,
+// foldSelectToUMin. VSELECT keeps only combineSelectToPseudoMinMax.
 
 // canCreateUndefOrPoison (ConsiderFlags = true) for the opcodes isGuaranteedNotToBeUndefOrPoison asks about here
 xl_can_create_undef_or_poison :: (dag: *Sel_Dag, v: SDValue) -> bool {
@@ -267,7 +267,9 @@ xl_visit_select :: (c: *Xl_Combiner, n: u32) -> SDValue {
                     a := sd_get_node(dag, ISD.AND, vt0, n0, n1_0);
                     return sd_get_node_flags(dag, ISD.SELECT, vt1, .[a, n1_1, n2], flags);
                 }
-                // (visitANDLike: not ported)
+                // Otherwise see if we can optimize the "and" to a better pattern. (xl_visit_and.jai)
+                combined := xl_visit_and_like(c, n0, n1_0, n);
+                if !sd_is_null(combined) return sd_get_node_flags(dag, ISD.SELECT, vt1, .[combined, n1_1, n2], flags);
             }
         }
         // select Cond0, X, (select Cond1, X, Y) -> select (or Cond0, Cond1), X, Y
@@ -278,7 +280,9 @@ xl_visit_select :: (c: *Xl_Combiner, n: u32) -> SDValue {
                     o := sd_get_node(dag, ISD.OR, vt0, n0, n2_0);
                     return sd_get_node_flags(dag, ISD.SELECT, vt1, .[o, n1, n2_2], flags);
                 }
-                // (visitORLike: not ported)
+                // Otherwise see if we can optimize to a better pattern. (xl_visit_logic.jai)
+                combined := xl_visit_or_like(c, n0, n2_0, n);
+                if !sd_is_null(combined) return sd_get_node_flags(dag, ISD.SELECT, vt1, .[combined, n1, n2_2], flags);
             }
         }
         // (the usubo -> abdu folds: ABDU is not legal for X86 scalars, and they need LegalOperations or legality)
@@ -302,8 +306,93 @@ xl_visit_select :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
         if xl_is_operation_legal(st, ISD.SELECT_CC, vt) || (!c.legal_operations && xl_is_operation_legal_or_custom(st, ISD.SELECT_CC, vt))
             return sd_get_node_flags(dag, ISD.SELECT_CC, vt, .[cond0, cond1, n1, n2, sd_op(dag, n0.node, 2)], dag.n_flags[n0.node]);
-        // (foldSelectToABD, SimplifySelect / SimplifySelectCC, foldSelectToUMin: not ported)
+        // (foldSelectToABD: not ported)
+        r := xl_simplify_select(c, n0, n1, n2);
+        if !sd_is_null(r) return r;
+        // (foldSelectToUMin: not ported)
     }
-    // (foldSelectOfBinops, combineSelectAsExtAnd: not ported)
+    if !mvt_is_vector(vt) {
+        r := xl_fold_select_of_binops(c, n);
+        if !sd_is_null(r) return r;
+    }
+    r := xl_combine_select_as_ext_and(c, n0, n1, n2);
+    if !sd_is_null(r) return r;
     return xl_combine_select_to_pseudo_min_max(c, n);
+}
+
+// SimplifySelect: SimplifySelectCC on a SELECT of a SETCC (xl_visit_ext.jai), a SELECT_CC result split back into a
+// SETCC and a SELECT
+xl_simplify_select :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n2: SDValue) -> SDValue {
+    dag := c.dag;
+    scc := xl_simplify_select_cc(c, sd_op(dag, n0.node, 0), sd_op(dag, n0.node, 1), n1, n2, sd_cond_code(dag, sd_op(dag, n0.node, 2)), false);
+    if sd_is_null(scc) return SD_NULL;
+    // Check to see if we got a select_cc back (to turn into setcc/select). Otherwise, just return whatever node we got.
+    if sd_vopc(dag, scc) == ISD.SELECT_CC {
+        flags := dag.n_flags[n0.node];
+        saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+        setcc := sd_get_node_flags(dag, ISD.SETCC, sd_vt(dag, n0), .[sd_op(dag, scc.node, 0), sd_op(dag, scc.node, 1), sd_op(dag, scc.node, 4)], flags);
+        dag.cur_order = dag.n_order[scc.node];
+        xl_cmb_add(c, setcc.node);
+        r := sd_get_node_flags(dag, ISD.SELECT, sd_vt(dag, scc), .[setcc, sd_op(dag, scc.node, 2), sd_op(dag, scc.node, 3)], flags);
+        dag.cur_order = saved;
+        return r;
+    }
+    return scc;
+}
+
+// X86TargetLowering::isBinOp (with isCommutativeBinOp)
+xl_x86_is_bin_op :: (opc: u32) -> bool {
+    if opc == {
+      case X86ISD.ANDNP; #through; case X86ISD.PCMPGT; #through; case X86ISD.FANDN; #through; case X86ISD.VPSHA; #through;
+      case X86ISD.VPSHL; #through; case X86ISD.VSHLV; #through; case X86ISD.VSRLV; #through; case X86ISD.VSRAV; #through;
+      case X86ISD.PCMPEQ; #through; case X86ISD.PMULDQ; #through; case X86ISD.PMULUDQ; #through; case X86ISD.FMAXC; #through;
+      case X86ISD.FMINC; #through; case X86ISD.FAND; #through; case X86ISD.FOR; #through; case X86ISD.FXOR;
+        return true;
+    }
+    return xl_is_bin_op(opc);
+}
+
+// foldSelectOfBinops: select(cc, binop(x, y), binop(z, y)) -> binop(select(cc, x, z), y) and the shared-LHS form
+xl_fold_select_of_binops :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1); n2 := sd_op(dag, n, 2);
+    bin_opc := sd_vopc(dag, n1);
+    if !xl_x86_is_bin_op(bin_opc) || sd_vopc(dag, n2) != bin_opc || n1.res != n2.res return SD_NULL;
+    // The use checks are intentionally on SDNode because we may be dealing with opcodes that produce more than one SDValue.
+    if !sd_has_one_use(dag, n0.node) || !sd_has_one_use(dag, n1.node) || !sd_has_one_use(dag, n2.node) return SD_NULL;
+    // Binops may include opcodes that return multiple values, so all values must be created/propagated.
+    op_vts := dag.n_vts[n1.node];
+    flags := dag.n_flags[n1.node] & dag.n_flags[n2.node];
+    // Fold select(cond, binop(x, y), binop(z, y)) --> binop(select(cond, x, z), y)
+    if sd_op(dag, n1.node, 1) == sd_op(dag, n2.node, 1) {
+        n10 := sd_op(dag, n1.node, 0); n20 := sd_op(dag, n2.node, 0);
+        new_sel := xl_get_select(dag, sd_vt(dag, n10), n0, n10, n20);
+        nb := sd_get_node_vts(dag, bin_opc, op_vts, .[new_sel, sd_op(dag, n1.node, 1)], flags);
+        return .{nb.node, n1.res};
+    }
+    // Fold select(cond, binop(x, y), binop(x, z)) --> binop(x, select(cond, y, z))
+    if sd_op(dag, n1.node, 0) == sd_op(dag, n2.node, 0) {
+        n11 := sd_op(dag, n1.node, 1); n21 := sd_op(dag, n2.node, 1);
+        // Second op VT might be different (e.g. shift amount type)
+        if sd_vt(dag, n11) == sd_vt(dag, n21) {
+            new_sel := xl_get_select(dag, sd_vt(dag, n11), n0, n11, n21);
+            nb := sd_get_node_vts(dag, bin_opc, op_vts, .[sd_op(dag, n1.node, 0), new_sel], flags);
+            return .{nb.node, n1.res};
+        }
+    }
+    return SD_NULL;
+}
+
+// combineSelectAsExtAnd: (select c, (X & 1), 0) -> (and (zext c), X)
+xl_combine_select_as_ext_and :: (c: *Xl_Combiner, cond: SDValue, t: SDValue, f: SDValue) -> SDValue {
+    dag := c.dag;
+    if !xl_is_null_constant(dag, f) return SD_NULL;
+    cond_vt := sd_vt(dag, cond);
+    // (getBooleanContents: ZeroOrOne for scalars, ZeroOrNegativeOne for vectors)
+    if mvt_is_vector(cond_vt) return SD_NULL;
+    if sd_vopc(dag, t) != ISD.AND || !xl_is_one_constant(dag, sd_op(dag, t.node, 1)) return SD_NULL;
+    op_vt := sd_vt(dag, t);
+    // getBoolExtOrTrunc with ZeroOrOne booleans: zext or trunc
+    cond_mask := ifx op_vt == cond_vt then cond else sd_get_zext_or_trunc(dag, cond, op_vt);
+    return sd_get_node(dag, ISD.AND, op_vt, cond_mask, sd_op(dag, t.node, 0));
 }
