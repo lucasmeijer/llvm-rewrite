@@ -69,6 +69,23 @@ fn process_attachments(at: i32, n: i32) {
     for k in n { create_md_slot(md_att[at + 2 * k + 1]); }
 }
 
+// SlotTracker's ShouldInitializeAllMetadata (Value::print of a Function): processModule numbers every function's
+// metadata too
+var pr_init_all_md: bool = false;
+
+// A fresh SlotTracker (Value::print makes a ModuleSlotTracker per call)
+fn printer_reset_slots() {
+    ensure_slot_arrays();
+    for k in vslot.len { vslot[k] = -1; }
+    for k in mdslot.len { mdslot[k] = -1; }
+    for k in asslot.len { asslot[k] = -1; }
+    md_order.clear();
+    as_order.clear();
+    local_slotted.clear();
+    mnext = 0;
+    fnext = 0;
+}
+
 fn process_module(m: i32) {
     ensure_slot_arrays();
     var g = modules[m].first_gvar;
@@ -95,6 +112,7 @@ fn process_module(m: i32) {
     while f >= 0 {
         let gi = glob_of(f);
         if vals[f].name < 0 { vslot[f] = mnext; mnext++; }
+        if pr_init_all_md { process_function_metadata(f); }
         let fa = alist_fn(globs[gi].attrs);
         if fa != 0 { create_as_slot(fa); }
         f = globs[gi].next;
@@ -106,11 +124,10 @@ fn is_intrinsic_call(iv: i32) -> bool {
     return vals[callee].kind == VK_FUNC && globs[glob_of(callee)].intrinsic != 0;
 }
 
-fn process_function(f: i32) {
+// SlotTracker::processFunctionMetadata
+fn process_function_metadata(f: i32) {
     ensure_slot_arrays();
-    fnext = 0;
     let gi = glob_of(f);
-    // processFunctionMetadata
     process_attachments(globs[gi].md, globs[gi].nmd);
     var b = globs[gi].first_block;
     while b >= 0 {
@@ -144,11 +161,18 @@ fn process_function(f: i32) {
         }
         b = blocks[block_of(b)].next;
     }
+}
+
+fn process_function(f: i32) {
+    ensure_slot_arrays();
+    fnext = 0;
+    let gi = glob_of(f);
+    process_function_metadata(f);
+    var b = globs[gi].first_block;
     for k in func_nargs(f) {
         let a = func_arg(f, k);
         if vals[a].name < 0 { vslot[a] = fnext; fnext++; local_slotted.push(a); }
     }
-    b = globs[gi].first_block;
     while b >= 0 {
         if vals[b].name < 0 { vslot[b] = fnext; fnext++; local_slotted.push(b); }
         var iv = blocks[block_of(b)].first;

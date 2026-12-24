@@ -358,15 +358,18 @@ fn gep_src_ty(g: i32) -> i32 {
     return csts[vals[g].sub].ty2;
 }
 fn gep_flags(g: i32) -> u8 { op_flags(g) }
+// Value::stripAndAccumulateConstantOffsets' Visited set (a cycle exists only in unreachable code)
+var vt_sac_visited: i32[>..<];
+
 fn strip_and_accumulate_offsets(v0: i32, allow_non_inbounds: bool, allow_invariant_group: bool, look_through_inttoptr: bool) -> i32 {
     vt_off = 0;
     if !is_ptr_or_ptr_vec(vals[v0].ty) { return v0; }
     var v = v0;
     var bitw = dl_ptr(ptr_as(vals[v0].ty)).idx;
     if bitw > 64 { vt_not_ported("index widths over 64 bits"); }
-    var gcount = 0;
-    while gcount < 100000 {
-        gcount++;
+    vt_sac_visited.clear();
+    vt_sac_visited.push(v0);
+    loop {
         let o = opcode_of(v);
         if o == OP_GEP {
             if !allow_non_inbounds && (gep_flags(v) & GEP_INBOUNDS) == 0 { return v; }
@@ -393,13 +396,14 @@ fn strip_and_accumulate_offsets(v0: i32, allow_non_inbounds: bool, allow_invaria
             if l == LK_LINKONCE_ANY || l == LK_WEAK_ANY || l == LK_COMMON || l == LK_EXTERN_WEAK { return v; }
             v = op(v, 0);
         } else if is_callbase(v) {
-            let rv = returned_arg_operand(v);
-            if rv >= 0 { v = rv; continue; }
+            let c = v;
+            let rv = returned_arg_operand(c);
+            if rv >= 0 { v = rv; }
             if allow_invariant_group {
-                let id = call_iid(v);
-                if id == IID_launder_invariant_group || id == IID_strip_invariant_group { v = cb_arg(v, 0); continue; }
+                let id = call_iid(c);
+                if id == IID_launder_invariant_group || id == IID_strip_invariant_group { v = cb_arg(c, 0); }
             }
-            return v;
+            if v == c { return v; }
         } else if o == OP_INTTOPTR {
             // (inttoptr (add (ptrtoint p), off))
             if !allow_non_inbounds || !look_through_inttoptr { return v; }
@@ -415,6 +419,9 @@ fn strip_and_accumulate_offsets(v0: i32, allow_non_inbounds: bool, allow_invaria
             return v;
         }
         if !is_ptr_or_ptr_vec(vals[v].ty) { return v; }
+        // while (Visited.insert(V).second)
+        for x in vt_sac_visited { if x == v { return v; } }
+        vt_sac_visited.push(v);
     }
     return v;
 }

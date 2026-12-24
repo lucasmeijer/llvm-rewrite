@@ -157,12 +157,13 @@ fn kn_from_bundle(a: i32, k: i64) -> i64, i32, u64 {
     var on: i32 = -1;
     if n > 0 { on = op(a, b); }
     var arg: u64 = 0;
-    fn arg_or_1(x: i32) -> u64 {
+    // GetArgOr(Idx, Default): 1 for an alignment, 0 for dereferenceable(_or_null)
+    fn arg_or(x: i32, d: u64) -> u64 {
         if vals[x].kind == VK_CINT && !ty_is_vector(vals[x].ty) { return cint_lo(x); }
-        return 1;
+        return d;
     }
-    if n > 1 { arg = arg_or_1(op(a, b + 1)); }
-    if kind == AK_Alignment && n > 2 { arg = kn_min_align(arg, arg_or_1(op(a, b + 2))); }
+    if n > 1 { arg = arg_or(op(a, b + 1), if kind == AK_Alignment { 1 } else { 0 }); }
+    if kind == AK_Alignment && n > 2 { arg = kn_min_align(arg, arg_or(op(a, b + 2), 1)); }
     return kind, on, arg;
 }
 

@@ -61,6 +61,12 @@ let XP_ASSUME_BUILDER = 1627;
 let XP_ASSUME_SIMPLIFY = 1628;
 let XP_REQUIRE_ASSUMPTIONS = 1629;
 let XP_INVALIDATE_ASSUMPTIONS = 1630;
+let XP_PRINT_UNIFORMITY = 1631;
+let XP_PRINT_FUNCTION = 1633;
+let XP_HELLOWORLD = 1634;
+let XP_INLINE_ASM_PREPARE = 1635;
+let XP_SJLJ_EH_PREPARE = 1636;
+let XP_REQUIRE_NOOP_FN = 1632;      // require<uniformity>, require<ssp-layout> (analyses without IR effects)
 // module passes
 let XP_METARENAMER = 1900;
 let XP_STRIP = 1901;
@@ -74,6 +80,9 @@ let XP_HIPSTDPAR_INTERPOSE_ALLOC = 1908;
 let XP_HIPSTDPAR_MATH_FIXUP = 1909;
 let XP_PRINT_MODULE_DEBUGINFO = 1910;
 let XP_LOWER_EMUTLS = 1911;
+let XP_PRINT_INLINE_ADVISOR = 1912;
+let XP_PRINT_MODULE = 1914;
+let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -83,6 +92,7 @@ let XP_LOOP_BOUND_SPLIT = 1803;
 let XP_LOOP_VERSIONING_LICM = 1804;
 let XP_LOOP_UNROLL_AND_JAM = 1805;   // a loop-nest pass
 let XP_INVALIDATE_ALL_LOOP = 1806;
+let XP_PRINT_LOOP = 1807;
 
 fn xp_params(name: const u8[:], base: const u8[:]) -> const u8[:] {
     if name.len <= base.len { return ""; }
@@ -180,6 +190,13 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "assume-simplify" { return XP_ASSUME_SIMPLIFY as i32, 0, false; }
     if name == "require<assumptions>" { return XP_REQUIRE_ASSUMPTIONS as i32, 0, true; }
     if name == "invalidate<assumptions>" { return XP_INVALIDATE_ASSUMPTIONS as i32, 0, true; }
+    if name == "print<uniformity>" { return XP_PRINT_UNIFORMITY as i32, 0, true; }
+    if name == "print" { return XP_PRINT_FUNCTION as i32, 0, true; }
+    if name == "helloworld" { return XP_HELLOWORLD as i32, 0, false; }
+    if name == "inline-asm-prepare" { return XP_INLINE_ASM_PREPARE as i32, 0, false; }
+    if name == "sjlj-eh-prepare" { return XP_SJLJ_EH_PREPARE as i32, 0, false; }
+    if name == "require<uniformity>" || name == "invalidate<uniformity>" { return XP_REQUIRE_NOOP_FN as i32, 0, true; }
+    if name == "require<ssp-layout>" || name == "invalidate<ssp-layout>" { return XP_REQUIRE_NOOP_FN as i32, 1, true; }
     if xp_param_name_is(name, "normalize") { return XP_NORMALIZE as i32, irn_parse_options(xp_params(name, "normalize")), false; }
     if xp_param_name_is(name, "lower-matrix-intrinsics") {
         // parseSinglePassOption(Params, "minimal", "LowerMatrixIntrinsics")
@@ -235,6 +252,7 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "loop-versioning-licm" { return XP_LOOP_VERSIONING_LICM as i32, 0, false; }
     if name == "loop-unroll-and-jam" { return XP_LOOP_UNROLL_AND_JAM as i32, 0, false; }
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL_LOOP as i32, 0, false; }
+    if name == "print" { return XP_PRINT_LOOP as i32, 0, true; }
     return -1, 0, false;
 }
 
@@ -252,6 +270,9 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "hipstdpar-math-fixup" { return XP_HIPSTDPAR_MATH_FIXUP as i32, 0, false; }
     if name == "print<module-debuginfo>" { return XP_PRINT_MODULE_DEBUGINFO as i32, 0, true; }
     if name == "lower-emutls" { return XP_LOWER_EMUTLS as i32, 0, false; }
+    if name == "print<inline-advisor>" { return XP_PRINT_INLINE_ADVISOR as i32, 0, true; }
+    if name == "print" { return XP_PRINT_MODULE as i32, 0, true; }
+    if name == "require<inline-advisor>" { return XP_REQUIRE_INLINE_ADVISOR as i32, 0, true; }
     return -1, 0, false;
 }
 
@@ -293,6 +314,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_HIPSTDPAR_MATH_FIXUP => "HipStdParMathFixupPass",
         XP_PRINT_MODULE_DEBUGINFO => "ModuleDebugInfoPrinterPass",
         XP_LOWER_EMUTLS => "LowerEmuTLSPass",
+        XP_PRINT_INLINE_ADVISOR => "InlineAdvisorAnalysisPrinterPass",
+        XP_REQUIRE_INLINE_ADVISOR => "RequireAnalysisPass",
         XP_STRIP_CONVERGENCE => "StripConvergenceIntrinsicsPass",
         XP_REG2MEM => "RegToMemPass",
         XP_NORMALIZE => "IRNormalizerPass",
@@ -304,6 +327,14 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_ASSUME_SIMPLIFY => "AssumeSimplifyPass",
         XP_REQUIRE_ASSUMPTIONS => "RequireAnalysisPass<llvm::AssumptionAnalysis, llvm::Function, llvm::AnalysisManager<Function>>",
         XP_INVALIDATE_ASSUMPTIONS => "InvalidateAnalysisPass<llvm::AssumptionAnalysis>",
+        XP_PRINT_UNIFORMITY => "UniformityInfoPrinterPass",
+        XP_PRINT_FUNCTION => "PrintFunctionPass",
+        XP_HELLOWORLD => "HelloWorldPass",
+        XP_INLINE_ASM_PREPARE => "InlineAsmPreparePass",
+        XP_SJLJ_EH_PREPARE => "SjLjEHPreparePass",
+        XP_PRINT_LOOP => "PrintLoopPass",
+        XP_PRINT_MODULE => "PrintModulePass",
+        XP_REQUIRE_NOOP_FN => "RequireAnalysisPass",
         XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
@@ -348,6 +379,12 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_ASSUME_SIMPLIFY => { return assume_simplify_run(fv); },
         XP_REQUIRE_ASSUMPTIONS => { ac_build(fv); return PA_ALL; },
         XP_INVALIDATE_ASSUMPTIONS => { ac_clear(fv); return PA_ALL; },
+        XP_PRINT_UNIFORMITY => { uniformity_print(fv); return PA_ALL; },
+        XP_PRINT_FUNCTION => { print_function_pass(fv); return PA_ALL; },
+        XP_HELLOWORLD => { return helloworld_run(fv); },
+        XP_INLINE_ASM_PREPARE => { return inline_asm_prepare_run(fv); },
+        XP_SJLJ_EH_PREPARE => { return sjlj_eh_prepare_run(fv); },
+        XP_REQUIRE_NOOP_FN => { if arg == 0 { uniformity_check_target(fv); } return PA_ALL; },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -361,6 +398,7 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_LOOP_VERSIONING_LICM => { return loop_versioning_licm_run(l, use_mssa); },
         XP_LOOP_UNROLL_AND_JAM => { return loop_unroll_and_jam_run(l, use_mssa); },
         XP_INVALIDATE_ALL_LOOP => { return PA_NONE; },
+        XP_PRINT_LOOP => { print_loop_pass(l); return PA_ALL; },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
@@ -380,6 +418,9 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_HIPSTDPAR_MATH_FIXUP => { return hipstdpar_math_fixup_run(m); },
         XP_PRINT_MODULE_DEBUGINFO => { module_debuginfo_print(m); return PA_ALL; },
         XP_LOWER_EMUTLS => { return lower_emutls_run(m); },
+        XP_PRINT_INLINE_ADVISOR => { inline_advisor_print(); return PA_ALL; },
+        XP_PRINT_MODULE => { print_module_pass(m); return PA_ALL; },
+        XP_REQUIRE_INLINE_ADVISOR => { xp_inline_advisor_cached = true; return PA_ALL; },
         _ => { fatal("internal: unknown extra module pass id"); return PA_ALL; },
     }
 }

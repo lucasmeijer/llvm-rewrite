@@ -44,6 +44,8 @@ import speculate;
 import cfgutil;
 import knownbits;
 import vt;
+import ssaupdater;
+import inline_function;
 
 // ---------------------------------------------------------------------------------------------
 // InstructionNamer
@@ -112,22 +114,28 @@ fn strip_convergence_intrinsics_run(fv: i32) -> u32 {
 // ---------------------------------------------------------------------------------------------
 // Reg2Mem
 
+// before = -1: AllocaPoint is null, so the slot goes to F->getEntryBlock().begin() (head bit: in front of the
+// debug records there)
 fn r2m_alloca(t: i32, name_of: i32, before: i32) -> i32 {
     let as_ = dl_alloca_addr_space as i64;
     let ai = create_inst(OP_ALLOCA, ty_ptr(as_), [c_int(T_I32, 1)]);
     insts[inst_of(ai)].ty2 = t;
     insts[inst_of(ai)].as_ = as_ as i32;
     sr_set_inst_align(ai, dl_align(t, false));
-    inst_insert_before(ai, before);
+    if before < 0 { inst_insert_before_head(ai, block_first(func_entry(inst_func(name_of)))); }
+    else { inst_insert_before(ai, before); }
     var nm: u8[>..] = [];
     nm.append(val_name(name_of));
     nm.append(".reg2mem");
     set_name(ai, nm);
     return ai;
 }
+// DemoteRegToStack's VolatileLoads (SjLjEHPrepare)
+var r2m_volatile_loads: bool = false;
 fn r2m_load(t: i32, p: i32, name_of: i32, before: i32) -> i32 {
     let li = create_inst(OP_LOAD, t, [p]);
     sr_set_inst_align(li, dl_align(t, true));
+    if r2m_volatile_loads { insts[inst_of(li)].bits = 1; }
     inst_insert_before(li, before);
     var nm: u8[>..] = [];
     nm.append(val_name(name_of));
@@ -1712,7 +1720,9 @@ fn fcfg_parallel_and_or(bb: i32) -> bool {
     // SmallPtrSet<BasicBlock *, 16> Preds(predecessors(BB)): insertion order while small
     var preds: i32[>..<] = [];
     each_pred(bb) { p => if !fcfg_contains(preds, p) { preds.push(p); } };
-    if preds.len > 16 { fatal("FlattenCFG: more than 16 predecessors (SmallPtrSet pointer order) is not supported"); }
+    // Past 16 elements the set iterates in pointer order. Every early exit below depends only on the set, not on
+    // the order; only LastCondBlock (the last candidate seen) does, so more than one candidate fails loudly then.
+    var n_last: i64 = 0;
     for pi in preds.len {
         let pred = preds[pi];
         let pp = single_pred(pred);
@@ -1741,9 +1751,10 @@ fn fcfg_parallel_and_or(bb: i32) -> bool {
         let ps = if ps1 == bb { ps2 } else { ps1 };
         let cidx: i64 = if ps1 == bb { 0 } else { 1 };
         if idx == -1 { idx = cidx; } else if cidx != idx { return false; }
-        if !fcfg_contains(preds, ps) { last_cond = pred; }
-        else if iop(block_terminator(ps)) == OP_BR { last_cond = pred; }
+        if !fcfg_contains(preds, ps) { last_cond = pred; n_last++; }
+        else if iop(block_terminator(ps)) == OP_BR { last_cond = pred; n_last++; }
     }
+    if preds.len > 16 && n_last > 1 { fatal("FlattenCFG: more than 16 predecessors (SmallPtrSet pointer order) with several last-condition candidates is not supported"); }
     if first_cond < 0 || last_cond < 0 || first_cond == last_cond { return false; }
     let tbb = block_terminator(last_cond);
     let ps1 = term_succ(tbb, 0);
@@ -2049,14 +2060,19 @@ fn asf_drop_redundant_knowledge(fv: i32, use_dt: bool) {
             let a = asf_as[j];
             for k in cb_nbundles(a) {
                 if sbytes(cb_bundle_tag(a, k)) == "ignore" { asf_todo_insert(a); continue; }
-                let kind, on, arg = kn_from_bundle(a, k);
-                if kind == 0 { fatal("AssumeSimplify: an assume bundle whose tag is not an attribute is not supported"); }
+                var kind, on, arg = kn_from_bundle(a, k);
+                if kind == 0 {
+                    // a tag that is not an attribute (e.g. separate_storage): AttrKind None, WasOn = first operand
+                    if cb_bundle_count(a, k) > 0 { on = op(a, cb_bundle_begin(a, k)); }
+                    arg = 0;
+                }
                 if on >= 0 && vals[on].kind == VK_ARG {
                     let s = arg_attrs(on);
-                    let at = aset_find(s, kind);
+                    let at = if kind == 0 { -1 } else { aset_find(s, kind) };
                     let same = at >= 0;
                     if same && (!kn_is_int_attr_kind(kind) || attrs[at].i1 >= arg) { asf_remove_from_assume(a, k); continue; }
                     if asf_valid(a, entry_ip, false) || a == entry_ip {
+                        if kind == 0 { fatal("AssumeSimplify: Argument::addAttr of Attribute::None (a non-attribute bundle tag on an argument) is not supported"); }
                         let f = args_parent[vals[on].sub];
                         let no = args_no[vals[on].sub] as i64;
                         let l = globs[glob_of(f)].attrs;
@@ -2164,4 +2180,501 @@ fn assume_simplify_run(fv: i32) -> u32 {
     asf_merge_assumes(fv);
     asf_run_cleanup(true);
     return if asf_changed { PA_CFG } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// UniformityInfoPrinterPass (llvm/lib/Analysis/UniformityAnalysis.cpp) without branch divergence:
+// UniformityInfoAnalysis::run returns an empty UniformityInfo when !TTI.hasBranchDivergence(&F) (false for X86 and
+// the no-target TTI), and GenericUniformityInfo::print (llvm/include/llvm/ADT/GenericUniformityImpl.h) prints a
+// fixed line then.
+
+fn uniformity_check_target(fv: i32) {
+    let tr = sbytes(modules[globs[glob_of(fv)].module].triple);
+    if starts_with(tr, "amdgcn") || starts_with(tr, "r600") || starts_with(tr, "nvptx") || starts_with(tr, "spirv") {
+        fatal("UniformityInfo: a target with branch divergence is not ported");
+    }
+}
+
+fn uniformity_print(fv: i32) {
+    uniformity_check_target(fv);
+    errs("UniformityInfo for function '");
+    errs(sbytes(vals[fv].name));
+    errs("':\n  Uniformity analysis not computed (no branch divergence).\n");
+}
+
+// InlineAdvisorAnalysisPrinterPass::run(Module) (llvm/lib/Analysis/InlineAdvisor.cpp): an InlineAdvisorAnalysis
+// result is cached only by require<inline-advisor> (the inliner wrapper abandons its own).
+var xp_inline_advisor_cached: bool = false;
+fn inline_advisor_print() {
+    if xp_inline_advisor_cached || flag_bool("keep-inline-advisor-for-printing", false) {
+        fatal("InlineAdvisorAnalysisPrinterPass: printing a cached InlineAdvisor is not ported");
+    }
+    errs("No Inline Advisor\n");
+}
+
+// ---------------------------------------------------------------------------------------------
+// PrintModulePass / PrintFunctionPass: port of llvm/lib/IR/IRPrintingPasses.cpp (Banner ""), PrintLoopPass with
+// llvm::printLoop (llvm/lib/Analysis/LoopInfo.cpp), HelloWorldPass (llvm/lib/Transforms/Utils/HelloWorld.cpp).
+// Value::print (llvm/lib/IR/AsmWriter.cpp) makes a fresh ModuleSlotTracker per call; for a Function it initializes
+// all metadata (processModule numbers every function's metadata), for a BasicBlock it incorporates the parent
+// function only.
+
+fn pr_check_print_flags() {
+    if flag_bool("print-module-scope", false) { fatal("print: -print-module-scope is not supported"); }
+    if flag_bool("print-loop-func-scope", false) { fatal("print: -print-loop-func-scope is not supported"); }
+    if flag_str("filter-print-funcs").len > 0 { fatal("print: -filter-print-funcs is not supported"); }
+}
+
+fn pr_flush_to_errs() { errs(out); out.clear(); }
+
+fn print_module_pass(m: i32) {
+    pr_check_print_flags();
+    print_module(m);
+    pr_flush_to_errs();
+}
+
+fn print_function_pass(fv: i32) {
+    pr_check_print_flags();
+    let m = globs[glob_of(fv)].module;
+    out.clear();
+    printer_reset_slots();
+    pr_init_all_md = true;
+    process_module(m);
+    pr_init_all_md = false;
+    type_finder(m);
+    putc('\n');
+    print_function(fv);
+    pr_flush_to_errs();
+}
+
+// BasicBlock::print
+fn pr_print_block_value(fv: i32, b: i32) {
+    let m = globs[glob_of(fv)].module;
+    printer_reset_slots();
+    process_module(m);
+    type_finder(m);
+    process_function(fv);
+    print_block(fv, b);
+    purge_function();
+}
+
+fn print_loop_pass(l: i32) {
+    pr_check_print_flags();
+    let fv = blocks[block_of(loop_header(l))].parent;
+    out.clear();
+    let ph = loop_preheader(l);
+    if ph >= 0 {
+        put("\n; Preheader:");
+        pr_print_block_value(fv, ph);
+        put("\n; Loop:");
+    }
+    for k in loop_nblocks(l) { pr_print_block_value(fv, loop_block(l, k)); }
+    var ex: i32[>..<] = [];
+    loop_exit_blocks(l, ex);
+    if ex.len > 0 {
+        put("\n; Exit blocks");
+        for b in ex { pr_print_block_value(fv, b); }
+    }
+    pr_flush_to_errs();
+}
+
+fn helloworld_run(fv: i32) -> u32 {
+    errs(sbytes(vals[fv].name));
+    errs("\n");
+    return PA_ALL;
+}
+
+// ---------------------------------------------------------------------------------------------
+// InlineAsmPrepare: port of llvm/lib/CodeGen/InlineAsmPrepare.cpp (InlineAsmPreparePass::run, findCallBrs,
+// processCallBrInst, splitCriticalEdges, insertIntrinsicCalls, updateSSA)
+
+fn iap_bb_dominates_use(a: i32, u: i32) -> bool {
+    let user = uses[u].user;
+    if iop(user) == OP_PHI { return dt_dominates_block(DT_DOM, a, use_aux[u]); }
+    let ub = inst_parent(user);
+    return a != ub && dt_dominates_block(DT_DOM, a, ub);
+}
+
+fn iap_update_ssa(cbr: i32, intr: i32) {
+    let dd = term_succ(cbr, 0);
+    let lp = inst_parent(intr);
+    var us: i32[>..<] = [];
+    var u = vals[cbr].first_use;
+    while u >= 0 { us.push(u); u = uses[u].next; }
+    for x in us {
+        let user = uses[x].user;
+        if !is_inst(user) { continue; }
+        if sgr_callee_iid(user) == IID_callbr_landingpad { continue; }
+        if inst_parent(user) == lp { use_set(x, intr); continue; }
+        if iap_bb_dominates_use(dd, x) { continue; }
+        ssa_rewrite_use(x);
+    }
+}
+
+fn iap_process(cbr: i32) -> bool {
+    var changed = false;
+    var o = ces_opts(true, false, false);
+    o.merge_identical = true;
+    let e = term_nsucc(cbr);
+    for i in 1..e {
+        if term_succ(cbr, i) == term_succ(cbr, 0) || is_critical_edge(cbr, i, true) {
+            if split_known_critical_edge(cbr, i, o, "") >= 0 { changed = true; }
+        }
+    }
+    let nind = cb_nindirect(cbr);
+    if nind == 0 { return changed; }
+    var nm: u8[>..] = [];
+    nm.append(val_name(cbr));
+    ssa_init(vals[cbr].ty, nm);
+    ssa_add_available_value(inst_parent(cbr), cbr);
+    ssa_add_available_value(term_succ(cbr, 0), cbr);
+    var seen: i32[>..<] = [];
+    for k in nind {
+        let d = callbr_indirect_dest(cbr, k);
+        if fcfg_contains(seen, d) { continue; }
+        seen.push(d);
+        let rt: i32 = vals[cbr].ty;
+        let f = au_get_declaration(IID_callbr_landingpad, [rt]);
+        let ci = create_inst(OP_CALL, vals[cbr].ty, [cbr, f]);
+        insts[inst_of(ci)].ty2 = globs[glob_of(f)].vty;
+        irb_set_prefix("");
+        irb_set_before(block_first(d));
+        irb_insert(ci, "", false);
+        ssa_add_available_value(d, ci);
+        iap_update_ssa(cbr, ci);
+        changed = true;
+    }
+    return changed;
+}
+
+fn inline_asm_prepare_run(fv: i32) -> u32 {
+    var cbrs: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let t = block_terminator(bb);
+        if t >= 0 && iop(t) == OP_CALLBR && vals[t].ty != T_VOID && vals[t].first_use >= 0 { cbrs.push(t); }
+        bb = block_next(bb);
+    }
+    if cbrs.len == 0 { return PA_ALL; }
+    dt_get(fv, DT_DOM);
+    var changed = false;
+    for c in cbrs { if iap_process(c) { changed = true; } }
+    // PA.preserve<DominatorTreeAnalysis>()
+    return if changed { (1 << A_DOMTREE) as u32 } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// SjLjEHPrepare: port of llvm/lib/CodeGen/SjLjEHPrepare.cpp (SjLjEHPreparePass::run, SjLjEHPrepareImpl:
+// doInitialization, runOnFunction, setupEntryBlockAndCallSites, lowerIncomingArguments, lowerAcrossUnwindEdges,
+// setupFunctionContext, substituteLPadValues, insertCallSiteStore, MarkBlocksLiveIn). The TargetMachine's
+// getSjLjDataSize is the default 32 on X86.
+
+var sjl_data_ty: i32 = -1;
+var sjl_data4_ty: i32 = -1;
+var sjl_jbuf_ty: i32 = -1;
+var sjl_fctx_ty: i32 = -1;
+var sjl_fctx: i32 = -1;
+
+fn sjl_call(f: i32, argsv: const i32[:], name: const u8[:]) -> i32 {
+    let fty = globs[glob_of(f)].vty;
+    var opsv: i32[>..<] = [];
+    for a in argsv { opsv.push(a); }
+    opsv.push(f);
+    let iv = create_inst(OP_CALL, ty_fn_ret(fty), opsv);
+    insts[inst_of(iv)].ty2 = fty;
+    return irb_insert(iv, name, name.len > 0);
+}
+// CreateConstGEP2_32(Ty, Ptr, 0, i, Name)
+fn sjl_gep2(ty: i32, p: i32, i: i64, name: const u8[:]) -> i32 {
+    return irb_gep(ty, p, [c_int(T_I32, 0), c_int(T_I32, i)], 0, name, true);
+}
+fn sjl_store_volatile(v: i32, p: i32) { irb_store(v, p, dl_align(vals[v].ty, true), true); }
+
+fn sjl_insert_call_site_store(i: i32, n: i64) {
+    irb_set_before(i);
+    let cs = irb_gep(sjl_fctx_ty, sjl_fctx, [c_int(T_I32, 0), c_int(T_I32, 1)], 0, "call_site", true);
+    sjl_store_volatile(c_int(sjl_data_ty, n), cs);
+}
+
+// MarkBlocksLiveIn: BB and every block that reaches it
+fn sjl_mark_live_in(bb: i32, live: i32[>..<]&) {
+    if fcfg_contains(live, bb) { return; }
+    var seen: i32[>..<] = [];
+    var st: i32[>..<] = [];
+    st.push(bb);
+    seen.push(bb);
+    while st.len > 0 {
+        let b = st.pop();
+        if !fcfg_contains(live, b) { live.push(b); }
+        each_pred(b) { p => if !fcfg_contains(seen, p) { seen.push(p); st.push(p); } };
+    }
+}
+
+fn sjl_substitute_lpad_values(lpi: i32, exn: i32, sel: i32) {
+    var wl: i32[>..<] = [];
+    var u = vals[lpi].first_use;
+    while u >= 0 { wl.push(uses[u].user); u = uses[u].next; }
+    while wl.len > 0 {
+        let v = wl.pop();
+        if !is_inst(v) || iop(v) != OP_EXTRACTVALUE || is_dead(v) { continue; }
+        if insts[inst_of(v)].naux != 1 { continue; }
+        let idx = ints[insts[inst_of(v)].aux];
+        if idx == 0 { rauw(v, exn); } else if idx == 1 { rauw(v, sel); }
+        if vals[v].first_use < 0 { inst_erase_from_parent(v); }
+    }
+    if vals[lpi].first_use < 0 { return; }
+    irb_set_before(inst_next(sel));
+    var lv = c_poison(vals[lpi].ty);
+    lv = irb_insertvalue(lv, exn, [0], "lpad.val");
+    lv = irb_insertvalue(lv, sel, [1], "lpad.val");
+    rauw(lpi, lv);
+}
+
+fn sjl_setup_function_context(fv: i32, lpads: const i32[:]) {
+    let entry = func_entry(fv);
+    let ai = create_inst(OP_ALLOCA, ty_ptr(dl_alloca_addr_space as i64), [c_int(T_I32, 1)]);
+    insts[inst_of(ai)].ty2 = sjl_fctx_ty;
+    insts[inst_of(ai)].as_ = dl_alloca_addr_space as i32;
+    sr_set_inst_align(ai, dl_align(sjl_fctx_ty, false));
+    inst_insert_before_head(ai, block_first(entry));
+    set_name(ai, "fn_context");
+    sjl_fctx = ai;
+    for lpi in lpads {
+        let b = inst_parent(lpi);
+        irb_set_at(b, ic::first_insertion_pt(b), true);
+        let fcd = sjl_gep2(sjl_fctx_ty, ai, 2, "__data");
+        let ea = sjl_gep2(sjl_data4_ty, fcd, 0, "exception_gep");
+        var exn = irb_load(sjl_data_ty, ea, dl_align(sjl_data_ty, true), true, "exn_val", true);
+        exn = irb_cast(OP_INTTOPTR, exn, T_PTR, "", false);
+        let sa = sjl_gep2(sjl_data4_ty, fcd, 1, "exn_selector_gep");
+        var sel = irb_load(sjl_data_ty, sa, dl_align(sjl_data_ty, true), true, "exn_selector_val", true);
+        sel = irb_cast(OP_TRUNC, sel, T_I32, "", false);
+        sjl_substitute_lpad_values(lpi, exn, sel);
+    }
+    irb_set_before(block_terminator(entry));
+    let pers = op(fv, 0);
+    let pg = sjl_gep2(sjl_fctx_ty, ai, 3, "pers_fn_gep");
+    sjl_store_volatile(pers, pg);
+    let lsda = sjl_call(au_get_declaration(IID_eh_sjlj_lsda, []), [], "lsda_addr");
+    let lg = sjl_gep2(sjl_fctx_ty, ai, 4, "lsda_gep");
+    sjl_store_volatile(lsda, lg);
+}
+
+fn sjl_lower_incoming_arguments(fv: i32) {
+    var ip = block_first(func_entry(fv));
+    while ip >= 0 && iop(ip) == OP_ALLOCA && is_static_alloca(ip) { ip = inst_next(ip); }
+    for k in func_nargs(fv) {
+        let a = func_arg(fv, k);
+        if aset_has(arg_attrs(a), AK_SwiftError) { continue; }
+        let t = vals[a].ty;
+        let si = create_inst(OP_SELECT, t, [c_true(), a, c_poison(t)]);
+        inst_insert_before(si, ip);
+        var nm: u8[>..] = [];
+        nm.append(val_name(a));
+        nm.append(".tmp");
+        set_name(si, nm);
+        rauw(a, si);
+        set_op(si, 1, a);
+    }
+}
+
+fn sjl_lower_across_unwind_edges(fv: i32, invokes: const i32[:]) {
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            let fu = vals[i].first_use;
+            if fu < 0 { i = inst_next(i); continue; }
+            if uses[fu].next < 0 {
+                let ub = uses[fu].user;
+                if is_inst(ub) && inst_parent(ub) == bb && iop(ub) != OP_PHI { i = inst_next(i); continue; }
+            }
+            if iop(i) == OP_ALLOCA && is_static_alloca(i) { i = inst_next(i); continue; }
+            var users: i32[>..<] = [];
+            var u = fu;
+            while u >= 0 {
+                let ui = uses[u].user;
+                if is_inst(ui) && (inst_parent(ui) != bb || iop(ui) == OP_PHI) { users.push(ui); }
+                u = uses[u].next;
+            }
+            var live: i32[>..<] = [];
+            live.push(bb);
+            while users.len > 0 {
+                let x = users.pop();
+                if iop(x) != OP_PHI { sjl_mark_live_in(inst_parent(x), live); }
+                else {
+                    for k in nops(x) { if op(x, k) == i { sjl_mark_live_in(phi_block(x, k), live); } }
+                }
+            }
+            var spill = false;
+            for inv in invokes {
+                let ub = invoke_unwind_dest(inv);
+                if ub != bb && fcfg_contains(live, ub) { spill = true; break; }
+            }
+            if spill {
+                r2m_volatile_loads = true;
+                demote_reg_to_stack(i, -1);
+                r2m_volatile_loads = false;
+            }
+            // the range-for's ++ after the body: the store DemoteRegToStack put after I is next
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    for inv in invokes {
+        let ub = invoke_unwind_dest(inv);
+        let lpi = first_non_phi(ub);
+        var phis: i32[>..<] = [];
+        var p = block_first(ub);
+        while p >= 0 && iop(p) == OP_PHI { phis.push(p); p = inst_next(p); }
+        if phis.len == 0 { continue; }
+        if phis.len > 8 { fatal("SjLjEHPrepare: more than 8 PHIs in a landing pad (SmallPtrSet pointer order) is not supported"); }
+        for x in phis { demote_phi_to_stack(x, -1); }
+        // LPI->moveBefore(UnwindBlock->begin())
+        inst_remove_from_parent(lpi);
+        inst_insert_before_head(lpi, block_first(ub));
+    }
+}
+
+fn sjl_setup_entry_block_and_call_sites(fv: i32) -> bool {
+    var returns: i32[>..<] = [];
+    var invokes: i32[>..<] = [];
+    var lpads: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let t = block_terminator(bb);
+        if t >= 0 && iop(t) == OP_INVOKE {
+            if sgr_callee_iid(t) == IID_donothing {
+                let br = create_inst(OP_BR, T_VOID, [invoke_normal_dest(t)]);
+                inst_insert_before(br, t);
+                inst_erase_from_parent(t);
+                bb = block_next(bb);
+                continue;
+            }
+            invokes.push(t);
+            let lp = first_non_phi(invoke_unwind_dest(t));
+            if lp < 0 || iop(lp) != OP_LANDINGPAD { fatal("SjLjEHPrepare: an invoke that does not unwind to a landingpad is not supported"); }
+            if !fcfg_contains(lpads, lp) { lpads.push(lp); }
+        } else if t >= 0 && iop(t) == OP_RET {
+            returns.push(t);
+        }
+        bb = block_next(bb);
+    }
+    if invokes.len == 0 { return false; }
+    sjl_lower_incoming_arguments(fv);
+    sjl_lower_across_unwind_edges(fv, invokes);
+    sjl_setup_function_context(fv, lpads);
+    let entry = func_entry(fv);
+    irb_set_before(block_terminator(entry));
+    let fctx = sjl_fctx;
+    let jb = sjl_gep2(sjl_fctx_ty, fctx, 5, "jbuf_gep");
+    let fpp = sjl_gep2(sjl_jbuf_ty, jb, 0, "jbuf_fp_gep");
+    let ap: i32 = ty_ptr(dl_alloca_addr_space as i64);
+    let frame_fn = au_get_declaration(IID_frameaddress, [ap]);
+    let save_fn = au_get_declaration(IID_stacksave, [ap]);
+    let restore_fn = au_get_declaration(IID_stackrestore, [ap]);
+    var v = sjl_call(frame_fn, [c_int(T_I32, 0)], "fp");
+    sjl_store_volatile(v, fpp);
+    let spp = sjl_gep2(sjl_jbuf_ty, jb, 2, "jbuf_sp_gep");
+    v = sjl_call(save_fn, [], "sp");
+    sjl_store_volatile(v, spp);
+    sjl_call(au_get_declaration(IID_eh_sjlj_setup_dispatch, []), [], "");
+    sjl_call(au_get_declaration(IID_eh_sjlj_functioncontext, []), [fctx], "");
+    let m = globs[glob_of(fv)].module;
+    let reg = sjl_call(ig_module_function(m, "_Unwind_SjLj_Register"), [fctx], "");
+    cb_add_fn_attr_enum(reg, AK_NoUnwind);
+    let csfn = au_get_declaration(IID_eh_sjlj_callsite, []);
+    for k in invokes.len {
+        sjl_insert_call_site_store(invokes[k], k as i64 + 1);
+        let c = create_inst(OP_CALL, T_VOID, [c_int(T_I32, k as i64 + 1), csfn]);
+        insts[inst_of(c)].ty2 = globs[glob_of(csfn)].vty;
+        inst_insert_before(c, invokes[k]);
+    }
+    bb = block_next(entry);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            let next = inst_next(i);
+            if iop(i) != OP_INVOKE && inst_may_throw(i) { sjl_insert_call_site_store(i, -1); }
+            i = next;
+        }
+        bb = block_next(bb);
+    }
+    bb = block_next(entry);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            var hit = false;
+            if iop(i) == OP_CALL { hit = cb_callee(i) == restore_fn; }
+            else if iop(i) == OP_ALLOCA { hit = true; }
+            if hit {
+                let sa = create_inst(OP_CALL, ap, [save_fn]);
+                insts[inst_of(sa)].ty2 = globs[glob_of(save_fn)].vty;
+                inst_insert_after(sa, i);
+                set_name(sa, "sp");
+                let st = create_inst(OP_STORE, T_VOID, [sa, spp]);
+                sr_set_inst_align(st, dl_align(ap, true));
+                insts[inst_of(st)].bits = 1;
+                inst_insert_after(st, sa);
+            }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    let unreg = ig_module_function(m, "_Unwind_SjLj_Unregister");
+    for r in returns {
+        var ip = r;
+        let mt = sjl_terminating_musttail(inst_parent(r));
+        if mt >= 0 { ip = mt; }
+        let c = create_inst(OP_CALL, T_VOID, [fctx, unreg]);
+        insts[inst_of(c)].ty2 = globs[glob_of(unreg)].vty;
+        inst_insert_before(c, ip);
+    }
+    return true;
+}
+
+// BasicBlock::getTerminatingMustTailCall
+fn sjl_terminating_musttail(bb: i32) -> i32 {
+    let r = block_terminator(bb);
+    if r < 0 || iop(r) != OP_RET || r == block_first(bb) { return -1; }
+    var prev = inst_prev(r);
+    if prev < 0 { return -1; }
+    if nops(r) > 0 {
+        var rv = op(r, 0);
+        if rv != prev { return -1; }
+        if iop(prev) == OP_BITCAST {
+            rv = op(prev, 0);
+            prev = inst_prev(prev);
+            if prev < 0 || rv != prev { return -1; }
+        }
+    }
+    if iop(prev) == OP_CALL && ic::call_is_musttail(prev) { return prev; }
+    return -1;
+}
+
+fn sjlj_eh_prepare_run(fv: i32) -> u32 {
+    let m = globs[glob_of(fv)].module;
+    // doInitialization
+    sjl_data_ty = ty_int(32);
+    sjl_data4_ty = ty_array(sjl_data_ty, 4);
+    sjl_jbuf_ty = ty_array(T_PTR, 5);
+    let at = ints.len as i32;
+    ints.push(T_PTR); ints.push(sjl_data_ty); ints.push(sjl_data4_ty); ints.push(T_PTR); ints.push(T_PTR); ints.push(sjl_jbuf_ty);
+    sjl_fctx_ty = ty_struct_run(at, 6, false);
+    // runOnFunction: the declarations, in this order
+    let vfty = ty_func_of(T_VOID, [T_PTR], false);
+    hsp_get_or_insert_function(m, "_Unwind_SjLj_Register", vfty, -1);
+    hsp_get_or_insert_function(m, "_Unwind_SjLj_Unregister", vfty, -1);
+    let ap: i32 = ty_ptr(dl_alloca_addr_space as i64);
+    au_get_declaration(IID_frameaddress, [ap]);
+    au_get_declaration(IID_stacksave, [ap]);
+    au_get_declaration(IID_stackrestore, [ap]);
+    au_get_declaration(IID_eh_sjlj_setup_dispatch, []);
+    au_get_declaration(IID_eh_sjlj_lsda, []);
+    au_get_declaration(IID_eh_sjlj_callsite, []);
+    au_get_declaration(IID_eh_sjlj_functioncontext, []);
+    irb_set_prefix("");
+    let changed = sjl_setup_entry_block_and_call_sites(fv);
+    sjl_fctx = -1;
+    return if changed { PA_NONE } else { PA_ALL };
 }
