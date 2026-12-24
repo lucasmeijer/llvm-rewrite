@@ -210,6 +210,13 @@ fn cgp_icmp_pred(c: i32) -> i64 { insts[inst_of(c)].pred as i64 }
 fn cgp_is_all_ones_int(v: i32) -> bool { is_cint(v) && ap_is_all_ones(ci_ap(v)) }
 fn cgp_is_zero_int(v: i32) -> bool { is_cint(v) && ap_is_zero(ci_ap(v)) }
 fn cgp_is_one_int(v: i32) -> bool { is_cint(v) && ap_is_one(ci_ap(v)) }
+// m_One(): a ConstantInt 1 or a vector splat of it
+fn cgp_m_one(v: i32) -> bool {
+    if cgp_is_one_int(v) { return true; }
+    if !is_constant(v) || !ty_is_vector(vals[v].ty) { return false; }
+    let s = splat_value(v, false);
+    return s >= 0 && cgp_is_one_int(s);
+}
 fn cgp_is_add(v: i32) -> bool { is_inst(v) && iop(v) == OP_ADD }
 // m_Not(X) on an instruction: xor X, -1 (either side); returns X or -1
 fn cgp_match_not(v: i32) -> i32 {
@@ -524,13 +531,53 @@ fn cgp_optimize_urem(rem: i32) -> bool {
     if add_off >= 0 && !cgp_loop_invariant(l, add_off) { return false; }
     let inc, step = cgp_get_iv_increment(pn);
     if inc < 0 { return false; }
-    if !cgp_is_one_int(step) { return false; }
+    if !cgp_m_one(step) { return false; }
     // m_c_NUWAdd(m_Specific(PN), m_Value())
     if !(iop(inc) == OP_ADD && (insts[inst_of(inc)].flags & 1) != 0 && (op(inc, 0) == pn || op(inc, 1) == pn)) { return false; }
     // m_ImmConstant
     if is_constant(rem_amt) && !ic::contains_constant_expression(rem_amt) { return false; }
-    cgp_np("foldURemOfLoopIncrement");
-    return false;
+    // foldURemOfLoopIncrement: the remainder becomes its own induction variable (Start, then +1 wrapping at RemAmt)
+    let ph = loop_preheader(l);
+    let latch = loop_latch(l);
+    var start = phi_value_for_block(pn, ph);
+    let sc, sdt, sac, x = cgp_sq_begin();
+    if add_inst >= 0 {
+        let nsw = (insts[inst_of(add_inst)].flags & FL_NSW) != 0;
+        start = simplify_add(start, add_off, nsw, true, sq_new(-1), RECURSION_LIMIT);
+    }
+    if start >= 0 { start = simplify_urem(start, rem_amt, sq_new(-1), RECURSION_LIMIT); }
+    cgp_sq_end(sc, sdt, sac);
+    if start < 0 { return false; }
+    let ty = vals[rem].ty as i32;
+    irb_set_prefix("");
+    irb_set_before(pn);
+    let nr = irb_phi(ty, 2, "");
+    irb_set_before(phi_value_for_block(pn, latch));
+    let one = if ty_is_vector(ty) { c_splat(ty, c_int(ty_scalar(ty), 1)) } else { c_int(ty, 1) };
+    let ra = irb_binop(OP_ADD, nr, one, "", false);
+    if is_inst(ra) { insts[inst_of(ra)].flags = FL_NUW; }
+    var rc: i32 = -1;
+    if is_constant(ra) && is_constant(rem_amt) { rc = cf_compare(P_EQ, ra, rem_amt); }
+    if rc < 0 {
+        let ct = if ty_is_vector(ty) { ty_vector(T_I1, ty_count(ty), types[ty].kind == TK_SVEC) } else { T_I1 };
+        rc = create_inst(OP_ICMP, ct, [ra, rem_amt]);
+        insts[inst_of(rc)].pred = P_EQ as u8;
+        irb_insert(rc, "", false);
+    }
+    let z = c_null(ty);
+    var rs: i32 = -1;
+    if is_constant(rc) && is_constant(ra) { rs = cf_select(rc, z, ra); }
+    if rs < 0 { rs = irb_insert(create_inst(OP_SELECT, ty, [rc, z, ra]), "", false); }
+    phi_add_incoming(nr, start, ph);
+    phi_add_incoming(nr, rs, latch);
+    cgp_fresh_insert(inst_parent(pn));
+    cgp_fresh_insert(latch);
+    cgp_fresh_insert(inst_parent(rem));
+    if add_inst >= 0 { cgp_fresh_insert(inst_parent(add_inst)); }
+    cgp_rauw(rem, nr);
+    inst_erase_from_parent(rem);
+    if add_inst >= 0 && vals[add_inst].first_use < 0 { inst_erase_from_parent(add_inst); }
+    return true;
 }
 fn cgp_loop_invariant(l: i32, v: i32) -> bool {
     if !is_inst(v) { return true; }
