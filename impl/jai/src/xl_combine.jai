@@ -243,6 +243,11 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.LOAD;  return xl_visit_load(c, n);    // (xl_combine_store.jai)
         case ISD.SRL;   return xl_visit_srl(c, n);     // (xl_visit_shifts.jai)
         case ISD.BITCAST; return xl_visit_bitcast(c, n);   // (xl_visit_bitcast.jai)
+        case ISD.SINT_TO_FP; #through;
+        case ISD.UINT_TO_FP; return xl_visit_int_to_fp(c, n);   // (xl_visit_int_fp.jai)
+        case ISD.FP_TO_SINT; #through;
+        case ISD.FP_TO_UINT; return xl_visit_fp_to_int(c, n);
+        case ISD.SCALAR_TO_VECTOR; return xl_visit_scalar_to_vector(c, n);
         case ISD.VECTOR_SHUFFLE; return xl_visit_vector_shuffle(c, n);   // (xl_visit_vector_shuffle.jai)
     }
     return SD_NULL;

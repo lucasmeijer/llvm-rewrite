@@ -5269,3 +5269,11 @@ Not ported / next steps:
   GPRs (`xorq (%rdi), %rax` for a negated double; cdft -9 instructions), XMM non-temporal under-aligned stores
   scalarized, narrowBitOpRMW. The latter rarely fires here: our known bits are 64 bits wide, so an i128 shift amount
   like `trunc(and(i128 x, 127))` is unknown and the in-bounds check fails where LLVM's APInt known bits pass.
+- Int <-> FP conversion visitors and visitSCALAR_TO_VECTOR (xl_visit_int_fp.jai): constant folds (f32/f64 and
+  integers up to 64 bits, RNE via a sticky-bit halving for u64), sitofp/uitofp of setcc -> select of +-1.0/0.0,
+  sign-bit-zero sint<->uint swaps, fp_to_int(int_to_fp x) -> ext/trunc/bitcast when exact, trunc nsw/nuw
+  look-through, s2v (bo (extelt V, i), C) -> shuffle (bo V, C'), s2v (extelt V, i) -> shuffle. foldFPToIntToFP
+  (needs FTRUNC, i.e. SSE4.1, and canIgnoreSignBitOfZero) is not ported. Corpus opcode census (visits at combine
+  time over tests/e2e/O2) used to rank the remaining unported visitors: SCALAR_TO_VECTOR 704, SINT_TO_FP 600,
+  UINT_TO_FP 152, FP_TO_SINT 73, CONCAT_VECTORS 70, FREEZE 56, EXTRACT_SUBVECTOR 52, FSQRT 39, CTTZ_ZERO_POISON 22,
+  CTPOP 22, FP_TO_UINT 19, BITREVERSE 18.
