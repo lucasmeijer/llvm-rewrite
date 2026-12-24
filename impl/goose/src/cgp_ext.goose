@@ -547,12 +547,15 @@ recursive fn bsd_value_range(v: i32, short_bits: i64, visited: HMap&) -> i64 {
 }
 
 // SplitBlock(Old, SplitPt, DTU, LI): ".split" name, the new block in Old's loop
-fn cgp_split_block(old: i32, at0: i32, name: const u8[:]) -> i32 {
+fn cgp_split_block(old: i32, at0: i32, name: const u8[:]) -> i32 { return cgp_split_block_at(old, at0, name, false); }
+// head: SplitPt carries the head bit (the records in front of it move along)
+fn cgp_split_block_at(old: i32, at0: i32, name: const u8[:], head: bool) -> i32 {
     var at = at0;
-    while iop(at) == OP_PHI || inst_is_eh_pad(at) { at = inst_next(at); }
+    var hb = head;
+    while iop(at) == OP_PHI || inst_is_eh_pad(at) { at = inst_next(at); hb = false; }
     var nm: u8[>..] = [];
     if name.len == 0 { nm.append(val_name(old)); nm.append(".split"); } else { nm.append(name); }
-    let nb = split_block(old, at, nm);
+    let nb = if hb { split_block_head(old, at, nm) } else { split_block(old, at, nm) };
     let l = li_loop_for(old);
     if l >= 0 { loop_add_basic_block_to_loop(l, nb); }
     var ups: DTUpdate[>..<] = [];
@@ -1175,16 +1178,61 @@ fn cgp_optimize_shift_inst(sh: i32) -> bool {
     if !ty_is_vector(t) || !cgp_tti_vector_shift_by_scalar_cheap(t) { return false; }
     let s = op(sh, 1);
     if !(is_inst(s) && iop(s) == OP_SELECT && cgp_one_use(s)) { return false; }
-    cgp_np("optimizeShiftInst (vector shift by a select)");
-    return false;
+    let c = op(s, 0);
+    let tv = op(s, 1);
+    let fv = op(s, 2);
+    if !is_splat_value(tv, 0) || !is_splat_value(fv, 0) { return false; }
+    irb_set_prefix("");
+    irb_set_before(sh);
+    let o = iop(sh);
+    let x = op(sh, 0);
+    let nt = irb_binop(o, x, tv, "", false);
+    let nf = irb_binop(o, x, fv, "", false);
+    let ns = cgp_irb_select(c, nt, nf);
+    cgp_rauw(sh, ns);
+    inst_erase_from_parent(sh);
+    return true;
+}
+// IRBuilder<>::CreateSelect(C, T, F) (ConstantFolder; no MDFrom, no fast-math flags)
+fn cgp_irb_select(c: i32, t: i32, f: i32) -> i32 {
+    if is_constant(c) && is_constant(t) && is_constant(f) {
+        let r = cf_select(c, t, f);
+        if r >= 0 { return r; }
+    }
+    return irb_select(c, t, f, "", -1);
 }
 fn cgp_optimize_funnel_shift(f: i32) -> bool {
-    let t = vals[f].ty;
+    let t = vals[f].ty as i32;
     if !ty_is_vector(t) || !cgp_tti_vector_shift_by_scalar_cheap(t) { return false; }
     let s = cb_arg(f, 2);
     if !(is_inst(s) && iop(s) == OP_SELECT && cgp_one_use(s)) { return false; }
-    cgp_np("optimizeFunnelShift (vector funnel shift by a select)");
-    return false;
+    let c = op(s, 0);
+    let tv = op(s, 1);
+    let fv = op(s, 2);
+    if !is_splat_value(tv, 0) || !is_splat_value(fv, 0) { return false; }
+    irb_set_prefix("");
+    irb_set_before(f);
+    let id = inst_iid(f) as i64;
+    let x = cb_arg(f, 0);
+    let y = cb_arg(f, 1);
+    let nt = irb_intrinsic_call(id, [t], [x, y, tv], []);
+    let nf = irb_intrinsic_call(id, [t], [x, y, fv], []);
+    let ns = cgp_irb_select(c, nt, nf);
+    cgp_rauw(f, ns);
+    inst_erase_from_parent(f);
+    return true;
+}
+
+// m_SpecificInt(v): a ConstantInt, or a vector constant splatting one, equal to v (APInt::isSameValue)
+fn cgp_specific_int(x: i32, v: u64) -> bool {
+    var c = x;
+    if !is_cint(c) {
+        if !is_constant(x) || !ty_is_vector(vals[x].ty) { return false; }
+        c = c_splat_value(x);
+        if c < 0 || !is_cint(c) { return false; }
+    }
+    let a = ci_ap(c);
+    return ap_active_bits(a) <= 64 && ap_zext64(a) == v;
 }
 
 // X86TTIImpl::isProfitableToSinkOperands + tryToSinkFreeOperands
@@ -1216,13 +1264,28 @@ fn cgp_try_to_sink_free_operands(i: i32) -> bool {
     }
     if types[t].kind != TK_FVEC { return false; }
     if o == OP_MUL && ty_is_int(ty_scalar(t)) && ty_bits(ty_scalar(t)) == 64 {
+        var us: i32[>..<] = [];
+        var ix: i32[>..<] = [];
         for k in nops(i) {
             let x = op(i, k);
-            if x86_sse41() && is_inst(x) && iop(x) == OP_ASHR { cgp_np("isProfitableToSinkOperands (PMULDQ)"); }
-            if x86_sse2() && is_inst(x) && iop(x) == OP_AND && is_cint(op(x, 1)) && ap_zext64(ci_ap(op(x, 1))) == 0xffffffff &&
-               ap_active_bits(ci_ap(op(x, 1))) <= 32 { cgp_np("isProfitableToSinkOperands (PMULUDQ)"); }
+            // any_of(Ops, U->get() == Op)
+            var seen = false;
+            for j in us.len { if op(us[j], ix[j] as i64) == x { seen = true; } }
+            if seen { continue; }
+            if x86_sse41() && is_inst(x) && iop(x) == OP_ASHR && cgp_specific_int(op(x, 1), 32) {
+                let sl = op(x, 0);
+                if is_inst(sl) && iop(sl) == OP_SHL && cgp_specific_int(op(sl, 1), 32) {
+                    us.push(x); ix.push(0);
+                    us.push(i); ix.push(k as i32);
+                    continue;
+                }
+            }
+            if x86_sse2() && is_inst(x) && iop(x) == OP_AND && cgp_specific_int(op(x, 1), 0xffffffff) {
+                us.push(i); ix.push(k as i32);
+            }
         }
-        return false;
+        if us.len == 0 { return false; }
+        return cgp_sink_ops(i, us, ix);
     }
     var sh_op: i64 = -1;
     if o == OP_SHL || o == OP_LSHR || o == OP_ASHR { sh_op = 1; }
@@ -1232,7 +1295,16 @@ fn cgp_try_to_sink_free_operands(i: i32) -> bool {
     }
     if sh_op < 0 { return false; }
     let s = op(i, sh_op);
-    if is_inst(s) && iop(s) == OP_SHUFFLEVECTOR { cgp_np("isProfitableToSinkOperands (a splat shift amount)"); }
+    if is_inst(s) && iop(s) == OP_SHUFFLEVECTOR {
+        var m: i32[>..<] = [];
+        ic::sv_mask(s, m);
+        if ic::get_splat_index(m) >= 0 && cgp_tti_vector_shift_by_scalar_cheap(t) {
+            var us: i32[>..<] = [];
+            var ix: i32[>..<] = [];
+            us.push(i); ix.push(sh_op as i32);
+            return cgp_sink_ops(i, us, ix);
+        }
+    }
     return false;
 }
 

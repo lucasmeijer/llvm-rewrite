@@ -213,12 +213,58 @@ fn cgp_reset_loop_info(fv: i32) {
     li_get(fv);
 }
 
-// -profile-guided-section-prefix (default on): without a profile summary only the hot / cold attributes count
-// (PSI's isFunctionHotInCallGraph / isFunctionColdInCallGraph are false without one)
+// -profile-guided-section-prefix (default on)
 fn cgp_section_prefix(fv: i32) {
-    if psi_has_summary { cgp_np("section prefixes from a profile summary"); }
-    if func_has_fn_attr(fv, AK_Hot) { cgp_set_section_prefix(fv, "hot"); }
-    else if func_has_fn_attr(fv, AK_Cold) { cgp_set_section_prefix(fv, "unlikely"); }
+    if !flag_bool("profile-guided-section-prefix", true) { return; }
+    if func_has_fn_attr(fv, AK_Hot) || cgp_psi_function_hot_in_call_graph(fv) { cgp_set_section_prefix(fv, "hot"); }
+    else if cgp_psi_function_cold_in_call_graph(fv) || func_has_fn_attr(fv, AK_Cold) { cgp_set_section_prefix(fv, "unlikely"); }
+    else if flag_bool("profile-unknown-in-special-section", false) && psi_has_partial_sample_profile() {
+        // isFunctionHotnessUnknown: no entry count
+        let ok, c = fn_entry_count(fv);
+        if !ok { cgp_set_section_prefix(fv, "unknown"); }
+    }
+}
+// ProfileSummaryInfo::getTotalCallCount<Function>: only with a sample profile
+fn cgp_psi_total_call_count(fv: i32) -> bool, u64 {
+    if !psi_has_sample_profile() { return false, 0; }
+    var total: u64 = 0;
+    each_inst(fv) { i =>
+        if iop(i) == OP_CALL || iop(i) == OP_INVOKE {
+            let ok, c = psi_profile_count(i, false);
+            if ok { total += c; }
+        }
+    };
+    return true, total;
+}
+// ProfileSummaryInfo::isFunctionHotInCallGraph(F, BFI)
+fn cgp_psi_function_hot_in_call_graph(fv: i32) -> bool {
+    if !psi_has_summary { return false; }
+    let eok, ec = fn_entry_count(fv);
+    if eok && psi_is_hot_count(ec) { return true; }
+    let tok, tc = cgp_psi_total_call_count(fv);
+    if tok && psi_is_hot_count(tc) { return true; }
+    var b = func_first_block(fv);
+    while b >= 0 {
+        let ok, c = bfi_block_profile_count(b);
+        if ok && psi_is_hot_count(c) { return true; }
+        b = block_next(b);
+    }
+    return false;
+}
+// ProfileSummaryInfo::isFunctionColdInCallGraph(F, BFI)
+fn cgp_psi_function_cold_in_call_graph(fv: i32) -> bool {
+    if !psi_has_summary { return false; }
+    let eok, ec = fn_entry_count(fv);
+    if eok && !psi_is_cold_count(ec) { return false; }
+    let tok, tc = cgp_psi_total_call_count(fv);
+    if tok && !psi_is_cold_count(tc) { return false; }
+    var b = func_first_block(fv);
+    while b >= 0 {
+        let ok, c = bfi_block_profile_count(b);
+        if !(ok && psi_is_cold_count(c)) { return false; }
+        b = block_next(b);
+    }
+    return true;
 }
 // GlobalObject::setSectionPrefix: !section_prefix !{!"section_prefix", !"<prefix>"}
 fn cgp_set_section_prefix(fv: i32, prefix: const u8[:]) {

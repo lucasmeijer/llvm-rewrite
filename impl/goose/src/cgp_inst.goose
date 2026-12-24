@@ -588,8 +588,49 @@ fn cgp_despeculate_count_zeros(ii: i32) -> bool, i64 {
     if (id == IID_cttz && cgp_tl_cheap_cttz(ty)) || (id == IID_ctlz && cgp_tl_cheap_ctlz(ty)) { return false, CGP_NOT_MODIFY_DT; }
     if ty_is_vector(ty) { return false, CGP_NOT_MODIFY_DT; }
     if cgp_known_non_zero(cb_arg(ii, 0)) { return false, CGP_NOT_MODIFY_DT; }
-    cgp_np("despeculateCountZeros");
-    return false, CGP_NOT_MODIFY_DT;
+    let bits = ty_bits(ty);
+    let start = inst_parent(ii);
+    let callb = cgp_split_block_at(start, ii, "cond.false", false);
+    let endb = cgp_split_block_at(callb, inst_next(ii), "cond.end", true);
+    irb_set_prefix("");
+    irb_set_before(block_terminator(start));
+    irb_dl = inst_get_md(ii, 0);
+    var opv = cb_arg(ii, 0);
+    if !is_guaranteed_not_to_be_undef_or_poison_no_dt(opv, -1) {
+        var nm: u8[>..] = [];
+        nm.append(val_name(opv));
+        nm.append(".fr");
+        opv = irb_insert(create_inst(OP_FREEZE, vals[opv].ty, [opv]), nm, true);
+    }
+    let zero = c_null(ty);
+    let cmp = irb_icmp_cgp(P_EQ, opv, zero, "cmpz");
+    let oldt = block_terminator(start);
+    let br = create_inst(OP_CONDBR, T_VOID, [cmp, endb, callb]);
+    irb_insert(br, "", false);
+    inst_erase_from_parent(oldt);
+    dtu_apply_updates([DTUpdate { kind: DT_INSERT, from: start, to: endb }]);
+    // Builder.SetInsertPoint(EndBlock, EndBlock->begin()) (the head bit) and CreatePHI(Ty, 2, "ctz")
+    let pn = new_inst(OP_PHI, ty, 2);
+    vals[pn].nops = 0;
+    let f = block_first(endb);
+    if f >= 0 { inst_insert_before_head(pn, f); } else { block_append_inst(endb, pn); }
+    set_name(pn, "ctz");
+    if irb_dl >= 0 { inst_set_md(pn, 0, irb_dl); }
+    cgp_rauw(ii, pn);
+    phi_add_incoming(pn, c_int(ty, bits), start);
+    phi_add_incoming(pn, ii, callb);
+    set_op(ii, 1, c_true());
+    return true, CGP_MODIFY_BB_DT;
+}
+// IRBuilder<>::CreateICmp (ConstantFolder)
+fn irb_icmp_cgp(p: i64, a: i32, b: i32, name: const u8[:]) -> i32 {
+    if is_constant(a) && is_constant(b) {
+        let r = cf_compare(p, a, b);
+        if r >= 0 { return r; }
+    }
+    let c = create_inst(OP_ICMP, cgp_cmp_result_type(vals[a].ty), [a, b]);
+    insts[inst_of(c)].pred = p as u8;
+    return irb_insert(c, name, true);
 }
 
 // optimizeCallInst: (changed, ModifiedDT)
