@@ -228,6 +228,26 @@ Facts needed to make a parse+print round trip byte-identical. Sources: `llvm/lib
   the double -> float conversion, which would quiet it); constant-folded conversions quiet NaNs.
 - **MetadataAsValue of a forward-referenced local** (`metadata i32 %5` before `%5` is defined) is fixed up when the
   local is defined (ValueAsMetadata::handleRAUW).
+- **The same holds for a forward-referenced global** (`metadata ptr @get` before `@get` is defined): the parser's
+  placeholder global is RAUW'd and the ValueAsMetadata follows (tests/imported/llvm/LTO/X86/pr38046.ll).
+- **A definition can be an existing uniqued node**: `!1 = !{!2}` then `!2 = !{!2}` — MDTuple::get for !2's body
+  (`{temp !2}`) returns !1 itself, the placeholder's RAUW makes it self-referencing, so !1 and !2 are one distinct
+  node (`!1 = distinct !{!1}`; tests/imported/llvm/Verifier/alias-scope-metadata.ll).
+- **ODR uniquing of DICompositeTypes with an identifier** happens only when the context has it enabled: opt and
+  llvm-link enable it (unless `-disable-debug-info-type-map`), llc does not; without it an identified composite
+  type is an ordinary (uniqued or distinct) node.
+- **IFuncs take their address space from the resolver's pointer type**, like aliases; a function's `addrspace(N)`
+  is printed whenever the module's program address space (`P<n>`) is non-zero, even for N = 0.
+- **`module asm` has fragments with properties** (LLVM 23): `module asm(target_features: "+foo", target_cpu: "x")`
+  then one or more strings; consecutive fragments with the same properties merge (appendModuleInlineAsm).
+- **UpgradeNVVMAnnotations** runs on every parsed module: `!nvvm.annotations` entries `!{ptr @f, !"kernel", i32 1}`
+  become the `ptx_kernel` calling convention, `maxntid{x,y,z}`/`reqntid*`/`cluster_dim_*` become
+  `"nvvm.maxntid"="a,b,c"` attributes, `align`, `minctasm`, `maxnreg`, `maxclusterrank`, `grid_constant` likewise;
+  only entries with keys it doesn't know stay in the (possibly now empty) named node.
+- **x86 call upgrades** (upgradeX86IntrinsicCall) name their values like IRBuilder: CreateVectorSplat gives
+  `%.splatinsert` / `%.splat`, bitcasts "cast", vpmovm2, cvtps2pd, palignr, ...; an unknown or malformed x86
+  intrinsic aborts with reportFatalUsageErrorWithCI: the call printed with its 2-space indent, then
+  `LLVM ERROR: Unexpected intrinsic` (or "Intrinsic has invalid signature", ...), exit 1.
 
 ## Symbol-table counters and block numbers that passes move (verified in impl/jai, jai_silent2)
 
