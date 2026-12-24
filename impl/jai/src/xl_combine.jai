@@ -12,7 +12,7 @@
 //   visitSETCC: xl_simplify_setcc.jai (TargetLowering::SimplifySetCC for scalars)
 //   combine():  the commuted-CSE check for commutative binary nodes
 // Not run after LegalizeDAG (LLVM re-legalizes the nodes it combines there; we stop combining instead).
-// The target combines (X86TargetLowering::PerformDAGCombine) and the PromoteIntBinOp family are not ported.
+// The target combines are in xl_combine_x86.jai, the PromoteIntBinOp family in xl_promote_ops.jai.
 //
 // Data layout: the worklist and the per-node worklist index (CombinerWorklistIndex: -1 not queued, -2 combined)
 // are arrays indexed by node row (rows are never reused). Vector folds belong in a separate file that adds cases
@@ -176,7 +176,8 @@ xl_combine_node :: (c: *Xl_Combiner, n: u32) -> SDValue {
     rv := xl_combine_visit(c, n);
     // If nothing happened, try a target-specific DAG combine (xl_combine_x86.jai).
     if sd_is_null(rv) && dag.n_opc[n] != ISD.DELETED_NODE rv = xl_x86_perform_dag_combine(c, n);
-    // (PromoteIntBinOp/PromoteIntShiftOp/PromoteExtend/PromoteLoad: not ported)
+    // If nothing happened still, try promoting the operation (xl_promote_ops.jai).
+    if sd_is_null(rv) && dag.n_opc[n] != ISD.DELETED_NODE rv = xl_promote_op(c, n);
     // If N is a commutative binary node, try to eliminate it if the commuted version is already present.
     opc := sd_opc(dag, n);
     if sd_is_null(rv) && sd_is_commutative_binop(opc) && sd_nops(dag, n) == 2 {
