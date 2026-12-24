@@ -221,6 +221,10 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.FABS;      return xl_visit_fabs(c, n);        // (xl_visit_misc.jai)
         case ISD.FCOPYSIGN; return xl_visit_fcopysign(c, n);   // (xl_visit_misc.jai)
         case ISD.FDIV;      return xl_visit_fdiv(c, n);        // (xl_visit_misc.jai)
+        case ISD.FCEIL; #through; case ISD.FTRUNC; #through;
+        case ISD.FFLOOR;    return xl_visit_fp_to_integral(c, n);   // (xl_visit_fp_integral.jai)
+        case ISD.FMINNUM; #through; case ISD.FMAXNUM; #through; case ISD.FMINIMUM; #through; case ISD.FMAXIMUM; #through;
+        case ISD.FMINIMUMNUM; #through; case ISD.FMAXIMUMNUM; return xl_visit_fmin_max(c, n);   // (xl_visit_fp_integral.jai)
         case ISD.SDIV;  return xl_visit_sdiv(c, n);
         case ISD.UDIV;  return xl_visit_udiv(c, n);
         case ISD.SREM; #through;

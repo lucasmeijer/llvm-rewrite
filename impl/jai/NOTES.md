@@ -5304,3 +5304,8 @@ Not ported / next steps:
 - visitEXTRACT_SUBVECTOR / visitINSERT_SUBVECTOR (xl_visit_subvector.jai) with narrowExtractedVectorLoad,
   foldExtractSubvectorFromConcatVectors / FromShuffleVector, narrowExtractedVectorBinOp,
   narrowInsertExtractVectorBinOp. No change on the O2 corpus (SSE-only targets rarely have wide vectors there).
+- visitFCEIL / visitFTRUNC / visitFFLOOR / visitFMinMax (xl_visit_fp_integral.jai): roundToIntegral constant folds
+  (sNaN: no fold), ftrunc of an already rounded value, the APFloat minnum/maxnum/minimum/maximum(num) folds, NaN /
+  inf (and ninf + largest-finite) operands. Open, not mine: jai's ExpandLibCall never forms a tail call
+  (LegalizeDAG.cpp:2173 isInTailCallPosition + X86 isUsedByReturnOnly), so `ret (floor x)` is call+ret, llc `jmp
+  floor@PLT`; proposed to jai_isel. FMINIMUM/FMAXIMUM lowering is unsupported (fails loudly).
