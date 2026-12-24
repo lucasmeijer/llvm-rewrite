@@ -409,6 +409,12 @@ jai_isel's SelectionDAG/FastISel commits): llc -O2 lua 4.562G -> 4.410G, sqlite3
   zero-fills the bundle row a second time after array_resize, and the ActiveNodes / LiveBundles scans (scan, finish,
   getBundles, any, count) skip eight zero entries per load like BitVector's set_bits(): -54M. Node::update inlined
   into iterate (as in LLVM): -36M.
+- Round 4: ir.jai's array_insert_at / array_ordered_remove_by_index move the tail with memmove beyond 4 elements
+  (the element loop was 9 instructions per element). LiveIntervalUnion inserts / extracts are flat arrays (LLVM: an
+  IntervalMap B+-tree), so this is where it showed: liu_insert -34M, lrm_unassign -10M on sqlite3.
+- Left in this area, none with a single hot loop: greedy on sqlite3 ~1.45G vs LLVM 1.41G (spill weights 61M vs 51M,
+  the rest spread), LiveIntervals 302M vs 278M, two-address and VirtRegRewriter ~45M vs ~38M on lua,
+  mi_add_operand (~130 instructions per call; a 72-byte operand row copied with rep movsq, LLVM's is 32 bytes).
 - No measurable change: shared call regmasks (mf_add_reg_mask returns the entry of an equal mask, as LLVM's calls
   share static mask arrays; BranchFolder's isIdenticalTo cost is elsewhere), mi_add_operand's tie-renumbering skip.
 - Post-RA passes are called no_inline from pr_run_pass, so profiles attribute them (they were 109M / 249M of
