@@ -31,6 +31,7 @@ import utility_passes;
 import ir_normalizer;
 import assume;
 import lint;
+import expand_ir_insts;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -72,6 +73,7 @@ let XP_LOWER_INVOKE = 1638;
 let XP_LOWER_ATOMIC = 1639;
 let XP_INDIRECTBR_EXPAND = 1640;
 let XP_LINT = 1641;
+let XP_EXPAND_IR_INSTS = 1642;
 let XP_REQUIRE_NOOP_FN = 1632;      // require<uniformity>, require<ssp-layout> (analyses without IR effects)
 // module passes
 let XP_METARENAMER = 1900;
@@ -242,6 +244,13 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "lower-invoke" { return XP_LOWER_INVOKE as i32, 0, false; }
     if name == "lower-atomic" { return XP_LOWER_ATOMIC as i32, 0, true; }
     if name == "indirectbr-expand" { return XP_INDIRECTBR_EXPAND as i32, 0, true; }
+    if xp_param_name_is(name, "expand-ir-insts") {
+        // parseExpandIRInstsOptions: O0..O3 (the level only decides whether an AssumptionCache is passed, which only
+        // FRem expansion uses)
+        let ps = xp_params(name, "expand-ir-insts");
+        if ps.len > 0 && ps != "O0" && ps != "O1" && ps != "O2" && ps != "O3" { xp_perr(str("invalid expand-ir-insts pass parameter '", ps, "'")); }
+        return XP_EXPAND_IR_INSTS as i32, 0, true;
+    }
     if xp_param_name_is(name, "lint") {
         // parseLintOptions: parseSinglePassOption(Params, "abort-on-error", "LintPass")
         let ps = xp_params(name, "lint");
@@ -399,6 +408,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_LOWER_ATOMIC => "LowerAtomicPass",
         XP_INDIRECTBR_EXPAND => "IndirectBrExpandPass",
         XP_LINT => "LintPass",
+        XP_EXPAND_IR_INSTS => "ExpandIRInstsPass",
         XP_SHADOW_STACK_GC_LOWERING => "ShadowStackGCLoweringPass",
         XP_GLOBAL_MERGE => "GlobalMergePass",
         XP_PRINT_PROFILE_SUMMARY => "ProfileSummaryPrinterPass",
@@ -460,6 +470,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_LOWER_ATOMIC => { return lower_atomic_run(fv); },
         XP_INDIRECTBR_EXPAND => { return indirectbr_expand_run(fv); },
         XP_LINT => { return lint_run(fv, arg != 0); },
+        XP_EXPAND_IR_INSTS => { return expand_ir_insts_run(fv); },
         XP_REQUIRE_NOOP_FN => { if arg == 0 { uniformity_check_target(fv); } return PA_ALL; },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }

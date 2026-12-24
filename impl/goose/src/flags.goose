@@ -75,6 +75,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "scalar-evolution-huge-expr-threshold", "scev-addops-inline-threshold", "scev-mulops-inline-threshold",
     "scev-range-iter-threshold", "scalar-evolution-use-expensive-range-sharpening",
     "enable-knowledge-retention",                        // salvageKnowledge (knowledge.goose): dce, early-cse
+    "expand-fp-convert-bits", "expand-div-rem-bits", "profcheck-disable-metadata-fixes",   // ExpandIRInsts
     "enable-global-merge", "global-merge-max-offset", "global-merge-group-by-use", "global-merge-all-const",
     "global-merge-ignore-single-use", "global-merge-on-const", "global-merge-on-external",
     "global-merge-min-data-size",                        // GlobalMerge (utility_passes.goose); the new-PM pass ignores most
@@ -275,6 +276,7 @@ let VALUE_FLAGS_MISC: const u8[:][] = [
     "loop-interchange-threshold", "loop-interchange-max-mem-instr-ratio", "loop-interchange-min-loop-nest-depth",
     "loop-interchange-max-loop-nest-depth", "loop-interchange-profitabilities", "cache-line-size",
     "default-trip-count", "temporal-reuse-threshold",
+    "expand-div-rem-bits", "expand-fp-convert-bits",
 ];
 fn flag_takes_value(name: const u8[:]) -> bool {
     for k in VALUE_FLAGS_MISC { if k == name { return true; } }

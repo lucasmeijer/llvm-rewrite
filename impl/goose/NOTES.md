@@ -1990,6 +1990,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   instruction with a fresh slot tracker (Value::print) and the gc.relocate info comment; it touches the function's
   subtarget (st_touch) because LLVM's analyses do, which prints the "'+x' is not a recognized feature" warnings.
   flags.goose has flag_u64 for cl::opt<uint64_t> (-profile-summary-{hot,cold}-count accept 2^64-1).
+- ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
+  (goose_cgir's cg_check_expand_ir_insts guards it today). Traps: CreateSelectWithUnknownProfile's 4th argument is
+  the PassName (the "sign" / "saturated" selects stay unnamed and get !{!"unknown", !"sign"} in a profiled
+  function); IntegerDivision's unknown-weights marker says "integer-division"; the likely/unlikely branch weights
+  (applyProfMetadataIfEnabled) are added whether or not the function has a profile; IRBuilder::CreateSwitch
+  reserves 10 cases. -expand-div-rem-bits / -expand-fp-convert-bits take "-x v" (VALUE_FLAGS_MISC).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
