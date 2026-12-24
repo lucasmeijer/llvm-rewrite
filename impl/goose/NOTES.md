@@ -1911,6 +1911,16 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   the output), then the module, then the index. The GUID entries print in GUID order with slots after the single
   "[Regular LTO]" module path. Fail loudly: value profiles (VP) on calls, MemProf metadata, module inline asm
   (CollectAsmSymbols needs an asm parser), vtables with `!type` and no EnableSplitLTOUnit, stack safety.
+- **Status (2026-12-24)**: L2.link complete; L2.lto 141/144, L2.lto-passes 159/160, L2.thinlto 397/401. What is
+  left belongs to other files: SLPVectorizer (getWidenedType of a struct), InlineFunction (key-instruction atom
+  groups), SROA (debug records on a split load), LowerTypeTests (lto_passes.goose only has its early exit; the
+  full pass is L1.extra.lowertypetests), MemProfContextDisambiguation's -memprof-import-summary, the pseudo-probe
+  pass, and ValueAsMetadata::handleDeletion for a deleted global named by a uniqued DITemplateValueParameter
+  (tests/pass/thinlto-pre-link/template-value-param-deleted.ll). No `harness/run perf` benchmark times
+  llvm-link, mergefunc or the summary, so there is no perf report for them.
+- **Module inline asm in summaries** (asm_symbols.goose): RecordStreamer's states over a statement scanner;
+  instruction operands mark every identifier used (registers, `@` specifiers and numbers excepted); directives
+  outside the list (and numeric local labels, instruction prefixes) fail loudly.
 - **Builds on a loaded machine**: `goose check src/opt.goose` reports parse/type errors in seconds and full
   checks in 5-10 min; a full build took 30-45 min while 4-5 agents built at once, and twice the goose frontend
   was OOM-killed (`build.sh: line 62: ... Killed`), once inside a publish. Always `goose check` before building.
