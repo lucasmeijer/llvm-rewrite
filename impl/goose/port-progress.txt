@@ -192,7 +192,7 @@ lib/Transforms/IPO/Internalize.cpp 0.9  # no -internalize-public-api-file, glob 
 lib/Transforms/IPO/ArgumentPromotion.cpp 0.97  # all but copyMetadata of !type attachments (loud)
 lib/IR/Globals.cpp 0.35  # linkage/visibility setters, getComdat, findBaseObject, copyAttributesFrom, getGlobalIdentifier, assignGUID, isInterposable
 lib/IR/Module.cpp 0.05  # getGlobalVariable, getFunction, collectUsedGlobalVariables
-lib/Analysis/TypeMetadataUtils.cpp 0.5  # getPointerAtOffset, getFunctionAtVTableOffset, replaceRelativePointerUsersWithZero; no devirt call/type-test helpers
+lib/Analysis/TypeMetadataUtils.cpp 0.9  # getPointerAtOffset, getFunctionAtVTableOffset, replaceRelativePointerUsersWithZero, findDevirtualizableCalls* (summary.goose, wpd.goose)
 lib/Support/GlobPattern.cpp 0.6  # *, ?, [...], escapes; no brace expansion
 lib/Transforms/Utils/ModuleUtils.cpp 0.1  # filterDeadComdatFunctions, getUniqueModuleId (ipo_globals.goose)
 lib/Transforms/Vectorize/VectorCombine.cpp 0.95  # all folds and the driver; not ported (fail loudly): scalarizeVPIntrinsic's rewrite, foldBitcastOfVPLoad, foldSelectsFromBitcast with several condition groups (DenseMap order)
@@ -244,17 +244,16 @@ lib/Linker/LinkModules.cpp 0.9  # linker.goose: no -override / -import modes
 lib/Analysis/ModuleSummaryAnalysis.cpp 0.75  # summary.goose: no value-profile ICP candidates, MemProf allocs/callsites, stack safety params
 lib/IR/ModuleSummaryIndex.cpp 0.2  # getFlags, exportToDot for a per-module index
 lib/Transforms/IPO/MergeFunctions.cpp 0.95
-lib/Transforms/IPO/LowerTypeTests.cpp 0.05  # lto_passes.goose: lower() up to its early exit, dropTypeTests in full
-lib/Transforms/IPO/WholeProgramDevirt.cpp 0.02  # DevirtModule::run up to its early exit
-lib/Transforms/IPO/GlobalSplit.cpp 0.1  # up to its early exit
-lib/Transforms/IPO/CrossDSOCFI.cpp 0.15  # up to its early exit
+lib/Transforms/IPO/LowerTypeTests.cpp 0.6  # ltt.goose: module mode (lower() without summaries), dropTypeTests; no import/export, extern_weak, jump-table debug info, non-x86
+lib/Transforms/IPO/WholeProgramDevirt.cpp 0.45  # wpd.goose: DevirtModule without summaries; no import/export, DevirtIndex, speculative, check modes
+lib/Transforms/IPO/GlobalSplit.cpp 1.0  # cfi.goose
+lib/Transforms/IPO/CrossDSOCFI.cpp 0.9  # cfi.goose; no ARM thumb-mode
 lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # the x86 no-VariadicABIInfo exit
 lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.05  # without value profiles
 lib/Transforms/IPO/FunctionImport.cpp 0.03  # the -summary-file errors of doImportingForModuleForTest
 lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.85  # no -forceattrs-csv-path
 lib/IR/StructuralHash.cpp 0.4  # StructuralHash(F) without DetailedHash
 lib/Support/xxhash.cpp 0.4  # xxh3_64bits
-lib/Analysis/TypeMetadataUtils.cpp 0.6  # findDevirtualizableCalls*; no getPointerAtOffset / replaceRelativePointerUsersWithZero
 lib/Object/ModuleSymbolTable.cpp 0.2  # CollectAsmSymbols over a statement scanner (asm_symbols.goose), no symver
 lib/Object/RecordStreamer.cpp 0.5  # the symbol states; no symver aliases
 tools/llvm-link/llvm-link.cpp 0.5  # -S output, -only-needed, -internalize, -suppress-warnings; no -override, -import, archives, bitcode

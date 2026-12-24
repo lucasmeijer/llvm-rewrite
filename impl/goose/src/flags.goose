@@ -194,6 +194,10 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "icp-max-prom", "icp-max-num-vtables", "module-summary-max-indirect-edges", // summary.goose (ICP analysis)
     "lowertypetests-summary-action", "lowertypetests-read-summary", "lowertypetests-write-summary",  // ltt.goose
     "lowertypetests-avoid-reuse", "lowertypetests-jump-table-debug-info",
+    "whole-program-visibility", "disable-whole-program-visibility", "wholeprogramdevirt-summary-action",   // wpd.goose
+    "wholeprogramdevirt-read-summary", "wholeprogramdevirt-write-summary", "wholeprogramdevirt-branch-funnel-threshold",
+    "wholeprogramdevirt-keep-unreachable-function", "wholeprogramdevirt-check", "wholeprogramdevirt-skip",
+    "devirtualize-speculatively", "pass-remarks",
     "scale-partial-sample-profile-working-set-size", "supports-hot-cold-new", "stack-safety-run",
     "mergefunc-use-aliases", "mergefunc-preserve-debug-info", "mergefunc-verify",  // mergefunc
     "likely-branch-weight", "unlikely-branch-weight",                      // lower-expect
@@ -228,6 +232,10 @@ let KNOWN_FLAGS_LV: const u8[:][] = [
 
 // Flags whose non-default value is not supported (checked before the pipeline runs).
 fn flags_check_unsupported() {
+    // optimization remarks: only wpd.goose emits them, so only its pass name is accepted as the -pass-remarks regex
+    if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" {
+        fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
+    }
 }
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
@@ -236,6 +244,8 @@ let VALUE_FLAGS_MISC: const u8[:][] = [
     "force-summary-edges-cold", "module-summary-dot-file", "summary-file", "import-instr-limit",
     "icp-max-prom", "icp-max-num-vtables", "module-summary-max-indirect-edges",
     "lowertypetests-summary-action", "lowertypetests-read-summary", "lowertypetests-write-summary",
+    "wholeprogramdevirt-summary-action", "wholeprogramdevirt-read-summary", "wholeprogramdevirt-write-summary",
+    "wholeprogramdevirt-branch-funnel-threshold", "wholeprogramdevirt-check", "wholeprogramdevirt-skip", "pass-remarks",
     "spec-exec-max-speculation-cost", "spec-exec-max-not-hoisted", "float2int-max-integer-bw",
     "callsite-splitting-duplication-threshold", "likely-branch-weight", "unlikely-branch-weight",
     "move-auto-init-threshold", "cvp-max-functions-per-value",

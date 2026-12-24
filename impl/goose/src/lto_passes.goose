@@ -15,6 +15,7 @@ import flags;
 import os;
 import cfi;
 import ltt;
+import wpd;
 import gen_attrs;
 import parser;
 
@@ -105,8 +106,7 @@ fn name_anon_globals_run(m: i32) -> bool {
 // The LTO post-link module passes that only act on CFI type tests, devirtualization intrinsics, value profiles
 // or variadic lowering for GPU targets. Ported up to their early exit; they fail loudly when the module has what
 // they would transform.
-//   (cross-dso-cfi and globalsplit are full ports in cfi.goose)
-//   llvm/lib/Transforms/IPO/WholeProgramDevirt.cpp                   (wholeprogramdevirt: DevirtModule::run)
+//   (cross-dso-cfi and globalsplit are full ports in cfi.goose, wholeprogramdevirt in wpd.goose)
 //   llvm/lib/Transforms/IPO/LowerTypeTests.cpp                       (lowertypetests: lower(); drop-type-tests)
 //   llvm/lib/Transforms/IPO/ExpandVariadics.cpp                      (expand-variadics)
 //   llvm/lib/Transforms/Instrumentation/IndirectCallPromotion.cpp    (pgo-icall-prom)
@@ -158,8 +158,7 @@ fn wholeprogramdevirt_run(m: i32) -> bool {
     let tclr = lto_get_intrinsic(m, "llvm.type.checked.load.relative");
     let assume = lto_get_intrinsic(m, "llvm.assume");
     if (!lto_used(tt) || !lto_used(assume)) && !lto_used(tcl) && !lto_used(tclr) { return false; }
-    lto_unsupported("wholeprogramdevirt", "devirtualization of type-tested virtual calls");
-    return false;
+    return wpd_run(m);
 }
 
 // LowerTypeTestsPass: runForTesting from the command line, LowerTypeTestsModule(M, nullptr, nullptr).lower() in

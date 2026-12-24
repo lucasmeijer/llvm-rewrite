@@ -55,6 +55,11 @@ and `tests/imported/llvm/Transforms/WholeProgramDevirt/` (all 33 `::opt` identic
   argument vector). VCP allocates per slot in that order, so the before/after byte layout of the rebuilt vtables
   follows it. The two pointer-keyed `std::map`s (`NumUnsafeUsesForTypeTest`, and `CallBases` in
   applyICallBranchFunnel) are only used for RAUW + erase, which is not order-sensitive in the printed IR.
+- Without an export summary `trySingleImplDevirt` applies the devirtualization and then returns false (nothing is
+  exported), so `tryVirtualConstProp` and `tryICallBranchFunnel` still run on that slot; they find every call in
+  `OptimizedCalls` / every CallSiteInfo marked devirtualized and change nothing, but a VCP that gets past its checks
+  sets `DidVirtualConstProp`, so the vtable rebuild runs (and is a no-op for vtables with no allocated bytes).
+  (WholeProgramDevirt.cpp trySingleImplDevirt / run; goose wpd.goose follows it.)
 - `scanTypeCheckedLoadUsers` always declares `llvm.type.test` (getOrInsertDeclaration) even if nothing uses it.
 - VCP's loads: `getelementptr i8, ptr %vtable, i32 <byte>` (CreatePtrAdd: no inbounds), `load i8 ... align 1` for i1
   (then `and` with the bit and `icmp ne 0`), otherwise a load with the ABI alignment of the return type. The vtable

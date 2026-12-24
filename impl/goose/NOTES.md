@@ -1948,11 +1948,18 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   (CollectAsmSymbols needs an asm parser), vtables with `!type` and no EnableSplitLTOUnit, stack safety.
 - **Status (2026-12-24)**: L2.link complete; L2.lto 141/144, L2.lto-passes 159/160, L2.thinlto 397/401. What is
   left belongs to other files: SLPVectorizer (getWidenedType of a struct), InlineFunction (key-instruction atom
-  groups), SROA (debug records on a split load), LowerTypeTests (lto_passes.goose only has its early exit; the
-  full pass is L1.extra.lowertypetests), MemProfContextDisambiguation's -memprof-import-summary, the pseudo-probe
+  groups), SROA (debug records on a split load), MemProfContextDisambiguation's -memprof-import-summary, the pseudo-probe
   pass, and ValueAsMetadata::handleDeletion for a deleted global named by a uniqued DITemplateValueParameter
   (tests/pass/thinlto-pre-link/template-value-param-deleted.ll). No `harness/run perf` benchmark times
   llvm-link, mergefunc or the summary, so there is no perf report for them.
+- **CFI / devirtualization** (cfi.goose, ltt.goose, wpd.goose): CrossDSOCFI, GlobalSplit, LowerTypeTests and
+  WholeProgramDevirt in module mode. The ThinLTO import / export phases (`-lowertypetests-summary-action`,
+  `-wholeprogramdevirt-summary-action`, the YAML `-read-summary` / `-write-summary` files) fail loudly; they are what
+  is left of L1.extra.lowertypetests and L1.extra.wholeprogramdevirt (jai has a YAML reader / writer,
+  module_summary.jai and summary_yaml_writer.jai, to use as a map). Optimization remarks exist only for WPD:
+  `-pass-remarks` is accepted only as `=wholeprogramdevirt` (flags_check_unsupported) and the remarks go to
+  `errbuf` as `remark: file:line:col: ...`. opt.goose calls `wpd_opt_startup` before the pipeline
+  (-whole-program-visibility: AssignGUID + updateVCallVisibilityInModule, as optdriver.cpp does).
 - **Module inline asm in summaries** (asm_symbols.goose): RecordStreamer's states over a statement scanner;
   instruction operands mark every identifier used (registers, `@` specifiers and numbers excepted); directives
   outside the list (and numeric local labels, instruction prefixes) fail loudly.

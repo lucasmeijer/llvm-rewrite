@@ -14,6 +14,7 @@ import llvm_link;
 import summary;
 import ipo_globals;
 import verifier;
+import wpd;
 
 fn main() {
     let av = args();
@@ -146,6 +147,8 @@ fn main() {
         let arch = if e < 0 { ts } else { ts[..e] };
         if arch.len > 0 && arch != "unknown" { write_stderr("opt: -march with a target triple is not supported yet\n"); exit(1); }
     }
+    // optdriver: AssignGUIDPass::runOnModule + updateVCallVisibilityInModule under -whole-program-visibility
+    wpd_opt_startup(cur_module);
     if flag_bool("thinlto-bc", false) {
         // optdriver: M->addModuleFlag(Module::Error, "EnableSplitLTOUnit", SplitLTOUnit) (+ "UnifiedLTO")
         opt_add_module_flag(cur_module, "EnableSplitLTOUnit", if flag_bool("thinlto-split-lto-unit", false) { 1 } else { 0 });
