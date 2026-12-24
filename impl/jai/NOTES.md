@@ -5359,3 +5359,12 @@ Not ported / next steps:
 - ANY/ZERO_EXTEND_VECTOR_INREG are Expand on SSE2 but the combiner forms them before operation legalization
   (visitVECTOR_SHUFFLE); VectorLegalizer's shuffle expansions are in xl_expand_extend_vector_inreg (was a loud
   'libcall for zero_extend_vector_inreg').
+- Open, machine level: llc drops the `test` of `select (x == 0), -1, cttz_zero_poison(x)` (ffs - 1) in
+  X86InstrInfo::optimizeCompareInstr (BSF/TZCNT set ZF) and then folds the load into bsf; LowerSELECT deliberately
+  keeps the CMP for it (X86ISelLowering.cpp ~25806). jai keeps `movl; rep bsf; test` (Popcount-ffs-fls main +4).
+- Held back (patch in the jai_codegen session, not on main): lowerShuffleAsPermuteAndUnpack for v4i32. It is
+  faithful (vla_alloca's shuffle becomes llc's pshufd+pshufd+punpckldq) but makes Stanford IntMM 4.3% slower on
+  callgrind: the gather in front of the multiply (BUILD_VECTOR of four strided i32 loads) is still lowered and
+  shuffle-combined differently from llc (jai: movss/movlhps/shufps, llc: movd/punpckldq/punpcklqdq, even for a bare
+  gather), and only the combination of the two old differences happened to equal llc's instruction count. Fix the
+  BUILD_VECTOR gather path (LowerBUILD_VECTOR's unpack tree and its shuffle combining) first, then add it.
