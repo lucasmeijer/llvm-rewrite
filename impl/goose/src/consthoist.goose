@@ -1,7 +1,7 @@
 // ConstantHoisting: port of llvm/lib/Transforms/Scalar/ConstantHoisting.cpp (ConstantHoistingPass::runImpl and the
 // legacy pass llc runs), with X86TTIImpl::getIntImmCostInst / getIntImmCostIntrin
 // (llvm/lib/Target/X86/X86TargetTransformInfo.cpp) and X86TargetLowering::isLegalAddImmediate.
-// cl::opts at their defaults: -consthoist-with-block-frequency (true: findBestInsertionSet), -consthoist-gep
+// -consthoist-with-block-frequency (both values); cl::opts at their defaults: -consthoist-gep
 // (false: constant GEP expressions are not collected), -consthoist-min-num-to-rebase (0).
 // Not ported (fail loudly): PGSO with a profile summary (shouldOptimizeForSize of the function).
 import std;
@@ -85,7 +85,7 @@ fn ch_set_dbg(i: i32, m: i32) { if m >= 0 { inst_set_md(i, MDK_DBG_SC, m); } els
 fn consthoist_run(fv: i32) -> u32 {
     let entry = func_entry(fv);
     dt_get(fv, DT_DOM);
-    bfi_get(fv);
+    if flag_bool("consthoist-with-block-frequency", true) { bfi_get(fv); }
     psi_get(cur_module);
     let opt_for_size = ch_opt_for_size_fn(fv);
     ch_uses.clear(); ch_cands.clear(); ch_infos.clear(); ch_rc.clear();
@@ -445,12 +445,28 @@ fn ch_emit_base_constants(fv: i32, entry: i32) -> bool {
         ips.clear();
         vs_clear(VS_PASS0);
         for p in mat_pts { let pb = inst_parent(p); if vs_add(VS_PASS0, pb) { bbs.push(pb); } }
-        // the insertion points come from begin() / getFirstInsertionPt(): iterators with the head bit
+        // the insertion points come from begin() / getFirstInsertionPt(): iterators with the head bit, except
+        // findMatInsertPt(&FirstInst) on the path without BlockFrequencyInfo
+        var ip_head = true;
         if vs_has(VS_PASS0, entry) {
             ips.push(block_first(entry));
-        } else {
+        } else if flag_bool("consthoist-with-block-frequency", true) {
             ch_find_best_insertion_set(fv, entry, bbs);
             for x in bbs { ips.push(first_insertion_pt(x)); }
+        } else {
+            // BBs is a SetVector: pop two, push their nearest common dominator
+            var at_entry = false;
+            while bbs.len >= 2 {
+                let b1 = bbs.pop();
+                let b2 = bbs.pop();
+                let b = dt_find_ncd(DT_DOM, b1, b2);
+                if b == entry { at_entry = true; break; }
+                var dup = false;
+                for x in bbs { if x == b { dup = true; } }
+                if !dup { bbs.push(b); }
+            }
+            if at_entry { ips.push(block_first(entry)); }
+            else { ips.push(ch_find_mat_insert_pt(block_first(bbs[0]), -1)); ip_head = false; }
         }
         if ips.len == 0 { continue; }
         for ip in ips {
@@ -470,7 +486,7 @@ fn ch_emit_base_constants(fv: i32, entry: i32) -> bool {
             }
             let ty = vals[info.base].ty;
             let base = create_inst(OP_BITCAST, ty, [info.base]);
-            inst_insert_before_head(base, ip);
+            if ip_head { inst_insert_before_head(base, ip); } else { inst_insert_before(base, ip); }
             set_name(base, "const");
             ch_set_dbg(base, ch_dbg(ip));
             for a in todo {
