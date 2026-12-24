@@ -139,6 +139,9 @@ tests/e2e/O0-g/arith/shifts.ll::run
 tests/e2e/O0-g/arith/unsigned_wrap.ll::isel-ir
 tests/e2e/O0-g/arith/unsigned_wrap.ll::roundtrip
 tests/e2e/O0-g/arith/unsigned_wrap.ll::run
+tests/e2e/O0-g/arith/wide_compare_carry.ll::isel-ir
+tests/e2e/O0-g/arith/wide_compare_carry.ll::roundtrip
+tests/e2e/O0-g/arith/wide_compare_carry.ll::run
 tests/e2e/O0-g/basic/sum_squares.ll::isel-ir
 tests/e2e/O0-g/basic/sum_squares.ll::roundtrip
 tests/e2e/O0-g/basic/sum_squares.ll::run
@@ -883,6 +886,9 @@ tests/e2e/O0/arith/shifts.ll::run
 tests/e2e/O0/arith/unsigned_wrap.ll::isel-ir
 tests/e2e/O0/arith/unsigned_wrap.ll::roundtrip
 tests/e2e/O0/arith/unsigned_wrap.ll::run
+tests/e2e/O0/arith/wide_compare_carry.ll::isel-ir
+tests/e2e/O0/arith/wide_compare_carry.ll::roundtrip
+tests/e2e/O0/arith/wide_compare_carry.ll::run
 tests/e2e/O0/basic/sum_squares.ll::isel-ir
 tests/e2e/O0/basic/sum_squares.ll::roundtrip
 tests/e2e/O0/basic/sum_squares.ll::run
@@ -1627,6 +1633,9 @@ tests/e2e/O2/arith/shifts.ll::run
 tests/e2e/O2/arith/unsigned_wrap.ll::isel-ir
 tests/e2e/O2/arith/unsigned_wrap.ll::roundtrip
 tests/e2e/O2/arith/unsigned_wrap.ll::run
+tests/e2e/O2/arith/wide_compare_carry.ll::isel-ir
+tests/e2e/O2/arith/wide_compare_carry.ll::roundtrip
+tests/e2e/O2/arith/wide_compare_carry.ll::run
 tests/e2e/O2/basic/sum_squares.ll::isel-ir
 tests/e2e/O2/basic/sum_squares.ll::roundtrip
 tests/e2e/O2/basic/sum_squares.ll::run
@@ -2380,6 +2389,10 @@ tests/e2e/pipeline-g/arith/unsigned_wrap.ll::isel-ir
 tests/e2e/pipeline-g/arith/unsigned_wrap.ll::opt
 tests/e2e/pipeline-g/arith/unsigned_wrap.ll::roundtrip
 tests/e2e/pipeline-g/arith/unsigned_wrap.ll::run
+tests/e2e/pipeline-g/arith/wide_compare_carry.ll::isel-ir
+tests/e2e/pipeline-g/arith/wide_compare_carry.ll::opt
+tests/e2e/pipeline-g/arith/wide_compare_carry.ll::roundtrip
+tests/e2e/pipeline-g/arith/wide_compare_carry.ll::run
 tests/e2e/pipeline-g/basic/sum_squares.ll::isel-ir
 tests/e2e/pipeline-g/basic/sum_squares.ll::opt
 tests/e2e/pipeline-g/basic/sum_squares.ll::roundtrip
@@ -3372,6 +3385,10 @@ tests/e2e/pipeline/arith/unsigned_wrap.ll::isel-ir
 tests/e2e/pipeline/arith/unsigned_wrap.ll::opt
 tests/e2e/pipeline/arith/unsigned_wrap.ll::roundtrip
 tests/e2e/pipeline/arith/unsigned_wrap.ll::run
+tests/e2e/pipeline/arith/wide_compare_carry.ll::isel-ir
+tests/e2e/pipeline/arith/wide_compare_carry.ll::opt
+tests/e2e/pipeline/arith/wide_compare_carry.ll::roundtrip
+tests/e2e/pipeline/arith/wide_compare_carry.ll::run
 tests/e2e/pipeline/basic/sum_squares.ll::isel-ir
 tests/e2e/pipeline/basic/sum_squares.ll::opt
 tests/e2e/pipeline/basic/sum_squares.ll::roundtrip

@@ -5309,3 +5309,22 @@ Not ported / next steps:
   inf (and ninf + largest-finite) operands. Open, not mine: jai's ExpandLibCall never forms a tail call
   (LegalizeDAG.cpp:2173 isInTailCallPosition + X86 isUsedByReturnOnly), so `ret (floor x)` is call+ret, llc `jmp
   floor@PLT`; proposed to jai_isel. FMINIMUM/FMAXIMUM lowering is unsupported (fails loudly).
+- visitEXTEND_VECTOR_INREG (xl_visit_ext.jai) and tryToFoldExtendOfConstant's constant BUILD_VECTOR fold. No static
+  change on the O2 corpus.
+- X86 combineADC / combineSBB / combineCarryThroughADD (xl_combine_x86_carry.jai; also in combineSetCCEFLAGS for
+  COND_B): i128 add/sub keep the carry in EFLAGS (was setb; addb $-1; adcq).
+- Wide integer compares (xl_legalize_types.jai xl_expand_setcc): IntegerExpandSetCCOperands now uses SETCCCARRY (Custom
+  on x86 -> LowerSETCCCARRY = X86ISD.ADD carry,-1 + SBB + SETCC) like LLVM, plus its -1 equality, sign-bit and
+  constant-half shortcuts (SimplifySetCC's constant results: only the subset in const_cmp). i128 ult: 9 -> 4
+  instructions; i256: needs ExpandIntRes_UADDSUBO and ExpandIntOp_SETCCCARRY (both ported). i192 values still fail
+  loudly (a >128-bit constant from the i256 promotion), as before.
+- PromoteIntRes_UADDSUBO_CARRY / SADDSUBO_CARRY: there is no carry-*operand* promotion in LLVM; an i1 carry-in always
+  comes with an i1 carry-out, and PromoteIntRes_Overflow promotes both. Before this, 'add X, (zext carry)' from a
+  uadd.with.overflow chain (visitADDLikeCommutative -> UADDO_CARRY) failed loudly.
+- Carry visitors (xl_visit_carry.jai): combineCarryDiamond and combineOrOfSetCCToUSUBOCarry only fire for legal types:
+  LLVM also forms wide UADDO_CARRY / USUBO_CARRY and splits them with ExpandIntRes_UADDSUBO_CARRY, which jai doesn't
+  have.
+- tests/e2e/src/arith/wide_compare_carry.c covers the above (all predicates on i72 / i128, constant halves, carry
+  chains). Its first version also had i256 compares; clang's SLP turned them (and an OR reduction of i128 compares)
+  into <2 x i256> / <4 x i128> compares and fshl.i256, which jai can't legalize yet (extended EVT vectors, i256 in
+  registers): open, not mine.
