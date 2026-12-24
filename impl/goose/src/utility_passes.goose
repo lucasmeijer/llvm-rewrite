@@ -3,6 +3,12 @@
 // StripConvergenceIntrinsicsPass::run, with CallBase::removeOperandBundle), llvm/lib/Transforms/Scalar/Reg2Mem.cpp
 // (valueEscapes, runPass, RegToMemPass::run) and llvm/lib/Transforms/Utils/DemoteRegToStack.cpp (DemoteRegToStack,
 // DemotePHIToStack).
+// Also here (each section names what it ports; the partial ones are in port-progress.txt): MetaRenamer, StripSymbols,
+// LowerGlobalDtors, LowerIFunc, FatLTOCleanup, HipStdPar, llvm/lib/Analysis/ModuleDebugInfoPrinter.cpp,
+// llvm/lib/Analysis/CFGSCCPrinter.cpp, llvm/lib/Transforms/Utils/StripGCRelocates.cpp, LowerEmuTLS, CFGuard,
+// llvm/lib/Transforms/Utils/FlattenCFG.cpp, llvm/lib/Transforms/Scalar/FlattenCFGPass.cpp, AssumeBundleBuilder,
+// UniformityAnalysis, IRPrintingPasses, llvm/lib/Transforms/Utils/HelloWorld.cpp, InlineAsmPrepare, SjLjEHPrepare,
+// GCRootLowering, ShadowStackGCLowering, llvm/lib/Transforms/Utils/EscapeEnumerator.cpp.
 import std;
 import ir;
 import irutil;
@@ -44,6 +50,7 @@ import speculate;
 import cfgutil;
 import knownbits;
 import vt;
+import local;
 import ssaupdater;
 import inline_function;
 
@@ -2213,7 +2220,7 @@ fn inline_advisor_print() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// PrintModulePass / PrintFunctionPass: port of llvm/lib/IR/IRPrintingPasses.cpp (Banner ""), PrintLoopPass with
+// PrintModulePass / PrintFunctionPass: port of llvm/lib/IRPrinter/IRPrintingPasses.cpp (Banner ""), PrintLoopPass with
 // llvm::printLoop (llvm/lib/Analysis/LoopInfo.cpp), HelloWorldPass (llvm/lib/Transforms/Utils/HelloWorld.cpp).
 // Value::print (llvm/lib/IR/AsmWriter.cpp) makes a fresh ModuleSlotTracker per call; for a Function it initializes
 // all metadata (processModule numbers every function's metadata), for a BasicBlock it incorporates the parent
@@ -2676,5 +2683,311 @@ fn sjlj_eh_prepare_run(fv: i32) -> u32 {
     irb_set_prefix("");
     let changed = sjl_setup_entry_block_and_call_sites(fv);
     sjl_fctx = -1;
+    return if changed { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// GCLowering: port of llvm/lib/CodeGen/GCRootLowering.cpp's GCLoweringPass::run (DoLowering is goose_cgir's, in
+// cg_simple.goose), with CollectorMetadataAnalysis / GCFunctionAnalysis (llvm/lib/CodeGen/GCMetadata.cpp)
+// and getGCStrategy (llvm/lib/IR/GCStrategy.cpp, the builtin strategies of llvm/lib/IR/BuiltinGCs.cpp).
+
+var xp_collector_metadata_cached: bool = false;
+
+fn gc_check_strategy(name: const u8[:]) {
+    if name == "erlang" || name == "ocaml" || name == "shadow-stack" || name == "statepoint-example" || name == "coreclr" { return; }
+    fatal(str("unsupported GC: ", name));
+}
+
+// CollectorMetadataAnalysis::run: a strategy for each GC name of a defined function
+fn collector_metadata_run(m: i32) {
+    var f = modules[m].first_func;
+    while f >= 0 {
+        let g = globs[glob_of(f)];
+        if g.is_decl == 0 && g.gc >= 0 { gc_check_strategy(sbytes(g.gc)); }
+        f = g.next;
+    }
+}
+
+fn gc_root_alloca(ci: i32) -> i32 {
+    let a = strip_ptr_casts(cb_arg(ci, 0));
+    if !is_inst_op(a, OP_ALLOCA) { fatal("GCLowering: llvm.gcroot of something that is not an alloca (cast<AllocaInst> fails)"); }
+    return a;
+}
+
+// GCLoweringPass::run; DoLowering is goose_cgir's gc_lowering_run (cg_simple.goose, llc's LowerIntrinsics)
+fn gc_lowering_opt_run(fv: i32) -> u32 {
+    let g = globs[glob_of(fv)];
+    if g.gc < 0 { return PA_ALL; }
+    // GCFunctionAnalysis asserts that the module's collector-metadata is cached
+    if !xp_collector_metadata_cached { fatal("GCLowering: the collector-metadata module analysis is not cached (run require<collector-metadata> first)"); }
+    gc_check_strategy(sbytes(g.gc));
+    if !gc_lowering_run(fv) { return PA_ALL; }
+    return (1 << A_DOMTREE) as u32;
+}
+
+// ---------------------------------------------------------------------------------------------
+// ShadowStackGCLowering: port of llvm/lib/CodeGen/ShadowStackGCLowering.cpp (ShadowStackGCLoweringPass::run,
+// doInitialization, CollectRoots, ComputeFrameLayout, GetFrameMap, runOnFunction) with EscapeEnumerator::Next
+// (llvm/lib/Transforms/Utils/EscapeEnumerator.cpp, HandleExceptions = true).
+
+var ssg_head: i32 = -1;
+var ssg_frame_map_ty: i32 = -1;
+var ssg_root_calls: i32[>..<];
+var ssg_root_allocas: i32[>..<];
+var ssg_root_off: i64[>..<];
+var ssg_root_size: i64[>..<];
+
+// StructType::create(Elements, Name)
+fn ssg_struct_named(name: const u8[:], es: const i32[:]) -> i32 {
+    let at = ints.len as i32;
+    for e in es { ints.push(e); }
+    let t = ty_named_struct(intern(name));
+    ty_set_body(t, at, es.len, false);
+    return t;
+}
+
+fn ssg_do_initialization(m: i32) -> bool {
+    var active = false;
+    var f = modules[m].first_func;
+    while f >= 0 {
+        let g = globs[glob_of(f)];
+        if g.gc >= 0 && sbytes(g.gc) == "shadow-stack" { active = true; break; }
+        f = g.next;
+    }
+    if !active { return false; }
+    ssg_frame_map_ty = ssg_struct_named("gc_map", [T_I32, T_I32]);
+    let ex = symtab_lookup(modules[m].symtab, intern("llvm_gc_root_chain"));
+    var head = ig_module_gvar(m, "llvm_gc_root_chain", false);
+    if head < 0 {
+        if ex >= 0 { fatal("ShadowStackGCLowering: a local or non-variable llvm_gc_root_chain is not supported"); }
+        head = ig_new_gvar(m, T_PTR, false, LK_LINKONCE_ANY, c_null(T_PTR), 0, 0);
+        module_append_global(head);
+        set_name(head, "llvm_gc_root_chain");
+    } else if globs[glob_of(head)].linkage as i64 == LK_EXTERNAL && nops(head) == 0 {
+        ig_set_initializer(head, c_null(T_PTR));
+        ig_set_linkage(head, LK_LINKONCE_ANY);
+    }
+    ssg_head = head;
+    return true;
+}
+
+fn ssg_collect_roots(fv: i32) {
+    ssg_root_calls.clear();
+    ssg_root_allocas.clear();
+    var meta_c: i32[>..<] = [];
+    var meta_a: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            if iop(i) == OP_CALL && sgr_callee_iid(i) == IID_gcroot {
+                let a = gc_root_alloca(i);
+                let md = cb_arg(i, 1);
+                if is_constant(md) && is_null_value(md) { ssg_root_calls.push(i); ssg_root_allocas.push(a); }
+                else { meta_c.push(i); meta_a.push(a); }
+            }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    // Roots.insert(Roots.begin(), MetaRoots...)
+    var rc: i32[>..<] = [];
+    var ra: i32[>..<] = [];
+    for k in meta_c.len { rc.push(meta_c[k]); ra.push(meta_a[k]); }
+    for k in ssg_root_calls.len { rc.push(ssg_root_calls[k]); ra.push(ssg_root_allocas[k]); }
+    ssg_root_calls.clear();
+    ssg_root_allocas.clear();
+    for k in rc.len { ssg_root_calls.push(rc[k]); ssg_root_allocas.push(ra[k]); }
+}
+
+// ComputeFrameLayout: (FrameSize, FrameAlign)
+fn ssg_compute_frame_layout() -> i64, i64 {
+    let ps = dl_ptr(0).bits / 8;
+    let pa = dl_align(T_PTR, true);
+    ssg_root_off.clear();
+    ssg_root_size.clear();
+    var maxa = pa;
+    var off = 2 * ps;
+    for a in ssg_root_allocas {
+        let n = op(a, 0);
+        if vals[n].kind != VK_CINT || ty_is_vector(vals[n].ty) { fatal("Intrinsic::gcroot requires a fixed size stack object"); }
+        let t = insts[inst_of(a)].ty2;
+        if types[t].kind == TK_SVEC { fatal("Intrinsic::gcroot requires a fixed size stack object"); }
+        let size = dl_alloc_size(t) * (cint_lo(n) as! i64);
+        let al = insts[inst_of(a)].align;
+        let ra: i64 = if al == 0 { 1 } else { 1 << (al - 1) };
+        if ra > maxa { maxa = ra; }
+        let ao = align_to(off, ra);
+        ssg_root_off.push(ao);
+        ssg_root_size.push(size);
+        off = ao + size;
+    }
+    return align_to(off, maxa), maxa;
+}
+
+fn ssg_get_frame_map(fv: i32, size_in_ptrs: i64) -> i32 {
+    var nmeta: i64 = 0;
+    var md: i32[>..<] = [];
+    for k in ssg_root_calls.len {
+        let c = cb_arg(ssg_root_calls[k], 1);
+        if !is_constant(c) { fatal("ShadowStackGCLowering: a non-constant gcroot metadata (cast<Constant>) is not supported"); }
+        if !is_null_value(c) { nmeta = k as i64 + 1; }
+        md.push(c);
+    }
+    md.resize(nmeta);
+    let base = c_aggregate(ssg_frame_map_ty, [c_int(T_I32, size_in_ptrs), c_int(T_I32, nmeta)]);
+    let aty = ty_array(T_PTR, nmeta);
+    let arr = c_aggregate(aty, md);
+    var nm: u8[>..] = [];
+    nm.append("gc_map.");
+    format_u64_dec(nm, nmeta as u64);
+    let sty = ssg_struct_named(nm, [ssg_frame_map_ty, aty]);
+    let fm = c_aggregate(sty, [base, arr]);
+    let m = globs[glob_of(fv)].module;
+    let gv = ig_new_gvar(m, sty, true, LK_INTERNAL, fm, 0, 0);
+    module_append_global(gv);
+    var gn: u8[>..] = [];
+    gn.append("__gc_");
+    gn.append(sbytes(vals[fv].name));
+    set_name(gv, gn);
+    return gv;
+}
+
+fn ssg_ptr_add(base: i32, off: i64, name: const u8[:]) -> i32 {
+    return irb_gep(T_I8, base, [c_int(T_I64, off)], 0, name, name.len > 0);
+}
+
+// EscapeEnumerator(F, "gc_cleanup", HandleExceptions = true): the insertion points, in order (-1 ends)
+fn ssg_escape_points(fv: i32, out: i32[>..<]&) {
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let t = block_terminator(bb);
+        if t >= 0 && (iop(t) == OP_RET || iop(t) == OP_RESUME) {
+            var ti = t;
+            let mt = sjl_terminating_musttail(bb);
+            if mt >= 0 { ti = mt; }
+            out.push(ti);
+        }
+        bb = block_next(bb);
+    }
+    if func_has_fn_attr(fv, AK_NoUnwind) { return; }
+    var calls: i32[>..<] = [];
+    bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            if iop(i) == OP_CALL && !call_has_fn_attr(i, AK_NoUnwind) && !ic::call_is_musttail(i) { calls.push(i); }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    if calls.len == 0 { return; }
+    let cb = new_block(intern("gc_cleanup"));
+    func_append_block(fv, cb);
+    let exn_at = ints.len as i32;
+    ints.push(T_PTR); ints.push(T_I32);
+    let exn_ty = ty_struct_run(exn_at, 2, false);
+    if globs[glob_of(fv)].has_personality == 0 {
+        let m = globs[glob_of(fv)].module;
+        let pf = hsp_get_or_insert_function(m, "__gcc_personality_v0", ty_func_of(T_I32, [], true), -1);
+        if_set_personality(fv, pf);
+    }
+    // isScopedEHPersonality
+    let ep = ic::classify_eh_personality(fv);
+    if ep == ic::EHP_MSVC_X86SEH || ep == ic::EHP_MSVC_TABLESEH || ep == ic::EHP_MSVC_CXX || ep == ic::EHP_CORECLR || ep >= ic::EHP_WASM_CXX {
+        fatal("LLVM ERROR: Scoped EH not supported");
+    }
+    let lp = new_inst(OP_LANDINGPAD, exn_ty, 0);
+    insts[inst_of(lp)].bits = 1;
+    block_append_inst(cb, lp);
+    set_name(lp, "cleanup.lpad");
+    let ri = create_inst(OP_RESUME, T_VOID, [lp]);
+    block_append_inst(cb, ri);
+    var k = calls.len;
+    while k > 0 { k--; change_to_invoke_and_split(calls[k], cb); }
+    out.push(ri);
+}
+
+fn ssg_run_on_function(fv: i32) -> bool {
+    let g = globs[glob_of(fv)];
+    if g.gc < 0 || sbytes(g.gc) != "shadow-stack" { return false; }
+    ssg_collect_roots(fv);
+    if ssg_root_calls.len == 0 { return false; }
+    let fs, fa = ssg_compute_frame_layout();
+    let ps = dl_ptr(0).bits / 8;
+    let fmap = ssg_get_frame_map(fv, fs / ps - 2);
+    let entry = func_entry(fv);
+    irb_set_prefix("");
+    irb_set_at(entry, block_first(entry), true);
+    let ai = create_inst(OP_ALLOCA, ty_ptr(dl_alloca_addr_space as i64), [c_int(T_I32, 1)]);
+    insts[inst_of(ai)].ty2 = ty_array(T_I8, fs);
+    insts[inst_of(ai)].as_ = dl_alloca_addr_space as i32;
+    sr_set_inst_align(ai, fa);
+    irb_insert(ai, "gc_frame", true);
+    // SetInsertPointPastAllocas (the debug location stays)
+    irb_bb = entry;
+    irb_pos = ic::first_non_phi_or_dbg_or_alloca(entry);
+    irb_head = false;
+    var ip = irb_pos;
+    let cur = irb_load(T_PTR, ssg_head, dl_align(T_PTR, true), false, "gc_currhead", true);
+    let emp = ssg_ptr_add(ai, ps, "gc_frame.map");
+    irb_store(fmap, emp, dl_align(T_PTR, true), false);
+    var last_end = 2 * ps;
+    for k in ssg_root_calls.len {
+        let ro = ssg_root_off[k];
+        let rs = ssg_root_size[k];
+        if ro > last_end {
+            let pp = ssg_ptr_add(ai, last_end, "");
+            irb_memset(pp, c_int(T_I8, 0), c_int(T_I64, ro - last_end), 1, false);
+        }
+        let sp = ssg_ptr_add(ai, ro, "gc_root");
+        let oa = ssg_root_allocas[k];
+        // SlotPtr->takeName(OriginalAlloca)
+        if vals[oa].name >= 0 { var nm: u8[>..] = []; nm.append(val_name(oa)); set_name(oa, ""); set_name(sp, nm); }
+        else { set_name(sp, ""); }
+        rauw(oa, sp);
+        last_end = ro + rs;
+    }
+    if fs > last_end {
+        let pp = ssg_ptr_add(ai, last_end, "");
+        irb_memset(pp, c_int(T_I8, 0), c_int(T_I64, fs - last_end), 1, false);
+    }
+    while ip >= 0 && iop(ip) == OP_STORE { ip = inst_next(ip); }
+    irb_set_at(entry, ip, false);
+    irb_store(cur, ai, dl_align(T_PTR, true), false);
+    irb_store(ai, ssg_head, dl_align(T_PTR, true), false);
+    var exits: i32[>..<] = [];
+    ssg_escape_points(fv, exits);
+    for x in exits {
+        irb_set_before(x);
+        let sh = irb_load(T_PTR, ai, dl_align(T_PTR, true), false, "gc_savedhead", true);
+        irb_store(sh, ssg_head, dl_align(T_PTR, true), false);
+    }
+    for k in ssg_root_calls.len {
+        inst_erase_from_parent(ssg_root_calls[k]);
+        inst_erase_from_parent(ssg_root_allocas[k]);
+    }
+    ssg_root_calls.clear();
+    ssg_root_allocas.clear();
+    return true;
+}
+
+fn shadow_stack_gc_lowering_run(m: i32) -> u32 {
+    // MAM.getResult<CollectorMetadataAnalysis>(M); Map.contains("shadow-stack")
+    collector_metadata_run(m);
+    var has = false;
+    var f = modules[m].first_func;
+    while f >= 0 {
+        let g = globs[glob_of(f)];
+        if g.is_decl == 0 && g.gc >= 0 && sbytes(g.gc) == "shadow-stack" { has = true; }
+        f = g.next;
+    }
+    if !has { return PA_ALL; }
+    var changed = ssg_do_initialization(m);
+    f = modules[m].first_func;
+    while f >= 0 {
+        if ssg_run_on_function(f) { changed = true; }
+        f = globs[glob_of(f)].next;
+    }
     return if changed { PA_NONE } else { PA_ALL };
 }

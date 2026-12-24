@@ -71,7 +71,7 @@ lib/Transforms/Utils/PredicateInfo.cpp 0.6
 lib/IR/ConstantFPRange.cpp 0.35
 lib/Transforms/Utils/LoopSimplify.cpp 0.9
 lib/Analysis/TypeBasedAliasAnalysis.cpp 0.85
-lib/Transforms/Utils/AssumeBundleBuilder.cpp 0.5
+lib/Transforms/Utils/AssumeBundleBuilder.cpp 0.95  # AssumeBuilderState/salvageKnowledge (knowledge.goose), AssumeBuilderPass and AssumeSimplify (utility_passes.goose); no DebugCounter, no legacy passes
 lib/Analysis/DemandedBits.cpp 0.97  # APInts of any width since L2.pipeline-O2
 lib/Transforms/InstCombine/InstCombineNegator.cpp 0.75
 lib/Transforms/Scalar/ADCE.cpp 0.85
@@ -172,7 +172,7 @@ lib/Transforms/IPO/FunctionAttrs.cpp 0.95  # PostOrder, ReversePostOrder and NoR
 lib/Analysis/InlineCost.cpp 0.9  # InlineCostCallAnalyzer + cost-benefit, InlineCostFeaturesAnalyzer-free paths, getAttributeBasedInliningDecision, isInlineViable, getInliningCostEstimate; no -print-instruction-comments annotator, no ML features
 lib/Transforms/Utils/InlineFunction.cpp 0.93  # all of InlineFunction (incl. funclet EH, memprof, ObjC ARC attached calls, convergence tokens, strictfp callers) except assignment tracking and contextual profiles (loud)
 lib/Transforms/IPO/Inliner.cpp 0.95  # InlinerPass::run incl. tryPromoteCall; no remarks
-lib/Analysis/InlineAdvisor.cpp 0.45  # DefaultInlineAdvisor, mandatory advice, shouldInline/shouldBeDeferred, inline remark attribute; no replay/ML/plugin advisors, no ORE remarks
+lib/Analysis/InlineAdvisor.cpp 0.46  # DefaultInlineAdvisor, mandatory advice, shouldInline/shouldBeDeferred, inline remark attribute, InlineAdvisorAnalysisPrinterPass without a cached advisor (utility_passes.goose); no replay/ML/plugin advisors, no ORE remarks
 lib/Analysis/InlineOrder.cpp 0.8  # size / cost / cost-benefit priorities; ml loud
 lib/Transforms/IPO/AlwaysInliner.cpp 0.95
 lib/Transforms/IPO/ModuleInliner.cpp 0.85  # no contextual-profile ICP
@@ -293,3 +293,13 @@ lib/Transforms/HipStdPar/HipStdPar.cpp 0.4  # hipstdpar-interpose-alloc and hips
 lib/Transforms/Utils/IRNormalizer.cpp 0.95  # all but printAsOperand of slot-numbered values and metadata (fail loudly)
 lib/CodeGen/DwarfEHPrepare.cpp 0.95  # goose_cgir: dwarf_eh_prepare.goose; not the EHABI __cxa_end_cleanup path (ARM only)
 lib/CodeGen/GCRootLowering.cpp 0.5  # goose_cgir: cg_simple.goose gc_lowering_run (LowerIntrinsics); not GCMachineCodeAnalysis (machine level)
+lib/CodeGen/GCMetadata.cpp 0.3  # CollectorMetadataAnalysis::run and GCFunctionAnalysis's strategy lookup; no GCFunctionInfo / GCModuleInfo / printers
+lib/IR/GCStrategy.cpp 0.5  # getGCStrategy's builtin-name check and its "unsupported GC" error
+lib/IR/BuiltinGCs.cpp 0.1  # the builtin strategy names only
+lib/IRPrinter/IRPrintingPasses.cpp 0.6  # PrintModulePass / PrintFunctionPass with an empty banner (utility_passes.goose); no -print-module-scope, -filter-print-funcs, summary index
+lib/Analysis/UniformityAnalysis.cpp 0.2  # UniformityInfoPrinterPass for targets without branch divergence (loud otherwise)
+lib/CodeGen/SjLjEHPrepare.cpp 0.95  # new-PM SjLjEHPreparePass whole; no legacy wrapper
+lib/CodeGen/InlineAsmPrepare.cpp 0.9  # new-PM pass whole; no legacy wrapper / debug printing
+lib/CodeGen/ShadowStackGCLowering.cpp 0.9  # new-PM pass whole; no legacy wrapper
+lib/CodeGen/LowerEmuTLS.cpp 0.85  # new-PM pass whole; no legacy pass (TargetPassConfig)
+lib/Transforms/CFGuard/CFGuard.cpp 0.85  # CFGuardPass whole; no legacy pass, isCFGuardCall / isCFGuardFunction

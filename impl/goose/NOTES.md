@@ -1937,6 +1937,26 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   SplitCriticalEdge like the release build. IRNormalizer's printAsOperand is put_operand into printer's `out`
   (unnamed values and metadata operands fail loudly). instsimplify.goose's ty_is_sized treats target extension
   types as sized (reg2mem checks the layout type itself).
+- L1.extra.registry-gaps (2026-12-24, partly): utility_passes.goose also has strip-gc-relocates, lower-emutls,
+  cfguard, flatten-cfg, assume-builder / assume-simplify (+ require<assumptions>), print (module, function, loop),
+  helloworld, print<uniformity> (no branch divergence on X86: a fixed line), print<inline-advisor> (no cached
+  advisor), inline-asm-prepare, sjlj-eh-prepare, gc-lowering / shadow-stack-gc-lowering (+ require<collector-metadata>).
+  dwarf-eh-prepare is goose_cgir's (dwarf_eh_prepare.goose). Not done: print<inline-cost> (needs
+  InlineCostAnnotationWriter's per-instruction cost/threshold records and the stats in inline_cost.goose),
+  pass-manager-names (EP callback names, no-op analyses) and target-no-ops (loop-data-prefetch & co.).
+  Traps: (1) Value::print of a Function makes a fresh ModuleSlotTracker that initializes all metadata, so
+  printer.goose's process_module numbers every function's metadata first (pr_init_all_md) and attribute groups
+  are the module's function attributes plus the printed function's call sites; a BasicBlock print incorporates
+  only its function. printer_reset_slots() gives the fresh tracker. (2) printLoop prints "; Loop:" only after a
+  preheader. (3) The required flag matters for optnone functions: LLVM 23 marks passes with
+  RequiredPassInfoMixin in the header (SjLjEHPrepare, InlineAsmPrepare, LowerEmuTLS, LowerMatrix, GCLowering,
+  ShadowStack, the printers); extra_passes.goose now matches. (4) vt.goose strip_and_accumulate_offsets has the
+  Visited set of Value::stripAndAccumulateConstantOffsets (a self-referencing GEP in unreachable code looped
+  100000 times). (5) getKnowledgeFromBundle's non-constant argument default is 0 for dereferenceable(_or_null), 1
+  for align (knowledge.goose). (6) AssumeSimplify's dropRedundantKnowledge `continue`s only the inner Lookup
+  loop, so a removed bundle is still pushed into the Knowledge list (ported as is). (7) FlattenCFG's Preds is a
+  SmallPtrSet<,16>: past 16 predecessors only LastCondBlock depends on the order, so that fails loudly only with
+  several candidates.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
