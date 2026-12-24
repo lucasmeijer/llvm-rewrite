@@ -64,10 +64,41 @@ recursive fn sc_print_predicate(p: i32, depth: i64) {
     errs("\n");
 }
 
-recursive fn scev_reset_lt() { sc_preds.resize(0); }
+recursive fn scev_reset_lt() { sc_preds.resize(0); sc_prw_clear(); }
 
-// PredicatedSCEVRewrites is only filled by createAddRecFromPHIWithCasts (not ported past its matching)
-recursive fn sc_forget_predicated_rewrites() { }
+// PredicatedSCEVRewrites: {SymbolicPHI, L} -> (rewrite, predicates), keyed by the SCEVUnknown (L follows from the phi);
+// a failed analysis maps to the SymbolicPHI itself
+var sc_prw = hm_new();
+var sc_prw_key: i32[>..];
+var sc_prw_res: i32[>..];
+var sc_prw_loop: i32[>..];
+var sc_prw_at: i32[>..];
+var sc_prw_n: i32[>..];
+var sc_prw_pool: i32[>..];
+recursive fn sc_prw_clear() {
+    hm_clear(sc_prw); sc_prw_key.resize(0); sc_prw_res.resize(0); sc_prw_loop.resize(0); sc_prw_at.resize(0);
+    sc_prw_n.resize(0); sc_prw_pool.resize(0);
+}
+// PredicatedSCEVRewrites.remove_if(Entry.first.first == S)
+recursive fn sc_prw_forget(s: i32) {
+    let k = hm_get(sc_prw, s as u64, -1);
+    if k < 0 { return; }
+    hm_del(sc_prw, s as u64);
+    sc_prw_key[k] = -1;
+}
+// PredicatedSCEVRewrites.remove_if(Entry.first.second == L)
+recursive fn sc_prw_forget_loop(l: i32) {
+    for k in sc_prw_key.len { if sc_prw_key[k] >= 0 && sc_prw_loop[k] == l { hm_del(sc_prw, sc_prw_key[k] as u64); sc_prw_key[k] = -1; } }
+}
+recursive fn sc_prw_add(sym: i32, res: i32, l: i32, b: i64) -> i32 {
+    let k = sc_prw_key.len;
+    sc_prw_key.push(sym); sc_prw_res.push(res); sc_prw_loop.push(l);
+    sc_prw_at.push(sc_prw_pool.len as i32);
+    sc_prw_n.push((sc_tpreds.len - b) as i32);
+    for j in b..sc_tpreds.len { sc_prw_pool.push(sc_tpreds[j]); }
+    hm_put(sc_prw, sym as u64, k);
+    return k as i32;
+}
 
 // ---------------------------------------------------------------------------------------------
 // SCEVPredicateRewriter (NewPreds on sc_tpreds, no Pred) / convertSCEVToAddRecWithPredicates
@@ -91,12 +122,26 @@ recursive fn sc_convert_to_addrec_with_preds_unknown(rw: RW&, s: i32) -> i32 {
             if x.kind as i64 == PK_COMPARE && x.lhs == s && x.pred as i64 == P_EQ { return x.rhs; }
         }
     }
+    // convertToAddRecWithPreds (with neither a Pred nor NewPreds the rewriter keeps the unknown; here one exists)
     let v = sc_value(s);
     if !sc_is_phi_value(v) { return s; }
     let r = sc_create_addrec_from_phi_with_casts(s);
     if r < 0 { return s; }
-    fatal("ScalarEvolution: predicated rewrites of casted PHIs are not ported");
-    return s;
+    let at = sc_prw_at[r] as i64;
+    let n = sc_prw_n[r] as i64;
+    let tm = sc_tpreds.len;
+    for j in n {
+        let p = sc_prw_pool[at + j];
+        // wrap predicates from outer loops are not supported
+        if sc_preds[p].kind as i64 == PK_WRAP && rw.l != sc_loop(sc_preds[p].lhs) { sc_tpreds.resize(tm); return s; }
+        // addOverflowAssumption
+        if rw.becond >= 0 {
+            if !su_implies(rw.becond, p) { sc_tpreds.resize(tm); return s; }
+        } else {
+            sc_tpreds.push(p);
+        }
+    }
+    return sc_prw_res[r];
 }
 
 // The zext/sext visitors of SCEVPredicateRewriter
@@ -143,26 +188,70 @@ recursive fn sc_convert_to_addrec_with_predicates(s: i32, l: i32) -> i32 {
     return r;
 }
 
-// createAddRecFromPHIWithCasts: -1 = std::nullopt (the predicated rewrite itself is not ported)
+// createAddRecFromPHIWithCasts(SymbolicPHI): the PredicatedSCEVRewrites entry, -1 = std::nullopt
 recursive fn sc_create_addrec_from_phi_with_casts(sym: i32) -> i32 {
     let pn = sc_value(sym);
     if !ty_is_int(vals[pn].ty) { return -1; }
     let l = li_loop_for(inst_parent(pn));
     if l < 0 || loop_header(l) != inst_parent(pn) { return -1; }
+    let k = hm_get(sc_prw, sym as u64, -1);
+    if k >= 0 {
+        if sc_prw_res[k] == sym { return -1; }
+        return k as i32;
+    }
+    let b = sc_tpreds.len;
+    let r = sc_create_addrec_from_phi_with_casts_impl(sym, pn, l);
+    if r < 0 { sc_tpreds.resize(b); sc_prw_add(sym, sym, l, b); return -1; }
+    let e = sc_prw_add(sym, r, l, b);
+    sc_tpreds.resize(b);
+    return e;
+}
+// isSimpleCastedPHI(Op, SymbolicPHI, Signed): (TruncTy or -1, Signed)
+recursive fn sc_is_simple_casted_phi(o: i32, sym: i32) -> i32, bool {
+    if o == sym { return -1, false; }
+    if sc_bits(sym) != sc_bits(o) { return -1, false; }
+    let kd = sc_kind(o);
+    if (kd == SC_SEXT || kd == SC_ZEXT) && sc_kind(sc_op(o, 0)) == SC_TRUNC && sc_op(sc_op(o, 0), 0) == sym {
+        return sc_ty(sc_op(o, 0)), kd == SC_SEXT;
+    }
+    return -1, false;
+}
+// createAddRecFromPHIWithCastsImpl: the new AddRec (its predicates pushed on sc_tpreds) or -1
+recursive fn sc_create_addrec_from_phi_with_casts_impl(sym: i32, pn: i32, l: i32) -> i32 {
     let bev, stv = sc_phi_be_and_start(pn, l);
     if bev < 0 || stv < 0 { return -1; }
     let be = sc_get_scev(bev);
     if sc_kind(be) != SC_ADD { return -1; }
-    for i in sc_nops(be) {
-        let o = sc_op(be, i);
-        if o == sym { continue; }
-        if sc_bits(sym) != sc_bits(o) { continue; }
-        let k = sc_kind(o);
-        if (k == SC_SEXT || k == SC_ZEXT) && sc_kind(sc_op(o, 0)) == SC_TRUNC && sc_op(sc_op(o, 0), 0) == sym {
-            fatal("ScalarEvolution: createAddRecFromPHIWithCasts is not ported");
-        }
+    let nb = sc_nops(be);
+    var found: i64 = nb;
+    var trunc_ty: i32 = -1;
+    var signed = false;
+    for i in nb {
+        let t, sg = sc_is_simple_casted_phi(sc_op(be, i), sym);
+        if t >= 0 { trunc_ty = t; signed = sg; found = i; break; }
     }
-    return -1;
+    if found == nb { return -1; }
+    let mark = ss.len;
+    for i in nb { if i != found { ss.push(sc_op(be, i)); } }
+    let accum = sc_add_n(mark, SF_ANY, 0);
+    ss.resize(mark);
+    if !sc_is_loop_invariant(accum, l) { return -1; }
+    let start = sc_get_scev(stv);
+    let phiscev = sc_addrec2(sc_get_truncate(start, trunc_ty, 0), sc_get_truncate(accum, trunc_ty, 0), l, SF_ANY);
+    if sc_is_addrec(phiscev) {
+        sc_tpreds.push(sc_get_wrap_predicate(phiscev, if signed { IW_NSSW } else { IW_NUSW }));
+    }
+    fn extended(x: i32, sext: bool) -> i32 {
+        let t = sc_get_truncate(x, trunc_ty, 0);
+        return if sext { sc_get_sign_extend(t, sc_ty(x), 0) } else { sc_get_zero_extend(t, sc_ty(x), 0) };
+    }
+    let start_ext = extended(start, signed);
+    if start != start_ext && sc_is_known_predicate(P_NE, start, start_ext) { return -1; }
+    let accum_ext = extended(accum, true);
+    if accum != accum_ext && sc_is_known_predicate(P_NE, accum, accum_ext) { return -1; }
+    if start != start_ext && !sc_is_known_predicate(P_EQ, start, start_ext) { sc_tpreds.push(sc_get_compare_predicate(P_EQ, start, start_ext)); }
+    if accum != accum_ext && !sc_is_known_predicate(P_EQ, accum, accum_ext) { sc_tpreds.push(sc_get_compare_predicate(P_EQ, accum, accum_ext)); }
+    return sc_addrec2(start, accum, l, SF_ANY);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -491,6 +580,18 @@ recursive fn su_add(u: i32, n: i32) -> i32 {
     return r;
 }
 
+// SCEVUnionPredicate(Preds, SE)
+recursive fn su_from_list(ps: const i32[:]) -> i32 {
+    var u = su_empty();
+    for p in ps { u = su_add(u, p); }
+    return u;
+}
+// SCEVUnionPredicate::getUnionWith(Other, SE)
+recursive fn su_union_with(u: i32, o: i32) -> i32 {
+    var r = u;
+    for k in su_n(o) { r = su_add(r, su_get(o, k)); }
+    return r;
+}
 // ScalarEvolution::rewriteUsingPredicate(S, L, Preds) with a union predicate
 recursive fn sc_rewrite_using_predicate(s: i32, l: i32, u: i32) -> i32 {
     var rw = rw_new(RW_PREDICATE, l);

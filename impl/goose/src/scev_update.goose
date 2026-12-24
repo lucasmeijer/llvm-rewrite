@@ -86,7 +86,7 @@ fn su_forget_memoized(list: const i32[:]) {
         }
     }
     for s in all { sc_forget_memoized_impl(s); }
-    sc_forget_predicated_rewrites();
+    for s in all { sc_prw_forget(s); }
 }
 
 // PushDefUseChildren
@@ -132,7 +132,7 @@ fn sc_forget_loop(l: i32) {
         let cur = lwl.pop();
         sc_forget_backedge_taken_counts(cur, false);
         sc_forget_backedge_taken_counts(cur, true);
-        // PredicatedSCEVRewrites.remove_if(loop == CurrL): not cached (sc_forget_predicated_rewrites)
+        sc_prw_forget_loop(cur);
         // LoopUsers[CurrL], in insertion order (the list is pushed at the head)
         var lu: i32[>..<] = [];
         var x = hm_get(sc_loop_users, cur as u64, -1) as i32;

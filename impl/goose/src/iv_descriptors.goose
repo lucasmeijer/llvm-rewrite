@@ -818,7 +818,52 @@ fn ind_is_induction_phi(phi: i32, l: i32, pse: i32, assume: bool) -> i32 {
     if assume && ar < 0 { ar = pse_get_as_add_rec(pse, phi, true, preds); }
     if ar < 0 { return -1; }
     if phi_scev != ar && sc_is_unknown(phi_scev) {
-        ivd_not_ported("getCastsForInductionPHI (an induction found only under predicates)");
+        var casts: i32[>..<] = [];
+        if ind_casts_for_induction_phi(pse, phi, ar, casts, preds) { return ind_is_induction_phi_se(phi, l, preds, ar, casts); }
     }
     return ind_is_induction_phi_se(phi, l, preds, ar, []);
+}
+
+// PredicatedScalarEvolution::areAddRecsEqualWithPreds(AR1, AR2, NoWrapPreds)
+fn ind_are_addrecs_equal_with_preds(pse: i32, a1: i32, a2: i32, nwp: const i32[:]) -> bool {
+    if a1 == a2 { return true; }
+    let nw = su_from_list(nwp);
+    let all = su_union_with(pse_union(pse), nw);
+    fn eq(x: i32, y: i32) -> bool {
+        return x == y || su_implies(all, sc_get_compare_predicate(P_EQ, x, y)) || su_implies(all, sc_get_compare_predicate(P_EQ, y, x));
+    }
+    return eq(sc_op(a1, 0), sc_op(a2, 0)) && eq(sc_get_step_recurrence(a1), sc_get_step_recurrence(a2));
+}
+// getCastsForInductionPHI(PSE, PhiScev, AR, CastInsts, NoWrapPreds)
+fn ind_casts_for_induction_phi(pse: i32, pn: i32, ar: i32, casts: i32[>..<]&, nwp: const i32[:]) -> bool {
+    let nw = su_from_list(nwp);
+    let l = sc_loop(ar);
+    fn get_def(v: i32) -> i32 {
+        if !is_inst(v) || !is_binary_op(iop(v)) { return -1; }
+        let a = op(v, 0);
+        let b = op(v, 1);
+        if ivd_loop_invariant(l, a) { return b; }
+        if ivd_loop_invariant(l, b) { return a; }
+        return -1;
+    }
+    let latch = loop_latch(l);
+    if latch < 0 { return false; }
+    var v = ivd_incoming_for_block(pn, latch);
+    if v < 0 { return false; }
+    var in_cast = false;
+    while v != pn {
+        if !is_inst(v) || !loop_contains(l, inst_parent(v)) { return false; }
+        let rec = sc_rewrite_using_predicate(sc_get_scev(v), l, nw);
+        if sc_is_addrec(rec) && ind_are_addrecs_equal_with_preds(pse, rec, ar, nwp) { in_cast = true; }
+        if in_cast {
+            if casts.len > 0 {
+                let u = vals[v].first_use;
+                if u < 0 || uses[u].next >= 0 { return false; }
+            }
+            casts.push(v);
+        }
+        v = get_def(v);
+        if v < 0 { return false; }
+    }
+    return in_cast;
 }

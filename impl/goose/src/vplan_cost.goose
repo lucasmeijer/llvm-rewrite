@@ -843,7 +843,9 @@ fn vpc_will_generate_vectors(vf: i64) -> bool {
 
 // isMoreProfitable(A, B, HasTail): (cost, width, scalar cost) triples; max_tc = getSmallConstantMaxTripCount
 fn vpc_is_more_profitable(ca: i64, wa: i64, sa: i64, cb: i64, wb: i64, sb: i64, max_tc: i64, has_tail: bool) -> bool {
-    // CostKind is TCK_RecipThroughput; preferFixedOverScalableIfEqualCost does not matter (no scalable VFs)
+    // with TCK_CodeSize the smallest loop wins, ties going to the wider VF
+    if lv_code_size_kind { return ca < cb || (ca == cb && wa > wb); }
+    // preferFixedOverScalableIfEqualCost does not matter (no scalable VFs)
     let lower_without_tc = lc_mul(ca, wb) < lc_mul(cb, wa);
     if max_tc == 0 { return lower_without_tc; }
     fn cost_for_tc(vf: i64, vc: i64, sc: i64) -> i64 {

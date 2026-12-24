@@ -132,8 +132,8 @@ recursive fn sc_forget_memoized_run(mark: i64) {
     }
     let n = sc_seen.len;
     for k in mark..n { sc_forget_memoized_impl(sc_seen[k]); }
+    for k in mark..n { sc_prw_forget(sc_seen[k]); }
     sc_seen.resize(mark);
-    sc_forget_predicated_rewrites();
 }
 
 // forgetBackedgeTakenCounts(L, Predicated)

@@ -257,7 +257,10 @@ fn cm_widening_cost(i: i32, vf: i64) -> i64 {
 fn cm_is_forced_scalar(i: i32, vf: i64) -> bool { vf > 1 && hm_has(cm_forced, cm_key(vf, i)) }
 
 // getPredBlockCostDivisor(CostKind, BB)
+// VFSelectionContext::CostKind == TCK_CodeSize (a minsize function); only the base TTI's costs are kind-independent
+var lv_code_size_kind: bool = false;
 fn cm_pred_block_cost_divisor(bb: i32) -> i64 {
+    if lv_code_size_kind { return 1; }
     if !lvl_block_needs_predication(bb) { return 1; }
     let f = inst_func(block_first(bb));
     bfi_get(f);
