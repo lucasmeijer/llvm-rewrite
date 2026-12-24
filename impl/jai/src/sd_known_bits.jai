@@ -466,6 +466,45 @@ sd_compute_num_sign_bits :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u32 {
             if t == 1 return 1;
             return min(t, sd_compute_num_sign_bits(dag, sd_op(dag, n, 1), depth + 1));
         }
+        if opc == ISD.SIGN_EXTEND {
+            src := sd_op(dag, n, 0);
+            sbits := cast(u32) mvt_size_in_bits(mvt_scalar_type(sd_vt(dag, src)));
+            return ebits - sbits + sd_compute_num_sign_bits(dag, src, depth + 1);
+        }
+        if opc == ISD.SIGN_EXTEND_INREG {
+            // Max of the input and what this extends.
+            t := ebits - cast(u32) mvt_size_in_bits(mvt_scalar_type(cast(MVT) dag.n_aux[sd_op(dag, n, 1).node])) + 1;
+            return max(t, sd_compute_num_sign_bits(dag, sd_op(dag, n, 0), depth + 1));
+        }
+        if opc == ISD.TRUNCATE {
+            // Check if the sign bits of source go down as far as the truncated value.
+            src := sd_op(dag, n, 0);
+            src_bits := cast(u32) mvt_size_in_bits(mvt_scalar_type(sd_vt(dag, src)));
+            nsb := sd_compute_num_sign_bits(dag, src, depth + 1);
+            if nsb > src_bits - ebits return nsb - (src_bits - ebits);
+            return 1;
+        }
+        if opc == ISD.CONCAT_VECTORS || opc == ISD.INSERT_SUBVECTOR {
+            // (every element demanded) the minimum over the operand vectors
+            r: u32 = ebits;
+            nv := ifx opc == ISD.CONCAT_VECTORS then cast(s64) sd_nops(dag, n) else 2;
+            for i: 0..nv - 1 {
+                r = min(r, sd_compute_num_sign_bits(dag, sd_op(dag, n, cast(u32) i), depth + 1));
+                if r == 1 return 1;
+            }
+            return r;
+        }
+        if opc == ISD.EXTRACT_SUBVECTOR {
+            // (every element of the source demanded)
+            return sd_compute_num_sign_bits(dag, sd_op(dag, n, 0), depth + 1);
+        }
+        if opc == X86ISD.PACKSS {
+            // PACKSS is just a truncation if the sign bits extend to the packed size.
+            src_bits := cast(u32) mvt_size_in_bits(mvt_scalar_type(sd_vt(dag, sd_op(dag, n, 0))));
+            t := min(sd_compute_num_sign_bits(dag, sd_op(dag, n, 0), depth + 1), sd_compute_num_sign_bits(dag, sd_op(dag, n, 1), depth + 1));
+            if t > src_bits - ebits return t - (src_bits - ebits);
+            return 1;
+        }
         if opc == ISD.BUILD_VECTOR {
             // constant all-ones / zero elements
             m: u32 = ebits;

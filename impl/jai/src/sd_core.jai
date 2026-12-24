@@ -882,6 +882,15 @@ sd_get_node_flags :: (dag: *Sel_Dag, opc: u32, vt: MVT, ops_in: [] SDValue, flag
         f := sd_fold_insert_vector_elt(dag, vt, ops[0], ops[1], ops[2]);
         if !sd_is_null(f) return f;
         return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), ops, flags), 0 };
+      case ISD.INSERT_SUBVECTOR;
+        // If inserting poison, just use the input vector.
+        if dag.n_opc[ops[1].node] == ISD.POISON return ops[0];
+        // Inserting undef into undef/poison is still undef.
+        if dag.n_opc[ops[1].node] == ISD.UNDEF && sd_is_undef(dag, ops[0]) return sd_get_undef(dag, vt);
+        // Trivial insertion.
+        if sd_vt(dag, ops[1]) == vt return ops[1];
+        // (the extract-of-the-same-vector and undef-subvector folds need isGuaranteedNotToBePoison: not ported)
+        return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), ops, flags), 0 };
     }
     if ops.count == 2 {
         // getNode(Opc, DL, VT, N1, N2, Flags)

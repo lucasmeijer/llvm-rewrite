@@ -5193,5 +5193,15 @@ Not ported / next steps:
   merges, NodeUpdated from AddModifiedNodeToCSEMaps; recorded only while dag.listen_events is set). Every map lookup
   remaps through `replaced` (ReplacedValues). The restart driver's topological sorts are gone (lua -O2 type
   legalization -21% instructions); output was unchanged on lua/SPASS/sqlite3 -O2.
+- Open (jai_isel, 2026-12-24): (1) the -O0 source-order scheduler breaks some IR-order ties differently from llc:
+  a PHI constant's CopyToReg and a load with the same IR order (both 4 in our dump) come out in the other order
+  (repro: entry block `load; gep; load; switch` feeding `phi [0, %entry]`). Same at -fast-isel=false, so it is in
+  isel_sched (BURRSort tie-break / SUnit numbering / AllNodes order after isel), not FastISel. Behaviour is not
+  affected. (2) xl_legalize_and_combine has no LegalizeVectors step (LLVM: LegalizeTypes, Combine, LegalizeVectors,
+  LegalizeTypes again + Combine(AfterLegalizeVectorOps), Legalize, Combine); vector ops are legalized inside
+  xl_legalize_dag. (3) No FMA contraction in the combiner (visitFADDForFMACombine; jai_codegen's area).
+- Final numbers 2026-12-24 (callgrind, optimized fff7eed5, all agents' work): lua -O2 4.33G (LLVM 4.89G), lua -O0
+  0.98G (LLVM 1.66G), sqlite3 -O2 11.12G (LLVM 11.88G), sqlite3 -O0 1.99G (LLVM 3.33G); scaling/diamonds llc -O0
+  n8000 93 ms (llc 200 ms; 5.7 s before the CMOV/splice fix).
 - Debug builds: a scratch copy of src/ with `isel_trace := true` (isel_matcher.jai) and a DAG dump on topological
   sort failure (sd_dump) found both crashes quickly. The binary is multi-call: name it `llc`, or it runs as opt.

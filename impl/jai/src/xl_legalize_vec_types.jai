@@ -268,7 +268,27 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool 
     evt := mvt_vector_element_type(vt);
     ne := mvt_vector_num_elements(vt);
     res: SDValue;
-    if opc == ISD.STORE {
+    if opc == ISD.INSERT_SUBVECTOR && op_no == 1 {
+        // WidenVecOp_INSERT_SUBVECTOR
+        rvt := sd_node_vt(dag, n, 0);
+        in_vec := ops[0];
+        idx := dag.n_aux[ops[2].node];
+        // If we statically know that VT can fit SubVT, the indices are valid.
+        indices_valid := mvt_size_in_bits(rvt) >= mvt_size_in_bits(sd_vt(dag, w));
+        if indices_valid && sd_is_undef(dag, in_vec) && idx == 0 {
+            res = sd_get_node(dag, ISD.INSERT_SUBVECTOR, rvt, in_vec, w, ops[2]);
+        } else {
+            if !indices_valid xl_fatal("unsupported: widening an INSERT_SUBVECTOR whose widened operand does not fit");
+            // If the operands can't be widened legally, just replace the INSERT_SUBVECTOR with a series of
+            // INSERT_VECTOR_ELT
+            ins := in_vec;
+            for i: 0..cast(u64) ne - 1 {
+                e := sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, mvt_vector_element_type(rvt), w, sd_get_vector_idx_constant(dag, i));
+                ins = sd_get_node(dag, ISD.INSERT_VECTOR_ELT, rvt, ins, e, sd_get_vector_idx_constant(dag, i + idx));
+            }
+            res = ins;
+        }
+    } else if opc == ISD.STORE {
         // GenWidenVectorStores: store the low memory-width bits as one scalar
         assert(op_no == 1);
         if sd_is_trunc_store(dag, n) xl_fatal("unsupported: widening a truncating vector store");
@@ -433,6 +453,12 @@ xl_split_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             lo = sd_get_concat_vectors(dag, hvt, array_view(ops, 0, h));
             hi = sd_get_concat_vectors(dag, hvt, array_view(ops, h, h));
         }
+    } else if opc == ISD.EXTRACT_SUBVECTOR {
+        // SplitVecRes_EXTRACT_SUBVECTOR: both halves extracted from the (unsplit) source
+        vec := sd_op(dag, n, 0);
+        idx := dag.n_aux[sd_op(dag, n, 1).node];
+        lo = sd_get_node(dag, ISD.EXTRACT_SUBVECTOR, hvt, vec, sd_op(dag, n, 1));
+        hi = sd_get_node(dag, ISD.EXTRACT_SUBVECTOR, hvt, vec, sd_get_vector_idx_constant(dag, idx + cast(u64) hn));
     } else if opc == ISD.INSERT_VECTOR_ELT {
         l, h := xl_split_any(tl, sd_op(dag, n, 0), hvt);
         idx := sd_op(dag, n, 2);
@@ -540,6 +566,12 @@ xl_split_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool 
     hvt := xl_half_vt(vt);
     hn := cast(u64) mvt_vector_num_elements(hvt);
     evt := mvt_vector_element_type(vt);
+    // See if the target wants to custom split this node (CustomLowerNode: X86's LowerTRUNCATE for a TRUNCATE whose
+    // operand type is Custom).
+    if opc == ISD.TRUNCATE && xl_operation_action(tl.st, ISD.TRUNCATE, vt) == LA_CUSTOM {
+        r := xl_lower_truncate_illegal_types(dag, tl.st, n);
+        if !sd_is_null(r) { xl_replace_value(tl, .{n, 0}, r); return false; }
+    }
     lo, hi := xl_get_split(tl, op);
     res: SDValue;
     if opc == ISD.STORE {
