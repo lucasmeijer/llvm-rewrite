@@ -80,3 +80,14 @@ Verified against `/opt/llvm-23.1.5/bin/llc -O0 -fast-isel=false -global-isel=fal
   MO_NO_FLAG before any dso_local logic, and `getGlobalWrapperKind` never makes it RIP-relative. Verified with a
   small test (dso_local constant, `code_model "large"` global, `!absolute_symbol !{i64 0, i64 256}`)
   against llc 23.1.5, X86ISelDAGToDAG.cpp isSExtAbsoluteSymbolRef / selectMOV64Imm32 / selectRelocImm.
+- `X86DAGToDAGISel::PreprocessISelDAG` visits every node in AllNodes, dead ones too. The tail call's
+  `X86ISD::TC_RETURN` is the root and has no uses; its callee-load move (`isCalleeLoad` + `moveBelowOrigChain`,
+  only above -O0) gives `jmpq *24(%rax)`. If you skip use-less nodes, that move never happens. Note `isCalleeLoad`'s
+  `Callee.hasOneUse()` is the value's use count: the load node also has its chain use. The pattern predicate
+  `X86tcret_enough_regs` calls `checkTCRetEnoughRegs` (GR64_TC: 10 registers minus RSP/RIP, minus 2 for the load's
+  base/index; each GPR argument register operand of the TC_RETURN counts). Verified with small tail-call / indirect
+  call tests against llc 23.1.5.
+- Flag-using read-modify-write ops (`decl (%rdi)` followed by a branch on ZF) are formed only by
+  `foldLoadStoreIntoMemOperand` in `Select(ISD::STORE)`; the tablegen RMW patterns cover only the cases where the
+  flags are unused. Shift amounts: `tryShiftAmountMod` turns `shl x, (63 ^ n)` into `notb %cl` and `shl x, (96 - n)`
+  into `leaq 96(%rsi), %rcx; negq %rcx`. Both run at every opt level (they are in Select, not in a combine).

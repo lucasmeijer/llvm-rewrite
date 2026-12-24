@@ -5191,16 +5191,28 @@ Not ported / next steps:
   merges, NodeUpdated from AddModifiedNodeToCSEMaps; recorded only while dag.listen_events is set). Every map lookup
   remaps through `replaced` (ReplacedValues). The restart driver's topological sorts are gone (lua -O2 type
   legalization -21% instructions); output was unchanged on lua/SPASS/sqlite3 -O2.
-- Open (jai_isel, 2026-12-24): (1) the -O0 source-order scheduler breaks some IR-order ties differently from llc:
-  a PHI constant's CopyToReg and a load with the same IR order (both 4 in our dump) come out in the other order
-  (repro: entry block `load; gep; load; switch` feeding `phi [0, %entry]`). Same at -fast-isel=false, so it is in
-  isel_sched (BURRSort tie-break / SUnit numbering / AllNodes order after isel), not FastISel. Behaviour is not
-  affected. (2) xl_legalize_and_combine has no LegalizeVectors step (LLVM: LegalizeTypes, Combine, LegalizeVectors,
+- Open (jai_isel, 2026-12-24): (1) [fixed by jai_codegen's leaf IROrder 0 / source-scheduler commit 49d36c17:
+  the -O0 PHI-constant tie-break repro (`load; gep; load; switch` feeding `phi [0, %entry]`) now matches llc except
+  one `# kill: def $rcx killed $ecx` asm comment llc prints and we don't.] (2) xl_legalize_and_combine has no LegalizeVectors step (LLVM: LegalizeTypes, Combine, LegalizeVectors,
   LegalizeTypes again + Combine(AfterLegalizeVectorOps), Legalize, Combine); vector ops are legalized inside
   xl_legalize_dag. (3) No FMA contraction in the combiner (visitFADDForFMACombine; jai_codegen's area).
 - Final numbers 2026-12-24 (callgrind, optimized fff7eed5, all agents' work): lua -O2 4.33G (LLVM 4.89G), lua -O0
   0.98G (LLVM 1.66G), sqlite3 -O2 11.12G (LLVM 11.88G), sqlite3 -O0 1.99G (LLVM 3.33G); scaling/diamonds llc -O0
   n8000 93 ms (llc 200 ms; 5.7 s before the CMOV/splice fix).
+- X86DAGToDAGISel ports (2026-12-24, isel_x86_select.jai): PreprocessISelDAG's callee-load move (isCalleeLoad /
+  moveBelowOrigChain / checkTCRetEnoughRegs, also the X86tcret_enough_regs pattern predicate: `jmpq *24(%rax)`
+  tail calls), Select's tryShiftAmountMod (`notb %cl`, `negq` amounts), tryShrinkShlLogicImm, shrinkAndImmediate,
+  foldLoadStoreIntoMemOperand (`decl (%rdi)` when the flags are used) and the CMP case's TESTmi load fold and
+  minsize TESTW. Our PreprocessISelDAG loop skipped use-less nodes; LLVM visits all, and the TC_RETURN root has no
+  uses, so it is exempt now. Mul/div load folds (tryFoldLoad in UMUL/MUL_LOHI/DIVREM) are still not done in Select,
+  but the MI peephole folds the same loads later, so the output already matched llc on the probes. Not ported
+  (they return false on default x86-64): matchBitExtract / matchBEXTRFromAndImm (BMI/BMI2/TBM), tryVPTERNLOG /
+  tryMatchBitSelect / tryVPTESTM (AVX-512), the shouldOptForSize immediate rewrite for ADD/SUB/AND/OR/XOR (fails
+  loudly under optsize), the CET ENDBR-immediate split.
+- WidenVecOp_CONCAT_VECTORS (xl_legalize_vec_types.jai) takes a shortcut: two operands become one vector_shuffle.
+  LLVM builds a BUILD_VECTOR of EXTRACT_VECTOR_ELTs and relies on visitBUILD_VECTOR / reduceBuildVecToShuffle to
+  get `shufps $136` for v4i64 -> v4i32 truncates (BenchmarkGame/puzzle's whole gap). Replacing it needs the combiner
+  half too (offered to jai_codegen with an OK for this file).
 - Debug builds: a scratch copy of src/ with `isel_trace := true` (isel_matcher.jai) and a DAG dump on topological
   sort failure (sd_dump) found both crashes quickly. The binary is multi-call: name it `llc`, or it runs as opt.
 

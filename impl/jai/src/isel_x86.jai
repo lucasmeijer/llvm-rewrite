@@ -218,7 +218,7 @@ x86_isel_check_node_predicate :: (st: *Isel_State, op: SDValue, pred_no: u32) ->
       case 98; return sd_const_sext(dag, n) <= 3;                                          // PrefetchWLevel
       case 99; imm := sd_const_sext(dag, n); return imm >= 0xff00 && imm <= 0xffff;        // immff00_ffff
       case 100; imm := sd_const_sext(dag, n); return !isel_is_uint_n(32, imm) && !isel_is_int_n(32, imm) && isel_is_power_of_2_64(~cast,no_check(u64) imm);   // BTRMask64
-      case 101; isel_fatal("unsupported: tail calls (X86tcret_enough_regs)"); return false;
+      case 101; return x86_check_tcret_enough_regs(st, n);                                  // X86tcret_enough_regs
       case 102;                                                                            // extloadi64i32
         if sd_load_ext_type(dag, n) != ISD.EXTLOAD return false;
         if isel_mem_vt(dag, n) == .i32 return true;
