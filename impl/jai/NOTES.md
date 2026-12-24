@@ -163,6 +163,14 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   `(and load, C) == 0`, vector setccs. **BT** (xl_lower_bt.jai, LowerAndToBT / getBT with jai_isel's OK) is hooked
   into emitFlagsForSetcc and LowerSELECT: `((x >> n) & 1) == 0` -> `bt; setae`. visitSELECT also got SimplifySelect,
   foldSelectOfBinops and combineSelectAsExtAnd.
+- **Combiner visit order** (xl_combine.jai xl_dag_combine): it used to AssignTopologicalOrder and push in reverse
+  (operands first), which is llc's `-combiner-topological-sorting=true`; LLVM 23.1.5's default (no target overrides
+  useTopologicalSorting) pushes AllNodes in order and pops the newest node first. The order is observable (e.g.
+  `(x % 3) == 0`: SimplifySetCC's buildUREMEqFold only fires when SETCC is visited before UREM); see
+  knowledge/llvm/x86-selectiondag-integer-and-control.md. Fixing it changed no ratchet result.
+- **visitADD / visitADDLike** (xl_visit_add.jai) in LLVM's order, with foldAddSubBoolOfMaskedVal,
+  foldAddSubOfSignBit, MatchRotate(FromAdd), the no-common-bits add -> or disjoint, and the UADDO_CARRY folds of
+  visitADDLikeCommutative (whose other folds stay in xl_combine_x86.jai).
 - **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
   geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
   1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower

@@ -249,7 +249,9 @@ xl_visit_add_like_commutative :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n: 
         zext := sd_get_node(dag, ISD.AND, vt, sd_op(dag, n1.node, 0), sd_get_constant(dag, 1, vt));
         return sd_get_node(dag, ISD.SUB, vt, n0, zext);
     }
-    // (the UADDO_CARRY folds: not ported)
+    // the UADDO_CARRY folds (xl_visit_add.jai)
+    r = xl_add_like_carry_folds(c, n0, n1, n);
+    if !sd_is_null(r) return r;
     return SD_NULL;
 }
 
@@ -266,37 +268,6 @@ xl_fold_add_sub_masked1 :: (c: *Xl_Combiner, is_add: bool, n0: SDValue, n1_in: S
     if sd_vt(dag, n10) != vt return SD_NULL;
     if sd_compute_num_sign_bits(dag, n10) != cast(u32) mvt_size_in_bits(vt) return SD_NULL;
     return sd_get_node(dag, ifx is_add then cast(u32) ISD.SUB else ISD.ADD, vt, n0, n10);
-}
-
-// DAGCombiner::visitADD (the ported folds: visitADDLike's commutative part)
-xl_visit_add :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
-    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
-    vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) || !mvt_is_integer(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
-    if sd_vopc(dag, n0) == ISD.SUB {
-        // fold ((A-c1)+c2) -> (A+(c2-c1))
-        k := xl_fold_const_arith(dag, ISD.SUB, vt, n1, sd_op(dag, n0.node, 1));
-        if !sd_is_null(k) return sd_get_node(dag, ISD.ADD, vt, sd_op(dag, n0.node, 0), k);
-        // fold ((c1-A)+c2) -> (c1+c2)-A
-        k = xl_fold_const_arith(dag, ISD.ADD, vt, n1, sd_op(dag, n0.node, 0));
-        if !sd_is_null(k) return sd_get_node(dag, ISD.SUB, vt, k, sd_op(dag, n0.node, 1));
-    }
-    // fold (add (add_like x, c1), c2) -> (add x, c1+c2)
-    if isel_is_add_like(dag, n0, false) {
-        k := xl_fold_const_arith(dag, ISD.ADD, vt, n1, sd_op(dag, n0.node, 1));
-        if !sd_is_null(k) return sd_get_node(dag, ISD.ADD, vt, sd_op(dag, n0.node, 0), k);
-    }
-    // reassociate add
-    if !xl_reassoc_can_break_addressing(dag, n0, n1) {
-        ra := xl_reassociate_ops(c, ISD.ADD, n0, n1, dag.n_flags[n]);
-        if !sd_is_null(ra) return ra;
-    }
-    // (xl_demanded_bits.jai)
-    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
-    r := xl_visit_add_like_commutative(c, n0, n1, n);
-    if !sd_is_null(r) return r;
-    return xl_visit_add_like_commutative(c, n1, n0, n);
 }
 
 // DAG.FoldConstantArithmetic(Opc, VT, {A, B}) for two plain scalar integer constants (SD_NULL otherwise)
