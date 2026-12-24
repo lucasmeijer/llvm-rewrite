@@ -15858,6 +15858,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-load-gather.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-load-gather.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-store-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-store-vectorization.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/invoke-in-preheader.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/invoke-in-preheader.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/libm-vector-calls-VF2-VF8.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/libm-vector-calls-VF2-VF8.ll::roundtrip
@@ -16012,6 +16013,7 @@ tests/imported/llvm/Transforms/LoopVectorize/bounded-load-user-ic.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/bounded-load-user-ic.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/bounded-load-vf-ranges.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/bounded-load-vf-ranges.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/bounded-load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/bounded-load.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/bounded-store.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/bounded-store.ll::roundtrip
@@ -16295,6 +16297,7 @@ tests/imported/llvm/Transforms/LoopVectorize/multiple-result-intrinsics.ll::roun
 tests/imported/llvm/Transforms/LoopVectorize/multiple-strides-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/multiple-strides-vectorization.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/narrow-interleave-groups-scalable-vf.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/nested-loops-scev-expansion.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/nested-loops-scev-expansion.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/nested-outer-loop-vect.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/nested-outer-loop-vect.ll::roundtrip
@@ -16696,6 +16699,7 @@ tests/imported/llvm/Transforms/LoopVectorize/widen-gep-all-indices-invariant.ll:
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-cse.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-cse.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-tail-fold.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/write-only.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/write-only.ll::roundtrip
