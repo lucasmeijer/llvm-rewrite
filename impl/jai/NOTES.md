@@ -5353,5 +5353,9 @@ Not ported / next steps:
 - X86 128-bit shuffles (xl_shuffle_insert.jai + xl_vector.jai): computeZeroableShuffleElements is per element now
   (BUILD_VECTOR operands, constants), and lowerShuffleAsElementInsertion runs where LLVM's lowerV2F64 / V2I64 /
   V4F32 / V4I32Shuffle call it (plus v2f64's MOVSD and the v2i64 / v4i32 shift step): an insert into a zero vector is
-  a plain movd/movq (VZEXT_MOVL of scalar_to_vector), not xorps + movss. Still skipped in those lowerings:
-  lowerShuffleAsZeroOrAnyExtend, lowerShuffleAsBitMask, lowerShuffleAsPermuteAndUnpack, broadcasts (SSE3+).
+  a plain movd/movq (VZEXT_MOVL of scalar_to_vector), not xorps + movss. Then lowerShuffleAsZeroOrAnyExtend (SSE2
+  unpack-with-zero / PSHUFD / MOVQ forms) and lowerShuffleAsBitMask (AND with a constant) where LLVM calls them,
+  v8i16 / v16i8 included. Still skipped: lowerShuffleAsPermuteAndUnpack, broadcasts (SSE3+).
+- ANY/ZERO_EXTEND_VECTOR_INREG are Expand on SSE2 but the combiner forms them before operation legalization
+  (visitVECTOR_SHUFFLE); VectorLegalizer's shuffle expansions are in xl_expand_extend_vector_inreg (was a loud
+  'libcall for zero_extend_vector_inreg').
