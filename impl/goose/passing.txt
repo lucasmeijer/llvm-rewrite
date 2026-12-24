@@ -15716,6 +15716,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/pr35432.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr35432.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr36524.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr36524.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr42674.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr42674.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr47437.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr47437.ll::roundtrip
@@ -16353,6 +16354,7 @@ tests/imported/llvm/Transforms/LoopVectorize/single-value-blend-phis.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/single-value-blend-phis.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/skeleton-lcssa-crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/skeleton-lcssa-crash.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/skip-iterations.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/skip-iterations.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/small-loop.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/small-loop.ll::roundtrip
@@ -22083,6 +22085,7 @@ tests/pass/loop-unroll/peel-last-split-edge-before-moves-dbg-records.ll::roundtr
 tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::opt
 tests/pass/loop-unroll/simplify-after-unroll-no-tli.ll::roundtrip
 tests/pass/loop-vectorize/histogram-variants.ll::roundtrip
+tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll::opt
 tests/pass/loop-vectorize/x86-avx512-interleave-half-cost.ll::roundtrip
 tests/pass/lower-emutls/globals.ll::roundtrip
 tests/pass/mem2reg/phi-dbg-value-order.ll::opt
@@ -22303,7 +22306,9 @@ tests/pass/x86-winehstate/wineh-setjmp.ll::roundtrip
 tests/pass/x86-winehstate/wineh-statenumbering-cleanups-cxx.ll::roundtrip
 tests/pass/x86-winehstate/wineh-statenumbering-cleanups-seh.ll::roundtrip
 tests/pass/x86-winehstate/wineh-statenumbering.ll::roundtrip
+tests/perf/compile/SPASS.ll::opt
 tests/perf/compile/SPASS.ll::roundtrip
+tests/perf/compile/lua.ll::opt
 tests/perf/compile/lua.ll::roundtrip
 tests/perf/compile/oggenc.ll::roundtrip
 tests/perf/compile/sqlite3.ll::roundtrip
