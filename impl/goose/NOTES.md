@@ -363,6 +363,9 @@ frontend cost each: then consider one multi-call binary dispatching on `argv[0]`
 ## Goose traps (cost me time)
 
 - `block`, `type`, `in`, `self`, `pad` are keywords: they can't be field names.
+- `vpr[vpb_nary(...)].def` (indexing a growable global with a call that appends to the same table) reads the table's
+  length before the call runs: "index 40 out of bounds (length 40)" at run time. Bind the call to a local first, or
+  use an accessor (`vp_val(vpb_nary(...))`). The same goes for `vals[create_inst(...)]` and similar.
 - Integers don't mix: `u32 + i32` is an error, `i32` into an `i64` parameter is fine, the reverse needs `as`.
   `x as T` is range-checked in `--debug`, `as!` never. `%` is Euclidean, `/` truncates.
   Every `as i64` of a narrower value is a *warning* ("redundant"), and the compiler prints hundreds of them; there is

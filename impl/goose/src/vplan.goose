@@ -276,6 +276,7 @@ fn vp_new_value(kind: u8, ty: i32, uv: i32) -> i32 {
 fn vp_new_symbolic(ty: i32) -> i32 { vp_new_value(VVK_SYMBOLIC, ty, -1) }
 // VPlan::getOrAddLiveIn
 fn vp_live_in(v: i32) -> i32 {
+    if v < 0 { fatal("internal: loop-vectorize: a live-in without an IR value"); }
     let x = hm_get(vp_live_map, v as u64, -1);
     if x >= 0 { return x as i32; }
     let nv = vp_new_value(VVK_IR, vals[v].ty as i32, v);

@@ -696,7 +696,7 @@ fn lvp_try_to_build_vplan() -> bool {
     }
     vpt_adjust_first_order_recurrence_middle_users();
     lvp_add_reduction_result_computation();
-    vpt_optimize_find_iv_reductions();
+    vpt_optimize_find_iv_reductions(lvp_pse, lvp_l);
     vpt_optimize_induction_live_out_users(lvp_pse);
     if !vpt_handle_multi_use_reductions() { return false; }
     if !vpt_handle_max_min_num_reductions() { return false; }
@@ -741,6 +741,27 @@ fn lvp_exiting_block(l: i32) -> i32 {
     return if ex.len == 1 { ex[0] } else { -1 };
 }
 
+// the CloneChain lambda of the AnyOf case: clone the blends / selects between the any-of select and the exiting value
+// onto the i1 chain (Substitutions maps old VPValues to new ones)
+var lvp_aof_subst = hm_new();
+recursive fn lvp_any_of_clone_chain(old: i32) {
+    let ov = vpr[old].def;
+    if hm_has(lvp_aof_subst, ov as u64) { return; }
+    for k in vp_nops(old) {
+        let o = vp_op(old, k);
+        let d = vp_def(o);
+        let is_sel, _, _, _ = vpm_select(o);
+        if d >= 0 && (vpr[d].kind == VPR_BLEND || is_sel) { lvp_any_of_clone_chain(d); }
+    }
+    let n = vp_clone(old);
+    for k in vp_nops(n) {
+        let o = vp_op(n, k);
+        let x = hm_get(lvp_aof_subst, o as u64, -1);
+        if x >= 0 { vp_set_operand(n, k, x as i32); }
+    }
+    vp_insert_before(n, old);
+    hm_put(lvp_aof_subst, ov as u64, vpr[n].def as i64);
+}
 // addReductionResultComputation(Plan, RecipeBuilder, MinVF): the plain reductions (AnyOf, FindIV, FindLast, in-loop,
 // truncated and tail-folded reductions fail loudly before VPlans are built)
 fn lvp_add_reduction_result_computation() {
@@ -773,12 +794,48 @@ fn lvp_add_reduction_result_computation() {
             if oks && c == hm && f == vpr[phir].def { vp_set_operand(phir, 1, t); }
         }
         let be = vp_op(phir, 1);
-        if rk_is_any_of(rk) { vp_unported("any-of reductions"); }
+        var finv: i32 = -1;
+        var fin: i32 = -1;
+        if rk_is_any_of(rk) {
+            // the select among PhiR's users; the reduction phi becomes a boolean phi of "the condition was true"
+            let pv = vpr[phir].def;
+            var asel: i32 = -1;
+            for j in vp_num_users(pv) {
+                let u = vp_user(pv, j);
+                if vpm_opcode(u, true) == OP_SELECT as i32 && vpm_arity_ok(u, 3) { asel = u; break; }
+            }
+            if asel < 0 { fatal("internal: loop-vectorize: any-of reduction without a select user"); }
+            let start = vp_op(phir, 0);
+            let true_is_phi = vp_op(asel, 1) == pv;
+            let new_val = if true_is_phi { vp_op(asel, 2) } else { vp_op(asel, 1) };
+            var cmp = vp_op(asel, 0);
+            let cmpr = vp_def(cmp);
+            if cmpr >= 0 { vp_replace_uses_of_with(cmpr, pv, start); }
+            vpb_set_before(asel);
+            if true_is_phi { cmp = vp_val(vpb_not(cmp, -1, "")); }
+            let np = vp_new_reduction_phi(phi, rk, vp_false(), vp_false(), vpr[phir].rdx_style, vpr[phir].rdx_scale, vpr[phir].f,
+                                          vpr[phir].outside);
+            vp_insert_before(np, phir);
+            var new_exiting = vp_val(vpb_or(vpr[np].def, cmp));
+            hm_clear(lvp_aof_subst);
+            hm_put(lvp_aof_subst, vpr[asel].def as u64, new_exiting as i64);
+            hm_put(lvp_aof_subst, pv as u64, vpr[np].def as i64);
+            if be != vpr[asel].def {
+                lvp_any_of_clone_chain(vp_def(be));
+                new_exiting = hm_get(lvp_aof_subst, be as u64, -1) as i32;
+            }
+            vp_set_operand(np, 1, new_exiting);
+            vp_rauw(pv, vp_poison(phi_ty));
+            if ip >= 0 { vpb_set_before(ip); } else { vpb_set_at_end(middle); }
+            fin = vpb_any_of_reduction(new_exiting, new_val, start, exit_dl);
+            finv = vpr[fin].def;
+        } else {
         if lvp_range_start > 1 && phi_ty != rdx_descs[rd].rty { vp_unported("truncated reductions"); }
         if ip >= 0 { vpb_set_before(ip); } else { vpb_set_at_end(middle); }
         let fl = vpf_reduction(rk, vpr[phir].rdx_style == VRS_ORDERED, vpr[phir].rdx_style != VRS_UNORDERED, vp_fmf_of_flags(vpr[phir].f));
-        let fin = vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [be], fl, exit_dl, "", -1);
-        let finv = vpr[fin].def;
+        fin = vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [be], fl, exit_dl, "", -1);
+        finv = vpr[fin].def;
+        }
         var users: i32[>..<] = [];
         for j in vp_num_users(be) { users.push(vp_user(be, j)); }
         for u0 in users {
@@ -802,6 +859,13 @@ fn lvp_add_reduction_result_computation() {
 fn vp_fmf_of_flags(f: VPF) -> u8 { if f.ot == VOT_FMF || f.ot == VOT_FCMP || f.ot == VOT_REDUCTION { f.fmf } else { 0 } }
 // getRecurrenceIdentity(K, Tp, FMF) for the arithmetic kinds
 fn lvp_recurrence_identity(k: i32, ty: i32, fmf: u8) -> i32 {
+    // getReductionIdentity of the min/max reduction intrinsics
+    if k == RK_SMAX || k == RK_SMIN || k == RK_UMAX || k == RK_UMIN {
+        let w = ty_bits(ty) as i64;
+        let a = if k == RK_SMAX { ap_smin_val(w) } else if k == RK_SMIN { ap_smax_val(w) } else if k == RK_UMAX { ap_umin_val(w) } else { ap_umax_val(w) };
+        return c_int_ap(ty, a);
+    }
+    if rk_is_minmax(k) { vp_unported("the identity of an FP min/max reduction"); }
     var o = rk_opcode(k);
     if k == RK_SUB || k == RK_ADD_CHAIN_WITH_SUBS { o = OP_ADD; }
     if k == RK_FSUB || k == RK_FADD_CHAIN_WITH_SUBS || k == RK_FMULADD { o = OP_FADD; }

@@ -36,6 +36,7 @@ import vplan_transforms;
 import vplan_exec_transforms;
 import vplan_execute;
 import lv_exec;
+import poison;
 
 // ProfitableVFs of computeBestVF: (VF, cost, scalar cost, plan slot)
 var lve_prof_vf: i64[>..<];
@@ -66,7 +67,13 @@ fn lve_has_unsupported_header_phi() -> bool {
         if k == VPR_REDUCTION_PHI {
             let rk = vpr[r].rdx_kind;
             if rk_is_fp_minmax_num(rk) || rk_is_find_last(rk) || vpv[vpr[r].def].uv < 0 { return true; }
-            if rk_is_find_iv(rk) { vp_unported("epilogue vectorization of find-IV reductions"); }
+            // FindIV reductions with a sunk expression: a non-VPInstruction user of ComputeReductionResult
+            if rk_is_find_iv(rk) {
+                let rr = vp_find_compute_reduction_result(r);
+                if rr < 0 { fatal("internal: loop-vectorize: FindIV reduction must have ComputeReductionResult"); }
+                let rv = vpr[rr].def;
+                for j in vp_num_users(rv) { if vpr[vp_user(rv, j)].kind != VPR_INSTRUCTION { return true; } }
+            }
         }
     }
     return false;
@@ -163,8 +170,27 @@ fn ap_zext_u64(a: AP) -> u64 { a.lo as u64 }
 // ---------------------------------------------------------------------------------------------
 // preparePlanForMainVectorLoop(MainPlan, EpiPlan) on the loaded main plan: the ResumeForEpilogue recipes of the
 // scalar header phis (returned in `resume`)
+// the AddFreezeForFindLastIVReductions lambda of preparePlanForMainVectorLoop (on the loaded plan)
+fn lve_add_freeze_for_find_last_iv_reductions(update_resume_phis: bool) {
+    var rs: i32[>..<] = [];
+    vp_block_recipes(vp_middle_block(), rs);
+    for r in rs {
+        if vpr[r].kind != VPR_INSTRUCTION || !vp_is_vpi(r, OP_SELECT as i32) || !vpm_arity_ok(r, 3) { continue; }
+        // matchFindIVResult(VPI, m_VPValue(), m_VPValue(OrigStart))
+        let c = vp_def(vp_op(r, 0));
+        if c < 0 || vpm_opcode(c, true) != OP_ICMP as i32 || !vpm_arity_ok(c, 2) || vpr[c].f.pred != 33 { continue; }
+        if !vpm_vpi_r(vp_def(vp_op(c, 0)), VPI_COMPUTE_REDUCTION_RESULT, 1) { continue; }
+        if !vpm_vpi_r(vp_def(vp_op(r, 1)), VPI_COMPUTE_REDUCTION_RESULT, 1) { continue; }
+        let orig = vp_op(r, 2);
+        if is_guaranteed_not_to_be_undef_or_poison(vp_ir(orig), -1, 0) { continue; }
+        vpb_set_at_end(vph.entry);
+        let fz = vpb_nary(OP_FREEZE as i32, [orig], vpf_none(), -1, "fr", -1);
+        vp_set_operand(r, 2, vpr[fz].def);
+        if update_resume_phis { vp_replace_uses_with_if(orig, vpr[fz].def) { u, k => u != fz && vp_is_vp_phi(u) }; }
+    }
+}
 fn lve_prepare_main(resume: i32[>..<]&) {
-    // AddFreezeForFindLastIVReductions: find-IV reductions are rejected by hasUnsupportedHeaderPhiRecipe above
+    lve_add_freeze_for_find_last_iv_reductions(true);
     let region = vp_vector_loop_region();
     let term = vpb[vp_exiting_basic_block(region)].last;
     if !vpm_vpi_r(term, VPI_BRANCH_ON_COUNT, 2) { fatal("internal: loop-vectorize: must match vector trip count"); }
@@ -222,19 +248,37 @@ fn lve_add_iteration_count_check_block(vf: i64, uf: i64, rse: bool, l: i32, bw: 
 // ResumeForEpilogue) and the canonical IV's resume value
 var lve_rv_phi: i32[>..<];
 var lve_rv_val: i32[>..<];
+var lve_rv_byp: i32[>..<];   // the IR value of the ResumeForEpilogue's bypass operand (-1 when it has none)
+var lve_insts_to_move: i32[>..<];
 var lve_can_resume: i32 = -1;
 fn lve_read_main_resume_values(resume: const i32[:]) {
-    lve_rv_phi.clear(); lve_rv_val.clear();
+    lve_rv_phi.clear(); lve_rv_val.clear(); lve_rv_byp.clear();
     var hphis: i32[>..<] = [];
     vp_block_phis(vph.scalar_header, hphis);
     if hphis.len != resume.len { fatal("internal: loop-vectorize: resume values do not match the scalar header phis"); }
     for k in hphis.len {
         lve_rv_phi.push(vpr[hphis[k]].ir_inst);
         lve_rv_val.push(vpv[vp_val(resume[k])].uv);
+        lve_rv_byp.push(if vp_nops(resume[k]) > 1 { vpv[vp_op(resume[k], 1)].uv } else { -1 });
     }
     let first = vp_first_non_phi(vp_scalar_preheader());
     if first < 0 || !vpm_vpi_r(first, VPI_RESUME_FOR_EPILOGUE, 2) { fatal("internal: loop-vectorize: expected the canonical ResumeForEpilogue"); }
     lve_can_resume = vpv[vp_val(first)].uv;
+}
+fn lve_bypass_for(phi: i32) -> i32 {
+    for k in lve_rv_phi.len { if lve_rv_phi[k] == phi { return lve_rv_byp[k]; } }
+    return -1;
+}
+// vputils::findComputeReductionResult(PhiR)
+fn vp_find_compute_reduction_result(phir: i32) -> i32 {
+    let be = vp_op(phir, 1);
+    let res = vp_find_user_recipe_vpi_direct(be, VPI_COMPUTE_REDUCTION_RESULT);
+    if res >= 0 { return res; }
+    for j in vp_num_users(be) {
+        let u = vp_user(be, j);
+        if vpm_opcode(u, true) == OP_SELECT as i32 && vpm_arity_ok(u, 3) { return vp_find_user_recipe_vpi_direct(vpr[u].def, VPI_COMPUTE_REDUCTION_RESULT); }
+    }
+    return -1;
 }
 fn lve_resume_for(phi: i32) -> i32 {
     for k in lve_rv_phi.len { if lve_rv_phi[k] == phi { return lve_rv_val[k]; } }
@@ -243,8 +287,11 @@ fn lve_resume_for(phi: i32) -> i32 {
 }
 
 // preparePlanForEpilogueVectorLoop(MainPlan, Plan, L, ExpandedSCEVs, EPI, LVP, Config, SE, ResumeValues) on the
-// loaded epilogue plan; returns EPI.VectorTripCount (InstsToMove stays empty: any-of / find-IV are not supported)
+// loaded epilogue plan; returns EPI.VectorTripCount (InstsToMove in lve_insts_to_move)
+var lve_to_frozen_k: i32[>..<];
+var lve_to_frozen_v: i32[>..<];
 fn lve_prepare_epilogue(main_vf: i64, main_uf: i64, epi_vf: i64, epi_uf: i64) -> i32 {
+    lve_insts_to_move.clear(); lve_to_frozen_k.clear(); lve_to_frozen_v.clear();
     let region = vp_vector_loop_region();
     let header = vp_entry_basic_block(region);
     vpb[header].name = intern("vec.epilog.vector.body");
@@ -279,8 +326,37 @@ fn lve_prepare_epilogue(main_vf: i64, main_uf: i64, epi_vf: i64, epi_uf: i64) ->
         var resume_v: i32 = -1;
         if vpr[r].kind == VPR_REDUCTION_PHI {
             let rk = vpr[r].rdx_kind;
-            if rk_is_any_of(rk) || rk_is_find_iv(rk) { vp_unported("epilogue vectorization of any-of / find-IV reductions"); }
             resume_v = lve_resume_for(vpv[vpr[r].def].uv);
+            let rdx = vp_find_user_recipe_vpi(vp_op(r, 1), VPI_COMPUTE_REDUCTION_RESULT);
+            if rdx < 0 { fatal("internal: loop-vectorize: expected to find reduction result"); }
+            // FindIV: select(icmp ne RdxResult, Sentinel), RdxResult, Start
+            var sentinel: i32 = -1;
+            let rv = vpr[rdx].def;
+            for j in vp_num_users(rv) {
+                let u = vp_user(rv, j);
+                if vpm_opcode(u, true) == OP_ICMP as i32 && vpm_arity_ok(u, 2) && vpr[u].f.pred == 33 && vp_op(u, 0) == rv {
+                    sentinel = vp_op(u, 1);
+                    break;
+                }
+            }
+            if rk_is_any_of(rk) || sentinel >= 0 {
+                let start_v = lve_bypass_for(vpv[vpr[r].def].uv);
+                if start_v < 0 { fatal("internal: loop-vectorize: expected live-in or Freeze"); }
+                let rbb = inst_parent(resume_v);
+                vxb_set_before(first_non_phi(rbb));
+                if rk_is_any_of(rk) {
+                    resume_v = vxb_cmp(33, resume_v, start_v, "");
+                    if is_inst(resume_v) { lve_insts_to_move.push(resume_v); }
+                } else {
+                    if is_inst_op(start_v, OP_FREEZE) { lve_to_frozen_k.push(op(start_v, 0)); lve_to_frozen_v.push(start_v); }
+                    let cmp = vxb_cmp(32, resume_v, start_v, "");
+                    if is_inst(cmp) { lve_insts_to_move.push(cmp); }
+                    resume_v = vxb_select(cmp, vp_ir(sentinel), resume_v, "");
+                    if is_inst(resume_v) { lve_insts_to_move.push(resume_v); }
+                }
+                vp_set_operand(r, 0, vp_live_in(resume_v));
+                continue;
+            }
             let start = vp_op(r, 0);
             let sd = vp_def(start);
             if sd >= 0 && vpr[sd].kind == VPR_INSTRUCTION {
@@ -298,7 +374,14 @@ fn lve_prepare_epilogue(main_vf: i64, main_uf: i64, epi_vf: i64, epi_uf: i64) ->
     var rs: i32[>..<] = [];
     vp_block_recipes(vph.entry, rs);
     for r in rs {
-        if vpr[r].kind == VPR_INSTRUCTION && vpr[r].opcode == OP_FREEZE as i32 { vp_unported("epilogue vectorization with frozen reduction starts"); }
+        if vpr[r].kind == VPR_INSTRUCTION && vpr[r].opcode == OP_FREEZE as i32 {
+            let x = vp_ir(vp_op(r, 0));
+            var fz: i32 = -1;
+            for j in lve_to_frozen_k.len { if lve_to_frozen_k[j] == x { fz = lve_to_frozen_v[j]; } }
+            if fz < 0 { fatal("internal: loop-vectorize: no frozen value of the main plan"); }
+            vp_rauw(vpr[r].def, vp_live_in(fz));
+            continue;
+        }
         if vpr[r].kind != VPR_EXPAND_SCEV { continue; }
         let e = vpr[r].expr;
         let x = lvx_expanded_scev(e);
@@ -397,6 +480,8 @@ fn lve_connect_epilogue_vector_loop(l: i32, fv: i32, main_iter_check: i32, epi_i
         if scev_bb >= 0 { phi_remove_incoming_block(p, scev_bb, false); }
         if mem_bb >= 0 { phi_remove_incoming_block(p, mem_bb, false); }
     }
+    let mip = first_non_phi(epi_ph);
+    for x in lve_insts_to_move { inst_move_before(x, mip); }
     lve_fix_scalar_resume_values_from_bypass(check, l);
     var dead: i32[>..<] = [];
     var j = block_first(epi_ph);
@@ -422,6 +507,7 @@ fn lve_execute_best_plan(vf: i64, ic: i64, min_profitable_tc: i64) -> bool {
     let epi_vf = vp_single_vf();
     vpb[vp_middle_block()].name = intern("vec.epilog.middle.block");
     vpb[vp_vector_preheader()].name = intern("vec.epilog.ph");
+    lve_add_freeze_for_find_last_iv_reductions(false);
     vp_save_to(epi_slot);
     // the main plan
     vp_load(main_slot);

@@ -68,6 +68,8 @@ fn vxb_cmp(p: i64, a: i32, b: i32, name: const u8[:]) -> i32 {
     if o == OP_FCMP { insts[inst_of(i)].fmf = vxb_fmf; }
     return vxb_insert(i, name);
 }
+// IRBuilder::CreateFreeze (never folded)
+fn vxb_freeze(v: i32) -> i32 { vxb_insert(create_inst(OP_FREEZE, vals[v].ty as i32, [v]), "") }
 fn vxb_select(c: i32, t: i32, f: i32, name: const u8[:]) -> i32 {
     if is_constant(c) && is_constant(t) && is_constant(f) { let r = cf_select(c, t, f); if r >= 0 { return r; } }
     let i = create_inst(OP_SELECT, vals[t].ty as i32, [c, t, f]);
@@ -325,6 +327,10 @@ fn vpi_generate(r: i32) -> i32 {
         let b = vts_get(vp_op(r, 1), ofl);
         return vxb_cmp(vpr[r].f.pred as i64, a, b, name);
     }
+    if o == OP_FREEZE as i32 {
+        let v = vts_get(vp_op(r, 0), vp_only_first_lane_used(vpr[r].def));
+        return vxb_insert(create_inst(OP_FREEZE, vals[v].ty as i32, [v]), name);
+    }
     if o == OP_SELECT as i32 {
         let ofl = vp_only_first_lane_used(vpr[r].def);
         let c = vts_get(vp_op(r, 0), ofl || vp_is_single_scalar(vp_op(r, 0)));
@@ -354,6 +360,23 @@ fn vpi_generate(r: i32) -> i32 {
     }
     if o == VPI_BROADCAST { return vxb_splat(vts_vf, vts_get(vp_op(r, 0), true), "broadcast"); }
     if o == VPI_RESUME_FOR_EPILOGUE { return vts_get(vp_op(r, 0), true); }
+    if o == VPI_ANY_OF {
+        var res = vxb_freeze(vts_get(vp_op(r, 0), false));
+        for k in 1..vp_nops(r) { res = vxb_binop(OP_OR, res, vxb_freeze(vts_get(vp_op(r, k), false)), ""); }
+        return if vts_vf == 1 { res } else { vxb_simple_reduction(res, RK_OR) };
+    }
+    if o == VPI_EXTRACT_LAST_ACTIVE {
+        var res = vts_get(vp_op(r, 0), true);
+        var k: i64 = 1;
+        while k < vp_nops(r) {
+            let data = vts_get(vp_op(r, k), false);
+            let mask = vts_get(vp_op(r, k + 1), false);
+            if vts_vf == 1 { res = vxb_select(mask, data, res, ""); }
+            else { res = vxb_intrinsic(IID_experimental_vector_extract_last_active, [vals[data].ty as i32], [data, mask, res], ""); }
+            k += 2;
+        }
+        return res;
+    }
     if o == VPI_FIRST_ORDER_RECURRENCE_SPLICE {
         let v1 = vts_get(vp_op(r, 0), false);
         if !ty_is_vector(vals[v1].ty) { return v1; }

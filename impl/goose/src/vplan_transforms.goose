@@ -28,6 +28,10 @@ import vplan_predicate;
 import lv_minbw;
 import memloc;
 import tbaa;
+import scev_range;
+import constrange;
+import lv_plan;
+import vplan_exec_transforms;
 
 // ---------------------------------------------------------------------------------------------
 // simplifyRecipes
@@ -254,7 +258,30 @@ fn vpt_simplify_recipe(r: i32) {
             }
         }
     }
-    if opc == VPI_ANY_OF { vp_unported("simplifying any-of"); }
+    // any-of (fcmp uno %A, %A), (fcmp uno %B, %B), ... -> any-of (fcmp uno %A, %B), ...
+    if opc == VPI_ANY_OF {
+        var nops: i32[>..<] = [];
+        var unpaired: i32 = -1;
+        vpb_set_before(r);
+        for k in vp_nops(r) {
+            let o = vp_op(r, k);
+            let od = vp_def(o);
+            let is_uno = od >= 0 && vpm_opcode(od, true) == OP_FCMP as i32 && vpm_arity_ok(od, 2) && vpr[od].f.pred == 8 &&
+                         vp_op(od, 0) == vp_op(od, 1);
+            if vp_num_users(o) > 1 || !is_uno { nops.push(o); }
+            else if unpaired < 0 { unpaired = od; }
+            else {
+                nops.push(vp_val(vpb_nary(OP_FCMP as i32, [vp_op(unpaired, 0), vp_op(od, 0)], vpf_fcmp(8, 0), -1, "", -1)));
+                unpaired = -1;
+            }
+        }
+        if unpaired >= 0 { nops.push(vpr[unpaired].def); }
+        if nops.len < vp_nops(r) {
+            let na = vpb_nary(VPI_ANY_OF, nops, vpf_none(), -1, "", -1);
+            vpt_replace_all(r, vpr[na].def);
+            return;
+        }
+    }
     if k == VPR_DERIVED_IV {
         if ((vpm_zero_int(vp_op(r, 0)) && vpm_one(vp_op(r, 2))) || (vpm_zero_int(vp_op(r, 0)) && vpm_zero_int(vp_op(r, 1)))) &&
            vp_scalar_type(vp_op(r, 1)) == vpv[def].ty {
@@ -483,7 +510,11 @@ fn vpt_simplify_logical_recipe(r: i32, can_create: bool) -> bool {
     let oks, c, t, f = vpm_select(def);
     if oks {
         if t == f { vp_rauw(def, t); return true; }
-        if can_create && vpm_false(t) && vpm_true(f) { vp_unported("simplifying select c, false, true"); }
+        if can_create && vpm_false(t) && vpm_true(f) {
+            vpb_set_before(r);
+            vp_rauw(def, vp_val(vpb_not(c, -1, "")));
+            return true;
+        }
         let nc = vpm_not(c);
         if nc >= 0 {
             vp_set_operand(r, 0, nc);
@@ -493,8 +524,12 @@ fn vpt_simplify_logical_recipe(r: i32, can_create: bool) -> bool {
         }
         if can_create && vp_has_one_use(t) {
             let okb, b0, b1 = vpm_c_binop(t, OP_OR);
-            if okb && (b0 == f || b1 == f) && ty_bits(vp_scalar_type(f)) == 1 && ty_is_int(vp_scalar_type(f)) {
-                vp_unported("simplifying select x, (y | z), y");
+            // m_c_BinaryOr(m_VPValue(Y), m_VPValue(Z)) binds Y to operand 0 (no backtracking into the swapped form)
+            if okb && b0 == f && ty_bits(vp_scalar_type(f)) == 1 && ty_is_int(vp_scalar_type(f)) {
+                vpb_set_before(r);
+                let la = vp_val(vpb_logical_and(c, b1, -1));
+                vp_rauw(def, vp_val(vpb_or(f, la)));
+                return true;
             }
         }
     }
@@ -1316,10 +1351,398 @@ fn vpt_adjust_first_order_recurrence_middle_users() {
         }
     }
 }
-fn vpt_optimize_find_iv_reductions() {}
-fn vpt_handle_multi_use_reductions() -> bool { true }
+// VPBuilder::createAnyOfReduction(ChainOp, TrueVal, FalseVal, DL)
+fn vpb_any_of_reduction(chain: i32, tv: i32, fv: i32, dl: i32) -> i32 {
+    let orr = vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [chain], vpf_reduction(RK_OR, false, false, 0), dl, "", -1);
+    let fr = vpb_nary(OP_FREEZE as i32, [vpr[orr].def], vpf_none(), dl, "", -1);
+    return vpb_nary(OP_SELECT as i32, [vpr[fr].def, tv, fv], vpf_none(), dl, "rdx.select", -1);
+}
+// m_SelectLike(Cond, T, F) on a recipe: a select (VPInstruction, VPWidenRecipe, VPReplicateRecipe) or a blend with
+// two incoming values (mask 1, incoming 1, incoming 0)
+fn vpm_select_like_r(r: i32) -> bool, i32, i32, i32 {
+    if r < 0 { return false, -1, -1, -1; }
+    if vpm_opcode(r, true) == OP_SELECT as i32 && vpm_arity_ok(r, 3) { return true, vp_op(r, 0), vp_op(r, 1), vp_op(r, 2); }
+    if vpr[r].kind == VPR_BLEND && vp_blend_num_incoming(r) == 2 {
+        return true, vp_blend_mask(r, 1), vp_blend_incoming(r, 1), vp_blend_incoming(r, 0);
+    }
+    return false, -1, -1, -1;
+}
+// vputils::findRecipe(Start, Pred): breadth-first over the users of Start's defined values
+fn vp_find_user_recipe_vpi(start: i32, opc: i32) -> i32 {
+    var wl: i32[>..<] = [];
+    var seen = hm_new();
+    wl.push(start);
+    hm_put(seen, start as u64, 1);
+    var i: i64 = 0;
+    while i < wl.len {
+        let cur = wl[i];
+        i++;
+        let r = vp_def(cur);
+        if r < 0 { continue; }
+        if vp_is_vpi(r, opc) { return r; }
+        for j in vp_num_users(cur) {
+            let u = vp_user(cur, j);
+            if vpr[u].def >= 0 {
+                if !hm_has(seen, vpr[u].def as u64) { hm_put(seen, vpr[u].def as u64, 1); wl.push(vpr[u].def); }
+            } else if vpr[u].defs >= 0 {
+                for k in xv_len(vpr[u].defs) {
+                    let x = xv_get(vpr[u].defs, k);
+                    if !hm_has(seen, x as u64) { hm_put(seen, x as u64, 1); wl.push(x); }
+                }
+            }
+        }
+    }
+    return -1;
+}
+// findUserOf<Opcode>(V): the first direct user that is a VPInstruction with the opcode
+fn vp_find_user_recipe_vpi_direct(v: i32, opc: i32) -> i32 {
+    for j in vp_num_users(v) { let u = vp_user(v, j); if vp_is_vpi(u, opc) { return u; } }
+    return -1;
+}
+// getExpressionIV(V): a binary (not div/rem) VPWidenRecipe of a widened int/fp IV and a value defined outside the loop
+fn vpt_get_expression_iv(v: i32) -> i32 {
+    let r = vp_def(v);
+    if r < 0 || vpr[r].kind != VPR_WIDEN || !is_binary_op(vpr[r].opcode as i64) || vp_nops(r) != 2 { return -1; }
+    let o = vpr[r].opcode as i64;
+    if o == OP_UDIV || o == OP_SDIV || o == OP_UREM || o == OP_SREM { return -1; }
+    var iv = vp_op(r, 0);
+    var inv = vp_op(r, 1);
+    let d0 = vp_def(iv);
+    if d0 < 0 || vpr[d0].kind != VPR_WIDEN_INT_OR_FP_INDUCTION { let x = iv; iv = inv; inv = x; }
+    if !vp_is_defined_outside_loop_regions(inv) { return -1; }
+    let d = vp_def(iv);
+    return if d >= 0 && vpr[d].kind == VPR_WIDEN_INT_OR_FP_INDUCTION { d } else { -1 };
+}
+// the CheckSentinel lambda: an extreme value outside the IV's range, signed first (found, value, signed)
+fn vpt_check_sentinel(ivs: i32, use_max: bool) -> bool, AP, bool {
+    let bw = ty_bits(ty_scalar(sc_ty(ivs))) as i64;
+    for si in 2 {
+        let signed = si == 0;
+        let sent = if use_max { if signed { ap_smin_val(bw) } else { ap_umin_val(bw) } }
+                   else { if signed { ap_smax_val(bw) } else { ap_umax_val(bw) } };
+        let rg = if signed { sc_get_signed_range(ivs) } else { sc_get_unsigned_range(ivs) };
+        if !rg_contains_ap(rg, sent) { return true, sent, signed; }
+    }
+    return false, ap_zero(bw), false;
+}
+// cloneBinOpForScalarIV(BinOp, ScalarIV, WidenIV)
+fn vpt_clone_binop_for_scalar_iv(binop: i32, scalar_iv: i32, widen_iv: i32) -> i32 {
+    let c = vp_clone(binop);
+    if vp_op(c, 0) == vpr[widen_iv].def { vp_set_operand(c, 0, scalar_iv); } else { vp_set_operand(c, 1, scalar_iv); }
+    vp_insert_after(c, vp_def(scalar_iv));
+    return vpr[c].def;
+}
+// VPlanTransforms::optimizeFindIVReductions(Plan, PSE, L): FindLast reductions of an IV (or a simple expression of
+// one) become FindIV reductions with a min/max result and a sentinel, or a min/max plus a boolean any-of reduction
+fn vpt_optimize_find_iv_reductions(pse: i32, l: i32) {
+    let region = vp_vector_loop_region();
+    let hm = vpb[region].header_mask;
+    var phis: i32[>..<] = [];
+    vp_block_phis(vpb[region].entry, phis);
+    for phir in phis {
+        if vpr[phir].kind != VPR_REDUCTION_PHI || !rk_is_find_last(vpr[phir].rdx_kind) { continue; }
+        let pv = vpr[phir].def;
+        let phi_ty = vpv[pv].ty;
+        if types[phi_ty].kind == TK_PTR || ty_is_fp(phi_ty) { continue; }
+        let be = vp_op(phir, 1);
+        var fls = vp_def(be);
+        if hm >= 0 {
+            let ok, c, t, f = vpm_select(be);
+            if !ok || c != hm || f != pv || vp_def(t) < 0 || vpr[vp_def(t)].def != t { continue; }
+            fls = vp_def(t);
+        }
+        if fls < 0 { continue; }
+        let ok1, c1, t1, f1 = vpm_select_like_r(fls);
+        if !ok1 { continue; }
+        var cond: i32 = -1;
+        var fle: i32 = -1;
+        if t1 == pv { cond = c1; fle = f1; } else if f1 == pv { cond = c1; fle = t1; } else { continue; }
+        var ivr = vpt_get_expression_iv(fle);
+        var ivs = vp_scev_for_value(if ivr >= 0 { vpr[ivr].def } else { fle }, pse, l);
+        if !sc_is_addrec(ivs) || !sc_is_affine(ivs) { continue; }
+        var step = sc_get_step_recurrence(ivs);
+        if !sc_is_known_non_zero(step) { continue; }
+        var use_max = sc_is_known_positive(step);
+        var has_sent, sent, use_signed = vpt_check_sentinel(ivs, use_max);
+        if !has_sent { use_signed = false; }
+        if ivr >= 0 {
+            let fs = vp_scev_for_value(fle, pse, l);
+            if sc_is_addrec(fs) && sc_is_affine(fs) {
+                let nmax = sc_is_known_positive(sc_get_step_recurrence(fs));
+                let h2, s2, sg2 = vpt_check_sentinel(fs, nmax);
+                if h2 {
+                    has_sent = true; sent = s2; use_signed = sg2; use_max = nmax; ivs = fs; ivr = -1;
+                }
+            }
+        }
+        if !has_sent {
+            if sc_has_nsw(ivs) { use_signed = true; } else if sc_has_nuw(ivs) { use_signed = false; } else { continue; }
+        }
+        let rdx = vp_find_user_recipe_vpi(be, VPI_COMPUTE_REDUCTION_RESULT);
+        if rdx < 0 { fatal("internal: loop-vectorize: FindLast reduction without ComputeReductionResult"); }
+        var new_fls = be;
+        var sel_cond = cond;
+        if !has_sent || ivr >= 0 {
+            let dl = vpr[fls].dl;
+            vpb_set_before(fls);
+            if t1 == pv { sel_cond = vp_val(vpb_not(sel_cond, -1, "")); }
+            if hm >= 0 { sel_cond = vp_val(vpb_logical_and(hm, sel_cond, -1)); }
+            if sel_cond != cond || ivr >= 0 {
+                new_fls = vp_val(vpb_nary(OP_SELECT as i32, [sel_cond, if ivr >= 0 { vpr[ivr].def } else { fle }, pv], vpf_none(), dl, "", -1));
+            }
+        }
+        let mmk = if use_max { if use_signed { RK_SMAX } else { RK_UMAX } } else { if use_signed { RK_SMIN } else { RK_UMIN } };
+        let exit_dl = vpr[rdx].dl;
+        vpb_set_before(rdx);
+        let reduced = vp_val(vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [new_fls], vpf_reduction(mmk, false, false, 0), exit_dl, "", -1));
+        var exiting = reduced;
+        if ivr >= 0 { exiting = vpt_clone_binop_for_scalar_iv(vp_def(fle), reduced, ivr); vpb_set_before(rdx); }
+        var new_rdx: i32 = -1;
+        var start = vp_op(phir, 0);
+        let ivty = sc_ty(ivs);
+        if has_sent {
+            let sv = vp_live_in(c_int_ap(ivty, sent));
+            let cmp = vp_val(vpb_icmp(33, reduced, sv, exit_dl, ""));
+            new_rdx = vp_val(vpb_nary(OP_SELECT as i32, [cmp, exiting, start], vpf_none(), exit_dl, "", -1));
+            start = sv;
+        } else {
+            let ap = vp_new_reduction_phi(-1, RK_OR, vp_false(), vp_false(), VRS_UNORDERED, 1, vpf_none(), false);
+            vp_insert_after(ap, phir);
+            vpb_set_before(vp_def(be));
+            let orv = vp_val(vpb_or(vpr[ap].def, sel_cond));
+            vp_set_operand(ap, 1, orv);
+            vpb_set_before(rdx);
+            new_rdx = vp_val(vpb_any_of_reduction(orv, exiting, start, exit_dl));
+            start = vp_live_in(lvp_recurrence_identity(mmk, ivty, 0));
+        }
+        vp_rauw(vpr[rdx].def, new_rdx);
+        vp_erase_recipe(rdx);
+        let np = vp_new_reduction_phi(vp_underlying_instr(phir), RK_FINDIV, start, new_fls, VRS_UNORDERED, 1, vpf_none(), vpr[phir].outside);
+        vp_insert_before(np, phir);
+        vp_rauw(pv, vpr[np].def);
+        vp_erase_recipe(phir);
+    }
+}
+// findFindIVSelect(BackedgeVal): select(icmp ne ComputeReductionResult(BackedgeVal), Sentinel),
+// ComputeReductionResult(BackedgeVal), Start
+fn vpt_is_find_iv_result(r: i32, be: i32) -> bool {
+    if !vp_is_vpi(r, OP_SELECT as i32) || !vpm_arity_ok(r, 3) { return false; }
+    let c = vp_def(vp_op(r, 0));
+    if c < 0 || vpm_opcode(c, true) != OP_ICMP as i32 || !vpm_arity_ok(c, 2) || vpr[c].f.pred != 33 { return false; }
+    let a = vp_def(vp_op(c, 0));
+    if !vpm_vpi_r(a, VPI_COMPUTE_REDUCTION_RESULT, 1) || vp_op(a, 0) != be { return false; }
+    let b = vp_def(vp_op(r, 1));
+    return vpm_vpi_r(b, VPI_COMPUTE_REDUCTION_RESULT, 1) && vp_op(b, 0) == be;
+}
+fn vpt_find_find_iv_select(be: i32) -> i32 {
+    var wl: i32[>..<] = [];
+    var seen = hm_new();
+    wl.push(be);
+    hm_put(seen, be as u64, 1);
+    var i: i64 = 0;
+    while i < wl.len {
+        let cur = wl[i];
+        i++;
+        let r = vp_def(cur);
+        if r < 0 { continue; }
+        if vpt_is_find_iv_result(r, be) { return r; }
+        for j in vp_num_users(cur) {
+            let u = vp_user(cur, j);
+            if vpr[u].def >= 0 && !hm_has(seen, vpr[u].def as u64) { hm_put(seen, vpr[u].def as u64, 1); wl.push(vpr[u].def); }
+            else if vpr[u].def < 0 && vpr[u].defs >= 0 {
+                for k in xv_len(vpr[u].defs) {
+                    let x = xv_get(vpr[u].defs, k);
+                    if !hm_has(seen, x as u64) { hm_put(seen, x as u64, 1); wl.push(x); }
+                }
+            }
+        }
+    }
+    fatal("internal: loop-vectorize: FindIV result select not found");
+    return -1;
+}
+// VPWidenIntOrFpInductionRecipe::isCanonical
+fn vpt_widen_iv_is_canonical(r: i32) -> bool {
+    return vpm_zero_int(vp_op(r, 0)) && vpm_one(vp_op(r, 1)) && vp_is_ir_value(vp_op(r, 0)) && vp_is_ir_value(vp_op(r, 1)) &&
+           vpv[vpr[r].def].ty == vpv[vpb[vp_vector_loop_region()].can_iv].ty;
+}
+// handleFirstArgMinOrMax: the strict-predicate argmin/argmax (the first index of the min/max value)
+fn vpt_handle_first_arg_min_or_max(mm_phi: i32, fiv_phi: i32, wide: i32, mm_res: i32, fiv_sel: i32, fiv_cmp: i32, fiv_rdx: i32) -> bool {
+    let region = vp_vector_loop_region();
+    let ty = vpv[vpb[region].can_iv].ty;
+    if ty != vpv[vpr[wide].def].ty { return false; }
+    let fsr = vp_def(vp_op(fiv_phi, 1));
+    let wv = vpr[wide].def;
+    if vp_op(fsr, 1) != wv && vp_op(fsr, 2) != wv { return false; }
+    let canonical = vpt_widen_iv_is_canonical(wide);
+    if !canonical {
+        let f = vpf_wrap(true, false);
+        let w = vp_new_widen_int_or_fp_induction(-1, vp_const_int(ty, 0), vp_const_int(ty, 1), vp_op(wide, 2), vpr[wide].ind, f, vpr[wide].dl, -1);
+        vp_insert_before(w, wide);
+        vp_set_operand(fsr, if vp_op(fsr, 1) == wv { 1 } else { 2 }, vpr[w].def);
+    }
+    vp_set_operand(fiv_phi, 0, vp_poison(ty));
+    vpb_set_before(fiv_rdx);
+    let mm_exiting = vp_op(mm_res, 0);
+    let fcmp = vp_val(vpb_icmp(32, mm_exiting, vpr[mm_res].def, -1, ""));
+    let last_iv = vp_op(fiv_rdx, 0);
+    let max_iv = vp_live_in(c_int_ap(ty, ap_umax_val(ty_bits(ty) as i64)));
+    let fsel = vp_val(vpb_nary(OP_SELECT as i32, [fcmp, last_iv, max_iv], vpf_none(), -1, "", -1));
+    var fcan = vp_val(vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [fsel], vpf_reduction(RK_UMIN, false, false, 0), vpr[fiv_rdx].dl, "", -1));
+    if !canonical {
+        let d = vp_new_derived_iv(IK_INT, -1, vp_op(wide, 0), fcan, vp_op(wide, 1));
+        vp_insert_before(d, fiv_rdx);
+        fcan = vpr[d].def;
+    }
+    let af = vp_val(vpb_icmp(32, vpr[mm_res].def, vp_op(mm_phi, 0), -1, ""));
+    let fin = vp_val(vpb_nary(OP_SELECT as i32, [af, vp_op(fiv_sel, 2), fcan], vpf_none(), -1, "", -1));
+    vp_rauw(vpr[fiv_sel].def, fin);
+    vp_erase_recipe(fiv_sel);
+    vp_erase_recipe(fiv_cmp);
+    vp_erase_recipe(fiv_rdx);
+    return true;
+}
+fn vpt_min_max_intrinsic_of(rk: i32) -> i32 {
+    if rk == RK_SMIN { return IID_smin as i32; }
+    if rk == RK_SMAX { return IID_smax as i32; }
+    if rk == RK_UMIN { return IID_umin as i32; }
+    if rk == RK_UMAX { return IID_umax as i32; }
+    fatal("internal: loop-vectorize: unexpected min/max recurrence kind");
+    return -1;
+}
+// VPlanTransforms::handleMultiUseReductions(Plan, ORE, TheLoop): a min/max reduction whose phi also feeds the compare
+// of a FindLastIV reduction (argmin / argmax)
+fn vpt_handle_multi_use_reductions() -> bool {
+    let region = vp_vector_loop_region();
+    var phis: i32[>..<] = [];
+    vp_block_phis(vpb[region].entry, phis);
+    for mm_phi in phis {
+        if vpr[mm_phi].dead || vpr[mm_phi].kind != VPR_REDUCTION_PHI || !vpr[mm_phi].outside { continue; }
+        let rk = vpr[mm_phi].rdx_kind;
+        let mpv = vpr[mm_phi].def;
+        let mm_op = vp_def(vp_op(mm_phi, 1));
+        if mm_op < 0 { return false; }
+        if vp_intrinsic_id(mm_op) != vpt_min_max_intrinsic_of(rk) { return false; }
+        var mm_val = vp_op(mm_op, 0);
+        if mm_val == mpv { mm_val = vp_op(mm_op, 1); }
+        var cmp: i32 = -1;
+        for j in vp_num_users(mpv) {
+            let u = vp_user(mpv, j);
+            let o = vpm_opcode(u, true);
+            if (o == OP_ICMP as i32 || o == OP_FCMP as i32) && vpm_arity_ok(u, 2) { cmp = u; break; }
+        }
+        if cmp < 0 || vp_num_users(vpr[cmp].def) != 1 { return false; }
+        let ca = vp_op(cmp, 0);
+        let cb = vp_op(cmp, 1);
+        if ca != mm_val && cb != mm_val { return false; }
+        var pred = vpr[cmp].f.pred as i64;
+        if mm_val != cb { pred = pred_swapped(pred); }
+        if vp_num_users(mpv) != 2 { return false; }
+        let mm_res = vp_find_user_recipe_vpi_direct(vpr[mm_op].def, VPI_COMPUTE_REDUCTION_RESULT);
+        if mm_res < 0 { fatal("internal: loop-vectorize: MinOrMaxResult must be a user of MinOrMaxOp"); }
+        let sel = vp_user(vpr[cmp].def, 0);
+        if vpr[sel].def < 0 || vp_num_users(vpr[sel].def) != 2 { return false; }
+        let oks, sc, st, sf = vpm_select(vpr[sel].def);
+        if !oks || sc != vpr[cmp].def { return false; }
+        var ivop = st;
+        var fiv = sf;
+        let fd0 = vp_def(fiv);
+        if fd0 < 0 || vpr[fd0].kind != VPR_REDUCTION_PHI { let x = fiv; fiv = ivop; ivop = x; pred = pred_inverse(pred); }
+        let fiv_phi = vp_def(fiv);
+        if fiv_phi < 0 || vpr[fiv_phi].kind != VPR_REDUCTION_PHI || !rk_is_find_iv(vpr[fiv_phi].rdx_kind) { return false; }
+        let fiv_res = vp_find_user_recipe_vpi_direct(vp_op(fiv_phi, 1), VPI_COMPUTE_REDUCTION_RESULT);
+        if fiv_res < 0 { fatal("internal: loop-vectorize: must be able to retrieve the FindIVResult VPInstruction"); }
+        let fk = vpr[fiv_res].f.rk;
+        if fk != RK_SMAX && fk != RK_UMAX { return false; }
+        // m_TruncOrSelf(IVOp)
+        let td = vp_def(ivop);
+        if td >= 0 && vpm_opcode(td, true) == OP_TRUNC as i32 && vpm_arity_ok(td, 1) { ivop = vp_op(td, 0); }
+        let ivr = vp_def(ivop);
+        if ivr < 0 || vpr[ivr].kind != VPR_WIDEN_INT_OR_FP_INDUCTION { return false; }
+        var valid = false;
+        if rk == RK_UMIN { valid = pred == 35 || pred == 34; }
+        else if rk == RK_UMAX { valid = pred == 37 || pred == 36; }
+        else if rk == RK_SMAX { valid = pred == 41 || pred == 40; }
+        else if rk == RK_SMIN { valid = pred == 39 || pred == 38; }
+        if !valid { return false; }
+        let fsel = vpt_find_find_iv_select(vp_op(fiv_phi, 1));
+        let fcmp = vp_def(vp_op(fsel, 0));
+        let frdx = vp_def(vp_op(fcmp, 0));
+        vp_move_before(mm_res, vpr[frdx].parent, frdx);
+        let strict = pred == 34 || pred == 36 || pred == 38 || pred == 40;
+        if strict {
+            if !vpt_handle_first_arg_min_or_max(mm_phi, fiv_phi, ivr, mm_res, fsel, fcmp, frdx) { return false; }
+            continue;
+        }
+        vpb_set_before(frdx);
+        let mm_exiting = vp_op(mm_res, 0);
+        let fmc = vp_val(vpb_icmp(32, mm_exiting, vpr[mm_res].def, -1, ""));
+        let sentinel = vp_op(fcmp, 1);
+        let fis = vp_val(vpb_nary(OP_SELECT as i32, [fmc, vp_op(frdx, 0), sentinel], vpf_none(), -1, "", -1));
+        vp_set_operand(frdx, 0, fis);
+    }
+    return true;
+}
 fn vpt_handle_max_min_num_reductions() -> bool { true }
-fn vpt_handle_find_last_reductions() -> bool { true }
+// VPlanTransforms::handleFindLastReductions(Plan): the remaining FindLast reductions keep a whole-vector select of
+// the data and of the mask of the last iteration with an active lane; ExtractLastActive computes the result
+fn vpt_handle_find_last_reductions() -> bool {
+    if vp_has_scalar_vf_only() { return false; }
+    let region = vp_vector_loop_region();
+    var phis: i32[>..<] = [];
+    vp_block_phis(vpb[region].entry, phis);
+    var frs: i32[>..<] = [];
+    for r in phis { if vpr[r].kind == VPR_REDUCTION_PHI && rk_is_find_last(vpr[r].rdx_kind) { frs.push(r); } }
+    if frs.len == 0 { return true; }
+    let hm = vpb[region].header_mask;
+    for phir in frs {
+        let pv = vpr[phir].def;
+        let bsel = vp_op(phir, 1);
+        var csel = bsel;
+        if hm >= 0 {
+            let ok, c, t, f = vpm_select_like_r(vp_def(bsel));
+            if !ok || c != hm || f != pv { return false; }
+            csel = t;
+        }
+        let sr = vp_def(csel);
+        var cond: i32 = -1;
+        var op1: i32 = -1;
+        var op2: i32 = -1;
+        let oks, sc, st, sf = vpm_select(csel);
+        if oks { cond = sc; op1 = st; op2 = sf; }
+        else {
+            // MatchBlend
+            if sr < 0 || vpr[sr].kind != VPR_BLEND { return false; }
+            var nd: i64 = 0;
+            for i in vp_blend_num_incoming(sr) {
+                let inc = vp_blend_incoming(sr, i);
+                if inc != pv { nd++; cond = vp_blend_mask(sr, i); op1 = inc; op2 = pv; }
+            }
+            if nd != 1 { return false; }
+        }
+        let rdx = vp_find_user_recipe_vpi_direct(bsel, VPI_COMPUTE_REDUCTION_RESULT);
+        if rdx < 0 { fatal("internal: loop-vectorize: Could not find reduction result"); }
+        vpb_set_after(phir);
+        let mphi = vpx_widen_phi([vp_false()], -1, "");
+        vpb_set_before(sr);
+        if op1 == pv {
+            let x = op1; op1 = op2; op2 = x;
+            cond = vp_val(vpb_not(cond, -1, ""));
+        }
+        if hm >= 0 { cond = vp_val(vpb_logical_and(hm, cond, -1)); }
+        let any = vp_val(vpb_nary(VPI_ANY_OF, [cond], vpf_none(), -1, "", -1));
+        let msel = vp_val(vpb_nary(OP_SELECT as i32, [any, cond, vpr[mphi].def], vpf_none(), -1, "", -1));
+        vp_add_operand(mphi, msel);
+        let dsel = vp_val(vpb_nary(OP_SELECT as i32, [any, op1, op2], vpf_none(), vpr[sr].dl, "", -1));
+        vp_rauw(vpr[sr].def, dsel);
+        vp_set_operand(phir, 1, dsel);
+        vp_erase_recipe(sr);
+        vpb_set_before(rdx);
+        let ela = vpb_nary(VPI_EXTRACT_LAST_ACTIVE, [vp_op(phir, 0), dsel, msel], vpf_none(), vpr[rdx].dl, "", -1);
+        vp_rauw(vpr[rdx].def, vpr[ela].def);
+        vp_erase_recipe(rdx);
+    }
+    return true;
+}
 fn vpt_create_partial_reductions() {}
 fn vpt_convert_to_abstract_recipes() {}
 // convertToStridedAccesses: a gather becomes a strided load only if TTI::isLegalStridedLoadStore, which is false on

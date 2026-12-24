@@ -6,6 +6,7 @@
 // materializeBackedgeTakenCount / VectorTripCount / Factors, expandSCEVsToVPInstructions (VPSCEVExpander), cse,
 // expandSCEVs, addMinimumIterationCheck. Unported paths fail loudly.
 import std;
+import cfold;
 import ir;
 import irutil;
 import instinfo;
@@ -939,7 +940,7 @@ fn vpx_expand_widen_int_or_fp_induction(w: i32) {
         start = vp_val(vpb_scalar_cast(OP_TRUNC, start, ty, dl, vpf_none()));
         step_ty = ty;
     }
-    let iv_int_ty = ty_int(ty_bits(ty_scalar(step_ty)));
+    let iv_int_ty = ty_int(cf_prim_bits(ty_scalar(step_ty)));   // getScalarSizeInBits (also for FP steps)
     var init = vp_val(vpb_nary(VPI_STEP_VECTOR, [], vpf_none(), -1, "", iv_int_ty));
     if ty_is_fp(step_ty) { init = vp_val(vpx_widen_cast(OP_UITOFP, init, step_ty)); }
     let splat_start = vp_val(vpb_nary(VPI_BROADCAST, [start], vpf_none(), -1, "", -1));
