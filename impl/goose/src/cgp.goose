@@ -596,7 +596,7 @@ fn cgp_first_non_phi_or_dbg(bb: i32) -> i32 {
 
 // isMergingEmptyBlockProfitable
 fn cgp_is_merging_empty_block_profitable(bb: i32, dest: i32, is_preheader: bool) -> bool {
-    if !flag_bool("disable-preheader-protect", false) && is_preheader {
+    if !flag_bool("disable-preheader-prot", false) && is_preheader {
         let sp = single_pred(bb);
         if !(sp >= 0 && cgp_single_succ(sp) >= 0) { return false; }
     }

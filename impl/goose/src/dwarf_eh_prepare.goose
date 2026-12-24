@@ -21,6 +21,9 @@ import ic;
 import ic_combining;
 import simplifycfg;
 
+// TM.Options.ExceptionModel == ExceptionHandling::SjLj (llc -exception-model=sjlj)
+var deh_sjlj = false;
+
 // isScopedEHPersonality
 fn deh_is_scoped_personality(p: i64) -> bool {
     p == ic::EHP_MSVC_CXX || p == ic::EHP_MSVC_X86SEH || p == ic::EHP_MSVC_TABLESEH || p == ic::EHP_CORECLR ||
@@ -156,11 +159,12 @@ fn dwarf_eh_prepare_run(fv: i32, opt_none: bool) -> bool {
         }
     }
     if left == 0 { return true; }
-    // UNWIND_RESUME: void _Unwind_Resume(ptr)
+    // UNWIND_RESUME: void _Unwind_Resume(ptr), _Unwind_SjLj_Resume under the SjLj exception model
     let fty = ty_func_of(T_VOID, [T_PTR], false);
     let m = globs[glob_of(fv)].module;
-    let ex = symtab_lookup(modules[m].symtab, intern("_Unwind_Resume"));
-    let rewind = if ex >= 0 { ex } else { module_get_or_insert_function("_Unwind_Resume", fty, 0) };
+    let rname = if deh_sjlj { "_Unwind_SjLj_Resume" } else { "_Unwind_Resume" };
+    let ex = symtab_lookup(modules[m].symtab, intern(rname));
+    let rewind = if ex >= 0 { ex } else { module_get_or_insert_function(rname, fty, 0) };
     if left == 1 {
         let ri = resumes[0];
         let bb = inst_parent(ri);

@@ -25,7 +25,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "debug-only",                                        // -debug-only=SLP: SLPVectorizer traces (release LLVM rejects it)
     "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates", "codegen-opt-level",   // llc IR passes
     "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
-    "disable-cgp-ext-ld-promotion", "disable-preheader-protect", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
+    "disable-cgp-ext-ld-promotion", "disable-preheader-prot", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "enable-lsr-phielim", "lsr-exp-narrow", "lsr-filter-same-scaled-reg",
     "lsr-insns-cost", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "profile-guided-section-prefix",
     "profile-unknown-in-special-section", "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis",

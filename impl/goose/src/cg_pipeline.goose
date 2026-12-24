@@ -74,6 +74,7 @@ let CG_INLINE_ASM_PREPARE = 22;
 let CG_SAFE_STACK = 23;
 let CG_STACK_PROTECTOR = 24;
 let CG_LOWER_EMU_TLS = 25;   // module pass
+let CG_SJLJ_EH_PREPARE = 26;
 
 // The legacy pass names (-stop-after / -stop-before), indexed by CG_* id
 let CG_PASS_NAMES: const u8[:][] = [
@@ -82,7 +83,7 @@ let CG_PASS_NAMES: const u8[:][] = [
     "shadow-stack-gc-lowering", "unreachableblockelim", "consthoist", "replace-with-veclib",
     "partially-inline-libcalls", "post-inline-ee-instrument", "scalarize-masked-mem-intrin", "expand-reductions",
     "interleaved-access", "x86-partial-reduction", "indirectbr-expand", "codegenprepare", "dwarf-eh-prepare",
-    "inline-asm-prepare", "safe-stack", "stack-protector", "lower-emutls",
+    "inline-asm-prepare", "safe-stack", "stack-protector", "lower-emutls", "sjlj-eh-prepare",
 ];
 // -stop-after=<pass> / -stop-before=<pass> of an IR pass: the pipeline is cut there (-1 = run everything)
 var cg_stop_at: i64 = -1;
@@ -111,12 +112,12 @@ fn cg_set_stop(name: const u8[:], after: bool) -> bool {
 // cl::opts of TargetPassConfig and the codegen IR passes that llc accepts
 let CG_KNOWN_FLAGS: const u8[:][] = [
     "disable-lsr", "disable-cgp", "disable-constant-hoisting", "disable-partial-libcall-inlining",
-    "disable-expand-reductions", "disable-replace-with-veclib", "lower-interleaved-accesses",
+    "disable-expand-reductions", "disable-replace-with-vec-lib", "lower-interleaved-accesses",
     "debug-only",                                        // -debug-only=loop-reduce: LSR traces (release LLVM rejects it)
     "lsr-complexity-limit", "enable-lsr-phielim", "lsr-filter-same-scaled-reg", "lsr-exp-narrow", "lsr-insns-cost",
     "lsr-setupcost-depth-limit", "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates",
     "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
-    "disable-cgp-ext-ld-promotion", "disable-preheader-protect", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
+    "disable-cgp-ext-ld-promotion", "disable-preheader-prot", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "profile-guided-section-prefix", "profile-unknown-in-special-section",
     "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis", "addr-sink-new-select", "force-split-store",
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
@@ -137,12 +138,16 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     // only asserts on the DomTreeUpdater simplifyCFG gets (DwarfEHPrepare already passes one)
     "simplifycfg-require-and-preserve-domtree",
     "large-eh-encoding", "restrict-statepoint-remat", "max-registers-for-gc-values", "use-registers-for-deopt-values",
-    "fixup-allow-gcptr-in-csr", "debug-entry-values",
+    "fixup-allow-gcptr-in-csr", "debug-entry-values", "exception-model", "print-after", "print-before", "debug-pass",
+    "optimize-regalloc", "enable-fs-discriminator", "pgo-analysis-map", "binutils-version", "enable-implicit-null-checks",
+    "x86-early-ifcvt", "use-ctors", "early-live-intervals", "x86-relax-relocations", "swift-async-fp", "no-stack-coloring",
+    "machine-combiner-inc-threshold", "jump-table-density", "experimental-debug-variable-locations", "dwarf-version",
+    "disable-block-placement", "x86-use-base-pointer", "x86-seses-enable-without-lvi-cfi",
 ];
 
 // the known options that are not cl::opt<bool> (cl::ValueRequired): "-name value" is "-name=value"
 let CG_VALUE_FLAGS: const u8[:][] = [
-    "vector-library", "code-model", "relocation-model", "frame-pointer", "large-data-threshold", "x86-asm-syntax", "regalloc", "misched",
+    "vector-library", "exception-model", "code-model", "relocation-model", "frame-pointer", "large-data-threshold", "x86-asm-syntax", "regalloc", "misched",
     "pre-RA-sched", "debugger-tune", "align-loops", "basic-block-sections", "info-output-file", "fast-isel-abort",
     "global-isel-abort", "debug-only", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "expandvp-override-evl-transform", "expandvp-override-mask-transform",
@@ -186,7 +191,7 @@ fn cg_build_pipeline(out: i32[>..<]&) {
     out.push(CG_SHADOW_STACK_GC);
     out.push(CG_UNREACHABLE_BLOCK_ELIM);
     if o > 0 && !flag_bool("disable-constant-hoisting", false) { out.push(CG_CONSTANT_HOISTING); }
-    if o > 0 && !flag_bool("disable-replace-with-veclib", false) { out.push(CG_REPLACE_WITH_VECLIB); }
+    if o > 0 && !flag_bool("disable-replace-with-vec-lib", false) { out.push(CG_REPLACE_WITH_VECLIB); }
     if o > 0 && !flag_bool("disable-partial-libcall-inlining", false) { out.push(CG_PARTIALLY_INLINE_LIBCALLS); }
     out.push(CG_POST_INLINE_EE);
     out.push(CG_SCALARIZE_MASKED);
@@ -197,6 +202,8 @@ fn cg_build_pipeline(out: i32[>..<]&) {
     }
     out.push(CG_INDIRECTBR_EXPAND);
     if o > 0 && !flag_bool("disable-cgp", false) { out.push(CG_CODEGENPREPARE); }
+    // addPassesToHandleExceptions: the ELF default is DwarfCFI; SjLj runs SjLjEHPrepare first
+    if deh_sjlj { out.push(CG_SJLJ_EH_PREPARE); }
     out.push(CG_DWARF_EH_PREPARE);
     out.push(CG_INLINE_ASM_PREPARE);
     out.push(CG_SAFE_STACK);
@@ -236,6 +243,12 @@ fn cg_build_pipeline(out: i32[>..<]&) {
 
 fn cg_run(m: i32) {
     flags_check_unsupported();
+    // -exception-model (TargetOptions::ExceptionModel, MCAsmInfo::setExceptionsType)
+    if flag_given("exception-model") {
+        let em = flag_str("exception-model");
+        if em == "sjlj" { deh_sjlj = true; }
+        else if !(em == "default" || em == "dwarf" || em == "arm") { cg_np(str("-exception-model=", em)); }
+    }
     // GlobalISel replaces SelectionDAG (and fast-isel) and changes what StackProtector and others see
     if flag_given("global-isel") && flag_bool("global-isel", true) { cg_np("-global-isel"); }
     // llc: Target->setCodeModel(*M->getCodeModel()) when -code-model is not given (before any TTI is built)
@@ -345,6 +358,7 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
         cgp_tl_opt_level = cg_opt_level;
         return cgp_entry(fv);
     }
+    if p == CG_SJLJ_EH_PREPARE { return sjlj_eh_prepare_run(fv); }
     if p == CG_DWARF_EH_PREPARE { if dwarf_eh_prepare_run(fv, cg_opt_level == 0) { return PA_NONE; } return PA_ALL; }
     if p == CG_INLINE_ASM_PREPARE { return inline_asm_prepare_run(fv); }
     // SafeStackLegacyPass: the DominatorTree is kept up to date only when one exists; we drop it

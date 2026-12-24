@@ -43,6 +43,20 @@ fn llc_prescan_triple(src: const u8[:], out: u8[>..]&) {
     }
 }
 
+// -mattr: cl::list, CommaSeparated; SubtargetFeatures::AddFeature lowercases and adds a missing '+'
+fn llc_add_mattr(v: const u8[:]) {
+    var st: i64 = 0;
+    for j in 0..v.len + 1 {
+        if j < v.len && v[j] != ',' { continue; }
+        let f = v[st..j];
+        st = j + 1;
+        if f.len == 0 { continue; }
+        if cl_mattr.len > 0 { cl_mattr.push(','); }
+        if f[0] != '+' && f[0] != '-' { cl_mattr.push('+'); }
+        for c in f { cl_mattr.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+    }
+}
+
 fn main() {
     let av = args();
     var input: u8[>..] = [];
@@ -80,19 +94,8 @@ fn main() {
         else if a == "-mtriple" { i++; if i < av.len { mtriple.clear(); triple_normalize(av[i], mtriple); } }
         else if a == "-mcpu" { i++; if i < av.len { cl_mcpu.clear(); cl_mcpu.append(av[i]); } }
         else if starts_with(a, "-mcpu=") { let v = av[i][6 + (av[i].len - a.len)..]; cl_mcpu.clear(); cl_mcpu.append(v); }
-        else if starts_with(a, "-mattr=") {
-            // cl::list, CommaSeparated; SubtargetFeatures::AddFeature lowercases and adds a missing '+'
-            var st: i64 = 7;
-            for j in 7..a.len + 1 {
-                if j < a.len && a[j] != ',' { continue; }
-                let f = a[st..j];
-                st = j + 1;
-                if f.len == 0 { continue; }
-                if cl_mattr.len > 0 { cl_mattr.push(','); }
-                if f[0] != '+' && f[0] != '-' { cl_mattr.push('+'); }
-                for c in f { cl_mattr.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
-            }
-        }
+        else if starts_with(a, "-mattr=") { llc_add_mattr(a[7..]); }
+        else if a == "-mattr" { i++; if i < av.len { llc_add_mattr(av[i]); } }
         else if starts_with(a, "-") && a.len > 1 {
             // cl::opt accepts one or two leading dashes
             let lead: i64 = if starts_with(a, "--") { 2 } else { 1 };
