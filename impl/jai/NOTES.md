@@ -141,6 +141,16 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   visitShiftByConstant (also from visitSHL/visitSRL) and X86 combineShiftRightArithmetic: `(sra (shl x, 32), 29)`
   becomes `shl (sext_inreg x, i32), 3`, i.e. movslq + a scaled address (hash 12.754G -> 12.748G instructions, LLVM
   12.737G; the rest is a `cmp $1` + `lea` where LLVM has `dec` with the flags, scheduling/peephole).
+- **visitAND / visitSRL** (xl_visit_and.jai, xl_visit_shifts.jai) replace the earlier partial visitors: visitAND's
+  scalar folds in LLVM's order with **reduceLoadWidth** (also called from visitSRL/SRA/TRUNCATE: `and (load i32), 255`
+  -> `movzbl (mem)`, `trunc (srl (load), 32)` -> a narrower load at +4), BackwardsPropagateMask (after type
+  legalization), visitANDLike, combineShiftAnd1ToBitTest, unfoldExtremeBitClearingToShifts and foldMaskedMerge;
+  visitSRL gets the shl/any_extend/ctlz/logic-of-shl/build_vector/add-nuw folds (`(srl (shl x, 8), 8)` -> `and`).
+  Still missing for bit tests: X86 LowerAndToBT (`((x >> n) & 1) == 0` -> `bt`), see xl_lower_ops.jai's header.
+- **Loads of constant memory** (sd_builder.jai sdb_visit_load, with jai_isel's OK): at -O1+ a load that AA says
+  points to constant memory (`mloc_get` + `aa_mod_ref_mask` on `ms_codegen_aa()`) is chained to the entry node, gets
+  MOInvariant and stays out of PendingLoads, like SelectionDAGBuilder::visitLoad. Without it, loads from `constant`
+  tables were ordered before the next call and spilled across it (almabench planetpv).
 - **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
   geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
   1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower

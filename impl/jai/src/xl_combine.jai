@@ -228,7 +228,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.SHL;   return xl_visit_shl(c, n);     // (xl_visit_shifts.jai)
         case ISD.STORE; return xl_visit_store(c, n);   // (xl_combine_store.jai)
         case ISD.LOAD;  return xl_visit_load(c, n);    // (xl_combine_store.jai)
-        case ISD.SRL;   return xl_visit_srl(c, n);     // (xl_combine_store.jai)
+        case ISD.SRL;   return xl_visit_srl(c, n);     // (xl_visit_shifts.jai)
         case ISD.BITCAST; return xl_combine_bitcast_x86(c, n);   // (X86 combineBitcast, xl_vector.jai)
         case ISD.VECTOR_SHUFFLE; return xl_combine_shuffle_of_scalars(c, n);   // (xl_vector.jai)
     }
@@ -578,7 +578,7 @@ xl_is_mul_add_with_const_profitable :: (dag: *Sel_Dag, mul_node: u32, add_node: 
 }
 
 // visitTRUNCATE (in LLVM's order; not ported: foldToSaturated, foldSubToUSubSat, foldABSToABD, the BUILD_VECTOR /
-// SPLAT_VECTOR / CONCAT_VECTORS / buildvector-bitcast folds, reduceLoadWidth and the load re-typing, and everything
+// SPLAT_VECTOR / CONCAT_VECTORS / buildvector-bitcast folds, and everything
 // after the narrowing of a binop with a constant)
 xl_visit_truncate :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag; st := c.st;
@@ -665,6 +665,26 @@ xl_visit_truncate :: (c: *Xl_Combiner, n: u32) -> SDValue {
             return sd_get_node(dag, ISD.SHL, vt, tr, amt);
         }
     }
+    // fold (truncate (load x)) -> (smaller load x); fold (truncate (srl (load x), c)) -> (smaller load (x+c/evtbits))
+    // (xl_visit_and.jai)
+    if !c.legal_types || xl_is_type_desirable_for_op(st, o0, vt) {
+        reduced := xl_reduce_load_width(c, n);
+        if !sd_is_null(reduced) return reduced;
+        // Handle the case where the truncated result is at least as wide as the loaded type.
+        if sd_value_has_one_use(dag, n0) && o0 == ISD.LOAD && n0.res == 0 && sd_indexed_mode(dag, n0.node) == ISD.UNINDEXED {
+            ln0 := n0.node;
+            if xl_mmo_is_simple(dag, ln0) && mvt_size_in_bits(dag.n_mem_vt[ln0]) <= mvt_size_in_bits(vt) {
+                saved := dag.cur_order; dag.cur_order = dag.n_order[ln0];
+                new_load := sd_get_ext_load(dag, sd_load_ext_type(dag, ln0), vt, sd_op(dag, ln0, 0), sd_op(dag, ln0, 1), dag.n_mem_vt[ln0], dag.n_mmo[ln0]);
+                dag.cur_order = saved;
+                mark := dag.deleted_log.count;
+                sd_replace_all_uses_with(dag, .{ln0, 1}, .{new_load.node, 1});
+                for k: mark..dag.deleted_log.count - 1 xl_cmb_remove(c, dag.deleted_log[k].n);
+                return new_load;
+            }
+        }
+    }
+    // (the CONCAT_VECTORS fold: not ported)
     // Fold truncate of a bitcast of a vector to an extract of the low vector element.
     if o0 == ISD.BITCAST && !mvt_is_vector(vt) {
         vec_src := sd_op(dag, n0.node, 0);

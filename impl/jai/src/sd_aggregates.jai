@@ -180,7 +180,7 @@ sd_compute_value_vts_offsets :: (t: Type_Id, base: u64, vts: *[..] MVT, offs: *[
 }
 
 // visitLoad for a first-class aggregate: one load per leaf at its offset, chains joined by a TokenFactor
-sdb_visit_load_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32) {
+sdb_visit_load_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32, constant_memory: bool) {
     dag := *b.dag;
     vts: [..] MVT; vts.allocator = temp;
     offs: [..] u64; offs.allocator = temp;
@@ -189,7 +189,7 @@ sdb_visit_load_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32) {
     if vts.count > 64 fatal("unsupported: aggregate load with more than MaxParallelChains values");
     ptr := sdb_get_value(b, op(i, 0));
     volatile := (inst(i).flags & F_VOLATILE) != 0;
-    root := ifx volatile then sdb_get_root(b) else dag.root;
+    root := ifx volatile then sdb_get_root(b) else ifx constant_memory then dag.entry else dag.root;
     sdb_cur_loc(b);
     values: [..] SDValue; values.allocator = temp;
     chains: [..] SDValue; chains.allocator = temp;
@@ -203,8 +203,10 @@ sdb_visit_load_aggregate :: (b: *Sd_Builder, i: Value_Id, mmo_flags: u32) {
         array_add(*chains, SDValue.{ l.node, 1 });
         array_add(*values, l);
     }
-    chain := sd_get_token_factor(dag, chains);
-    if volatile dag.root = chain; else array_add(*b.pending_loads, chain);
+    if !constant_memory {
+        chain := sd_get_token_factor(dag, chains);
+        if volatile dag.root = chain; else array_add(*b.pending_loads, chain);
+    }
     sdb_set_value(b, i, .{ sd_get_node_raw(dag, ISD.MERGE_VALUES, sd_get_vt_list_arr(dag, vts), values), 0 });
 }
 

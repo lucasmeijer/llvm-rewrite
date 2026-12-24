@@ -415,6 +415,6 @@ lib/Transforms/Utils/MemoryOpRemark.cpp 0.85  # AutoInitRemark (pass_remark_only
 lib/CodeGen/SelectionDAG/FastISel.cpp 0.75  # no stackmap/patchpoint/xray/statepoint, no debug-info handling, no inline asm
 lib/Target/X86/X86FastISel.cpp 0.85  # no AVX-512 select, no SSE cvtt/crc32/stackprotector/dbg_declare intrinsics
 lib/Target/X86/MCTargetDesc/X86ShuffleDecode.cpp 0.45  # the immediate decoders used by getTargetShuffleMask (xl_shuffle_combine.jai); no PSHUFB/VPERMIL/VPPERM/EXTRQ/INSERTQ variable-mask decoders
-lib/CodeGen/SelectionDAG/DAGCombiner.cpp 0.17  # visitor subset (each xl_* visitor lists its unported folds); store merging, div/rem, ADD/SUB/MUL, AND/XOR/OR/SHL/SRL/SRA/TRUNCATE/SELECT/EXTRACT_VECTOR_ELT partly
+lib/CodeGen/SelectionDAG/DAGCombiner.cpp 0.21  # visitor subset (each xl_* visitor lists its unported folds); store merging, div/rem, ADD/SUB/MUL, AND/XOR/OR/SHL/SRL/SRA/TRUNCATE/SELECT/EXTRACT_VECTOR_ELT partly
 lib/CodeGen/SelectionDAG/TargetLowering.cpp 0.3  # SimplifyDemandedBits (scalars), SimplifyDemandedVectorElts, SimplifyMultipleUse*, SimplifySetCC subset, BuildUDIV/BuildSDIV, expansions used by legalization
 lib/CodeGen/SelectionDAG/SelectionDAG.cpp 0.4  # getNode and friends (sd_core.jai, others' estimate pending); isSplatValue, simplifySelect/Shift, isGuaranteedNotToBeUndefOrPoison (scalar subset)

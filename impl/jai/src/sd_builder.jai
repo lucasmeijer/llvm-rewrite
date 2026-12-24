@@ -481,6 +481,18 @@ sdb_mmo :: (b: *Sd_Builder, ptr: Value_Id, ty: Type_Id, align: u64, flags: u32) 
     return sd_new_mmo(*b.dag, m);
 }
 
+// SelectionDAGISel's BatchAA (AAResultsWrapperPass) for the function being selected. Unlike ms_codegen_aa it doesn't
+// invalidate the function's IR analyses: isel holds the function's BranchProbabilityInfo.
+sdb_cg_aa: Aa_Results;
+sdb_cg_aa_serial: s64 = -1;
+sdb_codegen_aa :: () -> *Aa_Results {
+    if sdb_cg_aa_serial != mfn_serial() {
+        sdb_cg_aa = aa_results_for(mfn.ir_func);
+        sdb_cg_aa_serial = mfn_serial();
+    }
+    return *sdb_cg_aa;
+}
+
 sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
     dag := *b.dag;
     if inst(i).ord1 != 0 { sdb_visit_atomic_load(b, i); return; }
@@ -488,8 +500,14 @@ sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
     sdb_cur_loc(b);
     volatile := (inst(i).flags & F_VOLATILE) != 0;
     root: SDValue;
+    constant_memory := false;
     if volatile root = sdb_get_root(b);
-    else root = dag.root;   // (AA->pointsToConstantMemory: no AA at -O0)
+    else if llc_opts.opt_level != 0 && aa_mod_ref_mask(aa_query_new(sdb_codegen_aa()), mloc_get(i)) == MR_NO {
+        // Do not serialize (non-volatile) loads of constant memory with anything: BatchAA->pointsToConstantMemory
+        // (no AA at -O0; jai_codegen, SelectionDAGBuilder.cpp visitLoad)
+        root = dag.entry;
+        constant_memory = true;
+    } else root = dag.root;   // Do not serialize non-volatile loads against each other.
     // TargetLoweringBase::getLoadMemOperandFlags
     flags: u32 = SD_MMO_LOAD;
     if volatile flags |= SD_MMO_VOLATILE;
@@ -500,14 +518,15 @@ sdb_visit_load :: (b: *Sd_Builder, i: Value_Id) {
         if is_dereferenceable_and_aligned_pointer_ty(op(i, 0), vtype(i), inst(i).align, q) flags |= SD_MMO_DEREFERENCEABLE;
         else if get_metadata(i, md_fixed("dereferenceable")) != NONE flags |= SD_MMO_DEREFERENCEABLE;
     } else if get_metadata(i, md_fixed("dereferenceable")) != NONE flags |= SD_MMO_DEREFERENCEABLE;
-    if sd_is_aggregate_type(vtype(i)) { sdb_visit_load_aggregate(b, i, flags); return; }   // sd_aggregates.jai
+    if constant_memory flags |= SD_MMO_INVARIANT;
+    if sd_is_aggregate_type(vtype(i)) { sdb_visit_load_aggregate(b, i, flags, constant_memory); return; }   // sd_aggregates.jai
     vt := sd_value_type(vtype(i));
     mmo := sdb_mmo(b, op(i, 0), vtype(i), inst(i).align, flags);
     dag.mmos[mmo].ranges = get_metadata(i, md_fixed("range"));
     l := sd_get_load(dag, vt, root, ptr, mmo);
     chain := SDValue.{ l.node, 1 };
     if volatile dag.root = chain;
-    else array_add(*b.pending_loads, chain);
+    else if !constant_memory array_add(*b.pending_loads, chain);
     sdb_set_value(b, i, l);
 }
 

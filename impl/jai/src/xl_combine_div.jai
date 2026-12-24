@@ -680,34 +680,6 @@ xl_known_zero :: (dag: *Sel_Dag, v: SDValue, depth := 0) -> u64 {
     return sd_compute_known_bits(dag, v, depth).zero;
 }
 
-// visitAND: (and x, c) -> x when the bits c clears are known zero in x (what SimplifyDemandedBits concludes for an
-// AND whose demanded bits are all known: "all of the demanded bits are known one on one side")
-xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
-    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
-    vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(vt) || !mvt_is_integer(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
-    m := xl_mask(mvt_size_in_bits(vt));
-    ok, k := xl_const_val(dag, n1);
-    if ok {
-        // fold (and x, 0) -> 0, (and x, -1) -> x (getNode does these too)
-        if k == 0 return n1;
-        if k == m return n0;
-        if (xl_known_zero(dag, n0) | k) & m == m return n0;
-        // fold (and (any_ext V), c) -> (zero_ext V) if 'and' only clears top bits.
-        if sd_vopc(dag, n0) == ISD.ANY_EXTEND {
-            v := sd_op(dag, n0.node, 0);
-            vb := mvt_size_in_bits(sd_vt(dag, v));
-            if !mvt_is_vector(sd_vt(dag, v)) && vb <= 64 && sd_masked_value_is_zero(dag, v, ~k & xl_mask(vb))
-                return sd_get_node(dag, ISD.ZERO_EXTEND, vt, v);
-        }
-    }
-    // fold (and (sign_extend_inreg x, i16 to i32), 1) -> (and x, 1)
-    // fold (and (sra)) -> (and (srl)) when possible. (xl_demanded_bits.jai)
-    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
-    return SD_NULL;
-}
-
 // visitUDIV / visitREM (UREM) for a vector divided by a BUILD_VECTOR of constants: the pow2 folds
 // (udiv x, pow2) -> srl, (urem x, pow2) -> and, and BuildUDIV's vector form (the remainder as X - X/C*C).
 // Narrower than LLVM, which keeps the vector forms here only when the legalised code needs no custom lowering

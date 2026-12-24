@@ -1,10 +1,11 @@
-// DAGCombiner::visitSHL and visitSRA for scalars, with SelectionDAG::simplifyShift and DAGCombiner::distributeTruncateThroughAnd.
+// DAGCombiner::visitSHL, visitSRA and visitSRL for scalars, with SelectionDAG::simplifyShift and
+// DAGCombiner::distributeTruncateThroughAnd.
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp (visitSHL, distributeTruncateThroughAnd) and
 // llvm/lib/CodeGen/SelectionDAG/SelectionDAG.cpp (simplifyShift); X86 hooks from llvm/lib/Target/X86/X86ISelLowering.cpp
 // (shouldFoldConstantShiftPairToMask; isDesirableToCommuteWithShift is TargetLowering's default).
 // Also visitSRA, visitShiftByConstant, combineShiftOfShiftedLogic and X86's combineShiftRightArithmetic.
 // Scalars of at most 64 bits; constants are ConstantSDNodes (matchBinaryPredicate of two scalars). Not ported:
-// foldBinOpIntoSelect, combineShiftToMULH, reduceLoadWidth, foldShiftToAvg, the vector and vscale/step_vector folds
+// foldBinOpIntoSelect, combineShiftToMULH, foldShiftToAvg, the vector and vscale/step_vector folds
 // (marked in place).
 
 xl_sh_const :: (dag: *Sel_Dag, v: SDValue) -> bool, u64 {
@@ -341,7 +342,7 @@ xl_visit_sra :: (c: *Xl_Combiner, n: u32) -> SDValue {
     n1c, c2 := xl_sh_const(dag, n1);
     n0o := sd_vopc(dag, n0);
     // fold (sra (sra x, c1), c2) -> (sra x, (add c1, c2)), clamping (add c1, c2) to max shift.
-    if n0o == ISD.SRA && n1c {
+    if n0o == ISD.SRA && n1c && sd_vt(dag, sd_op(dag, n0.node, 1)) == shift_vt {   // (matchBinaryPredicate: same types)
         ok, c1 := xl_sh_const(dag, sd_op(dag, n0.node, 1));
         if ok {
             sum := c1 + c2;
@@ -443,7 +444,11 @@ xl_visit_sra :: (c: *Xl_Combiner, n: u32) -> SDValue {
         r := xl_visit_shift_by_constant(c, n);
         if !sd_is_null(r) return r;
     }
-    // (combineShiftToMULH, reduceLoadWidth and foldShiftToAvg: not ported)
+    // (combineShiftToMULH: not ported)
+    // Attempt to convert a sra of a load into a narrower sign-extending load. (xl_visit_and.jai)
+    r := xl_reduce_load_width(c, n);
+    if !sd_is_null(r) return r;
+    // (foldShiftToAvg: not ported)
     return SD_NULL;
 }
 
@@ -471,5 +476,198 @@ xl_x86_combine_sra :: (c: *Xl_Combiner, n: u32) -> SDValue {
         if sra_c < shl_c return sd_get_node(dag, ISD.SHL, vt, nn, sd_get_constant(dag, shl_c - sra_c, cvt));
         return sd_get_node(dag, ISD.SRA, vt, nn, sd_get_constant(dag, sra_c - shl_c, cvt));
     }
+    return SD_NULL;
+}
+
+// visitSRL (scalars)
+xl_visit_srl :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
+    vt := sd_vt(dag, n0);
+    if mvt_is_vector(vt) || !mvt_is_integer(vt) return SD_NULL;   // (the vector folds and SimplifyVBinOp: not ported)
+    v := xl_simplify_shift(dag, n0, n1);
+    if !sd_is_null(v) return v;
+    if mvt_size_in_bits(vt) > 64 return SD_NULL;
+    bits := cast(u64) mvt_size_in_bits(vt);
+    all := kb_mask(cast(u32) bits);
+    shift_vt := sd_vt(dag, n1);
+    // (fold (srl c1, c2) happens in getNode; foldBinOpIntoSelect: not ported)
+    n1c, c2 := xl_sh_const(dag, n1);
+    n0o := sd_vopc(dag, n0);
+    // if (srl x, c) is known to be zero, return 0
+    if n1c && sd_masked_value_is_zero(dag, .{n, 0}, all) return sd_get_constant(dag, 0, vt);
+    // fold (srl (srl x, c1), c2) -> 0 or (srl x, (add c1, c2))
+    if n0o == ISD.SRL && n1c && sd_vt(dag, sd_op(dag, n0.node, 1)) == shift_vt {   // (matchBinaryPredicate: same types)
+        ok, c1 := xl_sh_const(dag, sd_op(dag, n0.node, 1));
+        if ok {
+            // (c1 + c2 with an overflow bit)
+            if c1 >= bits || c2 >= bits || c1 + c2 >= bits return sd_get_constant(dag, 0, vt);
+            sum := sd_get_node(dag, ISD.ADD, shift_vt, n1, sd_op(dag, n0.node, 1));
+            return sd_get_node(dag, ISD.SRL, vt, sd_op(dag, n0.node, 0), sum);
+        }
+    }
+    if n1c && n0o == ISD.TRUNCATE && sd_vopc(dag, sd_op(dag, n0.node, 0)) == ISD.SRL {
+        inner := sd_op(dag, n0.node, 0);
+        amt := sd_op(dag, inner.node, 1);
+        ok, c1 := xl_sh_const(dag, amt);
+        inner_vt := sd_vt(dag, inner);
+        amt_vt := sd_vt(dag, amt);
+        inner_size := cast(u64) mvt_size_in_bits(inner_vt);
+        if ok && inner_size <= 64 {
+            // srl (trunc (srl x, c1)), c2 --> 0 or (trunc (srl x, (add c1, c2)))
+            // This is only valid if the OpSizeInBits + c1 = size of inner shift.
+            if c1 + bits == inner_size {
+                if c1 + c2 >= inner_size return sd_get_constant(dag, 0, vt);
+                ns := sd_get_node(dag, ISD.SRL, inner_vt, sd_op(dag, inner.node, 0), sd_get_constant(dag, c1 + c2, amt_vt));
+                return sd_get_node(dag, ISD.TRUNCATE, vt, ns);
+            }
+            // In the more general case, we can clear the high bits after the shift:
+            // srl (trunc (srl x, c1)), c2 --> trunc (and (srl x, (c1+c2)), Mask)
+            if sd_value_has_one_use(dag, n0) && sd_value_has_one_use(dag, inner) && c1 + c2 < inner_size {
+                ns := sd_get_node(dag, ISD.SRL, inner_vt, sd_op(dag, inner.node, 0), sd_get_constant(dag, c1 + c2, amt_vt));
+                mask := sd_get_constant(dag, kb_mask(cast(u32) (bits - c2)), inner_vt);
+                a := sd_get_node(dag, ISD.AND, inner_vt, ns, mask);
+                return sd_get_node(dag, ISD.TRUNCATE, vt, a);
+            }
+        }
+    }
+    if n0o == ISD.SHL {
+        // fold (srl (shl nuw x, c), c) -> x
+        if sd_op(dag, n0.node, 1) == n1 && (dag.n_flags[n0.node] & SDF_NUW) return sd_op(dag, n0.node, 0);
+        // fold (srl (shl x, c1), c2) -> (and (shl x, (sub c1, c2), MASK) or (and (srl x, (sub c2, c1), MASK)
+        // X86 shouldFoldConstantShiftPairToMask: with FastScalarShiftMasks only equal amounts, else always.
+        fold_mask := true;
+        if xs_has(st, X86FLD_HasFastScalarShiftMasks) fold_mask = sd_op(dag, n0.node, 1) == n1;
+        if (sd_op(dag, n0.node, 1) == n1 || sd_has_one_use(dag, n0.node)) && fold_mask {
+            okc, c1 := xl_sh_const(dag, sd_op(dag, n0.node, 1));
+            match :: (l: u64, r: u64, bits: u64) -> bool { return l < bits && r < bits && l <= r; }
+            if okc && n1c && match(c2, c1, bits) {
+                n01 := sd_get_zext_or_trunc(dag, sd_op(dag, n0.node, 1), shift_vt);
+                diff := sd_get_node(dag, ISD.SUB, shift_vt, n01, n1);
+                mask := sd_get_all_ones_constant(dag, vt);
+                mask = sd_get_node(dag, ISD.SRL, vt, mask, n01);
+                mask = sd_get_node(dag, ISD.SHL, vt, mask, diff);
+                shift := sd_get_node(dag, ISD.SHL, vt, sd_op(dag, n0.node, 0), diff);
+                return sd_get_node(dag, ISD.AND, vt, shift, mask);
+            }
+            if okc && n1c && match(c1, c2, bits) {
+                n01 := sd_get_zext_or_trunc(dag, sd_op(dag, n0.node, 1), shift_vt);
+                diff := sd_get_node(dag, ISD.SUB, shift_vt, n1, n01);
+                mask := sd_get_all_ones_constant(dag, vt);
+                mask = sd_get_node(dag, ISD.SRL, vt, mask, n1);
+                shift := sd_get_node(dag, ISD.SRL, vt, sd_op(dag, n0.node, 0), diff);
+                return sd_get_node(dag, ISD.AND, vt, shift, mask);
+            }
+        }
+    }
+    // fold (srl (anyextend x), c) -> (and (anyextend (srl x, c)), mask)
+    if n1c && n0o == ISD.ANY_EXTEND {
+        small := sd_op(dag, n0.node, 0);
+        small_vt := sd_vt(dag, small);
+        bit_size := cast(u64) mvt_size_in_bits(small_vt);
+        // Shifting in all undef bits?
+        if c2 >= bit_size return sd_get_undef(dag, vt);
+        if !c.legal_types || xl_is_type_desirable_for_op(st, ISD.SRL, small_vt) {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+            small_shift := sd_get_node(dag, ISD.SRL, small_vt, small, sd_get_constant(dag, c2, xl_shift_amount_ty(small_vt)));
+            dag.cur_order = saved;
+            xl_cmb_add(c, small_shift.node);
+            mask := kb_mask(cast(u32) (bits - c2));
+            return sd_get_node(dag, ISD.AND, vt, sd_get_node(dag, ISD.ANY_EXTEND, vt, small_shift), sd_get_constant(dag, mask, vt));
+        }
+    }
+    // fold (srl (sra X, Y), 31) -> (srl X, 31).  This srl only looks at the sign bit, which is unmodified by sra.
+    if n1c && c2 == bits - 1 && n0o == ISD.SRA return sd_get_node(dag, ISD.SRL, vt, sd_op(dag, n0.node, 0), n1);
+    // fold (srl (ctlz x), "5") -> x  iff x has one bit set (the low bit), and x has a power of two bitwidth.
+    if n1c && n0o == ISD.CTLZ && (bits & (bits - 1)) == 0 && c2 == cast(u64) xl_db_ctz(bits, 64) {
+        known := sd_compute_known_bits(dag, sd_op(dag, n0.node, 0));
+        // If any of the input bits are KnownOne, then the input couldn't be all zeros, thus the result of the srl will
+        // always be zero.
+        saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node]; defer dag.cur_order = saved;
+        if known.one != 0 return sd_get_constant(dag, 0, vt);
+        // If all of the bits input the to ctlz node are known to be zero, then the result of the ctlz is "32" and the
+        // result of the shift is one.
+        unknown := ~known.zero & all;
+        if unknown == 0 return sd_get_constant(dag, 1, vt);
+        // Otherwise, check to see if there is exactly one bit input to the ctlz: change the CTLZ/SRL pair to an
+        // SRL/XOR pair, which is likely to simplify more.
+        if (unknown & (unknown - 1)) == 0 {
+            sh := cast(u64) xl_db_ctz(unknown, 64);
+            op := sd_op(dag, n0.node, 0);
+            if sh != 0 {
+                op = sd_get_node(dag, ISD.SRL, vt, op, sd_get_constant(dag, sh, xl_shift_amount_ty(vt)));
+                xl_cmb_add(c, op.node);
+            }
+            dag.cur_order = saved;
+            return sd_get_node(dag, ISD.XOR, vt, op, sd_get_constant(dag, 1, vt));
+        }
+    }
+    // fold (srl x, (trunc (and y, c))) -> (srl x, (and (trunc y), (trunc c))).
+    if sd_vopc(dag, n1) == ISD.TRUNCATE && sd_vopc(dag, sd_op(dag, n1.node, 0)) == ISD.AND {
+        nop1 := xl_distribute_truncate_through_and(c, n1.node);
+        if !sd_is_null(nop1) return sd_get_node(dag, ISD.SRL, vt, n0, nop1);
+    }
+    // fold (srl (logic_op x, (shl (zext y), c1)), c1) -> (logic_op (srl x, c1), (zext y)), c1 <= leadingzeros(zext(y))
+    if sd_value_has_one_use(dag, n0) && (n0o == ISD.AND || n0o == ISD.OR || n0o == ISD.XOR) {
+        for k: 0..1 {
+            x := sd_op(dag, n0.node, cast(u32) k); sh := sd_op(dag, n0.node, cast(u32) (1 - k));
+            if sd_vopc(dag, sh) != ISD.SHL || !sd_value_has_one_use(dag, sh) || sd_op(dag, sh.node, 1) != n1 continue;
+            zext_y := sd_op(dag, sh.node, 0);
+            if sd_vopc(dag, zext_y) != ISD.ZERO_EXTEND continue;
+            nlz := xl_scalar_value_bits(dag, zext_y) - xl_scalar_value_bits(dag, sd_op(dag, zext_y.node, 0));
+            if n1c && c2 <= cast(u64) nlz {
+                saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node]; defer dag.cur_order = saved;
+                return sd_get_node(dag, n0o, vt, sd_get_node(dag, ISD.SRL, vt, x, n1), zext_y);
+            }
+            break;   // (sd_match binds the first commuted form whose structure matches)
+        }
+    }
+    // fold (srl (bitcast (build_vector e1, ..., eN)), (N-1) * eltsize) -> (zext eN)
+    if n1c && mvt_is_scalar_integer(vt) {
+        bv := xl_peek_through_bitcasts(dag, n0);
+        if sd_vopc(dag, bv) == ISD.BUILD_VECTOR {
+            bvvt := sd_vt(dag, bv);
+            elt_bits := cast(u64) mvt_size_in_bits(mvt_scalar_type(bvvt));
+            ne := cast(u64) mvt_vector_num_elements(bvvt);
+            if c2 == (ne - 1) * elt_bits {
+                last := sd_op(dag, bv.node, cast(u32) (ne - 1));
+                lvt := sd_vt(dag, last);
+                if mvt_is_floating_point(lvt) last = sd_get_bitcast(dag, mvt_get_integer_vt(cast(u32) mvt_size_in_bits(lvt)), last);
+                ext := sd_get_zext_or_trunc(dag, last, vt);
+                return sd_get_node(dag, ISD.AND, vt, ext, sd_get_constant(dag, kb_mask(cast(u32) elt_bits), vt));
+            }
+        }
+    }
+    // fold (srl (add nuw X, C), D) -> (add nuw (srl X, D), C u>> D) when C has D trailing zeros (so C >> D is exact).
+    if n1c && sd_value_has_one_use(dag, n0) && n0o == ISD.ADD && (dag.n_flags[n0.node] & SDF_NUW) {
+        ok, add_val := xl_sh_const(dag, sd_op(dag, n0.node, 1));
+        if ok && cast(s64) c2 < xl_db_ctz(add_val & all, cast(s64) bits) {
+            new_srl := sd_get_node_flags(dag, ISD.SRL, vt, .[sd_op(dag, n0.node, 0), n1], dag.n_flags[n]);
+            new_c := sd_get_constant(dag, (add_val & all) >> c2, vt);
+            return sd_get_node_flags(dag, ISD.ADD, vt, .[new_srl, new_c], dag.n_flags[n0.node]);
+        }
+    }
+    // fold operands of srl based on knowledge that the low bits are not demanded.
+    if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
+    if n1c && !sd_is_opaque(dag, n1.node) {
+        r := xl_visit_shift_by_constant(c, n);
+        if !sd_is_null(r) return r;
+    }
+    // Attempt to convert a srl of a load into a narrower zero-extending load. (xl_visit_and.jai)
+    rl := xl_reduce_load_width(c, n);
+    if !sd_is_null(rl) return rl;
+    // When the SRL's source was simplified into an AND, revisit a BRCOND / logic user (LLVM's workaround for not
+    // processing the DAG in topological order).
+    if sd_has_one_use(dag, n) {
+        users := sd_users(dag, n);
+        user := users[0];
+        // Look pass the truncate.
+        if user != SD_NULL_NODE && sd_opc(dag, user) == ISD.TRUNCATE && sd_has_one_use(dag, user) user = sd_users(dag, user)[0];
+        if user != SD_NULL_NODE {
+            uo := sd_opc(dag, user);
+            if uo == ISD.BRCOND || uo == ISD.AND || uo == ISD.OR || uo == ISD.XOR xl_cmb_add(c, user);
+        }
+    }
+    // (combineShiftToMULH, foldShiftToAvg and the CLMUL folds: not ported)
     return SD_NULL;
 }
