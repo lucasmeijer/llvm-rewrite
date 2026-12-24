@@ -216,7 +216,8 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "whole-program-visibility", "disable-whole-program-visibility", "wholeprogramdevirt-summary-action",   // wpd.goose
     "wholeprogramdevirt-read-summary", "wholeprogramdevirt-write-summary", "wholeprogramdevirt-branch-funnel-threshold",
     "wholeprogramdevirt-keep-unreachable-function", "wholeprogramdevirt-check", "wholeprogramdevirt-skip",
-    "devirtualize-speculatively", "pass-remarks",
+    "devirtualize-speculatively", "pass-remarks", "hot-cold-static-analysis", "hotcoldsplit-threshold", "enable-cold-section",
+    "hotcoldsplit-cold-section-name", "hotcoldsplit-max-params", "hotcoldsplit-cold-probability-denom",
     "scale-partial-sample-profile-working-set-size", "supports-hot-cold-new", "stack-safety-run",
     "mergefunc-use-aliases", "mergefunc-preserve-debug-info", "mergefunc-verify",  // mergefunc
     "likely-branch-weight", "unlikely-branch-weight",                      // lower-expect
@@ -257,7 +258,8 @@ fn flags_check_unsupported() {
     }
     // optimization remarks: only wpd.goose and loop_unroll_and_jam.goose emit them, so only their pass names are
     // accepted as the -pass-remarks regex
-    if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" && flag_str("pass-remarks") != "loop-unroll-and-jam" {
+    if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" && flag_str("pass-remarks") != "loop-unroll-and-jam" &&
+       flag_str("pass-remarks") != "hotcoldsplit" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
     }
 }

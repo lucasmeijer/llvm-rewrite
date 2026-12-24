@@ -1040,9 +1040,8 @@ fn ce_extract_code_region(inputs: i32[>..<]&, outputs: i32[>..<]&) -> i32 {
     if !ce_is_eligible() { return -1; }
     var header = ce_blocks[0];
     let old = block_func(header);
-    // fixupDebugInfoPostExtraction is not ported: debug info in the function fails loudly
-    if dinfo_func_subprogram(old) >= 0 { ce_not_ported("extracting from a function with debug info (fixupDebugInfoPostExtraction)"); }
-    for bb in ce_blocks { var i = block_first(bb); while i >= 0 { if inst_first_dbg(i) >= 0 { ce_not_ported("debug records in the region"); } i = inst_next(i); } }
+    // fixupDebugInfoPostExtraction is ported only for an old function without a subprogram
+    if dinfo_func_subprogram(old) >= 0 { ce_not_ported("extracting from a function with debug info (fixupDebugInfoPostExtraction with a subprogram)"); }
     header = ce_normalize(header);
     // remove the assumes of the region (AC->unregisterAssumption)
     for bb in ce_blocks {
@@ -1078,10 +1077,51 @@ fn ce_extract_code_region(inputs: i32[>..<]&, outputs: i32[>..<]&) -> i32 {
     ce_emit_function_body(inputs, outputs, nf, sty, header);
     let call = ce_emit_replacer_call(inputs, outputs, nf, sty, old, repl_ip, lifetimes_start);
     ce_insert_replacer_call(old, header, call, outputs);
+    ce_fixup_debug_info(nf);
     // the dominator trees of the old function are stale now
     dt_invalidate(old, DT_DOM);
     dt_invalidate(old, DT_POST);
     return nf;
+}
+
+// fixupDebugInfoPostExtraction for an old function without a subprogram: stripDebugInfo(NewFunc) (DebugInfo.cpp).
+// eraseDebugIntrinsicsWithNonLocalRefs has nothing left to erase after that.
+fn ce_fixup_debug_info(nf: i32) {
+    let g = glob_of(nf);
+    globs[g].nmd = att_remove_kind(globs[g].md, globs[g].nmd, 0);
+    let k_heap = md_kind_id("heapallocsite");
+    var from: i32[>..<] = [];
+    var to: i32[>..<] = [];
+    var b = globs[g].first_block;
+    while b >= 0 {
+        var iv = blocks[block_of(b)].first;
+        while iv >= 0 {
+            let ii = inst_of(iv);
+            var n = att_remove_kind(insts[ii].md, insts[ii].nmd, 0);
+            n = att_remove_kind(insts[ii].md, n, k_heap);
+            n = att_remove_kind(insts[ii].md, n, MDK_DIASSIGNID);
+            // LoopIDsMap: one rewritten loop ID per original; a loop ID reduced to nothing is removed
+            var w = 0;
+            for k in n {
+                let at = insts[ii].md + 2 * k;
+                if md_att[at] == MDK_LLVM_LOOP {
+                    let lid = md_att[at + 1];
+                    var nl: i32 = -2;
+                    for j in from.len { if from[j] == lid { nl = to[j]; break; } }
+                    if nl == -2 { nl = strip_loop_id_locs(lid); from.push(lid); to.push(nl); }
+                    md_att[at + 1] = nl;
+                }
+                if md_att[at + 1] < 0 { continue; }
+                md_att[insts[ii].md + 2 * w] = md_att[at];
+                md_att[insts[ii].md + 2 * w + 1] = md_att[at + 1];
+                w++;
+            }
+            insts[ii].nmd = w as i32;
+            if ii < inst_dbg.len { while inst_dbg[ii] >= 0 { dbg_delete_record(inst_dbg[ii]); } }
+            iv = insts[ii].next;
+        }
+        b = blocks[block_of(b)].next;
+    }
 }
 
 // findOrCreateBlockForHoisting(CommonExitBlock)
