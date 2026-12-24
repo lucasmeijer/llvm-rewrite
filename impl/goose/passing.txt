@@ -4992,6 +4992,7 @@ tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/remove-red
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/sink-store.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/sink.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/sink.ll::roundtrip
+tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/store-new-type.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/store-new-type.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/instcombine/storemerge.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/licm/merge.ll::roundtrip
@@ -5013,6 +5014,7 @@ tests/imported/llvm/DebugInfo/Generic/assignment-tracking/parse-and-verify/round
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/parse-and-verify/verify.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/remove-redundant-fwd-scan-linked.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/remove-redundant.ll::roundtrip
+tests/imported/llvm/DebugInfo/Generic/assignment-tracking/salvage-value.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/salvage-value.ll::roundtrip
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/simplifycfg/empty-block.ll::opt
 tests/imported/llvm/DebugInfo/Generic/assignment-tracking/simplifycfg/empty-block.ll::roundtrip
