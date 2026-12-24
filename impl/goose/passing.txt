@@ -17722,8 +17722,11 @@ tests/imported/llvm/Transforms/PlaceSafepoints/statepoint-coreclr.ll::roundtrip
 tests/imported/llvm/Transforms/PlaceSafepoints/statepoint-frameescape.ll::roundtrip
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/load-relative.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/load-relative.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memcpy-inline-non-constant-len.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memcpy-inline-non-constant-len.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memset-inline-non-constant-len.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memset-inline-non-constant-len.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memset-pattern.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memset-pattern.ll::roundtrip
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/objc-arc.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/objc-arc.ll::roundtrip
