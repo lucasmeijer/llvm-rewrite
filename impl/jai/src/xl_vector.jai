@@ -795,7 +795,11 @@ xl_lower_vector_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> 
             // LowerFP_TO_INT: isLegalConversion (v4i32 signed from v4f32 with SSE2)
             src_vt := sd_vt(dag, sd_op(dag, op.node, 0));
             if opc == ISD.FP_TO_SINT && vt == .v4i32 && src_vt == .v4f32 return op, true;
-            // the other forms (expandFP_TO_UINT_SSE, v2i64) are not ported: per-element conversions (same values)
+            // Generate optimized instructions for pre AVX512 unsigned conversions from vXf32 to vXi32.
+            if opc == ISD.FP_TO_UINT && !st_hasAVX512(st) &&
+               ((vt == .v4i32 && src_vt == .v4f32) || (vt == .v4i32 && src_vt == .v4f64) || (vt == .v8i32 && src_vt == .v8f32))
+                return xl_expand_fp_to_uint_sse(dag, st, vt, sd_op(dag, op.node, 0)), true;
+            // the other forms (v2i64, AVX-512) are not ported: per-element conversions (same values)
             return xl_unroll_vector_op(dag, op.node), true;
         case ISD.SINT_TO_FP;
             // LowerSINT_TO_FP: v4i32 -> v4f32 is legal (CVTDQ2PS)
@@ -1007,6 +1011,24 @@ xl_lower_mul_v4i32 :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     odds := sd_get_node(dag, X86ISD.PMULUDQ, .v2i64, xl_bitcast(dag, .v2i64, aodds), xl_bitcast(dag, .v2i64, bodds));
     sm: [4] s32 = .[0, 4, 2, 6];
     return sd_get_vector_shuffle(dag, .v4i32, xl_bitcast(dag, .v4i32, evens), xl_bitcast(dag, .v4i32, odds), sm);
+}
+
+
+// expandFP_TO_UINT_SSE: the converted result for 0 .. 2^31-1 ("Small", CVTTP2SI) and for 2^31 .. 2^32-1 ("Big",
+// CVTTP2SI of x - 2^31); CVTTP2SI sets the sign bit iff the value was out of range, so Small | (Big & (Small >>s 31))
+xl_expand_fp_to_uint_sse :: (dag: *Sel_Dag, st: *X86_Lowering, vt: MVT, src: SDValue) -> SDValue {
+    src_vt := sd_vt(dag, src);
+    if mvt_size_in_bits(mvt_vector_element_type(vt)) != 32 xl_fatal("expandFP_TO_UINT_SSE - only vXi32 supported");
+    small := sd_get_node(dag, X86ISD.CVTTP2SI, vt, src);
+    k := sd_get_splat_build_vector(dag, src_vt, xl_fp_constant(dag, mvt_vector_element_type(src_vt), 2147483648.0));
+    big := sd_get_node(dag, X86ISD.CVTTP2SI, vt, sd_get_node(dag, ISD.FSUB, src_vt, src, k));
+    // AVX1 can't use the signsplat masking for 256-bit vectors - we have to use the slightly slower blendv select.
+    if vt == .v8i32 && !st_hasAVX2(st) {
+        overflow := sd_get_node(dag, ISD.OR, vt, small, big);
+        return sd_get_node(dag, X86ISD.BLENDV, vt, small, overflow, small);
+    }
+    is_overflown := sd_get_node(dag, X86ISD.VSRAI, vt, small, xl_imm8(dag, 31));   // getTargetVShiftByConstNode
+    return sd_get_node(dag, ISD.OR, vt, small, sd_get_node(dag, ISD.AND, vt, big, is_overflown));
 }
 
 // LowerShift: shifts by a uniform constant amount -> VSHLI / VSRLI / VSRAI (other amounts fail loudly)

@@ -725,7 +725,7 @@ xl_fp_constant_bits :: (dag: *Sel_Dag, v: SDValue) -> (bool, u64) {
 
 // TargetLowering::getNegatedExpression, split into the cost query (no nodes built) and xl_neg_build (which makes
 // the same choices). The subset: FNEG, ConstantFP (f32/f64, single use), FADD/FSUB with nsz, FMUL/FDIV,
-// FP_EXTEND, FSIN, FP_ROUND. (SPLAT_VECTOR, BUILD_VECTOR, FMA, SELECT: not ported.)
+// FP_EXTEND, FSIN, FP_ROUND, BUILD_VECTOR of constants. (SPLAT_VECTOR, FMA, SELECT: not ported.)
 // X86's isFNEG (FNEG, a shuffle with an undef second input or an insert into undef of an fneg, FSUB -0.0, X;
 // the XOR/FXOR sign-mask forms are not ported). build = false only answers.
 xl_x86_is_fneg :: (dag: *Sel_Dag, v: SDValue, depth: s64, build: bool) -> (bool, SDValue) {
@@ -804,6 +804,20 @@ xl_neg_cost :: (c: *Xl_Combiner, op: SDValue, depth: s64) -> (bool, s32) {
       case ISD.FP_EXTEND; #through; case ISD.FSIN; #through; case ISD.FP_ROUND;
         ok, cost := xl_neg_cost(c, sd_op(dag, op.node, 0), depth + 1);
         return ok, cost;
+      case ISD.BUILD_VECTOR;
+        // Only permit BUILD_VECTOR of constants. With legal operations, IsOpLegal: ConstantFP is legal for x86
+        // vector types but BUILD_VECTOR is Custom, so every negated element must be an isFPImmLegal immediate
+        // (+0.0, i.e. the element is -0.0).
+        evt := mvt_scalar_type(sd_vt(dag, op));
+        sign: u64 = ifx evt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+        for i: 0..cast(s64) sd_nops(dag, op.node) - 1 {
+            e := sd_op(dag, op.node, cast(u32) i);
+            if sd_is_undef(dag, e) continue;
+            ok, b := xl_fp_constant_bits(dag, e);
+            if !ok return false, XL_NEG_EXPENSIVE;
+            if c.legal_operations && b != sign return false, XL_NEG_EXPENSIVE;
+        }
+        return true, XL_NEG_NEUTRAL;
     }
     return false, XL_NEG_EXPENSIVE;
 }
@@ -847,6 +861,17 @@ xl_neg_build :: (c: *Xl_Combiner, op: SDValue, depth: s64) -> SDValue {
         return sd_get_node(dag, opc, vt, xl_neg_build(c, sd_op(dag, op.node, 0), depth + 1));
       case ISD.FP_ROUND;
         return sd_get_node(dag, ISD.FP_ROUND, vt, xl_neg_build(c, sd_op(dag, op.node, 0), depth + 1), sd_op(dag, op.node, 1));
+      case ISD.BUILD_VECTOR;
+        evt := mvt_scalar_type(vt);
+        sign: u64 = ifx evt == .f64 then cast(u64) 0x8000_0000_0000_0000 else 0x8000_0000;
+        ops := NewArray(sd_nops(dag, op.node), SDValue,, allocator = temp);
+        for i: 0..ops.count - 1 {
+            e := sd_op(dag, op.node, cast(u32) i);
+            if sd_is_undef(dag, e) { ops[i] = e; continue; }
+            _, b := xl_fp_constant_bits(dag, e);
+            ops[i] = sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(evt), .[b ^ sign]), evt);
+        }
+        return sd_get_build_vector(dag, vt, ops);
     }
     assert(false, "xl_neg_build: not negatible");
     return SD_NULL;

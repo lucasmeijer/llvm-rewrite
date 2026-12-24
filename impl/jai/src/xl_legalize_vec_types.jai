@@ -168,6 +168,9 @@ xl_widen_vector_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             res = sd_get_vector_shuffle(dag, .v4i32, xl_bitcast(dag, .v4i32, in_op), sd_get_undef(dag, .v4i32), .[0, 2, -1, -1]);
         } else if opc == ISD.FP_TO_SINT && vt == .v2i32 && in_vt == .v2f64 && in_a == TA_LEGAL {
             res = sd_get_node(dag, X86ISD.CVTTP2SI, .v4i32, in_op);
+        } else if opc == ISD.FP_TO_UINT && vt == .v2i32 && in_vt == .v2f64 && in_a == TA_LEGAL && !st_hasAVX512(tl.st) {
+            // ReplaceNodeResults: unsigned v2f64 -> v2i32 without AVX-512 is expandFP_TO_UINT_SSE to v4i32
+            res = xl_expand_fp_to_uint_sse(dag, tl.st, .v4i32, in_op);
         } else if in_a == TA_WIDEN_VECTOR && mvt_vector_num_elements(xl_tl_nvt(tl, in_vt)) == wne {
             w := xl_get_widened(tl, in_op);
             if opc == ISD.FP_ROUND res = sd_get_node(dag, opc, wvt, w, sd_op(dag, n, 1));
