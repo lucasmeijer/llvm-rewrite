@@ -414,13 +414,46 @@ fn di_location_get(line: i64, col: i64, scope: i32, ia: i32, implicit: bool) -> 
     return md_get(MK_DI, DIK_LOCATION as i32, slots, false);
 }
 
-// MergeLocPair inside DILocation::getMergedLocation (EqualScopesMatcher; same-file case).
-fn m2r_merge_loc_pair(l1: i32, l2: i32, ia: i32) -> i32 {
+// DILocation::get(..., AtomGroup, AtomRank)
+fn di_location_get_atom(line: i64, col: i64, scope: i32, ia: i32, implicit: bool, group: i64, rank: i64) -> i32 {
+    var slots: i32[7] = [-1, -1, -1, -1, -1, -1, -1];
+    if line != 0 { slots[0] = md_int(line); }
+    if col != 0 { slots[1] = md_int(col); }
+    slots[2] = scope;
+    slots[3] = ia;
+    if implicit { slots[4] = md_int(1); }
+    if group != 0 { slots[5] = md_int(group); }
+    if rank != 0 { slots[6] = md_int(rank); }
+    if m2r_next_atom_group >= 0 && group + 1 > m2r_next_atom_group { m2r_next_atom_group = group + 1; }
+    return md_get(MK_DI, DIK_LOCATION as i32, slots, false);
+}
+
+// LLVMContextImpl::NextAtomGroup: one more than the largest atom group of any DILocation made so far (-1: not
+// computed yet; the parser's locations are scanned on first use)
+var m2r_next_atom_group: i64 = -1;
+fn m2r_inc_next_atom_group() -> i64 {
+    if m2r_next_atom_group < 0 {
+        m2r_next_atom_group = 1;
+        for k in mds.len {
+            if mds[k].kind == MK_DI && di_kind(k as i32) == DIK_LOCATION {
+                let g = di_int(k as i32, "atomGroup");
+                if g + 1 > m2r_next_atom_group { m2r_next_atom_group = g + 1; }
+            }
+        }
+    }
+    let r = m2r_next_atom_group;
+    m2r_next_atom_group++;
+    return r;
+}
+
+// MergeLocPair inside DILocation::getMergedLocation (EqualScopesMatcher; same-file case). lia / lbia: the
+// inlined-at fields of LocA and LocB.
+fn m2r_merge_loc_pair(l1: i32, l2: i32, ia: i32, lia: i32, lbia: i32) -> i32 {
     let s1 = di_slot(l1, "scope");
     let s2 = di_slot(l2, "scope");
     if l1 == l2 {
-        if di_int(l1, "atomGroup") != 0 || di_int(l1, "atomRank") != 0 { m2r_not_ported("getMergedLocation with key-instruction atoms"); }
-        return di_location_get(di_int(l1, "line"), di_int(l1, "column"), s1, ia, di_int(l1, "isImplicitCode") != 0);
+        return di_location_get_atom(di_int(l1, "line"), di_int(l1, "column"), s1, ia, di_int(l1, "isImplicitCode") != 0,
+            di_int(l1, "atomGroup"), di_int(l1, "atomRank"));
     }
     if di_scope_subprogram(s1) != di_scope_subprogram(s2) { return -1; }
     // getNearestMatchingScope<EqualScopesMatcher>: first scope of L2's chain that is in L1's chain
@@ -444,8 +477,28 @@ fn m2r_merge_loc_pair(l1: i32, l2: i32, ia: i32) -> i32 {
     let line = if same_line { di_int(l1, "line") } else { 0 };
     let col = if same_line && same_col { di_int(l1, "column") } else { 0 };
     let implicit = di_int(l1, "isImplicitCode") != 0 && di_int(l2, "isImplicitCode") != 0;
-    if same_line && (di_int(l1, "atomGroup") != 0 || di_int(l2, "atomGroup") != 0) { m2r_not_ported("getMergedLocation with key-instruction atoms"); }
-    return di_location_get(line, col, scope, ia, implicit);
+    let g1 = di_int(l1, "atomGroup");
+    let g2 = di_int(l2, "atomGroup");
+    if !same_line || (g1 == 0 && g2 == 0) { return di_location_get(line, col, scope, ia, implicit); }
+    var group: i64 = 0;
+    var rank: i64 = 0;
+    if lbia == lia && ia == lbia {
+        // keep the lowest non-zero ranking atom group
+        let r1 = di_int(l1, "atomRank");
+        let r2 = di_int(l2, "atomRank");
+        var use1 = false;
+        if r1 == r2 {
+            if g1 == 0 || g2 == 0 { use1 = g2 == 0; } else { use1 = g1 < g2; }
+        } else {
+            if r1 == 0 || r2 == 0 { use1 = r2 == 0; } else { use1 = r1 < r2; }
+        }
+        group = if use1 { g1 } else { g2 };
+        rank = if use1 { r1 } else { r2 };
+    } else {
+        group = m2r_inc_next_atom_group();
+        rank = 1;
+    }
+    return di_location_get_atom(line, col, scope, ia, implicit, group, rank);
 }
 
 // DebugLoc::getMergedLocation / DILocation::getMergedLocation
@@ -471,7 +524,7 @@ fn m2r_merged_location(a: i32, b: i32) -> i32 {
     }
     var result: i32 = if ai >= 0 { di_slot(alocs[ai], "inlinedAt") } else { -1 };
     while ai >= 0 && bi >= 0 {
-        let t = m2r_merge_loc_pair(alocs[ai], blocs[bi], result);
+        let t = m2r_merge_loc_pair(alocs[ai], blocs[bi], result, di_slot(a, "inlinedAt"), di_slot(b, "inlinedAt"));
         if t < 0 { break; }
         result = t;
         ai--; bi--;
