@@ -537,7 +537,11 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
             }
         }
         if sop == OP_INSERTVALUE && !slp_can_vector_store_insert_value(e) {
-            slp_fail("the cost of an insertvalue node without a vector store (getPrefTypeAlign)");
+            // the stack slot store + load roundtrip of vectorizeTree, aligned for both types
+            let a1 = dl_align(srcvt, false);
+            let a2 = dl_align(vals[vl0].ty as i32, false);
+            let va = if a1 > a2 { a1 } else { a2 };
+            cost = tc_add(cost, tc_add(tv_mem(OP_STORE, srcvt, va, 0, TCK_RECIP_THROUGHPUT), tv_mem(OP_LOAD, vals[vl0].ty as i32, va, 0, TCK_RECIP_THROUGHPUT)));
         }
         return tc_add(cost, sr);
     }

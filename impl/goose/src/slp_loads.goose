@@ -165,8 +165,9 @@ fn slp_intrinsic_arg_types(ci: i32, id: i32, vf: i64, minbw: i64, out: i32[>..<]
 // supported (slp_is_vf_mapped_call fails loudly on them), so the library cost is always invalid.
 fn slp_vector_call_costs(ci: i32, vecty: i32, argtys: const i32[:]) -> i64, i64 {
     if slp_is_vf_mapped_call(ci) { return TTI_INVALID, TTI_INVALID; }
-    if tti_kind != TTI_X86 { slp_fail("getVectorCallCosts without a target"); }
     let id = laa_vector_intrinsic_id_for_call(ci);
+    // TargetTransformInfoImplBase::getIntrinsicInstrCost (no target): 0 for the free intrinsics, else 1
+    if tti_kind != TTI_X86 { return base_intrinsic_cost(id as i32, vecty), TTI_INVALID; }
     let fmf: u8 = if is_fp_math_operator(ci) { insts[inst_of(ci)].fmf } else { 0 };
     var ic: i64 = 0;
     {

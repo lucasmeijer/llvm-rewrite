@@ -13,6 +13,7 @@
 // is recursive (through vectorizeOperand and createBuildVector): its cases bind the operand vectors first and only
 // then use growable locals; lists that span recursive calls live on `svt_stk`.
 import std;
+import apfloat;
 import ir;
 import irutil;
 import calls;
@@ -23,6 +24,7 @@ import pm;
 import flags;
 import apint;
 import datalayout;
+import instsimplify;
 import domtree;
 import loopinfo;
 import local;
@@ -1195,7 +1197,12 @@ fn slp_propagate_flags(e: i32, v: i32, opcode0: i64, vl: const i32[:], use_vl: b
                 ninf = ninf && (f & FMF_NINF) != 0;
                 continue;
             }
-            if vals[s].kind == VK_CFP { sv_fail("copyable FP constants (ConstantFP::isNaN)"); }
+            if vals[s].kind == VK_CFP {
+                let cat = fp_decompose(cfp_kind(s), cint_lo(s), cint_hi(s)).cat;
+                nnan = nnan && cat != FC_NAN;
+                ninf = ninf && cat != FC_INF;
+                continue;
+            }
             nnan = false;
             ninf = false;
             break;
@@ -1313,8 +1320,35 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         slp_te[e].vv = v;
         return v;
     }
-    if opc == OP_EXTRACTVALUE || opc == OP_INSERTVALUE { sv_fail("vectorizeTree of extractvalue / insertvalue nodes"); }
+    if opc == OP_EXTRACTVALUE { sv_fail("vectorizeTree of extractvalue nodes"); }
     if opc == OP_INSERTELEMENT { return slp_vt_insertelement(e, sty); }
+    if opc == OP_INSERTVALUE {
+        var v = slp_vt_insertelement(e, sty);
+        if !slp_can_vector_store_insert_value(e) {
+            // a store + load roundtrip through an entry-block stack slot
+            let agg = vals[te_main(e)].ty as i32;
+            let a1 = dl_align(vals[v].ty as i32, false);
+            let a2 = dl_align(agg, false);
+            let sa = if a1 > a2 { a1 } else { a2 };
+            let sv = sip_save();
+            // SetInsertPointPastAllocas(F): past the leading static allocas of the entry block
+            let fe = func_entry(block_func(inst_parent(vl0)));
+            var ip = first_non_phi(fe);
+            while ip >= 0 && iop(ip) == OP_ALLOCA && is_static_alloca(ip) { ip = inst_next(ip); }
+            vcb_bb = fe; vcb_pos = ip; vcb_head = false;
+            let ai = create_inst(OP_ALLOCA, ty_ptr(dl_alloca_addr_space), [c_int(T_I32, 1)]);
+            insts[inst_of(ai)].ty2 = agg;
+            insts[inst_of(ai)].align = vcb_align_code(sa);
+            let slot = vcb_insert(ai, "vec2struct.slot");
+            sip_restore(sv);
+            let st = create_inst(OP_STORE, T_VOID, [v, slot]);
+            insts[inst_of(st)].align = vcb_align_code(sa);
+            vcb_insert(st, "");
+            v = vcb_load(agg, slot, sa, "vec2struct");
+            slp_te[e].vv = v;
+        }
+        return v;
+    }
     if is_cast_op(opc) {
         slp_set_insert_point_after_bundle(e);
         var invec = slp_vop(e, 0);
@@ -1827,7 +1861,7 @@ var slp_ignored_extracts: i32[>..<];
 
 // ExtractAndExtendIfNeeded(Vec) for scalar `s` with external use index `k`
 fn slp_extract_and_extend(vec: i32, s: i32, lane: i64) -> i32 {
-    if is_inst_op(s, OP_INSERTVALUE) { sv_fail("external uses of insertvalue scalars"); }
+    if is_inst_op(s, OP_INSERTVALUE) { return vec; }
     if vals[s].ty as i32 == vals[vec].ty as i32 {
         if is_inst_op(s, OP_INSERTELEMENT) { return vec; }
         fatal("internal: SLP: in-tree scalar of vector type is not insertelement");
