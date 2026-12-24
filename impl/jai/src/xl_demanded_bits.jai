@@ -238,7 +238,7 @@ xl_sdb :: (c: *Xl_Combiner, tlo: *Xl_Tlo, op: SDValue, orig_demanded: u64, known
 
     if opc == {
       case ISD.FREEZE;
-        if xl_db_not_undef_or_poison_scalar(dag, op0) return xl_tlo_combine_to(tlo, op, op0);
+        if sd_is_guaranteed_not_undef_or_poison(dag, op0, sd_demand_all_elts(dag, op0), SD_UNDEF_OR_POISON, depth + 1) return xl_tlo_combine_to(tlo, op, op0);
 
       case ISD.LOAD;
         if xl_target_constant_from_node(dag, op) != NONE { known.* = xl_db_known(dag, op, bits, depth); return false; }
@@ -969,11 +969,6 @@ xl_db_is_known_pow2_or_zero :: (dag: *Sel_Dag, y: SDValue, depth: s64) -> bool {
     return false;
 }
 
-// isGuaranteedNotToBeUndefOrPoison for scalars (constants only)
-xl_db_not_undef_or_poison_scalar :: (dag: *Sel_Dag, v: SDValue) -> bool {
-    o := sd_vopc(dag, v);
-    return o == ISD.Constant || o == ISD.ConstantFP;
-}
 
 // the VT operand of SIGN_EXTEND_INREG / AssertZext
 xl_db_vt_operand :: (dag: *Sel_Dag, v: SDValue) -> MVT { return cast(MVT) dag.n_aux[v.node]; }

@@ -5281,3 +5281,6 @@ Not ported / next steps:
   only compared with zero becomes an AND, i.e. `testl $65535` instead of `shll $16` + flags; zext/trunc
   look-through; truncated binops narrowed to X86ISD flag ops; combineX86SubCmpForFlags for cmp(setcc, 0) ->
   brcond). Dhrystone Func1 now equals llc.
+- visitFREEZE (xl_visit_freeze.jai) with SelectionDAG's isGuaranteedNotToBeUndefOrPoison / canCreateUndefOrPoison
+  and X86's target-node hooks (new sd_poison.jai; demanded elements as u64 masks). SimplifyDemandedBits' FREEZE case
+  uses it now instead of the constants-only stand-in (revertBits main, himeno second, testcase-Value-1 now = llc).
