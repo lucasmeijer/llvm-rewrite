@@ -305,3 +305,22 @@ to x86 under `tests/pass/<pass>/`.
   (`setOperand(0, FullV)`, which does re-link), and CGP's optimizeExtUses / SinkCast walk use lists, so the order
   of later truncs depends on it. Pass-isolation runs re-parse the IR and cannot show these; compare whole
   pipelines on large programs (sqlite3, lua, SPASS, oggenc) as well. (goose_cgir.)
+- **Required passes (`RequiredPassInfoMixin`, LLVM 23) run on optnone functions and ignore -opt-bisect-limit**:
+  atomic-expand, stack-protector, dwarf-eh-prepare, safe-stack, replace-with-veclib, unreachableblockelim,
+  x86-lower-amx-type / -intrinsics, pre-isel-intrinsic-lowering, lower-emutls, sjlj-eh-prepare, gc-lowering are;
+  codegenprepare, consthoist, interleaved-access, x86-partial-reduction, objc-arc-contract, loop-reduce are not
+  (grep the pass classes' mixin; tests/imported/... ObjC and AMX tests with optnone functions show it).
+- **`BasicBlock::begin()` and `getFirstInsertionPt()` carry the head bit**: an instruction inserted there goes in
+  front of the debug records attached to the first instruction (X86LowerAMXType's entry allocas, SafeStack's
+  prologue). `IRBuilder(&BB.front())` (an Instruction*) does not.
+- **X86TTIImpl does not override TTI::getTgtMemIntrinsic** (X86TargetLowering::getTgtMemIntrinsic is the DAG hook):
+  LSR and EarlyCSE see no target memory intrinsics on x86, AMX tile loads included.
+- **CodeGenPrepare::splitBranchCondition runs when TM.Options.EnableFastISel** (llc -O1+ with -fast-isel; X86 never
+  sets JumpIsExpensive, -jump-is-expensive does): `br (and/or c1, c2)` with one-use compares becomes two branches
+  through a new `<bb>.cond.split` block that the block walk visits next. Verified on the 261 O2 inputs (20 split).
+- **DILocation::getMergedLocation keeps key-instruction atoms** when both locations keep the line: with the same
+  inlined-at chain the lowest non-zero rank's (group, rank), otherwise a fresh group (LLVMContext's NextAtomGroup,
+  one past the largest group ever created) with rank 1. clang 23 -O2 -g emits atoms; ConstantHoisting hits this.
+- **ObjCARCContract's BundledRetainClaimRVs inserts retainRV calls after calls with a clang.arc.attachedcall bundle
+  and erases them again in its destructor** (end of run): the visible effect is `notail` on those calls, split
+  critical edges after invokes, and the uses ReplaceArgUses rewrote in between, which the erase restores.
