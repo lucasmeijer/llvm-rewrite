@@ -2129,6 +2129,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   legacy pass builds its own ScalarEvolution (scev_invalidate + scev_get). Checked with the 46 imported SafeStack
   tests, CodeGen/X86/safestack*.ll, 136 test-suite files built with -fsanitize=safe-stack -fstack-protector-strong,
   the 23 test-suite programs (C++ EH, -g) and sqlite3 / lua / SPASS with `safestack` added to every function.
+- ReplaceWithVeclib (replace_with_veclib.goose) on goose_vector's veclib.goose tables, in llc (-vector-library)
+  and opt `replace-with-veclib` (allowed by vl_check_pipeline). Without a library it returns before looking at any
+  call (vu_overload_type_at_arg is loud for VP intrinsics). Operand bundles on a replaced call fail loudly.
+  Checked: the Generic / AArch64 / RISC-V replace-with-veclib tests retargeted to x86-64 under all libraries,
+  CodeGen/X86/veclib-llvm.sincos.ll, tests/pass/replace-with-veclib.
 - A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
   -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
   LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /

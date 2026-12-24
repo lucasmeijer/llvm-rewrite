@@ -43,7 +43,7 @@ fn vl_kind() -> i64 {
 fn vl_active() -> bool { vl_kind() != VL_NONE }
 
 // The passes ported with the vector tables. Everything else that reads them (TTI's frem cost, LazyCallGraph,
-// RuntimeLibcalls, declare-runtime-libcalls, replace-with-veclib, the default pipelines) fails loudly instead of
+// RuntimeLibcalls, declare-runtime-libcalls, the default pipelines) fails loudly instead of
 // ignoring the library.
 fn vl_check_pipeline(p: const u8[:]) {
     var st: i64 = 0;
@@ -52,6 +52,7 @@ fn vl_check_pipeline(p: const u8[:]) {
         if k == p.len || p[k] == ',' || p[k] == '(' || p[k] == ')' {
             let tok = p[st..k];
             if tok.len > 0 && !(tok == "inject-tli-mappings" || tok == "loop-vectorize" || tok == "slp-vectorizer" ||
+                                tok == "replace-with-veclib" ||
                                 tok == "function" || tok == "module") {
                 fatal(str("-vector-library with the pass '", tok, "' is not ported yet"));
             }

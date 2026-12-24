@@ -30,6 +30,7 @@ import pilc;
 import cg_atomic;
 import stack_protector;
 import safe_stack;
+import replace_with_veclib;
 import dwarf_eh_prepare;
 import utility_passes;
 import gen_triple;
@@ -122,7 +123,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call", "relocation-model",
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
     "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls", "large-data-threshold",
-    "safe-stack-coloring", "safe-stack-layout", "safestack-use-pointer-address",
+    "safe-stack-coloring", "safe-stack-layout", "safestack-use-pointer-address", "vector-library",
     // backend-only options: nothing before instruction selection reads them
     "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
     "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
@@ -141,7 +142,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
 
 // the known options that are not cl::opt<bool> (cl::ValueRequired): "-name value" is "-name=value"
 let CG_VALUE_FLAGS: const u8[:][] = [
-    "code-model", "relocation-model", "frame-pointer", "large-data-threshold", "x86-asm-syntax", "regalloc", "misched",
+    "vector-library", "code-model", "relocation-model", "frame-pointer", "large-data-threshold", "x86-asm-syntax", "regalloc", "misched",
     "pre-RA-sched", "debugger-tune", "align-loops", "basic-block-sections", "info-output-file", "fast-isel-abort",
     "global-isel-abort", "debug-only", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "expandvp-override-evl-transform", "expandvp-override-mask-transform",
@@ -328,7 +329,8 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_SHADOW_STACK_GC { if ssg_run_on_function(fv) { return PA_NONE; } return PA_ALL; }
     if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }
     if p == CG_CONSTANT_HOISTING { if cg_skip_function(fv) { return PA_ALL; } return consthoist_run(fv); }
-    if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions
+    // ReplaceWithVeclibLegacy: setPreservesCFG
+    if p == CG_REPLACE_WITH_VECLIB { if replace_with_veclib_run(fv) { return PA_CFG; } return PA_ALL; }
     if p == CG_PARTIALLY_INLINE_LIBCALLS { if cg_skip_function(fv) { return PA_ALL; } return pilc_run(fv); }
     // PostInlineEntryExitInstrumenter: EntryExitInstrumenter's runOnFunction(F, PostInlining = true)
     if p == CG_POST_INLINE_EE { return ee_instrument_run(fv, true); }
