@@ -26,6 +26,7 @@ import loop_bound_split;
 import loop_versioning_licm;
 import hardware_loops;
 import loop_unroll_and_jam;
+import lower_matrix;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -44,6 +45,7 @@ let XP_SEPARATE_CONST_OFFSET_FROM_GEP = 1614;   // arg: 1 = lower-gep
 let XP_SLSR = 1615;
 let XP_HARDWARE_LOOPS = 1616;   // arg: hwl_parse_options
 let XP_INVALIDATE_ALL = 1617;   // InvalidateAllAnalysesPass
+let XP_LOWER_MATRIX = 1618;     // arg: 1 = minimal
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -139,6 +141,20 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "nary-reassociate" { return XP_NARY_REASSOCIATE as i32, 0, false; }
     if name == "slsr" { return XP_SLSR as i32, 0, false; }
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL as i32, 0, false; }
+    if xp_param_name_is(name, "lower-matrix-intrinsics") {
+        // parseSinglePassOption(Params, "minimal", "LowerMatrixIntrinsics")
+        var ps = xp_params(name, "lower-matrix-intrinsics");
+        var arg: i32 = 0;
+        while ps.len > 0 {
+            var j: i64 = 0;
+            while j < ps.len && ps[j] != ';' { j++; }
+            let pn = ps[..j];
+            if pn == "minimal" { arg = 1; }
+            else { xp_perr(str("invalid LowerMatrixIntrinsics pass parameter '", pn, "'")); }
+            ps = if j < ps.len { ps[j + 1..] } else { ps[ps.len..] };
+        }
+        return XP_LOWER_MATRIX as i32, arg, false;
+    }
     if xp_param_name_is(name, "hardware-loops") {
         return XP_HARDWARE_LOOPS as i32, hwl_parse_options(xp_params(name, "hardware-loops")), false;
     }
@@ -211,6 +227,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_SLSR => "StraightLineStrengthReducePass",
         XP_HARDWARE_LOOPS => "HardwareLoopsPass",
         XP_INVALIDATE_ALL => "InvalidateAllAnalysesPass",
+        XP_LOWER_MATRIX => "LowerMatrixIntrinsicsPass",
         XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
@@ -242,6 +259,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_SLSR => { return slsr_run(fv); },
         XP_HARDWARE_LOOPS => { return hardware_loops_run(fv, arg); },
         XP_INVALIDATE_ALL => { return PA_NONE; },
+        XP_LOWER_MATRIX => { return lower_matrix_intrinsics_run(fv, arg == 1); },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }

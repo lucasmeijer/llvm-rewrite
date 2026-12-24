@@ -185,6 +185,8 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     // HardwareLoops: the legacy pass reads these; HardwareLoopsPass (new PM) ignores them
     "force-hardware-loops", "force-hardware-loop-phi", "force-nested-hardware-loop", "hardware-loop-decrement", "hardware-loop-counter-bitwidth", "force-hardware-loop-guard",
     "allow-unroll-and-jam", "unroll-and-jam-count", "unroll-and-jam-threshold", "pragma-unroll-and-jam-threshold",
+    "fuse-matrix", "fuse-matrix-tile-size", "fuse-matrix-loops-threshold", "force-fuse-matrix", "matrix-allow-contract",
+    "verify-matrix-shapes", "matrix-default-layout", "matrix-print-after-transpose-opt", "matrix-split-matmul-remainder-over-threshold",
     "irce-loop-size-cutoff", "irce-print-changed-loops", "irce-print-range-checks", "irce-skip-profitability-checks",
     "irce-min-eliminated-checks", "irce-allow-unsigned-latch", "irce-allow-narrow-latch",
     "irce-max-type-size-for-overflow-check", "irce-print-scaled-boundary-range-checks",
