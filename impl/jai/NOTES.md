@@ -5291,3 +5291,10 @@ Not ported / next steps:
   small-width form); our expansion still does the full bit-twiddle (jai_isel's legalization).
 - visitADDSAT/SUBSAT, visitMULO (willNotOverflowMul), visitABS_MIN_POISON, visitMERGE_VALUES (xl_visit_sat.jai):
   constant folds, no-overflow forms to plain add/sub/mul, mulo by 0/2, abs of known non-negative values.
+- Trap fixed (sd_core.jai sd_mmo_key): for MachineSDNodes n_mmo indexes dag.memref_pool (sd_set_node_mem_refs), not
+  dag.mmos; re-keying a machine node during an isel RAUW read dag.mmos out of bounds. Machine nodes now contribute
+  no MMO to their CSE key (LLVM: a MachineSDNode is not a MemSDNode). Exposed by visitFREEZE leaving two loads of one
+  address alive (kernels fuzz seed 4710).
+- visitRotate (xl_visit_rotate.jai): amounts mod width, rot-of-rot by constants, i16 rot 8 -> bswap when legal,
+  distributeTruncateThroughAnd on the amount (`roll $5; roll $7` -> `roll $12`, and the `and $31` of a masked amount
+  dropped, as llc).
