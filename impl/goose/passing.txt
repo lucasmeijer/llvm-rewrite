@@ -21766,6 +21766,9 @@ tests/pass/cfguard/check.ll::roundtrip
 tests/pass/cfguard/dispatch.ll::roundtrip
 tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::opt
 tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::roundtrip
+tests/pass/codegenprepare/fold-urem-of-loop-increment.ll::isel-ir
+tests/pass/codegenprepare/fold-urem-of-loop-increment.ll::opt
+tests/pass/codegenprepare/fold-urem-of-loop-increment.ll::roundtrip
 tests/pass/codegenprepare/fortified-unknown-size.ll::opt
 tests/pass/codegenprepare/fortified-unknown-size.ll::roundtrip
 tests/pass/codegenprepare/inline-asm-memory-operands.ll::opt
