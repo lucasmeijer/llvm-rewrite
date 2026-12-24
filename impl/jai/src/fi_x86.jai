@@ -941,7 +941,7 @@ fi_x86_select_div_rem :: (fi: *Fast_Isel, i: Value_Id) -> bool {
 // X86FastEmitCMoveSelect
 fi_x86_emit_cmove_select :: (fi: *Fast_Isel, ret_vt: MVT, i: Value_Id) -> bool {
     // Check if the subtarget supports these instructions.
-    if !st_hasCMOV(fi.xl) return false;
+    if !st_canUseCMOV(fi.xl) return false;   // Subtarget->canUseCMOV()
     // FIXME: Add support for i8.
     if ret_vt != .i16 && ret_vt != .i32 && ret_vt != .i64 return false;
     cond := op(i, 0);

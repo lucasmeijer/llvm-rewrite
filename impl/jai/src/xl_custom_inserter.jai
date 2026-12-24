@@ -152,8 +152,7 @@ xl_emit_lowered_select :: (first_cmov: Mi, this_mbb: Mbb) -> Mbb {
         d = nd;
     }
     // Transfer the remainder of ThisMBB and its successor edges to SinkMBB.
-    r := ra_mi_next(last_cmov);
-    while r != MI_NONE { nr := ra_mi_next(r); mi_move_before(r, sink_mbb, MI_NONE); r = nr; }
+    xl_splice_tail(sink_mbb, this_mbb, ra_mi_next(last_cmov));
     xl_transfer_successors_and_update_phis(sink_mbb, this_mbb);
 
     mbb_add_successor(this_mbb, false_mbb);
@@ -282,8 +281,7 @@ xl_emit_lowered_cascaded_select :: (first_cmov: Mi, second_cmov: Mi, this_mbb: M
             ra_mi_add_register_killed(second_cmov, X86.EFLAGS, true);
         }
     }
-    r := ra_mi_next(first_cmov);
-    while r != MI_NONE { nr := ra_mi_next(r); mi_move_before(r, sink_mbb, MI_NONE); r = nr; }
+    xl_splice_tail(sink_mbb, this_mbb, ra_mi_next(first_cmov));
     xl_transfer_successors_and_update_phis(sink_mbb, this_mbb);
     mbb_add_successor(this_mbb, first_ins);
     mbb_add_successor(this_mbb, sink_mbb);
@@ -302,4 +300,25 @@ xl_emit_lowered_cascaded_select :: (first_cmov: Mi, second_cmov: Mi, this_mbb: M
     ra_mi_erase(first_cmov);
     ra_mi_erase(second_cmov);
     return sink_mbb;
+}
+
+// SinkMBB->splice(SinkMBB->end(), ThisMBB, First, ThisMBB->end()): the instructions from `first` to the end of `from`
+// move to the end of `to`. Within one function a splice only relinks the list and updates the parents
+// (ilist_traits<MachineInstr>::transferNodesFromList): use lists are not touched, so operand order in them is kept.
+xl_splice_tail :: (to: Mbb, from: Mbb, first: Mi) {
+    if first == MI_NONE return;
+    assert(to != from);
+    fb := mbb(from);
+    last := fb.last;
+    // unlink [first, last] from `from`
+    p := mi(first).prev;
+    if p != MI_NONE mi(p).next = MI_NONE; else fb.first = MI_NONE;
+    fb.last = p;
+    // link it at the end of `to`
+    tb := mbb(to);
+    if tb.last != MI_NONE mi(tb.last).next = first; else tb.first = first;
+    mi(first).prev = tb.last;
+    tb.last = last;
+    i := first;
+    while i != MI_NONE { mi(i).parent = to; i = mi(i).next; }
 }
