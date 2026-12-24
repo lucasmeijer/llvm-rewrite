@@ -6852,6 +6852,7 @@ tests/imported/llvm/Transforms/CodeGenPrepare/X86/fake-use-phi.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/fake-use-phi.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/freeze-brcond.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/freeze-brcond.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt-inseltpoison.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt.ll::roundtrip
@@ -6905,6 +6906,7 @@ tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-indirect-loop.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-indirect-loop.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-indirectbr-duplicate-pred.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-indirectbr-duplicate-pred.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/statepoint-relocate.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/statepoint-relocate.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/tailcall-assume-xbb.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/tailcall-assume-xbb.ll::roundtrip
@@ -21622,6 +21624,7 @@ tests/pass/cfguard/check.ll::roundtrip
 tests/pass/cfguard/dispatch.ll::roundtrip
 tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::opt
 tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::roundtrip
+tests/pass/codegenprepare/fortified-unknown-size.ll::opt
 tests/pass/codegenprepare/fortified-unknown-size.ll::roundtrip
 tests/pass/codegenprepare/inline-asm-memory-operands.ll::opt
 tests/pass/codegenprepare/inline-asm-memory-operands.ll::roundtrip
