@@ -1963,6 +1963,16 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   loop, so a removed bundle is still pushed into the Knowledge list (ported as is). (7) FlattenCFG's Preds is a
   SmallPtrSet<,16>: past 16 predecessors only LastCondBlock depends on the order, so that fails loudly only with
   several candidates.
+- L1.extra.codegen-ir-misc (2026-12-24, partly; goose_cgir did ConstantHoisting / InterleavedAccess): lower-invoke,
+  lower-atomic, indirectbr-expand, global-merge in utility_passes.goose. Traps: (1) the new-PM GlobalMergePass takes
+  MaxOffset / merge-const / merge-const-aggressive only from its parameters (-global-merge-max-offset and
+  -global-merge-on-const are legacy-only), but doMerge reads -global-merge-group-by-use and
+  -global-merge-ignore-single-use directly; GlobalMergeOptions::GroupByUse / IgnoreSingleUse are unused.
+  (2) Replacing a global needs ig_rauw (ValueAsMetadata::handleRAUW too), not rauw_with_constants, or !implicit.ref
+  style metadata ends up null. (3) LowerInvoke's branch has no debug location, unlike changeToCall's (cu_change_to_call).
+  (4) LowerAtomic uses a plain IRBuilder (ConstantFolder): cg_atomic.goose's cab_* builder folds with
+  InstSimplifyFolder (ReplacementIRBuilder), so it is not reused. (5) A module without a target triple has
+  modules[m].triple = -1: ut_triple(m).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

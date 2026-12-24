@@ -8,7 +8,8 @@
 // llvm/lib/Analysis/CFGSCCPrinter.cpp, llvm/lib/Transforms/Utils/StripGCRelocates.cpp, LowerEmuTLS, CFGuard,
 // llvm/lib/Transforms/Utils/FlattenCFG.cpp, llvm/lib/Transforms/Scalar/FlattenCFGPass.cpp, AssumeBundleBuilder,
 // UniformityAnalysis, IRPrintingPasses, llvm/lib/Transforms/Utils/HelloWorld.cpp, InlineAsmPrepare, SjLjEHPrepare,
-// GCRootLowering, ShadowStackGCLowering, llvm/lib/Transforms/Utils/EscapeEnumerator.cpp.
+// GCRootLowering, ShadowStackGCLowering, llvm/lib/Transforms/Utils/EscapeEnumerator.cpp, LowerInvoke, LowerAtomic,
+// IndirectBrExpandPass, GlobalMerge.
 import std;
 import ir;
 import irutil;
@@ -1602,6 +1603,9 @@ fn lower_emutls_run(m: i32) -> u32 {
     return if changed { PA_NONE } else { PA_ALL };
 }
 
+// the module's target triple ("" if none)
+fn ut_triple(m: i32) -> const u8[:] { let t = modules[m].triple; if t >= 0 { sbytes(t) } else { "" } }
+
 // ---------------------------------------------------------------------------------------------
 // CFGuard: port of llvm/lib/Transforms/CFGuard/CFGuard.cpp (CFGuardPass::run, CFGuardImpl)
 
@@ -1680,7 +1684,7 @@ fn cfguard_run(fv: i32) -> u32 {
     var dispatch = false;
     if mech == 1 { dispatch = false; }
     else if mech == 2 { dispatch = true; }
-    else { dispatch = starts_with(sbytes(modules[m].triple), "x86_64") || starts_with(sbytes(modules[m].triple), "amd64"); }
+    else { let tr = ut_triple(m); dispatch = starts_with(tr, "x86_64") || starts_with(tr, "amd64"); }
     let gname = if dispatch { "__guard_dispatch_icall_fptr" } else { "__guard_check_icall_fptr" };
     var gfn = symtab_lookup(modules[m].symtab, intern(gname));
     if gfn >= 0 && vals[gfn].kind != VK_GVAR { fatal(str("CFGuard: a non-variable named ", gname, " is not supported")); }
@@ -2203,7 +2207,7 @@ fn assume_simplify_run(fv: i32) -> u32 {
 // fixed line then.
 
 fn uniformity_check_target(fv: i32) {
-    let tr = sbytes(modules[globs[glob_of(fv)].module].triple);
+    let tr = ut_triple(globs[glob_of(fv)].module);
     if starts_with(tr, "amdgcn") || starts_with(tr, "r600") || starts_with(tr, "nvptx") || starts_with(tr, "spirv") {
         fatal("UniformityInfo: a target with branch divergence is not ported");
     }
@@ -3244,4 +3248,433 @@ fn indirectbr_expand_run(fv: i32) -> u32 {
     block_append_inst(sbb, si);
     for i in 1..bbs.len { sw_add_case_raw(si, c_int(cty, i as i64 + 1), bbs[i]); }
     return PA_NONE;
+}
+
+// ---------------------------------------------------------------------------------------------
+// GlobalMerge: port of llvm/lib/CodeGen/GlobalMerge.cpp (GlobalMergePass::run, GlobalMergeImpl::run, both
+// doMerge, setMustKeepGlobalVariables, collectUsedGlobalVariables; parseGlobalMergeOptions of
+// llvm/lib/Passes/PassBuilder.cpp) with GlobalObject::copyMetadata (llvm/lib/IR/Metadata.cpp),
+// AssignGUIDPass::assignGUIDForMergedGV, TargetLoweringObjectFile::getKindForGlobal's BSS cases and
+// TargetMachine::shouldAssumeDSOLocal (tti_x86.goose). The new-PM pass takes its options from the pass parameters
+// only (GlobalMergeOptions defaults: MaxOffset 0, MinSize 0); -global-merge-group-by-use and
+// -global-merge-ignore-single-use are read directly, as in LLVM.
+
+// arg bits: max-offset << 8 | group-by-use 1 (unused by LLVM's run) | merge-const 2 | merge-const-aggressive 4 |
+// merge-external 8 (default on) | ignore-single-use 16 (unused)
+var gm_max_offset: i64 = 0;
+var gm_merge_const: bool = false;
+var gm_merge_const_aggr: bool = false;
+var gm_merge_external: bool = true;
+var gm_is_macho: bool = false;
+var gm_has_tm: bool = false;
+var gm_keep: i32[>..<];
+
+recursive fn gm_is_null_or_undef(c: i32) -> bool {
+    if is_null_value(c) || vals[c].kind == VK_UNDEF || vals[c].kind == VK_POISON { return true; }
+    let k = vals[c].kind;
+    if k != VK_CARRAY && k != VK_CSTRUCT && k != VK_CVECTOR { return false; }
+    for j in nops(c) { if !gm_is_null_or_undef(op(c, j)) { return false; } }
+    return true;
+}
+
+// getKindForGlobal(GV, TM).isBSS() for a non-thread-local definition
+fn gm_is_bss(gv: i32) -> bool {
+    let g = globs[glob_of(gv)];
+    if g.linkage as i64 == LK_COMMON { return false; }
+    if !gm_is_null_or_undef(op(gv, 0)) { return false; }
+    if g.is_const != 0 { return false; }
+    if g.section >= 0 { return false; }
+    return true;
+}
+
+fn gm_collect_used(m: i32, name: const u8[:]) {
+    let gv = ig_module_gvar(m, name, false);
+    if gv < 0 || nops(gv) == 0 { return; }
+    let init = op(gv, 0);
+    if vals[init].kind != VK_CARRAY { fatal("GlobalMerge: an llvm.used initializer that is not a ConstantArray (cast<ConstantArray>) is not supported"); }
+    for j in nops(init) {
+        let g = strip_ptr_casts(op(init, j));
+        if vals[g].kind == VK_GVAR && !fcfg_contains(gm_keep, g) { gm_keep.push(g); }
+    }
+}
+
+fn gm_set_must_keep(m: i32) {
+    gm_keep.clear();
+    gm_collect_used(m, "llvm.used");
+    gm_collect_used(m, "llvm.compiler.used");
+    var f = modules[m].first_func;
+    while f >= 0 {
+        var bb = func_first_block(f);
+        while bb >= 0 {
+            let pd = first_non_phi(bb);
+            if pd >= 0 && (inst_is_eh_pad(pd) || sgr_callee_iid(pd) == IID_eh_typeid_for) {
+                for j in nops(pd) {
+                    let o = strip_ptr_casts(op(pd, j));
+                    if vals[o].kind == VK_GVAR { if !fcfg_contains(gm_keep, o) { gm_keep.push(o); } }
+                    else if vals[o].kind == VK_CARRAY {
+                        for e in nops(o) {
+                            let g = strip_ptr_casts(op(o, e));
+                            if vals[g].kind == VK_GVAR && !fcfg_contains(gm_keep, g) { gm_keep.push(g); }
+                        }
+                    }
+                }
+            }
+            bb = block_next(bb);
+        }
+        f = globs[glob_of(f)].next;
+    }
+}
+
+fn gm_has_implicit_section(gv: i32) -> bool {
+    let s = globs[glob_of(gv)].attrs;
+    if s == 0 { return false; }
+    return aset_find_str(s, "bss-section") >= 0 || aset_find_str(s, "data-section") >= 0 ||
+           aset_find_str(s, "relro-section") >= 0 || aset_find_str(s, "rodata-section") >= 0;
+}
+
+// GlobalObject::copyMetadata(Other, Offset) onto the merged global
+fn gm_copy_metadata(dst: i32, src: i32, offset: i64) {
+    let g = globs[glob_of(src)];
+    var kinds: i32[>..<] = [];
+    var nodes: i32[>..<] = [];
+    for k in g.nmd { kinds.push(md_att[g.md + 2 * k]); nodes.push(md_att[g.md + 2 * k + 1]); }
+    for k in kinds.len {
+        let kind = kinds[k];
+        var node = nodes[k];
+        if offset != 0 && kind == MDK_TYPE { fatal("GlobalMerge: !type metadata on a merged global is not ported"); }
+        if offset != 0 && kind == MDK_DBG {
+            var var_: i32 = -1;
+            var e: i32 = -1;
+            if mds[node].kind == MK_DI && mds[node].extra == DIK_GLOBALVAREXPR {
+                var_ = md_op(node, 0);
+                e = md_op(node, 1);
+            } else {
+                var_ = node;
+            }
+            var els: i32[>..<] = [];
+            els.push(md_int(35));          // DW_OP_plus_uconst
+            els.push(md_int(offset));
+            if e >= 0 { for j in mds[e].nops { els.push(md_op(e, j as i64)); } }
+            let ne = md_get(MK_DIEXPR, -1, els, false);
+            node = md_get(MK_DI, DIK_GLOBALVAREXPR, [var_, ne], false);
+        }
+        glob_add_md(dst, kind, node);
+    }
+}
+
+// doMerge(Globals, GlobalSet, M, isConst, AddrSpace)
+fn gm_do_merge_set(m: i32, gl: const i32[:], set: const bool[:], is_const: bool, as_: i64) -> bool {
+    var changed = false;
+    var i: i64 = -1;
+    for x in set.len { if set[x] { i = x as i64; break; } }
+    while i != -1 {
+        var j: i64 = i;
+        var merged_size: i64 = 0;
+        var tys: i32[>..<] = [];
+        var inits: i32[>..<] = [];
+        var sidx: i64[>..<] = [];
+        var has_external = false;
+        var first_ext: i32 = -1;
+        var max_align: i64 = 1;
+        var cur: i64 = 0;
+        while j != -1 {
+            let gv = gl[j];
+            let ty = globs[glob_of(gv)].vty;
+            let al = gv_preferred_align(gv);
+            let pd = align_to(merged_size, al) - merged_size;
+            merged_size += pd;
+            merged_size += dl_alloc_size(ty);
+            if merged_size > gm_max_offset { break; }
+            if pd != 0 {
+                let pt = ty_array(T_I8, pd);
+                tys.push(pt);
+                inits.push(c_simple(VK_AGGZERO, pt));
+                cur++;
+            }
+            tys.push(ty);
+            inits.push(op(gv, 0));
+            sidx.push(cur);
+            cur++;
+            if al > max_align { max_align = al; }
+            if globs[glob_of(gv)].linkage as i64 == LK_EXTERNAL && !has_external { has_external = true; first_ext = gv; }
+            // GlobalSet.find_next(j)
+            var nj: i64 = -1;
+            for x in (j + 1)..set.len { if set[x] { nj = x as i64; break; } }
+            j = nj;
+        }
+        if tys.len < 2 { i = j; continue; }
+        let linkage = if has_external { LK_EXTERNAL } else { LK_INTERNAL };
+        let at = ints.len as i32;
+        for t in tys { ints.push(t); }
+        let mty = ty_struct_run(at, tys.len, true);
+        let minit = c_aggregate(mty, inits);
+        var nm: u8[>..] = [];
+        nm.append("_MergedGlobals");
+        if gm_is_macho && has_external { nm.push('_'); nm.append(val_name(first_ext)); }
+        let mlink = if gm_is_macho { linkage } else { LK_PRIVATE };
+        let mgv = ig_new_gvar(m, mty, is_const, mlink, minit, 0, as_);
+        module_append_global(mgv);
+        set_name(mgv, nm);
+        globs[glob_of(mgv)].align = let_log2_plus1(max_align);
+        let first = gl[i];
+        globs[glob_of(mgv)].section = globs[glob_of(first)].section;
+        globs[glob_of(mgv)].comdat = globs[glob_of(first)].comdat;
+        // the merged struct's element offsets (packed: running sum of alloc sizes)
+        var offs: i64[>..<] = [];
+        var o: i64 = 0;
+        for t in tys { offs.push(o); o += dl_alloc_size(t); }
+        var k = i;
+        var idx: i64 = 0;
+        while k != j {
+            let gv = gl[k];
+            let glk = globs[glob_of(gv)].linkage as i64;
+            var name: u8[>..] = [];
+            name.append(val_name(gv));
+            let vis = globs[glob_of(gv)].vis;
+            let dll = globs[glob_of(gv)].dll;
+            gm_copy_metadata(mgv, gv, offs[sidx[idx]]);
+            let gep = ce_gep(mty, mgv, [c_int(T_I32, 0), c_int(T_I32, sidx[idx])], GEP_INBOUNDS, -1);
+            ig_rauw(gv, gep);
+            ig_erase_global(gv, false);
+            if !gm_is_macho || glk == LK_EXTERNAL {
+                let ga = new_glob(VK_ALIAS, ty_ptr(as_), -1, 1);
+                let ag = glob_of(ga);
+                globs[ag].module = m;
+                globs[ag].vty = tys[sidx[idx]];
+                globs[ag].addrspace = as_ as i32;
+                ig_set_linkage(ga, glk);
+                set_op(ga, 0, gep);
+                module_append_global(ga);
+                set_name(ga, name);
+                ig_set_visibility(ga, vis);
+                globs[ag].dll = dll;
+            }
+            var nk: i64 = -1;
+            for x in (k + 1)..set.len { if set[x] { nk = x as i64; break; } }
+            k = nk;
+            idx++;
+        }
+        // AssignGUIDPass::assignGUIDForMergedGV
+        gm_erase_md(mgv, MDK_GUID);
+        ig_assign_guid(mgv);
+        changed = true;
+        i = j;
+    }
+    return changed;
+}
+
+fn gm_erase_md(gv: i32, kind: i32) {
+    let g = glob_of(gv);
+    let at = globs[g].md;
+    let n = globs[g].nmd;
+    let nat = md_att.len as i32;
+    var nn: i32 = 0;
+    for k in n {
+        if md_att[at + 2 * k] == kind { continue; }
+        md_att.push(md_att[at + 2 * k]);
+        md_att.push(md_att[at + 2 * k + 1]);
+        nn++;
+    }
+    globs[g].md = nat;
+    globs[g].nmd = nn;
+}
+
+fn gm_bitcount(b: const bool[:]) -> i64 { var n: i64 = 0; for x in b { if x { n++; } } return n; }
+
+// doMerge(Globals, M, isConst, AddrSpace)
+fn gm_do_merge(m: i32, gl0: const i32[:], is_const: bool, as_: i64) -> bool {
+    // stable_sort by getGlobalSize
+    var gl: i32[>..<] = [];
+    for g in gl0 { gl.push(g); }
+    var a: i64 = 1;
+    while a < gl.len {
+        var b = a;
+        while b > 0 && dl_alloc_size(globs[glob_of(gl[b - 1])].vty) > dl_alloc_size(globs[glob_of(gl[b])].vty) {
+            let t = gl[b]; gl[b] = gl[b - 1]; gl[b - 1] = t; b--;
+        }
+        a++;
+    }
+    let n = gl.len;
+    if !flag_bool("global-merge-group-by-use", true) || (gm_merge_const_aggr && is_const) {
+        var all: bool[>..<] = [];
+        for x in n { all.push(true); }
+        return gm_do_merge_set(m, gl, all, is_const, as_);
+    }
+    // UsedGlobalSets: flat bitsets (n bools each) + usage counts
+    var ugs_bits: bool[>..<] = [];
+    var ugs_count: i64[>..<] = [];
+    for x in n { ugs_bits.push(false); }
+    ugs_count.push(0);
+    var fn_keys: i32[>..<] = [];
+    var fn_vals: i64[>..<] = [];
+    var enc: i64[>..<] = [];
+    for gi in n {
+        let gv = gl[gi];
+        enc.clear();
+        for x in ugs_count.len { enc.push(0); }
+        var cur_only: i64 = 0;
+        var u = vals[gv].first_use;
+        while u >= 0 {
+            let user = uses[u].user;
+            var ui: i32 = -1;
+            var single = false;
+            if vals[user].kind == VK_CEXPR {
+                ui = vals[user].first_use;
+                if ui < 0 { u = uses[u].next; continue; }
+            } else if vals[user].kind == VK_INST {
+                ui = u;
+                single = true;
+            } else {
+                u = uses[u].next;
+                continue;
+            }
+            while ui >= 0 {
+                let ii = uses[ui].user;
+                if vals[ii].kind == VK_INST {
+                    let pf = inst_func(ii);
+                    var fidx: i64 = -1;
+                    for x in fn_keys.len { if fn_keys[x] == pf { fidx = x as i64; } }
+                    let ugs = if fidx >= 0 { fn_vals[fidx] } else { 0 };
+                    if ugs == 0 {
+                        if cur_only == 0 {
+                            cur_only = ugs_count.len;
+                            ugs_count.push(1);
+                            for x in n { ugs_bits.push(x == gi); }
+                        } else {
+                            ugs_count[cur_only] += 1;
+                        }
+                        if fidx >= 0 { fn_vals[fidx] = cur_only; } else { fn_keys.push(pf); fn_vals.push(cur_only); }
+                    } else if ugs_bits[ugs * n + gi] {
+                        ugs_count[ugs] += 1;
+                    } else {
+                        ugs_count[ugs] -= 1;
+                        let ex = if ugs < enc.len { enc[ugs] } else { 0 };
+                        if ex != 0 {
+                            ugs_count[ex] += 1;
+                            fn_vals[fidx] = ex;
+                        } else {
+                            let ni = ugs_count.len;
+                            fn_vals[fidx] = ni;
+                            enc[ugs] = ni;
+                            ugs_count.push(1);
+                            for x in n { ugs_bits.push(x == gi || ugs_bits[ugs * n + x]); }
+                        }
+                    }
+                }
+                if single { break; }
+                ui = uses[ui].next;
+            }
+            u = uses[u].next;
+        }
+    }
+    let nsets = ugs_count.len;
+    if flag_bool("global-merge-ignore-single-use", true) {
+        var all: bool[>..<] = [];
+        for x in n { all.push(false); }
+        for s in nsets {
+            if ugs_count[s] == 0 { continue; }
+            if gm_bitcount(ugs_bits[s * n..(s + 1) * n]) > 1 {
+                for x in n { if ugs_bits[s * n + x] { all[x] = true; } }
+            }
+        }
+        return gm_do_merge_set(m, gl, all, is_const, as_);
+    }
+    // stable_sort by count * UsageCount, then from the largest down
+    var order: i64[>..<] = [];
+    for s in nsets { order.push(s); }
+    var a2: i64 = 1;
+    while a2 < order.len {
+        var b = a2;
+        while b > 0 {
+            let x = order[b - 1];
+            let y = order[b];
+            if gm_bitcount(ugs_bits[x * n..(x + 1) * n]) * ugs_count[x] > gm_bitcount(ugs_bits[y * n..(y + 1) * n]) * ugs_count[y] {
+                order[b] = x; order[b - 1] = y; b--;
+            } else { break; }
+        }
+        a2++;
+    }
+    var picked: bool[>..<] = [];
+    for x in n { picked.push(false); }
+    var changed = false;
+    var r = order.len;
+    while r > 0 {
+        r--;
+        let s = order[r];
+        if ugs_count[s] == 0 { continue; }
+        var common = false;
+        for x in n { if picked[x] && ugs_bits[s * n + x] { common = true; } }
+        if common { continue; }
+        for x in n { if ugs_bits[s * n + x] { picked[x] = true; } }
+        if gm_bitcount(ugs_bits[s * n..(s + 1) * n]) < 2 { continue; }
+        var bits: bool[>..<] = [];
+        for x in n { bits.push(ugs_bits[s * n + x]); }
+        if gm_do_merge_set(m, gl, bits, is_const, as_) { changed = true; }
+    }
+    return changed;
+}
+
+fn global_merge_run(m: i32, arg: i32) -> u32 {
+    if !flag_bool("enable-global-merge", true) { return PA_ALL; }
+    gm_max_offset = (arg >> 8) as i64;
+    gm_merge_const = (arg & 2) != 0;
+    gm_merge_const_aggr = (arg & 4) != 0;
+    gm_merge_external = (arg & 8) != 0;
+    // opt makes a TargetMachine only for a module with a target triple
+    let tt = modules[m].triple;
+    gm_has_tm = tt >= 0 && sbytes(tt).len > 0;
+    if gm_has_tm {
+        tti_init_function(-1, m);
+        if tti_kind != TTI_X86 { fatal("global-merge: a non-X86 TargetMachine is not supported"); }
+    }
+    gm_is_macho = gm_has_tm && x86_os == 1;
+    gm_set_must_keep(m);
+    // MapVector<(AddrSpace, Section, Comdat), globals>
+    var keys_as: i64[>..<] = [];
+    var keys_sec: i32[>..<] = [];
+    var keys_cd: i32[>..<] = [];
+    var keys_kind: i64[>..<] = [];      // 0 Globals, 1 BSS, 2 Const
+    var key_of: i64[>..<] = [];
+    var members: i32[>..<] = [];
+    var gv = modules[m].first_gvar;
+    while gv >= 0 {
+        let next = globs[glob_of(gv)].next;
+        let g = globs[glob_of(gv)];
+        if nops(gv) == 0 || g.tls != 0 || gm_has_implicit_section(gv) { gv = next; continue; }
+        if gm_has_tm && !x86_dso_local(gv) { gv = next; continue; }
+        let lk = g.linkage as i64;
+        let local = lk == LK_INTERNAL || lk == LK_PRIVATE;
+        if !(gm_merge_external && lk == LK_EXTERNAL) && !local { gv = next; continue; }
+        let sec: const u8[:] = if g.section >= 0 { sbytes(g.section) } else { "" };
+        if gm_is_macho && (starts_with(sec, "__DATA,__cfstring") || starts_with(sec, "__DATA,__objc_classrefs") || starts_with(sec, "__DATA,__objc_selrefs")) { gv = next; continue; }
+        let nm = val_name(gv);
+        if starts_with(nm, "llvm.") || starts_with(nm, ".llvm.") || sec == "llvm.metadata" { gv = next; continue; }
+        if fcfg_contains(gm_keep, gv) { gv = next; continue; }
+        if (g.sanitizer & 4) != 0 { gv = next; continue; }
+        if ig_has_md_other_than_dbg_and_guid(gv) { gv = next; continue; }
+        let size = dl_alloc_size(g.vty);
+        if !(size < gm_max_offset && size >= 0) { gv = next; continue; }
+        var kind: i64 = 0;
+        if gm_has_tm && gm_is_bss(gv) { kind = 1; } else if g.is_const != 0 { kind = 2; }
+        let as_ = g.addrspace as i64;
+        var ki: i64 = -1;
+        for x in keys_as.len {
+            if keys_kind[x] == kind && keys_as[x] == as_ && keys_sec[x] == g.section && keys_cd[x] == g.comdat { ki = x as i64; }
+        }
+        if ki < 0 { ki = keys_as.len; keys_as.push(as_); keys_sec.push(g.section); keys_cd.push(g.comdat); keys_kind.push(kind); }
+        key_of.push(ki);
+        members.push(gv);
+        gv = next;
+    }
+    var changed = false;
+    for kind in [0, 1, 2] {
+        if kind == 2 && !gm_merge_const { continue; }
+        for ki in keys_as.len {
+            if keys_kind[ki] != kind as i64 { continue; }
+            var list: i32[>..<] = [];
+            for x in members.len { if key_of[x] == ki as i64 { list.push(members[x]); } }
+            if list.len > 1 { if gm_do_merge(m, list, kind == 2, keys_as[ki]) { changed = true; } }
+        }
+    }
+    return if changed { PA_CFG } else { PA_ALL };
 }

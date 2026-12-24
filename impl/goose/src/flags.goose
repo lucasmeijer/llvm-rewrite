@@ -74,6 +74,9 @@ let KNOWN_FLAGS: const u8[:][] = [
     "scalar-evolution-huge-expr-threshold", "scev-addops-inline-threshold", "scev-mulops-inline-threshold",
     "scev-range-iter-threshold", "scalar-evolution-use-expensive-range-sharpening",
     "enable-knowledge-retention",                        // salvageKnowledge (knowledge.goose): dce, early-cse
+    "enable-global-merge", "global-merge-max-offset", "global-merge-group-by-use", "global-merge-all-const",
+    "global-merge-ignore-single-use", "global-merge-on-const", "global-merge-on-external",
+    "global-merge-min-data-size",                        // GlobalMerge (utility_passes.goose); the new-PM pass ignores most
     "earlycse-debug-hash",                               // no-op in release builds (see earlycse.goose)
     "earlycse-mssa-optimization-cap",                    // read by early-cse<memssa>
     "verify-scev",                                       // no-op: extra verification only

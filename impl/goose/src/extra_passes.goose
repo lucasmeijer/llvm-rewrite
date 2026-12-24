@@ -88,6 +88,7 @@ let XP_PRINT_INLINE_ADVISOR = 1912;
 let XP_PRINT_MODULE = 1914;
 let XP_SHADOW_STACK_GC_LOWERING = 1915;
 let XP_REQUIRE_COLLECTOR_METADATA = 1916;
+let XP_GLOBAL_MERGE = 1917;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -110,6 +111,39 @@ fn xp_param_name_is(name: const u8[:], base: const u8[:]) -> bool {
     if rest.len == 0 { return true; }
     return rest[0] == '<' && rest[rest.len - 1] == '>';
 }
+// parseGlobalMergeOptions (llvm/lib/Passes/PassBuilder.cpp) -> global_merge_run's arg: max-offset << 8 | bits
+// (1 group-by-use, 2 merge-const, 4 merge-const-aggressive, 8 merge-external, 16 ignore-single-use)
+fn xp_global_merge_params(params0: const u8[:]) -> i32 {
+    var bits: i32 = 1 | 8 | 16;
+    var off: i64 = 0;
+    var params = params0;
+    while params.len > 0 {
+        var e: i64 = 0;
+        while e < params.len && params[e] != ';' { e++; }
+        var p = params[..e];
+        params = if e < params.len { params[e + 1..] } else { params[params.len..] };
+        var enable = true;
+        if starts_with(p, "no-") { enable = false; p = p[3..]; }
+        var bit: i32 = 0;
+        if p == "group-by-use" { bit = 1; }
+        else if p == "ignore-single-use" { bit = 16; }
+        else if p == "merge-const" { bit = 2; }
+        else if p == "merge-const-aggressive" { bit = 4; }
+        else if p == "merge-external" { bit = 8; }
+        else if starts_with(p, "max-offset=") {
+            let v, ok = xp_parse_uint(p[11..]);
+            if !ok || v > 0xFFFFFFFF { xp_perr(str("invalid GlobalMergePass parameter '", p[11..], "'")); }
+            if v > 0x7FFFFF { fatal("global-merge: max-offset over 2^23 is not supported"); }
+            off = v;
+        } else {
+            // LLVM's message names the parameters after this one
+            xp_perr(str("invalid global-merge pass parameter '", params, "'"));
+        }
+        if bit != 0 { if enable { bits |= bit; } else { bits &= ~bit; } }
+    }
+    return bits | ((off as i32) << 8);
+}
+
 fn xp_perr(msg: const u8[:]) {
     write_stderr(str("opt: ", msg, "\n"));
     exit(1);
@@ -283,6 +317,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "print<inline-advisor>" { return XP_PRINT_INLINE_ADVISOR as i32, 0, true; }
     if name == "print" { return XP_PRINT_MODULE as i32, 0, true; }
     if name == "shadow-stack-gc-lowering" { return XP_SHADOW_STACK_GC_LOWERING as i32, 0, true; }
+    if xp_param_name_is(name, "global-merge") { return XP_GLOBAL_MERGE as i32, xp_global_merge_params(xp_params(name, "global-merge")), false; }
     if name == "require<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 0, true; }
     if name == "invalidate<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 1, true; }
     if name == "require<inline-advisor>" { return XP_REQUIRE_INLINE_ADVISOR as i32, 0, true; }
@@ -350,6 +385,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_LOWER_ATOMIC => "LowerAtomicPass",
         XP_INDIRECTBR_EXPAND => "IndirectBrExpandPass",
         XP_SHADOW_STACK_GC_LOWERING => "ShadowStackGCLoweringPass",
+        XP_GLOBAL_MERGE => "GlobalMergePass",
         XP_REQUIRE_COLLECTOR_METADATA => "RequireAnalysisPass",
         XP_PRINT_LOOP => "PrintLoopPass",
         XP_PRINT_MODULE => "PrintModulePass",
@@ -444,6 +480,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_PRINT_INLINE_ADVISOR => { inline_advisor_print(); return PA_ALL; },
         XP_PRINT_MODULE => { print_module_pass(m); return PA_ALL; },
         XP_SHADOW_STACK_GC_LOWERING => { return shadow_stack_gc_lowering_run(m); },
+        XP_GLOBAL_MERGE => { return global_merge_run(m, arg); },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;
