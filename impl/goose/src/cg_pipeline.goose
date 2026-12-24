@@ -137,7 +137,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     // only asserts on the DomTreeUpdater simplifyCFG gets (DwarfEHPrepare already passes one)
     "simplifycfg-require-and-preserve-domtree",
     "large-eh-encoding", "restrict-statepoint-remat", "max-registers-for-gc-values", "use-registers-for-deopt-values",
-    "fixup-allow-gcptr-in-csr",
+    "fixup-allow-gcptr-in-csr", "debug-entry-values",
 ];
 
 // the known options that are not cl::opt<bool> (cl::ValueRequired): "-name value" is "-name=value"

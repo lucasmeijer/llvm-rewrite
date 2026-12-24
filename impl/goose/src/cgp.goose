@@ -223,7 +223,8 @@ fn cgp_run_impl(fv: i32) -> bool {
     }
     // simplifyOffsetableRelocate (DisableGCOpts is false): statepoints
     var sps: i32[>..<] = [];
-    each_inst(fv) { i => if inst_iid(i) == IID_experimental_gc_statepoint { sps.push(i); } };
+    // GCStatepointInst: a call or an invoke of gc.statepoint
+    each_inst(fv) { i => if is_callbase(i) && call_iid(i) == IID_experimental_gc_statepoint { sps.push(i); } };
     for sp in sps { if cgp_simplify_offsetable_relocate(sp) { ever = true; } }
     if cgp_place_dbg_values(fv) { ever = true; }
     if cgp_place_pseudo_probes(fv) { ever = true; }
