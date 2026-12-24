@@ -17613,6 +17613,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/X86/excessive-unrolling.ll::roundtr
 tests/imported/llvm/Transforms/PhaseOrdering/X86/expand-memcmp-middle-end.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/fmaddsub.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/fmaddsub.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/X86/hadd.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/hadd.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/hoist-load-of-baseptr.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/hoist-load-of-baseptr.ll::roundtrip
@@ -17632,6 +17633,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/X86/horizontal-reduce-umax.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/horizontal-reduce-umax.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/horizontal-reduce-umin.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/horizontal-reduce-umin.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/X86/hsub.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/hsub.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/loadcombine.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/loop-idiom-vs-indvars.ll::opt
@@ -18740,6 +18742,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_bullet.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_bullet.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_bullet3.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_bullet3.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_cmpop.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_cmpop.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_dequeue.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/crash_dequeue.ll::roundtrip
@@ -18864,6 +18867,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelement.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelement.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelements-subnodes-same-index.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelements-subnodes-same-index.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelements-vector-ops-shuffle.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelements-vector-ops-shuffle.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelements-with-undef-vector.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/extractelements-with-undef-vector.ll::roundtrip
@@ -18908,6 +18912,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-loads-non-power-of-2.ll:
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-loads-non-power-of-2.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-move-out-of-loop.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-move-out-of-loop.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-node-same-as-vect-but-order.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-node-same-as-vect-but-order.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-node-same-reduced.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gather-node-same-reduced.ll::roundtrip
@@ -18933,7 +18938,9 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/gep_mismatch.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/gep_mismatch.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/geps-non-pow-2.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/geps-non-pow-2.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/hadd-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/hadd-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/hadd.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/hadd.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/horizontal-list.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/horizontal-list.ll::roundtrip
@@ -18945,7 +18952,9 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/horizontal-store-many-uses.ll::
 tests/imported/llvm/Transforms/SLPVectorizer/X86/horizontal-store-many-uses.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/horizontal.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/horizontal.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/hsub-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/hsub-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/hsub.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/hsub.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/icmp-altopcode-after-reordering.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/icmp-altopcode-after-reordering.ll::roundtrip
@@ -19244,6 +19253,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/pr44067-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr44067-inseltpoison.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr44067.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr44067.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/pr46983.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr46983.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr47623.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr47623.ll::roundtrip
@@ -19316,6 +19326,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-same-vals.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-same-vals.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-shl1-add-merge.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-shl1-add-merge.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-transpose.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-transpose.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-vals-used-as-load-indices.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reduction-vals-used-as-load-indices.ll::roundtrip
@@ -19365,7 +19376,9 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/reuse-extracts-in-wider-vect.ll
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reuse-extracts-in-wider-vect.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-extract-scalar-lanes.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-extract-scalar-lanes.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-extracts.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-extracts.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-last-instruction-in-split-node.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-last-instruction-in-split-node.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-mask-with-poison-index.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/reused-mask-with-poison-index.ll::roundtrip
@@ -19501,6 +19514,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-last-inst-vectorized
 tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-last-inst-vectorized.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-marked-to-gather.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-marked-to-gather.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-no-reorder-copy.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-no-reorder-copy.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-num-operands.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/split-node-num-operands.ll::roundtrip
