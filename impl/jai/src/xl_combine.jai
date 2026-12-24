@@ -223,6 +223,8 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.FDIV;      return xl_visit_fdiv(c, n);        // (xl_visit_misc.jai)
         case ISD.ANY_EXTEND_VECTOR_INREG; #through; case ISD.SIGN_EXTEND_VECTOR_INREG; #through;
         case ISD.ZERO_EXTEND_VECTOR_INREG; return xl_visit_extend_vector_inreg(c, n);   // (xl_visit_ext.jai)
+        case ISD.TokenFactor; return xl_visit_token_factor(c, n);   // (xl_visit_token_factor.jai)
+        case ISD.LIFETIME_END; return xl_visit_lifetime_end(c, n);   // (xl_visit_lifetime.jai)
         case ISD.UADDO_CARRY; return xl_visit_uaddo_carry(c, n);   // (xl_visit_carry.jai)
         case ISD.SADDO_CARRY; return xl_visit_saddo_carry(c, n);   // (xl_visit_carry.jai)
         case ISD.USUBO_CARRY; #through; case ISD.SSUBO_CARRY; return xl_visit_subo_carry(c, n);   // (xl_visit_carry.jai)
