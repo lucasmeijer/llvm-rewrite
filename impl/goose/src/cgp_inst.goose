@@ -46,6 +46,7 @@ import ic_combining;
 import cgp;
 import cgp_tl;
 import cgp_addr;
+import implied;
 import ic;
 import ic_builder;
 import simplify_libcalls;
@@ -605,11 +606,44 @@ fn cgp_optimize_cmp(cmp: i32) -> bool, i64 {
         if cgp_combine_to_usub_with_overflow(cmp) { return true, CGP_MODIFY_INST_DT; }
     }
     if cgp_unfold_power_of2_test(cmp) { return true, CGP_NOT_MODIFY_DT; }
-    // foldICmpWithDominatingICmp: -enable-icmp-eq-to-icmp-st is off and isEqualityCmpFoldedWithSignedCmp is true
-    if flag_bool("cgp-icmp-eq2icmp-st", false) { cgp_np("-cgp-icmp-eq2icmp-st"); }
+    if cgp_fold_icmp_with_dominating_icmp(cmp) { return true, CGP_NOT_MODIFY_DT; }
     if cgp_swap_icmp_operands(cmp) { return true, CGP_NOT_MODIFY_DT; }
     if cgp_fold_fcmp_to_fp_class_test(cmp) { return true, CGP_NOT_MODIFY_DT; }
     return false, CGP_NOT_MODIFY_DT;
+}
+
+// foldICmpWithDominatingICmp: X86's isEqualityCmpFoldedWithSignedCmp is true, so only with -cgp-icmp-eq2icmp-st
+fn cgp_fold_icmp_with_dominating_icmp(cmp: i32) -> bool {
+    if !flag_bool("cgp-icmp-eq2icmp-st", false) { return false; }
+    if iop(cmp) != OP_ICMP || cgp_icmp_pred(cmp) != P_EQ { return false; }
+    var u = vals[cmp].first_use;
+    while u >= 0 {
+        let us = uses[u].user;
+        u = uses[u].next;
+        if iop(us) == OP_CONDBR { continue; }
+        if iop(us) == OP_SELECT && op(us, 0) == cmp { continue; }
+        return false;
+    }
+    let cbb = inst_parent(cmp);
+    let dom = single_pred(cbb);
+    if dom < 0 { return false; }
+    let t = block_terminator(dom);
+    if iop(t) != OP_CONDBR || term_succ(t, 1) != cbb { return false; }
+    let dc = op(t, 0);
+    if !is_inst(dc) || iop(dc) != OP_ICMP || op(dc, 0) != op(cmp, 0) || op(dc, 1) != op(cmp, 1) { return false; }
+    let dp = cgp_icmp_pred(dc);
+    if dp != P_SGT && dp != P_SLT { return false; }
+    u = vals[cmp].first_use;
+    while u >= 0 {
+        let us = uses[u].user;
+        u = uses[u].next;
+        if iop(us) == OP_CONDBR { cu_swap_successors(us); continue; }
+        // SelectInst::swapValues + swapProfMetadata
+        cu_use_swap(vals[us].ops + 1, vals[us].ops + 2);
+        cu_swap_prof_metadata(us);
+    }
+    insts[inst_of(cmp)].pred = pred_swapped(dp) as u8;
+    return true;
 }
 
 // sinkAndCmp0Expression
