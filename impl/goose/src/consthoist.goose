@@ -1,8 +1,7 @@
 // ConstantHoisting: port of llvm/lib/Transforms/Scalar/ConstantHoisting.cpp (ConstantHoistingPass::runImpl and the
 // legacy pass llc runs), with X86TTIImpl::getIntImmCostInst / getIntImmCostIntrin
 // (llvm/lib/Target/X86/X86TargetTransformInfo.cpp) and X86TargetLowering::isLegalAddImmediate.
-// -consthoist-with-block-frequency (both values); cl::opts at their defaults: -consthoist-gep
-// (false: constant GEP expressions are not collected), -consthoist-min-num-to-rebase (0).
+// -consthoist-with-block-frequency and -consthoist-gep (both values); -consthoist-min-num-to-rebase at its default (0).
 // Not ported (fail loudly): PGSO with a profile summary (shouldOptimizeForSize of the function).
 import std;
 import ir;
@@ -30,21 +29,26 @@ import implied;
 
 // ConstantUser + ConstantCandidate. A candidate's uses are a linked list over ch_uses in addUser order.
 struct ChUse { inst: i32, idx: i32, next: i32 }
-struct ChCand { cint: i32, cum: i64, first: i32, last: i32, nuses: i32 }
-// UserAdjustment: (Offset, MatInsertPt, User); Ty is always null without -consthoist-gep
-struct ChAdj { off: i32, mat_pt: i32, inst: i32, idx: i32 }
+// cexpr: the constant GEP expression of a -consthoist-gep candidate (cint is then its i32 offset), else -1
+struct ChCand { cint: i32, cexpr: i32, cum: i64, first: i32, last: i32, nuses: i32 }
+// UserAdjustment: (Offset, Ty, MatInsertPt, User); ty -1 = null
+struct ChAdj { off: i32, ty: i32, mat_pt: i32, inst: i32, idx: i32 }
 
 var ch_uses: ChUse[>..<];
 var ch_cands: ChCand[>..<];
 var ch_tmp: ChCand[>..<];
-// ConstantInfo: BaseInt + a run of RebasedConstantInfo (offset, the candidate's uses) in ch_rc
-struct ChInfo { base: i32, rc_at: i32, rc_n: i32 }
-struct ChRc { off: i32, first: i32 }
+// ConstantInfo: BaseInt, BaseExpr (-1 = null) + a run of RebasedConstantInfo (offset, ty, the candidate's uses)
+struct ChInfo { base: i32, bexpr: i32, rc_at: i32, rc_n: i32 }
+struct ChRc { off: i32, ty: i32, first: i32 }
 var ch_infos: ChInfo[>..<];
 var ch_rc: ChRc[>..<];
 // ClonedCastMap: (cast, clone) in insertion order
 var ch_cloned_from: i32[>..<];
 var ch_cloned_to: i32[>..<];
+// ConstGEPCandMap: the GEP candidates of every base global (gv in ch_gcand_gv), the globals in first-use order
+var ch_gcands: ChCand[>..<];
+var ch_gcand_gv: i32[>..<];
+var ch_gvs: i32[>..<];
 
 fn ch_np(what: const u8[:]) { fatal(str("consthoist: ", what, " is not ported yet")); }
 
@@ -90,6 +94,8 @@ fn consthoist_run(fv: i32) -> u32 {
     let opt_for_size = ch_opt_for_size_fn(fv);
     ch_uses.clear(); ch_cands.clear(); ch_infos.clear(); ch_rc.clear();
     ch_cloned_from.clear(); ch_cloned_to.clear();
+    ch_gcands.clear(); ch_gcand_gv.clear(); ch_gvs.clear();
+    let hoist_gep = flag_bool("consthoist-gep", false);
 
     // collectConstantCandidates(Fn). ConstCandMap: ConstantInt -> index in ch_cands (VM_PASS0).
     vm_clear(VM_PASS0);
@@ -98,7 +104,7 @@ fn consthoist_run(fv: i32) -> u32 {
         if vm_has(VM_PASS0, ci) { c = vm_get(VM_PASS0, ci, -1); }
         else {
             c = ch_cands.len;
-            ch_cands.push(ChCand { cint: ci, cum: 0, first: -1, last: -1, nuses: 0 });
+            ch_cands.push(ChCand { cint: ci, cexpr: -1, cum: 0, first: -1, last: -1, nuses: 0 });
             vm_set(VM_PASS0, ci, c);
         }
         let u = ch_uses.len as i32;
@@ -107,6 +113,36 @@ fn consthoist_run(fv: i32) -> u32 {
         ch_cands[c].last = u;
         ch_cands[c].nuses += 1;
         ch_cands[c].cum += cost;
+    }
+    // collectConstantCandidates(ConstCandMap, Inst, Idx, ConstExpr): an inbounds constant GEP off a global
+    fn collect_gep(inst: i32, idx: i64, ce: i32) {
+        if ty_is_vector(vals[ce].ty) { return; }
+        let gv = op(ce, 0);
+        if vals[gv].kind != VK_GVAR { return; }
+        let ib = dl_ptr(ptr_as(vals[gv].ty)).idx;
+        if (gep_flags(ce) & GEP_INBOUNDS) == 0 { return; }
+        let ok, off0 = gep_accumulate_constant_offset(ce);
+        if !ok { return; }
+        let off = ap_u64(off0 as! u64, ib);
+        // Offset.isIntN(32): its active bits
+        if ap_active_bits(off) > 32 { return; }
+        let cost = ch_int_imm_cost_inst(OP_ADD, 1, off, ty_int(ib), inst);
+        if position(ch_gvs, gv) < 0 { ch_gvs.push(gv); }
+        var c: i64 = -1;
+        if vm_has(VM_PASS0, ce) { c = vm_get(VM_PASS0, ce, -1); }
+        else {
+            c = ch_gcands.len;
+            let oc = c_int(T_I32, ap_zext64(off) as! i64);
+            ch_gcands.push(ChCand { cint: oc, cexpr: ce, cum: 0, first: -1, last: -1, nuses: 0 });
+            ch_gcand_gv.push(gv);
+            vm_set(VM_PASS0, ce, c);
+        }
+        let u = ch_uses.len as i32;
+        ch_uses.push(ChUse { inst: inst, idx: idx as i32, next: -1 });
+        if ch_gcands[c].last >= 0 { ch_uses[ch_gcands[c].last].next = u; } else { ch_gcands[c].first = u; }
+        ch_gcands[c].last = u;
+        ch_gcands[c].nuses += 1;
+        ch_gcands[c].cum += cost;
     }
     fn collect_int(inst: i32, idx: i64, ci: i32) {
         if ty_is_vector(vals[ci].ty) { return; }
@@ -125,6 +161,7 @@ fn consthoist_run(fv: i32) -> u32 {
             if is_cint(op(opnd, 0)) { collect_int(inst, idx, op(opnd, 0)); return; }
         }
         if is_cexpr(opnd) {
+            if hoist_gep && cexpr_op(opnd) == OP_GEP { collect_gep(inst, idx, opnd); }
             if !is_cast_op(cexpr_op(opnd)) { return; }
             if is_cint(op(opnd, 0)) { collect_int(inst, idx, op(opnd, 0)); return; }
         }
@@ -146,7 +183,27 @@ fn consthoist_run(fv: i32) -> u32 {
         b = block_next(b);
     }
 
-    // findBaseConstants(nullptr)
+    // findBaseConstants(nullptr), then findBaseConstants(GV) for every GV of ConstGEPCandMap
+    ch_find_base_constants(opt_for_size);
+    for gv in ch_gvs {
+        ch_cands.clear();
+        for k in ch_gcands.len { if ch_gcand_gv[k] == gv { ch_cands.push(ch_gcands[k]); } }
+        ch_find_base_constants(opt_for_size);
+    }
+
+    // emitBaseConstants(nullptr) and emitBaseConstants(GV): ch_infos holds them in that order
+    var changed = false;
+    if ch_infos.len > 0 { changed = ch_emit_base_constants(fv, entry); }
+
+    // deleteDeadCastInst
+    for c in ch_cloned_from { if vals[c].first_use < 0 { inst_erase_from_parent(c); } }
+    vm_clear(VM_PASS0);
+    if !changed { return PA_ALL; }
+    return PA_CFG;
+}
+
+// findBaseConstants over ch_cands
+fn ch_find_base_constants(opt_for_size: bool) {
     if ch_cands.len > 0 {
         ch_sort_cands();
         var minv: i64 = 0;
@@ -172,16 +229,6 @@ fn consthoist_run(fv: i32) -> u32 {
         }
         ch_find_and_make_base(minv, ch_cands.len, opt_for_size);
     }
-
-    // emitBaseConstants(nullptr)
-    var changed = false;
-    if ch_infos.len > 0 { changed = ch_emit_base_constants(fv, entry); }
-
-    // deleteDeadCastInst
-    for c in ch_cloned_from { if vals[c].first_use < 0 { inst_erase_from_parent(c); } }
-    vm_clear(VM_PASS0);
-    if !changed { return PA_ALL; }
-    return PA_CFG;
 }
 
 // getIntImmCostInst(Opcode, Idx, Imm, Ty, TCK_SizeAndLatency, Inst) for X86: the icmp equality case looks at the
@@ -268,9 +315,10 @@ fn ch_find_and_make_base(s: i64, e: i64, opt_for_size: bool) {
     for c in s..e {
         let diff = ap_sub(ci_ap(ch_cands[c].cint), ci_ap(base));
         let off = if ap_is_zero(diff) { -1 } else { c_int_ap(ty, diff) };
-        ch_rc.push(ChRc { off: off, first: ch_cands[c].first });
+        let cty = if ch_cands[c].cexpr >= 0 { vals[ch_cands[c].cexpr].ty as i32 } else { -1 };
+        ch_rc.push(ChRc { off: off, ty: cty, first: ch_cands[c].first });
     }
-    ch_infos.push(ChInfo { base: base, rc_at: at, rc_n: (e - s) as i32 });
+    ch_infos.push(ChInfo { base: base, bexpr: ch_cands[maxc].cexpr, rc_at: at, rc_n: (e - s) as i32 });
 }
 
 // findMatInsertPt(Inst, Idx); idx < 0 = ~0U
@@ -386,10 +434,20 @@ fn ch_update_operand(inst: i32, idx: i64, mat: i32) -> bool {
 }
 
 // emitBaseConstants(Base, Adj)
-fn ch_emit_adj(base: i32, a: ChAdj) {
+fn ch_emit_adj(base: i32, a0: ChAdj) {
+    var a = a0;
     var mat = base;
+    if a.off < 0 && a.ty >= 0 && a.ty != vals[base].ty as i32 { a.off = c_int(T_I32, 0); }
     if a.off >= 0 {
-        mat = build_before(OP_ADD, vals[base].ty, [base, a.off], "const_mat", a.mat_pt);
+        if a.ty >= 0 {
+            let g = create_inst(OP_GEP, vals[base].ty as i32, [base, a.off]);
+            insts[inst_of(g)].ty2 = T_I8;
+            inst_insert_before(g, a.mat_pt);
+            set_name(g, "mat_gep");
+            mat = build_before(OP_BITCAST, a.ty, [g], "mat_bitcast", a.mat_pt);
+        } else {
+            mat = build_before(OP_ADD, vals[base].ty, [base, a.off], "const_mat", a.mat_pt);
+        }
         ch_set_dbg(mat, ch_dbg(a.inst));
     }
     let opnd = op(a.inst, a.idx as i64);
@@ -409,6 +467,10 @@ fn ch_emit_adj(base: i32, a: ChAdj) {
             ch_cloned_to.push(cl);
         }
         ch_update_operand(a.inst, a.idx as i64, cl);
+        return;
+    }
+    if is_cexpr(opnd) && cexpr_op(opnd) == OP_GEP {
+        ch_update_operand(a.inst, a.idx as i64, mat);
         return;
     }
     if is_cexpr(opnd) {
@@ -479,13 +541,14 @@ fn ch_emit_base_constants(fv: i32, entry: i32) -> bool {
                     let mp = mat_pts[mc];
                     mc++;
                     if ips.len == 1 || dt_dominates_block(DT_DOM, inst_parent(ip), inst_parent(mp)) {
-                        todo.push(ChAdj { off: rc.off, mat_pt: mp, inst: ch_uses[u].inst, idx: ch_uses[u].idx });
+                        todo.push(ChAdj { off: rc.off, ty: rc.ty, mat_pt: mp, inst: ch_uses[u].inst, idx: ch_uses[u].idx });
                     }
                     u = ch_uses[u].next;
                 }
             }
-            let ty = vals[info.base].ty;
-            let base = create_inst(OP_BITCAST, ty, [info.base]);
+            let bc = if info.bexpr >= 0 { info.bexpr } else { info.base };
+            let ty = vals[bc].ty;
+            let base = create_inst(OP_BITCAST, ty, [bc]);
             if ip_head { inst_insert_before_head(base, ip); } else { inst_insert_before(base, ip); }
             set_name(base, "const");
             ch_set_dbg(base, ch_dbg(ip));

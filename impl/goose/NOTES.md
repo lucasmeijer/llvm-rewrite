@@ -1964,7 +1964,8 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   the opcodes change. vecutils.goose and ic_calls.goose still fail loudly on VP intrinsics; evp_row / VP_EVL_POS
   are what they need.
 - Not ported in the llc IR passes (fail loudly; the imported tests that need them): AtomicExpand's generic / RMW / cmpxchg libcalls, InterleavedAccess's AVX lowering
-  (X86InterleavedAccess.cpp), ConstantHoisting's -consthoist-gep.
+  (X86InterleavedAccess.cpp). ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every
+  ConstantHoisting test and the 261 O2 llc inputs).
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
   canon-freeze, loop-term-fold, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist,
   interleaved-access, expand-reductions, x86-partial-reduction and require<libcall-lowering-info> into

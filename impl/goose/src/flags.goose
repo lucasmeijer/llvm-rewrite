@@ -26,7 +26,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "enable-lsr-phielim", "lsr-exp-narrow", "lsr-filter-same-scaled-reg",
     "lsr-insns-cost", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "profile-guided-section-prefix",
     "profile-unknown-in-special-section", "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis",
-    "addr-sink-new-select", "force-split-store", "consthoist-with-block-frequency",
+    "addr-sink-new-select", "force-split-store", "consthoist-with-block-frequency", "consthoist-gep",
     "expandvp-override-evl-transform", "expandvp-override-mask-transform",
     "disable-vector-combine", "disable-binop-extract-shuffle", "vector-combine-max-scan-instrs",   // vector-combine
     "adce-remove-loops", "adce-remove-control-flow",

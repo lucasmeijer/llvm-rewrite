@@ -104,7 +104,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "disable-cgp-ext-ld-promotion", "disable-preheader-protect", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "profile-guided-section-prefix", "profile-unknown-in-special-section",
     "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis", "addr-sink-new-select", "force-split-store",
-    "expandvp-override-evl-transform", "expandvp-override-mask-transform",
+    "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {
