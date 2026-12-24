@@ -28,6 +28,9 @@ SDF_NUW :: 1 << 0; SDF_NSW :: 1 << 1; SDF_EXACT :: 1 << 2; SDF_DISJOINT :: 1 << 
 SDF_NNAN :: 1 << 5; SDF_NINF :: 1 << 6; SDF_NSZ :: 1 << 7; SDF_ARCP :: 1 << 8; SDF_CONTRACT :: 1 << 9;
 SDF_AFN :: 1 << 10; SDF_REASSOC :: 1 << 11; SDF_NOFPEXCEPT :: 1 << 12; SDF_UNPREDICTABLE :: 1 << 13;
 SDF_SAMESIGN :: 1 << 14; SDF_INBOUNDS :: 1 << 15;
+// SDNodeFlags::FastMathFlags
+SDF_FAST_MATH :: SDF_NNAN | SDF_NINF | SDF_NSZ | SDF_ARCP | SDF_CONTRACT | SDF_AFN | SDF_REASSOC;
+SD_FLAGS_FROM_INSERTER :: 0xFFFF_FFFF;   // (sd_get_node_vts: no flags given, use dag.inserter_flags)
 
 // ISD::CondCode, ISD::LoadExtType, ISD::MemIndexedMode: ISD.SETEQ.., ISD.NON_EXTLOAD.., ISD.UNINDEXED.. (cgt_isd.jai)
 
@@ -145,6 +148,8 @@ Sel_Dag :: struct {
     // e == SD_NULL_NODE, in the order LLVM's listeners would see them
     listen_events: bool;
     events: [..] struct { n: u32; e: u32; };
+    // SelectionDAG::FlagInserter: the flags of nodes created by the getNode forms that take no flags (0 = none)
+    inserter_flags: u32;
     shuffle_masks: [..] [] s32;   // VECTOR_SHUFFLE masks (n_aux = index; sd_vector.jai)   // DAGUpdateListener::NodeDeleted(N, E)
     isel_pos: u32 = SD_NULL_NODE;   // SelectionDAGISel's ISelUpdater: advanced past a node before it is unlinked
     new_nodes_must_have_legal_types: bool;
@@ -852,7 +857,8 @@ sd_get_poison :: (dag: *Sel_Dag, vt: MVT) -> SDValue { return sd_get_node(dag, I
 // ---------------------------------------------------------------- getNode
 
 sd_get_node :: (dag: *Sel_Dag, opc: u32, vt: MVT, ops: .. SDValue) -> SDValue {
-    return sd_get_node_flags(dag, opc, vt, ops, 0);
+    // getNode without flags: `if (Inserter) Flags = Inserter->getFlags()`
+    return sd_get_node_flags(dag, opc, vt, ops, dag.inserter_flags);
 }
 sd_get_node_flags :: (dag: *Sel_Dag, opc: u32, vt: MVT, ops_in: [] SDValue, flags: u32) -> SDValue {
     ops := ops_in;
@@ -900,7 +906,8 @@ sd_get_node_flags :: (dag: *Sel_Dag, opc: u32, vt: MVT, ops_in: [] SDValue, flag
     return .{ sd_get_node_raw(dag, opc, sd_get_vt_list(dag, vt), ops, flags), 0 };
 }
 // getNode(Opcode, DL, SDVTList, Ops): multiple results
-sd_get_node_vts :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags: u32 = 0) -> SDValue {
+sd_get_node_vts :: (dag: *Sel_Dag, opc: u32, vts: u32, ops: [] SDValue, flags_in: u32 = SD_FLAGS_FROM_INSERTER) -> SDValue {
+    flags := ifx flags_in == SD_FLAGS_FROM_INSERTER then dag.inserter_flags else flags_in;
     if dag.vtl_count[vts] == 1 return sd_get_node_flags(dag, opc, dag.vt_pool[dag.vtl_start[vts]], ops, flags);
     return .{ sd_get_node_raw(dag, opc, vts, ops, flags), 0 };
 }

@@ -200,6 +200,10 @@ xl_legalize_op :: (lz: *Xl_Dag_Legalizer, n: u32) {
                 }
                 xl_fatal(tprint("unsupported: libcall for % (%)", isd_node_name(opc), mvt_name(vt0)));
             case LA_PROMOTE;
+                // PromoteNode: preserve fast math flags (SelectionDAG::FlagInserter)
+                saved_inserter_flags := dag.inserter_flags;
+                dag.inserter_flags = dag.n_flags[n] & SDF_FAST_MATH;
+                defer dag.inserter_flags = saved_inserter_flags;
                 if opc == ISD.SINT_TO_FP || opc == ISD.UINT_TO_FP || opc == ISD.FP_TO_SINT || opc == ISD.FP_TO_UINT {
                     xl_ld_replace(lz, .{n, 0}, xl_promote_fp_int_conversion(dag, st, n));
                     return;

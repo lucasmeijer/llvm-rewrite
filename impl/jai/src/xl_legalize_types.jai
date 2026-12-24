@@ -268,6 +268,7 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
     // of the root. (LLVM's HandleSDNode also passes through the worklist once the root is processed; it legalizes
     // nothing and creates nothing, so leaving it out does not change the order of the other nodes.)
     h := sd_handle_begin(dag, dag.root);
+    saved_inserter_flags := dag.inserter_flags;
     // The root of the dag may dangle to deleted nodes until the type legalizer is done. Set it to null to avoid
     // confusion.
     dag.root = SD_NULL;
@@ -283,6 +284,8 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
     while tl.worklist.count {
         n := pop(*tl.worklist);
         assert(dag.n_id[n] == XL_TL_READY, "Node should be ready if on worklist!");
+        // Preserve fast math flags (SelectionDAG::FlagInserter for the nodes created while legalizing N)
+        dag.inserter_flags = dag.n_flags[n] & SDF_FAST_MATH;
         node_done := false;
         if !xl_tl_ignore_node_results(dag, n) {
             // Scan the values produced by the node, checking to see if any result types are illegal. The calls must
@@ -374,6 +377,7 @@ xl_legalize_types :: (dag: *Sel_Dag, st: *X86_Lowering) -> bool {
             if sd_nops(dag, user) == 1 array_add(*tl.worklist, user);
         }
     }
+    dag.inserter_flags = saved_inserter_flags;
     // If the root changed (e.g. it was a dead load) update the root.
     dag.root = sd_handle_end(dag, h);
     // Remove dead nodes. Implicit folding by the DAG.getNode operators and node morphing can cause unreachable nodes
