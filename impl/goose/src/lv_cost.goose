@@ -423,7 +423,7 @@ fn cm_div_rem_speculation_cost(i: i32, vf: i64) -> i64, i64 {
 }
 // isDivRemScalarWithPredication(ScalarCost, MaskedCost)
 fn cm_is_div_rem_scalar_with_predication(sc: i64, mc: i64) -> bool {
-    if flag_given("force-masked-divrem") { return !flag_bool("force-masked-divrem", false); }
+    if flag_given("force-widen-divrem-via-masked-intrinsic") { return !flag_bool("force-widen-divrem-via-masked-intrinsic", false); }
     return sc < mc;
 }
 // isScalarWithPredication(I, VF) for a division or remainder

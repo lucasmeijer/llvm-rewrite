@@ -1722,6 +1722,16 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   makes the same matches and cost decisions as LLVM (incl. ExtendAndReplaceConstantOp's plan change) but fails
   loudly where LLVM would build a VPExpressionRecipe. Quirk kept: LLVM's legacy pattern cost passes the descriptor's
   FMF and the VPlan cost passes the recipe's FMF (an engaged empty FMF makes TTI cost an *ordered* reduction).
+- **More LV pieces (2026-12-25).** handleMaxMinNumReductions (NaN early exit), truncated reductions, FMin/FMax as
+  compare + select (explicitly unknown !prof "loop-utils" when profiled), reverse masked accesses, masked div/rem
+  intrinsics (+ narrowing), widened pointer inductions, FP scalar IV steps, reverse interleave groups, replicated
+  llvm.assume (AssumptionCache), the llvm.loop.vectorize.body / .epilogue tags with remarks enabled
+  (opt_remarks_enabled in flags.goose, set by opt.goose). SCEV: createAddRecFromPHIWithCasts with its
+  PredicatedSCEVRewrites cache (scev_lt sc_prw_*), IVDescriptors getCastsForInductionPHI. minsize functions use
+  TCK_CodeSize in LLVM: the tie-break and pred-block divisor are ported, X86 costs fail loudly (the X86 TTI here only
+  models reciprocal throughput). Still loud: outer loops (VPlan-native path; every VPlan transform would need
+  nested regions), scalable VFs, VFDatabase vector variants, VPExpressionRecipe, active lane masks, masked
+  interleave groups, partial-alias masking, followup loop metadata.
 - Files: iv_descriptors (RecurrenceDescriptor / InductionDescriptor), lv_legality (hints, legality, LAA glue),
   lv_interleave (InterleavedAccessInfo), lv_cm (widening / uniform / scalar decisions), lv_cost (the legacy
   LoopVectorizationCostModel costs, incl. interleave groups and minimal-bitwidth truncation), lv_minbw

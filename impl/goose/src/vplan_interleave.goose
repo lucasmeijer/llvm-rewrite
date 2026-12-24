@@ -152,7 +152,15 @@ fn vpt_create_interleave_groups(groups: const i32[:], epilogue_allowed: bool) {
             vpb_set_before(ip);
             addr = vp_val(vpb_nary(VPI_PTR_ADD, [vp_op(ip, 0), offv], vpf_gep(nw), -1, "", -1));
         }
-        if ig_is_reverse(g) { vp_unported("reverse interleave groups"); }
+        // a reverse group: the index refers to the last vector lane (a VPVectorEndPointerRecipe with stride -Factor)
+        if ig_is_reverse(g) {
+            let rp = vp_new_single_def(VPR_VECTOR_END_POINTER, [addr, vph.vf], vp_scalar_type(addr), -1, vpr[ip].dl);
+            vpr[rp].src_elt_ty = laa_ldst_type(ir_ip);
+            vpr[rp].stride = -ig_factor(g);
+            vpr[rp].f = vpf_gep(nw);
+            vp_insert_before(rp, ip);
+            addr = vpr[rp].def;
+        }
         let mask = if vpr[ip].masked { vp_op(ip, vp_nops(ip) - 1) } else { -1 };
         if mask >= 0 || gaps { vp_unported("masked interleave groups"); }
         let vpig = vp_new_interleave(g, addr, stored, mask, gaps, md, vpr[ip].dl);

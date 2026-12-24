@@ -317,7 +317,7 @@ fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
     if inst_get_md(block_terminator(latch), md_kind_id("prof")) >= 0 {
         // addBranchWeightToMiddleTerminator: TripCount % VectorStep assumed equally distributed
         let mb = vp_middle_block();
-        let mt = vpb[mb].last;
+        let mt = vp_terminator(mb);
         if mt >= 0 && vpr[mt].kind == VPR_INSTRUCTION {
             if vpr[mt].opcode != VPI_BRANCH_ON_COND { fatal("internal: loop-vectorize: must have a BranchOnCond"); }
             let ws: u64[2] = [1, (uf * vf - 1) as u64];
