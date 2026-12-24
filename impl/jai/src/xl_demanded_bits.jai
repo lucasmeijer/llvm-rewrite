@@ -1023,7 +1023,7 @@ xl_cmb_simplify_demanded_bits_mask :: (c: *Xl_Combiner, op: SDValue, demanded: u
     return true;
 }
 
-// visitOR / visitSRA: only their SimplifyDemandedBits step is ported so far (the folds before and after
+// visitSRA: only its SimplifyDemandedBits step is ported so far (the folds before and after
 // it in DAGCombiner.cpp are not)
 xl_visit_demanded_bits_only :: (c: *Xl_Combiner, n: u32) -> SDValue {
     vt := sd_node_vt(c.dag, n, 0);

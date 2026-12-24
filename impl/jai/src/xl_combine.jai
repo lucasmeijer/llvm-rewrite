@@ -220,7 +220,8 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.TRUNCATE; return xl_visit_truncate(c, n);
         case ISD.INSERT_VECTOR_ELT; return xl_visit_insert_vector_elt(c, n);
         case ISD.EXTRACT_VECTOR_ELT; return xl_visit_extract_vector_elt(c, n);   // (xl_demanded_elts.jai)
-        case ISD.OR; #through; case ISD.SRA; return xl_visit_demanded_bits_only(c, n);   // (xl_demanded_bits.jai)
+        case ISD.OR;    return xl_visit_or(c, n);      // (xl_visit_logic.jai)
+        case ISD.SRA;   return xl_visit_sra(c, n);     // (xl_visit_shifts.jai)
         case ISD.SHL;   return xl_visit_shl(c, n);     // (xl_visit_shifts.jai)
         case ISD.STORE; return xl_visit_store(c, n);   // (xl_combine_store.jai)
         case ISD.LOAD;  return xl_visit_load(c, n);    // (xl_combine_store.jai)
@@ -241,7 +242,7 @@ xl_setcc_inverse :: (cc: u32, op_vt: MVT) -> u32 {
 }
 
 // visitXOR (scalars: the folds listed in order; foldBinOpIntoSelect, the min-signed visitADDLike call, the
-// SELECT_CC/STRICT setcc equivalents, hoistLogicOpWithSameOpcodeHands, foldLogicOfShifts, foldLogicTreeOfShifts,
+// SELECT_CC/STRICT setcc equivalents, foldLogicOfShifts, foldLogicTreeOfShifts,
 // unfoldMaskedMerge, combineCarryDiamond and the min/max fold are not ported)
 xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag; st := c.st;
@@ -346,6 +347,11 @@ xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // fold (xor (shl 1, x), -1) -> (rotl ~1, x)
     if xl_is_operation_legal_or_custom(st, ISD.ROTL, vt) && n0_opc == ISD.SHL && xl_is_all_ones_constant(dag, n1) && xl_is_one_constant(dag, sd_op(dag, n0.node, 0))
         return sd_get_node(dag, ISD.ROTL, vt, sd_get_constant(dag, ~cast(u64) 1 & kb_mask(cast(u32) bits), vt), sd_op(dag, n0.node, 1));
+    // Simplify: xor (op x...), (op y...)  -> (op (xor x, y))  (xl_visit_logic.jai)
+    if n0_opc == sd_vopc(dag, n1) {
+        r := xl_hoist_logic_op_with_same_opcode_hands(c, n);
+        if !sd_is_null(r) return r;
+    }
     // Simplify the expression using non-local knowledge. (xl_demanded_bits.jai)
     if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     return SD_NULL;

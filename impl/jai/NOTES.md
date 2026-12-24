@@ -136,6 +136,16 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   sqrt/sin/cos/.../ldexp/copysign calls whose call site doesn't write memory become DAG nodes (FSQRT -> sqrtsd);
   PartiallyInlineLibCalls leaves such a call in its fast path, so partialsums went from 2.5M sqrt calls to
   none: 982.97M -> 955.47M instructions (LLVM 955.47M).
+- **visitOR / visitSRA** (xl_visit_logic.jai, xl_visit_shifts.jai): scalar visitOR with visitORLike,
+  visitORCommutative and hoistLogicOpWithSameOpcodeHands (also called from visitXOR), visitSRA with
+  visitShiftByConstant (also from visitSHL/visitSRL) and X86 combineShiftRightArithmetic: `(sra (shl x, 32), 29)`
+  becomes `shl (sext_inreg x, i32), 3`, i.e. movslq + a scaled address (hash 12.754G -> 12.748G instructions, LLVM
+  12.737G; the rest is a `cmp $1` + `lea` where LLVM has `dec` with the flags, scheduling/peephole).
+- **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
+  geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
+  1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower
+  (lpbench 1.16 -> 1.35, heapsort 1.08 -> 1.24, hash 1.06 -> 1.20, ary3) execute the same number of instructions
+  before and after (callgrind, base vs new llc): timing noise / code layout, as noted for lpbench above.
 - **Remaining gaps in the measured programs are mostly outside the DAG combiner**: n-body (a `xorps` dependency
   break because sqrtsd's destination register differs from its source), flops-2 (a loop-carried `movapd` the
   coalescer leaves), matmul_f64_4x4 (spills: same instruction count otherwise), lpbench/heapsort (identical counts:
