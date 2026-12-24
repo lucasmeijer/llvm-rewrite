@@ -176,8 +176,9 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   simplifyFPBinop) and **LowerUINT_TO_FP_i64** (xl_lower_uint_to_fp.jai, the vector punpckldq/subpd form instead of
   the scalar expansion). Measured over 51 O2 test-suite benchmarks (callgrind instructions vs llc, geomean):
   1.016 before this session's batches (origin/main 56e65e9d) -> 1.005 (Oscar 1.16 -> 1.00, richards 1.09 -> 1.01,
-  whetstone 1.04 -> 1.00, partialsums -> 1.00). The rest is mostly register allocation (matmul_f64_4x4 1.07,
-  flops-2 1.05: spills and loop-carried copies).
+  whetstone 1.04 -> 1.00, partialsums -> 1.00). LowerUINT_TO_FP_i64 alone only took puzzle 1.287G -> 1.280G (llc
+  1.155G; the rest is a v4i64 -> v4i32 truncate, see below). matmul_f64_4x4 1.07 and flops-2 1.05 were not register
+  allocation but the BURR scheduler: both equal llc with the source scheduler (2026-12-24 section).
 - **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
   geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
   1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower
@@ -4663,9 +4664,7 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   {setcc, br, select} x {float, double, x86_fp80} over 0/-0/NaN/Inf inputs, every int<->fp conversion (signed and
   unsigned, i8..i64, u64 around 2^63/2^64), every scalar FP intrinsic and is.fpclass mask, f80 args/returns/varargs and
   half arithmetic, linked against a C driver and diffed with llc -O0's binary: all identical.
-- Deliberate deviations from LLVM's node shapes (same values): LowerUINT_TO_FP_i64 (u64 -> f64) uses the scalar
-  __floatundidf sequence of TargetLowering::expandUINT_TO_FP instead of the punpckldq/subpd vector form (needs
-  shuffles); vectorizeExtractedCast / lowerFPToIntToFP (vector cvt for `(double)(int)x`) are not ported; splat FP
+- Deliberate deviations from LLVM's node shapes (same values): vectorizeExtractedCast / lowerFPToIntToFP (vector cvt for `(double)(int)x`) are not ported; splat FP
   masks (fneg/fabs/copysign) are loaded straight from the constant pool (`xl_get_fp_splat_constant_load`, what
   ExpandBUILD_VECTOR produces) instead of going through BUILD_VECTOR lowering; combineFMinNumFMaxNum (an X86 DAG combine) runs when
   FMINNUM/FMAXNUM are legalized; the DAG-combine lowerX86FPLogicOp (vector FP logic -> integer logic) is done
@@ -5214,4 +5213,8 @@ Not ported / next steps:
   constructors do. Before, constants from ConstantHoisting bitcasts were scheduled at the block top and kept in
   callee-saved registers across calls (frame_return_address main 293 -> 200 instructions = llc).
 - Static instruction count over tests/e2e/O2: 1.0118x -> 1.0103x llc; functions with exactly llc's count
-  1588 -> 1612 of 1719. -O0 output changes too.
+  1588 -> 1612 of 1719. -O0 output changes too. Callgrind vs the BURR build: matmul_f64_4x4 7.30G -> 6.80G,
+  flops-2 1.602G -> 1.524G, n-body 3.115G -> 3.070G, revertBits 1.359G -> 1.342G (all = llc), linpack 10.47G ->
+  10.38G (llc 10.41G), spectral-norm 2.042G -> 2.082G (= llc; BURR happened to beat llc there).
+- Open (jai_isel's area): BenchmarkGame/puzzle's whole remaining gap (1.280G vs 1.155G) is one loop truncating
+  v4i64 -> v4i32: llc `shufps $0x88`, we `pshufd; pshufd; punpcklqdq`.
