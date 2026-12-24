@@ -29,6 +29,7 @@ import wvh;
 import scev;
 import dbgutil;
 import dinfo;
+import ic_andorxor;
 import instsimplify;
 import gen_iids;
 import gen_attrs;
@@ -796,6 +797,10 @@ fn cgp_recursively_delete_dead_gep(g: i32) {
 fn cgp_make_bit_reverse(i: i32) -> bool {
     if !ty_is_int(vals[i].ty) { return false; }
     if !tl_legal_or_custom(XISD_BITREVERSE, x86_value_type(vals[i].ty, true)) { return false; }
-    cgp_np("makeBitReverse (BITREVERSE legal)");
-    return false;
+    if !ic::recognize_bswap_or_bitreverse_idiom(i, false, true) { return false; }
+    let last = ic::bp_inserted[ic::bp_inserted.len - 1];
+    cgp_rauw(i, last);
+    cgp_large_offset_gep_erase(i);
+    cu_recursively_delete_dead(i);
+    return true;
 }

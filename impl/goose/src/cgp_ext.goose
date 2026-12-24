@@ -4,10 +4,10 @@
 // optimizeFunnelShift, tryToSinkFreeOperands, optimizeSwitchType, optimizeSwitchPhiConstants, fixupDbgVariableRecord,
 // placeDbgValues, placePseudoProbes) and of llvm/lib/Transforms/Utils/BypassSlowDivision.cpp (bypassSlowDivision),
 // with the X86 hooks: X86TTIImpl::isProfitableToSinkOperands / isVectorShiftByScalarCheap /
-// isExpensiveToSpeculativelyExecute (llvm/lib/Target/X86/X86TargetTransformInfo.cpp).
+// isExpensiveToSpeculativelyExecute (llvm/lib/Target/X86/X86TargetTransformInfo.cpp); splitMergedValStore with
+// X86TargetLowering::isMultiStoresCheaperThanBitsMerge.
 // What X86 turns off is a constant here: shouldConsiderAddressTypePromotion (so performAddressTypePromotion and
-// mergeSExts never run), shouldConvertSplatType, canCombineStoreAndExtract, isMultiStoresCheaperThanBitsMerge,
-// preferZeroCompareBranch, shouldOptimizeMulOverflowWithZeroHighBits, optimizeExtendOrTruncateConversion;
+// mergeSExts never run), shouldConvertSplatType, canCombineStoreAndExtract, preferZeroCompareBranch, shouldOptimizeMulOverflowWithZeroHighBits, optimizeExtendOrTruncateConversion;
 // splitBranchCondition needs FastISel (never at -O1 and above).
 // Also optimizeInlineAsmInst / IsOperandAMemoryOperand (with the constraint parsing below),
 // tryUnmergingGEPsAcrossIndirectBr and SplitIndirectBrCriticalEdges.
@@ -62,7 +62,73 @@ fn cgp_val_to_sext_nonempty() -> bool { false }
 fn cgp_merge_sexts(fv: i32) -> bool { false }
 fn cgp_seen_chains_clear() { }
 fn cgp_val_to_sext_clear() { }
-fn cgp_split_merged_val_store(i: i32) -> bool { false }
+// splitMergedValStore(SI, DL, TLI): a store of `or (zext L), (shl (zext H), half)` becomes two half-width stores
+// when X86TargetLowering::isMultiStoresCheaperThanBitsMerge (one side floating point before its bitcast, the other
+// integer) or -force-split-store
+fn cgp_split_merged_val_store(si: i32) -> bool {
+    let v = op(si, 0);
+    let st = vals[v].ty as i32;
+    if ty_kind(st) == TK_SVEC { return false; }
+    let bits = dl_size_bits(st);
+    if bits == 0 || dl_store_size(st) * 8 != bits { return false; }
+    let half = bits / 2;
+    let sst = ty_int(half);
+    if dl_store_size(sst) * 8 != half { return false; }
+    // isSimple: not volatile, not atomic
+    if (insts[inst_of(si)].bits & 1) != 0 || insts[inst_of(si)].ord != 0 { return false; }
+    if !(is_inst(v) && iop(v) == OP_OR) { return false; }
+    var lv: i32 = -1;
+    var hv: i32 = -1;
+    for k in 2 {
+        let a = op(v, k);
+        let b = op(v, 1 - k);
+        if !(is_inst(a) && iop(a) == OP_ZEXT && cgp_one_use(a)) { continue; }
+        if !(is_inst(b) && iop(b) == OP_SHL && cgp_one_use(b) && cgp_specific_int(op(b, 1), half as u64)) { continue; }
+        let z = op(b, 0);
+        if !(is_inst(z) && iop(z) == OP_ZEXT && cgp_one_use(z)) { continue; }
+        lv = op(a, 0);
+        hv = op(z, 0);
+        break;
+    }
+    if lv < 0 { return false; }
+    if !ty_is_int(vals[lv].ty) || dl_size_bits(vals[lv].ty) > half || !ty_is_int(vals[hv].ty) || dl_size_bits(vals[hv].ty) > half {
+        return false;
+    }
+    let lbc = if is_inst(lv) && iop(lv) == OP_BITCAST { lv } else { -1 };
+    let hbc = if is_inst(hv) && iop(hv) == OP_BITCAST { hv } else { -1 };
+    let lt = if lbc >= 0 { vals[op(lbc, 0)].ty as i32 } else { vals[lv].ty as i32 };
+    let ht = if hbc >= 0 { vals[op(hbc, 0)].ty as i32 } else { vals[hv].ty as i32 };
+    let cheaper = (ty_is_fp(lt) && ty_is_int(ht)) || (ty_is_int(lt) && ty_is_fp(ht));
+    if !flag_bool("force-split-store", false) && !cheaper { return false; }
+    irb_set_prefix("");
+    irb_set_before(si);
+    var l2 = lv;
+    var h2 = hv;
+    if lbc >= 0 && inst_parent(lbc) != inst_parent(si) { l2 = irb_cast(OP_BITCAST, op(lbc, 0), vals[lbc].ty as i32, "", false); }
+    if hbc >= 0 && inst_parent(hbc) != inst_parent(si) { h2 = irb_cast(OP_BITCAST, op(hbc, 0), vals[hbc].ty as i32, "", false); }
+    let little = !dl_big_endian;
+    cgp_create_split_store(si, l2, false, sst, half, little);
+    cgp_create_split_store(si, h2, true, sst, half, little);
+    inst_erase_from_parent(si);
+    return true;
+}
+fn cgp_create_split_store(si: i32, v0: i32, upper: bool, sst: i32, half: i64, little: bool) {
+    // CreateZExtOrBitCast
+    let v = if vals[v0].ty as i32 == sst { v0 } else if ty_bits(vals[v0].ty) == half { irb_cast(OP_BITCAST, v0, sst, "", false) }
+            else { irb_cast(OP_ZEXT, v0, sst, "", false) };
+    var addr = op(si, 1);
+    var al = cgp_inst_align(si);
+    if (little && upper) || (!little && !upper) {
+        let one = c_int(T_I32, 1);
+        addr = irb_gep(sst, addr, [one], 0, "", false);
+        // commonAlignment(Alignment, HalfValBitSize / 8)
+        let hb = half / 8;
+        var m = al | hb;
+        al = m & (0 - m);
+    }
+    irb_store(v, addr, al, false);
+}
+fn cgp_inst_align(i: i32) -> i64 { let a = insts[inst_of(i)].align; return if a == 0 { 1 } else { (1 as i64) << ((a - 1) as u64) }; }
 fn cgp_optimize_shuffle_vector_inst(i: i32) -> bool { false }
 fn cgp_optimize_extract_element_inst(i: i32) -> bool { false }
 fn cgp_optimize_branch(i: i32) -> bool { false }
