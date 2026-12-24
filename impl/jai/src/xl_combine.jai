@@ -210,6 +210,16 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.MUL;   return xl_visit_mul(c, n);
         case ISD.SETCC; return xl_visit_setcc(c, n);
         case ISD.BRCOND; return xl_visit_brcond(c, n);   // (xl_simplify_setcc.jai)
+        case ISD.SMIN; #through; case ISD.SMAX; #through; case ISD.UMIN; #through;
+        case ISD.UMAX;  return xl_visit_iminmax(c, n);    // (xl_visit_misc.jai)
+        case ISD.ABS;   return xl_visit_abs(c, n);        // (xl_visit_misc.jai)
+        case ISD.SADDO; #through; case ISD.UADDO; return xl_visit_addo(c, n);   // (xl_visit_misc.jai)
+        case ISD.SSUBO; #through; case ISD.USUBO; return xl_visit_subo(c, n);   // (xl_visit_misc.jai)
+        case ISD.FP_ROUND;  return xl_visit_fp_round(c, n);    // (xl_visit_misc.jai)
+        case ISD.FP_EXTEND; return xl_visit_fp_extend(c, n);   // (xl_visit_misc.jai)
+        case ISD.FABS;      return xl_visit_fabs(c, n);        // (xl_visit_misc.jai)
+        case ISD.FCOPYSIGN; return xl_visit_fcopysign(c, n);   // (xl_visit_misc.jai)
+        case ISD.FDIV;      return xl_visit_fdiv(c, n);        // (xl_visit_misc.jai)
         case ISD.SDIV;  return xl_visit_sdiv(c, n);
         case ISD.UDIV;  return xl_visit_udiv(c, n);
         case ISD.SREM; #through;

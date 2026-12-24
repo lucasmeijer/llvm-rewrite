@@ -171,6 +171,13 @@ loop, then timing both binaries interleaved (min of 5). Findings:
 - **visitADD / visitADDLike** (xl_visit_add.jai) in LLVM's order, with foldAddSubBoolOfMaskedVal,
   foldAddSubOfSignBit, MatchRotate(FromAdd), the no-common-bits add -> or disjoint, and the UADDO_CARRY folds of
   visitADDLikeCommutative (whose other folds stay in xl_combine_x86.jai).
+- **visitBRCOND** (xl_simplify_setcc.jai: freeze folds, rebuildSetCC), **small visitors** (xl_visit_misc.jai:
+  IMINMAX, ABS, ADDO/SUBO with willNotOverflowAdd/Sub, FP_ROUND, FP_EXTEND, FABS, FCOPYSIGN, FDIV's exact reciprocal,
+  simplifyFPBinop) and **LowerUINT_TO_FP_i64** (xl_lower_uint_to_fp.jai, the vector punpckldq/subpd form instead of
+  the scalar expansion). Measured over 51 O2 test-suite benchmarks (callgrind instructions vs llc, geomean):
+  1.016 before this session's batches (origin/main 56e65e9d) -> 1.005 (Oscar 1.16 -> 1.00, richards 1.09 -> 1.01,
+  whetstone 1.04 -> 1.00, partialsums -> 1.00). The rest is mostly register allocation (matmul_f64_4x4 1.07,
+  flops-2 1.05: spills and loop-carried copies).
 - **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
   geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
   1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower
