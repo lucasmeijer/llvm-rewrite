@@ -499,8 +499,8 @@ fn slp_r_begin(fv: i32) {
     slp_nvl_runs.clear();
     slp_nvl_lk.clear();
     slp_collect_ephemeral_values(fv);
-    slp_max_vreg = if flag_given("slp-max-reg-size") { flag_int("slp-max-reg-size", 128) } else { tv_register_bit_width(1) };
-    slp_min_vreg = if flag_given("slp-min-reg-size") { flag_int("slp-min-reg-size", 128) } else { tv_min_vector_register_bit_width() };
+    slp_max_vreg = if flag_given("slp-max-reg-size") { (flag_int("slp-max-reg-size", 128) as! u32) as i64 } else { tv_register_bit_width(1) };
+    slp_min_vreg = if flag_given("slp-min-reg-size") { (flag_int("slp-min-reg-size", 128) as! u32) as i64 } else { tv_min_vector_register_bit_width() };
     slp_sched_function_begin();
     ebw_b.clear(); ebw_n = 0; ebw_tomb = 0;
     slp_delete_tree();

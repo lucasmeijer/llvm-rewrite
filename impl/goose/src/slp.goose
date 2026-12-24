@@ -425,8 +425,9 @@ fn slp_aggregate_size(i: i32) -> i64 {
 }
 
 // BoUpSLP's MaxVecRegSize / MinVecRegSize (-slp-max-reg-size / -slp-min-reg-size override the TTI)
-fn slp_max_vec_reg_size() -> i64 { if flag_given("slp-max-reg-size") { flag_int("slp-max-reg-size", 128) } else { tv_register_bit_width(1) } }
-fn slp_min_vec_reg_size() -> i64 { if flag_given("slp-min-reg-size") { flag_int("slp-min-reg-size", 128) } else { tv_min_vector_register_bit_width() } }
+// BoUpSLP's MaxVecRegSize / MinVecRegSize are unsigned: a negative -slp-max-reg-size / -slp-min-reg-size wraps
+fn slp_max_vec_reg_size() -> i64 { if flag_given("slp-max-reg-size") { (flag_int("slp-max-reg-size", 128) as! u32) as i64 } else { tv_register_bit_width(1) } }
+fn slp_min_vec_reg_size() -> i64 { if flag_given("slp-min-reg-size") { (flag_int("slp-min-reg-size", 128) as! u32) as i64 } else { tv_min_vector_register_bit_width() } }
 
 // Type::isEmptyTy
 recursive fn slp_is_empty_ty(t: i32) -> bool {
