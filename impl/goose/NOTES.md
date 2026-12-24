@@ -1887,14 +1887,30 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   rewrites flags there. SLSR's maps (DependencyGraph = MapVector, CandidateDict and SCEVToInsts only looked up)
   do not leak DenseMap order. Sweeps: nary-reassociate 0 differs, separate-const-offset-from-gep (both modes) 0 differs,
   slsr 0 differs.
-- L1.extra.loop-misc (in progress): loop_bound_split.goose, loop_versioning_licm.goose (over loop_versioning.goose
-  and ast.goose; AliasSetTracker::add now skips instructions that neither read nor write memory, as addUnknown does),
-  hardware_loops.goose (the new-PM pass reads only its `<...>` parameters; the `-force-hardware-loops`... cl::opts
-  are accepted and ignored like LLVM's HardwareLoopsPass does; X86 never finds a hardware loop profitable, so
-  nothing happens without `force-hardware-loops`). transform-warning was already in o2_small.goose: opt now accepts
-  `-pass-remarks{,-missed,-analysis}=transform-warning` only (its diagnostics are warnings, printed anyway; any other
-  remark regex still fails loudly since no pass emits remarks). Its vectorizer-loop-kind test needs LoopVectorize to
-  set llvm.loop.vectorize.body / .epilogue. LoopUnrollAndJam is not ported yet.
+- L1.extra.loop-misc (107/108; the last needs LoopVectorize to set llvm.loop.vectorize.body / .epilogue, which
+  transform-warning's kind prefix reads): loop_bound_split.goose, loop_versioning_licm.goose (over
+  loop_versioning.goose and ast.goose; AliasSetTracker::add now skips instructions that neither read nor write
+  memory, as addUnknown does), hardware_loops.goose (the new-PM pass reads only its `<...>` parameters; the
+  `-force-hardware-loops`... cl::opts are accepted and ignored like LLVM's HardwareLoopsPass does; X86 never finds
+  a hardware loop profitable, so nothing happens without `force-hardware-loops`), loop_unroll_and_jam.goose (a
+  loop-nest pass; its FullyUnrolled / PartialUnrolled remarks are printed for `-pass-remarks=loop-unroll-and-jam`).
+  LLVM 23's UnrollAndJamLoop passes its `Loop **EpilogueLoop` as UnrollRuntimeLoopRemainder's `bool
+  RuntimeUnrollMultiExit` (multi-exit on, no epilogue loop returned): ported as is. MergeBlockSuccessorsIntoGivenBlocks
+  gives the same IR in any order, so the >16-block SmallPtrSet (hash order) is not a problem. transform-warning
+  was already in o2_small.goose: opt accepts `-pass-remarks{,-missed,-analysis}=transform-warning` (warnings,
+  printed anyway). Also `invalidate<all>` at function and loop level (PA_NONE) and an empty `-aa-pipeline=`
+  (aa.goose now splits the list like PassBuilder::parseAAPipeline). Sweeps: loop-bound-split, loop-unroll-and-jam
+  (-allow-unroll-and-jam), loop-versioning-licm: 0 differs; hardware-loops<force-hardware-loops>: 1 bad-ir from a
+  core bug (an erased value used only through a call's `metadata` argument is left dangling instead of becoming
+  poison; dce/adce/instcombine show it too).
+- LowerMatrixIntrinsics (L1.extra.lower-matrix, 2026-12-24): lower_matrix.goose, 49/49; sweeps over the 56 corpus
+  files with matrix intrinsics (default, row-major, -matrix-allow-contract -force-fuse-matrix): 0 differs.
+  MatrixTy is a run of vectors in lm_vecs; ShapeMap and Inst2ColumnMatrix are only looked up (the MapVector is
+  iterated by the RemarkGenerator, not ported: opt rejects -pass-remarks for this pass). sroa.goose's irb_* has no
+  FastMathFlags, so lower_matrix.goose keeps the builder's FMF in lm_fmf and sets it on each FPMathOperator it
+  creates (setFPAttrs). ConstantAggregateZero::get (getZeroMatrix, the tile PHIs) is c_simple(VK_AGGZERO, ...):
+  c_null of an FP vector is a ConstantFP splat in LLVM 23 and would break the isa<ConstantAggregateZero> test.
+  getNonAliasingPointer updates the DT with DT->applyUpdates after three DTU-less SplitBlocks (eager dtu).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

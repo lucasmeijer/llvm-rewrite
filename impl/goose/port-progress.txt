@@ -274,3 +274,7 @@ lib/Transforms/Scalar/LoopVersioningLICM.cpp 0.9  # all but the optimization rem
 lib/CodeGen/HardwareLoops.cpp 0.85  # the new-PM pass; not the legacy pass, its cl::opts or the remarks
 lib/IR/ReplaceConstant.cpp 0.9  # ltt.goose: convertUsersOfConstantsToInstructions
 lib/Support/YAMLTraits.cpp 0.3  # summary_yaml.goose: yaml::Output (block maps / sequences, flow sequences), needsQuotes / isNumeric
+lib/Transforms/Scalar/LoopUnrollAndJamPass.cpp 0.95  # all but the legacy pass
+lib/Transforms/Utils/LoopUnrollAndJam.cpp 0.97  # all but FS discriminators (fail loudly)
+lib/Transforms/Scalar/LowerMatrixIntrinsics.cpp 0.85  # all but the RemarkGenerator / ExprLinearizer (remarks) and the legacy passes
+lib/Transforms/Utils/MatrixUtils.cpp 1.0
