@@ -21985,8 +21985,11 @@ tests/pass/declare-runtime-libcalls/sincos_stret.ll::roundtrip
 tests/pass/declare-runtime-libcalls/vector-library.ll::roundtrip
 tests/pass/drop-unnecessary-assumes/peeled-assume-not-in-cache.ll::opt
 tests/pass/drop-unnecessary-assumes/peeled-assume-not-in-cache.ll::roundtrip
+tests/pass/dwarf-eh-prepare/dwarf-eh-prepare-dbg.ll::opt
 tests/pass/dwarf-eh-prepare/dwarf-eh-prepare-dbg.ll::roundtrip
+tests/pass/dwarf-eh-prepare/dwarf-eh-prepare.ll::opt
 tests/pass/dwarf-eh-prepare/dwarf-eh-prepare.ll::roundtrip
+tests/pass/dwarf-eh-prepare/dwarf_eh_resume.ll::opt
 tests/pass/dwarf-eh-prepare/dwarf_eh_resume.ll::roundtrip
 tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::opt
 tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::roundtrip
