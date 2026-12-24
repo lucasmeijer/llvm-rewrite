@@ -3,10 +3,10 @@
 // foldOffsetIntoAddress, getAddressOperands, and the complex patterns built on them (selectAddr, selectLEAAddr,
 // selectLEA64_Addr, selectMOV64Imm32, selectRelocImm).
 // Ported from llvm/lib/Target/X86/X86ISelDAGToDAG.cpp (LLVM 23.1.5). Small code model, non-PIC x86-64 only.
-// Not ported (they only rewrite the DAG into a better address; without them the value is used as a plain
-// base/index register, which is correct): the AND/SRL mask folds (foldMaskAndShiftToExtract,
-// foldMaskAndShiftToScale, foldMaskedShiftToBEXTR, foldMaskedShiftToScaledMask), the ZERO_EXTEND/SIGN_EXTEND
-// index rewrites, and isADDLike's known-bits test for OR (only `or disjoint` is treated as an add).
+// Also the AND / SRL / ZERO_EXTEND cases of matchAddressRecursively with foldMaskAndShiftToExtract,
+// foldMaskAndShiftToScale, foldMaskedShiftToBEXTR and foldMaskedShiftToScaledMask. Not ported (without them the
+// value is used as a plain base/index register, which is correct): isADDLike's known-bits test for OR (only
+// `or disjoint` is treated as an add).
 
 X86_Addr_Mode :: struct {
     is_frame_index_base: bool;     // BaseType == FrameIndexBase
@@ -434,10 +434,270 @@ x86_match_address_recursively :: (st: *Isel_State, n_in: SDValue, am: *X86_Addr_
         if o == ISD.ADD || isel_is_add_like(dag, n, false) {
             if !x86_match_add(st, *n, am, depth) return false;
         }
-      case ISD.AND; #through; case ISD.SRL; #through; case ISD.ZERO_EXTEND;
-        // FIXME: mask/shift folds not ported (see the file comment); fall back to a base register.
+      case ISD.SRL;
+        // Scale must not be used already.
+        if !isel_is_null(am.index_reg) || am.scale != 1 {}
+        else {
+            and := isel_operand(dag, n.node, 0);
+            if isel_opcode(dag, and.node) == ISD.AND {
+                x := isel_operand(dag, and.node, 0);
+                // The mask used for the transform is expected to be post-shift, but we found the shift first so just
+                // apply the shift to the mask before passing it down.
+                c1 := isel_operand(dag, n.node, 1).node; c2 := isel_operand(dag, and.node, 1).node;
+                if isel_is_constant(dag, c1) && isel_is_constant(dag, c2) {
+                    sh := isel_constant_zext(dag, c1);
+                    mask := ifx sh >= 64 then cast(u64) 0 else isel_constant_zext(dag, c2) >> sh;
+                    // Try to fold the mask and shift into the scale, and return false if we succeed.
+                    if !x86_fold_mask_and_shift_to_scale(st, n, mask, n, x, am) return false;
+                }
+            }
+        }
+      case ISD.AND;
+        // Perform some heroic transforms on an and of a constant-count shift with a constant to enable use of the
+        // scaled offset field. Scale must not be used already.
+        if !isel_is_null(am.index_reg) || am.scale != 1 {}
+        else if isel_is_constant(dag, isel_operand(dag, n.node, 1).node) {
+            if isel_opcode(dag, isel_operand(dag, n.node, 0).node) == ISD.SRL {
+                shift := isel_operand(dag, n.node, 0);
+                x := isel_operand(dag, shift.node, 0);
+                mask := isel_constant_zext(dag, isel_operand(dag, n.node, 1).node);
+                // Try to fold the mask and shift into an extract and scale.
+                if !x86_fold_mask_and_shift_to_extract(st, n, mask, shift, x, am) return false;
+                // Try to fold the mask and shift directly into the scale.
+                if !x86_fold_mask_and_shift_to_scale(st, n, mask, shift, x, am) return false;
+                // Try to fold the mask and shift into BEXTR and scale.
+                if !x86_fold_masked_shift_to_bextr(st, n, mask, shift, x, am) return false;
+            }
+            // Try to swap the mask and shift to place shifts which can be done as a scale on the outside of the mask.
+            if !x86_fold_masked_shift_to_scaled_mask(st, n, am) return false;
+        }
+      case ISD.ZERO_EXTEND;
+        // Try to widen a zexted shift left to the same size as its use, so we can match the shift as a scale factor.
+        if !isel_is_null(am.index_reg) || am.scale != 1 {}
+        else {
+            src := isel_operand(dag, n.node, 0);
+            // See if we can match a zext(addlike(x,c)).
+            so := isel_opcode(dag, src.node);
+            if so == ISD.ADD || so == ISD.OR {
+                index := x86_match_index_recursively(st, n, am, depth + 1);
+                if !isel_sdv_eq(index, n) { am.index_reg = index; return false; }
+            }
+            // Peek through mask: zext(and(shl(x,c1),c2))
+            src_bits := cast(u32) mvt_size_in_bits(isel_value_type(dag, src));
+            mask := kb_mask(src_bits);
+            if isel_opcode(dag, src.node) == ISD.AND && isel_value_has_one_use(dag, src) && isel_is_constant(dag, isel_operand(dag, src.node, 1).node) {
+                mask = isel_constant_zext(dag, isel_operand(dag, src.node, 1).node);
+                src = isel_operand(dag, src.node, 0);
+            }
+            if isel_opcode(dag, src.node) == ISD.SHL && isel_value_has_one_use(dag, src) && sd_has_one_use(dag, n.node) {
+                // Give up if the shift is not a valid scale factor [1,2,3].
+                shl_src := isel_operand(dag, src.node, 0);
+                shl_amt := isel_operand(dag, src.node, 1);
+                if isel_is_constant(dag, shl_amt.node) && isel_constant_zext(dag, shl_amt.node) <= 3 {
+                    sh_v := cast(u32) isel_constant_zext(dag, shl_amt.node);
+                    // The narrow shift must only shift out zero bits (it must be 'nuw'). That makes it safe to widen
+                    // to the destination type.
+                    sbits := cast(u32) mvt_size_in_bits(isel_value_type(dag, shl_src));
+                    high_zeros := kb_high_bits(sh_v, sbits);
+                    if (dag.n_flags[src.node] & SDF_NUW) || sd_masked_value_is_zero(dag, shl_src, high_zeros & mask) {
+                        // zext (shl nuw i8 %x, C1) to i32 --> shl (zext i8 %x to i32), (zext C1)
+                        // zext (and (shl nuw i8 %x, C1), C2) to i32 --> shl (zext i8 (and %x, C2 >> C1) to i32), (zext C1)
+                        src_vt := isel_value_type(dag, shl_src);
+                        vt := isel_value_type(dag, n);
+                        dag.cur_order = dag.n_order[n.node];   // SDLoc(N)
+                        res := shl_src;
+                        if mask != kb_mask(sbits) {
+                            res = sd_get_constant(dag, mask >> sh_v, src_vt);
+                            isel_insert_dag_node(st, n, res);
+                            res = sd_get_node(dag, ISD.AND, src_vt, shl_src, res);
+                            isel_insert_dag_node(st, n, res);
+                        }
+                        zext := sd_get_node(dag, ISD.ZERO_EXTEND, vt, res);
+                        isel_insert_dag_node(st, n, zext);
+                        new_shl := sd_get_node(dag, ISD.SHL, vt, zext, shl_amt);
+                        isel_insert_dag_node(st, n, new_shl);
+                        isel_rauw_value(dag, n, new_shl);
+                        isel_remove_dead_node(dag, n.node);
+                        // Convert the shift to scale factor.
+                        am.scale = (cast(u32) 1) << sh_v;
+                        am.index_reg = x86_match_index_recursively(st, zext, am, depth + 1);
+                        return false;
+                    }
+                }
+            } else if isel_opcode(dag, src.node) == ISD.SRL && mask != kb_mask(src_bits) {
+                // Try to fold the mask and shift into an extract and scale.
+                if !x86_fold_mask_and_shift_to_extract(st, n, mask, src, isel_operand(dag, src.node, 0), am) return false;
+                // Try to fold the mask and shift directly into the scale.
+                if !x86_fold_mask_and_shift_to_scale(st, n, mask, src, isel_operand(dag, src.node, 0), am) return false;
+                // Try to fold the mask and shift into BEXTR and scale.
+                if !x86_fold_masked_shift_to_bextr(st, n, mask, src, isel_operand(dag, src.node, 0), am) return false;
+            }
+        }
     }
     return x86_match_address_base(st, n, am);
+}
+
+// isShiftedMask_64(Value, MaskIdx, MaskLen): (ok, index of the lowest set bit, run length)
+x86_shifted_mask_64_idx_len :: (m: u64) -> bool, u32, u32 {
+    if m == 0 return false, 0, 0;
+    idx: u32 = 0; while ((m >> idx) & 1) == 0 idx += 1;
+    v := m >> idx;
+    if (v & (v + 1)) != 0 return false, 0, 0;   // not a contiguous run
+    len: u32 = 0; while len < 64 && ((v >> len) & 1) != 0 len += 1;
+    return true, idx, len;
+}
+
+// foldMaskAndShiftToExtract: "(X >> (8-C1)) & (0xff << C1)" -> "((X >> 8) & 0xff) << C1" for an h-register
+// extract and a scaled index. Returns false if the simplification is performed.
+x86_fold_mask_and_shift_to_extract :: (st: *Isel_State, n: SDValue, mask: u64, shift: SDValue, x: SDValue, am: *X86_Addr_Mode) -> bool {
+    dag := st.dag;
+    if isel_opcode(dag, shift.node) != ISD.SRL || !isel_is_constant(dag, isel_operand(dag, shift.node, 1).node) || !isel_value_has_one_use(dag, shift) return true;
+    scale_log := 8 - cast(s64) isel_constant_zext(dag, isel_operand(dag, shift.node, 1).node);
+    if scale_log <= 0 || scale_log >= 4 || mask != ((cast(u64) 0xff) << cast(u64) scale_log) return true;
+    xvt := isel_value_type(dag, x);
+    vt := isel_value_type(dag, n);
+    dag.cur_order = dag.n_order[n.node];   // SDLoc(N)
+    eight := sd_get_constant(dag, 8, .i8);
+    new_mask := sd_get_constant(dag, 0xff, xvt);
+    srl := sd_get_node(dag, ISD.SRL, xvt, x, eight);
+    and := sd_get_node(dag, ISD.AND, xvt, srl, new_mask);
+    ext := sd_get_zext_or_trunc(dag, and, vt);
+    shl_count := sd_get_constant(dag, cast(u64) scale_log, .i8);
+    shl := sd_get_node(dag, ISD.SHL, vt, ext, shl_count);
+    // Insert the new nodes into the topological ordering, before N in sequence.
+    for v: SDValue.[eight, new_mask, srl, and, ext, shl_count, shl] isel_insert_dag_node(st, n, v);
+    isel_rauw_value(dag, n, shl);
+    isel_remove_dead_node(dag, n.node);
+    am.index_reg = ext;
+    am.scale = (cast(u32) 1) << cast(u32) scale_log;
+    return false;
+}
+
+// foldMaskAndShiftToScale: (and (srl x, c1), mask) with a shifted mask whose low zeros (1..3) become the scale:
+// (shl (srl x, c1 + k), k) with the index (srl x, c1 + k), when the masked-out high bits of x are known zero
+x86_fold_mask_and_shift_to_scale :: (st: *Isel_State, n: SDValue, mask: u64, shift: SDValue, x_in: SDValue, am: *X86_Addr_Mode) -> bool {
+    dag := st.dag;
+    x := x_in;
+    if isel_opcode(dag, shift.node) != ISD.SRL || !isel_value_has_one_use(dag, shift) || !isel_is_constant(dag, isel_operand(dag, shift.node, 1).node) return true;
+    // We need to ensure that mask is a continuous run of bits.
+    ok, mask_idx, mask_len := x86_shifted_mask_64_idx_len(mask);
+    if !ok return true;
+    mask_lz := 64 - cast(s64) (mask_idx + mask_len);
+    shift_amt := cast(s64) isel_constant_zext(dag, isel_operand(dag, shift.node, 1).node);
+    // The amount of shift we're trying to fit into the addressing mode is taken from the shifted mask index.
+    am_shift_amt := cast(s64) mask_idx;
+    // There is nothing we can do here unless the mask is removing some bits. Also, the addressing mode can only
+    // represent shifts of 1, 2, or 3 bits.
+    if am_shift_amt == 0 || am_shift_amt > 3 return true;
+    // Scale the leading zero count down based on the actual size of the value and the size of the shift.
+    scale_down := (64 - cast(s64) mvt_size_in_bits(isel_value_type(dag, x))) + shift_amt;
+    if mask_lz < scale_down return true;
+    mask_lz -= scale_down;
+    // The final check is to ensure that any masked out high bits of X are already known to be zero. Look through
+    // an any-extend (it can be replaced by a zero-extend cheaply).
+    replacing_any_extend := false;
+    if isel_opcode(dag, x.node) == ISD.ANY_EXTEND {
+        extend_bits := cast(s64) mvt_size_in_bits(isel_value_type(dag, x)) - cast(s64) mvt_size_in_bits(isel_value_type(dag, isel_operand(dag, x.node, 0)));
+        x = isel_operand(dag, x.node, 0);
+        mask_lz = ifx extend_bits > mask_lz then 0 else mask_lz - extend_bits;
+        replacing_any_extend = true;
+    }
+    xbits := cast(u32) mvt_size_in_bits(isel_value_type(dag, x));
+    if !sd_masked_value_is_zero(dag, x, kb_high_bits(cast(u32) mask_lz, xbits)) return true;
+    // We've identified a pattern that can be transformed into a single shift and an addressing mode.
+    vt := isel_value_type(dag, n);
+    if replacing_any_extend {
+        // We looked through an ANY_EXTEND node, insert a ZERO_EXTEND.
+        dag.cur_order = dag.n_order[x.node];   // SDLoc(X)
+        new_x := sd_get_node(dag, ISD.ZERO_EXTEND, vt, x);
+        isel_insert_dag_node(st, n, new_x);
+        x = new_x;
+    }
+    xvt := isel_value_type(dag, x);
+    dag.cur_order = dag.n_order[n.node];   // SDLoc(N)
+    new_srl_amt := sd_get_constant(dag, cast(u64) (shift_amt + am_shift_amt), .i8);
+    new_srl := sd_get_node(dag, ISD.SRL, xvt, x, new_srl_amt);
+    new_ext := sd_get_zext_or_trunc(dag, new_srl, vt);
+    new_shl_amt := sd_get_constant(dag, cast(u64) am_shift_amt, .i8);
+    new_shl := sd_get_node(dag, ISD.SHL, vt, new_ext, new_shl_amt);
+    for v: SDValue.[new_srl_amt, new_srl, new_ext, new_shl_amt, new_shl] isel_insert_dag_node(st, n, v);
+    isel_rauw_value(dag, n, new_shl);
+    isel_remove_dead_node(dag, n.node);
+    am.scale = (cast(u32) 1) << cast(u32) am_shift_amt;
+    am.index_reg = new_ext;
+    return false;
+}
+
+// foldMaskedShiftToBEXTR: like foldMaskAndShiftToScale with the mask kept (matched as BEXTR); only with TBM or a
+// fast BMI BEXTR
+x86_fold_masked_shift_to_bextr :: (st: *Isel_State, n: SDValue, mask: u64, shift: SDValue, x: SDValue, am: *X86_Addr_Mode) -> bool {
+    dag := st.dag;
+    if isel_opcode(dag, shift.node) != ISD.SRL || !isel_is_constant(dag, isel_operand(dag, shift.node, 1).node) ||
+       !isel_value_has_one_use(dag, shift) || !sd_has_one_use(dag, n.node) return true;
+    // Only do this if BEXTR will be matched by matchBEXTRFromAndImm.
+    sub := st.sub.st;
+    if !xs_has(sub, X86FLD_HasTBM) && !(st_hasBMI(sub) && st_hasFastBEXTR(sub)) return true;
+    ok, mask_idx, mask_len := x86_shifted_mask_64_idx_len(mask);
+    if !ok return true;
+    shift_amt := isel_constant_zext(dag, isel_operand(dag, shift.node, 1).node);
+    am_shift_amt := cast(u64) mask_idx;
+    if am_shift_amt == 0 || am_shift_amt > 3 return true;
+    xvt := isel_value_type(dag, x);
+    vt := isel_value_type(dag, n);
+    dag.cur_order = dag.n_order[n.node];   // SDLoc(N)
+    new_srl_amt := sd_get_constant(dag, shift_amt + am_shift_amt, .i8);
+    new_srl := sd_get_node(dag, ISD.SRL, xvt, x, new_srl_amt);
+    new_mask := sd_get_constant(dag, mask >> am_shift_amt, xvt);
+    new_and := sd_get_node(dag, ISD.AND, xvt, new_srl, new_mask);
+    new_ext := sd_get_zext_or_trunc(dag, new_and, vt);
+    new_shl_amt := sd_get_constant(dag, am_shift_amt, .i8);
+    new_shl := sd_get_node(dag, ISD.SHL, vt, new_ext, new_shl_amt);
+    for v: SDValue.[new_srl_amt, new_srl, new_mask, new_and, new_ext, new_shl_amt, new_shl] isel_insert_dag_node(st, n, v);
+    isel_rauw_value(dag, n, new_shl);
+    isel_remove_dead_node(dag, n.node);
+    am.scale = (cast(u32) 1) << cast(u32) am_shift_amt;
+    am.index_reg = new_ext;
+    return false;
+}
+
+// foldMaskedShiftToScaledMask: "(X << C1) & C2" -> "(X & (C2>>C1)) << C1" if safe and the shift folds into the
+// addressing mode. Returns false if the transform succeeded.
+x86_fold_masked_shift_to_scaled_mask :: (st: *Isel_State, n: SDValue, am: *X86_Addr_Mode) -> bool {
+    dag := st.dag;
+    shift := isel_operand(dag, n.node, 0);
+    // Use a signed mask so that shifting right will insert sign bits (removed again by the shift left).
+    mask := sd_const_sext(dag, isel_operand(dag, n.node, 1).node);
+    // If we have an any_extend feeding the AND, look through it to see if there is a shift behind it, but only if
+    // the AND doesn't use the extended bits.
+    found_any_extend := false;
+    if isel_opcode(dag, shift.node) == ISD.ANY_EXTEND && isel_value_has_one_use(dag, shift) &&
+       isel_value_type(dag, isel_operand(dag, shift.node, 0)) == .i32 && (cast,no_check(u64) mask) <= 0xFFFF_FFFF {
+        found_any_extend = true;
+        shift = isel_operand(dag, shift.node, 0);
+    }
+    if isel_opcode(dag, shift.node) != ISD.SHL || !isel_is_constant(dag, isel_operand(dag, shift.node, 1).node) return true;
+    x := isel_operand(dag, shift.node, 0);
+    // Not likely to be profitable if either the AND or SHIFT node has more than one use.
+    if !sd_has_one_use(dag, n.node) || !isel_value_has_one_use(dag, shift) return true;
+    // Verify that the shift amount is something we can fold.
+    shift_amt := isel_constant_zext(dag, isel_operand(dag, shift.node, 1).node);
+    if shift_amt != 1 && shift_amt != 2 && shift_amt != 3 return true;
+    vt := isel_value_type(dag, n);
+    dag.cur_order = dag.n_order[n.node];   // SDLoc(N)
+    if found_any_extend {
+        new_x := sd_get_node(dag, ISD.ANY_EXTEND, vt, x);
+        isel_insert_dag_node(st, n, new_x);
+        x = new_x;
+    }
+    new_mask := sd_get_signed_constant(dag, mask >> cast(s64) shift_amt, vt);
+    new_and := sd_get_node(dag, ISD.AND, vt, x, new_mask);
+    new_shift := sd_get_node(dag, ISD.SHL, vt, new_and, isel_operand(dag, shift.node, 1));
+    for v: SDValue.[new_mask, new_and, new_shift] isel_insert_dag_node(st, n, v);
+    isel_rauw_value(dag, n, new_shift);
+    isel_remove_dead_node(dag, n.node);
+    am.scale = (cast(u32) 1) << cast(u32) shift_amt;
+    am.index_reg = new_and;
+    return false;
 }
 
 // matchAddressBase: helper for MatchAddress. Add the specified node to the specified addressing mode without any
