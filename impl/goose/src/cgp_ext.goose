@@ -1255,10 +1255,60 @@ fn cgp_optimize_phi_type(i: i32) -> bool {
         }
     }
     if conv < 0 || !anchored || phi_ty == conv || !cgp_tl_should_convert_phi_type(phi_ty, conv) { return false; }
-    // The sets are SmallPtrSets: the new instructions' order (and names) would follow pointer order in LLVM
-    if defs.len + phis.len + useset.len > 2 || consts.len > 1 { cgp_np("optimizePhiType with several nodes (SmallPtrSet order)"); }
-    cgp_np("optimizePhiType");
-    return false;
+    // PhiNodes, Defs and Uses are SmallPtrSet<_, 4>: in insertion order while they hold at most 4 elements, in
+    // pointer-hash order beyond (which decides the creation order and so the uniqued names)
+    if defs.len > 4 || phis.len > 4 || useset.len > 4 { cgp_np("optimizePhiType with more than 4 nodes of a kind (SmallPtrSet order)"); }
+    // ValMap
+    var vm_from: i32[>..<] = [];
+    var vm_to: i32[>..<] = [];
+    for c in consts { vm_from.push(c); vm_to.push(ce_cast(OP_BITCAST, c, conv)); }
+    for d in defs {
+        if iop(d) == OP_BITCAST {
+            vm_from.push(d);
+            vm_to.push(op(d, 0));
+            cgp_pt_delete(d);
+        } else {
+            // new BitCastInst(D, ConvertTy, D->getName() + ".bc", std::next(D->getIterator()))
+            let bc = create_inst(OP_BITCAST, conv, [d]);
+            inst_insert_before(bc, inst_next(d));
+            var nm: u8[>..] = [];
+            nm.append(val_name(d));
+            nm.append(".bc");
+            set_name(bc, nm);
+            vm_from.push(d);
+            vm_to.push(bc);
+        }
+    }
+    for p in phis {
+        let np = new_inst(OP_PHI, conv, nops(p));
+        vals[np].nops = 0;
+        inst_insert_before(np, p);
+        var nm: u8[>..] = [];
+        nm.append(val_name(p));
+        nm.append(".tc");
+        set_name(np, nm);
+        vm_from.push(p);
+        vm_to.push(np);
+    }
+    for p in phis {
+        let np = vm_to[cgp_pos(vm_from, p)];
+        for k in nops(p) { phi_add_incoming(np, vm_to[cgp_pos(vm_from, phi_value(p, k))], phi_block(p, k)); }
+        hm_put(cgp_pt_visited, np as u64, 1);
+    }
+    for u in useset {
+        let mv = vm_to[cgp_pos(vm_from, op(u, 0))];
+        if iop(u) == OP_BITCAST {
+            cgp_pt_delete(u);
+            cgp_rauw(u, mv);
+        } else {
+            let bc = create_inst(OP_BITCAST, phi_ty, [mv]);
+            inst_insert_before(bc, u);
+            set_name(bc, "bc");
+            set_op(u, 0, bc);
+        }
+    }
+    for p in phis { cgp_pt_delete(p); }
+    return true;
 }
 
 // isa<ConstantData>

@@ -269,3 +269,12 @@ to x86 under `tests/pass/<pass>/`.
   Speculatable ones just drop the EVL. With an all-true mask the memory ops become plain loads / stores (ABI
   alignment unless the pointer argument has `align`), otherwise masked intrinsics; div/rem select a divisor of 1 in
   masked-off lanes. Either `-expandvp-override-*` flag replaces both strategies. (PreISelIntrinsicLowering/expand-vp*.ll.)
+- **StackProtector on x86-64 glibc never leaves the check to SelectionDAG**: getIRStackGuard returns the TLS slot
+  (`inttoptr (i32 40 to ptr addrspace(257))`), so CreatePrologue returns SupportsSelectionDAGSP = false and every
+  return (and every noreturn call that may throw) gets `load volatile` of the guard, `icmp eq`, a branch to
+  `SP_return` / `CallStackCheckFailBlk` (`call void @__stack_chk_fail() #noreturn` + unreachable; `!DILocation(line: 0,
+  scope: <subprogram>)` when the function has one) with weights `!{!"branch_weights", i32 2147481600, i32 2048}`
+  (getBranchProbStackProtector, normalized to 2^31, swapped with the successors). Without a TLS slot
+  (`x86_64-unknown-unknown`, FreeBSD) the prologue stores llvm.stackguard() and, outside -O0 (fast-isel), the pass
+  adds no checks. A tail call in tail-call position right before the return gets the check in front of it.
+  (CodeGen/X86/stack-protector*.ll RUN lines at -stop-before=x86-isel; tests/pass/stack-protector/, goose_cgir.)

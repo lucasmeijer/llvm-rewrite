@@ -28,6 +28,7 @@ import cg_simple;
 import consthoist;
 import pilc;
 import cg_atomic;
+import stack_protector;
 import lsr_impl;
 import x86_partial_reduction;
 import interleaved_access;
@@ -105,6 +106,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "profile-guided-section-prefix", "profile-unknown-in-special-section",
     "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis", "addr-sink-new-select", "force-split-store",
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
+    "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call",
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {
@@ -275,9 +277,9 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
         return PA_ALL;
     }
     if p == CG_STACK_PROTECTOR {
-        if func_has_fn_attr(fv, AK_StackProtect) || func_has_fn_attr(fv, AK_StackProtectReq) || func_has_fn_attr(fv, AK_StackProtectStrong) {
-            cg_np("stack-protector");
-        }
+        // TM.Options.EnableFastISel: -fast-isel, else the -O0 default (TargetPassConfig::addCoreISelPasses)
+        let fast_isel = if flag_given("fast-isel") { flag_bool("fast-isel", false) } else { cg_opt_level == 0 };
+        if stack_protector_run(fv, fast_isel) { return PA_NONE; }
         return PA_ALL;
     }
     fatal("llc: internal: unknown codegen pass");

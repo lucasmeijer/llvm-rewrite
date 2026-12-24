@@ -1994,6 +1994,15 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   markers; an RMW without a generic libcall becomes a cmpxchg loop whose cmpxchg is expanded to
   `__atomic_compare_exchange` at once (no fp-to-int bitcasts on that path). Checked on 48 CodeGen/X86/atomic*.ll /
   cmpxchg*.ll RUN lines and the AtomicExpand/X86 tests (scripts/cmprun.sh style: RUN lines, -stop-before=x86-isel).
+- stack_protector.goose (StackProtector.cpp): llc runs it for every ssp / sspstrong / sspreq function; opt registers
+  "stack-protector" (needs require<libcall-lowering-info>, like LLVM). On glibc / musl / Android / Fuchsia the guard is
+  `load volatile ptr, ptr addrspace(257) inttoptr (i32 40 ...)` and SelectionDAG's check is never used, so every
+  return and every throwing noreturn call gets an IR check (`SP_return`, `CallStackCheckFailBlk`); elsewhere
+  (`x86_64-unknown-unknown`, FreeBSD) the prologue uses llvm.stackguard + `__stack_chk_guard` and, unless fast-isel
+  (-O0), no IR checks. The check moves in front of a tail call in tail-call position (isInTailCallPosition with the
+  whole returnTypeIsEligibleForTailCall path walk). Loud: Windows cookies, OpenBSD, -stack-protector-guard-symbol.
+- CGP optimizePhiType is ported; its PhiNodes / Defs / Uses are SmallPtrSet<_, 4>, iterated in insertion order only
+  while they hold at most 4 elements, so a web with more nodes of a kind fails loudly.
 - ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every
   ConstantHoisting test and the 261 O2 llc inputs).
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
