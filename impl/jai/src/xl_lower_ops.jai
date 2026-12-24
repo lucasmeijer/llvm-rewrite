@@ -472,11 +472,14 @@ xl_lower_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
         }
     }
     if sd_is_null(flags) {
-        // test the low bit of the condition
-        cvt := sd_vt(dag, cond);
+        // AddTest: EmitTest(Cond, COND_NE) on the (ZeroOrOne) boolean, looking past a truncate whose high bits are
+        // known zero (isTruncWithZeroHighBitsInput)
         c := cond;
-        if !(sd_vopc(dag, c) == ISD.AND && xl_is_one_constant(dag, sd_op(dag, c.node, 1)))
-            c = sd_get_node(dag, ISD.AND, cvt, c, sd_get_constant(dag, 1, cvt));
+        if sd_vopc(dag, c) == ISD.TRUNCATE {
+            in0 := sd_op(dag, c.node, 0);
+            ib := cast(u32) xl_value_bits(dag, in0); ob := cast(u32) xl_value_bits(dag, c);
+            if ib <= 64 && sd_masked_value_is_zero(dag, in0, kb_mask(ib) & ~kb_mask(ob)) c = in0;
+        }
         flags = xl_emit_test(dag, c, X86.COND_NE);
         cc = xl_cc_const(dag, X86.COND_NE);
     }

@@ -1087,7 +1087,7 @@ xl_x86_combine_x86_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
     return sd_get_node(dag, X86ISD.SETCC, .i8, xl_cc_const(dag, ncc), flags);
 }
 
-// combineCMov (the start: equal operands, and the EFLAGS simplification)
+// combineCMov (the rest is in xl_x86_combine_cmov_rest)
 xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
     vt := sd_node_vt(dag, n, 0);
@@ -1141,7 +1141,111 @@ xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
             }
         }
     }
+    return xl_x86_combine_cmov_rest(c, n, vt, false_op, true_op, cc, cond);
+}
+
+// combineCMov, after the constant/constant cases (which may have swapped the operands and inverted cc)
+xl_x86_combine_cmov_rest :: (c: *Xl_Combiner, n: u32, vt: MVT, false_op_in: SDValue, true_op_in: SDValue, cc_in: s64, cond: SDValue) -> SDValue {
+    dag := c.dag;
+    false_op := false_op_in; true_op := true_op_in; cc := cc_in;
+    is_const :: (dag: *Sel_Dag, v: SDValue) -> bool { o := sd_vopc(dag, v); return o == ISD.Constant || o == ISD.TargetConstant; }   // isa<ConstantSDNode>
+    // Handle these cases:
+    //   (select (x != c), e, c) -> select (x != c), e, x),
+    //   (select (x == c), c, e) -> select (x == c), x, e)
+    // where the c is an integer constant, and the "select" is the combination of CMOV and CMP. A conditional move
+    // from a constant needs two instructions, from a register only one. Postponed as late as possible (after
+    // operation legalization).
+    if c.legal_operations {
+        cond_opc := sd_vopc(dag, cond);
+        if (cond_opc == X86ISD.CMP || cond_opc == X86ISD.SUB) && is_const(dag, sd_op(dag, cond.node, 1)) && !is_const(dag, sd_op(dag, cond.node, 0)) {
+            cmp_against := sd_op(dag, cond.node, 1).node;
+            if cc == X86.COND_NE && cmp_against == false_op.node && is_const(dag, false_op) {
+                cc = xl_opposite_cc(cc);
+                true_op, false_op = false_op, true_op;
+            }
+            if cc == X86.COND_E && cmp_against == true_op.node && is_const(dag, true_op)
+                return sd_get_node_vts(dag, X86ISD.CMOV, dag.n_vts[n], .[false_op, sd_op(dag, cond.node, 0), xl_cc_const(dag, cc), cond]);
+        }
+    }
+
+    // Transform (cmov 1 T (uge T 2)) to (adc T 0 (sub T 1)).
+    if cc == X86.COND_AE && xl_is_one_constant(dag, false_op) && sd_vopc(dag, cond) == X86ISD.SUB && sd_has_one_use(dag, cond.node) {
+        cond0 := sd_op(dag, cond.node, 0);
+        if sd_vopc(dag, cond0) == ISD.TRUNCATE cond0 = sd_op(dag, cond0.node, 0);
+        sub1 := sd_op(dag, cond.node, 1);
+        if cond0 == true_op && is_const(dag, sub1) && dag.n_aux[sub1.node] == 2 {
+            cond_vt := sd_node_vt(dag, cond.node, 0);
+            // Subtract 1 and generate a carry.
+            new_sub := sd_get_node_vts(dag, X86ISD.SUB, dag.n_vts[cond.node], .[sd_op(dag, cond.node, 0), sd_get_constant(dag, 1, cond_vt)]);
+            eflags := SDValue.{new_sub.node, 1};
+            return sd_get_node_vts(dag, X86ISD.ADC, sd_get_vt_list(dag, vt, .i32), .[true_op, sd_get_constant(dag, 0, vt), eflags]);
+        }
+    }
+
+    // Fold and/or of setcc's to double CMOV:
+    //   (CMOV F, T, ((cc1 | cc2) != 0)) -> (CMOV (CMOV F, T, cc1), T, cc2)
+    //   (CMOV F, T, ((cc1 & cc2) != 0)) -> (CMOV (CMOV T, F, !cc1), F, !cc2)
+    // cmovcc1 + cmovcc2 instead of setcc1 + setcc2 + and/or + cmovne.
+    if cc == X86.COND_NE {
+        ok, cc0, cc1, flags, is_and := xl_x86_check_bool_test_and_or_setcc(dag, cond);
+        if ok {
+            if is_and {
+                false_op, true_op = true_op, false_op;
+                cc0 = xl_opposite_cc(cc0);
+                cc1 = xl_opposite_cc(cc1);
+            }
+            lcmov := sd_get_node(dag, X86ISD.CMOV, vt, false_op, true_op, xl_cc_const(dag, cc0), flags);
+            return sd_get_node(dag, X86ISD.CMOV, vt, lcmov, true_op, xl_cc_const(dag, cc1), flags);
+        }
+    }
+
+    // Fold (CMOV C1, (ADD (CTTZ X), C2), (X != 0)) -> (ADD (CMOV C1-C2, (CTTZ X), (X != 0)), C2)
+    // Or   (CMOV (ADD (CTTZ X), C2), C1, (X == 0)) -> (ADD (CMOV (CTTZ X), C1-C2, (X == 0)), C2)
+    // Or   (CMOV (BSR ?, X), Y, (X == 0)) -> (BSR Y, X)
+    if (cc == X86.COND_NE || cc == X86.COND_E) && sd_vopc(dag, cond) == X86ISD.CMP && xl_is_null_constant(dag, sd_op(dag, cond.node, 1)) {
+        add := true_op;
+        cst := false_op;
+        // Canonicalize the condition code for easier matching and output.
+        if cc == X86.COND_E add, cst = cst, add;
+        // (hasBitScanPassThrough: 64-bit)
+        if st_is64Bit(c.st) && sd_vopc(dag, add) == X86ISD.BSR && add.res == 0 && sd_value_has_one_use(dag, add) &&
+           sd_op(dag, add.node, 1) == sd_op(dag, cond.node, 0)
+            return sd_get_node_vts(dag, X86ISD.BSR, dag.n_vts[add.node], .[cst, sd_op(dag, add.node, 1)]);
+        // We might have replaced the constant in the cmov with the LHS of the compare. If so change it to the RHS.
+        if cst == sd_op(dag, cond.node, 0) cst = sd_op(dag, cond.node, 1);
+        // Ok, now make sure that Add is (add (cttz X), C2) and Const is a constant.
+        if is_const(dag, cst) && sd_vopc(dag, add) == ISD.ADD && sd_value_has_one_use(dag, add) && is_const(dag, sd_op(dag, add.node, 1)) {
+            a0 := sd_op(dag, add.node, 0);
+            if (sd_vopc(dag, a0) == ISD.CTTZ_ZERO_POISON || sd_vopc(dag, a0) == ISD.CTTZ) && sd_op(dag, a0.node, 0) == sd_op(dag, cond.node, 0) {
+                // This should constant fold.
+                diff := sd_get_node(dag, ISD.SUB, vt, cst, sd_op(dag, add.node, 1));
+                cmov := sd_get_node(dag, X86ISD.CMOV, vt, diff, a0, xl_cc_const(dag, X86.COND_NE), cond);
+                return sd_get_node(dag, ISD.ADD, vt, cmov, sd_op(dag, add.node, 1));
+            }
+        }
+    }
     return SD_NULL;
+}
+
+// checkBoolTestAndOrSetCCCombine: (ok, CC0, CC1, Flags, isAnd)
+xl_x86_check_bool_test_and_or_setcc :: (dag: *Sel_Dag, cond_in: SDValue) -> bool, s64, s64, SDValue, bool {
+    cond := cond_in;
+    if sd_vopc(dag, cond) == X86ISD.CMP {
+        if !xl_is_null_constant(dag, sd_op(dag, cond.node, 1)) return false, 0, 0, SD_NULL, false;
+        cond = sd_op(dag, cond.node, 0);
+    }
+    is_and := false;
+    opc := sd_vopc(dag, cond);
+    if opc == ISD.AND || opc == X86ISD.AND is_and = true;
+    else if opc != ISD.OR && opc != X86ISD.OR return false, 0, 0, SD_NULL, false;
+    setcc0 := sd_op(dag, cond.node, 0);
+    setcc1 := sd_op(dag, cond.node, 1);
+    // Make sure we have SETCC nodes, using the same flags value.
+    if sd_vopc(dag, setcc0) != X86ISD.SETCC || sd_vopc(dag, setcc1) != X86ISD.SETCC || sd_op(dag, setcc0.node, 1) != sd_op(dag, setcc1.node, 1)
+        return false, 0, 0, SD_NULL, false;
+    cc0 := cast(s64) dag.n_aux[sd_op(dag, setcc0.node, 0).node];
+    cc1 := cast(s64) dag.n_aux[sd_op(dag, setcc1.node, 0).node];
+    return true, cc0, cc1, sd_op(dag, setcc0.node, 1), is_and;
 }
 
 // combineXorSubCTLZ: xor(ctlz_zero_poison(x), size-1) / sub(size-1, ctlz_zero_poison(x)) -> bsr(x)

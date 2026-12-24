@@ -5235,3 +5235,9 @@ Not ported / next steps:
   IsDesirableToPromoteOp; it refuses when that would block load folding / RMW). FloatMM 1.645G -> 1.629G, RealMM
   and IntMM -> llc exactly (an i16 urem by 120 whose multiply-back and subtract were 16-bit). PromoteLoad is a stub
   that fails loudly: X86's IsDesirableToPromoteOp never accepts a LOAD.
+- combineCMov is complete apart from the f80/FCMOV CC write-back (xl_combine_x86.jai xl_x86_combine_cmov_rest):
+  `(select x != c, e, c) -> x`, `cmov 1, T, (uge T 2) -> adc`, the and/or-of-setcc double CMOV
+  (checkBoolTestAndOrSetCCCombine), and the CTTZ/BSR folds. The double CMOV only fires because xl_lower_select no
+  longer wraps the condition in AND(cond, 1) before EmitTest (LLVM's LowerSELECT tests the ZeroOrOne boolean
+  directly; only LowerBRCOND has the AND-1). An f64 select on fcmp oeq/une is now llc's `jne; jp` pair
+  (fbench 4.584G -> 4.551G, llc 4.556G).

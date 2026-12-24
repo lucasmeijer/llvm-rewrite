@@ -3,38 +3,8 @@
 // in i32 and truncated back (shorter encodings, no partial-register writes).
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp (PromoteOperand, SExtPromoteOperand,
 // ZExtPromoteOperand, ReplaceLoadWithPromotedLoad, PromoteIntBinOp, PromoteIntShiftOp, PromoteExtend, PromoteLoad)
-// and llvm/lib/Target/X86/X86ISelLowering.cpp (isTypeDesirableForOp, IsDesirableToPromoteOp).
-
-// X86TargetLowering::isTypeDesirableForOp (scalar part; promotion only looks at scalar integers)
-xl_x86_is_type_desirable_for_op :: (st: *X86_Lowering, opc: u32, vt: MVT) -> bool {
-    if !xl_is_type_legal(st, vt) return false;
-    // (There are no vXi8 shifts: vectors never reach here.)
-    // 8-bit multiply/shl is probably not cheaper than 32-bit multiply/shl.
-    if (opc == ISD.MUL || opc == ISD.SHL) && vt == .i8 return false;
-    // i16 instruction encodings are longer and some i16 instructions are slow, so those are not desirable.
-    if vt == .i16 {
-        if opc == {
-            case ISD.LOAD; #through;
-            case ISD.SIGN_EXTEND; #through;
-            case ISD.ZERO_EXTEND; #through;
-            case ISD.ANY_EXTEND; #through;
-            case ISD.MUL;
-                return false;
-            case ISD.SHL; #through;
-            case ISD.SRA; #through;
-            case ISD.SRL; #through;
-            case ISD.SUB; #through;
-            case ISD.ADD; #through;
-            case ISD.AND; #through;
-            case ISD.OR; #through;
-            case ISD.XOR;
-                // NDD instructions never have the partial register write issue.
-                return xs_has(st, X86FLD_HasNDD);
-        }
-    }
-    // Any legal type not explicitly accounted for above here is desirable.
-    return true;
-}
+// and llvm/lib/Target/X86/X86ISelLowering.cpp (IsDesirableToPromoteOp; isTypeDesirableForOp is
+// xl_is_type_desirable_for_op in xl_demanded_bits.jai).
 
 // ISD::isNormalStore
 xl_is_normal_store :: (dag: *Sel_Dag, n: u32) -> bool {
@@ -200,7 +170,7 @@ xl_promote_int_bin_op :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if mvt_is_vector(vt) || !mvt_is_integer(vt) return SD_NULL;
     // If operation type is 'undesirable', e.g. i16 on x86, consider promoting it.
     opc := dag.n_opc[n];
-    if xl_x86_is_type_desirable_for_op(c.st, opc, vt) return SD_NULL;
+    if xl_is_type_desirable_for_op(c.st, opc, vt) return SD_NULL;
     // Consult target whether it is a good idea to promote this operation and what's the right type to promote it to.
     if !xl_x86_is_desirable_to_promote_op(dag, c.st, .{n, 0}) return SD_NULL;
     pvt := MVT.i32;
@@ -240,7 +210,7 @@ xl_promote_int_shift_op :: (c: *Xl_Combiner, n: u32) -> SDValue {
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) || !mvt_is_integer(vt) return SD_NULL;
     opc := dag.n_opc[n];
-    if xl_x86_is_type_desirable_for_op(c.st, opc, vt) return SD_NULL;
+    if xl_is_type_desirable_for_op(c.st, opc, vt) return SD_NULL;
     if !xl_x86_is_desirable_to_promote_op(dag, c.st, .{n, 0}) return SD_NULL;
     pvt := MVT.i32;
     trunc_flags: u32 = 0;
@@ -278,7 +248,7 @@ xl_promote_extend :: (c: *Xl_Combiner, n: u32) -> SDValue {
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) || !mvt_is_integer(vt) return SD_NULL;
     opc := dag.n_opc[n];
-    if xl_x86_is_type_desirable_for_op(c.st, opc, vt) return SD_NULL;
+    if xl_is_type_desirable_for_op(c.st, opc, vt) return SD_NULL;
     if !xl_x86_is_desirable_to_promote_op(dag, c.st, .{n, 0}) return SD_NULL;
     // fold (aext (aext x)) -> (aext x), (aext (zext x)) -> (zext x), (aext (sext x)) -> (sext x)
     return sd_get_node(dag, opc, vt, sd_op(dag, n, 0));
@@ -292,7 +262,7 @@ xl_promote_load :: (c: *Xl_Combiner, n: u32) -> bool {
     if !xl_is_unindexed_load(dag, n) return false;
     vt := sd_node_vt(dag, n, 0);
     if mvt_is_vector(vt) || !mvt_is_integer(vt) return false;
-    if xl_x86_is_type_desirable_for_op(c.st, ISD.LOAD, vt) return false;
+    if xl_is_type_desirable_for_op(c.st, ISD.LOAD, vt) return false;
     if !xl_x86_is_desirable_to_promote_op(dag, c.st, .{n, 0}) return false;
     xl_fatal("unsupported: PromoteLoad (X86 never promotes a LOAD)");
     return false;
