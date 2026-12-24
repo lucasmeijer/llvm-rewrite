@@ -16320,6 +16320,7 @@ tests/imported/llvm/Transforms/LoopVectorize/reverse_induction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reverse_induction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/reverse_iter.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reverse_iter.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/runtime-check-needed-but-empty.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/runtime-check-needed-but-empty.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/runtime-check-readonly.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/runtime-check-readonly.ll::roundtrip
@@ -16329,6 +16330,7 @@ tests/imported/llvm/Transforms/LoopVectorize/runtime-check.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/runtime-check.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/runtime-checks-difference-simplifications.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/runtime-checks-difference-simplifications.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/runtime-checks-difference.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/runtime-checks-difference.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/runtime-drop-crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/runtime-drop-crash.ll::roundtrip
@@ -16487,6 +16489,7 @@ tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-ou
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-outside-iv-users.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-tail-folding.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-tail-folding.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-no-scevcheck.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-no-scevcheck.ll::roundtrip
@@ -16505,6 +16508,7 @@ tests/imported/llvm/Transforms/LoopVectorize/vectorize-zero-estimated-trip-count
 tests/imported/llvm/Transforms/LoopVectorize/vectorize-zero-estimated-trip-count.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/version-mem-access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/version-mem-access.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/version-stride-with-integer-casts.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/version-stride-with-integer-casts.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/versioning-dead-load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/versioning-dead-load.ll::roundtrip
