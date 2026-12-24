@@ -1612,7 +1612,8 @@ sd_morph_node_to :: (dag: *Sel_Dag, n: u32, opc: u32, vts: u32, ops: [] SDValue)
             return e;
         }
     }
-    if !sd_remove_from_cse(dag, n) {}
+    // if (!RemoveNodeFromCSEMaps(N)) IP = nullptr: a node that was not in the CSE map is not inserted after the morph
+    if !sd_remove_from_cse(dag, n) do_cse = false;
     dag.n_opc[n] = opc;
     dag.n_vts[n] = vts;
     dag.n_aux[n] = 0; dag.n_aux2[n] = 0; dag.n_sub[n] = 0; dag.n_mem_vt[n] = .INVALID_SIMPLE_VALUE_TYPE; dag.n_mmo[n] = NONE; dag.n_nmmo[n] = 0;
