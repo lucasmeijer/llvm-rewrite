@@ -2050,6 +2050,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   x86_pic / x86_reloc_static); it reaches the IR passes through isLegalAddressingMode (CGP, LSR) and
   addressingModeSupportsTLS (TargetMachine::getTLSModel with the module's "PIE Level"). Checked with the 261 O2
   inputs, the big programs and a TLS test (-fPIC / -fPIE / default IR) under every model.
+- llc options that reach the IR passes: `-frame-pointer`, `-disable-tail-calls`, `-stackrealign` become function
+  attributes (setFunctionAttributes in cg_set_function_attributes), `-tailcallopt` is GuaranteedTailCallOpt in
+  StackProtector's isInTailCallPosition. `-global-isel` (on) and `-code-model` other than small fail loudly.
+  Backend-only options (CG_KNOWN_FLAGS second half) are accepted and ignored; `--opt` is the same as `-opt`.
+  Re-scanned the CodeGen/X86 RUN lines using them: 745 more pass, none differ.
 - A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
   -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
   LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /

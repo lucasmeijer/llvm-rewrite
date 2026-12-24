@@ -93,8 +93,10 @@ fn main() {
             }
         }
         else if starts_with(a, "-") && a.len > 1 {
+            // cl::opt accepts one or two leading dashes
+            let lead: i64 = if starts_with(a, "--") { 2 } else { 1 };
             let eq = find(a, "=");
-            let name = if eq < 0 { a[1..] } else { a[1..eq] };
+            let name = if eq < 0 { a[lead..] } else { a[lead..eq] };
             let value = if eq < 0 { "" } else { a[eq + 1..] };
             if !cg_flag_known(name) {
                 write_stderr(str("llc: unsupported option '", av[i], "'\n"));

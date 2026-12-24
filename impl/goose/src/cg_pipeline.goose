@@ -115,6 +115,19 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
     "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call", "relocation-model",
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
+    "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model",
+    // backend-only options: nothing before instruction selection reads them
+    "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
+    "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
+    "enable-misched", "misched", "regalloc", "join-liveintervals", "post-RA-scheduler", "enable-machine-outliner",
+    "unique-section-names", "emit-call-site-info", "debugger-tune", "align-loops", "x86-use-vzeroupper",
+    "x86-cmov-converter", "split-machine-functions", "basic-block-sections", "enable-ipra",
+    "global-isel-abort", "basic-block-address-map", "unique-basic-block-section-names", "info-output-file", "dwarf64",
+    "trap-unreachable", "fixup-byte-word-insts", "enable-legalize-types-checking", "enable-shrink-wrap",
+    "mul-constant-optimization", "machine-combiner-verify-pattern-order", "no-x86-call-frame-opt", "enable-tail-merge",
+    "x86-use-fsrm-for-memcpy", "x86-speculative-load-hardening",
+    // only asserts on the DomTreeUpdater simplifyCFG gets (DwarfEHPrepare already passes one)
+    "simplifycfg-require-and-preserve-domtree",
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {
@@ -192,6 +205,10 @@ fn cg_build_pipeline(out: i32[>..<]&) {
 
 fn cg_run(m: i32) {
     flags_check_unsupported();
+    // GlobalISel replaces SelectionDAG (and fast-isel) and changes what StackProtector and others see
+    if flag_given("global-isel") && flag_bool("global-isel", true) { cg_np("-global-isel"); }
+    // the x86-64 default is the small code model; the others change addressing-mode legality and TLS / stack guards
+    if flag_given("code-model") && flag_str("code-model") != "small" { cg_np(str("-code-model=", flag_str("code-model"))); }
     st_init_target_machine(m);
     var passes: i32[>..<] = [];
     cg_build_pipeline(passes);
@@ -308,9 +325,19 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
 }
 
 // codegen::setFunctionAttributes(CPU, Features, M): -mcpu becomes "target-cpu" (unless present); -mattr is
-// appended to "target-features". The other codegen flags it reads (-frame-pointer, ...) are not accepted.
+// appended to "target-features"; -frame-pointer (unless present), -disable-tail-calls and -stackrealign become
+// attributes too. -denormal-fp-math* and -trap-func are not accepted.
 fn cg_set_function_attributes(m: i32) {
-    if cl_mcpu.len == 0 && cl_mattr.len == 0 { return; }
+    let fp = flag_given("frame-pointer");
+    let dtc = flag_given("disable-tail-calls");
+    let sr = flag_given("stackrealign") && flag_bool("stackrealign", false);
+    if fp {
+        let v = flag_str("frame-pointer");
+        if !(v == "all" || v == "non-leaf" || v == "non-leaf-no-reserve" || v == "reserved" || v == "none") {
+            fatal(str("llc: for the --frame-pointer option: Cannot find option named '", v, "'!"));
+        }
+    }
+    if cl_mcpu.len == 0 && cl_mattr.len == 0 && !fp && !dtc && !sr { return; }
     var f = modules[m].first_func;
     while f >= 0 {
         let g = glob_of(f);
@@ -326,6 +353,17 @@ fn cg_set_function_attributes(m: i32) {
             nf.append(cl_mattr);
             xs.push(attr_str("target-features", nf, true));
         }
+        if fp && aset_find_str(s, "frame-pointer") < 0 { xs.push(attr_str("frame-pointer", flag_str("frame-pointer"), true)); }
+        // NewAttrs override the function's own
+        if dtc {
+            let v: const u8[:] = if flag_bool("disable-tail-calls", false) { "true" } else { "false" };
+            var ys: i32[>..] = [];
+            for a in xs { if !(attrs[a].skey >= 0 && sbytes(attrs[a].skey) == "disable-tail-calls") { ys.push(a); } }
+            ys.push(attr_str("disable-tail-calls", v, true));
+            xs.clear();
+            for a in ys { xs.push(a); }
+        }
+        if sr && aset_find_str(s, "stackrealign") < 0 { xs.push(attr_str("stackrealign", "", false)); }
         globs[g].attrs = alist_with_fn(l, aset_get(xs));
         f = globs[g].next;
     }

@@ -443,9 +443,10 @@ fn sp_in_tail_call_position(ci: i32) -> bool {
     let term = block_terminator(bb);
     let is_ret = iop(term) == OP_RET;
     if !is_ret {
-        // GuaranteedTailCallOpt (-tailcallopt) is off; CallingConv::Tail = 18, SwiftTail = 20
+        // TM.Options.GuaranteedTailCallOpt (-tailcallopt); CallingConv::Tail = 18, SwiftTail = 20
         let cc = insts[inst_of(ci)].cc as i64;
-        if (cc != 18 && cc != 20) || iop(term) != OP_UNREACHABLE { return false; }
+        let gtco = flag_bool("tailcallopt", false);
+        if (!gtco && cc != 18 && cc != 20) || iop(term) != OP_UNREACHABLE { return false; }
     }
     var x = inst_prev(term);
     while x != ci {
