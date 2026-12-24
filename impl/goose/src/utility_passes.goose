@@ -56,6 +56,7 @@ import tti_x86;
 import gen_x86target;
 import profdata;
 import parser;
+import cg_simple;
 import local;
 import ssaupdater;
 import inline_function;
@@ -3000,14 +3001,20 @@ fn shadow_stack_gc_lowering_run(m: i32) -> u32 {
 
 // ---------------------------------------------------------------------------------------------
 // LowerInvoke: port of llvm/lib/Transforms/Utils/LowerInvoke.cpp (runImpl, LowerInvokePass::run); the call is
-// createCallMatchingInvoke (cfgutil.goose's cu_change_to_call does the same steps).
+// createCallMatchingInvoke (cfgutil.goose's cu_change_to_call does the same steps, plus a debug location on the
+// branch that LowerInvoke does not set).
 
 fn lower_invoke_run(fv: i32) -> u32 {
     var changed = false;
     var bb = func_first_block(fv);
     while bb >= 0 {
         let t = block_terminator(bb);
-        if t >= 0 && iop(t) == OP_INVOKE { cu_change_to_call(t); changed = true; }
+        if t >= 0 && iop(t) == OP_INVOKE {
+            cu_change_to_call(t);
+            // UncondBrInst::Create(NormalDest, II): unlike changeToCall, no debug location on the branch
+            inst_erase_md(block_terminator(bb), MDK_DBG);
+            changed = true;
+        }
         bb = block_next(bb);
     }
     return if changed { PA_NONE } else { PA_ALL };
