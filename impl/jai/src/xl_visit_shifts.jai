@@ -197,7 +197,7 @@ xl_visit_shl :: (c: *Xl_Combiner, n: u32) -> SDValue {
         if okc && !sd_is_opaque(dag, sd_op(dag, add.node, 1).node) {
             saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node]; defer dag.cur_order = saved;
             ab := cast(u32) mvt_size_in_bits(sd_vt(dag, add));
-            ext_c := sd_get_constant(dag, cast(u64) kb_sext_val(cv, ab), vt);
+            ext_c := sd_get_constant(dag, cast,no_check(u64) kb_sext_val(cv, ab), vt);
             shl_c := shl_const(dag, ext_c, n1, vt, bits);
             if !sd_is_null(shl_c) {
                 ext_x := sd_get_node(dag, n0o, vt, sd_op(dag, add.node, 0));
@@ -241,7 +241,7 @@ xl_fold_shift_consts :: (dag: *Sel_Dag, opc: u32, a: SDValue, sh: SDValue, vt: M
     if opc == {
       case ISD.SHL; r = va << vs;
       case ISD.SRL; r = (va & kb_mask(bits)) >> vs;
-      case ISD.SRA; r = cast(u64) (kb_sext_val(va, bits) >> cast(s64) vs);
+      case ISD.SRA; r = cast,no_check(u64) (kb_sext_val(va, bits) >> cast(s64) vs);
       case; return SD_NULL;
     }
     return sd_get_constant(dag, r & kb_mask(bits), vt);
@@ -432,7 +432,7 @@ xl_visit_sra :: (c: *Xl_Combiner, n: u32) -> SDValue {
         ok, add_val := xl_sh_const(dag, sd_op(dag, n0.node, 1));
         if ok && cast(s64) c2 < xl_db_ctz(add_val & kb_mask(cast(u32) bits), bits) {
             new_sra := sd_get_node_flags(dag, ISD.SRA, vt, .[sd_op(dag, n0.node, 0), n1], dag.n_flags[n]);
-            new_c := sd_get_constant(dag, (cast(u64) (kb_sext_val(add_val, cast(u32) bits) >> cast(s64) c2)) & kb_mask(cast(u32) bits), vt);
+            new_c := sd_get_constant(dag, (cast,no_check(u64) (kb_sext_val(add_val, cast(u32) bits) >> cast(s64) c2)) & kb_mask(cast(u32) bits), vt);
             return sd_get_node_flags(dag, ISD.ADD, vt, .[new_sra, new_c], dag.n_flags[n0.node]);
         }
     }

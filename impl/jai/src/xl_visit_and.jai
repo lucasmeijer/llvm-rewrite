@@ -434,10 +434,10 @@ xl_visit_and_like :: (c: *Xl_Combiner, n0_in: SDValue, n1_in: SDValue, n: u32) -
             if srlc < cast(u64) bits && !legal_add_imm(addc) {
                 mask := kb_mask(bits) & ~(kb_mask(bits) >> srlc);
                 if sd_masked_value_is_zero(dag, addi, mask) {
-                    addc2 := kb_sext_val(((cast(u64) addc) | mask) & kb_mask(bits), bits);
+                    addc2 := kb_sext_val(((cast,no_check(u64) addc) | mask) & kb_mask(bits), bits);
                     if legal_add_imm(addc2) {
                         saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
-                        new_add := sd_get_node(dag, ISD.ADD, vt, sd_op(dag, n0.node, 0), sd_get_constant(dag, (cast(u64) addc2) & kb_mask(bits), vt));
+                        new_add := sd_get_node(dag, ISD.ADD, vt, sd_op(dag, n0.node, 0), sd_get_constant(dag, (cast,no_check(u64) addc2) & kb_mask(bits), vt));
                         dag.cur_order = saved;
                         xl_cmb_combine_to1(c, n0.node, new_add);
                         // Return N so it doesn't get rechecked!
@@ -703,7 +703,7 @@ xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
             if n1c && sd_vopc(dag, c1) == ISD.Constant && !sd_is_opaque(dag, c1.node) && !sd_is_opaque(dag, n1.node) {
                 ib := cast(u32) mvt_size_in_bits(sd_vt(dag, c1));
                 cv := dag.n_aux[c1.node] & kb_mask(ib);
-                ext: u64 = ifx n0o == ISD.SIGN_EXTEND then (cast(u64) kb_sext_val(cv, ib)) & all else cv;
+                ext: u64 = ifx n0o == ISD.SIGN_EXTEND then (cast,no_check(u64) kb_sext_val(cv, ib)) & all else cv;
                 new_mask := sd_get_constant(dag, n1v & ext, vt);
                 return sd_get_node(dag, ISD.AND, vt, sd_get_node(dag, n0o, vt, sd_op(dag, n0op0.node, 0)), new_mask);
             }
@@ -1068,7 +1068,7 @@ xl_fold_and_or_of_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
         bits := cast(u32) mvt_size_in_bits(op_vt);
         a := kb_sext_val(cl, bits); b := kb_sext_val(cr, bits);
         abs_exists := sd_get_node_if_exists(dag, ISD.ABS, sd_get_vt_list(dag, op_vt), .[lhs0]) != SD_NULL_NODE;
-        if ((cast(u64) a) & kb_mask(bits)) == ((cast(u64) (-b)) & kb_mask(bits)) && abs_exists {
+        if ((cast,no_check(u64) a) & kb_mask(bits)) == ((cast,no_check(u64) (-b)) & kb_mask(bits)) && abs_exists {
             cc_c := ifx a < 0 then cr else cl;
             abs_op := sd_get_node(dag, ISD.ABS, op_vt, lhs0);
             return sd_get_node(dag, ISD.SETCC, vt, abs_op, sd_get_constant(dag, cc_c & kb_mask(bits), op_vt), sd_op(dag, lhs.node, 2));
@@ -1076,9 +1076,9 @@ xl_fold_and_or_of_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
             // A == C0 | A == C1, IF IsPow2(smax(C0, C1)-smin(C0, C1)) -> ((A - smin(C0, C1)) & ~(smax - smin)) == 0
             // A != C0 & A != C1 (same) -> ... != 0
             max_c := max(a, b); min_c := min(a, b);
-            dif := (cast(u64) max_c - cast(u64) min_c) & kb_mask(bits);
+            dif := (cast,no_check(u64) max_c - cast,no_check(u64) min_c) & kb_mask(bits);
             if dif != 0 && (dif & (dif - 1)) == 0 {
-                add_op := sd_get_node(dag, ISD.ADD, op_vt, lhs0, sd_get_constant(dag, (cast(u64) (-min_c)) & kb_mask(bits), op_vt));
+                add_op := sd_get_node(dag, ISD.ADD, op_vt, lhs0, sd_get_constant(dag, (cast,no_check(u64) (-min_c)) & kb_mask(bits), op_vt));
                 and_op := sd_get_node(dag, ISD.AND, op_vt, add_op, sd_get_constant(dag, ~dif & kb_mask(bits), op_vt));
                 return sd_get_node(dag, ISD.SETCC, vt, and_op, sd_get_constant(dag, 0, op_vt), sd_op(dag, lhs.node, 2));
             }
