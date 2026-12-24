@@ -75,6 +75,7 @@ var x86_env: i64 = 0;          // Windows: 0 MSVC, 1 GNU, 2 Cygnus, 3 Itanium
 var x86_is_ps_os = false;
 var x86_is_linux_os = false;
 var x86_pic = false;           // TargetMachine::isPositionIndependent
+var x86_reloc_static = false;  // getRelocationModel() == Reloc::Static
 var x86_is64 = false;          // Is64Bit (also read by tti.goose)
 var x86_tune_sched: i64 = -1;  // the TuneCPU's scheduling model (gen_x86target.goose X86SM_*), -1 none
 var x86_st_key: u8[>..] = [];  // the subtarget the lowering tables were built for
@@ -184,8 +185,24 @@ fn x86_subtarget_init(triple: const u8[:], fv: i32) {
     if !x86_st_is64 && !(arch.len == 4 && arch[0] == 'i' && arch[2] == '8' && arch[3] == '6') {
         fatal(str("TargetTransformInfo for target triple '", triple, "' is not supported"));
     }
-    // getEffectiveRelocModel without -relocation-model
-    x86_pic = (x86_os == 1 && x86_st_is64) || (x86_os == 2 && x86_st_is64);
+    // X86TargetMachine's getEffectiveRelocModel(TT, JIT = false, -relocation-model)
+    x86_reloc_static = false;
+    if flag_given("relocation-model") {
+        let v = flag_str("relocation-model");
+        var rm: i64 = -1;
+        if v == "static" { rm = 0; } else if v == "pic" { rm = 1; } else if v == "dynamic-no-pic" { rm = 2; }
+        else { x86_np(str("-relocation-model=", v)); }
+        // ELF and x86-64 have no distinct DynamicNoPIC: PIC on x86-64, Static on 32-bit non-Darwin
+        if rm == 2 { if x86_st_is64 { rm = 1; } else if x86_os != 1 { rm = 0; } }
+        // Mach-O x86-64 has no static relocation model
+        if rm == 0 && x86_os == 1 && x86_st_is64 { rm = 1; }
+        x86_pic = rm == 1;
+        x86_reloc_static = rm == 0;
+    } else {
+        // Darwin: PIC on x86-64, DynamicNoPIC on 32-bit; Win64: PIC; otherwise Static
+        x86_pic = (x86_os == 1 && x86_st_is64) || (x86_os == 2 && x86_st_is64);
+        x86_reloc_static = !x86_pic && x86_os != 1;
+    }
 
     var cpu: const u8[:] = cl_mcpu[..];
     var fs: const u8[:] = cl_mattr[..];
@@ -1072,7 +1089,10 @@ fn x86_dso_local(gv: i32) -> bool {
         if lk == LK_EXTERN_WEAK { return false; }
         return true;
     }
-    if x86_os == 1 { return x86_is_strong_definition_for_linker(gv); }   // PIC / DynamicNoPIC, never Static
+    if x86_os == 1 {
+        if x86_reloc_static { return true; }
+        return x86_is_strong_definition_for_linker(gv);
+    }
     return false;
 }
 
@@ -1118,4 +1138,39 @@ recursive fn x86_compute_value_vts(t: i32, out: i64[>..<]&) {
     }
     if k == TK_VOID { return; }
     out.push(x86_value_type(t, false));
+}
+
+// TargetMachine::getTLSModel(GV): 0 GeneralDynamic, 1 LocalDynamic, 2 InitialExec, 3 LocalExec
+fn x86_tls_model(gv: i32) -> i64 {
+    // GV->getParent()->getPIELevel() != PIELevel::Default
+    let pie = x86_module_flag_int(globs[glob_of(gv)].module, "PIE Level") > 0;
+    let shared = x86_pic && !pie;
+    let local = x86_dso_local(gv);
+    let model: i64 = if shared { if local { 1 } else { 0 } } else { if local { 3 } else { 2 } };
+    // getSelectedTLSModel: the global's thread_local mode (1 = default = general dynamic)
+    let t = globs[glob_of(gv)].tls as i64;
+    let sel: i64 = if t <= 1 { 0 } else { t - 1 };
+    return if sel > model { sel } else { model };
+}
+// X86TargetLowering::addressingModeSupportsTLS(GV): local-exec and initial-exec use %fs in the address
+fn x86_addressing_mode_supports_tls(gv: i32) -> bool {
+    if !(x86_st_is64 && x86_os == 0) { return false; }
+    let m = x86_tls_model(gv);
+    return m == 2 || m == 3;
+}
+// Module::getModuleFlag(Key) as an integer (-1 when absent)
+fn x86_module_flag_int(m: i32, key: const u8[:]) -> i64 {
+    for &nm in named_mds {
+        if nm.module != m || sbytes(nm.name) != "llvm.module.flags" { continue; }
+        for i in nm.nops {
+            let e = md_ops[nm.ops + i];
+            if e < 0 || mds[e].kind != MK_TUPLE || mds[e].nops < 3 { continue; }
+            let kk = md_op(e, 1);
+            if kk < 0 || mds[kk].kind != MK_STRING || sbytes(mds[kk].extra) != key { continue; }
+            let v = md_op(e, 2);
+            if v >= 0 && mds[v].kind == MK_VALUE && vals[mds[v].extra].kind == VK_CINT { return cint_lo(mds[v].extra) as! i64; }
+            return 0;
+        }
+    }
+    return -1;
 }

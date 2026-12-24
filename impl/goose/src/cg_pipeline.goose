@@ -112,7 +112,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "profile-guided-section-prefix", "profile-unknown-in-special-section",
     "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis", "addr-sink-new-select", "force-split-store",
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
-    "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call",
+    "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call", "relocation-model",
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
 ];
 

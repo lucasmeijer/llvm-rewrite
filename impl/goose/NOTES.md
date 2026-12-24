@@ -2046,6 +2046,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   unreachable (one resume in place, several through an `unwind_resume` block with an `exn.obj` phi); above -O0
   resumes no cleanup landing pad reaches are pruned with isPotentiallyReachable (aautil.goose) and a one-block
   simplifyCFG. opt registers "dwarf-eh-prepare" (TM opt level = -codegen-opt-level).
+- llc accepts `-relocation-model=static|pic|dynamic-no-pic` (X86 getEffectiveRelocModel in tti_x86.goose:
+  x86_pic / x86_reloc_static); it reaches the IR passes through isLegalAddressingMode (CGP, LSR) and
+  addressingModeSupportsTLS (TargetMachine::getTLSModel with the module's "PIE Level"). Checked with the 261 O2
+  inputs, the big programs and a TLS test (-fPIC / -fPIE / default IR) under every model.
 - Whole-program checks beyond the corpus (scripts/cmpbig.sh, -O0 and -O2, -stop-before=x86-isel): sqlite3, lua,
   SPASS, oggenc, and test-suite SIBsim4, aha, treecc, hbd, minisat, consumer-jpeg, dijkstra, spirit, Shootout-C++
   EH tests, plus -fstack-protector-strong builds: identical to LLVM.

@@ -685,11 +685,11 @@ recursive fn cgp_match_operation_addr(f: i64, ai: i32, o: i64, depth: i64) -> bo
         return true, true;
     }
     if o == OP_CALL {
-        // X86TargetLowering::addressingModeSupportsTLS: on x86-64 ELF the local-exec and initial-exec models (the only
-        // ones a non-PIC TargetMachine picks: getTLSModel) can use %fs in an address
+        // X86TargetLowering::addressingModeSupportsTLS (x86_addressing_mode_supports_tls)
         if is_inst(ai) && inst_iid(ai) == IID_threadlocal_address {
-            if x86_pic { cgp_np("addressingModeSupportsTLS with a position-independent TargetMachine"); }
-            return cgp_match_addr(f, op(ai, 0), depth), false;
+            let g = op(ai, 0);
+            if vals[g].kind != VK_GVAR && vals[g].kind != VK_FUNC && vals[g].kind != VK_ALIAS { cgp_np("llvm.threadlocal.address of a non-global"); }
+            if x86_addressing_mode_supports_tls(g) { return cgp_match_addr(f, g, depth), false; }
         }
     }
     return false, false;

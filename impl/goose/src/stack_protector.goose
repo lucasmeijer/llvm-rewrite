@@ -262,7 +262,7 @@ fn sp_get_stack_guard(m: i32) -> i32, bool {
             let dae = module_flag_int(m, "direct-access-external-data");
             let pic = module_flag_int(m, "PIC Level");
             let direct = if dae != -1 { dae != 0 } else { pic <= 0 };
-            if direct && !x86_is_darwin() && !x86_is_windows() { globs[glob_of(gv)].dso_local = 1; }
+            if direct && !x86_is_windows() && (!x86_is_darwin() || x86_reloc_static) { globs[glob_of(gv)].dso_local = 1; }
         }
     }
     let none: i32[0] = [];
