@@ -48,6 +48,7 @@
 #load "xl_visit_bits.jai";
 #load "xl_visit_sat.jai";
 #load "xl_visit_rotate.jai";
+#load "xl_visit_funnel.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
 #load "xl_demanded_multi.jai";

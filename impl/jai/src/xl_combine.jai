@@ -261,6 +261,7 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.ABS_MIN_POISON; return xl_visit_abs_min_poison(c, n);
         case ISD.MERGE_VALUES; return xl_visit_merge_values(c, n);
         case ISD.ROTL; #through; case ISD.ROTR; return xl_visit_rotate(c, n);   // (xl_visit_rotate.jai)
+        case ISD.FSHL; #through; case ISD.FSHR; return xl_visit_funnel_shift(c, n);   // (xl_visit_funnel.jai)
         case ISD.VECTOR_SHUFFLE; return xl_visit_vector_shuffle(c, n);   // (xl_visit_vector_shuffle.jai)
     }
     return SD_NULL;

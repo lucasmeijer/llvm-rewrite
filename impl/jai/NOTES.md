@@ -5298,3 +5298,6 @@ Not ported / next steps:
 - visitRotate (xl_visit_rotate.jai): amounts mod width, rot-of-rot by constants, i16 rot 8 -> bswap when legal,
   distributeTruncateThroughAnd on the amount (`roll $5; roll $7` -> `roll $12`, and the `and $31` of a masked amount
   dropped, as llc).
+- visitFunnelShift (xl_visit_funnel.jai): constant folds, amounts mod width, fsh of a zero half -> shift, the
+  x>>C0 / x<<C1 identity, consecutive loads -> one offset load (areNonVolatileConsecutiveLoads,
+  makeEquivalentMemoryOrdering), fsh(x, x) -> rotate.
