@@ -24,6 +24,7 @@ import loop_term_fold;
 import stack_protector;
 import dwarf_eh_prepare;
 import safe_stack;
+import x86_lower_amx_type;
 import objcarc_contract;
 import cg_simple;
 import replace_with_veclib;
@@ -41,6 +42,8 @@ let CGO_SAFE_STACK = 2009;
 let CGO_REPLACE_WITH_VECLIB = 2010;
 let CGO_UNREACHABLE_BLOCK_ELIM = 2011;
 let CGO_OBJC_ARC_CONTRACT = 2012;
+let CGO_X86_LOWER_AMX_TYPE = 2013;
+let CGO_X86_LOWER_AMX_INTRINSICS = 2014;
 let CGO_LOOP_REDUCE = 2050;           // loop passes
 let CGO_CANON_FREEZE = 2051;
 let CGO_LOOP_TERM_FOLD = 2052;
@@ -49,21 +52,24 @@ let CGO_NOOP_MODULE = 2101;           // require<libcall-lowering-info> / invali
 
 fn cgo_is_ours(p: i64) -> bool { p >= 2000 && p < 2200 }
 
-// A function pass name -> (pass id, arg, required); pass id -1 if not ours.
+// A function pass name -> (pass id, arg, required); pass id -1 if not ours. "required" follows LLVM's
+// RequiredPassInfoMixin (such passes also run on optnone functions).
 fn cgo_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "codegenprepare" { return CGO_CODEGENPREPARE as i32, 0, false; }
-    if name == "atomic-expand" { return CGO_ATOMIC_EXPAND as i32, 0, false; }
+    if name == "atomic-expand" { return CGO_ATOMIC_EXPAND as i32, 0, true; }
     if name == "partially-inline-libcalls" { return CGO_PARTIALLY_INLINE_LIBCALLS as i32, 0, false; }
     if name == "consthoist" { return CGO_CONSTHOIST as i32, 0, false; }
     if name == "interleaved-access" { return CGO_INTERLEAVED_ACCESS as i32, 0, false; }
     if name == "expand-reductions" { return CGO_EXPAND_REDUCTIONS as i32, 0, false; }
     if name == "x86-partial-reduction" { return CGO_X86_PARTIAL_REDUCTION as i32, 0, false; }
-    if name == "stack-protector" { return CGO_STACK_PROTECTOR as i32, 0, false; }
-    if name == "dwarf-eh-prepare" { return CGO_DWARF_EH_PREPARE as i32, 0, false; }
-    if name == "safe-stack" { return CGO_SAFE_STACK as i32, 0, false; }
-    if name == "replace-with-veclib" { return CGO_REPLACE_WITH_VECLIB as i32, 0, false; }
-    if name == "unreachableblockelim" { return CGO_UNREACHABLE_BLOCK_ELIM as i32, 0, false; }
+    if name == "stack-protector" { return CGO_STACK_PROTECTOR as i32, 0, true; }
+    if name == "dwarf-eh-prepare" { return CGO_DWARF_EH_PREPARE as i32, 0, true; }
+    if name == "safe-stack" { return CGO_SAFE_STACK as i32, 0, true; }
+    if name == "replace-with-veclib" { return CGO_REPLACE_WITH_VECLIB as i32, 0, true; }
+    if name == "unreachableblockelim" { return CGO_UNREACHABLE_BLOCK_ELIM as i32, 0, true; }
     if name == "objc-arc-contract" { return CGO_OBJC_ARC_CONTRACT as i32, 0, false; }
+    if name == "x86-lower-amx-type" { return CGO_X86_LOWER_AMX_TYPE as i32, 0, true; }
+    if name == "x86-lower-amx-intrinsics" { return CGO_X86_LOWER_AMX_INTRINSICS as i32, 0, true; }
     return -1, 0, false;
 }
 // A loop pass name -> (pass id, arg, required)
@@ -75,7 +81,7 @@ fn cgo_parse_loop(name: const u8[:]) -> i32, i32, bool {
 }
 // A module pass name -> (pass id, arg, required)
 fn cgo_parse_module(name: const u8[:]) -> i32, i32, bool {
-    if name == "pre-isel-intrinsic-lowering" { return CGO_PRE_ISEL as i32, 0, false; }
+    if name == "pre-isel-intrinsic-lowering" { return CGO_PRE_ISEL as i32, 0, true; }
     // LibcallLoweringModuleAnalysis: nothing to compute (the libcall decisions are made where they are used)
     if name == "require<libcall-lowering-info>" || name == "invalidate<libcall-lowering-info>" { return CGO_NOOP_MODULE as i32, 0, true; }
     return -1, 0, false;
@@ -96,6 +102,8 @@ fn cgo_class_name(p: i64) -> const u8[:] {
         CGO_REPLACE_WITH_VECLIB => "ReplaceWithVeclib",
         CGO_UNREACHABLE_BLOCK_ELIM => "UnreachableBlockElimPass",
         CGO_OBJC_ARC_CONTRACT => "ObjCARCContractPass",
+        CGO_X86_LOWER_AMX_TYPE => "X86LowerAMXTypePass",
+        CGO_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         CGO_LOOP_REDUCE => "LoopStrengthReducePass",
         CGO_CANON_FREEZE => "CanonicalizeFreezeInLoopsPass",
         CGO_LOOP_TERM_FOLD => "LoopTermFoldPass",
@@ -128,6 +136,15 @@ fn cgo_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         CGO_REPLACE_WITH_VECLIB => { if replace_with_veclib_run(fv) { return PA_CFG; } return PA_ALL; },
         // UnreachableBlockElimPass::run: the DominatorTree is preserved when something changed
         CGO_UNREACHABLE_BLOCK_ELIM => { return unreachable_block_elim_run(fv); },
+        // X86LowerAMXTypePass::run: the CFG analyses are preserved; the TM's opt level is -codegen-opt-level
+        CGO_X86_LOWER_AMX_TYPE => {
+            if x86_lower_amx_type_run(fv, flag_int("codegen-opt-level", 0) == 0) { return PA_CFG; }
+            return PA_ALL;
+        },
+        CGO_X86_LOWER_AMX_INTRINSICS => {
+            if flag_bool("enable-x86-scalar-amx", false) { fatal("opt: x86-lower-amx-intrinsics with -enable-x86-scalar-amx is not implemented yet in the Goose opt"); }
+            return PA_ALL;
+        },
         // ObjCARCContractPass::run: the CFG analyses survive unless an invoke's normal edge was split
         CGO_OBJC_ARC_CONTRACT => {
             let ch, cfg = objcarc_contract_run(fv);

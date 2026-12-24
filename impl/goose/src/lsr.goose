@@ -406,11 +406,9 @@ fn lsr_is_address_use(i: i32, v: i32) -> bool {
     }
     return isa;
 }
-// TTI.getTgtMemIntrinsic: X86 recognizes some x86 intrinsics; none of them is ported
-fn lsr_check_tgt_mem_intrinsic(id: i32) {
-    let nm = intr_name(id as i64);
-    if starts_with(nm, "llvm.x86.") { lsr_np(str("getTgtMemIntrinsic of ", nm)); }
-}
+// TTI.getTgtMemIntrinsic: X86TTIImpl does not override it (X86TargetLowering::getTgtMemIntrinsic is the
+// SelectionDAG hook), so it is TargetTransformInfoImplBase's: false for every intrinsic
+fn lsr_check_tgt_mem_intrinsic(id: i32) { }
 
 // MemAccessTy: (MemTy (T_VOID = unknown), AddrSpace (-1 = unknown))
 let LSR_UNKNOWN_AS: i64 = 4294967295;

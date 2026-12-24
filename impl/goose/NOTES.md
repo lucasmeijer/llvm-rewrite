@@ -2165,6 +2165,15 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   run (its destructor), so their net effect is `notail` on the annotated calls and the split invoke edges. Funclet
   colors (scoped EH personalities) fail loudly. inline_function.goose has its own arc_* helpers, hence the arcu_
   names. Checked: the 13 contract-only ObjCARC tests and clang -fobjc-arc (gnustep) programs at -O1..-O3.
+- X86LowerAMXType (x86_lower_amx_type.goose), llc and opt `x86-lower-amx-type`. Its use-list walks read the next
+  use after the body like LLVM's use_iterator, so when a use moves to the new tile load the walk ends where
+  LLVM's does (LLVM even crashes on two of its own -O0 tests that way). Allocas go to the entry block's begin()
+  (head bit: in front of debug records). X86LowerAMXIntrinsics is a no-op unless -enable-x86-scalar-amx (loud).
+  Checked: every CodeGen/X86/AMX test through llc and through opt at -codegen-opt-level 0 and 2.
+- opt registrations of the codegen passes carry LLVM's RequiredPassInfoMixin as "required" (atomic-expand,
+  stack-protector, dwarf-eh-prepare, safe-stack, replace-with-veclib, unreachableblockelim, the AMX passes,
+  pre-isel-intrinsic-lowering): they also run on optnone functions.
+- LSR: TTI.getTgtMemIntrinsic is false for every intrinsic on X86 (X86TTIImpl does not override it).
 - Option names are checked against LLVM: every CG_KNOWN_FLAGS entry must be a string literal somewhere in
   llvm/lib or llvm/tools (two were misspelled: -disable-preheader-prot, -disable-replace-with-vec-lib).
 - InterleavedAccess with masked / vp loads and stores and (de)interleave intrinsics: X86 never lowers them, but

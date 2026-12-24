@@ -30,6 +30,7 @@ import pilc;
 import cg_atomic;
 import stack_protector;
 import safe_stack;
+import x86_lower_amx_type;
 import objcarc_contract;
 import expand_ir_insts;
 import replace_with_veclib;
@@ -127,7 +128,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
     "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls", "large-data-threshold",
     "safe-stack-coloring", "safe-stack-layout", "safestack-use-pointer-address", "vector-library",
-    "enable-objc-arc-opts", "arc-contract-use-objc-claim-rv",
+    "enable-objc-arc-opts", "arc-contract-use-objc-claim-rv", "enable-x86-scalar-amx",
     // backend-only options: nothing before instruction selection reads them
     "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
     "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
@@ -336,7 +337,13 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     // ExpandIRInstsLegacyPass (goose_extra's expand_ir_insts.goose; the AssumptionCache only matters for FRem)
     if p == CG_EXPAND_IR_INSTS { return expand_ir_insts_run(fv); }
     if p == CG_ATOMIC_EXPAND { return cg_atomic_expand_run(fv); }
-    if p == CG_X86_LOWER_AMX_INTRINSICS || p == CG_X86_LOWER_AMX_TYPE { cg_check_amx(fv); return PA_ALL; }
+    // X86LowerAMXIntrinsics only scalarizes with -enable-x86-scalar-amx (at -O0 or for optnone)
+    if p == CG_X86_LOWER_AMX_INTRINSICS {
+        if flag_bool("enable-x86-scalar-amx", false) { cg_np("x86-lower-amx-intrinsics (-enable-x86-scalar-amx)"); }
+        return PA_ALL;
+    }
+    // X86LowerAMXTypeLegacyPass: setPreservesCFG
+    if p == CG_X86_LOWER_AMX_TYPE { if x86_lower_amx_type_run(fv, cg_opt_level == 0) { return PA_CFG; } return PA_ALL; }
     if p == CG_LOOP_SIMPLIFY { return loop_simplify_run(fv); }
     if p == CG_LSR {
         if cg_skip_function(fv) { return PA_ALL; }

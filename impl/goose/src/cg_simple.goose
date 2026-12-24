@@ -63,16 +63,6 @@ fn cg_check_atomic_expand(fv: i32) {
     };
 }
 
-fn cg_check_amx(fv: i32) {
-    each_inst(fv) { i =>
-        if types[vals[i].ty].kind == TK_X86_AMX { cgs_np("x86-lower-amx-type (x86_amx values)"); }
-        for k in nops(i) {
-            let v = op(i, k);
-            if v >= 0 && types[vals[v].ty].kind == TK_X86_AMX { cgs_np("x86-lower-amx-type (x86_amx values)"); }
-        }
-    };
-}
-
 fn cg_check_post_inline_ee(fv: i32) {
     if func_has_fn_attr(fv, AK_Naked) { return; }
     let s = alist_fn(func_attrs(fv));
