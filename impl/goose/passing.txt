@@ -15290,6 +15290,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/cost-model-assert.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-model-assert.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-model.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/drop-inbounds-flags-for-reverse-vector-pointer.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/drop-poison-generating-flags.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/drop-poison-generating-flags.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/epilog-vectorization-inductions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/fixed-order-recurrence.ll::roundtrip
@@ -15380,6 +15381,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/pr54413-select-interleave-count
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr54413-select-interleave-count-loop-with-cost-zero.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr54634.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr54634.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr55096-scalarize-add.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr55096-scalarize-add.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr56319-vector-exit-cond-optimization-epilogue-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr56319-vector-exit-cond-optimization-epilogue-vectorization.ll::roundtrip
@@ -15477,6 +15479,7 @@ tests/imported/llvm/Transforms/LoopVectorize/bsd_regex.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/byte-type-function-variants.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/bzip_reverse_loops.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/bzip_reverse_loops.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/calloc.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/calloc.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/cast-induction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/conditional-assignment.ll::roundtrip
@@ -15961,10 +15964,15 @@ tests/imported/llvm/Transforms/LoopVectorize/undef-inst-bug.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/uniform-args-call-variants.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/uniform-blend.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/uniform-blend.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1_and.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1_and.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1_div_urem.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1_div_urem.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1_lshr.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction1_lshr.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction2.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/uniform_across_vf_induction2.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/unroll-novec-memcheck-metadata.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/unroll-novec-memcheck-metadata.ll::roundtrip
