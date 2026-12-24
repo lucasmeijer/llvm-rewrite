@@ -220,16 +220,10 @@ xl_lower_vector_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SD
             return sd_get_vector_shuffle(dag, vt, v1, v2, m);
         }
     }
-    // computeZeroableShuffleElements (undef lanes and lanes of all-zero BUILD_VECTOR inputs)
-    all_zeroable := true;
-    v1z := xl_is_build_vector_all_zeros(dag, v1); v2z := !v2u && xl_is_build_vector_all_zeros(dag, v2);
-    for orig_mask {
-        if it < 0 continue;
-        if it < ne && v1z continue;
-        if it >= ne && v2z continue;
-        all_zeroable = false;
-    }
-    if all_zeroable return xl_get_zero_vector(dag, vt);
+    // computeZeroableShuffleElements (xl_shuffle_insert.jai)
+    known_undef, known_zero := xl_compute_zeroable_shuffle_elements(dag, orig_mask, v1, v2);
+    zeroable := known_undef | known_zero;
+    if zeroable == xl_db_mask(ne) return xl_get_zero_vector(dag, vt);
 
     // widen to fewer, wider elements (not beyond 64 bits)
     if mvt_size_in_bits(mvt_vector_element_type(vt)) < 64 {
@@ -251,10 +245,7 @@ xl_lower_vector_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SD
     }
     if vt == .v8i16 || vt == .v16i8 {
         // lowerV8I16Shuffle / lowerV16I8Shuffle: only the shift path (lowerShuffleAsShift) is ported
-        zeroable := NewArray(mask.count, bool,, allocator = temp);
-        z1 := xl_is_build_vector_all_zeros(dag, v1); z2 := !sd_is_undef(dag, v2) && xl_is_build_vector_all_zeros(dag, v2);
-        for m, i: mask zeroable[i] = m < 0 || (m < ne && z1) || (m >= ne && z2);
-        sh := xl_lower_shuffle_as_shift(dag, vt, v1, v2, mask, zeroable);
+        sh := xl_lower_shuffle_as_shift(dag, vt, v1, v2, mask, xl_zeroable_bools(zeroable, mask.count));
         if !sd_is_null(sh) return sh;
         u := xl_lower_shuffle_with_unpck(dag, vt, v1, v2, mask);
         if !sd_is_null(u) return u;
@@ -283,10 +274,10 @@ xl_lower_vector_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SD
         }
     }
     if vt == {
-      case .v2f64; return xl_lower_v2f64_shuffle(dag, st, mask, v1, v2);
-      case .v2i64; return xl_lower_v2i64_shuffle(dag, st, mask, v1, v2);
-      case .v4f32; return xl_lower_v4f32_shuffle(dag, st, mask, v1, v2);
-      case .v4i32; return xl_lower_v4i32_shuffle(dag, st, mask, v1, v2);
+      case .v2f64; return xl_lower_v2f64_shuffle(dag, st, mask, v1, v2, zeroable);
+      case .v2i64; return xl_lower_v2i64_shuffle(dag, st, mask, v1, v2, zeroable);
+      case .v4f32; return xl_lower_v4f32_shuffle(dag, st, mask, v1, v2, zeroable);
+      case .v4i32; return xl_lower_v4i32_shuffle(dag, st, mask, v1, v2, zeroable);
     }
     if vt == .v8i16 return xl_lower_v8i16_shuffle_rest(dag, v1, v2, mask);   // xl_vector_i8i16.jai
     if vt == .v16i8 return xl_lower_v16i8_shuffle_rest(dag, v1, v2, mask);
@@ -294,7 +285,13 @@ xl_lower_vector_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SD
     return SD_NULL;
 }
 
-xl_lower_v2f64_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: SDValue, v2: SDValue) -> SDValue {
+xl_zeroable_bools :: (zeroable: u64, n: s64) -> [] bool {
+    z := NewArray(n, bool,, allocator = temp);
+    for i: 0..n - 1 z[i] = (zeroable & ((cast(u64) 1) << cast(u64) i)) != 0;
+    return z;
+}
+
+xl_lower_v2f64_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: SDValue, v2: SDValue, zeroable: u64) -> SDValue {
     if st_hasAVX(st) xl_fatal("unsupported: AVX shuffle lowering");
     if sd_is_undef(dag, v2) {
         imm: u64 = (ifx mask[0] == 1 then cast(u64) 1 else 0) | ((ifx mask[1] == 1 then cast(u64) 1 else 0) << 1);
@@ -303,13 +300,28 @@ xl_lower_v2f64_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: S
         return sd_get_node(dag, X86ISD.SHUFP, .v2f64, a, b, xl_imm8(dag, imm));
     }
     assert(mask[0] >= 0 && mask[0] < 2 && mask[1] >= 2);
+    // If we have a single input from V2 insert that into V1 if we can do so cheaply.
+    ins := xl_lower_shuffle_as_element_insertion(dag, st, .v2f64, v1, v2, mask, zeroable);
+    if !sd_is_null(ins) return ins;
+    // Try inverting the insertion since for v2 masks it is easy to do and we can't reliably sort the mask one way
+    // or the other.
+    inverse: [2] s32 = .[ifx mask[0] < 0 then -1 else mask[0] ^ 2, ifx mask[1] < 0 then -1 else mask[1] ^ 2];
+    ins = xl_lower_shuffle_as_element_insertion(dag, st, .v2f64, v2, v1, inverse, zeroable);
+    if !sd_is_null(ins) return ins;
+    // Try to use one of the special instruction patterns to handle two common blend patterns if a zero-blend
+    // above didn't work.
+    if xl_shuffle_equivalent(mask, s32.[0, 3]) || xl_shuffle_equivalent(mask, s32.[1, 3]) {
+        v1s := xl_get_scalar_value_for_vector_element(dag, v1, mask[0]);
+        // We can either use a special instruction to load over the low double or to move just the low double.
+        if !sd_is_null(v1s) return sd_get_node(dag, X86ISD.MOVSD, .v2f64, v2, sd_get_node(dag, ISD.SCALAR_TO_VECTOR, .v2f64, v1s));
+    }
     u := xl_lower_shuffle_with_unpck(dag, .v2f64, v1, v2, mask);
     if !sd_is_null(u) return u;
     imm: u64 = (ifx mask[0] == 1 then cast(u64) 1 else 0) | ((ifx mask[1] - 2 == 1 then cast(u64) 1 else 0) << 1);
     return sd_get_node(dag, X86ISD.SHUFP, .v2f64, v1, v2, xl_imm8(dag, imm));
 }
 
-xl_lower_v2i64_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: SDValue, v2: SDValue) -> SDValue {
+xl_lower_v2i64_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: SDValue, v2: SDValue, zeroable: u64) -> SDValue {
     if st_hasAVX(st) xl_fatal("unsupported: AVX shuffle lowering");
     if sd_is_undef(dag, v2) {
         w: [4] s32 = .[ifx mask[0] < 0 then -1 else mask[0] * 2, ifx mask[0] < 0 then -1 else mask[0] * 2 + 1,
@@ -317,13 +329,24 @@ xl_lower_v2i64_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: S
         p := sd_get_node(dag, X86ISD.PSHUFD, .v4i32, xl_bitcast(dag, .v4i32, v1), xl_imm8(dag, xl_shuffle_imm8(w)));
         return xl_bitcast(dag, .v2i64, p);
     }
+    // Try to use shift instructions.
+    sh := xl_lower_shuffle_as_shift(dag, .v2i64, v1, v2, mask, xl_zeroable_bools(zeroable, mask.count));
+    if !sd_is_null(sh) return sh;
+    // When loading a scalar and then shuffling it into a vector we can often do the insertion cheaply.
+    ins := xl_lower_shuffle_as_element_insertion(dag, st, .v2i64, v1, v2, mask, zeroable);
+    if !sd_is_null(ins) return ins;
+    // Try inverting the insertion since for v2 masks it is easy to do and we can't reliably sort the mask one way
+    // or the other.
+    inverse: [2] s32 = .[mask[0] ^ 2, mask[1] ^ 2];
+    ins = xl_lower_shuffle_as_element_insertion(dag, st, .v2i64, v2, v1, inverse, zeroable);
+    if !sd_is_null(ins) return ins;
     u := xl_lower_shuffle_with_unpck(dag, .v2i64, v1, v2, mask);
     if !sd_is_null(u) return u;
     s := sd_get_vector_shuffle(dag, .v2f64, xl_bitcast(dag, .v2f64, v1), xl_bitcast(dag, .v2f64, v2), mask);
     return xl_bitcast(dag, .v2i64, s);
 }
 
-xl_lower_v4f32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: SDValue, v2: SDValue) -> SDValue {
+xl_lower_v4f32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: SDValue, v2: SDValue, zeroable: u64) -> SDValue {
     if st_hasSSE41(st) xl_fatal("unsupported: SSE4.1+ shuffle lowering");
     num_v2 := 0; for mask if it >= 4 num_v2 += 1;
     if num_v2 == 0 {
@@ -332,6 +355,13 @@ xl_lower_v4f32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask: [] s32, v1: S
             if xl_shuffle_equivalent(mask, XL_DUP_ODD_V4) return sd_get_node(dag, X86ISD.MOVSHDUP, .v4f32, v1);
         }
         return sd_get_node(dag, X86ISD.SHUFP, .v4f32, v1, v1, xl_imm8(dag, xl_shuffle_imm8(mask)));
+    }
+    // (lowerShuffleAsZeroOrAnyExtend: not ported; the unpack / SHUFPS paths below give the same values)
+    // Use INSERTPS if we can complete the shuffle efficiently (SSE4.1: fails loudly above); else a single-element
+    // insertion.
+    if num_v2 == 1 && mask[0] >= 4 {
+        ins := xl_lower_shuffle_as_element_insertion(dag, st, .v4f32, v1, v2, mask, zeroable);
+        if !sd_is_null(ins) return ins;
     }
     u := xl_lower_shuffle_with_unpck(dag, .v4f32, v1, v2, mask);
     if !sd_is_null(u) return u;
@@ -342,7 +372,7 @@ XL_UNPCK_LO_V4 :: s32.[0, 0, 1, 1];
 XL_UNPCK_HI_V4 :: s32.[2, 2, 3, 3];
 XL_DUP_EVEN_V4 :: s32.[0, 0, 2, 2];
 XL_DUP_ODD_V4 :: s32.[1, 1, 3, 3];
-xl_lower_v4i32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask_in: [] s32, v1: SDValue, v2: SDValue) -> SDValue {
+xl_lower_v4i32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask_in: [] s32, v1: SDValue, v2: SDValue, zeroable: u64) -> SDValue {
     if st_hasSSE41(st) xl_fatal("unsupported: SSE4.1+ shuffle lowering");
     mask := mask_in;
     num_v2 := 0; for mask if it >= 4 num_v2 += 1;
@@ -356,6 +386,15 @@ xl_lower_v4i32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask_in: [] s32, v1
         }
         return sd_get_node(dag, X86ISD.PSHUFD, .v4i32, v1, xl_imm8(dag, xl_shuffle_imm8(mask)));
     }
+    // Try to use shift instructions.
+    sh := xl_lower_shuffle_as_shift(dag, .v4i32, v1, v2, mask, xl_zeroable_bools(zeroable, mask.count));
+    if !sd_is_null(sh) return sh;
+    // There are special ways we can lower some single-element blends.
+    if num_v2 == 1 {
+        ins := xl_lower_shuffle_as_element_insertion(dag, st, .v4i32, v1, v2, mask, zeroable);
+        if !sd_is_null(ins) return ins;
+    }
+    // (lowerShuffleAsBitMask: not ported)
     u := xl_lower_shuffle_with_unpck(dag, .v4i32, v1, v2, mask);
     if !sd_is_null(u) return u;
     // (lowerShuffleAsPermuteAndUnpack for non-SHUFPS masks is skipped: SHUFPS handles every mask)

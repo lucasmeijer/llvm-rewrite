@@ -55,6 +55,7 @@
 #load "xl_visit_token_factor.jai";
 #load "xl_combine_x86_carry.jai";
 #load "xl_combine_x86_extract.jai";
+#load "xl_shuffle_insert.jai";
 #load "xl_visit_subvector.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
