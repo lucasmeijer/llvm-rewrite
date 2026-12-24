@@ -226,6 +226,19 @@ fn sp_has_tls_slot() -> bool { sp_is_glibc() || tt_is_musl(sp_tt) || sp_tt.os ==
 
 // getStackGuard(TLI, Libcalls, M, B, SupportsSelectionDAGSP): (value, supports_sdag_sp)
 fn sp_get_stack_guard(m: i32) -> i32, bool {
+    let gv_guard = sp_ir_stack_guard(m);
+    let mode = sp_module_flag_str(m, "stack-protector-guard");
+    if (mode == "tls" || mode.len == 0) && gv_guard >= 0 {
+        let l = irb_load(T_PTR, gv_guard, dl_align(T_PTR, true), true, "StackGuard", true);
+        return l, false;
+    }
+    sp_insert_ssp_declarations(m);
+    let none: i32[0] = [];
+    return irb_intrinsic_call(IID_stackguard, none[..], none[..], none[..]), true;
+}
+
+// X86TargetLowering::getIRStackGuard (TargetLoweringBase's for OpenBSD): the guard's address, -1 = none
+fn sp_ir_stack_guard(m: i32) -> i32 {
     var gv_guard: i32 = -1;
     if sp_has_tls_slot() {
         // X86TargetLowering::getIRStackGuard
@@ -272,12 +285,12 @@ fn sp_get_stack_guard(m: i32) -> i32, bool {
         globs[glob_of(gv_guard)].vis = 1;
         if globs[glob_of(gv_guard)].linkage as i64 != LK_EXTERN_WEAK { globs[glob_of(gv_guard)].dso_local = 1; }
     }
+    return gv_guard;
+}
+
+// X86TargetLowering::insertSSPDeclarations: __stack_chk_guard
+fn sp_insert_ssp_declarations(m: i32) {
     let mode = sp_module_flag_str(m, "stack-protector-guard");
-    if (mode == "tls" || mode.len == 0) && gv_guard >= 0 {
-        let l = irb_load(T_PTR, gv_guard, dl_align(T_PTR, true), true, "StackGuard", true);
-        return l, false;
-    }
-    // insertSSPDeclarations: __stack_chk_guard
     if x86_is_windows() { sp_np("Windows security cookies"); }
     if sp_tt.os == TOS_OpenBSD { sp_np("OpenBSD's __guard_local with a non-TLS stack-protector-guard"); }
     if !((mode == "tls" || mode.len == 0) && sp_has_tls_slot()) {
@@ -293,8 +306,6 @@ fn sp_get_stack_guard(m: i32) -> i32, bool {
             if direct && !x86_is_windows() && (!x86_is_darwin() || x86_reloc_static) { globs[glob_of(gv)].dso_local = 1; }
         }
     }
-    let none: i32[0] = [];
-    return irb_intrinsic_call(IID_stackguard, none[..], none[..], none[..]), true;
 }
 // new GlobalVariable(M, ptr, false, ExternalLinkage, nullptr, "__stack_chk_guard")
 fn ig_new_gvar_sp(m: i32) -> i32 {

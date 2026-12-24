@@ -277,7 +277,7 @@ lib/Transforms/Scalar/LoopUnrollAndJamPass.cpp 0.95  # all but the legacy pass
 lib/Transforms/Utils/LoopUnrollAndJam.cpp 0.97  # all but FS discriminators (fail loudly)
 lib/Transforms/Scalar/LowerMatrixIntrinsics.cpp 0.85  # all but the RemarkGenerator / ExprLinearizer (remarks) and the legacy passes
 lib/Transforms/Utils/MatrixUtils.cpp 1.0
-lib/CodeGen/StackProtector.cpp 0.85  # goose_cgir: stack_protector.goose: the IR part; not the SSP layout map (MachineFrameInfo), remarks, Windows / OpenBSD guards
+lib/CodeGen/StackProtector.cpp 0.9  # goose_cgir: stack_protector.goose: the IR part; not the SSP layout map (MachineFrameInfo), remarks, Windows cookies
 lib/CodeGen/Analysis.cpp 0.2  # goose_cgir: isInTailCallPosition, returnTypeIsEligibleForTailCall, attributesPermitTailCall (stack_protector.goose, cgp_tl.goose)
 lib/Transforms/Utils/InstructionNamer.cpp 1.0
 lib/Transforms/Utils/StripConvergenceIntrinsics.cpp 0.9  # all but the legacy pass
@@ -309,3 +309,6 @@ lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass
 lib/Transforms/Utils/LowerAtomic.cpp 0.9  # all but FMaximumNum/FMinimumNum (not in goose's atomicrmw ops) and the strictfp builder (loud)
 lib/CodeGen/IndirectBrExpandPass.cpp 0.85  # new-PM pass; no DT update (reports nothing preserved), no legacy pass
 lib/Transforms/Utils/LowerInvoke.cpp 0.9  # new-PM pass; no legacy pass
+lib/CodeGen/SafeStack.cpp 0.95  # goose_cgir: safe_stack.goose; not TryInlinePointerAddress's InlineFunction
+lib/CodeGen/SafeStackLayout.cpp 0.9  # goose_cgir: not the -safe-stack-layout=0 path
+lib/Analysis/StackLifetime.cpp 0.6  # goose_cgir: May liveness only; no Must, isAliveAfter or the printer

@@ -29,6 +29,7 @@ import consthoist;
 import pilc;
 import cg_atomic;
 import stack_protector;
+import safe_stack;
 import dwarf_eh_prepare;
 import utility_passes;
 import gen_triple;
@@ -121,6 +122,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call", "relocation-model",
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
     "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls", "large-data-threshold",
+    "safe-stack-coloring", "safe-stack-layout", "safestack-use-pointer-address",
     // backend-only options: nothing before instruction selection reads them
     "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
     "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
@@ -343,10 +345,8 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     }
     if p == CG_DWARF_EH_PREPARE { if dwarf_eh_prepare_run(fv, cg_opt_level == 0) { return PA_NONE; } return PA_ALL; }
     if p == CG_INLINE_ASM_PREPARE { return inline_asm_prepare_run(fv); }
-    if p == CG_SAFE_STACK {
-        if func_has_fn_attr(fv, AK_SafeStack) { cg_np("safe-stack"); }
-        return PA_ALL;
-    }
+    // SafeStackLegacyPass: the DominatorTree is kept up to date only when one exists; we drop it
+    if p == CG_SAFE_STACK { if safe_stack_run(fv) { return PA_NONE; } return PA_ALL; }
     if p == CG_STACK_PROTECTOR {
         // TM.Options.EnableFastISel: -fast-isel, else the -O0 default (TargetPassConfig::addCoreISelPasses)
         let fast_isel = if flag_given("fast-isel") { flag_bool("fast-isel", false) } else { cg_opt_level == 0 };

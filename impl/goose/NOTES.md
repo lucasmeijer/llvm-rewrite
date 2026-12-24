@@ -2122,6 +2122,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 - InterleavedAccess with masked / vp loads and stores and (de)interleave intrinsics: X86 never lowers them, but
   getMask runs first and can leave a dead `and` (CreateAnd of two masks) or an llvm.vector.extract of a shuffled
   mask in the IR. Checked with the AArch64 / RISC-V masked interleave tests retargeted to x86-64 (avx2, avx512).
+- SafeStack (safe_stack.goose: SafeStack.cpp, SafeStackLayout.cpp and StackLifetime's May liveness), in llc and
+  opt `safe-stack`. It shares StackProtector's guard code (sp_ir_stack_guard = getIRStackGuard,
+  sp_insert_ssp_declarations). Not ported (fail loudly): inlining a defined __safestack_pointer_address
+  (TryInlinePointerAddress), -safe-stack-layout=0, byval arguments outside the alloca address space. The
+  legacy pass builds its own ScalarEvolution (scev_invalidate + scev_get). Checked with the 46 imported SafeStack
+  tests, CodeGen/X86/safestack*.ll, 136 test-suite files built with -fsanitize=safe-stack -fstack-protector-strong,
+  the 23 test-suite programs (C++ EH, -g) and sqlite3 / lua / SPASS with `safestack` added to every function.
 - A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
   -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
   LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /

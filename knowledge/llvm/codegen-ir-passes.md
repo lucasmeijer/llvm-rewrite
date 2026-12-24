@@ -25,6 +25,12 @@ diffing our output against `llc -stop-before=x86-isel` (the `::isel-ir` check) o
   thread_local globals and their uses stay; isel turns the accesses into `__emutls_get_address` calls. Verified
   with llvm/test/CodeGen/X86/emutls*.ll and tests/pass/lower-emutls/globals.ll under those triples.
 
+- SafeStack's static-alloca replacements are `getelementptr i8, ptr %unsafe_stack_ptr, i32 -<off>` built next to
+  each use (a PHI use: before the incoming block's terminator); the `addrspacecast` named `<alloca>.unsafe` only
+  exists when the alloca's address space differs, so the GEPs are unnamed. The guard check's branch weights are
+  (2147481600, 2048) on `icmp ne` (the failure edge gets the big weight), and the IntrinsicInst gcroot check in
+  findInsts is dead code (CallInst is tested first). Verified with tests/imported/llvm/Transforms/SafeStack.
+
 ## LoopStrengthReduce (LoopStrengthReduce.cpp)
 
 - Formula generation loops (`GenerateAllReuseFormulae`) iterate `for (i = 0, f = LU.Formulae.size(); i != f; ++i)`:
