@@ -608,8 +608,52 @@ fn sib_adjust_extracts(e: i32, mask: i32[>..<]&, kinds: const i64[:], nparts: i6
         slp_erase_instruction(ei);
     }
     if nparts == 1 || bases.len == 1 { return sib_cast_to_sty_elem(vecbase, -1), false; }
-    sv_fail("adjustExtracts over several registers (UseVecBaseAsInput)");
-    return -1, false;
+    // UseVecBaseAsInput: shuffle each part independently, then join the parts into one long virtual vector
+    var vec: i32 = -1;
+    var vecmask: i32[>..<] = [];
+    for k in mask.len { vecmask.push(-1); }
+    let slice = slp_part_num_elems(vl.len, nparts);
+    for part in nparts {
+        let lim = slp_num_elems(vl.len, slice, part);
+        let b = part * slice;
+        var vf: i64 = 0;
+        for i in lim {
+            if mask[b + i] == -1 { continue; }
+            let vo = front_vv(op(vl[b + i], 0));
+            let n = ty_count(vals[vo].ty);
+            if n > vf { vf = n; }
+        }
+        var base0: i32 = -1;
+        var base1: i32 = -1;
+        for i in lim {
+            let ii = mask[b + i];
+            if ii == -1 { continue; }
+            let vo = sib_cast_to_sty_elem(front_vv(op(vl[b + i], 0)), -1);
+            if (ii as i64) / vf == 0 { base0 = vo; } else { base1 = vo; }
+        }
+        if base0 < 0 { continue; }
+        var sub: i32[>..<] = [];
+        for i in lim { sub.push(mask[b + i]); }
+        var subvec = base0;
+        if base1 >= 0 {
+            subvec = sib_create_shuffle(base0, base1, sub);
+            for i in sub.len { if sub[i] != -1 { sub[i] = i as i32; } }
+        }
+        if vec < 0 {
+            vec = subvec;
+            for i in sub.len { vecmask[b + i] = sub[i]; }
+        } else {
+            var nvf = ty_count(vals[vec].ty);
+            if vals[vec].ty != vals[subvec].ty { let sn = ty_count(vals[subvec].ty); if sn > nvf { nvf = sn; } }
+            for i in sub.len { if sub[i] != -1 { sub[i] = (sub[i] as i64 + nvf) as i32; } }
+            for i in sub.len { vecmask[b + i] = sub[i]; }
+            vec = sib_create_shuffle(vec, subvec, vecmask);
+            for i in vecmask.len { if vecmask[i] != -1 { vecmask[i] = i as i32; } }
+        }
+        for i in lim { mask[b + i] = sub[i]; }
+    }
+    for i in mask.len { mask[i] = vecmask[i]; }
+    return vec, true;
 }
 
 // ---------------------------------------------------------------- processBuildVector<ShuffleInstructionBuilder>
@@ -1253,7 +1297,7 @@ recursive fn slp_vt_body(e: i32) -> i32 {
     }
     let st = slp_te[e].state;
     if st == TE_SPLIT { return slp_vt_split(e, sty); }
-    if st != TE_VECTORIZE && !((st == TE_COMPRESS || st == TE_SCATTER) && te_has_state(e) && te_opcode(e) == OP_LOAD) {
+    if st != TE_VECTORIZE && st != TE_COMBINED && !((st == TE_COMPRESS || st == TE_SCATTER) && te_has_state(e) && te_opcode(e) == OP_LOAD) {
         sv_fail("vectorizeTree of strided / scatter / compress / expand nodes");
     }
     if slp_te[e].cop != CO_NONE && !te_is_alt_shuffle(e) && slp_te[e].cop != CO_MINMAX && slp_te[e].cop != CO_FMULADD {
@@ -1261,7 +1305,7 @@ recursive fn slp_vt_body(e: i32) -> i32 {
     }
     if ty_is_struct(sty) { sv_fail("vectorizeTree of struct-typed scalars"); }
     let opc = if te_is_alt_shuffle(e) { OP_SHUFFLEVECTOR } else { te_opcode(e) };
-    if slp_te[e].cop == CO_MINMAX || slp_te[e].cop == CO_FMULADD { sv_fail("vectorizeTree of the MinMax / FMulAdd combined nodes"); }
+    // MinMax / FMulAdd combined nodes only change the cost: they are emitted as their select / fadd / fsub
     let vl0 = te_main(e);
     if opc == OP_PHI {
         let ph = vl0;
