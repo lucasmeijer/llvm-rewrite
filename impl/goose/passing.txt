@@ -15634,6 +15634,7 @@ tests/imported/llvm/Transforms/LoopVectorize/VPlan/interleave-and-scalarize-only
 tests/imported/llvm/Transforms/LoopVectorize/VPlan/interleave-and-scalarize-only.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/amdlibm-calls-finite.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/amdlibm-calls-finite.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/amdlibm-calls.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/amdlibm-calls.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/avx1.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/avx1.ll::roundtrip
@@ -22342,6 +22343,12 @@ tests/pass/remarks-yaml/o2-pointers.ll::roundtrip
 tests/pass/remarks-yaml/openmp-merging.ll::roundtrip
 tests/pass/remarks-yaml/pgo-memop-opt.ll::roundtrip
 tests/pass/remarks-yaml/sample-profile.ll::roundtrip
+tests/pass/replace-with-veclib/amdlibm.ll::opt
+tests/pass/replace-with-veclib/amdlibm.ll::roundtrip
+tests/pass/replace-with-veclib/libmvec.ll::opt
+tests/pass/replace-with-veclib/libmvec.ll::roundtrip
+tests/pass/replace-with-veclib/svml.ll::opt
+tests/pass/replace-with-veclib/svml.ll::roundtrip
 tests/pass/rtsan/demangle-names.ll::roundtrip
 tests/pass/select-optimize/aarch64-highly-predictable.ll::roundtrip
 tests/pass/select-optimize/aarch64-selectopt-cast.ll::roundtrip
