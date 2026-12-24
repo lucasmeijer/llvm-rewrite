@@ -181,6 +181,8 @@ fn slp_all_struct_users_are_extract_values(vl: const i32[:]) -> bool {
 
 // ---------------------------------------------------------------- getScalarsVectorizationState
 // returns the EntryState; CurrentOrder in `order`, PointerOps in `ptrs`, ExpandShuffleMask in `expand`
+// the SPtrInfo.Ty that getScalarsVectorizationState reports for an expanded masked store (-1 = none)
+var slp_state_spi_ty: i32 = -1;
 fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: i32[>..<]&, ptrs: i32[>..<]&,
                            expand: i32[>..<]&) -> i32 {
     let shuffle_or_op = if sis_is_alt_shuffle(s) { OP_SHUFFLEVECTOR } else { sis_opcode(s) };
@@ -368,7 +370,7 @@ fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: 
             // analyzeConstantStrideCandidate: no legal strided stores
             if slp_masked_stores_on() {
                 let mc, svt = slp_is_masked_store_compress(vl, ptrs, order, calign, expand);
-                if mc { return TE_EXPAND; }
+                if mc { slp_state_spi_ty = svt; return TE_EXPAND; }
             }
         }
         if slp_dbg_on { errs("SLP: Non-consecutive store.\n"); slp_dbg_flush(); }
@@ -1562,6 +1564,7 @@ recursive fn slp_build_tree_rec(vat0: i32, vn0: i64, depth: i64, ui_te: i32, ui_
     }
     let scatter_user = ui_te >= 0 && slp_te[ui_te].state == TE_SCATTER;
     let st, oat, on, pat, pn, eat, en = slp_state_runs(s, slp_vl(vat, vn), scatter_user);
+    let spi_ty = slp_state_spi_ty;
     if st == TE_GATHER {
         slp_new_gather(slp_vl(vat, vn), s, ui_te, ui_edge, slp_il(rat, rn));
         return;
@@ -1738,6 +1741,7 @@ recursive fn slp_build_tree_rec(vat0: i32, vn0: i64, depth: i64, ui_te: i32, ui_
     if o == OP_STORE {
         if st == TE_EXPAND {
             let te = slp_new_tree_entry(slp_vl(vat, vn), TE_EXPAND, bundle, s, ui_te, ui_edge, slp_il(eat, en), slp_il(oat, on));
+            slp_te[te].spi_ty = spi_ty;
             slp_dbg_added("expanded masked StoreInst", te);
             set_operands(te);
             let r = te_operand_run(te, 0);
@@ -1821,6 +1825,7 @@ fn slp_state_runs(s: SIS, vl: const i32[:], scatter_user: bool) -> i32, i32, i64
     var order: i32[>..<] = [];
     var ptrs: i32[>..<] = [];
     var expand: i32[>..<] = [];
+    slp_state_spi_ty = -1;
     let st = slp_vectorization_state(s, vl, scatter_user, order, ptrs, expand);
     let oat = slp_irun(order);
     let pat = slp_vrun(ptrs);

@@ -218,6 +218,17 @@ Verified with the imported DebugInfo/Generic/assignment-tracking tests (jai, all
   (trackInlinedStores, markers without inlinedAt only), then all inlined IDs are made unique (fixupAssignments).
 - ADCE keeps a `#dbg_assign` of a dead scope if an instruction carries its ID.
 - `mergeDIAssignID`: the first ID among the sources then the instruction itself wins; the others are RAUW'd.
+- SLP merges the DIAssignIDs of every removed scalar (and dead intermediate vector instruction) into the tree root's
+  vectorized instruction; LoopVectorize runs `RemoveRedundantDbgInstrs` on every block after changing anything when
+  the module flag is set (LoopVectorizePass::run). Verified: assignment-tracking/slp-vectorizer/merge-scalars.ll,
+  loop-vectorize/remove-redundant-dbg.ll (goose).
+- `RemoveRedundantDbgInstrs` never deletes a `#dbg_assign` that an instruction links to (`at::getAssignmentInsts`
+  non-empty); an unlinked one behaves like a `#dbg_value`. In the entry block (module flag set) it first runs
+  removeUndefDbgAssignsFromEntryBlock: kill-location unlinked `#dbg_assign`s before any other definition of their
+  aggregate variable (variable + inlinedAt) are deleted.
+- salvageDebugInfo of an instruction a `#dbg_assign` uses as its address salvages the address
+  (salvageDbgAssignAddress: no stack_value, a kill address when extra values would be needed) and counts as
+  salvaged; the value is then salvaged only if it is the instruction too.
 
 ## strip-nonlinetable-debuginfo (lib/IR/DebugInfo.cpp stripNonLineTableDebugInfo, DebugTypeInfoRemoval)
 

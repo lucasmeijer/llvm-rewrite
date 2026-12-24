@@ -4,7 +4,8 @@
 // llvm/lib/Transforms/Scalar/DCE.cpp (RedundantDbgInstEliminationPass) and the DIExpression helpers they use
 // (llvm/lib/IR/DebugInfoMetadata.cpp: append, appendToStack, appendExt, getExtOps, getFragmentInfo).
 //
-// dbg_assign records (assignment tracking) fail loudly everywhere here.
+// dbg_assign records (assignment tracking): RemoveRedundantDbgInstrs and mergeDIAssignID / at::RAUW are ported;
+// replaceAllDbgUsesWith still fails loudly on them.
 import std;
 import ir;
 import irutil;
@@ -16,6 +17,8 @@ import salvage;
 import gen_dwarf;
 import instinfo;
 import analyses;
+import tli;
+import lsr_dvi;
 
 let DU_OP_STACK_VALUE = 0x9f;
 let DU_OP_LLVM_CONVERT = 0x1001;
@@ -207,7 +210,8 @@ fn du_backward_scan(bb: i32) -> bool {
                 keys.push(v); keys.push(ia); keys.push(h); keys.push(if hf { fo } else { 0 }); keys.push(if hf { fsz } else { 0 });
                 continue;
             }
-            if dbgrecs[x].kind as i64 == DR_ASSIGN { fatal("RemoveRedundantDbgInstrs: dbg_assign records are not ported yet"); }
+            // don't delete dbg_assign records that are linked to instructions
+            if dbgrecs[x].kind as i64 == DR_ASSIGN && du_assign_linked(x) { continue; }
             to_remove.push(x);
         }
         keys.clear();
@@ -232,23 +236,27 @@ fn du_forward_scan(bb: i32) -> bool {
             let nr = dbgrecs[r].next;
             let kind = dbgrecs[r].kind as i64;
             if kind == DR_LABEL || kind == DR_DECLARE { r = nr; continue; }
-            if kind == DR_ASSIGN { fatal("RemoveRedundantDbgInstrs: dbg_assign records are not ported yet"); }
             let v = dbgrecs[r].dvar;
             let ia = du_rec_inlined_at(r);
             var at: i64 = -1;
             for k in kvar.len { if kvar[k] == v && kia[k] == ia { at = k; break; } }
+            // a dbg_assign with no linked instructions can be treated like a dbg_value
+            let value_kind = kind != DR_ASSIGN || !du_assign_linked(r);
             let loc = du_loc_key(r);
+            // the mapped expression: -2 (nullptr) after a linked dbg_assign
+            let ex = if value_kind { dbgrecs[r].expr } else { -2 };
             if at < 0 {
-                kvar.push(v); kia.push(ia); kloc.push(loc); kexpr.push(dbgrecs[r].expr);
+                kvar.push(v); kia.push(ia); kloc.push(loc); kexpr.push(ex);
                 r = nr;
                 continue;
             }
             if kloc[at] != loc || kexpr[at] != dbgrecs[r].expr {
                 kloc[at] = loc;
-                kexpr[at] = dbgrecs[r].expr;
+                kexpr[at] = ex;
                 r = nr;
                 continue;
             }
+            if !value_kind { r = nr; continue; }
             dbg_delete_record(r);
             removed = true;
             r = nr;
@@ -266,10 +274,74 @@ fn du_loc_key(r: i32) -> i32 {
 }
 
 fn remove_redundant_dbg_instrs(bb: i32) -> bool {
+    du_linked_fn = -1;
     var changed = du_backward_scan(bb);
-    // removeUndefDbgAssignsFromEntryBlock only matters with dbg_assign records (fail loudly above)
+    let fv = block_func(bb);
+    if func_entry(fv) == bb && du_assignment_tracking_enabled(globs[glob_of(fv)].module) {
+        if du_remove_undef_dbg_assigns_from_entry_block(bb) { changed = true; }
+    }
     if du_forward_scan(bb) { changed = true; }
+    du_linked_fn = -1;
     return changed;
+}
+
+// isAssignmentTrackingEnabled(M): the "debug-info-assignment-tracking" module flag is 1
+fn du_assignment_tracking_enabled(m: i32) -> bool { tli_module_flag_int(m, "debug-info-assignment-tracking") == 1 }
+
+// !at::getAssignmentInsts(&DVR).empty(): an instruction of the record's function carries its DIAssignID (the
+// verifier keeps the users of a DIAssignID in one function). The linked IDs are collected once per call of
+// remove_redundant_dbg_instrs.
+var du_linked_fn: i32 = -1;
+var du_linked = hm_new();
+fn du_assign_linked(r: i32) -> bool {
+    let owner = dbgrecs[r].owner;
+    if owner < 0 { return false; }
+    let fv = block_func(inst_parent(owner));
+    if du_linked_fn != fv {
+        du_linked_fn = fv;
+        hm_clear(du_linked);
+        var b = func_first_block(fv);
+        while b >= 0 {
+            var i = block_first(b);
+            while i >= 0 {
+                let a = inst_get_md(i, MDK_DIASSIGNID);
+                if a >= 0 { hm_put(du_linked, a as u64, 1); }
+                i = inst_next(i);
+            }
+            b = block_next(b);
+        }
+    }
+    return dbgrecs[r].aid >= 0 && hm_has(du_linked, dbgrecs[r].aid as u64);
+}
+
+// removeUndefDbgAssignsFromEntryBlock(BB): undef (kill-location) unlinked dbg_assigns before any other definition
+// of their aggregate variable (DebugVariableAggregate: variable, inlinedAt) are removed
+fn du_remove_undef_dbg_assigns_from_entry_block(bb: i32) -> bool {
+    var removed = false;
+    var svar: i32[>..<] = [];
+    var sia: i32[>..<] = [];
+    var i = block_first(bb);
+    while i >= 0 {
+        var r = inst_first_dbg(i);
+        while r >= 0 {
+            let nr = dbgrecs[r].next;
+            let kind = dbgrecs[r].kind as i64;
+            if kind != DR_VALUE && kind != DR_ASSIGN { r = nr; continue; }
+            let value_kind = kind == DR_VALUE || !du_assign_linked(r);
+            let v = dbgrecs[r].dvar;
+            let ia = du_rec_inlined_at(r);
+            var seen = false;
+            for k in svar.len { if svar[k] == v && sia[k] == ia { seen = true; break; } }
+            if !seen {
+                let kill = dvi_is_kill_location(r) && value_kind;
+                if !kill { svar.push(v); sia.push(ia); }
+                else if kind == DR_ASSIGN { dbg_delete_record(r); removed = true; }
+            }
+            r = nr;
+        }
+        i = inst_next(i);
+    }
+    return removed;
 }
 
 // RedundantDbgInstEliminationPass::run
@@ -381,4 +453,48 @@ fn lower_dbg_declare(fv: i32) -> bool {
         while b >= 0 { remove_redundant_dbg_instrs(b); b = block_next(b); }
     }
     return changed;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assignment tracking (llvm/lib/IR/DebugInfo.cpp)
+
+// at::RAUW(Old, New) for every Old in `olds` at once: the DIAssignID attachments of the module's instructions
+// (getAssignmentInsts) and the assign IDs of the dbg_assign records (Old->replaceAllUsesWith(New))
+fn at_rauw_ids(olds: const i32[:], nw: i32) {
+    if olds.len == 0 { return; }
+    fn is_old(x: i32) -> bool { for o in olds { if o == x { return true; } } return false; }
+    var f = modules[cur_module].first_func;
+    while f >= 0 {
+        if !func_is_decl(f) {
+            var b = func_first_block(f);
+            while b >= 0 {
+                var i = block_first(b);
+                while i >= 0 {
+                    let a = inst_get_md(i, MDK_DIASSIGNID);
+                    if a >= 0 && is_old(a) { inst_set_md(i, MDK_DIASSIGNID, nw); }
+                    i = inst_next(i);
+                }
+                b = block_next(b);
+            }
+        }
+        f = globs[glob_of(f)].next;
+    }
+    for r in dbgrecs.len {
+        if dbgrecs[r].dead != 0 || dbgrecs[r].kind as i64 != DR_ASSIGN { continue; }
+        if is_old(dbgrecs[r].aid) { dbgrecs[r].aid = nw; }
+    }
+}
+
+// Instruction::mergeDIAssignID(SourceInstructions)
+fn inst_merge_di_assign_id(iv: i32, srcs: const i32[:]) {
+    var ids: i32[>..<] = [];
+    for s in srcs { let a = inst_get_md(s, MDK_DIASSIGNID); if a >= 0 { ids.push(a); } }
+    let own = inst_get_md(iv, MDK_DIASSIGNID);
+    if own >= 0 { ids.push(own); }
+    if ids.len == 0 { return; }
+    let merge_id = ids[0];
+    var olds: i32[>..<] = [];
+    for k in 1..ids.len { if ids[k] != merge_id { olds.push(ids[k]); } }
+    at_rauw_ids(olds, merge_id);
+    inst_set_md(iv, MDK_DIASSIGNID, merge_id);
 }

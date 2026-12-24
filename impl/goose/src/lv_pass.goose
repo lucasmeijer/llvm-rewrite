@@ -10,6 +10,7 @@ import std;
 import psi;
 import cfold;
 import ir;
+import dbgutil;
 import irutil;
 import instinfo;
 import calls;
@@ -642,6 +643,10 @@ fn loop_vectorize_run(fv: i32, interleave_only_when_forced: bool, vectorize_only
     pse_reset();
     db_invalidate();
     if !changed { return PA_ALL; }
+    if du_assignment_tracking_enabled(globs[glob_of(fv)].module) {
+        var b = func_first_block(fv);
+        while b >= 0 { remove_redundant_dbg_instrs(b); b = block_next(b); }
+    }
     var pa = ((1 as u32) << A_LOOPS) | ((1 as u32) << A_DOMTREE) | ((1 as u32) << A_SCEV);
     if !cfg_changed { pa = pa | PA_CFG; }
     return pa;

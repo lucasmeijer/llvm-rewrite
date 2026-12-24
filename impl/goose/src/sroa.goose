@@ -3493,7 +3493,7 @@ fn sroa_run(fv: i32, preserve_cfg: bool, agg_to_vec: bool) -> u32 {
 }
 
 // isAssignmentTrackingEnabled(M): the "debug-info-assignment-tracking" module flag
-fn func_assignment_tracking(fv: i32) -> bool { return false; }
+fn func_assignment_tracking(fv: i32) -> bool { tli_module_flag_int(globs[glob_of(fv)].module, "debug-info-assignment-tracking") == 1 }
 
 // ---------------------------------------------------------------------------------------------
 // SSAUpdater + SSAUpdaterImpl (llvm/lib/Transforms/Utils/SSAUpdater.cpp,

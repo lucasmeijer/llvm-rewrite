@@ -1072,7 +1072,8 @@ fn slp_type_id(t: i32) -> i64 {
 fn slp_valid_vector_element(t: i32) -> bool {
     let k = ty_kind(t);
     if ty_is_int(t) || ty_is_fp(t) || k == TK_PTR || k == TK_BYTE { return true; }
-    if k == TK_TARGETEXT { slp_not_ported("TargetExtType::CanBeVectorElement"); }
+    // TargetExtType::hasProperty(CanBeVectorElement): only the llvm.test.vectorelement test type has it
+    if k == TK_TARGETEXT { return sbytes(types[t].name) == "llvm.test.vectorelement"; }
     return false;
 }
 // isValidElementType(Ty) (SLPReVec is off): canVectorizeTy(Ty) && !x86_fp80 && !ppc_fp128 && !void

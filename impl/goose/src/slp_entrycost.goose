@@ -842,8 +842,13 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
         if st == TE_VECTORIZE {
             if slp_te[e].inter > 0 { slp_fail("the cost of interleaved stores (getInterleavedMemoryOpCost)"); }
             vsc = slp_mem_i(OP_STORE, vecty, slp_ld_align(base_si), slp_ptr_as(op(base_si, 1)), slp_operand_info(te_operand(e, 0)), -1);
+        } else if st == TE_EXPAND {
+            // a masked store of the values expanded into the widened vector, with a constant mask
+            var calign = slp_ld_align(uniq[0]);
+            for v in uniq { let a = slp_ld_align(v); if a < calign { calign = a; } }
+            vsc = slp_mem_intrinsic_cost(IID_masked_store, slp_te[e].spi_ty, -1, false, calign, slp_ptr_as(op(base_si, 1)));
         } else {
-            slp_fail("the cost of strided / expanded stores");
+            slp_fail("the cost of strided stores");
         }
         var ptrs: i32[>..<] = [];
         for k in vl.len { ptrs.push(-1); }

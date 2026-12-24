@@ -16,6 +16,7 @@ import std;
 import loads;
 import apfloat;
 import ir;
+import dbgutil;
 import vfabi;
 import irutil;
 import calls;
@@ -1315,7 +1316,8 @@ recursive fn slp_vt_body(e: i32) -> i32 {
     }
     let st = slp_te[e].state;
     if st == TE_SPLIT { return slp_vt_split(e, sty); }
-    if st != TE_VECTORIZE && st != TE_COMBINED && !((st == TE_COMPRESS || st == TE_SCATTER) && te_has_state(e) && te_opcode(e) == OP_LOAD) {
+    if st != TE_VECTORIZE && st != TE_COMBINED && !((st == TE_COMPRESS || st == TE_SCATTER) && te_has_state(e) && te_opcode(e) == OP_LOAD) &&
+       !(st == TE_EXPAND && te_has_state(e) && te_opcode(e) == OP_STORE) {
         sv_fail("vectorizeTree of strided / scatter / compress / expand nodes");
     }
     let cop = slp_te[e].cop;
@@ -1643,9 +1645,26 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         var vv = slp_vop(e, 0);
         if vals[vv].ty as i32 != vecty { vv = sv_int_cast(vv, vecty, slp_operand_signedness(e, 0)); }
         vv = slp_final_shuffle(vv, e, sty);
-        let stv = create_inst(OP_STORE, T_VOID, [vv, op(si, 1)]);
-        insts[inst_of(stv)].align = insts[inst_of(si)].align;
-        vcb_insert(stv, "");
+        var stv: i32 = -1;
+        if slp_te[e].state == TE_EXPAND {
+            // CreateMaskedStore(VecValue, BasePtr, CommonAlignment, the expand mask's lanes as a constant mask)
+            let sst = slp_te[e].spi_ty;
+            let calign = slp_common_alignment(te_scalars(e));
+            let em = te_reuse(e);
+            let vn = ty_count(sst);
+            if vals[vv].ty as i32 != sst || em.len != vn { fatal("internal: SLP: FinalShuffle must expand the value to the masked store type."); }
+            var mv: i32[>..<] = [];
+            for j in vn { mv.push(c_int(ty_int(1), if em[j] != -1 { 1 } else { 0 })); }
+            let maskc = c_aggregate(ty_vector(ty_int(1), vn, false), mv);
+            let bp = op(te_scalar(e, 0), 1);
+            let c = ic::ic_new_intrinsic(IID_masked_store, [sst, vals[bp].ty as i32], [vv, bp, maskc]);
+            ic::ic_call_add_param_attr(c, 1, attr_int(AK_Alignment, calign as u64));
+            stv = vcb_insert(c, "");
+        } else {
+            stv = create_inst(OP_STORE, T_VOID, [vv, op(si, 1)]);
+            insts[inst_of(stv)].align = insts[inst_of(si)].align;
+            vcb_insert(stv, "");
+        }
         let v = slp_propagate_flags(e, stv, 0, slp_no_mask(), false);
         slp_te[e].vv = v;
         return v;
@@ -2324,8 +2343,9 @@ fn slp_vectorize_tree_rdx(rdx_root: i32, vvas: const i32[:]) -> i32 {
             if is_inst(o) && sh_has(SH_VTMP2, o as i64, 0) && !sh_has(SH_VTMP, o as i64, 0) { wl.push(o); }
         }
     }
-    let k_assign = md_kind_id("DIAssignID");
-    for r in removed { if inst_get_md(r, k_assign) >= 0 { sv_fail("mergeDIAssignID"); } }
+    // merge the DIAssignIDs of the about-to-be-deleted instructions into the new vector instruction
+    let root_v = slp_te[0].vv;
+    if root_v >= 0 && is_inst(root_v) { inst_merge_di_assign_id(root_v, removed); }
     // Clear up reduction references, if any.
     if slp_uil_on {
         for i in removed {
