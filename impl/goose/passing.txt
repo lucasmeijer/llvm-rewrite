@@ -6944,7 +6944,9 @@ tests/imported/llvm/Transforms/ConstantHoisting/X86/large-immediate.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/large-immediate.ll::roundtrip
 tests/imported/llvm/Transforms/ConstantHoisting/X86/phi.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/phi.ll::roundtrip
+tests/imported/llvm/Transforms/ConstantHoisting/X86/pr43903-not-all-uses-rebased.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/pr43903-not-all-uses-rebased.ll::roundtrip
+tests/imported/llvm/Transforms/ConstantHoisting/X86/pr52689-not-all-uses-rebased.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/pr52689-not-all-uses-rebased.ll::roundtrip
 tests/imported/llvm/Transforms/ConstantHoisting/X86/stackmap.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/stackmap.ll::roundtrip
