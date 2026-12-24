@@ -5328,3 +5328,16 @@ Not ported / next steps:
   chains). Its first version also had i256 compares; clang's SLP turned them (and an OR reduction of i128 compares)
   into <2 x i256> / <4 x i128> compares and fshl.i256, which jai can't legalize yet (extended EVT vectors, i256 in
   registers): open, not mine.
+- Vector FP <-> int conversions (fp_vector_loops main 522 -> 509 instructions, llc 504):
+  - expandFP_TO_UINT_SSE (xl_vector.jai) in LowerFP_TO_INT (v4f32 -> v4i32) and ReplaceNodeResults (v2f64 -> v2i32,
+    xl_legalize_vec_types.jai); was per-element cvttsd2si.
+  - getNegatedExpression of a constant BUILD_VECTOR (xl_combine_x86.jai): visitFSUB's fsub x, C -> fadd x, -C, which
+    llc does for the FSUB the type legalizer creates (LegalOperations false there).
+  - UINT_TO_FP v2i64 -> v2f64 is Expand on SSE2 (X86ISelLowering.cpp:1036): jai's vector Expand defaulted to unrolling
+    before reaching ExpandUINT_TO_FLOAT; xl_expand_vector_node now routes it to expandUINT_TO_FP's 2^52 / 2^84 trick.
+  - X86 combineExtractFromVectorLoad and combineExtractWithShuffle (xl_combine_x86_extract.jai): integer extracts
+    from (shuffles of) vector loads become scalar loads, cvtsi2sdq straight from memory like llc.
+- Open: libcalls in return position are never tail calls (SelectionDAGLegalize::ExpandLibCall's isInTailCallPosition +
+  X86 isUsedByReturnOnly, LegalizeDAG.cpp:2173). `ret (floor x)` is push/call/pop/ret in jai, `jmp floor@PLT` in llc.
+  Needs xl_make_lib_call to pass is_tail_call with the return's chain and the legalizer to accept the TC_RETURN root
+  as the node's replacement (LLVM returns {DAG.getRoot(), DAG.getRoot()}).
