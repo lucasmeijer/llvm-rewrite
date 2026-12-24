@@ -1737,8 +1737,7 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   (opt_remarks_enabled in flags.goose, set by opt.goose). SCEV: createAddRecFromPHIWithCasts with its
   PredicatedSCEVRewrites cache (scev_lt sc_prw_*), IVDescriptors getCastsForInductionPHI. minsize functions use
   TCK_CodeSize in LLVM: the tie-break and pred-block divisor are ported, X86 costs fail loudly (the X86 TTI here only
-  models reciprocal throughput). Still loud: outer loops (VPlan-native path; every VPlan transform would need
-  nested regions), scalable VFs, VPExpressionRecipe, active lane masks, masked
+  models reciprocal throughput). Still loud: scalable VFs, VPExpressionRecipe, active lane masks, masked
   interleave groups, partial-alias masking, struct-returning vector variants. Struct-typed values (with.overflow /
   sincos-style calls: toVectorizedTy of a struct = lv_vec_ty, BuildStructVector, widened extractvalue) are ported.
   Switches in the loop (plain-CFG Switch VPInstruction, createSwitchEdgeMasks) and followup loop metadata
@@ -1792,6 +1791,14 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
      active lane masks, widened pointer inductions, switches, outer loops, scalable VFs.
 - Speed: no `@perf` line times loop-vectorize. On the 919 -O2 loop-vectorize inputs (one process each), goose takes
   about a third of LLVM's user time (process start-up dominates both); no scaling problem seen.
+- Outer loops (-enable-vplan-native-path; unit L1.vectorize.loop.outer): collectSupportedLoops takes outer loops with
+  an explicit vectorize hint (lv_is_explicit_vec_outer_loop), legality is canVectorizeOuterLoop / isUniformLoopNest /
+  setupOuterLoopInductions, computeMaxVF is computeVPlanOuterloopVF, and the plan is VPlan0 with nested loop regions
+  (inner regions get a canonical IV without a type, so `vp_is_replicator` stays false for them), no predication,
+  tryToConvertVPInstructionsToVPRecipes (lv_plan) and optimizeInductionLiveOutUsers. The rest of the pipeline
+  (optimize, executePlan, dissolveLoopRegions) handles the nested regions unchanged.
+- A goose runtime error ("index -1 out of bounds ...") has no backtrace; under gdb a debug build gives one:
+  `gdb -batch -ex "break exit" -ex "break _exit" -ex run -ex bt --args /tmp/opt-dbg ...` (frames are `<fn>_g`).
 - Debug builds (`goose build --debug --stack-reserve 2G --cc /opt/llvm-23.1.5/bin/clang`, ~1 min instead of ~4.5 min)
   catch `as` range errors that release builds wrap. Build into /tmp, copy to bin/opt and sweep with `--no-build`;
   remove bin/opt before the real check so build.sh rebuilds the release binary.

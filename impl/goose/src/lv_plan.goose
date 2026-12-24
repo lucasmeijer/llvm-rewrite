@@ -74,15 +74,19 @@ fn lvp_try_to_build_vplan1(allow_reordering: bool, force: bool, epilogue_status_
     // loop versioning for inner loops with memory runtime checks: noalias metadata only for checks that guarantee no
     // overlap across all iterations
     lv_noalias_prepared = false;
-    lver_init(lvp_l, rpc_checks);
-    if rpc_checks.len != 0 && !rpc_can_diff { lver_prepare_noalias_metadata(); lv_noalias_prepared = true; }
+    // outer loops have no LoopAccessInfo (canVectorizeMemory is not called for them)
+    let inner = loop_is_innermost(lvp_l);
+    if inner {
+        lver_init(lvp_l, rpc_checks);
+        if rpc_checks.len != 0 && !rpc_can_diff { lver_prepare_noalias_metadata(); lv_noalias_prepared = true; }
+    }
     vp_build_vplan0(lvp_l, lvl_widest_ind_ty, lvp_pse);
     vp_dt_build();
-    vpt_replace_symbolic_strides(lvp_pse);
+    if inner { vpt_replace_symbolic_strides(lvp_pse); }
     vpt_simplify_recipes();
     vpt_remove_dead_recipes();
     if !vp_create_header_phi_recipes(lvp_pse, allow_reordering) { return false; }
-    vpt_replace_symbolic_strides(lvp_pse);
+    if inner { vpt_replace_symbolic_strides(lvp_pse); }
     let opt_for_size = !force && epilogue_status_opt_size;
     let thr = if force { flag_int("pragma-vectorize-scev-check-threshold", 128) } else { flag_int("vectorize-scev-check-threshold", 16) };
     if !vp_finalize_scev_predicates(lvp_pse, opt_for_size, thr) { return false; }
@@ -723,7 +727,92 @@ fn lvp_make_call_widening_decisions() {
 // ---------------------------------------------------------------------------------------------
 // tryToBuildVPlan(Plan, Range): the loaded plan is the duplicate of VPlan1
 
+// VPlanTransforms::tryToConvertVPInstructionsToVPRecipes(Plan, TLI): the outer-loop recipes (everything widened,
+// memory as gathers / scatters, phis of inner loops as VPWidenPHIRecipes)
+fn vpt_try_to_convert_vp_instructions_to_vp_recipes() -> bool {
+    var rpo: i32[>..<] = [];
+    vp_rpo(vp_vector_loop_region(), true, rpo);
+    for b in rpo {
+        if !vp_is_basic(b) { continue; }
+        // skip the blocks outside the region
+        if vpb[b].parent < 0 { break; }
+        let term = vp_terminator(b);
+        var rs: i32[>..<] = [];
+        var r0 = vpb[b].first;
+        while r0 >= 0 && r0 != term { rs.push(r0); r0 = vpr[r0].next; }
+        for ing in rs {
+            let d = vpr[ing].def;
+            if d < 0 || vpv[d].uv < 0 { continue; }
+            let inst = vpv[d].uv;
+            let o = iop(inst);
+            // atomic accesses and fences cannot be widened lane-wise
+            if o == OP_ATOMICRMW || o == OP_CMPXCHG || o == OP_FENCE { return false; }
+            var nr: i32 = -1;
+            if vpr[ing].kind == VPR_INSTRUCTION && vpr[ing].opcode == OP_PHI as i32 {
+                var ops: i32[>..<] = [];
+                xv_to(vpr[ing].ops, ops);
+                nr = vp_new_single_def(VPR_WIDEN_PHI, ops, vp_scalar_type(ops[0]), -1, vpr[ing].dl);
+                vpr[nr].name = vals[inst].name;
+            } else if vpr[ing].kind == VPR_INSTRUCTION {
+                if o == OP_LOAD {
+                    nr = vp_new_widen_load(inst, vp_op(ing, 0), -1, false, ing, vpr[ing].dl);
+                } else if o == OP_STORE {
+                    nr = vp_new_widen_store(inst, vp_op(ing, 1), vp_op(ing, 0), -1, false, ing, vpr[ing].dl);
+                } else if o == OP_GEP {
+                    var ops: i32[>..<] = [];
+                    xv_to(vpr[ing].ops, ops);
+                    nr = vp_new_single_def(VPR_WIDEN_GEP, ops, vals[inst].ty as i32, inst, vpr[ing].dl);
+                    vpr[nr].src_elt_ty = insts[inst_of(inst)].ty2;
+                    vpr[nr].f = vpr[ing].f;
+                } else if o == OP_CALL {
+                    let vid = laa_vector_intrinsic_id_for_call(inst);
+                    if vid == 0 { return false; }
+                    // a noalias.scope.decl is valid for one iteration only
+                    if vid == IID_experimental_noalias_scope_decl { return false; }
+                    var ops: i32[>..<] = [];
+                    xv_to(vpr[ing].ops, ops);
+                    if vid == IID_assume || vid == IID_lifetime_end || vid == IID_lifetime_start || vid == IID_sideeffect ||
+                       vid == IID_pseudoprobe {
+                        // not widenable: replicated (an assume holds per lane; a pseudoprobe counts per lane)
+                        let single = vid != IID_assume && vid != IID_pseudoprobe;
+                        nr = vp_new_replicate(inst, ops, single, -1, vpr[ing].f, ing, vpr[ing].dl);
+                    } else {
+                        ops.pop();
+                        if cb_nbundles(inst) != 0 { vp_unported("widening intrinsic calls with operand bundles"); }
+                        nr = vp_new_widen_intrinsic(inst, vid, ops, vals[inst].ty as i32, ing, vp_inst_dl(inst));
+                    }
+                } else if is_cast_op(o) {
+                    // VPWidenCastRecipe(Opcode, Op, ResultTy, CI, VPIRFlags(*CI), VPIRMetadata(*CI)): no debug location
+                    nr = vp_new_single_def(VPR_WIDEN_CAST, [vp_op(ing, 0)], vals[inst].ty as i32, inst, -1);
+                    vpr[nr].opcode = o as i32;
+                    vpr[nr].f = vp_flags_from_inst(inst);
+                    vp_md_from_inst(nr, inst);
+                } else {
+                    var ops: i32[>..<] = [];
+                    xv_to(vpr[ing].ops, ops);
+                    nr = vp_new_widen(inst, ops, vpr[ing].f, ing, vpr[ing].dl);
+                }
+            } else {
+                if vpr[ing].kind != VPR_WIDEN_INT_OR_FP_INDUCTION { fatal("internal: loop-vectorize: inductions must be created earlier"); }
+                continue;
+            }
+            vp_insert_before(nr, ing);
+            if vp_num_defined_values(nr) == 1 { vp_rauw(d, vpr[nr].def); }
+            vp_erase_recipe(ing);
+        }
+    }
+    return true;
+}
+
 fn lvp_try_to_build_vplan() -> bool {
+    // outer loops: the basic recipe conversion and the induction live-out optimization only
+    if vp_is_outer_loop() {
+        var vf = lvp_range_start;
+        while vf < lvp_range_end { vp_add_vf(vf); vf *= 2; }
+        if !vpt_try_to_convert_vp_instructions_to_vp_recipes() { return false; }
+        vpt_optimize_induction_live_out_users(lvp_pse);
+        return true;
+    }
     let rse_check = lvp_decide() { vf => !cm_requires_scalar_epilogue_lv(vf > 1) };
     let middle = vp_middle_block();
     if !rse_check && vp_nsuccs(middle) == 2 {

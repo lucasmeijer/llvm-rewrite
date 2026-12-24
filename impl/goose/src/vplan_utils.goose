@@ -93,6 +93,13 @@ fn vp_num_operands_for_opcode(r: i32) -> i64 {
     if o == VPI_ACTIVE_LANE_MASK || o == VPI_REDUCTION_START_VECTOR { return 3; }
     return -1;
 }
+// VPlan::isOuterLoop: the vector loop region contains a (non-replicate) loop region
+fn vp_is_outer_loop() -> bool {
+    var bs: i32[>..<] = [];
+    vp_depth_first(vpb[vp_vector_loop_region()].entry, false, bs);
+    for b in bs { if vp_is_region(b) && !vp_is_replicator(b) { return true; } }
+    return false;
+}
 // VPInstruction::isMasked
 fn vp_is_masked(r: i32) -> bool {
     if vpr[r].kind != VPR_INSTRUCTION { return false; }

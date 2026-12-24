@@ -119,15 +119,20 @@ fn lv_contains_irreducible_cfg(l: i32) -> bool {
     return false;
 }
 
+// isExplicitVecOuterLoop(OuterLp, ORE): an outer loop with an explicit vectorization hint and no interleaving
+fn lv_is_explicit_vec_outer_loop(l: i32) -> bool {
+    lvh_init(l, true);
+    if lvh_get_force() == FK_UNDEFINED { return false; }
+    if !lvh_allow_vectorization(true) { return false; }
+    // emitRemarkWithHints only prints with -pass-remarks-missed (unsupported)
+    if lvh_get_interleave() > 1 { return false; }
+    return true;
+}
 // collectSupportedLoops
 recursive fn lv_collect_supported_loops(l: i32, out: i32[>..<]&) {
-    if loop_is_innermost(l) {
-        if flag_bool("vplan-build-outerloop-stress-test", false) || flag_bool("enable-vplan-native-path", false) {
-            lvx_unported("outer-loop vectorization (VPlan-native path)");
-        }
+    if flag_bool("vplan-build-outerloop-stress-test", false) { lvx_unported("-vplan-build-outerloop-stress-test"); }
+    if loop_is_innermost(l) || (flag_bool("enable-vplan-native-path", false) && lv_is_explicit_vec_outer_loop(l)) {
         if !lv_contains_irreducible_cfg(l) { out.push(l); return; }
-    } else if flag_bool("vplan-build-outerloop-stress-test", false) || flag_bool("enable-vplan-native-path", false) {
-        lvx_unported("outer-loop vectorization (VPlan-native path)");
     }
     for k in loop_nsubs(l) { lv_collect_supported_loops(loop_sub(l, k), out); }
 }
@@ -463,8 +468,25 @@ fn cm_compute_max_vf(user_vf: i64, user_ic: i64) -> i64 {
     if cm_partial_alias == 0 { cm_partial_alias = 1; }
     return r;
 }
+// VFSelectionContext::computeVPlanOuterloopVF(UserVF): the user VF, else a type-based heuristic
+fn cfg_compute_vplan_outerloop_vf(user_vf: i64) -> i64 {
+    var vf = user_vf;
+    if vf == 0 {
+        let sm, widest = cfg_smallest_and_widest_types();
+        // TTI.enableScalableVectorization() is false on X86 and the base
+        let reg = tv_register_bit_width(1);
+        var n = reg / widest;
+        var b: i64 = 1;
+        while b * 2 <= n { b *= 2; }
+        n = if n >= 1 { b } else { 1 };
+        vf = n;
+    }
+    if vf == 1 { return 0; }
+    return vf;
+}
 fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
-    if !loop_is_innermost(lv_l) { lvx_unported("outer-loop vectorization (VPlan-native path)"); }
+    // outer loops: a type-based VF, no cost model or memory dependence analysis
+    if !loop_is_innermost(lv_l) { return cfg_compute_vplan_outerloop_vf(user_vf); }
     // TTI.hasBranchDivergence(): false on X86 and the base
     let tc = lv_small_constant_trip_count(lv_l);
     var max_tc = lv_pse_small_constant_max_trip_count();
@@ -553,6 +575,8 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     lvl_reset(l, lv_pse, !lv_opt_for_size);
     if !lvl_can_vectorize() { return false; }
     let inner = loop_is_innermost(l);
+    // outer loops require a computable trip count
+    if !inner && sc_is_cnc(pse_get_backedge_taken_count(lv_pse)) { return false; }
     if lvl_has_uncountable_early_exit() {
         if !lv_enable_early_exit() { return false; }
         if lvl_has_uncountable_exit_with_side_effects() && !flag_bool("enable-early-exit-vectorization-with-side-effects", false) { return false; }
@@ -675,6 +699,22 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     let force = lvh_get_force() == FK_ENABLED;
     let osz = cm_epilogue == CM_EPILOGUE_NOT_ALLOWED_OPT_SIZE || cm_epilogue == CM_EPILOGUE_NOT_ALLOWED_LOW_TRIP_LOOP;
     if !lvp_try_to_build_vplan1(lvh_allow_reordering(), force, osz) { lv_dbg("LV: tryToBuildVPlan1 failed\n"); return lv_no_plan_result(user_ic); }
+    if !loop_is_innermost(lv_l) {
+        // outer loops: one plan for the single VF computeMaxVF returned; computeBestVF takes it (cost 0, minimal
+        // profitable trip count 0); no interleaving, no runtime checks, no outside-loop profitability check
+        lvp_build_vplans(max_vf, max_vf);
+        if lvp_plans.len == 0 { return false; }
+        vp_load(lvp_plans[0]);
+        let ovf = vp_single_vf();
+        lvx_setup(lv_l, lv_pse, lv_fv);
+        lvx_epilogue_allowed = cm_is_epilogue_allowed();
+        lrt_reset();
+        if ovf <= 1 { return false; }
+        lve_set_plans(lvp_plans);
+        let r = lve_execute_best_plan(ovf, 1, 0);
+        lrt_destroy();
+        return r;
+    }
     lmb_compute(lv_l);   // computeMinimalBitwidths
     // invalidate interleave groups if all blocks of the loop will be predicated
     if cm_block_needs_predication_for_any_reason(loop_header(lv_l)) && !lv_use_masked_interleaved_accesses() {

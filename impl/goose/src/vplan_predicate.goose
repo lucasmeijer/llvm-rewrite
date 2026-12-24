@@ -257,6 +257,8 @@ fn vpi_always_unmasked(r: i32) -> bool {
 
 // VPlanTransforms::introduceMasksAndLinearize
 fn vp_introduce_masks_and_linearize() {
+    // nested loop regions (outer-loop vectorization) are not predicated
+    if vp_is_outer_loop() { return; }
     let region = vp_vector_loop_region();
     let header = vp_entry_basic_block(region);
     var rpo: i32[>..<] = [];

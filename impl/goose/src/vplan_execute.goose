@@ -1094,7 +1094,7 @@ fn vts_execute_plan() {
         var blocks: i32[>..<] = [];
         for k in loop_nblocks(orig) { blocks.push(loop_block(orig, k)); }
         blocks.push(scalar_ph);
-        if !loop_is_innermost(orig) { vp_unported("deleting a scalar loop with subloops"); }
+        while !loop_is_innermost(orig) { lu_li_erase(vts_fv, loop_sub(orig, 0)); }
         lu_li_erase(vts_fv, orig);
         for b in blocks { li_remove_block(b); }
         let sdtu = cu_dtu;

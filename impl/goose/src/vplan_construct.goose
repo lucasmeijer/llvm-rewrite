@@ -220,8 +220,9 @@ fn vp_create_loop_region_for(header: i32, dl: i32) {
     let outermost = vpbu_plain_cfg_header();
     vpbu_disconnect(ph, header);
     vpbu_disconnect(latch, header);
-    if header != outermost { vp_unported("nested loop regions (outer-loop vectorization)"); }
-    let r = vp_create_loop_region(vpv[vph.vtc].ty, dl, -1, -1);
+    // only the outermost loop has a canonical IV; nested loops get one of null type and an unknown location
+    let is_outermost = header == outermost;
+    let r = if is_outermost { vp_create_loop_region(vpv[vph.vtc].ty, dl, -1, -1) } else { vp_create_loop_region(-1, -1, -1, -1) };
     vpbu_transfer_successors(latch, r);
     vpbu_connect(ph, r);
     vp_region_set_entry(r, header);
@@ -229,6 +230,7 @@ fn vp_create_loop_region_for(header: i32, dl: i32) {
     var bs: i32[>..<] = [];
     vp_depth_first(header, false, bs);
     for b in bs { vpb[b].parent = r; }
+    if !is_outermost { return; }
     let term = vp_terminator(latch);
     vpb_set_before(term);
     let inc = vpb_add(vpb[r].can_iv, vph.vfxuf, dl, "index.next", true, false);

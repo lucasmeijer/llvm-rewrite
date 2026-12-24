@@ -6,7 +6,8 @@
 // SCEVAddRecForUniformityRewriter, isUniformMemOp, blockNeedsPredication, canFoldTailByMasking,
 // prepareToFoldTailByMasking, collectUnitStridePredicates) and of llvm/include/llvm/Transforms/Vectorize/
 // LoopVectorizationLegality.h; isDereferenceableAndAlignedInLoop and isReadOnlyLoop (llvm/lib/Analysis/Loads.cpp).
-// Not ported (fail loudly): outer loops (VPlan-native path), histograms (-enable-histogram-loop-vectorization),
+// canVectorizeOuterLoop, isUniformLoopNest, setupOuterLoopInductions (the VPlan-native path).
+// Not ported (fail loudly): histograms (-enable-histogram-loop-vectorization),
 // canUncountableExitConditionLoadBeMoved (early exits with side effects).
 //
 // One legality instance at a time (the loop being processed), in `lvl_*` globals; the hints are `lvh_*`.
@@ -38,6 +39,7 @@ import scev_guards;
 import scev_range;
 import scev_pred;
 import pse;
+import scev_expander;
 import laa;
 import tti;
 import tti_vec;
@@ -938,10 +940,66 @@ fn lvl_can_vectorize_fp_math(strict: bool) -> bool {
     return true;
 }
 
+// canVectorizeLoopNestCFG(Lp, UseVPlanNativePath)
+recursive fn lvl_can_vectorize_loop_nest_cfg(lp: i32) -> bool {
+    if !lvl_can_vectorize_loop_cfg(lp) { return false; }
+    for k in loop_nsubs(lp) { if !lvl_can_vectorize_loop_nest_cfg(loop_sub(lp, k)) { return false; } }
+    return true;
+}
+// isUniformLoop(Lp, OuterLp): the latch compares the canonical IV's update with an outer-loop invariant
+fn lvl_is_uniform_loop(lp: i32, outer: i32) -> bool {
+    if lp == outer { return true; }
+    let iv = loop_canonical_induction_variable(lp);
+    if iv < 0 { return false; }
+    let latch = loop_latch(lp);
+    let br = block_terminator(latch);
+    if iop(br) != OP_CONDBR { return false; }
+    let c = op(br, 0);
+    if !is_inst(c) || (iop(c) != OP_ICMP && iop(c) != OP_FCMP) { return false; }
+    let o0 = op(c, 0);
+    let o1 = op(c, 1);
+    let upd = phi_value(iv, phi_block_index(iv, latch));
+    if !(o0 == upd && ivd_loop_invariant(outer, o1)) && !(o1 == upd && ivd_loop_invariant(outer, o0)) { return false; }
+    return true;
+}
+// isUniformLoopNest(Lp, OuterLp)
+recursive fn lvl_is_uniform_loop_nest(lp: i32, outer: i32) -> bool {
+    if !lvl_is_uniform_loop(lp, outer) { return false; }
+    for k in loop_nsubs(lp) { if !lvl_is_uniform_loop_nest(loop_sub(lp, k), outer) { return false; } }
+    return true;
+}
+// setupOuterLoopInductions: every header phi is an integer induction
+fn lvl_setup_outer_loop_inductions() -> bool {
+    var i = block_first(loop_header(lvl_l));
+    while i >= 0 && iop(i) == OP_PHI {
+        let d = ind_is_induction_phi(i, lvl_l, lvl_pse, false);
+        if d < 0 || ind_descs[d].kind != IK_INT { return false; }
+        lvl_add_induction_phi(i, d);
+        i = inst_next(i);
+    }
+    return true;
+}
+// canVectorizeOuterLoop: branch terminators only, conditional branches on outer-loop invariants or to loop
+// headers, a uniform loop nest, integer inductions
+fn lvl_can_vectorize_outer_loop() -> bool {
+    for k in loop_nblocks(lvl_l) {
+        let bb = loop_block(lvl_l, k);
+        let t = block_terminator(bb);
+        if iop(t) != OP_BR && iop(t) != OP_CONDBR { return false; }
+        if iop(t) == OP_CONDBR && !ivd_loop_invariant(lvl_l, op(t, 0)) {
+            fn is_loop_header(b: i32) -> bool { let lp = li_loop_for(b); return lp >= 0 && loop_header(lp) == b; }
+            if !is_loop_header(term_succ(t, 0)) && !is_loop_header(term_succ(t, 1)) { return false; }
+        }
+    }
+    if !lvl_is_uniform_loop_nest(lvl_l, lvl_l) { return false; }
+    if !lvl_setup_outer_loop_inductions() { return false; }
+    return true;
+}
 // canVectorize(UseVPlanNativePath)
 fn lvl_can_vectorize() -> bool {
-    if !lvl_can_vectorize_loop_cfg(lvl_l) { return false; }
-    if !loop_is_innermost(lvl_l) { lvx_unported("outer-loop vectorization (VPlan-native path)"); }
+    if !lvl_can_vectorize_loop_nest_cfg(lvl_l) { return false; }
+    // the outer-loop checks; the rest of legality does not support outer loops
+    if !loop_is_innermost(lvl_l) { return lvl_can_vectorize_outer_loop(); }
     if loop_nblocks(lvl_l) != 1 && !lvl_can_vectorize_with_if_convert() { return false; }
     if !lvl_can_vectorize_instrs() { return false; }
     if sc_is_cnc(pse_get_backedge_taken_count(lvl_pse)) {
