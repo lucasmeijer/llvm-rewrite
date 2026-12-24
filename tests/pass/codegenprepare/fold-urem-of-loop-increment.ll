@@ -1,16 +1,29 @@
 ; CodeGenPrepare's foldURemOfLoopIncrement: a urem of a loop's +1 induction variable (or of IV + an invariant) by a
 ; loop-invariant non-constant amount becomes its own induction variable that wraps to 0 at the amount.
 ; The functions are llvm/test/Transforms/CodeGenPrepare/X86/fold-loop-of-urem.ll (llvmorg-23.1.5), whose RUN line uses the
-; legacy pass syntax (-loop-simplify -codegenprepare) and so is not imported.
+; legacy pass syntax (-loop-simplify -codegenprepare) and so is not imported. The external helpers are defined as stubs and
+; main does nothing, so that ::run links.
 ; @opt: -mtriple=x86_64-unknown-unknown -passes='function(loop-simplify),require<profile-summary>,function(codegenprepare)'
 ; @llc: -mtriple=x86_64-unknown-unknown
 
-declare void @use.i32(i32)
-declare void @use.2xi64(<2 x i64>)
-declare void @do_stuff0()
-declare void @do_stuff1()
-declare i1 @get.i1()
-declare i32 @get.i32()
+define void @use.i32(i32 %x) {
+  ret void
+}
+define void @use.2xi64(<2 x i64> %x) {
+  ret void
+}
+define void @do_stuff0() {
+  ret void
+}
+define void @do_stuff1() {
+  ret void
+}
+define i1 @get.i1() {
+  ret i1 false
+}
+define i32 @get.i32() {
+  ret i32 0
+}
 
 define void @simple_urem_to_sel(i32 %N, i32 %rem_amt) nounwind {
 entry:
@@ -554,4 +567,8 @@ for.body:
 
 for.exit:
   ret i64 %rem
+}
+
+define i32 @main() {
+  ret i32 0
 }
