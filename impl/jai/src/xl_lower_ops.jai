@@ -4,8 +4,8 @@
 // (SETCC-of-SETCC reuse + the generic path), LowerSETCC, LowerConditionalBranch (BRCOND), LowerSELECT (integer and
 // FP CMOV, i8 widened to i32), LowerGlobalAddress / LowerExternalSymbol (xl_lower.jai), GetOppositeBranchCondition.
 //
-// Simplifications (they only change the shape of the selected code, not its behaviour): no BT formation, no FP
-// SELECT via FSETCC/blend (FP selects use CMOV pseudos).
+// Simplifications (they only change the shape of the selected code, not its behaviour): no FP SELECT via
+// FSETCC/blend (FP selects use CMOV pseudos). BT formation (LowerAndToBT) is in xl_lower_bt.jai.
 
 xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     n := op.node;
@@ -328,6 +328,11 @@ xl_emit_cmp :: (dag: *Sel_Dag, op0_in: SDValue, op1_in: SDValue, x86cc: s64) -> 
 xl_emit_flags_for_setcc :: (dag: *Sel_Dag, st: *X86_Lowering, op0_in: SDValue, op1_in: SDValue, cc: u32) -> SDValue, SDValue {
     op0 := op0_in; op1 := op1_in;
     if cc == ISD.SETEQ || cc == ISD.SETNE {
+        // Optimize to BT if possible: (X & (1 << N)) == 0, ((X >>u N) & 1) != 0, ... (xl_lower_bt.jai)
+        if sd_vopc(dag, op0) == ISD.AND && sd_value_has_one_use(dag, op0) && xl_is_null_constant(dag, op1) {
+            bt, x86cc := xl_lower_and_to_bt(dag, st, op0, cc);
+            if !sd_is_null(bt) return bt, xl_cc_const(dag, x86cc);
+        }
         // Try to use the flags of an X86ISD::SETCC being compared with 0 or 1
         if (xl_is_one_constant(dag, op1) || xl_is_null_constant(dag, op1)) && sd_vopc(dag, op0) == X86ISD.SETCC {
             invert := (cc == ISD.SETNE) != xl_is_null_constant(dag, op1);
@@ -450,6 +455,23 @@ xl_lower_select :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
         cc = sd_op(dag, cond.node, 0);
         flags = sd_op(dag, cond.node, 1);
     } else {
+        // We know the result of AND is compared against zero. Try to match it to BT (looking past a truncate whose
+        // high bits are known zero). (xl_lower_bt.jai)
+        bt_cond := cond;
+        if sd_vopc(dag, bt_cond) == ISD.TRUNCATE {
+            in0 := sd_op(dag, bt_cond.node, 0);
+            ib := cast(u32) xl_value_bits(dag, in0); ob := cast(u32) xl_value_bits(dag, bt_cond);
+            if ib <= 64 && sd_masked_value_is_zero(dag, in0, kb_mask(ib) & ~kb_mask(ob)) bt_cond = in0;
+        }
+        if sd_vopc(dag, bt_cond) == ISD.AND && sd_value_has_one_use(dag, bt_cond) {
+            bt, x86cc := xl_lower_and_to_bt(dag, st, bt_cond, ISD.SETNE);
+            if !sd_is_null(bt) {
+                flags = bt;
+                cc = xl_cc_const(dag, x86cc);
+            }
+        }
+    }
+    if sd_is_null(flags) {
         // test the low bit of the condition
         cvt := sd_vt(dag, cond);
         c := cond;

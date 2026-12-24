@@ -157,6 +157,12 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   MatchRotate (`shl/srl/or` -> `rol`). Jai trap: `cast(u64)` of a negative s64 (a sign-extended constant) panics in
   the bounds-checked debug build; use `cast,no_check(u64)`. Also `cast(T) x & y` parses as `cast(T) (x & y)`:
   parenthesise the cast.
+- **SimplifySetCC** (xl_simplify_setcc.jai) is now a scalar port of TargetLowering::SimplifySetCC plus visitSETCC /
+  rebuildSetCC (the old xl_visit_setcc covered only the constant canonicalizations), with scalar isKnownNeverZero and
+  isKnownToBeAPowerOfTwo. Not ported: buildUREMEqFold / buildSREMEqFold (`x % C == 0`), the shortened-load fold of
+  `(and load, C) == 0`, vector setccs. **BT** (xl_lower_bt.jai, LowerAndToBT / getBT with jai_isel's OK) is hooked
+  into emitFlagsForSetcc and LowerSELECT: `((x >> n) & 1) == 0` -> `bt; setae`. visitSELECT also got SimplifySelect,
+  foldSelectOfBinops and combineSelectAsExtAnd.
 - **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
   geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
   1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower

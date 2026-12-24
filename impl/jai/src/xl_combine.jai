@@ -9,8 +9,7 @@
 // Folds ported:
 //   visitXOR:   undef operands, fold !(setcc x, y, cc) -> setcc x, y, !cc
 //   visitMUL:   undef, x*0, x*1, x*-1 -> 0-x, x*(1<<c) -> x<<c, x*-(1<<c) -> -(x<<c)
-//   visitSETCC: SimplifySetCC: constant folding / commuting (FoldSetCC), constant to the RHS, and the
-//               GE/LE/LT/GT-with-constant canonicalizations
+//   visitSETCC: xl_simplify_setcc.jai (TargetLowering::SimplifySetCC for scalars)
 //   combine():  the commuted-CSE check for commutative binary nodes
 // Not run after LegalizeDAG (LLVM re-legalizes the nodes it combines there; we stop combining instead).
 // The target combines (X86TargetLowering::PerformDAGCombine) and the PromoteIntBinOp family are not ported.
@@ -428,82 +427,6 @@ xl_visit_mul :: (c: *Xl_Combiner, n: u32) -> SDValue {
     }
     // (reassociateOps for MUL: not ported) Simplify the operands using demanded-bits information.
     if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
-    return SD_NULL;
-}
-
-// visitSETCC -> SimplifySetCC (the scalar integer constant subset)
-xl_visit_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
-    vt := sd_node_vt(dag, n, 0);
-    n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
-    cond := sd_cond_code(dag, sd_op(dag, n, 2));
-    op_vt := sd_vt(dag, n0);
-    if mvt_is_vector(vt) || mvt_is_vector(op_vt) || !mvt_is_integer(op_vt) return SD_NULL;
-    bits := mvt_size_in_bits(op_vt);
-    if bits > 64 return SD_NULL;
-    before_legalize_ops := !c.legal_operations;
-    // Constant fold or commute setcc.
-    f := sd_fold_setcc(dag, vt, n0, n1, cond);
-    if !sd_is_null(f) return f;
-    n0c := xl_is_constant_node(dag, n0);
-    n1c := xl_is_constant_node(dag, n1);
-    // Canonicalize toward having the constant on the RHS.
-    swapped := sd_cc_swapped(cond);
-    if n0c && !n1c && (before_legalize_ops || xl_is_cond_code_legal(c.st, swapped, op_vt))
-        return sd_get_setcc(dag, vt, n1, n0, swapped);
-    // (sub-with-reversed-operands commuting, rotate/funnel/ctpop/... folds: not ported)
-    if !n1c return SD_NULL;
-    c1 := sd_trunc_to_bits(dag.n_aux[n1.node], cast(u32) bits);
-    opaque := sd_is_opaque(dag, n1.node);
-    signed := sd_cc_is_signed(cond);
-    sign_bit := (cast(u64) 1) << cast(u64) (bits - 1);
-    all := sd_trunc_to_bits(0xFFFF_FFFF_FFFF_FFFF, cast(u32) bits);
-    min_val := ifx signed then sign_bit else 0;
-    max_val := ifx signed then all ^ sign_bit else all;
-    k :: (dag: *Sel_Dag, v: u64, vt: MVT) -> SDValue { return sd_get_constant(dag, v, vt); }
-    // isLegalICmpImmediate (X86: a sign-extended 32-bit immediate)
-    legal_imm :: (v: u64, bits: s64) -> bool { s := sd_sext_bits(v, cast(u32) bits); return s >= -0x8000_0000 && s <= 0x7FFF_FFFF; }
-    // Canonicalize GE/LE comparisons to use GT/LT comparisons.
-    if cond == ISD.SETGE || cond == ISD.SETUGE {
-        // X >= MIN --> true
-        if c1 == min_val return sd_get_bool_constant(dag, true, vt, op_vt);
-        // X >= C0 --> X > (C0 - 1)
-        cm := sd_trunc_to_bits(c1 - 1, cast(u32) bits);
-        new_cc: u32 = ifx cond == ISD.SETGE then cast(u32) ISD.SETGT else ISD.SETUGT;
-        if (before_legalize_ops || xl_is_cond_code_legal(c.st, new_cc, op_vt)) && (!opaque || legal_imm(cm, bits))
-            return sd_get_setcc(dag, vt, n0, k(dag, cm, op_vt), new_cc);
-    }
-    if cond == ISD.SETLE || cond == ISD.SETULE {
-        // X <= MAX --> true
-        if c1 == max_val return sd_get_bool_constant(dag, true, vt, op_vt);
-        // X <= C0 --> X < (C0 + 1)
-        cp := sd_trunc_to_bits(c1 + 1, cast(u32) bits);
-        new_cc: u32 = ifx cond == ISD.SETLE then cast(u32) ISD.SETLT else ISD.SETULT;
-        if (before_legalize_ops || xl_is_cond_code_legal(c.st, new_cc, op_vt)) && (!opaque || legal_imm(cp, bits))
-            return sd_get_setcc(dag, vt, n0, k(dag, cp, op_vt), new_cc);
-    }
-    if cond == ISD.SETLT || cond == ISD.SETULT {
-        if c1 == min_val return sd_get_bool_constant(dag, false, vt, op_vt);   // X < MIN --> false
-        // Canonicalize setlt X, Max --> setne X, Max
-        if c1 == max_val return sd_get_setcc(dag, vt, n0, n1, ISD.SETNE);
-        // If we have setult X, 1, turn it into seteq X, 0
-        if c1 == sd_trunc_to_bits(min_val + 1, cast(u32) bits) return sd_get_setcc(dag, vt, n0, k(dag, min_val, op_vt), ISD.SETEQ);
-    }
-    if cond == ISD.SETGT || cond == ISD.SETUGT {
-        if c1 == max_val return sd_get_bool_constant(dag, false, vt, op_vt);   // X > MAX --> false
-        // Canonicalize setgt X, Min --> setne X, Min
-        if c1 == min_val return sd_get_setcc(dag, vt, n0, n1, ISD.SETNE);
-        // If we have setugt X, Max-1, turn it into seteq X, Max
-        if c1 == sd_trunc_to_bits(max_val - 1, cast(u32) bits) return sd_get_setcc(dag, vt, n0, k(dag, max_val, op_vt), ISD.SETEQ);
-    }
-    if cond == ISD.SETEQ || cond == ISD.SETNE {
-        // (X & (C l>>/<< Y)) ==/!= 0  -->  ((X <</l>> Y) & C) ==/!= 0
-        if c1 == 0 {
-            r := xl_optimize_setcc_by_hoisting_and_by_const_from_logical_shift(c, vt, n0, n1, cond);
-            if !sd_is_null(r) return r;
-        }
-        // (the or(x, shl(y, bw/2)) all/any folds and the rest of SimplifySetCC: not ported)
-    }
     return SD_NULL;
 }
 
