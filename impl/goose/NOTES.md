@@ -1541,8 +1541,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   - tryToReduce calls calculateTreeCostAndTrimNonProfitable(VL) without the RdxRoot (only tryToReduceOrdered
     passes it); matchOrderedReduction reverses the leaves to the accumulation order.
 - **Next steps, in order:**
-  1. The remaining loud failures in L1.vectorize.slp (22 of 650 on 2026-12-24): REVEC (-slp-revec, 19 tests),
-     -vector-library (TLI vector tables + inject-tli-mappings), strided / expanded store costs.
+  1. REVEC (-slp-revec, slp_revec) is ported: vector-typed "scalars" widen to <VF*n x T>; masks over elements
+     become lane masks in BaseShuffleAnalysis::createShuffle (sib_create_shuffle / bsa_create_shuffle_cost, by the
+     builder's ScalarTy) and in the split / alternate / compress codegen; BaseShuffleAnalysis::getVF is in ScalarTy
+     units (sib_get_vf / ce_get_vf) while `getNumElements() != Mask.size()` checks stay in lanes; the
+     ShuffleCostEstimator's null / all-ones constants (cv_new) are widened like getWidenedType (lanes of the element
+     type). LLVM's split-node resize copies createReplicatedMask(Scale, VF*Scale) into a CommonVF-sized buffer,
+     which overflows when VF*Scale*Scale > CommonVF: that path fails loudly.
   - Struct-returning calls (checkEVsForVecCalls) are done: an ExtractValue node with STE.struct_ev (LLVM's
     StructEVIndices; the indices are those of the node's main extractvalue) has the calls as operand 0;
     getWidenedType of a struct is a struct of vectors (slp_num_elements = getNumElements of struct-of-vectors);

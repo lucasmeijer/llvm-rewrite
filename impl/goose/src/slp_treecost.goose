@@ -238,7 +238,8 @@ fn slp_num_vector_insts() -> i64 {
     for x in slp_eu {
         if x.user >= 0 && is_inst_op(x.user, OP_INSERTELEMENT) { continue; }
         if x.user >= 0 && slp_is_ephemeral(x.user) { continue; }
-        if ty_is_vector(vals[x.scalar].ty) || ty_is_struct_of_vectors(vals[x.scalar].ty) { continue; }
+        if (ty_is_vector(vals[x.scalar].ty) || ty_is_struct_of_vectors(vals[x.scalar].ty)) &&
+           (!slp_revec || (te_has_state(x.te) && te_opcode(x.te) == OP_INSERTELEMENT)) { continue; }
         if sh_has(SH_EUORIG, x.scalar as i64, 0) { continue; }
         if slp_contains(counted, x.scalar) { continue; }
         counted.push(x.scalar);
@@ -775,7 +776,8 @@ fn slp_user_feeds_vectorizable(u: i32, i: i32) -> bool {
 // getTreeCost(TreeCost, VectorizedVals, ReductionCost, RdxRoot)
 fn slp_get_tree_cost(tree_cost: i64, vvals: const i32[:], rdx_cost0: i64, rdx_root: i32) -> i64 {
     let thr = slp_threshold();
-    if flag_bool("slp-inst-count-check", true) && te_vector_factor(0) == 2 && thr == 0 {
+    if flag_bool("slp-inst-count-check", true) && te_vector_factor(0) == 2 && thr == 0 &&
+       (!slp_revec || !ty_is_vector(vals[te_scalar(0, 0)].ty)) {
         let ns = slp_num_scalar_insts();
         let nv = slp_num_vector_insts();
         if slp_dbg_on { errs("SLP: Inst count check: vector="); errs_int(nv); errs(" scalar="); errs_int(ns); errs("\n"); slp_dbg_flush(); }
@@ -1011,7 +1013,8 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
             let term = block_terminator(up);
             if !slp_reachable(up) || inst_is_eh_pad(first_non_phi(up)) || (term >= 0 && iop(term) == OP_UNREACHABLE) { continue; }
         }
-        if ty_is_vector(vals[x.scalar].ty) || ty_is_struct_of_vectors(vals[x.scalar].ty) { continue; }
+        if (ty_is_vector(vals[x.scalar].ty) || ty_is_struct_of_vectors(vals[x.scalar].ty)) &&
+           (!slp_revec || (te_has_state(x.te) && te_opcode(x.te) == OP_INSERTELEMENT)) { continue; }
         if is_inst_op(x.scalar, OP_INSERTVALUE) { continue; }
         if x.user >= 0 && is_inst_op(x.user, OP_INSERTELEMENT) && op(x.user, 1) == x.scalar && ty_kind(vals[x.user].ty) == TK_FVEC {
             let vu = x.user;
@@ -1072,7 +1075,8 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
         }
         var extra: i64 = 0;
         if slp_te[entry].mbw > 0 {
-            let mint = ty_int(slp_te[entry].mbw as i64);
+            var mint = ty_int(slp_te[entry].mbw as i64);
+            if ty_kind(sty) == TK_FVEC { mint = slp_widened_type(mint, ty_count(sty)); }
             let ext = if mb_known_non_negative(x.scalar) { OP_ZEXT } else { OP_SEXT };
             vecty = slp_widened_type(mint, bw);
             extra = tv_extract_with_extend(ext, sty, vecty, x.lane);
@@ -1087,7 +1091,12 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
                     if ty_is_struct(ext_ty) { ext_ty = ty_field(ext_ty, ix); } else { ext_ty = ty_elem(ext_ty); }
                 }
             }
-            extra = tv_vec_inst(OP_EXTRACTELEMENT, ext_ty, x.lane, -1, -1, TCK_RECIP_THROUGHPUT);
+            if ty_kind(sty) == TK_FVEC {
+                // REVEC (::getVectorInstrCost): a subvector extract
+                extra = slp_shuffle_cost(SK_EXTRACTSUBVECTOR, ext_ty, [], x.lane * ty_count(sty), sty);
+            } else {
+                extra = tv_vec_inst(OP_EXTRACTELEMENT, ext_ty, x.lane, -1, -1, TCK_RECIP_THROUGHPUT);
+            }
             if slp_dbg_on { errs("  ExtractElement cost for "); slp_errs_type(sty); errs(" from "); slp_errs_type(vecty); errs(": "); slp_errs_cost(extra); errs("\n"); slp_dbg_flush(); }
         }
         if entry != 0 || te_opcode(entry) == OP_GEP || te_opcode(entry) == OP_LOAD {
@@ -1231,8 +1240,9 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
         if osz != ssz {
             var o = OP_TRUNC;
             if osz > ssz { o = if slp_te[0].mbw_s { OP_SEXT } else { OP_ZEXT }; }
-            if ty_is_vector(dst) { slp_fail("REVEC reductions"); }
-            let cc = tv_cast(o, dst, ty_int(ssz), 0, TCK_RECIP_THROUGHPUT, -1);
+            var srct = ty_int(ssz);
+            if ty_kind(dst) == TK_FVEC { srct = slp_widened_type(srct, ty_count(dst)); }
+            let cc = tv_cast(o, dst, srct, 0, TCK_RECIP_THROUGHPUT, -1);
             cost = tc_add(cost, scale_cost(cc, 0, -1, rdx_root));
         }
     }
@@ -1430,7 +1440,7 @@ fn slp_is_poor_throughput_op(i: i32) -> bool {
     let o = iop(i);
     if !is_binary_op(o) && o != OP_CALL { return false; }
     let ty = vals[i].ty as i32;
-    if ty_is_vector(ty) || ty_is_aggregate(ty) || !slp_is_valid_element_type(ty) { return false; }
+    if (ty_is_vector(ty) && !slp_revec) || ty_is_aggregate(ty) || !slp_is_valid_element_type(ty) { return false; }
     fn analyze(i: i32) -> bool {
         let sc = tti_instruction_cost(i, TCK_RECIP_THROUGHPUT);
         if sc < TCC_EXPENSIVE { return false; }
@@ -1443,7 +1453,7 @@ fn slp_is_poor_throughput_op(i: i32) -> bool {
             let ic, lc = slp_vector_call_costs(i, slp_widened_type(vals[i].ty, 2), tys);
             vc = if ic < lc { ic } else { lc };
         } else {
-            vc = tv_arith0(iop(i), ty_vector(vals[i].ty, 2, false), TCK_RECIP_THROUGHPUT);
+            vc = tv_arith0(iop(i), slp_widened_type(vals[i].ty, 2), TCK_RECIP_THROUGHPUT);
         }
         return vc < tc_mul(sc, 2);
     }

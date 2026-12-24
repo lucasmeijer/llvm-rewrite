@@ -10,7 +10,7 @@
 // getExtractIndex, allSameType, getInsertExtractIndex), plus the SLP-wide scratch hash table and the
 // -debug-only=SLP trace helpers.
 //
-// REVEC (-slp-revec) is not supported (the option is unknown to us), so every SLPReVec branch is the "off" one.
+// REVEC (-slp-revec): SLPReVec is slp_revec; vector-typed "scalars" <n x T> vectorize to <VF*n x T>.
 import std;
 import ir;
 import vfabi;
@@ -132,6 +132,7 @@ fn sh_set(s: i64, a: i64, b: i64, x: i64) {
 // Our opt accepts -debug-only (release LLVM rejects it, so no test uses it); with "SLP" in it the port prints the
 // lines LLVM's assertions build prints with -debug-only=SLP, for impl/goose/tools/slp_debug_compare.py.
 var slp_dbg_on: bool = false;
+var slp_revec: bool = false;   // -slp-revec (SLPReVec)
 fn slp_dbg_init() {
     slp_dbg_on = false;
     if flag_given("debug-only") {
@@ -206,6 +207,83 @@ fn slp_same_ev_indices(a: i32, b: i32) -> bool {
     if x.naux != y.naux { return false; }
     for k in x.naux as i64 { if ints[x.aux as i64 + k] != ints[y.aux as i64 + k] { return false; } }
     return true;
+}
+// transformScalarShuffleIndiciesToVector(VecTyNumElements, Mask): every "element" index becomes n lanes
+fn slp_transform_scalar_shuffle_to_vector(n: i64, mask: i32[>..<]&) {
+    var nm: i32[>..<] = [];
+    for x in mask { for j in n { nm.push(if x == -1 { -1 } else { (x as i64 * n + j) as i32 }); } }
+    mask.clear();
+    for x in nm { mask.push(x); }
+}
+// ShuffleVectorInst::getShuffleMask
+fn shuf_mask_len(sv: i32) -> i64 { insts[inst_of(sv)].naux as i64 }
+fn shuf_mask_elt(sv: i32, k: i64) -> i64 { ints[insts[inst_of(sv)].aux as i64 + k] as i64 }
+// ShuffleVectorInst::isExtractSubvectorMask(Index) (isSingleSourceMaskImpl, then the common offset)
+fn shuf_is_extract_subvector_mask(sv: i32) -> bool, i64 {
+    let nsrc = ty_count(vals[op(sv, 0)].ty);
+    let n = shuf_mask_len(sv);
+    var used0 = false;
+    var used1 = false;
+    for k in n {
+        let m = shuf_mask_elt(sv, k);
+        if m < 0 { continue; }
+        if m < nsrc { used0 = true; } else { used1 = true; }
+        if m >= 2 * nsrc { return false, 0; }
+    }
+    if used0 == used1 { return false, 0; }
+    if nsrc <= n { return false, 0; }
+    var sub: i64 = -1;
+    for k in n {
+        let m = shuf_mask_elt(sv, k);
+        if m < 0 { continue; }
+        let off = (m % nsrc) - k;
+        if 0 <= sub && sub != off { return false, 0; }
+        sub = off;
+    }
+    if 0 <= sub && sub + n <= nsrc { return true, sub; }
+    return false, 0;
+}
+// getShufflevectorNumGroups(VL)
+fn slp_shufflevector_num_groups(vl: const i32[:]) -> i64 {
+    if vl.len == 0 { return 0; }
+    for v in vl { if !is_inst_op(v, OP_SHUFFLEVECTOR) { return 0; } }
+    let sv = vl[0];
+    let svn = ty_count(vals[op(sv, 0)].ty);
+    let msz = shuf_mask_len(sv);
+    if msz == 0 || svn % msz != 0 { return 0; }
+    let gs = svn / msz;
+    if gs == 0 || vl.len % gs != 0 { return 0; }
+    var ng: i64 = 0;
+    var i: i64 = 0;
+    while i < vl.len {
+        let src = op(vl[i], 0);
+        var seen: bool[>..<] = [];
+        for k in gs { seen.push(false); }
+        for k in gs {
+            let v = vl[i + k];
+            if op(v, 0) != src { return 0; }
+            let ok, idx = shuf_is_extract_subvector_mask(v);
+            if !ok { return 0; }
+            seen[idx / msz] = true;
+        }
+        for x in seen { if !x { return 0; } }
+        ng++;
+        i += gs;
+    }
+    return ng;
+}
+// calculateShufflevectorMask(VL)
+fn slp_calculate_shufflevector_mask(vl: const i32[:], out: i32[>..<]&) {
+    out.clear();
+    let svn = ty_count(vals[op(vl[0], 0)].ty);
+    var acc: i64 = 0;
+    for v in vl {
+        for k in shuf_mask_len(v) {
+            let m = shuf_mask_elt(v, k);
+            out.push(if m < 0 { -1 } else { (acc + m) as i32 });
+        }
+        acc += svn;
+    }
 }
 // StructType::get(Ctx, Elts) (literal, not packed)
 fn slp_struct_of(es: const i32[:]) -> i32 {
@@ -1076,8 +1154,18 @@ fn slp_valid_vector_element(t: i32) -> bool {
     if k == TK_TARGETEXT { return sbytes(types[t].name) == "llvm.test.vectorelement"; }
     return false;
 }
-// isValidElementType(Ty) (SLPReVec is off): canVectorizeTy(Ty) && !x86_fp80 && !ppc_fp128 && !void
-fn slp_is_valid_element_type(t: i32) -> bool {
+// isValidElementType(Ty): canVectorizeTy(Ty) && !x86_fp80 && !ppc_fp128 && !void (with REVEC of the scalarized type)
+fn slp_is_valid_element_type(t0: i32) -> bool {
+    var t = t0;
+    if slp_revec && (ty_kind(t) == TK_FVEC || slp_is_vectorized_struct_ty(t)) {
+        // toScalarizedTy
+        if ty_kind(t) == TK_FVEC { t = ty_elem(t); }
+        else {
+            var es: i32[>..<] = [];
+            for k in ty_count(t) { es.push(ty_scalar(ty_field(t, k))); }
+            t = slp_struct_of(es);
+        }
+    }
     var can = false;
     if ty_is_struct(t) {
         let n = ty_count(t);
@@ -1094,7 +1182,7 @@ fn slp_is_valid_element_type(t: i32) -> bool {
 fn slp_value_type(v: i32, look_through_cmp: bool) -> i32 {
     if is_inst_op(v, OP_STORE) { return vals[op(v, 0)].ty; }
     if look_through_cmp && is_inst(v) && (iop(v) == OP_ICMP || iop(v) == OP_FCMP) { return vals[op(v, 0)].ty; }
-    if is_inst_op(v, OP_INSERTELEMENT) { return vals[op(v, 1)].ty; }
+    if !slp_revec && is_inst_op(v, OP_INSERTELEMENT) { return vals[op(v, 1)].ty; }
     if is_inst_op(v, OP_INSERTVALUE) { return vals[op(v, 1)].ty; }
     return vals[v].ty;
 }

@@ -314,6 +314,23 @@ fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: 
         }
         return TE_VECTORIZE;
     }
+    if o == OP_SELECT && slp_revec {
+        // REVEC: the select conditions (or zext sources) must share one type
+        var ct: i32[>..<] = [];
+        for v in vl {
+            var c: i32 = -1;
+            if is_inst_op(v, OP_SELECT) { c = op(v, 0); } else if is_inst_op(v, OP_ZEXT) { c = op(v, 0); }
+            if c < 0 { continue; }
+            let t = vals[c].ty as i32;
+            var dup = false;
+            for x in ct { if x == t { dup = true; } }
+            if !dup { ct.push(t); }
+        }
+        if ct.len > 1 {
+            if slp_dbg_on { errs("SLP: Gathering select with different condition types.\n"); slp_dbg_flush(); }
+            return TE_GATHER;
+        }
+    }
     if o == OP_SELECT || o == OP_FNEG || is_binary_op(o) || o == OP_FREEZE {
         // isFPVectorizationPotentiallyUnsafe is false on X86 and in the base TTI
         return TE_VECTORIZE;
@@ -418,6 +435,8 @@ fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: 
     }
     if o == OP_SHUFFLEVECTOR {
         if !sis_is_alt_shuffle(s) {
+            // REVEC can support non alternate shuffle
+            if slp_revec && slp_shufflevector_num_groups(vl) != 0 { return TE_VECTORIZE; }
             if slp_dbg_on { errs("SLP: ShuffleVector are not vectorized.\n"); slp_dbg_flush(); }
             return TE_GATHER;
         }
@@ -1189,7 +1208,7 @@ fn slp_main_alt_no_state(vl: const i32[:]) -> i32, i32 {
 // canBuildSplitNode(VL, LocalState, Op1, Op2, ReorderIndices): (ok, op1 run, n1, op2 run, n2, reorder run, nreorder)
 fn slp_can_build_split_node(vl: const i32[:], ls: SIS) -> bool, i32, i64, i32, i64, i32, i64 {
     if vl.len <= 4 || slp_tti_prefer_alternate_opcode_vectorization() || !slp_split_alternate_on() { return false, 0, 0, 0, 0, 0, 0; }
-    if ty_is_struct(slp_value_type(vl[0], false)) { return false, 0, 0, 0, 0, 0, 0; }
+    if ty_is_struct(slp_value_type(vl[0], slp_revec)) { return false, 0, 0, 0, 0, 0, 0; }
     if slp_dbg_on { errs("SLP: \tChecking bundle: "); slp_dv(ls.main); errs(".\n"); slp_dbg_flush(); }
     var c = slp_lk_head(SH_SPLIT, ls.main as i64);
     while c >= 0 {
@@ -1316,7 +1335,7 @@ fn slp_vectorization_legality(vl: const i32[:], depth: i64, ui_te: i32) -> SIS, 
             return s, false, true, false;
         }
     }
-    if ty_is_vector(slp_value_type(vl[0], false)) {
+    if !slp_revec && ty_is_vector(slp_value_type(vl[0], false)) {
         if slp_dbg_on { errs("SLP: Gathering due to vector type.\n"); slp_dbg_flush(); }
         return s, false, false, false;
     }
@@ -1771,7 +1790,7 @@ recursive fn slp_build_tree_rec(vat0: i32, vn0: i64, depth: i64, ui_te: i32, ui_
     }
     if o == OP_SHUFFLEVECTOR {
         let te = slp_new_tree_entry(slp_vl(vat, vn), TE_VECTORIZE, bundle, s, ui_te, ui_edge, slp_il(rat, rn), none_);
-        slp_dbg_added("isAltShuffle", te);
+        slp_dbg_added(if sis_is_alt_shuffle(s) { "isAltShuffle" } else { "ShuffleVectorInst" }, te);
         let is_cmp = slp_is_cmp(vl0);
         var any_noncomm = false;
         if is_cmp { for k in vn { let v = slp_vp[vat as i64 + k]; if !is_poison(v) && !slp_cmp_is_commutative(v) { any_noncomm = true; } } }
@@ -2034,6 +2053,13 @@ fn slp_count_ee(te: i32) -> i64 { var c: i64 = 0; for v in te_scalars(te) { if i
 // isTreeTinyAndNotFullyVectorizable(ForReduction)
 fn slp_is_tree_tiny_and_not_fully_vectorizable(for_reduction: bool) -> bool {
     let n = slp_te.len;
+    // REVEC: a reduction tree of a shuffle root, a splat gather and a constant gather is the same reduction again
+    if slp_revec && for_reduction && n == 3 && slp_te[0].state == TE_VECTORIZE && te_has_state(0) &&
+       te_opcode(0) == OP_SHUFFLEVECTOR && te_is_gather(1) && slp_is_splat(te_scalars(1)) && te_is_gather(2) &&
+       slp_all_constant(te_scalars(2)) {
+        if slp_dbg_on { errs("SLP: Rejecting reduction tree with 3 nodes(shuffle as root and remaining are gather nodes).\n"); slp_dbg_flush(); }
+        return true;
+    }
     if n == 0 { return true; }
     for te in n {
         if te_is_gather(te as i32) && ty_is_struct(vals[te_scalar(te as i32, 0)].ty) {

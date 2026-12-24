@@ -20,7 +20,7 @@ var opt_remarks_enabled: bool = false;
 let KNOWN_FLAGS: const u8[:][] = [
     "vectorize-slp", "slp-vectorize-hor", "slp-vectorize-hor-store", "slp-postprocess-stores-operands",   // slp-vectorizer
     "slp-non-vectorizables-as-reductions", "slp-vectorize-poor-throughput", "slp-threshold", "slp-recursion-max-depth",
-    "slp-max-reg-size", "slp-min-reg-size", "slp-reorder-debug", "slp-max-vf", "slp-schedule-budget", "slp-min-tree-size",
+    "slp-max-reg-size", "slp-min-reg-size", "slp-reorder-debug", "slp-revec", "slp-max-vf", "slp-schedule-budget", "slp-min-tree-size",
     "slp-phi-vectorization-budget", "slp-vectorize-non-power-of-2", "slp-enable-masked-stores", "slp-inst-count-check",
     "debug-only",                                        // -debug-only=SLP: SLPVectorizer traces (release LLVM rejects it)
     "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates", "codegen-opt-level",   // llc IR passes

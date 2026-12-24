@@ -220,12 +220,17 @@ fn te_split_mask(e: i32, out: i32[>..<]&) {
     let back = te_comb_off(e, te_comb_n(e) - 1) as i64;
     let n = te_nscalars(e);
     var cvf = if back > n - back { back } else { n - back };
+    // REVEC: every "scalar" is Scale lanes
+    let scale = slp_num_elements(vals[te_scalar(e, 0)].ty);
+    cvf *= scale;
     out.clear();
-    for k in te_vector_factor(e) { out.push(-1); }
+    for k in te_vector_factor(e) * scale { out.push(-1); }
     let ro = te_reorder(e);
     for idx in ro.len {
         let i = ro[idx] as i64;
-        out[i] = (idx + (if idx >= back { cvf - back } else { 0 })) as i32;
+        for k in scale {
+            out[scale * i + k] = (scale * idx + k + (if idx >= back { cvf - back * scale } else { 0 })) as i32;
+        }
     }
 }
 // isReducedBitcastRoot()
@@ -284,6 +289,10 @@ fn slp_intrinsic_call_cost_id(id: i32, ci: i32) -> i64 {
 fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
     let vl = te_scalars(e);
     var sty = slp_value_type(vl[0], false);
+    if slp_revec && slp_te[e].state == TE_VECTORIZE && te_has_state(e) && te_opcode(e) == OP_INSERTELEMENT {
+        let o1 = te_operand(e, 1);
+        if !ty_is_vector(vals[o1[o1.len - 1]].ty) { sty = ty_scalar(sty); }
+    }
     if !slp_is_valid_element_type(sty) { return TTI_INVALID; }
     let has_mbw = slp_te[e].mbw > 0;
     var osty = sty;
@@ -875,6 +884,33 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
             let v = uniq[i];
             if is_poison(v) { per[i] = 0; continue; }
             per[i] = tv_inst_cost(v, TCK_RECIP_THROUGHPUT);
+        }
+        if slp_revec && !te_is_alt_shuffle(e) {
+            // a group that extracts its source in order is eliminated by instcombine: free; otherwise one
+            // single-source permute of the whole bundle
+            let sv = vl[0];
+            let gs = ty_count(vals[op(sv, 0)].ty) / shuf_mask_len(sv);
+            var rvc: i64 = 0;
+            var i: i64 = 0;
+            while i < vl.len {
+                var next: i64 = 0;
+                var ok = true;
+                for k in gs {
+                    let g = vl[i + k];
+                    let isx, idx = shuf_is_extract_subvector_mask(g);
+                    if !isx { fatal("internal: SLP: Not supported shufflevector usage."); }
+                    if next != idx { ok = false; break; }
+                    next += shuf_mask_len(g);
+                }
+                if !ok {
+                    var cm: i32[>..<] = [];
+                    slp_calculate_shufflevector_mask(vl, cm);
+                    rvc = slp_shuffle_cost(SK_PERMUTESINGLESRC, vecty, cm, 0, -1);
+                    break;
+                }
+                i += gs;
+            }
+            return cost_diff(sum_scalar(per), rvc);
         }
         var vc: i64 = 0;
         var found_equal = false;

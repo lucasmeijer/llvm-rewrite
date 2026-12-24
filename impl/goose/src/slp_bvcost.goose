@@ -46,7 +46,11 @@ let CVK_UNDEF: u8 = 1;
 let CVK_POISON: u8 = 2;
 let CVK_ONES: u8 = 3;
 fn cv_clear() { cv_at.clear(); cv_n.clear(); cv_ty.clear(); cv_k.clear(); }
-fn cv_new(ety: i32, n: i64, k: u8) -> i32 {
+fn cv_new(ety0: i32, n0: i64, k: u8) -> i32 {
+    // getWidenedType(ScalarTy, N) of a vector ScalarTy (REVEC) has N * n lanes of its element type
+    var ety = ety0;
+    var n = n0;
+    if ty_kind(ety) == TK_FVEC { n *= ty_count(ety); ety = ty_elem(ety); }
     cv_at.push(cv_k.len); cv_n.push(n); cv_ty.push(ety);
     for j in n { cv_k.push(k); }
     return -((cv_at.len - 1) as i32 + 2);
@@ -62,6 +66,8 @@ fn vx_is_poison(x: i32) -> bool {
     return true;
 }
 fn vx_is_constant(x: i32) -> bool { x < 0 || is_constant(x) }
+// BaseShuffleAnalysis::getVF(V): the element count in ScalarTy units (REVEC)
+fn ce_get_vf(x: i32) -> i64 { vx_vf(x) / slp_num_elements(ce_sty) }
 fn vx_same_type(a: i32, b: i32) -> bool { vx_vf(a) == vx_vf(b) && vx_elt(a) == vx_elt(b) }
 // isUndefVector<IsPoisonOnly>(V, UseMask).all()
 fn vx_undef_all(x: i32, poison_only: bool, um: const bool[:]) -> bool {
@@ -238,8 +244,13 @@ fn scb_is_empty_or_identity(m: const i32[:], vf: i64) -> bool {
 }
 fn vx_type(x: i32) -> i32 { if x >= 0 { vals[x].ty } else { slp_widened_type(cv_ty[cv_id(x)], cv_n[cv_id(x)]) } }
 // BaseShuffleAnalysis::createShuffle<InstructionCost>(V1, V2, Mask, ShuffleCostBuilder, ScalarTy, VL)
-fn bsa_create_shuffle_cost(v1_0: i32, v2: i32, mask: const i32[:], vl: const i32[:]) -> i64 {
+fn bsa_create_shuffle_cost(v1_0: i32, v2: i32, mask0: const i32[:], vl: const i32[:]) -> i64 {
     let v1 = v1_0;
+    // REVEC: the "element" indices of a vector ScalarTy become lane indices
+    var mask: i32[>..<] = [];
+    slp_copy_list(mask0, mask);
+    let stn = slp_num_elements(ce_sty);
+    if stn != 1 { slp_transform_scalar_shuffle_to_vector(stn, mask); }
     var nm: i32[>..<] = [];
     slp_copy_list(mask, nm);
     var vf = mask.len;
@@ -387,7 +398,13 @@ fn ce_build_vector_cost(vl: const i32[:], root: i32) -> i64 {
         var rest_undef = true;
         for k in 1..vl.len { if !is_undef_or_poison(vl[k]) { rest_undef = false; break; } }
         let need = cnt > 1 && (vl[0] != x || !rest_undef);
-        if !need { return tv_vec_inst(OP_INSERTELEMENT, vecty, it, c_poison(vecty), x, TCK_RECIP_THROUGHPUT); }
+        if !need {
+            if ty_kind(ce_sty) == TK_FVEC {
+                let em: i32[0] = [];
+                return tv_shuffle(SK_INSERTSUBVECTOR, vecty, vecty, em[..], TCK_RECIP_THROUGHPUT, it * ty_count(ce_sty), ce_sty, -1, -1, 0, -1);
+            }
+            return tv_vec_inst(OP_INSERTELEMENT, vecty, it, c_poison(vecty), x, TCK_RECIP_THROUGHPUT);
+        }
         var sm: i32[>..<] = [];
         for v in vl { sm.push(if is_poison(v) { -1 } else { 0 }); }
         let ic = tv_vec_inst(OP_INSERTELEMENT, vecty, 0, c_poison(vecty), x, TCK_RECIP_THROUGHPUT);
@@ -572,9 +589,9 @@ fn ce_create_shuffle(p1: SCV, p2: SCV, mask: const i32[:], vl: const i32[:]) -> 
         }
     } else if v1 != -1 && p2null {
         extra = tc_add(extra, value_minbw_cost(v1));
-        cvf = vx_vf(v1);
+        cvf = ce_get_vf(v1);
     } else if v1 != -1 && v2 == -1 {
-        let vf = vx_vf(v1);
+        let vf = ce_get_vf(v1);
         let e2 = p2.x;
         cvf = if vf > te_vector_factor(e2) { vf } else { te_vector_factor(e2) };
         if te_nscalars(e2) == vf && vf != cvf {
@@ -592,7 +609,7 @@ fn ce_create_shuffle(p1: SCV, p2: SCV, mask: const i32[:], vl: const i32[:]) -> 
         extra = tc_add(extra, node_minbw_cost(e2, if cvf < te_vector_factor(e2) { cvf } else { te_vector_factor(e2) }));
         v2 = ce_ones_vec(cvf);
     } else if v1 == -1 && v2 != -1 {
-        let vf = vx_vf(v2);
+        let vf = ce_get_vf(v2);
         let e1 = p1.x;
         cvf = if vf > te_vector_factor(e1) { vf } else { te_vector_factor(e1) };
         if te_nscalars(e1) == vf && vf != cvf {
@@ -610,8 +627,8 @@ fn ce_create_shuffle(p1: SCV, p2: SCV, mask: const i32[:], vl: const i32[:]) -> 
         extra = tc_add(extra, value_minbw_cost(v2));
         v2 = ce_ones_vec(cvf);
     } else {
-        let a = vx_vf(v1);
-        let b = vx_vf(v2);
+        let a = ce_get_vf(v1);
+        let b = ce_get_vf(v2);
         cvf = if a > b { a } else { b };
         extra = tc_add(extra, tc_add(value_minbw_cost(v1), value_minbw_cost(v2)));
         if !vx_same_type(v1, v2) {
@@ -649,7 +666,7 @@ fn ce_estimate_nodes_permute_cost(e1: i32, e2: i32, mask: const i32[:], part: i6
     ce_same_nodes = false;
     if e2 < 0 && ce_in.len == 1 {
         var vf = te_vector_factor(e1);
-        if !ce_in[0].te { let w = vx_vf(ce_in[0].x); if w > vf { vf = w; } }
+        if !ce_in[0].te { let w = ce_get_vf(ce_in[0].x); if w > vf { vf = w; } }
         else { let w = te_vector_factor(ce_in[0].x); if w > vf { vf = w; } }
         for i in ce_common.len { if mask[i] != -1 && ce_common[i] == -1 { ce_common[i] = (mask[i] as i64 + vf) as i32; } }
         ce_cost = tc_add(ce_cost, ce_create_shuffle(ce_in[0], scv_te(e1), ce_common, slp_no_mask()));
@@ -765,6 +782,12 @@ fn ce_adjust_extracts(e: i32, mask: i32[>..<]&, kinds: const i64[:], nparts: i64
 }
 // getExtractWithExtendCost(Opcode, Dst, VecTy, Index): BasicTTIImpl's (X86 does not override it)
 fn tv_extract_with_extend(o: i64, dst: i32, vecty: i32, idx: i64) -> i64 {
+    if ty_kind(dst) == TK_FVEC || slp_is_vectorized_struct_ty(dst) {
+        // REVEC (::getExtractWithExtendCost): a subvector extract and a cast of the subvector
+        let n = slp_num_elements(dst);
+        let subtp = slp_widened_type(ty_scalar(vecty), n);
+        return tc_add(slp_shuffle_cost(SK_EXTRACTSUBVECTOR, vecty, [], idx * n, subtp), tv_cast(o, dst, subtp, 0, TCK_RECIP_THROUGHPUT, -1));
+    }
     if tti_kind != TTI_X86 { return 1; }   // TargetTransformInfoImplBase
     return tc_add(tv_vec_inst(OP_EXTRACTELEMENT, vecty, idx, -1, -1, TCK_RECIP_THROUGHPUT),
                   tv_cast(o, dst, ty_scalar(vecty), 0, TCK_RECIP_THROUGHPUT, -1));
@@ -831,7 +854,7 @@ fn ce_add_v(v1: i32, mask: const i32[:], for_extracts: bool) {
         return;
     }
     if for_extracts { return; }
-    var vf = vx_vf(v1);
+    var vf = ce_get_vf(v1);
     if ce_in.len == 2 {
         ce_cost = tc_add(ce_cost, ce_create_shuffle(ce_in[0], ce_in_back(), ce_common, slp_no_mask()));
         var cc: i32[>..<] = [];
@@ -857,11 +880,15 @@ fn ce_gather(vl: const i32[:], mask_vf: i64, root: i32) -> i32 {
     if root == -1 {
         var vf = vl.len;
         if mask_vf != 0 && mask_vf < vf { vf = mask_vf; }
-        let ety = ty_scalar(vals[vl[0]].ty);
-        let x = cv_new(ety, vf, CVK_NULL);
+        let vlt = vals[vl[0]].ty as i32;
+        let ety = ty_scalar(vlt);
+        // REVEC: a vector "scalar" contributes its element count of lanes (replicateMask)
+        let rep = if ty_kind(vlt) == TK_FVEC { ty_count(vlt) } else { 1 };
+        let x = cv_new(ety, vf * rep, CVK_NULL);
         for k in vf {
             let v = vl[k];
-            cv_k[cv_at[cv_id(x)] + k] = if is_poison(v) { CVK_POISON } else if is_undef_or_poison(v) { CVK_UNDEF } else { CVK_NULL };
+            let kd = if is_poison(v) { CVK_POISON } else if is_undef_or_poison(v) { CVK_UNDEF } else { CVK_NULL };
+            for j in rep { cv_k[cv_at[cv_id(x)] + k * rep + j] = kd; }
         }
         return x;
     }

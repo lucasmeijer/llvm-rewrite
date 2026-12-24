@@ -620,7 +620,7 @@ fn slp_is_non_vectorizable_inst(i: i32) -> bool {
             if all_trivial { return false; }
             if any_ptr { return false; }
         }
-        return !ty_is_vector(vals[i].ty);
+        return slp_revec || !ty_is_vector(vals[i].ty);
     }
     if o == OP_ATOMICRMW || o == OP_CMPXCHG { return true; }
     if o == OP_EXTRACTVALUE {
@@ -632,7 +632,7 @@ fn slp_is_non_vectorizable_inst(i: i32) -> bool {
         }
     }
     if o == OP_RET {
-        return nops(i) > 0 && !ty_is_vector(vals[op(i, 0)].ty) && is_inst(op(i, 0));
+        return nops(i) > 0 && (slp_revec || !ty_is_vector(vals[op(i, 0)].ty)) && is_inst(op(i, 0));
     }
     return false;
 }
@@ -812,7 +812,7 @@ fn slp_vectorize_chains_in_block(bb: i32) {
         }
         if o == OP_INSERTELEMENT || o == OP_INSERTVALUE { if !contains(p_inserts, cur) { p_inserts.push(cur); } }
         else if o == OP_ICMP || o == OP_FCMP { if !contains(p_cmps, cur) { p_cmps.push(cur); } }
-        else if o == OP_STORE && !ty_is_vector(vals[op(cur, 0)].ty) && is_inst(op(cur, 0)) { if !contains(p_stores, cur) { p_stores.push(cur); } }
+        else if o == OP_STORE && (slp_revec || !ty_is_vector(vals[op(cur, 0)].ty)) && is_inst(op(cur, 0)) { if !contains(p_stores, cur) { p_stores.push(cur); } }
         else if slp_is_non_vectorizable_inst(cur) { if !contains(p_insts, cur) { p_insts.push(cur); } }
         else if flag_bool("slp-vectorize-poor-throughput", true) && slp_is_poor_throughput_op(cur) { if !contains(poor, cur) { poor.push(cur); } }
         cur = inst_next(cur);
@@ -880,6 +880,7 @@ fn slp_vectorizer_run(fv: i32) -> u32 {
     dt_get(fv, DT_DOM);
     if !flag_bool("vectorize-slp", true) { return PA_ALL; }
     slp_fv = fv;
+    slp_revec = flag_bool("slp-revec", false);
     if tv_number_of_registers(tv_register_class_for_type(true, -1)) == 0 { return PA_ALL; }
     if func_has_fn_attr(fv, AK_NoImplicitFloat) { return PA_ALL; }
     dt_update_dfs_numbers(fv, DT_DOM);

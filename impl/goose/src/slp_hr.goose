@@ -614,8 +614,21 @@ fn hr_emit_reused_ops(vec0: i32, svc_v: const i32[:], svc_n: const i64[:], t2o: 
 // createSingleOp(Builder, TTI, Vec, Scale, IsSigned, DestTy, ReducedInTree, Start)
 fn hr_create_single_op(vec: i32, scale: i64, signed: bool, dest: i32, in_tree: bool) -> i32 { hr_create_single_op_start(vec, scale, signed, dest, in_tree, -1) }
 fn hr_create_single_op_start(vec: i32, scale: i64, signed: bool, dest: i32, in_tree: bool, start: i32) -> i32 {
-    if ty_is_vector(dest) && !in_tree { slp_fail("REVEC reductions"); }
-    var rdx = if in_tree { vec } else { hr_emit_reduction1(vec, dest, start) };
+    var rdx: i32 = -1;
+    if in_tree {
+        rdx = vec;
+    } else if ty_kind(dest) == TK_FVEC && slp_revec {
+        // REVEC: the subvectors of Vec reduced with the reduction op (rdx.op)
+        let dn = ty_count(dest);
+        let vf = slp_num_elements(vals[vec].ty) / dn;
+        rdx = start;
+        for i in vf {
+            let subv = sv_create_extract_vector(vec, dn, i * dn);
+            if rdx < 0 { rdx = subv; } else { rdx = hr_create_op(rdx, subv, "rdx.op"); }
+        }
+    } else {
+        rdx = hr_emit_reduction1(vec, dest, start);
+    }
     if vals[rdx].ty != dest { rdx = sv_int_cast(rdx, dest, signed); }
     if scale > 1 { rdx = hr_emit_scale_for_reused_ops(rdx, scale); }
     return rdx;
@@ -835,8 +848,24 @@ fn hr_reduction_cost(rvals: const i32[:], svc_v: const i32[:], svc_n: const i64[
             var rtype, signed = slp_root_node_type_with_no_cast();
             if rtype < 0 { rtype = red_ty; signed = true; }
             if requires_op {
-                if ty_is_vector(sty) { slp_fail("REVEC reductions"); }
-                if rtype == red_ty {
+                if ty_kind(sty) == TK_FVEC {
+                    // REVEC: one subvector extract per reduced value and one op fewer than the values
+                    let sn = ty_count(sty);
+                    for i in rvals.len { vcost = tc_add(vcost, slp_shuffle_cost(SK_EXTRACTSUBVECTOR, vecty, [], i * sn, sty)); }
+                    for i in rvals.len - 1 {
+                        let cxt = get_reduction_op(rvals[i]);
+                        var c: i64 = 0;
+                        if tti_kind != TTI_X86 { c = base_arith_cost(rdx_opcode, sty, kind, -1, -1); }
+                        else {
+                            let m = mk_mark();
+                            let im = ica_mark();
+                            c = x86_arith_cost(rdx_opcode, sty, kind, slp_tti_oi(rvals[i]), slp_tti_oi(rvals[i + 1]), -1, -1, 0, cxt);
+                            mk_release(m);
+                            ica_release(im);
+                        }
+                        vcost = tc_add(vcost, c);
+                    }
+                } else if rtype == red_ty {
                     vcost = tv_arith_reduction(rdx_opcode, vecty, (fmf & FMF_REASSOC) == 0, kind);
                 } else {
                     vcost = tv_extended_reduction(rdx_opcode, !signed, red_ty, slp_widened_type(rtype, w), fmf, (fmf & FMF_REASSOC) == 0, kind);
@@ -1096,7 +1125,8 @@ fn hr_try_to_reduce_body(rvmax: i64) -> i32 {
         }
         var nrv = cands.len;
         if nrv < hr_limit && (nrv < 2 || !slp_is_splat(cands)) { continue; }
-        let identity_ok = hr_rk == RO_UNORDERED && hr_kind != RK_MUL && hr_kind != RK_FMUL && hr_kind != RK_FMULADD;
+        let identity_ok = hr_rk == RO_UNORDERED && hr_kind != RK_MUL && hr_kind != RK_FMUL && hr_kind != RK_FMULADD &&
+            (!slp_revec || !ty_is_vector(vals[cands[0]].ty));
         // SameValuesCounter: MapVector<orig value, count>
         var svc_v: i32[>..<] = [];
         var svc_n: i64[>..<] = [];

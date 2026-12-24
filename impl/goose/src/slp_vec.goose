@@ -4,10 +4,8 @@
 // ShuffleInstructionBuilder (22673), createBuildVector, setInsertPointAfterBundle (21888), optimizeGatherSequence
 // (25489), removeInstructionsAndOperands and ~BoUpSLP (the deferred deletion).
 //
-// Not ported yet (each fails loudly): REVEC, the insertelement users of external
-// uses (ShuffledInserts / performExtractsShuffleAction), strided / scatter / compress / expand loads and stores,
-// the ReducedBitcast* combined nodes, split nodes, struct-typed scalars, vector-library calls, insertvalue
-// entries, the reduction-root variant (vectorizeTree with ExternallyUsedValues / ReductionRoot).
+// Not ported yet (each fails loudly): strided loads and stores (vp.strided.load / store, never legal on X86), and
+// REVEC split-node resizes that overflow LLVM's mask buffer.
 //
 // The IRBuilder<TargetFolder> is vector_combine.goose's vcb_* with the ConstantFolder (vcb_cf). vectorizeTree(E)
 // is recursive (through vectorizeOperand and createBuildVector): its cases bind the operand vectors first and only
@@ -153,9 +151,14 @@ fn sib_ir_resize(v1: i32, v2: i32) -> i32, i32 {
     return v1, r;
 }
 // BaseShuffleAnalysis::createShuffle<Value *>(V1, V2, Mask, ShuffleIRBuilder, ScalarTy); v2 = -1 for none
-fn sib_create_shuffle(v1_0: i32, v2_0: i32, mask: const i32[:]) -> i32 {
+fn sib_create_shuffle(v1_0: i32, v2_0: i32, mask0: const i32[:]) -> i32 {
     var v1 = v1_0;
     var v2 = v2_0;
+    // REVEC: the "element" indices of a vector ScalarTy become lane indices
+    var mask: i32[>..<] = [];
+    slp_copy_list(mask0, mask);
+    let stn = slp_num_elements(sib_sty);
+    if stn != 1 { slp_transform_scalar_shuffle_to_vector(stn, mask); }
     if v2 >= 0 { let a, b = sib_ir_resize(v1, v2); v1 = a; v2 = b; }
     var vf = mask.len;
     if ty_kind(vals[v1].ty) == TK_FVEC { vf = sv_vf(v1); }
@@ -283,8 +286,8 @@ fn sib_add2(v1_0: i32, v2_0: i32, mask: const i32[:]) {
         sib_transform_after(true);
     }
     v1 = sib_create_shuffle(v1, v2, mask);
-    let a = sv_vf(v1);
-    let b = sv_vf(vec);
+    let a = sib_get_vf(v1);
+    let b = sib_get_vf(vec);
     let vf = if a > b { a } else { b };
     for i in sib_cm.len { if mask[i] != -1 { sib_cm[i] = (i + vf) as i32; } }
     sib_in[0] = vec;
@@ -313,7 +316,7 @@ fn sib_add(v1_0: i32, mask: const i32[:]) {
             let vf = if sib_cm.len > mask.len { sib_cm.len } else { mask.len };
             for i in sib_cm.len {
                 if sib_cm[i] == -1 && mask[i] != -1 {
-                    sib_cm[i] = if vals[v].ty as i32 != vals[v1].ty as i32 { (i + vf) as i32 } else { (mask[i] as i64 + sv_vf(v1)) as i32 };
+                    sib_cm[i] = if vals[v].ty as i32 != vals[v1].ty as i32 { (i + vf) as i32 } else { (mask[i] as i64 + sib_get_vf(v1)) as i32 };
                 }
             }
             if vals[v].ty as i32 != vals[v1].ty as i32 { v1 = sib_create_shuffle(v1, -1, mask); }
@@ -326,11 +329,13 @@ fn sib_add(v1_0: i32, mask: const i32[:]) {
         }
     }
     var vf: i64 = 0;
-    for v in sib_in { if sv_vf(v) > vf { vf = sv_vf(v); } }
+    for v in sib_in { if sib_get_vf(v) > vf { vf = sib_get_vf(v); } }
     for i in sib_cm.len {
         if mask[i] != -1 && sib_cm[i] == -1 { sib_cm[i] = (mask[i] as i64 + (if it == 0 { 0 } else { vf })) as i32; }
     }
 }
+// BaseShuffleAnalysis::getVF(V): the element count in ScalarTy units (REVEC)
+fn sib_get_vf(v: i32) -> i64 { sv_vf(v) / slp_num_elements(sib_sty) }
 fn sib_add_te(e: i32, mask: const i32[:]) { sib_add(sib_vectorized_value(e), mask); }
 fn sib_add_te2(e1: i32, e2: i32, mask: const i32[:]) {
     let a = sib_vectorized_value(e1);
@@ -408,14 +413,19 @@ fn sib_finalize(ext: const i32[:], sub_te: const i32[:], sub_idx: const i64[:], 
             vec = sib_create_shuffle(vec, -1, sib_cm);
         }
         sib_transform_after(true);
-        if ty_is_vector(sib_sty) { sv_fail("REVEC (finalize with combined subvectors)"); }
         fn create_sub_vectors(v0: i32) -> i32 {
             var v = v0;
             for k in sub_te.len {
                 let e = sub_te[k];
                 let idx = sub_idx[k];
                 let sv = sib_vectorized_value(e);
-                v = sv_create_insert_vector(v, sv, idx);
+                // REVEC: the insertion index in lanes, and the shuffles of the insert by the scalar type (the masks
+                // are already per lane)
+                let ins_idx = idx * slp_num_elements(sib_sty);
+                let orig_sty = sib_sty;
+                sib_sty = ty_scalar(sib_sty);
+                v = sv_create_insert_vector(v, sv, ins_idx);
+                sib_sty = orig_sty;
                 if sib_cm.len > 0 { for j in te_vector_factor(e) { sib_cm[idx + j] = (idx + j) as i32; } }
             }
             return v;
@@ -447,6 +457,20 @@ fn sib_finalize(ext: const i32[:], sub_te: const i32[:], sub_idx: const i64[:], 
     return sib_create_shuffle(sib_in[0], -1, sib_cm);
 }
 
+// Builder.CreateGEP(Ty, Ptr, {Idx}) (no flags; a constant pointer would need the ConstantFolder)
+fn sv_gep(ty: i32, p: i32, idx: i32) -> i32 {
+    if is_constant(p) { sv_fail("CreateGEP of a constant pointer vector (REVEC masked gather)"); }
+    let g = create_inst(OP_GEP, vals[p].ty as i32, [p, idx]);
+    insts[inst_of(g)].ty2 = ty;
+    return vcb_insert(g, "");
+}
+// createExtractVector(Builder, Vec, SubVecVF, Index)
+fn sv_create_extract_vector(vec: i32, subvf: i64, index: i64) -> i32 {
+    var mask: i32[>..<] = [];
+    for k in subvf { mask.push((index + k) as i32); }
+    return vcb_shuffle1(vec, mask, "");
+}
+
 // ---------------------------------------------------------------- BoUpSLP::gather
 // CheckPredecessor(InstBB, InsertBB)
 fn sv_check_predecessor(inst_bb: i32, insert_bb0: i32) -> bool {
@@ -469,10 +493,18 @@ fn sv_create_insert_element(vec0: i32, v: i32, pos: i64, ty: i32) -> i32 {
         }
         scalar = sv_int_cast(vv, ty, !sv_known_non_negative(scalar));
     }
-    if ty_is_vector(vals[scalar].ty) { sv_fail("REVEC (createInsertVector in gather)"); }
-    let vec = vcb_insert_elt(vec0, scalar, c_int(T_I64, pos), "");
-    if !is_inst_op(vec, OP_INSERTELEMENT) { return vec; }
-    let inselt = vec;
+    var vec: i32 = -1;
+    var inselt: i32 = -1;
+    if ty_kind(vals[scalar].ty) == TK_FVEC {
+        // REVEC: a subvector insert
+        vec = sv_create_insert_vector_plain(vec0, scalar, pos * ty_count(vals[scalar].ty));
+        if !is_inst(vec) { return vec; }
+        inselt = vec;
+    } else {
+        vec = vcb_insert_elt(vec0, scalar, c_int(T_I64, pos), "");
+        if !is_inst_op(vec, OP_INSERTELEMENT) { return vec; }
+        inselt = vec;
+    }
     slp_gses_add(inselt);
     if is_inst(vv) {
         var found: i32 = -1;
@@ -487,7 +519,24 @@ fn sv_create_insert_element(vec0: i32, v: i32, pos: i64, ty: i32) -> i32 {
             if scalar != vv {
                 if is_inst(scalar) { user_op = scalar; }
             } else {
-                if ty_is_vector(vals[vv].ty) { sv_fail("REVEC (vector-typed gathered scalars)"); }
+                if ty_is_vector(vals[vv].ty) {
+                    if is_inst_op(inselt, OP_SHUFFLEVECTOR) && op(inselt, 0) != vv && op(inselt, 1) != vv {
+                        // the shufflevector of the resize uses V
+                        fn find_operand(x: i32, v: i32) -> i32 {
+                            if is_inst_op(x, OP_SHUFFLEVECTOR) && (op(x, 0) == v || op(x, 1) == v) { return x; }
+                            return -1;
+                        }
+                        var u = find_operand(op(inselt, 0), vv);
+                        if u < 0 { u = find_operand(op(inselt, 1), vv); }
+                        if u < 0 { fatal("internal: SLP: Failed to find shufflevector, caused by resize."); }
+                        inselt = u;
+                    } else if slp_revec && is_inst_op(inselt, OP_SHUFFLEVECTOR) {
+                        // the gather used V directly as a shufflevector operand: a nullptr-User external use
+                        let fl = te_find_lane(found, vv);
+                        slp_eu.push(SEU { scalar: vv, user: -1, te: found, lane: fl });
+                        sh_add(SH_EUNONU, vv as i64, 0);
+                    }
+                }
                 user_op = inselt;
             }
             if user_op >= 0 {
@@ -1130,7 +1179,6 @@ recursive fn slp_vt(e: i32) -> i32 {
 }
 // vectorizeTree(E) of a SplitVectorize node
 recursive fn slp_vt_split(e: i32, sty: i32) -> i32 {
-    if ty_is_vector(sty) { sv_fail("REVEC (split nodes)"); }
     slp_set_insert_point_after_bundle(e);
     let t1 = te_comb_idx(e, 0);
     let t2 = te_comb_idx(e, te_comb_n(e) - 1);
@@ -1147,29 +1195,32 @@ recursive fn slp_vt_split(e: i32, sty: i32) -> i32 {
     if ty_elem(vals[op1].ty) != ty_scalar(sty) { op1 = sv_int_cast(op1, slp_widened_type(sty, sv_vf(op1)), signedness(t1)); }
     if ty_elem(vals[op2].ty) != ty_scalar(sty) { op2 = sv_int_cast(op2, slp_widened_type(sty, sv_vf(op2)), signedness(t2)); }
     let off = te_comb_off(e, te_comb_n(e) - 1) as i64;
+    // REVEC: every "scalar" is Scale lanes
+    let scale = slp_num_elements(sty);
     if slp_te[e].nreord == 0 {
         var mask: i32[>..<] = [];
         sv_poison_mask(te_vector_factor(e), mask);
         for j in off { mask[j] = j as i32; }
+        if scale != 1 { slp_transform_scalar_shuffle_to_vector(scale, mask); }
         var vec = vcb_shuffle1(op1, mask, "");
-        vec = sv_create_insert_vector_plain(vec, op2, off);
+        vec = sv_create_insert_vector_plain(vec, op2, off * scale);
         slp_te[e].vv = vec;
         return vec;
     }
     var cvf = te_vector_factor(t1);
     if te_vector_factor(t2) > cvf { cvf = te_vector_factor(t2); }
-    if sv_vf(op1) != cvf {
+    cvf *= scale;
+    // copy(createReplicatedMask(Scale, VF * Scale), Mask.begin()) into a CommonVF-sized mask
+    fn replicated_resize(opv: i32, vf: i64) -> i32 {
+        let n = vf * scale * scale;
+        if n > cvf { sv_fail("REVEC split node resize (createReplicatedMask overflows the CommonVF mask in LLVM)"); }
         var mask: i32[>..<] = [];
         sv_poison_mask(cvf, mask);
-        for j in te_vector_factor(t1) { mask[j] = j as i32; }
-        op1 = vcb_shuffle1(op1, mask, "");
+        for k in n { mask[k] = (k / scale) as i32; }
+        return vcb_shuffle1(opv, mask, "");
     }
-    if sv_vf(op2) != cvf {
-        var mask: i32[>..<] = [];
-        sv_poison_mask(cvf, mask);
-        for j in te_vector_factor(t2) { mask[j] = j as i32; }
-        op2 = vcb_shuffle1(op2, mask, "");
-    }
+    if sv_vf(op1) != cvf { op1 = replicated_resize(op1, te_vector_factor(t1)); }
+    if sv_vf(op2) != cvf { op2 = replicated_resize(op2, te_vector_factor(t2)); }
     var sm: i32[>..<] = [];
     te_split_mask(e, sm);
     let vec = vcb_shuffle(op1, op2, sm, "");
@@ -1182,8 +1233,10 @@ recursive fn slp_vop(e: i32, k: i64) -> i32 { slp_vt(slp_operand_entry(e, k)) }
 fn slp_vt_scalar_ty(e: i32) -> i32 {
     var sty = slp_value_type(te_scalar(e, 0), false);
     if slp_te[e].mbw > 0 {
-        if ty_is_vector(sty) { sv_fail("REVEC (vector-typed scalars)"); }
+        let vt = ty_kind(sty) == TK_FVEC;
+        let n = if vt { ty_count(sty) } else { 0 };
         sty = ty_int(slp_te[e].mbw as i64);
+        if vt { sty = slp_widened_type(sty, n); }
     }
     return sty;
 }
@@ -1542,7 +1595,14 @@ recursive fn slp_vt_body(e: i32) -> i32 {
             if vals[t].ty as i32 != vecty { t = sv_int_cast(t, vecty, slp_operand_signedness(e, 1)); }
             if vals[f].ty as i32 != vecty { f = sv_int_cast(f, vecty, slp_operand_signedness(e, 2)); }
         }
-        if sv_vf(c) != sv_vf(t) { sv_fail("REVEC (select of a replicated condition)"); }
+        let cn = slp_num_elements(vals[c].ty);
+        let tn = slp_num_elements(vals[t].ty);
+        if cn != tn {
+            // REVEC: an i1 condition of vector "scalars" is replicated per lane (createReplicatedMask)
+            var rm: i32[>..<] = [];
+            for i in cn { for j in tn / cn { rm.push(i as i32); } }
+            c = vcb_shuffle1(c, rm, "");
+        }
         var v = slp_create_select_unknown_profile(c, t, f);
         v = slp_final_shuffle(v, e, sty);
         slp_te[e].vv = v;
@@ -1604,13 +1664,17 @@ recursive fn slp_vt_body(e: i32) -> i32 {
             let lvt = slp_ced_lvt[k];
             var cmask: i32[>..<] = [];
             for j in slp_ced_n[k] { cmask.push(slp_ced_pool[slp_ced_at[k] + j]); }
-            if ty_is_vector(vals[li].ty) { sv_fail("REVEC (compressed loads)"); }
+            // REVEC: a vector-typed load is n lanes per "element"
+            let lin = slp_num_elements(vals[li].ty);
             var nl: i32 = -1;
             if slp_ced_masked[k] {
                 let vfn = ty_count(lvt);
+                var mv0: i32[>..<] = [];
+                for j in vfn / lin { mv0.push(c_int(ty_int(1), 0)); }
+                for x in cmask { mv0[x as i64] = c_int(ty_int(1), 1); }
+                // replicateMask(MaskValues, n)
                 var mv: i32[>..<] = [];
-                for j in vfn { mv.push(c_int(ty_int(1), 0)); }
-                for x in cmask { mv[x as i64] = c_int(ty_int(1), 1); }
+                for x in mv0 { for j in lin { mv.push(x); } }
                 let maskc = c_aggregate(ty_vector(ty_int(1), vfn, false), mv);
                 let pt: i32 = vals[op(li, 0)].ty;
                 let pz = c_poison(lvt);
@@ -1621,10 +1685,23 @@ recursive fn slp_vt_body(e: i32) -> i32 {
                 nl = vcb_load(lvt, op(li, 0), vc_align_of(li), "");
             }
             nl = slp_propagate_flags(e, nl, 0, slp_no_mask(), false);
+            if lin != 1 { slp_transform_scalar_shuffle_to_vector(lin, cmask); }
             v = vcb_shuffle1(nl, cmask, "");
         } else {
             // ScatterVectorize: a masked gather of the vectorized pointers
-            let vecptr = slp_vop(e, 0);
+            var vecptr = slp_vop(e, 0);
+            if ty_kind(sty) == TK_FVEC {
+                // REVEC: expand the pointers to one per lane (a GEP of the replicated pointers by the lane index)
+                let stn = ty_count(sty);
+                let vtn = ty_count(vecty);
+                let rvf = vtn / stn;
+                var rm: i32[>..<] = [];
+                for i in rvf { for j in stn { rm.push(i as i32); } }
+                let sh = vcb_shuffle1(vecptr, rm, "");
+                var idxs: i32[>..<] = [];
+                for i in vtn { idxs.push(c_int(T_I64, i % stn)); }
+                vecptr = sv_gep(ty_scalar(vecty), sh, c_aggregate(ty_vector(T_I64, vtn, false), idxs));
+            }
             let calign = slp_common_alignment(te_scalars(e));
             let n = ty_count(vecty);
             let allones = c_all_ones(ty_vector(ty_int(1), n, false));
@@ -1689,7 +1766,28 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         return v;
     }
     if opc == OP_CALL { return slp_vt_call(e, sty, vecty); }
-    if opc == OP_SHUFFLEVECTOR { return slp_vt_alt(e, sty, vecty); }
+    if opc == OP_SHUFFLEVECTOR {
+        if slp_revec && !te_is_alt_shuffle(e) {
+            // REVEC: the groups of extract-subvector shuffles as one shuffle of the vectorized source
+            slp_set_insert_point_after_bundle(e);
+            let src = slp_vop(e, 0);
+            var tm: i32[>..<] = [];
+            slp_calculate_shufflevector_mask(te_scalars(e), tm);
+            var v: i32 = -1;
+            if is_inst_op(src, OP_SHUFFLEVECTOR) {
+                var nm: i32[>..<] = [];
+                for x in tm { nm.push(shuf_mask_elt(src, x as i64) as i32); }
+                v = vcb_shuffle(op(src, 0), op(src, 1), nm, "");
+            } else {
+                v = vcb_shuffle1(src, tm, "");
+            }
+            v = slp_propagate_flags(e, v, 0, slp_no_mask(), false);
+            v = slp_final_shuffle(v, e, sty);
+            slp_te[e].vv = v;
+            return v;
+        }
+        return slp_vt_alt(e, sty, vecty);
+    }
     sv_fail("vectorizeTree of this opcode");
     return -1;
 }
@@ -1995,6 +2093,7 @@ recursive fn slp_vt_alt(e: i32, sty: i32, vecty: i32) -> i32 {
     }
     slp_propagate_flags(e, v0, o0, ops_, true);
     slp_propagate_flags(e, v1, o1, alts, true);
+    if ty_kind(sty) == TK_FVEC { slp_transform_scalar_shuffle_to_vector(ty_count(sty), mask); }
     let v = vcb_shuffle(v0, v1, mask, "");
     slp_gses_add(v);
     slp_te[e].vv = v;
@@ -2084,8 +2183,10 @@ fn slp_extract_and_extend(vec0: i32, s: i32, lane: i64, usr: i32) -> i32 {
             } else {
                 ex = vcb_extract(vec, c_int(T_I64, lane), "");
             }
-        } else if ty_is_vector(vals[s].ty) {
-            sv_fail("REVEC (extracting vectors)");
+        } else if ty_kind(vals[s].ty) == TK_FVEC {
+            // REVEC: extract the vector "scalar"
+            let n = ty_count(vals[s].ty);
+            ex = sv_create_extract_vector(vec, n, lane * n);
         } else {
             if ty_is_struct(vals[vec].ty) {
                 if !is_struct { fatal("internal: SLP: Vec is struct of vectors only when Scalar is struct."); }

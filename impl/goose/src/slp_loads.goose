@@ -65,7 +65,17 @@ fn slp_shuffle_cost(sk: i64, tp: i32, mask: const i32[:], index: i64, subtp: i32
 }
 // ::getScalarizationOverhead(TTI, ScalarTy, Ty, DemandedElts, Insert, Extract, CostKind, ForPoisonSrc, VL)
 fn slp_scalarization_overhead(sty: i32, ty: i32, dem: const bool[:], insert: bool, extract: bool, for_poison: bool) -> i64 {
-    if ty_kind(sty) == TK_FVEC { slp_fail("REVEC scalarization overhead"); }
+    if ty_kind(sty) == TK_FVEC {
+        // REVEC: subvector inserts / extracts per demanded "element"
+        let sn = ty_count(sty);
+        var c: i64 = 0;
+        for i in dem.len {
+            if !dem[i] { continue; }
+            if insert { c = tc_add(c, slp_shuffle_cost(SK_INSERTSUBVECTOR, ty, [], i * sn, sty)); }
+            if extract { c = tc_add(c, slp_shuffle_cost(SK_EXTRACTSUBVECTOR, ty, [], i * sn, sty)); }
+        }
+        return c;
+    }
     if tti_kind != TTI_X86 { return 0; }
     let m = mk_mark();
     let im = ica_mark();

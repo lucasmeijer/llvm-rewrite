@@ -1114,6 +1114,11 @@ fn slp_reorder_top_to_bottom() {
             let t = t0 as i32;
             if te_nscalars(t) != vf {
                 if slp_te[t].nreuse as i64 == vf && slp_te[t].state != TE_EXPAND {
+                    // REVEC: a ShuffleVectorInst user does not reorder its operands
+                    if slp_revec {
+                        let uu = slp_te[t].ui_te;
+                        if uu >= 0 && te_has_state(uu) && is_inst_op(te_main(uu), OP_SHUFFLEVECTOR) { continue; }
+                    }
                     te_reorder_node_with_reuses(t, mask);
                     let u = slp_te[t].ui_te;
                     if u >= 0 && slp_te[u].state == TE_SPLIT { te_reorder_split_node(u, slp_te[t].ui_edge, mask, mo); }
@@ -1124,7 +1129,8 @@ fn slp_reorder_top_to_bottom() {
             let m = te_main(t);
             if (st == TE_SPLIT && slp_te[t].nreuse == 0) ||
                (slp_is_vstate(st) && (is_inst_op(m, OP_EXTRACTELEMENT) || is_inst_op(m, OP_EXTRACTVALUE) || is_inst_op(m, OP_LOAD) ||
-                                      is_inst_op(m, OP_STORE) || is_inst_op(m, OP_INSERTELEMENT) || is_inst_op(m, OP_INSERTVALUE))) {
+                                      is_inst_op(m, OP_STORE) || is_inst_op(m, OP_INSERTELEMENT) || is_inst_op(m, OP_INSERTVALUE) ||
+                                      (slp_revec && is_inst_op(m, OP_SHUFFLEVECTOR)))) {
                 var ro: i32[>..<] = [];
                 te_reorder_list(t, ro);
                 slp_reorder_order(ro, mask, false);
