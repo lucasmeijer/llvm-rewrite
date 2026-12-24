@@ -19,6 +19,12 @@ diffing our output against `llc -stop-before=x86-isel` (the `::isel-ir` check) o
   (constants cost a setup register), `isLSRCostLess` compares NumRegs first (X86 compares Insns first).
   (tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-term-fold.ll depends on all of these.)
 
+- llc's LowerEmuTLS runs first of all (TargetPassConfig::addISelPasses, before ObjCARCContract), only when
+  `TM.useEmulatedTLS()`: `-emulated-tls[=0|1]` if given, else Triple::hasDefaultEmulatedTLS (Android below API 29,
+  so `x86_64-linux-android` yes and `x86_64-linux-android29` no; OpenBSD; Cygwin; OHOS / LiteOS). The
+  thread_local globals and their uses stay; isel turns the accesses into `__emutls_get_address` calls. Verified
+  with llvm/test/CodeGen/X86/emutls*.ll and tests/pass/lower-emutls/globals.ll under those triples.
+
 ## LoopStrengthReduce (LoopStrengthReduce.cpp)
 
 - Formula generation loops (`GenerateAllReuseFormulae`) iterate `for (i = 0, f = LU.Formulae.size(); i != f; ++i)`:

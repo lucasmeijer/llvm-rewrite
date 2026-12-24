@@ -2075,6 +2075,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   StackProtector's isInTailCallPosition. `-global-isel` (on) and `-code-model` other than small fail loudly.
   Backend-only options (CG_KNOWN_FLAGS second half) are accepted and ignored; `--opt` is the same as `-opt`.
   Re-scanned the CodeGen/X86 RUN lines using them: 745 more pass, none differ.
+- LowerEmuTLS (lower_emu_tls.goose): llc runs it for emulated-TLS triples (cg_emutls, a module pass at the head
+  of the pipeline) and opt registers `lower-emutls` (cg_opt_passes.goose, always runs like the new-PM pass). The
+  Android / OHOS triples used to differ silently.
 - A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
   -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
   LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /

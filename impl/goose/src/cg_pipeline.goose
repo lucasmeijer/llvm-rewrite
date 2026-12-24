@@ -30,6 +30,7 @@ import pilc;
 import cg_atomic;
 import stack_protector;
 import dwarf_eh_prepare;
+import lower_emu_tls;
 import o2_small;
 import lsr_impl;
 import x86_partial_reduction;
@@ -41,6 +42,8 @@ import cgp_tl;
 
 // TargetMachine::getOptLevel(): llc's -O level (CodeGenOptLevel: 0 None, 1 Less, 2 Default, 3 Aggressive)
 var cg_opt_level: i64 = 2;
+// TargetMachine::useEmulatedTLS()
+var cg_emutls = false;
 
 let CG_OBJC_ARC_CONTRACT = 0;
 let CG_PRE_ISEL = 1;   // module pass
@@ -67,6 +70,7 @@ let CG_DWARF_EH_PREPARE = 21;
 let CG_INLINE_ASM_PREPARE = 22;
 let CG_SAFE_STACK = 23;
 let CG_STACK_PROTECTOR = 24;
+let CG_LOWER_EMU_TLS = 25;   // module pass
 
 // The legacy pass names (-stop-after / -stop-before), indexed by CG_* id
 let CG_PASS_NAMES: const u8[:][] = [
@@ -75,7 +79,7 @@ let CG_PASS_NAMES: const u8[:][] = [
     "shadow-stack-gc-lowering", "unreachableblockelim", "consthoist", "replace-with-veclib",
     "partially-inline-libcalls", "post-inline-ee-instrument", "scalarize-masked-mem-intrin", "expand-reductions",
     "interleaved-access", "x86-partial-reduction", "indirectbr-expand", "codegenprepare", "dwarf-eh-prepare",
-    "inline-asm-prepare", "safe-stack", "stack-protector",
+    "inline-asm-prepare", "safe-stack", "stack-protector", "lower-emutls",
 ];
 // -stop-after=<pass> / -stop-before=<pass> of an IR pass: the pipeline is cut there (-1 = run everything)
 var cg_stop_at: i64 = -1;
@@ -115,7 +119,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
     "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call", "relocation-model",
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
-    "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model",
+    "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls",
     // backend-only options: nothing before instruction selection reads them
     "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
     "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
@@ -144,6 +148,7 @@ fn cg_is_x86_64_elf(t: const u8[:]) -> bool {
 // (-disable-select-optimize defaults to true), LoopTermFold too (-enable-loop-term-fold=false).
 fn cg_build_pipeline(out: i32[>..<]&) {
     let o = cg_opt_level;
+    if cg_emutls { out.push(CG_LOWER_EMU_TLS); }
     if o > 0 { out.push(CG_OBJC_ARC_CONTRACT); }
     out.push(CG_PRE_ISEL);
     out.push(CG_EXPAND_IR_INSTS);
@@ -210,10 +215,16 @@ fn cg_run(m: i32) {
     // the x86-64 default is the small code model; the others change addressing-mode legality and TLS / stack guards
     if flag_given("code-model") && flag_str("code-model") != "small" { cg_np(str("-code-model=", flag_str("code-model"))); }
     st_init_target_machine(m);
+    cg_emutls = emutls_enabled(m);
     var passes: i32[>..<] = [];
     cg_build_pipeline(passes);
     var i: i64 = 0;
     while i < passes.len {
+        if passes[i] == CG_LOWER_EMU_TLS {
+            lower_emu_tls_run(m);
+            i++;
+            continue;
+        }
         if passes[i] == CG_PRE_ISEL {
             if pre_isel_intrinsic_lowering_run(m) { invalidate_module_functions(m, PA_NONE); }
             ap_pool_reset();
@@ -221,7 +232,7 @@ fn cg_run(m: i32) {
             continue;
         }
         var j = i;
-        while j < passes.len && passes[j] != CG_PRE_ISEL { j++; }
+        while j < passes.len && passes[j] != CG_PRE_ISEL && passes[j] != CG_LOWER_EMU_TLS { j++; }
         cg_do_initialization(m, passes[i..j]);
         // FPPassManager::runOnModule: function definitions in module order
         var f = modules[m].first_func;
