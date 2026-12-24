@@ -432,6 +432,14 @@ isKnownNonZero 2.6x). There is no single hot spot left; what was found and fixed
   unrelated change moves temp allocations; sancov's section names did this (tracing-comdat.ll). intern_str them.
 - Effect (callgrind on x64 builds, the only ones that survived the OOM kills; opt -O2 lua): 64.50G -> 63.21G
   (-2.0%) for 3aa59269: dominator trees -14%, known bits -27%, SCEV getRangeRef -22%, CVP -10%, type_is_sized gone.
+- Optimized build of 348cd568 (callgrind, opt -O2 lua): 7.76G -> 7.27G since 6378f8e8 (with the other agents'
+  shared changes such as the array-growth fast path): CVP -19%, dominator trees -21%, IndVars -14%, JumpThreading
+  -11%, InstCombine/GVN/SimplifyCFG/EarlyCSE -6%. After the later batches (7a9e098c): 7.22G, 1.59x LLVM
+  (`harness/run perf --instr`; opt -O2 geomean over the 4 programs 1.52x instructions, 1.24x CPU).
+- Next idea not taken (risk): APInt is 32 bytes (bits, v, w slice) vs LLVM's 16, so Known_Bits and Const_Range are
+  64 bytes and get copied through memory on every known-bits/range call. Overlaying v with w.data would make it 24
+  bytes, but every `.v` read of a possibly wide APInt (500+ `.v` sites in src/) and every `free(x.w.data)` must be
+  checked first (demanded_bits.jai already guards its free).
 - Measuring was blocked most of the day: optimized (~6 GB) and even x64 (~3 GB) Jai compiles were OOM-killed
   whenever goose compiles filled the shared cgroup. Byte-identity checks work with x64 builds (slower, bounds
   checked); build from a frozen `git archive` copy so the worktree can change meanwhile.
