@@ -3,8 +3,9 @@
 // foldAndToUsubsat, foldLogicOfShifts, foldLogicTreeOfShifts, foldMaskedMerge and foldBitwiseOpWithNeg.
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp; X86 hooks from llvm/lib/Target/X86/X86ISelLowering.cpp
 // (shouldReduceLoadWidth's scalar part, shouldFoldMaskToVariableShiftPair, hasAndNot, hasBitTest,
-// isLegalAddImmediate). Scalars of at most 64 bits. Not ported (marked in place): the vector folds, foldAndOrOfSETCC,
-// foldLogicOfSetCCs, foldBinOpIntoSelect, combineCarryDiamond, MatchBSwapHWordLow, reduceLoadWidth's truncated !range
+// isLegalAddImmediate, isDesirableToCombineLogicOpOfSETCC), foldLogicOfSetCCs and foldAndOrOfSETCC (also used by
+// visitOR) with ISD::getSetCCAndOperation / getSetCCOrOperation. Scalars of at most 64 bits. Not ported (marked in
+// place): the vector folds, the FP min/max form of foldAndOrOfSETCC, foldBinOpIntoSelect, combineCarryDiamond, MatchBSwapHWordLow, reduceLoadWidth's truncated !range
 // metadata (a narrowed plain load keeps !range only when the width is unchanged).
 
 // X86TargetLowering::hasAndNot
@@ -409,14 +410,15 @@ xl_backwards_propagate_mask :: (c: *Xl_Combiner, n: u32) -> bool {
     return true;
 }
 
-// visitANDLike (scalars; foldLogicOfSetCCs: not ported)
+// visitANDLike (scalars)
 xl_visit_and_like :: (c: *Xl_Combiner, n0_in: SDValue, n1_in: SDValue, n: u32) -> SDValue {
     dag := c.dag;
     n0 := n0_in; n1 := n1_in;
     vt := sd_vt(dag, n1);
     // fold (and x, undef) -> 0
     if sd_is_undef(dag, n0) || sd_is_undef(dag, n1) return sd_get_constant(dag, 0, vt);
-    // (foldLogicOfSetCCs: not ported)
+    v := xl_fold_logic_of_setccs(c, true, n0, n1);
+    if !sd_is_null(v) return v;
     // Canonicalize: and(x, add) -> and(add, x)
     if sd_vopc(dag, n1) == ISD.ADD { t := n0; n0 = n1; n1 = t; }
     if sd_vopc(dag, n0) == ISD.ADD && sd_vopc(dag, n1) == ISD.SRL && mvt_is_scalar_integer(vt) && mvt_size_in_bits(vt) <= 64 &&
@@ -666,9 +668,11 @@ xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
     n1c := sd_vopc(dag, n1) == ISD.Constant;
     n1v := dag.n_aux[n1.node] & all;
     if n1c && sd_masked_value_is_zero(dag, .{n, 0}, all) return sd_get_constant(dag, 0, vt);
-    // (foldAndOrOfSETCC, foldBinOpIntoSelect: not ported)
+    r := xl_fold_and_or_of_setcc(c, n);
+    if !sd_is_null(r) return r;
+    // (foldBinOpIntoSelect: not ported)
     // reassociate and
-    r := xl_reassociate_ops(c, ISD.AND, n0, n1, dag.n_flags[n]);
+    r = xl_reassociate_ops(c, ISD.AND, n0, n1, dag.n_flags[n]);
     if !sd_is_null(r) return r;
     n0o := sd_vopc(dag, n0);
     // fold (and (or x, C), D) -> D if (C & D) == D
@@ -857,6 +861,228 @@ xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if mvt_is_scalar_integer(vt) && vt != .i1 {
         r = xl_fold_masked_merge(c, n);
         if !sd_is_null(r) return r;
+    }
+    return SD_NULL;
+}
+
+// ---------------------------------------------------------------- logic of setccs
+
+// DAGCombiner::isSetCCEquivalent (SETCC, or SELECT_CC of the true/false booleans; no strict FP setccs)
+xl_is_setcc_equivalent :: (dag: *Sel_Dag, v: SDValue) -> bool, SDValue, SDValue, u32 {
+    if sd_vopc(dag, v) == ISD.SETCC return true, sd_op(dag, v.node, 0), sd_op(dag, v.node, 1), sd_cond_code(dag, sd_op(dag, v.node, 2));
+    if sd_vopc(dag, v) != ISD.SELECT_CC || mvt_is_vector(sd_vt(dag, v)) return false, SD_NULL, SD_NULL, 0;
+    // (isConstTrueVal / isConstFalseVal with ZeroOrOneBooleanContent for scalars)
+    if !xl_is_one_constant(dag, sd_op(dag, v.node, 2)) || !xl_is_null_constant(dag, sd_op(dag, v.node, 3)) return false, SD_NULL, SD_NULL, 0;
+    return true, sd_op(dag, v.node, 0), sd_op(dag, v.node, 1), sd_cond_code(dag, sd_op(dag, v.node, 4));
+}
+
+// isSignedOp (SelectionDAG.cpp): 0 equality, 1 signed, 2 unsigned
+xl_cc_signed_op :: (cc: u32) -> u32 {
+    if cc == ISD.SETEQ || cc == ISD.SETNE return 0;
+    if cc == ISD.SETLT || cc == ISD.SETLE || cc == ISD.SETGT || cc == ISD.SETGE return 1;
+    return 2;
+}
+// ISD::getSetCCOrOperation
+xl_setcc_or_operation :: (op1: u32, op2: u32, is_integer: bool) -> u32 {
+    // Cannot fold a signed integer setcc with an unsigned integer setcc.
+    if is_integer && (xl_cc_signed_op(op1) | xl_cc_signed_op(op2)) == 3 return ISD.SETCC_INVALID;
+    op := op1 | op2;   // Combine all of the condition bits.
+    // If the N and U bits get set, then the resultant comparison DOES suddenly care about orderedness.
+    if op > ISD.SETTRUE2 op &= ~cast(u32) 16;
+    // Canonicalize illegal integer setcc's.
+    if is_integer && op == ISD.SETUNE op = ISD.SETNE;
+    return op;
+}
+// ISD::getSetCCAndOperation
+xl_setcc_and_operation :: (op1: u32, op2: u32, is_integer: bool) -> u32 {
+    if is_integer && (xl_cc_signed_op(op1) | xl_cc_signed_op(op2)) == 3 return ISD.SETCC_INVALID;
+    r := op1 & op2;
+    if is_integer {
+        if r == {
+          case ISD.SETUO;  r = ISD.SETFALSE;   // SETUGT & SETULT
+          case ISD.SETOEQ; #through;           // SETEQ  & SETU[LG]E
+          case ISD.SETUEQ; r = ISD.SETEQ;      // SETUGE & SETULE
+          case ISD.SETOLT; r = ISD.SETULT;     // SETULT & SETNE
+          case ISD.SETOGT; r = ISD.SETUGT;     // SETUGT & SETNE
+        }
+    }
+    return r;
+}
+
+// DAGCombiner::foldLogicOfSetCCs
+xl_fold_logic_of_setccs :: (c: *Xl_Combiner, is_and: bool, n0: SDValue, n1: SDValue) -> SDValue {
+    dag := c.dag; st := c.st;
+    ok0, ll, lr, cc0 := xl_is_setcc_equivalent(dag, n0);
+    if !ok0 return SD_NULL;
+    ok1, rl, rr, cc1 := xl_is_setcc_equivalent(dag, n1);
+    if !ok1 return SD_NULL;
+    // If we're here post-legalization or the logic op type is not i1, the logic op type must match a setcc result type.
+    vt := sd_vt(dag, n0);
+    op_vt := sd_vt(dag, ll);
+    if mvt_is_vector(op_vt) || mvt_is_vector(vt) return SD_NULL;   // (vector setccs: not ported)
+    if c.legal_operations || mvt_scalar_type(vt) != .i1 {
+        if vt != xl_setcc_result_type(st, op_vt) return SD_NULL;
+    }
+    if op_vt != sd_vt(dag, rl) return SD_NULL;
+    is_integer := mvt_is_integer(op_vt);
+    if lr == rr && cc0 == cc1 && is_integer {
+        is_zero := xl_is_null_constant(dag, lr);
+        is_neg1 := xl_is_all_ones_constant(dag, lr);
+        // (and (seteq X,  0), (seteq Y,  0)) --> (seteq (or X, Y),  0)
+        // (and (setgt X, -1), (setgt Y, -1)) --> (setgt (or X, Y), -1)
+        // (or  (setne X,  0), (setne Y,  0)) --> (setne (or X, Y),  0)
+        // (or  (setlt X,  0), (setlt Y,  0)) --> (setlt (or X, Y),  0)
+        if (is_and && cc1 == ISD.SETEQ && is_zero) || (is_and && cc1 == ISD.SETGT && is_neg1) ||
+           (!is_and && cc1 == ISD.SETNE && is_zero) || (!is_and && cc1 == ISD.SETLT && is_zero) {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+            or := sd_get_node(dag, ISD.OR, op_vt, ll, rl);
+            dag.cur_order = saved;
+            xl_cmb_add(c, or.node);
+            return sd_get_setcc(dag, vt, or, lr, cc1);
+        }
+        // (and (seteq X, -1), (seteq Y, -1)) --> (seteq (and X, Y), -1)
+        // (and (setlt X,  0), (setlt Y,  0)) --> (setlt (and X, Y),  0)
+        // (or  (setne X, -1), (setne Y, -1)) --> (setne (and X, Y), -1)
+        // (or  (setgt X, -1), (setgt Y  -1)) --> (setgt (and X, Y), -1)
+        if (is_and && cc1 == ISD.SETEQ && is_neg1) || (is_and && cc1 == ISD.SETLT && is_zero) ||
+           (!is_and && cc1 == ISD.SETNE && is_neg1) || (!is_and && cc1 == ISD.SETGT && is_neg1) {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+            and := sd_get_node(dag, ISD.AND, op_vt, ll, rl);
+            dag.cur_order = saved;
+            xl_cmb_add(c, and.node);
+            return sd_get_setcc(dag, vt, and, lr, cc1);
+        }
+    }
+    // (and (setne X, 0), (setne X, -1)) --> (setuge (add X, 1), 2)
+    // (or  (seteq X, 0), (seteq X, -1)) --> (setult (add X, 1), 2)
+    if ll == rl && cc0 == cc1 && mvt_size_in_bits(mvt_scalar_type(op_vt)) > 1 && is_integer &&
+       ((is_and && cc0 == ISD.SETNE) || (!is_and && cc0 == ISD.SETEQ)) &&
+       ((xl_is_null_constant(dag, lr) && xl_is_all_ones_constant(dag, rr)) || (xl_is_all_ones_constant(dag, lr) && xl_is_null_constant(dag, rr))) {
+        one := sd_get_constant(dag, 1, op_vt);
+        two := sd_get_constant(dag, 2, op_vt);
+        saved := dag.cur_order; dag.cur_order = dag.n_order[n0.node];
+        add := sd_get_node(dag, ISD.ADD, op_vt, ll, one);
+        dag.cur_order = saved;
+        xl_cmb_add(c, add.node);
+        return sd_get_setcc(dag, vt, add, two, ifx is_and then cast(u32) ISD.SETUGE else ISD.SETULT);
+    }
+    // Try more general transforms if the predicates match and the only user of the compares is the 'and' or 'or'.
+    // (X86 convertSetCCLogicToBitwiseLogic: scalar integers)
+    if is_integer && mvt_is_scalar_integer(op_vt) && cc0 == cc1 && sd_value_has_one_use(dag, n0) && sd_value_has_one_use(dag, n1) {
+        // and (seteq A, B), (seteq C, D) --> seteq (or (xor A, B), (xor C, D)), 0
+        // or  (setne A, B), (setne C, D) --> setne (or (xor A, B), (xor C, D)), 0
+        if (is_and && cc1 == ISD.SETEQ) || (!is_and && cc1 == ISD.SETNE) {
+            saved := dag.cur_order;
+            dag.cur_order = dag.n_order[n0.node];
+            xor_l := sd_get_node(dag, ISD.XOR, op_vt, ll, lr);
+            dag.cur_order = dag.n_order[n1.node];
+            xor_r := sd_get_node(dag, ISD.XOR, op_vt, rl, rr);
+            dag.cur_order = saved;
+            or := sd_get_node(dag, ISD.OR, op_vt, xor_l, xor_r);
+            return sd_get_setcc(dag, vt, or, sd_get_constant(dag, 0, op_vt), cc1);
+        }
+        // Turn compare of constants whose difference is 1 bit into add+and+setcc.
+        if (is_and && cc1 == ISD.SETNE) || (!is_and && cc1 == ISD.SETEQ) {
+            okl, cl := xl_sh_const(dag, lr);
+            okr, cr := xl_sh_const(dag, rr);
+            bits := cast(u32) mvt_size_in_bits(op_vt);
+            if ll == rl && sd_vt(dag, lr) == sd_vt(dag, rr) && okl && okr && !sd_is_opaque(dag, lr.node) && !sd_is_opaque(dag, rr.node) {
+                a := cl & kb_mask(bits); b := cr & kb_mask(bits);
+                d := max(a, b) - min(a, b);
+                if d != 0 && (d & (d - 1)) == 0 {
+                    // and/or (setcc X, CMax, ne), (setcc X, CMin, ne/eq) --> setcc ((sub X, CMin), ~(CMax - CMin)), 0, ne/eq
+                    mx := sd_get_node(dag, ISD.UMAX, op_vt, lr, rr);
+                    mn := sd_get_node(dag, ISD.UMIN, op_vt, lr, rr);
+                    offset := sd_get_node(dag, ISD.SUB, op_vt, ll, mn);
+                    diff := sd_get_node(dag, ISD.SUB, op_vt, mx, mn);
+                    mask := sd_get_not(dag, diff, op_vt);
+                    and := sd_get_node(dag, ISD.AND, op_vt, offset, mask);
+                    return sd_get_setcc(dag, vt, and, sd_get_constant(dag, 0, op_vt), cc0);
+                }
+            }
+        }
+    }
+    // Canonicalize equivalent operands to LL == RL.
+    if ll == rr && lr == rl { cc1 = sd_cc_swapped(cc1); t := rl; rl = rr; rr = t; }
+    // (and (setcc X, Y, CC0), (setcc X, Y, CC1)) --> (setcc X, Y, NewCC)
+    // (or  (setcc X, Y, CC0), (setcc X, Y, CC1)) --> (setcc X, Y, NewCC)
+    if ll == rl && lr == rr {
+        new_cc := ifx is_and then xl_setcc_and_operation(cc0, cc1, is_integer) else xl_setcc_or_operation(cc0, cc1, is_integer);
+        if new_cc != ISD.SETCC_INVALID &&
+           (!c.legal_operations || (xl_is_cond_code_legal(st, new_cc, op_vt) && xl_is_operation_legal(st, ISD.SETCC, op_vt)))
+            return sd_get_setcc(dag, vt, ll, lr, new_cc);
+    }
+    return SD_NULL;
+}
+
+// foldAndOrOfSETCC (integer scalars; the FP min/max form needs FMINNUM/FMAXNUM(_IEEE), which x86 SSE doesn't have)
+xl_fold_and_or_of_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    lhs := sd_op(dag, n, 0); rhs := sd_op(dag, n, 1);
+    if sd_vopc(dag, lhs) != ISD.SETCC || sd_vopc(dag, rhs) != ISD.SETCC || !sd_has_one_use(dag, lhs.node) || !sd_has_one_use(dag, rhs.node) return SD_NULL;
+    vt := sd_node_vt(dag, n, 0);
+    lhs0 := sd_op(dag, lhs.node, 0); rhs0 := sd_op(dag, rhs.node, 0);
+    lhs1 := sd_op(dag, lhs.node, 1); rhs1 := sd_op(dag, rhs.node, 1);
+    ccl := sd_cond_code(dag, sd_op(dag, lhs.node, 2)); ccr := sd_cond_code(dag, sd_op(dag, rhs.node, 2));
+    op_vt := sd_vt(dag, lhs0);
+    is_and := sd_opc(dag, n) == ISD.AND;
+    if mvt_is_vector(op_vt) return SD_NULL;   // (vector setccs: not ported)
+    // (X86 isDesirableToCombineLogicOpOfSETCC: AddAnd for scalar integer logic ops, None otherwise)
+    int_minmax_legal := mvt_is_integer(op_vt) && xl_is_operation_legal(st, ISD.UMAX, op_vt) && xl_is_operation_legal(st, ISD.SMAX, op_vt) &&
+                        xl_is_operation_legal(st, ISD.UMIN, op_vt) && xl_is_operation_legal(st, ISD.SMIN, op_vt);
+    is_eq_cc := ccl == ISD.SETEQ || ccl == ISD.SETNE || ccl == ISD.SETOEQ || ccl == ISD.SETONE || ccl == ISD.SETUEQ || ccl == ISD.SETUNE;
+    if int_minmax_legal && !is_eq_cc && ccl != ISD.SETFALSE && ccl != ISD.SETO && ccl != ISD.SETUO && ccl != ISD.SETTRUE &&
+       (ccl == ccr || ccl == sd_cc_swapped(ccr)) {
+        common, o1, o2: SDValue;
+        cc: u32 = ISD.SETCC_INVALID;
+        if ccl == ccr {
+            if lhs0 == rhs0 { common = lhs0; o1 = lhs1; o2 = rhs1; cc = sd_cc_swapped(ccl); }
+            else if lhs1 == rhs1 { common = lhs1; o1 = lhs0; o2 = rhs0; cc = ccl; }
+        } else {
+            if lhs0 == rhs1 { common = lhs0; o1 = lhs1; o2 = rhs0; cc = ccr; }
+            else if rhs0 == lhs1 { common = lhs1; o1 = lhs0; o2 = rhs1; cc = ccl; }
+        }
+        // Don't do this transform for sign bit tests. Let foldLogicOfSetCCs handle it using OR/AND.
+        if cc == ISD.SETLT && xl_is_null_constant(dag, common) cc = ISD.SETCC_INVALID;
+        else if cc == ISD.SETGT && xl_is_all_ones_constant(dag, common) cc = ISD.SETCC_INVALID;
+        if cc != ISD.SETCC_INVALID {
+            is_signed := sd_cc_is_signed(cc);
+            is_less := cc == ISD.SETLE || cc == ISD.SETULE || cc == ISD.SETLT || cc == ISD.SETULT;
+            new_opc: u32;
+            if is_less == !is_and new_opc = ifx is_signed then cast(u32) ISD.SMIN else ISD.UMIN;
+            else new_opc = ifx is_signed then cast(u32) ISD.SMAX else ISD.UMAX;
+            flags := dag.n_flags[lhs.node] & dag.n_flags[rhs.node];
+            mm := sd_get_node_flags(dag, new_opc, op_vt, .[o1, o2], flags);
+            return sd_get_setcc(dag, vt, mm, common, cc, flags);
+        }
+    }
+    if lhs0 == lhs1 && rhs0 == rhs1 && ccl == ccr && sd_vt(dag, lhs0) == sd_vt(dag, rhs0) &&
+       ((is_and && ccl == ISD.SETO) || (!is_and && ccl == ISD.SETUO))
+        return sd_get_setcc(dag, vt, lhs0, rhs0, ccl);
+    if !mvt_is_integer(vt) return SD_NULL;   // (TargetPreference None)
+    // (icmp eq A, C) | (icmp eq A, -C) -> (icmp eq Abs(A), C): only when an ISD::ABS of A exists (X86 scalars prefer
+    // AddAnd)
+    okl, cl := xl_sh_const(dag, lhs1);
+    okr, cr := xl_sh_const(dag, rhs1);
+    if ccl == ccr && ccl == (ifx is_and then cast(u32) ISD.SETNE else ISD.SETEQ) && lhs0 == rhs0 && okl && okr && mvt_is_integer(op_vt) {
+        bits := cast(u32) mvt_size_in_bits(op_vt);
+        a := kb_sext_val(cl, bits); b := kb_sext_val(cr, bits);
+        abs_exists := sd_get_node_if_exists(dag, ISD.ABS, sd_get_vt_list(dag, op_vt), .[lhs0]) != SD_NULL_NODE;
+        if ((cast(u64) a) & kb_mask(bits)) == ((cast(u64) (-b)) & kb_mask(bits)) && abs_exists {
+            cc_c := ifx a < 0 then cr else cl;
+            abs_op := sd_get_node(dag, ISD.ABS, op_vt, lhs0);
+            return sd_get_node(dag, ISD.SETCC, vt, abs_op, sd_get_constant(dag, cc_c & kb_mask(bits), op_vt), sd_op(dag, lhs.node, 2));
+        } else {
+            // A == C0 | A == C1, IF IsPow2(smax(C0, C1)-smin(C0, C1)) -> ((A - smin(C0, C1)) & ~(smax - smin)) == 0
+            // A != C0 & A != C1 (same) -> ... != 0
+            max_c := max(a, b); min_c := min(a, b);
+            dif := (cast(u64) max_c - cast(u64) min_c) & kb_mask(bits);
+            if dif != 0 && (dif & (dif - 1)) == 0 {
+                add_op := sd_get_node(dag, ISD.ADD, op_vt, lhs0, sd_get_constant(dag, (cast(u64) (-min_c)) & kb_mask(bits), op_vt));
+                and_op := sd_get_node(dag, ISD.AND, op_vt, add_op, sd_get_constant(dag, ~dif & kb_mask(bits), op_vt));
+                return sd_get_node(dag, ISD.SETCC, vt, and_op, sd_get_constant(dag, 0, op_vt), sd_op(dag, lhs.node, 2));
+            }
+        }
     }
     return SD_NULL;
 }

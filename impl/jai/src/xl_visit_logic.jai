@@ -1,9 +1,10 @@
 // DAGCombiner::visitOR for scalars (with visitORLike and visitORCommutative) and hoistLogicOpWithSameOpcodeHands.
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp (visitOR, visitORLike, visitORCommutative,
 // hoistLogicOpWithSameOpcodeHands, getBitwiseNotOperand). Not ported (marked in place): the vector folds,
-// foldBinOpIntoSelect, foldAndOrOfSETCC, foldLogicOfSetCCs, combineCarryDiamond, combineOrOfSetCCToUSUBOCarry,
-// MatchBSwapHWord(Low), foldLogicOfShifts, the FSHL/FSHR folds, MatchRotate, MatchLoadCombine, visitADDLike for
-// add-like ORs, foldLogicTreeOfShifts, foldMaskedMerge and the VECTOR_SHUFFLE hands of hoistLogicOpWithSameOpcodeHands.
+// foldBinOpIntoSelect, combineCarryDiamond, combineOrOfSetCCToUSUBOCarry,
+// MatchBSwapHWord(Low), the FSHL/FSHR folds, MatchRotate, MatchLoadCombine, visitADDLike for add-like ORs and the
+// VECTOR_SHUFFLE hands of hoistLogicOpWithSameOpcodeHands. (foldLogicOfShifts, foldLogicTreeOfShifts,
+// foldMaskedMerge, foldLogicOfSetCCs and foldAndOrOfSETCC live in xl_visit_and.jai.)
 
 // getBitwiseNotOperand(V, Mask, AllowUndefs = false) (SelectionDAG.cpp): X when V is (xor X, -1), or the
 // any_extend (not (truncate X)) form when Mask only sets bits in the non-extended part
@@ -24,7 +25,8 @@ xl_visit_or_like :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n: u32) -> SDVal
     vt := sd_vt(dag, n1);
     // fold (or x, undef) -> -1
     if !c.legal_operations && (sd_is_undef(dag, n0) || sd_is_undef(dag, n1)) return sd_get_all_ones_constant(dag, vt);
-    // (foldLogicOfSetCCs: not ported)
+    v := xl_fold_logic_of_setccs(c, false, n0, n1);   // (xl_visit_and.jai)
+    if !sd_is_null(v) return v;
     if sd_vopc(dag, n0) == ISD.AND && sd_vopc(dag, n1) == ISD.AND && (sd_has_one_use(dag, n0.node) || sd_has_one_use(dag, n1.node)) {
         // (or (and X, C1), (and Y, C2))  -> (and (or X, Y), C3) if possible.
         c1 := sd_op(dag, n0.node, 1); c2 := sd_op(dag, n1.node, 1);
@@ -73,8 +75,9 @@ xl_visit_or_commutative :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n: u32) -
     }
     if sd_vopc(dag, n0) == ISD.XOR {
         x := sd_op(dag, n0.node, 0); y := sd_op(dag, n0.node, 1);
-        // fold or (xor X, N1), N1 --> or X, N1
+        // fold or (xor X, N1), N1 --> or X, N1  (m_Xor is commutative)
         if y == n1 return sd_get_node(dag, ISD.OR, vt, x, n1);
+        if x == n1 return sd_get_node(dag, ISD.OR, vt, y, n1);
         // fold or (xor x, y), (x and/or y) --> or x, y
         o1 := sd_vopc(dag, n1);
         if (o1 == ISD.AND || o1 == ISD.OR) {
@@ -82,7 +85,9 @@ xl_visit_or_commutative :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n: u32) -
             if (a == x && b == y) || (a == y && b == x) return sd_get_node(dag, ISD.OR, vt, x, y);   // (m_And/m_Or are commutative)
         }
     }
-    // (foldLogicOfShifts and the FSHL/FSHR folds: not ported)
+    r := xl_fold_logic_of_shifts(dag, n, n0, n1);   // (xl_visit_and.jai)
+    if !sd_is_null(r) return r;
+    // (the FSHL/FSHR folds: not ported)
     return SD_NULL;
 }
 
@@ -103,8 +108,9 @@ xl_visit_or :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // (foldBinOpIntoSelect: not ported)
     // fold (or x, c) -> c iff (x & ~c) == 0
     if sd_vopc(dag, n1) == ISD.Constant && sd_masked_value_is_zero(dag, n0, ~dag.n_aux[n1.node] & kb_mask(cast(u32) mvt_size_in_bits(vt))) return n1;
-    // (foldAndOrOfSETCC: not ported)
-    r := xl_visit_or_like(c, n0, n1, n);
+    r := xl_fold_and_or_of_setcc(c, n);   // (xl_visit_and.jai)
+    if !sd_is_null(r) return r;
+    r = xl_visit_or_like(c, n0, n1, n);
     if !sd_is_null(r) return r;
     // (combineCarryDiamond, combineOrOfSetCCToUSUBOCarry, MatchBSwapHWord(Low): not ported)
     // reassociate or
@@ -137,7 +143,16 @@ xl_visit_or :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // (MatchRotate, MatchLoadCombine: not ported)
     // Simplify the operands using demanded-bits information. (xl_demanded_bits.jai)
     if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
-    // (visitADDLike for add-like ORs, foldLogicTreeOfShifts, foldMaskedMerge: not ported)
+    // (visitADDLike for add-like ORs: not ported)
+    // Postpone until legalization completed to avoid interference with bswap folding
+    if c.legal_operations {
+        r = xl_fold_logic_tree_of_shifts(dag, n, n0, n1);
+        if !sd_is_null(r) return r;
+    }
+    if mvt_is_scalar_integer(vt) && vt != .i1 {
+        r = xl_fold_masked_merge(c, n);
+        if !sd_is_null(r) return r;
+    }
     return SD_NULL;
 }
 

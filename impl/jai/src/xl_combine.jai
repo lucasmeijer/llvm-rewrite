@@ -245,8 +245,7 @@ xl_setcc_inverse :: (cc: u32, op_vt: MVT) -> u32 {
 }
 
 // visitXOR (scalars: the folds listed in order; foldBinOpIntoSelect, the min-signed visitADDLike call, the
-// SELECT_CC/STRICT setcc equivalents, foldLogicOfShifts, foldLogicTreeOfShifts,
-// unfoldMaskedMerge, combineCarryDiamond and the min/max fold are not ported)
+// SELECT_CC/STRICT setcc equivalents, unfoldMaskedMerge, combineCarryDiamond and the min/max fold are not ported)
 xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag; st := c.st;
     n0 := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1);
@@ -355,6 +354,14 @@ xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
         r := xl_hoist_logic_op_with_same_opcode_hands(c, n);
         if !sd_is_null(r) return r;
     }
+    // (xl_visit_and.jai)
+    rs := xl_fold_logic_of_shifts(dag, n, n0, n1);
+    if !sd_is_null(rs) return rs;
+    rs = xl_fold_logic_of_shifts(dag, n, n1, n0);
+    if !sd_is_null(rs) return rs;
+    rs = xl_fold_logic_tree_of_shifts(dag, n, n0, n1);
+    if !sd_is_null(rs) return rs;
+    // (unfoldMaskedMerge: not ported)
     // Simplify the expression using non-local knowledge. (xl_demanded_bits.jai)
     if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
     return SD_NULL;
