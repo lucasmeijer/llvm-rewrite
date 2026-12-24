@@ -2507,6 +2507,7 @@ tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
+tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::isel-ir
 tests/e2e/pipeline/test-suite/SingleSource/Benchmarks/Stanford/Queens.ll::opt
@@ -2878,6 +2879,7 @@ tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::isel-i
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/testcase-Value-1.ll::roundtrip
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::isel-ir
+tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::opt
 tests/e2e/pipeline/test-suite/SingleSource/UnitTests/vla.ll::roundtrip
 tests/function/O0-g/abi/byval_calls.ll::isel-ir
 tests/function/O0-g/abi/byval_calls.ll::roundtrip
@@ -15680,6 +15682,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/svml-calls-finite.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/svml-calls.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/tail_folding_and_assume_safety.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/tail_folding_and_assume_safety.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/tail_loop_folding.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/tail_loop_folding.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_load.ll::roundtrip
@@ -15701,6 +15704,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks.ll::round
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-interleaved-accesses-gap.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-only-for-real.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-only-for-real.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/widen-canonical-iv-register-pressure.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/widen-canonical-iv-register-pressure.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/widened-value-used-as-scalar-and-first-lane.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/widened-value-used-as-scalar-and-first-lane.ll::roundtrip
@@ -15793,7 +15797,9 @@ tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-const-TC.ll::rou
 tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-divisible-TC.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-divisible-TC.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/early-exit-calls.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/early-exit-minmax-trip-count.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/early-exit-minmax-trip-count.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/early-exit-unary-ops.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/early-exit-unary-ops.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/ee-crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/ee-crash.ll::roundtrip
@@ -15824,6 +15830,7 @@ tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-dead-instruc
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-dead-instructions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-multiply-recurrences.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-multiply-recurrences.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-tail-folding.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-tail-folding.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-with-uniform-ops.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-with-uniform-ops.ll::roundtrip
@@ -15995,6 +16002,7 @@ tests/imported/llvm/Transforms/LoopVectorize/multiple-strides-vectorization.ll::
 tests/imported/llvm/Transforms/LoopVectorize/narrow-interleave-groups-scalable-vf.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/nested-loops-scev-expansion.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/nested-outer-loop-vect.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/no-fold-tail-by-masking-iv-external-uses.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/no-fold-tail-by-masking-iv-external-uses.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/no-interleave-up-front.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/no-interleave-up-front.ll::roundtrip
@@ -16029,6 +16037,7 @@ tests/imported/llvm/Transforms/LoopVectorize/opt.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization-liveout.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/optsize.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/optsize.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/outer-loop-atomic.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/outer-loop-inner-latch-successors.ll::roundtrip
@@ -16071,6 +16080,7 @@ tests/imported/llvm/Transforms/LoopVectorize/pr37248.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr37515.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr38800.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr39417-optsize-scevchecks.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/pr43166-fold-tail-by-masking.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr43166-fold-tail-by-masking.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr44488-predication.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr45259.ll::opt
@@ -16087,6 +16097,7 @@ tests/imported/llvm/Transforms/LoopVectorize/pr48832.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr48832.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr50686.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr50686.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/pr51614-fold-tail-by-masking.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr51614-fold-tail-by-masking.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr55100-expand-scev-predicate-used.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr55100-expand-scev-predicate-used.ll::roundtrip
@@ -16202,6 +16213,7 @@ tests/imported/llvm/Transforms/LoopVectorize/select-min-max-last-index-epilogue.
 tests/imported/llvm/Transforms/LoopVectorize/select-min-max-last-index-epilogue.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-reduction-start-value-may-be-undef-or-poison.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/select-reduction-start-value-may-be-undef-or-poison.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/select-reduction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/select-reduction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-smax-last-index.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/select-smax-last-index.ll::roundtrip
@@ -16253,6 +16265,7 @@ tests/imported/llvm/Transforms/LoopVectorize/tail-folding-counting-down.ll::roun
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-div.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-replicate-region.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-replicate-region.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/tail-folding-vectorization-factor-1.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-vectorization-factor-1.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/tbaa-nodep.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/tbaa-nodep.ll::roundtrip
@@ -16301,6 +16314,7 @@ tests/imported/llvm/Transforms/LoopVectorize/vector-geps.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-geps.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-intrinsic-call-cost.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-intrinsic-call-cost.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-early-exit.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-early-exit.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-outside-iv-users.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-tail-folding.ll::roundtrip
