@@ -4649,9 +4649,8 @@ Second sweep after these fixes (same ~31900 comparisons): 31873 identical, 0 lou
   udiv/urem by pow2), visitMULHS/MULHU/[SU]MUL_LOHI widening, (sext/zext (load)) -> extload, and visitAND with a
   small computeKnownBits (`xl_known_zero`). The AND fold is what turns brcond(and(setcc,1)) into brcond(setcc),
   so LowerBRCOND emits CMP+JCC like llc. Not run after LegalizeDAG (LLVM re-legalizes combined nodes there).
-  Remaining big MIR differences at -O0: call-sequence operand order (the BURRSort port didn't change it:
-  probably an IROrder difference on the call's operand nodes; an assertions llc with -debug-only=pre-RA-sched
-  would show it), visitADD/OR disjoint -> LEA, srl/trunc narrowing, X86 PerformDAGCombine (BT for bit tests, LEA
+  Remaining big MIR differences at -O0: call-sequence operand order (2026-12-24: very likely the leaf IROrder bug,
+  constants got their instruction's order instead of 0; fixed in sd_get_leaf), visitADD/OR disjoint -> LEA, srl/trunc narrowing, X86 PerformDAGCombine (BT for bit tests, LEA
   for mul by 3/5/9/15).
 - Pattern-predicate context (mi_llc.jai): code_model = Small, static relocation, size attributes. It was Tiny
   before, so NearData patterns (MOV64mi32 of a global address) never matched.
@@ -5205,3 +5204,14 @@ Not ported / next steps:
   n8000 93 ms (llc 200 ms; 5.7 s before the CMOV/splice fix).
 - Debug builds: a scratch copy of src/ with `isel_trace := true` (isel_matcher.jai) and a DAG dump on topological
   sort failure (sd_dump) found both crashes quickly. The binary is multi-call: name it `llc`, or it runs as opt.
+
+## 2026-12-24 (jai_codegen): pre-RA scheduler and leaf IROrder
+
+- isel_sched.jai uses `src_ls_rr_sort` at every opt level (LLVM x86 always gets the source list scheduler; see
+  knowledge/llvm/x86-selectiondag-integer-and-control.md "Scheduler"). The BURR picker and
+  PrescheduleNodesWithMultipleUses are only reachable with `llc -jai-sched-burr`, kept for experiments.
+- sd_get_leaf gives every leaf except (Target)GlobalAddress / GlobalTLSAddress IROrder 0, as LLVM's node
+  constructors do. Before, constants from ConstantHoisting bitcasts were scheduled at the block top and kept in
+  callee-saved registers across calls (frame_return_address main 293 -> 200 instructions = llc).
+- Static instruction count over tests/e2e/O2: 1.0118x -> 1.0103x llc; functions with exactly llc's count
+  1588 -> 1612 of 1719. -O0 output changes too.

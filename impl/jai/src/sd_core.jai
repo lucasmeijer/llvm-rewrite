@@ -709,6 +709,11 @@ sd_get_leaf :: (dag: *Sel_Dag, opc: u32, vt: MVT, aux: u64, aux2: u64 = 0, sub: 
     if e != SD_NULL_NODE { if with_loc sd_update_loc_on_merge(dag, e); return e; }
     n := sd_new_node(dag, opc, vts, .[]);
     dag.n_aux[n] = aux; dag.n_aux2[n] = aux2; dag.n_sub[n] = sub;
+    // Only GlobalAddressSDNode takes DL.getIROrder(); every other leaf (ConstantSDNode, ConstantFPSDNode,
+    // Register, FrameIndex, ConstantPool, ExternalSymbol, ...) is constructed with IROrder 0
+    // (SelectionDAGNodes.h), and a CSE merge keeps min(0, order) = 0. The source scheduler relies on it.
+    is_global := opc == ISD.GlobalAddress || opc == ISD.TargetGlobalAddress || opc == ISD.GlobalTLSAddress || opc == ISD.TargetGlobalTLSAddress;
+    if !is_global dag.n_order[n] = 0;
     sd_cse_insert(dag, n, k);   // (dag.key still holds this node's key: sd_new_node builds no key)
     return n;
 }

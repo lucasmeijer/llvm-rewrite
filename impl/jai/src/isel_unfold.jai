@@ -462,3 +462,4 @@ isel_preschedule_nodes_with_multiple_uses :: (s: *Isel_Sched) {
     }
 }
 isel_no_preschedule := false;   // llc -jai-no-preschedule
+isel_sched_burr := false;      // llc -jai-sched-burr (the list-burr picker; LLVM x86 never uses it by default)

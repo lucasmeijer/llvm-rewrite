@@ -34,8 +34,21 @@ Verified against `/opt/llvm-23.1.5/bin/llc -O0 -fast-isel=false -global-isel=fal
   `getJumpConditionMergingParams` + `shouldKeepJumpConditionsTogether` keep them (base cost 2, +1 for and-of-two-eq;
   or-of-two-eq always splits). Without BPI (-O0) the likely/unlikely biases never apply.
 
-## Scheduler (ScheduleDAGRRList, source order at -O0)
+## Scheduler (ScheduleDAGRRList: the source list scheduler at every opt level)
 
+- **x86 uses the source list scheduler at -O2 too, not BURR/ILP.** `createDefaultScheduler`
+  (SelectionDAGISel.cpp:311) returns `createSourceListDAGScheduler` when
+  `ST.enableMachineScheduler() && ST.enableMachineSchedDefaultSched()`, before it looks at the TLI preference, and
+  `X86Subtarget::enableMachineScheduler()` returns true (X86Subtarget.h:436). X86's `setSchedulingPreference(ILP /
+  RegPressure)` is therefore dead. Verified: `llc -O2` output is byte-identical to `llc -O2 -pre-RA-sched=source`
+  and differs from `-pre-RA-sched=list-burr` (tests/e2e/O2/intrinsics/frame_return_address.ll). The source queue
+  also skips `PrescheduleNodesWithMultipleUses` (`initNodes`: `!TracksRegPressure && !SrcOrder`).
+- **Leaf nodes have IROrder 0**, except `GlobalAddressSDNode`: `ConstantSDNode`, `ConstantFPSDNode`, `RegisterSDNode`,
+  `FrameIndexSDNode`, `ConstantPoolSDNode`, `ExternalSymbolSDNode`, `JumpTableSDNode`, `BlockAddressSDNode`, ... are
+  all constructed as `SDNode(opc, 0, DebugLoc(), VTs)` (SelectionDAGNodes.h), and a CSE hit keeps
+  `min(0, order)` (UpdateSDLocOnMergeSDNode). `src_ls_rr_sort` then ranks them by BURRSort only, so a constant is
+  materialized next to its use. Giving them the creating instruction's order makes ConstantHoisting's
+  `bitcast i64 C to i64` (placed at the block top) pin `movabs` there, live across every call in the block.
 - `createSourceListDAGScheduler` = bottom-up RR list scheduling with `src_ls_rr_sort`: IR order first, then
   BURRSort. Unit latencies (`forceUnitLatencies`), TokenFactor latency 0, no hazard recognizer, no ready filter.
 - `RegReductionPQBase::getNodePriority` compares `getOpcode()` with `TargetOpcode::EXTRACT_SUBREG` /

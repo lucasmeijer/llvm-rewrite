@@ -410,11 +410,13 @@ isel_dep_latency :: (s: *Isel_Sched, d: Isel_Dep, def_su: u32) -> u32 {
     return 1;
 }
 
-// The queue's Picker: src_ls_rr_sort at -O0 (createSourceListDAGScheduler); above -O0 X86's scheduling
-// preference is RegPressure, i.e. createBURRListDAGScheduler with bu_ls_rr_sort (checkSpecialNodes + BURRSort).
-// (PrescheduleNodesWithMultipleUses, which the BURR queue runs in initNodes, is not ported: order only.)
+// The queue's Picker: src_ls_rr_sort at every level. createDefaultScheduler (SelectionDAGISel.cpp) picks
+// createSourceListDAGScheduler at -O0 and whenever ST.enableMachineScheduler() && enableMachineSchedDefaultSched(),
+// which X86Subtarget always returns (X86Subtarget.h), so X86's ILP/RegPressure preference is never consulted.
+// (llc -O2 output equals llc -O2 -pre-RA-sched=source.) The BURR picker (bu_ls_rr_sort) is kept for
+// -jai-sched-burr.
 isel_queue_less :: (s: *Isel_Sched, left: u32, right: u32) -> bool {
-    if s.st.opt_level == 0 return isel_src_ls_rr_sort(s, left, right);
+    if !isel_sched_burr return isel_src_ls_rr_sort(s, left, right);
     if s.sunits[left].is_schedule_low != s.sunits[right].is_schedule_low return !s.sunits[left].is_schedule_low;
     return isel_burr_sort(s, left, right);
 }
@@ -1187,8 +1189,8 @@ isel_schedule :: (st: *Isel_State, self_loop_block := false) -> *Isel_Sched {
     isel_add_sched_edges(s);
     s.min_available_cycle = 0xFFFF_FFFF;
     // initNodes: Sethi-Ullman numbers; VRegCycle marks in single-block loops
-    // Reroute edges to nodes with multiple uses (the BURR queue only).
-    if st.opt_level != 0 && !isel_no_preschedule isel_preschedule_nodes_with_multiple_uses(s);
+    // Reroute edges to nodes with multiple uses (only when !TracksRegPressure && !SrcOrder: the BURR queue).
+    if isel_sched_burr && st.opt_level != 0 && !isel_no_preschedule isel_preschedule_nodes_with_multiple_uses(s);
     for 0..s.sunits.count - 1 isel_calc_sethi_ullman(s, cast(u32) it);
     if self_loop_block for 0..s.sunits.count - 1 isel_init_vreg_cycle(s, cast(u32) it);
 
