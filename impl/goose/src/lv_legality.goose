@@ -469,6 +469,7 @@ fn lvl_collect_unit_stride_predicates() {
 
 // SCEVAddRecForUniformityRewriter::rewrite
 var lvu_cannot: bool = false;
+var lvu_stk: i32[>..];
 recursive fn lvu_visit(s: i32, mult: i64, off: i64, l: i32) -> i32 {
     if lvu_cannot || sc_is_loop_invariant(s, l) { return s; }
     let k = sc_kind(s);
@@ -485,6 +486,44 @@ recursive fn lvu_visit(s: i32, mult: i64, off: i64, l: i32) -> i32 {
         let soff = sc_mul(step, sc_get_constant_ty(ty, off as u64, false));
         let nstart = sc_add(sc_op(s, 0), soff);
         return sc_addrec2(nstart, nstep, l, 0);
+    }
+    // SCEVRewriteVisitor: rebuild with the rewritten operands if any changed
+    if k == SC_CONST || k == SC_VSCALE { return s; }
+    if k == SC_TRUNC || k == SC_ZEXT || k == SC_SEXT || k == SC_PTRTOINT || k == SC_PTRTOADDR {
+        let o = sc_op(s, 0);
+        let no = lvu_visit(o, mult, off, l);
+        if no == o { return s; }
+        let ty = sc_ty(s);
+        if k == SC_TRUNC { return sc_get_truncate(no, ty, 0); }
+        if k == SC_ZEXT { return sc_get_zero_extend(no, ty, 0); }
+        if k == SC_SEXT { return sc_get_sign_extend(no, ty, 0); }
+        if k == SC_PTRTOINT { return sc_get_ptr_to_int(no, ty); }
+        return sc_get_ptr_to_addr(no);
+    }
+    if k == SC_UDIV {
+        let a = lvu_visit(sc_op(s, 0), mult, off, l);
+        let b = lvu_visit(sc_op(s, 1), mult, off, l);
+        if a == sc_op(s, 0) && b == sc_op(s, 1) { return s; }
+        return sc_get_udiv(a, b);
+    }
+    if k == SC_ADD || k == SC_MUL || k == SC_SMAX || k == SC_UMAX || k == SC_SMIN || k == SC_UMIN || k == SC_SEQUMIN {
+        // the rewritten operands live on lvu_stk (no growable locals across the recursion)
+        let base = lvu_stk.len;
+        var changed = false;
+        for j in sc_nops(s) {
+            let o = sc_op(s, j);
+            let no = lvu_visit(o, mult, off, l);
+            lvu_stk.push(no);
+            if no != o { changed = true; }
+        }
+        if !changed { lvu_stk.resize(base); return s; }
+        let b = ss.len;
+        for j in sc_nops(s) { ss.push(lvu_stk[base + j]); }
+        lvu_stk.resize(base);
+        if k == SC_ADD { return sc_add_n(b, SF_ANY, 0); }
+        if k == SC_MUL { return sc_mul_n(b, SF_ANY, 0); }
+        if k == SC_SEQUMIN { return sc_seq_minmax_n(SC_SEQUMIN, b); }
+        return sc_minmax_n(k, b);
     }
     lvx_unported("SCEVAddRecForUniformityRewriter on this expression kind");
     return s;
