@@ -2050,6 +2050,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   x86_pic / x86_reloc_static); it reaches the IR passes through isLegalAddressingMode (CGP, LSR) and
   addressingModeSupportsTLS (TargetMachine::getTLSModel with the module's "PIE Level"). Checked with the 261 O2
   inputs, the big programs and a TLS test (-fPIC / -fPIE / default IR) under every model.
+- A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
+  -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
+  LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /
+  gcread / gcwrite; strategies other than shadow-stack), X86PartialReduction's psadbw rewrite and the VNNI
+  VPDPBUSD check. What it still reports for us: other triples (i386, Darwin, Windows), backend-only options,
+  -code-model, emulated TLS (Android), shadow-stack GC, AMX, ExpandIRInsts beyond 128 bits.
 - Whole-program checks beyond the corpus (scripts/cmpbig.sh, -O0 and -O2, -stop-before=x86-isel): sqlite3, lua,
   SPASS, oggenc, and test-suite SIBsim4, aha, treecc, hbd, minisat, consumer-jpeg, dijkstra, spirit, Shootout-C++
   EH tests, plus -fstack-protector-strong builds: identical to LLVM.

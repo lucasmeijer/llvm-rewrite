@@ -3,7 +3,7 @@
 // FindUseWithSimilarFormula, CollectInterestingTypesAndFactors) and the parts of llvm/lib/Analysis/IVUsers.cpp
 // ivusers.goose leaves out (IVUsers::getExpr, findAddRecForLoop, getStride, AddUser, IVStrideUse::
 // transformToPostInc / setUser; an IVStrideUse whose user is deleted leaves the list, as its CallbackVH does:
-// lsr_iu_live). Not ported (fails loudly): OptimizeMax's rewrite of a max-based trip count compare.
+// lsr_iu_live).
 import std;
 import ir;
 import irutil;
@@ -169,9 +169,58 @@ fn lsr_optimize_max(cond: i32, cu: i64) -> i32 {
     let one = sc_get_one(sc_ty(btc));
     let ic = sc_add(one, btc);
     if ic != sc_get_scev(sel) { return cond; }
-    lsr_np("OptimizeMax (a max-based trip count compare)");
-    return cond;
+    // the max: smax backedge-taken count (SLE), smax / umax iteration count (SLT / ULT)
+    var pr: i64 = -1;
+    var mx: i32 = -1;
+    if sc_kind(btc) == SC_SMAX { pr = P_SLE; mx = btc; }
+    else if sc_kind(ic) == SC_SMAX { pr = P_SLT; mx = ic; }
+    else if sc_kind(ic) == SC_UMAX { pr = P_ULT; mx = ic; }
+    else { return cond; }
+    if sc_nops(mx) != 2 { return cond; }
+    let ml = sc_op(mx, 0);
+    let mr = sc_op(mx, 1);
+    let true_when_eq = pr == P_SLE;
+    if true_when_eq { if !(sc_is_const(ml) && ap_is_zero(sc_ap(ml))) { return cond; } }
+    else if ml != one { return cond; }
+    // m_scev_AffineAddRec(m_scev_SpecificInt(1), m_scev_SpecificInt(1))
+    let iv = sc_get_scev(op(cond, 0));
+    if !(sc_is_addrec(iv) && sc_nops(iv) == 2 && lsr_sc_is_int(sc_op(iv, 0), 1) && lsr_sc_is_int(sc_op(iv, 1), 1)) { return cond; }
+    var nrhs: i32 = -1;
+    if true_when_eq {
+        // AddOperator (instruction or constant expression) with a ConstantInt 1 as its second operand
+        for k in 1..3 {
+            let bo = op(sel, k);
+            let is_add = (is_inst(bo) && iop(bo) == OP_ADD) || (is_cexpr(bo) && cexpr_op(bo) == OP_ADD);
+            if is_add && is_cint(op(bo, 1)) && ap_is_one(ci_ap(op(bo, 1))) && sc_get_scev(op(bo, 0)) == mr { nrhs = op(bo, 0); }
+        }
+        if nrhs < 0 { return cond; }
+    } else if sc_get_scev(op(sel, 1)) == mr { nrhs = op(sel, 1); }
+    else if sc_get_scev(op(sel, 2)) == mr { nrhs = op(sel, 2); }
+    else if sc_is_unknown(mr) { nrhs = sc_value(mr); }
+    else { return cond; }
+    if p == P_EQ {
+        // CmpInst::getInversePredicate
+        pr = if pr == P_SLE { P_SGT } else if pr == P_SLT { P_SGE } else { P_UGE };
+    }
+    // new ICmpInst(Cond, Pred, Cond->getOperand(0), NewRHS, "scmp")
+    let nc = create_inst(OP_ICMP, vals[cond].ty as i32, [op(cond, 0), nrhs]);
+    insts[inst_of(nc)].pred = pr as u8;
+    inst_insert_before(nc, cond);
+    set_name(nc, "scmp");
+    let dl = inst_get_md(cond, 0);
+    if dl >= 0 { inst_set_md(nc, 0, dl); }
+    rauw(cond, nc);
+    iu_uses[cu].user = nc;
+    let cmp = op(sel, 0);
+    inst_erase_from_parent(cond);
+    inst_erase_from_parent(sel);
+    if is_inst(cmp) && vals[cmp].first_use < 0 {
+        salvage_debug_info(cmp);
+        inst_erase_from_parent(cmp);
+    }
+    return nc;
 }
+fn lsr_sc_is_int(s: i32, v: u64) -> bool { sc_is_const(s) && ap_active_bits(sc_ap(s)) <= 64 && ap_zext64(sc_ap(s)) == v }
 fn cgp_one_use_lsr(v: i32) -> bool { let u = vals[v].first_use; u >= 0 && uses[u].next < 0 }
 
 // OptimizeLoopTermCond: sets lsr_iv_inc_pos

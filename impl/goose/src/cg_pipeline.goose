@@ -233,10 +233,19 @@ fn cg_do_initialization(m: i32, passes: const i32[:]) {
             if cg_module_has_arc(m) { cg_np("objc-arc-contract (a module with ObjC ARC calls)"); }
         }
         if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC {
-            // LowerIntrinsics::doInitialization / ShadowStackGCLowering::doInitialization: functions with a GC
+            // LowerIntrinsics::doInitialization (GCModuleInfo::getFunctionInfo instantiates each function's strategy:
+            // llvm::getGCStrategy fails on an unknown name) / ShadowStackGCLowering::doInitialization
             var f = modules[m].first_func;
             while f >= 0 {
-                if !func_is_decl(f) && globs[glob_of(f)].gc >= 0 { cg_np("gc-lowering (a function with a garbage collector)"); }
+                let g = globs[glob_of(f)].gc;
+                if g >= 0 {
+                    let name = sbytes(g);
+                    if !func_is_decl(f) && !(name == "erlang" || name == "ocaml" || name == "shadow-stack" ||
+                                             name == "statepoint-example" || name == "coreclr") {
+                        fatal(str("unsupported GC: ", name));
+                    }
+                    if name == "shadow-stack" { cg_np("shadow-stack-gc-lowering (a function with the shadow-stack GC)"); }
+                }
                 f = globs[glob_of(f)].next;
             }
         }
@@ -260,7 +269,8 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
         if cg_skip_function(fv) { return PA_ALL; }
         return lsr_run(fv, cg_lsr_mode);
     }
-    if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no GC (checked at initialization)
+    if p == CG_GC_LOWERING { if gc_lowering_run(fv) { return PA_NONE; } return PA_ALL; }
+    if p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no shadow-stack GC (checked at initialization)
     if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }
     if p == CG_CONSTANT_HOISTING { if cg_skip_function(fv) { return PA_ALL; } return consthoist_run(fv); }
     if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions

@@ -221,9 +221,16 @@ fn cgp_is_add(v: i32) -> bool { is_inst(v) && iop(v) == OP_ADD }
 // m_Not(X) on an instruction: xor X, -1 (either side); returns X or -1
 fn cgp_match_not(v: i32) -> i32 {
     if !is_inst(v) || iop(v) != OP_XOR { return -1; }
-    if cgp_is_all_ones_int(op(v, 1)) { return op(v, 0); }
-    if cgp_is_all_ones_int(op(v, 0)) { return op(v, 1); }
+    if cgp_m_all_ones(op(v, 1)) { return op(v, 0); }
+    if cgp_m_all_ones(op(v, 0)) { return op(v, 1); }
     return -1;
+}
+// m_AllOnes(): an all-ones ConstantInt, or a vector constant whose lanes are all-ones or poison
+fn cgp_m_all_ones(v: i32) -> bool {
+    if cgp_is_all_ones_int(v) { return true; }
+    if !is_constant(v) || !ty_is_vector(vals[v].ty) { return false; }
+    let sp = splat_value(v, true);
+    return sp >= 0 && cgp_is_all_ones_int(sp);
 }
 
 // m_UAddWithOverflow(m_Value(A), m_Value(B), m_BinOp(Add)): (A, B, Add) or (-1, -1, -1)
@@ -249,13 +256,19 @@ fn cgp_match_uadd_with_overflow(cmp: i32) -> i32, i32, i32 {
     return -1, -1, -1;
 }
 
+// ConstantInt::get(Ty, V): a splat for a vector type (ir.goose's c_int is scalar only)
+fn cgp_c_int(t: i32, v: i64) -> i32 {
+    if ty_is_vector(t) { return c_splat(t, c_int(ty_scalar(t), v)); }
+    return c_int(t, v);
+}
+
 // matchUAddWithOverflowConstantEdgeCases: the add or -1
 fn cgp_match_uadd_edge_cases(cmp: i32) -> i32 {
     let a = op(cmp, 0);
     var b = op(cmp, 1);
     if is_constant(a) { return -1; }
     let p = cgp_icmp_pred(cmp);
-    if p == P_EQ && is_all_ones_value(b) { b = c_int(vals[b].ty, 1); }
+    if p == P_EQ && is_all_ones_value(b) { b = cgp_c_int(vals[b].ty as i32, 1); }
     else if p == P_NE && cgp_is_zero_int(b) { b = c_all_ones(vals[b].ty); }
     else { return -1; }
     var u = vals[a].first_use;
@@ -297,7 +310,7 @@ fn cgp_combine_to_usub_with_overflow(cmp: i32) -> bool {
     if is_constant(a) && is_constant(b) { return false; }
     var p = cgp_icmp_pred(cmp);
     if p == P_UGT { let t = a; a = b; b = t; p = P_ULT; }
-    if p == P_EQ && cgp_is_zero_int(b) { b = c_int(vals[b].ty, 1); p = P_ULT; }
+    if p == P_EQ && cgp_is_zero_int(b) { b = cgp_c_int(vals[b].ty as i32, 1); p = P_ULT; }
     if p == P_NE && cgp_is_zero_int(b) { let t = a; a = b; b = t; p = P_ULT; }
     if p != P_ULT { return false; }
     let var_op = if is_constant(a) { b } else { a };
@@ -340,7 +353,7 @@ fn cgp_unfold_power_of2_test(cmp: i32) -> bool {
     if cgp_tl_is_ctpop_fast(x86_value_type(opty, false)) {
         if !strict || !cgp_known_non_zero(op(cmp, 0)) { return false; }
         if p == P_EQ {
-            set_op(cmp, 1, c_int(opty, 2));
+            set_op(cmp, 1, cgp_c_int(opty as i32, 2));
             insts[inst_of(cmp)].pred = P_ULT as u8;
         } else {
             insts[inst_of(cmp)].pred = P_UGT as u8;

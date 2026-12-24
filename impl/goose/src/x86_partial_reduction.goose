@@ -146,7 +146,7 @@ fn xpr_try_madd(op0: i32, one_bb: bool) -> bool {
     let mul = op0;
     let l = op(mul, 0);
     let r = op(mul, 1);
-    if one_bb && (xst_hasVNNI() || xst_hasAVXVNNI()) { xpr_np("matchVPDPBUSDPattern (VNNI targets)"); }
+    if one_bb && xpr_match_vpdpbusd(mul) { return false; }
     if x86_sse41() {
         if l == r {
             if !is_constant(l) && xpr_n_uses(l) != 2 { return false; }
@@ -175,7 +175,32 @@ fn xpr_try_madd(op0: i32, one_bb: bool) -> bool {
     return true;
 }
 
-// trySADReplacement up to its first change
+// matchVPDPBUSDPattern(ST, Mul, DL): left for the VNNI dot-product patterns of the DAG
+fn xpr_match_vpdpbusd(mul: i32) -> bool {
+    if !xst_hasVNNI() && !xst_hasAVXVNNI() { return false; }
+    var l = op(mul, 0);
+    var r = op(mul, 1);
+    if is_inst(l) && iop(l) == OP_SEXT { let t = l; l = r; r = t; }
+    // computeKnownBits(LHS, DL) / ComputeMaxSignificantBits(RHS, DL): no context, assumptions or dominator tree
+    let sc = kb_cxt; let sdt = sq_no_dt; let sac = sq_no_ac;
+    kb_cxt = -1; sq_no_dt = true; sq_no_ac = true;
+    var ok = false;
+    if xpr_free_trunc(l, mul, 8) && kb_max_active_bits(kb_compute_all(l, 0)) <= 8 {
+        if xpr_free_trunc(r, mul, 8) && max_significant_bits(r) <= 8 { ok = true; }
+    }
+    kb_cxt = sc; sq_no_dt = sdt; sq_no_ac = sac;
+    return ok;
+}
+
+fn xpr_iota(start: i64, n: i64, out: i32[>..<]&) { out.clear(); for k in n { out.push((start + k) as i32); } }
+// the widening mask: 0..sub-1, then (i % sub) + sub up to n
+fn xpr_concat_mask(sub: i64, n: i64, out: i32[>..<]&) {
+    out.clear();
+    for i in sub { out.push(i as i32); }
+    for i in sub..n { out.push(((i % sub) + sub) as i32); }
+}
+
+// trySADReplacement(Op): |zext(a) - zext(b)| of i8 lanes summed into i32 lanes becomes psadbw
 fn xpr_try_sad(op0: i32) -> bool {
     if !x86_sse2() { return false; }
     let et = ty_scalar(vals[op0].ty);
@@ -185,15 +210,67 @@ fn xpr_try_sad(op0: i32) -> bool {
     else {
         if iop(op0) != OP_SELECT { return false; }
         if match_select_pattern_v(op0, 0) != SPF_ABS { return false; }
-        xpr_np("trySADReplacement of a select abs");
+        lhs = sp_lhs;
     }
     if !(is_inst(lhs) && iop(lhs) == OP_SUB) { return false; }
     fn zext8(v: i32) -> bool {
         return is_inst(v) && iop(v) == OP_ZEXT && ty_is_int(ty_scalar(vals[op(v, 0)].ty)) && ty_bits(ty_scalar(vals[op(v, 0)].ty)) == 8;
     }
     if !zext8(op(lhs, 0)) || !zext8(op(lhs, 1)) { return false; }
-    xpr_np("trySADReplacement (psadbw)");
-    return false;
+    var a = op(op(lhs, 0), 0);
+    var bb = op(op(lhs, 1), 0);
+    // IRBuilder<> Builder(Op)
+    irb_set_prefix("");
+    irb_set_before(op0);
+    let ot = vals[op0].ty as i32;
+    var n = ty_count(ot);
+    var iid = IID_x86_sse2_psad_bw;
+    var ine: i64 = 16;
+    if x86_use_bwi_regs() && n >= 64 { iid = IID_x86_avx512_psad_bw_512; ine = 64; }
+    else if x86_avx2() && n >= 32 { iid = IID_x86_avx2_psad_bw; ine = 32; }
+    var m: i32[>..<] = [];
+    if n < 16 {
+        xpr_concat_mask(n, 16, m);
+        let z = c_null(vals[a].ty as i32);
+        a = irb_shuffle(a, z, m, "", false);
+        bb = irb_shuffle(bb, z, m, "", false);
+        n = 16;
+    }
+    let i32ty = ty_vector(T_I32, ine / 4, false);
+    let splits = n / ine;
+    var ops: i32[>..<] = [];
+    let none: i32[0] = [];
+    for i in splits {
+        xpr_iota(i * ine, ine, m);
+        let e0 = irb_shuffle(a, a, m, "", false);
+        let e1 = irb_shuffle(bb, a, m, "", false);
+        let c = irb_intrinsic_call(iid, none[..], [e0, e1], none[..]);
+        ops.push(irb_cast(OP_BITCAST, c, i32ty, "", false));
+    }
+    var stages: i64 = 0;
+    while (1 << stages) < splits { stages++; }
+    var s = stages;
+    while s > 0 {
+        let nce = ty_count(vals[ops[0]].ty) * 2;
+        for i in (1 << (s - 1)) {
+            xpr_iota(0, nce, m);
+            ops[i] = irb_shuffle(ops[i * 2], ops[i * 2 + 1], m, "", false);
+        }
+        s--;
+    }
+    let on = ty_count(ot);
+    if on == 2 {
+        let two: i32[2] = [0, 1];
+        ops[0] = irb_shuffle(ops[0], ops[0], two[..], "", false);
+    } else if on >= 8 {
+        let sub = ty_count(vals[ops[0]].ty);
+        xpr_concat_mask(sub, on, m);
+        let z = c_null(vals[ops[0]].ty as i32);
+        ops[0] = irb_shuffle(ops[0], z, m, "", false);
+    }
+    rauw(op0, ops[0]);
+    inst_erase_from_parent(op0);
+    return true;
 }
 
 fn x86_partial_reduction_run(fv: i32) -> u32 {

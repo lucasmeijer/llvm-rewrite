@@ -1,6 +1,8 @@
 // Small codegen IR passes of llc's pipeline, and the checks that make the passes not ported yet fail loudly.
 // UnreachableBlockElim: port of llvm/lib/CodeGen/UnreachableBlockElim.cpp (UnreachableBlockElimLegacyPass ->
 // llvm::EliminateUnreachableBlocks, llvm/lib/Transforms/Utils/BasicBlockUtils.cpp).
+// GCLowering: port of llvm/lib/CodeGen/GCRootLowering.cpp (LowerIntrinsics::runOnFunction, DoLowering,
+// InsertRootInitializers, CouldBecomeSafePoint).
 // The cg_check_* functions encode when these passes change IR (and fail loudly then):
 //   ExpandIRInsts (llvm/lib/CodeGen/ExpandIRInsts.cpp runImpl's ShouldHandleInst, with X86's
 //     MaxDivRemBitWidthSupported = MaxLargeFPConvertBitWidthSupported = 128 and FREM a LibCall or Promote),
@@ -134,4 +136,71 @@ fn cg_check_inline_asm_prepare(fv: i32) {
         if t >= 0 && iop(t) == OP_CALLBR && types[vals[t].ty].kind != TK_VOID && vals[t].first_use >= 0 { cgs_np("inline-asm-prepare (callbr with a result)"); }
         b = block_next(b);
     }
+}
+
+// CouldBecomeSafePoint(I)
+fn gcl_could_become_safe_point(i: i32) -> bool {
+    let o = iop(i);
+    if o == OP_ALLOCA || o == OP_GEP || o == OP_STORE || o == OP_LOAD { return false; }
+    if o == OP_CALL && inst_iid(i) == IID_gcroot { return false; }
+    return true;
+}
+// LowerIntrinsics::runOnFunction: DoLowering(F, Strategy) for a function with a GC
+fn gc_lowering_run(fv: i32) -> bool {
+    if globs[glob_of(fv)].gc < 0 { return false; }
+    var roots: i32[>..<] = [];
+    var changed = false;
+    var b = func_first_block(fv);
+    while b >= 0 {
+        var i = block_first(b);
+        while i >= 0 {
+            let nx = inst_next(i);
+            let id = inst_iid(i);
+            if id == IID_gcwrite {
+                // a simple store of the value through the slot
+                let st = create_inst(OP_STORE, T_VOID, [cb_arg(i, 0), cb_arg(i, 2)]);
+                insts[inst_of(st)].align = (log2_exact(dl_align(vals[cb_arg(i, 0)].ty as i32, true)) + 1) as u8;
+                inst_insert_before(st, i);
+                rauw(i, st);
+                inst_erase_from_parent(i);
+                changed = true;
+            } else if id == IID_gcread {
+                let ld = create_inst(OP_LOAD, vals[i].ty as i32, [cb_arg(i, 1)]);
+                insts[inst_of(ld)].align = (log2_exact(dl_align(vals[i].ty as i32, true)) + 1) as u8;
+                inst_insert_before(ld, i);
+                cu_take_name(ld, i);
+                rauw(i, ld);
+                inst_erase_from_parent(i);
+                changed = true;
+            } else if id == IID_gcroot {
+                let a = strip_ptr_casts(cb_arg(i, 0));
+                if !(is_inst(a) && iop(a) == OP_ALLOCA) { fatal("gc-lowering: llvm.gcroot of a non-alloca"); }
+                roots.push(a);
+            }
+            i = nx;
+        }
+        b = block_next(b);
+    }
+    if roots.len == 0 { return changed; }
+    // InsertRootInitializers: stores in the entry block before the first possible safe point count as initializers
+    var ip = block_first(func_entry(fv));
+    while ip >= 0 && iop(ip) == OP_ALLOCA { ip = inst_next(ip); }
+    var inited: i32[>..<] = [];
+    while ip >= 0 && !gcl_could_become_safe_point(ip) {
+        if iop(ip) == OP_STORE {
+            let a = strip_ptr_casts(op(ip, 1));
+            if is_inst(a) && iop(a) == OP_ALLOCA && position(inited, a) < 0 { inited.push(a); }
+        }
+        ip = inst_next(ip);
+    }
+    for r in roots {
+        if position(inited, r) >= 0 { continue; }
+        // new StoreInst(null of the allocated pointer type, Root, std::next(Root))
+        let at = insts[inst_of(r)].ty2;
+        let st = create_inst(OP_STORE, T_VOID, [c_null(at), r]);
+        insts[inst_of(st)].align = (log2_exact(dl_align(at, true)) + 1) as u8;
+        inst_insert_before(st, inst_next(r));
+        changed = true;
+    }
+    return changed;
 }

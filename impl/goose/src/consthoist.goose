@@ -73,12 +73,56 @@ fn x86_int_imm_cost_intrin(id: i32, idx: i64, imm: AP, ty: i32, kind: i64) -> i6
     return x86_int_imm_cost(imm, ty, kind);
 }
 
-// shouldOptimizeForSize(F, PSI, BFI, PGSOQueryType::IRPass) (SizeOpts.cpp)
-fn ch_opt_for_size_fn(fv: i32) -> bool {
+// F.hasOptSize() || shouldOptimizeForSize(F, PSI, BFI, PGSOQueryType::IRPass) (SizeOpts.cpp); with_bfi: the
+// pass has a BlockFrequencyInfo (-consthoist-with-block-frequency)
+fn ch_opt_for_size_fn(fv: i32, with_bfi: bool) -> bool {
     if func_has_fn_attr(fv, AK_OptimizeForSize) || func_has_fn_attr(fv, AK_MinSize) { return true; }
+    if !with_bfi || !psi_has_summary { return false; }
+    if flag_bool("force-pgso", false) { return true; }
+    if !flag_bool("pgso", true) { return false; }
+    if psi_is_pgso_cold_code_only() { return ch_fn_in_call_graph(fv, false, -1); }
+    if psi_has_sample_profile() { return ch_fn_in_call_graph(fv, false, flag_int("pgso-cutoff-sample-prof", 990000)); }
+    return !ch_fn_in_call_graph(fv, true, flag_int("pgso-cutoff-instr-prof", 950000));
+}
+// ProfileSummaryInfo::isFunction{Hot,Cold}InCallGraph[NthPercentile](Cutoff, F, BFI); cutoff -1: the summary's own
+// hot / cold thresholds (isFunctionColdInCallGraph)
+fn ch_fn_in_call_graph(fv: i32, hot: bool, cutoff: i64) -> bool {
     if !psi_has_summary { return false; }
-    ch_np("shouldOptimizeForSize with a profile summary");
-    return false;
+    var tok = true;
+    var th: u64 = 0;
+    if cutoff >= 0 { let a, b = psi_compute_threshold(cutoff); tok = a; th = b; }
+    fn is_hot(c: u64) -> bool { if cutoff < 0 { psi_is_hot_count(c) } else { tok && c >= th } }
+    fn is_cold(c: u64) -> bool { if cutoff < 0 { psi_is_cold_count(c) } else { tok && c <= th } }
+    let eok, ec = fn_entry_count(fv);
+    if eok {
+        if hot && is_hot(ec) { return true; }
+        if !hot && !is_cold(ec) { return false; }
+    }
+    if psi_has_sample_profile() {
+        var total: u64 = 0;
+        var b = func_first_block(fv);
+        while b >= 0 {
+            var i = block_first(b);
+            while i >= 0 {
+                if iop(i) == OP_CALL || iop(i) == OP_INVOKE {
+                    let ok, c = psi_profile_count(i, false);
+                    if ok { total += c; }
+                }
+                i = inst_next(i);
+            }
+            b = block_next(b);
+        }
+        if hot && is_hot(total) { return true; }
+        if !hot && !is_cold(total) { return false; }
+    }
+    var b = func_first_block(fv);
+    while b >= 0 {
+        let ok, c = bfi_block_profile_count(b);
+        if hot && ok && is_hot(c) { return true; }
+        if !hot && !(ok && is_cold(c)) { return false; }
+        b = block_next(b);
+    }
+    return !hot;
 }
 
 fn ch_block_is_eh_pad(bb: i32) -> bool { let f = first_non_phi(bb); f >= 0 && inst_is_eh_pad(f) }
@@ -91,7 +135,7 @@ fn consthoist_run(fv: i32) -> u32 {
     dt_get(fv, DT_DOM);
     if flag_bool("consthoist-with-block-frequency", true) { bfi_get(fv); }
     psi_get(cur_module);
-    let opt_for_size = ch_opt_for_size_fn(fv);
+    let opt_for_size = ch_opt_for_size_fn(fv, flag_bool("consthoist-with-block-frequency", true));
     ch_uses.clear(); ch_cands.clear(); ch_infos.clear(); ch_rc.clear();
     ch_cloned_from.clear(); ch_cloned_to.clear();
     ch_gcands.clear(); ch_gcand_gv.clear(); ch_gvs.clear();
