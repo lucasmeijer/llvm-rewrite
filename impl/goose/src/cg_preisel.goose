@@ -5,7 +5,7 @@
 // libcalls exist), load.relative (lowerLoadRelative), the ObjC ARC intrinsics (lowerObjCCall, with
 // ObjCARCInstKind's GetFunctionClass / IsAlwaysTail / IsNeverTail for the tail kind). The expansions
 // (memcpy.inline / memset.inline with a variable length, memset.pattern, VP intrinsics, scalable-vector math loops,
-// ptrauth, protected.field.ptr, cond.loop / looptrap) fail loudly.
+// ptrauth, protected.field.ptr) fail loudly.
 import std;
 import ir;
 import irutil;
@@ -36,6 +36,50 @@ fn cgpi_has_call_use(fv: i32) -> bool {
     return false;
 }
 
+// expandLoopTrap(Intr): a looptrap reached only through side-effect-free code from a conditional branch becomes a
+// cond.loop on the branch's condition there; every looptrap becomes cond.loop(true)
+fn cgpi_expand_loop_trap(f: i32) -> bool {
+    var calls_: i32[>..<] = [];
+    var u = vals[f].first_use;
+    while u >= 0 { calls_.push(uses[u].user); u = uses[u].next; }
+    for c in calls_ {
+        let bb = inst_parent(c);
+        var pure = bb != func_entry(inst_func(c));
+        var i = block_first(bb);
+        while pure && i != c { if inst_may_have_side_effects(i) { pure = false; } i = inst_next(i); }
+        if pure {
+            var preds: i32[>..<] = [];
+            each_pred(bb) { p => preds.push(p); };
+            for p in preds {
+                let bi = block_terminator(p);
+                if iop(bi) != OP_CONDBR { continue; }
+                irb_set_prefix("");
+                irb_set_before(bi);
+                var cond: i32 = -1;
+                if term_succ(bi, 0) == bb {
+                    cond = op(bi, 0);
+                    set_op(bi, 0, c_int(T_I1, 0));
+                } else {
+                    // CreateNot: xor with true (constants fold)
+                    cond = irb_binop(OP_XOR, op(bi, 0), c_int(T_I1, -1), "", false);
+                    set_op(bi, 0, c_int(T_I1, -1));
+                }
+                let none: i32[0] = [];
+                let a: i32[1] = [cond];
+                irb_intrinsic_call(IID_cond_loop, none[..], a[..], none[..]);
+            }
+        }
+        irb_set_prefix("");
+        irb_set_before(c);
+        let none: i32[0] = [];
+        let t = c_int(T_I1, -1);
+        let a: i32[1] = [t];
+        irb_intrinsic_call(IID_cond_loop, none[..], a[..], none[..]);
+        inst_erase_from_parent(c);
+    }
+    return true;
+}
+
 fn pre_isel_intrinsic_lowering_run(m: i32) -> bool {
     var changed = false;
     lm_begin_module();
@@ -47,8 +91,11 @@ fn pre_isel_intrinsic_lowering_run(m: i32) -> bool {
         if id == IID_memcpy_inline || id == IID_memset_inline || id == IID_experimental_memset_pattern {
             // memcpy.inline / memset.inline: only a non-constant length is expanded here
             if lm_expand_mem_intrinsic_uses(f, id as i64) { changed = true; }
-        } else if id == IID_ptrauth_sign ||
-                  id == IID_ptrauth_auth || id == IID_protected_field_ptr || id == IID_cond_loop || id == IID_looptrap {
+        } else if id == IID_cond_loop {
+            // X86TargetMachine::canLowerCondLoop(): nothing to expand
+        } else if id == IID_looptrap {
+            if cgpi_expand_loop_trap(f) { changed = true; }
+        } else if id == IID_ptrauth_sign || id == IID_ptrauth_auth || id == IID_protected_field_ptr {
             if vals[f].first_use >= 0 { cgpi_np(name); }
         } else if id == IID_load_relative {
             if cgpi_lower_load_relative(f) { changed = true; }
