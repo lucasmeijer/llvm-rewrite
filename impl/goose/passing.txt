@@ -3007,6 +3007,7 @@ tests/function/pipeline/abi/odd_ints.ll::isel-ir
 tests/function/pipeline/abi/odd_ints.ll::opt
 tests/function/pipeline/abi/odd_ints.ll::roundtrip
 tests/function/pipeline/abi/struct_shapes.ll::isel-ir
+tests/function/pipeline/abi/struct_shapes.ll::opt
 tests/function/pipeline/abi/struct_shapes.ll::roundtrip
 tests/function/pipeline/abi/varargs_callee.ll::isel-ir
 tests/function/pipeline/abi/varargs_callee.ll::opt
@@ -19060,6 +19061,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/pr47629.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr47629.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr47642.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr47642.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/pr48879-sroa.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr48879-sroa.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr49081.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/pr49081.ll::roundtrip
