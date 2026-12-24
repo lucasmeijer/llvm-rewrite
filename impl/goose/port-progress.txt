@@ -257,10 +257,11 @@ lib/Support/xxhash.cpp 0.4  # xxh3_64bits
 lib/Object/ModuleSymbolTable.cpp 0.2  # CollectAsmSymbols over a statement scanner (asm_symbols.goose), no symver
 lib/Object/RecordStreamer.cpp 0.5  # the symbol states; no symver aliases
 tools/llvm-link/llvm-link.cpp 0.5  # -S output, -only-needed, -internalize, -suppress-warnings; no -override, -import, archives, bitcode
-lib/CodeGen/CodeGenPrepare.cpp 0.85  # goose_cgir: cgp*.goose; not select-of-loads operands, FortifiedLibCallSimplifier, statepoint relocates, huge functions (FreshBBs)
+lib/CodeGen/CodeGenPrepare.cpp 0.88  # goose_cgir: cgp*.goose; not select-of-loads operands, foldURemOfLoopIncrement, optimizePhiType rewrites, splitLargeGEPOffsets, mergeSExts
 lib/Transforms/Scalar/LoopStrengthReduce.cpp 0.85  # goose_cgir: lsr*.goose; not OptimizeMax's rewrite, landing-pad edge splitting, NarrowSearchSpaceByDeletingCostlyFormulas, loop-term-fold
 lib/CodeGen/AtomicExpandPass.cpp 0.6  # goose_cgir: cg_atomic.goose: X86's expansions (casts, cmpxchg loops, fenced loads, sized load/store libcalls); not LL/SC, partword, masked intrinsics, generic/RMW/CAS libcalls
-lib/CodeGen/PreISelIntrinsicLowering.cpp 0.45  # goose_cgir: cg_preisel.goose: constant intrinsics, mem intrinsics kept as libcalls, load.relative, ObjC ARC calls; not VP, mem*.inline loops, memset.pattern
+lib/CodeGen/PreISelIntrinsicLowering.cpp 0.6  # goose_cgir: cg_preisel.goose, cg_lower_mem.goose: constant intrinsics, mem intrinsics kept as libcalls, mem*.inline loops, memset.pattern, load.relative, ObjC ARC calls; not VP (ExpandVectorPredication), ptrauth, cond.loop
+lib/Transforms/Utils/LowerMemIntrinsics.cpp 0.3  # goose_cgir: cg_lower_mem.goose: insertLoopExpansion (one unit per iteration), the unknown-size memcpy / memset loops, the memset.pattern loop; not known-size loops, memmove, atomic memcpy, wider loop types
 lib/CodeGen/InterleavedAccessPass.cpp 0.6  # goose_cgir: interleaved_access.goose: the generic part (X86 lowering needs AVX: loud)
 lib/Target/X86/X86PartialReduction.cpp 0.6  # goose_cgir: x86_partial_reduction.goose: the pmaddwd rewrite; psadbw loud
 lib/Transforms/Utils/SSAUpdaterBulk.cpp 0.95  # RewriteAndOptimizeAllUses lives in structurize_cfg.goose; deduplicatePass fails loudly when the SmallDenseMap order could matter

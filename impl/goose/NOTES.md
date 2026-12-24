@@ -1931,10 +1931,18 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   or `__atomic_load_16` / `__atomic_store_16`). Its builder is an InstSimplifyFolder one (sxf_* of
   scev_expander.goose) that copies !mmra / !pcsections; Type::getPrimitiveSizeInBits is 0 for pointers and
   vectors of pointers, which decides needsCmpXchgNb.
+- CodeGenPrepare's fortified `__*_chk` lowering reuses InstCombine's FortifiedLibCallSimplifier
+  (simplify_libcalls_str.goose, `fortified_only_lower_unknown_size`) on InstCombine's builder pointed at the call;
+  cgp_lower_fortified empties the InstCombine worklist again afterwards (IC's zap asserts it is empty). Huge
+  functions (`-cgpp-huge-func`, F.size() above it) use the FreshBBs worklist (cgp_huge / cgp_fresh in cgp.goose):
+  checked by running every CGP test and the 261 O2 inputs with `-cgpp-huge-func=0` against LLVM.
+- cg_lower_mem.goose (LowerMemIntrinsics): X86 keeps the default i8 getMemcpyLoopLoweringType, so the loops move
+  one unit per iteration and no residual loop is requested; known-size and memmove loops are not ported (X86 leaves
+  memcpy / memset / memmove to libcalls). getAverageMemOpLoopTripCount reads the length of a constant
+  memset.pattern as bytes (it is the element count), as LLVM does. PreISelIntrinsicLowering walks a function's
+  users in use-list order (newest call first), so `.memset_pattern` globals are numbered from the last call up.
 - Not ported in the llc IR passes (fail loudly; the imported tests that need them): ExpandVectorPredication
-  (vp.* in PreISel), memcpy/memset.inline with a variable length and memset.pattern (LowerMemIntrinsics loops,
-  value-profile weights), AtomicExpand's generic / RMW / cmpxchg libcalls, CGP's FortifiedLibCallSimplifier
-  (OnlyLowerUnknownSize) and simplifyOffsetableRelocate (gc.statepoint), InterleavedAccess's AVX lowering
+  (vp.* in PreISel), AtomicExpand's generic / RMW / cmpxchg libcalls, InterleavedAccess's AVX lowering
   (X86InterleavedAccess.cpp), ConstantHoisting's -consthoist-gep.
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
   canon-freeze, loop-term-fold, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist,

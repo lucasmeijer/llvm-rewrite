@@ -244,3 +244,20 @@ to x86 under `tests/pass/<pass>/`.
   unsafeClaimRV / autoreleaseRV and `notail` for autorelease (ObjCARCInstKind.cpp IsAlwaysTail / IsNeverTail).
   `clang.arc.attachedcall` bundle operands naming the intrinsic are pointed at the new function.
   (PreISelIntrinsicLowering/X86/objc-arc.ll, goose_cgir.)
+- **PreISelIntrinsicLowering's memset.pattern**: with `memset_pattern16` emittable (Darwin), address space 0, a
+  non-ConstantExpr constant value of a power-of-two size up to 16 bytes, it becomes `memset_pattern16(dst,
+  @.memset_pattern, mul (allocsize, zext/trunc len))` with a private unnamed_addr align-16 global holding the value
+  repeated to 16 bytes (one global per distinct pattern per module run); the call keeps the AA metadata and the
+  intrinsic's parameter-0 attributes. Anything else becomes a loop of stores of the pattern type
+  (`memset.pattern-expansion-main-body`). Calls are visited in use-list order (newest call first), which decides
+  the global numbering. (PreISelIntrinsicLowering/X86/memset-pattern.ll, goose_cgir.)
+- **LowerMemIntrinsics profile weights**: with a function entry count, the expected trip count is the constant
+  length, else the rounded average of the call's `!{!"VP", i32 1, total, (value, count)*}` (memop size) profile;
+  the loop latch gets `{tc - 1, 1}` (fitted), the guarding branches `createLikelyBranchWeights()`. Without an
+  expected count every new branch gets `!{!"unknown", !"lower-mem-intrinsics"}`, but only in a profiled function.
+  (PreISelIntrinsicLowering/X86/memcpy-inline-non-constant-len.ll.)
+- **CodeGenPrepare huge functions** (`F.size() > -cgpp-huge-func`, default 10000): after the first sweep only blocks
+  in FreshBBs are revisited (changed blocks, users' blocks of every `replaceAllUsesWith`, the blocks created by
+  select-to-branch / despeculation, the merged predecessor of eliminateFallThrough, operand blocks of sunk
+  operands), and a ModifyDT restarts the current block instead of the function. Checked with `-cgpp-huge-func=0`
+  on every CGP test and the 261 O2 inputs.
