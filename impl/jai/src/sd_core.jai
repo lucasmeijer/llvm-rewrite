@@ -533,6 +533,9 @@ sd_key_add :: (k: *Sd_Key, x: u32) { array_add(*k.w, x); k.hashed = false; }
 sd_mmo_key :: (dag: *Sel_Dag, opc: u32, mmo: u32) -> u64 {
     // MemSDNode: AddNodeIDCustom adds the memory VT, the raw subclass data (volatile etc.) and the address space
     if mmo == NONE return 0;
+    // A MachineSDNode is not a MemSDNode: its memory operands (setNodeMemRefs; n_mmo indexes dag.memref_pool, not
+    // dag.mmos) are not part of its CSE key.
+    if sd_is_machine_opcode(opc) return 0;
     m := *dag.mmos[mmo];
     return (cast(u64) m.flags) | (cast(u64) m.ordering << 32);
 }
