@@ -95,6 +95,16 @@ xl_classify_local_reference :: (st: *X86_Lowering, rm: Reloc_Model, gv: Value_Id
 }
 // X86Subtarget::classifyGlobalReference (64-bit ELF, small code model)
 xl_classify_global_reference :: (st: *X86_Lowering, rm: Reloc_Model, gv: Value_Id) -> u8 {
+    // Absolute symbols can be referenced directly.
+    if gv != NONE {
+        has_cr, cr := isel_absolute_symbol_range(gv);
+        if has_cr {
+            // See if we can use the 8-bit immediate form. Note that some instructions will sign extend the immediate
+            // operand, so to be conservative we only accept the range [0,128).
+            if ap_ult(cr_umax(cr), ap_from_u64(cr.lo.bits, 128)) return X86II_MO_ABS8;
+            return X86II_MO_NO_FLAG;
+        }
+    }
     if xl_should_assume_dso_local(gv) return xl_classify_local_reference(st, rm, gv);
     return X86II_MO_GOTPCREL;
 }
@@ -108,7 +118,9 @@ xl_is_global_stub_reference :: (f: u8) -> bool { return f == X86II_MO_GOT || f =
 xl_is_global_relative_to_pic_base :: (f: u8) -> bool { return f == X86II_MO_GOTOFF || f == X86II_MO_GOT || f == X86II_MO_PIC_BASE_OFFSET; }
 
 // X86TargetLowering::getGlobalWrapperKind
-xl_global_wrapper_kind :: (rm: Reloc_Model, f: u8) -> u32 {
+xl_global_wrapper_kind :: (rm: Reloc_Model, f: u8, gv: Value_Id = NONE) -> u32 {
+    // References to absolute symbols are never PC-relative.
+    if gv != NONE { has_cr, _ := isel_absolute_symbol_range(gv); if has_cr return X86ISD.Wrapper; }
     pic_rip_rel := rm != .Static;   // isPICStyleRIPRel: 64-bit, position independent
     if pic_rip_rel && f == X86II_MO_NO_FLAG return X86ISD.WrapperRIP;
     if f == X86II_MO_GOTPCREL || f == X86II_MO_GOTPCREL_NORELAX return X86ISD.WrapperRIP;
@@ -141,7 +153,7 @@ xl_lower_global_or_external :: (dag: *Sel_Dag, op: SDValue, for_call: bool) -> S
         result = sd_get_external_symbol(dag, sym, ptr_vt, true, flags);
     }
     if for_call && !needs_load && !has_pic_reg && offset == 0 return result;
-    result = sd_get_node(dag, xl_global_wrapper_kind(rm, flags), ptr_vt, result);
+    result = sd_get_node(dag, xl_global_wrapper_kind(rm, flags, gv), ptr_vt, result);
     if needs_load result = sd_get_load(dag, ptr_vt, dag.entry, result, xl_mmo_got(dag, ptr_vt));
     if offset != 0 result = sd_get_node(dag, ISD.ADD, ptr_vt, result, sd_get_constant(dag, cast(u64) offset, ptr_vt));
     return result;

@@ -541,15 +541,20 @@ isel_mem_addrspace :: (dag: *Sel_Dag, n: u32) -> u32 {
 x86_select_mov64_imm32 :: (st: *Isel_State, n_in: SDValue, imm: *SDValue) -> bool {
     dag := st.dag;
     // Cannot use 32 bit constants to reference objects in kernel/large code model.
+    cm := x86_code_model();
+    if cm == CM_KERNEL || cm == CM_LARGE return false;
+    // In static codegen with small code model, we can get the address of a label into a register with 'movl'
     if isel_opcode(dag, n_in.node) != X86ISD.Wrapper return false;
     n := isel_operand(dag, n_in.node, 0);
-    // Small/medium code model can reference non-TargetGlobalAddress objects with 32 bit constants.
+    // At least GNU as does not accept 'movl' for TPOFF relocations.
     if isel_opcode(dag, n.node) == ISD.TargetGlobalTLSAddress return false;
     imm.* = n;
     // Small/medium code model can reference non-TargetGlobalAddress objects with 32 bit constants.
-    if isel_opcode(dag, n.node) != ISD.TargetGlobalAddress return true;
-    // No absolute_symbol ranges; small code model: not a large global.
-    return true;
+    if isel_opcode(dag, n.node) != ISD.TargetGlobalAddress return cm == CM_SMALL || cm == CM_MEDIUM;
+    gv := sd_global(dag, n.node);
+    has_cr, cr := isel_absolute_symbol_range(gv);
+    if has_cr return ap_ult(cr_umax(cr), ap_from_u64(cr.lo.bits, (cast(u64) 1) << 32));
+    return !x86_is_large_global_value(st.sub.st, gv);
 }
 
 // selectLEA64_Addr
@@ -651,6 +656,13 @@ x86_select_reloc_imm :: (st: *Isel_State, n_in: SDValue, op: *SDValue) -> bool {
         op.* = isel_operand(dag, n.node, 0);
         return !was_truncated;
     }
-    // Check that the global's range fits into VT: no absolute_symbol ranges are supported.
-    return false;
+    // Check that the global's range fits into VT.
+    ga := isel_operand(dag, n.node, 0).node;
+    has_cr, cr := isel_absolute_symbol_range(sd_global(dag, ga));
+    vt := isel_value_type(dag, n_in);
+    vbits := mvt_size_in_bits(vt);
+    if !has_cr || vbits >= 64 || ap_uge(cr_umax(cr), ap_from_u64(cr.lo.bits, (cast(u64) 1) << cast(u64) vbits)) return false;
+    // Okay, we can use a narrow reference.
+    op.* = sd_get_global_address(dag, sd_global(dag, ga), vt, sd_global_offset(dag, ga), is_target = true, tflags = sd_target_flags(dag, ga));
+    return true;
 }

@@ -228,7 +228,7 @@ x86_isel_check_node_predicate :: (st: *Isel_State, op: SDValue, pred_no: u32) ->
       case 105;                                                                            // anyext_sdiv
         op0 := isel_operand(dag, n, 0);
         return isel_opcode(dag, op0.node) == ISD.SDIVREM && op0.res == 1;
-      case 106; return true;   // globalAddrNoAbsSym: no absolute_symbol ranges are supported
+      case 106; has_cr, _ := isel_absolute_symbol_range(sd_global(dag, n)); return !has_cr;   // globalAddrNoAbsSym
     }
     isel_fatal(tprint("unsupported: X86 node predicate % (vector/AVX-512 forms are not ported)", pred_no));
     return false;
@@ -316,10 +316,38 @@ isel_x86_only_uses_zero_flag :: (st: *Isel_State, flags: SDValue) -> bool {
     return true;
 }
 
-// isSExtAbsoluteSymbolRef: only globals with !absolute_symbol ranges qualify; we support none.
-isel_x86_is_sext_absolute_symbol_ref :: (st: *Isel_State, width: u32, n: u32) -> bool {
-    return false;
+// GlobalValue::getAbsoluteSymbolRange: the range of !absolute_symbol (only a GlobalObject has it, not an alias)
+isel_absolute_symbol_range :: (gv: Value_Id) -> bool, Const_Range {
+    none: Const_Range;
+    k := vkind(gv);
+    if k != .GLOBAL_VAR && k != .FUNCTION && k != .IFUNC return false, none;
+    md := get_metadata(gv, md_fixed("absolute_symbol"));
+    if md == NONE return false, none;
+    return true, cr_from_range_md(md);
 }
+
+// X86DAGToDAGISel::isSExtAbsoluteSymbolRef
+isel_x86_is_sext_absolute_symbol_ref :: (st: *Isel_State, width: u32, n_in: u32) -> bool {
+    dag := st.dag;
+    n := n_in;
+    if isel_opcode(dag, n) == ISD.TRUNCATE n = isel_operand(dag, n, 0).node;
+    if isel_opcode(dag, n) != X86ISD.Wrapper return false;
+    ga := isel_operand(dag, n, 0).node;
+    o := isel_opcode(dag, ga);
+    if o != ISD.GlobalAddress && o != ISD.TargetGlobalAddress && o != ISD.GlobalTLSAddress && o != ISD.TargetGlobalTLSAddress
+        return false;   // dyn_cast<GlobalAddressSDNode>
+    gv := sd_global(dag, ga);
+    has_cr, cr := isel_absolute_symbol_range(gv);
+    if has_cr {
+        bits := cr.lo.bits;
+        return ap_sge(cr_smin(cr), ap_from_s64(bits, -(cast(s64) 1 << width))) && ap_slt(cr_smax(cr), ap_from_s64(bits, cast(s64) 1 << width));
+    }
+    // In the kernel code model, globals are in the negative 2GB of the address space, so globals can be a sign
+    // extended 32-bit immediate. In other code models, small globals are in the low 2GB of the address space, so
+    // sign extending them is equivalent to zero extending them.
+    return x86_code_model() != CM_LARGE && width == 32 && !x86_is_large_global_value(st.sub.st, gv);
+}
+
 
 // ---------------------------------------------------------------- RunSDNodeXForm (X86GenDAGISel.inc)
 

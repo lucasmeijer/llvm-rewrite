@@ -47,3 +47,11 @@ Verified against `/opt/llvm-23.1.5/bin/llc -O0 -fast-isel=false -global-isel=fal
   selecting all blocks (`MachineRegisterInfo::EmitLiveInCopies`, last-added first).
 - `MachineInstr::addOperand` ties explicit uses to defs from the MCInstrDesc `TIED_TO` constraints; without that
   TwoAddressInstruction does nothing.
+- Symbol addresses as immediates: `X86DAGToDAGISel::isSExtAbsoluteSymbolRef(32, N)` is true for any
+  `Wrapper(GlobalAddress)` without `!absolute_symbol` when the code model isn't Large and the global isn't
+  `TM.isLargeGlobalValue`. So with the small code model and dso_local globals, `icmp eq ptr %p, @g` selects
+  `cmpq $g, %rdi` (CMP64ri32 via `i64relocImmSExt32_su`), not `movl $g` + `cmpq %reg`. lua -O2 has 194 of these.
+  With `!absolute_symbol` the range decides; `classifyGlobalReference` then returns MO_ABS8 (umax < 128) or
+  MO_NO_FLAG before any dso_local logic, and `getGlobalWrapperKind` never makes it RIP-relative. Verified with a
+  small test (dso_local constant, `code_model "large"` global, `!absolute_symbol !{i64 0, i64 256}`)
+  against llc 23.1.5, X86ISelDAGToDAG.cpp isSExtAbsoluteSymbolRef / selectMOV64Imm32 / selectRelocImm.
