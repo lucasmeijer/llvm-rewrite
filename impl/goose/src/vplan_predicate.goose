@@ -113,7 +113,10 @@ fn vpp_create_edge_mask(src: i32, dst: i32) -> i32 {
     let src_mask = vpp_get_block_in_mask(src);
     if vp_nsuccs(src) == 1 { return vpp_set_edge_mask(src, dst, src_mask); }
     let t = vp_terminator(src);
-    if vpr[t].kind == VPR_INSTRUCTION && vpr[t].opcode == OP_SWITCH as i32 { vp_unported("switches in the loop (createSwitchEdgeMasks)"); }
+    if vpr[t].kind == VPR_INSTRUCTION && vpr[t].opcode == OP_SWITCH as i32 {
+        vpp_create_switch_edge_masks(t);
+        return vpp_get_edge_mask(src, dst);
+    }
     if !vp_is_vpi(t, VPI_BRANCH_ON_COND) { fatal("internal: Unsupported terminator"); }
     if vp_succ(src, 0) == vp_succ(src, 1) { return vpp_set_edge_mask(src, dst, src_mask); }
     var em = vp_op(t, 0);
@@ -121,6 +124,49 @@ fn vpp_create_edge_mask(src: i32, dst: i32) -> i32 {
     if vp_succ(src, 0) != dst { let n = vpb_not(em, tdl, ""); em = vpr[n].def; }
     if src_mask >= 0 { let a = vpb_logical_and(src_mask, em, tdl); em = vpr[a].def; }
     return vpp_set_edge_mask(src, dst, em);
+}
+// createSwitchEdgeMasks(SI): the masks of every edge out of SI's block
+fn vpp_create_switch_edge_masks(si: i32) {
+    let src = vpr[si].parent;
+    let cond = vp_op(si, 0);
+    let def_dst = vp_succ(src, 0);
+    // Dst2Compares (a MapVector: destinations in first-case order)
+    var dsts: i32[>..<] = [];
+    var cmp_dst: i32[>..<] = [];
+    var cmps: i32[>..<] = [];
+    for idx in vp_nsuccs(src) - 1 {
+        let dst = vp_succ(src, idx + 1);
+        if vpp_has_edge_mask(src, dst) && vpp_get_edge_mask(src, dst) >= 0 { fatal("internal: Edge masks already created"); }
+        // cases whose destination is the default one are redundant
+        if dst == def_dst { continue; }
+        var seen = false;
+        for d in dsts { if d == dst { seen = true; } }
+        if !seen { dsts.push(dst); }
+        let v = vp_op(si, idx + 1);
+        cmp_dst.push(dst);
+        cmps.push(vp_val(vpb_icmp(32, cond, v, -1, "")));   // ICMP_EQ
+    }
+    let src_mask = vpp_get_block_in_mask(src);
+    var def_mask: i32 = -1;
+    for dst in dsts {
+        // Dst is reached if any of its cases is taken
+        var mask: i32 = -1;
+        for k in cmps.len {
+            if cmp_dst[k] != dst { continue; }
+            if mask < 0 { mask = cmps[k]; } else { mask = vp_val(vpb_or(mask, cmps[k])); }
+        }
+        if src_mask >= 0 { mask = vp_val(vpb_logical_and(src_mask, mask, -1)); }
+        vpp_set_edge_mask(src, dst, mask);
+        // the default destination: none of the other destinations is taken
+        def_mask = if def_mask >= 0 { vp_val(vpb_or(def_mask, mask)) } else { mask };
+    }
+    if def_mask >= 0 {
+        def_mask = vp_val(vpb_not(def_mask, -1, ""));
+        if src_mask >= 0 { def_mask = vp_val(vpb_logical_and(src_mask, def_mask, -1)); }
+    } else {
+        def_mask = src_mask;
+    }
+    vpp_set_edge_mask(src, def_dst, def_mask);
 }
 // VPBuilder::createLogicalAnd
 fn vpb_logical_and(a: i32, b: i32, dl: i32) -> i32 { vpb_nary(VPI_LOGICAL_AND, [a, b], vpf_none(), dl, "", -1) }

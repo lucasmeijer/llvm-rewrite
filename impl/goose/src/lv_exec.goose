@@ -259,17 +259,10 @@ fn lvx_update_loop_metadata(vloop: i32, has_header: bool, orig_id: i32, disable_
     if has_header { let ok = set_loop_estimated_trip_count(vloop, avg_vtc, true, weight); }
     if sph >= 0 { let ok = set_loop_estimated_trip_count(l, rem_tc, true, weight); }
 }
+// makeFollowupLoopID(OrigLoopID, {opts}) (InheritOptionsAttrsPrefix "", AlwaysNew false)
 fn lvx_make_followup_loop_id(orig: i32, opts: const u8[:][2]) -> bool, i32 {
-    if orig < 0 { return false, -1; }
-    for k in 1..(mds[orig].nops as i64) {
-        let o = md_op(orig, k);
-        if o < 0 || !md_is_node(o) || mds[o].nops < 1 { continue; }
-        let s = md_op(o, 0);
-        if s < 0 || mds[s].kind != MK_STRING { continue; }
-        let nm = sbytes(mds[s].extra);
-        if nm == opts[0] || nm == opts[1] { vp_unported("followup loop metadata (makeFollowupLoopID)"); }
-    }
-    return false, -1;
+    let o: const u8[:][] = [opts[0], opts[1]];
+    return make_followup_loop_id(orig, o, "", false);
 }
 // MDNode::getDistinct with a self reference in operand 0
 fn lvx_self_ref_loop_id(opsv: i32[>..<]&) -> i32 {

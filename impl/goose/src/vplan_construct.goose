@@ -74,7 +74,15 @@ fn pcb_create_instructions(vpbb: i32, bb: i32) {
             continue;
         }
         if o == OP_SWITCH {
-            vp_unported("switches in the loop");
+            // no recipe for an unconditional switch
+            if (nops(cur) - 2) / 2 == 0 { continue; }
+            var sops: i32[>..<] = [];
+            sops.push(pcb_operand(op(cur, 0)));
+            for c in (nops(cur) - 2) / 2 { sops.push(pcb_operand(op(cur, 2 + 2 * c))); }
+            let r = vpb_nary(OP_SWITCH as i32, sops, vpf_none(), vp_inst_dl(cur), "", -1);
+            vp_set_underlying(vpr[r].def, cur);
+            vp_md_from_inst(r, cur);
+            continue;
         }
         var nr: i32 = -1;
         if o == OP_PHI {
@@ -143,7 +151,11 @@ fn pcb_build_plain_cfg(l: i32) {
         pcb_set_preds_from_bb(vpbb, bb);
         pcb_create_instructions(vpbb, bb);
         let t = block_terminator(bb);
-        if iop(t) == OP_SWITCH { vp_unported("switches in the loop"); }
+        if iop(t) == OP_SWITCH {
+            // the default destination, then the case successors
+            for k in term_nsucc(t) { let sb = pcb_get_or_create_vpbb(term_succ(t, k)); xv_push(vpb[vpbb].succs, sb); }
+            continue;
+        }
         if iop(t) == OP_BR {
             let s = pcb_get_or_create_vpbb(term_succ(t, 0));
             xv_push(vpb[vpbb].succs, s);
