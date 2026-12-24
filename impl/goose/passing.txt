@@ -3988,6 +3988,7 @@ tests/imported/llvm/Analysis/LoopAccessAnalysis/retry-runtime-checks-after-depen
 tests/imported/llvm/Analysis/LoopAccessAnalysis/retry-runtime-checks-after-dependence-analysis-forked-pointers.ll::roundtrip
 tests/imported/llvm/Analysis/LoopAccessAnalysis/retry-runtime-checks-after-dependence-analysis.ll::analysis
 tests/imported/llvm/Analysis/LoopAccessAnalysis/retry-runtime-checks-after-dependence-analysis.ll::roundtrip
+tests/imported/llvm/Analysis/LoopAccessAnalysis/retry-runtime-checks-non-addrec-after-predicates.ll::analysis
 tests/imported/llvm/Analysis/LoopAccessAnalysis/retry-runtime-checks-non-addrec-after-predicates.ll::roundtrip
 tests/imported/llvm/Analysis/LoopAccessAnalysis/runtime-check-known-true.ll::analysis
 tests/imported/llvm/Analysis/LoopAccessAnalysis/runtime-check-known-true.ll::roundtrip
@@ -15707,7 +15708,9 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/pr23997.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr23997.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr34438.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr34438.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr35432.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr35432.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr36524.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr36524.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr42674.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr47437.ll::opt
@@ -15824,6 +15827,7 @@ tests/imported/llvm/Transforms/LoopVectorize/bzip_reverse_loops.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/bzip_reverse_loops.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/calloc.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/calloc.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/cast-induction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/cast-induction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/conditional-assignment.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/consec_no_gep.ll::opt
@@ -16158,6 +16162,7 @@ tests/imported/llvm/Transforms/LoopVectorize/pr37248.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr37248.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr37515.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr38800.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/pr39417-optsize-scevchecks.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr39417-optsize-scevchecks.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr43166-fold-tail-by-masking.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr43166-fold-tail-by-masking.ll::roundtrip
@@ -16191,6 +16196,7 @@ tests/imported/llvm/Transforms/LoopVectorize/pr87407-trunc-with-intrinsic.ll::ro
 tests/imported/llvm/Transforms/LoopVectorize/pred-inst-discount-vector-library-call.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions-vs-first-order-recurrences.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions-vs-first-order-recurrences.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/predicatedinst-loop-invariant.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/predicatedinst-loop-invariant.ll::roundtrip
@@ -16393,6 +16399,7 @@ tests/imported/llvm/Transforms/LoopVectorize/use-scalar-epilogue-if-tp-fails.ll:
 tests/imported/llvm/Transforms/LoopVectorize/use-scalar-epilogue-if-tp-fails.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/value-ptr-bug.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/value-ptr-bug.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/vect-phiscev-sext-trunc.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vect-phiscev-sext-trunc.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-freeze.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-geps.ll::opt
