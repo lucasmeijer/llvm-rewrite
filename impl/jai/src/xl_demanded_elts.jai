@@ -769,9 +769,9 @@ xl_visit_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
 // ---------------------------------------------------------------- X86 combineExtractVectorElt
 
 // combineExtractVectorElt (X86ISelLowering.cpp) for EXTRACT_VECTOR_ELT: the out-of-range and integer constant
-// folds, the multi-use logic-op simplification and scalarizeExtEltFP. Not ported: combineExtractWithShuffle (it
-// runs first in LLVM), the i1-mask bitcast, MMX, SAD/VPDPBUSD, combinePredicateReduction, combineArithReduction,
-// combineExtractFromVectorLoad, the funnel-shift scalarization and the MOVMSK i1 extraction.
+// folds, the multi-use logic-op simplification, scalarizeExtEltFP and combineExtractFromVectorLoad. Not ported:
+// combineExtractWithShuffle (it runs first in LLVM), the i1-mask bitcast, MMX, SAD/VPDPBUSD,
+// combinePredicateReduction, combineArithReduction, the funnel-shift scalarization and the MOVMSK i1 extraction.
 xl_x86_combine_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
     vec := sd_op(dag, n, 0); idx := sd_op(dag, n, 1);
@@ -801,7 +801,46 @@ xl_x86_combine_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
         nv := xl_smudve(c, vec, xl_bit(cast(s64) dag.n_aux[idx.node]), 0);
         if !sd_is_null(nv) && sd_vopc(dag, nv) == ISD.BUILD_VECTOR return sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, vt, nv, idx);
     }
-    return xl_scalarize_ext_elt_fp(c, n);
+    r := xl_scalarize_ext_elt_fp(c, n);
+    if !sd_is_null(r) return r;
+    if cidx {
+        r = xl_x86_combine_extract_from_vector_load(c, n, src_vt, vec, dag.n_aux[idx.node]);
+        if !sd_is_null(r) return r;
+    }
+    return SD_NULL;
+}
+
+// combineExtractFromVectorLoad: an integer extract from a (possibly multi-use) simple vector load becomes a scalar
+// load of the element, after DAG legalization, unless the extract is likely used as a vector again
+xl_x86_combine_extract_from_vector_load :: (c: *Xl_Combiner, n: u32, vec_vt: MVT, src_vec: SDValue, idx: u64) -> SDValue {
+    dag := c.dag;
+    vt := sd_node_vt(dag, n, 0);
+    for u: sd_users(dag, n) {
+        if u == SD_NULL_NODE continue;
+        o := sd_opc(dag, u);
+        if o == ISD.STORE || o == ISD.INSERT_VECTOR_ELT || o == ISD.SCALAR_TO_VECTOR return SD_NULL;   // LikelyUsedAsVector
+    }
+    if sd_vopc(dag, src_vec) != ISD.LOAD || sd_load_ext_type(dag, src_vec.node) != ISD.NON_EXTLOAD ||
+       sd_indexed_mode(dag, src_vec.node) != ISD.UNINDEXED return SD_NULL;   // isNormalLoad
+    if !mvt_is_integer(vt) || mvt_vector_element_type(vec_vt) != vt || mvt_size_in_bits(vec_vt) != xl_value_bits(dag, src_vec) return SD_NULL;
+    if c.level != .AfterLegalizeDAG || !xl_mmo_is_simple(dag, src_vec.node) return SD_NULL;
+    ld := src_vec.node;
+    // TLI.getVectorElementPointer with a constant index: base + Idx * element size
+    ptr_off := cast(s64) (cast(u64) mvt_size_in_bits(vt) * idx / 8);
+    base := sd_op(dag, ld, 1);
+    pvt := sd_vt(dag, base);
+    new_ptr := base;
+    if ptr_off != 0 new_ptr = sd_get_node(dag, ISD.ADD, pvt, base, sd_get_constant(dag, cast(u64) ptr_off, pvt));
+    m := sd_mmo(dag, ld).*;
+    align := xl_mmo_align(*m);
+    if ptr_off != 0 { low := cast(u64) (ptr_off & -ptr_off); if low < align align = low; }   // commonAlignment
+    m.offset += ptr_off;
+    m.size = mvt_store_size(vt);
+    m.align = align;
+    m.ranges = NONE;
+    load := sd_get_load(dag, vt, sd_op(dag, ld, 0), new_ptr, sd_new_mmo(dag, m));
+    xl_make_equivalent_memory_ordering(c, .{ld, 1}, .{load.node, 1});   // (xl_visit_funnel.jai)
+    return load;
 }
 
 // scalarizeExtEltFP

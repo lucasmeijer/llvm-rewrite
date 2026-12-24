@@ -348,7 +348,22 @@ xl_expand_uint_to_fp_i64_f64 :: (dag: *Sel_Dag, src: SDValue) -> SDValue {
 // SelectionDAGLegalize::ExpandLegalINT_TO_FP, the unsigned i32/i64 -> f32 (and i64 -> f64) part (__floatundisf)
 xl_expand_legal_uint_to_fp :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
     dst_vt := sd_node_vt(dag, n, 0);
-    if mvt_is_vector(dst_vt) return xl_unroll_vector_op(dag, n);   // LegalizeVectorOps: UnrollVectorOp
+    if mvt_is_vector(dst_vt) {
+        // VectorLegalizer::ExpandUINT_TO_FLOAT: TargetLowering::expandUINT_TO_FP first
+        src := sd_op(dag, n, 0);
+        svt := sd_vt(dag, src);
+        // If the input is known to be non-negative and SINT_TO_FP is legal then use it.
+        if (dag.n_flags[n] & SDF_NONNEG) && xl_is_operation_legal_or_custom(st, ISD.SINT_TO_FP, svt)
+            return sd_get_node(dag, ISD.SINT_TO_FP, dst_vt, src);
+        // i64 -> f64 elements, when the vector bit operations are available
+        if mvt_scalar_type(svt) == .i64 && mvt_scalar_type(dst_vt) == .f64 &&
+           xl_is_operation_legal_or_custom(st, ISD.SRL, svt) && xl_is_operation_legal_or_custom(st, ISD.FADD, dst_vt) &&
+           xl_is_operation_legal_or_custom(st, ISD.FSUB, dst_vt) && xl_is_operation_legal_or_custom_or_promote(st, ISD.OR, svt) &&
+           xl_is_operation_legal_or_custom_or_promote(st, ISD.AND, svt)
+            return xl_expand_uint_to_fp_i64_f64(dag, dst_vt, src);   // (xl_vector.jai)
+        // (the rest of ExpandUINT_TO_FLOAT, the two-halves form: not ported; UnrollVectorOp gives the same values)
+        return xl_unroll_vector_op(dag, n);
+    }
     op0 := sd_op(dag, n, 0);
     src_vt := sd_vt(dag, op0);
     if !(((src_vt == .i32 || src_vt == .i64) && dst_vt == .f32) || (src_vt == .i64 && dst_vt == .f64))

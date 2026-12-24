@@ -827,6 +827,7 @@ xl_expand_vector_node :: (dag: *Sel_Dag, st: *X86_Lowering, n: u32) -> SDValue {
         case ISD.INSERT_VECTOR_ELT; return xl_expand_insert_vector_elt(dag, n);
         case ISD.CONCAT_VECTORS; return xl_expand_build_through_stack(dag, n);
         case ISD.VSELECT; return xl_expand_vselect(dag, n);
+        case ISD.UINT_TO_FP; return xl_expand_legal_uint_to_fp(dag, st, n);   // ExpandUINT_TO_FLOAT (xl_lower_fp.jai)
         case ISD.ABS;
             // TargetLowering::expandABS (vectors)
             vt := sd_node_vt(dag, n, 0);
@@ -1013,6 +1014,26 @@ xl_lower_mul_v4i32 :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
     return sd_get_vector_shuffle(dag, .v4i32, xl_bitcast(dag, .v4i32, evens), xl_bitcast(dag, .v4i32, odds), sm);
 }
 
+
+// TargetLowering::expandUINT_TO_FP for i64 -> f64 elements (__floatundidf in compiler_rt): the low and high 32-bit
+// halves as doubles via the 2^52 / 2^84 exponent tricks, (hi - (2^84 + 2^52)) + lo
+xl_expand_uint_to_fp_i64_f64 :: (dag: *Sel_Dag, vt: MVT, src: SDValue) -> SDValue {
+    src_vt := sd_vt(dag, src);
+    k :: (dag: *Sel_Dag, t: MVT, v: u64) -> SDValue { return sd_get_splat_build_vector(dag, t, sd_get_constant(dag, v, mvt_vector_element_type(t))); }
+    two_p52 := k(dag, src_vt, 0x4330000000000000);
+    two_p84_plus_two_p52 := sd_get_splat_build_vector(dag, vt, sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(.f64), .[0x4530000000100000]), .f64));
+    two_p84 := k(dag, src_vt, 0x4530000000000000);
+    lo_mask := k(dag, src_vt, 0x00000000FFFFFFFF);
+    hi_shift := k(dag, src_vt, 32);   // getShiftAmountConstant (vector shift amounts have the vector type)
+    lo := sd_get_node(dag, ISD.AND, src_vt, src, lo_mask);
+    hi := sd_get_node(dag, ISD.SRL, src_vt, src, hi_shift);
+    lo_or := sd_get_node(dag, ISD.OR, src_vt, lo, two_p52);
+    hi_or := sd_get_node(dag, ISD.OR, src_vt, hi, two_p84);
+    lo_flt := xl_bitcast(dag, vt, lo_or);
+    hi_flt := xl_bitcast(dag, vt, hi_or);
+    hi_sub := sd_get_node(dag, ISD.FSUB, vt, hi_flt, two_p84_plus_two_p52);
+    return sd_get_node(dag, ISD.FADD, vt, lo_flt, hi_sub);
+}
 
 // expandFP_TO_UINT_SSE: the converted result for 0 .. 2^31-1 ("Small", CVTTP2SI) and for 2^31 .. 2^32-1 ("Big",
 // CVTTP2SI of x - 2^31); CVTTP2SI sets the sign bit iff the value was out of range, so Small | (Big & (Small >>s 31))
