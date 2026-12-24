@@ -51,6 +51,7 @@ import speculate;
 import cfgutil;
 import knownbits;
 import vt;
+import psi;
 import cg_atomic;
 import tti;
 import tti_x86;
@@ -3677,4 +3678,24 @@ fn global_merge_run(m: i32, arg: i32) -> u32 {
         }
     }
     return if changed { PA_CFG } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// ProfileSummaryPrinterPass: port of llvm/lib/Analysis/ProfileSummaryInfo.cpp (ProfileSummaryPrinterPass::run; the
+// ProfileSummaryInfo port is psi.goose)
+
+fn profile_summary_print(m: i32) {
+    psi_get(m);
+    errs("Functions in ");
+    let mid = modules[m].module_id;
+    if mid >= 0 { errs(sbytes(mid)); }
+    errs(" with hot/cold annotations: \n");
+    var f = modules[m].first_func;
+    while f >= 0 {
+        errs(val_name(f));
+        if psi_is_function_entry_hot(f) { errs(" :hot entry "); }
+        else if psi_is_function_entry_cold(f) { errs(" :cold entry "); }
+        errs("\n");
+        f = globs[glob_of(f)].next;
+    }
 }

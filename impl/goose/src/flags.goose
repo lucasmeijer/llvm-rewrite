@@ -332,6 +332,36 @@ fn flag_int(name: const u8[:], dflt: i64) -> i64 {
     return r;
 }
 
+// cl::opt<uint64_t>: parser<unsigned long long> (StringRef::getAsInteger(0, ...): 0x hex, 0 octal, decimal)
+fn flag_u64(name: const u8[:], dflt: u64) -> u64 {
+    var r = dflt;
+    for f in cl_flags {
+        if !flag_is(f, name) { continue; }
+        let s = sbytes(f.value);
+        var radix: u64 = 10;
+        var k: i64 = 0;
+        if s.len > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') { radix = 16; k = 2; }
+        else if s.len > 1 && s[0] == '0' { radix = 8; k = 1; }
+        var v: u64 = 0;
+        var ok = s.len > 0;
+        while ok && k < s.len {
+            let c = s[k];
+            var d: u64 = 99;
+            if c >= '0' && c <= '9' { d = (c - '0') as u64; }
+            else if c >= 'a' && c <= 'f' { d = (c - 'a') as u64 + 10; }
+            else if c >= 'A' && c <= 'F' { d = (c - 'A') as u64 + 10; }
+            if d >= radix { ok = false; break; }
+            // overflow check: v * radix + d > 2^64 - 1
+            if v > (0xFFFFFFFFFFFFFFFF - d) / radix { ok = false; break; }
+            v = v * radix + d;
+            k++;
+        }
+        if !ok { fatal(str("opt: for the --", name, " option: '", s, "' value invalid for uint argument!")); }
+        r = v;
+    }
+    return r;
+}
+
 // ---------------------------------------------------------------------------------------------
 // errs(): analysis printers write here; opt flushes it to stderr at exit.
 

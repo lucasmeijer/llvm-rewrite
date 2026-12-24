@@ -135,7 +135,11 @@ fn psi_entry_for_percentile(pct: u64) -> PsiEntry {
     return psi_detailed[0];
 }
 
-fn psi_flag_u64(name: const u8[:], dflt: u64) -> u64 { flag_int(name, dflt as i64) as u64 }
+// cl::opt<uint64_t> for -profile-summary-{hot,cold}-count, cl::opt<int> / <unsigned> for the others
+fn psi_flag_u64(name: const u8[:], dflt: u64) -> u64 {
+    if ends_with(name, "-count") { return flag_u64(name, dflt); }
+    return flag_int(name, dflt as i64) as u64;
+}
 
 // ProfileSummaryInfo(M): refresh() + computeThresholds()
 fn psi_compute(m: i32) {

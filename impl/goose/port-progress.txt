@@ -304,6 +304,7 @@ lib/CodeGen/ShadowStackGCLowering.cpp 0.9  # new-PM pass whole; no legacy wrappe
 lib/CodeGen/LowerEmuTLS.cpp 0.85  # new-PM pass whole; no legacy pass (TargetPassConfig)
 lib/Transforms/CFGuard/CFGuard.cpp 0.85  # CFGuardPass whole; no legacy pass, isCFGuardCall / isCFGuardFunction
 lib/IR/VFABIDemangler.cpp 0.6  # tryDemangleForVFABI, getVectorVariantNames (vfabi.goose); not createFunctionType, setVectorVariantNames, hasValidParameterList
+lib/Analysis/Lint.cpp 0.95  # LintPass whole (lint.goose); no lintFunction/lintModule entry points
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass
 lib/Transforms/Utils/LowerAtomic.cpp 0.9  # all but FMaximumNum/FMinimumNum (not in goose's atomicrmw ops) and the strictfp builder (loud)

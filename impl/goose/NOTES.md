@@ -1976,6 +1976,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   (4) LowerAtomic uses a plain IRBuilder (ConstantFolder): cg_atomic.goose's cab_* builder folds with
   InstSimplifyFolder (ReplacementIRBuilder), so it is not reused. (5) A module without a target triple has
   modules[m].triple = -1: ut_triple(m).
+- L1.extra.analysis-misc (2026-12-24, partly): lint.goose (13/13 Lint tests; corpus sweep of `lint` 0 silent apart
+  from a verifier-message difference) and print-profile-summary (utility_passes.goose). Lint prints each message's
+  instruction with a fresh slot tracker (Value::print) and the gc.relocate info comment; it touches the function's
+  subtarget (st_touch) because LLVM's analyses do, which prints the "'+x' is not a recognized feature" warnings.
+  flags.goose has flag_u64 for cl::opt<uint64_t> (-profile-summary-{hot,cold}-count accept 2^64-1).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

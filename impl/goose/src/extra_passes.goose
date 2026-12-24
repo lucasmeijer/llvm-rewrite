@@ -30,6 +30,7 @@ import lower_matrix;
 import utility_passes;
 import ir_normalizer;
 import assume;
+import lint;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -70,6 +71,7 @@ let XP_GC_LOWERING = 1637;
 let XP_LOWER_INVOKE = 1638;
 let XP_LOWER_ATOMIC = 1639;
 let XP_INDIRECTBR_EXPAND = 1640;
+let XP_LINT = 1641;
 let XP_REQUIRE_NOOP_FN = 1632;      // require<uniformity>, require<ssp-layout> (analyses without IR effects)
 // module passes
 let XP_METARENAMER = 1900;
@@ -89,6 +91,7 @@ let XP_PRINT_MODULE = 1914;
 let XP_SHADOW_STACK_GC_LOWERING = 1915;
 let XP_REQUIRE_COLLECTOR_METADATA = 1916;
 let XP_GLOBAL_MERGE = 1917;
+let XP_PRINT_PROFILE_SUMMARY = 1918;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -239,6 +242,16 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "lower-invoke" { return XP_LOWER_INVOKE as i32, 0, false; }
     if name == "lower-atomic" { return XP_LOWER_ATOMIC as i32, 0, true; }
     if name == "indirectbr-expand" { return XP_INDIRECTBR_EXPAND as i32, 0, true; }
+    if xp_param_name_is(name, "lint") {
+        // parseLintOptions: parseSinglePassOption(Params, "abort-on-error", "LintPass")
+        let ps = xp_params(name, "lint");
+        var arg: i32 = 0;
+        if ps.len > 0 {
+            if ps == "abort-on-error" { arg = 1; }
+            else { xp_perr(str("invalid LintPass pass parameter '", ps, "'")); }
+        }
+        return XP_LINT as i32, arg, true;
+    }
     if name == "require<uniformity>" || name == "invalidate<uniformity>" { return XP_REQUIRE_NOOP_FN as i32, 0, true; }
     if name == "require<ssp-layout>" || name == "invalidate<ssp-layout>" { return XP_REQUIRE_NOOP_FN as i32, 1, true; }
     if xp_param_name_is(name, "normalize") { return XP_NORMALIZE as i32, irn_parse_options(xp_params(name, "normalize")), false; }
@@ -317,6 +330,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "print<inline-advisor>" { return XP_PRINT_INLINE_ADVISOR as i32, 0, true; }
     if name == "print" { return XP_PRINT_MODULE as i32, 0, true; }
     if name == "shadow-stack-gc-lowering" { return XP_SHADOW_STACK_GC_LOWERING as i32, 0, true; }
+    if name == "print-profile-summary" { return XP_PRINT_PROFILE_SUMMARY as i32, 0, true; }
     if xp_param_name_is(name, "global-merge") { return XP_GLOBAL_MERGE as i32, xp_global_merge_params(xp_params(name, "global-merge")), false; }
     if name == "require<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 0, true; }
     if name == "invalidate<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 1, true; }
@@ -384,8 +398,10 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_LOWER_INVOKE => "LowerInvokePass",
         XP_LOWER_ATOMIC => "LowerAtomicPass",
         XP_INDIRECTBR_EXPAND => "IndirectBrExpandPass",
+        XP_LINT => "LintPass",
         XP_SHADOW_STACK_GC_LOWERING => "ShadowStackGCLoweringPass",
         XP_GLOBAL_MERGE => "GlobalMergePass",
+        XP_PRINT_PROFILE_SUMMARY => "ProfileSummaryPrinterPass",
         XP_REQUIRE_COLLECTOR_METADATA => "RequireAnalysisPass",
         XP_PRINT_LOOP => "PrintLoopPass",
         XP_PRINT_MODULE => "PrintModulePass",
@@ -443,6 +459,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_LOWER_INVOKE => { return lower_invoke_run(fv); },
         XP_LOWER_ATOMIC => { return lower_atomic_run(fv); },
         XP_INDIRECTBR_EXPAND => { return indirectbr_expand_run(fv); },
+        XP_LINT => { return lint_run(fv, arg != 0); },
         XP_REQUIRE_NOOP_FN => { if arg == 0 { uniformity_check_target(fv); } return PA_ALL; },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
@@ -481,6 +498,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_PRINT_MODULE => { print_module_pass(m); return PA_ALL; },
         XP_SHADOW_STACK_GC_LOWERING => { return shadow_stack_gc_lowering_run(m); },
         XP_GLOBAL_MERGE => { return global_merge_run(m, arg); },
+        XP_PRINT_PROFILE_SUMMARY => { profile_summary_print(m); return PA_ALL; },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;
