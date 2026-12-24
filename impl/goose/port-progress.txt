@@ -317,3 +317,7 @@ lib/Transforms/Utils/LowerInvoke.cpp 0.9  # new-PM pass; no legacy pass
 lib/CodeGen/SafeStack.cpp 0.95  # goose_cgir: safe_stack.goose; not TryInlinePointerAddress's InlineFunction
 lib/CodeGen/SafeStackLayout.cpp 0.9  # goose_cgir: not the -safe-stack-layout=0 path
 lib/Analysis/StackLifetime.cpp 0.6  # goose_cgir: May liveness only; no Must, isAliveAfter or the printer
+lib/Transforms/ObjCARC/ObjCARCContract.cpp 0.95  # goose_cgir: objcarc_contract.goose; not the funclet colors
+lib/Analysis/ObjCARCInstKind.cpp 0.8  # goose_cgir: objcarc_util.goose; not the printer and the unused predicates
+lib/Transforms/ObjCARC/DependencyAnalysis.cpp 0.6  # goose_cgir: objcarc_util.goose; Depends only for RetainAutoreleaseDep / RetainAutoreleaseRVDep
+lib/Transforms/ObjCARC/ObjCARC.cpp 0.8  # goose_cgir: BundledRetainClaimRVs, createCallInstWithColors without colors

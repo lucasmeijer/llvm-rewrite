@@ -30,6 +30,7 @@ import pilc;
 import cg_atomic;
 import stack_protector;
 import safe_stack;
+import objcarc_contract;
 import expand_ir_insts;
 import replace_with_veclib;
 import dwarf_eh_prepare;
@@ -126,6 +127,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
     "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls", "large-data-threshold",
     "safe-stack-coloring", "safe-stack-layout", "safestack-use-pointer-address", "vector-library",
+    "enable-objc-arc-opts", "arc-contract-use-objc-claim-rv",
     // backend-only options: nothing before instruction selection reads them
     "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
     "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
@@ -297,10 +299,6 @@ fn cg_run(m: i32) {
 // FPPassManager::doInitialization: every function pass's doInitialization(M), in pass order
 fn cg_do_initialization(m: i32, passes: const i32[:]) {
     for p in passes {
-        if p == CG_OBJC_ARC_CONTRACT {
-            // ObjCARCContract::init: Run = ModuleHasARC(M)
-            if cg_module_has_arc(m) { cg_np("objc-arc-contract (a module with ObjC ARC calls)"); }
-        }
         if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC {
             // LowerIntrinsics::doInitialization (GCModuleInfo::getFunctionInfo instantiates each function's strategy:
             // llvm::getGCStrategy fails on an unknown name) / ShadowStackGCLowering::doInitialization
@@ -330,7 +328,11 @@ fn cg_np(what: const u8[:]) {
 fn cg_skip_function(fv: i32) -> bool { func_has_fn_attr(fv, AK_OptimizeNone) }
 
 fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
-    if p == CG_OBJC_ARC_CONTRACT { return PA_ALL; }   // init found no ARC (else cg_do_initialization failed)
+    if p == CG_OBJC_ARC_CONTRACT {
+        let ch, cfg = objcarc_contract_run(fv);
+        if !ch { return PA_ALL; }
+        return if cfg { PA_NONE } else { PA_CFG };
+    }
     // ExpandIRInstsLegacyPass (goose_extra's expand_ir_insts.goose; the AssumptionCache only matters for FRem)
     if p == CG_EXPAND_IR_INSTS { return expand_ir_insts_run(fv); }
     if p == CG_ATOMIC_EXPAND { return cg_atomic_expand_run(fv); }
@@ -422,19 +424,3 @@ fn cg_set_function_attributes(m: i32) {
 
 // ModuleHasARC(M) (llvm/include/llvm/Analysis/ObjCARCAnalysisUtils.h): a declaration of one of these
 // non-overloaded intrinsics exists
-let CG_ARC_IIDS: const i32[] = [
-    IID_objc_retain, IID_objc_release, IID_objc_autorelease, IID_objc_retainAutoreleasedReturnValue,
-    IID_objc_retainBlock, IID_objc_autoreleaseReturnValue, IID_objc_autoreleasePoolPush,
-    IID_objc_loadWeakRetained, IID_objc_loadWeak, IID_objc_destroyWeak, IID_objc_initWeak, IID_objc_copyWeak,
-    IID_objc_retainedObject, IID_objc_unretainedObject, IID_objc_unretainedPointer,
-    IID_objc_clang_arc_noop_use, IID_objc_clang_arc_use,
-];
-fn cg_module_has_arc(m: i32) -> bool {
-    var f = modules[m].first_func;
-    while f >= 0 {
-        let id = func_iid(f) as i32;
-        for k in CG_ARC_IIDS { if k == id { return true; } }
-        f = globs[glob_of(f)].next;
-    }
-    return false;
-}

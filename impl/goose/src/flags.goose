@@ -51,6 +51,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "jump-threading-phi-threshold", "jump-threading-across-loop-headers",
     "max-phi-entries-increase-after-removing-empty-block",   // read by simplifycfg (Local.cpp)
     "safe-stack-coloring", "safe-stack-layout", "safestack-use-pointer-address",   // SafeStack (safe_stack.goose)
+    "enable-objc-arc-opts", "arc-contract-use-objc-claim-rv",                     // ObjCARCContract
     "emulated-tls",                                      // codegen (TargetOptions): llc runs LowerEmuTLS for it
     "enable-coldcc-stress-test", "coldcc-rel-freq", "optimize-non-fmv-callers", "max-ifunc-versions",   // globalopt
     "internalize-public-api-list", "internalize-public-api-file",
