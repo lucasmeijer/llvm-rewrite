@@ -231,7 +231,8 @@ fn cgp_split_indirectbr_critical_edges(fv: i32) -> bool {
             if idl >= 0 { inst_set_md(nind, 0, idl); }
             let mp = new_inst(OP_PHI, vals[iphi].ty, 2);
             vals[mp].nops = 0;
-            if merge_at >= 0 { inst_insert_before(mp, merge_at); } else { block_append_inst(body, mp); }
+            // MergePHI->insertBefore(MergeInsert): getFirstInsertionPt has the head bit (in front of the records)
+            if merge_at >= 0 { inst_insert_before_head(mp, merge_at); } else { block_append_inst(body, mp); }
             set_name(mp, "merge");
             phi_add_incoming(mp, nind, target);
             phi_add_incoming(mp, dphi, direct);
