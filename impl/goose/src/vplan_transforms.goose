@@ -784,7 +784,13 @@ fn vpt_narrow_to_single_scalar_recipes() {
                 // only llvm.masked.{u,s}{div,rem} with a first-lane-only use are narrowed
                 let id = vpr[r].iid;
                 if vp_only_first_lane_used(vpr[r].def) && (id == IID_masked_udiv || id == IID_masked_sdiv || id == IID_masked_urem || id == IID_masked_srem) {
-                    vp_unported("narrowing masked division intrinsics");
+                    let opc = if id == IID_masked_udiv { OP_UDIV } else if id == IID_masked_sdiv { OP_SDIV } else if id == IID_masked_urem { OP_UREM } else { OP_SREM };
+                    vpb_set_before(r);
+                    let one = vp_const_int(vp_scalar_type(vpr[r].def), 1);
+                    let sd = vpb_nary(OP_SELECT as i32, [vp_op(r, 2), vp_op(r, 1), one], vpf_none(), -1, "", -1);
+                    let cl = vpb_nary(opc as i32, [vp_op(r, 0), vpr[sd].def], vp_default_flags(opc as i32, -1), vpr[r].dl, "", -1);
+                    vp_rauw(vpr[r].def, vpr[cl].def);
+                    vp_erase_recipe(r);
                 }
                 r = prev;
                 continue;

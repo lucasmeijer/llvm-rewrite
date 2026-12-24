@@ -340,7 +340,16 @@ fn lvp_try_to_widen(vpi: i32) -> i32 {
     let i = vp_underlying_instr(vpi);
     let o = vpr[vpi].opcode as i64;
     if o == OP_SDIV || o == OP_UDIV || o == OP_SREM || o == OP_UREM {
-        if cm_is_predicated_inst(i) { vp_unported("masked division intrinsics"); }
+        // not provably safe: a masked intrinsic (VPWidenIntrinsicRecipe without an underlying call)
+        if cm_is_predicated_inst(i) {
+            let id = if o == OP_UDIV { IID_masked_udiv } else if o == OP_SDIV { IID_masked_sdiv } else if o == OP_UREM { IID_masked_urem } else { IID_masked_srem };
+            var mops: i32[>..<] = [];
+            xv_to(vpr[vpi].ops, mops);
+            let r = vp_new_single_def(VPR_WIDEN_INTRINSIC, mops, vals[i].ty as i32, -1, vpr[vpi].dl);
+            vpr[r].iid = id as i32;
+            vpr[r].f = vpf_none();
+            return r;
+        }
     }
     if o == OP_SDIV || o == OP_UDIV || o == OP_SREM || o == OP_UREM || o == OP_ADD || o == OP_AND || o == OP_ASHR ||
        o == OP_FADD || o == OP_FCMP || o == OP_FDIV || o == OP_FMUL || o == OP_FNEG || o == OP_FREM || o == OP_FSUB ||

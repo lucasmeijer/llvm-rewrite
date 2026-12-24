@@ -299,8 +299,19 @@ recursive fn vp_scev_for_value(v: i32, pse: i32, l: i32) -> i32 {
     }
     if opc >= 0 && vpm_arity_ok(r, 1) && (opc as i64 == OP_TRUNC || opc as i64 == OP_ZEXT || opc as i64 == OP_SEXT) {
         if opc as i64 == OP_SEXT {
-            let s0 = vp_def(vp_op(r, 0));
-            if vpm_opcode(s0, true) == OP_SUB as i32 { vp_unported("getSCEVExprForVPValue of sext(sub)"); }
+            // mirror createSCEV's sext(sub nsw): push the sign extension onto the operands
+            let lv = vp_op(r, 0);
+            let okq, sl, sr = vpm_binary(lv, OP_SUB);
+            let s0 = vp_def(lv);
+            if okq && s0 >= 0 && vpr[s0].f.ot == VOT_OVERFLOWING && vpr[s0].f.nsw &&
+               vp_poison_guarantees_ub(lv) {
+                let v1 = vp_scev_for_value(sl, pse, l);
+                let v2 = vp_scev_for_value(sr, pse, l);
+                if !sc_is_cnc(v1) && !sc_is_cnc(v2) {
+                    let dt = vp_scalar_type(v);
+                    return sc_get_minus(sc_get_sign_extend(v1, dt, 0), sc_get_sign_extend(v2, dt, 0), SF_NSW, 0);
+                }
+            }
         }
         let a = vp_scev_for_value(vp_op(r, 0), pse, l);
         if sc_is_cnc(a) { return SCEV_CNC; }
@@ -311,9 +322,22 @@ recursive fn vp_scev_for_value(v: i32, pse: i32, l: i32) -> i32 {
         else { e = sc_get_sign_extend(a, dt, 0); }
         return pse_get_predicated_scev(pse, e);
     }
-    if r >= 0 && (vpr[r].kind == VPR_WIDEN_INTRINSIC || (vpr[r].kind == VPR_INSTRUCTION && vpr[r].opcode == VPI_INTRINSIC) ||
-                  (opc as i64 == OP_CALL)) {
-        vp_unported("getSCEVExprForVPValue of an intrinsic");
+    if r >= 0 {
+        // m_Intrinsic<umax / smax / umin / smin>(LHS, RHS) and m_Intrinsic<abs>(X, _)
+        let iid = vp_intrinsic_id(r);
+        if (iid == IID_umax || iid == IID_smax || iid == IID_umin || iid == IID_smin) && vp_nops(r) >= 2 {
+            let a = vp_scev_for_value(vp_op(r, 0), pse, l);
+            if sc_is_cnc(a) { return SCEV_CNC; }
+            let b = vp_scev_for_value(vp_op(r, 1), pse, l);
+            if sc_is_cnc(b) { return SCEV_CNC; }
+            let e = if iid == IID_umax { sc_umax(a, b) } else if iid == IID_smax { sc_smax(a, b) } else if iid == IID_umin { sc_umin(a, b) } else { sc_smin(a, b) };
+            return pse_get_predicated_scev(pse, e);
+        }
+        if iid == IID_abs && vp_nops(r) >= 2 {
+            let a = vp_scev_for_value(vp_op(r, 0), pse, l);
+            if sc_is_cnc(a) { return SCEV_CNC; }
+            return pse_get_predicated_scev(pse, sc_get_abs(a, false));
+        }
     }
     let g = vp_match_gep(v);
     if g >= 0 {
