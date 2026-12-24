@@ -34,9 +34,15 @@ xl_lower_cttz :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     if mvt_is_vector(vt) xl_fatal("unsupported: vector CTTZ");
     bits := cast(u64) mvt_size_in_bits(vt);
     n0 := sd_op(dag, n, 0);
-    non_zero := sd_vopc(dag, n0) == ISD.Constant && !sd_const_is_zero(dag, n0.node);
-    r := sd_get_node_vts(dag, X86ISD.BSF, sd_get_vt_list(dag, vt, .i32), .[sd_get_undef(dag, vt), n0]);
-    if non_zero return r;
+    non_zero_src := sd_is_known_never_zero(dag, n0);
+    // Check if we can safely pass a result though BSF for zero sources (Subtarget.hasBitScanPassThrough: 64-bit).
+    pass_thru := sd_get_undef(dag, vt);
+    if !non_zero_src && st_is64Bit(st) pass_thru = sd_get_constant(dag, bits, vt);
+    // Issue a bsf (scan bits forward) which also sets EFLAGS.
+    r := sd_get_node_vts(dag, X86ISD.BSF, sd_get_vt_list(dag, vt, .i32), .[pass_thru, n0]);
+    // Skip CMOV if src is never zero or we're using a pass through value.
+    if non_zero_src || !xl_is_undef(dag, pass_thru) return r;
+    // If src is zero (i.e. bsf sets ZF), returns NumBits.
     return xl_cmov(dag, vt, r, sd_get_constant(dag, bits, vt), X86.COND_E, .{ r.node, 1 });
 }
 

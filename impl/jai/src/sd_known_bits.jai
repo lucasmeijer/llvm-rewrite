@@ -742,3 +742,83 @@ sd_ir_constant_splat_known :: (c: Value_Id, bits: u32) -> Sd_Known {
     }
     return .{};
 }
+
+// SelectionDAG::isKnownNeverZero (SelectionDAG.cpp). Scalar values only: our known bits are scalar, so for a vector
+// value (BUILD_VECTOR, SPLAT_VECTOR, EXTRACT_VECTOR_ELT's source, VECTOR_SHUFFLE with demanded elements) this answers
+// "not known" (false), which callers treat as the conservative case.
+sd_is_known_never_zero :: (dag: *Sel_Dag, op: SDValue, depth := 0) -> bool {
+    if depth >= SD_MAX_RECURSION_DEPTH return false;   // Limit search depth.
+    vt := sd_vt(dag, op);
+    if mvt_is_vector(vt) || !mvt_is_integer(vt) return false;
+    n := op.node;
+    // If the value is a constant, we can obviously see if it is a zero or not (ISD::matchUnaryPredicate).
+    if sd_is_constant(dag, op) return !sd_const_is_zero(dag, n);
+    nz :: (i: u32) -> bool #expand { return sd_is_known_never_zero(dag, sd_op(dag, n, i), depth + 1); }
+    kb :: (i: u32) -> Sd_Known #expand { return sd_compute_known_bits(dag, sd_op(dag, n, i), depth + 1); }
+    flags := dag.n_flags[n];
+    opc := sd_opc(dag, n);
+    if opc == {
+      case ISD.OR;
+        return nz(1) || nz(0);
+      case ISD.VSELECT; #through;
+      case ISD.SELECT;
+        return nz(1) && nz(2);
+      case ISD.SHL;
+        if (flags & SDF_NSW) || (flags & SDF_NUW) return nz(0);
+        val := kb(0);
+        // 1 << X is never zero.
+        if val.one & 1 return true;
+        // If max shift cnt of known ones is non-zero, result is non-zero.
+        max_cnt := kb_max_value(kb(1));
+        if val.bits != 0 && max_cnt < cast(u64) val.bits && ((val.one << max_cnt) & kb_mask(val.bits)) != 0 return true;
+      case ISD.UADDSAT; #through;
+      case ISD.UMAX;
+        return nz(1) || nz(0);
+      case ISD.UMIN;
+        return nz(1) && nz(0);
+      // For smin/smax: If either operand is known negative/positive respectively we don't need the other to be
+      // known at all.
+      case ISD.SMAX;
+        op1 := kb(1);
+        if kb_is_non_negative(op1) && op1.one != 0 return true;   // isStrictlyPositive
+        op0 := kb(0);
+        if kb_is_non_negative(op0) && op0.one != 0 return true;
+        if op1.one != 0 && op0.one != 0 return true;               // isNonZero
+        return nz(1) && nz(0);
+      case ISD.SMIN;
+        op1 := kb(1);
+        if kb_is_negative(op1) return true;
+        op0 := kb(0);
+        if kb_is_negative(op0) return true;
+        if op1.one != 0 && op0.one != 0 return true;
+        return nz(1) && nz(0);
+      case ISD.ROTL; #through; case ISD.ROTR; #through; case ISD.BITREVERSE; #through; case ISD.BSWAP; #through;
+      case ISD.CTPOP; #through; case ISD.ABS; #through; case ISD.ABS_MIN_POISON;
+        return nz(0);
+      case ISD.SRA; #through;
+      case ISD.SRL;
+        if flags & SDF_EXACT return nz(0);
+        val := kb(0);
+        if kb_is_negative(val) return true;
+        // If max shift cnt of known ones is non-zero, result is non-zero.
+        max_cnt := kb_max_value(kb(1));
+        if val.bits != 0 && max_cnt < cast(u64) val.bits && (val.one >> max_cnt) != 0 return true;
+      case ISD.UDIV; #through;
+      case ISD.SDIV;
+        // div exact can only produce a zero if the dividend is zero.
+        if flags & SDF_EXACT return nz(0);
+      case ISD.ADD;
+        if flags & SDF_NUW { if nz(1) || nz(0) return true; }
+      case ISD.SUB;
+        if sd_is_constant(dag, sd_op(dag, n, 0)) && sd_const_is_zero(dag, sd_op(dag, n, 0).node) return nz(1);   // isNullConstant
+        k0 := kb(0); k1 := kb(1);
+        // KnownBits::ne: definitely different when some bit is known one on one side and known zero on the other
+        return k0.bits != 0 && k1.bits == k0.bits && ((k0.one & k1.zero) | (k0.zero & k1.one)) != 0;
+      case ISD.MUL;
+        if (flags & SDF_NSW) || (flags & SDF_NUW) { if nz(1) && nz(0) return true; }
+      case ISD.ZERO_EXTEND; #through;
+      case ISD.SIGN_EXTEND;
+        return nz(0);
+    }
+    return sd_compute_known_bits(dag, op, depth).one != 0;   // isNonZero
+}
