@@ -34,6 +34,7 @@ import lint;
 import expand_ir_insts;
 import gvn_hoist;
 import gvn_sink;
+import code_extractor;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -100,6 +101,7 @@ let XP_SHADOW_STACK_GC_LOWERING = 1915;
 let XP_REQUIRE_COLLECTOR_METADATA = 1916;
 let XP_GLOBAL_MERGE = 1917;
 let XP_PRINT_PROFILE_SUMMARY = 1918;
+let XP_LOOP_EXTRACT = 1919;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -350,6 +352,8 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "print" { return XP_PRINT_MODULE as i32, 0, true; }
     if name == "shadow-stack-gc-lowering" { return XP_SHADOW_STACK_GC_LOWERING as i32, 0, true; }
     if name == "print-profile-summary" { return XP_PRINT_PROFILE_SUMMARY as i32, 0, true; }
+    if name == "loop-extract" { return XP_LOOP_EXTRACT as i32, 0, false; }
+    if name == "loop-extract<single>" { return XP_LOOP_EXTRACT as i32, 1, false; }
     if xp_param_name_is(name, "global-merge") { return XP_GLOBAL_MERGE as i32, xp_global_merge_params(xp_params(name, "global-merge")), false; }
     if name == "require<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 0, true; }
     if name == "invalidate<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 1, true; }
@@ -426,6 +430,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_SHADOW_STACK_GC_LOWERING => "ShadowStackGCLoweringPass",
         XP_GLOBAL_MERGE => "GlobalMergePass",
         XP_PRINT_PROFILE_SUMMARY => "ProfileSummaryPrinterPass",
+        XP_LOOP_EXTRACT => "LoopExtractorPass",
         XP_REQUIRE_COLLECTOR_METADATA => "RequireAnalysisPass",
         XP_PRINT_LOOP => "PrintLoopPass",
         XP_PRINT_MODULE => "PrintModulePass",
@@ -528,6 +533,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_SHADOW_STACK_GC_LOWERING => { return shadow_stack_gc_lowering_run(m); },
         XP_GLOBAL_MERGE => { return global_merge_run(m, arg); },
         XP_PRINT_PROFILE_SUMMARY => { profile_summary_print(m); return PA_ALL; },
+        XP_LOOP_EXTRACT => { return loop_extractor_run(m, arg as i64); },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;
