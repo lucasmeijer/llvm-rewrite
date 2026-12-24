@@ -2260,26 +2260,39 @@ sdb_visit_call :: (b: *Sd_Builder, i: Value_Id) {
         e.node = sdb_get_value(b, v);
         e.ty = vtype(v);
         k := cast(u32) a;
-        e.is_sext = call_param_has_attr(i, k, .SExt);
-        e.is_zext = call_param_has_attr(i, k, .ZExt);
-        e.is_noext = call_param_has_attr(i, k, .NoExt);
-        e.is_inreg = call_param_has_attr(i, k, .InReg);
-        e.is_sret = call_param_has_attr(i, k, .StructRet);
-        e.is_nest = call_param_has_attr(i, k, .Nest);
-        e.is_byval = call_param_has_attr(i, k, .ByVal);
-        e.is_preallocated = call_param_has_attr(i, k, .Preallocated);
-        e.is_inalloca = call_param_has_attr(i, k, .InAlloca);
-        e.is_returned = call_param_has_attr(i, k, .Returned);
-        e.is_swift_self = call_param_has_attr(i, k, .SwiftSelf);
-        e.is_swift_async = call_param_has_attr(i, k, .SwiftAsync);
-        e.is_swift_error = call_param_has_attr(i, k, .SwiftError);
-        if e.is_preallocated || e.is_inalloca fatal("unsupported: inalloca/preallocated call arguments");
-        // ArgListEntry::setAttributes: Alignment = getParamStackAlign, else (byval) getParamAlign
-        sa := call_param_attr(i, k, .StackAlignment);
-        if sa e.alignment = sa.ival;
-        if e.is_byval {
-            e.indirect_type = call_param_byval_type(i, k);
-            if !e.alignment { pa := call_param_attr(i, k, .Alignment); if pa e.alignment = pa.ival; }
+        // ArgListEntry::setAttributes (CallBase::paramHasAttr: the call site's attributes, then the callee's): the
+        // two attribute sets are looked up once per argument
+        set1 := attr_list_param(inst(i).attrs, k);
+        set2: u32 = 0;
+        callee_fn := call_called_function(i);
+        if callee_fn != NONE set2 = attr_list_param(glob(callee_fn).attrs, k);
+        if set1 || set2 {
+            pa :: (s1: u32, s2: u32, kind: Attr_Kind) -> *Attr {
+                r := attr_set_find(s1, kind);
+                if r return r;
+                return attr_set_find(s2, kind);
+            }
+            e.is_sext = pa(set1, set2, .SExt) != null;
+            e.is_zext = pa(set1, set2, .ZExt) != null;
+            e.is_noext = pa(set1, set2, .NoExt) != null;
+            e.is_inreg = pa(set1, set2, .InReg) != null;
+            e.is_sret = pa(set1, set2, .StructRet) != null;
+            e.is_nest = pa(set1, set2, .Nest) != null;
+            e.is_byval = pa(set1, set2, .ByVal) != null;
+            e.is_preallocated = pa(set1, set2, .Preallocated) != null;
+            e.is_inalloca = pa(set1, set2, .InAlloca) != null;
+            e.is_returned = pa(set1, set2, .Returned) != null;
+            e.is_swift_self = pa(set1, set2, .SwiftSelf) != null;
+            e.is_swift_async = pa(set1, set2, .SwiftAsync) != null;
+            e.is_swift_error = pa(set1, set2, .SwiftError) != null;
+            if e.is_preallocated || e.is_inalloca fatal("unsupported: inalloca/preallocated call arguments");
+            // ArgListEntry::setAttributes: Alignment = getParamStackAlign, else (byval) getParamAlign
+            sa := pa(set1, set2, .StackAlignment);
+            if sa e.alignment = sa.ival;
+            if e.is_byval {
+                e.indirect_type = call_param_byval_type(i, k);
+                if !e.alignment { pal := pa(set1, set2, .Alignment); if pal e.alignment = pal.ival; }
+            }
         }
         array_add(*args, e);
         // an explicit sret argument that is an Instruction may point to function-local memory: no tail call

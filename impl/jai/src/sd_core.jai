@@ -642,11 +642,19 @@ sd_set_node_key :: (dag: *Sel_Dag, n: u32, k: *Sd_Key, h: u32) {
 sd_remove_from_cse :: (dag: *Sel_Dag, n: u32) -> bool {
     len := dag.n_key_len[n];
     if len == 0 return false;
-    i := sd_cse_find_slot(dag, dag.key_pool.data + dag.n_key_off[n], len, dag.n_key_hash[n]);
-    erased := false;
-    if i >= 0 && dag.cse_slots[i].node == n { dag.cse_slots[i].node = SD_CSE_TOMB; erased = true; }
     dag.n_key_len[n] = 0;
-    return erased;
+    // The slot holding n, found by n itself rather than by comparing keys: a key is in the map at most once, so the
+    // probe from n's hash meets n's slot or none (n was replaced in the map by an equal node, or never inserted).
+    if dag.cse_slots.count == 0 return false;
+    mask := dag.cse_slots.count - 1;
+    gen := dag.cse_gen;
+    i := cast(s64) dag.n_key_hash[n] & mask;
+    slots := dag.cse_slots.data;
+    while slots[i].gen == gen {
+        if slots[i].node == n { slots[i].node = SD_CSE_TOMB; return true; }
+        i = (i + 1) & mask;
+    }
+    return false;
 }
 
 // SDNodeFlags intersection on CSE hit (SelectionDAG::getNode: E->intersectFlagsWith(Flags))

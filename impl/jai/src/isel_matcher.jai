@@ -600,6 +600,10 @@ Isel_Scratch :: struct {
     recorded: [..] Isel_Recorded;
     matched_mem_refs: [..] u32;
     chain_nodes_matched: [..] u32;
+    // EmitNode/MorphNodeTo's VTs and Ops, CheckPredicateWithOperands' Operands (SmallVectors in LLVM)
+    emit_vts: [..] MVT;
+    emit_ops: [..] SDValue;
+    pred_ops: [..] SDValue;
 }
 isel_scratch: [..] Isel_Scratch;
 isel_scratch_depth: s64;
@@ -661,12 +665,14 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
     recorded := sc.recorded; recorded.count = 0;               // RecordedNodes: (value, parent)
     matched_mem_refs := sc.matched_mem_refs; matched_mem_refs.count = 0;
     chain_nodes_matched := sc.chain_nodes_matched; chain_nodes_matched.count = 0;
+    emit_vts := sc.emit_vts; emit_ops := sc.emit_ops; pred_ops := sc.pred_ops;
     defer {
         // hand the (possibly grown) buffers back for the next call
         isel_scratch_depth -= 1;
         sc := *isel_scratch[scratch_depth];
         sc.node_stack = node_stack; sc.match_scopes = match_scopes; sc.saved_stacks = saved_stacks;
         sc.recorded = recorded; sc.matched_mem_refs = matched_mem_refs; sc.chain_nodes_matched = chain_nodes_matched;
+        sc.emit_vts = emit_vts; sc.emit_ops = emit_ops; sc.pred_ops = pred_ops;
     }
     n := SDValue.{node_to_match, 0};
     array_add(*node_stack, n);
@@ -851,11 +857,11 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             ok = false;
           case OPC.CheckPredicateWithOperands;
             op_num := isel_get_u8(table, *idx);
-            operands: [..] SDValue;
-            operands.allocator = temp;
-            for i: 0..(cast(s64) op_num) - 1 array_add(*operands, recorded[isel_get_u8(table, *idx)].v);
+            operands := *pred_ops;
+            operands.count = 0;
+            for i: 0..(cast(s64) op_num) - 1 array_add(operands, recorded[isel_get_u8(table, *idx)].v);
             pred_no := isel_get_u8(table, *idx);
-            if x86_isel_check_node_predicate_with_operands(st, n, pred_no, operands) continue;
+            if x86_isel_check_node_predicate_with_operands(st, n, pred_no, operands.*) continue;
             ok = false;
           case OPC.CheckComplexPat; #through;
           case OPC.CheckComplexPat0; #through;
@@ -1211,22 +1217,22 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             else if opcode >= OPC.EmitNode0Chain && opcode <= OPC.EmitNode2Chain num_vts = opcode - OPC.EmitNode0Chain;
             else num_vts = isel_get_u8(table, *idx);
 
-            vts: [..] MVT;
-            vts.allocator = temp;
+            vts := *emit_vts;
+            vts.count = 0;
             by_hw := opcode == OPC.EmitNodeByHwMode || opcode == OPC.MorphNodeToByHwMode;
             for i: 0..(cast(s64) num_vts) - 1 {
                 vt := ifx by_hw then isel_get_hw_mode_vt(st, table, *idx) else isel_get_simple_vt(table, *idx);
                 if vt == .iPTR vt = isel_pointer_ty(st);
-                array_add(*vts, vt);
+                array_add(vts, vt);
             }
-            if emit_node_info & OPFL_Chain array_add(*vts, .Other);
-            if emit_node_info & OPFL_GlueOutput array_add(*vts, .Glue);
-            vt_list := isel_get_vt_list(dag, vts);
+            if emit_node_info & OPFL_Chain array_add(vts, .Other);
+            if emit_node_info & OPFL_GlueOutput array_add(vts, .Glue);
+            vt_list := isel_get_vt_list(dag, vts.*);
 
             // Get the operand list.
             num_ops := isel_get_u8(table, *idx);
-            ops: [..] SDValue;
-            ops.allocator = temp;
+            ops := *emit_ops;
+            ops.count = 0;
             if num_ops != 0 {
                 oi := cast(u64) table[idx]; idx += 1;
                 if oi & 128 oi = isel_get_vbr(oi, table, *idx);
@@ -1235,7 +1241,7 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                     rec_no := cast(u64) operand_lists[operand_index]; operand_index += 1;
                     if rec_no & 128 rec_no = isel_get_vbr(rec_no, operand_lists, *operand_index);
                     assert(rec_no < cast(u64) recorded.count, "Invalid EmitNode");
-                    array_add(*ops, recorded[rec_no].v);
+                    array_add(ops, recorded[rec_no].v);
                 }
             }
 
@@ -1250,14 +1256,14 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
                 for i: first..nops - 1 {
                     v := isel_operand(dag, node_to_match, cast(u32) i);
                     if isel_value_type(dag, v) == .Glue break;
-                    array_add(*ops, v);
+                    array_add(ops, v);
                 }
             }
 
             // If this has chain/glue inputs, add them.
-            if emit_node_info & OPFL_Chain array_add(*ops, input_chain);
-            if !isel_is_null(deactivation_symbol) array_add(*ops, deactivation_symbol);
-            if (emit_node_info & OPFL_GlueInput) && !isel_is_null(input_glue) array_add(*ops, input_glue);
+            if emit_node_info & OPFL_Chain array_add(ops, input_chain);
+            if !isel_is_null(deactivation_symbol) array_add(ops, deactivation_symbol);
+            if (emit_node_info & OPFL_GlueInput) && !isel_is_null(input_glue) array_add(ops, input_glue);
 
             // Check whether any matched node could raise an FP exception. Since all such nodes must have a chain,
             // it suffices to check ChainNodesMatched. We need to perform this check before potentially modifying
@@ -1273,16 +1279,16 @@ isel_select_code_common :: (st: *Isel_State, node_to_match_in: u32, table: [] u8
             if !is_morph_node_to {
                 // If this is a normal EmitNode command, just create the new node and add the results to the
                 // RecordedNodes list.
-                res = isel_get_machine_node(dag, target_opc, node_to_match, vt_list, ops);
+                res = isel_get_machine_node(dag, target_opc, node_to_match, vt_list, ops.*);
                 // Add all the non-glue/non-chain results to the RecordedNodes list.
-                for vt, i: vts {
+                for vt, i: vts.* {
                     if vt == .Other || vt == .Glue break;
                     array_add(*recorded, .{SDValue.{res, cast(u32) i}, ISEL_NO_NODE});
                 }
             } else {
                 assert(isel_opcode(dag, node_to_match) != ISD.DELETED_NODE, "NodeToMatch was removed partway through selection");
                 mark := isel_deleted_mark(dag);
-                res = isel_morph_node(st, node_to_match, target_opc, vt_list, ops, emit_node_info);
+                res = isel_morph_node(st, node_to_match, target_opc, vt_list, ops.*, emit_node_info);
                 // DAGNodeDeletedListener: drop deleted nodes from ChainNodesMatched.
                 for d: isel_deleted_since(dag, mark) {
                     assert(d.e == ISEL_NO_NODE || !array_find(chain_nodes_matched, d.n), "Chain node replaced during MorphNode");
