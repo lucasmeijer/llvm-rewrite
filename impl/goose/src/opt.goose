@@ -94,6 +94,9 @@ fn main() {
             }
         }
         else if starts_with(a, "-mcpu=") { cl_mcpu.append(a[6..]); }
+        // -pass-remarks*=<regex>: no pass emits remarks yet, so only a regex that selects transform-warning alone
+        // (whose OptimizationFailure diagnostics are warnings, printed with or without these flags) is accepted
+        else if a == "-pass-remarks-missed=transform-warning" || a == "-pass-remarks-analysis=transform-warning" || a == "-pass-remarks=transform-warning" { }
         else if starts_with(a, "-opt-bisect-limit=") {
             let v, ok = parse_int(a[18..]);
             if !ok { write_stderr("opt: invalid -opt-bisect-limit\n"); exit(1); }

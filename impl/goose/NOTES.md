@@ -1871,6 +1871,23 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   umul.with.overflow condition replaces it). LoopFusion's DA queries use the SameSD levels of
   dependence_analysis.goose; `moveInstructionsToTheEnd` would loop forever on an unmovable instruction in LLVM (we
   fail loudly). `guard` is a Goose keyword (not usable as a field name). Sweep loop(loop-flatten): 0 differs.
+- Strength reduction (L1.extra.strength-reduction, 2026-12-24): nary_reassociate.goose,
+  separate_const_offset_from_gep.goose (both `<lower-gep>` modes), slsr.goose; 30/30. Traps: `iop()` on a constant
+  expression is not its opcode (use `opcode_of`; PatternMatch's m_Add / m_PtrAdd also match ConstantExprs).
+  `sc_get_gep_expr(base, b, ...)` and the other SCEV n-ary builders pop their operands off `ss` (resize to `b`),
+  so an index list that is reused must live in a local array and be pushed again for each call. Without a target
+  triple, TTI's isLegalAddressingMode rejects every nonzero offset, so SeparateConstOffsetFromGEP mostly just
+  rewrites flags there. SLSR's maps (DependencyGraph = MapVector, CandidateDict and SCEVToInsts only looked up)
+  do not leak DenseMap order. Sweeps: nary-reassociate 0 differs, separate-const-offset-from-gep (both modes) 0 differs,
+  slsr 0 differs.
+- L1.extra.loop-misc (in progress): loop_bound_split.goose, loop_versioning_licm.goose (over loop_versioning.goose
+  and ast.goose; AliasSetTracker::add now skips instructions that neither read nor write memory, as addUnknown does),
+  hardware_loops.goose (the new-PM pass reads only its `<...>` parameters; the `-force-hardware-loops`... cl::opts
+  are accepted and ignored like LLVM's HardwareLoopsPass does; X86 never finds a hardware loop profitable, so
+  nothing happens without `force-hardware-loops`). transform-warning was already in o2_small.goose: opt now accepts
+  `-pass-remarks{,-missed,-analysis}=transform-warning` only (its diagnostics are warnings, printed anyway; any other
+  remark regex still fails loudly since no pass emits remarks). Its vectorizer-loop-kind test needs LoopVectorize to
+  set llvm.loop.vectorize.body / .epilogue. LoopUnrollAndJam is not ported yet.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

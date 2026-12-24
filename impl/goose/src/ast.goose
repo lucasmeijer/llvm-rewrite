@@ -333,5 +333,8 @@ fn ast_add_inst(i: i32) {
         ast_add_memory_location(ml_get(i), if o == OP_LOAD { AS_REF } else { AS_MOD });
         return;
     }
+    // neither reads nor writes memory: addUnknown returns at once (and a call that accesses no memory takes the
+    // onlyAccessesArgMemory path with no pointer argument to add)
+    if o != OP_VAARG && !inst_may_read_memory(i) && !inst_may_write_memory(i) { return; }
     fatal("AliasSetTracker::add of a non-load/store instruction is not ported yet");
 }

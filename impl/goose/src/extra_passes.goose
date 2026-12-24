@@ -19,6 +19,12 @@ import regioninfo;
 import structurize_cfg;
 import loop_flatten;
 import loop_fusion;
+import nary_reassociate;
+import separate_const_offset_from_gep;
+import slsr;
+import loop_bound_split;
+import loop_versioning_licm;
+import hardware_loops;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -32,11 +38,17 @@ let XP_UNIFY_LOOP_EXITS = 1608;
 let XP_FIX_IRREDUCIBLE = 1609;
 let XP_PRINT_REGIONS = 1610;
 let XP_LOOP_FUSION = 1612;
+let XP_NARY_REASSOCIATE = 1613;
+let XP_SEPARATE_CONST_OFFSET_FROM_GEP = 1614;   // arg: 1 = lower-gep
+let XP_SLSR = 1615;
+let XP_HARDWARE_LOOPS = 1616;   // arg: hwl_parse_options
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
 let XP_LOOP_PREDICATION = 1801;
 let XP_LOOP_FLATTEN = 1802;       // a loop-nest pass
+let XP_LOOP_BOUND_SPLIT = 1803;
+let XP_LOOP_VERSIONING_LICM = 1804;
 
 fn xp_params(name: const u8[:], base: const u8[:]) -> const u8[:] {
     if name.len <= base.len { return ""; }
@@ -120,6 +132,25 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "fix-irreducible" { return XP_FIX_IRREDUCIBLE as i32, 0, false; }
     if name == "print<regions>" { return XP_PRINT_REGIONS as i32, 0, true; }
     if name == "loop-fusion" { return XP_LOOP_FUSION as i32, 0, false; }
+    if name == "nary-reassociate" { return XP_NARY_REASSOCIATE as i32, 0, false; }
+    if name == "slsr" { return XP_SLSR as i32, 0, false; }
+    if xp_param_name_is(name, "hardware-loops") {
+        return XP_HARDWARE_LOOPS as i32, hwl_parse_options(xp_params(name, "hardware-loops")), false;
+    }
+    if xp_param_name_is(name, "separate-const-offset-from-gep") {
+        // parseSinglePassOption(Params, "lower-gep", "SeparateConstOffsetFromGEP")
+        var ps = xp_params(name, "separate-const-offset-from-gep");
+        var arg: i32 = 0;
+        while ps.len > 0 {
+            var j: i64 = 0;
+            while j < ps.len && ps[j] != ';' { j++; }
+            let pn = ps[..j];
+            if pn == "lower-gep" { arg = 1; }
+            else { xp_perr(str("invalid SeparateConstOffsetFromGEP pass parameter '", pn, "'")); }
+            ps = if j < ps.len { ps[j + 1..] } else { ps[ps.len..] };
+        }
+        return XP_SEPARATE_CONST_OFFSET_FROM_GEP as i32, arg, false;
+    }
     if xp_param_name_is(name, "structurizecfg") {
         // parseStructurizeCFGPassOptions: skip-uniform-regions
         let ps = xp_params(name, "structurizecfg");
@@ -139,6 +170,8 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "guard-widening" { return XP_GUARD_WIDENING_LOOP as i32, 0, false; }
     if name == "loop-predication" { return XP_LOOP_PREDICATION as i32, 0, false; }
     if name == "loop-flatten" { return XP_LOOP_FLATTEN as i32, 0, false; }
+    if name == "loop-bound-split" { return XP_LOOP_BOUND_SPLIT as i32, 0, false; }
+    if name == "loop-versioning-licm" { return XP_LOOP_VERSIONING_LICM as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -166,9 +199,15 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PRINT_REGIONS => "RegionInfoPrinterPass",
         XP_STRUCTURIZE_CFG => "StructurizeCFGPass",
         XP_LOOP_FUSION => "LoopFusePass",
+        XP_NARY_REASSOCIATE => "NaryReassociatePass",
+        XP_SEPARATE_CONST_OFFSET_FROM_GEP => "SeparateConstOffsetFromGEPPass",
+        XP_SLSR => "StraightLineStrengthReducePass",
+        XP_HARDWARE_LOOPS => "HardwareLoopsPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
         XP_LOOP_FLATTEN => "LoopFlattenPass",
+        XP_LOOP_BOUND_SPLIT => "LoopBoundSplitPass",
+        XP_LOOP_VERSIONING_LICM => "LoopVersioningLICMPass",
         _ => "Pass",
     };
 }
@@ -188,6 +227,10 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_PRINT_REGIONS => { print_regions(fv); return PA_ALL; },
         XP_STRUCTURIZE_CFG => { return structurize_cfg_run(fv, arg == 1); },
         XP_LOOP_FUSION => { return loop_fusion_run(fv); },
+        XP_NARY_REASSOCIATE => { return nary_reassociate_run(fv); },
+        XP_SEPARATE_CONST_OFFSET_FROM_GEP => { return separate_const_offset_from_gep_run(fv, arg == 1); },
+        XP_SLSR => { return slsr_run(fv); },
+        XP_HARDWARE_LOOPS => { return hardware_loops_run(fv, arg); },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -197,6 +240,8 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_GUARD_WIDENING_LOOP => { return guard_widening_loop_run(l, use_mssa); },
         XP_LOOP_PREDICATION => { return loop_predication_run(l, use_mssa); },
         XP_LOOP_FLATTEN => { return loop_flatten_run(l, use_mssa); },
+        XP_LOOP_BOUND_SPLIT => { return loop_bound_split_run(l, use_mssa); },
+        XP_LOOP_VERSIONING_LICM => { return loop_versioning_licm_run(l, use_mssa); },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }

@@ -265,3 +265,9 @@ lib/Transforms/Utils/LowerMemIntrinsics.cpp 0.3  # goose_cgir: cg_lower_mem.goos
 lib/CodeGen/InterleavedAccessPass.cpp 0.6  # goose_cgir: interleaved_access.goose: the generic part (X86 lowering needs AVX: loud)
 lib/Target/X86/X86PartialReduction.cpp 0.6  # goose_cgir: x86_partial_reduction.goose: the pmaddwd rewrite; psadbw loud
 lib/Transforms/Utils/SSAUpdaterBulk.cpp 0.95  # RewriteAndOptimizeAllUses lives in structurize_cfg.goose; deduplicatePass fails loudly when the SmallDenseMap order could matter
+lib/Transforms/Scalar/NaryReassociate.cpp 0.95  # all but the legacy pass wrapper
+lib/Transforms/Scalar/SeparateConstOffsetFromGEP.cpp 0.95  # all but the legacy pass wrapper
+lib/Transforms/Scalar/StraightLineStrengthReduce.cpp 0.95  # all but the legacy pass wrapper and the slsr-counter debug counter
+lib/Transforms/Scalar/LoopBoundSplit.cpp 1.0
+lib/Transforms/Scalar/LoopVersioningLICM.cpp 0.9  # all but the optimization remarks and the legacy pass
+lib/CodeGen/HardwareLoops.cpp 0.85  # the new-PM pass; not the legacy pass, its cl::opts or the remarks

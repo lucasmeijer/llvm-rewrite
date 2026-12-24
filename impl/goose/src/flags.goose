@@ -179,6 +179,9 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "loop-fusion-peel-max-count", "loop-flatten-cost-threshold", "loop-flatten-assume-no-overflow", "loop-flatten-widen-iv", "loop-flatten-version-loops",
     "print-region-style", "structurizecfg-skip-uniform-regions", "structurizecfg-relaxed-uniform-regions",
     "max-booleans-in-control-flow-hub",
+    "disable-separate-const-offset-from-gep", "reassociate-geps-verify-no-dead-code", "enable-poison-reuse-guard", "licm-versioning-invariant-threshold", "licm-versioning-max-depth-threshold",
+    // HardwareLoops: the legacy pass reads these; HardwareLoopsPass (new PM) ignores them
+    "force-hardware-loops", "force-hardware-loop-phi", "force-nested-hardware-loop", "hardware-loop-decrement", "hardware-loop-counter-bitwidth", "force-hardware-loop-guard",
     "irce-loop-size-cutoff", "irce-print-changed-loops", "irce-print-range-checks", "irce-skip-profitability-checks",
     "irce-min-eliminated-checks", "irce-allow-unsigned-latch", "irce-allow-narrow-latch",
     "irce-max-type-size-for-overflow-check", "irce-print-scaled-boundary-range-checks",
