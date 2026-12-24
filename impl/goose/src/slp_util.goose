@@ -1043,8 +1043,9 @@ fn slp_is_valid_element_type(t: i32) -> bool {
 // getValueType(V, LookThroughCmp)
 fn slp_value_type(v: i32, look_through_cmp: bool) -> i32 {
     if is_inst_op(v, OP_STORE) { return vals[op(v, 0)].ty; }
-    if is_inst_op(v, OP_INSERTELEMENT) { return vals[op(v, 1)].ty; }
     if look_through_cmp && is_inst(v) && (iop(v) == OP_ICMP || iop(v) == OP_FCMP) { return vals[op(v, 0)].ty; }
+    if is_inst_op(v, OP_INSERTELEMENT) { return vals[op(v, 1)].ty; }
+    if is_inst_op(v, OP_INSERTVALUE) { return vals[op(v, 1)].ty; }
     return vals[v].ty;
 }
 
