@@ -22577,11 +22577,17 @@ tests/pass/typepromotion/arm-wrapping.ll::roundtrip
 tests/pass/x86-lower-amx-intrinsics/amx-low-intrinsics-no-amx-bitcast.ll::roundtrip
 tests/pass/x86-lower-amx-intrinsics/amx-low-intrinsics.ll::roundtrip
 tests/pass/x86-lower-amx-intrinsics/profiled-variable-shape.ll::roundtrip
+tests/pass/x86-lower-amx-type/amx-combine-undef.ll::opt
 tests/pass/x86-lower-amx-type/amx-combine-undef.ll::roundtrip
+tests/pass/x86-lower-amx-type/amx-combine.ll::opt
 tests/pass/x86-lower-amx-type/amx-combine.ll::roundtrip
+tests/pass/x86-lower-amx-type/amx-configO2toO0-lower.ll::opt
 tests/pass/x86-lower-amx-type/amx-configO2toO0-lower.ll::roundtrip
+tests/pass/x86-lower-amx-type/amx-type.ll::opt
 tests/pass/x86-lower-amx-type/amx-type.ll::roundtrip
+tests/pass/x86-lower-amx-type/lat-combine-amx-bitcast.ll::opt
 tests/pass/x86-lower-amx-type/lat-combine-amx-bitcast.ll::roundtrip
+tests/pass/x86-lower-amx-type/lat-transform-amx-bitcast.ll::opt
 tests/pass/x86-lower-amx-type/lat-transform-amx-bitcast.ll::roundtrip
 tests/pass/x86-winehstate/stack-guard-allocas.ll::roundtrip
 tests/pass/x86-winehstate/win32-eh-available-externally.ll::roundtrip
