@@ -179,7 +179,7 @@ fn vpc_cost_for_recipe_with_opcode(r: i32, o: i64, vf: i64) -> i64 {
         let a0 = if cxt >= 0 { op(cxt, 0) } else { -1 };
         let a1 = if cxt >= 0 && nops(cxt) > 1 { op(cxt, 1) } else { -1 };
         let na = if cxt >= 0 { nops(cxt) } else { 0 };
-        return lt_arith(o, rty, 0, ri, a0, a1, na, cxt);
+        return lt_arith_tli(o, rty, 0, ri, a0, a1, na, cxt);
     }
     if o == OP_FREEZE { return 0; }
     if o == OP_EXTRACTVALUE { return lcv(tti_insert_extract_value_cost(OP_EXTRACTVALUE, LV_KIND)); }

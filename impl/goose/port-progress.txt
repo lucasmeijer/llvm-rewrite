@@ -54,7 +54,7 @@ lib/IR/Metadata.cpp 0.5  # + MDNode::concatenate (loop_versioning.goose)
 lib/Transforms/InstCombine/InstCombineShifts.cpp 0.9
 lib/Analysis/BasicAliasAnalysis.cpp 0.85
 lib/Transforms/Scalar/EarlyCSE.cpp 0.95
-lib/Analysis/TargetLibraryInfo.cpp 0.85  # manual: initializeBase/initializeLibCalls for every triple, custom names, getLibFunc, isValidProtoForLibFunc, has/getName/hasOptimizedCodeGen, getWCharSize; no vector function libraries (VecFuncs.def, -vector-library) (heuristic 0.88)
+lib/Analysis/TargetLibraryInfo.cpp 0.95  # manual: initializeBase/initializeLibCalls for every triple, custom names, getLibFunc, isValidProtoForLibFunc, has/getName/hasOptimizedCodeGen, getWCharSize; the vector function libraries (VecFuncs.def tables, isFunctionVectorizable, getVectorMappingInfo, getWidestVF) in veclib.goose; not isKnownVectorFunctionInLibrary (ScalarDescs) (heuristic 0.88)
 lib/IR/Intrinsics.cpp 0.75  # + the matchIntrinsicType messages (verifier_sig.goose)
 lib/IR/Verifier.cpp 0.95  # all but the AMDGPU checks and the arbitrary-fp conversion checks
 lib/IR/IRBuilder.cpp 0.15
@@ -215,7 +215,7 @@ lib/Transforms/Coroutines/CoroElide.cpp 0.02
 lib/Transforms/Coroutines/CoroSplit.cpp 0.01
 lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.1
 lib/Transforms/IPO/OpenMPOpt.cpp 0.0  # early exit only
-lib/Transforms/Utils/InjectTLIMappings.cpp 0.1  # no -vector-library
+lib/Transforms/Utils/InjectTLIMappings.cpp 0.95  # veclib.goose; the statistics are not kept
 lib/Transforms/Instrumentation/CGProfile.cpp 0.85  # all but indirect calls with value-profile data (InstrProfSymtab): loud
 lib/Transforms/Utils/RelLookupTableConverter.cpp 0.1  # early exit only
 lib/Transforms/Scalar/DFAJumpThreading.cpp 0.97  # all but optimization remarks and -dfa-jump-view-cfg-before
@@ -302,8 +302,8 @@ lib/CodeGen/InlineAsmPrepare.cpp 0.9  # new-PM pass whole; no legacy wrapper / d
 lib/CodeGen/ShadowStackGCLowering.cpp 0.9  # new-PM pass whole; no legacy wrapper
 lib/CodeGen/LowerEmuTLS.cpp 0.85  # new-PM pass whole; no legacy pass (TargetPassConfig)
 lib/Transforms/CFGuard/CFGuard.cpp 0.85  # CFGuardPass whole; no legacy pass, isCFGuardCall / isCFGuardFunction
-lib/IR/VFABIDemangler.cpp 0.6  # tryDemangleForVFABI, getVectorVariantNames (vfabi.goose); not createFunctionType, setVectorVariantNames, hasValidParameterList
 lib/Analysis/Lint.cpp 0.95  # LintPass whole (lint.goose); no lintFunction/lintModule entry points
+lib/IR/VFABIDemangler.cpp 0.85  # tryDemangleForVFABI, getVectorVariantNames (vfabi.goose), createFunctionType, setVectorVariantNames (veclib.goose); not hasValidParameterList (asserts only)
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass
 lib/Transforms/Utils/LowerAtomic.cpp 0.9  # all but FMaximumNum/FMinimumNum (not in goose's atomicrmw ops) and the strictfp builder (loud)

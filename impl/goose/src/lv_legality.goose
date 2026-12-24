@@ -45,6 +45,7 @@ import tti_x86_vec;
 import vecutils;
 import iv_descriptors;
 import vfabi;
+import veclib;
 
 fn lvx_unported(what: const u8[:]) { fatal(str("loop-vectorize: ", what, " is not supported yet")); }
 
@@ -743,7 +744,7 @@ fn lvl_can_vectorize_instr(i: i32) -> bool {
     if is_ci {
         let iid = laa_vector_intrinsic_id_for_call(i);
         // VFDatabase::getMappings / isTLIScalarize (no vector library in our opt)
-        if iid == 0 && !(called_function(i) >= 0 && vf_has_mappings(i)) { return false; }
+        if iid == 0 && !(called_function(i) >= 0 && (vf_has_mappings(i) || vl_is_tli_scalarize(i))) { return false; }
         for k in cb_nargs(i) {
             if vu_scalar_op_at_arg(iid, k, true) {
                 if !sc_is_loop_invariant(pse_get_scev(lvl_pse, cb_arg(i, k)), lvl_l) { return false; }

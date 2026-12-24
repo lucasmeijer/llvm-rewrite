@@ -232,7 +232,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
 
 // Flags read by LoopVectorize (lv_*.goose, iv_descriptors.goose); each one is handled or fails loudly where read.
 let KNOWN_FLAGS_LV: const u8[:][] = [
-    "interleave-loops", "vectorize-loops", "enable-if-conversion", "lv-strided-pointer-ivs", "hints-allow-reordering",
+    "vector-library", "interleave-loops", "vectorize-loops", "enable-if-conversion", "lv-strided-pointer-ivs", "hints-allow-reordering",
     "scalable-vectorization", "enable-histogram-loop-vectorization", "vectorizer-min-trip-count",
     "loop-vectorize-with-block-frequency", "enable-early-exit-vectorization",
     "enable-early-exit-vectorization-with-side-effects", "enable-interleaved-mem-accesses",

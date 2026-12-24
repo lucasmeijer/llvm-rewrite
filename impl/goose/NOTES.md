@@ -1735,6 +1735,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   models reciprocal throughput). Still loud: outer loops (VPlan-native path; every VPlan transform would need
   nested regions), scalable VFs, VPExpressionRecipe, active lane masks, masked
   interleave groups, partial-alias masking, followup loop metadata, struct-returning vector variants.
+- -vector-library: veclib.goose (the TLI vector tables, from gen_vecfuncs.goose = tools/gen_vecfuncs.py over
+  VecFuncs.def; InjectTLIMappings; isTLIScalarize; the TTI frem-with-TLI cost at the three LV / VPlan / SLP call
+  sites that pass a TLI). opt accepts the flag only with inject-tli-mappings / loop-vectorize / slp-vectorizer
+  pipelines (vl_check_pipeline): the other readers of the tables (replace-with-veclib, declare-runtime-libcalls,
+  LazyCallGraph, RuntimeLibcalls, the default pipelines) are not ported and must fail loudly. llc does not know the
+  flag.
 - Vector-function-abi-variant mappings: vfabi.goose (tryDemangleForVFABI, getVectorVariantNames, VFDatabase). The
   demangled VFInfos are a stack (vfi_mark / vfi_release around each getMappings use). Users: LAA (calls with mappings
   and no pointer args), legality (VecCallVariantsFound, masked variants in blockCanBePredicated), the legacy cost

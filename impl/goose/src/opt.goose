@@ -2,6 +2,7 @@
 import std;
 import os;
 import ir;
+import veclib;
 import parser;
 import printer;
 import flags;
@@ -129,6 +130,8 @@ fn main() {
         pb_print_pipeline(parse_pass_pipeline(pipeline));
         return;
     }
+    // -vector-library: only the passes that read the vector tables through veclib.goose may run
+    if vl_active() { vl_check_pipeline(pipeline); }
     if !emit_text && !disable_output { write_stderr("opt: only textual output (-S) is supported\n"); exit(1); }
     if input.len == 0 { write_stderr("opt: no input file\n"); exit(1); }
     // Constants.cpp's splat cl::opts: they decide how the parser already builds splat constants

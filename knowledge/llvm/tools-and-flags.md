@@ -46,6 +46,12 @@
   `LLVM ERROR: 64-bit code requested on a subtarget that doesn't support it!`. Verified with opt on a module with
   `"target-features"="+mpx,+foo,-bar"` (LoopVectorize/X86/int128_no_gather.ll has `+mpx`).
 
+## Repeated options
+
+- `opt -passes=a ... -passes=b` runs only `b`: a `cl::opt` given twice keeps the last value (no "may only occur
+  once" error in 23.1.5). Verified: SLPVectorizer/X86/flag.ll (`-passes=slp-vectorizer ... -passes=dce`) prints
+  exactly what `-passes=dce` alone prints.
+
 ## Debug (assertions) build of opt for tracing LLVM's decisions
 
 The release `opt` in `/opt/llvm-23.1.5` has no `-debug`/`-debug-only=<type>` output and compiles out verifiers.

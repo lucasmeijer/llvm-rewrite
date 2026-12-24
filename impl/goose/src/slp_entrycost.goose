@@ -4,6 +4,7 @@
 import std;
 import loads;
 import ir;
+import veclib;
 import irutil;
 import calls;
 import instinfo;
@@ -774,7 +775,9 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
         }
         if !done {
             let opidx: i64 = if is_inst_op(vl0, OP_FNEG) { 0 } else { 1 };
-            vc = tc_add(tv_arith(sop, vecty, TCK_RECIP_THROUGHPUT, slp_operand_info(te_operand(e, 0)), slp_operand_info(te_operand(e, opidx))), common);
+            let fc = vl_frem_vector_call_cost(sop, vecty, tti_kind == TTI_X86);
+            let ac = if fc >= 0 { fc } else { tv_arith(sop, vecty, TCK_RECIP_THROUGHPUT, slp_operand_info(te_operand(e, 0)), slp_operand_info(te_operand(e, opidx))) };
+            vc = tc_add(ac, common);
         }
         return cost_diff(sum_scalar(per), vc);
     }

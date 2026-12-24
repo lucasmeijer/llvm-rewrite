@@ -373,6 +373,20 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
 - getScalarizationOverhead (legacy and VPCostContext) sums the insert overhead over each contained type of a struct
   result (`{<8 x float>, <8 x float>}` for sincos), which is what makes widening llvm.sincos win over scalarizing.
 
+## Vector-function-abi-variant mappings and -vector-library (verified by the LV / SLP variant and veclib tests, goose)
+
+- VFDatabase::getMappings comes only from the `"vector-function-abi-variant"` attribute (call site first, else the
+  callee's); a mapping counts only if it demangles against the call's function type, its scalar name is the callee's
+  name and the vector function exists in the module. `-vector-library` reaches the vectorizers only through
+  InjectTLIMappings (which adds the attribute and the declarations, appended to `@llvm.compiler.used`), plus
+  isTLIScalarize in LV legality and the TTI frem cost: `getArithmeticInstrCost(FRem, <N x double|float>, ...,
+  TLI)` is the call cost (10 on X86) when fmod / fmodf has a vector function at N. Only three callers pass a TLI:
+  the LV legacy binop cost, VPWidenRecipe::computeCost and SLP's binop entry cost.
+- LV's decideCallWidening prefers the intrinsic when its cost is valid and <= both the scalarized and the variant
+  cost; a variant wins only if it is <= the scalarized cost. A masked variant (one more parameter than the call)
+  gets the recipe's mask, or `true` when the call is unmasked. isScalarWithPredication of a call is false when a
+  variant exists at that VF (masked if the call needs a mask).
+
 ## SLP cost model facts (verified with the -debug-only=SLP trace compare, impl/goose/tools/slp_debug_compare.py)
 
 - `getSpillCost()` is always 0 on X86 and without a target: it only sums `TTI::getCostOfKeepingLiveOverCall`, which

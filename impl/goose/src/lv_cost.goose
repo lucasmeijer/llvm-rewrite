@@ -43,6 +43,7 @@ import lv_minbw;
 import slp_hr;
 import vplan_construct;
 import vfabi;
+import veclib;
 
 let LC_INVALID: i64 = 0x7FFFFFFFFFFFFFFF;
 let LC_MAX: i64 = 0x7FFFFFFFFFFFFFFE;    // InstructionCost::getMax()
@@ -129,6 +130,12 @@ fn lt_arith(o: i64, ty: i32, oi1: i64, oi2: i64, a0: i32, a1: i32, nargs: i64, c
     return lcv(c);
 }
 fn lt_arith0(o: i64, ty: i32) -> i64 { lt_arith(o, ty, 0, 0, -1, -1, 0, -1) }
+// getArithmeticInstrCost(..., TLibInfo): the vector-library frem cost first
+fn lt_arith_tli(o: i64, ty: i32, oi1: i64, oi2: i64, a0: i32, a1: i32, nargs: i64, cxt: i32) -> i64 {
+    let v = vl_frem_vector_call_cost(o, ty, tti_kind == TTI_X86);
+    if v >= 0 { return lcv(v); }
+    return lt_arith(o, ty, oi1, oi2, a0, a1, nargs, cxt);
+}
 fn lt_cast(o: i64, dst: i32, src: i32, cch: i64, i: i32) -> i64 {
     if tti_kind != TTI_X86 { return lcv(base_cast_cost(o, dst, src)); }
     let m = mk_mark();
@@ -746,7 +753,7 @@ recursive fn cm_arith_instruction_cost(i: i32, vf: i64, vty: i32) -> i64 {
     }
     var oi2 = tti_operand_info(op2);
     if oi2 / 4 == OK_ANY && cm_should_consider_invariant(op2) { oi2 = OK_UNIFORM * 4 + oi2 % 4; }
-    return lt_arith(o, vty, 0, oi2, op(i, 0), op(i, 1), 2, i);
+    return lt_arith_tli(o, vty, 0, oi2, op(i, 0), op(i, 1), 2, i);
 }
 
 recursive fn cm_cast_cch(m: i32, vf: i64) -> i64 {

@@ -3,6 +3,7 @@
 // these ids, so the pass table there doesn't need a row per pass.
 import std;
 import ir;
+import veclib;
 import irutil;
 import analyses;
 import flags;
@@ -339,7 +340,7 @@ fn mp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         MP_TRANSFORM_WARNING => { return transform_warning_run(fv); },
         MP_ANNOTATION_REMARKS => { return PA_ALL; },
         MP_CORO_ELIDE => { return coro_elide_run(fv); },
-        MP_INJECT_TLI_MAPPINGS => { return PA_ALL; },
+        MP_INJECT_TLI_MAPPINGS => { if vl_active() { vl_inject_tli_mappings(fv); } return PA_ALL; },
         MP_ALIGNMENT_FROM_ASSUMPTIONS => { st_touch(fv); return alignment_from_assumptions_run(fv); },
         MP_DROP_UNNECESSARY_ASSUMES => { st_touch(fv); return drop_unnecessary_assumes_run(fv, arg != 0); },
         MP_MOVE_AUTO_INIT => { st_touch(fv); return move_auto_init_run(fv); },
