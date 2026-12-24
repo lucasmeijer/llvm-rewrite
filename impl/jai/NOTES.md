@@ -5277,3 +5277,7 @@ Not ported / next steps:
   time over tests/e2e/O2) used to rank the remaining unported visitors: SCALAR_TO_VECTOR 704, SINT_TO_FP 600,
   UINT_TO_FP 152, FP_TO_SINT 73, CONCAT_VECTORS 70, FREEZE 56, EXTRACT_SUBVECTOR 52, FSQRT 39, CTTZ_ZERO_POISON 22,
   CTPOP 22, FP_TO_UINT 19, BITREVERSE 18.
+- visitCONCAT_VECTORS (xl_visit_concat_vectors.jai) and X86 combineCMP (xl_combine_x86_cmp.jai: a constant shift
+  only compared with zero becomes an AND, i.e. `testl $65535` instead of `shll $16` + flags; zext/trunc
+  look-through; truncated binops narrowed to X86ISD flag ops; combineX86SubCmpForFlags for cmp(setcc, 0) ->
+  brcond). Dhrystone Func1 now equals llc.

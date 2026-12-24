@@ -42,6 +42,7 @@
 #load "xl_visit_bitcast.jai";
 #load "xl_visit_int_fp.jai";
 #load "xl_visit_concat_vectors.jai";
+#load "xl_combine_x86_cmp.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
 #load "xl_demanded_multi.jai";

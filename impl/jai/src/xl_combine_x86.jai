@@ -11,6 +11,7 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.MUL; return xl_x86_combine_mul(c, n);
         case ISD.STORE; return xl_x86_combine_store(c, n);   // (xl_combine_x86_store.jai)
         case ISD.BITCAST; return xl_combine_bitcast_x86(c, n);   // (combineBitcast, xl_vector.jai)
+        case X86ISD.CMP; return xl_x86_combine_cmp(c, n);   // (xl_combine_x86_cmp.jai)
         case ISD.UINT_TO_FP; return xl_x86_combine_uint_to_fp(c, n);
         case ISD.SINT_TO_FP; return xl_x86_combine_sint_to_fp(c, n);
         case ISD.ADD; return xl_x86_combine_add(c, n);
