@@ -52,6 +52,7 @@ let XP_INSTNAMER = 1619;
 let XP_STRIP_CONVERGENCE = 1620;
 let XP_REG2MEM = 1621;
 let XP_NORMALIZE = 1622;   // arg: irn_parse_options
+let XP_PRINT_CFG_SCCS = 1623;
 // module passes
 let XP_METARENAMER = 1900;
 let XP_STRIP = 1901;
@@ -63,6 +64,7 @@ let XP_FATLTO_CLEANUP = 1906;
 let XP_STRIP_DEAD_DEBUG_INFO = 1907;
 let XP_HIPSTDPAR_INTERPOSE_ALLOC = 1908;
 let XP_HIPSTDPAR_MATH_FIXUP = 1909;
+let XP_PRINT_MODULE_DEBUGINFO = 1910;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -161,6 +163,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "instnamer" { return XP_INSTNAMER as i32, 0, false; }
     if name == "strip-convergence-intrinsics" { return XP_STRIP_CONVERGENCE as i32, 0, false; }
     if name == "reg2mem" { return XP_REG2MEM as i32, 0, false; }
+    if name == "print<cfg-sccs>" { return XP_PRINT_CFG_SCCS as i32, 0, true; }
     if xp_param_name_is(name, "normalize") { return XP_NORMALIZE as i32, irn_parse_options(xp_params(name, "normalize")), false; }
     if xp_param_name_is(name, "lower-matrix-intrinsics") {
         // parseSinglePassOption(Params, "minimal", "LowerMatrixIntrinsics")
@@ -231,6 +234,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "strip-dead-debug-info" { return XP_STRIP_DEAD_DEBUG_INFO as i32, 0, false; }
     if name == "hipstdpar-interpose-alloc" { return XP_HIPSTDPAR_INTERPOSE_ALLOC as i32, 0, false; }
     if name == "hipstdpar-math-fixup" { return XP_HIPSTDPAR_MATH_FIXUP as i32, 0, false; }
+    if name == "print<module-debuginfo>" { return XP_PRINT_MODULE_DEBUGINFO as i32, 0, true; }
     return -1, 0, false;
 }
 
@@ -270,9 +274,11 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_STRIP_DEAD_DEBUG_INFO => "StripDeadDebugInfoPass",
         XP_HIPSTDPAR_INTERPOSE_ALLOC => "HipStdParAllocationInterpositionPass",
         XP_HIPSTDPAR_MATH_FIXUP => "HipStdParMathFixupPass",
+        XP_PRINT_MODULE_DEBUGINFO => "ModuleDebugInfoPrinterPass",
         XP_STRIP_CONVERGENCE => "StripConvergenceIntrinsicsPass",
         XP_REG2MEM => "RegToMemPass",
         XP_NORMALIZE => "IRNormalizerPass",
+        XP_PRINT_CFG_SCCS => "CFGSCCPrinterPass",
         XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
@@ -309,6 +315,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_STRIP_CONVERGENCE => { return strip_convergence_intrinsics_run(fv); },
         XP_REG2MEM => { return reg2mem_run(fv); },
         XP_NORMALIZE => { return ir_normalizer_run(fv, arg); },
+        XP_PRINT_CFG_SCCS => { cfg_sccs_print(fv); return PA_ALL; },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -339,6 +346,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_STRIP_DEAD_DEBUG_INFO => { return strip_dead_debug_info_run(m); },
         XP_HIPSTDPAR_INTERPOSE_ALLOC => { return hipstdpar_interpose_alloc_run(m); },
         XP_HIPSTDPAR_MATH_FIXUP => { return hipstdpar_math_fixup_run(m); },
+        XP_PRINT_MODULE_DEBUGINFO => { module_debuginfo_print(m); return PA_ALL; },
         _ => { fatal("internal: unknown extra module pass id"); return PA_ALL; },
     }
 }

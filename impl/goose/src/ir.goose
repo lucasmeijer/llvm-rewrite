@@ -1348,12 +1348,18 @@ fn symtab_set_name_unique(st: i32, v: i32, base: const u8[:], is_global_name: bo
         return;
     }
     var buf: u8[>..] = [];
+    var base_size = base.len;
     loop {
         buf.clear();
-        buf.append(base);
+        buf.append(base[..base_size]);
         if is_global_name { buf.push('.'); }
         symtabs[st].last_unique += 1;
         format_u64_dec(buf, symtabs[st].last_unique as u64);
+        // makeUniqueName: past MaxNameSize the base is shortened and the next number tried
+        if !is_global_name && buf.len > IR_MAX_NAME_SIZE {
+            base_size -= buf.len - IR_MAX_NAME_SIZE;
+            continue;
+        }
         let cand = intern(buf);
         if symtab_lookup(st, cand) < 0 && cand != taken {
             vals[v].name = cand;

@@ -79,6 +79,8 @@ fn irn_print_as_operand(v: i32, dst: u8[>..]&) {
     }
     let mark = out_len();
     put_operand(v, false);
+    // without a module, LLVM's TypePrinting names an unnamed struct type by its address ("type 0x...")
+    if find(out_slice(mark), "type <unknown>") >= 0 { fatal("IRNormalizer: printAsOperand of a constant with an unnamed struct type (LLVM prints its address) is not supported"); }
     dst.append(out_slice(mark));
     out_truncate(mark);
 }

@@ -35,6 +35,7 @@ import implied;
 import dinfo;
 import mem2reg;
 import loop_unroll;
+import gen_dwarf;
 
 // ---------------------------------------------------------------------------------------------
 // InstructionNamer
@@ -796,7 +797,11 @@ fn ut_intrinsic_decl_if_exists(m: i32, id: i64) -> i32 {
 
 var dif_seen = hm_new();       // NodesSeen
 var dif_cus: i32[>..<];         // CUs, in discovery order
-fn dif_reset() { hm_clear(dif_seen); dif_cus.clear(); }
+var dif_sps: i32[>..<];         // SPs
+var dif_gvs: i32[>..<];         // GVs (DIGlobalVariableExpressions)
+var dif_tys: i32[>..<];         // TYs
+var dif_mac: i32[>..<];         // Macros: (DIMacro, DIMacroFile or -1) pairs
+fn dif_reset() { hm_clear(dif_seen); dif_cus.clear(); dif_sps.clear(); dif_gvs.clear(); dif_tys.clear(); dif_mac.clear(); }
 fn dif_insert(n: i32) -> bool { if hm_has(dif_seen, n as u64) { return false; } hm_put(dif_seen, n as u64, 1); return true; }
 fn dif_is_di(n: i32) -> bool { n >= 0 && mds[n].kind == MK_DI }
 fn dif_is_type(n: i32) -> bool {
@@ -823,12 +828,7 @@ recursive fn dif_process_cu(cu: i32) {
     if cu < 0 || !dif_insert(cu) { return; }
     dif_cus.push(cu);
     let gs = dif_slot(cu, "globals");
-    for k in dif_nops(gs) {
-        let g = md_op(gs, k);
-        if g < 0 || !dif_insert(g) { continue; }
-        let gv = dif_slot(g, "var");
-        if gv >= 0 { dif_process_scope(dif_slot(gv, "scope")); dif_process_type(dif_slot(gv, "type")); }
-    }
+    for k in dif_nops(gs) { dif_process_gve(md_op(gs, k)); }
     let es = dif_slot(cu, "enums");
     for k in dif_nops(es) { dif_process_type(md_op(es, k)); }
     let rs = dif_slot(cu, "retainedTypes");
@@ -837,17 +837,39 @@ recursive fn dif_process_cu(cu: i32) {
         if dif_is_type(r) { dif_process_type(r); } else { dif_process_subprogram(r); }
     }
     let is = dif_slot(cu, "imports");
-    for k in dif_nops(is) {
-        let i = md_op(is, k);
-        if i < 0 { continue; }
-        let ent = dif_slot(i, "entity");
-        if dif_is_type(ent) { dif_process_type(ent); }
-        else if dif_is_kind(ent, DIK_SUBPROGRAM) { dif_process_subprogram(ent); }
-        else if dif_is_kind(ent, DIK_NAMESPACE) || dif_is_kind(ent, DIK_MODULE) { dif_process_scope(dif_slot(ent, "scope")); }
+    for k in dif_nops(is) { dif_process_imported(md_op(is, k)); }
+    let ms = dif_slot(cu, "macros");
+    for k in dif_nops(ms) { dif_process_macro_node(md_op(ms, k), -1); }
+}
+// processGlobalVariableExpression(GVE)
+recursive fn dif_process_gve(g: i32) {
+    if g < 0 || !dif_insert(g) { return; }
+    dif_gvs.push(g);
+    let gv = dif_slot(g, "var");
+    if gv >= 0 { dif_process_scope(dif_slot(gv, "scope")); dif_process_type(dif_slot(gv, "type")); }
+}
+// processImportedEntity(Import)
+recursive fn dif_process_imported(i: i32) {
+    if i < 0 { return; }
+    let ent = dif_slot(i, "entity");
+    if dif_is_type(ent) { dif_process_type(ent); }
+    else if dif_is_kind(ent, DIK_SUBPROGRAM) { dif_process_subprogram(ent); }
+    else if dif_is_kind(ent, DIK_NAMESPACE) || dif_is_kind(ent, DIK_MODULE) { dif_process_scope(dif_slot(ent, "scope")); }
+}
+// processMacroNode(Macro, CurrentMacroFile)
+recursive fn dif_process_macro_node(m: i32, mf: i32) {
+    if m < 0 { return; }
+    if dif_is_kind(m, DIK_MACRO) {
+        if dif_insert(m) { dif_mac.push(m); dif_mac.push(mf); }
+        return;
     }
+    if !dif_insert(m) { return; }
+    let el = dif_slot(m, "nodes");
+    for k in dif_nops(el) { dif_process_macro_node(md_op(el, k), m); }
 }
 recursive fn dif_process_type(t: i32) {
     if t < 0 || !dif_is_type(t) || !dif_insert(t) { return; }
+    dif_tys.push(t);
     dif_process_scope(dif_slot(t, "scope"));
     let k = di_kind(t);
     if k == DIK_SUBROUTINETYPE {
@@ -900,6 +922,7 @@ recursive fn dif_process_scope(s: i32) {
 }
 recursive fn dif_process_subprogram(sp: i32) {
     if sp < 0 || !dif_insert(sp) { return; }
+    dif_sps.push(sp);
     dif_process_scope(dif_slot(sp, "scope"));
     dif_process_cu(dif_slot(sp, "unit"));
     dif_process_type(dif_slot(sp, "type"));
@@ -907,6 +930,18 @@ recursive fn dif_process_subprogram(sp: i32) {
     for j in dif_nops(tp) {
         let x = md_op(tp, j);
         if x >= 0 && (dif_is_kind(x, DIK_TEMPLATETYPEPARAM) || dif_is_kind(x, DIK_TEMPLATEVALUEPARAM)) { dif_process_type(dif_slot(x, "type")); }
+    }
+    // forEachRetainedNode: local variables, labels, imported entities, types, global variable expressions
+    let rn = dif_slot(sp, "retainedNodes");
+    for j in dif_nops(rn) {
+        let x = md_op(rn, j);
+        if x < 0 { continue; }
+        if dif_is_kind(x, DIK_LOCALVARIABLE) { dif_process_variable(x); }
+        else if dif_is_kind(x, DIK_LABEL) { }
+        else if dif_is_kind(x, DIK_IMPORTEDENTITY) { dif_process_imported(x); }
+        else if dif_is_type(x) { dif_process_type(x); }
+        else if dif_is_kind(x, DIK_GLOBALVAREXPR) { dif_process_gve(x); }
+        else { fatal("LLVM ERROR: Unexpected retained node!"); }
     }
 }
 // processVariable(DIVariable *): only a DILocalVariable is walked
@@ -1178,4 +1213,228 @@ fn hipstdpar_math_fixup_run(m: i32) -> u32 {
         rauw(fs[k], r);
     }
     return PA_NONE;
+}
+
+// ---------------------------------------------------------------------------------------------
+// ModuleDebugInfoPrinterPass: port of llvm/lib/Analysis/ModuleDebugInfoPrinter.cpp (printFile,
+// printModuleDebugInfo, run) over DebugInfoFinder::processModule (dif_*)
+
+fn mdp_int(m: i32, name: const u8[:]) -> i64 {
+    if m < 0 || mds[m].kind != MK_DI || di_field_index(di_kind(m), name) < 0 { return 0; }
+    return di_int(m, name);
+}
+fn mdp_str(m: i32, name: const u8[:]) -> const u8[:] {
+    if m < 0 || mds[m].kind != MK_DI || di_field_index(di_kind(m), name) < 0 { return ""; }
+    return di_str(m, name);
+}
+// printFile(O, Filename, Directory, Line)
+fn mdp_print_file(o: u8[>..]&, file: i32, line: i64) {
+    let fname = mdp_str(file, "filename");
+    if fname.len == 0 { return; }
+    o.append(" from ");
+    let dir = mdp_str(file, "directory");
+    if dir.len > 0 { o.append(dir); o.push('/'); }
+    o.append(fname);
+    if line != 0 { o.append(str(":", line)); }
+}
+// DIType::getTag()
+fn mdp_tag(t: i32) -> i64 {
+    let k = di_kind(t);
+    if di_field_index(k, "tag") >= 0 { return di_int(t, "tag"); }
+    if k == DIK_SUBROUTINETYPE { return 0x15; }
+    if k == DIK_BASICTYPE || k == DIK_FIXEDPOINTTYPE { return 0x24; }
+    if k == DIK_STRINGTYPE { return 0x12; }
+    if k == DIK_SUBRANGETYPE { return 0x21; }
+    return 0;
+}
+
+fn module_debuginfo_print(m: i32) {
+    dif_reset();
+    // processModule: M.debug_compile_units() (without the NoDebug ones), then each function
+    let k = dbgify_named_md_find(m, "llvm.dbg.cu");
+    if k >= 0 {
+        for j in named_mds[k].nops {
+            let cu = md_ops[named_mds[k].ops + j];
+            if cu >= 0 && dif_is_kind(cu, DIK_COMPILEUNIT) && di_int(cu, "emissionKind") == 0 { continue; }
+            dif_process_cu(cu);
+        }
+    }
+    var f = modules[m].first_func;
+    while f >= 0 { dif_process_function(f); f = globs[glob_of(f)].next; }
+    var o: u8[>..] = [];
+    for cu in dif_cus {
+        o.append("Compile unit: ");
+        var ls: const u8[:] = "";
+        var lv: i64 = 0;
+        if di_has(cu, "sourceLanguageName") { lv = di_int(cu, "sourceLanguageName"); ls = dw_name(NAME_LNAME, VAL_LNAME, lv); }
+        else { lv = di_int(cu, "language"); ls = dw_name(NAME_LANG, VAL_LANG, lv); }
+        if ls.len > 0 { o.append(ls); } else { o.append(str("unknown-language(", lv, ")")); }
+        mdp_print_file(o, dif_slot(cu, "file"), 0);
+        o.push('\n');
+    }
+    for sp in dif_sps {
+        o.append("Subprogram: ");
+        o.append(mdp_str(sp, "name"));
+        mdp_print_file(o, dif_slot(sp, "file"), mdp_int(sp, "line"));
+        let ln = mdp_str(sp, "linkageName");
+        if ln.len > 0 { o.append(" ('"); o.append(ln); o.append("')"); }
+        o.push('\n');
+    }
+    for g in dif_gvs {
+        let gv = dif_slot(g, "var");
+        o.append("Global variable: ");
+        o.append(mdp_str(gv, "name"));
+        mdp_print_file(o, dif_slot(gv, "file"), mdp_int(gv, "line"));
+        let ln = mdp_str(gv, "linkageName");
+        if ln.len > 0 { o.append(" ('"); o.append(ln); o.append("')"); }
+        o.push('\n');
+    }
+    for t in dif_tys {
+        o.append("Type:");
+        let nm = mdp_str(t, "name");
+        if nm.len > 0 { o.push(' '); o.append(nm); }
+        mdp_print_file(o, dif_slot(t, "file"), mdp_int(t, "line"));
+        let tk = di_kind(t);
+        if tk == DIK_BASICTYPE || tk == DIK_FIXEDPOINTTYPE {
+            o.push(' ');
+            let e = mdp_int(t, "encoding");
+            let es = dw_name(NAME_ATE, VAL_ATE, e);
+            if es.len > 0 { o.append(es); } else { o.append(str("unknown-encoding(", e, ")")); }
+        } else {
+            o.push(' ');
+            let tg = mdp_tag(t);
+            let ts = dw_name(NAME_TAG, VAL_TAG, tg);
+            if ts.len > 0 { o.append(ts); } else { o.append(str("unknown-tag(", tg, ")")); }
+        }
+        if tk == DIK_COMPOSITETYPE {
+            let id = dif_slot(t, "identifier");
+            if id >= 0 { o.append(" (identifier: '"); o.append(sbytes(mds[id].extra)); o.append("')"); }
+        }
+        o.push('\n');
+    }
+    var q: i64 = 0;
+    while q < dif_mac.len {
+        let mac = dif_mac[q];
+        let mf = dif_mac[q + 1];
+        q += 2;
+        o.append("Macro: ");
+        let mt = mdp_int(mac, "type");
+        let ms = dw_name(NAME_MACINFO, VAL_MACINFO, mt);
+        if ms.len > 0 { o.append(ms); } else { o.append(str("unknown-macinfo(", mt, ")")); }
+        o.append(" '"); o.append(mdp_str(mac, "name")); o.push('\'');
+        let mv = mdp_str(mac, "value");
+        if mv.len > 0 { o.append(" = '"); o.append(mv); o.push('\''); }
+        let mff = if mf >= 0 { dif_slot(mf, "file") } else { -1 };
+        if mf >= 0 && mff >= 0 { mdp_print_file(o, mff, mdp_int(mf, "line")); }
+        else { o.append(str(" at line ", mdp_int(mac, "line"))); }
+        o.push('\n');
+    }
+    errbuf.append(o);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CFGSCCPrinterPass: port of llvm/lib/Analysis/CFGSCCPrinter.cpp over scc_iterator<Function *>
+// (llvm/include/llvm/ADT/SCCIterator.h: DFSVisitOne, DFSVisitChildren, GetNextSCC, hasCycle)
+
+// Tarjan from the entry block: SCCs appended to `out` with their sizes in `sizes`
+fn cfg_scc_blocks(fv: i32, out: i32[>..<]&, sizes: i64[>..<]&) {
+    var num = hm_new();
+    var visit_num: i64 = 0;
+    var scc_stack: i32[>..<] = [];
+    var vs_node: i32[>..<] = [];
+    var vs_next: i64[>..<] = [];
+    var vs_min: i64[>..<] = [];
+    let entry = func_entry(fv);
+    visit_num++;
+    hm_put(num, entry as u64, visit_num);
+    scc_stack.push(entry);
+    vs_node.push(entry); vs_next.push(0); vs_min.push(visit_num);
+    while vs_node.len > 0 {
+        var got = false;
+        while vs_node.len > 0 && !got {
+            while true {
+                let t = vs_node.len - 1;
+                let n = vs_node[t];
+                if vs_next[t] >= block_nsucc(n) { break; }
+                let child = block_succ(n, vs_next[t]);
+                vs_next[t] = vs_next[t] + 1;
+                let cn = hm_get(num, child as u64, -1);
+                if cn < 0 {
+                    visit_num++;
+                    hm_put(num, child as u64, visit_num);
+                    scc_stack.push(child);
+                    vs_node.push(child); vs_next.push(0); vs_min.push(visit_num);
+                    continue;
+                }
+                if vs_min[t] > cn { vs_min[t] = cn; }
+            }
+            let t = vs_node.len - 1;
+            let vn = vs_node[t];
+            let mn = vs_min[t];
+            vs_node.pop(); vs_next.pop(); vs_min.pop();
+            if vs_node.len > 0 && vs_min[vs_node.len - 1] > mn { vs_min[vs_node.len - 1] = mn; }
+            if mn != hm_get(num, vn as u64, -1) { continue; }
+            let start = out.len;
+            while true {
+                let x = scc_stack[scc_stack.len - 1];
+                scc_stack.pop();
+                out.push(x);
+                hm_put(num, x as u64, 0x7FFFFFFF);
+                if x == vn { break; }
+            }
+            sizes.push(out.len - start);
+            got = true;
+        }
+    }
+}
+
+// BasicBlock::printAsOperand(OS, false): "%name", or the function slot number of an unnamed block
+fn cfg_block_operand(fv: i32, bb: i32, o: u8[>..]&) {
+    if vals[bb].name >= 0 {
+        let mark = out.len;
+        put_operand(bb, false);
+        o.append(out[mark..]);
+        out.resize(mark);
+        return;
+    }
+    // SlotTracker::processFunction: unnamed arguments, then each block and its unnamed non-void instructions
+    var slot: i64 = 0;
+    for k in func_nargs(fv) { if vals[func_arg(fv, k)].name < 0 { slot++; } }
+    var b = func_first_block(fv);
+    while b >= 0 {
+        if vals[b].name < 0 {
+            if b == bb { o.append(str("%", slot)); return; }
+            slot++;
+        }
+        var i = block_first(b);
+        while i >= 0 { if vals[i].name < 0 && vals[i].ty != T_VOID { slot++; } i = inst_next(i); }
+        b = block_next(b);
+    }
+}
+
+fn cfg_sccs_print(fv: i32) {
+    var o: u8[>..] = [];
+    o.append("SCCs for Function ");
+    o.append(val_name(fv));
+    o.append(" in PostOrder:");
+    var bs: i32[>..<] = [];
+    var sz: i64[>..<] = [];
+    cfg_scc_blocks(fv, bs, sz);
+    var at: i64 = 0;
+    for k in sz.len {
+        o.append(str("\nSCC #", k + 1, ": "));
+        for j in sz[k] {
+            if j > 0 { o.append(", "); }
+            cfg_block_operand(fv, bs[at + j], o);
+        }
+        if sz[k] == 1 {
+            let n = bs[at];
+            var self_loop = false;
+            for q in block_nsucc(n) { if block_succ(n, q) == n { self_loop = true; } }
+            if self_loop { o.append(" (Has self-loop)."); }
+        }
+        at += sz[k];
+    }
+    o.push('\n');
+    errbuf.append(o);
 }
