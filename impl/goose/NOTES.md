@@ -2190,6 +2190,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 - Speed of the IR part of llc (`-stop-before=x86-isel`, parse to print, wall clock, 2026-12-24): goose / LLVM =
   0.41 / 0.73 (SPASS -O0 / -O2), 0.53 / 0.60 (lua), 0.57 / 0.81 (oggenc), 0.45 / 0.59 (sqlite3), 0.32 / 0.41
   (tramp3d-v4 -O2 -g, 97 MB of IR). No scaling problem seen.
+- ObjCARCExpand (objcarc_expand.goose, opt `objc-arc-expand`). ObjCARCOpts (`objc-arc`, the rest of
+  L1.extra.objcarc, ~3000 lines with PtrState) and the objc-arc-aa alias analysis are not ported; objc-arc-apelim
+  no longer exists in LLVM 23.
 - Option names are checked against LLVM: every CG_KNOWN_FLAGS entry must be a string literal somewhere in
   llvm/lib or llvm/tools (two were misspelled: -disable-preheader-prot, -disable-replace-with-vec-lib).
 - InterleavedAccess with masked / vp loads and stores and (de)interleave intrinsics: X86 never lowers them, but
