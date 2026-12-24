@@ -7,6 +7,7 @@
 // One versioning at a time: VMap is lver_vmap (an HMap value -> clone).
 import std;
 import ir;
+import clone_function;
 import irutil;
 import instinfo;
 import analyses;
@@ -84,9 +85,13 @@ fn lver_clone_basic_block(bb: i32, suffix: const u8[:], fv: i32) -> i32 {
 // cloneLoopWithPreheader(Before, LoopDomBB, OrigLoop, VMap, NameSuffix, LI, DT, Blocks)
 fn lver_clone_loop_with_preheader(before: i32, loop_dom_bb: i32, orig: i32, suffix: const u8[:], out: i32[>..<]&) -> i32 {
     let fv = block_func(loop_header(orig));
-    if loop_nsubs(orig) != 0 { lver_not_ported("cloning a loop with subloops"); }
     let parent = loop_parent(orig);
+    // LMap: orig loop -> new loop (pairs); subloops get their clones in preorder (as clone_function.goose)
+    var lm_o: i32[>..<] = [];
+    var lm_n: i32[>..<] = [];
+    fn lmap(lm_o: i32[>..<]&, lm_n: i32[>..<]&, x: i32) -> i32 { for k in lm_o.len { if lm_o[k] == x { return lm_n[k]; } } return -1; }
     let nl = li_allocate_loop(fv);
+    lm_o.push(orig); lm_n.push(nl);
     if parent >= 0 { loop_add_child(parent, nl); } else { li_add_top_level_loop(fv, nl); }
     let oph = loop_preheader(orig);
     let nph = lver_clone_basic_block(oph, suffix, fv);
@@ -94,17 +99,28 @@ fn lver_clone_loop_with_preheader(before: i32, loop_dom_bb: i32, orig: i32, suff
     out.push(nph);
     if parent >= 0 { loop_add_basic_block_to_loop(parent, nph); }
     dt_add_new_block(fv, DT_DOM, nph, loop_dom_bb);
+    var pre: i32[>..<] = [];
+    loop_loops_in_preorder(orig, pre);
+    for cur in pre {
+        if lmap(lm_o, lm_n, cur) < 0 {
+            let x = li_allocate_loop(fv);
+            let np = lmap(lm_o, lm_n, loop_parent(cur));
+            lm_o.push(cur); lm_n.push(x);
+            loop_add_child(np, x);
+        }
+    }
     var obs: i32[>..<] = [];
     for k in loop_nblocks(orig) { obs.push(loop_block(orig, k)); }
     for bb in obs {
         let nb = lver_clone_basic_block(bb, suffix, fv);
         lver_map_set(bb, nb);
-        loop_add_basic_block_to_loop(nl, nb);
+        loop_add_basic_block_to_loop(lmap(lm_o, lm_n, li_loop_for(bb)), nb);
         dt_add_new_block(fv, DT_DOM, nb, nph);
         out.push(nb);
     }
     for bb in obs {
-        if bb == loop_header(orig) { loop_move_to_header(nl, lver_map(bb)); }
+        let cur = li_loop_for(bb);
+        if bb == loop_header(cur) { loop_move_to_header(lmap(lm_o, lm_n, cur), lver_map(bb)); }
         let idom = dt_idom(DT_DOM, bb);
         dt_change_idom(fv, DT_DOM, lver_map(bb), lver_map(idom));
     }

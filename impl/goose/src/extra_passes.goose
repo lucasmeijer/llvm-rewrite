@@ -12,6 +12,13 @@ import guards;
 import guard_widening;
 import loop_predication;
 import irce;
+import lower_switch;
+import unify_loop_exits;
+import fix_irreducible;
+import regioninfo;
+import structurize_cfg;
+import loop_flatten;
+import loop_fusion;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -20,9 +27,16 @@ let XP_MAKE_GUARDS_EXPLICIT = 1603;
 let XP_LOWER_WIDENABLE_CONDITION = 1604;
 let XP_GUARD_WIDENING = 1605;
 let XP_IRCE = 1606;
+let XP_LOWER_SWITCH = 1607;
+let XP_UNIFY_LOOP_EXITS = 1608;
+let XP_FIX_IRREDUCIBLE = 1609;
+let XP_PRINT_REGIONS = 1610;
+let XP_LOOP_FUSION = 1612;
+let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
 let XP_LOOP_PREDICATION = 1801;
+let XP_LOOP_FLATTEN = 1802;       // a loop-nest pass
 
 fn xp_params(name: const u8[:], base: const u8[:]) -> const u8[:] {
     if name.len <= base.len { return ""; }
@@ -101,6 +115,22 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "lower-widenable-condition" { return XP_LOWER_WIDENABLE_CONDITION as i32, 0, false; }
     if name == "guard-widening" { return XP_GUARD_WIDENING as i32, 0, false; }
     if name == "irce" { return XP_IRCE as i32, 0, false; }
+    if name == "lower-switch" { return XP_LOWER_SWITCH as i32, 0, false; }
+    if name == "unify-loop-exits" { return XP_UNIFY_LOOP_EXITS as i32, 0, true; }   // RequiredPassInfoMixin
+    if name == "fix-irreducible" { return XP_FIX_IRREDUCIBLE as i32, 0, false; }
+    if name == "print<regions>" { return XP_PRINT_REGIONS as i32, 0, true; }
+    if name == "loop-fusion" { return XP_LOOP_FUSION as i32, 0, false; }
+    if xp_param_name_is(name, "structurizecfg") {
+        // parseStructurizeCFGPassOptions: skip-uniform-regions
+        let ps = xp_params(name, "structurizecfg");
+        var arg: i32 = 0;
+        if ps.len > 0 {
+            if ps == "skip-uniform-regions" { arg = 1; }
+            else if ps == "no-skip-uniform-regions" { arg = 0; }
+            else { xp_perr(str("invalid StructurizeCFG pass parameter '", ps, "'")); }
+        }
+        return XP_STRUCTURIZE_CFG as i32, arg, true;   // RequiredPassInfoMixin
+    }
     return -1, 0, false;
 }
 
@@ -108,6 +138,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
 fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "guard-widening" { return XP_GUARD_WIDENING_LOOP as i32, 0, false; }
     if name == "loop-predication" { return XP_LOOP_PREDICATION as i32, 0, false; }
+    if name == "loop-flatten" { return XP_LOOP_FLATTEN as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -117,6 +148,8 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
 }
 
 fn xp_is_ours(p: i64) -> bool { p >= 1600 && p < 2000 }
+// LOOPNEST_PASS entries (run on outermost loops only)
+fn xp_is_nest_pass(p: i64) -> bool { p == XP_LOOP_FLATTEN }
 
 fn xp_class_name(p: i64) -> const u8[:] {
     return match p {
@@ -127,8 +160,15 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_LOWER_WIDENABLE_CONDITION => "LowerWidenableConditionPass",
         XP_GUARD_WIDENING => "GuardWideningPass",
         XP_IRCE => "IRCEPass",
+        XP_LOWER_SWITCH => "LowerSwitchPass",
+        XP_UNIFY_LOOP_EXITS => "UnifyLoopExitsPass",
+        XP_FIX_IRREDUCIBLE => "FixIrreduciblePass",
+        XP_PRINT_REGIONS => "RegionInfoPrinterPass",
+        XP_STRUCTURIZE_CFG => "StructurizeCFGPass",
+        XP_LOOP_FUSION => "LoopFusePass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
+        XP_LOOP_FLATTEN => "LoopFlattenPass",
         _ => "Pass",
     };
 }
@@ -142,6 +182,12 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_LOWER_WIDENABLE_CONDITION => { return lower_widenable_condition_run(fv); },
         XP_GUARD_WIDENING => { return guard_widening_run(fv); },
         XP_IRCE => { return irce_run(fv); },
+        XP_LOWER_SWITCH => { return lower_switch_run(fv); },
+        XP_UNIFY_LOOP_EXITS => { return unify_loop_exits_run(fv); },
+        XP_FIX_IRREDUCIBLE => { return fix_irreducible_run(fv); },
+        XP_PRINT_REGIONS => { print_regions(fv); return PA_ALL; },
+        XP_STRUCTURIZE_CFG => { return structurize_cfg_run(fv, arg == 1); },
+        XP_LOOP_FUSION => { return loop_fusion_run(fv); },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -150,6 +196,7 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
     match p {
         XP_GUARD_WIDENING_LOOP => { return guard_widening_loop_run(l, use_mssa); },
         XP_LOOP_PREDICATION => { return loop_predication_run(l, use_mssa); },
+        XP_LOOP_FLATTEN => { return loop_flatten_run(l, use_mssa); },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }

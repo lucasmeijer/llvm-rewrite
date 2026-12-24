@@ -219,7 +219,6 @@ lib/Transforms/Utils/InjectTLIMappings.cpp 0.1  # no -vector-library
 lib/Transforms/Instrumentation/CGProfile.cpp 0.85  # all but indirect calls with value-profile data (InstrProfSymtab): loud
 lib/Transforms/Utils/RelLookupTableConverter.cpp 0.1  # early exit only
 lib/Transforms/Scalar/DFAJumpThreading.cpp 0.97  # all but optimization remarks and -dfa-jump-view-cfg-before
-lib/Transforms/Utils/SSAUpdaterBulk.cpp 0.6  # AddVariable/AddAvailableValue/AddUse/RewriteAllUses; no RewriteAndOptimizeAllUses, EliminateNewDuplicatePHINodes
 lib/Transforms/Vectorize/LoopVectorizationLegality.cpp 0.85  # inner loops (lv_legality.goose); no outer loops, histograms, side-effect early exits
 lib/Transforms/Vectorize/LoopVectorize.cpp 0.7  # driver, hints, max VF, widening/uniform/scalar decisions (incl. interleave groups), legacy cost model (minimal bitwidths, calls via intrinsics; no in-loop reduction costs, vector variants), precomputeCosts / cost / computeBestVF, selectInterleaveCount, plan building, addReductionResultComputation (plain reductions, header-mask blends), GeneratedRTChecks (lv_rtchecks.goose), processLoop tail, executePlan; epilogue vectorization (lv_epilogue.goose); no outer loops
 lib/Transforms/Vectorize/LoopVectorizationPlanner.cpp 0.6  # VFSelectionContext max-VF parts, masked/gather legality, isMoreProfitable, computeMinimalBitwidths; no reg-pressure spill costs
@@ -265,3 +264,4 @@ lib/CodeGen/AtomicExpandPass.cpp 0.25  # goose_cgir: cg_atomic.goose: X86 decisi
 lib/CodeGen/PreISelIntrinsicLowering.cpp 0.35  # goose_cgir: cg_preisel.goose: constant intrinsics, mem intrinsics kept as libcalls, load.relative
 lib/CodeGen/InterleavedAccessPass.cpp 0.6  # goose_cgir: interleaved_access.goose: the generic part (X86 lowering needs AVX: loud)
 lib/Target/X86/X86PartialReduction.cpp 0.6  # goose_cgir: x86_partial_reduction.goose: the pmaddwd rewrite; psadbw loud
+lib/Transforms/Utils/SSAUpdaterBulk.cpp 0.95  # RewriteAndOptimizeAllUses lives in structurize_cfg.goose; deduplicatePass fails loudly when the SmallDenseMap order could matter

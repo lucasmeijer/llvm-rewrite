@@ -14,6 +14,7 @@ import domtree;
 import scev;
 import assume;
 
+var sbu_inserted: i32[>..<];   // InsertedPHIs (RewriteAllUses' optional out-list), cleared by sbu_begin
 struct SbuVar { name: i32, ty: i32, dh: i32, dt: i32, uh: i32, ut: i32 }
 var sbu_vars: SbuVar[>..<];
 var sbu_def_bb: i32[>..<];
@@ -26,6 +27,7 @@ fn sbu_begin() {
     sbu_vars.clear();
     sbu_def_bb.clear(); sbu_def_v.clear(); sbu_def_next.clear();
     sbu_use.clear(); sbu_use_next.clear();
+    sbu_inserted.clear();
 }
 
 // AddVariable(Name, Ty): `name` is a string id (-1 = no name)
@@ -189,6 +191,7 @@ fn sbu_rewrite_all_uses(fv: i32) {
             }
             let rr = row(fb);
             bi_in[rr] = pn;
+            sbu_inserted.push(pn);
         }
         for b in idf {
             let pn = block_first(b);

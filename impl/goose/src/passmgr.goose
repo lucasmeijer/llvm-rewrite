@@ -816,7 +816,8 @@ fn new_loop_adaptor(mssa: bool, name: i32) -> i32 {
 // A loop-nest pass (LOOPNEST_PASS: lnicm)
 fn is_nest_pass_node(c: i32) -> bool {
     if pnodes[c].kind != PK_PASS as u8 { return false; }
-    return (pnodes[c].pass == P_LICM as i32 && (pnodes[c].arg & 2) != 0) || pnodes[c].pass == P_LOOP_INTERCHANGE as i32;
+    return (pnodes[c].pass == P_LICM as i32 && (pnodes[c].arg & 2) != 0) || pnodes[c].pass == P_LOOP_INTERCHANGE as i32 ||
+           xp_is_nest_pass(pnodes[c].pass as i64);
 }
 // createFunctionToLoopPassAdaptor(LPM): loop-nest mode if the LoopPassManager has no loop passes (a nested
 // loop(...) manager counts as a loop pass). Kept in the adaptor's arg bit 1.

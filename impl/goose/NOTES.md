@@ -306,6 +306,9 @@
 | `src/scalarizer.goose`, `src/scalarize_masked.goose` | Scalarizer (Scalarizer.cpp) and ScalarizeMaskedMemIntrin (ScalarizeMaskedMemIntrin.cpp, whole; entry `scalarize_masked_run`) |
 | `src/guard_utils.goose`, `src/guards.goose`, `src/guard_widening.goose`, `src/loop_predication.goose` | GuardUtils (Analysis + Utils), LowerGuardIntrinsic / MakeGuardsExplicit / LowerWidenableCondition, GuardWidening (function and loop pass), LoopPredication |
 | `src/irce.goose` | InductiveRangeCheckElimination (IRCE.cpp) and LoopConstrainer (Utils/LoopConstrainer.cpp), plus LoopUtils' isKnown{Non,}NegativeInLoop / cannotBe{Min,Max}InLoop |
+| `src/lower_switch.goose`, `src/control_flow_hub.goose`, `src/unify_loop_exits.goose`, `src/fix_irreducible.goose`, `src/regioninfo.goose`, `src/structurize_cfg.goose` | LowerSwitch, ControlFlowHub (ControlFlowUtils.cpp) + invertCondition, UnifyLoopExits + SplitCallBrEdge, FixIrreducible, RegionInfo (+ forward DominanceFrontier, print<regions>), StructurizeCFG |
+| `src/loop_flatten.goose` | LoopFlatten (LoopFlatten.cpp; Loop::isCanonical, isGuaranteedToExecuteForEveryIteration) |
+| `src/loop_fusion.goose` | LoopFusion (LoopFuse.cpp) and CodeMoverUtils (isSafeToMoveBefore, moveInstructionsToTheBeginning/End) |
 | `tools/splitc.py` | used by build.sh: splits goose's generated C into parallel translation units ("Build") |
 | `tools/gb.sh` | `tools/gb.sh src/opt.goose bin/opt` builds with warnings hidden (Goose has no `-w`) |
 
@@ -1833,6 +1836,24 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   before the cloned loop has subloops, so it never adds anything. BPI is computed before simplifyLoop and kept (stale
   edges answer 1/n like LLVM's map); BFI is dropped after every CFG change. Trap: `IndVarStartV->setName("indvar.start")`
   also renames a function argument the expander returned as is.
+- cfg-structurize (2026-12-23): sweeps of fix-irreducible (12023 files) and unify-loop-exits (11824) identical;
+  lower-switch over the 625 files with a switch: identical after the fix for `getFirstNonPHIOrDbg()` skipping
+  llvm.pseudoprobe (defaultDestUnreachable). LowerSwitch re-reads the switch condition after removePredecessor
+  (it may have RAUWed it), and creates NodeBlock/Pivot after both halves (names register in that order).
+  FixIrreducible's reconnectChildLoops uses std::partition: libstdc++'s bidirectional __partition is reproduced.
+  StructurizeCFG: RegionNodes are i32 (block id, or -(region+1)); DenseMap iteration orders were checked to not
+  reach the output (see the comments in insertConditions / mergeIfCompatible), except SSAUpdaterBulk's
+  deduplicatePass (a SmallDenseMap of blocks): we fail loudly when its order could matter (a merge that needed a
+  replacement in another block, or a cascade left undone). StructurizeCFGPass and UnifyLoopExitsPass are
+  RequiredPassInfoMixin (they run on optnone functions). `User::replaceUsesOfWith(X, X)` does nothing (the use
+  stays where it is in X's use list; set_op would move it to the head and change predecessor order).
+  Sweep structurizecfg: 11967 identical, 0 differs (2 loud: the pointer-order case, an x32 triple).
+- LoopFlatten (loop-flatten, a loop-nest pass: xp_is_nest_pass) and LoopFusion (L1.extra.loop-fusion-flatten,
+  2026-12-24): 72/72. loop_versioning.goose's clone now handles loop nests (LoopFlatten versions the outer loop
+  of a pair; its LAI has no predicates since LAA only analyzes innermost loops, so the check is `false` and the
+  umul.with.overflow condition replaces it). LoopFusion's DA queries use the SameSD levels of
+  dependence_analysis.goose; `moveInstructionsToTheEnd` would loop forever on an unmovable instruction in LLVM (we
+  fail loudly). `guard` is a Goose keyword (not usable as a field name). Sweep loop(loop-flatten): 0 differs.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
