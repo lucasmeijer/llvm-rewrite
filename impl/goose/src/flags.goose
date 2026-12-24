@@ -15,6 +15,8 @@ var cl_mcpu: u8[>..];      // -mcpu
 
 // Options passes read. Options that would change output in ways we don't implement are not listed, so they
 // fail loudly. Options listed as no-ops change nothing we print (e.g. extra verification).
+// a -pass-remarks*= filter was given (OptimizationRemarkEmitter::enabled()); set by opt.goose's argument parsing
+var opt_remarks_enabled: bool = false;
 let KNOWN_FLAGS: const u8[:][] = [
     "vectorize-slp", "slp-vectorize-hor", "slp-vectorize-hor-store", "slp-postprocess-stores-operands",   // slp-vectorizer
     "slp-non-vectorizables-as-reductions", "slp-vectorize-poor-throughput", "slp-threshold", "slp-recursion-max-depth",

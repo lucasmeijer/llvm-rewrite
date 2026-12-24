@@ -168,6 +168,17 @@ fn lvx_replace_vpbb_with_irvpbb(vpbb: i32, irbb: i32) -> i32 {
     return n;
 }
 
+// OptimizationRemarkEmitter::enabled(): a remark filter is given
+fn lvx_ore_enabled() -> bool {
+    return opt_remarks_enabled;
+}
+// Loop::addIntLoopAttribute(Name, Value) (no prefixes removed)
+fn lvx_add_int_loop_attribute(l: i32, name: const u8[:], v: i64) {
+    let attr = md_get(MK_TUPLE, -1, [md_string(name), md_value(c_int(T_I32, v))], false);
+    let removes: const u8[:][0] = [];
+    let nid = make_post_transformation_metadata(loop_id(l), removes, [attr]);
+    lmd_set_loop_id(l, nid);
+}
 // Loop::addIntLoopAttribute / LoopVectorizeHints::setAlreadyVectorized
 fn lvx_set_already_vectorized(l: i32) {
     let attr = md_get(MK_TUPLE, -1, [md_string("llvm.loop.isvectorized"), md_value(c_int(T_I32, 1))], false);
@@ -216,6 +227,8 @@ fn lvx_update_loop_metadata(vloop: i32, has_header: bool, orig_id: i32, disable_
             lvx_set_already_vectorized(l);
         }
     }
+    // tag the scalar remainder (only with remarks enabled)
+    if lvx_ore_enabled() && sph >= 0 && vp_npreds(sph) > 0 { lvx_add_int_loop_attribute(l, "llvm.loop.vectorize.epilogue", 1); }
     if vloop < 0 { return; }
     let opts2: const u8[:][2] = ["llvm.loop.vectorize.followup_all", "llvm.loop.vectorize.followup_vectorized"];
     let has2, vid = lvx_make_followup_loop_id(orig_id, opts2);
@@ -224,6 +237,8 @@ fn lvx_update_loop_metadata(vloop: i32, has_header: bool, orig_id: i32, disable_
         if orig_id >= 0 { lmd_set_loop_id(vloop, orig_id); }
         if !epilogue { lvx_set_already_vectorized(vloop); }
     }
+    // tag the vector loop body (only with remarks enabled)
+    if lvx_ore_enabled() { lvx_add_int_loop_attribute(vloop, "llvm.loop.vectorize.body", 1); }
     lvx_add_runtime_unroll_disable_metadata(vloop);
     // set/update profile weights for the vector and remainder loops
     var avg_vtc: u64 = 0;
