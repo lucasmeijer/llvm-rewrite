@@ -7412,8 +7412,11 @@ tests/imported/llvm/Transforms/CorrelatedValuePropagation/vectors.ll::opt
 tests/imported/llvm/Transforms/CorrelatedValuePropagation/vectors.ll::roundtrip
 tests/imported/llvm/Transforms/CorrelatedValuePropagation/zext.ll::opt
 tests/imported/llvm/Transforms/CorrelatedValuePropagation/zext.ll::roundtrip
+tests/imported/llvm/Transforms/CrossDSOCFI/basic.ll::opt
 tests/imported/llvm/Transforms/CrossDSOCFI/basic.ll::roundtrip
+tests/imported/llvm/Transforms/CrossDSOCFI/cfi_functions.ll::opt
 tests/imported/llvm/Transforms/CrossDSOCFI/cfi_functions.ll::roundtrip
+tests/imported/llvm/Transforms/CrossDSOCFI/thumb.ll::opt
 tests/imported/llvm/Transforms/CrossDSOCFI/thumb.ll::roundtrip
 tests/imported/llvm/Transforms/DCE/basic-preservation.ll::opt
 tests/imported/llvm/Transforms/DCE/basic-preservation.ll::roundtrip
@@ -8988,9 +8991,11 @@ tests/imported/llvm/Transforms/GlobalOpt/unnamed-addr.ll::opt
 tests/imported/llvm/Transforms/GlobalOpt/unnamed-addr.ll::roundtrip
 tests/imported/llvm/Transforms/GlobalOpt/zeroinitializer-gep-load.ll::opt
 tests/imported/llvm/Transforms/GlobalOpt/zeroinitializer-gep-load.ll::roundtrip
+tests/imported/llvm/Transforms/GlobalSplit/basic.ll::opt
 tests/imported/llvm/Transforms/GlobalSplit/basic.ll::roundtrip
 tests/imported/llvm/Transforms/GlobalSplit/non-beneficial.ll::opt
 tests/imported/llvm/Transforms/GlobalSplit/non-beneficial.ll::roundtrip
+tests/imported/llvm/Transforms/GlobalSplit/nonlocal.ll::opt
 tests/imported/llvm/Transforms/GlobalSplit/nonlocal.ll::roundtrip
 tests/imported/llvm/Transforms/GuardWidening/basic-loop.ll::opt
 tests/imported/llvm/Transforms/GuardWidening/basic-loop.ll::roundtrip
