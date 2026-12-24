@@ -15603,6 +15603,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/epilog-vectorization-inductions
 tests/imported/llvm/Transforms/LoopVectorize/X86/epilog-vectorization-inductions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/fixed-order-recurrence.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/fixed-order-recurrence.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/float-induction-x86.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/float-induction-x86.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/fminimumnum.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/fminimumnum.ll::roundtrip
@@ -15616,6 +15617,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/gather-cost.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather-cost.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather-vs-interleave.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather-vs-interleave.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/gather_scatter.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather_scatter.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/gcc-examples.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/gcc-examples.ll::roundtrip
@@ -15629,6 +15631,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/induction-step.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/induction-step.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/int128_no_gather.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/int128_no_gather.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/interleave-opaque-pointers.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleave-opaque-pointers.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleave_short_tc.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleave_short_tc.ll::roundtrip
@@ -15683,6 +15686,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/pr36524.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr42674.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr47437.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr47437.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr48340.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr48340.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr51366-sunk-instruction-used-outside-of-loop.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr51366-sunk-instruction-used-outside-of-loop.ll::roundtrip
@@ -15863,6 +15867,7 @@ tests/imported/llvm/Transforms/LoopVectorize/find-last-iv-sinkable-load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/find-last-iv-sinkable-load.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/find-last.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/find-last.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-chains.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-chains.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-complex.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-complex.ll::roundtrip
@@ -16074,9 +16079,11 @@ tests/imported/llvm/Transforms/LoopVectorize/nsw-crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/nsw-crash.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/nuw.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/nuw.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/opaque-ptr.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/opaque-ptr.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/opt.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/opt.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization-liveout.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization-liveout.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/optimal-epilog-vectorization.ll::roundtrip
@@ -16097,6 +16104,7 @@ tests/imported/llvm/Transforms/LoopVectorize/phi-hang.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/phi-hang.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pointer-induction-unroll.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pointer-induction-unroll.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/pointer-induction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pointer-induction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pointer-select-runtime-checks.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pointer-select-runtime-checks.ll::roundtrip
@@ -16239,6 +16247,7 @@ tests/imported/llvm/Transforms/LoopVectorize/scev-exit-phi-invalidation.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scev-exit-phi-invalidation.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/scev-exitlim-crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scev-exitlim-crash.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/scev-predicate-reasoning.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scev-predicate-reasoning.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-cmp-blend-chain.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/select-cmp-blend-chain.ll::roundtrip
@@ -16364,6 +16373,7 @@ tests/imported/llvm/Transforms/LoopVectorize/vector-intrinsic-call-cost.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-intrinsic-call-cost.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-early-exit.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-early-exit.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-outside-iv-users.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-outside-iv-users.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination-tail-folding.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vector-loop-backedge-elimination.ll::roundtrip
