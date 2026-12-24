@@ -29,6 +29,7 @@ import consthoist;
 import pilc;
 import cg_atomic;
 import stack_protector;
+import dwarf_eh_prepare;
 import lsr_impl;
 import x86_partial_reduction;
 import interleaved_access;
@@ -278,7 +279,7 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
         cgp_tl_opt_level = cg_opt_level;
         return cgp_entry(fv);
     }
-    if p == CG_DWARF_EH_PREPARE { cg_check_dwarf_eh_prepare(fv); return PA_ALL; }
+    if p == CG_DWARF_EH_PREPARE { if dwarf_eh_prepare_run(fv, cg_opt_level == 0) { return PA_NONE; } return PA_ALL; }
     if p == CG_INLINE_ASM_PREPARE { cg_check_inline_asm_prepare(fv); return PA_ALL; }
     if p == CG_SAFE_STACK {
         if func_has_fn_attr(fv, AK_SafeStack) { cg_np("safe-stack"); }

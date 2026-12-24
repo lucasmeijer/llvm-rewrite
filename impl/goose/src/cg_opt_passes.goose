@@ -22,6 +22,7 @@ import x86_partial_reduction;
 import lsr_impl;
 import loop_term_fold;
 import stack_protector;
+import dwarf_eh_prepare;
 
 let CGO_CODEGENPREPARE = 2000;
 let CGO_ATOMIC_EXPAND = 2001;
@@ -31,6 +32,7 @@ let CGO_INTERLEAVED_ACCESS = 2004;
 let CGO_EXPAND_REDUCTIONS = 2005;
 let CGO_X86_PARTIAL_REDUCTION = 2006;
 let CGO_STACK_PROTECTOR = 2007;
+let CGO_DWARF_EH_PREPARE = 2008;
 let CGO_LOOP_REDUCE = 2050;           // loop passes
 let CGO_CANON_FREEZE = 2051;
 let CGO_LOOP_TERM_FOLD = 2052;
@@ -49,6 +51,7 @@ fn cgo_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "expand-reductions" { return CGO_EXPAND_REDUCTIONS as i32, 0, false; }
     if name == "x86-partial-reduction" { return CGO_X86_PARTIAL_REDUCTION as i32, 0, false; }
     if name == "stack-protector" { return CGO_STACK_PROTECTOR as i32, 0, false; }
+    if name == "dwarf-eh-prepare" { return CGO_DWARF_EH_PREPARE as i32, 0, false; }
     return -1, 0, false;
 }
 // A loop pass name -> (pass id, arg, required)
@@ -76,6 +79,7 @@ fn cgo_class_name(p: i64) -> const u8[:] {
         CGO_EXPAND_REDUCTIONS => "ExpandReductionsPass",
         CGO_X86_PARTIAL_REDUCTION => "X86PartialReductionPass",
         CGO_STACK_PROTECTOR => "StackProtectorPass",
+        CGO_DWARF_EH_PREPARE => "DwarfEHPreparePass",
         CGO_LOOP_REDUCE => "LoopStrengthReducePass",
         CGO_CANON_FREEZE => "CanonicalizeFreezeInLoopsPass",
         CGO_LOOP_TERM_FOLD => "LoopTermFoldPass",
@@ -102,6 +106,12 @@ fn cgo_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         CGO_X86_PARTIAL_REDUCTION => { return x86_partial_reduction_run(fv); },
         // opt's TargetMachine: EnableFastISel off; changed: SSPLayoutAnalysis and the DominatorTree preserved
         CGO_STACK_PROTECTOR => { if stack_protector_run(fv, false) { return (1 as u32) << A_DOMTREE; } return PA_ALL; },
+        // TM->getOptLevel() is -codegen-opt-level (0 unless given). LLVM keeps the DominatorTree up to date; ours
+        // is not told about the unwind_resume edges, so nothing is claimed preserved
+        CGO_DWARF_EH_PREPARE => {
+            if dwarf_eh_prepare_run(fv, flag_int("codegen-opt-level", 0) == 0) { return PA_NONE; }
+            return PA_ALL;
+        },
         _ => { fatal("internal: unknown codegen function pass id"); return PA_ALL; },
     }
 }

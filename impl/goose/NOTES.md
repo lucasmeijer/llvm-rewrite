@@ -2032,6 +2032,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   (`x86_64-unknown-unknown`, FreeBSD) the prologue uses llvm.stackguard + `__stack_chk_guard` and, unless fast-isel
   (-O0), no IR checks. The check moves in front of a tail call in tail-call position (isInTailCallPosition with the
   whole returnTypeIsEligibleForTailCall path walk). Loud: Windows cookies, OpenBSD, -stack-protector-guard-symbol.
+- dwarf_eh_prepare.goose (DwarfEHPrepare.cpp): `resume` becomes `call void @_Unwind_Resume(ptr) #noreturn` +
+  unreachable (one resume in place, several through an `unwind_resume` block with an `exn.obj` phi); above -O0
+  resumes no cleanup landing pad reaches are pruned with isPotentiallyReachable (aautil.goose) and a one-block
+  simplifyCFG. opt registers "dwarf-eh-prepare" (TM opt level = -codegen-opt-level).
+- Whole-program checks beyond the corpus (scripts/cmpbig.sh, -O0 and -O2, -stop-before=x86-isel): sqlite3, lua,
+  SPASS, oggenc, and test-suite SIBsim4, aha, treecc, hbd, minisat, consumer-jpeg, dijkstra, spirit, Shootout-C++
+  EH tests, plus -fstack-protector-strong builds: identical to LLVM.
 - CGP optimizePhiType is ported; its PhiNodes / Defs / Uses are SmallPtrSet<_, 4>, iterated in insertion order only
   while they hold at most 4 elements, so a web with more nodes of a kind fails loudly.
 - ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every

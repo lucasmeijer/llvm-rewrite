@@ -291,3 +291,4 @@ lib/Transforms/Utils/LowerIFunc.cpp 1.0
 lib/Transforms/IPO/FatLTOCleanup.cpp 1.0
 lib/Transforms/HipStdPar/HipStdPar.cpp 0.4  # hipstdpar-interpose-alloc and hipstdpar-math-fixup; not the accelerator code selection pass
 lib/Transforms/Utils/IRNormalizer.cpp 0.95  # all but printAsOperand of slot-numbered values and metadata (fail loudly)
+lib/CodeGen/DwarfEHPrepare.cpp 0.95  # goose_cgir: dwarf_eh_prepare.goose; not the EHABI __cxa_end_cleanup path (ARM only)
