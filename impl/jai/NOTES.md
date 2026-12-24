@@ -5218,3 +5218,8 @@ Not ported / next steps:
   10.38G (llc 10.41G), spectral-norm 2.042G -> 2.082G (= llc; BURR happened to beat llc there).
 - Open (jai_isel's area): BenchmarkGame/puzzle's whole remaining gap (1.280G vs 1.155G) is one loop truncating
   v4i64 -> v4i32: llc `shufps $0x88`, we `pshufd; pshufd; punpcklqdq`.
+- DAGCombiner operation promotion (xl_promote_ops.jai, from combine(): after the visitor and the target combine):
+  i16 add/sub/mul/and/or/xor/shl/sra/srl/extends and i8 multiplies by a constant become i32 ops + truncate (X86
+  IsDesirableToPromoteOp; it refuses when that would block load folding / RMW). FloatMM 1.645G -> 1.629G, RealMM
+  and IntMM -> llc exactly (an i16 urem by 120 whose multiply-back and subtract were 16-bit). PromoteLoad is a stub
+  that fails loudly: X86's IsDesirableToPromoteOp never accepts a LOAD.
