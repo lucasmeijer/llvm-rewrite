@@ -269,17 +269,6 @@ fn lve_bypass_for(phi: i32) -> i32 {
     for k in lve_rv_phi.len { if lve_rv_phi[k] == phi { return lve_rv_byp[k]; } }
     return -1;
 }
-// vputils::findComputeReductionResult(PhiR)
-fn vp_find_compute_reduction_result(phir: i32) -> i32 {
-    let be = vp_op(phir, 1);
-    let res = vp_find_user_recipe_vpi_direct(be, VPI_COMPUTE_REDUCTION_RESULT);
-    if res >= 0 { return res; }
-    for j in vp_num_users(be) {
-        let u = vp_user(be, j);
-        if vpm_opcode(u, true) == OP_SELECT as i32 && vpm_arity_ok(u, 3) { return vp_find_user_recipe_vpi_direct(vpr[u].def, VPI_COMPUTE_REDUCTION_RESULT); }
-    }
-    return -1;
-}
 fn lve_resume_for(phi: i32) -> i32 {
     for k in lve_rv_phi.len { if lve_rv_phi[k] == phi { return lve_rv_val[k]; } }
     fatal("internal: loop-vectorize: no ResumeForEpilogue for a header phi");

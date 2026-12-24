@@ -1836,7 +1836,107 @@ fn vpt_handle_multi_use_reductions() -> bool {
     }
     return true;
 }
-fn vpt_handle_max_min_num_reductions() -> bool { true }
+// vputils::findComputeReductionResult(PhiR)
+fn vp_find_compute_reduction_result(phir: i32) -> i32 {
+    let be = vp_op(phir, 1);
+    let res = vp_find_user_recipe_vpi_direct(be, VPI_COMPUTE_REDUCTION_RESULT);
+    if res >= 0 { return res; }
+    for j in vp_num_users(be) {
+        let u = vp_user(be, j);
+        if vpm_opcode(u, true) == OP_SELECT as i32 && vpm_arity_ok(u, 3) { return vp_find_user_recipe_vpi_direct(vpr[u].def, VPI_COMPUTE_REDUCTION_RESULT); }
+    }
+    return -1;
+}
+// VPlanTransforms::handleMaxMinNumReductions(Plan): fmaxnum / fminnum reductions leave the vector loop early when a
+// lane is NaN and redo the last vector iteration in the scalar loop
+fn vpt_handle_max_min_num_reductions() -> bool {
+    let region = vp_vector_loop_region();
+    var phis: i32[>..<] = [];
+    vp_block_phis(vpb[region].entry, phis);
+    var rphis: i32[>..<] = [];
+    var rops: i32[>..<] = [];
+    var unsupported = false;
+    for r in phis {
+        if vpr[r].kind == VPR_WIDEN_INT_OR_FP_INDUCTION { continue; }
+        if vpr[r].kind != VPR_REDUCTION_PHI || !rk_is_fp_minmax_num(vpr[r].rdx_kind) { unsupported = true; continue; }
+        // GetMinOrMaxCompareValue
+        let mm = vp_def(vp_op(r, 1));
+        if mm < 0 { return false; }
+        let rk = vpr[r].rdx_kind;
+        let want = if rk == RK_FMAXNUM { IID_maxnum } else { IID_minnum };
+        if vp_intrinsic_id(mm) as i64 != want as i64 { return false; }
+        var o: i32 = -1;
+        if vp_op(mm, 0) == vpr[r].def { o = vp_op(mm, 1); } else { o = vp_op(mm, 0); }
+        rphis.push(r);
+        rops.push(o);
+    }
+    if rphis.len == 0 { return true; }
+    if unsupported || !vp_has_scalar_tail() { return false; }
+    var bs: i32[>..<] = [];
+    vp_depth_first(vpb[region].entry, false, bs);
+    for b in bs {
+        var x = vpb[b].first;
+        while x >= 0 { if vp_may_write_to_memory(x) && !vpm_vpi_r(x, VPI_BRANCH_ON_COUNT, 2) { return false; } x = vpr[x].next; }
+    }
+    let latch = vp_exiting_basic_block(region);
+    let lterm = vp_terminator(latch);
+    vpb_set_before(lterm);
+    var all_nan: i32 = -1;
+    for o in rops {
+        let nan = vp_val(vpb_nary(OP_FCMP as i32, [o, o], vpf_fcmp(8, 0), -1, "", -1));
+        all_nan = if all_nan >= 0 { vp_val(vpb_or(all_nan, nan)) } else { nan };
+    }
+    let any_nan = vp_val(vpb_nary(VPI_ANY_OF, [all_nan], vpf_none(), -1, "", -1));
+    let middle = vp_middle_block();
+    let mip = vpb[middle].first;
+    var rdx_results: i32[>..<] = [];
+    for r in rphis {
+        let rr = vp_find_compute_reduction_result(r);
+        if rr < 0 { fatal("internal: loop-vectorize: must find a ComputeReductionResult"); }
+        vpb_set_at(middle, mip);
+        let ns = vp_val(vpb_nary(OP_SELECT as i32, [any_nan, vpr[r].def, vp_op(rr, 0)], vpf_none(), -1, "", -1));
+        vp_set_operand(rr, 0, ns);
+        rdx_results.push(vpr[rr].def);
+    }
+    if !vpm_vpi_r(lterm, VPI_BRANCH_ON_COUNT, 2) { fatal("internal: loop-vectorize: Unexpected terminator"); }
+    vpb_set_before(lterm);
+    let taken = vp_val(vpb_icmp(32, vp_op(lterm, 0), vp_op(lterm, 1), -1, ""));
+    let any_exit = vp_val(vpb_or(any_nan, taken));
+    vpb_nary(VPI_BRANCH_ON_COND, [any_exit], vpf_none(), -1, "", -1);
+    vp_erase_recipe(lterm);
+    // the resume phis of the inductions: from the start of the last vector iteration when a NaN was seen
+    fn is_tc(v: i32) -> bool { v == vph.vtc || v == vph.trip_count }
+    let can_iv = vpb[region].can_iv;
+    var sps: i32[>..<] = [];
+    vp_block_phis(vp_scalar_preheader(), sps);
+    for rp in sps {
+        let vv = vp_op(rp, 0);
+        var is_rdx = false;
+        for x in rdx_results { if x == vv { is_rdx = true; } }
+        if is_rdx { continue; }
+        let dv = vp_def(vv);
+        if dv >= 0 && vpr[dv].kind == VPR_DERIVED_IV {
+            let tc = vp_op(dv, 1);
+            if vp_num_users(vv) == 1 && is_tc(tc) {
+                vpb_set_at(middle, mip);
+                let ns = vp_val(vpb_nary(OP_SELECT as i32, [any_nan, can_iv, tc], vpf_none(), -1, "", -1));
+                vp_move_after(dv, mip);
+                vp_set_operand(dv, 1, ns);
+                continue;
+            }
+        }
+        if !is_tc(vv) { return false; }
+        vpb_set_at(middle, mip);
+        let ns = vp_val(vpb_nary(OP_SELECT as i32, [any_nan, can_iv, vv], vpf_none(), -1, "", -1));
+        vp_set_operand(rp, 0, ns);
+    }
+    let mt = vp_terminator(middle);
+    vpb_set_before(mt);
+    let nn = vp_val(vpb_not(any_nan, -1, ""));
+    let nc = vp_val(vpb_nary(OP_AND as i32, [vp_op(mt, 0), nn], vp_default_flags(OP_AND as i32, -1), -1, "", -1));
+    vp_set_operand(mt, 0, nc);
+    return true;
+}
 // VPlanTransforms::handleFindLastReductions(Plan): the remaining FindLast reductions keep a whole-vector select of
 // the data and of the mask of the last iteration with an active lane; ExtractLastActive computes the result
 fn vpt_handle_find_last_reductions() -> bool {

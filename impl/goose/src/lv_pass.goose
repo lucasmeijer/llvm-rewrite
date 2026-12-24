@@ -660,10 +660,6 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     if lv_code_size_kind && tti_kind == TTI_X86 { lvx_unported("the code-size cost model (TCK_CodeSize) of minsize functions"); }
     // Config.collectInLoopReductions and the reduction kinds the plan transforms support
     lv_collect_in_loop_reductions(lv_l);
-    for d in lvl_rdx_desc {
-        let k = rdx_descs[d].kind;
-        if rk_is_fp_minmax_num(k) { lvx_unported("fmaxnum / fminnum reductions (handleMaxMinNumReductions)"); }
-    }
     if max_vf > 1 { lvl_collect_unit_stride_predicates(); }
     vp_reset();
     cm_reset(lv_l);
