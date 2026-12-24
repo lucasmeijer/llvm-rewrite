@@ -27,6 +27,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "lsr-insns-cost", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "profile-guided-section-prefix",
     "profile-unknown-in-special-section", "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis",
     "addr-sink-new-select", "force-split-store", "consthoist-with-block-frequency",
+    "expandvp-override-evl-transform", "expandvp-override-mask-transform",
     "disable-vector-combine", "disable-binop-extract-shuffle", "vector-combine-max-scan-instrs",   // vector-combine
     "adce-remove-loops", "adce-remove-control-flow",
     "verify-dom-info",                                   // no-op: extra verification only

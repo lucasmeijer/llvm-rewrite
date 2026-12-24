@@ -261,3 +261,11 @@ to x86 under `tests/pass/<pass>/`.
   select-to-branch / despeculation, the merged predecessor of eliminateFallThrough, operand blocks of sunk
   operands), and a ModifyDT restarts the current block instead of the function. Checked with `-cgpp-huge-func=0`
   on every CGP test and the 261 O2 inputs.
+- **ExpandVectorPredication on x86** (default TTI: EVL Discard, operation Convert): sanitizeStrategy turns the EVL
+  strategy into Convert for every VP op that may not speculate lanes (reductions, div/rem with a non-constant
+  divisor, loads, stores, gathers), so those fold the EVL into the mask (`icmp ult <0..n-1>, splat(evl)` named
+  `.splatinsert` / `.splat`, or `get.active.lane.mask(0, evl)` for scalable vectors) and then get their EVL
+  replaced by the static length (`vscale` * n, `mul nuw`, named `vscale` / `scalable_size`) before being lowered.
+  Speculatable ones just drop the EVL. With an all-true mask the memory ops become plain loads / stores (ABI
+  alignment unless the pointer argument has `align`), otherwise masked intrinsics; div/rem select a divisor of 1 in
+  masked-off lanes. Either `-expandvp-override-*` flag replaces both strategies. (PreISelIntrinsicLowering/expand-vp*.ll.)

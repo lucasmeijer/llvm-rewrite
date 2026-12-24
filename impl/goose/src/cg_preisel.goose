@@ -18,6 +18,8 @@ import gen_attrs;
 import autoupgrade;
 import build_libcalls;
 import cg_lower_mem;
+import cg_expand_vp;
+import tti;
 
 fn cgpi_np(what: const u8[:]) {
     fatal(str("llc: pre-isel-intrinsic-lowering of ", what, " is not implemented yet in the Goose llc"));
@@ -64,6 +66,8 @@ fn pre_isel_intrinsic_lowering_run(m: i32) -> bool {
                 }
                 if !removed { last = cu; }
             }
+        } else if evp_is_vp(id as i64) {
+            if cgpi_expand_vp_calls(f) { changed = true; }
         } else if id != 0 && (starts_with(name, "llvm.vp.") || starts_with(name, "llvm.experimental.vp.")) {
             if vals[f].first_use >= 0 { cgpi_np(name); }
         } else if id != 0 && starts_with(name, "llvm.objc.") {
@@ -80,6 +84,26 @@ fn pre_isel_intrinsic_lowering_run(m: i32) -> bool {
             }
         }
         f = nf;
+    }
+    return changed;
+}
+
+// forEachCall(F, expandVectorPredicationIntrinsic): a call that was only updated stays and is not visited again
+fn cgpi_expand_vp_calls(f: i32) -> bool {
+    var changed = false;
+    var last: i32 = -1;
+    while vals[f].first_use >= 0 && (last < 0 || use_next(last) >= 0) {
+        let cu = if last >= 0 { use_next(last) } else { vals[f].first_use };
+        var removed = false;
+        let us = use_user(cu);
+        if is_inst(us) && iop(us) == OP_CALL {
+            let pf = inst_func(us);
+            tti_init_function(pf, globs[glob_of(pf)].module);
+            let ed = evp_expand_vector_predication(us);
+            if ed != VPX_UNCHANGED { changed = true; }
+            removed = ed == VPX_REPLACED;
+        }
+        if !removed { last = cu; }
     }
     return changed;
 }
