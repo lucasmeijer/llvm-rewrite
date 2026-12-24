@@ -138,15 +138,17 @@ fn main() {
     if modules[cur_module].triple >= 0 && sbytes(modules[cur_module].triple).len > 0 { ct.append(sbytes(modules[cur_module].triple)); }
     else { ct.append(tt); }
     if !cg_is_x86_64_elf(ct) { write_stderr(str("llc: target triple '", ct, "' is not supported (only x86-64 ELF)\n")); exit(1); }
-    if modules[cur_module].triple < 0 || sbytes(modules[cur_module].triple).len == 0 {
-        write_stderr("llc: a module without a target triple is not supported yet in the Goose llc\n");
-        exit(1);
-    }
+    // a module without a triple: the TargetMachine is the default triple's (sys::getDefaultTargetTriple), the
+    // module keeps its empty triple; the passes see the TM's triple through the module while they run
+    let saved_triple = modules[cur_module].triple;
+    let no_triple = saved_triple < 0 || sbytes(saved_triple).len == 0;
+    if no_triple { modules[cur_module].triple = intern(tt); }
     cg_set_function_attributes(cur_module);
     var tli_err: u8[>..] = [];
     tli_check_cl_builtins(tli_err);
     if tli_err.len > 0 { write_stderr(str("llc: ", tli_err, "\n")); exit(1); }
     cg_run(cur_module);
+    if no_triple { modules[cur_module].triple = saved_triple; }
     if errbuf.len > 0 { write_stderr(errbuf); }
     print_module(cur_module);
     if output.len == 0 || output == "-" { write_stdout(out); }
