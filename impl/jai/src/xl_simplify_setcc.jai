@@ -8,7 +8,7 @@
 // isCtpopFast / getCustomCtpopCost / shouldAvoidTransformToShift are TargetLowering's defaults).
 // optimizeSetCCByHoistingAndByConstFromLogicalShift stays in xl_combine.jai.
 // Not ported (marked in place): vector setccs, the shortened-load fold of '(and load, const) ==/u 0', IS_FPCLASS for
-// infinities (X86 has no legal IS_FPCLASS for scalars), buildUREMEqFold / buildSREMEqFold.
+// infinities (X86 has no legal IS_FPCLASS for scalars). buildUREMEqFold / buildSREMEqFold are ported for scalars.
 
 // isLegalICmpImmediate (X86: a sign-extended 32-bit immediate)
 xl_ssc_legal_icmp_imm :: (v: s64) -> bool { return v >= -0x8000_0000 && v <= 0x7FFF_FFFF; }
@@ -870,7 +870,16 @@ xl_simplify_setcc :: (c: *Xl_Combiner, vt: MVT, n0_in: SDValue, n1_in: SDValue, 
         v = xl_fold_setcc_with_or(c, vt, n0, n1, cond);
         if !sd_is_null(v) return v;
     }
-    // (Fold remainder of division by a constant: buildUREMEqFold / buildSREMEqFold not ported)
+    // Fold remainder of division by a constant.
+    o0r := sd_vopc(dag, n0);
+    if (o0r == ISD.UREM || o0r == ISD.SREM) && sd_value_has_one_use(dag, n0) && (cond == ISD.SETEQ || cond == ISD.SETNE) {
+        // When division is cheap or optimizing for minimum size, fall through to DIVREM creation by skipping this fold.
+        // (X86 isIntDivCheap: minsize and a scalar type)
+        if !xl_has_min_size(dag) {
+            folded := ifx o0r == ISD.UREM then xl_build_urem_eq_fold(c, vt, n0, n1, cond) else xl_build_srem_eq_fold(c, vt, n0, n1, cond);
+            if !sd_is_null(folded) return folded;
+        }
+    }
     // Fold away ALL boolean setcc's.
     if mvt_scalar_type(op_vt) == .i1 && fold_booleans {
         temp: SDValue;
@@ -1086,4 +1095,127 @@ xl_visit_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
         }
     }
     return SD_NULL;
+}
+
+// APInt::multiplicativeInverse of an odd value modulo 2^bits (Newton's iteration)
+xl_ssc_mul_inverse :: (d: u64, bits: u32) -> u64 {
+    x := d;   // correct to 3 bits for odd d
+    for 1..6 x *= 2 - d * x;   // (wrapping u64 arithmetic: each step doubles the correct low bits)
+    return x & kb_mask(bits);
+}
+
+// TargetLowering::buildUREMEqFold / prepareUREMEqFold (scalars):
+// (seteq/ne (urem N, D), C) -> (setule/ugt (rotr (mul (sub N, C), P), K), Q)
+xl_build_urem_eq_fold :: (c: *Xl_Combiner, setcc_vt: MVT, rem: SDValue, comp_target: SDValue, cond: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    vt := sd_vt(dag, rem);
+    if mvt_is_vector(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
+    sh_vt := xl_shift_amount_ty(vt);
+    // If MUL is unavailable, we cannot proceed in any case.
+    if c.legal_operations && !xl_is_operation_legal_or_custom(st, ISD.MUL, vt) return SD_NULL;
+    n := sd_op(dag, rem.node, 0);
+    dv := sd_op(dag, rem.node, 1);
+    // (matchBinaryPredicate: both constants of the same type)
+    okd, d := xl_sh_const(dag, dv);
+    okc, cmp := xl_sh_const(dag, comp_target);
+    if !okd || !okc || sd_vt(dag, dv) != sd_vt(dag, comp_target) return SD_NULL;
+    w := cast(u32) mvt_size_in_bits(vt);
+    d &= kb_mask(w); cmp &= kb_mask(w);
+    // Division by 0 is UB. Leave it to be constant-folded elsewhere.
+    if d == 0 return SD_NULL;
+    comparing_with_all_zeros := cmp == 0;
+    // `x u% C1` is *always* less than C1: if C2 is not less than C1, the comparison is always false.
+    tautological_inverted := d <= cmp;
+    tautological := d == 1 || tautological_inverted;
+    // If all lanes are tautological, the result can be constant-folded.
+    if tautological return SD_NULL;
+    all_comparisons_with_non_zeros_are_tautological := cmp == 0 || tautological;
+    // Decompose D into D0 * 2^K
+    k := cast(u64) xl_db_ctz(d, 64);
+    d0 := d >> k;
+    had_even_divisor := k != 0;
+    // If this is a urem by a powers-of-two, avoid the fold since it can be best implemented as a bit test.
+    if d0 == 1 return SD_NULL;
+    // P = inv(D0, 2^W)
+    p := xl_ssc_mul_inverse(d0, w);
+    // Q = floor((2^W - 1) u/ D), R = ((2^W - 1) u% D)
+    q := kb_mask(w) / d;
+    r := kb_mask(w) % d;
+    // If we are comparing with zero, then that comparison constant is okay, else it may need to be one less than that.
+    if cmp > r q -= 1;
+    pval := sd_get_constant(dag, p, vt);
+    kval := sd_get_constant(dag, k, sh_vt);
+    qval := sd_get_constant(dag, q, vt);
+    if !comparing_with_all_zeros && !all_comparisons_with_non_zeros_are_tautological {
+        if c.legal_operations && !xl_is_operation_legal_or_custom(st, ISD.SUB, vt) return SD_NULL;
+        n = sd_get_node(dag, ISD.SUB, vt, n, comp_target);
+    }
+    // (mul N, P)
+    op0 := sd_get_node(dag, ISD.MUL, vt, n, pval);
+    xl_cmb_add(c, op0.node);
+    // Rotate right only if any divisor was even.
+    if had_even_divisor {
+        if c.legal_operations && !xl_is_operation_legal_or_custom(st, ISD.ROTR, vt) return SD_NULL;
+        op0 = sd_get_node(dag, ISD.ROTR, vt, op0, kval);
+        xl_cmb_add(c, op0.node);
+    }
+    // UREM: (setule/setugt (rotr (mul N, P), K), Q)
+    return sd_get_setcc(dag, setcc_vt, op0, qval, ifx cond == ISD.SETEQ then cast(u32) ISD.SETULE else ISD.SETUGT);
+}
+
+// TargetLowering::buildSREMEqFold / prepareSREMEqFold (scalars, Hacker's Delight 10-17):
+// (seteq/ne (srem N, D), 0) -> (setule/ugt (rotr (add (mul N, P), A), K), Q)
+xl_build_srem_eq_fold :: (c: *Xl_Combiner, setcc_vt: MVT, rem: SDValue, comp_target: SDValue, cond: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    vt := sd_vt(dag, rem);
+    if mvt_is_vector(vt) || mvt_size_in_bits(vt) > 64 return SD_NULL;
+    sh_vt := xl_shift_amount_ty(vt);
+    if c.legal_operations && !xl_is_operation_legal_or_custom(st, ISD.MUL, vt) return SD_NULL;
+    // TODO (LLVM): Could support comparing with non-zero too.
+    if !xl_is_null_constant(dag, comp_target) return SD_NULL;
+    n := sd_op(dag, rem.node, 0);
+    okd, dc := xl_sh_const(dag, sd_op(dag, rem.node, 1));
+    if !okd return SD_NULL;
+    w := cast(u32) mvt_size_in_bits(vt);
+    dc &= kb_mask(w);
+    // Division by 0 is UB. Leave it to be constant-folded elsewhere.
+    if dc == 0 return SD_NULL;
+    // WARNING: this fold is only valid for positive divisors! `rem %X, -C` is equivalent to `rem %X, C`
+    d := dc;
+    if (dc >> (w - 1)) & 1 d = (~dc + 1) & kb_mask(w);   // APInt::abs (INT_MIN stays INT_MIN)
+    // If all divisors are ones, we will prefer to avoid the fold.
+    if d == 1 return SD_NULL;
+    // Decompose D into D0 * 2^K
+    k := cast(u64) xl_db_ctz(d, 64);
+    d0 := d >> k;
+    had_even_divisor := k != 0;
+    // If this is a srem by a powers-of-two (including INT_MIN), avoid the fold since it can be best implemented as a
+    // bit test.
+    if d0 == 1 return SD_NULL;
+    p := xl_ssc_mul_inverse(d0, w);
+    // A = floor((2^(W - 1) - 1) / D0) & -2^K
+    a := (kb_mask(w) >> 1) / d0;
+    a &= ~kb_mask(cast(u32) k);
+    // Q = floor((2 * A) / (2^K))
+    q := ((2 * a) & kb_mask(w)) >> k;
+    pval := sd_get_constant(dag, p, vt);
+    aval := sd_get_constant(dag, a, vt);
+    kval := sd_get_constant(dag, k, sh_vt);
+    qval := sd_get_constant(dag, q, vt);
+    // (mul N, P)
+    op0 := sd_get_node(dag, ISD.MUL, vt, n, pval);
+    xl_cmb_add(c, op0.node);
+    // We need ADD to do this.
+    if c.legal_operations && !xl_is_operation_legal_or_custom(st, ISD.ADD, vt) return SD_NULL;
+    // (add (mul N, P), A)
+    op0 = sd_get_node(dag, ISD.ADD, vt, op0, aval);
+    xl_cmb_add(c, op0.node);
+    // Rotate right only if any divisor was even.
+    if had_even_divisor {
+        if c.legal_operations && !xl_is_operation_legal_or_custom(st, ISD.ROTR, vt) return SD_NULL;
+        op0 = sd_get_node(dag, ISD.ROTR, vt, op0, kval);
+        xl_cmb_add(c, op0.node);
+    }
+    // SREM: (setule/setugt (rotr (add (mul N, P), A), K), Q)
+    return sd_get_setcc(dag, setcc_vt, op0, qval, ifx cond == ISD.SETEQ then cast(u32) ISD.SETULE else ISD.SETUGT);
 }

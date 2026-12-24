@@ -125,13 +125,14 @@ xl_dag_combine :: (dag: *Sel_Dag, st: *X86_Lowering, level: Xl_Combine_Level) {
     c.legal_types = level >= .AfterLegalizeTypes;
     c.worklist.allocator = temp; c.wl_index.allocator = temp; c.pruning.allocator = temp; c.in_pruning.allocator = temp;
     c.sm.chains_without_mergeable.allocator = temp; c.sm.root_count.allocator = temp;
-    // X86 useTopologicalSorting() is true: AssignTopologicalOrder, then add all nodes in reverse.
-    sd_assign_topological_order(dag);
+    // TLI.useTopologicalSorting() is TargetLowering's default (false) for X86 in LLVM 23.1.5 (and
+    // -combiner-topological-sorting is off): add all the DAG nodes in AllNodes order, so the worklist pops the last one
+    // first. (llc -combiner-topological-sorting=true reproduces the old operands-first order.)
     all := sd_all_nodes(dag);
     // (sized once for the whole DAG: every node goes on the worklist, the unused ones on the pruning list)
     array_reserve(*c.worklist, all.count + 16);
     array_reserve(*c.pruning, all.count + 16);
-    for < all xl_cmb_add(*c, it, sd_use_empty(dag, it));
+    for all xl_cmb_add(*c, it, sd_use_empty(dag, it));
     h := sd_handle_begin(dag, dag.root);   // the Dummy HandleSDNode keeping the root alive
     while true {
         n := xl_cmb_next(*c);

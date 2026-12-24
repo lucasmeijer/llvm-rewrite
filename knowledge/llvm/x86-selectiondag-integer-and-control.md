@@ -3,6 +3,18 @@
 Verified against `/opt/llvm-23.1.5/bin/llc -O0 -fast-isel=false -global-isel=false -stop-after=finalize-isel`
 (MIR diffs of the Jai port on tests/e2e/O0 and scratch programs) and by reading the cited sources.
 
+## DAGCombiner visit order
+
+- `DAGCombiner::Run` (DAGCombiner.cpp ~1850) only sorts the DAG topologically when `TLI.useTopologicalSorting()`
+  (or `-combiner-topological-sorting`) is true. In 23.1.5 **no target overrides it** (grep the tree: only the
+  `TargetLowering.h` default `return false` exists), so for x86 it pushes `DAG.allnodes()` in list order and
+  `getNextWorklistEntry` pops the back: the most recently created node is visited first (users before operands
+  in the first combine, where AllNodes is in creation order; reverse topological order after the type legalizer
+  and LegalizeDAG, which call AssignTopologicalOrder).
+- The order is observable: `(urem x, 3) == 0` becomes `imul; cmp` only because SETCC is visited before UREM
+  (SimplifySetCC's buildUREMEqFold); `llc -O2 -combiner-topological-sorting=true` visits UREM first and emits the
+  magic-multiply remainder instead. Verified on a scratch test against /opt/llvm-23.1.5/bin/llc (jai_codegen).
+
 ## -O0 still runs much of the SelectionDAG machinery
 
 - Plain `llc -O0` uses **FastISel**; `-fast-isel=false` gives the SelectionDAG path, which is what the Jai port
