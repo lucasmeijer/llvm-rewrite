@@ -2187,6 +2187,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   stack-protector, dwarf-eh-prepare, safe-stack, replace-with-veclib, unreachableblockelim, the AMX passes,
   pre-isel-intrinsic-lowering): they also run on optnone functions.
 - LSR: TTI.getTgtMemIntrinsic is false for every intrinsic on X86 (X86TTIImpl does not override it).
+- Speed of the IR part of llc (`-stop-before=x86-isel`, parse to print, wall clock, 2026-12-24): goose / LLVM =
+  0.41 / 0.73 (SPASS -O0 / -O2), 0.53 / 0.60 (lua), 0.57 / 0.81 (oggenc), 0.45 / 0.59 (sqlite3), 0.32 / 0.41
+  (tramp3d-v4 -O2 -g, 97 MB of IR). No scaling problem seen.
 - Option names are checked against LLVM: every CG_KNOWN_FLAGS entry must be a string literal somewhere in
   llvm/lib or llvm/tools (two were misspelled: -disable-preheader-prot, -disable-replace-with-vec-lib).
 - InterleavedAccess with masked / vp loads and stores and (de)interleave intrinsics: X86 never lowers them, but
