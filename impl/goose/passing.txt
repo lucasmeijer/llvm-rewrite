@@ -15268,6 +15268,7 @@ tests/imported/llvm/Transforms/LoopTransformWarning/unrolling-remarks-missed.ll:
 tests/imported/llvm/Transforms/LoopTransformWarning/unrolling-remarks-missed.ll::roundtrip
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorization-remarks-missed.ll::analysis
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorization-remarks-missed.ll::roundtrip
+tests/imported/llvm/Transforms/LoopTransformWarning/vectorizer-loop-kind-unroll-warning.ll::analysis
 tests/imported/llvm/Transforms/LoopTransformWarning/vectorizer-loop-kind-unroll-warning.ll::roundtrip
 tests/imported/llvm/Transforms/LoopUnroll/2004-05-13-DontUnrollTooMuch.ll::opt
 tests/imported/llvm/Transforms/LoopUnroll/2004-05-13-DontUnrollTooMuch.ll::roundtrip
