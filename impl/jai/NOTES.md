@@ -371,31 +371,40 @@ LIS 150M -> 106M (LLVM 93M), coalescer 182M -> 167M (LLVM 124M), greedy 352M -> 
 
 ### Machine passes and core, round 2 (jai_machine, 2026-12-23)
 
-- InterferenceCache entries keep LLVM's RegUnitInfo rows (union pointer, fixed range pointer, both iterators, the
-  union's tag) and one BlockInterference row (tag, first, last) per block, instead of re-deriving units, unions and
-  fixed ranges on every moveToBlock and keeping three parallel per-block arrays. The validity check runs only when
-  some union changed (lrm_tag_gen) or a new greedy run started; moveToBlock's hit path is a tag compare.
-  On sqlite3 -O2 the cache was ~430M instructions against LLVM's 298M (Entry::update), most of the greedy gap
-  (1.77G vs 1.41G).
-- Call regmasks are shared: mf_add_reg_mask returns the existing mfn.reg_masks entry for an equal mask (LLVM's calls
-  point at the target's static mask arrays). MachineInstr::isIdenticalTo's pointer-equality fast path then applies;
-  before, BranchFolder's tail merging compared every call's private copy word by word (mi_is_identical_to 233
-  instructions per call on sqlite3, LLVM 137).
-- array_grow_for_add: 83% of the 3.5M growths of llc -O2 lua are the first growth of a fresh temp array (where
-  LLVM's SmallVector uses its inline storage). That case is now leaf code (8 elements bumped from the ptemp block,
-  no register saves); the rest is array_grow_for_add_slow. The procedure stays no_inline (see the trap above).
-- The reserved-register set (X86RegisterInfo::getReservedRegs) depends only on hasFP and hasBasePointer: the four
-  sets are computed once and copied. It was ~17K instructions per call and ~11 passes ask per function.
-- Lexer: lex() writes the token in place (the parser's current token) and skips whitespace with a local position;
-  returning a 48-byte Token by value from every sub-lexer gave lex a 664-byte frame and a copy per token.
-- Smaller: LivePhysRegs' sparse set validates through the dense array (no 388-entry refill per init); LiveVariables'
-  per-instruction and per-block SmallVectors are reused heap buffers; coalescer Visited and LIS LiveOut sets are
-  generation stamps; LiveRange segment insert/erase use memmove; addPristines ORs eight units at a time;
-  mi_add_operand skips tie renumbering when no moved operand is tied (ties are recorded on both operands); the
-  post-RA passes are called no_inline from pr_run_pass so profiles attribute them (they were 108M of "self" there).
-- Profiling without new builds: `valgrind --tool=callgrind --dump-instr=yes --dump-line=no` on an optimized llc, then
-  per-instruction costs of one procedure joined with `objdump -d` (a 60-line script) shows which loop or copy is hot
-  even though the binary has no line tables.
+Callgrind, optimized builds, base = the jai_speed_ra build (6378f8e8 + RA batch), new = 6486d2a2 (which also has
+jai_isel's SelectionDAG/FastISel commits): llc -O2 lua 4.562G -> 4.410G, sqlite3 12.363G -> 11.523G (LLVM 4.888G /
+11.883G). Self-cost deltas of this batch (sqlite3 / lua):
+- RegisterCoalescer updateRegDefsUses: the SrcReg == DstReg "Visited" set was a linear-scanned temp array (quadratic
+  on long use lists); a generation stamp per instruction: 335M -> 86M / ~0. copyCoalesceWorkList 989M -> 596M on
+  sqlite3 (LLVM 555M).
+- LiveRange segment insert/erase move the tail with memmove instead of an element loop: createDeadDef / addSegment /
+  extendSegmentEndTo -177M / -4M.
+- array_grow_for_add: 83% of growths are the first growth of a fresh temp array (where LLVM's SmallVector uses its
+  inline storage); that case is now leaf code, the rest is array_grow_for_add_slow (still no_inline, see the trap
+  above): -184M / -82M.
+- InterferenceCache entries keep LLVM's RegUnitInfo rows (union / fixed range pointers, iterators, tags) and one
+  BlockInterference row per block; moveToBlock's hit path is a tag compare: 424M -> ~330M / 56M -> ~43M. Entry::update
+  itself is now 279M against LLVM's 298M.
+- getReservedRegs: the four sets by (hasFP, hasBasePointer) are computed once and copied (~17K instructions x ~11
+  passes per function before): -7M / -5M. addPristines ORs eight units at a time: -21M / -9M.
+- Lexer: tokens written in place, whitespace with a local position: only -2%. Calling the sub-lexers no_inline (to
+  shrink lex's 328-byte frame and six register saves per token) measured +1M on sqlite3, so they stay inlined.
+- Round 3 (sqlite3 -O2 11.523G -> 11.362G, lua -0.2%): InlineSpiller::eliminateRedundantSpills iterates
+  use_nodbg_bundles like LLVM (skip the following operands of the same instruction) instead of de-duplicating
+  against every earlier user (quadratic: 14.5M compares on sqlite3): -72M. SpillPlacement: prepare() no longer
+  zero-fills the bundle row a second time after array_resize, and the ActiveNodes / LiveBundles scans (scan, finish,
+  getBundles, any, count) skip eight zero entries per load like BitVector's set_bits(): -54M. Node::update inlined
+  into iterate (as in LLVM): -36M.
+- No measurable change: shared call regmasks (mf_add_reg_mask returns the entry of an equal mask, as LLVM's calls
+  share static mask arrays; BranchFolder's isIdenticalTo cost is elsewhere), mi_add_operand's tie-renumbering skip.
+- Post-RA passes are called no_inline from pr_run_pass, so profiles attribute them (they were 109M / 249M of
+  "pr_run_pass self"): MachineCopyPropagation is the largest (64M / 137M).
+- Where it stands (sqlite3 / lua, jai vs LLVM): greedy 1.655G vs 1.413G / 284M vs 257M, LIS 302M vs 278M / 104M vs
+  93M, LiveVariables 363M vs 390M / 158M vs 191M, BranchFolder 303M vs 309M, parser 566M vs 951M, asm printer 162M
+  vs 392M.
+- Profiling without line tables: `valgrind --tool=callgrind --dump-instr=yes --dump-line=no` (optionally
+  `--toggle-collect='ga_*'`), then join the per-address costs of one procedure with `objdump -d`; shows which loop
+  or copy is hot.
 
 ### IR codegen passes, SSA machine passes, CFG analyses (jai_speed_irpasses)
 
