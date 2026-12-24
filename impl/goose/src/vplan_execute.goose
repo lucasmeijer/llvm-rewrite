@@ -28,6 +28,8 @@ import vecutils;
 import ic_visit_misc;
 import gen_attrs;
 import lv_plan;
+import psi;
+import assume;
 
 // ---------------------------------------------------------------------------------------------
 // the IRBuilder<> (ConstantFolder) of the state
@@ -528,8 +530,17 @@ fn vxb_min_max_op(rk: i32, l: i32, r: i32) -> i32 {
         if is_constant(l) && is_constant(r) { vp_unported("constant-folding min/max intrinsics"); }
         return vxb_intrinsic(vxb_min_max_intrinsic(rk) as i64, [ty], [l, r], "rdx.minmax");
     }
-    vp_unported("FP min/max reductions combined with compare and select");
-    return -1;
+    // FMin / FMax: compare and select (fcmp olt / ogt)
+    let pred: i64 = if rk == RK_FMIN { 4 } else if rk == RK_FMAX { 2 } else { -1 };
+    if pred < 0 { fatal("internal: loop-vectorize: Unknown min/max recurrence kind"); }
+    let cmp = vxb_cmp(pred, l, r, "rdx.minmax.cmp");
+    let sel = vxb_select(cmp, l, r, "rdx.minmax.select");
+    // setExplicitlyUnknownBranchWeightsIfProfiled(*SI, DEBUG_TYPE) with LoopUtils.cpp's DEBUG_TYPE
+    if is_inst_op(sel, OP_SELECT) {
+        let ok, ec = fn_entry_count(block_func(inst_parent(sel)));
+        if ok && ec > 0 { inst_set_md(sel, MDK_PROF, md_get(MK_TUPLE, -1, [md_string("unknown"), md_string("loop-utils")], false)); }
+    }
+    return sel;
 }
 // getMinMaxReductionIntrinsicOp(RecurKind)
 fn vxb_min_max_intrinsic(rk: i32) -> i32 {
@@ -715,7 +726,7 @@ fn vp_replicate_execute(r: i32) {
     for k in vp_nops(r) { set_op(c, k, vts_get(vp_op(r, k), true)); }
     vxb_insert(c, "");
     vts_set(vpr[r].def, c, true);
-    if iop(c) == OP_CALL && call_iid(c) == IID_assume { vp_unported("replicating llvm.assume"); }
+    if iop(c) == OP_CALL && call_iid(c) == IID_assume { ac_register_assumption(c); }
 }
 
 fn vp_execute_recipe(r: i32) {

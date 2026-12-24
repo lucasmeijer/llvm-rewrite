@@ -261,7 +261,7 @@ fn lvp_try_to_widen_memory(vpi: i32) -> i32 {
         else { d != CM_SCALARIZE }
     };
     if !will { return -1; }
-    let mask = if cm_is_mask_required(i) { vp_mask_of(vpi) } else { -1 };
+    let mask0 = if cm_is_mask_required(i) { vp_mask_of(vpi) } else { -1 };
     let d = cm_get_widening_decision(i, lvp_range_start);
     let reverse = d == CM_WIDEN_REVERSE;
     let consecutive = reverse || d == CM_WIDEN;
@@ -271,7 +271,8 @@ fn lvp_try_to_widen_memory(vpi: i32) -> i32 {
         vpb_set_before(vpi);
         ptr = vp_val(vpb_consecutive_vector_pointer(ptr, laa_ldst_type(i), reverse, vpr[vpi].dl));
     }
-    if reverse && mask >= 0 { vp_unported("reverse masked accesses"); }
+    var mask = mask0;
+    if reverse && mask >= 0 { mask = vp_val(vpb_nary(VPI_REVERSE, [mask], vpf_none(), vp_inst_dl(i), "", -1)); }
     if is_load {
         let lr = vp_new_widen_load(i, ptr, mask, consecutive, vpi, vp_inst_dl(i));
         if reverse {
@@ -843,11 +844,27 @@ fn lvp_add_reduction_result_computation() {
             fin = vpb_any_of_reduction(new_exiting, new_val, start, exit_dl);
             finv = vpr[fin].def;
         } else {
-        if lvp_range_start > 1 && phi_ty != rdx_descs[rd].rty { vp_unported("truncated reductions"); }
+        // a reduction that can be performed in a smaller type: truncate, then extend the loop exit value
+        var red_op = be;
+        var ext_opc: i64 = -1;
+        if lvp_range_start > 1 && phi_ty != rdx_descs[rd].rty {
+            if vpr[phir].rdx_style != VRS_UNORDERED { fatal("internal: loop-vectorize: Unexpected truncated inloop reduction!"); }
+            if rk_is_minmax(rk) { fatal("internal: loop-vectorize: Unexpected truncated min-max recurrence!"); }
+            let rty = rdx_descs[rd].rty;
+            ext_opc = if rdx_descs[rd].signed { OP_SEXT } else { OP_ZEXT };
+            vpb_set_after(vp_def(be));
+            red_op = vp_val(vpt_widen_cast(OP_TRUNC, be, rty));
+            let ex = vpt_widen_cast(ext_opc, red_op, phi_ty);
+            if vp_op(phir, 1) == be { vp_set_operand(phir, 1, vpr[ex].def); }
+        }
         if ip >= 0 { vpb_set_before(ip); } else { vpb_set_at_end(middle); }
         let fl = vpf_reduction(rk, vpr[phir].rdx_style == VRS_ORDERED, vpr[phir].rdx_style != VRS_UNORDERED, vp_fmf_of_flags(vpr[phir].f));
-        fin = vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [be], fl, exit_dl, "", -1);
+        fin = vpb_nary(VPI_COMPUTE_REDUCTION_RESULT, [red_op], fl, exit_dl, "", -1);
         finv = vpr[fin].def;
+        if ext_opc >= 0 {
+            fin = vpb_scalar_cast(ext_opc, finv, phi_ty, -1, vp_default_flags(ext_opc as i32, phi_ty));
+            finv = vpr[fin].def;
+        }
         }
         var users: i32[>..<] = [];
         for j in vp_num_users(be) { users.push(vp_user(be, j)); }
