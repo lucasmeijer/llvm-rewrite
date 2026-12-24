@@ -7,7 +7,7 @@
 // (convertSelectOfConstantsToMath, isZExtFree / isTruncateFree; shouldAvoidTransformToShift, isSExtCheaperThanZExt and
 // shouldFoldSelectWithSingleBitTest are TargetLowering's defaults). Not ported (marked in place): the vector folds
 // (SimplifyVCastOp, the *_EXTEND_VECTOR_INREG (and x, c) / vector setcc forms, CombineExtLoad, matchVSelectOpSizesWithSetCC),
-// masked and atomic loads, widenAbs, and in SimplifySelectCC convertSelectOfFPConstantsToLoadOffset, the FP-to-sat
+// masked and atomic loads, widenAbs, and in SimplifySelectCC the FP-to-sat
 // combines and foldSelectToABD. No debug values exist in our DAG, so the dbg_value salvaging has no counterpart.
 
 // DAG.ReplaceAllUsesOfValueWith with the combiner's WorklistRemover
@@ -348,6 +348,51 @@ xl_fold_select_cc_to_shift_and :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n2
     return sd_get_node(dag, ISD.AND, atype, shift, n2);
 }
 
+// convertSelectOfFPConstantsToLoadOffset: (a cond b) ? C1 : C2 with two FP constants that need loads -> a load
+// from a two-element constant-pool array {C2, C1} at offset (cond ? EltSize : 0)
+xl_convert_select_of_fp_constants_to_load_offset :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n2: SDValue, n3: SDValue, cc: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    // X86 reduceSelectOfFPConstantLoads: not for an FP compare on x86-64 with AVX (blendv / select is cheaper)
+    cmp_vt := sd_vt(dag, n0);
+    is_fp_setcc := mvt_is_floating_point(cmp_vt) && cmp_vt != .f128;
+    if is_fp_setcc && st_hasAVX(st) return SD_NULL;
+    if sd_vopc(dag, n2) != ISD.ConstantFP || sd_vopc(dag, n3) != ISD.ConstantFP return SD_NULL;
+    vt := sd_vt(dag, n2);
+    if !xl_is_type_legal(st, vt) return SD_NULL;
+    // If a constant can be materialized without loads, this does not make sense (isFPImmLegal: +0.0 for SSE
+    // f32 / f64).
+    if xl_operation_action(st, ISD.ConstantFP, vt) == LA_LEGAL return SD_NULL;
+    if vt != .f32 && vt != .f64 return SD_NULL;
+    ok2, b2 := xl_fp_constant_bits(dag, n2); ok3, b3 := xl_fp_constant_bits(dag, n3);
+    if !ok2 || !ok3 || b2 == 0 || b3 == 0 return SD_NULL;
+    // If both constants have multiple uses, then we won't need to do an extra load.
+    if !sd_value_has_one_use(dag, n2) && !sd_value_has_one_use(dag, n3) return SD_NULL;
+    // Create a ConstantArray of the two constants {FV, TV}.
+    fp_ty := xl_type_for_mvt(vt);
+    elts: [2] Value_Id;
+    elts[0] = sd_const_fp_value(dag, n3.node); elts[1] = sd_const_fp_value(dag, n2.node);
+    ca := const_array_of(type_array(2, fp_ty), elts);
+    pvt := xl_ptr_vt(dag);
+    elt_size := cast(u64) mvt_store_size(vt);
+    align_log2 := cast(u8) xl_log2(cast(s64) elt_size);   // DataLayout::getPrefTypeAlign(double / float)
+    cp_idx := sd_get_constant_pool(dag, ca, pvt, align_log2);
+    // Get offsets to the 0 and 1 elements of the array, so we can select between them.
+    zero := sd_get_constant(dag, 0, pvt);
+    one := sd_get_constant(dag, elt_size, pvt);
+    cond := sd_get_setcc(dag, xl_setcc_result_type(st, cmp_vt), n0, n1, cc);
+    xl_cmb_add(c, cond.node);
+    cst_offset := xl_get_select(dag, pvt, cond, one, zero);
+    xl_cmb_add(c, cst_offset.node);
+    cp_idx = sd_get_node(dag, ISD.ADD, pvt, cp_idx, cst_offset);
+    xl_cmb_add(c, cp_idx.node);
+    // getLoad(VT, DL, EntryNode, CPIdx, MachinePointerInfo::getConstantPool(MF), Alignment): no MMO flags
+    m: Sd_Mem_Operand;
+    m.flags = SD_MMO_LOAD;
+    m.size = elt_size; m.align = elt_size;
+    m.psv = .CONSTANT_POOL;
+    return sd_get_load(dag, vt, dag.entry, cp_idx, sd_new_mmo(dag, m));
+}
+
 // DAGCombiner::SimplifySelectCC: simplify (N0 cond N1) ? N2 : N3 (scalars)
 xl_simplify_select_cc :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n2_in: SDValue, n3_in: SDValue, cc_in: u32, not_ext_compare: bool) -> SDValue {
     dag := c.dag; st := c.st;
@@ -366,8 +411,8 @@ xl_simplify_select_cc :: (c: *Xl_Combiner, n0: SDValue, n1: SDValue, n2_in: SDVa
         // fold select_cc true, x, y -> x; fold select_cc false, x, y -> y
         if sd_vopc(dag, scc) == ISD.Constant return ifx dag.n_aux[scc.node] != 0 then n2 else n3;
     }
-    // (convertSelectOfFPConstantsToLoadOffset: not ported; it needs FP constants in N2/N3)
-    if sd_vopc(dag, n2) == ISD.ConstantFP && sd_vopc(dag, n3) == ISD.ConstantFP return SD_NULL;
+    v0 := xl_convert_select_of_fp_constants_to_load_offset(c, n0, n1, n2, n3, cc);
+    if !sd_is_null(v0) return v0;
     v := xl_fold_select_cc_to_shift_and(c, n0, n1, n2, n3, cc);
     if !sd_is_null(v) return v;
     // fold (select_cc seteq (and x, y), 0, 0, A) -> (and (sra (shl x)) A) where y is has a single bit set.
