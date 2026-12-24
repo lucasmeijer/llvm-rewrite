@@ -1293,7 +1293,8 @@ xl_x86_combine_xor_sub_ctlz :: (c: *Xl_Combiner, n: u32) -> SDValue {
     return r;
 }
 
-// combineXor (the ported part: combineXorSubCTLZ, foldXor1SetCC (xor (X86setcc cc, flags), 1) --> X86setcc !cc;
+// combineXor (the ported part: combineXorSubCTLZ, foldXor1SetCC (xor (X86setcc cc, flags), 1) --> X86setcc !cc,
+// the xor(trunc/zext(xor(x, c1)), c2) fold;
 // foldVectorXorShiftIntoCmp, combineMaskBitOp, combineBitOpWith*, convertIntLogicToFPLogic before it and the rest
 // after it are not ported)
 xl_x86_combine_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
@@ -1303,9 +1304,30 @@ xl_x86_combine_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // (DCI.isBeforeLegalizeOps() returns here in LLVM)
     if !c.legal_operations return SD_NULL;
     lhs := sd_op(dag, n, 0);
-    if !xl_is_one_constant(dag, sd_op(dag, n, 1)) || sd_vopc(dag, lhs) != X86ISD.SETCC return SD_NULL;
-    ncc := xl_opposite_cc(cast(s64) dag.n_aux[sd_op(dag, lhs.node, 0).node]);
-    return sd_get_node(dag, X86ISD.SETCC, sd_node_vt(dag, n, 0), xl_cc_const(dag, ncc), sd_op(dag, lhs.node, 1));
+    if xl_is_one_constant(dag, sd_op(dag, n, 1)) && sd_vopc(dag, lhs) == X86ISD.SETCC {
+        // foldXor1SetCC
+        ncc := xl_opposite_cc(cast(s64) dag.n_aux[sd_op(dag, lhs.node, 0).node]);
+        return sd_get_node(dag, X86ISD.SETCC, sd_node_vt(dag, n, 0), xl_cc_const(dag, ncc), sd_op(dag, lhs.node, 1));
+    }
+    // (combineOrXorWithSETCC, foldXorTruncShiftIntoCmp: not ported; the GF2P8AFFINEQB and vXi1 folds need AVX-512 /
+    // GFNI)
+    // Fold xor(zext(xor(x,c1)),c2) -> xor(zext(x),xor(zext(c1),c2))
+    // Fold xor(truncate(xor(x,c1)),c2) -> xor(truncate(x),xor(truncate(c1),c2))
+    n0 := lhs; n1 := sd_op(dag, n, 1);
+    vt := sd_node_vt(dag, n, 0);
+    o0 := sd_vopc(dag, n0);
+    if (o0 == ISD.TRUNCATE || o0 == ISD.ZERO_EXTEND) && sd_vopc(dag, sd_op(dag, n0.node, 0)) == dag.n_opc[n] {
+        src := sd_op(dag, n0.node, 0);
+        c001 := sd_op(dag, src.node, 1);
+        if sd_vopc(dag, n1) == ISD.Constant && !sd_is_opaque(dag, n1.node) && sd_vopc(dag, c001) == ISD.Constant && !sd_is_opaque(dag, c001.node) {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n]; defer dag.cur_order = saved;   // SDLoc(N)
+            l := sd_get_zext_or_trunc(dag, sd_op(dag, src.node, 0), vt);
+            r := sd_get_zext_or_trunc(dag, c001, vt);
+            return sd_get_node(dag, ISD.XOR, vt, l, sd_get_node(dag, ISD.XOR, vt, r, n1));
+        }
+    }
+    // (combineBMILogicOp: BMI; combineFneg: not ported here)
+    return SD_NULL;
 }
 
 // DAGCombiner::reassociateOps for vector AND / OR / XOR with constant BUILD_VECTORs:
