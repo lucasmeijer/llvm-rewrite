@@ -250,6 +250,11 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.SCALAR_TO_VECTOR; return xl_visit_scalar_to_vector(c, n);
         case ISD.CONCAT_VECTORS; return xl_visit_concat_vectors(c, n);   // (xl_visit_concat_vectors.jai)
         case ISD.FREEZE; return xl_visit_freeze(c, n);   // (xl_visit_freeze.jai)
+        case ISD.BSWAP; return xl_visit_bswap(c, n);   // (xl_visit_bits.jai)
+        case ISD.BITREVERSE; return xl_visit_bitreverse(c, n);
+        case ISD.CTLZ; #through; case ISD.CTLZ_ZERO_POISON; #through;
+        case ISD.CTTZ; #through; case ISD.CTTZ_ZERO_POISON; return xl_visit_count_zeros(c, n);
+        case ISD.CTPOP; return xl_visit_ctpop(c, n);
         case ISD.VECTOR_SHUFFLE; return xl_visit_vector_shuffle(c, n);   // (xl_visit_vector_shuffle.jai)
     }
     return SD_NULL;

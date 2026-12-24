@@ -5284,3 +5284,8 @@ Not ported / next steps:
 - visitFREEZE (xl_visit_freeze.jai) with SelectionDAG's isGuaranteedNotToBeUndefOrPoison / canCreateUndefOrPoison
   and X86's target-node hooks (new sd_poison.jai; demanded elements as u64 masks). SimplifyDemandedBits' FREEZE case
   uses it now instead of the constants-only stand-in (revertBits main, himeno second, testcase-Value-1 now = llc).
+- Bit visitors (xl_visit_bits.jai): visitBSWAP (bswap(shl x, >=bw/2) -> zext(bswap16), bswap of shifts by byte
+  multiples, foldBitOrderCrossLogicOp, known-bits byte moves), visitBITREVERSE, visitCTLZ/CTTZ(_ZERO_POISON) (to the
+  poison form when the input is known non-zero) and visitCTPOP (narrowing to i32 when the upper half is zero). llc
+  then expands an i32 ctpop of an 8-bit value with the 0x08040201 multiply trick (TargetLowering::expandCTPOP's
+  small-width form); our expansion still does the full bit-twiddle (jai_isel's legalization).

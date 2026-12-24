@@ -45,6 +45,7 @@
 #load "xl_combine_x86_cmp.jai";
 #load "sd_poison.jai";
 #load "xl_visit_freeze.jai";
+#load "xl_visit_bits.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
 #load "xl_demanded_multi.jai";
