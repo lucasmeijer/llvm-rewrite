@@ -52,6 +52,7 @@
 #load "xl_visit_fp_integral.jai";
 #load "xl_visit_carry.jai";
 #load "xl_combine_x86_carry.jai";
+#load "xl_combine_x86_extract.jai";
 #load "xl_visit_subvector.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";

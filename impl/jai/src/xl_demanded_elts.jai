@@ -769,11 +769,15 @@ xl_visit_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
 // ---------------------------------------------------------------- X86 combineExtractVectorElt
 
 // combineExtractVectorElt (X86ISelLowering.cpp) for EXTRACT_VECTOR_ELT: the out-of-range and integer constant
-// folds, the multi-use logic-op simplification, scalarizeExtEltFP and combineExtractFromVectorLoad. Not ported:
-// combineExtractWithShuffle (it runs first in LLVM), the i1-mask bitcast, MMX, SAD/VPDPBUSD,
+// folds, the multi-use logic-op simplification, scalarizeExtEltFP and combineExtractFromVectorLoad, after
+// combineExtractWithShuffle (xl_combine_x86_extract.jai). Not ported: the i1-mask bitcast, MMX, SAD/VPDPBUSD,
 // combinePredicateReduction, combineArithReduction, the funnel-shift scalarization and the MOVMSK i1 extraction.
 xl_x86_combine_extract_vector_elt :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
+    {
+        r := xl_x86_combine_extract_with_shuffle(c, n);   // (xl_combine_x86_extract.jai)
+        if !sd_is_null(r) return r;
+    }
     vec := sd_op(dag, n, 0); idx := sd_op(dag, n, 1);
     src_vt := sd_vt(dag, vec);
     vt := sd_node_vt(dag, n, 0);
