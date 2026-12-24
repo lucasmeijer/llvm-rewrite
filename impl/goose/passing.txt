@@ -5694,6 +5694,7 @@ tests/imported/llvm/Linker/metadata-with-global-value-operand/metadata-with-glob
 tests/imported/llvm/Linker/metadata-with-global-value-operand::link
 tests/imported/llvm/Linker/module-asm/Inputs/module-asm.ll::roundtrip
 tests/imported/llvm/Linker/module-asm/module-asm.ll::roundtrip
+tests/imported/llvm/Linker/module-asm::link
 tests/imported/llvm/Linker/module-flags-1-a/module-flags-1-a.ll::roundtrip
 tests/imported/llvm/Linker/module-flags-1-a/module-flags-1-b.ll::roundtrip
 tests/imported/llvm/Linker/module-flags-1-a::link
@@ -21210,6 +21211,8 @@ tests/pass/dwarf-eh-prepare/dwarf_eh_resume.ll::roundtrip
 tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::opt
 tests/pass/early-cse/memssa-preserved-stale-optimized-use.ll::roundtrip
 tests/pass/function-import/missing-summary-file.ll::error
+tests/pass/function-import/textual-summary-file.ll::analysis
+tests/pass/function-import/textual-summary-file.ll::opt
 tests/pass/function-import/textual-summary-file.ll::roundtrip
 tests/pass/gc-lowering/gc-lowering.ll::roundtrip
 tests/pass/global-merge-func/blockaddress-addrspace.ll::roundtrip
