@@ -1,18 +1,18 @@
 // DAGCombiner::visitSTORE's chain improvement and store merging: findBetterNeighborChains /
 // parallelizeChainedStores / FindBetterChain / GatherAllAliases / mayAlias, and mergeConsecutiveStores for stores
-// of constants (getStoreMergeCandidates, checkMergeStoreCandidatesForDependencies, getConsecutiveStores,
-// tryStoreMergeOfConstants, mergeStoresOfConstantsOrVecElts, getMergeStoreChains, hasSameUnderlyingObj), plus
-// BaseIndexOffset (match, equalBaseIndex, computeAliasing).
+// of constants and of extracted vector elements (getStoreMergeCandidates, checkMergeStoreCandidatesForDependencies,
+// getConsecutiveStores, tryStoreMergeOfConstants, tryStoreMergeOfExtracts, mergeStoresOfConstantsOrVecElts,
+// getMergeStoreChains, hasSameUnderlyingObj), plus BaseIndexOffset (match, equalBaseIndex, computeAliasing).
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp and SelectionDAGAddressAnalysis.cpp (LLVM 23.1.5);
 // the X86 hooks (canMergeStoresTo, storeOfVectorConstantIsCheap, mergeStoresAfterLegalization, allowsMemoryAccess)
 // from llvm/lib/Target/X86/X86ISelLowering{.h,.cpp,Call.cpp}.
 //
-// Not ported (each only costs merges, never correctness): merging stores of loads (tryStoreMergeOfLoads) and of
-// extracted vector elements (tryStoreMergeOfExtracts), stores whose memory type is a vector, stores of constant
-// BUILD_VECTORs, truncating merged stores (never legal on x86-64: the promoted widths i24/i40/... have no simple
-// MVT), vector merges wider than 128 bits or after operation legalization, and looking through LIFETIME_START/END
-// in GatherAllAliases (treated as aliasing). The other visitSTORE folds before findBetterNeighborChains
-// (bitcast stores, InferPtrAlign, TransformFPLoadStorePair, mergeTruncStores) are not ported either.
+// Not ported (each only costs merges, never correctness): merging stores of loads (tryStoreMergeOfLoads), stores of
+// constants whose memory type is a vector, stores of constant BUILD_VECTORs, truncating merged stores (never legal
+// on x86-64: the promoted widths i24/i40/... have no simple MVT), vector merges wider than 128 bits or after
+// operation legalization, and looking through LIFETIME_START/END in GatherAllAliases (treated as aliasing). The
+// other visitSTORE folds before findBetterNeighborChains (bitcast stores, InferPtrAlign, TransformFPLoadStorePair,
+// mergeTruncStores) are not ported either.
 
 // state kept for one combiner run (DAGCombiner::ChainsWithoutMergeableStores, StoreRootCountMap)
 Xl_Store_Merge_State :: struct {
@@ -401,6 +401,17 @@ xl_find_better_neighbor_chains :: (c: *Xl_Combiner, st: u32) -> bool {
 
 Xl_Mem_Op_Link :: struct { node: u32; offset: s64; }
 
+// getStoreSource (Load: not ported, treated as Unknown)
+XL_STORE_SRC_UNKNOWN :: 0;
+XL_STORE_SRC_CONSTANT :: 1;
+XL_STORE_SRC_EXTRACT :: 2;
+xl_store_source :: (dag: *Sel_Dag, v: SDValue) -> s64 {
+    if xl_is_store_const_source(dag, v) return XL_STORE_SRC_CONSTANT;
+    o := sd_vopc(dag, v);
+    if o == ISD.EXTRACT_VECTOR_ELT || o == ISD.EXTRACT_SUBVECTOR return XL_STORE_SRC_EXTRACT;
+    return XL_STORE_SRC_UNKNOWN;
+}
+
 // the scalar constant subset of getStoreSource(...) == StoreSource::Constant
 xl_is_store_const_source :: (dag: *Sel_Dag, v: SDValue) -> bool {
     o := sd_vopc(dag, v);
@@ -460,7 +471,8 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
     if sd_is_null(base.base) || sd_is_undef(dag, base.base) return SD_NULL_NODE;
     mem_vt := dag.n_mem_vt[st];
     nt := (sd_mmo(dag, st).flags & SD_MMO_NONTEMPORAL) != 0;
-    candidate_match :: (dag: *Sel_Dag, other: u32, base: Xl_Base_Index_Offset, mem_vt: MVT, nt: bool) -> bool, s64 {
+    src := xl_store_source(dag, xl_peek_through_bitcasts(dag, sd_op(dag, st, 1)));
+    candidate_match :: (dag: *Sel_Dag, other: u32, base: Xl_Base_Index_Offset, mem_vt: MVT, nt: bool, src: s64) -> bool, s64 {
         if !xl_ls_is_simple_unindexed(dag, other) return false, 0;
         if ((sd_mmo(dag, other).flags & SD_MMO_NONTEMPORAL) != 0) != nt return false, 0;
         other_bc := xl_peek_through_bitcasts(dag, sd_op(dag, other, 1));
@@ -468,7 +480,15 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
         omv := dag.n_mem_vt[other];
         no_type_match := ifx mvt_is_integer(mem_vt) then mvt_size_in_bits(mem_vt) != mvt_size_in_bits(omv) else omv != mem_vt;
         if no_type_match return false, 0;
-        if !xl_is_store_const_source(dag, other_bc) return false, 0;
+        if src == XL_STORE_SRC_CONSTANT {
+            if !xl_is_store_const_source(dag, other_bc) return false, 0;
+        } else {
+            // StoreSource::Extract. Do not merge truncated stores here.
+            if sd_is_trunc_store(dag, other) return false, 0;
+            if mvt_size_in_bits(mem_vt) != mvt_size_in_bits(sd_vt(dag, other_bc)) return false, 0;
+            o := sd_vopc(dag, other_bc);
+            if o != ISD.EXTRACT_VECTOR_ELT && o != ISD.EXTRACT_SUBVECTOR return false, 0;
+        }
         ptr := xl_bio_match(dag, other);
         ok, d := xl_bio_equal_base_index(dag, base, ptr);
         return ok, d;
@@ -479,13 +499,13 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
         rc := table_find_pointer(*c.sm.root_count, sn);
         return rc != null && rc.root == root && rc.count > STORE_MERGE_DEPENDENCE_LIMIT;
     }
-    try_add :: (c: *Xl_Combiner, u: u32, base: Xl_Base_Index_Offset, mem_vt: MVT, nt: bool, root: u32, nodes: *[..] Xl_Mem_Op_Link) {
+    try_add :: (c: *Xl_Combiner, u: u32, base: Xl_Base_Index_Offset, mem_vt: MVT, nt: bool, root: u32, nodes: *[..] Xl_Mem_Op_Link, src: s64) {
         dag := c.dag;
         user := dag.uses[u].user;
         if user == SD_NULL_NODE return;
         if u - dag.n_ops[user] != 0 return;   // This must be a chain use.
         if dag.n_opc[user] != ISD.STORE return;
-        ok, diff := candidate_match(dag, user, base, mem_vt, nt);
+        ok, diff := candidate_match(dag, user, base, mem_vt, nt, src);
         if ok && !over_limit(c, user, root) array_add(nodes, .{user, diff});
     }
     explored := 0;
@@ -498,9 +518,9 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
             if user != SD_NULL_NODE && u - dag.n_ops[user] == 0 {
                 if dag.n_opc[user] == ISD.LOAD {   // walk down chain
                     u2 := dag.n_first_use[user];
-                    while u2 != SD_NULL_NODE { try_add(c, u2, base, mem_vt, nt, root, nodes); u2 = dag.uses[u2].next; }
+                    while u2 != SD_NULL_NODE { try_add(c, u2, base, mem_vt, nt, root, nodes, src); u2 = dag.uses[u2].next; }
                 }
-                if dag.n_opc[user] == ISD.STORE try_add(c, u, base, mem_vt, nt, root, nodes);
+                if dag.n_opc[user] == ISD.STORE try_add(c, u, base, mem_vt, nt, root, nodes, src);
             }
             u = dag.uses[u].next;
             explored += 1;
@@ -508,7 +528,7 @@ xl_get_store_merge_candidates :: (c: *Xl_Combiner, st: u32, nodes: *[..] Xl_Mem_
     } else {
         u := dag.n_first_use[root];
         while u != SD_NULL_NODE && explored < 1024 {
-            try_add(c, u, base, mem_vt, nt, root, nodes);
+            try_add(c, u, base, mem_vt, nt, root, nodes, src);
             u = dag.uses[u].next;
             explored += 1;
         }
@@ -597,7 +617,7 @@ xl_has_same_underlying_obj :: (dag: *Sel_Dag, nodes: [] Xl_Mem_Op_Link, num: s64
 }
 
 // DAGCombiner::mergeStoresOfConstantsOrVecElts (IsConstantSrc = true, UseTrunc = false)
-xl_merge_stores_of_constants :: (c: *Xl_Combiner, nodes: [] Xl_Mem_Op_Link, mem_vt: MVT, num: s64, use_vector: bool) -> bool {
+xl_merge_stores_of_constants :: (c: *Xl_Combiner, nodes: [] Xl_Mem_Op_Link, mem_vt: MVT, num: s64, use_vector: bool, is_constant_src := true) -> bool {
     dag := c.dag;
     if num < 2 return false;
     first := nodes[0].node;
@@ -612,7 +632,33 @@ xl_merge_stores_of_constants :: (c: *Xl_Combiner, nodes: [] Xl_Mem_Op_Link, mem_
         if m.aa_tbaa != tbaa tbaa = NONE;   // AAMDNodes::concat
     }
     stored: SDValue;
-    if use_vector {
+    if use_vector && !is_constant_src {
+        num_mem_elts := ifx mvt_is_vector(mem_vt) then cast(s64) mvt_vector_num_elements(mem_vt) else 1;
+        store_ty := mvt_get_vector_vt(mvt_scalar_type(mem_vt), cast(u32) (num * num_mem_elts));
+        ops: [..] SDValue; ops.allocator = temp;
+        for i: 0..num - 1 {
+            val := xl_peek_through_bitcasts(dag, sd_op(dag, nodes[i].node, 1));
+            // All operands of BUILD_VECTOR / CONCAT_VECTOR must be of type MemVT: recast an extraction of an
+            // appropriate vector (possibly converting between EXTRACT_VECTOR_ELT and EXTRACT_SUBVECTOR).
+            vo := sd_vopc(dag, val);
+            if mem_vt != sd_vt(dag, val) && (vo == ISD.EXTRACT_VECTOR_ELT || vo == ISD.EXTRACT_SUBVECTOR) {
+                if mvt_scalar_type(mem_vt) != mvt_scalar_type(sd_vt(dag, val)) {
+                    val = sd_get_bitcast(dag, mem_vt, val);
+                } else if mvt_is_vector(mem_vt) && vo == ISD.EXTRACT_VECTOR_ELT {
+                    val = sd_get_build_vector(dag, mem_vt, .[val]);
+                } else {
+                    opc: u32 = ISD.EXTRACT_VECTOR_ELT; if mvt_is_vector(mem_vt) opc = ISD.EXTRACT_SUBVECTOR;
+                    vsaved := dag.cur_order; dag.cur_order = dag.n_order[val.node];   // SDLoc(Val)
+                    val = sd_get_node(dag, opc, mem_vt, sd_op(dag, val.node, 0), sd_op(dag, val.node, 1));
+                    dag.cur_order = vsaved;
+                }
+            }
+            array_add(*ops, val);
+        }
+        // Build the extracted vector elements back into a vector.
+        if mvt_is_vector(mem_vt) stored = sd_get_concat_vectors(dag, store_ty, ops);
+        else stored = sd_get_build_vector(dag, store_ty, ops);
+    } else if use_vector {
         store_ty := mvt_get_vector_vt(mvt_scalar_type(mem_vt), cast(u32) num);
         elts: [..] SDValue; elts.allocator = temp;
         for i: 0..num - 1 {
@@ -661,6 +707,50 @@ xl_merge_stores_of_constants :: (c: *Xl_Combiner, nodes: [] Xl_Mem_Op_Link, mem_
     for i: 0..num - 1 xl_cmb_combine_to_node(c, nodes[i].node, new_store);
     if dag.n_opc[new_chain.node] != ISD.DELETED_NODE xl_cmb_add(c, new_chain.node);
     return true;
+}
+
+// DAGCombiner::tryStoreMergeOfExtracts
+xl_try_store_merge_of_extracts :: (c: *Xl_Combiner, nodes: *[..] Xl_Mem_Op_Link, num_in: s64, mem_vt: MVT, root: u32) -> bool {
+    dag := c.dag; st := c.st;
+    num_mem_elts := ifx mvt_is_vector(mem_vt) then cast(s64) mvt_vector_num_elements(mem_vt) else 1;
+    num := num_in;
+    made_change := false;
+    // Loop on Consecutive Stores on success.
+    while num >= 2 {
+        first := nodes.*[0].node;
+        first_mmo := sd_mmo(dag, first);
+        first_align := xl_mmo_align(first_mmo);
+        num_to_merge := 1;
+        for i: 0..num - 1 {
+            // Find a legal type for the vector store.
+            elts := (i + 1) * num_mem_elts;
+            ty := mvt_get_vector_vt(mvt_scalar_type(mem_vt), cast(u32) elts);
+            // Break early when size is too large to be legal.
+            if cast(s64) mvt_size_in_bits(mem_vt) * (i + 1) > cast(s64) xl_max_legal_store_bits(st) break;
+            if ty == .INVALID_SIMPLE_VALUE_TYPE continue;   // (an extended EVT is never legal)
+            if xl_is_type_legal(st, ty) && xl_can_merge_stores_to(st, cast(u32) mvt_size_in_bits(ty)) && xl_allows_fast_access(st, ty, first_mmo)
+                num_to_merge = i + 1;
+        }
+        // Check if we found a legal type creating a meaningful merge.
+        if num_to_merge < 2 {
+            // A merge may start later in the sequence only if the alignment has improved: drop what we can.
+            num_skip := 1;
+            while num_skip < num && xl_mmo_align(sd_mmo(dag, nodes.*[num_skip].node)) <= first_align num_skip += 1;
+            xl_erase_front(nodes, num_skip);
+            num -= num_skip;
+            continue;
+        }
+        // Check that we can merge these candidates without causing a cycle.
+        if !xl_check_merge_store_candidates_for_dependencies(c, nodes.*, num_to_merge, root) {
+            xl_erase_front(nodes, num_to_merge);
+            num -= num_to_merge;
+            continue;
+        }
+        made_change |= xl_merge_stores_of_constants(c, nodes.*, mem_vt, num_to_merge, true, is_constant_src = false);
+        xl_erase_front(nodes, num_to_merge);
+        num -= num_to_merge;
+    }
+    return made_change;
 }
 
 // DAGCombiner::tryStoreMergeOfConstants
@@ -725,12 +815,16 @@ xl_try_store_merge_of_constants :: (c: *Xl_Combiner, nodes: *[..] Xl_Mem_Op_Link
 xl_merge_consecutive_stores :: (c: *Xl_Combiner, st: u32) -> bool {
     dag := c.dag;
     mem_vt := dag.n_mem_vt[st];
-    if mvt_is_vector(mem_vt) || mvt_is_extended(mem_vt) return false;   // (vector memory types: not ported)
+    if mvt_is_extended(mem_vt) return false;
     if mvt_size_in_bits(mem_vt) * 2 > xl_max_legal_store_bits(c.st) return false;
     elem_bytes := cast(s64) mvt_store_size(mem_vt);
     if elem_bytes * 8 != cast(s64) mvt_size_in_bits(mem_vt) return false;
+    // Do not bother looking at stored values that are not constants or extracted vector elements (loads: not
+    // ported).
     stored := xl_peek_through_bitcasts(dag, sd_op(dag, st, 1));
-    if !xl_is_store_const_source(dag, stored) return false;   // (loads, extracts: not ported)
+    src := xl_store_source(dag, stored);
+    if src == XL_STORE_SRC_UNKNOWN return false;
+    if src == XL_STORE_SRC_CONSTANT && mvt_is_vector(mem_vt) return false;   // (vector constants: not ported)
     nodes: [..] Xl_Mem_Op_Link; nodes.allocator = temp;
     root := xl_get_store_merge_candidates(c, st, *nodes);
     if nodes.count < 2 return false;
@@ -745,7 +839,8 @@ xl_merge_consecutive_stores :: (c: *Xl_Combiner, st: u32) -> bool {
     while nodes.count > 1 {
         num := xl_get_consecutive_stores(*nodes, elem_bytes);
         if num == 0 return made_change;
-        made_change |= xl_try_store_merge_of_constants(c, *nodes, num, mem_vt, root, allow_vectors);
+        if src == XL_STORE_SRC_CONSTANT made_change |= xl_try_store_merge_of_constants(c, *nodes, num, mem_vt, root, allow_vectors);
+        else made_change |= xl_try_store_merge_of_extracts(c, *nodes, num, mem_vt, root);
     }
     if !made_change array_add(*c.sm.chains_without_mergeable, root);
     return made_change;

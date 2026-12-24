@@ -5250,6 +5250,7 @@ Not ported / next steps:
   BUILD_VECTOR of extracts (xl_legalize_vec_types.jai, OK'd by jai_isel), a v4i64 -> v4i32 truncate is llc's
   single `shufps $0x88` (puzzle 1.280G -> 1.217G, llc 1.155G; the rest is one extra register copy in the loop).
   Extended EVTs (no simple MVT) make these folds give up where LLVM would build an extended type pre-legalization.
-  Known regression: oourafft cft1st 3.938G -> 4.013G (llc 3.956G) although the shuffle shapes now match llc on
-  isolated repros; the base was ahead of llc by luck. Still missing nearby: mergeConsecutiveStores'
-  tryStoreMergeOfExtracts (llc pairs `store (extractelt v, 0)` into 16-byte stores; we emit movlpd stores).
+  oourafft cft1st went 3.938G -> 4.013G with these two alone; mergeConsecutiveStores' tryStoreMergeOfExtracts
+  (xl_combine_store.jai, with the vector-element half of mergeStoresOfConstantsOrVecElts) then pairs the
+  `store (extractelt v, 0)` stores into 16-byte stores like llc: cft1st has llc's movlpd/movupd/unpcklpd counts and
+  oourafft is 27.04G (llc 27.03G). Static O2 corpus 1.0040x llc.
