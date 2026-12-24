@@ -1911,10 +1911,17 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   indirect C_Memory operands and inputs, so after an indirect non-memory output ("=*imr" tied to an input) it
   optimizes the wrong argument, as LLVM does; X86's PredictableSelectIsExpensive is MicroOpBufferSize > 1 of the
   tuning model (not LoopMicroOpBufferSize); splitMergedValStore was stubbed to false and is ported now.
+- AtomicExpand (cg_atomic.goose) now expands what x86-64 needs: CastToInteger (fp loads / stores, fp / pointer
+  xchg), pointer cmpxchg, idempotent RMWs into `fence seq_cst` + atomic load, cmpxchg loops (nand, min / max, fp
+  ops, logic ops with a used result), the bit-test and cmp-arith intrinsics, 128-bit loads / stores (cmpxchg16b
+  or `__atomic_load_16` / `__atomic_store_16`). Its builder is an InstSimplifyFolder one (sxf_* of
+  scev_expander.goose) that copies !mmra / !pcsections; Type::getPrimitiveSizeInBits is 0 for pointers and
+  vectors of pointers, which decides needsCmpXchgNb.
 - Not ported in the llc IR passes (fail loudly; the imported tests that need them): ExpandVectorPredication
   (vp.* in PreISel), memcpy/memset.inline with a variable length and memset.pattern (LowerMemIntrinsics loops,
-  value-profile weights), ObjC ARC lowering, AtomicExpand's cmpxchg loops / casts / libcalls, CGP's
-  FortifiedLibCallSimplifier (OnlyLowerUnknownSize) and simplifyOffsetableRelocate (gc.statepoint).
+  value-profile weights), AtomicExpand's generic / RMW / cmpxchg libcalls, CGP's FortifiedLibCallSimplifier
+  (OnlyLowerUnknownSize) and simplifyOffsetableRelocate (gc.statepoint), InterleavedAccess's AVX lowering
+  (X86InterleavedAccess.cpp), ConstantHoisting's -consthoist-gep.
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
   canon-freeze, loop-term-fold, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist,
   interleaved-access, expand-reductions, x86-partial-reduction and require<libcall-lowering-info> into

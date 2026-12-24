@@ -236,3 +236,11 @@ to x86 under `tests/pass/<pass>/`.
   rolled-back InstructionRemover re-inserts the instruction and moves back the records that fell onto the next
   marker (`getDbgReinsertionPosition` / `reinsertInstInDbgRecords`).
 - **splitBasicBlock** gives the new branch `I->getStableDebugLoc()->getWithoutAtom()` (atomGroup/atomRank dropped).
+- **PreISelIntrinsicLowering's ObjC lowering** (`lowerObjCCall`): every call of an `llvm.objc.*` intrinsic becomes
+  a call of the `objc_*` function (`getOrInsertFunction` with the intrinsic's type; linkage copied; `nonlazybind`
+  on objc_retain/objc_release). The new call keeps the operand bundles, takes the old call's name (uniqued while
+  the old one still exists), gets **no** attributes except a `returned` parameter attribute when the intrinsic has
+  one, and its tail kind is `max(old, overriding)` where overriding is `tail` for retain / retainRV /
+  unsafeClaimRV / autoreleaseRV and `notail` for autorelease (ObjCARCInstKind.cpp IsAlwaysTail / IsNeverTail).
+  `clang.arc.attachedcall` bundle operands naming the intrinsic are pointed at the new function.
+  (PreISelIntrinsicLowering/X86/objc-arc.ll, goose_cgir.)
