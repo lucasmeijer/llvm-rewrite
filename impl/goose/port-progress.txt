@@ -306,6 +306,7 @@ lib/Analysis/Lint.cpp 0.95  # LintPass whole (lint.goose); no lintFunction/lintM
 lib/IR/VFABIDemangler.cpp 0.85  # tryDemangleForVFABI, getVectorVariantNames (vfabi.goose), createFunctionType, setVectorVariantNames (veclib.goose); not hasValidParameterList (asserts only)
 lib/CodeGen/ExpandIRInsts.cpp 0.7  # all but FRemExpander (X86 makes FREM a libcall: never used) and the legacy pass (expand_ir_insts.goose)
 lib/Transforms/Utils/IntegerDivision.cpp 0.8  # expandDivision / expandRemainder and their generators; not the UpTo32/64Bits wrappers
+lib/Transforms/Scalar/GVNHoist.cpp 0.95  # gvn_hoist.goose; the Type* order of load VN keys meeting in one CHI list fails loudly
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass
 lib/Transforms/Utils/LowerAtomic.cpp 0.9  # all but FMaximumNum/FMinimumNum (not in goose's atomicrmw ops) and the strictfp builder (loud)

@@ -2000,6 +2000,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   (ic_print_comments: onInstructionAnalysisStart/Finish records, the print statistics n_* in CAS). The printer pass
   passes an ORE (ComputeFullInlineCost = true) and no GetTLI (isLoweredToCall skips the libfunc check).
   TTI::isLoweredToCall is false for any "llvm." name (Function::isIntrinsic), known or not (tti.goose).
+- GVNHoist (L1.extra.gvn-hoist-sink, 2026-12-24): gvn_hoist.goose, 32/37 (the rest run newgvn); corpus sweep
+  0 silent. Uses gvn.goose's ValueTable with MemDep and without MemorySSA (gv_md / gv_mssa / gv_mssa_enabled /
+  gv_fn saved and restored), the post-dominator tree's virtual root (dt_root(fv, DT_POST) == DT_VROOT; dt_has_node
+  must not be asked about DT_VROOT) and its own ReverseIDFCalculator. OutValue is a DenseMap by block pointer in
+  LLVM; here its blocks are walked in first-CHI order (hoists into different blocks commute in practice).
+  -enable-gvn-hoist adds it to pb_function_simplification (pipelines.goose).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

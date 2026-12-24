@@ -32,6 +32,7 @@ import ir_normalizer;
 import assume;
 import lint;
 import expand_ir_insts;
+import gvn_hoist;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -75,6 +76,7 @@ let XP_INDIRECTBR_EXPAND = 1640;
 let XP_LINT = 1641;
 let XP_EXPAND_IR_INSTS = 1642;
 let XP_PRINT_INLINE_COST = 1643;
+let XP_GVN_HOIST = 1644;
 let XP_REQUIRE_NOOP_FN = 1632;      // require<uniformity>, require<ssp-layout> (analyses without IR effects)
 // module passes
 let XP_METARENAMER = 1900;
@@ -238,6 +240,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "invalidate<assumptions>" { return XP_INVALIDATE_ASSUMPTIONS as i32, 0, true; }
     if name == "print<uniformity>" { return XP_PRINT_UNIFORMITY as i32, 0, true; }
     if name == "print<inline-cost>" { return XP_PRINT_INLINE_COST as i32, 0, true; }
+    if name == "gvn-hoist" { return XP_GVN_HOIST as i32, 0, false; }
     if name == "print" { return XP_PRINT_FUNCTION as i32, 0, true; }
     if name == "helloworld" { return XP_HELLOWORLD as i32, 0, false; }
     if name == "inline-asm-prepare" { return XP_INLINE_ASM_PREPARE as i32, 0, true; }
@@ -402,6 +405,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_INVALIDATE_ASSUMPTIONS => "InvalidateAnalysisPass<llvm::AssumptionAnalysis>",
         XP_PRINT_UNIFORMITY => "UniformityInfoPrinterPass",
         XP_PRINT_INLINE_COST => "InlineCostAnnotationPrinterPass",
+        XP_GVN_HOIST => "GVNHoistPass",
         XP_PRINT_FUNCTION => "PrintFunctionPass",
         XP_HELLOWORLD => "HelloWorldPass",
         XP_INLINE_ASM_PREPARE => "InlineAsmPreparePass",
@@ -465,6 +469,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_INVALIDATE_ASSUMPTIONS => { ac_clear(fv); return PA_ALL; },
         XP_PRINT_UNIFORMITY => { uniformity_print(fv); return PA_ALL; },
         XP_PRINT_INLINE_COST => { inline_cost_print(fv); return PA_ALL; },
+        XP_GVN_HOIST => { return gvn_hoist_run(fv); },
         XP_PRINT_FUNCTION => { print_function_pass(fv); return PA_ALL; },
         XP_HELLOWORLD => { return helloworld_run(fv); },
         XP_INLINE_ASM_PREPARE => { return inline_asm_prepare_run(fv); },

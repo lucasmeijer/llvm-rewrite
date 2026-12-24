@@ -79,7 +79,6 @@ fn pb_check_cl_opts() {
     if flag_bool("enable-instrumentor", false) { pb_unsupported("instrumentor (-enable-instrumentor)"); }
     if flag_bool("hot-cold-split", false) { pb_unsupported("hotcoldsplit (-hot-cold-split)"); }
     if flag_bool("ir-outliner", false) { pb_unsupported("iroutliner (-ir-outliner)"); }
-    if flag_bool("enable-gvn-hoist", false) { pb_unsupported("gvn-hoist (-enable-gvn-hoist)"); }
     if flag_bool("enable-gvn-sink", false) { pb_unsupported("gvn-sink (-enable-gvn-sink)"); }
     if flag_bool("enable-matrix", false) { pb_unsupported("lower-matrix-intrinsics (-enable-matrix)"); }
     if flag_bool("enable-loop-versioning-licm", false) { pb_unsupported("loop-versioning-licm (-enable-loop-versioning-licm)"); }
@@ -219,6 +218,8 @@ fn pb_function_simplification(fpm: i32, level: i64) {
     if level == 1 { pb_o1_function_simplification(fpm, level); return; }
     pb_add(fpm, "sroa<modify-cfg>");
     pb_add(fpm, "early-cse<memssa>");
+    // Hoisting of scalars and load expressions (EnableGVNHoist)
+    if flag_bool("enable-gvn-hoist", false) { pb_add(fpm, "gvn-hoist"); }
     pb_add(fpm, "speculative-execution<only-if-divergent-target>");
     pb_add(fpm, "jump-threading");
     pb_add(fpm, "correlated-propagation");

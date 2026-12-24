@@ -76,6 +76,7 @@ let KNOWN_FLAGS: const u8[:][] = [
     "scev-range-iter-threshold", "scalar-evolution-use-expensive-range-sharpening",
     "enable-knowledge-retention",                        // salvageKnowledge (knowledge.goose): dce, early-cse
     "expand-fp-convert-bits", "expand-div-rem-bits", "profcheck-disable-metadata-fixes",   // ExpandIRInsts
+    "gvn-max-hoisted", "gvn-hoist-max-bbs", "gvn-hoist-max-depth", "gvn-hoist-max-chain-length",   // GVNHoist
     "enable-global-merge", "global-merge-max-offset", "global-merge-group-by-use", "global-merge-all-const",
     "global-merge-ignore-single-use", "global-merge-on-const", "global-merge-on-external",
     "global-merge-min-data-size",                        // GlobalMerge (utility_passes.goose); the new-PM pass ignores most
