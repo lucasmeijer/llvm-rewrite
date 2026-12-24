@@ -482,6 +482,9 @@ fn is_param_name(name: const u8[:], base: const u8[:]) -> bool {
 
 // Is `name` known to LLVM at level tag ('m', 'c', 'f', 'l', 'n')?
 fn llvm_knows(name: const u8[:], level: u8) -> bool {
+    // llvm/lib/Target/X86/X86PassRegistry.def: the X86 TargetMachine's passes (registerPassBuilderCallbacks)
+    if level == 'f' && (name == "x86-partial-reduction" || name == "x86-lower-amx-intrinsics" || name == "x86-lower-amx-type") { return true; }
+    if level == 'm' && name == "x86-winehstate" { return true; }
     for e in LLVM_PASS_NAMES {
         if e[0] != level { continue; }
         var c: i64 = 1;

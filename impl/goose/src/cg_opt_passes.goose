@@ -24,6 +24,7 @@ import loop_term_fold;
 import stack_protector;
 import dwarf_eh_prepare;
 import safe_stack;
+import cg_simple;
 import replace_with_veclib;
 
 let CGO_CODEGENPREPARE = 2000;
@@ -37,6 +38,7 @@ let CGO_STACK_PROTECTOR = 2007;
 let CGO_DWARF_EH_PREPARE = 2008;
 let CGO_SAFE_STACK = 2009;
 let CGO_REPLACE_WITH_VECLIB = 2010;
+let CGO_UNREACHABLE_BLOCK_ELIM = 2011;
 let CGO_LOOP_REDUCE = 2050;           // loop passes
 let CGO_CANON_FREEZE = 2051;
 let CGO_LOOP_TERM_FOLD = 2052;
@@ -58,6 +60,7 @@ fn cgo_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "dwarf-eh-prepare" { return CGO_DWARF_EH_PREPARE as i32, 0, false; }
     if name == "safe-stack" { return CGO_SAFE_STACK as i32, 0, false; }
     if name == "replace-with-veclib" { return CGO_REPLACE_WITH_VECLIB as i32, 0, false; }
+    if name == "unreachableblockelim" { return CGO_UNREACHABLE_BLOCK_ELIM as i32, 0, false; }
     return -1, 0, false;
 }
 // A loop pass name -> (pass id, arg, required)
@@ -88,6 +91,7 @@ fn cgo_class_name(p: i64) -> const u8[:] {
         CGO_DWARF_EH_PREPARE => "DwarfEHPreparePass",
         CGO_SAFE_STACK => "SafeStackPass",
         CGO_REPLACE_WITH_VECLIB => "ReplaceWithVeclib",
+        CGO_UNREACHABLE_BLOCK_ELIM => "UnreachableBlockElimPass",
         CGO_LOOP_REDUCE => "LoopStrengthReducePass",
         CGO_CANON_FREEZE => "CanonicalizeFreezeInLoopsPass",
         CGO_LOOP_TERM_FOLD => "LoopTermFoldPass",
@@ -118,6 +122,8 @@ fn cgo_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         // is not told about the unwind_resume edges, so nothing is claimed preserved
         // SafeStackPass::run: the DominatorTree is preserved (we do not update ours: nothing preserved)
         CGO_REPLACE_WITH_VECLIB => { if replace_with_veclib_run(fv) { return PA_CFG; } return PA_ALL; },
+        // UnreachableBlockElimPass::run: the DominatorTree is preserved when something changed
+        CGO_UNREACHABLE_BLOCK_ELIM => { return unreachable_block_elim_run(fv); },
         CGO_SAFE_STACK => { if safe_stack_run(fv) { return PA_NONE; } return PA_ALL; },
         CGO_DWARF_EH_PREPARE => {
             if dwarf_eh_prepare_run(fv, flag_int("codegen-opt-level", 0) == 0) { return PA_NONE; }
