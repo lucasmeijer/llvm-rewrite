@@ -13,6 +13,7 @@ import instinfo;
 import gen_iids;
 import flags;
 import os;
+import cfi;
 import gen_attrs;
 import parser;
 
@@ -103,8 +104,7 @@ fn name_anon_globals_run(m: i32) -> bool {
 // The LTO post-link module passes that only act on CFI type tests, devirtualization intrinsics, value profiles
 // or variadic lowering for GPU targets. Ported up to their early exit; they fail loudly when the module has what
 // they would transform.
-//   llvm/lib/Transforms/IPO/CrossDSOCFI.cpp                          (cross-dso-cfi)
-//   llvm/lib/Transforms/IPO/GlobalSplit.cpp                          (globalsplit)
+//   (cross-dso-cfi and globalsplit are full ports in cfi.goose)
 //   llvm/lib/Transforms/IPO/WholeProgramDevirt.cpp                   (wholeprogramdevirt: DevirtModule::run)
 //   llvm/lib/Transforms/IPO/LowerTypeTests.cpp                       (lowertypetests: lower(); drop-type-tests)
 //   llvm/lib/Transforms/IPO/ExpandVariadics.cpp                      (expand-variadics)
@@ -137,19 +137,16 @@ fn lto_has_module_flag(m: i32, key: const u8[:]) -> bool {
     return false;
 }
 
-// CrossDSOCFI::runOnModule
-fn cross_dso_cfi_run(m: i32) -> bool {
-    if lto_has_module_flag(m, "Cross-DSO CFI") { lto_unsupported("cross-dso-cfi", "a module with the 'Cross-DSO CFI' flag (buildCFICheck)"); }
-    return false;
-}
+// CrossDSOCFI::runOnModule (cfi.goose)
+fn cross_dso_cfi_run(m: i32) -> bool { return cross_dso_cfi_port(m); }
 
-// splitGlobals
+// splitGlobals: only modules that use type tests or type-checked loads (cfi.goose splits)
 fn globalsplit_run(m: i32) -> bool {
-    if lto_used(lto_get_intrinsic(m, "llvm.type.test")) || lto_used(lto_get_intrinsic(m, "llvm.type.checked.load")) ||
-       lto_used(lto_get_intrinsic(m, "llvm.type.checked.load.relative")) {
-        lto_unsupported("globalsplit", "splitting globals used by type tests");
+    if !lto_used(lto_get_intrinsic(m, "llvm.type.test")) && !lto_used(lto_get_intrinsic(m, "llvm.type.checked.load")) &&
+       !lto_used(lto_get_intrinsic(m, "llvm.type.checked.load.relative")) {
+        return false;
     }
-    return false;
+    return globalsplit_port(m);
 }
 
 // DevirtModule::run with no summaries and DevirtSpeculatively = false (the LTO pipeline's construction; the
