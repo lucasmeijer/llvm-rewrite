@@ -15270,6 +15270,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/avx1.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/avx1.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/avx512.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/avx512.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/cast-costs.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/cast-costs.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/clmul.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/clmul.ll::roundtrip
@@ -15280,6 +15281,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/constant-vector-operand.ll::rou
 tests/imported/llvm/Transforms/LoopVectorize/X86/conversion-cost.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/conversion-cost.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-any-of.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/cost-conditional-branches.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-conditional-branches.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-divisor-overflow.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-divisor-overflow.ll::roundtrip
@@ -15301,6 +15303,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/fp80-widest-type.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/fp80-widest-type.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather-cost.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather-cost.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/gather-vs-interleave.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather-vs-interleave.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/gather_scatter.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/gcc-examples.ll::opt
@@ -15322,10 +15325,13 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/interleaved-accesses-hoist-load
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleaved-accesses-hoist-load-across-store.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleaved-accesses-large-gap.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleaved-accesses-large-gap.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/interleaved-accesses-sink-store-across-load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleaved-accesses-sink-store-across-load.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleaving.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/interleaving.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-load-gather.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-load-gather.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-store-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/invariant-store-vectorization.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/invoke-in-preheader.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/libm-vector-calls-VF2-VF8.ll::roundtrip
@@ -15333,8 +15339,10 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/libm-vector-calls-finite.ll::ro
 tests/imported/llvm/Transforms/LoopVectorize/X86/libm-vector-calls.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/limit-vf-by-tripcount.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/limit-vf-by-tripcount.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/load-deref-pred.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/load-deref-pred.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/masked_load_store.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/max-mstore.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/max-mstore.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/min-trip-count-switch.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/min-trip-count-switch.ll::roundtrip
@@ -15369,6 +15377,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/pr51366-sunk-instruction-used-o
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr51366-sunk-instruction-used-outside-of-loop.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr54413-select-interleave-count-loop-with-cost-zero.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr54413-select-interleave-count-loop-with-cost-zero.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr54634.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr54634.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr55096-scalarize-add.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr56319-vector-exit-cond-optimization-epilogue-vectorization.ll::opt
@@ -15385,6 +15394,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/reduction-fastmath.ll::roundtri
 tests/imported/llvm/Transforms/LoopVectorize/X86/register-assumption.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/register-assumption.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/runtime-limit.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/scatter_crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/scatter_crash.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/slm-no-vectorize.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/slm-no-vectorize.ll::roundtrip
@@ -15396,6 +15406,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/struct-store.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/struct-store.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/svml-calls-finite.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/svml-calls.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/tail_folding_and_assume_safety.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/tail_folding_and_assume_safety.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/tail_loop_folding.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_load.ll::opt
@@ -15408,6 +15419,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/unroll-small-loops.ll::roundtri
 tests/imported/llvm/Transforms/LoopVectorize/X86/unroll_selection.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/unroll_selection.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/veclib-calls.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/vect.omp.force.small-tc.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/vect.omp.force.small-tc.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks-loopid-dbg.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks-missed.ll::roundtrip
@@ -15417,12 +15429,16 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-interleaved-accesses-
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-only-for-real.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-only-for-real.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/widen-canonical-iv-register-pressure.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/widened-value-used-as-scalar-and-first-lane.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/widened-value-used-as-scalar-and-first-lane.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-interleaved-store-accesses-with-gaps.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-pr39099.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-pr39099.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/x86-predication.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-predication.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/x86-prefer-no-gather.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-prefer-no-gather.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/x86-prefer-no-scatter.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-prefer-no-scatter.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86_fp80-interleaved-access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86_fp80-interleaved-access.ll::roundtrip
@@ -15546,6 +15562,7 @@ tests/imported/llvm/Transforms/LoopVectorize/fpsat.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/fpsat.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/funcall.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/funcall.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/gather-scatter.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/gather-scatter.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/gcc-examples.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/gcc-examples.ll::roundtrip
@@ -15824,6 +15841,7 @@ tests/imported/llvm/Transforms/LoopVectorize/reduction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/remarks-multi-exit-loops.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/remarks-reduction-inloop.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/remove-redundant-trip-count-scev.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/remove-redundant-trip-count-scev.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/remove_metadata.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/remove_metadata.ll::roundtrip
@@ -15919,6 +15937,7 @@ tests/imported/llvm/Transforms/LoopVectorize/struct_access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/struct_access.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-alloca-in-loop.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-alloca-in-loop.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/tail-folding-constant-trip-counts.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-constant-trip-counts.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-counting-down.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/tail-folding-counting-down.ll::roundtrip
@@ -15988,6 +16007,7 @@ tests/imported/llvm/Transforms/LoopVectorize/vectorize-zero-estimated-trip-count
 tests/imported/llvm/Transforms/LoopVectorize/version-mem-access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/version-mem-access.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/version-stride-with-integer-casts.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/versioning-dead-load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/versioning-dead-load.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vplan-incomplete-cases.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vplan-incomplete-cases.ll::roundtrip
@@ -17128,6 +17148,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/X86/pr88239.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/pr88239.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/pr94546.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/pr94546.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/X86/preserve-access-group.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/preserve-access-group.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/sad.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/sad.ll::roundtrip
