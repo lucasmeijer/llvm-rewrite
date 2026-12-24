@@ -794,7 +794,11 @@ ce_binop :: (opc: Opcode, c1: Value_Id, c2: Value_Id, flags: u32) -> Value_Id {
     return const_expr(opc, vtype(c1), flags, NONE, .[c1, c2]);
 }
 
-ce_not :: (c: Value_Id) -> Value_Id { return ce_binop(.XOR, c, cf_all_ones(vtype(c)), 0); }
+ce_not :: (c: Value_Id) -> Value_Id {
+    // a scalar ConstantInt: what the folder returns for xor C, -1 (ConstantInt::get(~C)), without the generic path
+    if vkind(c) == .C_INT && type_kind(vtype(c)) == .INT return cf_int(vtype(c), ap_not(const_ap(c)));
+    return ce_binop(.XOR, c, cf_all_ones(vtype(c)), 0);
+}
 
 // ---------------------------------------------------------------- compares
 

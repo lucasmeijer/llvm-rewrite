@@ -691,7 +691,7 @@ md_value_rauw :: (old: Value_Id, new: Value_Id) {
     al := table_find_pointer(*vam_aliases, old);
     if al { for al.* { ir.mds[it].value = new; array_add(*moved, it); } table_remove(*vam_aliases, old); }
     key_reset(k); key_u8(k, 1); key_u32(k, new);
-    if !table_contains(*ir.md_map, key_view(k)) table_add(*ir.md_map, key_copy(k), m);
+    if !table_contains(*ir.md_map, key_view(k)) { table_add(*ir.md_map, key_copy(k), m); md_value_flag_set(new); }
     else array_add(*moved, m);
     if moved.count {
         nl := table_find_pointer(*vam_aliases, new);

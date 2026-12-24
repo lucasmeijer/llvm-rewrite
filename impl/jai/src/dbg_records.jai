@@ -152,10 +152,11 @@ rauw_with_metadata :: (old: Value_Id, new: Value_Id) {
 // ValueAsMetadata::handleRAUW (the metadata half). A local turning into a constant, or a value that already has
 // a ValueAsMetadata, re-tracks the users (new stamps, in their old order).
 md_value_replace :: (old: Value_Id, new: Value_Id) {
+    if !md_value_maybe(old) return;   // (never had a ValueAsMetadata)
     k := *md_key; key_reset(k); key_u8(k, 1); key_u32(k, old);
     if !table_contains(*ir.md_map, key_view(k)) return;
     key_reset(k); key_u8(k, 1); key_u32(k, new);
-    retrack := is_constant_kind(vkind(new)) || table_contains(*ir.md_map, key_view(k));
+    retrack := is_constant_kind(vkind(new)) || (md_value_maybe(new) && table_contains(*ir.md_map, key_view(k)));
     // the index may hold stale entries (records whose location was changed since): keep the real users only
     moved: [..] u32; moved.allocator = temp;
     have_index := dbg_index.fn != NONE;

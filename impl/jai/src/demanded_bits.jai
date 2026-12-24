@@ -16,7 +16,7 @@ Demanded_Bits :: struct {
 }
 
 db_free :: (db: *Demanded_Bits) {
-    for db.alive free(it.w.data);
+    for db.alive if it.bits > 64 free(it.w.data);
     deinit(*db.visited); deinit(*db.alive); deinit(*db.dead_uses); array_free(db.alive_order);
     free(db);
 }
@@ -244,6 +244,7 @@ db_perform_analysis :: (db: *Demanded_Bits) {
     if db.analyzed return;
     db.analyzed = true;
     wl: Small_Set_Vector; ssv_init(*wl);
+    defer ssv_done(*wl);
     for i: fn_insts(db.fn) {
         if !db_is_always_live(i) continue;
         t := vtype(i);

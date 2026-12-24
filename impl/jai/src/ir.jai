@@ -1574,10 +1574,22 @@ md_string :: (s: string) -> Md_Id {
     return id;
 }
 
+// Value::IsUsedByMD as a dense flag: set when a value gets a ValueAsMetadata (never cleared; a set flag only means
+// "look in md_map"), so RAUW / erase skip the md_map key lookup for the values that never had one
+md_value_flag: [..] bool;
+md_value_maybe :: inline (v: Value_Id) -> bool { return cast(s64) v < md_value_flag.count && md_value_flag[v]; }
+md_value_flag_set :: (v: Value_Id) {
+    if cast(s64) v >= md_value_flag.count {
+        md_value_flag.allocator = context.default_allocator;
+        array_resize(*md_value_flag, max(cast(s64) v + 1, 2 * md_value_flag.count, 1024));
+    }
+    md_value_flag[v] = true;
+}
 md_value :: (v: Value_Id) -> Md_Id {
     k := *md_key; key_reset(k); key_u8(k, 1); key_u32(k, v);
     found, id := table_find(*ir.md_map, key_view(k));
     if found return id;
+    md_value_flag_set(v);
     row: Md_Row; row.kind = .VALUE; row.value = v;
     id = cast(Md_Id) ir.mds.count;
     array_add(*ir.mds, row);

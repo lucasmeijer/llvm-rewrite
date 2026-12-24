@@ -1485,9 +1485,10 @@ cax_analyze :: (ca: *Call_Analyzer) -> Inline_Result {
     if ca.use_eph_cache eph = eph_values(f);
     else collect_ephemeral_values_fn(f, get_assumption_cache(f), eph);
     worklist: [..] Value_Id; worklist.allocator = temp;
-    in_wl: Table(Value_Id, bool); in_wl.allocator = temp;
-    wl_insert :: (wl: *[..] Value_Id, s: *Table(Value_Id, bool), b: Value_Id) { if table_contains(s, b) return; table_set(s, b, true); array_add(wl, b); }
-    wl_insert(*worklist, *in_wl, fn_entry(f));
+    in_wl := vset_acquire();   // SetVector membership
+    defer vset_release(in_wl);
+    wl_insert :: (wl: *[..] Value_Id, s: *Vstamp_Set, b: Value_Id) { if !vset_insert(s, b) return; array_add(wl, b); }
+    wl_insert(*worklist, in_wl, fn_entry(f));
     idx := 0;
     while idx < worklist.count {
         defer idx += 1;
@@ -1503,7 +1504,7 @@ cax_analyze :: (ca: *Call_Analyzer) -> Inline_Result {
             sc := cax_simplified(ca, op(ti, 0), .CONSTANT_INT);
             if sc != NONE {
                 nb := get_successor(ti, ifx ap_is_zero(const_ap(sc)) then cast(u32) 1 else 0);
-                wl_insert(*worklist, *in_wl, nb);
+                wl_insert(*worklist, in_wl, nb);
                 table_set(*ca.known_successors, bb, nb);
                 cax_find_dead_blocks(ca, bb, nb);
                 continue;
@@ -1512,7 +1513,7 @@ cax_analyze :: (ca: *Call_Analyzer) -> Inline_Result {
             sc := cax_simplified(ca, op(ti, 0), .CONSTANT_INT);
             if sc != NONE {
                 nb := switch_find_case_dest_value(ti, sc);
-                wl_insert(*worklist, *in_wl, nb);
+                wl_insert(*worklist, in_wl, nb);
                 table_set(*ca.known_successors, bb, nb);
                 cax_find_dead_blocks(ca, bb, nb);
                 continue;
@@ -1520,7 +1521,7 @@ cax_analyze :: (ca: *Call_Analyzer) -> Inline_Result {
         }
         succs: [..] Value_Id; succs.allocator = temp;
         block_successors(bb, *succs);
-        for succs wl_insert(*worklist, *in_wl, it);
+        for succs wl_insert(*worklist, in_wl, it);
         // onBlockAnalyzed
         if ca.cost_benefit_enabled {
             _, pc := bfi_block_profile_count(get_bfi(f), bb);

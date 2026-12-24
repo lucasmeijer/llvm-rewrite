@@ -1313,6 +1313,7 @@ vset_add :: inline (s: *Vstamp_Set, v: Value_Id) {
     if cast(s64) v >= s.stamp.count vset_grow(s, v);
     s.stamp[v] = s.gen;
 }
+vset_remove :: inline (s: *Vstamp_Set, v: Value_Id) { if cast(s64) v < s.stamp.count && s.stamp[v] == s.gen s.stamp[v] = 0; }
 // adds v; false if it was already there (SmallPtrSet::insert(...).second)
 vset_insert :: inline (s: *Vstamp_Set, v: Value_Id) -> bool {
     if vset_has(s, v) return false;

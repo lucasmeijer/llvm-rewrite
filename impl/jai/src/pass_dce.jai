@@ -1,21 +1,22 @@
 // DCE: port of llvm/lib/Transforms/Scalar/DCE.cpp (DCEPass: eliminateDeadCode / DCEInstruction).
 // salvageKnowledge has nothing to do: --enable-knowledge-retention is off.
 
+// SmallSetVector<Instruction *>: the set is a pooled stamp set (ssv_init acquires it, ssv_done releases it)
 Small_Set_Vector :: struct {
     items: [..] Value_Id;
-    set: Table(Value_Id, bool);
+    set: *Vstamp_Set;
 }
-ssv_init :: (s: *Small_Set_Vector) { s.items.allocator = temp; s.set.allocator = temp; }
+ssv_init :: (s: *Small_Set_Vector) { s.items.allocator = temp; s.set = vset_acquire(); }
+ssv_done :: (s: *Small_Set_Vector) { vset_release(s.set); s.set = null; }
 ssv_insert :: (s: *Small_Set_Vector, v: Value_Id) -> bool {
-    if table_contains(*s.set, v) return false;
-    table_set(*s.set, v, true);
+    if !vset_insert(s.set, v) return false;
     array_add(*s.items, v);
     return true;
 }
-ssv_contains :: (s: *Small_Set_Vector, v: Value_Id) -> bool { return table_contains(*s.set, v); }
+ssv_contains :: (s: *Small_Set_Vector, v: Value_Id) -> bool { return vset_has(s.set, v); }
 ssv_pop :: (s: *Small_Set_Vector) -> Value_Id {
     v := pop(*s.items);
-    table_remove(*s.set, v);
+    vset_remove(s.set, v);
     return v;
 }
 
@@ -37,6 +38,7 @@ dce_instruction :: (i: Value_Id, wl: *Small_Set_Vector) -> bool {
 dce_run :: (f: Value_Id) -> Preserved {
     changed := false;
     wl: Small_Set_Vector; ssv_init(*wl);
+    defer ssv_done(*wl);
     for :early_inc fn_insts(f) {
         if !ssv_contains(*wl, it) changed |= dce_instruction(it, *wl);
     }

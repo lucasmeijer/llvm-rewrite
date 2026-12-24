@@ -1116,7 +1116,8 @@ ast_is_noalias_scope_decl_dead :: (t: *Alias_Scope_Tracker, i: Value_Id) -> bool
 // prepareWorklist
 ic_prepare_worklist :: () -> bool {
     made := false;
-    live: Table(Value_Id, bool); live.allocator = temp;
+    live := vset_acquire();   // (membership only)
+    defer vset_release(live);
     for_wl: [..] Value_Id; for_wl.allocator = temp;
     folded: Table(Value_Id, Value_Id); folded.allocator = temp;
     scopes: Alias_Scope_Tracker; scopes.used_alias.allocator = temp; scopes.used_noalias.allocator = temp;
@@ -1153,7 +1154,7 @@ ic_prepare_worklist :: () -> bool {
             for p: preds if !(table_contains(*ic.dead_edges, edge_key(p, bb)) || dt_dominates(ic.dt, bb, p)) { all_dead = false; break; }
             if all_dead { handle_only_live_successor(bb, NONE, *made, *succs); continue; }
         }
-        table_set(*live, bb, true);
+        vset_add(live, bb);
 
         for :early_inc i: block_insts(bb) {
             if has_uses(i) && (nops(i) == 0 || is_const(op(i, 0))) {
@@ -1201,7 +1202,7 @@ ic_prepare_worklist :: () -> bool {
     }
 
     for bb: fn_blocks(ic.f) {
-        if table_contains(*live, bb) continue;
+        if vset_has(live, bb) continue;
         nd := remove_all_non_terminator_and_eh_pad_instructions(bb);
         if nd != 0 made = true;
     }
