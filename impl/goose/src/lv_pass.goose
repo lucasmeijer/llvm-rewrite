@@ -655,9 +655,9 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         while i >= 0 { if ty_is_struct(vals[i].ty) { lvx_unported("struct-typed values in a vectorizable loop"); } i = inst_next(i); }
     }
     // Config.collectInLoopReductions and the reduction kinds the plan transforms support
+    lv_collect_in_loop_reductions(lv_l);
     for d in lvl_rdx_desc {
         let k = rdx_descs[d].kind;
-        if lv_prefer_in_loop_reductions() || cfg_use_ordered_reductions(d) { lvx_unported("in-loop reductions"); }
         if rk_is_fp_minmax_num(k) { lvx_unported("fmaxnum / fminnum reductions (handleMaxMinNumReductions)"); }
     }
     if max_vf > 1 { lvl_collect_unit_stride_predicates(); }

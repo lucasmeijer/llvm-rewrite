@@ -235,7 +235,6 @@ fn vpu_unroll_recipe(r: i32) {
         if inst_iid(ui) == IID_experimental_noalias_scope_decl { vpu_add_uniform(r); return; }
     }
     let k = vpr[r].kind;
-    if k == VPR_REDUCTION { vp_unported("unrolling reductions"); }
     let next = vpr[r].next;
     let bb = vpr[r].parent;
     for part in 1..vpu_uf {
@@ -243,6 +242,16 @@ fn vpu_unroll_recipe(r: i32) {
         if next >= 0 { vp_insert_before(c, next); } else { vp_append_recipe(bb, c); }
         vpu_add_recipe_for_part(r, c, part);
         if vpr[c].kind == VPR_WIDEN_PHI { continue; }
+        if k == VPR_REDUCTION {
+            // the chain of an ordered reduction runs through the parts of the phi
+            let ph = vp_def(vp_op(r, 0));
+            if ph >= 0 && vpr[ph].kind == VPR_REDUCTION_PHI && vpr[ph].rdx_style == VRS_ORDERED {
+                let at = vpu_run(vpr[ph].def);
+                if part == 1 { vpu_pool[at] = vpr[r].def; }
+                if part < vpu_uf - 1 { vpu_pool[at + part] = vpr[c].def; }
+                vp_set_operand(ph, 1, vpr[c].def);
+            }
+        }
         if k == VPR_VECTOR_END_POINTER {
             vp_set_operand(c, 0, vp_op(r, 0));
             vp_set_operand(c, 1, vp_op(r, 1));

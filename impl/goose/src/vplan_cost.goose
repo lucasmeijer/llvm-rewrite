@@ -7,6 +7,7 @@
 // isOutsideLoopWorkProfitable (without runtime checks).
 // Costs are lc values (lv_cost.goose).
 import std;
+import slp_hr;
 import ir;
 import irutil;
 import instinfo;
@@ -313,7 +314,19 @@ fn vpc_compute_cost(r: i32, vf: i64) -> i64 {
         return lt_mem_intrinsic(vpr[r].iid, ty, -1, !vpm_true(vp_op(r, 2)), vpr[r].align, 0);
     }
     if k == VPR_WIDEN_CALL { return lt_call(); }
-    if k == VPR_REDUCTION { vp_unported("VPReductionRecipe::computeCost"); }
+    if k == VPR_REDUCTION {
+        // VPReductionRecipe::computeCost (partial reductions are never formed on X86)
+        if vpr[r].rdx_scale > 1 { vp_unported("the cost of partial reductions"); }
+        let rk = vpr[r].rdx_kind;
+        let et = vp_scalar_type(vpr[r].def);
+        let vty = lv_vec_ty(et, vf);
+        let fot = vpr[r].f.ot;
+        let fmfs = if fot == VOT_FMF || fot == VOT_FCMP || fot == VOT_REDUCTION { vpr[r].f.fmf } else { 0 };
+        if rk_is_any_of(rk) && !lv_has_forced_cost() { fatal("internal: loop-vectorize: Any-of reduction not implemented in VPlan-based cost model currently."); }
+        if rk_is_minmax(rk) { return lcv(tv_minmax_reduction(hr_minmax_intrinsic(rk) as i32, vty, fmfs, LV_KIND)); }
+        let ordered = ty_is_fp(et) && (fmfs & FMF_REASSOC) == 0;
+        return lcv(tv_arith_reduction(rk_opcode(rk), vty, ordered, LV_KIND));
+    }
     if k == VPR_INTERLEAVE { return vpc_interleave_cost(r, vf); }
     if k == VPR_EXPRESSION { vp_unported("VPExpressionRecipe::computeCost"); }
     if k == VPR_HISTOGRAM { vp_unported("VPHistogramRecipe::computeCost"); }

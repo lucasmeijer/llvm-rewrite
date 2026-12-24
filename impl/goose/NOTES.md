@@ -1715,6 +1715,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   used to alias another VPValue silently (now fatal); addReductionResultComputation must keep the exiting value it
   read *before* dropping the header-mask select from the phi (tail-folded reductions reduce the select);
   LoopVectorize's OptForSize uses shouldOptimizeForSize with the cached PSI (PGSO with require<profile-summary>).
+- **In-loop and ordered reductions (2026-12-25).** lv_cost's lv_collect_in_loop_reductions fills lvp_in_loop_rdx and
+  InLoopReductionImmediateChains (lvc_inloop_chain); cm_reduction_pattern_cost is getReductionPatternCost. VPlan:
+  vpt_create_in_loop_reduction_recipes (VPR_REDUCTION = VPReductionRecipe: ops chain, vec op, optional condition),
+  its execute / computeCost / unrolling (ordered chains run through the phi's parts). convertToAbstractRecipes
+  makes the same matches and cost decisions as LLVM (incl. ExtendAndReplaceConstantOp's plan change) but fails
+  loudly where LLVM would build a VPExpressionRecipe. Quirk kept: LLVM's legacy pattern cost passes the descriptor's
+  FMF and the VPlan cost passes the recipe's FMF (an engaged empty FMF makes TTI cost an *ordered* reduction).
 - Files: iv_descriptors (RecurrenceDescriptor / InductionDescriptor), lv_legality (hints, legality, LAA glue),
   lv_interleave (InterleavedAccessInfo), lv_cm (widening / uniform / scalar decisions), lv_cost (the legacy
   LoopVectorizationCostModel costs, incl. interleave groups and minimal-bitwidth truncation), lv_minbw

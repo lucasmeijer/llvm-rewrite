@@ -27,6 +27,7 @@ import vplan_interleave;
 import vecutils;
 import ic_visit_misc;
 import gen_attrs;
+import lv_plan;
 
 // ---------------------------------------------------------------------------------------------
 // the IRBuilder<> (ConstantFolder) of the state
@@ -573,7 +574,6 @@ fn vxb_simple_reduction(src: i32, rk: i32) -> i32 {
         return vxb_intrinsic(id, [vty], [iden, src], "");
     }
     if rk_is_any_of(rk) || rk_is_find(rk) { fatal("internal: loop-vectorize: Unhandled opcode in createSimpleReduction"); }
-    if is_constant(src) { vp_unported("constant-folding reduction intrinsics"); }
     return vxb_intrinsic(id, [vty], [src], "");
 }
 // the terminator of irbb other than `except` (the temporary unreachable)
@@ -817,6 +817,41 @@ fn vp_execute_recipe(r: i32) {
     if k == VPR_INTERLEAVE { vp_interleave_execute(r); return; }
     if k == VPR_WIDEN_INTRINSIC { vp_widen_intrinsic_execute(r); return; }
     if k == VPR_WIDEN_PHI { vts_execute_phi(r, false, vp_name(r)); return; }
+    if k == VPR_REDUCTION {
+        // VPReductionRecipe::execute
+        let rk = vpr[r].rdx_kind;
+        if rk_is_any_of(rk) { fatal("internal: loop-vectorize: In-loop AnyOf reductions aren't currently supported"); }
+        let save_fmf = vxb_fmf;
+        vxb_fmf = vp_fmf_or_none(r);
+        var vec_op = vts_get(vp_op(r, 1), false);
+        let cond = if vp_nops(r) > 2 { vp_op(r, vp_nops(r) - 1) } else { -1 };
+        if cond >= 0 {
+            let nc = vts_get(cond, vts_vf == 1);
+            let vt = vals[vec_op].ty as i32;
+            let et = if ty_is_vector(vt) { ty_elem(vt) } else { vt };
+            var start = lvp_recurrence_identity(rk, et, vp_fmf_or_none(r));
+            if vts_vf > 1 { start = vxb_splat(vts_vf, start, ""); }
+            vec_op = vxb_select(nc, vec_op, start, "");
+        }
+        var next: i32 = -1;
+        if vpr[r].rdx_style == VRS_ORDERED {
+            let prev = vts_get(vp_op(r, 0), true);
+            if vts_vf > 1 {
+                if rk != RK_FADD && rk != RK_FMULADD { fatal("internal: loop-vectorize: Unexpected reduction kind"); }
+                next = vxb_intrinsic(IID_vector_reduce_fadd, [vals[vec_op].ty as i32], [prev, vec_op], "");
+            } else {
+                next = vxb_binop(rk_opcode(rk), prev, vec_op, "");
+            }
+        } else {
+            if vpr[r].rdx_scale > 1 { vp_unported("partial reductions"); }
+            let prev = vts_get(vp_op(r, 0), true);
+            let red = vxb_simple_reduction(vec_op, rk);
+            next = if rk_is_minmax(rk) { vxb_min_max_op(rk, red, prev) } else { vxb_binop(rk_opcode(rk), prev, red, "") };
+        }
+        vxb_fmf = save_fmf;
+        vts_set(vpr[r].def, next, true);
+        return;
+    }
     if k == VPR_FIRST_ORDER_RECURRENCE_PHI {
         // VPFirstOrderRecurrencePHIRecipe::execute
         var init = vp_ir(vp_op(r, 0));

@@ -38,6 +38,9 @@ import vplan_interleave;
 import vplan_predicate;
 import delinearization;
 import apint;
+import ic_calls;
+import ic_fp_addsub;
+import fpu;
 import lv_cost;
 import vplan_cost;
 import loop_versioning;
@@ -866,7 +869,21 @@ fn lvp_recurrence_identity(k: i32, ty: i32, fmf: u8) -> i32 {
         let a = if k == RK_SMAX { ap_smin_val(w) } else if k == RK_SMIN { ap_smax_val(w) } else if k == RK_UMAX { ap_umin_val(w) } else { ap_umax_val(w) };
         return c_int_ap(ty, a);
     }
-    if rk_is_minmax(k) { vp_unported("the identity of an FP min/max reduction"); }
+    if rk_is_minmax(k) {
+        // vector_reduce_fmax / fmaximum (negative) and fmin / fminimum
+        let negative = k == RK_FMAX || k == RK_FMAXNUM || k == RK_FMAXIMUMNUM || k == RK_FMAXIMUM;
+        let propagates_nan = k == RK_FMINIMUM || k == RK_FMAXIMUM;
+        let fk = fp_kind_ty(ty);
+        if (fmf & FMF_NNAN) == 0 && !propagates_nan {
+            let nlo, nhi = fp_default_nan(fk);
+            if negative { let a, b = fp_neg_bits(fk, nlo, nhi); return c_fp_bits_ty(ty, a, b); }
+            return c_fp_bits_ty(ty, nlo, nhi);
+        }
+        if (fmf & FMF_NINF) == 0 { return ic::c_fp_inf_ty(ty, negative); }
+        let llo, lhi = ic::fp_largest_bits(fk);
+        if negative { let a, b = fp_neg_bits(fk, llo, lhi); return c_fp_bits_ty(ty, a, b); }
+        return c_fp_bits_ty(ty, llo, lhi);
+    }
     var o = rk_opcode(k);
     if k == RK_SUB || k == RK_ADD_CHAIN_WITH_SUBS { o = OP_ADD; }
     if k == RK_FSUB || k == RK_FADD_CHAIN_WITH_SUBS || k == RK_FMULADD { o = OP_FADD; }

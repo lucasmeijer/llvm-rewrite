@@ -28,6 +28,9 @@ import vplan_predicate;
 import lv_minbw;
 import memloc;
 import tbaa;
+import vplan_cost;
+import lv_cost;
+import tti_vec;
 import scev_range;
 import constrange;
 import lv_plan;
@@ -1351,11 +1354,108 @@ fn vpt_header_has_kind(kind: u8) -> bool {
     for p in phis { if vpr[p].kind == kind { return true; } }
     return false;
 }
-// adjustInLoopReductions: only out-of-loop (unordered) reductions are formed
+// VPReductionRecipe(RdxKind, FMFs, I, ChainOp, VecOp, CondOp, Style, DL)
+fn vp_new_reduction(rk: i32, fmf: u8, ui: i32, chain: i32, vec_op: i32, cond: i32, style: u8, dl: i32) -> i32 {
+    let r = vp_new_single_def(VPR_REDUCTION, [chain, vec_op], vp_scalar_type(chain), ui, dl);
+    if cond >= 0 { vp_add_operand(r, cond); }
+    vpr[r].rdx_kind = rk;
+    vpr[r].rdx_style = style;
+    vpr[r].rdx_scale = 1;
+    vpr[r].f = vpf_fmf(fmf);
+    return r;
+}
+fn vp_reduction_cond_op(r: i32) -> i32 { if vp_nops(r) > 2 { vp_op(r, vp_nops(r) - 1) } else { -1 } }
+fn vp_fmf_or_none_r(r: i32) -> u8 { let ot = vpr[r].f.ot; if ot == VOT_FMF || ot == VOT_FCMP || ot == VOT_REDUCTION { vpr[r].f.fmf } else { 0 } }
+
+// VPlanTransforms::createInLoopReductionRecipes(Plan, MinVF) (VPlanConstruction.cpp)
 fn vpt_create_in_loop_reduction_recipes(min_vf: i64) {
     var phis: i32[>..<] = [];
     vp_block_phis(vp_header_bb(), phis);
-    for p in phis { if vpr[p].kind == VPR_REDUCTION_PHI && vpr[p].rdx_style != VRS_UNORDERED { vp_unported("in-loop reductions"); } }
+    var to_delete: i32[>..<] = [];
+    for phir in phis {
+        if vpr[phir].kind != VPR_REDUCTION_PHI || vpr[phir].rdx_style == VRS_UNORDERED { continue; }
+        if min_vf == 1 && vpr[phir].rdx_style != VRS_ORDERED { continue; }
+        let rk = vpr[phir].rdx_kind;
+        let ordered = vpr[phir].rdx_style == VRS_ORDERED;
+        let is_fp = rk_is_fp(rk);
+        var fmfs: u8 = if is_fp { FMF_FAST } else { 0 };
+        // the chain of link recipes starting at the phi
+        var wl: i32[>..<] = [];
+        var seen = hm_new();
+        wl.push(phir);
+        hm_put(seen, phir as u64, 1);
+        var i: i64 = 0;
+        while i < wl.len {
+            let cur = wl[i];
+            i++;
+            let cv = vpr[cur].def;
+            for j in vp_num_users(cv) {
+                let u = vp_user(cv, j);
+                if vp_enclosing_loop_region(vpr[u].parent) < 0 { continue; }
+                if vp_is_vpi(u, OP_STORE as i32) { continue; }
+                if !hm_has(seen, u as u64) { hm_put(seen, u as u64, 1); wl.push(u); }
+            }
+        }
+        var prev = phir;
+        for wi in 1..wl.len {
+            let cur = wl[wi];
+            if vpr[cur].kind == VPR_BLEND {
+                if vp_blend_num_incoming(cur) != 2 { fatal("internal: loop-vectorize: Blend must have 2 incoming values"); }
+                let pi = if vp_blend_incoming(cur, 0) == vpr[phir].def { 0 } else { 1 };
+                vp_rauw(vpr[cur].def, vp_blend_incoming(cur, 1 - pi));
+                continue;
+            }
+            if is_fp {
+                var cf = vp_fmf_or_none_r(cur);
+                let oks, _, _, _ = vpm_select(vpr[cur].def);
+                if oks { let cd = vp_def(vp_op(cur, 0)); if cd >= 0 { cf = cf | vp_fmf_or_none_r(cd); } }
+                fmfs = fmfs & cf;
+            }
+            let cui = vp_underlying_instr(cur);
+            let lbb = vpr[cur].parent;
+            var vec_op: i32 = -1;
+            if rk == RK_FMULADD {
+                if vp_op(cur, 2) != vpr[prev].def { fatal("internal: loop-vectorize: expected a call where the previous link is the added operand"); }
+                let fm = vp_new_instruction(OP_FMUL as i32, [vp_op(cur, 0), vp_op(cur, 1)], vpf_fmf(insts[inst_of(cui)].fmf), -1, "", -1);
+                vp_insert_before(fm, cur);
+                vec_op = vpr[fm].def;
+            } else if rk == RK_ADD_CHAIN_WITH_SUBS && vpm_opcode(cur, false) == OP_SUB as i32 && vpm_arity_ok(cur, 2) {
+                let pty = vpv[vpr[phir].def].ty;
+                vpb_set_before(cur);
+                let sb = vpb_sub(vp_const_int(pty, 0), vp_op(cur, 1), vpr[cur].dl, "", false, false);
+                vp_set_underlying(vpr[sb].def, cui);
+                vec_op = vpr[sb].def;
+            } else {
+                var first: i64 = 0;
+                if rk_is_minmax(rk) {
+                    let co = vpm_opcode(cur, true);
+                    if (co == OP_ICMP as i32 || co == OP_FCMP as i32) && vpm_arity_ok(cur, 2) { continue; }
+                    first = 1;
+                }
+                let vid = if vp_op(cur, first) == vpr[prev].def { first + 1 } else { first };
+                vec_op = vp_op(cur, vid);
+            }
+            let cond = if vpr[cur].kind == VPR_INSTRUCTION { vp_mask_of(cur) } else { -1 };
+            let red = vp_new_reduction(rk, fmfs, cui, vpr[prev].def, vec_op, cond, if ordered { VRS_ORDERED } else { VRS_IN_LOOP }, vpr[cur].dl);
+            if vp_nsuccs(lbb) == 0 {
+                // insert before the last two recipes of the exiting block
+                vp_insert_before(red, vpr[vpb[lbb].last].prev);
+            } else {
+                vp_append_recipe(lbb, red);
+            }
+            vp_rauw(vpr[cur].def, vpr[red].def);
+            // stores using the reduction that appear before it in the same block move just after it
+            var us: i32[>..<] = [];
+            for j in vp_num_users(vpr[red].def) { us.push(vp_user(vpr[red].def, j)); }
+            for u in us {
+                if vpr[u].parent != lbb || !vp_is_vpi(u, OP_STORE as i32) { continue; }
+                vp_move_after(u, red);
+            }
+            to_delete.push(cur);
+            prev = red;
+        }
+    }
+    for r in to_delete { vp_erase_recipe(r); }
 }
 // adjustFirstOrderRecurrenceMiddleUsers(Plan, Range): extracts of the splice in the middle block for exit phis take
 // the penultimate element (no scalable VFs, so the vscale x 1 bail-out never applies)
@@ -1781,7 +1881,132 @@ fn vpt_handle_find_last_reductions() -> bool {
     return true;
 }
 fn vpt_create_partial_reductions() {}
-fn vpt_convert_to_abstract_recipes() {}
+// the cast opcode of a VPWidenCastRecipe defining v (-1 when v is not one)
+fn vpt_widen_cast_opc(v: i32) -> i64 { let d = vp_def(v); return if d >= 0 && vpr[d].kind == VPR_WIDEN_CAST { vpr[d].opcode as i64 } else { -1 }; }
+fn vpt_is_zext_or_sext_cast(v: i32) -> bool { let o = vpt_widen_cast_opc(v); return o == OP_ZEXT || o == OP_SEXT; }
+// the ExtendAndReplaceConstantOp lambda: reduce.add(mul(ext, const)) -> reduce.add(mul(ext, ext(trunc(const))));
+// returns the (possibly new) ExtB and ValB
+fn vpt_extend_and_replace_constant_op(ext_a: i32, ext_b0: i32, val_b0: i32, mul: i32) -> i32, i32 {
+    if ext_a < 0 || ext_b0 >= 0 || !vp_is_ir_value(val_b0) { return ext_b0, val_b0; }
+    let narrow = vp_scalar_type(vp_op(ext_a, 0));
+    let eo = vpr[ext_a].opcode as i64;
+    let c = vp_ir(val_b0);
+    if vals[c].kind != VK_CINT { return ext_b0, val_b0; }
+    // canConstantBeExtended(Const, NarrowTy, getPartialReductionExtendKind(ExtOpc))
+    let ap = ci_ap(c);
+    let tr = ap_trunc(ap, ty_bits(narrow) as i64);
+    let ext = if eo == OP_SEXT { ap_sext(tr, ap.w as i64) } else if eo == OP_ZEXT { ap_zext(tr, ap.w as i64) } else { return ext_b0, val_b0; };
+    if !ap_eq(ext, ap) { return ext_b0, val_b0; }
+    vpb_set_before(mul);
+    let t = vpt_widen_cast(OP_TRUNC, val_b0, narrow);
+    let wide = vp_scalar_type(vpr[ext_a].def);
+    let eb = vpt_widen_cast(eo, vpr[t].def, wide);
+    vp_set_operand(mul, 1, vpr[eb].def);
+    return eb, vpr[eb].def;
+}
+var vpt_ma_red: i32 = -1;
+var vpt_ma_mul: i32 = -1;
+var vpt_ma_e0: i32 = -1;
+var vpt_ma_e1: i32 = -1;
+var vpt_ma_outer: i32 = -1;
+var vpt_ma_opc: i64 = 0;
+// the IsMulAccValidAndClampRange lambda (operands in vpt_ma_*)
+fn vpt_is_mul_acc_valid_and_clamp_range() -> bool {
+    return lvp_decide() { vf =>
+        let red_ty = vp_scalar_type(vpr[vpt_ma_red].def);
+        let src_ty = if vpt_ma_e0 >= 0 { vp_scalar_type(vp_op(vpt_ma_e0, 0)) } else { red_ty };
+        var ok = true;
+        if vpt_ma_e0 >= 0 && vpt_ma_e1 >= 0 && (vpr[vpt_ma_e0].opcode != vpr[vpt_ma_e1].opcode || vpr[vpt_ma_e0].opcode == OP_FPEXT as i32) { ok = false; }
+        if ok {
+            let is_zext = vpt_ma_e0 < 0 || vpr[vpt_ma_e0].opcode == OP_ZEXT as i32;
+            let ma = lcv(tv_mul_acc_reduction(is_zext, vpt_ma_opc, red_ty, lv_vec_ty(src_ty, vf), LV_KIND));
+            let mc = vpc_compute_cost(vpt_ma_mul, vf);
+            let rc = vpc_compute_cost(vpt_ma_red, vf);
+            var ec: i64 = 0;
+            if vpt_ma_e0 >= 0 { ec = lc_add(ec, vpc_compute_cost(vpt_ma_e0, vf)); }
+            if vpt_ma_e1 >= 0 { ec = lc_add(ec, vpc_compute_cost(vpt_ma_e1, vf)); }
+            if vpt_ma_outer >= 0 { ec = lc_add(ec, vpc_compute_cost(vpt_ma_outer, vf)); }
+            ok = lc_valid(ma) && ma < lc_add(lc_add(ec, mc), rc);
+        }
+        ok
+    };
+}
+fn vpt_mul_acc_check(red: i32, mul: i32, e0: i32, e1: i32, outer: i32, opc: i64) -> bool {
+    vpt_ma_red = red; vpt_ma_mul = mul; vpt_ma_e0 = e0; vpt_ma_e1 = e1; vpt_ma_outer = outer; vpt_ma_opc = opc;
+    return vpt_is_mul_acc_valid_and_clamp_range();
+}
+// tryToMatchAndCreateMulAccumulateReduction: true when LLVM would form a VPExpressionRecipe
+fn vpt_match_mul_accumulate_reduction(red: i32) -> bool {
+    let opc = rk_opcode(vpr[red].rdx_kind);
+    if opc != OP_ADD && opc != OP_SUB && opc != OP_FADD { return false; }
+    let red_ty = vp_scalar_type(vpr[red].def);
+    if ty_is_fp(red_ty) { return false; }
+    var vec_op = vp_op(red, 1);
+    var sub: i32 = -1;
+    let okq, q0, q1 = vpm_binary(vec_op, OP_SUB);
+    if okq && vpm_zero_int(q0) { sub = vp_def(vec_op); vec_op = q1; }
+    let okm, a, b0 = vpm_binary(vec_op, OP_MUL);
+    if okm {
+        let mul = vp_def(vec_op);
+        let ra = if vpt_widen_cast_opc(a) >= 0 { vp_def(a) } else { -1 };
+        let rb0 = if vpt_widen_cast_opc(b0) >= 0 { vp_def(b0) } else { -1 };
+        let rb, _ = vpt_extend_and_replace_constant_op(ra, rb0, b0, mul);
+        if ra >= 0 && rb >= 0 && vpt_is_zext_or_sext_cast(a) && vpt_is_zext_or_sext_cast(vpr[rb].def) && vpt_mul_acc_check(red, mul, ra, rb, -1, opc) { return true; }
+        if sub < 0 && vpt_mul_acc_check(red, mul, -1, -1, -1, opc) { return true; }
+    }
+    if sub >= 0 { return false; }
+    // reduce.add(ext(mul(A, B)))
+    if vpt_is_zext_or_sext_cast(vec_op) {
+        let ext = vp_def(vec_op);
+        let okm2, a2, b2 = vpm_binary(vp_op(ext, 0), OP_MUL);
+        if okm2 {
+            let mul = vp_def(vp_op(ext, 0));
+            let e0 = if vpt_widen_cast_opc(a2) >= 0 { vp_def(a2) } else { -1 };
+            let e10 = if vpt_widen_cast_opc(b2) >= 0 { vp_def(b2) } else { -1 };
+            let e1, _ = vpt_extend_and_replace_constant_op(e0, e10, b2, mul);
+            if e0 >= 0 && e1 >= 0 && (vpr[ext].opcode == vpr[e0].opcode || e0 == e1) && vpr[e0].opcode == vpr[e1].opcode &&
+               vpt_mul_acc_check(red, mul, e0, e1, ext, opc) && vp_num_users(vpr[mul].def) == 1 { return true; }
+        }
+    }
+    return false;
+}
+// tryToMatchAndCreateExtendedReduction: true when LLVM would form a VPExpressionRecipe
+fn vpt_match_extended_reduction(red: i32) -> bool {
+    let vec_op = vp_op(red, 1);
+    if !vpt_is_zext_or_sext_cast(vec_op) { return false; }
+    let ext = vp_def(vec_op);
+    vpt_ma_red = red; vpt_ma_e0 = ext;
+    return lvp_decide() { vf =>
+        let red_ty = vp_scalar_type(vpr[vpt_ma_red].def);
+        let src_ty = vp_scalar_type(vp_op(vpt_ma_e0, 0));
+        let ec = vpc_compute_cost(vpt_ma_e0, vf);
+        let rc = vpc_compute_cost(vpt_ma_red, vf);
+        let fo = vpr[vpt_ma_red].f.ot;
+        let fmf = if fo == VOT_FMF || fo == VOT_FCMP || fo == VOT_REDUCTION { vpr[vpt_ma_red].f.fmf } else { 0 };
+        let erc = lcv(tv_extended_reduction(rk_opcode(vpr[vpt_ma_red].rdx_kind), vpr[vpt_ma_e0].opcode == OP_ZEXT as i32, red_ty,
+                                            lv_vec_ty(src_ty, vf), fmf, (fmf & FMF_REASSOC) == 0, LV_KIND));
+        lc_valid(erc) && erc < lc_add(ec, rc)
+    };
+}
+// VPlanTransforms::convertToAbstractRecipes(Plan, Ctx, Range)
+fn vpt_convert_to_abstract_recipes() {
+    var bs: i32[>..<] = [];
+    vp_depth_first(vp_vector_loop_region(), true, bs);
+    for b in bs {
+        if !vp_is_basic(b) { continue; }
+        var r = vpb[b].first;
+        while r >= 0 {
+            let nx = vpr[r].next;
+            if vpr[r].kind == VPR_REDUCTION {
+                if vpr[r].rdx_scale > 1 { fatal("internal: loop-vectorize: This path does not support partial reductions"); }
+                if vpt_match_mul_accumulate_reduction(r) || vpt_match_extended_reduction(r) {
+                    vp_unported("extended / multiply-accumulate in-loop reductions (VPExpressionRecipe)");
+                }
+            }
+            r = nx;
+        }
+    }
+}
 // convertToStridedAccesses: a gather becomes a strided load only if TTI::isLegalStridedLoadStore, which is false on
 // X86 and in the base TTI, so the transform never fires (its SCEV analysis has no effect on the output)
 fn vpt_convert_to_strided_accesses() {}

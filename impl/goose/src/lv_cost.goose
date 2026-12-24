@@ -40,6 +40,8 @@ import lv_interleave;
 import lv_cm;
 import lv_pass;
 import lv_minbw;
+import slp_hr;
+import vplan_construct;
 
 let LC_INVALID: i64 = 0x7FFFFFFFFFFFFFFF;
 let LC_MAX: i64 = 0x7FFFFFFFFFFFFFFE;    // InstructionCost::getMax()
@@ -580,6 +582,131 @@ recursive fn cm_instruction_cost(i: i32, vf0: i64) -> i64 {
     return lt_arith0(OP_MUL, vty);
 }
 
+// VFSelectionContext::collectInLoopReductions (LoopVectorizationPlanner.cpp): the in-loop reduction phis
+// (lvp_in_loop_rdx) and InLoopReductionImmediateChains (instruction -> previous link)
+var lvc_inloop_chain = hm_new();
+fn lv_collect_in_loop_reductions(l: i32) {
+    hm_clear(lvp_in_loop_rdx);
+    hm_clear(lvc_inloop_chain);
+    for k in lvl_rdx_desc.len {
+        let d = lvl_rdx_desc[k];
+        let phi = lvl_rdx_phis[k];
+        if rdx_descs[d].multi_use { continue; }
+        if rdx_descs[d].rty != vals[phi].ty as i32 { continue; }
+        let k = rdx_descs[d].kind;
+        if rk_is_any_of(k) || rk_is_find_iv(k) || rk_is_find_last(k) { continue; }
+        // TTI::preferInLoopReduction is false on X86 (and in the base TTI)
+        if !lv_prefer_in_loop_reductions() && !cfg_use_ordered_reductions(d) { continue; }
+        var ops: i32[>..<] = [];
+        rdx_reduction_op_chain(d, phi, l, ops);
+        if ops.len == 0 { continue; }
+        hm_put(lvp_in_loop_rdx, phi as u64, 1);
+        var last = phi;
+        for x in ops { hm_put(lvc_inloop_chain, x as u64, last as i64); last = x; }
+    }
+}
+fn lvc_inloop_chain_of(i: i32) -> i32 { hm_get(lvc_inloop_chain, i as u64, -1) as i32 }
+fn lv_one_use(v: i32) -> bool { let u = vals[v].first_use; return u >= 0 && uses[u].next < 0; }
+// Value::hasOneUser: every use belongs to the same user
+fn lv_one_user(v: i32) -> bool {
+    var u = vals[v].first_use;
+    if u < 0 { return false; }
+    let us = uses[u].user;
+    while u >= 0 { if uses[u].user != us { return false; } u = uses[u].next; }
+    return true;
+}
+fn lv_is_zext_or_sext(v: i32) -> bool { is_inst(v) && (iop(v) == OP_ZEXT || iop(v) == OP_SEXT) }
+
+// getReductionPatternCost(I, VF, Ty): (true, cost) when I is part of an in-loop reduction pattern
+recursive fn cm_reduction_pattern_cost(i: i32, vf: i64, ty: i32) -> bool, i64 {
+    if lvp_in_loop_rdx.n == 0 || vf == 1 || !ty_is_vector(ty) { return false, 0; }
+    var vty = ty;
+    var ret = i;
+    if lv_is_zext_or_sext(ret) {
+        let fu = vals[ret].first_use;
+        if fu < 0 || !lv_one_user(ret) { return false, 0; }
+        ret = uses[fu].user;
+    }
+    if is_inst(ret) && iop(ret) == OP_MUL && lv_one_use(ret) {
+        let u = uses[vals[ret].first_use].user;
+        if iop(u) == OP_ADD { ret = u; }
+    }
+    let last = lvc_inloop_chain_of(ret);
+    if last < 0 { return false, 0; }
+    var rphi = last;
+    while iop(rphi) != OP_PHI { rphi = lvc_inloop_chain_of(rphi); }
+    let d = lvl_rdx_of(rphi);
+    let rk = rdx_descs[d].kind;
+    let fmf = rdx_descs[d].fmf;
+    let ordered_fmf = (fmf & FMF_REASSOC) == 0;
+    var base: i64 = 0;
+    if rk_is_minmax(rk) { base = lcv(tv_minmax_reduction(hr_minmax_intrinsic(rk) as i32, vty, fmf, LV_KIND)); }
+    else { base = lcv(tv_arith_reduction(rk_opcode(rk), vty, ordered_fmf, LV_KIND)); }
+    if rk == RK_FMULADD { base = lc_add(base, lt_arith0(OP_FMUL, vty)); }
+    if cfg_use_ordered_reductions(d) { return true, base; }
+    let rop0 = if op(ret, 1) == last { op(ret, 0) } else { op(ret, 1) };
+    let redop = if is_inst(rop0) { rop0 } else { -1 };
+    vty = lv_vec_ty(vals[op(i, 0)].ty as i32, ty_count(vty));
+    let ro = rk_opcode(rk);
+    let rty = rdx_descs[d].rty;
+    if redop >= 0 && ro == OP_ADD && lv_is_zext_or_sext(redop) && is_inst(op(redop, 0)) && iop(op(redop, 0)) == OP_MUL &&
+       is_inst(op(op(redop, 0), 0)) && is_inst(op(op(redop, 0), 1)) && lv_is_zext_or_sext(op(op(redop, 0), 0)) &&
+       iop(op(op(redop, 0), 0)) == iop(op(op(redop, 0), 1)) &&
+       vals[op(op(op(redop, 0), 0), 0)].ty == vals[op(op(op(redop, 0), 1), 0)].ty &&
+       !ivd_loop_invariant(cm_l, op(op(redop, 0), 0)) && !ivd_loop_invariant(cm_l, op(op(redop, 0), 1)) &&
+       (iop(op(op(redop, 0), 0)) == iop(redop) || op(op(redop, 0), 0) == op(op(redop, 0), 1)) {
+        // reduce.add(ext(mul(ext(A), ext(B))))
+        let mul = op(redop, 0);
+        let op0 = op(mul, 0);
+        let unsigned = iop(op0) == OP_ZEXT;
+        let ext_ty = lv_vec_ty(vals[op(op0, 0)].ty as i32, ty_count(vty));
+        let mul_ty = lv_vec_ty(vals[op0].ty as i32, ty_count(vty));
+        let ext_cost = lt_cast(iop(op0), mul_ty, ext_ty, 0, op0);
+        let mul_cost = lt_arith0(OP_MUL, mul_ty);
+        let ext2_cost = lt_cast(iop(redop), vty, mul_ty, 0, redop);
+        let red_cost = lcv(tv_mul_acc_reduction(unsigned, ro, rty, ext_ty, LV_KIND));
+        if lc_valid(red_cost) && red_cost < lc_add(lc_add(lc_add(lc_mul(ext_cost, 2), mul_cost), ext2_cost), base) {
+            return true, if i == ret { red_cost } else { 0 };
+        }
+    } else if redop >= 0 && lv_is_zext_or_sext(redop) && !ivd_loop_invariant(cm_l, redop) {
+        // reduce(ext(A))
+        let unsigned = iop(redop) == OP_ZEXT;
+        let ext_ty = lv_vec_ty(vals[op(redop, 0)].ty as i32, ty_count(vty));
+        let red_cost = lcv(tv_extended_reduction(ro, unsigned, rty, ext_ty, fmf, ordered_fmf, LV_KIND));
+        let ext_cost = lt_cast(iop(redop), vty, ext_ty, 0, redop);
+        if lc_valid(red_cost) && red_cost < lc_add(base, ext_cost) { return true, if i == ret { red_cost } else { 0 }; }
+    } else if redop >= 0 && ro == OP_ADD && iop(redop) == OP_MUL && is_inst(op(redop, 0)) && is_inst(op(redop, 1)) {
+        let op0 = op(redop, 0);
+        let op1 = op(redop, 1);
+        if lv_is_zext_or_sext(op0) && iop(op0) == iop(op1) && !ivd_loop_invariant(cm_l, op0) && !ivd_loop_invariant(cm_l, op1) {
+            let unsigned = iop(op0) == OP_ZEXT;
+            let t0 = vals[op(op0, 0)].ty as i32;
+            let t1 = vals[op(op1, 0)].ty as i32;
+            let largest = if ty_bits(t0) < ty_bits(t1) { t1 } else { t0 };
+            let ext_ty = lv_vec_ty(largest, ty_count(vty));
+            let ec0 = lt_cast(iop(op0), vty, lv_vec_ty(t0, ty_count(vty)), 0, op0);
+            let ec1 = lt_cast(iop(op1), vty, lv_vec_ty(t1, ty_count(vty)), 0, op1);
+            let mul_cost = lt_arith0(OP_MUL, vty);
+            let red_cost = lcv(tv_mul_acc_reduction(unsigned, ro, rty, ext_ty, LV_KIND));
+            var extra: i64 = 0;
+            if t0 != largest || t1 != largest {
+                let xo = if t0 != largest { op0 } else { op1 };
+                extra = lt_cast(iop(xo), ext_ty, lv_vec_ty(vals[op(xo, 0)].ty as i32, ty_count(vty)), 0, xo);
+            }
+            if lc_valid(red_cost) && lc_add(red_cost, extra) < lc_add(lc_add(lc_add(ec0, ec1), mul_cost), base) {
+                return true, if i == ret { red_cost } else { 0 };
+            }
+        } else if !lv_is_zext_or_sext(i) {
+            // reduce.add(mul())
+            let mul_cost = lt_arith0(OP_MUL, vty);
+            let red_cost = lcv(tv_mul_acc_reduction(true, ro, rty, vty, LV_KIND));
+            if lc_valid(red_cost) && red_cost < lc_add(mul_cost, base) { return true, if i == ret { red_cost } else { 0 }; }
+        }
+    }
+    if i == ret { return true, base; }
+    return false, 0;
+}
+
 recursive fn cm_arith_instruction_cost(i: i32, vf: i64, vty: i32) -> i64 {
     let o = iop(i);
     // histograms: legality rejects them without -enable-histogram-loop-vectorization (fails loudly there)
@@ -589,7 +716,8 @@ recursive fn cm_arith_instruction_cost(i: i32, vf: i64, vty: i32) -> i64 {
         if (ivd_loop_invariant(cm_l, a) && sc_is_one(pse_get_scev(cm_pse, a))) ||
            (ivd_loop_invariant(cm_l, b) && sc_is_one(pse_get_scev(cm_pse, b))) { return 0; }
     }
-    // getReductionPatternCost: no in-loop reductions are formed (reductions fail loudly)
+    let hr, rc = cm_reduction_pattern_cost(i, vf, vty);
+    if hr { return rc; }
     var op2 = op(i, 1);
     if !is_constant(op2) && ivd_loop_invariant(cm_l, op2) && sc_is_scevable(vals[op2].ty as i32) {
         let s = pse_get_scev(cm_pse, op2);
@@ -625,6 +753,8 @@ recursive fn cm_cast_instruction_cost(i: i32, vf: i64, vty: i32) -> i64 {
         if is_inst(s) && iop(s) == OP_LOAD { cch = cm_cast_cch(s, vf); }
     }
     if cm_is_optimizable_iv_truncate(i, vf) { return lt_cast(OP_TRUNC, vals[i].ty as i32, vals[op(i, 0)].ty as i32, cch, i); }
+    let hr, rc = cm_reduction_pattern_cost(i, vf, vty);
+    if hr { return rc; }
     var src_scalar = vals[op(i, 0)].ty as i32;
     let op0 = op(i, 0);
     let op0i = if is_inst(op0) { op0 } else { -1 };

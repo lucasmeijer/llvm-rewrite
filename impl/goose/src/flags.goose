@@ -18,7 +18,8 @@ var cl_mcpu: u8[>..];      // -mcpu
 let KNOWN_FLAGS: const u8[:][] = [
     "vectorize-slp", "slp-vectorize-hor", "slp-vectorize-hor-store", "slp-postprocess-stores-operands",   // slp-vectorizer
     "slp-non-vectorizables-as-reductions", "slp-vectorize-poor-throughput", "slp-threshold", "slp-recursion-max-depth",
-    "slp-max-reg-size", "slp-min-reg-size", "slp-reorder-debug",
+    "slp-max-reg-size", "slp-min-reg-size", "slp-reorder-debug", "slp-max-vf", "slp-schedule-budget", "slp-min-tree-size",
+    "slp-phi-vectorization-budget", "slp-vectorize-non-power-of-2", "slp-enable-masked-stores", "slp-inst-count-check",
     "debug-only",                                        // -debug-only=SLP: SLPVectorizer traces (release LLVM rejects it)
     "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates", "codegen-opt-level",   // llc IR passes
     "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
