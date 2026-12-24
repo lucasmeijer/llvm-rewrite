@@ -243,10 +243,20 @@ recursive fn vts_get(d: i32, needs_scalar: bool) -> i32 {
     let sbb = vxb_bb;
     let spos = vxb_pos;
     if is_inst(last) {
-        // getInsertionPointAfterDef
-        if iop(last) == OP_PHI { vxb_bb = inst_parent(last); vxb_pos = first_non_phi(vxb_bb); }
-        else if iop(last) == OP_INVOKE { vp_unported("broadcasting an invoke result"); }
-        else { vxb_bb = inst_parent(last); vxb_pos = inst_next(last); }
+        // getInsertionPointAfterDef: a phi or an invoke at the first insertion point of its block / normal
+        // destination, nothing for callbr or a block without an insertion point (catchswitch)
+        fn first_insertion_pt(bb: i32) -> i32 {
+            var f = first_non_phi(bb);
+            if f >= 0 && inst_is_eh_pad(f) { f = inst_next(f); }
+            return f;
+        }
+        let o = iop(last);
+        var ib: i32 = -1;
+        var ip: i32 = -1;
+        if o == OP_PHI { ib = inst_parent(last); ip = first_insertion_pt(ib); }
+        else if o == OP_INVOKE { ib = term_succ(last, 0); ip = first_insertion_pt(ib); }
+        else if o != OP_CALLBR { ib = inst_parent(last); ip = inst_next(last); }
+        if ip >= 0 { vxb_bb = ib; vxb_pos = ip; }
     }
     var vecv = scalar;
     if vts_vf > 1 { vecv = vxb_splat(vts_vf, scalar, "broadcast"); }
@@ -1143,9 +1153,22 @@ fn vp_widen_intrinsic_execute(r: i32) {
     let fty = globs[glob_of(f)].vty;
     var opsv: i32[>..<] = [];
     for a in args { opsv.push(a); }
+    // the underlying call's operand bundles (getOperandBundlesAsDefs), with their original operands
+    let ui = vpv[vpr[r].def].uv;
+    var pairs: i32[>..<] = [];
+    if ui >= 0 && is_inst_op(ui, OP_CALL) {
+        for k in cb_nbundles(ui) {
+            let b = cb_bundle_begin(ui, k);
+            let n = cb_bundle_count(ui, k);
+            for j in n { opsv.push(op(ui, b + j)); }
+            pairs.push(cb_bundle_tag(ui, k));
+            pairs.push(n as i32);
+        }
+    }
     opsv.push(f);
     let ci = create_inst(OP_CALL, ty_fn_ret(fty), opsv);
     insts[inst_of(ci)].ty2 = fty;
+    cb_set_bundles(ci, args.len, pairs, 0);
     if is_fp_math_operator(ci) { insts[inst_of(ci)].fmf = vxb_fmf; }
     vxb_insert(ci, "");
     vp_apply_flags(r, ci);

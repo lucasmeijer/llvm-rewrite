@@ -298,8 +298,7 @@ fn vp_is_constant(v: i32) -> bool { vp_is_ir_value(v) && is_constant(vp_ir(v)) }
 fn vp_is_constant_int(v: i32) -> bool { vp_is_ir_value(v) && vals[vp_ir(v)].kind == VK_CINT }
 fn vp_is_const_int_zero(v: i32) -> bool { vp_is_constant_int(v) && cint_is_zero(vp_ir(v)) }
 fn vp_is_const_int_one(v: i32) -> bool { vp_is_constant_int(v) && ap_is_one_vp(vp_ir(v)) }
-fn ap_is_one_vp(c: i32) -> bool { let a = ci_ap(c); a.lo == 1 && (a.w <= 64 || ap_is_one_vp_wide(c)) }
-fn ap_is_one_vp_wide(c: i32) -> bool { vp_unported("wide constants in VPlan"); return false; }
+fn ap_is_one_vp(c: i32) -> bool { ap_is_one(ci_ap(c)) }
 // VPValue::getScalarType
 fn vp_scalar_type(v: i32) -> i32 { if vpv[v].kind == VVK_IR { vals[vpv[v].uv].ty as i32 } else { vpv[v].ty } }
 // getDefiningRecipe

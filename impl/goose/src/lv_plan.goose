@@ -703,7 +703,6 @@ fn lvp_make_call_widening_decisions() {
             let same = lvp_decide() { vf => lvp_decide_call_widening(vpi, ops, vf) == d };
             var nr: i32 = -1;
             if d == CWD_INTRINSIC {
-                if cb_nbundles(ci) != 0 { vp_unported("widening intrinsic calls with operand bundles"); }
                 nr = vp_new_widen_intrinsic(ci, laa_vector_intrinsic_id_for_call(ci), ops, vpv[vpr[vpi].def].ty, vpi, vpr[vpi].dl);
             } else if (d & 0xFF) == CWD_VARIANT {
                 // masked variants take the mask as a trailing parameter
@@ -778,7 +777,6 @@ fn vpt_try_to_convert_vp_instructions_to_vp_recipes() -> bool {
                         nr = vp_new_replicate(inst, ops, single, -1, vpr[ing].f, ing, vpr[ing].dl);
                     } else {
                         ops.pop();
-                        if cb_nbundles(inst) != 0 { vp_unported("widening intrinsic calls with operand bundles"); }
                         nr = vp_new_widen_intrinsic(inst, vid, ops, vals[inst].ty as i32, ing, vp_inst_dl(inst));
                     }
                 } else if is_cast_op(o) {
