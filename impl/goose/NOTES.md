@@ -2006,6 +2006,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   must not be asked about DT_VROOT) and its own ReverseIDFCalculator. OutValue is a DenseMap by block pointer in
   LLVM; here its blocks are walked in first-CHI order (hoists into different blocks commute in practice).
   -enable-gvn-hoist adds it to pb_function_simplification (pipelines.goose).
+- GVNSink (2026-12-24): gvn_sink.goose, 15/15 + print<assumptions> (utility_passes.goose). GVNSink's ValueTable
+  numbers an instruction by the hash of its users' numbers (ExpressionNumbering is keyed by pointer, so only
+  HashNumbering matches); the users are pointer-sorted, so users with different numbers fail loudly, as does a
+  tie in VNums (DenseMap<unsigned> order). SinkingInstructionCandidate::calculateCost is unsigned arithmetic
+  (NumPHIs can drop below NumOrigPHIs).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

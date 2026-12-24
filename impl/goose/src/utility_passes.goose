@@ -3800,3 +3800,68 @@ fn inline_cost_print(fv: i32) {
         ic_print_comments = false;
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// AssumptionPrinterPass: port of llvm/lib/Analysis/AssumptionCache.cpp (AssumptionPrinterPass::run)
+
+// Value::print(OS) into errs: an instruction as printInstruction (a fresh slot tracker, initializing all metadata
+// when it refers to an MDNode), anything else as its typed operand
+fn ut_errs_value(v: i32, fv: i32) {
+    let m = globs[glob_of(fv)].module;
+    out.clear();
+    printer_reset_slots();
+    if is_inst(v) {
+        var refs_md = false;
+        for k in nops(v) { let o = op(v, k); if o >= 0 && vals[o].kind == VK_MDVAL && md_is_node(vals[o].sub) { refs_md = true; } }
+        pr_init_all_md = refs_md;
+        process_module(m);
+        pr_init_all_md = false;
+        type_finder(m);
+        process_function(inst_func(v));
+        print_inst(v);
+        purge_function();
+        while out.len > 0 && out[out.len - 1] == '\n' { out.resize(out.len - 1); }
+    } else {
+        process_module(m);
+        type_finder(m);
+        if vals[v].kind == VK_ARG { process_function(fv); }
+        put_operand(v, true);
+        if vals[v].kind == VK_ARG { purge_function(); }
+    }
+    errs(out);
+    out.clear();
+}
+
+fn assumptions_print(fv: i32) {
+    var all: i32[>..<] = [];
+    ac_assumptions(fv, all);
+    errs(str("Cached assumptions for function: ", val_name(fv), "\n"));
+    for a in all {
+        if cb_nbundles(a) == 0 {
+            errs("  ");
+            ut_errs_value(cb_arg(a, 0), fv);
+            errs("\n");
+            continue;
+        }
+        errs("  [ ");
+        for k in cb_nbundles(a) {
+            if k > 0 { errs(", "); }
+            errs(str("\"", sbytes(cb_bundle_tag(a, k)), "\"("));
+            let b = cb_bundle_begin(a, k);
+            for j in cb_bundle_count(a, k) {
+                if j > 0 { errs(", "); }
+                // printAsOperand(OS): a module-level slot tracker
+                let m = globs[glob_of(fv)].module;
+                out.clear();
+                printer_reset_slots();
+                process_module(m);
+                type_finder(m);
+                put_operand(op(a, b + j), true);
+                errs(out);
+                out.clear();
+            }
+            errs(")");
+        }
+        errs(" ]\n");
+    }
+}
