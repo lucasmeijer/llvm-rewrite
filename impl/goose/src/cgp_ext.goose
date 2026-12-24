@@ -421,8 +421,12 @@ let CGP_ASM_IN: i32 = 0;
 let CGP_ASM_OUT: i32 = 1;
 let CGP_ASM_CLOBBER: i32 = 2;
 let CGP_ASM_LABEL: i32 = 3;
-struct CgpAsmOp { kind: i32, indirect: bool, codes_at: i32, codes_n: i32, matching: i32, ctype: i64, val: i32 }
+struct CgpAsmOp { kind: i32, indirect: bool, codes_at: i32, codes_n: i32, matching: i32, ctype: i64, val: i32,
+                  alt_at: i32, nalt: i32 }
 var cgp_asm_ops: CgpAsmOp[>..<];
+// SubConstraintInfo: the alternatives of a constraint with '|' (codes range, MatchingInput)
+struct CgpAsmAlt { codes_at: i32, codes_n: i32, matching: i32 }
+var cgp_asm_alts: CgpAsmAlt[>..<];
 var cgp_asm_codes: i32[>..<];     // (start, length) pairs into the constraint string
 var cgp_asm_str: u8[>..];
 
@@ -479,6 +483,7 @@ fn cgp_asm_prio(t: i64) -> i64 {
 fn cgp_parse_asm_constraints(ci: i32) {
     cgp_asm_ops.clear();
     cgp_asm_codes.clear();
+    cgp_asm_alts.clear();
     cgp_asm_str.resize(0);
     let ia = cb_callee(ci);
     cgp_asm_str.append(sbytes(asms[vals[ia].sub].cons));
@@ -506,6 +511,14 @@ fn cgp_parse_asm_constraints(ci: i32) {
         }
         if !ok { break; }
         let cat = (cgp_asm_codes.len / 2) as i32;
+        // multipleAlternativeCount = Str.count('|') + 1 (over the whole constraint string)
+        var nbar: i32 = 0;
+        for q in i..ce { if cgp_asm_str[q] == '|' { nbar++; } }
+        let alt_at = cgp_asm_alts.len as i32;
+        let nalt: i32 = if nbar > 0 { nbar + 1 } else { 0 };
+        for q in nalt { cgp_asm_alts.push(CgpAsmAlt { codes_at: cat, codes_n: 0, matching: -1 }); }
+        var alt_i: i32 = 0;
+        var alt_start = cat;
         while p < ce {
             let x = cgp_asm_str[p];
             if x == '{' {
@@ -520,10 +533,23 @@ fn cgp_parse_asm_constraints(ci: i32) {
                 while p < ce && cgp_asm_str[p] >= '0' && cgp_asm_str[p] <= '9' { num = num * 10 + (cgp_asm_str[p] - '0') as i64; p++; }
                 cgp_asm_codes.push(ns as i32); cgp_asm_codes.push((p - ns) as i32);
                 if num >= cgp_asm_ops.len || cgp_asm_ops[num].kind != CGP_ASM_OUT || kind != CGP_ASM_IN { ok = false; break; }
-                if cgp_asm_ops[num].matching >= 0 { ok = false; break; }
-                cgp_asm_ops[num].matching = cgp_asm_ops.len as i32;
+                if nalt > 0 {
+                    // the matching input of operand N's alternative of the same index
+                    if alt_i >= cgp_asm_ops[num].nalt { ok = false; break; }
+                    let ai = cgp_asm_ops[num].alt_at + alt_i;
+                    if cgp_asm_alts[ai].matching >= 0 { ok = false; break; }
+                    cgp_asm_alts[ai].matching = cgp_asm_ops.len as i32;
+                } else {
+                    if cgp_asm_ops[num].matching >= 0 { ok = false; break; }
+                    cgp_asm_ops[num].matching = cgp_asm_ops.len as i32;
+                }
             } else if x == '|' {
-                cgp_np("inline asm constraints with multiple alternatives");
+                let now = (cgp_asm_codes.len / 2) as i32;
+                cgp_asm_alts[alt_at + alt_i].codes_at = alt_start;
+                cgp_asm_alts[alt_at + alt_i].codes_n = now - alt_start;
+                alt_i++;
+                alt_start = now;
+                p++;
             } else if x == '^' {
                 cgp_asm_codes.push((p + 1) as i32); cgp_asm_codes.push(2);
                 p += 3;
@@ -539,8 +565,16 @@ fn cgp_parse_asm_constraints(ci: i32) {
             }
         }
         if !ok { break; }
-        cgp_asm_ops.push(CgpAsmOp { kind: kind, indirect: ind, codes_at: cat, codes_n: (cgp_asm_codes.len / 2) as i32 - cat,
-                                    matching: -1, ctype: CGP_C_UNKNOWN, val: -1 });
+        // with alternatives the codes all went to them: Codes stays empty
+        var ncodes = (cgp_asm_codes.len / 2) as i32 - cat;
+        if nalt > 0 {
+            let now = (cgp_asm_codes.len / 2) as i32;
+            cgp_asm_alts[alt_at + alt_i].codes_at = alt_start;
+            cgp_asm_alts[alt_at + alt_i].codes_n = now - alt_start;
+            ncodes = 0;
+        }
+        cgp_asm_ops.push(CgpAsmOp { kind: kind, indirect: ind, codes_at: cat, codes_n: ncodes,
+                                    matching: -1, ctype: CGP_C_UNKNOWN, val: -1, alt_at: alt_at, nalt: nalt });
         i = ce;
         if i < e { i++; if i == e { ok = false; break; } }
     }
@@ -554,6 +588,7 @@ fn cgp_parse_asm_constraints(ci: i32) {
             argno++;
         }
     }
+    cgp_select_asm_alternative(ci);
     // ComputeConstraintToUse(OpInfo, SDValue())
     for k in cgp_asm_ops.len {
         let o = cgp_asm_ops[k];
@@ -574,6 +609,133 @@ fn cgp_parse_asm_constraints(ci: i32) {
         }
         if first_t < 0 { continue; }
         cgp_asm_ops[k].ctype = if best_t >= 0 { best_t } else { first_t };
+    }
+}
+
+// X86TargetLowering::getSingleConstraintMatchWeight(Info, Constraint) (CW_Invalid -1, SpecificReg / Default 0,
+// Register 1, Memory 2, Constant 3)
+fn cgp_asm_single_weight(v: i32, c: const u8[:]) -> i64 {
+    if v < 0 { return 0; }
+    let t = vals[v].ty;
+    let is_int = types[t].kind == TK_INT;
+    let pbits = if types[t].kind == TK_PTR || ty_is_struct(t) || types[t].kind == TK_ARRAY { 0 } else { dl_size_bits(t) };
+    let x = c[0];
+    var w: i64 = -1;
+    if x == 'R' || x == 'q' || x == 'Q' || x == 'a' || x == 'b' || x == 'c' || x == 'd' || x == 'S' || x == 'D' || x == 'A' {
+        if is_int { w = 0; }
+        return w;
+    }
+    if x == 'f' || x == 't' || x == 'u' { if ty_is_fp(t) { w = 0; } return w; }
+    if x == 'y' { if pbits == 64 && xst_hasMMX() { w = 0; } return w; }
+    if x == 'Y' {
+        if c.len != 2 { return w; }
+        let y = c[1];
+        if y == 'z' { if (pbits == 128 && x86_sse1()) || (pbits == 256 && x86_avx()) || (pbits == 512 && x86_avx512()) { return 0; } return -1; }
+        if y == 'k' { if pbits == 64 && x86_avx512() { return 1; } return -1; }
+        if y == 'm' { if pbits == 64 && xst_hasMMX() { return 0; } return -1; }
+        if y == 'i' || y == 't' || y == '2' { if !x86_sse2() { return -1; } return w; }
+        return -1;
+    }
+    if x == 'j' {
+        if c.len != 2 { return w; }
+        if c[1] == 'r' || c[1] == 'R' { if is_int { w = 0; } return w; }
+        return -1;
+    }
+    if x == 'v' || x == 'x' {
+        if x == 'v' && pbits == 512 && x86_avx512() { w = 1; }
+        if (pbits == 128 && x86_sse1()) || (pbits == 256 && x86_avx()) { w = 1; }
+        return w;
+    }
+    if x == 'k' { if pbits == 64 && x86_avx512() { w = 1; } return w; }
+    let ci = is_cint(v);
+    let z = if ci { cint_lo(v) } else { 0 };
+    let sv = if ci { cint_sext(v) } else { 0 };
+    if x == 'I' { if ci && z <= 31 { w = 3; } return w; }
+    if x == 'J' { if ci && z <= 63 { w = 3; } return w; }
+    if x == 'K' { if ci && sv >= -128 && sv <= 127 { w = 3; } return w; }
+    if x == 'L' { if ci && (z == 0xff || z == 0xffff) { w = 3; } return w; }
+    if x == 'M' { if ci && z <= 3 { w = 3; } return w; }
+    if x == 'N' { if ci && z <= 0xff { w = 3; } return w; }
+    if x == 'G' || x == 'C' { if vals[v].kind == VK_CFP { w = 3; } return w; }
+    if x == 'e' { if ci && sv >= -2147483648 && sv <= 2147483647 { w = 3; } return w; }
+    if x == 'Z' { if ci && z <= 0xffffffff { w = 3; } return w; }
+    // default: TargetLowering::getSingleConstraintMatchWeight, then (fallthrough) an integer operand is
+    // CW_SpecificReg
+    if x == 'i' || x == 'n' { if ci { w = 3; } }
+    else if x == 's' { if is_global(v) { w = 3; } }
+    else if x == 'E' || x == 'F' { if vals[v].kind == VK_CFP { w = 3; } }
+    else if x == '<' || x == '>' || x == 'm' || x == 'o' || x == 'V' { w = 2; }
+    else if x == 'r' || x == 'g' { if is_int { w = 1; } }
+    else { w = 0; }
+    if is_int { w = 0; }
+    return w;
+}
+// getMultipleConstraintMatchWeight(Info, maIndex)
+fn cgp_asm_multi_weight(k: i64, ma: i32) -> i64 {
+    let o = cgp_asm_ops[k];
+    var at = o.codes_at;
+    var n = o.codes_n;
+    if ma < o.nalt { at = cgp_asm_alts[o.alt_at + ma].codes_at; n = cgp_asm_alts[o.alt_at + ma].codes_n; }
+    var best: i64 = -1;
+    for j in n {
+        let w = cgp_asm_single_weight(o.val, cgp_asm_code((at + j) as i64));
+        if w > best { best = w; }
+    }
+    return best;
+}
+// the ConstraintVT of an operand as far as the matched-operand check needs it: (integer, bits)
+fn cgp_asm_vt(k: i64, ci: i32) -> bool, i64 {
+    let o = cgp_asm_ops[k];
+    var t: i32 = -1;
+    if o.kind == CGP_ASM_OUT && !o.indirect {
+        let rt = vals[ci].ty;
+        if ty_is_struct(rt) {
+            var resno: i64 = 0;
+            for j in k { if cgp_asm_ops[j].kind == CGP_ASM_OUT && !cgp_asm_ops[j].indirect { resno++; } }
+            t = ty_field(rt, resno);
+        } else { t = rt; }
+    } else if o.val >= 0 {
+        t = vals[o.val].ty;
+        if o.indirect { cgp_np("the operand type of an indirect operand with multiple alternatives"); }
+        if ty_is_struct(t) && ty_count(t) == 1 { t = ty_field(t, 0); }
+    }
+    if t < 0 { return false, 0; }
+    // EVT::isInteger: integers, pointers (as their integer MVT) and integer vectors
+    let st = ty_scalar(t);
+    let isint = types[st].kind == TK_INT || types[st].kind == TK_PTR;
+    return isint, dl_size_bits(t);
+}
+// ParseConstraints: with multiple alternatives, the alternative of the highest summed weight is selected
+fn cgp_select_asm_alternative(ci: i32) {
+    var ma_count: i32 = 0;
+    for o in cgp_asm_ops { if o.nalt > ma_count { ma_count = o.nalt; } }
+    if ma_count == 0 || cgp_asm_ops.len == 0 { return; }
+    var best_ma: i32 = 0;
+    var best_w: i64 = -1;
+    for ma in ma_count {
+        var sum: i64 = 0;
+        for k in cgp_asm_ops.len {
+            let o = cgp_asm_ops[k];
+            if o.kind == CGP_ASM_CLOBBER { continue; }
+            if o.matching >= 0 {
+                let i1, b1 = cgp_asm_vt(k as i64, ci);
+                let i2, b2 = cgp_asm_vt(o.matching as i64, ci);
+                if i1 != i2 || b1 != b2 { sum = -1; break; }
+            }
+            let w = cgp_asm_multi_weight(k as i64, ma);
+            if w == -1 { sum = -1; break; }
+            sum += w;
+        }
+        if sum > best_w { best_w = sum; best_ma = ma; }
+    }
+    // selectAlternative(bestMAIndex)
+    for k in cgp_asm_ops.len {
+        let o = cgp_asm_ops[k];
+        if o.kind == CGP_ASM_CLOBBER || best_ma >= o.nalt { continue; }
+        let a = cgp_asm_alts[o.alt_at + best_ma];
+        cgp_asm_ops[k].matching = a.matching;
+        cgp_asm_ops[k].codes_at = a.codes_at;
+        cgp_asm_ops[k].codes_n = a.codes_n;
     }
 }
 
