@@ -8,9 +8,11 @@
 //   llvm/include/llvm/Transforms/IPO/WholeProgramDevirt.h  (AccumBitVector, VTableBits, VirtualCallTarget)
 //   llvm/lib/Analysis/TypeMetadataUtils.cpp  (findDevirtualizableCallsForTypeTest / TypeCheckedLoad,
 //     getFunctionAtVTableOffset; the call walks are summary.goose's, getPointerAtOffset is inliner.goose's)
-// Not ported (each fails loudly): the ThinLTO import / export phases (-wholeprogramdevirt-summary-action,
-// -read-summary, -write-summary), DevirtIndex, -devirtualize-speculatively, -wholeprogramdevirt-check,
-// -wholeprogramdevirt-skip, copyMetadata of a !dbg attachment at a nonzero offset.
+// The ThinLTO import / export phases run against the YAML summaries of -wholeprogramdevirt-read-summary /
+// -write-summary (runForTesting; summary_yaml.goose); the summary's call edges (addCalls) are not kept, the YAML form
+// does not have them.
+// Not ported (each fails loudly): DevirtIndex, bitcode summaries, -devirtualize-speculatively,
+// -wholeprogramdevirt-check, -wholeprogramdevirt-skip, copyMetadata of a !dbg attachment at a nonzero offset.
 import std;
 import os;
 import ir;
@@ -43,6 +45,7 @@ import mem2reg;
 import loop_unroll;
 import ltt;
 import domtree;
+import summary_yaml;
 
 fn wpd_fail(what: const u8[:]) {
     write_stderr(str("opt: wholeprogramdevirt: ", what, " is not implemented yet in the Goose opt\n"));
@@ -154,6 +157,15 @@ var wt_ret: u64[>..<];
 var wt_devirt: bool[>..<];
 
 var wpd_args_tmp: u64[>..<];
+
+// ExportSummary / ImportSummary (the summary_yaml index)
+var wpd_export: bool = false;
+var wpd_import: bool = false;
+// SummaryTypeTestAssumeUsers / SummaryTypeCheckedLoadUsers: (CallSiteInfo, summary, is a type-checked load user)
+var wsu_csi: i32[>..<];
+var wsu_sum: i32[>..<];
+var wsu_tcl: bool[>..<];
+var wpd_res_w: i64 = -1;           // the slot's WholeProgramDevirtResolution in the export summary (-1: none)
 var wpd_klist: i32[>..<];
 
 fn wpd_reset() {
@@ -167,6 +179,16 @@ fn wpd_reset() {
     hm_clear(wpd_optimized);
     wpd_ptrauth_removed.clear();
     wpd_dt_name.clear(); wpd_dt_gv.clear();
+    wsu_csi.clear(); wsu_sum.clear(); wsu_tcl.clear();
+}
+// CallSiteInfo::isExported
+fn wpd_csi_is_exported(csi: i32) -> bool { for c in wsu_csi { if c == csi { return true; } } return false; }
+// addSummaryTypeTestAssumeUser / addSummaryTypeCheckedLoadUser
+fn wpd_add_summary_user(csi: i32, s: i64, tcl: bool) {
+    wsu_csi.push(csi);
+    wsu_sum.push(s as i32);
+    wsu_tcl.push(tcl);
+    wc_all_devirted[csi] = false;
 }
 
 fn wpd_new_csi() -> i32 {
@@ -491,7 +513,11 @@ fn wpd_scan_type_test_users(tt: i32) {
             let ptr = strip_pointer_casts(cb_arg(ci, 0));
             for k in sm_dv_call.len { wpd_add_call_site(wpd_slot(tid, sm_dv_off[k]), ptr, sm_dv_call[k], -1); }
         }
-        if wpd_tid_index(tid) < 0 {
+        var remove = wpd_tid_index(tid) < 0;
+        if !remove && wpd_import && mds[tid].kind == MK_STRING {
+            if sy_type_id_summary(sbytes(mds[tid].extra)) < 0 { remove = true; }
+        }
+        if remove {
             // RemoveTypeTestAssumes
             for a in assumes { inst_erase_from_parent(a); }
             if !has_uses(ci) { inst_erase_from_parent(ci); }
@@ -619,21 +645,55 @@ fn wpd_apply_single_impl_csi(csi: i32, the_fn: i32) {
     }
     wc_all_devirted[csi] = true;
 }
-fn wpd_apply_single_impl_devirt(slot: i32, the_fn: i32) {
+// -> IsExported
+fn wpd_apply_single_impl_devirt(slot: i32, the_fn: i32) -> bool {
+    var exported = false;
     wpd_apply_single_impl_csi(ws_csi[slot], the_fn);
+    if wpd_csi_is_exported(ws_csi[slot]) { exported = true; }
     wpd_const_list(slot);
     var ks: i32[>..<] = [];
     for k in wpd_klist { ks.push(k); }
-    for k in ks { wpd_apply_single_impl_csi(wk_csi[k], the_fn); }
+    for k in ks {
+        wpd_apply_single_impl_csi(wk_csi[k], the_fn);
+        if wpd_csi_is_exported(wk_csi[k]) { exported = true; }
+    }
+    return exported;
 }
 
-// trySingleImplDevirt without an export summary: applies, then reports false (nothing is exported)
-fn wpd_try_single_impl_devirt(slot: i32) -> bool {
+// trySingleImplDevirt (DevirtModule)
+fn wpd_try_single_impl_devirt(m: i32, slot: i32) -> bool {
     let the_fn = wt_fn[0];
     for f in wt_fn { if f != the_fn { return false; } }
     if wpd_remarks { wt_devirt[0] = true; }
-    wpd_apply_single_impl_devirt(slot, the_fn);
-    return false;
+    if !wpd_apply_single_impl_devirt(slot, the_fn) { return false; }
+    if gv_has_local_linkage(the_fn) {
+        var nn: u8[>..] = [];
+        nn.append(val_name(the_fn));
+        nn.append(".llvm.merged");
+        let g = glob_of(the_fn);
+        let c = globs[g].comdat;
+        if c >= 0 && sbytes(comdats[c].name) == val_name(the_fn) {
+            // M.getOrInsertComdat(NewName) with the old selection kind; every global object of the comdat moves
+            let nc = wpd_get_or_insert_comdat(m, nn);
+            comdats[nc].kind = comdats[c].kind;
+            var lists: i32[3] = [modules[m].first_func, modules[m].first_gvar, modules[m].first_ifunc];
+            for l in 3 {
+                var go = lists[l];
+                while go >= 0 {
+                    if globs[glob_of(go)].comdat == c { globs[glob_of(go)].comdat = nc; }
+                    go = globs[glob_of(go)].next;
+                }
+            }
+        }
+        ig_set_linkage(the_fn, LK_EXTERNAL);
+        ig_set_visibility(the_fn, 1);
+        set_name(the_fn, nn);
+    }
+    // (addCalls: the summary's call edges are not part of the YAML form)
+    if wpd_res_w < 0 { wpd_fail("an exported single implementation without a resolution"); }
+    sw_kind[wpd_res_w] = WRK_SINGLE_IMPL;
+    sw_name[wpd_res_w] = intern(val_name(the_fn));
+    return true;
 }
 
 // CallBase::removeOperandBundle -> CallInst::Create(CI, OpB): a new unattached call without bundle idx
@@ -716,9 +776,10 @@ fn wpd_apply_uniform_ret_val_opt(csi: i32, fn_name: const u8[:], rv: u64) {
     wc_all_devirted[csi] = true;
 }
 // tryUniformRetValOpt
-fn wpd_try_uniform_ret_val_opt(csi: i32) -> bool {
+fn wpd_try_uniform_ret_val_opt(csi: i32, rba: i64) -> bool {
     let rv = wt_ret[0];
     for r in wt_ret { if r != rv { return false; } }
+    if wpd_csi_is_exported(csi) { sb_kind[rba] = BAK_UNIFORM; sb_info[rba] = rv; }
     wpd_apply_uniform_ret_val_opt(csi, wpd_fn_name(wt_fn[0]), rv);
     if wpd_remarks { for t in wt_devirt.len { wt_devirt[t] = true; } }
     return true;
@@ -746,7 +807,7 @@ fn wpd_apply_unique_ret_val_opt(csi: i32, fn_name: const u8[:], is_one: bool, ad
     wc_all_devirted[csi] = true;
 }
 // tryUniqueRetValOpt
-fn wpd_try_unique_ret_val_opt(bw: u64, csi: i32) -> bool {
+fn wpd_try_unique_ret_val_opt(m: i32, bw: u64, csi: i32, rba: i64, slot: i32, args: const u64[:]) -> bool {
     if bw != 1 { return false; }
     for pass in 2 {
         let is_one = pass == 0;
@@ -761,6 +822,11 @@ fn wpd_try_unique_ret_val_opt(bw: u64, csi: i32) -> bool {
         }
         if !unique { continue; }
         let addr = wpd_member_addr(wt_bits[um], wt_off[um]);
+        if wpd_csi_is_exported(csi) {
+            sb_kind[rba] = BAK_UNIQUE;
+            sb_info[rba] = if is_one { 1 } else { 0 };
+            wpd_export_global(m, slot, args, "unique_member", addr);
+        }
         wpd_apply_unique_ret_val_opt(csi, wpd_fn_name(wt_fn[0]), is_one, addr);
         if wpd_remarks { for t in wt_devirt.len { wt_devirt[t] = true; } }
         return true;
@@ -801,7 +867,7 @@ fn wpd_gv_align(gv: i32) -> u64 {
 }
 
 // tryVirtualConstProp
-fn wpd_try_virtual_const_prop(slot: i32) -> bool {
+fn wpd_try_virtual_const_prop(m: i32, slot: i32) -> bool {
     let f0 = wt_fn[0];
     if vals[f0].kind != VK_FUNC { return false; }
     let rt = ty_fn_ret(globs[glob_of(f0)].vty);
@@ -827,8 +893,10 @@ fn wpd_try_virtual_const_prop(slot: i32) -> bool {
         for x in wpd_k_args(k) { args.push(x); }
         if !wpd_try_evaluate_functions_with_args(args[..]) { continue; }
         let csi = wk_csi[k];
-        if wpd_try_uniform_ret_val_opt(csi) { continue; }
-        if wpd_try_unique_ret_val_opt(bw, csi) { continue; }
+        var rba: i64 = -1;
+        if wpd_res_w >= 0 { rba = sy_by_arg(wpd_res_w, args[..]); }
+        if wpd_try_uniform_ret_val_opt(csi, rba) { continue; }
+        if wpd_try_unique_ret_val_opt(m, bw, csi, rba, slot, args[..]) { continue; }
         let alloc_before = wpd_find_lowest_offset(false, bw);
         let alloc_after = wpd_find_lowest_offset(true, bw);
         var pad_before: u64 = 0;
@@ -851,6 +919,17 @@ fn wpd_try_virtual_const_prop(slot: i32) -> bool {
             ob = a; obit = b;
         }
         if wpd_remarks { for t in wt_devirt.len { wt_devirt[t] = true; } }
+        if wpd_csi_is_exported(csi) {
+            sb_kind[rba] = BAK_VCP;
+            sb_byte[rba] = (ob as! u64) & 0xFFFFFFFF;
+            // exportConstant(Slot, Args, "bit", 1 << OffsetBit, ResByArg->Bit)
+            let bitv = (1 as u64) << obit;
+            if wpd_export_constants_as_absolute_symbols(m) {
+                wpd_export_global(m, slot, args[..], "bit", ce_cast(OP_INTTOPTR, c_int(T_I32, bitv as! i64), ty_ptr(0)));
+            } else {
+                sb_bit[rba] = bitv;
+            }
+        }
         let byte_c = c_int(T_I32, ob);
         let bit_c = c_int_u64(T_I8, (1 as u64) << obit);
         wpd_apply_virtual_const_prop(csi, wpd_fn_name(wt_fn[0]), byte_c, bit_c);
@@ -859,7 +938,8 @@ fn wpd_try_virtual_const_prop(slot: i32) -> bool {
 }
 
 // applyICallBranchFunnel for one CallSiteInfo
-fn wpd_apply_branch_funnel_csi(csi: i32, jt: i32, counts: f64&, counted: bool&) {
+fn wpd_apply_branch_funnel_csi(csi: i32, jt: i32, counts: f64&, counted: bool&, exported: bool&) {
+    if wpd_csi_is_exported(csi) { exported = true; }
     if wc_all_devirted[csi] { return; }
     var olds: i32[>..<] = [];
     var news: i32[>..<] = [];
@@ -977,11 +1057,13 @@ fn wpd_try_icall_branch_funnel(m: i32, slot: i32) {
     // applyICallBranchFunnel
     var counts: f64 = 0.0;
     var counted = false;
-    wpd_apply_branch_funnel_csi(ws_csi[slot], jt, counts, counted);
+    var exported = false;
+    wpd_apply_branch_funnel_csi(ws_csi[slot], jt, counts, counted, exported);
     wpd_const_list(slot);
     var ks: i32[>..<] = [];
     for k in wpd_klist { ks.push(k); }
-    for k in ks { wpd_apply_branch_funnel_csi(wk_csi[k], jt, counts, counted); }
+    for k in ks { wpd_apply_branch_funnel_csi(wk_csi[k], jt, counts, counted, exported); }
+    if exported && wpd_res_w >= 0 { sw_kind[wpd_res_w] = WRK_BRANCH_FUNNEL; }
     if counted { fn_set_entry_count(jt, round_f64_u64(counts)); }
     let has_ec, ec = fn_entry_count(jt);
     let _ = ec;
@@ -1111,13 +1193,191 @@ fn wpd_rebuild_global(m: i32, b: i32) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// DevirtModule::run (no summaries, DevirtSpeculatively = false)
+// Summaries: export / import of the resolutions
 
+fn wpd_get_or_insert_comdat(m: i32, name: const u8[:]) -> i32 {
+    let nm = intern(name);
+    for x, k in comdats { if x.name == nm && lt_comdat_in_module(m, k as i32) { return k as i32; } }
+    comdats.push(Comdat { name: nm, kind: 0 });
+    return (comdats.len - 1) as i32;
+}
+// getGlobalName: __typeid_<type id>_<byte offset>[_<arg>...]_<name>
+fn wpd_global_name(slot: i32, args: const u64[:], name: const u8[:], out: u8[>..]&) {
+    out.clear();
+    out.append("__typeid_");
+    out.append(sbytes(mds[ws_tid[slot]].extra));
+    out.append(str("_", ws_off[slot]));
+    for a in args { out.append(str("_", a)); }
+    out.append("_");
+    out.append(name);
+}
+// shouldExportConstantsAsAbsoluteSymbols: x86 with ELF objects
+fn wpd_export_constants_as_absolute_symbols(m: i32) -> bool {
+    let t = if modules[m].triple >= 0 { sbytes(modules[m].triple) } else { "" };
+    let e = find(t, "-");
+    let arch = if e < 0 { t } else { t[..e] };
+    let x86 = arch == "x86_64" || arch == "amd64" || arch == "x86_64h" || arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686" || arch == "i786" || arch == "i886" || arch == "i986";
+    if !x86 { return false; }
+    if ends_with(t, "-elf") { return true; }
+    if find(t, "apple") >= 0 || find(t, "darwin") >= 0 || find(t, "macos") >= 0 || find(t, "ios") >= 0 { return false; }
+    if find(t, "windows") >= 0 || find(t, "win32") >= 0 || find(t, "mingw") >= 0 || find(t, "cygwin") >= 0 || find(t, "uefi") >= 0 { return false; }
+    return true;
+}
+// exportGlobal: an external hidden i8 alias of C
+fn wpd_export_global(m: i32, slot: i32, args: const u64[:], name: const u8[:], c: i32) {
+    var nm: u8[>..] = [];
+    wpd_global_name(slot, args, name, nm);
+    let ga = lt_new_alias(m, T_I8, LK_EXTERNAL, nm, c);
+    ig_set_visibility(ga, 1);
+}
+// importGlobal: M.getOrInsertGlobal(Name, [0 x i8]), hidden
+fn wpd_import_global(m: i32, slot: i32, args: const u64[:], name: const u8[:]) -> i32 {
+    var nm: u8[>..] = [];
+    wpd_global_name(slot, args, name, nm);
+    var gv = symtab_lookup(modules[m].symtab, intern(nm));
+    if gv < 0 {
+        gv = ig_new_gvar(m, ty_array(T_I8, 0), false, LK_EXTERNAL, -1, 0, 0);
+        module_append_global(gv);
+        set_name(gv, nm);
+    } else if vals[gv].kind != VK_GVAR {
+        wpd_fail("importing a resolution global whose name is taken by a function or alias");
+    }
+    ig_set_visibility(gv, 1);
+    return gv;
+}
+// importConstant
+fn wpd_import_constant(m: i32, slot: i32, args: const u64[:], name: const u8[:], ity: i32, storage: u64) -> i32 {
+    if !wpd_export_constants_as_absolute_symbols(m) { return c_int_u64(ity, storage); }
+    let gv = wpd_import_global(m, slot, args, name);
+    let c = ce_cast(OP_PTRTOINT, gv, ity);
+    if ig_get_md(gv, MDK_ABSOLUTE_SYMBOL) >= 0 { return c; }
+    let ipt = ty_int(dl_ptr(0).idx);
+    let aw = ty_bits(ity);
+    var mn: u64 = 0;
+    var mx: u64 = 0;
+    if aw == ty_bits(ipt) {
+        let ones = if aw >= 64 { 0xFFFFFFFFFFFFFFFF } else { ((1 as u64) << (aw as u64)) - 1 };
+        mn = ones; mx = ones;
+    } else {
+        mx = (1 as u64) << (aw as u64);
+    }
+    glob_set_md(gv, MDK_ABSOLUTE_SYMBOL, md_get(MK_TUPLE, -1, [md_value(c_int_u64(ipt, mn)), md_value(c_int_u64(ipt, mx))], false));
+    return c;
+}
+// Module::getOrInsertFunction(Name, void())
+fn wpd_get_or_insert_void_function(m: i32, name: const u8[:]) -> i32 {
+    let f = symtab_lookup(modules[m].symtab, intern(name));
+    if f >= 0 { return f; }
+    let at = ints.len as i32;
+    ints.push(T_VOID);
+    let fty = ty_func_run(at, 1, false);
+    let nf = ig_new_function(m, fty, LK_EXTERNAL, 0);
+    module_append_global(nf);
+    set_name(nf, name);
+    func_update_iid(nf);
+    return nf;
+}
+
+// importResolution
+fn wpd_import_resolution(m: i32, slot: i32) {
+    let tid = ws_tid[slot];
+    if mds[tid].kind != MK_STRING { return; }
+    let t = sy_type_id_summary(sbytes(mds[tid].extra));
+    if t < 0 { return; }
+    let w = sy_wpd_res_find(t, ws_off[slot]);
+    if w < 0 { return; }
+    if sw_kind[w] == WRK_SINGLE_IMPL {
+        let f = wpd_get_or_insert_void_function(m, sbytes(sw_name[w]));
+        wpd_apply_single_impl_devirt(slot, f);
+    }
+    wpd_const_list(slot);
+    var ks: i32[>..<] = [];
+    for k in wpd_klist { ks.push(k); }
+    for k in ks {
+        var args: u64[>..<] = [];
+        for x in wpd_k_args(k) { args.push(x); }
+        let b = sy_by_arg_find(w, args[..]);
+        if b < 0 { continue; }
+        let csi = wk_csi[k];
+        let kind = sb_kind[b];
+        if kind == BAK_UNIFORM {
+            wpd_apply_uniform_ret_val_opt(csi, "", sb_info[b]);
+        } else if kind == BAK_UNIQUE {
+            let addr = wpd_import_global(m, slot, args[..], "unique_member");
+            wpd_apply_unique_ret_val_opt(csi, "", sb_info[b] != 0, addr);
+        } else if kind == BAK_VCP {
+            let byte_c = c_int_u64(T_I32, sb_byte[b]);
+            let bit_c = wpd_import_constant(m, slot, args[..], "bit", T_I8, sb_bit[b]);
+            wpd_apply_virtual_const_prop(csi, "", byte_c, bit_c);
+        }
+    }
+    if sw_kind[w] == WRK_BRANCH_FUNNEL {
+        var nm: u8[>..] = [];
+        wpd_global_name(slot, [], "branch_funnel", nm);
+        let jt = wpd_get_or_insert_void_function(m, nm);
+        if vals[jt].kind != VK_FUNC { wpd_fail("a branch funnel name taken by a non-function"); }
+        var counts: f64 = 0.0;
+        var counted = false;
+        var exported = false;
+        wpd_apply_branch_funnel_csi(ws_csi[slot], jt, counts, counted, exported);
+        wpd_const_list(slot);
+        var ks2: i32[>..<] = [];
+        for k in wpd_klist { ks2.push(k); }
+        for k in ks2 { wpd_apply_branch_funnel_csi(wk_csi[k], jt, counts, counted, exported); }
+    }
+}
+
+// The summary's users of the call slots (run: ExportSummary): CallSlots[{TypeId, Offset}] for the vcalls of every
+// function summary, in GlobalValueMap order
+fn wpd_add_summary_users() {
+    for gi in sg_guid.len {
+        for g, s in ss_gv {
+            if g as i64 != gi || ss_alias[s] { continue; }
+            for list in 4 {
+                let at = ss_vc_at[4 * s + list] as i64;
+                for q in ss_vc_n[4 * s + list] as i64 {
+                    let v = at + q;
+                    // MetadataByGUID: the MDString type ids of TypeIdMap with that GUID
+                    for tid in wti_tid {
+                        if mds[tid].kind != MK_STRING || sy_guid_of_name(sbytes(mds[tid].extra)) != sv_guid[v] { continue; }
+                        let slot = wpd_slot(tid, sv_off[v]);
+                        var csi = ws_csi[slot];
+                        if list >= 2 {
+                            var args: u64[>..<] = [];
+                            for x in sy_vc_args(v) { args.push(x); }
+                            csi = wpd_const_csi(slot, args[..]);
+                        }
+                        wpd_add_summary_user(csi, s, list == 1 || list == 3);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// runForTesting: the command-line summary options around DevirtModule::run
 fn wpd_run(m: i32) -> bool {
     let act = flag_str("wholeprogramdevirt-summary-action");
-    if (act.len > 0 && act != "none") || flag_str("wholeprogramdevirt-read-summary").len > 0 || flag_str("wholeprogramdevirt-write-summary").len > 0 {
-        wpd_fail("summary import / export (-wholeprogramdevirt-summary-action, -read-summary, -write-summary)");
+    if act.len > 0 && act != "none" && act != "import" && act != "export" {
+        sy_fatal(str("for the --wholeprogramdevirt-summary-action option: Cannot find option named '", act, "'!"));
     }
+    let rd = flag_str("wholeprogramdevirt-read-summary");
+    sy_reset();
+    if rd.len > 0 { sy_read(rd, str("-wholeprogramdevirt-read-summary: ", rd)); }
+    wpd_export = act == "export";
+    wpd_import = act == "import";
+    let changed = wpd_run_module(m);
+    let wr = flag_str("wholeprogramdevirt-write-summary");
+    if wr.len > 0 { sy_write(wr, str("-wholeprogramdevirt-write-summary: ", wr)); }
+    wpd_export = false;
+    wpd_import = false;
+    return changed;
+}
+
+// ---------------------------------------------------------------------------------------------
+// DevirtModule::run (DevirtSpeculatively = false)
+
+fn wpd_run_module(m: i32) -> bool {
     if flag_bool("devirtualize-speculatively", false) { wpd_fail("-devirtualize-speculatively"); }
     let chk = flag_str("wholeprogramdevirt-check");
     if chk.len > 0 && chk != "none" { wpd_fail("-wholeprogramdevirt-check"); }
@@ -1128,23 +1388,36 @@ fn wpd_run(m: i32) -> bool {
     let assume = lto_get_intrinsic_wpd(m, "llvm.assume");
     let used_tt = tt >= 0 && has_uses(tt);
     let used_assume = assume >= 0 && has_uses(assume);
-    if (!used_tt || !used_assume) && !(tcl >= 0 && has_uses(tcl)) && !(tclr >= 0 && has_uses(tclr)) { return false; }
+    if !wpd_export && (!used_tt || !used_assume) && !(tcl >= 0 && has_uses(tcl)) && !(tclr >= 0 && has_uses(tclr)) { return false; }
     wpd_reset();
     wpd_remarks = wpd_are_remarks_enabled(m);
     wpd_build_type_identifier_map(m);
     if tt >= 0 && assume >= 0 { wpd_scan_type_test_users(tt); }
     if tcl >= 0 { wpd_scan_type_checked_load_users(tcl); }
     if tclr >= 0 { wpd_scan_type_checked_load_users(tclr); }
+    if wpd_import {
+        for s in ws_tid.len { wpd_import_resolution(m, s as i32); }
+        wpd_remove_redundant_type_tests();
+        var gv0 = modules[m].first_gvar;
+        while gv0 >= 0 { wpd_glob_erase_md(gv0, MDK_VCALL_VISIBILITY); gv0 = globs[glob_of(gv0)].next; }
+        return true;
+    }
     if wti_tid.len == 0 { return true; }
+    if wpd_export { wpd_add_summary_users(); }
     var did_vcp = false;
     let nslots = ws_tid.len;
     for s in nslots {
         let slot = s as i32;
         let ti = wpd_tid_index(ws_tid[slot]);
+        wpd_res_w = -1;
+        let tid = ws_tid[slot];
+        if wpd_export && mds[tid].kind == MK_STRING && ti >= 0 {
+            wpd_res_w = sy_wpd_res(sy_get_or_insert_type_id(sbytes(mds[tid].extra)), ws_off[slot]);
+        }
         if wpd_try_find_virtual_call_targets(ti, ws_off[slot]) {
-            let single = wpd_try_single_impl_devirt(slot);
+            let single = wpd_try_single_impl_devirt(m, slot);
             if !single {
-                if wpd_try_virtual_const_prop(slot) { did_vcp = true; }
+                if wpd_try_virtual_const_prop(m, slot) { did_vcp = true; }
                 wpd_try_icall_branch_funnel(m, slot);
             }
             if wpd_remarks {
@@ -1157,6 +1430,15 @@ fn wpd_run(m: i32) -> bool {
                     if !found { wpd_dt_name.push(id); wpd_dt_gv.push(wt_fn[t]); }
                 }
             }
+        }
+        if wpd_export && mds[tid].kind == MK_STRING {
+            // AddTypeTestsForTypeCheckedLoads
+            let guid = sy_guid_of_name(sbytes(mds[tid].extra));
+            wpd_add_type_tests_for_tcl(ws_csi[slot], guid);
+            wpd_const_list(slot);
+            var ks: i32[>..<] = [];
+            for k in wpd_klist { ks.push(k); }
+            for k in ks { wpd_add_type_tests_for_tcl(wk_csi[k], guid); }
         }
     }
     if wpd_remarks {
@@ -1183,6 +1465,11 @@ fn wpd_run(m: i32) -> bool {
     while gv >= 0 { wpd_glob_erase_md(gv, MDK_VCALL_VISIBILITY); gv = globs[glob_of(gv)].next; }
     for c in wpd_ptrauth_removed { inst_erase_from_parent(c); }
     return true;
+}
+
+fn wpd_add_type_tests_for_tcl(csi: i32, guid: u64) {
+    if wc_all_devirted[csi] { return; }
+    for c, k in wsu_csi { if c == csi && wsu_tcl[k] { sy_add_type_test(wsu_sum[k] as i64, guid); } }
 }
 
 // StringRef / std::string operator< (bytewise)

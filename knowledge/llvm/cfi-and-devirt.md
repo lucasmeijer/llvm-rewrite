@@ -10,6 +10,14 @@ imported tests `tests/imported/llvm/Transforms/{LowerTypeTests,CrossDSOCFI,Globa
   `-lowertypetests-read-summary=<yaml>`; in the import phase it reads the YAML file, in the export phase it also
   writes `-lowertypetests-write-summary` (YAML). The YAML is `ModuleSummaryIndexYAML.h` (`GlobalValueMap` keyed by
   GUID, `TypeIdMap` with `TTRes` / `WPDRes`, `CfiFunctionDefs` / `CfiFunctionDecls`).
+- Reading the YAML, `GlobalValueMap`'s keys arrive in `yaml::Input::keys()` order, which iterates the mapping
+  node's `StringMap` (xxh3 of the key truncated to 32 bits, linear probing, 16 buckets doubling past 3/4 full), not
+  file order; the summaries are inserted into the index in that order (refs and aliasees on the fly), and
+  `for (auto &P : *ExportSummary)` walks them in insertion order. Writing sorts `GlobalValueMap` by GUID
+  (`sortedRange`), `TypeIdMap` is a multimap by GUID, `WPDRes` / `ResByArg` are `std::map`s, and only function
+  summaries and aliases whose aliasee has a summary are written. (ModuleSummaryIndexYAML.h, YAMLTraits.cpp;
+  goose summary_yaml.goose and jai module_summary.jai, tests/imported/llvm/Transforms/{LowerTypeTests,
+  WholeProgramDevirt}/export-*.ll byte-identical.)
 - Disjoint sets: an `EquivalenceClasses` over type ids, global type members and branch funnels. Members are visited
   in insertion order per class (the class list starts at the leader; `unionSets` appends the second list). The sets
   are processed sorted by their largest `UniqueId` (first-use order of the type ids); inside a set the type ids are

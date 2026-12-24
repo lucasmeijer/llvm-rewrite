@@ -194,7 +194,7 @@ lib/IR/Globals.cpp 0.35  # linkage/visibility setters, getComdat, findBaseObject
 lib/IR/Module.cpp 0.05  # getGlobalVariable, getFunction, collectUsedGlobalVariables
 lib/Analysis/TypeMetadataUtils.cpp 0.9  # getPointerAtOffset, getFunctionAtVTableOffset, replaceRelativePointerUsersWithZero, findDevirtualizableCalls* (summary.goose, wpd.goose)
 lib/Support/GlobPattern.cpp 0.6  # *, ?, [...], escapes; no brace expansion
-lib/Transforms/Utils/ModuleUtils.cpp 0.1  # filterDeadComdatFunctions, getUniqueModuleId (ipo_globals.goose)
+lib/Transforms/Utils/ModuleUtils.cpp 0.15  # filterDeadComdatFunctions, getUniqueModuleId (ipo_globals.goose), appendToGlobalCtors (ltt.goose)
 lib/Transforms/Vectorize/VectorCombine.cpp 0.95  # all folds and the driver; not ported (fail loudly): scalarizeVPIntrinsic's rewrite, foldBitcastOfVPLoad, foldSelectsFromBitcast with several condition groups (DenseMap order)
 lib/Transforms/Vectorize/SLPVectorizer.cpp 0.88  # everything incl. codegen, gathered loads, HorizontalReduction (tryToReduce, tryToReduceOrdered, emission); not: strided/compressed/interleaved memory nodes, ReducedBitcast codegen, struct-typed scalars, REVEC, vector-library calls, spill/reload costs over the register budget
 # misc_passes.goose and its files (L1.scalar-misc, L1.o2-gaps, the small passes of default<O2>)
@@ -244,8 +244,8 @@ lib/Linker/LinkModules.cpp 0.9  # linker.goose: no -override / -import modes
 lib/Analysis/ModuleSummaryAnalysis.cpp 0.75  # summary.goose: no value-profile ICP candidates, MemProf allocs/callsites, stack safety params
 lib/IR/ModuleSummaryIndex.cpp 0.2  # getFlags, exportToDot for a per-module index
 lib/Transforms/IPO/MergeFunctions.cpp 0.95
-lib/Transforms/IPO/LowerTypeTests.cpp 0.6  # ltt.goose: module mode (lower() without summaries), dropTypeTests; no import/export, extern_weak, jump-table debug info, non-x86
-lib/Transforms/IPO/WholeProgramDevirt.cpp 0.45  # wpd.goose: DevirtModule without summaries; no import/export, DevirtIndex, speculative, check modes
+lib/Transforms/IPO/LowerTypeTests.cpp 0.85  # ltt.goose: lower() with import / export, SimplifyTypeTests, dropTypeTests; no non-x86 / wasm jump tables
+lib/Transforms/IPO/WholeProgramDevirt.cpp 0.65  # wpd.goose: DevirtModule with YAML import / export; no DevirtIndex, speculative, check modes
 lib/Transforms/IPO/GlobalSplit.cpp 1.0  # cfi.goose
 lib/Transforms/IPO/CrossDSOCFI.cpp 0.9  # cfi.goose; no ARM thumb-mode
 lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # the x86 no-VariadicABIInfo exit
@@ -272,3 +272,5 @@ lib/Transforms/Scalar/StraightLineStrengthReduce.cpp 0.95  # all but the legacy 
 lib/Transforms/Scalar/LoopBoundSplit.cpp 1.0
 lib/Transforms/Scalar/LoopVersioningLICM.cpp 0.9  # all but the optimization remarks and the legacy pass
 lib/CodeGen/HardwareLoops.cpp 0.85  # the new-PM pass; not the legacy pass, its cl::opts or the remarks
+lib/IR/ReplaceConstant.cpp 0.9  # ltt.goose: convertUsersOfConstantsToInstructions
+lib/Support/YAMLTraits.cpp 0.3  # summary_yaml.goose: yaml::Output (block maps / sequences, flow sequences), needsQuotes / isNumeric

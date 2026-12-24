@@ -2002,14 +2002,19 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   pass, and ValueAsMetadata::handleDeletion for a deleted global named by a uniqued DITemplateValueParameter
   (tests/pass/thinlto-pre-link/template-value-param-deleted.ll). No `harness/run perf` benchmark times
   llvm-link, mergefunc or the summary, so there is no perf report for them.
-- **CFI / devirtualization** (cfi.goose, ltt.goose, wpd.goose): CrossDSOCFI, GlobalSplit, LowerTypeTests and
-  WholeProgramDevirt in module mode. The ThinLTO import / export phases (`-lowertypetests-summary-action`,
-  `-wholeprogramdevirt-summary-action`, the YAML `-read-summary` / `-write-summary` files) fail loudly; they are what
-  is left of L1.extra.lowertypetests and L1.extra.wholeprogramdevirt (jai has a YAML reader / writer,
-  module_summary.jai and summary_yaml_writer.jai, to use as a map). Optimization remarks exist only for WPD:
-  `-pass-remarks` is accepted only as `=wholeprogramdevirt` (flags_check_unsupported) and the remarks go to
-  `errbuf` as `remark: file:line:col: ...`. opt.goose calls `wpd_opt_startup` before the pipeline
-  (-whole-program-visibility: AssignGUID + updateVCallVisibilityInModule, as optdriver.cpp does).
+- **CFI / devirtualization** (cfi.goose, ltt.goose, wpd.goose, summary_yaml.goose): CrossDSOCFI, GlobalSplit,
+  LowerTypeTests (with SimplifyTypeTests) and WholeProgramDevirt, including the ThinLTO import / export phases of
+  the command-line test mode (`-lowertypetests-summary-action`, `-wholeprogramdevirt-summary-action`, the YAML
+  `-read-summary` / `-write-summary` files). summary_yaml.goose holds only what the YAML form has (no call edges:
+  WPD's addCalls is a no-op); its reader iterates GlobalValueMap keys in StringMap order (xxh3), as
+  yaml::Input::keys() does, and its writer is yaml::Output's state machine. Bitcode summaries fail loudly. Still
+  missing: DevirtIndex, -devirtualize-speculatively, -wholeprogramdevirt-check, non-x86 jump tables.
+  Optimization remarks exist only for WPD: `-pass-remarks` is accepted only as `=wholeprogramdevirt`
+  (flags_check_unsupported) and the remarks go to `errbuf` as `remark: file:line:col: ...`. opt.goose calls
+  `wpd_opt_startup` before the pipeline (-whole-program-visibility: AssignGUID + updateVCallVisibilityInModule, as
+  optdriver.cpp does). ltt.goose also has small ports of convertUsersOfConstantsToInstructions
+  (ReplaceConstant.cpp), ConstantExpr::getAsInstruction and appendToGlobalCtors (ModuleUtils.cpp) for the
+  extern_weak jump table members.
 - **Module inline asm in summaries** (asm_symbols.goose): RecordStreamer's states over a statement scanner;
   instruction operands mark every identifier used (registers, `@` specifiers and numbers excepted); directives
   outside the list (and numeric local labels, instruction prefixes) fail loudly.

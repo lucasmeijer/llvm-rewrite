@@ -16,6 +16,7 @@ import os;
 import cfi;
 import ltt;
 import wpd;
+import summary_yaml;
 import gen_attrs;
 import parser;
 
@@ -150,25 +151,29 @@ fn globalsplit_run(m: i32) -> bool {
     return globalsplit_port(m);
 }
 
-// DevirtModule::run with no summaries and DevirtSpeculatively = false (the LTO pipeline's construction; the
-// command-line form without -wholeprogramdevirt-* summary options is the same)
-fn wholeprogramdevirt_run(m: i32) -> bool {
-    let tt = lto_get_intrinsic(m, "llvm.type.test");
-    let tcl = lto_get_intrinsic(m, "llvm.type.checked.load");
-    let tclr = lto_get_intrinsic(m, "llvm.type.checked.load.relative");
-    let assume = lto_get_intrinsic(m, "llvm.assume");
-    if (!lto_used(tt) || !lto_used(assume)) && !lto_used(tcl) && !lto_used(tclr) { return false; }
-    return wpd_run(m);
-}
+// WholeProgramDevirtPass: runForTesting from the command line (wpd.goose; the LTO pipeline's construction with no
+// summaries is the same without the -wholeprogramdevirt-* summary options)
+fn wholeprogramdevirt_run(m: i32) -> bool { return wpd_run(m); }
 
 // LowerTypeTestsPass: runForTesting from the command line, LowerTypeTestsModule(M, nullptr, nullptr).lower() in
 // the LTO pipeline; without summary options both are lower() with no summaries (ltt.goose)
 fn lowertypetests_run(m: i32) -> bool {
     let act = flag_str("lowertypetests-summary-action");
-    if (act.len > 0 && act != "none") || flag_str("lowertypetests-read-summary").len > 0 || flag_str("lowertypetests-write-summary").len > 0 {
-        lto_unsupported("lowertypetests", "summary import / export (-lowertypetests-summary-action, -read-summary, -write-summary)");
+    if act.len > 0 && act != "none" && act != "import" && act != "export" {
+        sy_fatal(str("for the --lowertypetests-summary-action option: Cannot find option named '", act, "'!"));
     }
-    return ltt_lower(m);
+    // runForTesting: the summary read from -lowertypetests-read-summary (empty without), written afterwards
+    let rd = flag_str("lowertypetests-read-summary");
+    sy_reset();
+    if rd.len > 0 { sy_read(rd, str("-lowertypetests-read-summary: ", rd)); }
+    lt_export = act == "export";
+    lt_import = act == "import";
+    let changed = ltt_lower(m);
+    lt_export = false;
+    lt_import = false;
+    let wr = flag_str("lowertypetests-write-summary");
+    if wr.len > 0 { sy_write(wr, str("-lowertypetests-write-summary: ", wr)); }
+    return changed;
 }
 
 // dropTypeTests(M, TypeTestFunc, ShouldDropAll)

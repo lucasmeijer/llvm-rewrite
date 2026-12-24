@@ -33,6 +33,7 @@ import move_auto_init;
 import libcalls_shrinkwrap;
 import lcg;
 import lto_passes;
+import ltt;
 import mergefunc;
 import summary;
 
@@ -89,6 +90,7 @@ let MP_PGO_ICALL_PROM = 1520;           // lto_passes.goose
 let MP_MERGEFUNC = 1521;                // mergefunc.goose
 let MP_FUNCTION_IMPORT = 1522;          // lto_passes.goose
 let MP_REQUIRE_MODULE_SUMMARY = 1523;   // summary.goose (require<module-summary>; invalidate<> is a no-op)
+let MP_SIMPLIFY_TYPE_TESTS = 1524;      // ltt.goose
 // CGSCC passes
 let MP_CORO_SPLIT = 1550;
 let MP_CORO_ANNOTATION_ELIDE = 1551;
@@ -212,6 +214,7 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "globalsplit" { return MP_GLOBALSPLIT as i32, 0, false; }
     if name == "wholeprogramdevirt" { return MP_WHOLEPROGRAMDEVIRT as i32, 0, false; }
     if name == "lowertypetests" { return MP_LOWERTYPETESTS as i32, 0, false; }
+    if name == "simplify-type-tests" { return MP_SIMPLIFY_TYPE_TESTS as i32, 0, false; }
     if name == "expand-variadics" { return MP_EXPAND_VARIADICS as i32, 0, false; }
     if name == "pgo-icall-prom" { return MP_PGO_ICALL_PROM as i32, 0, false; }
     if name == "mergefunc" { return MP_MERGEFUNC as i32, 0, false; }
@@ -295,6 +298,7 @@ fn mp_class_name(p: i64) -> const u8[:] {
         MP_GLOBALSPLIT => "GlobalSplitPass",
         MP_WHOLEPROGRAMDEVIRT => "WholeProgramDevirtPass",
         MP_LOWERTYPETESTS => "LowerTypeTestsPass",
+        MP_SIMPLIFY_TYPE_TESTS => "SimplifyTypeTestsPass",
         MP_DROP_TYPE_TESTS => "DropTypeTestsPass",
         MP_EXPAND_VARIADICS => "ExpandVariadicsPass",
         MP_PGO_ICALL_PROM => "PGOIndirectCallPromotion",
@@ -374,6 +378,7 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_GLOBALSPLIT => { return if globalsplit_run(m) { PA_NONE } else { PA_ALL }; },
         MP_WHOLEPROGRAMDEVIRT => { return if wholeprogramdevirt_run(m) { PA_NONE } else { PA_ALL }; },
         MP_LOWERTYPETESTS => { return if lowertypetests_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_SIMPLIFY_TYPE_TESTS => { return if simplify_type_tests_run(m) { PA_NONE } else { PA_ALL }; },
         MP_DROP_TYPE_TESTS => { return if drop_type_tests_run(m, arg != 0) { PA_NONE } else { PA_ALL }; },
         MP_EXPAND_VARIADICS => { return if expand_variadics_run(m) { PA_NONE } else { PA_ALL }; },
         MP_PGO_ICALL_PROM => { return if pgo_icall_prom_run(m) { PA_NONE } else { PA_ALL }; },
