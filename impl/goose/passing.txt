@@ -15265,6 +15265,7 @@ tests/imported/llvm/Transforms/LoopVectorize/2012-10-22-isconsec.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/2012-10-22-isconsec.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/2016-07-27-loop-vec.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/2016-07-27-loop-vec.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/VPlan/interleave-and-scalarize-only.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/VPlan/interleave-and-scalarize-only.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/amdlibm-calls-finite.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/amdlibm-calls.ll::roundtrip
@@ -15293,7 +15294,9 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/cost-model.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/drop-inbounds-flags-for-reverse-vector-pointer.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/drop-poison-generating-flags.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/drop-poison-generating-flags.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/epilog-vectorization-inductions.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/epilog-vectorization-inductions.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/fixed-order-recurrence.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/fixed-order-recurrence.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/float-induction-x86.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/fminimumnum.ll::opt
@@ -15386,6 +15389,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/pr55096-scalarize-add.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr55096-scalarize-add.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr56319-vector-exit-cond-optimization-epilogue-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr56319-vector-exit-cond-optimization-epilogue-vectorization.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/pr72969.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr72969.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/pr81872.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/propagate-metadata.ll::opt
@@ -15415,6 +15419,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/tail_folding_and_assume_safety.
 tests/imported/llvm/Transforms/LoopVectorize/X86/tail_loop_folding.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_load.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_load.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_mem_op.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/uniform_mem_op.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/unroll-pm.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/unroll-pm.ll::roundtrip
@@ -15529,6 +15534,7 @@ tests/imported/llvm/Transforms/LoopVectorize/early-exit-unary-ops.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/ee-crash.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/ee-crash.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/epilog-iv-select-cmp.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fixed-order-recurrences.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fixed-order-recurrences.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fmaxnum-reductions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-reductions.ll::roundtrip
@@ -15543,10 +15549,14 @@ tests/imported/llvm/Transforms/LoopVectorize/find-last-iv-sinkable-expr.ll::roun
 tests/imported/llvm/Transforms/LoopVectorize/find-last-iv-sinkable-load.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/find-last.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-chains.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-complex.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-complex.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-dead-instructions.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-dead-instructions.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-multiply-recurrences.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-multiply-recurrences.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-tail-folding.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-with-uniform-ops.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence-with-uniform-ops.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/first-order-recurrence.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/fix-reduction-dbg.ll::opt
@@ -15778,6 +15788,7 @@ tests/imported/llvm/Transforms/LoopVectorize/pr34681.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr35743.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr36311.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr36311.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/pr36983-multiple-lcssa.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr36983-multiple-lcssa.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pr37248.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr37248.ll::roundtrip
@@ -15812,6 +15823,7 @@ tests/imported/llvm/Transforms/LoopVectorize/pr59319-loop-access-info-invalidati
 tests/imported/llvm/Transforms/LoopVectorize/pr87407-trunc-with-intrinsic.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/pr87407-trunc-with-intrinsic.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/pred-inst-discount-vector-library-call.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions-vs-first-order-recurrences.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions-vs-first-order-recurrences.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/predicated-inductions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/predicatedinst-loop-invariant.ll::roundtrip
@@ -15850,6 +15862,7 @@ tests/imported/llvm/Transforms/LoopVectorize/remove-redundant-trip-count-scev.ll
 tests/imported/llvm/Transforms/LoopVectorize/remove-redundant-trip-count-scev.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/remove_metadata.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/remove_metadata.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/replace-first-order-recurrence-by-versioned-iv.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/replace-first-order-recurrence-by-versioned-iv.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/replicate-region-branch-weights.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/replicate-region-branch-weights.ll::roundtrip
@@ -15899,6 +15912,7 @@ tests/imported/llvm/Transforms/LoopVectorize/select-cmp-predicated.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-cmp.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-first-index-fp.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/select-first-index-fp.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/select-folds.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/select-folds.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-index-interleaving.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/select-last-index-fp.ll::opt
@@ -16013,6 +16027,7 @@ tests/imported/llvm/Transforms/LoopVectorize/vectorize-once.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vectorize-once.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/vectorize-pointer-phis.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vectorize-pointer-phis.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/vectorize-zero-estimated-trip-count.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/vectorize-zero-estimated-trip-count.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/version-mem-access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/version-mem-access.ll::roundtrip
@@ -17083,6 +17098,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/2010-03-22-empty-baseclass.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/2010-03-22-empty-baseclass.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/SROA-after-final-loop-unrolling-2.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/SROA-after-final-loop-unrolling-2.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/X86/SROA-after-final-loop-unrolling.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/SROA-after-final-loop-unrolling.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/SROA-after-loop-unrolling.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/SROA-after-loop-unrolling.ll::roundtrip
@@ -17203,6 +17219,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/X86/vector-reductions-logical.ll::o
 tests/imported/llvm/Transforms/PhaseOrdering/X86/vector-reductions-logical.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/vector-reductions.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/vector-reductions.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/assume-explosion.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/assume-explosion.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/basic.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/basic.ll::roundtrip
