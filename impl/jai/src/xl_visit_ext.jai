@@ -1,11 +1,12 @@
-// DAGCombiner::visitSIGN_EXTEND, visitZERO_EXTEND and visitANY_EXTEND for scalars, with tryToFoldExtendOfConstant,
+// DAGCombiner::visitSIGN_EXTEND, visitZERO_EXTEND and visitANY_EXTEND for scalars, visitEXTEND_VECTOR_INREG (with
+// foldExtendVectorInregToExtendOfSubvector), with tryToFoldExtendOfConstant,
 // tryToFoldExtOfLoad, tryToFoldExtOfExtload, ExtendUsesToFormExtLoad, ExtendSetCCUses, CombineZExtLogicopShiftLoad,
 // tryToFoldExtendSelectLoad, isTruncateOf, foldExtendedSignBitTest, foldSextSetcc, widenCtPop, SimplifySelectCC and
 // foldSelectCCToShiftAnd.
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp; X86 hooks from llvm/lib/Target/X86/X86ISelLowering.cpp
 // (convertSelectOfConstantsToMath, isZExtFree / isTruncateFree; shouldAvoidTransformToShift, isSExtCheaperThanZExt and
 // shouldFoldSelectWithSingleBitTest are TargetLowering's defaults). Not ported (marked in place): the vector folds
-// (SimplifyVCastOp, the *_EXTEND_VECTOR_INREG and vector setcc forms, CombineExtLoad, matchVSelectOpSizesWithSetCC),
+// (SimplifyVCastOp, the *_EXTEND_VECTOR_INREG (and x, c) / vector setcc forms, CombineExtLoad, matchVSelectOpSizesWithSetCC),
 // masked and atomic loads, widenAbs, and in SimplifySelectCC convertSelectOfFPConstantsToLoadOffset, the FP-to-sat
 // combines and foldSelectToABD. No debug values exist in our DAG, so the dbg_value salvaging has no counterpart.
 
@@ -41,8 +42,54 @@ xl_try_to_fold_extend_of_constant :: (c: *Xl_Combiner, n: u32) -> SDValue {
             return xl_get_select(dag, vt, sd_op(dag, n0.node, 0), sd_get_node(dag, fold_opc, vt, op1), sd_get_node(dag, fold_opc, vt, op2));
         }
     }
-    // (the build_vector form: vectors, not ported)
-    return SD_NULL;
+    // fold ([sza]ext (build_vector AllConstants)) -> (build_vector AllConstants) (also the *_EXTEND_VECTOR_INREG forms)
+    svt := mvt_scalar_type(vt);
+    if !mvt_is_vector(vt) || (c.legal_types && !xl_is_type_legal(c.st, svt)) || sd_vopc(dag, n0) != ISD.BUILD_VECTOR return SD_NULL;
+    for i: 0..cast(s64) sd_nops(dag, n0.node) - 1 {   // isBuildVectorOfConstantSDNodes
+        e := sd_op(dag, n0.node, cast(u32) i);
+        if !sd_is_undef(dag, e) && sd_vopc(dag, e) != ISD.Constant return SD_NULL;
+    }
+    vt_bits := cast(s64) mvt_size_in_bits(svt);
+    evt_bits := cast(s64) mvt_size_in_bits(mvt_scalar_type(sd_vt(dag, n0)));
+    if vt_bits > 64 return SD_NULL;
+    is_any := opc == ISD.ANY_EXTEND || opc == ISD.ANY_EXTEND_VECTOR_INREG;
+    is_sext := opc == ISD.SIGN_EXTEND || opc == ISD.SIGN_EXTEND_VECTOR_INREG;
+    num_elts := mvt_vector_num_elements(vt);
+    elts := NewArray(num_elts, SDValue,, allocator = temp);
+    for i: 0..num_elts - 1 {
+        e := sd_op(dag, n0.node, cast(u32) i);
+        if sd_is_undef(dag, e) { elts[i] = ifx is_any then sd_get_undef(dag, svt) else sd_get_constant(dag, 0, svt); continue; }
+        saved := dag.cur_order; dag.cur_order = dag.n_order[e.node];   // SDLoc(Op)
+        v := dag.n_aux[e.node] & xl_db_mask(evt_bits);   // (zextOrTrunc to the element width)
+        if is_sext && evt_bits < 64 && (v >> cast(u64) (evt_bits - 1)) & 1 v |= ~xl_db_mask(evt_bits);
+        elts[i] = sd_get_constant(dag, v & xl_db_mask(vt_bits), svt);
+        dag.cur_order = saved;
+    }
+    return sd_get_build_vector(dag, vt, elts);
+}
+
+// DAGCombiner::visitEXTEND_VECTOR_INREG (with foldExtendVectorInregToExtendOfSubvector)
+xl_visit_extend_vector_inreg :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag; st := c.st;
+    opc := dag.n_opc[n];
+    n0 := sd_op(dag, n, 0);
+    vt := sd_node_vt(dag, n, 0);
+    // aext_vector_inreg(undef) = undef because the top bits are undefined; {s/z}ext_vector_inreg(undef) = 0.
+    if sd_is_undef(dag, n0) return ifx opc == ISD.ANY_EXTEND_VECTOR_INREG then sd_get_undef(dag, vt) else sd_get_constant(dag, 0, vt);
+    r := xl_try_to_fold_extend_of_constant(c, n);
+    if !sd_is_null(r) return r;
+    ne := mvt_vector_num_elements(vt);
+    if ne <= 64 && xl_cmb_simplify_demanded_vector_elts(c, .{n, 0}, xl_db_mask(ne), false) return .{n, 0};
+    // foldExtendVectorInregToExtendOfSubvector: an extend of operand 0 of a one-use CONCAT_VECTORS that is exactly
+    // the extended elements
+    ext_opc: u32 = ifx opc == ISD.ANY_EXTEND_VECTOR_INREG then cast(u32) ISD.ANY_EXTEND
+                   else ifx opc == ISD.SIGN_EXTEND_VECTOR_INREG then cast(u32) ISD.SIGN_EXTEND else ISD.ZERO_EXTEND;
+    if !sd_value_has_one_use(dag, n0) || sd_vopc(dag, n0) != ISD.CONCAT_VECTORS return SD_NULL;
+    src := sd_op(dag, n0.node, 0);
+    src_vt := mvt_get_vector_vt(mvt_vector_element_type(sd_vt(dag, n0)), ne);
+    if sd_vt(dag, src) != src_vt return SD_NULL;
+    if c.legal_operations && !xl_is_operation_legal(st, ext_opc, vt) return SD_NULL;
+    return sd_get_node(dag, ext_opc, vt, src);
 }
 
 // ExtendUsesToFormExtLoad: can the other users of N0 take the extended load? Collects the SETCCs to extend.
