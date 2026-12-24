@@ -5,8 +5,7 @@
 //   llvm/lib/IR/AsmWriter.cpp                   (AssemblyWriter::printModuleSummaryIndex and the summary printers,
 //                                                SlotTracker::processIndex)
 //   llvm/lib/IR/ModuleSummaryIndex.cpp          (ModuleSummaryIndex::getFlags)
-// Not ported (fail loudly): value profiles on
-// calls (indirect call candidates, vtable refs), MemProf allocation / callsite metadata, stack safety parameter
+// Not ported (fail loudly): MemProf allocation / callsite metadata, stack safety parameter
 // accesses, module inline asm beyond what asm_symbols.goose scans.
 import std;
 import os;
@@ -189,8 +188,47 @@ fn sm_find_ref_edges(cur: i32, refs: i64) -> bool {
             if sm_visit(o) { wl.push(o); }
         }
     }
-    if vals[cur].kind == VK_INST { sm_check_no_value_profile(cur, 2, "vtable value profiles (IPVK_VTableTarget)"); }
+    if vals[cur].kind == VK_INST {
+        // the profiled vtables of a vtable load (IPVK_VTableTarget, at most -icp-max-num-vtables)
+        sm_value_profile(cur, 2, flag_int("icp-max-num-vtables", 6) as u64);
+        for g in sm_vp_vals { sm_set_insert(refs, sm_vi_for_guid(g, -1)); }
+    }
     return has_ba;
+}
+
+// getValueProfDataFromInst(I, Kind, MaxNumValueData, TotalC) (GetNoICPValue = false) into sm_vp_vals / sm_vp_counts
+var sm_vp_vals: u64[>..<];
+var sm_vp_counts: u64[>..<];
+fn sm_value_profile(i: i32, kind: u64, maxn: u64) {
+    sm_vp_vals.clear();
+    sm_vp_counts.clear();
+    // mayHaveValueProfileOfKind
+    let p = inst_get_md(i, md_kind_id("prof"));
+    if p < 0 || mds[p].nops < 5 { return; }
+    let t = md_op(p, 0);
+    if t < 0 || mds[t].kind != MK_STRING || sbytes(mds[t].extra) != "VP" { return; }
+    let k = md_op(p, 1);
+    if k < 0 || mds[k].kind != MK_VALUE || vals[mds[k].extra].kind != VK_CINT || cint_lo(mds[k].extra) != kind { return; }
+    let tc = md_op(p, 2);
+    if tc < 0 || mds[tc].kind != MK_VALUE || vals[mds[tc].extra].kind != VK_CINT { return; }
+    var q: i64 = 3;
+    while q < mds[p].nops as i64 {
+        if sm_vp_vals.len as u64 >= maxn { break; }
+        let v = md_op(p, q);
+        let c = if q + 1 < mds[p].nops as i64 { md_op(p, q + 1) } else { -1 };
+        if v < 0 || c < 0 || mds[v].kind != MK_VALUE || mds[c].kind != MK_VALUE || vals[mds[v].extra].kind != VK_CINT ||
+           vals[mds[c].extra].kind != VK_CINT {
+            sm_vp_vals.clear();
+            sm_vp_counts.clear();
+            return;
+        }
+        let cnt = cint_lo(mds[c].extra);
+        if cnt != 0xFFFFFFFFFFFFFFFF {
+            sm_vp_vals.push(cint_lo(mds[v].extra));
+            sm_vp_counts.push(cnt);
+        }
+        q += 2;
+    }
 }
 
 // !prof !{!"VP", i32 kind, ...} of the given value kind
@@ -577,7 +615,15 @@ fn sm_function_summary(f: i32, has_locals_in_used_or_asm: bool, is_thin: bool, f
                         if x >= 0 && mds[x].kind == MK_VALUE && vals[mds[x].extra].kind == VK_FUNC { sm_edge(sm_vi(mds[x].extra)); }
                     }
                 }
-                sm_check_no_value_profile(i, 0, "indirect call promotion candidates from value profiles");
+                // ICallPromotionAnalysis::getPromotionCandidatesForInstruction: every profiled target, at most
+                // max(-icp-max-prom, -module-summary-max-indirect-edges)
+                let maxp = flag_int("icp-max-prom", 3) as u64;
+                let maxe = flag_int("module-summary-max-indirect-edges", 0) as u64;
+                sm_value_profile(i, 0, if maxp > maxe { maxp } else { maxe });
+                for q in sm_vp_vals.len {
+                    let e = sm_edge(sm_vi_for_guid(sm_vp_vals[q], -1));
+                    sm_update_hotness(e, sm_hotness(sm_vp_counts[q]));
+                }
             }
             if !is_thin { i = ni; continue; }
             if inst_get_md(i, md_kind_id("callsite")) >= 0 || inst_get_md(i, md_kind_id("memprof")) >= 0 {
