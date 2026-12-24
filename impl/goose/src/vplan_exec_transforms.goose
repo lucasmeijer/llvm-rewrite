@@ -365,14 +365,16 @@ fn vpu_unroll_basic_block(b: i32) {
                 vp_rauw(vpr[r].def, vpu_part(vp_op(r, 0), pi));
                 continue;
             }
-            var is_last_of_last = false;
+            // m_ExtractLastLaneOfLastPart(Op0) binds the operand of the ExtractLastPart
+            var op0: i32 = -1;
             if o == VPI_EXTRACT_LAST_LANE && vp_nops(r) == 1 {
                 let d = vp_def(vp_op(r, 0));
-                if vpm_vpi_r(d, VPI_EXTRACT_LAST_PART, 1) { is_last_of_last = true; }
+                if vpm_vpi_r(d, VPI_EXTRACT_LAST_PART, 1) { op0 = vp_op(d, 0); }
             }
-            if is_last_of_last || (o == VPI_EXTRACT_PENULTIMATE_ELEMENT && vp_nops(r) == 1) {
+            if o == VPI_EXTRACT_PENULTIMATE_ELEMENT && vp_nops(r) == 1 { op0 = vp_op(r, 0); }
+            if op0 >= 0 {
                 vpu_add_uniform(r);
-                vp_set_operand(r, 0, vpu_part(vp_op(r, 0), vpu_uf - 1));
+                vp_set_operand(r, 0, vpu_part(op0, vpu_uf - 1));
                 continue;
             }
         }

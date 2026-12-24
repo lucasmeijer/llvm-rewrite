@@ -313,7 +313,11 @@ fn vpt_simplify_recipe(r: i32) {
     }
     if vp_is_vp_phi(r) || k == VPR_WIDEN_PHI || vp_is_header_phi_kind(k) {
         if vp_nops(r) == 1 { vpt_replace_all(r, vp_op(r, 0)); return; }
-        if k == VPR_FIRST_ORDER_RECURRENCE_PHI { vp_unported("simplifying fixed-order recurrence phis"); }
+        if k == VPR_FIRST_ORDER_RECURRENCE_PHI {
+            var all_eq = true;
+            for j in 1..vp_nops(r) { if vp_op(r, j) != vp_op(r, 0) { all_eq = false; } }
+            if all_eq { vpt_replace_all(r, vp_op(r, 0)); }
+        }
         return;
     }
     if opc == VPI_COMPUTE_REDUCTION_RESULT && vp_nops(r) == 1 && vp_is_ir_value(vp_op(r, 0)) { vpt_replace_all(r, vp_op(r, 0)); return; }
@@ -1281,7 +1285,37 @@ fn vpt_create_in_loop_reduction_recipes(min_vf: i64) {
     vp_block_phis(vp_header_bb(), phis);
     for p in phis { if vpr[p].kind == VPR_REDUCTION_PHI && vpr[p].rdx_style != VRS_UNORDERED { vp_unported("in-loop reductions"); } }
 }
-fn vpt_adjust_first_order_recurrence_middle_users() { if vpt_header_has_kind(VPR_FIRST_ORDER_RECURRENCE_PHI) { vp_unported("fixed-order recurrences"); } }
+// adjustFirstOrderRecurrenceMiddleUsers(Plan, Range): extracts of the splice in the middle block for exit phis take
+// the penultimate element (no scalable VFs, so the vscale x 1 bail-out never applies)
+fn vpt_adjust_first_order_recurrence_middle_users() {
+    let region = vp_vector_loop_region();
+    let mid = vp_middle_block();
+    var phis: i32[>..<] = [];
+    vp_block_phis(vpb[region].entry, phis);
+    for f in phis {
+        if vpr[f].kind != VPR_FIRST_ORDER_RECURRENCE_PHI { continue; }
+        var sp: i32 = -1;
+        let fv = vpr[f].def;
+        for j in vp_num_users(fv) { let u = vp_user(fv, j); if vp_is_vpi(u, VPI_FIRST_ORDER_RECURRENCE_SPLICE) { sp = u; break; } }
+        if sp < 0 { fatal("internal: loop-vectorize: expected FirstOrderRecurrenceSplice"); }
+        var rs: i32[>..<] = [];
+        var x = vp_first_non_phi(mid);
+        while x >= 0 { rs.push(x); x = vpr[x].next; }
+        let ip = vp_first_non_phi(mid);
+        for r in rs {
+            // m_ExtractLastLaneOfLastPart(m_Specific(RecurSplice))
+            if !vpm_vpi_r(r, VPI_EXTRACT_LAST_LANE, 1) { continue; }
+            let p = vp_def(vp_op(r, 0));
+            if p < 0 || !vpm_vpi_r(p, VPI_EXTRACT_LAST_PART, 1) || vp_op(p, 0) != vpr[sp].def { continue; }
+            vpb_set_at(mid, ip);
+            let pen = vpb_nary(VPI_EXTRACT_PENULTIMATE_ELEMENT, [vp_op(sp, 1)], vpf_none(), -1, "vector.recur.extract.for.phi", -1);
+            var us: i32[>..<] = [];
+            let ev = vpr[r].def;
+            for j in vp_num_users(ev) { us.push(vp_user(ev, j)); }
+            for u in us { if vp_is_ir_phi(u) { vp_replace_uses_of_with(u, ev, vpr[pen].def); } }
+        }
+    }
+}
 fn vpt_optimize_find_iv_reductions() {}
 fn vpt_handle_multi_use_reductions() -> bool { true }
 fn vpt_handle_max_min_num_reductions() -> bool { true }

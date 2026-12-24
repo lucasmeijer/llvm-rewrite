@@ -354,6 +354,16 @@ fn vpi_generate(r: i32) -> i32 {
     }
     if o == VPI_BROADCAST { return vxb_splat(vts_vf, vts_get(vp_op(r, 0), true), "broadcast"); }
     if o == VPI_RESUME_FOR_EPILOGUE { return vts_get(vp_op(r, 0), true); }
+    if o == VPI_FIRST_ORDER_RECURRENCE_SPLICE {
+        let v1 = vts_get(vp_op(r, 0), false);
+        if !ty_is_vector(vals[v1].ty) { return v1; }
+        let v2 = vts_get(vp_op(r, 1), false);
+        // CreateVectorSpliceRight(V1, V2, 1): a shufflevector of the last element of V1 and the first VF-1 of V2
+        let n = ty_count(vals[v1].ty);
+        var m: i32[>..<] = [];
+        for j in n { m.push((n - 1 + j) as i32); }
+        return vxb_shuffle(v1, v2, m, "");
+    }
     if o == VPI_BUILD_VECTOR {
         let sty = vp_scalar_type(vp_op(r, 0));
         var res = c_poison(ty_vector(sty, vp_nops(r), false));
@@ -730,6 +740,29 @@ fn vp_execute_recipe(r: i32) {
     if k == VPR_INTERLEAVE { vp_interleave_execute(r); return; }
     if k == VPR_WIDEN_INTRINSIC { vp_widen_intrinsic_execute(r); return; }
     if k == VPR_WIDEN_PHI { vts_execute_phi(r, false, vp_name(r)); return; }
+    if k == VPR_FIRST_ORDER_RECURRENCE_PHI {
+        // VPFirstOrderRecurrencePHIRecipe::execute
+        var init = vp_ir(vp_op(r, 0));
+        let sty: i32 = vals[init].ty;
+        let vecty = if vts_vf == 1 { sty } else { ty_vector(sty, vts_vf, false) };
+        let vector_ph = vts_bb_of(vp_cfg_predecessor(vpr[r].parent, 0));
+        if vts_vf > 1 {
+            let sb = vxb_bb;
+            let sp = vxb_pos;
+            vxb_set_before(block_terminator(vector_ph));
+            let last = c_int(T_I32, vts_vf - 1);
+            init = vxb_insert_elt(c_poison(vecty), init, last, "vector.recur.init");
+            vxb_bb = sb;
+            vxb_pos = sp;
+        }
+        let header = vts_prev_bb;
+        let phi = create_inst(OP_PHI, vecty, []);
+        inst_insert_at(phi, header, first_non_phi(header), false);
+        set_name(phi, "vector.recur");
+        phi_add_incoming(phi, init, vector_ph);
+        vts_set(vpr[r].def, phi, false);
+        return;
+    }
     if k == VPR_REDUCTION_PHI {
         let in_loop = vpr[r].rdx_style != VRS_UNORDERED;
         let scalar_phi = vts_vf == 1 || in_loop;

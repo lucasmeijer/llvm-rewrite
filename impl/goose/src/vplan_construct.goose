@@ -4,6 +4,7 @@
 // (canonicalHeaderAndLatch, createLoopRegion). Ported from llvm/lib/Transforms/Vectorize/VPlanConstruction.cpp;
 // introduceMasksAndLinearize from llvm/lib/Transforms/Vectorize/VPlanPredicator.cpp (single-block loop bodies).
 import std;
+import stdsort;
 import ir;
 import irutil;
 import instinfo;
@@ -278,10 +279,12 @@ fn vp_add_initial_skeleton(induction_ty: i32, pse: i32, l: i32) {
     vp_block_phis(header, hp);
     vp_block_phis(vph.scalar_header, sp);
     if hp.len != sp.len { fatal("internal: zip_equal of header phis and scalar header phis"); }
+    // MiddleBuilder(MiddleVPBB, MiddleVPBB->getFirstNonPhi()): one insert point for all extracts
+    let mid_ip = vp_first_non_phi(middle);
     for k in hp.len {
         let vphi = hp[k];
         let be = vp_op(vphi, 1);
-        vpb_set_at(middle, vp_first_non_phi(middle));
+        vpb_set_at(middle, mid_ip);
         let r1 = vpb_nary(VPI_EXTRACT_LAST_PART, [be], vpf_none(), -1, "", -1);
         let r2 = vpb_nary(VPI_EXTRACT_LAST_LANE, [vp_val(r1)], vpf_none(), -1, "", -1);
         vpb_set_at_end(scalar_ph);
@@ -371,6 +374,98 @@ fn vp_create_widen_induction_recipe(phi: i32, phir: i32, start: i32, d: i32, dl:
     return w;
 }
 
+// sinkRecurrenceUsersAfterPrevious(FOR, Previous, VPDT)
+fn vp_sink_recurrence_users_after_previous(f: i32, prev0: i32) -> bool {
+    var prev = prev0;
+    var wl: i32[>..<] = [];
+    var seen = hm_new();
+    hm_put(seen, prev as u64, 1);
+    fn try_push(c: i32) -> bool {
+        if c == prev { return false; }
+        if vp_is_header_phi_kind(vpr[c].kind) || hm_has(seen, c as u64) || vp_dt_properly_dominates(prev, c) { return true; }
+        hm_put(seen, c as u64, 1);
+        if vp_cannot_hoist_or_sink_recipe(c, true) { return false; }
+        wl.push(c);
+        return true;
+    }
+    wl.push(f);
+    var i: i64 = 0;
+    while i < wl.len {
+        let cur = wl[i];
+        let v = vpr[cur].def;
+        for j in vp_num_users(v) { if !try_push(vp_user(v, j)) { return false; } }
+        i++;
+    }
+    std_sort(wl, 0, wl.len) { a, b => vp_dt_properly_dominates(a, b) };
+    for c in wl {
+        if c == f { continue; }
+        vp_move_after(c, prev);
+        prev = c;
+    }
+    return true;
+}
+// hoistPreviousBeforeFORUsers(FOR, Previous, VPDT)
+fn vp_hoist_previous_before_for_users(f: i32, prev: i32) -> bool {
+    if vp_cannot_hoist_or_sink_recipe(prev, false) { return false; }
+    var hp: i32 = -1;
+    let fv = vpr[f].def;
+    for j in vp_num_users(fv) { let r = vp_user(fv, j); if hp < 0 || vp_dt_properly_dominates(r, hp) { hp = r; } }
+    var visited = hm_new();
+    fn needs_hoisting(v: i32) -> i32 {
+        let d = vp_def(v);
+        if d < 0 { return -1; }
+        if hm_has(visited, d as u64) { return -1; }
+        hm_put(visited, d as u64, 1);
+        if vp_dt_properly_dominates(d, hp) { return -1; }
+        return d;
+    }
+    if needs_hoisting(vpr[prev].def) < 0 { return true; }
+    var cands: i32[>..<] = [];
+    cands.push(prev);
+    var i: i64 = 0;
+    while i < cands.len {
+        let cur = cands[i];
+        if vp_cannot_hoist_or_sink_recipe(cur, false) { return false; }
+        for k in vp_nops(cur) {
+            let o = vp_op(cur, k);
+            if o == fv { return false; }
+            let r = needs_hoisting(o);
+            if r >= 0 {
+                if vp_num_defined_values(r) != 1 { return false; }
+                cands.push(r);
+            }
+        }
+        i++;
+    }
+    std_sort(cands, 0, cands.len) { a, b => vp_dt_properly_dominates(a, b) };
+    for c in cands { vp_move_before(c, vpr[hp].parent, hp); }
+    return true;
+}
+// tryToSinkOrHoistRecurrenceUsers(HeaderVPBB, VPDT): sink FOR users past (or hoist the previous value before them),
+// then FirstOrderRecurrenceSplice replaces the FOR uses
+fn vp_try_to_sink_or_hoist_recurrence_users(header: i32) -> bool {
+    var fors: i32[>..<] = [];
+    var phis: i32[>..<] = [];
+    vp_block_phis(header, phis);
+    for r in phis { if vpr[r].kind == VPR_FIRST_ORDER_RECURRENCE_PHI { fors.push(r); } }
+    if fors.len == 0 { return true; }
+    vp_dt_build();
+    for f in fors {
+        var prev = vp_def(vp_op(f, 1));
+        while prev >= 0 && vpr[prev].kind == VPR_FIRST_ORDER_RECURRENCE_PHI { prev = vp_def(vp_op(prev, 1)); }
+        var ib = vpr[f].parent;
+        var ip = vp_first_non_phi(ib);
+        if prev >= 0 {
+            if !vp_sink_recurrence_users_after_previous(f, prev) && !vp_hoist_previous_before_for_users(f, prev) { return false; }
+            ib = vpr[prev].parent;
+            ip = if vp_is_header_phi_kind(vpr[prev].kind) { vp_first_non_phi(ib) } else { vpr[prev].next };
+        }
+        vpb_set_at(ib, ip);
+        let sp = vpb_nary0(VPI_FIRST_ORDER_RECURRENCE_SPLICE, [vpr[f].def, vp_op(f, 1)]);
+        vp_replace_uses_with_if(vpr[f].def, vpr[sp].def) { u, k => u != sp };
+    }
+    return true;
+}
 fn vp_new_first_order_recurrence_phi(phi: i32, start: i32, be: i32) -> i32 {
     let r = vp_new_single_def(VPR_FIRST_ORDER_RECURRENCE_PHI, [start], vp_scalar_type(start), phi, -1);
     vp_add_operand(r, be);
@@ -424,7 +519,9 @@ fn vp_create_header_phi_recipes(pse: i32, allow_reordering: bool) -> bool {
     // tryToSinkOrHoistRecurrenceUsers
     var hp: i32[>..<] = [];
     vp_block_phis(header, hp);
-    for r in hp { if vpr[r].kind == VPR_FIRST_ORDER_RECURRENCE_PHI { vp_unported("fixed-order recurrences"); } }
+    if !vp_try_to_sink_or_hoist_recurrence_users(header) { return false; }
+    hp.clear();
+    vp_block_phis(header, hp);
     var sp: i32[>..<] = [];
     vp_block_phis(vp_scalar_preheader(), sp);
     if hp.len != sp.len { return true; }
