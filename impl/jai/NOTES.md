@@ -5344,3 +5344,9 @@ Not ported / next steps:
 - visitTokenFactor (xl_visit_token_factor.jai) was missing altogether: TokenFactors were never inlined or pruned.
   With it, overwritten memset stores die (knowledge/llvm/x86-selectiondag-memory.md), memops_sizes main -14,
   Puzzle -4. visitLIFETIME_END (xl_visit_lifetime.jai) removes stores into an object right before its lifetime ends.
+- SimplifySelectCC's convertSelectOfFPConstantsToLoadOffset (xl_visit_ext.jai): select of two FP constants is a
+  load from a {false, true} constant-pool pair at cond ? 8 : 0 (almabench anpm / planetpv like llc).
+- X86 matchAddressRecursively's AND / SRL / ZERO_EXTEND cases (isel_x86_addr.jai) with the four mask/shift folds:
+  zext(shl nuw) and masked shifts become the address scale, `(x >> 6) & 1020` an %ah extract with scale 4.
+  Static: computed_goto -4, frame_return_address -3; dmxpy +4 is register allocation (one shl less, as llc, but 9
+  more spill accesses).
