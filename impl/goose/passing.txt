@@ -3053,6 +3053,7 @@ tests/fuzz/lsr-addressing-mode-postindexed.ll::roundtrip
 tests/fuzz/lsr-addressing-mode-preindexed.ll::roundtrip
 tests/fuzz/lsr-cl-opts.ll::roundtrip
 tests/fuzz/lv-max-interleave-zero.ll::roundtrip
+tests/fuzz/lv-struct-result-contained-types.ll::opt
 tests/fuzz/lv-struct-result-contained-types.ll::roundtrip
 tests/fuzz/lvi-per-pred-ranges.ll::roundtrip
 tests/fuzz/partial-inliner-map-threshold.ll::roundtrip
@@ -15920,6 +15921,7 @@ tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-const-TC.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-const-TC.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-divisible-TC.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/dont-fold-tail-for-divisible-TC.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/early-exit-calls.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/early-exit-calls.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/early-exit-minmax-trip-count.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/early-exit-minmax-trip-count.ll::roundtrip
@@ -16140,6 +16142,7 @@ tests/imported/llvm/Transforms/LoopVectorize/multiple-argmin-argmax.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/multiple-argmin-argmax.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/multiple-exits-versioning.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/multiple-exits-versioning.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/multiple-result-intrinsics.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/multiple-result-intrinsics.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/multiple-strides-vectorization.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/multiple-strides-vectorization.ll::roundtrip
@@ -16418,6 +16421,7 @@ tests/imported/llvm/Transforms/LoopVectorize/store-shuffle-bug.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/strict-fadd-interleave-only.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/strided-accesses-interleave-only.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/strided-accesses-interleave-only.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/struct-return-replicate.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/struct-return-replicate.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/struct_access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/struct_access.ll::roundtrip
