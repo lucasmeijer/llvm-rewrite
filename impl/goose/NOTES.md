@@ -2111,6 +2111,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   kernel / large+pic. StackProtector also has OpenBSD's __guard_local + __stack_smash_handler(SSH string) and
   the "stack-protector-guard-symbol" module flag.
 - The llc driver takes `-opt value` for the options in CG_VALUE_FLAGS (cl::opt with a required value).
+- InterleavedAccess with masked / vp loads and stores and (de)interleave intrinsics: X86 never lowers them, but
+  getMask runs first and can leave a dead `and` (CreateAnd of two masks) or an llvm.vector.extract of a shuffled
+  mask in the IR. Checked with the AArch64 / RISC-V masked interleave tests retargeted to x86-64 (avx2, avx512).
 - A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
   -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
   LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /

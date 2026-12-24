@@ -3,7 +3,8 @@
 // lowerInterleaveIntrinsic, isDeInterleaveMask, isReInterleaveMask) with ShuffleVectorInst::isDeInterleaveMaskOfFactor
 // and isInterleaveMask (llvm/lib/IR/Instructions.cpp) and X86TargetLowering::getMaxSupportedInterleaveFactor (4).
 // X86's lowerInterleavedLoad / lowerInterleavedStore (AVX only) are in x86_interleaved.goose. The (de)interleave intrinsics are never
-// lowered on X86 (lower*IntrinsicTo* are TargetLowering's defaults), masked / vp accesses fail loudly.
+// lowered on X86 (lower*IntrinsicTo* are TargetLowering's defaults) and neither are masked / vp accesses (X86 needs a
+// LoadInst / StoreInst), but getMask still runs for them and can leave an `and` or a vector.extract behind.
 import std;
 import ir;
 import irutil;
@@ -17,6 +18,7 @@ import tti_x86;
 import sroa;
 import cgp_inst;
 import x86_interleaved;
+import constfold;
 
 fn ia_np(what: const u8[:]) { fatal(str("interleaved-access: ", what, " is not ported yet")); }
 
@@ -56,6 +58,12 @@ fn ia_is_deinterleave_mask(sv: i32, nload: i64) -> i64, i64 {
 
 // ShuffleVectorInst::isInterleaveMask(Mask, Factor, NumInputElts)
 fn ia_is_interleave_mask(sv: i32, factor: i64, n_in: i64) -> bool {
+    var starts: i64[>..<] = [];
+    return ia_is_interleave_mask_starts(sv, factor, n_in, starts);
+}
+// ShuffleVectorInst::isInterleaveMask(Mask, Factor, NumInputElts, StartIndexes)
+fn ia_is_interleave_mask_starts(sv: i32, factor: i64, n_in: i64, starts: i64[>..<]&) -> bool {
+    starts.clear();
     let n = ia_mask_len(sv);
     if n % factor != 0 { return false; }
     let lane_len = n / factor;
@@ -84,18 +92,112 @@ fn ia_is_interleave_mask(sv: i32, factor: i64, n_in: i64) -> bool {
         else if saved_no_undefs > 0 { start = saved_val - (lane_len - 1 - saved_no_undefs); }
         if start < 0 { return false; }
         if start + lane_len > n_in { return false; }
+        starts.push(start);
     }
     return true;
 }
 
+// getMaskOperand(II)
+fn ia_mask_operand(ii: i32) -> i32 {
+    let id = inst_iid(ii);
+    if id == IID_vp_load || id == IID_masked_load { return op(ii, 1); }
+    return op(ii, 2);
+}
+
+// getGapMask(MaskConst, Factor, LeafMaskLen, GapMask)
+fn ia_gap_mask(c: i32, factor: i64, leaf_len: i64, gap0: u64) -> u64 {
+    var gap = gap0;
+    for f in factor {
+        var all_zero = true;
+        for idx in leaf_len {
+            let e = c_aggregate_element(c, f + idx * factor);
+            if e < 0 { ia_np("getGapMask of a constant expression mask"); }
+            if !is_null_value(e) { all_zero = false; break; }
+        }
+        if all_zero { gap &= ~((1 as u64) << (f as u64)); }
+    }
+    return gap;
+}
+
+// getMask(WideMask, Factor, LeafValueEC): (mask or -1, gap mask); only whether a mask is found and the IR it
+// creates matter on X86. leaf_sc: the leaf count leaf_n is a scalable vector's minimum.
+recursive fn ia_get_mask(wide: i32, factor: i64, leaf_n: i64, leaf_sc: bool) -> i32, u64 {
+    var gap: u64 = ((1 as u64) << (factor as u64)) - 1;
+    if is_inst(wide) && iop(wide) == OP_CALL {
+        let id = inst_iid(wide);
+        if id != 0 && ia_interleave_factor(id) == factor {
+            var refa: i32 = -1;
+            for k in cb_nargs(wide) {
+                let a = cb_arg(wide, k);
+                if is_constant(a) && is_null_value(a) { gap &= ~((1 as u64) << (k as u64)); continue; }
+                if refa < 0 { refa = a; } else if refa != a { return -1, gap; }
+            }
+            return if refa >= 0 { refa } else { cb_arg(wide, 0) }, gap;
+        }
+    }
+    if is_inst(wide) && iop(wide) == OP_AND {
+        let ml, gl = ia_get_mask(op(wide, 0), factor, leaf_n, leaf_sc);
+        let mr, gr = ia_get_mask(op(wide, 1), factor, leaf_n, leaf_sc);
+        if ml < 0 || mr < 0 { return -1, gap; }
+        // IRBuilder<>(AndOp).CreateAnd(MaskLHS, MaskRHS): constants fold
+        irb_set_prefix("");
+        irb_set_before(wide);
+        return irb_binop(OP_AND, ml, mr, "", false), gl & gr;
+    }
+    if is_constant(wide) && ty_is_vector(vals[wide].ty) {
+        let sp = c_splat_value(wide);
+        if sp >= 0 { return c_splat(ty_vector(vals[sp].ty, leaf_n, leaf_sc), sp), gap; }
+        if !leaf_sc {
+            gap = ia_gap_mask(wide, factor, leaf_n, gap);
+            var leaf: i32[>..<] = [];
+            for k in leaf_n { leaf.push(-1); }
+            for idx in leaf_n * factor {
+                if (gap & ((1 as u64) << ((idx % factor) as u64))) == 0 { continue; }
+                let c = c_aggregate_element(wide, idx);
+                if leaf[idx / factor] >= 0 && leaf[idx / factor] != c { return -1, gap; }
+                leaf[idx / factor] = c;
+            }
+            // ConstantVector::get(LeafMask): a gap leaves a null entry only when every field is a gap
+            for c in leaf { if c < 0 { ia_np("an all-gap constant mask"); } }
+            return c_aggregate(ty_vector(vals[leaf[0]].ty, leaf_n, false), leaf), gap;
+        }
+    }
+    if is_inst(wide) && iop(wide) == OP_SHUFFLEVECTOR {
+        let t1 = vals[op(wide, 1)].ty;
+        if types[t1].kind != TK_FVEC { return -1, gap; }
+        let nsrc = ty_count(t1);
+        var starts: i64[>..<] = [];
+        if ia_is_interleave_mask_starts(wide, factor, nsrc * 2, starts) {
+            var ok = true;
+            for x in starts { if x != 0 { ok = false; } }
+            for k in ia_mask_len(wide) { if ia_mask(wide, k) >= nsrc { ok = false; } }
+            if ok {
+                if leaf_sc { ia_np("a scalable leaf of a shuffled mask"); }
+                // IRBuilder<>(SVI).CreateExtractVector(<leaf x i1>, SVI->getOperand(0), 0)
+                irb_set_prefix("");
+                irb_set_before(wide);
+                let src = op(wide, 0);
+                let lt = ty_vector(T_I1, leaf_n, false);
+                let ov: i32[2] = [lt, vals[src].ty];
+                let z = c_int(T_I64, 0);
+                let av: i32[2] = [src, z];
+                let none: i32[0] = [];
+                return irb_intrinsic_call(IID_vector_extract, ov[..], av[..], none[..]), gap;
+            }
+        }
+    }
+    return -1, gap;
+}
+
 fn ia_is_undef_op(v: i32) -> bool { let k = vals[v].kind; k == VK_UNDEF || k == VK_POISON }
 
-// lowerInterleavedLoad (loads only; masked / vp loads fail loudly where they would be considered)
+// lowerInterleavedLoad (a load, vp.load or masked.load)
 fn ia_lower_interleaved_load(ld: i32) -> bool {
     let t = vals[ld].ty;
     if types[t].kind == TK_SVEC { return false; }
+    let is_ld = iop(ld) == OP_LOAD;
     let li = inst_of(ld);
-    if insts[li].ord != 0 || (insts[li].bits & 1) != 0 { return false; }
+    if is_ld && (insts[li].ord != 0 || (insts[li].bits & 1) != 0) { return false; }
     var shuffles: i32[>..<] = [];
     var extracts: i32[>..<] = [];
     var binops: i32[>..<] = [];
@@ -147,6 +249,12 @@ fn ia_lower_interleaved_load(ld: i32) -> bool {
     }
     if !ia_try_replace_extracts(extracts, shuffles) { return false; }
     let bchanged = ia_replace_binop_shuffles(binops, shuffles, ld);
+    if !is_ld {
+        let mask, gap = ia_get_mask(ia_mask_operand(ld), factor, ty_count(vty), false);
+        if mask < 0 { return false; }
+        // X86TargetLowering::lowerInterleavedLoad needs a LoadInst
+        return extracts.len > 0 || bchanged;
+    }
     if !x86_lower_interleaved_load(ld, shuffles, indices, factor) { return extracts.len > 0 || bchanged; }
     for s in shuffles { ia_dead_add(s); }
     ia_dead_add(ld);
@@ -220,11 +328,12 @@ fn ia_try_replace_extracts(extracts: i32[>..<]&, shuffles: i32[>..<]&) -> bool {
     return true;
 }
 
-// lowerInterleavedStore (stores only)
+// lowerInterleavedStore (a store, vp.store or masked.store)
 fn ia_lower_interleaved_store(st: i32) -> bool {
     let si = inst_of(st);
-    if insts[si].ord != 0 || (insts[si].bits & 1) != 0 { return false; }
-    let sv = op(st, 0);
+    let is_st = iop(st) == OP_STORE;
+    if is_st && (insts[si].ord != 0 || (insts[si].bits & 1) != 0) { return false; }
+    let sv = if is_st { op(st, 0) } else { cb_arg(st, 0) };
     if !is_inst(sv) || iop(sv) != OP_SHUFFLEVECTOR || !cgp_one_use(sv) || types[vals[sv].ty].kind == TK_SVEC { return false; }
     // isReInterleaveMask(SVI, Factor, MaxFactor)
     if ia_mask_len(sv) < 4 { return false; }
@@ -237,6 +346,11 @@ fn ia_lower_interleaved_store(st: i32) -> bool {
         f++;
     }
     if !found { return false; }
+    if !is_st {
+        let mask, gap = ia_get_mask(ia_mask_operand(st), f, ia_mask_len(sv) / f, false);
+        // X86TargetLowering::lowerInterleavedStore needs a StoreInst
+        return false;
+    }
     if !x86_lower_interleaved_store(st, sv, f) { return false; }
     ia_dead_add(st);
     ia_dead_add(sv);
@@ -279,26 +393,27 @@ fn interleaved_access_run(fv: i32) -> u32 {
       while i >= 0 {
         let o = iop(i);
         let id = inst_iid(i);
-        if o == OP_LOAD { if ia_lower_interleaved_load(i) { changed = true; } }
-        if id == IID_vp_load || id == IID_masked_load {
-            var u = vals[i].first_use;
-            while u >= 0 { if iop(uses[u].user) == OP_SHUFFLEVECTOR { ia_np("interleaved vp.load / masked.load"); } u = uses[u].next; }
-        }
-        if o == OP_STORE { if ia_lower_interleaved_store(i) { changed = true; } }
-        if id == IID_vp_store || id == IID_masked_store {
-            let v = cb_arg(i, 0);
-            if is_inst(v) && iop(v) == OP_SHUFFLEVECTOR { ia_np("interleaved vp.store / masked.store"); }
-        }
+        if o == OP_LOAD || id == IID_vp_load || id == IID_masked_load { if ia_lower_interleaved_load(i) { changed = true; } }
+        if o == OP_STORE || id == IID_vp_store || id == IID_masked_store { if ia_lower_interleaved_store(i) { changed = true; } }
         if id != 0 && ia_deinterleave_factor(id) != 0 {
+            // lowerDeinterleaveIntrinsic: lowerDeinterleaveIntrinsicToLoad is TargetLowering's (false)
             let lv = cb_arg(i, 0);
             if is_inst(lv) && cgp_one_use(lv) && (inst_iid(lv) == IID_masked_load || inst_iid(lv) == IID_vp_load) {
-                ia_np("a deinterleave intrinsic of a masked / vp load");
+                let dt = ty_field(vals[i].ty, 0);
+                let mask, gap = ia_get_mask(ia_mask_operand(lv), ia_deinterleave_factor(id), ty_count(dt), types[dt].kind == TK_SVEC);
             }
         } else if id != 0 && ia_interleave_factor(id) != 0 {
+            // lowerInterleaveIntrinsic: lowerInterleaveIntrinsicToStore is TargetLowering's (false)
             if cgp_one_use(i) {
                 let sb = uses[vals[i].first_use].user;
                 let sid = inst_iid(sb);
-                if sid == IID_masked_store || sid == IID_vp_store { ia_np("an interleave intrinsic stored by a masked / vp store"); }
+                if is_inst(sb) && (sid == IID_masked_store || sid == IID_vp_store) {
+                    let at = vals[cb_arg(i, 0)].ty;
+                    let factor = ia_interleave_factor(id);
+                    let mask, gap = ia_get_mask(ia_mask_operand(sb), factor, ty_count(at), types[at].kind == TK_SVEC);
+                    // a gap mask: "it is possible that we already changed the IR, hence returning true"
+                    if mask >= 0 && gap != ((1 as u64) << (factor as u64)) - 1 { changed = true; }
+                }
             }
         }
         i = inst_next(i);
