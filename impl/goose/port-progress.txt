@@ -280,3 +280,14 @@ lib/Transforms/Scalar/LowerMatrixIntrinsics.cpp 0.85  # all but the RemarkGenera
 lib/Transforms/Utils/MatrixUtils.cpp 1.0
 lib/CodeGen/StackProtector.cpp 0.85  # goose_cgir: stack_protector.goose: the IR part; not the SSP layout map (MachineFrameInfo), remarks, Windows / OpenBSD guards
 lib/CodeGen/Analysis.cpp 0.2  # goose_cgir: isInTailCallPosition, returnTypeIsEligibleForTailCall, attributesPermitTailCall (stack_protector.goose, cgp_tl.goose)
+lib/Transforms/Utils/InstructionNamer.cpp 1.0
+lib/Transforms/Utils/StripConvergenceIntrinsics.cpp 0.9  # all but the legacy pass
+lib/Transforms/Scalar/Reg2Mem.cpp 0.9  # all but the legacy pass
+lib/Transforms/Utils/DemoteRegToStack.cpp 1.0
+lib/Transforms/Utils/MetaRenamer.cpp 1.0
+lib/Transforms/IPO/StripSymbols.cpp 0.9  # strip, strip-nondebug, strip-dead-debug-info, strip-dead-cg-profile; not strip-debug-declare
+lib/Transforms/Utils/LowerGlobalDtors.cpp 0.9  # all but the legacy pass
+lib/Transforms/Utils/LowerIFunc.cpp 1.0
+lib/Transforms/IPO/FatLTOCleanup.cpp 1.0
+lib/Transforms/HipStdPar/HipStdPar.cpp 0.4  # hipstdpar-interpose-alloc and hipstdpar-math-fixup; not the accelerator code selection pass
+lib/Transforms/Utils/IRNormalizer.cpp 0.95  # all but printAsOperand of slot-numbered values and metadata (fail loudly)

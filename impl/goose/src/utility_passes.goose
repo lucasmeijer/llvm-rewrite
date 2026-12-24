@@ -131,10 +131,17 @@ fn r2m_store(v: i32, p: i32, before: i32) {
     sr_set_inst_align(si, dl_align(vals[v].ty, true));
     inst_insert_before(si, before);
 }
+// a store at BB->getFirstInsertionPt(): that iterator has the head bit (in front of the debug records there)
+fn r2m_store_at_first_insertion_pt(v: i32, p: i32, bb: i32) {
+    let si = create_inst(OP_STORE, T_VOID, [v, p]);
+    sr_set_inst_align(si, dl_align(vals[v].ty, true));
+    inst_insert_before_head(si, ic::first_insertion_pt(bb));
+}
 // GetSuccessorNumber + SplitCriticalEdge(TI, SuccNum) (default options: no analyses)
+// (LLVM only asserts that the split worked: a callbr whose single successor has other predecessors is not a
+// critical edge, so nothing is split and the release build goes on)
 fn r2m_split_edge_to(t: i32, k: i64) {
-    let nb = split_critical_edge(t, k, ces_opts(false, false, false), "");
-    if nb < 0 { fatal("internal: Reg2Mem: unable to split a critical edge"); }
+    split_critical_edge(t, k, ces_opts(false, false, false), "");
 }
 
 // DemoteRegToStack(I, VolatileLoads = false, AllocaPoint)
@@ -178,18 +185,18 @@ fn demote_reg_to_stack(i: i32, ap: i32) -> i32 {
             ip = inst_next(ip);
         }
         if ip >= 0 && iop(ip) == OP_CATCHSWITCH {
-            for k in term_nsucc(ip) { r2m_store(i, slot, ic::first_insertion_pt(term_succ(ip, k))); }
+            for k in term_nsucc(ip) { r2m_store_at_first_insertion_pt(i, slot, term_succ(ip, k)); }
             return slot;
         }
         r2m_store(i, slot, ip);
         return slot;
     }
     if iop(i) == OP_INVOKE {
-        r2m_store(i, slot, ic::first_insertion_pt(term_succ(i, 0)));
+        r2m_store_at_first_insertion_pt(i, slot, term_succ(i, 0));
         return slot;
     }
     if iop(i) == OP_CALLBR {
-        for k in term_nsucc(i) { r2m_store(i, slot, ic::first_insertion_pt(term_succ(i, k))); }
+        for k in term_nsucc(i) { r2m_store_at_first_insertion_pt(i, slot, term_succ(i, k)); }
         return slot;
     }
     fatal("LLVM ERROR: Unsupported terminator for Reg2Mem");
@@ -249,9 +256,11 @@ fn reg2mem_run(fv: i32) -> u32 {
     // runPass(F)
     let entry = func_entry(fv);
     var i = block_first(entry);
-    while i >= 0 && iop(i) == OP_ALLOCA { i = inst_next(i); }
+    var stepped = false;
+    while i >= 0 && iop(i) == OP_ALLOCA { i = inst_next(i); stepped = true; }
     let ap = create_inst(OP_BITCAST, T_I32, [c_int(T_I32, 0)]);
-    inst_insert_before(ap, i);
+    // BBEntry->begin() carries the head bit (in front of the first instruction's debug records); ++I drops it
+    if stepped { inst_insert_before(ap, i); } else { inst_insert_before_head(ap, i); }
     set_name(ap, "reg2mem alloca point");
     var wl: i32[>..<] = [];
     var bb = func_first_block(fv);
@@ -1013,4 +1022,160 @@ fn strip_dead_debug_info_run(m: i32) -> u32 {
         changed = true;
     }
     return PA_CFG;
+}
+
+// ---------------------------------------------------------------------------------------------
+// HipStdPar: port of HipStdParAllocationInterpositionPass::run and HipStdParMathFixupPass::run
+// (llvm/lib/Transforms/HipStdPar/HipStdPar.cpp, with eraseFromModule and the ReplaceMap / HiddenMap /
+// MathLibToHipStdPar tables)
+
+let HSP_REPLACE: const u8[:][] = [
+    "aligned_alloc", "__hipstdpar_aligned_alloc", "calloc", "__hipstdpar_calloc", "free", "__hipstdpar_free",
+    "malloc", "__hipstdpar_malloc", "memalign", "__hipstdpar_aligned_alloc", "mmap", "__hipstdpar_mmap",
+    "munmap", "__hipstdpar_munmap", "posix_memalign", "__hipstdpar_posix_aligned_alloc", "realloc", "__hipstdpar_realloc",
+    "reallocarray", "__hipstdpar_realloc_array", "_ZdaPv", "__hipstdpar_operator_delete", "_ZdaPvm", "__hipstdpar_operator_delete_sized",
+    "_ZdaPvSt11align_val_t", "__hipstdpar_operator_delete_aligned", "_ZdaPvmSt11align_val_t", "__hipstdpar_operator_delete_aligned_sized",
+    "_ZdlPv", "__hipstdpar_operator_delete", "_ZdlPvm", "__hipstdpar_operator_delete_sized",
+    "_ZdlPvSt11align_val_t", "__hipstdpar_operator_delete_aligned", "_ZdlPvmSt11align_val_t", "__hipstdpar_operator_delete_aligned_sized",
+    "_Znam", "__hipstdpar_operator_new", "_ZnamRKSt9nothrow_t", "__hipstdpar_operator_new_nothrow",
+    "_ZnamSt11align_val_t", "__hipstdpar_operator_new_aligned", "_ZnamSt11align_val_tRKSt9nothrow_t", "__hipstdpar_operator_new_aligned_nothrow",
+    "_Znwm", "__hipstdpar_operator_new", "_ZnwmRKSt9nothrow_t", "__hipstdpar_operator_new_nothrow",
+    "_ZnwmSt11align_val_t", "__hipstdpar_operator_new_aligned", "_ZnwmSt11align_val_tRKSt9nothrow_t", "__hipstdpar_operator_new_aligned_nothrow",
+    "__builtin_calloc", "__hipstdpar_calloc", "__builtin_free", "__hipstdpar_free", "__builtin_malloc", "__hipstdpar_malloc",
+    "__builtin_operator_delete", "__hipstdpar_operator_delete", "__builtin_operator_new", "__hipstdpar_operator_new",
+    "__builtin_realloc", "__hipstdpar_realloc", "__libc_calloc", "__hipstdpar_calloc", "__libc_free", "__hipstdpar_free",
+    "__libc_malloc", "__hipstdpar_malloc", "__libc_memalign", "__hipstdpar_aligned_alloc", "__libc_realloc", "__hipstdpar_realloc"];
+let HSP_HIDDEN: const u8[:][] = [
+    "__hipstdpar_hidden_malloc", "__libc_malloc", "__hipstdpar_hidden_free", "__libc_free",
+    "__hipstdpar_hidden_memalign", "__libc_memalign", "__hipstdpar_hidden_mmap", "mmap", "__hipstdpar_hidden_munmap", "munmap"];
+
+fn hsp_get_or_insert_function(m: i32, name: const u8[:], fty: i32, al: i32) -> i32 {
+    let ex = symtab_lookup(modules[m].symtab, intern(name));
+    if ex >= 0 {
+        if vals[ex].kind != VK_FUNC { fatal("HipStdPar: getOrInsertFunction of a name used by a non-function is not ported yet"); }
+        return ex;
+    }
+    let f = ig_new_function(m, fty, LK_EXTERNAL, dl_prog_as);
+    module_append_global(f);
+    set_name(f, name);
+    func_update_iid(f);
+    if al >= 0 { globs[glob_of(f)].attrs = al; }
+    return f;
+}
+
+fn hipstdpar_interpose_alloc_run(m: i32) -> u32 {
+    var f = modules[m].first_func;
+    while f >= 0 {
+        let nx = globs[glob_of(f)].next;
+        if vals[f].name >= 0 {
+            let name = val_name(f);
+            var j: i64 = 0;
+            while j < HSP_REPLACE.len { if HSP_REPLACE[j] == name { break; } j += 2; }
+            if j < HSP_REPLACE.len {
+                let r = ig_module_function(m, HSP_REPLACE[j + 1]);
+                if r >= 0 { rauw(f, r); }
+                else {
+                    // DiagnosticInfoUnsupported(F, W, F.getSubprogram(), DS_Warning)
+                    var w: u8[>..] = [];
+                    w.append("warning: ");
+                    let sp = func_subprogram(f);
+                    if sp < 0 { w.append("<unknown>:0:0"); }
+                    else { w.append(di_str(di_slot(sp, "file"), "filename")); w.append(str(":", di_int(sp, "scopeLine"), ":0")); }
+                    w.append(": in function ");
+                    w.append(name);
+                    w.push(' ');
+                    let mark = out.len;
+                    put_type(globs[glob_of(f)].vty);
+                    w.append(out[mark..]);
+                    out.resize(mark);
+                    w.append(": cannot be interposed, missing: ");
+                    w.append(HSP_REPLACE[j + 1]);
+                    w.append(". Tried to run the allocation interposition pass without the replacement functions available.\n\n");
+                    errbuf.append(w);
+                }
+            }
+        }
+        f = nx;
+    }
+    var k: i64 = 0;
+    while k < HSP_HIDDEN.len {
+        let hf = ig_module_function(m, HSP_HIDDEN[k]);
+        if hf >= 0 {
+            let r = hsp_get_or_insert_function(m, HSP_HIDDEN[k + 1], globs[glob_of(hf)].vty, globs[glob_of(hf)].attrs);
+            rauw(hf, r);
+            // eraseFromModule(*F)
+            if first_use(hf) >= 0 { rauw(hf, c_poison(vals[hf].ty)); }
+            func_erase_from_parent(hf);
+        }
+        k += 2;
+    }
+    return PA_NONE;
+}
+
+let HSP_MATH: const u8[:][] = [
+    "acosh", "__hipstdpar_acosh_f64", "acoshf", "__hipstdpar_acosh_f32", "asinh", "__hipstdpar_asinh_f64",
+    "asinhf", "__hipstdpar_asinh_f32", "atanh", "__hipstdpar_atanh_f64", "atanhf", "__hipstdpar_atanh_f32",
+    "cbrt", "__hipstdpar_cbrt_f64", "cbrtf", "__hipstdpar_cbrt_f32", "erf", "__hipstdpar_erf_f64",
+    "erff", "__hipstdpar_erf_f32", "erfc", "__hipstdpar_erfc_f64", "erfcf", "__hipstdpar_erfc_f32",
+    "fdim", "__hipstdpar_fdim_f64", "fdimf", "__hipstdpar_fdim_f32", "expm1", "__hipstdpar_expm1_f64",
+    "expm1f", "__hipstdpar_expm1_f32", "hypot", "__hipstdpar_hypot_f64", "hypotf", "__hipstdpar_hypot_f32",
+    "ilogb", "__hipstdpar_ilogb_f64", "ilogbf", "__hipstdpar_ilogb_f32", "lgamma", "__hipstdpar_lgamma_f64",
+    "lgammaf", "__hipstdpar_lgamma_f32", "log1p", "__hipstdpar_log1p_f64", "log1pf", "__hipstdpar_log1p_f32",
+    "logb", "__hipstdpar_logb_f64", "logbf", "__hipstdpar_logb_f32", "nextafter", "__hipstdpar_nextafter_f64",
+    "nextafterf", "__hipstdpar_nextafter_f32", "nexttoward", "__hipstdpar_nexttoward_f64", "nexttowardf", "__hipstdpar_nexttoward_f32",
+    "remainder", "__hipstdpar_remainder_f64", "remainderf", "__hipstdpar_remainder_f32", "remquo", "__hipstdpar_remquo_f64",
+    "remquof", "__hipstdpar_remquo_f32", "scalbln", "__hipstdpar_scalbln_f64", "scalblnf", "__hipstdpar_scalbln_f32",
+    "scalbn", "__hipstdpar_scalbn_f64", "scalbnf", "__hipstdpar_scalbn_f32", "tgamma", "__hipstdpar_tgamma_f64",
+    "tgammaf", "__hipstdpar_tgamma_f32"];
+
+fn hipstdpar_math_fixup_run(m: i32) -> u32 {
+    if modules[m].first_func < 0 { return PA_ALL; }
+    var fs: i32[>..<] = [];
+    var names: u8[>..] = [];
+    var nat: i64[>..<] = [];
+    var f = modules[m].first_func;
+    while f >= 0 {
+        if vals[f].name >= 0 {
+            let n = val_name(f);
+            let id = func_iid(f);
+            var target: i64 = -1;    // -1 skip, 0 the table entry in `tj`, 1 the renamed intrinsic
+            var tj: i64 = -1;
+            if id == 0 {
+                var j: i64 = 0;
+                while j < HSP_MATH.len { if HSP_MATH[j] == n { tj = j + 1; break; } j += 2; }
+                if tj >= 0 { target = 0; }
+            } else if id == IID_acos || id == IID_asin || id == IID_atan || id == IID_atan2 || id == IID_cosh ||
+                      id == IID_modf || id == IID_sinh || id == IID_tan || id == IID_tanh {
+                target = 1;
+            } else if ty_fn_ret(globs[glob_of(f)].vty) == T_DOUBLE &&
+                      (id == IID_cos || id == IID_exp || id == IID_exp2 || id == IID_log || id == IID_log10 ||
+                       id == IID_log2 || id == IID_pow || id == IID_sin) {
+                target = 1;
+            }
+            if target >= 0 {
+                // case not_intrinsic: emplace_back(&F, It->second) and `break` out of the switch, so the
+                // emplace_back(&F, N) after it runs too (LLVM 23)
+                if target == 0 {
+                    fs.push(f);
+                    nat.push(names.len);
+                    names.append(HSP_MATH[tj]);
+                    nat.push(names.len);
+                }
+                fs.push(f);
+                nat.push(names.len);
+                // llvm::replace(Name, '.', '_'); Name.replace(0, strlen("llvm"), "__hipstdpar")
+                names.append("__hipstdpar");
+                let cut: i64 = if n.len < 4 { n.len } else { 4 };
+                for c in n[cut..] { names.push(if c == '.' { '_' } else { c }); }
+                nat.push(names.len);
+            }
+        }
+        f = globs[glob_of(f)].next;
+    }
+    for k in fs.len {
+        let nm = names[nat[2 * k]..nat[2 * k + 1]];
+        let r = hsp_get_or_insert_function(m, nm, globs[glob_of(fs[k])].vty, -1);
+        rauw(fs[k], r);
+    }
+    return PA_NONE;
 }

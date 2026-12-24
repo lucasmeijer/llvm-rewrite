@@ -189,7 +189,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "allow-unroll-and-jam", "unroll-and-jam-count", "unroll-and-jam-threshold", "pragma-unroll-and-jam-threshold",
     "fuse-matrix", "fuse-matrix-tile-size", "fuse-matrix-loops-threshold", "force-fuse-matrix", "matrix-allow-contract",
     "verify-matrix-shapes", "matrix-default-layout",
-    "rename-exclude-function-prefixes", "rename-exclude-alias-prefixes", "rename-exclude-global-prefixes", "rename-exclude-struct-prefixes", "rename-only-inst", "strip-global-constants", "matrix-print-after-transpose-opt", "matrix-split-matmul-remainder-over-threshold",
+    "non-global-value-max-name-size", "rename-exclude-function-prefixes", "rename-exclude-alias-prefixes", "rename-exclude-global-prefixes", "rename-exclude-struct-prefixes", "rename-only-inst", "strip-global-constants", "matrix-print-after-transpose-opt", "matrix-split-matmul-remainder-over-threshold",
     "irce-loop-size-cutoff", "irce-print-changed-loops", "irce-print-range-checks", "irce-skip-profitability-checks",
     "irce-min-eliminated-checks", "irce-allow-unsigned-latch", "irce-allow-narrow-latch",
     "irce-max-type-size-for-overflow-check", "irce-print-scaled-boundary-range-checks",
@@ -243,6 +243,10 @@ let KNOWN_FLAGS_LV: const u8[:][] = [
 
 // Flags whose non-default value is not supported (checked before the pipeline runs).
 fn flags_check_unsupported() {
+    // ir.goose caps function-local names at the default NonGlobalValueMaxNameSize
+    if flag_given("non-global-value-max-name-size") && flag_int("non-global-value-max-name-size", 1024) != 1024 {
+        fatal("opt: -non-global-value-max-name-size other than 1024 is not supported yet");
+    }
     // optimization remarks: only wpd.goose and loop_unroll_and_jam.goose emit them, so only their pass names are
     // accepted as the -pass-remarks regex
     if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" && flag_str("pass-remarks") != "loop-unroll-and-jam" {

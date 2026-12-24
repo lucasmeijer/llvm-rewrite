@@ -1325,10 +1325,24 @@ fn format_u64_dec(out: u8[>..]&, v: u64) {
 }
 
 // Value::setName semantics: give v the name `base`, uniquing within st (ValueSymbolTable::makeUniqueName).
-fn symtab_set_name(st: i32, v: i32, base: const u8[:], is_global_name: bool) {
+// NonGlobalValueMaxNameSize (-non-global-value-max-name-size): flags.goose rejects values other than the default
+let IR_MAX_NAME_SIZE: i64 = 1024;
+fn symtab_set_name(st: i32, v: i32, base0: const u8[:], is_global_name: bool) { symtab_set_name_taken(st, v, base0, is_global_name, -1); }
+// `taken`: an interned name that counts as in use (the value's old name, see set_name)
+fn symtab_set_name_taken(st: i32, v: i32, base: const u8[:], is_global_name: bool, taken: i32) {
+    // ValueSymbolTable::createValueName: a function's symbol table caps names at NonGlobalValueMaxNameSize
+    if !is_global_name && base.len > IR_MAX_NAME_SIZE {
+        var t: u8[>..] = [];
+        t.append(base[..IR_MAX_NAME_SIZE]);
+        symtab_set_name_unique(st, v, t, is_global_name, taken);
+        return;
+    }
+    symtab_set_name_unique(st, v, base, is_global_name, taken);
+}
+fn symtab_set_name_unique(st: i32, v: i32, base: const u8[:], is_global_name: bool, taken: i32) {
     if base.len == 0 { vals[v].name = -1; return; }
     let nm = intern(base);
-    if symtab_lookup(st, nm) < 0 {
+    if symtab_lookup(st, nm) < 0 && nm != taken {
         vals[v].name = nm;
         symtab_insert_raw(st, v);
         return;
@@ -1341,7 +1355,7 @@ fn symtab_set_name(st: i32, v: i32, base: const u8[:], is_global_name: bool) {
         symtabs[st].last_unique += 1;
         format_u64_dec(buf, symtabs[st].last_unique as u64);
         let cand = intern(buf);
-        if symtab_lookup(st, cand) < 0 {
+        if symtab_lookup(st, cand) < 0 && cand != taken {
             vals[v].name = cand;
             symtab_insert_raw(st, v);
             return;
@@ -1361,11 +1375,16 @@ fn symtab_for(v: i32) -> i32 {
     return globs[glob_of(fv)].symtab;
 }
 
+// Value::setNameImpl: an unchanged name returns early; the new name is created (and uniqued) while the old one
+// is still in the symbol table, which then drops it (LLVM 23 creates before it removes: "call1" renamed to
+// "call" next to an existing "call" becomes "call2").
 fn set_name(v: i32, name: const u8[:]) {
     let st = symtab_for(v);
-    if vals[v].name >= 0 && st >= 0 { symtab_remove(st, v); }
     if st < 0 { vals[v].name = if name.len > 0 { intern(name) } else { -1 }; return; }
-    symtab_set_name(st, v, name, vals[v].kind <= VK_GVAR);
+    let old = vals[v].name;
+    if old >= 0 && sbytes(old) == name { return; }
+    if old >= 0 { symtab_remove(st, v); }
+    symtab_set_name_taken(st, v, name, vals[v].kind <= VK_GVAR, old);
 }
 
 var args_parent: i32[>..];     // argument sub -> function value

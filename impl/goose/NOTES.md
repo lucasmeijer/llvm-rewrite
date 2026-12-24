@@ -1911,6 +1911,22 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   creates (setFPAttrs). ConstantAggregateZero::get (getZeroMatrix, the tile PHIs) is c_simple(VK_AGGZERO, ...):
   c_null of an FP vector is a ConstantFP splat in LLVM 23 and would break the isa<ConstantAggregateZero> test.
   getNonAliasingPointer updates the DT with DT->applyUpdates after three DTU-less SplitBlocks (eager dtu).
+- L1.extra.utility (2026-12-24): utility_passes.goose (instnamer, strip-convergence-intrinsics, reg2mem with
+  DemoteRegToStack / DemotePHIToStack, metarenamer, strip / strip-nondebug / strip-dead-cg-profile /
+  strip-dead-debug-info with the CU-finding part of DebugInfoFinder, lower-global-dtors, lower-ifunc,
+  fatlto-cleanup, hipstdpar-interpose-alloc / hipstdpar-math-fixup) and ir_normalizer.goose (normalize<...>);
+  44/44. Core naming fixes in ir.goose that every pass sees: (1) LLVM 23's Value::setNameImpl creates the new
+  symbol-table entry before it drops the old name, so renaming "call1" to "call" next to an existing "call" gives
+  "call2" (set_name passes the old name to symtab_set_name_taken as still taken); an unchanged name returns
+  early. (2) A function's symbol table caps names at 1024 bytes (ValueSymbolTable::createValueName,
+  NonGlobalValueMaxNameSize; other values of -non-global-value-max-name-size fail loudly). Traps:
+  getFirstInsertionPt() and BB->begin() carry the head bit (insert in front of the debug records there,
+  inst_insert_before_head); Module::debug_compile_units() skips emissionKind NoDebug CUs; strip-dead-debug-info's
+  LiveCUs is a std::set by pointer (creation order here); hipstdpar-math-fixup's not_intrinsic case falls through
+  in LLVM 23 and also adds "__hipstdpar" + name[4..] declarations (ported as is); Reg2Mem ignores a failed
+  SplitCriticalEdge like the release build. IRNormalizer's printAsOperand is put_operand into printer's `out`
+  (unnamed values and metadata operands fail loudly). instsimplify.goose's ty_is_sized treats target extension
+  types as sized (reg2mem checks the layout type itself).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
