@@ -184,7 +184,7 @@ fn vf_scalable_ec_from_signature(fty: i32, p_at: i64, p_n: i64) -> i64 {
         var cts: i32[>..<] = [];
         if ty_is_struct(rt) {
             // isUnpackedStructLiteral
-            if types[rt].name >= 0 || (types[rt].flags & TF_PACKED) != 0 { return 0; }
+            if (types[rt].flags & TF_NAMED) != 0 || (types[rt].flags & TF_PACKED) != 0 { return 0; }
             for k in ty_count(rt) { cts.push(ty_field(rt, k)); }
         } else {
             cts.push(rt);

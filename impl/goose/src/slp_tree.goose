@@ -58,6 +58,7 @@ struct STE {
     ncopyable: i32,
     vv: i32,
     mbw: i32, mbw_s: bool,   // MinBWs: (width, signed); width 0 = not in the map
+    struct_ev: bool,         // !StructEVIndices.empty() (the indices are those of the main extractvalue)
 }
 var slp_te: STE[>..];
 var slp_vp: i32[>..];
@@ -571,7 +572,7 @@ fn slp_new_tree_entry(vl: const i32[:], state: i32, bundle: i32, s: SIS, ui_te: 
     let te = slp_te.len as i32;
     slp_te.push(STE { state: state, cop: CO_NONE, sc: 0, nsc: 0, reuse: 0, nreuse: 0, reord: 0, nreord: 0, ops: 0, nops: 0,
                       ui_te: -1, ui_edge: -1, s_main: -1, s_alt: -1, s_copy: false, inter: 0, no_sched: false,
-                      comb: 0, ncomb: 0, ncopyable: 0, vv: -1, mbw: 0, mbw_s: false });
+                      comb: 0, ncomb: 0, ncopyable: 0, vv: -1, mbw: 0, mbw_s: false, struct_ev: false });
     if ui_te >= 0 && !sh_has(SH_OP2TE, ui_te as i64, ui_edge) { sh_set(SH_OP2TE, ui_te as i64, ui_edge, te as i64); }
     te_set_reuse(te, reuse);
     if reorder.len == 0 {

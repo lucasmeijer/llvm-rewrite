@@ -1541,10 +1541,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   - tryToReduce calls calculateTreeCostAndTrimNonProfitable(VL) without the RdxRoot (only tryToReduceOrdered
     passes it); matchOrderedReduction reverses the leaves to the accumulation order.
 - **Next steps, in order:**
-  1. The remaining loud failures in L1.vectorize.slp: ReducedBitcast / ReducedCmpBitcast codegen, struct-typed
-     scalars (getWidenedType of a struct), getVectorSpillReloadCost over the register budget, strided / scatter /
-     compress memory nodes (cost + codegen), adjustExtracts over several registers, trimming gathered-loads nodes,
-     matchesShlZExt, REVEC, the -slp-* flags still unknown (-slp-revec, -slp-max-vf, ...).
+  1. The remaining loud failures in L1.vectorize.slp (22 of 650 on 2026-12-24): REVEC (-slp-revec, 19 tests),
+     -vector-library (TLI vector tables + inject-tli-mappings), strided / expanded store costs.
+  - Struct-returning calls (checkEVsForVecCalls) are done: an ExtractValue node with STE.struct_ev (LLVM's
+    StructEVIndices; the indices are those of the node's main extractvalue) has the calls as operand 0;
+    getWidenedType of a struct is a struct of vectors (slp_num_elements = getNumElements of struct-of-vectors);
+    external uses of a struct scalar are keyed by (scalar, extractvalue indices) in ScalarToEEs / StructFieldExtracts
+    / ExtractCostCalculated, and the extractvalue user is RAUWed and erased.
 - **Design notes:** buildTreeRec can't hold growable locals across its recursion, so every list it passes down is a
   run of the tree pools (appended, never shrunk until deleteTree); the operand lists built for a node *are* the node's
   operands (TreeEntry::setOperands copies in LLVM, but nothing changes the local copy afterwards). Helpers it calls

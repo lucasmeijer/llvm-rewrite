@@ -1197,6 +1197,22 @@ fn slp_operand_signedness(e: i32, k: i64) -> bool {
     }
     return false;
 }
+// Builder.CreateExtractValue(Agg, EV->getIndices()) (ConstantFolder: constants fail loudly)
+fn sv_extract_value_like(agg: i32, ev: i32) -> i32 {
+    if is_constant(agg) { sv_fail("CreateExtractValue of a constant struct of vectors"); }
+    let x = insts[inst_of(ev)];
+    var t = vals[agg].ty as i32;
+    for k in x.naux as i64 {
+        let ix = ints[x.aux as i64 + k] as i64;
+        if ty_is_struct(t) { t = ty_field(t, ix); } else { t = ty_elem(t); }
+    }
+    let e = create_inst(OP_EXTRACTVALUE, t, [agg]);
+    let at = ints.len as i32;
+    for k in x.naux as i64 { let ix = ints[x.aux as i64 + k]; ints.push(ix); }
+    insts[inst_of(e)].aux = at;
+    insts[inst_of(e)].naux = x.naux;
+    return vcb_insert(e, "");
+}
 // FinalShuffle(V, E)
 fn slp_final_shuffle(v: i32, e: i32, sty: i32) -> i32 {
     if ty_is_struct(sty) { return v; }
@@ -1349,7 +1365,6 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         slp_te[e].vv = v;
         return v;
     }
-    if ty_is_struct(sty) { sv_fail("vectorizeTree of struct-typed scalars"); }
     let opc = if te_is_alt_shuffle(e) { OP_SHUFFLEVECTOR } else { te_opcode(e) };
     // MinMax / FMulAdd combined nodes only change the cost: they are emitted as their select / fadd / fsub
     let vl0 = te_main(e);
@@ -1410,7 +1425,27 @@ recursive fn slp_vt_body(e: i32) -> i32 {
         slp_te[e].vv = v;
         return v;
     }
-    if opc == OP_EXTRACTVALUE { sv_fail("vectorizeTree of extractvalue nodes"); }
+    if opc == OP_EXTRACTVALUE {
+        if slp_te[e].struct_ev {
+            slp_set_insert_point_after_bundle(e);
+            var v = slp_vop(e, 0);
+            v = sv_extract_value_like(v, te_main(e));
+            if is_inst(v) { vig_propagate_metadata(v, te_scalars(e)); }
+            v = slp_final_shuffle(v, e, sty);
+            slp_te[e].vv = v;
+            return v;
+        }
+        // the aggregate is a load: load the vector from its pointer
+        let li = te_operand(e, 0)[0];
+        if !is_inst_op(li, OP_LOAD) { fatal("internal: SLP: extractvalue node without a load operand"); }
+        sip_set_inst(li);
+        vcb_dl = inst_get_md(li, 0);
+        var nv = vcb_load(vecty, op(li, 0), ld_inst_align(li), "");
+        nv = slp_propagate_flags(e, nv, 0, slp_no_mask(), false);
+        nv = slp_final_shuffle(nv, e, sty);
+        slp_te[e].vv = nv;
+        return nv;
+    }
     if opc == OP_INSERTELEMENT { return slp_vt_insertelement(e, sty); }
     if opc == OP_INSERTVALUE {
         var v = slp_vt_insertelement(e, sty);
@@ -1800,7 +1835,7 @@ recursive fn slp_vt_call(e: i32, sty: i32, vecty: i32) -> i32 {
     let ci = te_main(e);
     slp_set_insert_point_after_bundle(e);
     let id = laa_vector_intrinsic_id_for_call(ci);
-    let nvf = ty_count(vecty);
+    let nvf = slp_num_elements(vecty);
     let mbw = slp_te[e].mbw as i64;
     let mark = svt_stk.len;
     // the decision first (it needs growable locals)
@@ -1815,8 +1850,12 @@ recursive fn slp_vt_call(e: i32, sty: i32, vecty: i32) -> i32 {
     // svt_stk: [OpVecs...] then [TysForDecl...] after a separator count
     let tys_mark = svt_stk.len;
     if use_intr && vu_overload_type_at_arg(id, -1, true) {
-        if ty_is_struct(vecty) { sv_fail("struct-returning intrinsic calls"); }
-        if vu_struct_return_overload_at_field(id, 0, true) { svt_stk.push(vecty); }
+        // getContainedTypes(VecTy)
+        if ty_is_struct(vecty) {
+            for f in ty_count(vecty) { if vu_struct_return_overload_at_field(id, f, true) { svt_stk.push(ty_field(vecty, f)); } }
+        } else if vu_struct_return_overload_at_field(id, 0, true) {
+            svt_stk.push(vecty);
+        }
     }
     let ntys0 = svt_stk.len - tys_mark;
     let ops_mark = svt_stk.len;
@@ -1944,34 +1983,61 @@ recursive fn slp_vt_alt(e: i32, sty: i32, vecty: i32) -> i32 {
 }
 
 // ---------------------------------------------------------------- vectorizeTree()
-// ScalarToEEs: (scalar, block) -> (Ex, ExV)
+// ScalarToEEs: (scalar, struct-field index path, block) -> (Ex, ExV); the index path is that of s2ee_ev (an
+// extractvalue, -1 = none)
 var s2ee_s: i32[>..<];
+var s2ee_ev: i32[>..<];
 var s2ee_b: i32[>..<];
 var s2ee_ex: i32[>..<];
 var s2ee_exv: i32[>..<];
-fn s2ee_find(s: i32, b: i32) -> i64 {
-    for k in s2ee_s.len { if s2ee_s[k] == s && s2ee_b[k] == b { return k; } }
+// StructFieldExtracts: (struct-of-vectors Vec, field-index path, block) -> extractvalue
+var sfe_vec: i32[>..<];
+var sfe_ev: i32[>..<];
+var sfe_b: i32[>..<];
+var sfe_val: i32[>..<];
+fn s2ee_find(s: i32, ev: i32, b: i32) -> i64 {
+    for k in s2ee_s.len { if s2ee_s[k] == s && s2ee_b[k] == b && slp_same_ev_indices(s2ee_ev[k], ev) { return k; } }
     return -1;
 }
-fn s2ee_has(s: i32) -> bool { for x in s2ee_s { if x == s { return true; } } return false; }
+fn s2ee_has(s: i32, ev: i32) -> bool {
+    for k in s2ee_s.len { if s2ee_s[k] == s && slp_same_ev_indices(s2ee_ev[k], ev) { return true; } }
+    return false;
+}
+fn sfe_find(vec: i32, ev: i32, b: i32) -> i64 {
+    for k in sfe_vec.len { if sfe_vec[k] == vec && sfe_b[k] == b && slp_same_ev_indices(sfe_ev[k], ev) { return k; } }
+    return -1;
+}
 var slp_ignored_extracts: i32[>..<];
 
-// ExtractAndExtendIfNeeded(Vec) for scalar `s` with external use index `k`
-fn slp_extract_and_extend(vec: i32, s: i32, lane: i64) -> i32 {
+// ExtractAndExtendIfNeeded(Vec) for scalar `s` with external user `usr` (-1 = none)
+fn slp_extract_and_extend(vec0: i32, s: i32, lane: i64, usr: i32) -> i32 {
+    var vec = vec0;
     if is_inst_op(s, OP_INSERTVALUE) { return vec; }
     if vals[s].ty as i32 == vals[vec].ty as i32 {
         if is_inst_op(s, OP_INSERTELEMENT) { return vec; }
         fatal("internal: SLP: in-tree scalar of vector type is not insertelement");
     }
-    if ty_is_struct(vals[s].ty) { sv_fail("external uses of struct-typed scalars"); }
+    let is_struct = ty_is_struct(vals[s].ty);
+    var key_ev: i32 = -1;
+    if is_struct {
+        if usr < 0 || !is_inst_op(usr, OP_EXTRACTVALUE) { fatal("internal: SLP: User expected for StructType extract."); }
+        key_ev = usr;
+    }
     var ex: i32 = -1;
     var exv: i32 = -1;
     let replace = is_inst(s) && sh_has(SH_EUORIG, s as i64, 0);
-    if s2ee_has(s) {
-        let k = s2ee_find(s, if replace { inst_parent(s) } else { sip_insert_block() });
+    if s2ee_has(s, key_ev) {
+        let k = s2ee_find(s, key_ev, if replace { inst_parent(s) } else { sip_insert_block() });
         if k >= 0 {
             let prev = s2ee_ex[k];
             if is_inst(prev) && !replace && sip_pos() >= 0 && slp_comes_before(sip_pos(), prev) {
+                if is_struct {
+                    let f = sfe_find(vec, key_ev, sip_insert_block());
+                    if f >= 0 {
+                        let fi = sfe_val[f];
+                        if is_inst(fi) && inst_parent(fi) == sip_insert_block() && slp_comes_before(sip_pos(), fi) { inst_move_before(fi, sip_pos()); }
+                    }
+                }
                 inst_move_before(prev, sip_pos());
                 if is_inst(s2ee_exv[k]) && s2ee_exv[k] != prev { inst_move_after(s2ee_exv[k], prev); }
             }
@@ -2002,12 +2068,26 @@ fn slp_extract_and_extend(vec: i32, s: i32, lane: i64) -> i32 {
         } else if ty_is_vector(vals[s].ty) {
             sv_fail("REVEC (extracting vectors)");
         } else {
+            if ty_is_struct(vals[vec].ty) {
+                if !is_struct { fatal("internal: SLP: Vec is struct of vectors only when Scalar is struct."); }
+                let evbb = sip_insert_block();
+                var fv: i32 = -1;
+                let f = sfe_find(vec, key_ev, evbb);
+                if f >= 0 { fv = sfe_val[f]; }
+                if fv < 0 {
+                    fv = sv_extract_value_like(vec, key_ev);
+                    sfe_vec.push(vec); sfe_ev.push(key_ev); sfe_b.push(evbb); sfe_val.push(fv);
+                } else if is_inst(fv) && sip_pos() >= 0 && slp_comes_before(sip_pos(), fv) {
+                    inst_move_before(fv, sip_pos());
+                }
+                vec = fv;
+            }
             ex = vcb_extract(vec, c_int(T_I64, lane), "");
         }
         exv = ex;
-        if vals[s].ty as i32 != vals[ex].ty as i32 { exv = sv_int_cast(ex, vals[s].ty, !sv_known_non_negative(s)); }
+        if !is_struct && vals[s].ty as i32 != vals[ex].ty as i32 { exv = sv_int_cast(ex, vals[s].ty, !sv_known_non_negative(s)); }
         let b = if is_inst(ex) { inst_parent(ex) } else { func_entry_block(slp_fn) };
-        if s2ee_find(s, b) < 0 { s2ee_s.push(s); s2ee_b.push(b); s2ee_ex.push(ex); s2ee_exv.push(exv); }
+        if s2ee_find(s, key_ev, b) < 0 { s2ee_s.push(s); s2ee_ev.push(key_ev); s2ee_b.push(b); s2ee_ex.push(ex); s2ee_exv.push(exv); }
     }
     if is_inst(ex) && iop(ex) != OP_PHI && !slp_may_have_non_def_use_dependency(ex) { slp_gses_add(ex); }
     return exv;
@@ -2094,7 +2174,8 @@ fn slp_vectorize_tree_rdx(rdx_root: i32, vvas: const i32[:]) -> i32 {
     slp_vt(0);
     slp_emit_postponed_gathers();
     if slp_dbg_on { errs("SLP: Extracting "); errs_int(slp_eu.len); errs(" values .\n"); slp_dbg_flush(); }
-    s2ee_s.clear(); s2ee_b.clear(); s2ee_ex.clear(); s2ee_exv.clear();
+    s2ee_s.clear(); s2ee_ev.clear(); s2ee_b.clear(); s2ee_ex.clear(); s2ee_exv.clear();
+    sfe_vec.clear(); sfe_ev.clear(); sfe_b.clear(); sfe_val.clear();
     slp_ignored_extracts.clear();
     var null_users: i32[>..<] = [];
     var used_inserts: i32[>..<] = [];
@@ -2118,7 +2199,7 @@ fn slp_vectorize_tree_rdx(rdx_root: i32, vvas: const i32[:]) -> i32 {
             if slp_contains(null_users, s) { continue; }
             null_users.push(s);
             if is_inst(vec) { sv_set_after(vec); } else { sv_set_entry_begin(); }
-            let ni = slp_extract_and_extend(vec, s, lane);
+            let ni = slp_extract_and_extend(vec, s, lane, -1);
             if s != ni { rauw(s, ni); }
             continue;
         }
@@ -2172,17 +2253,22 @@ fn slp_vectorize_tree_rdx(rdx_root: i32, vvas: const i32[:]) -> i32 {
                     let t = block_terminator(phi_block(usr, i));
                     if iop(t) == OP_CATCHSWITCH { sip_set(inst_parent(vec), inst_next(vec), false); }
                     else { sip_set_inst(t); }
-                    let ni = slp_extract_and_extend(vec, s, lane);
+                    let ni = slp_extract_and_extend(vec, s, lane, usr);
                     set_op(usr, i, ni);
                 }
             } else {
                 sip_set_inst(usr);
-                let ni = slp_extract_and_extend(vec, s, lane);
-                ic::replace_uses_of_with(usr, s, ni);
+                let ni = slp_extract_and_extend(vec, s, lane, usr);
+                if ty_is_struct(vals[s].ty) && is_inst_op(usr, OP_EXTRACTVALUE) && !ty_is_struct(vals[ni].ty) {
+                    rauw(usr, ni);
+                    slp_erase_instruction(usr);
+                } else {
+                    ic::replace_uses_of_with(usr, s, ni);
+                }
             }
         } else {
             sv_set_entry_begin();
-            let ni = slp_extract_and_extend(vec, s, lane);
+            let ni = slp_extract_and_extend(vec, s, lane, usr);
             ic::replace_uses_of_with(usr, s, ni);
         }
         if slp_dbg_on { errs("SLP: Replaced:"); slp_dv(usr); errs(".\n"); slp_dbg_flush(); }

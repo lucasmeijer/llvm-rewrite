@@ -164,7 +164,7 @@ fn slp_intrinsic_arg_types(ci: i32, id: i32, vf: i64, minbw: i64, out: i32[>..<]
 }
 // getVectorCallCosts(CI, VecTy, TTI, TLI, ArgTys): (intrinsic cost, library cost)
 fn slp_vector_call_costs(ci: i32, vecty: i32, argtys: const i32[:]) -> i64, i64 {
-    let vec_func = vf_vectorized_function(ci, ty_count(vecty), false);
+    let vec_func = vf_vectorized_function(ci, slp_num_elements(vecty), false);
     var lib_cost = TTI_INVALID;
     // getCallInstrCost(nullptr, VecTy, ArgTys): BasicTTIImpl 10, TargetTransformInfoImplBase 1
     if !call_is_nobuiltin(ci) && vec_func >= 0 { lib_cost = if tti_kind == TTI_X86 { 10 } else { 1 }; }

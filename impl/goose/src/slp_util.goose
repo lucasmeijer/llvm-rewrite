@@ -184,10 +184,34 @@ fn slp_is_vector_like_inst_with_const_ops(v: i32) -> bool {
 // getNumElements(Ty)
 fn slp_num_elements(t: i32) -> i64 {
     if ty_kind(t) == TK_FVEC { return ty_count(t); }
-    if ty_is_struct(t) && ty_count(t) > 0 && ty_kind(ty_field(t, 0)) == TK_FVEC {
-        slp_fail("struct-of-vectors types (isVectorizedTy of a struct)");
-    }
+    if slp_is_vectorized_struct_ty(t) { return ty_count(ty_field(t, 0)); }
     return 1;
+}
+// isVectorizedStructTy: an unpacked literal struct of vectors with one element count
+fn slp_is_vectorized_struct_ty(t: i32) -> bool {
+    if !ty_is_struct(t) || (types[t].flags & TF_NAMED) != 0 || (types[t].flags & TF_PACKED) != 0 || ty_count(t) == 0 { return false; }
+    let f0 = ty_field(t, 0);
+    if !ty_is_vector(f0) { return false; }
+    for k in ty_count(t) {
+        let f = ty_field(t, k);
+        if !ty_is_vector(f) || ty_count(f) != ty_count(f0) || ty_kind(f) != ty_kind(f0) { return false; }
+    }
+    return true;
+}
+// the index paths of two extractvalues (-1: the empty path)
+fn slp_same_ev_indices(a: i32, b: i32) -> bool {
+    if a < 0 || b < 0 { return a < 0 && b < 0; }
+    let x = insts[inst_of(a)];
+    let y = insts[inst_of(b)];
+    if x.naux != y.naux { return false; }
+    for k in x.naux as i64 { if ints[x.aux as i64 + k] != ints[y.aux as i64 + k] { return false; } }
+    return true;
+}
+// StructType::get(Ctx, Elts) (literal, not packed)
+fn slp_struct_of(es: const i32[:]) -> i32 {
+    let at = ints.len as i32;
+    for e in es { ints.push(e); }
+    return ty_struct_run(at, es.len, false);
 }
 fn slp_bit_ceil(x: i64) -> i64 { if x <= 1 { return 1; } var r: i64 = 1; while r < x { r *= 2; } return r; }
 fn slp_bit_floor(x: i64) -> i64 { if x <= 0 { return 0; } var r: i64 = 1; while r * 2 <= x { r *= 2; } return r; }
@@ -273,9 +297,15 @@ fn slp_insert_extract_index(v: i32, is_insert: bool, offset: i64) -> i64 {
 
 // ---------------------------------------------------------------- SLPVectorizer.cpp helpers
 
-// getWidenedType(ScalarTy, VF) (REVEC off; struct types fail loudly)
+// getWidenedType(ScalarTy, VF) (REVEC off)
 fn slp_widened_type(sty: i32, vf: i64) -> i32 {
-    if ty_is_struct(sty) { slp_fail("getWidenedType of a struct type"); }
+    if ty_is_struct(sty) {
+        // a struct of <VF * getNumElements x field> (toVectorizedTy(toScalarizedTy(ScalarTy)))
+        let n = vf * slp_num_elements(sty);
+        var es: i32[>..<] = [];
+        for k in ty_count(sty) { es.push(ty_vector(ty_scalar(ty_field(sty, k)), n, false)); }
+        return slp_struct_of(es);
+    }
     if ty_kind(sty) == TK_FVEC { return ty_vector(ty_elem(sty), vf * ty_count(sty), false); }
     return ty_vector(sty, vf, false);
 }

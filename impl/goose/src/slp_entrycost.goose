@@ -431,6 +431,8 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
         return tc_add(tc_sub(common, sc), sr);
     }
     if sop == OP_EXTRACTVALUE || sop == OP_EXTRACTELEMENT {
+        // the struct-call path: the extractvalues are free, the call entry carries the cost
+        if sop == OP_EXTRACTVALUE && slp_te[e].struct_ev { return common; }
         var dem: bool[>..<] = [];
         var srcvt: i32 = -1;
         for i in sz {
@@ -855,7 +857,7 @@ fn slp_entry_cost(e: i32, vvals: const i32[:]) -> i64 {
         else { per[0] = if tti_kind == TTI_X86 { 10 } else { 1 }; }  // getCallInstrCost: BasicTTIImpl 10, base 1
         let id = laa_vector_intrinsic_id_for_call(vl0);
         var argtys: i32[>..<] = [];
-        slp_intrinsic_arg_types(vl0, id, ty_count(vecty), if has_mbw { slp_te[e].mbw as i64 } else { 0 }, argtys);
+        slp_intrinsic_arg_types(vl0, id, slp_num_elements(vecty), if has_mbw { slp_te[e].mbw as i64 } else { 0 }, argtys);
         let a, b = slp_vector_call_costs(vl0, vecty, argtys);
         return cost_diff(scalar_total(), tc_add(if a < b { a } else { b }, common));
     }

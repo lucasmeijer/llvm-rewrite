@@ -982,7 +982,8 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
     var csu_s: i32[>..<] = [];      // CheckedScalarUser
     var csu_u: i32[>..<] = [];
     fn csu_has(a: i32, b: i32) -> bool { for k in csu_s.len { if csu_s[k] == a && csu_u[k] == b { return true; } } return false; }
-    var ecc: i32[>..<] = [];        // ExtractCostCalculated (scalar; struct indices are not supported)
+    var ecc: i32[>..<] = [];        // ExtractCostCalculated: (scalar, extractvalue giving the struct indices or -1)
+    var ecc_ev: i32[>..<] = [];
     fn is_phi_in_loop(eu: SEU) -> bool {
         if eu.user >= 0 && is_inst_op(eu.user, OP_PHI) {
             let l = li_loop_for(inst_parent(eu.user));
@@ -1057,10 +1058,17 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
         let bw = te_vector_factor(x.te);
         var vecty = slp_widened_type(sty, bw);
         let entry = x.te;
-        if ty_is_struct(vecty) { slp_fail("getTreeCost: extracts of struct-typed scalars"); }
+        var key_ev: i32 = -1;
+        if ty_is_struct(vecty) {
+            if x.user < 0 || !is_inst_op(x.user, OP_EXTRACTVALUE) { fatal("internal: SLP: Expected user for struct extract"); }
+            key_ev = x.user;
+        }
         if !(x.user >= 0 && is_inst_op(x.user, OP_INSERTELEMENT)) {
-            if slp_contains(ecc, x.scalar) { continue; }
+            var seen = false;
+            for c in ecc.len { if ecc[c] == x.scalar && slp_same_ev_indices(ecc_ev[c], key_ev) { seen = true; break; } }
+            if seen { continue; }
             ecc.push(x.scalar);
+            ecc_ev.push(key_ev);
         }
         var extra: i64 = 0;
         if slp_te[entry].mbw > 0 {
@@ -1070,7 +1078,16 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
             extra = tv_extract_with_extend(ext, sty, vecty, x.lane);
             if slp_dbg_on { errs("  ExtractExtend or ExtractSubvec cost: "); slp_errs_cost(extra); errs("\n"); slp_dbg_flush(); }
         } else {
-            extra = tv_vec_inst(OP_EXTRACTELEMENT, vecty, x.lane, -1, -1, TCK_RECIP_THROUGHPUT);
+            var ext_ty = vecty;
+            if ty_is_struct(vecty) {
+                // ExtractValueInst::getIndexedType(ST, Indices)
+                let xi = insts[inst_of(key_ev)];
+                for k in xi.naux as i64 {
+                    let ix = ints[xi.aux as i64 + k] as i64;
+                    if ty_is_struct(ext_ty) { ext_ty = ty_field(ext_ty, ix); } else { ext_ty = ty_elem(ext_ty); }
+                }
+            }
+            extra = tv_vec_inst(OP_EXTRACTELEMENT, ext_ty, x.lane, -1, -1, TCK_RECIP_THROUGHPUT);
             if slp_dbg_on { errs("  ExtractElement cost for "); slp_errs_type(sty); errs(" from "); slp_errs_type(vecty); errs(": "); slp_errs_cost(extra); errs("\n"); slp_dbg_flush(); }
         }
         if entry != 0 || te_opcode(entry) == OP_GEP || te_opcode(entry) == OP_LOAD {

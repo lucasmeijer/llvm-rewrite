@@ -3,7 +3,7 @@
 // tryToFindDuplicates, canBuildSplitNode, InstructionsCompatibilityAnalysis (findAndSetMainInstruction,
 // selectBestIdempotentValue, getOperands, buildOriginalOperands, isCopyablePreferable, buildInstructionsState,
 // buildOperands), getScalarsVectorizationLegality, buildTreeRec, canMapToVector (slp.goose), canReuseExtract,
-// checkEVsForVecCalls (struct-returning calls fail loudly), findInnermostNonInvariantLoop, getLoopNest.
+// checkEVsForVecCalls, findInnermostNonInvariantLoop, getLoopNest.
 //
 // buildTreeRec is recursive: its lists are runs of the tree pools (slp_vp, slp_ip, slp_opl), never locals, so no
 // growable local is live at a recursive call. The operand lists built for a node become the node's operands
@@ -140,8 +140,8 @@ fn slp_can_reuse_extract(vl: const i32[:], order: i32[>..<]&, resize_allowed: bo
     if keep { order.clear(); }
     return keep;
 }
-// checkEVsForVecCalls(VL, S, TLI, Indices, Calls): struct-returning call bundles are not ported
-fn slp_check_evs_for_vec_calls(vl: const i32[:], s: SIS) -> bool {
+// checkEVsForVecCalls(VL, S, TLI, Indices, Calls): Calls in `calls` (the Indices are those of S.getMainOp())
+fn slp_check_evs_for_vec_calls_c(vl: const i32[:], s: SIS, calls: i32[>..<]&) -> bool {
     for v in vl { if !is_inst_op(v, OP_EXTRACTVALUE) { return false; } }
     let vl0 = s.main;
     var aggs: i32[>..<] = [];
@@ -160,9 +160,23 @@ fn slp_check_evs_for_vec_calls(vl: const i32[:], s: SIS) -> bool {
             var u = vals[g].first_use;
             while u >= 0 { if !is_inst_op(uses[u].user, OP_EXTRACTVALUE) { return false; } u = uses[u].next; }
         }
-        slp_fail("struct-returning calls (checkEVsForVecCalls)");
+        for g in aggs { calls.push(g); }
+        return true;
     }
     return false;
+}
+fn slp_check_evs_for_vec_calls(vl: const i32[:], s: SIS) -> bool {
+    var calls: i32[>..<] = [];
+    return slp_check_evs_for_vec_calls_c(vl, s, calls);
+}
+// allStructUsersAreExtractValueInsts(VL)
+fn slp_all_struct_users_are_extract_values(vl: const i32[:]) -> bool {
+    for v in vl {
+        if !ty_is_struct(vals[v].ty) { continue; }
+        var u = vals[v].first_use;
+        while u >= 0 { if !is_inst_op(uses[u].user, OP_EXTRACTVALUE) { return false; } u = uses[u].next; }
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- getScalarsVectorizationState
@@ -368,7 +382,10 @@ fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: 
             if slp_dbg_on { errs("SLP: Non-vectorizable call.\n"); slp_dbg_flush(); }
             return TE_GATHER;
         }
-        if ty_is_struct(vals[ci].ty) { slp_fail("struct-returning calls in a bundle"); }
+        if ty_is_struct(vals[ci].ty) && !slp_all_struct_users_are_extract_values(vl) {
+            if slp_dbg_on { errs("SLP: Struct-returning calls have non-extractvalue users.\n"); slp_dbg_flush(); }
+            return TE_GATHER;
+        }
         let f = called_function(ci);
         let na = cb_nargs(ci);
         for v in vl {
@@ -495,7 +512,14 @@ fn slp_build_original_operands(s: SIS, vl: const i32[:]) -> i32, i64 {
         let opl = slp_phi_operands(vl0, vl);
         return opl, nops(vl0);
     }
-    if o == OP_EXTRACTVALUE && slp_check_evs_for_vec_calls(vl, s) { fatal("internal: SLP: unreachable"); }
+    if o == OP_EXTRACTVALUE {
+        var calls: i32[>..<] = [];
+        if slp_check_evs_for_vec_calls_c(vl, s, calls) {
+            let opl = slp_opl_new(1, n);
+            for k in n { opl_set(opl, 0, k, calls[k]); }
+            return opl, 1;
+        }
+    }
     if o == OP_EXTRACTVALUE || o == OP_EXTRACTELEMENT {
         let opl = slp_opl_new(1, n);
         for k in n { opl_set(opl, 0, k, op(vl0, 0)); }
@@ -1588,7 +1612,11 @@ recursive fn slp_build_tree_rec(vat0: i32, vn0: i64, depth: i64, ui_te: i32, ui_
         let te = slp_new_tree_entry(slp_vl(vat, vn), TE_VECTORIZE, bundle, s, ui_te, ui_edge, slp_il(rat, rn), slp_il(foat, on));
         slp_dbg_added("ExtractValueInst/ExtractElementInst", te);
         set_operands(te);
-        if o == OP_EXTRACTVALUE && slp_check_evs_for_vec_calls(slp_vl(vat, vn), s) { fatal("internal: SLP: unreachable"); }
+        if o == OP_EXTRACTVALUE && slp_check_evs_for_vec_calls(slp_vl(vat, vn), s) {
+            slp_te[te].struct_ev = true;
+            let r = te_operand_run(te, 0);
+            slp_build_tree_rec(r.at, r.n as i64, depth + 1, te, 0, 0);
+        }
         return;
     }
     if o == OP_INSERTVALUE || o == OP_INSERTELEMENT {
