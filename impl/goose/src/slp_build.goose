@@ -13,6 +13,7 @@
 // the scheduler models them as ScheduleCopyableData (slp_sched.goose).
 import std;
 import ir;
+import vfabi;
 import irutil;
 import calls;
 import instinfo;
@@ -362,8 +363,8 @@ fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: 
     if o == OP_CALL {
         let ci = vl0;
         let id = laa_vector_intrinsic_id_for_call(ci);
-        let mapped = slp_is_vf_mapped_call(ci);
-        if !mapped && !is_trivially_vectorizable(id) {
+        let vec_func = vf_vectorized_function(ci, vl.len, false);
+        if vec_func < 0 && !is_trivially_vectorizable(id) {
             if slp_dbg_on { errs("SLP: Non-vectorizable call.\n"); slp_dbg_flush(); }
             return TE_GATHER;
         }
@@ -372,7 +373,7 @@ fn slp_vectorization_state(s: SIS, vl: const i32[:], scatter_user: bool, order: 
         let na = cb_nargs(ci);
         for v in vl {
             if !is_inst_op(v, OP_CALL) || called_function(v) != f || laa_vector_intrinsic_id_for_call(v) != id ||
-               !slp_identical_bundle_schema(ci, v) {
+               (vec_func >= 0 && vec_func != vf_vectorized_function(v, vl.len, false)) || !slp_identical_bundle_schema(ci, v) {
                 if slp_dbg_on { errs("SLP: mismatched calls:"); slp_dv(ci); errs("!="); slp_dv(v); errs("\n"); slp_dbg_flush(); }
                 return TE_GATHER;
             }

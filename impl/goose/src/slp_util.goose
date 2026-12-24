@@ -13,6 +13,7 @@
 // REVEC (-slp-revec) is not supported (the option is unknown to us), so every SLPReVec branch is the "off" one.
 import std;
 import ir;
+import vfabi;
 import irutil;
 import calls;
 import instinfo;
@@ -749,9 +750,31 @@ recursive fn slp_cmp_same_or_swapped(base: i32, ci: i32) -> bool {
     let o1 = op(ci, 1);
     return (bp == p && slp_compatible_cmp_ops(b0, b1, o0, o1)) || (bp == sp && slp_compatible_cmp_ops(b0, b1, o1, o0));
 }
-fn slp_is_vf_mapped_call(c: i32) -> bool {
-    if call_has_fn_str_attr(c, "vector-function-abi-variant") { slp_fail("VFDatabase::getMappings (vector-function-abi-variant)"); }
-    return false;
+// !VFDatabase(*CI).getMappings(*CI).empty()
+fn slp_is_vf_mapped_call(c: i32) -> bool { vf_has_mappings(c) }
+// getSameOpcode's comparison of two calls' mappings: the counts and the front VFInfos (ISA, names, VF, parameters)
+fn slp_same_front_mappings(a: i32, b: i32) -> bool {
+    let m = vfi_mark();
+    var ma: i32[>..<] = [];
+    var mb: i32[>..<] = [];
+    vf_get_mappings(a, ma);
+    vf_get_mappings(b, mb);
+    var r = ma.len == mb.len;
+    if r && ma.len > 0 {
+        let x = vfi_tab[ma[0]];
+        let y = vfi_tab[mb[0]];
+        r = x.isa == y.isa && x.scalar_name == y.scalar_name && x.vector_name == y.vector_name && x.vf == y.vf &&
+            x.scalable == y.scalable && x.p_n == y.p_n;
+        if r {
+            for k in x.p_n {
+                let p = vfi_param(ma[0], k);
+                let q = vfi_param(mb[0], k);
+                if p.pos != q.pos || p.kind != q.kind || p.step != q.step || p.align != q.align { r = false; break; }
+            }
+        }
+    }
+    vfi_release(m);
+    return r;
 }
 fn slp_pred_bit(p: i64) -> u64 { (1 as u64) << (p as u64) }
 fn slp_popcount(x: u64) -> i64 { var n: i64 = 0; var y = x; while y != 0 { y &= y - 1; n++; } return n; }
@@ -845,11 +868,7 @@ recursive fn slp_get_same_opcode(vl: const i32[:]) -> SIS {
                 }
                 let id = laa_vector_intrinsic_id_for_call(i);
                 if id != base_id { return sis_invalid(); }
-                if id == 0 {
-                    // VFDatabase mappings: none without vector-function-abi-variant (fails loudly with it)
-                    let m1 = slp_is_vf_mapped_call(i);
-                    if m1 { return sis_invalid(); }
-                }
+                if id == 0 && !slp_same_front_mappings(i, main) { return sis_invalid(); }
             }
             continue;
         }

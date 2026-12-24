@@ -833,6 +833,7 @@ fn vp_execute_recipe(r: i32) {
     }
     if k == VPR_INTERLEAVE { vp_interleave_execute(r); return; }
     if k == VPR_WIDEN_INTRINSIC { vp_widen_intrinsic_execute(r); return; }
+    if k == VPR_WIDEN_CALL { vp_widen_call_execute(r); return; }
     if k == VPR_WIDEN_PHI { vts_execute_phi(r, false, vp_name(r)); return; }
     if k == VPR_REDUCTION {
         // VPReductionRecipe::execute
@@ -1101,6 +1102,31 @@ fn vp_widen_intrinsic_execute(r: i32) {
     vxb_insert(ci, "");
     vp_apply_flags(r, ci);
     vp_apply_metadata(r, ci);
+    if vals[ci].ty as i32 != T_VOID { vts_set(vpr[r].def, ci, false); }
+}
+
+// VPWidenCallRecipe::execute
+fn vp_widen_call_execute(r: i32) {
+    let variant = vpr[r].variant;
+    let fty = func_type(variant);
+    var args: i32[>..<] = [];
+    for k in vp_nops(r) - 1 {
+        let o = vp_op(r, k);
+        if !ty_is_vector(ty_fn_param(fty, k)) { args.push(vts_get_lane(o, 0)); }
+        else { args.push(vts_get(o, vp_uses_first_lane_only(r, o))); }
+    }
+    let ui = vp_underlying_instr(r);
+    if ui >= 0 && cb_nbundles(ui) != 0 { vp_unported("widening calls to vector variants with operand bundles"); }
+    var opsv: i32[>..<] = [];
+    for a in args { opsv.push(a); }
+    opsv.push(variant);
+    let ci = create_inst(OP_CALL, ty_fn_ret(fty), opsv);
+    insts[inst_of(ci)].ty2 = fty;
+    if is_fp_math_operator(ci) { insts[inst_of(ci)].fmf = vxb_fmf; }
+    vxb_insert(ci, "");
+    vp_apply_flags(r, ci);
+    vp_apply_metadata(r, ci);
+    insts[inst_of(ci)].cc = globs[glob_of(variant)].cc;
     if vals[ci].ty as i32 != T_VOID { vts_set(vpr[r].def, ci, false); }
 }
 

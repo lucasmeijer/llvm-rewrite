@@ -42,6 +42,7 @@ import lv_pass;
 import lv_minbw;
 import slp_hr;
 import vplan_construct;
+import vfabi;
 
 let LC_INVALID: i64 = 0x7FFFFFFFFFFFFFFF;
 let LC_MAX: i64 = 0x7FFFFFFFFFFFFFFE;    // InstructionCost::getMax()
@@ -453,8 +454,25 @@ fn cm_vector_intrinsic_cost(ci: i32, vf: i64) -> i64 {
 fn cm_vector_call_cost(ci: i32, vf: i64) -> i64 {
     var c = lc_add(lc_mul(lt_call(), vf), cm_scalarization_overhead(ci, vf));
     if laa_vector_intrinsic_id_for_call(ci) != 0 { c = lc_min(c, cm_vector_intrinsic_cost(ci, vf)); }
-    if vf > 1 && lvl_vec_call_variants { vp_unported_cm("vector library variants (getVectorLibraryVariantFor)"); }
+    if lv_vector_library_variant_for(ci, vf, cm_is_mask_required(ci)) >= 0 { c = lc_min(c, lt_call()); }
     return c;
+}
+// getVectorLibraryVariantFor(CI, VF, MaskRequired, TLI): the first mapping with VF (masked if required) whose
+// vector function is in the module
+fn lv_vector_library_variant_for(ci: i32, vf: i64, mask_required: bool) -> i32 {
+    if call_is_nobuiltin(ci) { return -1; }
+    let m = vfi_mark();
+    var ms: i32[>..<] = [];
+    vf_get_mappings(ci, ms);
+    var r: i32 = -1;
+    for info in ms {
+        if vfi_tab[info].vf == vf && !vfi_tab[info].scalable && (!mask_required || vfi_is_masked(info)) {
+            let f = vfi_vector_function(info);
+            if f >= 0 { r = f; break; }
+        }
+    }
+    vfi_release(m);
+    return r;
 }
 
 // shouldConsiderInvariant(Op)

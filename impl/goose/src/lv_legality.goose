@@ -7,7 +7,7 @@
 // prepareToFoldTailByMasking, collectUnitStridePredicates) and of llvm/include/llvm/Transforms/Vectorize/
 // LoopVectorizationLegality.h; isDereferenceableAndAlignedInLoop and isReadOnlyLoop (llvm/lib/Analysis/Loads.cpp).
 // Not ported (fail loudly): outer loops (VPlan-native path), histograms (-enable-histogram-loop-vectorization),
-// canUncountableExitConditionLoadBeMoved (early exits with side effects), VFDatabase mappings.
+// canUncountableExitConditionLoadBeMoved (early exits with side effects).
 //
 // One legality instance at a time (the loop being processed), in `lvl_*` globals; the hints are `lvh_*`.
 import std;
@@ -44,6 +44,7 @@ import tti_vec;
 import tti_x86_vec;
 import vecutils;
 import iv_descriptors;
+import vfabi;
 
 fn lvx_unported(what: const u8[:]) { fatal(str("loop-vectorize: ", what, " is not supported yet")); }
 
@@ -583,13 +584,8 @@ fn lvl_block_needs_predication(bb: i32) -> bool {
 }
 
 fn lv_is_noalias_scope_decl(i: i32) -> bool { iop(i) == OP_CALL && call_iid(i) == IID_experimental_noalias_scope_decl }
-fn lv_has_vfabi_mappings(c: i32) -> bool {
-    if iop(c) != OP_CALL { return false; }
-    let fv = called_function(c);
-    let has = call_has_fn_str_attr(c, "vector-function-abi-variant") || false;
-    if has { lvx_unported("vector-function-abi-variant mappings (VFDatabase)"); }
-    return false;
-}
+// VFDatabase::hasMaskedVariant(CI)
+fn lv_has_masked_vfabi_variant(c: i32) -> bool { iop(c) == OP_CALL && vf_has_masked_variant(c, 0) }
 
 // blockCanBePredicated(BB, SafePtrs, MaskedOp)
 fn lvl_block_can_be_predicated(bb: i32, safe: HMap&, masked: HMap&) -> bool {
@@ -597,7 +593,7 @@ fn lvl_block_can_be_predicated(bb: i32, safe: HMap&, masked: HMap&) -> bool {
     while i >= 0 {
         if iop(i) == OP_CALL && call_iid(i) == IID_assume { hm_put(masked, i as u64, 1); i = inst_next(i); continue; }
         if lv_is_noalias_scope_decl(i) { i = inst_next(i); continue; }
-        if iop(i) == OP_CALL && lv_has_vfabi_mappings(i) { hm_put(masked, i as u64, 1); i = inst_next(i); continue; }
+        if iop(i) == OP_CALL && lv_has_masked_vfabi_variant(i) { hm_put(masked, i as u64, 1); i = inst_next(i); continue; }
         if iop(i) == OP_LOAD {
             if !hm_has(safe, op(i, 0) as u64) { hm_put(masked, i as u64, 1); }
             i = inst_next(i);
@@ -747,12 +743,13 @@ fn lvl_can_vectorize_instr(i: i32) -> bool {
     if is_ci {
         let iid = laa_vector_intrinsic_id_for_call(i);
         // VFDatabase::getMappings / isTLIScalarize (no vector library in our opt)
-        if iid == 0 && !(called_function(i) >= 0 && lv_has_vfabi_mappings(i)) { return false; }
+        if iid == 0 && !(called_function(i) >= 0 && vf_has_mappings(i)) { return false; }
         for k in cb_nargs(i) {
             if vu_scalar_op_at_arg(iid, k, true) {
                 if !sc_is_loop_invariant(pse_get_scev(lvl_pse, cb_arg(i, k)), lvl_l) { return false; }
             }
         }
+        if vf_has_mappings(i) { lvl_vec_call_variants = true; }
     }
     // CanWidenInstructionTy
     let t = vals[i].ty;

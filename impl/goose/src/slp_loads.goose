@@ -30,6 +30,7 @@ import vecutils;
 import slp_util;
 import slp_tree;
 import slp_ops;
+import vfabi;
 
 let LS_GATHER: i64 = 0;
 let LS_VECTORIZE: i64 = 1;
@@ -161,25 +162,33 @@ fn slp_intrinsic_arg_types(ci: i32, id: i32, vf: i64, minbw: i64, out: i32[>..<]
         out.push(slp_widened_type(vals[a].ty, vf));
     }
 }
-// getVectorCallCosts(CI, VecTy, TTI, TLI, ArgTys): (intrinsic cost, library cost). VFDatabase mappings are not
-// supported (slp_is_vf_mapped_call fails loudly on them), so the library cost is always invalid.
+// getVectorCallCosts(CI, VecTy, TTI, TLI, ArgTys): (intrinsic cost, library cost)
 fn slp_vector_call_costs(ci: i32, vecty: i32, argtys: const i32[:]) -> i64, i64 {
-    if slp_is_vf_mapped_call(ci) { return TTI_INVALID, TTI_INVALID; }
+    let vec_func = vf_vectorized_function(ci, ty_count(vecty), false);
+    var lib_cost = TTI_INVALID;
+    // getCallInstrCost(nullptr, VecTy, ArgTys): BasicTTIImpl 10, TargetTransformInfoImplBase 1
+    if !call_is_nobuiltin(ci) && vec_func >= 0 { lib_cost = if tti_kind == TTI_X86 { 10 } else { 1 }; }
     let id = laa_vector_intrinsic_id_for_call(ci);
     // TargetTransformInfoImplBase::getIntrinsicInstrCost (no target): 0 for the free intrinsics, else 1
-    if tti_kind != TTI_X86 { return base_intrinsic_cost(id as i32, vecty), TTI_INVALID; }
+    if tti_kind != TTI_X86 {
+        var bic = base_intrinsic_cost(id as i32, vecty);
+        if lib_cost != TTI_INVALID && bic > lib_cost { bic = TTI_INVALID; }
+        return bic, lib_cost;
+    }
     let fmf: u8 = if is_fp_math_operator(ci) { insts[inst_of(ci)].fmf } else { 0 };
     var ic: i64 = 0;
     {
         let m = mk_mark();
         let im = ica_mark();
-        let a = ica_new(id as i64, vecty, fmf, -1, 10000);
+        let a = ica_new(id as i64, vecty, fmf, -1, if lib_cost != TTI_INVALID { lib_cost } else { 10000 });
         for t in argtys { ica_add_type(a, t); }
         ic = x86_intrinsic_cost(a, TCK_RECIP_THROUGHPUT);
         mk_release(m);
         ica_release(im);
     }
-    if ic > 10000 {
+    if lib_cost != TTI_INVALID {
+        if ic > lib_cost { ic = TTI_INVALID; }
+    } else if ic > 10000 {
         let m = mk_mark();
         let im = ica_mark();
         let ii = if id != 0 && is_intrinsic_inst(ci) { ci } else { -1 };
@@ -191,7 +200,7 @@ fn slp_vector_call_costs(ci: i32, vecty: i32, argtys: const i32[:]) -> i64, i64 
         ica_release(im);
         if ic > 10000 { ic = TTI_INVALID; }
     }
-    return ic, TTI_INVALID;
+    return ic, lib_cost;
 }
 
 // ---------------------------------------------------------------- pointers

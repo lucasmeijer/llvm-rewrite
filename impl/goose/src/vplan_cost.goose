@@ -313,7 +313,7 @@ fn vpc_compute_cost(r: i32, vf: i64) -> i64 {
         let ty = lv_vec_ty(vp_scalar_type(vpr[r].def), vf);
         return lt_mem_intrinsic(vpr[r].iid, ty, -1, !vpm_true(vp_op(r, 2)), vpr[r].align, 0);
     }
-    if k == VPR_WIDEN_CALL { return lt_call(); }
+    if k == VPR_WIDEN_CALL { return vpc_widen_call_call_cost(vpr[r].variant); }
     if k == VPR_REDUCTION {
         // VPReductionRecipe::computeCost (partial reductions are never formed on X86)
         if vpr[r].rdx_scale > 1 { vp_unported("the cost of partial reductions"); }
@@ -468,6 +468,8 @@ fn vpc_replicate_call_cost(called: i32, rty: i32, args: const i32[:], single: bo
     return lc_add(lc_mul(scall, vf), vpc_scalarization_overhead(rty, args, vf, false));
 }
 fn fn_intrinsic_id_lv(f: i32) -> i32 { func_iid(f) as i32 }
+// VPWidenCallRecipe::computeCallCost(Variant, Ctx): getCallInstrCost(nullptr, ...)
+fn vpc_widen_call_call_cost(variant: i32) -> i64 { lt_call() }
 
 // getAddressAccessSCEV (the VPlan version): -1 = nullptr, -2 = SCEVCouldNotCompute
 fn vpc_address_access_scev(ptr: i32) -> i32 {

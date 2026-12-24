@@ -5,12 +5,12 @@
 // (llvm/lib/Analysis/VectorUtils.cpp).
 //
 // One LoopAccessInfo at a time (the lai_* / mdc_* / rpc_* / acc_* globals); the LoopAccessInfoManager is not
-// cached across passes (each user builds a fresh one per loop). VFDatabase mappings (calls with
-// "vector-function-abi-variant") fail loudly.
+// cached across passes (each user builds a fresh one per loop). VFDatabase mappings come from vfabi.goose.
 import std;
 import ir;
 import irutil;
 import instinfo;
+import vfabi;
 import calls;
 import flags;
 import gen_iids;
@@ -1511,8 +1511,9 @@ fn lai_analyze_loop() -> bool {
             let is_call = iop(i) == OP_CALL;
             if is_call && laa_vector_intrinsic_id_for_call(i) != 0 { i = ni; continue; }
             if inst_may_read_memory(i) {
-                if is_call && !call_is_nobuiltin(i) && called_function(i) >= 0 && laa_has_vector_variants(i) {
-                    laa_not_ported("VFDatabase mappings (vector-function-abi-variant)");
+                if is_call && !call_is_nobuiltin(i) && called_function(i) >= 0 && !laa_call_has_pointer_args(i) && vf_has_mappings(i) {
+                    i = ni;
+                    continue;
                 }
                 if iop(i) != OP_LOAD { lai_record("instruction cannot be vectorized"); complex = true; i = ni; continue; }
                 if !ld_simple(i) && !parallel { lai_record("read with atomic ordering or volatile read"); complex = true; i = ni; continue; }
@@ -1549,10 +1550,10 @@ fn lai_analyze_loop() -> bool {
 }
 
 fn ld_simple(i: i32) -> bool { insts[inst_of(i)].ord == 0 && (insts[inst_of(i)].bits & 1) == 0 }
-// VFDatabase::getMappings(CI).empty(): the call site's "vector-function-abi-variant" attribute
-fn laa_has_vector_variants(c: i32) -> bool {
-    let a = aset_find_str(alist_fn(insts[inst_of(c)].attrs), "vector-function-abi-variant");
-    return a >= 0;
+// hasPointerArgs(CB)
+fn laa_call_has_pointer_args(c: i32) -> bool {
+    for k in cb_nargs(c) { if types[vals[cb_arg(c, k)].ty].kind == TK_PTR { return true; } }
+    return false;
 }
 
 fn lai_analyze_accesses(loads: const i32[:], stores: const i32[:], nr0: i64, nrw0: i64, parallel: bool) -> bool {

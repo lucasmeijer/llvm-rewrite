@@ -117,7 +117,8 @@ fn cm_is_scalar_with_predication(i: i32, vf: i64) -> bool {
     let o = iop(i);
     if o == OP_CALL {
         if vf == 1 { return true; }
-        return laa_vector_intrinsic_id_for_call(i) == 0;
+        // a vector intrinsic or library variant lowering avoids scalarization
+        return laa_vector_intrinsic_id_for_call(i) == 0 && lv_vector_library_variant_for(i, vf, cm_is_mask_required(i)) < 0;
     }
     if o == OP_LOAD || o == OP_STORE {
         let cons = lvl_is_consecutive_ptr(laa_ldst_type(i), laa_ldst_ptr(i)) != 0;

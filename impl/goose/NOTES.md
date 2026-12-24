@@ -1427,7 +1427,7 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   loop-mssa(loop-deletion), loop(loop-instsimplify), loop-mssa(loop-instsimplify), loop(loop-simplifycfg),
   loop-mssa(loop-simplifycfg), loop(loop-idiom), loop-mssa(loop-idiom) -verify-memoryssa, loop(loop-idiom) with
   `-mtriple=x86_64 -mcpu=corei7`; print<access-info> and print<access-info><allow-partial> (--analysis). Loud
-  leftovers: VFDatabase mappings, createAddRecFromPHIWithCasts, separate_storage, unknown X86 CPUs, index widths
+  leftovers: separate_storage, unknown X86 CPUs, index widths
   over 64 bits, a global with metadata in a check group.
 
 ## LoopUnroll, LoopPeel, the runtime remainder (loop_unroll*.goose, loop_peel.goose, value_mapper, clone_function)
@@ -1730,8 +1730,14 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   PredicatedSCEVRewrites cache (scev_lt sc_prw_*), IVDescriptors getCastsForInductionPHI. minsize functions use
   TCK_CodeSize in LLVM: the tie-break and pred-block divisor are ported, X86 costs fail loudly (the X86 TTI here only
   models reciprocal throughput). Still loud: outer loops (VPlan-native path; every VPlan transform would need
-  nested regions), scalable VFs, VFDatabase vector variants, VPExpressionRecipe, active lane masks, masked
-  interleave groups, partial-alias masking, followup loop metadata.
+  nested regions), scalable VFs, VPExpressionRecipe, active lane masks, masked
+  interleave groups, partial-alias masking, followup loop metadata, struct-returning vector variants.
+- Vector-function-abi-variant mappings: vfabi.goose (tryDemangleForVFABI, getVectorVariantNames, VFDatabase). The
+  demangled VFInfos are a stack (vfi_mark / vfi_release around each getMappings use). Users: LAA (calls with mappings
+  and no pointer args), legality (VecCallVariantsFound, masked variants in blockCanBePredicated), the legacy cost
+  (getVectorLibraryVariantFor, isScalarWithPredication), lv_plan decideCallWidening (findVectorVariant,
+  areVFParamsOk; the decision packs the variant as CWD_VARIANT | fn << 8), VPWidenCallRecipe (cost = getCallInstrCost
+  = 10 on X86), SLP (getSameOpcode, the call build check, getVectorCallCosts, codegen).
 - Files: iv_descriptors (RecurrenceDescriptor / InductionDescriptor), lv_legality (hints, legality, LAA glue),
   lv_interleave (InterleavedAccessInfo), lv_cm (widening / uniform / scalar decisions), lv_cost (the legacy
   LoopVectorizationCostModel costs, incl. interleave groups and minimal-bitwidth truncation), lv_minbw
@@ -1761,7 +1767,7 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
      addMinimumVectorEpilogueIterationCheck, EpilogueVectorizerEpilogueLoop skeleton, connectEpilogueVectorLoop
      (15 / 29 + 9 forced-VF);
   2. uncountable early exits (10 / 3);
-  3. vector-library variants (VFDatabase, findVectorVariant; legality fails loudly on mappings) (0 / 8);
+  3. vector-library variants: done (struct-returning variants still loud);
   4. AnyOf / FindIV / FindLast / in-loop / ordered reductions, fixed-order recurrences, stores of reductions to
      invariant addresses (3 / 45);
   5. optimizeVectorInductionWidthForTCAndVFUF (2 / 12), a new wide IV for the wide canonical IV (needs the spill

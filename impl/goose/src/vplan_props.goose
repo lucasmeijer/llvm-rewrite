@@ -197,7 +197,16 @@ recursive fn vp_uses_first_lane_only(r: i32, opv: i32) -> bool {
         for i in vp_nops(r) { if vp_op(r, i) == opv && !vu_scalar_op_at_arg(vpr[r].iid, i, true) { return false; } }
         return true;
     }
-    if k == VPR_WIDEN_CALL { vp_unported("VPWidenCallRecipe::usesFirstLaneOnly"); }
+    if k == VPR_WIDEN_CALL {
+        let fty = func_type(vpr[r].variant);
+        for i in vp_nops(r) - 1 {
+            if vp_op(r, i) != opv { continue; }
+            let at = ty_fn_param(fty, i);
+            let ak = types[at].kind;
+            if !(ty_is_int(at) || ty_is_fp(at) || ak == TK_PTR || ak == TK_BYTE) { return false; }
+        }
+        return true;
+    }
     if k == VPR_WIDEN_GEP { return vp_is_single_scalar(opv); }
     if k == VPR_VECTOR_END_POINTER || k == VPR_VECTOR_POINTER { return true; }
     if k == VPR_WIDEN_INT_OR_FP_INDUCTION || k == VPR_WIDEN_POINTER_INDUCTION { return opv == vp_op(r, 0) || opv == vp_op(r, 1); }

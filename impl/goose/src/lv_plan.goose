@@ -44,6 +44,7 @@ import fpu;
 import lv_cost;
 import vplan_cost;
 import loop_versioning;
+import vfabi;
 
 var lvp_use_alm: bool = false;     // CM.useActiveLaneMask()
 var lvp_use_alm_cf: bool = false;  // CM.useActiveLaneMaskForControlFlow()
@@ -597,12 +598,55 @@ fn lvp_decide_call_widening(vpi: i32, ops: const i32[:], vf: i64) -> i64 {
     let id = laa_vector_intrinsic_id_for_call(ci);
     if id != 0 && vpc_is_free_scalar_intrinsic(id) { return CWD_SCALARIZE; }
     let sc = vpc_replicate_call_cost(called, rty, ops, false, vf);
+    let vec_func = lvp_find_vector_variant(ci, ops, vf, cm_is_mask_required(ci));
+    var vcc = LC_INVALID;
+    if vec_func >= 0 { vcc = vpc_widen_call_call_cost(vec_func); }
     if id != 0 {
         let fmf = if vpr[vpi].f.ot == VOT_FMF || vpr[vpi].f.ot == VOT_FCMP { vpr[vpi].f.fmf } else { 0 };
         let ic = vpc_widen_intrinsic_call_cost(id, rty, ci, ops, fmf, vf);
-        if lc_valid(ic) && sc >= ic { return CWD_INTRINSIC; }
+        if lc_valid(ic) && sc >= ic && (vec_func < 0 || vcc >= ic) { return CWD_INTRINSIC; }
     }
+    if vec_func >= 0 && sc >= vcc { return CWD_VARIANT | ((vec_func as i64) << 8); }
     return CWD_SCALARIZE;
+}
+
+// areVFParamsOk(Info, Args, PSE, L)
+fn lvp_are_vf_params_ok(info: i32, args: const i32[:]) -> bool {
+    for k in vfi_nparams(info) {
+        let p = vfi_param(info, k);
+        if p.kind == VFP_VECTOR || p.kind == VFP_GLOBAL_PREDICATE { continue; }
+        let a = args[p.pos];
+        if p.kind == VFP_UNIFORM {
+            if !(sc_is_scevable(vp_scalar_type(a)) && sc_is_loop_invariant(vp_scev_for_value(a, lvp_pse, lvp_l), lvp_l)) { return false; }
+            continue;
+        }
+        if p.kind == VFP_LINEAR {
+            let s = vp_scev_for_value(a, lvp_pse, lvp_l);
+            if !(sc_is_addrec(s) && sc_is_affine(s) && sc_loop(s) == lvp_l) { return false; }
+            let st = sc_op(s, 1);
+            if !(sc_is_const(st) && ap_is_signed_int_n(sc_ap(st), 64) && ap_sext64(sc_ap(st)) == p.step) { return false; }
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+// findVectorVariant(CI, Args, VF, MaskRequired, PSE, L)
+fn lvp_find_vector_variant(ci: i32, args: const i32[:], vf: i64, mask_required: bool) -> i32 {
+    if call_is_nobuiltin(ci) { return -1; }
+    let m = vfi_mark();
+    var ms: i32[>..<] = [];
+    vf_get_mappings(ci, ms);
+    var r: i32 = -1;
+    for info in ms {
+        if vfi_tab[info].vf == vf && !vfi_tab[info].scalable && (!mask_required || vfi_is_masked(info)) &&
+           lvp_are_vf_params_ok(info, args) {
+            r = vfi_vector_function(info);
+            break;
+        }
+    }
+    vfi_release(m);
+    return r;
 }
 // VPWidenIntrinsicRecipe(CI, ID, Ops, Ty, Flags, MD, DL)
 fn vp_new_widen_intrinsic(ci: i32, id: i32, ops: const i32[:], ty: i32, from: i32, dl: i32) -> i32 {
@@ -611,6 +655,21 @@ fn vp_new_widen_intrinsic(ci: i32, id: i32, ops: const i32[:], ty: i32, from: i3
     vpr[r].may_read = inst_may_read_memory(ci);
     vpr[r].may_write = inst_may_write_memory(ci);
     vpr[r].may_se = inst_may_have_side_effects(ci);
+    vpr[r].f = vpr[from].f;
+    vp_md_copy(r, from);
+    return r;
+}
+
+// toScalarizedTy(Ty)
+fn lv_to_scalarized_ty(t: i32) -> i32 {
+    if ty_is_struct(t) { vp_unported("struct-returning vector function variants (toScalarizedTy of a struct)"); }
+    return ty_scalar(t);
+}
+// VPWidenCallRecipe(UV, Variant, CallArguments, Flags, Metadata, DL)
+fn vp_new_widen_call(ci: i32, variant: i32, ops: const i32[:], from: i32, dl: i32) -> i32 {
+    let rt = ty_fn_ret(func_type(variant));
+    let r = vp_new_single_def(VPR_WIDEN_CALL, ops, lv_to_scalarized_ty(rt), ci, dl);
+    vpr[r].variant = variant;
     vpr[r].f = vpr[from].f;
     vp_md_copy(r, from);
     return r;
@@ -635,6 +694,15 @@ fn lvp_make_call_widening_decisions() {
             if d == CWD_INTRINSIC {
                 if cb_nbundles(ci) != 0 { vp_unported("widening intrinsic calls with operand bundles"); }
                 nr = vp_new_widen_intrinsic(ci, laa_vector_intrinsic_id_for_call(ci), ops, vpv[vpr[vpi].def].ty, vpi, vpr[vpi].dl);
+            } else if (d & 0xFF) == CWD_VARIANT {
+                // masked variants take the mask as a trailing parameter
+                let variant = (d >> 8) as i32;
+                if ty_fn_nparams(func_type(variant)) > ops.len {
+                    let mask = if vp_is_masked(vpi) { vp_mask_of(vpi) } else { vp_true() };
+                    ops.push(mask);
+                }
+                ops.push(vp_op(vpi, vpm_num_ops_without_mask(vpi) - 1));
+                nr = vp_new_widen_call(ci, variant, ops, vpi, vpr[vpi].dl);
             } else {
                 nr = lvp_handle_replication(vpi);
             }

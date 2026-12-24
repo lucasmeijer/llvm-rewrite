@@ -16,6 +16,7 @@ import std;
 import loads;
 import apfloat;
 import ir;
+import vfabi;
 import irutil;
 import calls;
 import instinfo;
@@ -1810,11 +1811,10 @@ recursive fn slp_vt_call(e: i32, sty: i32, vecty: i32) -> i32 {
         let ic, lc = slp_vector_call_costs(ci, vecty, tys);
         use_intr = id != 0 && ic <= lc;
     }
-    if !use_intr { sv_fail("vector-library calls (VFDatabase::getVectorizedFunction)"); }
     if cb_nbundles(ci) > 0 { sv_fail("operand bundles on vectorized calls"); }
     // svt_stk: [OpVecs...] then [TysForDecl...] after a separator count
     let tys_mark = svt_stk.len;
-    if vu_overload_type_at_arg(id, -1, true) {
+    if use_intr && vu_overload_type_at_arg(id, -1, true) {
         if ty_is_struct(vecty) { sv_fail("struct-returning intrinsic calls"); }
         if vu_struct_return_overload_at_field(id, 0, true) { svt_stk.push(vecty); }
     }
@@ -1822,7 +1822,7 @@ recursive fn slp_vt_call(e: i32, sty: i32, vecty: i32) -> i32 {
     let ops_mark = svt_stk.len;
     // TysForDecl and OpVecs interleave in LLVM's order; keep a parallel run: (kind, value) pairs
     for i in cb_nargs(ci) {
-        if vu_scalar_op_at_arg(id, i, true) {
+        if use_intr && vu_scalar_op_at_arg(id, i, true) {
             var sa = cb_arg(ci, i);
             if id == IID_abs && mbw > 0 && mbw < dl_size_bits(vals[ci].ty) { sa = c_false(); }
             svt_stk.push(0); svt_stk.push(sa);
@@ -1837,7 +1837,7 @@ recursive fn slp_vt_call(e: i32, sty: i32, vecty: i32) -> i32 {
             opvec = sv_int_cast(opvec, vecty, slp_operand_signedness(e, i));
         }
         svt_stk.push(0); svt_stk.push(opvec);
-        if vu_overload_type_at_arg(id, i, true) { svt_stk.push(1); svt_stk.push(vals[opvec].ty); }
+        if use_intr && vu_overload_type_at_arg(id, i, true) { svt_stk.push(1); svt_stk.push(vals[opvec].ty); }
     }
     var opsv: i32[>..<] = [];
     var tfd: i32[>..<] = [];
@@ -1848,9 +1848,17 @@ recursive fn slp_vt_call(e: i32, sty: i32, vecty: i32) -> i32 {
         k += 2;
     }
     svt_stk.resize(mark);
-    let cf = au_get_declaration(id as i64, tfd);
+    var cf: i32 = -1;
+    if !use_intr {
+        // VFDatabase(*CI).getVectorizedFunction(VFShape::get(FTy, VF, false))
+        cf = vf_vectorized_function(ci, nvf, false);
+        if cf < 0 { fatal("internal: SLP: no vectorized function for a vectorizable call"); }
+    } else {
+        cf = au_get_declaration(id as i64, tfd);
+    }
     var v = vcb_call(cf, opsv, 0, "");
     v = slp_propagate_flags(e, v, 0, slp_no_mask(), false);
+    insts[inst_of(v)].cc = globs[glob_of(cf)].cc;
     v = slp_final_shuffle(v, e, sty);
     slp_te[e].vv = v;
     return v;

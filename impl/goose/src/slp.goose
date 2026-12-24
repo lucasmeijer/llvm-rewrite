@@ -15,6 +15,7 @@
 // See NOTES.md "SLPVectorizer" for the next steps.
 import std;
 import ir;
+import vfabi;
 import irutil;
 import calls;
 import instinfo;
@@ -594,10 +595,7 @@ fn slp_is_assume_like(id: i32) -> bool {
         id == IID_objectsize || id == IID_ptr_annotation || id == IID_var_annotation;
 }
 // VFDatabase::getMappings(CI) non-empty: a "vector-function-abi-variant" attribute (call site or callee)
-fn slp_has_vf_mappings(c: i32) -> bool {
-    if call_has_fn_str_attr(c, "vector-function-abi-variant") { slp_not_ported("VFDatabase::getMappings"); }
-    return false;
-}
+fn slp_has_vf_mappings(c: i32) -> bool { vf_has_mappings(c) }
 // isNonVectorizableInst(I, TLI)
 fn slp_is_non_vectorizable_inst(i: i32) -> bool {
     let o = iop(i);

@@ -303,3 +303,4 @@ lib/CodeGen/InlineAsmPrepare.cpp 0.9  # new-PM pass whole; no legacy wrapper / d
 lib/CodeGen/ShadowStackGCLowering.cpp 0.9  # new-PM pass whole; no legacy wrapper
 lib/CodeGen/LowerEmuTLS.cpp 0.85  # new-PM pass whole; no legacy pass (TargetPassConfig)
 lib/Transforms/CFGuard/CFGuard.cpp 0.85  # CFGuardPass whole; no legacy pass, isCFGuardCall / isCFGuardFunction
+lib/IR/VFABIDemangler.cpp 0.6  # tryDemangleForVFABI, getVectorVariantNames (vfabi.goose); not createFunctionType, setVectorVariantNames, hasValidParameterList
