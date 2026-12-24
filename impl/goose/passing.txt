@@ -4760,6 +4760,7 @@ tests/imported/llvm/Bitcode/thinlto-alias3.ll::opt
 tests/imported/llvm/Bitcode/thinlto-alias3.ll::roundtrip
 tests/imported/llvm/Bitcode/thinlto-empty-summary-section.ll::opt
 tests/imported/llvm/Bitcode/thinlto-empty-summary-section.ll::roundtrip
+tests/imported/llvm/Bitcode/thinlto-func-summary-vtableref-pgo.ll::opt
 tests/imported/llvm/Bitcode/thinlto-func-summary-vtableref-pgo.ll::roundtrip
 tests/imported/llvm/Bitcode/thinlto-function-summary-callgraph-cast.ll::opt
 tests/imported/llvm/Bitcode/thinlto-function-summary-callgraph-cast.ll::roundtrip
@@ -17057,9 +17058,13 @@ tests/imported/llvm/Transforms/PGOProfile/switch.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/thinlto_cspgo_gen.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/thinlto_cspgo_use.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/thinlto_cspgo_use.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp2.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp2.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp3.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp3.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp_droppeddead.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/thinlto_samplepgo_icp_droppeddead.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/timestamp.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/unreachable_bb.ll::roundtrip
