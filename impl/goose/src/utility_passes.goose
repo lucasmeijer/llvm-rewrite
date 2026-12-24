@@ -51,6 +51,8 @@ import speculate;
 import cfgutil;
 import knownbits;
 import vt;
+import inline_cost;
+import subtarget;
 import psi;
 import cg_atomic;
 import tti;
@@ -3697,5 +3699,104 @@ fn profile_summary_print(m: i32) {
         else if psi_is_function_entry_cold(f) { errs(" :cold entry "); }
         errs("\n");
         f = globs[glob_of(f)].next;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// InlineCostAnnotationPrinterPass: port of llvm/lib/Analysis/InlineCost.cpp (InlineCostAnnotationPrinterPass::run,
+// InlineCostCallAnalyzer::print, InlineCostAnnotationWriter::emitInstructionAnnot); the analyzer records the
+// InstructionCostDetailMap when ic_print_comments is set (inline_cost.goose).
+
+fn inline_cost_annotate(callee: i32) {
+    var bb = func_first_block(callee);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            var line: u8[>..] = [];
+            let k = ic_pc_find(i);
+            if k < 0 {
+                line.append("; No analysis for the instruction");
+            } else {
+                line.append(str("; cost before = ", ic_pc_cost_before[k], ", cost after = ", ic_pc_cost_after[k],
+                                ", threshold before = ", ic_pc_thr_before[k], ", threshold after = ", ic_pc_thr_after[k], ", "));
+                line.append(str("cost delta = ", ic_pc_cost_after[k] - ic_pc_cost_before[k]));
+                if ic_pc_thr_after[k] != ic_pc_thr_before[k] {
+                    line.append(str(", threshold delta = ", ic_pc_thr_after[k] - ic_pc_thr_before[k]));
+                }
+            }
+            let v = ca_simpl(i);
+            if v >= 0 {
+                line.append(", simplified to ");
+                if !is_constant(v) { fatal("print<inline-cost>: a simplified value that is not a constant is not ported"); }
+                let mark = out.len;
+                // Value::print(OS, true): a global variable prints its definition, other constants as an operand
+                if vals[v].kind == VK_GVAR { print_global_var(v); }
+                else if is_global(v) { fatal("print<inline-cost>: a simplified value that is a function or alias is not ported"); }
+                else { put_operand(v, true); }
+                line.append(out[mark..]);
+                out.resize(mark);
+            }
+            line.push('\n');
+            pr_annot_set(i, line);
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+}
+
+fn inline_cost_print(fv: i32) {
+    // FAM.getResult<TargetIRAnalysis>(F): the subtarget of F (its feature warnings)
+    st_touch(fv);
+    let p = get_inline_params();
+    var calls: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 { if is_callbase(i) { calls.push(i); } i = inst_next(i); }
+        bb = block_next(bb);
+    }
+    let m = globs[glob_of(fv)].module;
+    for cb in calls {
+        let callee = called_function(cb);
+        if callee < 0 || func_is_decl(callee) { continue; }
+        ic_print_comments = true;
+        ic_pc_inst.clear(); ic_pc_cost_before.clear(); ic_pc_cost_after.clear(); ic_pc_thr_before.clear(); ic_pc_thr_after.clear();
+        ca_push(callee, cb, p, false, psi_cached(), true, false);
+        // the pass passes an OptimizationRemarkEmitter, which makes ComputeFullInlineCost true
+        cas[ca_cur()].compute_full = true;
+        ca_analyze();
+        errs(str("      Analyzing call of ", val_name(callee), "... (caller:", val_name(fv), ")\n"));
+        // F.print(OS, &Writer): a SlotTracker for the module, the function incorporated by printFunction
+        out.clear();
+        printer_reset_slots();
+        process_module(m);
+        type_finder(m);
+        pr_annot_reset();
+        inline_cost_annotate(callee);
+        pr_annot_on = true;
+        print_function(callee);
+        pr_annot_on = false;
+        pr_annot_reset();
+        errs(out);
+        out.clear();
+        let c = ca_cur();
+        let x = cas[c];
+        errs(str("      NumConstantArgs: ", x.n_const_args, "\n"));
+        errs(str("      NumConstantOffsetPtrArgs: ", x.n_cop_args, "\n"));
+        errs(str("      NumAllocaArgs: ", x.n_alloca_args, "\n"));
+        errs(str("      NumConstantPtrCmps: ", x.n_ptr_cmps, "\n"));
+        errs(str("      NumConstantPtrDiffs: ", x.n_ptr_diffs, "\n"));
+        errs(str("      NumInstructionsSimplified: ", x.n_simplified, "\n"));
+        errs(str("      NumInstructions: ", x.num_instructions, "\n"));
+        errs(str("      NumInlineAsmInstructions: ", x.n_asm, "\n"));
+        errs(str("      SROACostSavings: ", x.sroa_savings, "\n"));
+        errs(str("      SROACostSavingsLost: ", x.sroa_lost, "\n"));
+        errs(str("      LoadEliminationCost: ", x.load_elim_cost, "\n"));
+        errs(str("      ContainsNoDuplicateCall: ", if x.contains_noduplicate { 1 } else { 0 }, "\n"));
+        errs(str("      Cost: ", x.cost, "\n"));
+        errs(str("      Threshold: ", x.threshold, "\n"));
+        errs("\n");
+        ca_pop();
+        ic_print_comments = false;
     }
 }

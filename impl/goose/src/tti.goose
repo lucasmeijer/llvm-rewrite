@@ -325,7 +325,8 @@ fn bp_compl(p: u32) -> u32 { (BP_D as u32) - p }
 
 // isLoweredToCall(F) (TargetTransformInfoImplBase)
 fn tti_is_lowered_to_call(f: i32) -> bool {
-    if func_iid(f) != 0 { return false; }
+    // F->isIntrinsic(): any "llvm." name, known or not
+    if func_iid(f) != 0 || globs[glob_of(f)].intrinsic != 0 { return false; }
     let l = globs[glob_of(f)].linkage as i64;
     if l == LK_INTERNAL || l == LK_PRIVATE || vals[f].name < 0 { return true; }
     let nm = sbytes(vals[f].name);

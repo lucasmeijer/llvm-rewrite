@@ -1996,6 +1996,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   function); IntegerDivision's unknown-weights marker says "integer-division"; the likely/unlikely branch weights
   (applyProfMetadataIfEnabled) are added whether or not the function has a profile; IRBuilder::CreateSwitch
   reserves 10 cases. -expand-div-rem-bits / -expand-fp-convert-bits take "-x v" (VALUE_FLAGS_MISC).
+- print<inline-cost> (2026-12-24): utility_passes.goose's inline_cost_print with hooks in inline_cost.goose
+  (ic_print_comments: onInstructionAnalysisStart/Finish records, the print statistics n_* in CAS). The printer pass
+  passes an ORE (ComputeFullInlineCost = true) and no GetTLI (isLoweredToCall skips the libfunc check).
+  TTI::isLoweredToCall is false for any "llvm." name (Function::isIntrinsic), known or not (tti.goose).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

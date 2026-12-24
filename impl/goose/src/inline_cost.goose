@@ -496,6 +496,9 @@ struct CAS {
     cost_at_bb_start: i64, cold_size: i64, decided_by_cost_threshold: bool, decided_by_cb: bool, single_bb: bool,
     sroa_savings: i64, sroa_lost: i64, with_bfi: bool, with_psi: bool,
     wl_base: i64,
+    // the statistics InlineCostCallAnalyzer::print shows (print<inline-cost>)
+    n_const_args: i64, n_cop_args: i64, n_alloca_args: i64, n_ptr_cmps: i64, n_ptr_diffs: i64, n_simplified: i64,
+    n_asm: i64,
     // bit k set once the analyzer's map of kind K_* k got an entry: lookups in a map that is still empty return
     // at once, as LLVM's separate DenseMaps / SmallPtrSets do, instead of hashing into the shared table
     kmask: u32
@@ -647,6 +650,7 @@ fn ca_on_inline_asm(asmv: i32) {
         }
         k++;
     }
+    cas[ca_cur()].n_asm += count;
     ca_add_cost(count * cost);
 }
 fn ca_on_block_analyzed(bb: i32) {
@@ -1288,6 +1292,7 @@ fn ca_visit_cmp(i: i32) -> bool {
         if rb >= 0 && lb == rb {
             let res = ap_icmp(lo, ro, inst_pred(i));
             ca_set_simpl(i, c_bool_of_type(vals[i].ty, res));
+            cas[ca_cur()].n_ptr_cmps += 1;
             return true;
         }
     }
@@ -1327,7 +1332,7 @@ recursive fn ca_visit_sub(i: i32) -> bool {
             let cl = ap_to_cint(ty_int(lo.w as i64), lo);
             let cr = ap_to_cint(ty_int(ro.w as i64), ro);
             let cs = ce_binop(OP_SUB, cl, cr, 0);
-            if cs >= 0 { ca_set_simpl(i, cs); return true; }
+            if cs >= 0 { ca_set_simpl(i, cs); cas[ca_cur()].n_ptr_diffs += 1; return true; }
         }
     }
     return ca_visit_binop(i);
@@ -1493,6 +1498,8 @@ fn ca_simplify_call_site(f: i32, cb: i32) -> bool {
 
 // isLoweredToCall(F, Call)
 fn ca_is_lowered_to_call(f: i32, cb: i32) -> bool {
+    // InlineCostAnnotationPrinterPass gives the analyzer no GetTLI
+    if ic_print_comments { return tti_is_lowered_to_call(f); }
     let lf = tli_get_libfunc(f);
     tli_cur_fn = f;
     if lf < 0 || !tli_has(lf) { return tti_is_lowered_to_call(f); }
@@ -1636,7 +1643,10 @@ recursive fn ca_analyze_block(bb: i32) -> i32 {
         let c = ca_cur();
         cas[c].num_instructions += 1;
         if iop(cur_i) == OP_EXTRACTELEMENT || ty_is_vector(vals[cur_i].ty) { cas[c].num_vector_instructions += 1; }
-        if !ca_visit(cur_i) { ca_on_missed_simplification(); }
+        // onInstructionAnalysisStart / Finish (InstructionCostDetailMap when PrintInstructionComments)
+        if ic_print_comments { ic_pc_note_start(cur_i); }
+        if ca_visit(cur_i) { cas[ca_cur()].n_simplified += 1; } else { ca_on_missed_simplification(); }
+        if ic_print_comments { ic_pc_note_finish(cur_i); }
         let c2 = ca_cur();
         var fail: i32 = -1;
         if cas[c2].is_recursive_call && !cas[c2].allow_recursive_call { fail = intern("recursive"); }
@@ -1652,6 +1662,29 @@ recursive fn ca_analyze_block(bb: i32) -> i32 {
         if ca_should_stop() { return intern("Call site analysis is not favorable to inlining."); }
     }
     return -1;
+}
+
+// PrintInstructionComments (InlineCostAnnotationPrinterPass): the InstructionCostDetailMap of the analysis
+var ic_print_comments: bool = false;
+var ic_pc_inst: i32[>..<];
+var ic_pc_cost_before: i64[>..<];
+var ic_pc_cost_after: i64[>..<];
+var ic_pc_thr_before: i64[>..<];
+var ic_pc_thr_after: i64[>..<];
+fn ic_pc_find(i: i32) -> i64 { for x, k in ic_pc_inst { if x == i { return k as i64; } } return -1; }
+fn ic_pc_note_start(i: i32) {
+    var k = ic_pc_find(i);
+    if k < 0 { k = ic_pc_inst.len; ic_pc_inst.push(i); ic_pc_cost_before.push(0); ic_pc_cost_after.push(0); ic_pc_thr_before.push(0); ic_pc_thr_after.push(0); }
+    let c = ca_cur();
+    ic_pc_cost_before[k] = cas[c].cost;
+    ic_pc_thr_before[k] = cas[c].threshold;
+}
+fn ic_pc_note_finish(i: i32) {
+    var k = ic_pc_find(i);
+    if k < 0 { k = ic_pc_inst.len; ic_pc_inst.push(i); ic_pc_cost_before.push(0); ic_pc_cost_after.push(0); ic_pc_thr_before.push(0); ic_pc_thr_after.push(0); }
+    let c = ca_cur();
+    ic_pc_cost_after[k] = cas[c].cost;
+    ic_pc_thr_after[k] = cas[c].threshold;
 }
 
 // The failure reason of the last analysis (-1 = success)
@@ -1678,10 +1711,13 @@ recursive fn ca_analyze() -> bool {
         let fa = func_arg(f, k);
         let ca_ = cb_arg(cb, k);
         ca_set_simpl(fa, ca_);
+        if is_constant(ca_) { cas[c].n_const_args += 1; }
         let off, base = ca_strip_inbounds_offsets(ca_);
         if off >= 0 {
             ca_set_cop(fa, base, ap_from_cint(off));
+            cas[c].n_cop_args += 1;
             if is_inst_op(base, OP_ALLOCA) {
+                cas[c].n_alloca_args += 1;
                 ca_set_sroa(fa, base);
                 ca_on_initialize_sroa_arg(base);
                 ca_set(K_SROA_EN, base, 1);
@@ -1764,7 +1800,9 @@ fn ca_push(callee: i32, cb: i32, p: IParams, with_bfi: bool, with_psi: bool, boo
         load_elim_cost: 0, vector_bonus: 0, single_bb_bonus: 0, threshold: p.default_threshold, static_bonus: 0,
         boost_indirect: boost, ignore_threshold: ignore_threshold, cba_enabled: cba, cost: 0, cost_at_bb_start: 0,
         cold_size: 0, decided_by_cost_threshold: false, decided_by_cb: false, single_bb: true, sroa_savings: 0,
-        sroa_lost: 0, with_bfi: with_bfi, with_psi: with_psi, wl_base: 0, kmask: 0 });
+        sroa_lost: 0, with_bfi: with_bfi, with_psi: with_psi, wl_base: 0,
+        n_const_args: 0, n_cop_args: 0, n_alloca_args: 0, n_ptr_cmps: 0, n_ptr_diffs: 0, n_simplified: 0, n_asm: 0,
+        kmask: 0 });
     tti_init_function(callee, globs[glob_of(callee)].module);
 }
 fn ca_pop() {
