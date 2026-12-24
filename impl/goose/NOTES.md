@@ -1988,7 +1988,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   are what they need.
 - x86_interleaved.goose (X86InterleavedAccess.cpp) lowers interleaved loads / stores with AVX; checked on the
   imported tests and the 261 O2 llc inputs with -mattr=+avx2 and +avx512f,+avx512bw,+avx512vl.
-- Not ported in the llc IR passes (fail loudly): AtomicExpand's generic / RMW / cmpxchg libcalls. ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every
+- AtomicExpand's libcalls (unaligned or oversized atomics): `__atomic_*_N` when canUseSizedAtomicCall, else the
+  generic `__atomic_load` / `store` / `exchange` / `compare_exchange` with entry-block allocas (AllocaBuilder keeps
+  the entry's original front as its insertion point, so the allocas come out in creation order) and lifetime
+  markers; an RMW without a generic libcall becomes a cmpxchg loop whose cmpxchg is expanded to
+  `__atomic_compare_exchange` at once (no fp-to-int bitcasts on that path). Checked on 48 CodeGen/X86/atomic*.ll /
+  cmpxchg*.ll RUN lines and the AtomicExpand/X86 tests (scripts/cmprun.sh style: RUN lines, -stop-before=x86-isel).
+- ConstantHoisting's -consthoist-gep is ported (checked with -consthoist-gep=1 on every
   ConstantHoisting test and the 261 O2 llc inputs).
 - opt registration: cg_opt_passes.goose (ids 2000..2199) hooks codegenprepare, atomic-expand, loop-reduce,
   canon-freeze, loop-term-fold, pre-isel-intrinsic-lowering, partially-inline-libcalls, consthoist,

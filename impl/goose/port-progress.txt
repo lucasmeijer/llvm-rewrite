@@ -259,7 +259,7 @@ lib/Object/RecordStreamer.cpp 0.5  # the symbol states; no symver aliases
 tools/llvm-link/llvm-link.cpp 0.5  # -S output, -only-needed, -internalize, -suppress-warnings; no -override, -import, archives, bitcode
 lib/CodeGen/CodeGenPrepare.cpp 0.9  # goose_cgir: cgp*.goose; not select-of-loads operands, optimizePhiType rewrites, splitLargeGEPOffsets, mergeSExts
 lib/Transforms/Scalar/LoopStrengthReduce.cpp 0.85  # goose_cgir: lsr*.goose; not OptimizeMax's rewrite, landing-pad edge splitting, NarrowSearchSpaceByDeletingCostlyFormulas, loop-term-fold
-lib/CodeGen/AtomicExpandPass.cpp 0.6  # goose_cgir: cg_atomic.goose: X86's expansions (casts, cmpxchg loops, fenced loads, sized load/store libcalls); not LL/SC, partword, masked intrinsics, generic/RMW/CAS libcalls
+lib/CodeGen/AtomicExpandPass.cpp 0.7  # goose_cgir: cg_atomic.goose: X86 expansions (casts, cmpxchg loops, fenced loads, all libcalls); not LL/SC, partword, masked intrinsics (no x86 use)
 lib/CodeGen/PreISelIntrinsicLowering.cpp 0.75  # goose_cgir: cg_preisel.goose, cg_lower_mem.goose, cg_expand_vp.goose: constant intrinsics, mem intrinsics kept as libcalls, mem*.inline loops, memset.pattern, VP expansion, load.relative, ObjC ARC calls; not ptrauth, protected.field.ptr, cond.loop, looptrap, scalable unary math
 lib/CodeGen/ExpandVectorPredication.cpp 0.95  # goose_cgir: cg_expand_vp.goose; not the constrained-FP fma calls (CreateConstrainedFPCall), scalable non-constant splats
 lib/Transforms/Utils/LowerMemIntrinsics.cpp 0.3  # goose_cgir: cg_lower_mem.goose: insertLoopExpansion (one unit per iteration), the unknown-size memcpy / memset loops, the memset.pattern loop; not known-size loops, memmove, atomic memcpy, wider loop types

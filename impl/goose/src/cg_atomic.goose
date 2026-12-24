@@ -115,7 +115,7 @@ fn cga_process(fv: i32, i0: i32) {
         return;
     }
     if o == OP_ATOMICRMW {
-        if !cga_size_supported(i, dl_store_size(vals[op(i, 1)].ty as i32)) { cga_np("an atomicrmw libcall"); }
+        if !cga_size_supported(i, dl_store_size(vals[op(i, 1)].ty as i32)) { cga_rmw_libcall(i); return; }
         let rop = insts[inst_of(i)].pred as i64;
         let vt = vals[op(i, 1)].ty as i32;
         // shouldCastAtomicRMWIInIR: xchg of a floating-point or pointer value
@@ -129,7 +129,7 @@ fn cga_process(fv: i32, i0: i32) {
         return;
     }
     if o == OP_CMPXCHG {
-        if !cga_size_supported(i, dl_store_size(vals[op(i, 1)].ty as i32)) { cga_np("a cmpxchg libcall"); }
+        if !cga_size_supported(i, dl_store_size(vals[op(i, 1)].ty as i32)) { cga_cas_libcall(i); return; }
         if ty_kind(vals[op(i, 1)].ty) == TK_PTR { i = cga_convert_cmpxchg(i); }
         // shouldExpandAtomicCmpXchgInIR: None; no fences, no trailing fence; getMinCmpXchgSizeInBits is 0
         return;
@@ -586,7 +586,10 @@ fn cga_build_rmw_value(rop: i64, loaded: i32, v: i32) -> i32 {
 }
 fn c_all_ones_cga(t: i32) -> i32 { c_int(t, -1) }
 // insertRMWCmpXchgLoop + createCmpXchgInstFun, for expandAtomicRMWToCmpXchg(AI)
-fn cga_expand_rmw_to_cmpxchg(ai: i32) {
+fn cga_expand_rmw_to_cmpxchg(ai: i32) { cga_expand_rmw_to_cmpxchg_impl(ai, false); }
+// expandAtomicRMWToCmpXchg(AI, CreateCmpXchg): createCmpXchgInstFun, or (libcall_cas) the cmpxchg of
+// expandAtomicRMWToLibcall's fallback, expanded to a __atomic_compare_exchange call right away
+fn cga_expand_rmw_to_cmpxchg_impl(ai: i32, libcall_cas: bool) {
     let fv = block_func(inst_parent(ai));
     if func_has_fn_attr(fv, AK_StrictFP) { cga_np("an atomicrmw cmpxchg loop in a strictfp function"); }
     cab_begin(ai);
@@ -614,7 +617,7 @@ fn cga_expand_rmw_to_cmpxchg(ai: i32) {
     // createCmpXchgInstFun
     var nv = nv0;
     var lv = pn;
-    let need_bc = ty_is_fp(vals[nv].ty as i32) || ty_is_vector(vals[nv].ty as i32);
+    let need_bc = !libcall_cas && (ty_is_fp(vals[nv].ty as i32) || ty_is_vector(vals[nv].ty as i32));
     if need_bc {
         let it = ty_int(cga_prim_bits(vals[nv].ty as i32));
         nv = cab_cast(OP_BITCAST, nv, it, "");
@@ -626,6 +629,12 @@ fn cga_expand_rmw_to_cmpxchg(ai: i32) {
     let succ = cab_extractvalue(pair, 1, "success");
     var nl = cab_extractvalue(pair, 0, "newloaded");
     if need_bc { nl = cab_cast(OP_BITCAST, nl, rt, ""); }
+    if libcall_cas {
+        // expandAtomicCASToLibcall(Pair, ...) with its own IRBuilder at the cmpxchg
+        let sb = irb_bb; let sp = irb_pos; let sh = irb_head; let sd = irb_dl;
+        cga_cas_libcall(pair);
+        irb_bb = sb; irb_pos = sp; irb_head = sh; irb_dl = sd;
+    }
     phi_add_incoming(pn, nl, loopb);
     let br = cab_insert(create_inst(OP_CONDBR, T_VOID, [succ, exitb, loopb]), "");
     cga_unknown_weights(br);
@@ -771,56 +780,176 @@ fn cga_emit_bit_test_intrinsic(ai: i32) {
 }
 fn lsr_ctz_cga(x: u64) -> i64 { if x == 0 { return 64; } var n: i64 = 0; var y = x; while (y & 1) == 0 { n++; y = y >> 1; } return n; }
 
-// expandAtomicLoadToLibcall / expandAtomicStoreToLibcall through expandAtomicOpToLibcall: the sized
-// __atomic_load_N / __atomic_store_N calls (canUseSizedAtomicCall); the generic forms with allocas fail loudly
+// expandAtomicLoadToLibcall / expandAtomicStoreToLibcall (handleUnsupportedAtomicSize when it fails)
 fn cga_load_store_libcall(i: i32, is_load: bool) {
-    let vt = if is_load { vals[i].ty as i32 } else { vals[op(i, 0)].ty as i32 };
-    let size = dl_store_size(vt);
-    let al = cga_align(i);
+    let x = insts[inst_of(i)];
+    let size = dl_store_size(if is_load { vals[i].ty as i32 } else { vals[op(i, 0)].ty as i32 });
+    let ok = if is_load { cga_op_to_libcall(i, CGA_LC_LOAD, size, cga_align(i), op(i, 0), -1, -1, x.ord, 0) }
+             else { cga_op_to_libcall(i, CGA_LC_STORE, size, cga_align(i), op(i, 1), op(i, 0), -1, x.ord, 0) };
+    if !ok { cga_np(if is_load { "an unsupported atomic load size" } else { "an unsupported atomic store size" }); }
+}
+// expandAtomicCASToLibcall
+fn cga_cas_libcall(ci: i32) {
+    let x = insts[inst_of(ci)];
+    let size = dl_store_size(vals[op(ci, 1)].ty as i32);
+    if !cga_op_to_libcall(ci, CGA_LC_CAS, size, cga_align(ci), op(ci, 0), op(ci, 2), op(ci, 1), x.ord, x.ord2) {
+        cga_np("an unsupported cmpxchg size");
+    }
+}
+// expandAtomicRMWToLibcall: a sized or generic libcall (GetRMWLibcall), else a cmpxchg loop whose cmpxchg becomes a
+// libcall
+fn cga_rmw_libcall(ai: i32) {
+    let x = insts[inst_of(ai)];
+    let rop = x.pred as i64;
+    let kind = cga_rmw_libcall_kind(rop);
+    let size = dl_store_size(vals[op(ai, 1)].ty as i32);
+    if kind >= 0 && cga_op_to_libcall(ai, kind, size, cga_align(ai), op(ai, 0), op(ai, 1), -1, x.ord, 0) { return; }
+    cga_expand_rmw_to_cmpxchg_impl(ai, true);
+}
+
+// the libcall families (RTLIB::ATOMIC_*): index 0 is the generic (unsized) call
+let CGA_LC_LOAD = 0;
+let CGA_LC_STORE = 1;
+let CGA_LC_CAS = 2;
+let CGA_LC_XCHG = 3;
+let CGA_LC_ADD = 4;
+let CGA_LC_SUB = 5;
+let CGA_LC_AND = 6;
+let CGA_LC_OR = 7;
+let CGA_LC_XOR = 8;
+let CGA_LC_NAND = 9;
+fn cga_libcall_base(kind: i64) -> const u8[:] {
+    return match kind {
+        0 => "__atomic_load", 1 => "__atomic_store", 2 => "__atomic_compare_exchange", 3 => "__atomic_exchange",
+        4 => "__atomic_fetch_add", 5 => "__atomic_fetch_sub", 6 => "__atomic_fetch_and", 7 => "__atomic_fetch_or",
+        8 => "__atomic_fetch_xor", _ => "__atomic_fetch_nand",
+    };
+}
+// GetRMWLibcall(Op): -1 = {} (min / max / fp / wrap / cond operations)
+fn cga_rmw_libcall_kind(rop: i64) -> i64 {
+    if rop == RMW_XCHG { return CGA_LC_XCHG; }
+    if rop == RMW_ADD { return CGA_LC_ADD; }
+    if rop == RMW_SUB { return CGA_LC_SUB; }
+    if rop == RMW_AND { return CGA_LC_AND; }
+    if rop == RMW_OR { return CGA_LC_OR; }
+    if rop == RMW_XOR { return CGA_LC_XOR; }
+    if rop == RMW_NAND { return CGA_LC_NAND; }
+    return -1;
+}
+
+// AllocaBuilder(&F->getEntryBlock().front()).CreateAlloca(Ty) + setAlignment(AllocaAlignment)
+fn cga_entry_alloca(front: i32, t: i32, al: i64) -> i32 {
+    let sb = irb_bb; let sp = irb_pos; let sh = irb_head; let sd = irb_dl;
+    irb_set_before(front);
+    let a = create_inst(OP_ALLOCA, ty_ptr(dl_alloca_addr_space), [c_int(T_I32, 1)]);
+    insts[inst_of(a)].ty2 = t;
+    sr_set_inst_align(a, al);
+    irb_insert(a, "", false);
+    irb_bb = sb; irb_pos = sp; irb_head = sh; irb_dl = sd;
+    return a;
+}
+
+// expandAtomicOpToLibcall(I, Size, Alignment, PointerOperand, ValueOperand, CASExpected, Ordering, Ordering2,
+// Libcalls); -1 for a null operand
+fn cga_op_to_libcall(i: i32, kind: i64, size: i64, al: i64, p0: i32, valop: i32, casexp: i32, ord: u8, ord2: u8) -> bool {
+    let fv = inst_func(i);
+    // AllocaBuilder(&F->getEntryBlock().front()): a fixed insertion point
+    let front = block_first(func_entry(fv));
     let largest: i64 = if cgp_dl_largest_legal_int_bits() >= 64 { 16 } else { 8 };
     let sized = al >= size && (size == 1 || size == 2 || size == 4 || size == 8 || size == 16) && size <= largest;
-    if !sized { cga_np("an atomic load / store libcall with allocas (__atomic_load / __atomic_store)"); }
+    if x86_is_windows() && size == 16 { cga_np("16-byte atomic libcalls on Windows (<2 x i64>)"); }
     let sit = ty_int(size * 8);
+    let aal = dl_align(sit, false);
+    let has_result = vals[i].ty as i32 != T_VOID;
+    // the generic forms exist for load / store / cmpxchg / xchg only
+    if !sized && kind >= CGA_LC_ADD { return false; }
     // IRBuilder<> Builder(I)
     irb_set_prefix("");
     irb_set_before(i);
-    let ordv = c_int(T_I32, cga_to_cabi(insts[inst_of(i)].ord));
-    let p0 = op(if is_load { i } else { i }, if is_load { 0 } else { 1 });
-    let ptr = if ptr_as_cga(vals[p0].ty as i32) != 0 { irb_cast(OP_ADDRSPACECAST, p0, T_PTR, "", false) } else { p0 };
+    let ordv = c_int(T_I32, cga_to_cabi(ord));
     var args: i32[>..<] = [];
+    if !sized { args.push(c_int(ty_int(dl_ptr(0).bits), size)); }
+    let ptr = if ptr_as_cga(vals[p0].ty as i32) != 0 { irb_cast(OP_ADDRSPACECAST, p0, T_PTR, "", false) } else { p0 };
     args.push(ptr);
-    if !is_load { args.push(cga_bit_preserving_cast_chain(op(i, 0), sit)); }
+    var a_cas: i32 = -1;
+    var a_val: i32 = -1;
+    var a_res: i32 = -1;
+    if casexp >= 0 {
+        a_cas = cga_entry_alloca(front, vals[casexp].ty as i32, aal);
+        irb_lifetime(true, a_cas);
+        irb_store(casexp, a_cas, aal, false);
+        args.push(a_cas);
+    }
+    if valop >= 0 {
+        if sized {
+            args.push(cga_bit_preserving_cast_chain(valop, sit));
+        } else {
+            a_val = cga_entry_alloca(front, vals[valop].ty as i32, aal);
+            irb_lifetime(true, a_val);
+            irb_store(valop, a_val, aal, false);
+            args.push(a_val);
+        }
+    }
+    if casexp < 0 && has_result && !sized {
+        a_res = cga_entry_alloca(front, vals[i].ty as i32, aal);
+        irb_lifetime(true, a_res);
+        args.push(a_res);
+    }
     args.push(ordv);
-    var ats: i32[>..<] = [];
-    for a in args { ats.push(vals[a].ty as i32); }
-    let rt = if is_load { sit } else { T_VOID };
+    if casexp >= 0 { args.push(c_int(T_I32, cga_to_cabi(ord2))); }
+    var rt = T_VOID;
+    var al_attrs: i32 = 0;
+    if casexp >= 0 {
+        rt = T_I1;
+        // Attr.addRetAttribute(Ctx, Attribute::ZExt)
+        let ze: i32[1] = [attr_enum(AK_ZExt)];
+        let sets: i32[2] = [0, aset_get(ze[..])];
+        al_attrs = alist_get(sets[..]);
+    } else if has_result && sized {
+        rt = sit;
+    }
     let fat = ints.len as i32;
     ints.push(rt);
-    for t in ats { ints.push(t); }
-    let fty = ty_func_run(fat, (ats.len + 1) as i64, false);
+    for a in args { ints.push(vals[a].ty as i32); }
+    let fty = ty_func_run(fat, (args.len + 1) as i64, false);
     var nm: u8[>..] = [];
-    nm.append(if is_load { "__atomic_load_" } else { "__atomic_store_" });
-    format(nm, size);
-    let f = module_get_or_insert_function(nm, fty, 0);
+    nm.append(cga_libcall_base(kind));
+    if sized { nm.push('_'); format(nm, size); }
+    let f = module_get_or_insert_function(nm, fty, al_attrs);
     var cops: i32[>..<] = [];
     for a in args { cops.push(a); }
     cops.push(f);
     let call = create_inst(OP_CALL, rt, cops);
     insts[inst_of(call)].ty2 = fty;
+    insts[inst_of(call)].attrs = al_attrs;
     irb_insert(call, "", false);
-    if is_load {
+    if valop >= 0 && !sized { irb_lifetime(false, a_val); }
+    if casexp >= 0 {
+        let t = vals[i].ty as i32;
+        let eo = irb_load(vals[casexp].ty as i32, a_cas, aal, false, "", false);
+        irb_lifetime(false, a_cas);
+        var v = irb_insertvalue(c_poison(t), eo, [0], "");
+        v = irb_insertvalue(v, call, [1], "");
+        rauw(i, v);
+    } else if has_result {
         let t = vals[i].ty as i32;
         var v = call;
-        if ty_is_vector(t) && ty_kind(ty_scalar(t)) == TK_PTR && !ty_is_vector(vals[call].ty) {
-            let bc = irb_cast(OP_BITCAST, call, cga_intptr_type(t), "", false);
-            v = irb_cast(OP_INTTOPTR, bc, t, "", false);
+        if sized {
+            if ty_is_vector(t) && ty_kind(ty_scalar(t)) == TK_PTR && !ty_is_vector(vals[call].ty) {
+                let bc = irb_cast(OP_BITCAST, call, cga_intptr_type(t), "", false);
+                v = irb_cast(OP_INTTOPTR, bc, t, "", false);
+            } else {
+                v = cga_bit_or_pointer_cast(call, t);
+            }
         } else {
-            v = cga_bit_or_pointer_cast(call, t);
+            v = irb_load(t, a_res, aal, false, "", false);
+            irb_lifetime(false, a_res);
         }
         rauw(i, v);
     }
     inst_erase_from_parent(i);
     cga_changed = true;
+    return true;
 }
 fn ptr_as_cga(t: i32) -> i64 { if ty_kind(t) == TK_PTR { types[t].n as i64 } else { 0 } }
 // toCABI(AtomicOrdering)
