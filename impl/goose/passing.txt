@@ -3063,6 +3063,7 @@ tests/fuzz/lv-struct-result-contained-types.ll::roundtrip
 tests/fuzz/lvi-per-pred-ranges.ll::roundtrip
 tests/fuzz/partial-inliner-map-threshold.ll::roundtrip
 tests/fuzz/prof-inject-negative-entry-count.ll::roundtrip
+tests/fuzz/slp-negative-reg-size.ll::opt
 tests/fuzz/slp-negative-reg-size.ll::roundtrip
 tests/fuzz/speculative-devirt-then-inliner.ll::roundtrip
 tests/fuzz/structurizecfg-skip-uniform-regions.ll::roundtrip
