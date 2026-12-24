@@ -620,6 +620,7 @@ let RW_GUARDS = 5;        // applyLoopGuards' rewriter (scev_btc.goose)
 let RW_PREDICATE = 6;     // SCEVPredicateRewriter
 let RW_NORMALIZE = 7;     // NormalizeDenormalizeRewriter (ScalarEvolutionNormalization.cpp); pos = Denormalize
 let RW_PARAM = 8;         // SCEVParameterRewriter with one entry: the unknown of value `becond` becomes `l`
+let RW_PTR2ADDR = 9;      // SCEVPtrToAddrRewriter (LoopUtils.cpp addDiffRuntimeChecks)
 
 struct RW { kind: i32, l: i32, serial: i32, seen_variant: bool, seen_other: bool, valid: bool, becond: i32, pos: bool }
 var sc_rw_cache = hm_new();
@@ -660,6 +661,13 @@ recursive fn sc_rw_visit_impl(rw: RW&, s: i32) -> i32 {
         return s;
     }
     if k == SC_ADDREC && rw.kind as i64 == RW_NORMALIZE { return sc_rw_normalize_addrec(rw, s); }
+    if k == SC_PTRTOINT && rw.kind as i64 == RW_PTR2ADDR {
+        // a ptrtoint to the address type becomes a ptrtoaddr
+        let o0 = sc_op(s, 0);
+        let o = sc_rw_visit(rw, o0);
+        if sc_ty(s) == ty_int(dl_ptr(sc_ptr_as(sc_ty(o0))).idx) { return sc_get_ptr_to_addr(o); }
+        return if o == o0 { s } else { sc_get_ptr_to_int(o, sc_ty(s)) };
+    }
     if rw.kind as i64 == RW_GUARDS { return sc_guards_visit(rw, s); }
     if rw.kind as i64 == RW_PREDICATE && (k == SC_ZEXT || k == SC_SEXT) { return sc_rw_predicate_ext(rw, s); }
     return sc_rw_default(rw, s);
@@ -700,6 +708,7 @@ recursive fn sc_rw_default(rw: RW&, s: i32) -> i32 {
 
 recursive fn sc_rw_visit_unknown(rw: RW&, s: i32) -> i32 {
     let kind = rw.kind as i64;
+    if kind == RW_PTR2ADDR { return s; }
     if kind == RW_INIT || kind == RW_POSTINC {
         if !sc_is_loop_invariant(s, rw.l) { rw.seen_variant = true; }
         return s;

@@ -238,13 +238,6 @@ fn lrt_destroy() {
     if !mem_used { block_erase(lrt_mem_block); }
 }
 
-// SCEVPtrToAddrRewriter: diff check starts are getPtrToAddrExpr already; a ptrtoint inside them would need the
-// rewrite
-recursive fn lrt_has_ptr_to_int(s: i32) -> bool {
-    if sc_kind(s) == SC_PTRTOINT { return true; }
-    for k in sc_nops(s) { if lrt_has_ptr_to_int(sc_op(s, k)) { return true; } }
-    return false;
-}
 
 // addDiffRuntimeChecks(Loc, Checks, Expander, GetVF, IC) (the expander is active)
 fn lrt_add_diff_runtime_checks(loc: i32, vf: i64, ic: i64) -> i32 {
@@ -252,6 +245,7 @@ fn lrt_add_diff_runtime_checks(loc: i32, vf: i64, ic: i64) -> i32 {
     var mem_check: i32 = -1;
     var seen_d: i32[>..<] = [];
     var seen_t: i32[>..<] = [];
+    var rewriter = rw_new(RW_PTR2ADDR, -1);   // SCEVPtrToAddrRewriter Rewriter(SE, DL)
     var thr_ty: i32[>..<] = [];
     var thr_n: i64[>..<] = [];
     var thr_v: i32[>..<] = [];
@@ -273,8 +267,9 @@ fn lrt_add_diff_runtime_checks(loc: i32, vf: i64, ic: i64) -> i32 {
             thr = lvb_binop(OP_SUB, m, one, "");
             thr_ty.push(ty); thr_n.push(n); thr_v.push(thr);
         }
-        if lrt_has_ptr_to_int(sink_start) || lrt_has_ptr_to_int(src_start) { fatal("loop-vectorize: SCEVPtrToAddrRewriter of a ptrtoint is not supported yet"); }
-        let diff = sx_expand_code_for_at(sc_minus(sink_start, src_start), ty, loc);
+        let sink_rw = sc_rw_visit(rewriter, sink_start);
+        let src_rw = sc_rw_visit(rewriter, src_start);
+        let diff = sx_expand_code_for_at(sc_minus(sink_rw, src_rw), ty, loc);
         var dup = false;
         for j in seen_d.len { if seen_d[j] == diff && seen_t[j] == thr { dup = true; } }
         if dup { continue; }

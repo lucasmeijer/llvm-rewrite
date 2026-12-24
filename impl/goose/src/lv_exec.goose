@@ -323,7 +323,12 @@ fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
     vpt_simplify_recipes();
     let rse = lvx_requires_scalar_epilogue();
     if kind == LVX_KIND_NONE { vpt_remove_branch_on_const(false); }
-    if vp_single_succ(vph.entry) == vp_scalar_preheader() { vp_unported("a vector loop that never executes"); }
+    if vp_single_succ(vph.entry) == vp_scalar_preheader() {
+        // the vector loop would be dead: nothing is generated (the VectorizationDead remark has the loop-vectorize
+        // tag, which our remark filters never select); the epilogue path would go on with an unexecuted main plan
+        if kind != LVX_KIND_NONE { vp_unported("a vector loop that never executes, with epilogue vectorization"); }
+        return;
+    }
     vpt_remove_dead_recipes();
     vpx_convert_to_concrete_recipes();
     let tail_folded = vp_has_tail_folded();
