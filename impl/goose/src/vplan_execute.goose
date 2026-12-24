@@ -683,20 +683,20 @@ fn vp_scalar_iv_steps_execute(r: i32) {
     let base = vts_get_lane(vp_op(r, 0), 0);
     let step = vts_get_lane(vp_op(r, 1), 0);
     let bty = ty_scalar(vals[base].ty);
-    if !ty_is_int(bty) { vp_unported("FP scalar IV steps"); }
+    let is_int = ty_is_int(bty);
+    let add_op = if is_int { OP_ADD } else { vpr[r].ind_opcode };
+    let mul_op = if is_int { OP_MUL } else { OP_FMUL };
     let first_only = vp_only_first_lane_used(vpr[r].def);
     let end_lane = if first_only { 1 } else { vts_vf };
     let si = if vp_nops(r) == 4 { vp_op(r, 3) } else { -1 };
-    let start0 = if si >= 0 { vts_get(si, true) } else { c_int(bty, 0) };
-    let bits = ty_bits(bty);
+    let start0 = if si >= 0 { vts_get(si, true) } else { c_null(bty) };
     for lane in end_lane {
-        let lv = c_int(bty, lane);
-        let start = vxb_binop(OP_ADD, start0, lv, "");
-        let mul = vxb_binop(OP_MUL, start, step, "");
-        let add = vxb_binop(OP_ADD, base, mul, "");
+        let lv = if is_int { c_int(bty, lane) } else { c_fp_from_f64(bty, lane as f64) };
+        let start = vxb_binop(add_op, start0, lv, "");
+        let mul = vxb_binop(mul_op, start, step, "");
+        let add = vxb_binop(add_op, base, mul, "");
         vts_set_lane(vpr[r].def, add, lane);
     }
-    let x = bits;
     vxb_fmf = sfmf;
 }
 

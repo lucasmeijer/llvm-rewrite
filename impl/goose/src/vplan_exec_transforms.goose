@@ -7,6 +7,7 @@
 // expandSCEVs, addMinimumIterationCheck. Unported paths fail loudly.
 import std;
 import cfold;
+import constfold;
 import ir;
 import irutil;
 import instinfo;
@@ -143,7 +144,7 @@ fn vpu_add_start_index_for_scalar_steps(steps: i32, part: i64) {
     if part == 0 { return; }
     vpb_set_before(steps);
     let base_ty = vp_scalar_type(vp_op(steps, 0));
-    let int_ty = ty_int(ty_bits(ty_scalar(base_ty)));
+    let int_ty = ty_int(cf_prim_bits(ty_scalar(base_ty)));
     var si = vp_op(steps, 2);
     if part > 1 {
         si = vp_val(vpb_nary(OP_MUL as i32, [si, vp_const_int(vp_scalar_type(si), part as u64)], vpf_wrap(false, false), -1, "", -1));
@@ -537,7 +538,19 @@ fn vpx_lane_def(v: i32, lane: i64) -> i32 { let x = hm_get(vpx_lane_defs, v as u
 fn vpx_add_lane_to_start_index(steps: i32, lane: i64, insert_pt: i32) {
     let base_ty = vp_scalar_type(vp_op(steps, 0));
     let old = if vp_nops(steps) == 4 { vp_op(steps, 3) } else { -1 };
-    if ty_is_fp(base_ty) { vp_unported("FP scalar IV steps lanes"); }
+    if ty_is_fp(base_ty) {
+        var sl = lane;
+        if old < 0 && vpr[steps].ind_opcode == OP_FSUB { sl = -sl; }
+        let lo = vp_live_in(c_fp_from_f64(base_ty, sl as f64));
+        let ao = vpr[steps].ind_opcode;
+        var nwf = lo;
+        if old >= 0 {
+            vpb_set_before(insert_pt);
+            nwf = vp_val(vpb_nary(ao as i32, [old, lo], vpf_fmf(0), -1, "", -1));
+        }
+        if vp_nops(steps) == 4 { vp_set_operand(steps, 3, nwf); } else { vp_add_operand(steps, nwf); }
+        return;
+    }
     let bits = ty_bits(base_ty);
     let mask: u64 = if bits >= 64 { 0xFFFFFFFFFFFFFFFF } else { ((1 as u64) << (bits as u64)) - 1 };
     let lane_off = vp_const_int(base_ty, (lane as u64) & mask);

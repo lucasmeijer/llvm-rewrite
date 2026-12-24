@@ -8,6 +8,7 @@
 // Vector factors are fixed (X86 has no scalable vectors; scalable requests fail loudly): a VF is an i64.
 import std;
 import psi;
+import cfold;
 import ir;
 import irutil;
 import instinfo;
@@ -363,7 +364,7 @@ fn cfg_smallest_and_widest_types() -> i64, i64 {
     var mx: i64 = 8;
     if cfg_elem_types.len == 0 && lvl_rdx_desc.len != 0 {
         for d in lvl_rdx_desc {
-            let rb = ty_bits(ty_scalar(rdx_descs[d].rty));
+            let rb = cf_prim_bits(ty_scalar(rdx_descs[d].rty));   // getScalarSizeInBits (FP recurrences too)
             let mw = rdx_descs[d].min_width;
             let a = if mw < rb { mw } else { rb };
             if a < mn { mn = a; }
