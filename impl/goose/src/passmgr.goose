@@ -563,6 +563,8 @@ recursive fn parse_function_elem(e: i32) -> i32 {
         if a < 0 {
             let rmid, rmarg, rmreq = mp_parse_function(name);
             if rmid >= 0 { return new_pnode(PK_PASS, rmid, rmarg, rmreq, pelems[e].name); }
+            let rxid, rxarg, rxreq = xp_parse_function(name);
+            if rxid >= 0 { return new_pnode(PK_PASS, rxid, rxarg, rxreq, pelems[e].name); }
             if llvm_knows(name, 'f') { not_implemented(name); }
             perr_pipeline(str("unknown function pass '", name, "'"));
         }

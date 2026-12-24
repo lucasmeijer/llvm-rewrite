@@ -238,8 +238,9 @@ let KNOWN_FLAGS_LV: const u8[:][] = [
 
 // Flags whose non-default value is not supported (checked before the pipeline runs).
 fn flags_check_unsupported() {
-    // optimization remarks: only wpd.goose emits them, so only its pass name is accepted as the -pass-remarks regex
-    if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" {
+    // optimization remarks: only wpd.goose and loop_unroll_and_jam.goose emit them, so only their pass names are
+    // accepted as the -pass-remarks regex
+    if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" && flag_str("pass-remarks") != "loop-unroll-and-jam" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
     }
 }

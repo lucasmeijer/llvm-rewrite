@@ -100,9 +100,12 @@ fn aa_pipeline_init() {
         aa_kinds.push(AAK_GLOBALS as i32);
         return;
     }
+    // while (!PipelineText.empty()) { std::tie(Name, PipelineText) = PipelineText.split(','); ... }: an empty
+    // pipeline has no AA, and a trailing comma ends the list
     var st: i64 = 0;
-    for i in 0..text.len + 1 {
-        if i < text.len && text[i] != ',' { continue; }
+    while st < text.len {
+        var i = st;
+        while i < text.len && text[i] != ',' { i++; }
         let nm = text[st..i];
         st = i + 1;
         if nm == "basic-aa" { aa_kinds.push(AAK_BASIC as i32); }

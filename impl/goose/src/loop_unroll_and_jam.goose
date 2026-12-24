@@ -3,9 +3,10 @@
 // tryToUnrollAndJamLoop (both), LoopUnrollAndJamPass::run) and llvm/lib/Transforms/Utils/LoopUnrollAndJam.cpp
 // (partitionLoopBlocks, partitionOuterLoopBlocks (both), processHeaderPhiOperands, moveHeaderPhiOperandsToForeBlocks,
 // UnrollAndJamLoop, getLoadsAndStores, preservesForwardDependence, preservesBackwardDependence, checkDependency,
-// checkDependencies, isEligibleLoopForm, getInnerMostLoop, isSafeToUnrollAndJam), with
+// checkDependencies, isEligibleLoopForm, getInnerMostLoop, isSafeToUnrollAndJam; the FullyUnrolled / PartialUnrolled
+// remarks for -pass-remarks=loop-unroll-and-jam), with
 // hasIterationCountInvariantInParent (llvm/lib/Transforms/Utils/LoopUtils.cpp), appendLoopsToWorklist and
-// MergeBlockSuccessorsIntoGivenBlocks (llvm/lib/Transforms/Utils/BasicBlockUtils.cpp). Remarks are not emitted.
+// MergeBlockSuccessorsIntoGivenBlocks (llvm/lib/Transforms/Utils/BasicBlockUtils.cpp).
 // UnrollAndJamLoop passes its Loop** EpilogueLoop argument as UnrollRuntimeLoopRemainder's bool
 // RuntimeUnrollMultiExit (and no ResultLoop), as LLVM 23 does: multi-exit is on and no epilogue loop comes back.
 import std;
@@ -42,6 +43,9 @@ import dependence_analysis;
 import bpi;
 import loop_versioning;
 import gen_iids;
+import dinfo;
+import mem2reg;
+import inline_function;
 
 let LUJ_UINT_MAX: i64 = 0xFFFFFFFF;
 
@@ -348,6 +352,18 @@ fn luj_unroll_and_jam_loop(l0: i32, count: i64, trip_count: i64, trip_multiple: 
     }
     sc_forget_loop(l);
     sc_forget_block_and_loop_dispositions_all();
+    if flag_str("pass-remarks") == "loop-unroll-and-jam" {
+        // OptimizationRemark(DEBUG_TYPE, "FullyUnrolled" / "PartialUnrolled", L->getStartLoc(), L->getHeader())
+        var r: u8[>..] = [];
+        r.append("remark: ");
+        let dl = loop_start_loc(l);
+        if dl < 0 { r.append("<unknown>:0:0"); }
+        else { r.append(di_str(di_scope_file(dil_scope(dl)), "filename")); r.append(str(":", dil_line(dl), ":", dil_col(dl))); }
+        if complete { r.append(str(": completely unroll and jammed loop with ", trip_count, " iterations\n")); }
+        else if trip_multiple != 1 { r.append(str(": unroll and jammed loop by a factor of ", count, " with ", trip_multiple, " trips per branch\n")); }
+        else { r.append(str(": unroll and jammed loop by a factor of ", count, " with run-time trip count\n")); }
+        errbuf.append(r);
+    }
     if func_subprogram(fv) >= 0 && di_debug_info_for_profiling(func_subprogram(fv)) { fatal("LoopUnrollAndJam: FS discriminators (debug-info-for-profiling) are not ported yet"); }
     let preheader = loop_preheader(l);
     let latch = loop_latch(l);
@@ -506,7 +522,9 @@ fn luj_unroll_and_jam_loop(l0: i32, count: i64, trip_count: i64, trip_multiple: 
     for b in fore_last { luj_add(mb, b); }
     for b in sub_last { luj_add(mb, b); }
     for b in aft_last { luj_add(mb, b); }
-    if mb.len > 16 { fatal("LoopUnrollAndJam: more than 16 blocks to merge (the SmallPtrSet leaves its insertion order) is not supported"); }
+    // Above 16 blocks the SmallPtrSet iterates in pointer-hash order; the IR it produces does not depend on the
+    // order (each block's single-successor chain ends up merged into the chain's first block either way), so the
+    // small-set order is used throughout.
     luj_merge_block_successors(mb, l);
     dtu_end();
     var blocks: i32[>..<] = [];

@@ -43,6 +43,7 @@ let XP_NARY_REASSOCIATE = 1613;
 let XP_SEPARATE_CONST_OFFSET_FROM_GEP = 1614;   // arg: 1 = lower-gep
 let XP_SLSR = 1615;
 let XP_HARDWARE_LOOPS = 1616;   // arg: hwl_parse_options
+let XP_INVALIDATE_ALL = 1617;   // InvalidateAllAnalysesPass
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -51,6 +52,7 @@ let XP_LOOP_FLATTEN = 1802;       // a loop-nest pass
 let XP_LOOP_BOUND_SPLIT = 1803;
 let XP_LOOP_VERSIONING_LICM = 1804;
 let XP_LOOP_UNROLL_AND_JAM = 1805;   // a loop-nest pass
+let XP_INVALIDATE_ALL_LOOP = 1806;
 
 fn xp_params(name: const u8[:], base: const u8[:]) -> const u8[:] {
     if name.len <= base.len { return ""; }
@@ -136,6 +138,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "loop-fusion" { return XP_LOOP_FUSION as i32, 0, false; }
     if name == "nary-reassociate" { return XP_NARY_REASSOCIATE as i32, 0, false; }
     if name == "slsr" { return XP_SLSR as i32, 0, false; }
+    if name == "invalidate<all>" { return XP_INVALIDATE_ALL as i32, 0, false; }
     if xp_param_name_is(name, "hardware-loops") {
         return XP_HARDWARE_LOOPS as i32, hwl_parse_options(xp_params(name, "hardware-loops")), false;
     }
@@ -175,6 +178,7 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "loop-bound-split" { return XP_LOOP_BOUND_SPLIT as i32, 0, false; }
     if name == "loop-versioning-licm" { return XP_LOOP_VERSIONING_LICM as i32, 0, false; }
     if name == "loop-unroll-and-jam" { return XP_LOOP_UNROLL_AND_JAM as i32, 0, false; }
+    if name == "invalidate<all>" { return XP_INVALIDATE_ALL_LOOP as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -206,6 +210,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_SEPARATE_CONST_OFFSET_FROM_GEP => "SeparateConstOffsetFromGEPPass",
         XP_SLSR => "StraightLineStrengthReducePass",
         XP_HARDWARE_LOOPS => "HardwareLoopsPass",
+        XP_INVALIDATE_ALL => "InvalidateAllAnalysesPass",
+        XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
         XP_LOOP_FLATTEN => "LoopFlattenPass",
@@ -235,6 +241,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_SEPARATE_CONST_OFFSET_FROM_GEP => { return separate_const_offset_from_gep_run(fv, arg == 1); },
         XP_SLSR => { return slsr_run(fv); },
         XP_HARDWARE_LOOPS => { return hardware_loops_run(fv, arg); },
+        XP_INVALIDATE_ALL => { return PA_NONE; },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -247,6 +254,7 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_LOOP_BOUND_SPLIT => { return loop_bound_split_run(l, use_mssa); },
         XP_LOOP_VERSIONING_LICM => { return loop_versioning_licm_run(l, use_mssa); },
         XP_LOOP_UNROLL_AND_JAM => { return loop_unroll_and_jam_run(l, use_mssa); },
+        XP_INVALIDATE_ALL_LOOP => { return PA_NONE; },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
