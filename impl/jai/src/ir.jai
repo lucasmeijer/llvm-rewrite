@@ -2188,12 +2188,12 @@ array_insert_at :: (array: *[..] $T, item: T, index: int) {
     assert(index >= 0);
     assert(index <= array.count);
     if array.count >= array.allocated  array_grow_for_add(cast(*Resizable_Array) array, size_of(T));
+    // the tail moves up by one: memmove beyond a few elements (the element loop was 9 instructions per element,
+    // 35M on sqlite3 -O2 in LiveIntervalUnion inserts alone)
+    n := array.count - index;
+    if n > 4 c_memmove(array.data + index + 1, array.data + index, cast(u64) (n * size_of(T)));
+    else { i := array.count; while i > index { (array.data + i).* = (array.data + i - 1).*; i -= 1; } }
     array.count += 1;
-    i := array.count-1;
-    while i > index {
-        (array.data + i).* = (array.data + i - 1).*;
-        i -= 1;
-    }
     (array.data + index).* = item;
 }
 array_unordered_remove_by_index :: inline (array_pointer: *[] $T, index: s64) {
@@ -2213,8 +2213,9 @@ array_ordered_remove_by_index :: inline (array_pointer: *[] $T, index: s64) {
     assert(index >= 0);
     assert(index < array_pointer.count);
     array := array_pointer.*;
-    for i : index..array.count-2
-        array[i] = array[i+1];
+    tail := array.count - 1 - index;
+    if tail > 4 c_memmove(array.data + index, array.data + index + 1, cast(u64) (tail * size_of(T)));
+    else for i : index..array.count-2 array[i] = array[i+1];
     array_pointer.count -= 1;
 }
 
