@@ -5241,3 +5241,15 @@ Not ported / next steps:
   longer wraps the condition in AND(cond, 1) before EmitTest (LLVM's LowerSELECT tests the ZeroOrOne boolean
   directly; only LowerBRCOND has the AND-1). An f64 select on fcmp oeq/une is now llc's `jne; jp` pair
   (fbench 4.584G -> 4.551G, llc 4.556G).
+- visitBUILD_VECTOR (xl_visit_build_vector.jai: splat-of-bitcast concat, subvector extract, convertBuildVecExtToExt,
+  convertBuildVecZextToBuildVecWithZeros, reduceBuildVecExtToExtBuildVec, reduceBuildVecTruncToBitCast,
+  reduceBuildVecToShuffle(WithZero) + createBuildVecShuffle) and visitVECTOR_SHUFFLE (xl_visit_vector_shuffle.jai,
+  the whole visitor in LLVM's order: shuffle-of-insert, splat folds, demanded elements, shuffle-of-shuffle,
+  extend/truncate-in-reg shuffles, concat partitions, insert_subvector matching, clear masks, scalars, bitcast
+  shuffles, MergeInnerShuffle incl. through binops). Together with WidenVecOp_CONCAT_VECTORS now building LLVM's
+  BUILD_VECTOR of extracts (xl_legalize_vec_types.jai, OK'd by jai_isel), a v4i64 -> v4i32 truncate is llc's
+  single `shufps $0x88` (puzzle 1.280G -> 1.217G, llc 1.155G; the rest is one extra register copy in the loop).
+  Extended EVTs (no simple MVT) make these folds give up where LLVM would build an extended type pre-legalization.
+  Known regression: oourafft cft1st 3.938G -> 4.013G (llc 3.956G) although the shuffle shapes now match llc on
+  isolated repros; the base was ahead of llc by luck. Still missing nearby: mergeConsecutiveStores'
+  tryStoreMergeOfExtracts (llc pairs `store (extractelt v, 0)` into 16-byte stores; we emit movlpd stores).

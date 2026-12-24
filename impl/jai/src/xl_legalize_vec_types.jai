@@ -335,19 +335,15 @@ xl_widen_vector_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> bool 
     } else if opc == ISD.EXTRACT_VECTOR_ELT {
         res = sd_get_node(dag, ISD.EXTRACT_VECTOR_ELT, sd_node_vt(dag, n, 0), w, ops[1]);
     } else if opc == ISD.CONCAT_VECTORS {
+        // WidenVecOp_CONCAT_VECTORS: if the widened operand type is the concat's type and all but the first
+        // operand are undef, use the widened operand; otherwise a BUILD_VECTOR of the widened inputs' elements
+        // (which DAGCombiner's visitBUILD_VECTOR turns back into shuffles).
         rvt := sd_node_vt(dag, n, 0);
         wvt := sd_vt(dag, w);
-        if sd_nops(dag, n) == 2 && rvt == wvt {
-            // a shuffle of the two widened inputs
-            ws := NewArray(2, SDValue,, allocator = temp);
-            for j: 0..1 {
-                o := ops[j];
-                ws[j] = ifx xl_tl_type_action(tl, sd_vt(dag, o)) == TA_WIDEN_VECTOR then xl_get_widened(tl, o) else o;
-            }
-            wne := cast(s32) mvt_vector_num_elements(rvt);
-            m := NewArray(wne, s32,, allocator = temp);
-            for i: 0..wne - 1 m[i] = ifx i < cast(s32) ne then i else (i - cast(s32) ne) + wne;
-            res = sd_get_vector_shuffle(dag, rvt, ws[0], ws[1], m);
+        rest_undef := true;
+        for j: 1..sd_nops(dag, n) - 1 if !sd_is_undef(dag, ops[j]) { rest_undef = false; break; }
+        if rvt == wvt && rest_undef {
+            res = xl_get_widened(tl, ops[0]);
         } else {
             elts: [..] SDValue; elts.allocator = temp;
             for j: 0..sd_nops(dag, n) - 1 {

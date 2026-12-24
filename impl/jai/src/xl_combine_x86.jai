@@ -687,25 +687,6 @@ xl_x86_combine_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
     return SD_NULL;
 }
 
-// DAGCombiner::visitBUILD_VECTOR (the identity part of reduceBuildVecToShuffle: every element is undef or
-// extract_vector_elt(V, i) of one same-typed V at its own index -> V)
-xl_visit_build_vector :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
-    vt := sd_node_vt(dag, n, 0);
-    src := SD_NULL;
-    for i: 0..cast(s64) sd_nops(dag, n) - 1 {
-        e := sd_op(dag, n, cast(u32) i);
-        if xl_is_undef(dag, e) continue;
-        if sd_vopc(dag, e) != ISD.EXTRACT_VECTOR_ELT return SD_NULL;
-        v := sd_op(dag, e.node, 0);
-        idx := sd_op(dag, e.node, 1);
-        if sd_vt(dag, v) != vt || !sd_is_constant(dag, idx) || dag.n_aux[idx.node] != cast(u64) i return SD_NULL;
-        if sd_is_null(src) src = v;
-        else if src != v return SD_NULL;
-    }
-    return src;
-}
-
 // ---------------------------------------------------------------- FP combines
 
 // TargetLowering::NegatibleCost

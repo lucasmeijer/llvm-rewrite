@@ -35,6 +35,8 @@
 #load "xl_visit_add.jai";
 #load "xl_visit_misc.jai";
 #load "xl_promote_ops.jai";
+#load "xl_visit_build_vector.jai";
+#load "xl_visit_vector_shuffle.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
 #load "xl_demanded_multi.jai";
