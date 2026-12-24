@@ -1219,3 +1219,46 @@ xl_build_srem_eq_fold :: (c: *Xl_Combiner, setcc_vt: MVT, rem: SDValue, comp_tar
     // SREM: (setule/setugt (rotr (add (mul N, P), A), K), Q)
     return sd_get_setcc(dag, setcc_vt, op0, qval, ifx cond == ISD.SETEQ then cast(u32) ISD.SETULE else ISD.SETUGT);
 }
+
+// DAGCombiner::visitBRCOND (BR_CC is Expand for X86, so the brcond-of-setcc -> BR_CC fold never applies)
+xl_visit_brcond :: (c: *Xl_Combiner, n: u32) -> SDValue {
+    dag := c.dag;
+    chain := sd_op(dag, n, 0); n1 := sd_op(dag, n, 1); n2 := sd_op(dag, n, 2);
+    flags := dag.n_flags[n];
+    // BRCOND(FREEZE(cond)) is equivalent to BRCOND(cond) (both are nondeterministic jumps).
+    if sd_vopc(dag, n1) == ISD.FREEZE && sd_value_has_one_use(dag, n1)
+        return sd_get_node_flags(dag, ISD.BRCOND, .Other, .[chain, sd_op(dag, n1.node, 0), n2], flags);
+    // BRCOND(SETCC(FREEZE(X), CONST, Cond)) => BRCOND(SETCC(X, CONST, Cond)) when the setcc isn't always true / false.
+    if sd_vopc(dag, n1) == ISD.SETCC && sd_value_has_one_use(dag, n1) {
+        s0 := sd_op(dag, n1.node, 0); s1 := sd_op(dag, n1.node, 1);
+        cond := sd_cond_code(dag, sd_op(dag, n1.node, 2));
+        always :: (dag: *Sel_Dag, cond: u32, cv: SDValue) -> bool {
+            bits := cast(u32) xl_scalar_value_bits(dag, cv);
+            v := dag.n_aux[cv.node] & kb_mask(bits);
+            smin := (cast(u64) 1) << (bits - 1); smax := smin - 1; all := kb_mask(bits);
+            f := (cond == ISD.SETULT && v == 0) || (cond == ISD.SETLT && v == smin) || (cond == ISD.SETUGT && v == all) || (cond == ISD.SETGT && v == smax);
+            t := (cond == ISD.SETULE && v == all) || (cond == ISD.SETLE && v == smax) || (cond == ISD.SETUGE && v == 0) || (cond == ISD.SETGE && v == smin);
+            return t || f;
+        }
+        updated := false;
+        if sd_vopc(dag, s0) == ISD.FREEZE && sd_value_has_one_use(dag, s0) && sd_vopc(dag, s1) == ISD.Constant && xl_scalar_value_bits(dag, s1) <= 64 {
+            if !always(dag, cond, s1) { s0 = sd_op(dag, s0.node, 0); updated = true; }
+        }
+        if sd_vopc(dag, s1) == ISD.FREEZE && sd_value_has_one_use(dag, s1) && sd_vopc(dag, s0) == ISD.Constant && xl_scalar_value_bits(dag, s0) <= 64 {
+            if !always(dag, sd_cc_swapped(cond), s0) { s1 = sd_op(dag, s1.node, 0); updated = true; }
+        }
+        if updated {
+            saved := dag.cur_order; dag.cur_order = dag.n_order[n1.node];
+            setcc := sd_get_setcc(dag, sd_vt(dag, n1), s0, s1, cond);
+            dag.cur_order = saved;
+            return sd_get_node_flags(dag, ISD.BRCOND, .Other, .[chain, setcc, n2], flags);
+        }
+    }
+    if sd_value_has_one_use(dag, n1) {
+        new_n1 := xl_rebuild_setcc(c, n1);
+        // (the chain operand of N doesn't change: no STRICT_FSETCC here)
+        if !sd_is_null(new_n1) && dag.n_opc[n] != ISD.DELETED_NODE
+            return sd_get_node_flags(dag, ISD.BRCOND, .Other, .[sd_op(dag, n, 0), new_n1, sd_op(dag, n, 2)], flags);
+    }
+    return SD_NULL;
+}
