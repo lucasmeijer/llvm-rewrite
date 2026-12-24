@@ -99,7 +99,7 @@ fn slp_shallow_score(v1: i32, v2: i32, u1: i32, u2: i32, main_alt: const i32[:],
         if inst_parent(v1) != inst_parent(v2) || !ld_is_simple(v1) || !ld_is_simple(v2) { return same_entry_or_fail(v1, v2); }
         let ok, dist = laa_get_pointers_diff(vals[v1].ty, op(v1, 0), vals[v2].ty, op(v2, 0), true, true);
         if !ok || dist == 0 {
-            if get_underlying_object(op(v1, 0), 6) == get_underlying_object(op(v2, 0), 6) &&
+            if get_underlying_object(op(v1, 0), 10) == get_underlying_object(op(v2, 0), 10) &&
                slp_tti_legal_masked_gather(slp_widened_type(vals[v1].ty, nlanes)) { return LA_MASKED_GATHER; }
             return same_entry_or_fail(v1, v2);
         }

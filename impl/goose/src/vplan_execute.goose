@@ -147,7 +147,8 @@ fn vxb_store(v: i32, p: i32, al: i64) -> i32 {
 fn vxb_gep(ty: i32, p: i32, idxs: const i32[:], name: const u8[:], flags: u8) -> i32 {
     var all_const = is_constant(p);
     for x in idxs { if !is_constant(x) { all_const = false; } }
-    if all_const { vp_unported("constant-folded GEPs in vector code"); }
+    // ConstantFolder::FoldGEP: a constant pointer with constant indices folds to a GEP constant expression
+    if all_const { return ce_gep(ty, p, idxs, flags, -1); }
     var opsv: i32[>..<] = [];
     opsv.push(p);
     for x in idxs { opsv.push(x); }

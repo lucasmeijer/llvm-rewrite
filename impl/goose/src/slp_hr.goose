@@ -340,7 +340,7 @@ fn hr_match_associative(root: i32) -> bool {
                 let ld = is_inst_op(data[0], OP_LOAD);
                 let lastg = hr_group(hr_rv_n.len - 1);
                 let lld = lastg.len > 0 && is_inst_op(lastg[0], OP_LOAD);
-                if !ld || !lld || get_underlying_object(op(data[0], 0), 6) != get_underlying_object(op(lastg[0], 0), 6) { hr_new_group(); }
+                if !ld || !lld || get_underlying_object(op(data[0], 0), 10) != get_underlying_object(op(lastg[0], 0), 10) { hr_new_group(); }
             }
             var r = data.len;
             while r > 0 { r--; hr_group_push(data[r]); }

@@ -131,7 +131,7 @@ fn slp_collect_seeds(bb: i32) {
         let o = iop(i);
         if o == OP_STORE {
             if ld_simple_slp(i) && slp_is_valid_element_type(vals[op(i, 0)].ty) {
-                let key = get_underlying_object(op(i, 1), 6);
+                let key = get_underlying_object(op(i, 1), 10);
                 var ki: i64 = -1;
                 for k in slp_store_keys.len { if slp_store_keys[k] == key { ki = k; } }
                 if ki < 0 { ki = slp_store_keys.len; slp_store_keys.push(key); }
@@ -792,7 +792,7 @@ fn slp_vectorize_chains_in_block(bb: i32) {
             var ops_changed = false;
             var try_root = flag_bool("slp-vectorize-hor-store", false) || o != OP_STORE;
             if o == OP_STORE {
-                let key = get_underlying_object(op(cur, 1), 6);
+                let key = get_underlying_object(op(cur, 1), 10);
                 var ki: i64 = -1;
                 for k in slp_store_keys.len { if slp_store_keys[k] == key { ki = k; } }
                 var cnt: i64 = 0;

@@ -442,11 +442,11 @@ fn slp_check_for_shuffled_loads(vl: const i32[:], vl0: i32, ptrs: const i32[:], 
     var sgep, vgep = slp_gep_costs(ptrs, ptrs[0], OP_LOAD, sty, vecty);
     let pty = ty_scalar(vals[ptrs[0]].ty);
     let pvt = slp_widened_type(pty, sz0);
-    let front_uo = get_underlying_object(ptrs[0], 6);
+    let front_uo = get_underlying_object(ptrs[0], 10);
     var ngep: i64 = 0;
     for p in ptrs { if is_inst_op(p, OP_GEP) { ngep++; } }
     var any_other_uo = false;
-    for p in ptrs { if get_underlying_object(p, 6) != front_uo { any_other_uo = true; break; } }
+    for p in ptrs { if get_underlying_object(p, 10) != front_uo { any_other_uo = true; break; } }
     if ngep < ptrs.len - 1 || any_other_uo {
         vgep = tc_add(vgep, slp_scalarization_overhead_all(pty, pvt, sz0, true, false));
     } else {

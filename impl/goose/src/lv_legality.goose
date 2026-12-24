@@ -858,9 +858,11 @@ fn lvl_is_vectorizable_early_exit_loop() -> bool {
     var non_deref: i32[>..<] = [];
     if !side_effects {
         if !lv_is_read_only_loop(l, non_deref) { return false; }
-    } else {
+    } else if flag_bool("enable-early-exit-vectorization-with-side-effects", false) {
         lvx_unported("early-exit loops with side effects (canUncountableExitConditionLoadBeMoved)");
     }
+    // without -enable-early-exit-vectorization-with-side-effects processLoop rejects these loops right after
+    // legality either way, so canUncountableExitConditionLoadBeMoved cannot change the result
     for li in non_deref {
         if lvl_is_consecutive_ptr(vals[li].ty, op(li, 0)) != 1 { return false; }
     }

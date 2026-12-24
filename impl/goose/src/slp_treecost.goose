@@ -1185,9 +1185,9 @@ fn slp_get_tree_cost_extracts(cost0: i64, vvals: const i32[:], rdx_cost: i64, rd
         ext_cost = tc_add(ext_cost, extra);
     }
     if all_gep_users && pointers.len > 0 {
-        let base = get_underlying_object(pointers[0], 6);
+        let base = get_underlying_object(pointers[0], 10);
         var all = true;
-        for p in pointers { if get_underlying_object(p, 6) != base { all = false; break; } }
+        for p in pointers { if get_underlying_object(p, 10) != base { all = false; break; } }
         if all {
             let vecty = slp_widened_type(user_sty, te_nscalars(0));
             let sg = slp_pointers_chain_cost(pointers, base, 0, user_sty);

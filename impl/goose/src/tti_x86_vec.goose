@@ -1380,9 +1380,15 @@ recursive fn x86_interleaved_cost_avx512(o: i64, vecty: i32, factor: i64, is: i6
         let nres = tc_mul(x86_legalize_first(rt), nloads);
         let nunf = if masked || nres > 1 { nmem } else { nmem / 2 };
         let nspr = if nmem - 1 > 1 { nmem - 1 } else { 1 };
-        var nmov: i64 = 0;
-        if nres > 1 && sk == SK_PERMUTETWOSRC { nmov = tc_mul(nres, nspr) / 2; }
-        return tc_add(tc_add(tc_mul(tc_mul(nres, nspr), shc), maskc), tc_add(tc_mul(memc, nunf), nmov));
+        // NumOfMoves is an InstructionCost divided by 2: it keeps a half unit (LLVM's costs are in quarter units).
+        // The whole-unit result is getValue() (truncated); the remaining quarters go to x86_cost_extra_quarters.
+        var nmov_q: i64 = 0;
+        if nres > 1 && sk == SK_PERMUTETWOSRC { nmov_q = (nres * 4 * nspr) / 2; }
+        let rest = tc_add(tc_add(tc_mul(tc_mul(nres, nspr), shc), maskc), tc_mul(memc, nunf));
+        if !tc_valid(rest) { return rest; }
+        let total_q = rest * 4 + nmov_q;
+        x86_cost_extra_quarters = total_q % 4;
+        return total_q / 4;
     }
     if vt != 0 && xct_has(XCT_K_AVX512InterleavedStoreTbl, factor as i32, vt, 0) {
         return tc_add3(maskc, tc_mul(memc, nmem), xc1(XCT_K_AVX512InterleavedStoreTbl, factor as i32, vt, 0));
@@ -1393,9 +1399,13 @@ recursive fn x86_interleaved_cost_avx512(o: i64, vecty: i32, factor: i64, is: i6
     return tc_add(tc_add(maskc, tc_mul(tc_add(memc, tc_mul(shc, nsps)), nmem)), nmov);
 }
 
+// the quarter units (0..3) the last getInterleavedMemoryOpCost result lost to truncation (LLVM's InstructionCost has
+// a granularity of 4; callers that keep quarter costs, like LoopVectorize, add them back)
+var x86_cost_extra_quarters: i64 = 0;
 // X86TTIImpl::getInterleavedMemoryOpCost
 recursive fn x86_interleaved_memory_op_cost(o: i64, vecty: i32, factor: i64, is: i64, ni: i64, align: i64, as_: i64, kind: i64,
                                             mask_cond: bool, mask_gaps: bool) -> i64 {
+    x86_cost_extra_quarters = 0;
     let et = ty_elem(vecty);
     let k = ty_kind(et);
     var sup = k == TK_FLOAT || k == TK_DOUBLE || k == TK_PTR || (k == TK_INT && (ty_bits(et) == 64 || ty_bits(et) == 32));

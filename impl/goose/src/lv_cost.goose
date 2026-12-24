@@ -951,9 +951,11 @@ fn lt_interleaved(o: i64, wide: i32, factor: i64, idx: const i64[:], align: i64,
     let is = mk_pool.len;
     for x in idx { mk_pool.push(x as i32); }
     let c = x86_interleaved_memory_op_cost(o, wide, factor, is, idx.len, align, as_, LV_KIND, mask_cond, mask_gaps);
+    let extra = x86_cost_extra_quarters;
     mk_release(m);
     ica_release(im);
-    return lcv(c);
+    let cq = lcv(c);
+    return if lc_valid(cq) { cq + extra } else { cq };
 }
 
 // isScalarWithPredication with the division cost (lv_cm's version fails loudly for divisions)
