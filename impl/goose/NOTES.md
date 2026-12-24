@@ -2044,8 +2044,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   ForwardVarArgsTo is the global if_forward_varargs_to (inline_function.goose), set around the call. CodeExtractor
   now does the BFI/BPI updates (EntryFreq, ExitWeights, the codeRepl frequency, the outlined entry count,
   calculateNewCallTerminatorWeights through bfi.goose's Distribution). LLVM keeps each function's BFI cached for
-  the whole pass, stale after inlining into it (a call in a new block gets frequency 0); goose's single-function
-  BFI cannot, so a BFI query of a function changed after its first query fails loudly (pi_bfi_query).
+  the whole pass, stale after inlining into it (a call in a new block gets frequency 0, which makes it a cold call
+  site for getInlineCost). Goose's BFI holds one function, so pi_bfi_before_change saves a queried caller's block
+  frequencies before the first inlining into it and pi_bfi_emulate_stale writes them back (0 for new blocks) over
+  the recomputed BFI right before getInlineCost. With a profile summary other functions' BFI is read in between,
+  so a stale query fails loudly there. BlockExtractor (extract-blocks, -extract-blocks-file) is in
+  code_extractor.goose.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

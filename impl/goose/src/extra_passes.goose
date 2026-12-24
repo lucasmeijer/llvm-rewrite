@@ -4,6 +4,9 @@
 import std;
 import ir;
 import irutil;
+import instinfo;
+import psi;
+import ic;
 import analyses;
 import flags;
 import scalarizer;
@@ -63,6 +66,11 @@ let XP_NORMALIZE = 1622;   // arg: irn_parse_options
 let XP_PRINT_CFG_SCCS = 1623;
 let XP_STRIP_GC_RELOCATES = 1624;
 let XP_CFGUARD = 1625;
+let XP_LOOP_DATA_PREFETCH = 1647;
+let XP_COMPLEX_DEINTERLEAVING = 1648;
+let XP_X86_LOWER_AMX_INTRINSICS = 1649;
+let XP_LOOP_IDIOM_VECTORIZE = 1808;
+let XP_REQUIRE_DDG = 1809;
 let XP_FLATTEN_CFG = 1626;
 let XP_ASSUME_BUILDER = 1627;
 let XP_ASSUME_SIMPLIFY = 1628;
@@ -107,6 +115,10 @@ let XP_LOOP_EXTRACT = 1919;
 let XP_HOT_COLD_SPLIT = 1920;
 let XP_PARTIAL_INLINER = 1921;
 let XP_BLOCK_EXTRACTOR = 1922;
+let XP_REWRITE_SYMBOLS = 1923;
+let XP_STATIC_DATA_ANNOTATOR = 1924;
+let XP_X86_WINEHSTATE = 1925;
+let XP_REQUIRE_STATIC_DATA_PROFILE_INFO = 1926;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -162,6 +174,7 @@ fn xp_global_merge_params(params0: const u8[:]) -> i32 {
     return bits | ((off as i32) << 8);
 }
 
+fn xp_not_ported(what: const u8[:]) { fatal(str(what, " is not ported yet")); }
 fn xp_perr(msg: const u8[:]) {
     write_stderr(str("opt: ", msg, "\n"));
     exit(1);
@@ -243,6 +256,9 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "print<cfg-sccs>" { return XP_PRINT_CFG_SCCS as i32, 0, true; }
     if name == "strip-gc-relocates" { return XP_STRIP_GC_RELOCATES as i32, 0, false; }
     if name == "cfguard" { return XP_CFGUARD as i32, 0, false; }
+    if name == "loop-data-prefetch" { return XP_LOOP_DATA_PREFETCH as i32, 0, false; }
+    if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
+    if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
     if name == "assume-builder" { return XP_ASSUME_BUILDER as i32, 0, false; }
     if name == "assume-simplify" { return XP_ASSUME_SIMPLIFY as i32, 0, false; }
@@ -336,7 +352,29 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "loop-unroll-and-jam" { return XP_LOOP_UNROLL_AND_JAM as i32, 0, false; }
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL_LOOP as i32, 0, false; }
     if name == "print" { return XP_PRINT_LOOP as i32, 0, true; }
+    if name == "loop-idiom-vectorize" { return XP_LOOP_IDIOM_VECTORIZE as i32, 0, false; }
+    if name == "require<ddg>" { return XP_REQUIRE_DDG as i32, 0, true; }
     return -1, 0, false;
+}
+
+// WinEHStateFnPassImpl::runOnFunction does nothing unless a function (not available_externally) has a funclet
+// personality and an EH pad
+fn xp_x86_winehstate_check(m: i32) {
+    var f = modules[m].first_func;
+    while f >= 0 {
+        if !func_is_decl(f) && globs[glob_of(f)].linkage as i64 != LK_AVAILABLE_EXTERNALLY {
+            let p = ic::classify_eh_personality(f);
+            if p == ic::EHP_MSVC_CXX || p == ic::EHP_MSVC_X86SEH || p == ic::EHP_MSVC_TABLESEH || p == ic::EHP_CORECLR {
+                var bb = func_first_block(f);
+                while bb >= 0 {
+                    let fnp = first_non_phi(bb);
+                    if fnp >= 0 && inst_is_eh_pad(fnp) { xp_not_ported("x86-winehstate on a function with funclet EH pads"); }
+                    bb = block_next(bb);
+                }
+            }
+        }
+        f = globs[glob_of(f)].next;
+    }
 }
 
 // A module pass name -> (pass id, arg, required); pass id -1 if not ours.
@@ -362,6 +400,10 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "hotcoldsplit" { return XP_HOT_COLD_SPLIT as i32, 0, false; }
     if name == "partial-inliner" { return XP_PARTIAL_INLINER as i32, 0, false; }
     if name == "extract-blocks" { return XP_BLOCK_EXTRACTOR as i32, 0, false; }
+    if name == "rewrite-symbols" { return XP_REWRITE_SYMBOLS as i32, 0, false; }
+    if name == "static-data-annotator" { return XP_STATIC_DATA_ANNOTATOR as i32, 0, false; }
+    if name == "x86-winehstate" { return XP_X86_WINEHSTATE as i32, 0, false; }
+    if name == "require<static-data-profile-info>" { return XP_REQUIRE_STATIC_DATA_PROFILE_INFO as i32, 0, true; }
     if xp_param_name_is(name, "global-merge") { return XP_GLOBAL_MERGE as i32, xp_global_merge_params(xp_params(name, "global-merge")), false; }
     if name == "require<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 0, true; }
     if name == "invalidate<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 1, true; }
@@ -415,6 +457,10 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PRINT_CFG_SCCS => "CFGSCCPrinterPass",
         XP_STRIP_GC_RELOCATES => "StripGCRelocates",
         XP_CFGUARD => "CFGuardPass",
+        XP_LOOP_DATA_PREFETCH => "LoopDataPrefetchPass",
+        XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
+        XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
+        XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
         XP_FLATTEN_CFG => "FlattenCFGPass",
         XP_ASSUME_BUILDER => "AssumeBuilderPass",
         XP_ASSUME_SIMPLIFY => "AssumeSimplifyPass",
@@ -442,6 +488,11 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_HOT_COLD_SPLIT => "HotColdSplittingPass",
         XP_PARTIAL_INLINER => "PartialInlinerPass",
         XP_BLOCK_EXTRACTOR => "BlockExtractorPass",
+        XP_REWRITE_SYMBOLS => "RewriteSymbolPass",
+        XP_STATIC_DATA_ANNOTATOR => "StaticDataAnnoatorPass",
+        XP_X86_WINEHSTATE => "X86WinEHStatePass",
+        XP_REQUIRE_STATIC_DATA_PROFILE_INFO => "RequireAnalysisPass<llvm::StaticDataProfileInfoAnalysis, llvm::Module>",
+        XP_REQUIRE_DDG => "RequireAnalysisPass<llvm::DDGAnalysis, llvm::Loop>",
         XP_REQUIRE_COLLECTOR_METADATA => "RequireAnalysisPass",
         XP_PRINT_LOOP => "PrintLoopPass",
         XP_PRINT_MODULE => "PrintModulePass",
@@ -485,6 +536,19 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_PRINT_CFG_SCCS => { cfg_sccs_print(fv); return PA_ALL; },
         XP_STRIP_GC_RELOCATES => { return strip_gc_relocates_run(fv); },
         XP_CFGUARD => { return cfguard_run(fv); },
+        // LoopDataPrefetch::run: nothing without a prefetch distance and a cache line size (X86's subtarget has
+        // neither; only -prefetch-distance with -cache-line-size give them)
+        XP_LOOP_DATA_PREFETCH => {
+            if flag_int("prefetch-distance", 0) != 0 && flag_int("cache-line-size", 0) != 0 { xp_not_ported("loop-data-prefetch with -prefetch-distance and -cache-line-size"); }
+            return PA_ALL;
+        },
+        // ComplexDeinterleaving::runOnFunction: X86TargetLowering::isComplexDeinterleavingSupported is false
+        XP_COMPLEX_DEINTERLEAVING => { return PA_ALL; },
+        // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
+        XP_X86_LOWER_AMX_INTRINSICS => {
+            if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }
+            return PA_ALL;
+        },
         XP_FLATTEN_CFG => { return flatten_cfg_run(fv); },
         XP_ASSUME_BUILDER => { return assume_builder_run(fv); },
         XP_ASSUME_SIMPLIFY => { return assume_simplify_run(fv); },
@@ -520,6 +584,10 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_LOOP_UNROLL_AND_JAM => { return loop_unroll_and_jam_run(l, use_mssa); },
         XP_INVALIDATE_ALL_LOOP => { return PA_NONE; },
         XP_PRINT_LOOP => { print_loop_pass(l); return PA_ALL; },
+        // LoopIdiomVectorize::run: both idioms need TTI.supportsScalableVectors(), false on X86
+        XP_LOOP_IDIOM_VECTORIZE => { return PA_ALL; },
+        // the DataDependenceGraph is not printed by anything here
+        XP_REQUIRE_DDG => { return PA_ALL; },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
@@ -548,6 +616,19 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_HOT_COLD_SPLIT => { return hot_cold_split_run(m); },
         XP_PARTIAL_INLINER => { return partial_inliner_run(m); },
         XP_BLOCK_EXTRACTOR => { return block_extractor_run(m); },
+        // RewriteSymbolPass(): the descriptors come from -rewrite-map-file only
+        XP_REWRITE_SYMBOLS => {
+            if flag_given("rewrite-map-file") { xp_not_ported("rewrite-symbols with -rewrite-map-file"); }
+            return PA_ALL;
+        },
+        // annotateModule: nothing without a profile summary
+        XP_STATIC_DATA_ANNOTATOR => {
+            psi_get(m);
+            if psi_has_summary { xp_not_ported("static-data-annotator with a profile summary"); }
+            return PA_ALL;
+        },
+        XP_X86_WINEHSTATE => { xp_x86_winehstate_check(m); return PA_ALL; },
+        XP_REQUIRE_STATIC_DATA_PROFILE_INFO => { return PA_ALL; },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;

@@ -311,7 +311,8 @@ lib/Transforms/Scalar/GVNSink.cpp 0.9  # gvn_sink.goose; users with different va
 lib/Analysis/AssumptionCache.cpp 0.9  # + AssumptionPrinterPass (utility_passes.goose)
 lib/Transforms/Utils/CodeExtractor.cpp 0.9  # no lt.cast lifetime markers, findInputsOutputs CollectGlobalInputs, excludeArgFromAggregate users
 lib/Transforms/IPO/LoopExtractor.cpp 0.85  # LoopExtractorPass whole; no legacy passes
-lib/Transforms/IPO/PartialInlining.cpp 0.95  # whole new-PM pass; stale cached BFI after inlining is loud
+lib/Transforms/IPO/PartialInlining.cpp 0.95  # whole new-PM pass; stale cached BFI emulated, loud with a profile summary
+lib/Transforms/IPO/BlockExtractor.cpp 0.9  # BlockExtractorPass whole; no legacy pass
 lib/Transforms/IPO/HotColdSplitting.cpp 0.95  # whole; the ExtractFailed remark is loud (unreachable)
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass

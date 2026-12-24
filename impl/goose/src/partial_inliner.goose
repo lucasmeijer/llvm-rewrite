@@ -634,15 +634,42 @@ fn pi_do_single_region_outlining() -> i32 {
 var pi_num_partial_inlining: i64 = 0;
 
 // LLVM's FAM keeps a function's BlockFrequencyInfo from its first query until the end of the pass, also after
-// partial inlining changed the function (a call site in a new block then gets frequency 0). Goose's BFI keeps one
-// function at a time and recomputes, so a BFI query of a function changed after its first query fails loudly.
+// partial inlining changed the function: a block the inlining created gets frequency 0, the others keep theirs.
+// Goose's BFI keeps one function at a time and recomputes, so the frequencies of a queried function are saved
+// before the first inlining into it, and a later query of the caller's BFI (getInlineCost's call-site
+// frequencies) overwrites the recomputed result with them. With a profile summary getInlineCost and
+// computeCallsiteToProfCountMap also read other functions' BFI in between (evicting the emulation), so a query
+// of a stale function's BFI fails loudly there.
 var pi_bfi_seen: i32[>..<];
 var pi_bfi_stale: i32[>..<];
+var pi_snap_fn: i32[>..<];
+var pi_snap_bb: i32[>..<];
+var pi_snap_freq: u64[>..<];
 fn pi_bfi_query(f: i32) {
-    if pi_has(pi_bfi_stale, f) {
-        pi_not_ported("BlockFrequencyInfo of a function changed by an earlier partial inlining (LLVM reuses its stale cached result)");
+    if pi_has(pi_bfi_stale, f) && psi_has_summary {
+        pi_not_ported("BlockFrequencyInfo of a function changed by an earlier partial inlining, with a profile summary (LLVM reuses its stale cached result)");
     }
     if !pi_has(pi_bfi_seen, f) { pi_bfi_seen.push(f); }
+}
+// before inlining into caller: save its BFI if it was queried and is not stale yet
+fn pi_bfi_before_change(caller: i32) {
+    if !pi_has(pi_bfi_seen, caller) || pi_has(pi_bfi_stale, caller) { return; }
+    bfi_get(caller);
+    var b = func_first_block(caller);
+    while b >= 0 { pi_snap_fn.push(caller); pi_snap_bb.push(b); pi_snap_freq.push(bfi_freq(b)); b = block_next(b); }
+    pi_bfi_stale.push(caller);
+}
+// make the BFI of a stale function the saved one
+fn pi_bfi_emulate_stale(f: i32) {
+    if !pi_has(pi_bfi_stale, f) { return; }
+    bfi_get(f);
+    var b = func_first_block(f);
+    while b >= 0 {
+        var fr: u64 = 0;
+        for k in pi_snap_fn.len { if pi_snap_fn[k] == f && pi_snap_bb[k] == b { fr = pi_snap_freq[k]; } }
+        bfi_set_freq(b, fr);
+        b = block_next(b);
+    }
 }
 
 fn pi_is_limit_reached() -> bool {
@@ -691,8 +718,13 @@ fn pi_should_partial_inline(cb: i32, weighted_rcost: u64) -> bool {
     var p = get_inline_params();
     // getInlineCost gets the ORE when missed remarks are on: ComputeFullInlineCost
     if pi_remarks_on(PI_REM_MISSED) { p.compute_full = true; }
-    pi_bfi_query(caller);
-    pi_bfi_query(callee);
+    // the analysis (InlineCostCallAnalyzer::updateThreshold at its start) asks for the caller's BFI unless an
+    // attribute decides
+    let ad, adwhy = get_attribute_based_inlining_decision(cb, callee);
+    if ad == 0 && !flag_bool("inline-all-viable-calls", false) {
+        pi_bfi_query(caller);
+        pi_bfi_emulate_stale(caller);
+    }
     let ic = get_inline_cost(cb, callee, p, true, true);
     let on = val_name(pi_orig);
     let cn = val_name(caller);
@@ -761,6 +793,7 @@ fn pi_try_partial_inline() -> bool {
         // the remark is built before inlining (the call site goes away)
         let rdl = inst_get_md(cb, MDK_DBG);
         let rmsg = str(val_name(pi_orig), " partially inlined into ", val_name(caller));
+        pi_bfi_before_change(caller);
         if_forward_varargs_to = if pi_single { pi_out_fn[pi_out_fn.len - 1] } else { -1 };
         let ok = inline_function(cb, false, true, true, true, false, -1);
         if_forward_varargs_to = -1;
@@ -770,7 +803,6 @@ fn pi_try_partial_inline() -> bool {
         dt_invalidate(caller, DT_POST);
         li_invalidate(caller);
         if !ok { continue; }
-        if pi_has(pi_bfi_seen, caller) && !pi_has(pi_bfi_stale, caller) { pi_bfi_stale.push(caller); }
         if pi_remarks_on(PI_REM_PASSED) { pi_remark_at(rdl, rmsg); }
         if count_v != 0 && has_count {
             let sc = site_counts[k];
@@ -819,6 +851,7 @@ fn partial_inliner_run(m: i32) -> u32 {
     pi_num_partial_inlining = 0;
     pi_bfi_seen.clear();
     pi_bfi_stale.clear();
+    pi_snap_fn.clear(); pi_snap_bb.clear(); pi_snap_freq.clear();
     var wl: i32[>..<] = [];
     var f = modules[m].first_func;
     while f >= 0 {

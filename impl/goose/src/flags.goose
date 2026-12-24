@@ -220,6 +220,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "hotcoldsplit-cold-section-name", "hotcoldsplit-max-params", "hotcoldsplit-cold-probability-denom",
     "pass-remarks-missed", "pass-remarks-analysis",
     "extract-blocks-file", "extract-blocks-erase-funcs",
+    "rewrite-map-file", "prefetch-distance", "min-prefetch-stride", "max-prefetch-iters-ahead", "loop-prefetch-writes", "enable-x86-scalar-amx",
     "disable-partial-inlining", "disable-mr-partial-inlining", "pi-force-live-exit-outline", "pi-mark-coldcc",
     "skip-partial-inlining-cost-analysis", "min-region-size-ratio", "min-block-execution", "cold-branch-ratio",
     "max-num-inline-blocks", "max-partial-inlining", "outline-region-freq-percent", "partial-inlining-extra-penalty",
