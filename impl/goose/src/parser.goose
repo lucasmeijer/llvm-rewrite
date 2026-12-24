@@ -1980,6 +1980,7 @@ fn parse_function(is_define: bool) {
     var partition: i32 = -1;
     var comdat: i32 = -1;
     var align: u8 = attr_align;
+    var pref_align: u8 = 0;
     var gc: i32 = -1;
     var prefix: i32 = -1;
     var prologue: i32 = -1;
@@ -1995,7 +1996,24 @@ fn parse_function(is_define: bool) {
             continue;
         }
         if tok_is("align") { lex(); align = parse_align_value(); continue; }
-        if tok_is("prefalign") { perr("prefalign is not supported yet"); }
+        if tok_is("prefalign") {
+            // parseOptionalPrefAlignment
+            let aloc = ts;
+            lex();
+            if !tok_punct('(') { perr("expected '('"); }
+            lex();
+            if tk != T_INT || tneg { perr("expected integer"); }
+            let pv = bn_word(tnum, 0);
+            lex();
+            if !tok_punct(')') { perr("expected ')'"); }
+            lex();
+            if pv == 0 || (pv & (pv - 1)) != 0 { perr_at(aloc, "alignment is not a power of two"); }
+            if pv > ((1 as u64) << 32) { perr_at(aloc, "huge alignments are not supported yet"); }
+            var lg: u8 = 0;
+            while ((1 as u64) << (lg as u64)) < pv { lg++; }
+            pref_align = lg + 1;
+            continue;
+        }
         if tok_is("gc") { lex(); gc = tstr_id(); lex(); continue; }
         if tok_is("prefix") { lex(); prefix = parse_type_and_value(); continue; }
         if tok_is("prologue") { lex(); prologue = parse_type_and_value(); continue; }
@@ -2024,6 +2042,7 @@ fn parse_function(is_define: bool) {
     globs[g].section = section;
     globs[g].partition = partition;
     globs[g].align = align;
+    globs[g].pref_align = pref_align;
     globs[g].gc = gc;
     globs[g].md = mat;
     globs[g].nmd = mcnt;

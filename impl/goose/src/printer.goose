@@ -1620,6 +1620,7 @@ fn print_function(f: i32) {
     if x.partition >= 0 { put(" partition \""); put_escaped(sbytes(x.partition)); putc('"'); }
     put_comdat_ref(f, false);
     if x.align != 0 { put(" align "); put_int(1 << (x.align - 1)); }
+    if x.pref_align != 0 { put(" prefalign("); put_int(1 << (x.pref_align - 1)); putc(')'); }
     if x.gc >= 0 { put(" gc \""); put(sbytes(x.gc)); putc('"'); }
     if x.has_prefix != 0 { put(" prefix "); put_operand(op(f, 1), true); }
     if x.has_prologue != 0 { put(" prologue "); put_operand(op(f, 2), true); }

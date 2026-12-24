@@ -14,6 +14,7 @@ import gen_iids;
 import flags;
 import os;
 import cfi;
+import ltt;
 import gen_attrs;
 import parser;
 
@@ -161,11 +162,14 @@ fn wholeprogramdevirt_run(m: i32) -> bool {
     return false;
 }
 
-// LowerTypeTestsModule::lower with no summaries
+// LowerTypeTestsPass: runForTesting from the command line, LowerTypeTestsModule(M, nullptr, nullptr).lower() in
+// the LTO pipeline; without summary options both are lower() with no summaries (ltt.goose)
 fn lowertypetests_run(m: i32) -> bool {
-    if !lto_used(lto_get_intrinsic(m, "llvm.type.test")) && !lto_used(lto_get_intrinsic(m, "llvm.icall.branch.funnel")) { return false; }
-    lto_unsupported("lowertypetests", "lowering type tests and branch funnels");
-    return false;
+    let act = flag_str("lowertypetests-summary-action");
+    if (act.len > 0 && act != "none") || flag_str("lowertypetests-read-summary").len > 0 || flag_str("lowertypetests-write-summary").len > 0 {
+        lto_unsupported("lowertypetests", "summary import / export (-lowertypetests-summary-action, -read-summary, -write-summary)");
+    }
+    return ltt_lower(m);
 }
 
 // dropTypeTests(M, TypeTestFunc, ShouldDropAll)
