@@ -25,6 +25,7 @@ import slsr;
 import loop_bound_split;
 import loop_versioning_licm;
 import hardware_loops;
+import loop_unroll_and_jam;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -49,6 +50,7 @@ let XP_LOOP_PREDICATION = 1801;
 let XP_LOOP_FLATTEN = 1802;       // a loop-nest pass
 let XP_LOOP_BOUND_SPLIT = 1803;
 let XP_LOOP_VERSIONING_LICM = 1804;
+let XP_LOOP_UNROLL_AND_JAM = 1805;   // a loop-nest pass
 
 fn xp_params(name: const u8[:], base: const u8[:]) -> const u8[:] {
     if name.len <= base.len { return ""; }
@@ -172,6 +174,7 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "loop-flatten" { return XP_LOOP_FLATTEN as i32, 0, false; }
     if name == "loop-bound-split" { return XP_LOOP_BOUND_SPLIT as i32, 0, false; }
     if name == "loop-versioning-licm" { return XP_LOOP_VERSIONING_LICM as i32, 0, false; }
+    if name == "loop-unroll-and-jam" { return XP_LOOP_UNROLL_AND_JAM as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -182,7 +185,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
 
 fn xp_is_ours(p: i64) -> bool { p >= 1600 && p < 2000 }
 // LOOPNEST_PASS entries (run on outermost loops only)
-fn xp_is_nest_pass(p: i64) -> bool { p == XP_LOOP_FLATTEN }
+fn xp_is_nest_pass(p: i64) -> bool { p == XP_LOOP_FLATTEN || p == XP_LOOP_UNROLL_AND_JAM }
 
 fn xp_class_name(p: i64) -> const u8[:] {
     return match p {
@@ -208,6 +211,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_LOOP_FLATTEN => "LoopFlattenPass",
         XP_LOOP_BOUND_SPLIT => "LoopBoundSplitPass",
         XP_LOOP_VERSIONING_LICM => "LoopVersioningLICMPass",
+        XP_LOOP_UNROLL_AND_JAM => "LoopUnrollAndJamPass",
         _ => "Pass",
     };
 }
@@ -242,6 +246,7 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_LOOP_FLATTEN => { return loop_flatten_run(l, use_mssa); },
         XP_LOOP_BOUND_SPLIT => { return loop_bound_split_run(l, use_mssa); },
         XP_LOOP_VERSIONING_LICM => { return loop_versioning_licm_run(l, use_mssa); },
+        XP_LOOP_UNROLL_AND_JAM => { return loop_unroll_and_jam_run(l, use_mssa); },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
