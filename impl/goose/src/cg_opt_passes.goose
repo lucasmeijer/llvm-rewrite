@@ -23,7 +23,6 @@ import lsr_impl;
 import loop_term_fold;
 import stack_protector;
 import dwarf_eh_prepare;
-import lower_emu_tls;
 
 let CGO_CODEGENPREPARE = 2000;
 let CGO_ATOMIC_EXPAND = 2001;
@@ -38,8 +37,7 @@ let CGO_LOOP_REDUCE = 2050;           // loop passes
 let CGO_CANON_FREEZE = 2051;
 let CGO_LOOP_TERM_FOLD = 2052;
 let CGO_PRE_ISEL = 2100;              // module passes
-let CGO_NOOP_MODULE = 2101;
-let CGO_LOWER_EMU_TLS = 2102;           // require<libcall-lowering-info> / invalidate<libcall-lowering-info>
+let CGO_NOOP_MODULE = 2101;           // require<libcall-lowering-info> / invalidate<libcall-lowering-info>
 
 fn cgo_is_ours(p: i64) -> bool { p >= 2000 && p < 2200 }
 
@@ -66,7 +64,6 @@ fn cgo_parse_loop(name: const u8[:]) -> i32, i32, bool {
 // A module pass name -> (pass id, arg, required)
 fn cgo_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "pre-isel-intrinsic-lowering" { return CGO_PRE_ISEL as i32, 0, false; }
-    if name == "lower-emutls" { return CGO_LOWER_EMU_TLS as i32, 0, false; }
     // LibcallLoweringModuleAnalysis: nothing to compute (the libcall decisions are made where they are used)
     if name == "require<libcall-lowering-info>" || name == "invalidate<libcall-lowering-info>" { return CGO_NOOP_MODULE as i32, 0, true; }
     return -1, 0, false;
@@ -88,7 +85,6 @@ fn cgo_class_name(p: i64) -> const u8[:] {
         CGO_LOOP_TERM_FOLD => "LoopTermFoldPass",
         CGO_PRE_ISEL => "PreISelIntrinsicLoweringPass",
         CGO_NOOP_MODULE => "RequireAnalysisPass",
-        CGO_LOWER_EMU_TLS => "LowerEmuTLSPass",
         _ => "Pass",
     };
 }
@@ -136,8 +132,6 @@ fn cgo_run_module(p: i64, arg: i32, m: i32) -> u32 {
     match p {
         CGO_PRE_ISEL => { if pre_isel_intrinsic_lowering_run(m) { return PA_NONE; } return PA_ALL; },
         CGO_NOOP_MODULE => { return PA_ALL; },
-        // LowerEmuTLSPass::run: no TargetMachine check; only module analyses (GlobalsAA, ...) are abandoned
-        CGO_LOWER_EMU_TLS => { lower_emu_tls_run(m); return PA_ALL; },
         _ => { fatal("internal: unknown codegen module pass id"); return PA_ALL; },
     }
 }

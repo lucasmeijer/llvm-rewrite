@@ -129,14 +129,6 @@ fn cg_check_dwarf_eh_prepare(fv: i32) {
     each_inst(fv) { i => if iop(i) == OP_RESUME { cgs_np("dwarf-eh-prepare (resume)"); } };
 }
 
-fn cg_check_inline_asm_prepare(fv: i32) {
-    var b = func_first_block(fv);
-    while b >= 0 {
-        let t = block_terminator(b);
-        if t >= 0 && iop(t) == OP_CALLBR && types[vals[t].ty].kind != TK_VOID && vals[t].first_use >= 0 { cgs_np("inline-asm-prepare (callbr with a result)"); }
-        b = block_next(b);
-    }
-}
 
 // CouldBecomeSafePoint(I)
 fn gcl_could_become_safe_point(i: i32) -> bool {

@@ -30,7 +30,8 @@ import pilc;
 import cg_atomic;
 import stack_protector;
 import dwarf_eh_prepare;
-import lower_emu_tls;
+import utility_passes;
+import gen_triple;
 import o2_small;
 import lsr_impl;
 import x86_partial_reduction;
@@ -143,6 +144,14 @@ let CG_VALUE_FLAGS: const u8[:][] = [
     "global-isel-abort", "debug-only", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "expandvp-override-evl-transform", "expandvp-override-mask-transform",
 ];
+// TargetMachine::useEmulatedTLS(): -emulated-tls if given, else Triple::hasDefaultEmulatedTLS (CommandFlags.cpp)
+fn cg_use_emulated_tls(m: i32) -> bool {
+    if flag_given("emulated-tls") { return flag_bool("emulated-tls", true); }
+    let t = triple_parse(if modules[m].triple >= 0 { sbytes(modules[m].triple) } else { "" });
+    return (tt_is_android(t) && tt_android_version_lt(t, 29)) || t.os == TOS_OpenBSD || tt_is_windows_cygwin(t) ||
+        t.env == TENV_OpenHOS || t.os == TOS_LiteOS;
+}
+
 fn cg_flag_takes_value(name: const u8[:]) -> bool {
     for k in CG_VALUE_FLAGS { if k == name { return true; } }
     return false;
@@ -230,13 +239,13 @@ fn cg_run(m: i32) {
     x86_cm_module = x86_module_flag_int(m, "Code Model");
     tti_last_kind = -1;
     st_init_target_machine(m);
-    cg_emutls = emutls_enabled(m);
+    cg_emutls = cg_use_emulated_tls(m);
     var passes: i32[>..<] = [];
     cg_build_pipeline(passes);
     var i: i64 = 0;
     while i < passes.len {
         if passes[i] == CG_LOWER_EMU_TLS {
-            lower_emu_tls_run(m);
+            lower_emutls_run(m);
             i++;
             continue;
         }
@@ -287,11 +296,12 @@ fn cg_do_initialization(m: i32, passes: const i32[:]) {
                                              name == "statepoint-example" || name == "coreclr") {
                         fatal(str("unsupported GC: ", name));
                     }
-                    if name == "shadow-stack" { cg_np("shadow-stack-gc-lowering (a function with the shadow-stack GC)"); }
                 }
                 f = globs[glob_of(f)].next;
             }
         }
+        // ShadowStackGCLowering::doInitialization (utility_passes.goose)
+        if p == CG_SHADOW_STACK_GC { ssg_do_initialization(m); }
     }
 }
 
@@ -313,7 +323,7 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
         return lsr_run(fv, cg_lsr_mode);
     }
     if p == CG_GC_LOWERING { if gc_lowering_run(fv) { return PA_NONE; } return PA_ALL; }
-    if p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no shadow-stack GC (checked at initialization)
+    if p == CG_SHADOW_STACK_GC { if ssg_run_on_function(fv) { return PA_NONE; } return PA_ALL; }
     if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }
     if p == CG_CONSTANT_HOISTING { if cg_skip_function(fv) { return PA_ALL; } return consthoist_run(fv); }
     if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions
@@ -324,18 +334,15 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_EXPAND_REDUCTIONS { return expand_reductions_run(fv); }
     if p == CG_INTERLEAVED_ACCESS { if cg_skip_function(fv) { return PA_ALL; } return interleaved_access_run(fv); }
     if p == CG_X86_PARTIAL_REDUCTION { if cg_skip_function(fv) { return PA_ALL; } return x86_partial_reduction_run(fv); }
-    if p == CG_INDIRECTBR_EXPAND {
-        // IndirectBrExpandLegacyPass: STI.enableIndirectBrExpand() = useIndirectThunkBranches()
-        if xst_useRetpolineIndirectBranches() || xst_useLVIControlFlowIntegrity() { cg_np("indirectbr-expand"); }
-        return PA_ALL;
-    }
+    // IndirectBrExpandLegacyPass (utility_passes.goose): STI.enableIndirectBrExpand() = useIndirectThunkBranches()
+    if p == CG_INDIRECTBR_EXPAND { return indirectbr_expand_run(fv); }
     if p == CG_CODEGENPREPARE {
         if cg_skip_function(fv) { return PA_ALL; }
         cgp_tl_opt_level = cg_opt_level;
         return cgp_entry(fv);
     }
     if p == CG_DWARF_EH_PREPARE { if dwarf_eh_prepare_run(fv, cg_opt_level == 0) { return PA_NONE; } return PA_ALL; }
-    if p == CG_INLINE_ASM_PREPARE { cg_check_inline_asm_prepare(fv); return PA_ALL; }
+    if p == CG_INLINE_ASM_PREPARE { return inline_asm_prepare_run(fv); }
     if p == CG_SAFE_STACK {
         if func_has_fn_attr(fv, AK_SafeStack) { cg_np("safe-stack"); }
         return PA_ALL;

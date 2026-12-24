@@ -2094,9 +2094,18 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   StackProtector's isInTailCallPosition. `-global-isel` (on) and `-code-model` other than small fail loudly.
   Backend-only options (CG_KNOWN_FLAGS second half) are accepted and ignored; `--opt` is the same as `-opt`.
   Re-scanned the CodeGen/X86 RUN lines using them: 745 more pass, none differ.
-- LowerEmuTLS (lower_emu_tls.goose): llc runs it for emulated-TLS triples (cg_emutls, a module pass at the head
-  of the pipeline) and opt registers `lower-emutls` (cg_opt_passes.goose, always runs like the new-PM pass). The
-  Android / OHOS triples used to differ silently.
+- LowerEmuTLS: llc runs goose_extra's lower_emutls_run (utility_passes.goose) for emulated-TLS triples
+  (cg_use_emulated_tls; a module pass at the head of the pipeline). The Android / OHOS triples used to differ
+  silently.
+- llc also calls goose_extra's shadow_stack_gc_lowering (ssg_do_initialization at FPPassManager initialization,
+  ssg_run_on_function per function), inline_asm_prepare_run and indirectbr_expand_run (utility_passes.goose).
+- Code models (tti_x86.goose x86_code_model): `-code-model`, else llc applies the module's "Code Model" flag
+  (opt does not); `-large-data-threshold` (default 0). isOffsetSuitableForCodeModel, classifyLocal/GlobalReference
+  and TargetMachine::isLargeGlobalValue (with getKindForGlobal's isReadOnlyWithRel) are ported; the kernel model
+  moves the TLS stack guard to %gs. Checked: the 261 O2 inputs and the big programs under large / medium+pic /
+  kernel / large+pic. StackProtector also has OpenBSD's __guard_local + __stack_smash_handler(SSH string) and
+  the "stack-protector-guard-symbol" module flag.
+- The llc driver takes `-opt value` for the options in CG_VALUE_FLAGS (cl::opt with a required value).
 - A scan of every x86-64 llc RUN line of llvm/test/CodeGen/X86 (scripts/cmprun.sh; ~6700 pass at
   -stop-before=x86-isel) found and fixed: vector m_Not / vector constants in CGP (andn sinking, ispow2),
   LSR OptimizeMax, ConstantHoisting's PGSO query (shouldOptimizeForSize with PSI / BFI), GCLowering (gcroot /
