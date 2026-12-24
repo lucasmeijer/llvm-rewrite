@@ -137,6 +137,7 @@ fn cga_process(fv: i32, i0: i32) {
 }
 // isIdempotentRMW(RMWI)
 fn cga_is_idempotent(ai: i32) -> bool {
+    if inst_is_volatile(ai) { return false; }
     let c = op(ai, 1);
     if !is_cint(c) || ty_is_vector(vals[c].ty) { return false; }
     let ap = ci_ap(c);

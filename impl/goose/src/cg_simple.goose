@@ -54,25 +54,6 @@ fn unreachable_block_elim_run(fv: i32) -> u32 {
     return (1 as u32) << A_DOMTREE;
 }
 
-fn cgs_int_bits(t: i32) -> i64 {
-    let s = ty_scalar(t);
-    if ty_is_int(s) { return ty_bits(s); }
-    return 0;
-}
-
-fn cg_check_expand_ir_insts(fv: i32) {
-    each_inst(fv) { i =>
-        let t = vals[i].ty;
-        if types[t].kind != TK_SVEC {
-            let o = iop(i);
-            if (o == OP_UDIV || o == OP_SDIV || o == OP_UREM || o == OP_SREM) && cgs_int_bits(t) > 128 { cgs_np("expand-ir-insts (div/rem wider than 128 bits)"); }
-            if (o == OP_FPTOUI || o == OP_FPTOSI) && cgs_int_bits(t) > 128 { cgs_np("expand-ir-insts (fp-to-int wider than 128 bits)"); }
-            if (o == OP_UITOFP || o == OP_SITOFP) && cgs_int_bits(vals[op(i, 0)].ty) > 128 { cgs_np("expand-ir-insts (int-to-fp wider than 128 bits)"); }
-            let id = inst_iid(i);
-            if (id == IID_fptoui_sat || id == IID_fptosi_sat) && cgs_int_bits(t) > 128 { cgs_np("expand-ir-insts (saturating fp-to-int wider than 128 bits)"); }
-        }
-    };
-}
 
 fn cg_check_atomic_expand(fv: i32) {
     each_inst(fv) { i =>
