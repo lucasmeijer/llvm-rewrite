@@ -27,6 +27,7 @@
 #load "xl_demanded_bits.jai";
 #load "xl_visit_shifts.jai";
 #load "xl_visit_select.jai";
+#load "xl_visit_ext.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
 #load "xl_demanded_multi.jai";

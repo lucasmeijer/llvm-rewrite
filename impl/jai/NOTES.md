@@ -151,6 +151,12 @@ loop, then timing both binaries interleaved (min of 5). Findings:
   points to constant memory (`mloc_get` + `aa_mod_ref_mask` on `ms_codegen_aa()`) is chained to the entry node, gets
   MOInvariant and stays out of PendingLoads, like SelectionDAGBuilder::visitLoad. Without it, loads from `constant`
   tables were ordered before the next call and spilled across it (almabench planetpv).
+- **Logic of setccs, extends, rotates** (xl_visit_and.jai, xl_visit_ext.jai, xl_visit_logic.jai): foldLogicOfSetCCs /
+  foldAndOrOfSETCC (`(a==0)&(b==0)` -> `(a|b)==0`), visitSIGN_EXTEND / ZERO_EXTEND / ANY_EXTEND for scalars (ANY_EXTEND
+  had no visitor before) with SimplifySelectCC and foldSextSetcc (`sext (setlt x, 0)` -> `sra x, 31`), and
+  MatchRotate (`shl/srl/or` -> `rol`). Jai trap: `cast(u64)` of a negative s64 (a sign-extended constant) panics in
+  the bounds-checked debug build; use `cast,no_check(u64)`. Also `cast(T) x & y` parses as `cast(T) (x & y)`:
+  parenthesise the cast.
 - **perf --runtime** (`opt -O2 | llc -O2`, 45 programs >= 20 ms, 22:00 UTC on a loaded machine, debug llc):
   geomean 1.053x -> 1.045x. matmul_f64_4x4 1.30 -> 1.14, flops-2 1.18 -> 1.03, ffbench 1.14 -> 1.03, partialsums
   1.10 -> 1.03, n-body 1.09 -> 1.03, flops-3 1.09 -> 1.00, evalloop 1.07 -> 1.01. The rows that got slower

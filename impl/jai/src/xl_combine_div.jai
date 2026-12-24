@@ -614,65 +614,6 @@ xl_visit_mulh :: (c: *Xl_Combiner, n: u32) -> SDValue {
 
 // ---------------------------------------------------------------- (sext/zext (load x)) -> extload
 
-// visitSIGN_EXTEND / visitZERO_EXTEND, only the tryToFoldExtOfLoad step (the folds before it in LLVM never apply
-// when the operand is a load). Loads whose value also feeds a SETCC are left alone (ExtendSetCCUses is not
-// ported), as are frozen loads.
-xl_visit_ext :: (c: *Xl_Combiner, n: u32) -> SDValue {
-    dag := c.dag;
-    opc := sd_opc(dag, n);
-    vt := sd_node_vt(dag, n, 0);
-    n0 := sd_op(dag, n, 0);
-    if mvt_is_vector(vt) || sd_vopc(dag, n0) != ISD.LOAD || n0.res != 0 return SD_NULL;
-    ld := n0.node;
-    if sd_load_ext_type(dag, ld) != ISD.NON_EXTLOAD || sd_indexed_mode(dag, ld) != ISD.UNINDEXED return SD_NULL;
-    ext_type: u32 = ifx opc == ISD.SIGN_EXTEND then cast(u32) ISD.SEXTLOAD else ISD.ZEXTLOAD;
-    ext_opc := opc;
-    // zext nneg: a sext if a signed SETCC uses the load
-    if opc == ISD.ZERO_EXTEND && (dag.n_flags[n] & SDF_NONNEG) {
-        for u: sd_users(dag, ld) if u != SD_NULL_NODE && sd_opc(dag, u) == ISD.SETCC && sd_cc_is_signed(sd_cond_code(dag, sd_op(dag, u, 2))) {
-            ext_type = ISD.SEXTLOAD; ext_opc = ISD.SIGN_EXTEND; break;
-        }
-    }
-    m := dag.mmos[dag.n_mmo[ld]];
-    simple := !(m.flags & SD_MMO_VOLATILE) && m.ordering == 0;
-    if (c.legal_operations || !simple) && xl_load_ext_action_mvt(c.st, ext_type, vt, sd_vt(dag, n0)) != LA_LEGAL return SD_NULL;
-    // ExtendUsesToFormExtLoad (without SETCC rewriting): other users of the loaded value
-    one_use := true;
-    for u: sd_users(dag, ld) {
-        if u == SD_NULL_NODE || u == n continue;
-        uses_val := false;
-        for i: 0..cast(s64) sd_nops(dag, u) - 1 { o := sd_op(dag, u, cast(u32) i); if o.node == ld && o.res == 0 uses_val = true; }
-        if !uses_val continue;
-        one_use = false;
-        if sd_opc(dag, u) == ISD.SETCC return SD_NULL;
-        // (isTruncateFree(VT, N0VT) is true for x86 scalar integers; both-live-out CopyToReg case: no SETCCs to
-        //  extend, so LLVM declines)
-        if sd_opc(dag, u) == ISD.CopyToReg {
-            for nu: sd_users(dag, n) if nu != SD_NULL_NODE && sd_opc(dag, nu) == ISD.CopyToReg return SD_NULL;
-        }
-    }
-    saved := dag.cur_order;
-    dag.cur_order = dag.n_order[ld];   // SDLoc(Load)
-    ext_load := sd_get_ext_load(dag, ext_type, vt, sd_op(dag, ld, 0), sd_op(dag, ld, 1), sd_vt(dag, n0), dag.n_mmo[ld]);
-    dag.cur_order = saved;
-    if one_use {
-        mark := dag.deleted_log.count;
-        sd_replace_all_uses_with(dag, .{ld, 1}, .{ext_load.node, 1});
-        for k: mark..dag.deleted_log.count - 1 xl_cmb_remove(c, dag.deleted_log[k].n);
-        xl_cmb_combine_to1(c, n, ext_load);
-        if dag.n_opc[ld] != ISD.DELETED_NODE xl_cmb_delete_unused(c, ld);
-    } else {
-        xl_cmb_combine_to1(c, n, ext_load);
-        saved2 := dag.cur_order;
-        dag.cur_order = dag.n_order[ld];
-        trunc := sd_get_node(dag, ISD.TRUNCATE, sd_vt(dag, n0), ext_load);
-        dag.cur_order = saved2;
-        // CombineTo(Load, Trunc, ExtLoad.getValue(1))
-        if dag.n_opc[ld] != ISD.DELETED_NODE xl_cmb_combine_to2(c, ld, trunc, .{ext_load.node, 1});
-    }
-    return .{n, 0};   // Return N so it doesn't get rechecked!
-}
-
 // ---------------------------------------------------------------- known bits (a small computeKnownBits)
 
 // SelectionDAG::computeKnownBits, the Zero half (sd_known_bits.jai)

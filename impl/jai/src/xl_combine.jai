@@ -217,8 +217,9 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.MULHU; return xl_visit_mulh(c, n);
         case ISD.SMUL_LOHI; #through;
         case ISD.UMUL_LOHI; return xl_visit_mul_lohi(c, n);
-        case ISD.SIGN_EXTEND; #through;
-        case ISD.ZERO_EXTEND; return xl_visit_ext(c, n);
+        case ISD.SIGN_EXTEND; return xl_visit_sign_extend(c, n);   // (xl_visit_ext.jai)
+        case ISD.ZERO_EXTEND; return xl_visit_zero_extend(c, n);   // (xl_visit_ext.jai)
+        case ISD.ANY_EXTEND;  return xl_visit_any_extend(c, n);    // (xl_visit_ext.jai)
         case ISD.AND;   return xl_visit_and(c, n);
         case ISD.TRUNCATE; return xl_visit_truncate(c, n);
         case ISD.INSERT_VECTOR_ELT; return xl_visit_insert_vector_elt(c, n);
