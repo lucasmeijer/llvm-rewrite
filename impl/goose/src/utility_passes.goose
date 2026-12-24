@@ -25,6 +25,16 @@ import flags;
 import autoupgrade;
 import debugify;
 import ipoutil;
+import ipo_globals;
+import ipo_args;
+import cfi;
+import intrinsics;
+import apint;
+import stdsort;
+import implied;
+import dinfo;
+import mem2reg;
+import loop_unroll;
 
 // ---------------------------------------------------------------------------------------------
 // InstructionNamer
@@ -487,4 +497,520 @@ fn strip_dead_cg_profile_run(m: i32) -> u32 {
     let nf = md_get(MK_TUPLE, -1, fo, false);
     md_ops[named_mds[k].ops + fj] = nf;
     return PA_NONE;
+}
+
+// ---------------------------------------------------------------------------------------------
+// appendToGlobalCtors(M, F, Priority, Data) (llvm/lib/Transforms/Utils/ModuleUtils.cpp appendToGlobalArray)
+
+fn ut_append_to_global_ctors(m: i32, f: i32, prio: i64, data: i32) {
+    var cur: i32[>..<] = [];
+    var elt: i32 = -1;
+    let old = ig_module_gvar(m, "llvm.global_ctors", true);
+    let pt = ty_ptr(0);
+    if old >= 0 {
+        elt = ty_elem(globs[glob_of(old)].vty);
+        if ig_has_init(old) { let ia = ig_init(old); for k in nops(ia) { cur.push(op(ia, k)); } }
+        ig_erase_global(old, false);
+    } else {
+        let at = ints.len as i32;
+        ints.push(T_I32); ints.push(ty_ptr(ig_addrspace(f))); ints.push(pt);
+        elt = ty_struct_run(at, 3, false);
+    }
+    let d = if data >= 0 { data } else { c_null(pt) };
+    if vals[d].ty != pt { fatal("LowerGlobalDtors: a non-ptr global ctor data value (ConstantExpr::getPointerCast) is not ported yet"); }
+    var cs: i32[>..<] = [c_int(T_I32, prio), f, d];
+    cs.resize(types[elt].cnt, -1);
+    cur.push(c_aggregate(elt, cs));
+    let aty = ty_array(elt, cur.len);
+    let init = c_aggregate(aty, cur);
+    let gv = ig_new_gvar(m, aty, false, LK_APPENDING, init, 0, 0);
+    module_append_global(gv);
+    set_name(gv, "llvm.global_ctors");
+}
+
+fn ut_new_function(m: i32, fty: i32, linkage: i64, as_: i64, name: const u8[:]) -> i32 {
+    let f = ig_new_function(m, fty, linkage, as_);
+    module_append_global(f);
+    if name.len > 0 { set_name(f, name); }
+    func_update_iid(f);
+    globs[glob_of(f)].is_decl = 0;
+    return f;
+}
+fn ut_fn_ty(ret: i32, params: const i32[:]) -> i32 {
+    let at = ints.len as i32;
+    ints.push(ret);
+    for p in params { ints.push(p); }
+    return ty_func_run(at, (params.len + 1) as i64, false);
+}
+fn ut_call(bb: i32, f: i32, fty: i32, argsv: const i32[:], name: const u8[:]) -> i32 {
+    var opsv: i32[>..<] = [];
+    for a in argsv { opsv.push(a); }
+    opsv.push(f);
+    let iv = create_inst(OP_CALL, ty_fn_ret(fty), opsv);
+    insts[inst_of(iv)].ty2 = fty;
+    block_append_inst(bb, iv);
+    if name.len > 0 { set_name(iv, name); }
+    return iv;
+}
+
+// ---------------------------------------------------------------------------------------------
+// LowerGlobalDtors: port of llvm/lib/Transforms/Utils/LowerGlobalDtors.cpp (runImpl, LowerGlobalDtorsPass::run)
+
+fn lower_global_dtors_run(m: i32) -> u32 {
+    let gv = ig_module_gvar(m, "llvm.global_dtors", false);
+    if gv < 0 || !ig_has_init(gv) { return PA_ALL; }
+    let il = ig_init(gv);
+    if vals[il].kind != VK_CARRAY { return PA_ALL; }
+    let et = ty_elem(vals[il].ty);
+    if ty_kind(et) != TK_STRUCT || ty_count(et) != 3 || ty_kind(ty_field(et, 0)) != TK_INT ||
+       ty_kind(ty_field(et, 1)) != TK_PTR || ty_kind(ty_field(et, 2)) != TK_PTR { return PA_ALL; }
+    // std::map<uint16_t, vector<pair<Associated, vector<Dtor>>>>: entries (prio, assoc, first dtor index)
+    var e_prio: i64[>..<] = [];
+    var e_assoc: i32[>..<] = [];
+    var e_dtors_at: i64[>..<] = [];
+    var e_dtors_n: i64[>..<] = [];
+    var dtors: i32[>..<] = [];
+    // the vectors can grow out of order: store each pair's dtors as a linked run
+    var d_val: i32[>..<] = [];
+    var d_next: i64[>..<] = [];
+    var e_last: i64[>..<] = [];
+    for k in nops(il) {
+        let cs = op(il, k);
+        if vals[cs].kind != VK_CSTRUCT { continue; }
+        let pr = op(cs, 0);
+        if vals[pr].kind != VK_CINT { continue; }
+        let pv = ap_limited(ci_ap(pr), 65535) as i64;
+        let df = op(cs, 1);
+        if is_null_value(df) { break; }
+        let assoc = strip_pointer_casts(op(cs, 2));
+        // AtThisPriority = DtorFuncs[PriorityValue]; its last pair
+        var last: i64 = -1;
+        for j in e_prio.len { if e_prio[j] == pv { last = j; } }
+        if last < 0 || e_assoc[last] != assoc {
+            e_prio.push(pv); e_assoc.push(assoc); e_dtors_at.push(d_val.len); e_dtors_n.push(1); e_last.push(d_val.len);
+            d_val.push(df); d_next.push(-1);
+        } else {
+            d_val.push(df); d_next.push(-1);
+            d_next[e_last[last]] = d_val.len - 1;
+            e_last[last] = d_val.len - 1;
+            e_dtors_n[last] = e_dtors_n[last] + 1;
+        }
+    }
+    if e_prio.len == 0 { return PA_ALL; }
+    let pt = ty_ptr(0);
+    let at_exit_ty = ut_fn_ty(T_VOID, [pt]);
+    let atexit = cfi_get_or_insert_function(m, "__cxa_atexit", T_I32, [pt, pt, pt]);
+    if !func_is_decl(atexit) {
+        let l = globs[glob_of(atexit)].linkage as i64;
+        let exact = !(l == LK_LINKONCE_ANY || l == LK_LINKONCE_ODR || l == LK_WEAK_ANY || l == LK_WEAK_ODR || l == LK_AVAILABLE_EXTERNALLY || l == LK_EXTERN_WEAK || l == LK_COMMON);
+        if exact && vals[func_arg(atexit, 0)].first_use < 0 {
+            ig_erase_global(gv, false);
+            return PA_CFG;
+        }
+    }
+    // getOrInsertGlobal("__dso_handle", i8, ...)
+    var dso = ss_module_gvar(m, "__dso_handle");
+    if dso < 0 {
+        dso = ig_new_gvar(m, T_I8, true, LK_EXTERN_WEAK, -1, 0, 0);
+        module_append_global(dso);
+        set_name(dso, "__dso_handle");
+        globs[glob_of(dso)].vis = 1;
+    }
+    let vv = ut_fn_ty(T_VOID, []);
+    // the priorities in ascending order (std::map), each priority's pairs in insertion order
+    var prios: i64[>..<] = [];
+    for p in e_prio { var dup = false; for q in prios { if q == p { dup = true; } } if !dup { prios.push(p); } }
+    std_sort(prios, 0, prios.len) { a, b => a < b };
+    for pv in prios {
+        var cnt: i64 = 0;
+        for p in e_prio { if p == pv { cnt++; } }
+        var id: i64 = 0;
+        for j in e_prio.len {
+            if e_prio[j] != pv { continue; }
+            let assoc = e_assoc[j];
+            let this_id = id;
+            id++;
+            var sfx: u8[>..] = [];
+            if pv != 65535 { format(sfx, ".", pv); }
+            if cnt > 1 { format(sfx, "$", this_id); }
+            if !is_null_value(assoc) { sfx.push('.'); sfx.append(val_name(assoc)); }
+            var n1: u8[>..] = [];
+            n1.append("call_dtors"); n1.append(sfx);
+            let cd = ut_new_function(m, at_exit_ty, LK_PRIVATE, 0, n1);
+            let body = cfi_new_block(cd, "body");
+            // reverse(AssociatedAndMore.second)
+            var ds: i32[>..<] = [];
+            var x = e_dtors_at[j];
+            while x >= 0 { ds.push(d_val[x]); x = d_next[x]; }
+            var r = ds.len;
+            while r > 0 { r--; ut_call(body, ds[r], vv, [], ""); }
+            block_append_inst(body, create_inst(OP_RET, T_VOID, []));
+            var n2: u8[>..] = [];
+            n2.append("register_call_dtors"); n2.append(sfx);
+            let rc = ut_new_function(m, vv, LK_PRIVATE, 0, n2);
+            let eb = cfi_new_block(rc, "entry");
+            let fb = cfi_new_block(rc, "fail");
+            let rb = cfi_new_block(rc, "return");
+            let res = ut_call(eb, atexit, globs[glob_of(atexit)].vty, [cd, c_null(pt), dso], "call");
+            let cmp = create_inst(OP_ICMP, T_I1, [res, c_null(vals[res].ty)]);
+            insts[inst_of(cmp)].pred = P_NE as u8;
+            block_append_inst(eb, cmp);
+            block_append_inst(eb, create_inst(OP_CONDBR, T_VOID, [cmp, fb, rb]));
+            let trap = au_get_declaration(IID_trap, []);
+            ut_call(fb, trap, globs[glob_of(trap)].vty, [], "");
+            block_append_inst(fb, create_inst(OP_UNREACHABLE, T_VOID, []));
+            block_append_inst(rb, create_inst(OP_RET, T_VOID, []));
+            ut_append_to_global_ctors(m, rc, pv, assoc);
+        }
+    }
+    ig_erase_global(gv, false);
+    return PA_CFG;
+}
+
+// ---------------------------------------------------------------------------------------------
+// LowerIFunc: port of llvm/lib/Transforms/Utils/LowerIFunc.cpp with lowerGlobalIFuncUsersAsGlobalCtor
+// (llvm/lib/Transforms/Utils/ModuleUtils.cpp)
+
+fn lower_ifunc_run(m: i32) -> u32 {
+    if modules[m].first_ifunc < 0 { return PA_ALL; }
+    var ifs: i32[>..<] = [];
+    var gi = modules[m].first_ifunc;
+    while gi >= 0 { ifs.push(gi); gi = globs[glob_of(gi)].next; }
+    let te = ty_ptr(dl_prog_as);
+    let tt = ty_array(te, ifs.len);
+    let pal = dl_align(te, true);
+    let tab = ig_new_gvar(m, tt, false, LK_INTERNAL, c_poison(tt), 0, 0);
+    module_append_global(tab);
+    globs[glob_of(tab)].align = (log2_exact(pal) + 1) as u8;
+    let ctor = ut_new_function(m, ut_fn_ty(T_VOID, []), LK_INTERNAL, dl_prog_as, "");
+    let bb = cfi_new_block(ctor, "");
+    var idx: i64 = 0;
+    for g in ifs {
+        let rf = ut_strip_casts_and_aliases(op(g, 0));
+        if vals[rf].kind != VK_FUNC { fatal("LowerIFunc: an ifunc resolver that is not a function is not ported yet"); }
+        if ty_fn_nparams(globs[glob_of(rf)].vty) != 0 { continue; }
+        let rv = ut_call(bb, rf, globs[glob_of(rf)].vty, [], "");
+        irb_set_end(bb);
+        irb_dl = -1;
+        irb_set_prefix("");
+        let casted = irb_ptr_cast(rv, te, "");
+        let gep = irb_gep(tt, tab, [c_int(T_I32, 0), c_int(T_I32, idx)], GEP_INBOUNDS | GEP_NUSW, "", true);
+        idx++;
+        irb_store(casted, gep, pal, false);
+        var u = first_use(g);
+        while u >= 0 {
+            let nx = uses[u].next;
+            let us = uses[u].user;
+            if is_inst(us) {
+                irb_set_before(us);
+                irb_set_prefix("");
+                let ld = irb_load(te, gep, pal, false, "", true);
+                let rc = irb_ptr_cast(ld, vals[g].ty, "");
+                for k in nops(us) { if op(us, k) == g { set_op(us, k, rc); } }
+            }
+            u = nx;
+        }
+        if first_use(g) < 0 { ig_erase_global(g, false); }
+    }
+    block_append_inst(bb, create_inst(OP_RET, T_VOID, []));
+    ut_append_to_global_ctors(m, ctor, 10, c_null(ty_ptr(0)));
+    return PA_NONE;
+}
+
+// Value::stripPointerCastsAndAliases (an interposable alias stops the walk)
+fn ut_strip_casts_and_aliases(v0: i32) -> i32 {
+    var v = v0;
+    while true {
+        v = strip_pointer_casts(v);
+        if vals[v].kind == VK_ALIAS && !gv_is_interposable(v, false) { v = op(v, 0); continue; }
+        break;
+    }
+    return v;
+}
+
+// ---------------------------------------------------------------------------------------------
+// FatLtoCleanup: port of llvm/lib/Transforms/IPO/FatLTOCleanup.cpp (cleanUpTypeCheckedLoad, FatLtoCleanup::run)
+
+fn fatlto_cleanup_type_checked_load(m: i32, f: i32, rel: bool) -> bool {
+    var changed = false;
+    var u = first_use(f);
+    while u >= 0 {
+        let nx = uses[u].next;
+        let i = uses[u].user;
+        if !is_inst(i) { u = nx; continue; }
+        irb_set_before(i);
+        irb_set_prefix("");
+        let p = cb_arg(i, 0);
+        let off = cb_arg(i, 1);
+        let pt = ty_field(vals[i].ty, 0);
+        var ld: i32 = -1;
+        if rel {
+            // CreateIntrinsicWithoutFolding(load_relative, {Offset type}, {Ptr, Offset}, nullptr, "rel_load")
+            ld = irb_intrinsic_call(IID_load_relative, [vals[off].ty as i32], [p, off], []);
+            set_name(ld, "rel_load");
+        } else {
+            let pa = irb_gep(T_I8, p, [off], 0, "", true);
+            ld = irb_load(pt, pa, dl_align(pt, true), false, "vfunc", true);
+        }
+        // CreateInsertValue folds the constant one (ConstantFolder::FoldInsertValue)
+        var r = cf_insertvalue(c_poison(vals[i].ty), c_true(), [1]);
+        if r < 0 { fatal("internal: FatLTOCleanup: insertvalue did not fold"); }
+        r = irb_insertvalue(r, ld, [0], "");
+        rauw(i, r);
+        inst_erase_from_parent(i);
+        changed = true;
+        u = nx;
+    }
+    if changed { func_erase_from_parent(f); }
+    return changed;
+}
+
+fn fatlto_cleanup_run(m: i32) -> u32 {
+    let f1 = ut_intrinsic_decl_if_exists(m, IID_type_checked_load);
+    let f2 = ut_intrinsic_decl_if_exists(m, IID_type_checked_load_relative);
+    var changed = false;
+    if f1 >= 0 && fatlto_cleanup_type_checked_load(m, f1, false) { changed = true; }
+    if f2 >= 0 && fatlto_cleanup_type_checked_load(m, f2, true) { changed = true; }
+    return if changed { PA_NONE } else { PA_ALL };
+}
+// Intrinsic::getDeclarationIfExists(M, ID) for a non-overloaded intrinsic
+fn ut_intrinsic_decl_if_exists(m: i32, id: i64) -> i32 {
+    var f = modules[m].first_func;
+    while f >= 0 { if func_iid(f) == id { return f; } f = globs[glob_of(f)].next; }
+    return -1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// StripDeadDebugInfoPass (stripDeadDebugInfoImpl) with the part of DebugInfoFinder (llvm/lib/IR/DebugInfo.cpp:
+// processModule, processCompileUnit, processType, processImportedEntity, processScope, processSubprogram,
+// processVariable, processLocation, processDbgRecord, processInstruction) that finds the compile units.
+
+var dif_seen = hm_new();       // NodesSeen
+var dif_cus: i32[>..<];         // CUs, in discovery order
+fn dif_reset() { hm_clear(dif_seen); dif_cus.clear(); }
+fn dif_insert(n: i32) -> bool { if hm_has(dif_seen, n as u64) { return false; } hm_put(dif_seen, n as u64, 1); return true; }
+fn dif_is_di(n: i32) -> bool { n >= 0 && mds[n].kind == MK_DI }
+fn dif_is_type(n: i32) -> bool {
+    if !dif_is_di(n) { return false; }
+    let k = di_kind(n);
+    return k == DIK_BASICTYPE || k == DIK_FIXEDPOINTTYPE || k == DIK_STRINGTYPE || k == DIK_DERIVEDTYPE ||
+           k == DIK_COMPOSITETYPE || k == DIK_SUBROUTINETYPE || k == DIK_SUBRANGETYPE;
+}
+fn dif_is_kind(n: i32, k: i64) -> bool { dif_is_di(n) && di_kind(n) == k }
+fn dif_tuple_ops(t: i32, out: i32[>..<]&) {
+    if t < 0 { return; }
+    for k in mds[t].nops as i64 { out.push(md_op(t, k)); }
+}
+
+fn dif_nops(t: i32) -> i64 { if t < 0 { 0 } else { mds[t].nops as i64 } }
+// a field the node's kind may not have (DIType::getScope of a DIBasicType is null)
+fn dif_slot(m: i32, name: const u8[:]) -> i32 {
+    if m < 0 || mds[m].kind != MK_DI { return -1; }
+    let k = di_field_index(di_kind(m), name);
+    if k < 0 { return -1; }
+    return md_op(m, k);
+}
+recursive fn dif_process_cu(cu: i32) {
+    if cu < 0 || !dif_insert(cu) { return; }
+    dif_cus.push(cu);
+    let gs = dif_slot(cu, "globals");
+    for k in dif_nops(gs) {
+        let g = md_op(gs, k);
+        if g < 0 || !dif_insert(g) { continue; }
+        let gv = dif_slot(g, "var");
+        if gv >= 0 { dif_process_scope(dif_slot(gv, "scope")); dif_process_type(dif_slot(gv, "type")); }
+    }
+    let es = dif_slot(cu, "enums");
+    for k in dif_nops(es) { dif_process_type(md_op(es, k)); }
+    let rs = dif_slot(cu, "retainedTypes");
+    for k in dif_nops(rs) {
+        let r = md_op(rs, k);
+        if dif_is_type(r) { dif_process_type(r); } else { dif_process_subprogram(r); }
+    }
+    let is = dif_slot(cu, "imports");
+    for k in dif_nops(is) {
+        let i = md_op(is, k);
+        if i < 0 { continue; }
+        let ent = dif_slot(i, "entity");
+        if dif_is_type(ent) { dif_process_type(ent); }
+        else if dif_is_kind(ent, DIK_SUBPROGRAM) { dif_process_subprogram(ent); }
+        else if dif_is_kind(ent, DIK_NAMESPACE) || dif_is_kind(ent, DIK_MODULE) { dif_process_scope(dif_slot(ent, "scope")); }
+    }
+}
+recursive fn dif_process_type(t: i32) {
+    if t < 0 || !dif_is_type(t) || !dif_insert(t) { return; }
+    dif_process_scope(dif_slot(t, "scope"));
+    let k = di_kind(t);
+    if k == DIK_SUBROUTINETYPE {
+        let ts = dif_slot(t, "types");
+        for j in dif_nops(ts) { dif_process_type(md_op(ts, j)); }
+        return;
+    }
+    if k == DIK_COMPOSITETYPE {
+        dif_process_type(dif_slot(t, "baseType"));
+        dif_process_type(dif_slot(t, "vtableHolder"));
+        dif_process_type(dif_slot(t, "discriminator"));
+        dif_process_type(dif_slot(t, "specification"));
+        dif_process_variable_any(dif_slot(t, "dataLocation"));
+        dif_process_variable_any(dif_slot(t, "associated"));
+        dif_process_variable_any(dif_slot(t, "allocated"));
+        let el = dif_slot(t, "elements");
+        for j in dif_nops(el) {
+            let x = md_op(el, j);
+            if dif_is_type(x) { dif_process_type(x); } else if dif_is_kind(x, DIK_SUBPROGRAM) { dif_process_subprogram(x); }
+            else if dif_is_kind(x, DIK_SUBRANGE) || dif_is_kind(x, DIK_GENERICSUBRANGE) {
+                dif_process_variable_any(dif_slot(x, "lowerBound"));
+                dif_process_variable_any(dif_slot(x, "count"));
+                dif_process_variable_any(dif_slot(x, "upperBound"));
+                dif_process_variable_any(dif_slot(x, "stride"));
+            }
+        }
+        return;
+    }
+    if k == DIK_STRINGTYPE { dif_process_variable_any(dif_slot(t, "stringLength")); return; }
+    if k == DIK_SUBRANGETYPE {
+        dif_process_type(dif_slot(t, "baseType"));
+        for f in ["lowerBound", "upperBound", "stride", "bias"] {
+            let b = dif_slot(t, f);
+            if dif_is_kind(b, DIK_LOCALVARIABLE) || dif_is_kind(b, DIK_GLOBALVARIABLE) { dif_process_variable_any(b); }
+            else if dif_is_kind(b, DIK_DERIVEDTYPE) { dif_process_type(b); }
+        }
+        return;
+    }
+    if k == DIK_DERIVEDTYPE { dif_process_type(dif_slot(t, "baseType")); }
+}
+recursive fn dif_process_scope(s: i32) {
+    if s < 0 || !dif_is_di(s) { return; }
+    if dif_is_type(s) { dif_process_type(s); return; }
+    let k = di_kind(s);
+    if k == DIK_COMPILEUNIT { if dif_insert(s) { dif_cus.push(s); } return; }
+    if k == DIK_SUBPROGRAM { dif_process_subprogram(s); return; }
+    // addScope: a scope with no operands is treated as null
+    if mds[s].nops == 0 || !dif_insert(s) { return; }
+    if k == DIK_LEXICALBLOCK || k == DIK_LEXICALBLOCKFILE || k == DIK_NAMESPACE || k == DIK_MODULE { dif_process_scope(dif_slot(s, "scope")); }
+}
+recursive fn dif_process_subprogram(sp: i32) {
+    if sp < 0 || !dif_insert(sp) { return; }
+    dif_process_scope(dif_slot(sp, "scope"));
+    dif_process_cu(dif_slot(sp, "unit"));
+    dif_process_type(dif_slot(sp, "type"));
+    let tp = dif_slot(sp, "templateParams");
+    for j in dif_nops(tp) {
+        let x = md_op(tp, j);
+        if x >= 0 && (dif_is_kind(x, DIK_TEMPLATETYPEPARAM) || dif_is_kind(x, DIK_TEMPLATEVALUEPARAM)) { dif_process_type(dif_slot(x, "type")); }
+    }
+}
+// processVariable(DIVariable *): only a DILocalVariable is walked
+recursive fn dif_process_variable_any(v: i32) { if dif_is_kind(v, DIK_LOCALVARIABLE) { dif_process_variable(v); } }
+recursive fn dif_process_variable(v: i32) {
+    if v < 0 || !dif_insert(v) { return; }
+    dif_process_scope(dif_slot(v, "scope"));
+    dif_process_type(dif_slot(v, "type"));
+}
+recursive fn dif_process_location(l: i32) {
+    if l < 0 { return; }
+    dif_process_scope(dif_slot(l, "scope"));
+    dif_process_location(dif_slot(l, "inlinedAt"));
+}
+fn dif_process_instruction(i: i32) {
+    let dl = inst_get_md(i, 0);
+    if dl >= 0 { dif_process_location(dl); }
+    var r = inst_first_dbg(i);
+    while r >= 0 {
+        if dbgrecs[r].kind as i64 != DR_LABEL { dif_process_variable(dbgrecs[r].dvar); }
+        dif_process_location(dbgrecs[r].dl);
+        r = dbgrecs[r].next;
+    }
+}
+fn dif_process_function(f: i32) {
+    let sp = func_subprogram(f);
+    if sp >= 0 { dif_process_subprogram(sp); }
+    var bb = func_first_block(f);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 { dif_process_instruction(i); i = inst_next(i); }
+        bb = block_next(bb);
+    }
+}
+
+// DIExpression::isConstant()
+fn ut_diexpr_is_constant(e: i32) -> bool {
+    if e < 0 { return false; }
+    let n = diexpr_nelems(e);
+    if (n != 2 && n != 3 && n != 6) { return false; }
+    let e0 = diexpr_elem(e, 0);
+    if e0 != 0x11 && e0 != 0x10 { return false; }
+    if n == 2 && e0 == 0x11 { return true; }
+    if n == 3 && diexpr_elem(e, 2) != 0x9f { return false; }
+    if n == 6 && (diexpr_elem(e, 2) != 0x9f || diexpr_elem(e, 3) != DW_OP_LLVM_fragment) { return false; }
+    return true;
+}
+
+fn strip_dead_debug_info_run(m: i32) -> u32 {
+    var changed = false;
+    // F.processModule(M)
+    dif_reset();
+    let k = dbgify_named_md_find(m, "llvm.dbg.cu");
+    // M.debug_compile_units(): SkipNoDebugCUs leaves out the emissionKind NoDebug ones
+    if k >= 0 {
+        for j in named_mds[k].nops {
+            let cu = md_ops[named_mds[k].ops + j];
+            if cu >= 0 && dif_is_kind(cu, DIK_COMPILEUNIT) && di_int(cu, "emissionKind") == 0 { continue; }
+            dif_process_cu(cu);
+        }
+    }
+    var f = modules[m].first_func;
+    while f >= 0 { dif_process_function(f); f = globs[glob_of(f)].next; }
+    var all_cus: i32[>..<] = [];
+    for c in dif_cus { all_cus.push(c); }
+    // LiveGVs: the !dbg attachments of the globals
+    var live_gvs = hm_new();
+    var g = modules[m].first_gvar;
+    while g >= 0 {
+        let gg = globs[glob_of(g)];
+        for a in gg.nmd { if md_att[gg.md + 2 * a] == 0 { hm_put(live_gvs, md_att[gg.md + 2 * a + 1] as u64, 1); } }
+        g = globs[glob_of(g)].next;
+    }
+    // LiveCUs (std::set<DICompileUnit *>: in creation order here)
+    dif_reset();
+    f = modules[m].first_func;
+    while f >= 0 { dif_process_function(f); f = globs[glob_of(f)].next; }
+    var live_cus = hm_new();
+    for c in dif_cus { hm_put(live_cus, c as u64, 1); }
+    let strip_consts = flag_bool("strip-global-constants", false);
+    var visited = hm_new();
+    var dead_cus = false;
+    for cu in all_cus {
+        var change = false;
+        var live: i32[>..<] = [];
+        var gs: i32[>..<] = [];
+        dif_tuple_ops(di_slot(cu, "globals"), gs);
+        for dig in gs {
+            if dig < 0 { continue; }
+            let ex = di_slot(dig, "expr");
+            if ut_diexpr_is_constant(ex) && !strip_consts { hm_put(live_gvs, dig as u64, 1); }
+            if hm_has(visited, dig as u64) { continue; }
+            hm_put(visited, dig as u64, 1);
+            if hm_has(live_gvs, dig as u64) { live.push(dig); } else { change = true; }
+        }
+        if live.len > 0 { hm_put(live_cus, cu as u64, 1); }
+        else if !hm_has(live_cus, cu as u64) { dead_cus = true; }
+        if change {
+            // DIC->replaceGlobalVariables(MDTuple::get(C, LiveGlobalVariables))
+            let t = md_get(MK_TUPLE, -1, live, false);
+            md_ops[mds[cu].ops + di_field_index(DIK_COMPILEUNIT, "globals")] = t;
+            changed = true;
+        }
+    }
+    if dead_cus {
+        let nk = dbgify_named_md_get_or_insert(m, "llvm.dbg.cu");
+        named_mds[nk].nops = 0;
+        var cs: i32[>..<] = [];
+        for c in all_cus { if hm_has(live_cus, c as u64) { cs.push(c); } }
+        for c in dif_cus { if hm_has(live_cus, c as u64) { var dup = false; for x in cs { if x == c { dup = true; } } if !dup { cs.push(c); } } }
+        std_sort(cs, 0, cs.len) { a, b => a < b };
+        for c in cs { dbgify_named_md_add(nk, c); }
+        changed = true;
+    }
+    return PA_CFG;
 }

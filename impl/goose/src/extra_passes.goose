@@ -55,6 +55,10 @@ let XP_METARENAMER = 1900;
 let XP_STRIP = 1901;
 let XP_STRIP_NONDEBUG = 1902;
 let XP_STRIP_DEAD_CG_PROFILE = 1903;
+let XP_LOWER_GLOBAL_DTORS = 1904;
+let XP_LOWER_IFUNC = 1905;
+let XP_FATLTO_CLEANUP = 1906;
+let XP_STRIP_DEAD_DEBUG_INFO = 1907;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -216,6 +220,10 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "strip" { return XP_STRIP as i32, 0, false; }
     if name == "strip-nondebug" { return XP_STRIP_NONDEBUG as i32, 0, false; }
     if name == "strip-dead-cg-profile" { return XP_STRIP_DEAD_CG_PROFILE as i32, 0, false; }
+    if name == "lower-global-dtors" { return XP_LOWER_GLOBAL_DTORS as i32, 0, false; }
+    if name == "lower-ifunc" { return XP_LOWER_IFUNC as i32, 0, false; }
+    if name == "fatlto-cleanup" { return XP_FATLTO_CLEANUP as i32, 0, false; }
+    if name == "strip-dead-debug-info" { return XP_STRIP_DEAD_DEBUG_INFO as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -249,6 +257,10 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_STRIP => "StripSymbolsPass",
         XP_STRIP_NONDEBUG => "StripNonDebugSymbolsPass",
         XP_STRIP_DEAD_CG_PROFILE => "StripDeadCGProfilePass",
+        XP_LOWER_GLOBAL_DTORS => "LowerGlobalDtorsPass",
+        XP_LOWER_IFUNC => "LowerIFuncPass",
+        XP_FATLTO_CLEANUP => "FatLtoCleanup",
+        XP_STRIP_DEAD_DEBUG_INFO => "StripDeadDebugInfoPass",
         XP_STRIP_CONVERGENCE => "StripConvergenceIntrinsicsPass",
         XP_REG2MEM => "RegToMemPass",
         XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
@@ -310,6 +322,10 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_STRIP => { return strip_symbols_run(m); },
         XP_STRIP_NONDEBUG => { return strip_nondebug_run(m); },
         XP_STRIP_DEAD_CG_PROFILE => { return strip_dead_cg_profile_run(m); },
+        XP_LOWER_GLOBAL_DTORS => { return lower_global_dtors_run(m); },
+        XP_LOWER_IFUNC => { return lower_ifunc_run(m); },
+        XP_FATLTO_CLEANUP => { return fatlto_cleanup_run(m); },
+        XP_STRIP_DEAD_DEBUG_INFO => { return strip_dead_debug_info_run(m); },
         _ => { fatal("internal: unknown extra module pass id"); return PA_ALL; },
     }
 }

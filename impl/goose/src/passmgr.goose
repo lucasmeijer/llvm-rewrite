@@ -1065,7 +1065,7 @@ recursive fn parse_module_elem(e: i32) -> i32 {
         pb_pending.push(ph);
         return ph;
     }
-    if starts_with(name, "thinlto") || starts_with(name, "lto") || starts_with(name, "fatlto") {
+    if starts_with(name, "thinlto") || starts_with(name, "lto") || (starts_with(name, "fatlto") && name != "fatlto-cleanup") {
         not_implemented(name);
     }
     if is_param_name(name, "ipsccp") {
