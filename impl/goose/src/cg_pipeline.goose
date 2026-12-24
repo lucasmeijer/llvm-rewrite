@@ -79,6 +79,11 @@ let CG_PASS_NAMES: const u8[:][] = [
 var cg_stop_at: i64 = -1;
 // -start-after=<pass> / -start-before=<pass>: the passes before it are skipped (same encoding)
 var cg_start_at: i64 = -1;
+// The LPPassManager { canon-freeze, iv-users, loop-reduce } under -start-before / -stop-before=loop-reduce:
+// canon-freeze is its own addPass (it runs when stopping before LSR, not when starting at it); LoopSimplify and
+// IVUsers are LSR's required passes, scheduled by the legacy pass manager whatever the start point.
+// 0: all of it, 1: canon-freeze only, 2: no canon-freeze.
+var cg_lsr_mode: i64 = 0;
 
 fn cg_set_start(name: const u8[:], after: bool) -> bool {
     for k in CG_PASS_NAMES.len {
@@ -107,6 +112,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis", "addr-sink-new-select", "force-split-store",
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
     "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call",
+    "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {
@@ -155,7 +161,8 @@ fn cg_build_pipeline(out: i32[>..<]&) {
         var found = false;
         for k in out.len {
             if out[k] as i64 == id {
-                let n = if after { k + 1 } else { k };
+                var n = if after { k + 1 } else { k };
+                if id == CG_LSR && !after { n = k + 1; cg_lsr_mode = 1; }
                 while out.len > n { out.pop(); }
                 found = true;
                 break;
@@ -170,6 +177,7 @@ fn cg_build_pipeline(out: i32[>..<]&) {
             if out[k] as i64 == id {
                 let n = if after { k + 1 } else { k };
                 var rest: i32[>..<] = [];
+                if id == CG_LSR && !after { rest.push(CG_LOOP_SIMPLIFY as i32); cg_lsr_mode = 2; }
                 for j in n..out.len { rest.push(out[j]); }
                 out.clear();
                 for x in rest { out.push(x); }
@@ -248,7 +256,7 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_LOOP_SIMPLIFY { return loop_simplify_run(fv); }
     if p == CG_LSR {
         if cg_skip_function(fv) { return PA_ALL; }
-        return lsr_run(fv);
+        return lsr_run(fv, cg_lsr_mode);
     }
     if p == CG_GC_LOWERING || p == CG_SHADOW_STACK_GC { return PA_ALL; }   // no GC (checked at initialization)
     if p == CG_UNREACHABLE_BLOCK_ELIM { return unreachable_block_elim_run(fv); }

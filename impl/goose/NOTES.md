@@ -1975,6 +1975,21 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   - The NarrowSearchSpace heuristics trigger often (search space >= 65535 formula combinations is common in
     unrolled loops); all of them except -lsr-exp-narrow are ported.
   - ScalarEvolutionIVs are only read by debug-value salvaging, which fails loudly (any #dbg_value in the loop).
+  - Found on lua / sqlite3 (/tmp/llc-speed/inputs, not in the corpus): getSetupCost and
+    CollectLoopInvariantFixupsAndFormulae look through SCEVIntegralCastExpr only (trunc / zext / sext), not
+    ptrtoint (a SCEVCastExpr); LoopGuards::collectFromPHI stops at the first incoming block without a min/max
+    constant *before* collecting the next one, so it never computes SCEVs of that block's conditions. Both decide
+    which values are in ExprValueMap, i.e. whether SCEVExpander reuses an existing instruction.
+  - `-start-before=loop-reduce` / `-stop-before=loop-reduce` follow the legacy PM: LoopSimplify and IVUsers are LSR's
+    required passes (always run), canon-freeze is a separate addPass (cg_lsr_mode in cg_pipeline.goose).
+  - `User::replaceUsesOfWith` returns early when From == To; setting an operand (Use::set) always moves the use
+    to the head of the value's use list, even to the same value. LSR's rewrite used to re-set unchanged operands,
+    and CGP's optimizeExtUses (which follows the use list) then built sqlite3's truncs in the other order. Such
+    use-list differences survive no print / parse, so isolation runs (`-start-before=P`) cannot see them; only
+    whole-pipeline comparisons do.
+  - A good reducer for an LSR difference: llvm-reduce with "LLVM's and goose's llc -start-before=loop-reduce
+    -stop-after=loop-reduce differ" (it found the collectFromPHI one in a 39-line function); -goose-scev-trace
+    (llc too now) prints every ValueExprMap insertion / erasure.
 - More CodeGenPrepare traps found by the imported ::opt tests (each silently wrong before):
   `GetElementPtrInst::hasAllZeroIndices` wants ConstantInt indices (a vector zeroinitializer is not one, so a
   `gep T, p, <4 x i64> zeroinitializer` must not become a bitcast); optimizeInlineAsmInst advances ArgNo only for

@@ -278,3 +278,18 @@ to x86 under `tests/pass/<pass>/`.
   (`x86_64-unknown-unknown`, FreeBSD) the prologue stores llvm.stackguard() and, outside -O0 (fast-isel), the pass
   adds no checks. A tail call in tail-call position right before the return gets the check in front of it.
   (CodeGen/X86/stack-protector*.ll RUN lines at -stop-before=x86-isel; tests/pass/stack-protector/, goose_cgir.)
+- **What ends up in SCEV's ExprValueMap decides SCEVExpander's reuse of existing instructions** (LSR expansions,
+  with their poison-flag dropping). Two easy-to-miss details: LoopGuards::collectFromPHI evaluates
+  `GetMinMaxConst(0)` and breaks before `GetMinMaxConst(In)` once the merged pattern is null, so later incoming
+  blocks' branch conditions are never turned into SCEVs; and `forgetMemoizedResults(S)` erases ExprValueMap[S]
+  as a whole (every value mapped to S), while deleting one instruction only removes that value. (sqlite3
+  do_meta_command reduced with llvm-reduce, goose_cgir.)
+- **LSR's getSetupCost and CollectLoopInvariantFixupsAndFormulae look through SCEVIntegralCastExpr only**
+  (trunc / zext / sext): `ptrtoint` is a plain SCEVCastExpr, costs 0 in getSetupCost and stops the invariant walk.
+  This flips ICmpZero formula choices (count down from n-2 instead of up from 2-n) on pointer-difference trip counts.
+- **Use-list order is part of the observable state between llc's IR passes.** `Use::set` re-links the use at the
+  head of the new value's list even when the value does not change; `User::replaceUsesOfWith(From, To)` returns
+  at once when From == To. LSR's Rewrite calls replaceUsesOfWith for every fixup except ICmpZero ones
+  (`setOperand(0, FullV)`, which does re-link), and CGP's optimizeExtUses / SinkCast walk use lists, so the order
+  of later truncs depends on it. Pass-isolation runs re-parse the IR and cannot show these; compare whole
+  pipelines on large programs (sqlite3, lua, SPASS, oggenc) as well. (goose_cgir.)

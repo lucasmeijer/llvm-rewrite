@@ -25,7 +25,18 @@ import scev_btc;
 
 // IVStrideUse: the user, the operand (OperandValToReplace) and PostIncLoops (a SmallPtrSet<Loop*, 2>: printed in
 // insertion order while it has at most two loops)
-struct IUse { user: i32, oper: i32, pl0: i32, pl1: i32, npl: i32 }
+// PostIncLoops (a SmallPtrSet<const Loop *, 2>): the first two in pl0 / pl1, any further ones in iu_plx[plx..]. Only
+// membership matters to the transforms; the iteration order of a set past its two inline slots is pointer order,
+// which only print<iv-users> would show.
+struct IUse { user: i32, oper: i32, pl0: i32, pl1: i32, npl: i32, plx: i32 }
+var iu_plx: i32[>..<];
+// the j-th post-increment loop of use k
+fn iu_pl(k: i64, j: i64) -> i32 {
+    let x = iu_uses[k];
+    if j == 0 { return x.pl0; }
+    if j == 1 { return x.pl1; }
+    return iu_plx[x.plx as i64 + j - 2];
+}
 
 var iu_l: i32 = -1;
 var iu_processed = hm_new();
@@ -88,7 +99,7 @@ recursive fn iu_add_users_if_interesting(i: i32) -> bool {
             add = true;
         }
         if add {
-            iu_uses.push(IUse { user: user, oper: i, pl0: -1, pl1: -1, npl: 0 });
+            iu_uses.push(IUse { user: user, oper: i, pl0: -1, pl1: -1, npl: 0, plx: -1 });
             let orig = ise;
             // normalizeForPostIncUseIf(ISE, NormalizePred): the accepted loops become NewUse.PostIncLoops
             sc_norm_loops.clear();
@@ -113,10 +124,13 @@ recursive fn iu_add_users_if_interesting(i: i32) -> bool {
 }
 recursive fn iu_set_post_inc_loops(k: i64) {
     let n = sc_norm_loops.len;
-    if n > 2 { fatal("IVUsers: a use post-incremented in more than two loops (SmallPtrSet order) is not supported"); }
     iu_uses[k].npl = n as i32;
     if n >= 1 { iu_uses[k].pl0 = sc_norm_loops[0]; }
     if n >= 2 { iu_uses[k].pl1 = sc_norm_loops[1]; }
+    if n > 2 {
+        iu_uses[k].plx = iu_plx.len as i32;
+        for j in 2..n { iu_plx.push(sc_norm_loops[j]); }
+    }
 }
 
 // CodeMetrics::collectEphemeralValues(L, AC, EphValues)
@@ -162,6 +176,7 @@ fn iu_build(l: i32) {
     iu_l = l;
     hm_clear(iu_processed);
     iu_uses.clear();
+    iu_plx.clear();
     iu_stack.clear();
     iu_collect_ephemeral_values(l);
     var p = block_first(loop_header(l));
@@ -190,6 +205,7 @@ fn print_iv_users(l: i32) {
         errs_operand(u.oper, fv, false);
         errs(" = ");
         sc_print(sc_get_scev(u.oper));
+        if u.npl > 2 { fatal("print<iv-users>: a use post-incremented in more than two loops (SmallPtrSet order) is not supported"); }
         for j in u.npl {
             errs(" (post-inc with loop ");
             errs_operand(loop_header(if j == 0 { u.pl0 } else { u.pl1 }), fv, false);

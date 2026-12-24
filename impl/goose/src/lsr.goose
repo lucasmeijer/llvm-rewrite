@@ -932,7 +932,8 @@ recursive fn lsr_setup_cost(reg: i32, depth: i64) -> i64 {
     if depth == 0 { return 0; }
     if sc_is_addrec(reg) { return lsr_setup_cost(sc_op(reg, 0), depth - 1); }
     let k = sc_kind(reg);
-    if k == SC_TRUNC || k == SC_ZEXT || k == SC_SEXT || k == SC_PTRTOINT || k == SC_PTRTOADDR {
+    // SCEVIntegralCastExpr: trunc / zext / sext (ptrtoint and ptrtoaddr are SCEVCastExprs only: they cost 0)
+    if k == SC_TRUNC || k == SC_ZEXT || k == SC_SEXT {
         return lsr_setup_cost(sc_op(reg, 0), depth - 1);
     }
     if sc_is_nary_kind(k) {

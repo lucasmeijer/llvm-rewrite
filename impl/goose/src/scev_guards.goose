@@ -95,9 +95,11 @@ recursive fn sc_collect_from_phi(g: i32, phi: i32, vm: i64, depth: i64, ser: i32
     var pk: i64 = SC_CNC;
     var ok = true;
     for i in phi_nincoming(phi) {
+        // P = GetMinMaxConst(0); for In >= 1: if (!P.first) break; P = Merge(P, GetMinMaxConst(In)): the next
+        // incoming block is not looked at (nor its conditions' SCEVs computed) once P failed
+        if i > 0 && pc < 0 { break; }
         let c, k = sc_get_minmax_const(phi, i, vm, depth, ser);
         if i == 0 { pc = c; pk = k; continue; }
-        if pc < 0 { break; }
         // MergeMinMaxConst
         if c < 0 || pk != k { pc = -1; pk = SC_CNC; continue; }
         let a = sc_ap(pc);

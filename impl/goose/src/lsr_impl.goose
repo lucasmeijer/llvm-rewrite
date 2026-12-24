@@ -72,6 +72,9 @@ fn lsr_cast_before(v: i32, t: i32, before: i32) -> i32 {
 }
 // Instruction::replaceUsesOfWith(From, To)
 fn lsr_replace_uses_of_with(i: i32, from: i32, to: i32) {
+    // "if (From == To) return": setting an operand to the value it has would move the use to the head of the use
+    // list (Use::set), which later passes see (CGP's optimizeExtUses walks a value's uses in that order)
+    if from == to { return; }
     for k in nops(i) { if op(i, k) == from { set_op(i, k, to); } }
 }
 // DominatorTree::dominates(Def, const Use &U)
@@ -707,7 +710,8 @@ recursive fn lsr_add_subloops(l: i32, q: i32[>..<]&) {
         k--;
     }
 }
-fn lsr_run(fv: i32) -> u32 {
+// mode: 0 = canon-freeze, iv-users and loop-reduce per loop; 1 = canon-freeze only; 2 = without canon-freeze
+fn lsr_run(fv: i32, mode: i64) -> u32 {
     lsr_dbg_init();
     li_get(fv);
     if li_ntop(fv) == 0 { return PA_ALL; }
@@ -719,11 +723,13 @@ fn lsr_run(fv: i32) -> u32 {
     while q.len > 0 {
         let l = q[q.len - 1];
         // CanonicalizeFreezeInLoops
-        if canon_freeze_run(l) { changed = true; }
-        // IVUsersWrapperPass
-        iu_build(l);
-        // LoopStrengthReduce
-        if lsr_reduce_loop_strength(l) { changed = true; }
+        if mode != 2 && canon_freeze_run(l) { changed = true; }
+        if mode != 1 {
+            // IVUsersWrapperPass
+            iu_build(l);
+            // LoopStrengthReduce
+            if lsr_reduce_loop_strength(l) { changed = true; }
+        }
         q.pop();
     }
     iu_uses.clear();

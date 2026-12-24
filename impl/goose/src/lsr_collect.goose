@@ -36,8 +36,7 @@ fn lsr_iu_live(k: i64) -> bool { let u = iu_uses[k].user; u >= 0 && !is_dead(u) 
 fn lsr_iu_set_norm_loops(k: i64) {
     sc_norm_loops.clear();
     let x = iu_uses[k];
-    if x.npl >= 1 { sc_norm_loops.push(x.pl0); }
-    if x.npl >= 2 { sc_norm_loops.push(x.pl1); }
+    for j in x.npl { sc_norm_loops.push(iu_pl(k, j as i64)); }
 }
 // IVUsers::getExpr(IU): normalizeForPostIncUse(getSCEV(Operand), PostIncLoops) (-1 if not invertible)
 fn lsr_iu_get_expr(k: i64) -> i32 {
@@ -70,15 +69,19 @@ fn lsr_iu_get_stride(k: i64, l: i32) -> i32 {
 // IVStrideUse::transformToPostInc(L)
 fn lsr_iu_transform_to_post_inc(k: i64, l: i32) {
     let x = iu_uses[k];
-    if x.npl >= 1 && x.pl0 == l { return; }
-    if x.npl >= 2 && x.pl1 == l { return; }
+    for j in x.npl { if iu_pl(k, j as i64) == l { return; } }
     if x.npl == 0 { iu_uses[k].pl0 = l; iu_uses[k].npl = 1; return; }
     if x.npl == 1 { iu_uses[k].pl1 = l; iu_uses[k].npl = 2; return; }
-    lsr_np("an IV use post-incremented in more than two loops");
+    // a third or later loop: the extras move to a new run at the end of the pool
+    let at = iu_plx.len as i32;
+    for j in 2..(x.npl as i64) { iu_plx.push(iu_pl(k, j)); }
+    iu_plx.push(l);
+    iu_uses[k].plx = at;
+    iu_uses[k].npl = x.npl + 1;
 }
 // IVUsers::AddUser(User, Operand)
 fn lsr_iu_add_user(user: i32, oper: i32) -> i64 {
-    iu_uses.push(IUse { user: user, oper: oper, pl0: -1, pl1: -1, npl: 0 });
+    iu_uses.push(IUse { user: user, oper: oper, pl0: -1, pl1: -1, npl: 0, plx: -1 });
     return iu_uses.len - 1;
 }
 
@@ -511,8 +514,7 @@ fn lsr_collect_fixups_and_initial_formulae() {
         let fid = lu_new_fixup(u);
         let x = iu_uses[k];
         let pat = lsr_pil.len as i32;
-        if x.npl >= 1 { lsr_pil.push(x.pl0); }
-        if x.npl >= 2 { lsr_pil.push(x.pl1); }
+        for j in x.npl { lsr_pil.push(iu_pl(k, j as i64)); }
         lsr_fx[fid] = LFX { user: user, oper: oper, pil: pat, npil: x.npl, off: off };
         let fx = lsr_fx[fid];
         lsr_uses[u].all_out = lsr_uses[u].all_out && lfx_is_use_fully_outside_loop(fx, lsr_l);
@@ -546,7 +548,8 @@ fn lsr_collect_loop_invariant_fixups_and_formulae() {
         hm_put(visited, s as u64, 1);
         let k = sc_kind(s);
         if sc_is_nary_kind(k) { for j in sc_nops(s) { wl.push(sc_op(s, j)); } continue; }
-        if k == SC_TRUNC || k == SC_ZEXT || k == SC_SEXT || k == SC_PTRTOINT || k == SC_PTRTOADDR { wl.push(sc_op(s, 0)); continue; }
+        // SCEVIntegralCastExpr only: a ptrtoint / ptrtoaddr is not looked through
+        if k == SC_TRUNC || k == SC_ZEXT || k == SC_SEXT { wl.push(sc_op(s, 0)); continue; }
         if k == SC_UDIV { wl.push(sc_op(s, 0)); wl.push(sc_op(s, 1)); continue; }
         if k != SC_UNKNOWN { continue; }
         let v = sc_value(s);
