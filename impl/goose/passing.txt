@@ -13958,11 +13958,17 @@ tests/imported/llvm/Transforms/InstSimplify/xor.ll::opt
 tests/imported/llvm/Transforms/InstSimplify/xor.ll::roundtrip
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleave-load-extract-shuffle-changes.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleave-load-extract-shuffle-changes.ll::roundtrip
+tests/imported/llvm/Transforms/InterleavedAccess/X86/interleaved-accesses-64bits-avx-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleaved-accesses-64bits-avx-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/InterleavedAccess/X86/interleaved-accesses-64bits-avx.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleaved-accesses-64bits-avx.ll::roundtrip
+tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedLoad-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedLoad-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedLoad.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedLoad.ll::roundtrip
+tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedStore-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedStore-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedStore.ll::opt
 tests/imported/llvm/Transforms/InterleavedAccess/X86/interleavedStore.ll::roundtrip
 tests/imported/llvm/Transforms/Internalize/2009-01-05-InternalizeAliases.ll::opt
 tests/imported/llvm/Transforms/Internalize/2009-01-05-InternalizeAliases.ll::roundtrip
