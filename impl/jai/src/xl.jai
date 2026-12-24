@@ -38,6 +38,8 @@
 #load "xl_visit_build_vector.jai";
 #load "xl_visit_vector_shuffle.jai";
 #load "xl_visit_store.jai";
+#load "xl_combine_x86_store.jai";
+#load "xl_visit_bitcast.jai";
 #load "xl_visit_and.jai";
 #load "xl_visit_logic.jai";
 #load "xl_demanded_multi.jai";

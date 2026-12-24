@@ -5262,3 +5262,10 @@ Not ported / next steps:
   also run at -O0 as in LLVM (only the chain walk and merging are gated on the opt level). Not ported:
   InferPtrAlign, mergeTruncStores, combineStoreConcatTruncVector, replaceStoreOfInsertLoad, foldToMaskedStore.
   Trap met: a store MMO built "without flags" must still carry SD_MMO_STORE (getStore ORs in MOStore).
+- visitBITCAST (xl_visit_bitcast.jai) is the generic visitor now; X86's combineBitcast moved to the target-combine
+  slot (xl_x86_perform_dag_combine) as in LLVM. getNode does not constant-fold BITCAST in sd_core, so
+  xl_fold_bitcast_constant does LLVM's getNode folding (Constant <-> ConstantFP, f32/f64) locally; FoldConstantBuildVector
+  is ported. X86 combineStore (xl_combine_x86_store.jai): vXi1 stores as integers, scalar fneg/fabs load-store done in
+  GPRs (`xorq (%rdi), %rax` for a negated double; cdft -9 instructions), XMM non-temporal under-aligned stores
+  scalarized, narrowBitOpRMW. The latter rarely fires here: our known bits are 64 bits wide, so an i128 shift amount
+  like `trunc(and(i128 x, 127))` is unknown and the in-bounds check fails where LLVM's APInt known bits pass.
