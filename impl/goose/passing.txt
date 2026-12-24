@@ -15615,6 +15615,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/constant-vector-operand.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/constant-vector-operand.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/conversion-cost.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/conversion-cost.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/cost-any-of.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-any-of.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-conditional-branches.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/cost-conditional-branches.ll::roundtrip
@@ -15886,6 +15887,7 @@ tests/imported/llvm/Transforms/LoopVectorize/epilog-iv-select-cmp.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/epilog-iv-select-cmp.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fixed-order-recurrences.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fixed-order-recurrences.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fmaxnum-reductions.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-fmaxnum-reductions.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-reductions.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/epilog-vectorization-reductions.ll::roundtrip
@@ -16075,6 +16077,7 @@ tests/imported/llvm/Transforms/LoopVectorize/miniters.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/miniters.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/minmax-reduction-unknown-prof.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/minmax-reduction-unknown-prof.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/minmax_reduction.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/minmax_reduction.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/mixed-precision-remarks.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/multi-use-reduction-bug.ll::opt
