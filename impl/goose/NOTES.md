@@ -2149,6 +2149,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 - `-exception-model=sjlj` runs goose_extra's SjLjEHPrepare before DwarfEHPrepare, which then calls
   `_Unwind_SjLj_Resume` (RuntimeLibcalls' UNWIND_RESUME under SjLj); wineh / wasm fail loudly. Checked with the
   11 test-suite C++ programs with landing pads at -O0 / -O2.
+- CodeGenPrepare's splitBranchCondition runs with `-fast-isel` at -O1+ (TM.Options.EnableFastISel; X86 never
+  sets JumpIsExpensive, `-jump-is-expensive` does). It was a stub that only held while llc rejected -fast-isel
+  above -O0: when an option starts being accepted, check every stub that assumed it was off.
 - Option names are checked against LLVM: every CG_KNOWN_FLAGS entry must be a string literal somewhere in
   llvm/lib or llvm/tools (two were misspelled: -disable-preheader-prot, -disable-replace-with-vec-lib).
 - InterleavedAccess with masked / vp loads and stores and (de)interleave intrinsics: X86 never lowers them, but

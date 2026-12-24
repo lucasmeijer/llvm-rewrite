@@ -139,7 +139,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     // only asserts on the DomTreeUpdater simplifyCFG gets (DwarfEHPrepare already passes one)
     "simplifycfg-require-and-preserve-domtree",
     "large-eh-encoding", "restrict-statepoint-remat", "max-registers-for-gc-values", "use-registers-for-deopt-values",
-    "fixup-allow-gcptr-in-csr", "debug-entry-values", "exception-model", "print-after", "print-before", "debug-pass",
+    "fixup-allow-gcptr-in-csr", "debug-entry-values", "exception-model", "jump-is-expensive", "print-after", "print-before", "debug-pass",
     "optimize-regalloc", "enable-fs-discriminator", "pgo-analysis-map", "binutils-version", "enable-implicit-null-checks",
     "x86-early-ifcvt", "use-ctors", "early-live-intervals", "x86-relax-relocations", "swift-async-fp", "no-stack-coloring",
     "machine-combiner-inc-threshold", "jump-table-density", "experimental-debug-variable-locations", "dwarf-version",

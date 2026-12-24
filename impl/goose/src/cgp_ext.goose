@@ -134,8 +134,109 @@ fn cgp_optimize_shuffle_vector_inst(i: i32) -> bool { false }
 fn cgp_optimize_extract_element_inst(i: i32) -> bool { false }
 fn cgp_optimize_branch(i: i32) -> bool { false }
 fn cgp_optimize_mul_with_overflow(ci: i32, signed: bool) -> bool, i64 { return false, CGP_NOT_MODIFY_DT; }
-// splitBranchCondition: TM->Options.EnableFastISel is false at -O1 and above
-fn cgp_split_branch_condition(fv: i32) -> bool { false }
+// m_LogicalAnd / m_LogicalOr of i1: (matched, L, R); `a & b` or `select a, b, false` (`a | b` or `select a, true, b`)
+fn cgp_m_logical(v: i32, is_and: bool) -> bool, i32, i32 {
+    if !is_inst(v) || types[vals[v].ty].kind != TK_INT || ty_bits(vals[v].ty) != 1 { return false, -1, -1; }
+    let o = iop(v);
+    if (is_and && o == OP_AND) || (!is_and && o == OP_OR) { return true, op(v, 0), op(v, 1); }
+    if o == OP_SELECT {
+        let c = op(v, 0);
+        if vals[c].ty != vals[v].ty { return false, -1, -1; }
+        if is_and {
+            let f = op(v, 2);
+            if is_constant(f) && is_null_value(f) { return true, c, op(v, 1); }
+        } else {
+            let t = op(v, 1);
+            if is_cint(t) && cint_lo(t) == 1 { return true, c, op(v, 2); }
+        }
+    }
+    return false, -1, -1;
+}
+fn cgp_good_cond(v: i32) -> bool {
+    if is_inst(v) && (iop(v) == OP_ICMP || iop(v) == OP_FCMP) { return true; }
+    let a, x, y = cgp_m_logical(v, true);
+    if a { return true; }
+    let b, x2, y2 = cgp_m_logical(v, false);
+    return b;
+}
+
+// splitBranchCondition(F): with TM->Options.EnableFastISel (-fast-isel at -O1+), unless jumps are expensive
+// (X86 does not set JumpIsExpensive; -jump-is-expensive overrides it)
+fn cgp_split_branch_condition(fv: i32) -> bool {
+    // (CodeGenPrepare never runs at -O0 in llc, so only an explicit -fast-isel matters; opt's TM likewise)
+    if !flag_bool("fast-isel", false) || flag_bool("jump-is-expensive", false) { return false; }
+    var made = false;
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let nb = block_next(bb);
+        let br1 = block_terminator(bb);
+        if br1 < 0 || iop(br1) != OP_CONDBR { bb = nb; continue; }
+        let lop = op(br1, 0);
+        if !is_inst(lop) || !cgp_one_use(lop) { bb = nb; continue; }
+        if inst_get_md(br1, MDK_UNPREDICTABLE) >= 0 { bb = nb; continue; }
+        var tbb = term_succ(br1, 0);
+        var fbb = term_succ(br1, 1);
+        if tbb == fbb { bb = nb; continue; }
+        var is_and = true;
+        var ok, c1, c2 = cgp_m_logical(lop, true);
+        if !ok { is_and = false; ok, c1, c2 = cgp_m_logical(lop, false); }
+        if !ok || !cgp_one_use(c1) || !cgp_one_use(c2) { bb = nb; continue; }
+        if !cgp_good_cond(c1) || !cgp_good_cond(c2) { bb = nb; continue; }
+        // BasicBlock::Create(BB.getName() + ".cond.split", F, BB.getNextNode())
+        var nm: u8[>..] = [];
+        nm.append(val_name(bb));
+        nm.append(".cond.split");
+        let tmp = create_block_after(fv, bb, nm);
+        cgp_fresh_insert(tmp);
+        set_op(br1, 0, c1);
+        inst_erase_from_parent(lop);
+        if is_and { term_set_succ(br1, 0, tmp); } else { term_set_succ(br1, 1, tmp); }
+        // IRBuilder<>(TmpBB).CreateCondBr(Cond2, TBB, FBB), with Cond2 moved in front of it
+        let br2 = create_inst(OP_CONDBR, T_VOID, [c2, tbb, fbb]);
+        block_append_inst(tmp, br2);
+        if is_inst(c2) { inst_remove_from_parent(c2); inst_insert_before(c2, br2); }
+        if !is_and { let t = tbb; tbb = fbb; fbb = t; }
+        // TBB->replacePhiUsesWith(&BB, TmpBB); FBB's phis get an incoming edge from TmpBB
+        var p = block_first(tbb);
+        while p >= 0 && iop(p) == OP_PHI {
+            for k in phi_nincoming(p) { if phi_block(p, k) == bb { phi_set_block(p, k, tmp); } }
+            p = inst_next(p);
+        }
+        p = block_first(fbb);
+        while p >= 0 && iop(p) == OP_PHI {
+            let v = phi_value(p, phi_block_index(p, bb));
+            phi_add_incoming(p, v, tmp);
+            p = inst_next(p);
+        }
+        let l = li_loop_for(bb);
+        if l >= 0 { loop_add_basic_block_to_loop(l, tmp); }
+        var ups: DTUpdate[>..<] = [];
+        ups.push(DTUpdate { kind: DT_INSERT, from: bb, to: tmp });
+        ups.push(DTUpdate { kind: DT_INSERT, from: tmp, to: tbb });
+        ups.push(DTUpdate { kind: DT_INSERT, from: tmp, to: fbb });
+        ups.push(DTUpdate { kind: DT_DELETE, from: bb, to: tbb });
+        dtu_apply_updates(ups);
+        // the branch weights of SelectionDAGBuilder::FindMergedConditions
+        let has, tw, fw = pd_extract2(br1);
+        if has {
+            if !is_and {
+                let w1: u64[2] = [tw, tw + 2 * fw];
+                pd_set_fitted(br1, w1[..], pd_has_origin(pd_prof(br1)), false);
+                let w2: u64[2] = [tw, 2 * fw];
+                pd_set_fitted(br2, w2[..], false, false);
+            } else {
+                let w1: u64[2] = [2 * tw + fw, fw];
+                pd_set_fitted(br1, w1[..], false, false);
+                let w2: u64[2] = [2 * tw, fw];
+                pd_set_fitted(br2, w2[..], false, false);
+            }
+        }
+        made = true;
+        // for (auto &BB : F): the new block, right after BB, is visited next
+        bb = block_next(bb);
+    }
+    return made;
+}
 
 // SplitIndirectBrCriticalEdges(F, IgnoreBlocksWithoutPHI = true, BPI, BFI, DTU) (BreakCriticalEdges.cpp, with
 // findIBRPredecessor): CodeGenPrepare's own BPI / BFI are updated (ShouldUpdateAnalysis)
