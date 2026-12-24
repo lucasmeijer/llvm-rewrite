@@ -3,7 +3,8 @@
 // getLifetimeMarkers, isLegalToShrinkwrapLifetimeMarkers, findOrCreateBlockForHoisting, severSplitPHINodesOfEntry,
 // severSplitPHINodesOfExits, splitReturnBlocks, normalizeCFGForExtraction, computeExtractedFuncRetVals,
 // getSwitchType, constructFunctionDeclaration, emitFunctionBody, emitReplacerCall, insertReplacerCall,
-// moveCodeToFunction, eraseLifetimeMarkersOnInputs, insertLifetimeMarkersSurroundingCall, extractCodeRegion;
+// moveCodeToFunction, eraseLifetimeMarkersOnInputs, insertLifetimeMarkersSurroundingCall, fixupDebugInfoPostExtraction,
+// extractCodeRegion;
 // CodeExtractorAnalysisCache). One extractor is active at a time (the ce_* state).
 import std;
 import ir;
@@ -90,8 +91,22 @@ fn ce_block_valid(bb: i32, allow_varargs: bool, allow_alloca: bool) -> bool {
             if !allow_alloca { return false; }
         } else if o == OP_INVOKE {
             if !ce_in(invoke_unwind_dest(i)) { return false; }
-        } else if o == OP_CATCHSWITCH || o == OP_CATCHPAD || o == OP_CLEANUPPAD || o == OP_CLEANUPRET {
-            ce_not_ported("funclet EH pads in the region");
+        } else if o == OP_CATCHSWITCH {
+            // the unwind destination and every handler must be in the region
+            let has_ud = (insts[inst_of(i)].bits & 1) != 0;
+            if has_ud && !ce_in(op(i, 1)) { return false; }
+            for k in (if has_ud { 2 } else { 1 })..nops(i) { if !ce_in(op(i, k)) { return false; } }
+        } else if o == OP_CATCHPAD || o == OP_CLEANUPPAD {
+            // the whole handler: the blocks of its catchret / cleanupret users
+            let ret_op = if o == OP_CATCHPAD { OP_CATCHRET } else { OP_CLEANUPRET };
+            var u = vals[i].first_use;
+            while u >= 0 {
+                let us = uses[u].user;
+                if is_inst(us) && iop(us) == ret_op && !ce_in(inst_parent(us)) { return false; }
+                u = uses[u].next;
+            }
+        } else if o == OP_CLEANUPRET {
+            if nops(i) >= 2 && op(i, 1) >= 0 && !ce_in(op(i, 1)) { return false; }
         } else if o == OP_CALL {
             if ic_call_is_musttail(i) { return false; }
             let c = cb_callee(i);
@@ -106,6 +121,12 @@ fn ce_block_valid(bb: i32, allow_varargs: bool, allow_alloca: bool) -> bool {
     return true;
 }
 fn ic_call_is_musttail(c: i32) -> bool { insts[inst_of(c)].pred == 2 }
+
+// Value::isSwiftError: a swifterror argument or alloca
+fn ce_is_swift_error(v: i32) -> bool {
+    if vals[v].kind == VK_ARG { return aset_has(arg_attrs(v), AK_SwiftError); }
+    return is_inst_op(v, OP_ALLOCA) && (insts[inst_of(v)].bits & 2) != 0;
+}
 
 // The constructor: buildExtractionBlockSet(BBs, DT, AllowVarArgs, AllowAlloca)
 fn ce_init(bbs: const i32[:], use_dt: bool, aggregate: bool, use_bfi: bool, use_ac: bool, allow_varargs: bool,
@@ -616,7 +637,10 @@ fn ce_construct_declaration(inputs: const i32[:], outputs: const i32[:], name: c
         if ce_list_has(ce_struct_vals, v) { continue; }
         let a = func_arg(nf, ai);
         if vals[v].name >= 0 { var nm: u8[>..] = []; nm.append(val_name(v)); set_name(a, nm); }
-        if vals[v].kind == VK_ARG && aset_has(arg_attrs(v), AK_SwiftError) { ce_not_ported("swifterror inputs"); }
+        if ce_is_swift_error(v) {
+            let g = glob_of(nf);
+            globs[g].attrs = alist_set_param(globs[g].attrs, ai, aset_put(alist_param(globs[g].attrs, ai), attr_enum(AK_SwiftError)));
+        }
         ai += 1;
     }
     for v in outputs {
@@ -920,6 +944,16 @@ fn ce_emit_replacer_call(inputs: const i32[:], outputs: const i32[:], nf: i32, s
     insts[inst_of(call)].ty2 = fty;
     block_append_inst(cr, call);
     if ce_ret_vals.len > 1 { set_name(call, "targetBlock"); }
+    // the swifterror parameter attributes
+    var pidx: i64 = 0;
+    for v in inputs {
+        if ce_list_has(ce_struct_vals, v) { continue; }
+        if ce_is_swift_error(v) {
+            let ii = inst_of(call);
+            insts[ii].attrs = alist_set_param(insts[ii].attrs, pidx, aset_put(alist_param(insts[ii].attrs, pidx), attr_enum(AK_SwiftError)));
+        }
+        pidx += 1;
+    }
     if dinfo_func_subprogram(old) >= 0 {
         let dl = inst_get_md(block_terminator(func_entry(nf)), MDK_DBG);
         if dl >= 0 { inst_set_md(call, MDK_DBG, dl); }
@@ -1040,8 +1074,6 @@ fn ce_extract_code_region(inputs: i32[>..<]&, outputs: i32[>..<]&) -> i32 {
     if !ce_is_eligible() { return -1; }
     var header = ce_blocks[0];
     let old = block_func(header);
-    // fixupDebugInfoPostExtraction is ported only for an old function without a subprogram
-    if dinfo_func_subprogram(old) >= 0 { ce_not_ported("extracting from a function with debug info (fixupDebugInfoPostExtraction with a subprogram)"); }
     header = ce_normalize(header);
     // remove the assumes of the region (AC->unregisterAssumption)
     for bb in ce_blocks {
@@ -1077,16 +1109,20 @@ fn ce_extract_code_region(inputs: i32[>..<]&, outputs: i32[>..<]&) -> i32 {
     ce_emit_function_body(inputs, outputs, nf, sty, header);
     let call = ce_emit_replacer_call(inputs, outputs, nf, sty, old, repl_ip, lifetimes_start);
     ce_insert_replacer_call(old, header, call, outputs);
-    ce_fixup_debug_info(nf);
+    ce_fixup_debug_info(old, nf, call, inputs, ce_new_values);
     // the dominator trees of the old function are stale now
     dt_invalidate(old, DT_DOM);
     dt_invalidate(old, DT_POST);
     return nf;
 }
 
-// fixupDebugInfoPostExtraction for an old function without a subprogram: stripDebugInfo(NewFunc) (DebugInfo.cpp).
-// eraseDebugIntrinsicsWithNonLocalRefs has nothing left to erase after that.
-fn ce_fixup_debug_info(nf: i32) {
+// ---------------------------------------------------------------------------------------------
+// fixupDebugInfoPostExtraction, with stripDebugInfo(Function) (DebugInfo.cpp), DILocalScope::cloneScopeForSubprogram
+// (DebugInfoMetadata.cpp), DebugLoc::replaceInlinedAtSubprogram (DebugLoc.cpp), updateLoopMetadataDebugLocations
+// (DebugInfo.cpp), at::remapAssignID and eraseDebugIntrinsicsWithNonLocalRefs.
+
+// stripDebugInfo(NewFunc)
+fn ce_strip_debug_info(nf: i32) {
     let g = glob_of(nf);
     globs[g].nmd = att_remove_kind(globs[g].md, globs[g].nmd, 0);
     let k_heap = md_kind_id("heapallocsite");
@@ -1122,6 +1158,321 @@ fn ce_fixup_debug_info(nf: i32) {
         }
         b = blocks[block_of(b)].next;
     }
+}
+
+// The function of a debug record's marker (-1: none)
+fn ce_rec_func(r: i32) -> i32 {
+    let o = dbgrecs[r].owner;
+    if o >= 0 { return block_func(inst_parent(o)); }
+    if o <= -2 { return block_func(-2 - o); }
+    return -1;
+}
+
+// eraseDebugIntrinsicsWithNonLocalRefs(F)
+fn ce_erase_nonlocal_records(nf: i32) {
+    var rs: i32[>..<] = [];
+    var bb = func_first_block(nf);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            rs.clear();
+            find_dbg_users(i, rs);
+            for r in rs { if ce_rec_func(r) != nf { dbg_delete_record(r); } }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+}
+
+// The Cache of cloneScopeForSubprogram / replaceInlinedAtSubprogram (MDNode -> MDNode)
+var ce_cache_from: i32[>..<];
+var ce_cache_to: i32[>..<];
+fn ce_cache_get(n: i32) -> i32 { for k in ce_cache_from.len { if ce_cache_from[k] == n { return ce_cache_to[k]; } } return -1; }
+fn ce_cache_put(n: i32, v: i32) {
+    for k in ce_cache_from.len { if ce_cache_from[k] == n { ce_cache_to[k] = v; return; } }
+    ce_cache_from.push(n); ce_cache_to.push(v);
+}
+
+// A copy of DI node n (uniqued) with one field replaced
+fn ce_di_with(n: i32, field: const u8[:], v: i32) -> i32 {
+    let kind = di_kind(n);
+    var ops: i32[>..<] = [];
+    for k in mds[n].nops as i64 { ops.push(md_op(n, k)); }
+    ops[di_field_index(kind, field)] = v;
+    return md_get(MK_DI, kind as i32, ops, false);
+}
+
+fn ce_is_subprogram(n: i32) -> bool { n >= 0 && mds[n].kind == MK_DI && di_kind(n) == DIK_SUBPROGRAM }
+
+// DILocalScope::cloneScopeForSubprogram(RootScope, NewSP, Ctx, Cache)
+fn ce_clone_scope(root: i32, nsp: i32) -> i32 {
+    var chain: i32[>..<] = [];
+    var cached: i32 = -1;
+    var sc = root;
+    while !ce_is_subprogram(sc) {
+        if sc < 0 { fatal("internal: CodeExtractor: a local scope without a subprogram"); }
+        let c = ce_cache_get(sc);
+        if c >= 0 { cached = c; break; }
+        chain.push(sc);
+        sc = di_slot(sc, "scope");
+    }
+    var upd = if cached >= 0 { cached } else { nsp };
+    var k = chain.len - 1;
+    while k >= 0 {
+        // cloneAndReplaceParentScope: a uniqued copy of the lexical block
+        upd = ce_di_with(chain[k], "scope", upd);
+        ce_cache_put(chain[k], upd);
+        k--;
+    }
+    return upd;
+}
+
+// DebugLoc::replaceInlinedAtSubprogram(RootLoc, NewSP, Ctx, Cache)
+fn ce_replace_inlined_at_sp(dl: i32, nsp: i32) -> i32 {
+    var chain: i32[>..<] = [];
+    var upd: i32 = -1;
+    var l = dl;
+    while l >= 0 {
+        let c = ce_cache_get(l);
+        if c >= 0 { upd = c; break; }
+        chain.push(l);
+        l = dil_ia(l);
+    }
+    if upd < 0 {
+        let lu = chain.pop();
+        let ns = ce_clone_scope(dil_scope(lu), nsp);
+        upd = if_dil(dil_line(lu), dil_col(lu), ns, -1, false, false);
+        ce_cache_put(lu, upd);
+    }
+    var k = chain.len - 1;
+    while k >= 0 {
+        let lu = chain[k];
+        upd = if_dil(dil_line(lu), dil_col(lu), dil_scope(lu), upd, false, false);
+        ce_cache_put(lu, upd);
+        k--;
+    }
+    return upd;
+}
+
+// updateLoopMetadataDebugLocationsRecursive with the updateLoopInfoLoc updater
+var ce_lmu_ops: i32[>..<];
+recursive fn ce_loop_md_rec(md: i32, nsp: i32) -> i32 {
+    if md < 0 || mds[md].kind != MK_TUPLE || mds[md].nops < 1 { return md; }
+    let o0 = md_op(md, 0);
+    if o0 < 0 || mds[o0].kind != MK_STRING { return md; }
+    var updated = false;
+    let mark = ce_lmu_ops.len;
+    ce_lmu_ops.push(o0);
+    for k in 1..(mds[md].nops as i64) {
+        let o = md_op(md, k);
+        if o < 0 { ce_lmu_ops.push(-1); continue; }
+        let r = ce_loop_md_updater(ce_loop_md_rec(o, nsp), nsp);
+        if r >= 0 { ce_lmu_ops.push(r); }
+        if r != o { updated = true; }
+    }
+    var ops: i32[>..] = [];
+    for k in mark..ce_lmu_ops.len { ops.push(ce_lmu_ops[k]); }
+    ce_lmu_ops.resize(mark);
+    return if updated { md_get(MK_TUPLE, -1, ops, false) } else { md };
+}
+fn ce_loop_md_updater(md: i32, nsp: i32) -> i32 {
+    if md >= 0 && mds[md].kind == MK_DI && di_kind(md) == DIK_LOCATION { return ce_replace_inlined_at_sp(md, nsp); }
+    return md;
+}
+fn ce_update_loop_md(i: i32, nsp: i32) {
+    let lid = inst_get_md(i, MDK_LLVM_LOOP);
+    if lid < 0 { return; }
+    var ops: i32[>..] = [];
+    ops.push(-1);
+    for k in 1..(mds[lid].nops as i64) {
+        let o = md_op(lid, k);
+        if o < 0 { ops.push(-1); continue; }
+        let r = ce_loop_md_updater(ce_loop_md_rec(o, nsp), nsp);
+        if r >= 0 { ops.push(r); }
+    }
+    let n = md_get(MK_TUPLE, -1, ops, true);
+    md_ops[mds[n].ops] = n;
+    inst_set_md(i, MDK_LLVM_LOOP, n);
+}
+
+// IsInvalidLocation(Location)
+fn ce_invalid_location(v: i32, nf: i32) -> bool {
+    if v < 0 { return true; }
+    if vals[v].kind == VK_ARG { return args_parent[vals[v].sub] != nf; }
+    if is_inst(v) { return block_func(inst_parent(v)) != nf; }
+    if is_constant(v) { return false; }
+    return true;
+}
+
+// DbgVariableRecord::replaceVariableLocationOp(OldValue, NewValue)
+fn ce_replace_location_op(r: i32, old: i32, nv: i32) {
+    let l = dbgrecs[r].loc;
+    if l < 0 { fatal("internal: CodeExtractor: replaceVariableLocationOp on a record without a location"); }
+    if mds[l].kind == MK_VALUE { dbg_set_loc(r, md_value(nv)); return; }
+    if mds[l].kind != MK_DIARGLIST { fatal("internal: CodeExtractor: replaceVariableLocationOp: the value is not a location op"); }
+    var ops: i32[>..<] = [];
+    for k in mds[l].nops as i64 {
+        let o = md_op(l, k);
+        ops.push(if o >= 0 && mds[o].kind == MK_VALUE && mds[o].extra == old { md_value(nv) } else { o });
+    }
+    dbg_set_loc(r, md_get(MK_DIARGLIST, -1, ops, false));
+}
+
+fn ce_map_get(from: const i32[:], to: const i32[:], n: i32) -> i32 { for k in from.len { if from[k] == n { return to[k]; } } return -1; }
+
+// fixupDebugInfoPostExtraction(OldFunc, NewFunc, TheCall, Inputs, NewValues)
+fn ce_fixup_debug_info(old: i32, nf: i32, call: i32, inputs: const i32[:], new_vals: const i32[:]) {
+    let osp = dinfo_func_subprogram(old);
+    if osp < 0 {
+        ce_strip_debug_info(nf);
+        ce_erase_nonlocal_records(nf);
+        return;
+    }
+    let unit = di_slot(osp, "unit");
+    if unit < 0 { fatal("internal: CodeExtractor: missing compile unit for subprogram"); }
+    ce_cache_from.clear(); ce_cache_to.clear();
+    // the new subprogram (DIBuilder::createFunction: no retained nodes until finalizeSubprogram)
+    let empty = md_get(MK_TUPLE, -1, [], false);
+    var stops: i32[>..<] = [];
+    for k in dik_count[DIK_SUBROUTINETYPE] as i64 { stops.push(-1); }
+    stops[di_field_index(DIK_SUBROUTINETYPE, "types")] = empty;
+    let spty = md_get(MK_DI, DIK_SUBROUTINETYPE as i32, stops, false);
+    var spops: i32[>..<] = [];
+    for k in dik_count[DIK_SUBPROGRAM] as i64 { spops.push(-1); }
+    let nm = md_string(val_name(nf));
+    spops[di_field_index(DIK_SUBPROGRAM, "name")] = nm;
+    spops[di_field_index(DIK_SUBPROGRAM, "linkageName")] = nm;
+    spops[di_field_index(DIK_SUBPROGRAM, "file")] = di_slot(osp, "file");
+    spops[di_field_index(DIK_SUBPROGRAM, "type")] = spty;
+    // SPFlagLocalToUnit | SPFlagDefinition | SPFlagOptimized
+    spops[di_field_index(DIK_SUBPROGRAM, "spFlags")] = md_int(4 | 8 | 16);
+    spops[di_field_index(DIK_SUBPROGRAM, "unit")] = unit;
+    let nsp = md_get(MK_DI, DIK_SUBPROGRAM as i32, spops, true);
+    glob_set_md(nf, MDK_DBG, nsp);
+    let empty_expr = md_get(MK_DIEXPR, -1, [], false);
+    let entry_term = block_terminator(func_entry(nf));
+    // the debug users of the inputs
+    var rs: i32[>..<] = [];
+    for k in inputs.len {
+        let input = inputs[k];
+        let nv = new_vals[k];
+        rs.clear();
+        find_dbg_users(input, rs);
+        for r in rs {
+            if ce_rec_func(r) == nf { ce_replace_location_op(r, input, nv); continue; }
+            // DIB.insertDeclare (at the end of the entry block: before its terminator) / insertDbgValueIntrinsic
+            let nr = new_dbgrec(if dbgrecs[r].kind as i64 == DR_DECLARE { DR_DECLARE } else { DR_VALUE });
+            dbgrecs[nr].loc = md_value(nv);
+            dbgrecs[nr].dvar = dbgrecs[r].dvar;
+            dbgrecs[nr].expr = empty_expr;
+            dbgrecs[nr].dl = dbgrecs[r].dl;
+            dbg_track_new(nr);
+            inst_add_dbg(entry_term, nr);
+        }
+    }
+    // the records of the new function: delete the ones describing old values, remap variables and labels
+    var rm_from: i32[>..<] = [];   // RemappedMetadata
+    var rm_to: i32[>..<] = [];
+    var to_delete: i32[>..<] = [];
+    var ops: i32[>..<] = [];
+    var bb = func_first_block(nf);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            var r = inst_first_dbg(i);
+            while r >= 0 {
+                let kind = dbgrecs[r].kind as i64;
+                let dl = dbgrecs[r].dl;
+                if kind == DR_LABEL {
+                    if dl < 0 || dil_ia(dl) < 0 {
+                        let ol = dbgrecs[r].dvar;
+                        var nl = ce_map_get(rm_from, rm_to, ol);
+                        if nl < 0 {
+                            nl = ce_di_with(ol, "scope", ce_clone_scope(di_slot(ol, "scope"), nsp));
+                            rm_from.push(ol); rm_to.push(nl);
+                        }
+                        dbgrecs[r].dvar = nl;
+                    }
+                    r = dbgrecs[r].next;
+                    continue;
+                }
+                ops.clear();
+                dbg_location_ops(r, ops);
+                var bad = false;
+                for v in ops { if ce_invalid_location(v, nf) { bad = true; break; } }
+                if !bad && kind == DR_ASSIGN {
+                    let a = dbgrecs[r].addr;
+                    let av: i32 = if a >= 0 && mds[a].kind == MK_VALUE { mds[a].extra } else { -1 };
+                    if ce_invalid_location(av, nf) { bad = true; }
+                }
+                if bad { to_delete.push(r); r = dbgrecs[r].next; continue; }
+                if dl < 0 || dil_ia(dl) < 0 {
+                    let ov = dbgrecs[r].dvar;
+                    var nvar = ce_map_get(rm_from, rm_to, ov);
+                    if nvar < 0 {
+                        // DIBuilder::createAutoVariable(NewScope, Name, File, Line, Type, false, FlagZero, AlignInBits)
+                        let kv = DIK_LOCALVARIABLE;
+                        var vops: i32[>..<] = [];
+                        for k in dik_count[kv] as i64 { vops.push(-1); }
+                        vops[di_field_index(kv, "scope")] = ce_clone_scope(di_slot(ov, "scope"), nsp);
+                        for f in ["name", "file", "line", "type", "align"] { vops[di_field_index(kv, f)] = di_slot(ov, f); }
+                        nvar = md_get(MK_DI, kv as i32, vops, false);
+                        rm_from.push(ov); rm_to.push(nvar);
+                    }
+                    dbgrecs[r].dvar = nvar;
+                }
+                r = dbgrecs[r].next;
+            }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    for r in to_delete { dbg_delete_record(r); }
+    // DIB.finalizeSubprogram(NewSP): createAutoVariable made SubprogramTrackedNodes[NewSP] (empty: AlwaysPreserve is
+    // false), and then the retained nodes become !{}
+    var made_var = false;
+    for k in rm_from.len { if di_kind(rm_from[k]) == DIK_LOCALVARIABLE { made_var = true; } }
+    if made_var {
+        md_ops[mds[nsp].ops + di_field_index(DIK_SUBPROGRAM, "retainedNodes")] = empty;
+    }
+    // the line locations, loop metadata and assignment IDs of the new function
+    var aid_from: i32[>..<] = [];
+    var aid_to: i32[>..<] = [];
+    bb = func_first_block(nf);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            let dl = inst_get_md(i, MDK_DBG);
+            if dl >= 0 { inst_set_md(i, MDK_DBG, ce_replace_inlined_at_sp(dl, nsp)); }
+            var r = inst_first_dbg(i);
+            while r >= 0 {
+                if dbgrecs[r].dl >= 0 { dbgrecs[r].dl = ce_replace_inlined_at_sp(dbgrecs[r].dl, nsp); }
+                r = dbgrecs[r].next;
+            }
+            ce_update_loop_md(i, nsp);
+            // at::remapAssignID
+            r = inst_first_dbg(i);
+            while r >= 0 {
+                if dbgrecs[r].kind as i64 == DR_ASSIGN {
+                    let o = dbgrecs[r].aid;
+                    var n = ce_map_get(aid_from, aid_to, o);
+                    if n < 0 { n = md_get(MK_DI, DIK_ASSIGNID as i32, [], true); aid_from.push(o); aid_to.push(n); }
+                    dbgrecs[r].aid = n;
+                }
+                r = dbgrecs[r].next;
+            }
+            let id = inst_get_md(i, MDK_DIASSIGNID);
+            if id >= 0 {
+                var n = ce_map_get(aid_from, aid_to, id);
+                if n < 0 { n = md_get(MK_DI, DIK_ASSIGNID as i32, [], true); aid_from.push(id); aid_to.push(n); }
+                inst_set_md(i, MDK_DIASSIGNID, n);
+            }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    if inst_get_md(call, MDK_DBG) < 0 { inst_set_md(call, MDK_DBG, if_dil(0, 0, osp, -1, false, false)); }
+    ce_erase_nonlocal_records(nf);
 }
 
 // findOrCreateBlockForHoisting(CommonExitBlock)

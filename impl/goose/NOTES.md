@@ -2023,6 +2023,19 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   HashNumbering matches); the users are pointer-sorted, so users with different numbers fail loudly, as does a
   tie in VNums (DenseMap<unsigned> order). SinkingInstructionCandidate::calculateCost is unsigned arithmetic
   (NumPHIs can drop below NumOrigPHIs).
+- CodeExtractor + LoopExtractor + HotColdSplitting (L1.extra.code-extraction, 2026-12-24): code_extractor.goose,
+  hot_cold_split.goose. One extractor is active at a time (the ce_* globals). HotColdSplitting builds an extractor
+  per region before extracting any, so the worklist keeps each extractor's block set and restores it into ce_blocks
+  (ce_init with no blocks, then append) right before extracting. The CodeExtractor constructor defaults to
+  VoidReturnWithSingleOutput = true (LoopExtractor gets the `.loc` alloca + reload); HotColdSplitting passes false
+  (a single output with a common exit is returned). fixupDebugInfoPostExtraction is ported whole, with
+  cloneScopeForSubprogram / replaceInlinedAtSubprogram (these rebuild DILocations without isImplicitCode or atoms,
+  and lexical blocks as uniqued nodes). The new subprogram's retainedNodes stays null unless createAutoVariable
+  ran (its getSubprogramNodesTrackingVector lookup creates the entry that finalizeSubprogram turns into !{}).
+  markFunctionCold always sets the outlined function's entry count to 0. Goose has a separate OP_CONDBR
+  (OP_BR is UncondBr). Sweeps: function(loop-simplify),loop-extract and hotcoldsplit -hotcoldsplit-threshold=0,
+  0 silent. Still loud: BFI/BPI updates (PartialInlining), lifetime markers on an in-region cast (lt.cast),
+  findOrCreateBlockForHoisting with several region predecessors.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
