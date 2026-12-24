@@ -412,7 +412,7 @@ mangled_type_str :: (sb: *String_Builder, t: Type_Id, has_unnamed: *bool) {
 // Intrinsic::getName(ID, OverloadTys, M, FT)
 intrinsic_mangled_name :: (id: Intrinsic_Id, otys: [] Type_Id) -> string {
     if otys.count == 0 return intrinsic_name(id);
-    sb: String_Builder; sb.allocator = temp;
+    sb: String_Builder = ---; sb_init_fast(*sb, temp);   // (no 4 KB zero fill)
     append(*sb, intrinsic_name(id));
     has_unnamed := false;
     for otys { append(*sb, "."); mangled_type_str(*sb, it, *has_unnamed); }

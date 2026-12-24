@@ -107,7 +107,7 @@ slp_clear_reduction_data :: () {
     slp_clear_analyzed_min_bw_vals();
 }
 slp_vl_key :: (vl: [] Value_Id) -> string {
-    sb: String_Builder; sb.allocator = temp;
+    sb: String_Builder = ---; sb_init_fast(*sb, temp);   // (no 4 KB zero fill)
     for vl print_to_builder(*sb, "%,", it);
     return builder_to_string(*sb,, temp);
 }

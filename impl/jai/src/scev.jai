@@ -112,11 +112,13 @@ smap_set :: (m: *Scev_Map($T), s: Scev_Id, v: T) {
     if cast(s64) s >= m.has.count smap_grow(m, s);
     m.has[s] = true; m.val[s] = v;
 }
-smap_grow :: no_inline (m: *Scev_Map($T), s: Scev_Id) {
+// (a value is read only where its presence flag is set, and smap_set writes it first: only the flags need zeroing;
+// lists are zeroed so a new slot's list header is empty)
+smap_grow :: no_inline (m: *Scev_Map($T), s: Scev_Id, $zero_vals := false) {
     if !m.has.allocator.proc { m.has.allocator = context.default_allocator; m.val.allocator = context.default_allocator; }
     n := max(cast(s64) s + 1, se.nodes.count, 2 * m.has.count);
     array_resize(*m.has, n);
-    array_resize(*m.val, n);
+    array_resize(*m.val, n, initialize = zero_vals);
 }
 smap_remove :: inline (m: *Scev_Map($T), s: Scev_Id) { if cast(s64) s < m.has.count m.has[s] = false; }
 smap_reset :: (m: *Scev_Map($T)) { if m.has.count memset(m.has.data, 0, m.has.count); }
@@ -127,7 +129,7 @@ smap_list_find :: inline (m: *Scev_Map([..] $E), s: Scev_Id) -> *[..] E {
     return null;
 }
 smap_list_get :: (m: *Scev_Map([..] $E), s: Scev_Id) -> *[..] E {
-    if cast(s64) s >= m.has.count smap_grow(m, s);
+    if cast(s64) s >= m.has.count smap_grow(m, s, zero_vals = true);
     l := *m.val[s];
     if !m.has[s] {
         m.has[s] = true;

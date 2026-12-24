@@ -449,12 +449,45 @@ Aa_Cache_Entry :: struct {
     num_assumption_uses: s32;
 }
 
+// AAQueryInfo::AliasCache, a SmallDenseMap<LocPair, CacheEntry, 8>: the first 8 entries live inline (searched
+// linearly), then everything moves to the hash table. It is only looked up, inserted into and erased from.
+AA_CACHE_SMALL :: 8;
+Aa_Cache :: struct {
+    n: s32;          // entries in `keys`/`vals` while !big
+    big: bool;
+    keys: [AA_CACHE_SMALL] Aa_Pair = ---;
+    vals: [AA_CACHE_SMALL] Aa_Cache_Entry = ---;
+    table: Table(Aa_Pair, Aa_Cache_Entry, aa_pair_hash, aa_pair_eq);
+}
+aac_find :: (c: *Aa_Cache, k: Aa_Pair) -> *Aa_Cache_Entry {
+    if c.big return table_find_pointer(*c.table, k);
+    for i: 0..c.n-1 if aa_pair_eq(c.keys[i], k) return *c.vals[i];
+    return null;
+}
+// k must not be present
+aac_insert :: (c: *Aa_Cache, k: Aa_Pair, v: Aa_Cache_Entry) {
+    if !c.big {
+        if c.n < AA_CACHE_SMALL { c.keys[c.n] = k; c.vals[c.n] = v; c.n += 1; return; }
+        for i: 0..c.n-1 table_set(*c.table, c.keys[i], c.vals[i]);
+        c.big = true;
+    }
+    table_set(*c.table, k, v);
+}
+aac_remove :: (c: *Aa_Cache, k: Aa_Pair) {
+    if c.big { table_remove(*c.table, k); return; }
+    for i: 0..c.n-1 if aa_pair_eq(c.keys[i], k) {
+        c.n -= 1;
+        if i != c.n { c.keys[i] = c.keys[c.n]; c.vals[i] = c.vals[c.n]; }
+        return;
+    }
+}
+
 // SimpleCaptureAnalysis / EarliestEscapeAnalysis caches
 Ee_Entry :: struct { inst: Value_Id; without_ret: u8; with_ret: u8; }
 
 Aa_Query :: struct {
     aar: *Aa_Results;
-    cache: Table(Aa_Pair, Aa_Cache_Entry, aa_pair_hash, aa_pair_eq);
+    cache: Aa_Cache;
     depth: s32;
     num_assumption_uses: s32;
     assumption_based: [..] Aa_Pair;
@@ -473,7 +506,7 @@ Aa_Query :: struct {
 aa_query_new :: (aar: *Aa_Results, a := temp) -> *Aa_Query {
     q := New(Aa_Query,, allocator = a);
     q.aar = aar;
-    q.cache.allocator = a;
+    q.cache.table.allocator = a;
     q.assumption_based.allocator = a;
     q.captured.allocator = a;
     return q;

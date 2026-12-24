@@ -648,7 +648,7 @@ basic_alias_check :: (q: *Aa_Query, v1_in: Value_Id, v1_size_in: u64, v2_in: Val
     swapped := v1 > v2;
     if !swapped { key.v1 = v1; key.s1 = v1_size; key.c1 = mbci; key.v2 = v2; key.s2 = v2_size; key.c2 = mbci; }
     else { key.v1 = v2; key.s1 = v2_size; key.c1 = mbci; key.v2 = v1; key.s2 = v1_size; key.c2 = mbci; }
-    e := table_find_pointer(*q.cache, key);
+    e := aac_find(*q.cache, key);
     if e {
         if e.num_assumption_uses != AA_CACHE_DEFINITIVE {
             q.num_assumption_uses += 1;
@@ -659,13 +659,13 @@ basic_alias_check :: (q: *Aa_Query, v1_in: Value_Id, v1_size_in: u64, v2_in: Val
         return r;
     }
     ne: Aa_Cache_Entry; ne.result = ar(AR_NO); ne.num_assumption_uses = 0;
-    table_set(*q.cache, key, ne);
+    aac_insert(*q.cache, key, ne);
 
     orig_num_assumption_uses := q.num_assumption_uses;
     orig_num_assumption_based := q.assumption_based.count;
     result := basic_alias_check_recursive(q, v1, v1_size, v2, v2_size, o1, o2);
 
-    e = table_find_pointer(*q.cache, key);
+    e = aac_find(*q.cache, key);
     assert(e != null, "BasicAA: cache entry vanished");
     assumption_disproven := e.num_assumption_uses > 0 && result.kind != AR_NO;
     if assumption_disproven result = ar(AR_MAY);
@@ -675,9 +675,9 @@ basic_alias_check :: (q: *Aa_Query, v1_in: Value_Id, v1_size_in: u64, v2_in: Val
     if assumption_disproven {
         while q.assumption_based.count > orig_num_assumption_based {
             k := pop(*q.assumption_based);
-            table_remove(*q.cache, k);
+            aac_remove(*q.cache, k);
         }
-        e = table_find_pointer(*q.cache, key);
+        e = aac_find(*q.cache, key);
     }
     if orig_num_assumption_uses != q.num_assumption_uses && result.kind != AR_MAY {
         array_add(*q.assumption_based, key);
@@ -687,7 +687,7 @@ basic_alias_check :: (q: *Aa_Query, v1_in: Value_Id, v1_size_in: u64, v2_in: Val
     }
     if q.depth == 1 {
         for q.assumption_based {
-            x := table_find_pointer(*q.cache, it);
+            x := aac_find(*q.cache, it);
             if x x.num_assumption_uses = AA_CACHE_DEFINITIVE;
         }
         q.assumption_based.count = 0;
