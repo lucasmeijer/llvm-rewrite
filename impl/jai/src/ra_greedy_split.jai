@@ -180,7 +180,7 @@ sp_add_links :: (links: [] u32) {
     }
 }
 
-sp_update :: (n: u32) -> bool {
+sp_update :: inline (n: u32) -> bool {   // (inline: LLVM inlines Node::update into iterate)
     nd := *gspl.nodes[n];
     if !sp_node_update(nd, gspl.threshold) return false;
     // getDissentingNeighbors
@@ -188,13 +188,33 @@ sp_update :: (n: u32) -> bool {
     return true;
 }
 
+// Scans of a bool row in index order, eight entries per 64-bit load: LLVM's BitVector set_bits() / any() / count()
+// skip a word of zeros at once, our rows (one byte per bundle) were scanned byte by byte (sqlite3: ~20M per scan site).
+bool_row_next :: inline (row: [] bool, from: s64) -> s64 {   // first index >= from that is set, else row.count
+    n := from; c := row.count; d := row.data;
+    while n < c {
+        if n + 8 <= c && (cast(*u64) (d + n)).* == 0 { n += 8; continue; }
+        if d[n] return n;
+        n += 1;
+    }
+    return c;
+}
+bool_row_any :: (row: [] bool) -> bool { return bool_row_next(row, 0) < row.count; }
+bool_row_count :: (row: [] bool) -> s64 {
+    n := 0; c := row.count; d := row.data; total := 0;
+    // each byte is 0 or 1, so the bytes of a word sum to at most 8 (the top byte of w * 0x0101...01)
+    while n + 8 <= c { w := (cast(*u64) (d + n)).*; total += cast(s64) ((w * 0x0101_0101_0101_0101) >> 56); n += 8; }
+    while n < c { if d[n] total += 1; n += 1; }
+    return total;
+}
+
 sp_scan_active_bundles :: () -> bool {
     gspl.recent_positive.count = 0;
-    for n: 0..gspl.active.count-1 {
-        if !gspl.active.*[n] continue;
+    n := bool_row_next(gspl.active.*, 0);
+    while n < gspl.active.count {
         sp_update(cast(u32) n);
-        if sp_node_must_spill(*gspl.nodes[n]) continue;
-        if sp_node_prefer_reg(*gspl.nodes[n]) array_add(*gspl.recent_positive, cast(u32) n);
+        if !sp_node_must_spill(*gspl.nodes[n]) && sp_node_prefer_reg(*gspl.nodes[n]) array_add(*gspl.recent_positive, cast(u32) n);
+        n = bool_row_next(gspl.active.*, n + 1);
     }
     return gspl.recent_positive.count != 0;
 }
@@ -215,17 +235,18 @@ sp_prepare :: (reg_bundles: *[..] bool) {
     gspl.todo_dense.count = 0;
     gspl.active = reg_bundles;
     reg_bundles.count = 0;
-    array_resize(reg_bundles, eb_num_bundles());
-    for * reg_bundles.* it.* = false;
+    array_resize(reg_bundles, eb_num_bundles());   // zero-filled (one memset)
 }
 
 sp_finish :: () -> bool {
     perfect := true;
-    for n: 0..gspl.active.count-1 {
-        if gspl.active.*[n] && !sp_node_prefer_reg(*gspl.nodes[n]) {
+    n := bool_row_next(gspl.active.*, 0);
+    while n < gspl.active.count {
+        if !sp_node_prefer_reg(*gspl.nodes[n]) {
             gspl.active.*[n] = false;
             perfect = false;
         }
+        n = bool_row_next(gspl.active.*, n + 1);
     }
     gspl.active = null;
     return perfect;
@@ -429,9 +450,10 @@ gsc_reset :: (c: *Global_Split_Candidate, phys: Mreg) {
 
 gsc_get_bundles :: (c: *Global_Split_Candidate, b: *[..] u32, cand: u32) -> u32 {
     count: u32 = 0;
-    for i: 0..c.live_bundles.count-1 {
-        if !c.live_bundles[i] continue;
+    i := bool_row_next(c.live_bundles, 0);
+    while i < c.live_bundles.count {
         if b.*[i] == NO_CAND { b.*[i] = cand; count += 1; }
+        i = bool_row_next(c.live_bundles, i + 1);
     }
     return count;
 }
@@ -574,8 +596,7 @@ ga_calc_compact_region :: (cand: *Global_Split_Candidate) -> bool {
     if !ga_add_split_constraints(*cand.intf, *cost) return false;
     if !ga_grow_region(cand) return false;
     sp_finish();
-    for cand.live_bundles if it return true;
-    return false;
+    return bool_row_any(cand.live_bundles);
 }
 
 ga_calc_block_split_cost :: () -> u64 {
@@ -699,8 +720,7 @@ ga_calculate_region_split_cost_around_reg :: (phys: Mreg, best_cost: *u64, num_c
         worst: u32 = 0;
         for ci: 0..num_cands.*-1 {
             if ci == best_cand.* || !gss.global_cand[ci].phys continue;
-            count := 0;
-            for gss.global_cand[ci].live_bundles if it count += 1;
+            count := bool_row_count(gss.global_cand[ci].live_bundles);
             if count < worst_count { worst = ci; worst_count = count; }
         }
         num_cands.* -= 1;
@@ -717,9 +737,7 @@ ga_calculate_region_split_cost_around_reg :: (phys: Mreg, best_cost: *u64, num_c
     if cost >= best_cost.* return;
     if !ga_grow_region(cand) return;
     sp_finish();
-    any := false;
-    for cand.live_bundles if it { any = true; break; }
-    if !any return;
+    if !bool_row_any(cand.live_bundles) return;
     cost = freq_add(cost, ga_calc_global_split_cost(cand));
     if ga_debug {
         print("  % total = % bundles", x86_reg_name(phys), cost);

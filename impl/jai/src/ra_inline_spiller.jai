@@ -199,14 +199,17 @@ isp_eliminate_redundant_spills :: (sli_: *Live_Interval, v: Vni) {
         reg := li.reg;
         if isp_is_reg_to_spill(reg) continue;
         lr_merge_value_in_as_value(isp.stack_int, li, w.v, isp.stack_int.valnos[0]);
-        // use_nodbg_bundles(Reg)
+        // use_nodbg_bundles(Reg): the iterator skips the following operands of the same instruction (bundle), as
+        // LLVM's defusechain_instr_iterator does; an instruction whose uses are not adjacent in the list comes again
+        // (then it is a KILL already, or a copy whose sibling value is merged again: no change)
         users: [..] Mi; users.allocator = temp;
         o := mri_reg_list_head(reg);
+        last := MI_NONE;
         while o != MI_NONE {
-            op := mfn.operands[o];
-            if !(op.flags & MO_DEF) && !(op.flags & MO_DEBUG) {
-                seen := false; for users if it == op.parent { seen = true; break; }
-                if !seen array_add(*users, op.parent);
+            op := *mfn.operands[o];
+            if !(op.flags & MO_DEF) && !(op.flags & MO_DEBUG) && op.parent != last {
+                array_add(*users, op.parent);
+                last = op.parent;
             }
             o = op.reg_next;
         }
