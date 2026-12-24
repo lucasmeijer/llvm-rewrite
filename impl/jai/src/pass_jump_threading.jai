@@ -171,14 +171,14 @@ jt_duplication_cost :: (j: *Jt, bb: Value_Id, stop_at: Value_Id, threshold_in: u
 // ---------------------------------------------------------------- computeValueKnownInPredecessors
 
 jt_compute_value_known_in_predecessors :: (j: *Jt, v: Value_Id, bb: Value_Id, result: *[..] Jt_Pred_Value, pref: Jt_Pref, cxt: Value_Id = NONE) -> bool {
-    rs: Table(Value_Id, bool); rs.allocator = temp;
-    return jt_compute_value_known_in_predecessors_impl(j, v, bb, result, pref, *rs, cxt);
+    rs := vset_acquire();   // RecursionSet (insert only)
+    defer vset_release(rs);
+    return jt_compute_value_known_in_predecessors_impl(j, v, bb, result, pref, rs, cxt);
 }
 
 jt_compute_value_known_in_predecessors_impl :: (j: *Jt, v: Value_Id, bb: Value_Id, result: *[..] Jt_Pred_Value, pref: Jt_Pref,
-                                                rs: *Table(Value_Id, bool), cxt: Value_Id) -> bool {
-    if table_contains(rs, v) return false;
-    table_set(rs, v, true);
+                                                rs: *Vstamp_Set, cxt: Value_Id) -> bool {
+    if !vset_insert(rs, v) return false;
     kc := jt_get_known_constant(v, pref);
     if kc != NONE {
         for p: jt_preds(bb) array_add(result, .{kc, p});

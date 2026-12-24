@@ -232,20 +232,22 @@ ct_use_capture_kind :: (u: Use_Id, base: Value_Id) -> (use_cc: u8, result_cc: u8
 ct_run :: (v: Value_Id, t: *Capture_Tracker, max_uses_in: s64 = -1) {
     max_uses := ifx max_uses_in < 0 then capture_tracking_max_uses else max_uses_in;
     worklist: [..] Use_Id; worklist.allocator = temp;
-    visited: Table(Use_Id, bool); visited.allocator = temp;
-    add_uses :: (x: Value_Id, worklist: *[..] Use_Id, visited: *Table(Use_Id, bool), t: *Capture_Tracker, max_uses: s64) -> bool {
+    visited := vset_acquire();   // SmallSet<const Use *>: membership by use id, plus its size
+    defer vset_release(visited);
+    nvisited: s64 = 0;
+    add_uses :: (x: Value_Id, worklist: *[..] Use_Id, visited: *Vstamp_Set, nvisited: *s64, t: *Capture_Tracker, max_uses: s64) -> bool {
         u := ir.v_first_use[x];
         while u != NONE {
-            if visited.count >= max_uses { ct_too_many_uses(t); return false; }
-            if !table_find_pointer(visited, u) {
-                table_set(visited, u, true);
+            if nvisited.* >= max_uses { ct_too_many_uses(t); return false; }
+            if vset_insert(visited, u) {
+                nvisited.* += 1;
                 array_add(worklist, u);
             }
             u = ir.u_next[u];
         }
         return true;
     }
-    if !add_uses(v, *worklist, *visited, t, max_uses) return;
+    if !add_uses(v, *worklist, visited, *nvisited, t, max_uses) return;
     while worklist.count {
         u := pop(*worklist);
         use_cc, res_cc := ct_use_capture_kind(u, v);
@@ -255,7 +257,7 @@ ct_run :: (v: Value_Id, t: *Capture_Tracker, max_uses_in: s64 = -1) {
             if a == .CONTINUE_IGNORING_RETURN continue;
             if (res_cc & ~use_cc) == CC_NONE continue;
         }
-        if res_cc != CC_NONE && !add_uses(ir.u_user[u], *worklist, *visited, t, max_uses) return;
+        if res_cc != CC_NONE && !add_uses(ir.u_user[u], *worklist, visited, *nvisited, t, max_uses) return;
     }
 }
 

@@ -828,13 +828,14 @@ dse_get_dom_memory_def :: (s: *Dse, killing_def: s32, start_access: s32, killing
         }
         if common_pred != NONE && contains(killing_blocks, common_pred) return true, maybe_dead;
         wl: [..] Value_Id; wl.allocator = temp;     // SetVector
-        in_wl: Table(Value_Id, bool); in_wl.allocator = temp;
-        wl_insert :: (wl: *[..] Value_Id, in_wl: *Table(Value_Id, bool), b: Value_Id) {
-            if table_contains(in_wl, b) return;
-            table_set(in_wl, b, true); array_add(wl, b);
+        in_wl := vset_acquire();   // (membership only)
+        defer vset_release(in_wl);
+        wl_insert :: (wl: *[..] Value_Id, in_wl: *Vstamp_Set, b: Value_Id) {
+            if !vset_insert(in_wl, b) return;
+            array_add(wl, b);
         }
-        if common_pred != NONE wl_insert(*wl, *in_wl, common_pred);
-        else for r: s.pdt.roots if inst_op(block_terminator(r)) != .UNREACHABLE wl_insert(*wl, *in_wl, r);
+        if common_pred != NONE wl_insert(*wl, in_wl, common_pred);
+        else for r: s.pdt.roots if inst_op(block_terminator(r)) != .UNREACHABLE wl_insert(*wl, in_wl, r);
         preds: [..] Value_Id; preds.allocator = temp;
         k := 0;
         while k < wl.count {
@@ -844,7 +845,7 @@ dse_get_dom_memory_def :: (s: *Dse, killing_def: s32, start_access: s32, killing
             if cur == m.acc[maybe_dead].block return false, -1;
             if !dt_is_reachable_from_entry(s.dt, cur) continue;
             block_predecessors(cur, *preds);
-            for preds wl_insert(*wl, *in_wl, it);
+            for preds wl_insert(*wl, in_wl, it);
             if wl.count >= dse_opts.path_check_limit return false, -1;
         }
     }

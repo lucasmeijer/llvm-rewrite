@@ -164,7 +164,7 @@ Sroa_Builder :: struct {
     alloc_size: u64;
     width: u32;
     wl: [..] Sroa_Visit;
-    visited_uses: Table(Use_Id, bool);
+    visited_uses: *Vstamp_Set;   // (membership only)
     u: Use_Id;
     known: bool;
     offset: u64;
@@ -173,14 +173,13 @@ Sroa_Builder :: struct {
     escaped_ro: Value_Id = NONE;
     mem_transfer_slice: Table(Value_Id, s64);
     phi_sel_sizes: Table(Value_Id, u64);
-    visited_dead: Table(Value_Id, bool);
+    visited_dead: *Vstamp_Set;
 }
 
 sb_enqueue_users :: (b: *Sroa_Builder, v: Value_Id) {
     u := ir.v_first_use[v];
     while u != NONE {
-        if !table_contains(*b.visited_uses, u) {
-            table_set(*b.visited_uses, u, true);
+        if vset_insert(b.visited_uses, u) {
             array_add(*b.wl, .{u, b.known, b.offset});
         }
         u = ir.u_next[u];
@@ -188,8 +187,7 @@ sb_enqueue_users :: (b: *Sroa_Builder, v: Value_Id) {
 }
 
 sb_mark_dead :: (b: *Sroa_Builder, i: Value_Id) {
-    if table_contains(*b.visited_dead, i) return;
-    table_set(*b.visited_dead, i, true);
+    if !vset_insert(b.visited_dead, i) return;
     array_add(*b.as.dead_users, i);
 }
 
@@ -282,7 +280,7 @@ sb_visit_mem_transfer :: (b: *Sroa_Builder, i: Value_Id) {
     len := mem_length(i);
     has_len := vkind(len) == .C_INT;
     if has_len && is_null_value(len) { sb_mark_dead(b, i); return; }
-    if table_contains(*b.visited_dead, i) return;
+    if vset_has(b.visited_dead, i) return;
     if !b.known { b.aborted = i; return; }
     if b.offset >= b.alloc_size {
         found, idx := table_find(*b.mem_transfer_slice, i);
@@ -475,8 +473,10 @@ build_alloca_slices :: (ai: Value_Id, as: *Sroa_Slices) {
     ok, sz := sroa_alloca_allocation_size(ai);
     b.alloc_size = sz;
     b.width = dl_index_type_size_bits(vtype(ai));
-    b.wl.allocator = temp; b.visited_uses.allocator = temp; b.mem_transfer_slice.allocator = temp;
-    b.phi_sel_sizes.allocator = temp; b.visited_dead.allocator = temp;
+    b.wl.allocator = temp; b.mem_transfer_slice.allocator = temp;
+    b.phi_sel_sizes.allocator = temp;
+    b.visited_uses = vset_acquire(); defer vset_release(b.visited_uses);
+    b.visited_dead = vset_acquire(); defer vset_release(b.visited_dead);
     b.known = true; b.offset = 0;
     sb_enqueue_users(*b, ai);
     while b.wl.count {
@@ -1883,7 +1883,7 @@ rw_tree_structured_merge :: (r: *Sroa_Rewriter, P: *Sroa_Part, deleted: *[..] Va
 
 Agg_Rw :: struct {
     queue: [..] Use_Id;
-    visited: Table(Value_Id, bool);
+    visited: *Vstamp_Set;   // SmallPtrSet Visited (membership, erase)
     u: Use_Id;
     irb: *Irb;
 }
@@ -1892,7 +1892,7 @@ agg_enqueue_users :: (a: *Agg_Rw, i: Value_Id) {
     u := ir.v_first_use[i];
     while u != NONE {
         usr := ir.u_user[u];
-        if !table_contains(*a.visited, usr) { table_set(*a.visited, usr, true); array_add(*a.queue, u); }
+        if vset_insert(a.visited, usr) array_add(*a.queue, u);
         u = ir.u_next[u];
     }
 }
@@ -1974,7 +1974,7 @@ agg_visit_load :: (a: *Agg_Rw, li: Value_Id) -> bool {
         for c: s.components irb_intrinsic(a.irb, "llvm.fake.use", .[], .[c]);
         erase_inst_with_metadata(fu);
     }
-    table_remove(*a.visited, li);
+    vset_remove(a.visited, li);
     rauw_with_metadata(li, v);
     erase_inst_with_metadata(li);
     return true;
@@ -1991,7 +1991,7 @@ agg_visit_store :: (a: *Agg_Rw, si: Value_Id) -> bool {
     s.agg_store = si;
     vv := v;
     emit_split_ops(*s, vtype(v), *vv, tconcat(vname(v), ".fca"));
-    table_remove(*a.visited, si);
+    vset_remove(a.visited, si);
     at_delete_markers(si);
     erase_inst_with_metadata(si);
     return true;
@@ -2051,10 +2051,10 @@ agg_unfold_gep_select :: (a: *Agg_Rw, g: Value_Id) -> bool {
             if ec_ok && ec > 0 set_metadata(nsel, md_fixed("prof"), md_tuple(.[md_string("unknown"), md_string("sroa")], false));
         }
     }
-    table_remove(*a.visited, g);
+    vset_remove(a.visited, g);
     rauw_with_metadata(g, nsel);
     erase_inst_with_metadata(g);
-    if is_inst(nsel) { table_set(*a.visited, nsel, true); agg_enqueue_users(a, nsel); }
+    if is_inst(nsel) { vset_add(a.visited, nsel); agg_enqueue_users(a, nsel); }
     return true;
 }
 
@@ -2106,10 +2106,10 @@ agg_unfold_gep_phi :: (a: *Agg_Rw, g: Value_Id) -> bool {
         }
         phi_add_incoming(new_phi, ng, bb);
     }
-    table_remove(*a.visited, g);
+    vset_remove(a.visited, g);
     rauw_with_metadata(g, new_phi);
     erase_inst_with_metadata(g);
-    table_set(*a.visited, new_phi, true);
+    vset_add(a.visited, new_phi);
     agg_enqueue_users(a, new_phi);
     return true;
 }
@@ -2130,7 +2130,9 @@ agg_visit :: (a: *Agg_Rw, i: Value_Id) -> bool {
 
 agg_rewrite :: (b: *Irb, i: Value_Id) -> bool {
     a: Agg_Rw;
-    a.queue.allocator = temp; a.visited.allocator = temp;
+    a.queue.allocator = temp;
+    a.visited = vset_acquire();
+    defer vset_release(a.visited);
     a.irb = b;
     agg_enqueue_users(*a, i);
     changed := false;
