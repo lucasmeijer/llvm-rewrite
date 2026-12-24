@@ -17,6 +17,7 @@ import sroa;
 import gen_attrs;
 import autoupgrade;
 import build_libcalls;
+import cg_lower_mem;
 
 fn cgpi_np(what: const u8[:]) {
     fatal(str("llc: pre-isel-intrinsic-lowering of ", what, " is not implemented yet in the Goose llc"));
@@ -35,20 +36,16 @@ fn cgpi_has_call_use(fv: i32) -> bool {
 
 fn pre_isel_intrinsic_lowering_run(m: i32) -> bool {
     var changed = false;
+    lm_begin_module();
     var f = modules[m].first_func;
     while f >= 0 {
         let nf = globs[glob_of(f)].next;
         let id = func_iid(f) as i32;
         let name = val_name(f);
-        if id == IID_memcpy_inline || id == IID_memset_inline {
-            // only a non-constant length is expanded here
-            var u = vals[f].first_use;
-            while u >= 0 {
-                let us = use_user(u);
-                if is_inst(us) && iop(us) == OP_CALL && !is_cint(cb_arg(us, 2)) { cgpi_np(name); }
-                u = use_next(u);
-            }
-        } else if id == IID_experimental_memset_pattern || id == IID_ptrauth_sign ||
+        if id == IID_memcpy_inline || id == IID_memset_inline || id == IID_experimental_memset_pattern {
+            // memcpy.inline / memset.inline: only a non-constant length is expanded here
+            if lm_expand_mem_intrinsic_uses(f, id as i64) { changed = true; }
+        } else if id == IID_ptrauth_sign ||
                   id == IID_ptrauth_auth || id == IID_protected_field_ptr || id == IID_cond_loop || id == IID_looptrap {
             if vals[f].first_use >= 0 { cgpi_np(name); }
         } else if id == IID_load_relative {
