@@ -20,6 +20,8 @@ xl_x86_perform_dag_combine :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case X86ISD.BRCOND; return xl_x86_combine_brcond(c, n);
         case X86ISD.SETCC; return xl_x86_combine_x86_setcc(c, n);
         case X86ISD.CMOV; return xl_x86_combine_cmov(c, n);
+        case X86ISD.ADC; return xl_x86_combine_adc(c, n);   // (xl_combine_x86_carry.jai)
+        case X86ISD.SBB; return xl_x86_combine_sbb(c, n);   // (xl_combine_x86_carry.jai)
         case ISD.AND; return xl_x86_combine_and(c, n);
         case ISD.SUB; return xl_x86_combine_sub(c, n);
         case ISD.SRA; return xl_x86_combine_sra(c, n);   // (xl_visit_shifts.jai)
@@ -1047,8 +1049,13 @@ xl_x86_check_bool_test_setcc :: (dag: *Sel_Dag, cmp: SDValue, cc_in: s64) -> (SD
     return SD_NULL, cc_in;
 }
 
-// combineSetCCEFLAGS (the ported part: checkBoolTestSetCCCombine)
-xl_x86_combine_setcc_eflags :: (dag: *Sel_Dag, eflags: SDValue, cc: s64) -> (SDValue, s64) {
+// combineSetCCEFLAGS (the ported part: combineCarryThroughADD for COND_B (xl_combine_x86_carry.jai) and
+// checkBoolTestSetCCCombine)
+xl_x86_combine_setcc_eflags :: (dag: *Sel_Dag, st: *X86_Lowering, eflags: SDValue, cc: s64) -> (SDValue, s64) {
+    if cc == X86.COND_B {
+        f := xl_x86_combine_carry_through_add(dag, st, eflags);
+        if !sd_is_null(f) return f, cc;
+    }
     r, ncc := xl_x86_check_bool_test_setcc(dag, eflags, cc);
     return r, ncc;
 }
@@ -1057,7 +1064,7 @@ xl_x86_combine_setcc_eflags :: (dag: *Sel_Dag, eflags: SDValue, cc: s64) -> (SDV
 xl_x86_combine_brcond :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
     cc := cast(s64) dag.n_aux[sd_op(dag, n, 2).node];
-    flags, ncc := xl_x86_combine_setcc_eflags(dag, sd_op(dag, n, 3), cc);
+    flags, ncc := xl_x86_combine_setcc_eflags(dag, c.st, sd_op(dag, n, 3), cc);
     if sd_is_null(flags) return SD_NULL;
     return sd_get_node_vts(dag, X86ISD.BRCOND, dag.n_vts[n], .[sd_op(dag, n, 0), sd_op(dag, n, 1), xl_cc_const(dag, ncc), flags]);
 }
@@ -1066,7 +1073,7 @@ xl_x86_combine_brcond :: (c: *Xl_Combiner, n: u32) -> SDValue {
 xl_x86_combine_x86_setcc :: (c: *Xl_Combiner, n: u32) -> SDValue {
     dag := c.dag;
     cc := cast(s64) dag.n_aux[sd_op(dag, n, 0).node];
-    flags, ncc := xl_x86_combine_setcc_eflags(dag, sd_op(dag, n, 1), cc);
+    flags, ncc := xl_x86_combine_setcc_eflags(dag, c.st, sd_op(dag, n, 1), cc);
     if sd_is_null(flags) return SD_NULL;
     return sd_get_node(dag, X86ISD.SETCC, .i8, xl_cc_const(dag, ncc), flags);
 }
@@ -1078,7 +1085,7 @@ xl_x86_combine_cmov :: (c: *Xl_Combiner, n: u32) -> SDValue {
     false_op := sd_op(dag, n, 0); true_op := sd_op(dag, n, 1);
     cc := cast(s64) dag.n_aux[sd_op(dag, n, 2).node];
     if true_op == false_op return true_op;
-    flags, ncc := xl_x86_combine_setcc_eflags(dag, sd_op(dag, n, 3), cc);
+    flags, ncc := xl_x86_combine_setcc_eflags(dag, c.st, sd_op(dag, n, 3), cc);
     if !sd_is_null(flags) {
         // We can't always do this as FCMOV only supports a subset of X86 cond (hasFPCMov: B, BE, E, P, A, AE, NE, NP).
         fvt := sd_vt(dag, false_op);
