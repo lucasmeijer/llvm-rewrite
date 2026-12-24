@@ -3,8 +3,7 @@
 // MatchFunnelPosNeg).
 // Ported from llvm/lib/CodeGen/SelectionDAG/DAGCombiner.cpp (visitOR, visitORLike, visitORCommutative,
 // hoistLogicOpWithSameOpcodeHands, getBitwiseNotOperand, MatchRotate and its helpers). Not ported (marked in place): the vector folds,
-// foldBinOpIntoSelect, combineCarryDiamond, combineOrOfSetCCToUSUBOCarry,
-// MatchBSwapHWord(Low), the FSHL/FSHR folds, MatchLoadCombine, visitADDLike for add-like ORs and the
+// foldBinOpIntoSelect, MatchBSwapHWord(Low), the FSHL/FSHR folds, MatchLoadCombine, visitADDLike for add-like ORs and the
 // VECTOR_SHUFFLE hands of hoistLogicOpWithSameOpcodeHands. (foldLogicOfShifts, foldLogicTreeOfShifts,
 // foldMaskedMerge, foldLogicOfSetCCs and foldAndOrOfSETCC live in xl_visit_and.jai.)
 
@@ -114,7 +113,11 @@ xl_visit_or :: (c: *Xl_Combiner, n: u32) -> SDValue {
     if !sd_is_null(r) return r;
     r = xl_visit_or_like(c, n0, n1, n);
     if !sd_is_null(r) return r;
-    // (combineCarryDiamond, combineOrOfSetCCToUSUBOCarry, MatchBSwapHWord(Low): not ported)
+    r = xl_combine_carry_diamond(c, n0, n1, n);   // (xl_visit_carry.jai)
+    if !sd_is_null(r) return r;
+    r = xl_combine_or_of_setcc_to_usubo_carry(c, n);
+    if !sd_is_null(r) return r;
+    // (MatchBSwapHWord(Low): not ported)
     // reassociate or
     r = xl_reassociate_ops(c, ISD.OR, n0, n1, dag.n_flags[n]);
     if !sd_is_null(r) return r;

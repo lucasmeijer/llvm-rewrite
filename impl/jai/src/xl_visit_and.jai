@@ -5,7 +5,7 @@
 // (shouldReduceLoadWidth's scalar part, shouldFoldMaskToVariableShiftPair, hasAndNot, hasBitTest,
 // isLegalAddImmediate, isDesirableToCombineLogicOpOfSETCC), foldLogicOfSetCCs and foldAndOrOfSETCC (also used by
 // visitOR) with ISD::getSetCCAndOperation / getSetCCOrOperation. Scalars of at most 64 bits. Not ported (marked in
-// place): the vector folds, the FP min/max form of foldAndOrOfSETCC, foldBinOpIntoSelect, combineCarryDiamond, MatchBSwapHWordLow, reduceLoadWidth's truncated !range
+// place): the vector folds, the FP min/max form of foldAndOrOfSETCC, foldBinOpIntoSelect, MatchBSwapHWordLow, reduceLoadWidth's truncated !range
 // metadata (a narrowed plain load keeps !range only when the width is unchanged).
 
 // X86TargetLowering::hasAndNot
@@ -746,7 +746,9 @@ xl_visit_and :: (c: *Xl_Combiner, n: u32) -> SDValue {
             return .{n, 0};   // Return N so it doesn't get rechecked!
         }
     }
-    // (combineCarryDiamond: not ported; the EXTRACT_SUBVECTOR and masked gather folds are vector-only)
+    r = xl_combine_carry_diamond(c, n0, n1, n);   // (xl_visit_carry.jai)
+    if !sd_is_null(r) return r;
+    // (the EXTRACT_SUBVECTOR and masked gather folds are vector-only, not ported)
     // fold (and (load x), 255) -> (zextload x, i8); fold (and (extload x, i16), 255) -> (zextload x, i8)
     // fold (and (freeze (load x)), 255) -> (freeze (zextload x, i8)) and the extload version
     if n1c {

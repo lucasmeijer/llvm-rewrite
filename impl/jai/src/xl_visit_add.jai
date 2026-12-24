@@ -260,15 +260,19 @@ xl_fold_add_sub_of_sign_bit :: (c: *Xl_Combiner, n: u32) -> SDValue {
 }
 
 // getAsCarry: the carry result of a UADDO/USUBO(_CARRY) behind TRUNCATE / ZERO_EXTEND / (and x, 1) (scalars)
-xl_get_as_carry :: (c: *Xl_Combiner, v_in: SDValue) -> SDValue {
+xl_get_as_carry :: (c: *Xl_Combiner, v_in: SDValue, force_carry_reconstruction := false) -> SDValue {
     dag := c.dag; st := c.st;
     v := v_in;
     masked := false;
     // First, peel away TRUNCATE/ZERO_EXTEND/AND nodes due to legalization.
     while true {
+        if force_carry_reconstruction && sd_vt(dag, v) == .i1 return v;
         o := sd_vopc(dag, v);
         if o == ISD.TRUNCATE || o == ISD.ZERO_EXTEND { v = sd_op(dag, v.node, 0); continue; }
-        if o == ISD.AND && xl_is_one_constant(dag, sd_op(dag, v.node, 1)) { masked = true; v = sd_op(dag, v.node, 0); continue; }
+        if o == ISD.AND && xl_is_one_constant(dag, sd_op(dag, v.node, 1)) {
+            if force_carry_reconstruction return v;
+            masked = true; v = sd_op(dag, v.node, 0); continue;
+        }
         break;
     }
     // If this is not a carry, return.

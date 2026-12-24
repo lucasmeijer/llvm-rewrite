@@ -223,6 +223,10 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.FDIV;      return xl_visit_fdiv(c, n);        // (xl_visit_misc.jai)
         case ISD.ANY_EXTEND_VECTOR_INREG; #through; case ISD.SIGN_EXTEND_VECTOR_INREG; #through;
         case ISD.ZERO_EXTEND_VECTOR_INREG; return xl_visit_extend_vector_inreg(c, n);   // (xl_visit_ext.jai)
+        case ISD.UADDO_CARRY; return xl_visit_uaddo_carry(c, n);   // (xl_visit_carry.jai)
+        case ISD.SADDO_CARRY; return xl_visit_saddo_carry(c, n);   // (xl_visit_carry.jai)
+        case ISD.USUBO_CARRY; #through; case ISD.SSUBO_CARRY; return xl_visit_subo_carry(c, n);   // (xl_visit_carry.jai)
+        case ISD.SETCCCARRY; return xl_visit_setcccarry(c, n);     // (xl_visit_carry.jai)
         case ISD.FCEIL; #through; case ISD.FTRUNC; #through;
         case ISD.FFLOOR;    return xl_visit_fp_to_integral(c, n);   // (xl_visit_fp_integral.jai)
         case ISD.FMINNUM; #through; case ISD.FMAXNUM; #through; case ISD.FMINIMUM; #through; case ISD.FMAXIMUM; #through;
@@ -404,6 +408,8 @@ xl_visit_xor :: (c: *Xl_Combiner, n: u32) -> SDValue {
     // (unfoldMaskedMerge: not ported)
     // Simplify the expression using non-local knowledge. (xl_demanded_bits.jai)
     if xl_cmb_simplify_demanded_bits(c, .{n, 0}) return .{n, 0};
+    rs = xl_combine_carry_diamond(c, n0, n1, n);   // (xl_visit_carry.jai)
+    if !sd_is_null(rs) return rs;
     return SD_NULL;
 }
 
