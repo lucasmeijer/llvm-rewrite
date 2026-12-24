@@ -1273,7 +1273,17 @@ fn vpt_optimize_latch_exit_induction_user(opv: i32, ends: HMap&, pse: i32) -> i3
     let step = vp_op(w, 1);
     let sty = vpv[vpr[w].def].ty;
     if ty_is_int(sty) { return vp_val(vpb_sub(e, step, -1, "ind.escape", false, false)); }
-    vp_unported("pointer / FP induction escape values");
+    if types[sty].kind == TK_PTR {
+        let zero = vp_live_in(c_null(vp_scalar_type(step)));
+        let neg = vp_val(vpb_sub(zero, step, -1, "", false, false));
+        return vp_val(vpb_nary(VPI_PTR_ADD, [e, neg], vpf_gep(0), -1, "ind.escape", -1));
+    }
+    if ty_is_fp(sty) {
+        let b = ind_descs[vpr[w].ind].binop;
+        let o = if iop(b) == OP_FADD { OP_FSUB } else { OP_FADD };
+        return vp_val(vpb_nary(o as i32, [e, step], vpf_fmf(insts[inst_of(b)].fmf), -1, "", -1));
+    }
+    fatal("internal: loop-vectorize: all possible induction types must be handled");
     return -1;
 }
 
@@ -1468,6 +1478,8 @@ fn vpt_create_in_loop_reduction_recipes(min_vf: i64) {
 fn vpt_adjust_first_order_recurrence_middle_users() {
     let region = vp_vector_loop_region();
     let mid = vp_middle_block();
+    // MiddleBuilder(MiddleVPBB, MiddleVPBB->getFirstNonPhi()): one insert point for all recurrences
+    let ip = vp_first_non_phi(mid);
     var phis: i32[>..<] = [];
     vp_block_phis(vpb[region].entry, phis);
     for f in phis {
@@ -1479,7 +1491,6 @@ fn vpt_adjust_first_order_recurrence_middle_users() {
         var rs: i32[>..<] = [];
         var x = vp_first_non_phi(mid);
         while x >= 0 { rs.push(x); x = vpr[x].next; }
-        let ip = vp_first_non_phi(mid);
         for r in rs {
             // m_ExtractLastLaneOfLastPart(m_Specific(RecurSplice))
             if !vpm_vpi_r(r, VPI_EXTRACT_LAST_LANE, 1) { continue; }

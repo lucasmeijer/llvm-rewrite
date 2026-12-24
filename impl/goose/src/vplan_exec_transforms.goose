@@ -155,14 +155,16 @@ fn vpu_add_start_index_for_scalar_steps(steps: i32, part: i64) {
 
 // unrollWidenInductionByUF(IV, InsertPtForPhi)
 fn vpu_unroll_widen_induction(iv: i32, insert_pt: i32) {
-    if vpr[iv].kind != VPR_WIDEN_INT_OR_FP_INDUCTION { vp_unported("unrolling pointer inductions"); }
+    let is_int_or_fp = vpr[iv].kind == VPR_WIDEN_INT_OR_FP_INDUCTION;
     let ph = vp_single_pred(vp_enclosing_loop_region(vpr[iv].parent));
     let ivty = vpv[vpr[iv].def].ty;
     let d = vpr[iv].ind;
     var fmf: u8 = 0;
-    if vpr[iv].f.ot == VOT_FMF { fmf = vpr[iv].f.fmf; }
     var wrap = vpf_wrap(false, false);
-    if vpr[iv].f.ot == VOT_OVERFLOWING { wrap = vpf_wrap(vpr[iv].f.nuw, vpr[iv].f.nsw); }
+    if is_int_or_fp {
+        if vpr[iv].f.ot == VOT_FMF { fmf = vpr[iv].f.fmf; }
+        if vpr[iv].f.ot == VOT_OVERFLOWING { wrap = vpf_wrap(vpr[iv].f.nuw, vpr[iv].f.nsw); }
+    }
     let sstep = vp_op(iv, 1);
     vpb_set_at_end(ph);
     let vsty = if ty_kind(ivty) == TK_PTR { vp_scalar_type(sstep) } else { ivty };
@@ -172,7 +174,10 @@ fn vpu_unroll_widen_induction(iv: i32, insert_pt: i32) {
     if insert_pt >= 0 { vpb_set_before(insert_pt); } else { vpb_set_at_end(vpr[iv].parent); }
     var add_opc = OP_ADD as i32;
     var add_flags = wrap;
-    if ty_is_fp(ivty) {
+    if ty_kind(ivty) == TK_PTR {
+        add_opc = VPI_WIDE_PTR_ADD;
+        add_flags = vpf_gep(0);
+    } else if ty_is_fp(ivty) {
         add_opc = ind_opcode(d) as i32;
         add_flags = vpf_fmf(fmf);
     } else {
@@ -930,6 +935,29 @@ fn vpx_widen_cast(o: i64, v: i32, ty: i32) -> i32 {
     vpr[r].f = vp_default_flags(o as i32, ty);
     return vpb_insert(r);
 }
+// expandVPWidenPointerInduction(R)
+fn vpx_expand_widen_pointer_induction(r: i32) {
+    let start = vp_op(r, 0);
+    let step = vp_op(r, 1);
+    var vf = vp_op(r, 2);
+    let dl = vpr[r].dl;
+    vpb_set_before(r);
+    let sphi = vpb_scalar_phi([start], dl, "pointer.phi", vpf_none(), -1);
+    let bb = vpr[r].parent;
+    vpb_set_at(bb, vp_first_non_phi(bb));
+    let sty = vp_scalar_type(step);
+    let sv = vpb_nary(VPI_STEP_VECTOR, [], vpf_none(), -1, "", sty);
+    vpr[sv].with_type = true;
+    let off = vpb_nary(OP_MUL as i32, [vpr[sv].def, step], vpf_wrap(false, false), -1, "", -1);
+    let pa = vpb_nary(VPI_WIDE_PTR_ADD, [vpr[sphi].def, vpr[off].def], vpf_gep(0), dl, "vector.gep", -1);
+    vp_rauw(vpr[r].def, vpr[pa].def);
+    let ex = vp_exiting_basic_block(vp_vector_loop_region());
+    vpb_set_before(vp_terminator(ex));
+    vf = vpb_scalar_zext_or_trunc(vf, sty, vp_scalar_type(vf), dl);
+    let inc = vpb_nary(OP_MUL as i32, [step, vf], vpf_wrap(false, false), -1, "", -1);
+    let ig = vpb_nary(VPI_PTR_ADD, [vpr[sphi].def, vpr[inc].def], vpf_gep(0), dl, "ptr.ind", -1);
+    vp_add_operand(sphi, vpr[ig].def);
+}
 // expandVPWidenIntOrFpInduction
 fn vpx_expand_widen_int_or_fp_induction(w: i32) {
     var start = vp_op(w, 0);
@@ -1015,7 +1043,12 @@ fn vpx_convert_to_concrete_recipes() {
             if vpr[r].dead { continue; }
             let k = vpr[r].kind;
             if k == VPR_WIDEN_INT_OR_FP_INDUCTION { vpx_expand_widen_int_or_fp_induction(r); vp_erase_recipe(r); continue; }
-            if k == VPR_WIDEN_POINTER_INDUCTION { vp_unported("pointer inductions (convertToConcreteRecipes)"); }
+            if k == VPR_WIDEN_POINTER_INDUCTION {
+                if vp_only_scalar_values_used(vpr[r].def) { vp_unported("scalarizing pointer inductions in convertToConcreteRecipes"); }
+                vpx_expand_widen_pointer_induction(r);
+                vp_erase_recipe(r);
+                continue;
+            }
             if k == VPR_DERIVED_IV { vpx_expand_derived_iv(r); vp_erase_recipe(r); continue; }
             if k == VPR_BLEND {
                 // expand a blend into a chain of selects

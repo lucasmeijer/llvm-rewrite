@@ -483,6 +483,11 @@ fn vpi_generate(r: i32) -> i32 {
         if vts_vf > 1 && !f.inloop { red = vxb_simple_reduction(red, rk); }
         return red;
     }
+    if o == VPI_WIDE_PTR_ADD {
+        let p = vts_get(vp_op(r, 0), vp_is_single_scalar(vp_op(r, 0)));
+        let a = vts_get(vp_op(r, 1), false);
+        return vxb_gep(ty_int(8), p, [a], name, vpr[r].f.gep);
+    }
     if o == VPI_PTR_ADD {
         let p = vts_get_lane(vp_op(r, 0), 0);
         let a = vts_get_lane(vp_op(r, 1), 0);
