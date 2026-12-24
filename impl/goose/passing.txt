@@ -17653,6 +17653,7 @@ tests/imported/llvm/Transforms/ObjCARC/contract-attached-call-no-marker.ll::opt
 tests/imported/llvm/Transforms/ObjCARC/contract-attached-call-no-marker.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/contract-attached-call-retain-to-claim.ll::opt
 tests/imported/llvm/Transforms/ObjCARC/contract-attached-call-retain-to-claim.ll::roundtrip
+tests/imported/llvm/Transforms/ObjCARC/contract-end-of-use-list.ll::opt
 tests/imported/llvm/Transforms/ObjCARC/contract-end-of-use-list.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/contract-marker.ll::opt
 tests/imported/llvm/Transforms/ObjCARC/contract-marker.ll::roundtrip
@@ -17671,6 +17672,7 @@ tests/imported/llvm/Transforms/ObjCARC/contract.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/empty-block.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/ensure-that-exception-unwind-path-is-visited.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/escape.ll::roundtrip
+tests/imported/llvm/Transforms/ObjCARC/expand.ll::opt
 tests/imported/llvm/Transforms/ObjCARC/expand.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/funclet-catchpad.ll::roundtrip
 tests/imported/llvm/Transforms/ObjCARC/funclet-cleanuppad.ll::roundtrip
