@@ -4,10 +4,11 @@
 // shouldExpandAtomicLoadInIR / StoreInIR / RMWInIR, lowerIdempotentRMWIntoFencedLoad's early exits; the
 // TargetLowering defaults of shouldCastAtomic*InIR, shouldInsertFencesForAtomic,
 // shouldInsertTrailingSeqCstFenceForAtomicStore and shouldExpandAtomicCmpXchgInIR).
-// Ported expansion: X86's CmpArithIntrinsic (getCmpArithCC, emitCmpArithAtomicRMWIntrinsic). Every other
-// expansion (libcalls, integer casts, cmpxchg loops, fenced loads, the bit-test intrinsics) is not ported: an
-// instruction AtomicExpand would change that way fails loudly (shouldExpandLogicAtomicRMWInIR is checked by a
-// superset of its patterns).
+// Expansions: X86's CmpArithIntrinsic (getCmpArithCC, emitCmpArithAtomicRMWIntrinsic), CastToInteger for loads,
+// stores and xchg, pointer cmpxchg (convertCmpXchgToIntegerType), lowerIdempotentRMWIntoFencedLoad, cmpxchg loops
+// for RMW operations (insertRMWCmpXchgLoop, buildAtomicRMWValue) and the 128-bit load / store expansions, with
+// X86's shouldExpandLogicAtomicRMWInIR. Not ported (fail loudly): libcalls (oversized or under-aligned atomics)
+// and the single-bit test intrinsics (emitBitTestAtomicRMWIntrinsic).
 import std;
 import ir;
 import irutil;
@@ -23,6 +24,10 @@ import sroa;
 import apint;
 import gen_iids;
 import pm;
+import flags;
+import bfi;
+import instsimplify;
+import scev_expander;
 
 fn cga_np(what: const u8[:]) { fatal(str("llc: atomic-expand (", what, ") is not implemented yet in the Goose llc")); }
 
@@ -38,6 +43,16 @@ let RMW_MAX: i64 = 7;
 let RMW_MIN: i64 = 8;
 let RMW_UMAX: i64 = 9;
 let RMW_UMIN: i64 = 10;
+let RMW_FADD: i64 = 11;
+let RMW_FSUB: i64 = 12;
+let RMW_FMAX: i64 = 13;
+let RMW_FMIN: i64 = 14;
+let RMW_FMAXIMUM: i64 = 15;
+let RMW_FMINIMUM: i64 = 16;
+let RMW_UINC_WRAP: i64 = 17;
+let RMW_UDEC_WRAP: i64 = 18;
+let RMW_USUB_COND: i64 = 19;
+let RMW_USUB_SAT: i64 = 20;
 
 // getMaxAtomicSizeInBitsSupported: 128 with CMPXCHG16B (canUseCMPXCHG16B: cx16 on 64-bit), else 64 (cmpxchg8b)
 fn cga_max_atomic_bits() -> i64 {
@@ -74,84 +89,71 @@ fn cg_atomic_expand_run(fv: i32) -> u32 {
     return if cga_changed { PA_NONE } else { PA_ALL };
 }
 
-fn cga_process(fv: i32, i: i32) {
+fn cga_process(fv: i32, i0: i32) {
+    var i = i0;
     let o = iop(i);
-    let ii = inst_of(i);
     if o == OP_LOAD {
-        if insts[ii].ord == 0 { return; }
-        let t = vals[i].ty;
-        let bits = dl_size_bits(t);
-        if !cga_size_supported(i, dl_store_size(t)) { cga_np("an atomic load libcall"); }
-        if ty_is_fp(t) { cga_np("an atomic load of a floating-point type (CastToInteger)"); }
-        // shouldExpandAtomicLoadInIR
-        if !cga_no_implicit_float(fv) && !x86_use_soft_float() {
-            if bits == 128 && x86_is64() && x86_avx() { return; }
-        }
-        if cga_needs_cmpxchg_nb(bits) { cga_np("an atomic load as cmpxchg"); }
+        if insts[inst_of(i)].ord == 0 { return; }
+        if !cga_size_supported(i, dl_store_size(vals[i].ty as i32)) { cga_np("an atomic load libcall"); }
+        // shouldCastAtomicLoadInIR: CastToInteger for floating point
+        if ty_is_fp(vals[i].ty as i32) { i = cga_convert_load(i); }
+        cga_try_expand_load(fv, i);
         return;
     }
     if o == OP_STORE {
-        if insts[ii].ord == 0 { return; }
-        let t = vals[op(i, 0)].ty;
-        let bits = dl_size_bits(t);
-        if !cga_size_supported(i, dl_store_size(t)) { cga_np("an atomic store libcall"); }
-        if ty_is_fp(t) { cga_np("an atomic store of a floating-point type (CastToInteger)"); }
+        if insts[inst_of(i)].ord == 0 { return; }
+        if !cga_size_supported(i, dl_store_size(vals[op(i, 0)].ty as i32)) { cga_np("an atomic store libcall"); }
+        if ty_is_fp(vals[op(i, 0)].ty as i32) { i = cga_convert_store(i); }
+        // tryExpandAtomicStore with shouldExpandAtomicStoreInIR
+        let bits = cga_prim_bits(vals[op(i, 0)].ty as i32);
         if !cga_no_implicit_float(fv) && !x86_use_soft_float() {
             if bits == 128 && x86_is64() && x86_avx() { return; }
         }
-        if cga_needs_cmpxchg_nb(bits) { cga_np("an atomic store as xchg"); }
+        if cga_needs_cmpxchg_nb(bits) { cga_expand_store_to_xchg(fv, i); }
         return;
     }
     if o == OP_ATOMICRMW {
-        let t = vals[i].ty;
-        let bits = dl_size_bits(t);
-        if !cga_size_supported(i, dl_store_size(t)) { cga_np("an atomicrmw libcall"); }
-        let rop = insts[ii].pred as i64;
-        let vt = vals[op(i, 1)].ty;
-        if rop == RMW_XCHG && (ty_is_fp(vt) || ty_kind(vt) == TK_PTR) { cga_np("an atomicrmw xchg of a floating-point or pointer value (CastToInteger)"); }
-        // isIdempotentRMW && lowerIdempotentRMWIntoFencedLoad
-        let native: i64 = if x86_is64() { 64 } else { 32 };
-        let c = op(i, 1);
-        if (insts[ii].bits & 1) == 0 && is_cint(c) {
-            let ap = ci_ap(c);
-            var idem = false;
-            if rop == RMW_ADD || rop == RMW_SUB || rop == RMW_OR || rop == RMW_XOR { idem = ap_is_zero(ap); }
-            else if rop == RMW_AND { idem = ap_is_all_ones(ap); }
-            else if rop == RMW_MIN { idem = ap_is_max_signed(ap); }
-            else if rop == RMW_MAX { idem = ap_is_min_signed(ap); }
-            else if rop == RMW_UMIN { idem = ap_is_all_ones(ap); }
-            else if rop == RMW_UMAX { idem = ap_is_zero(ap); }
-            if idem {
-                if bits <= native && !(rop == RMW_OR && ap_is_zero(ap) && vals[i].first_use < 0) {
-                    cga_np("an idempotent atomicrmw (lowerIdempotentRMWIntoFencedLoad)");
-                }
-            }
+        if !cga_size_supported(i, dl_store_size(vals[op(i, 1)].ty as i32)) { cga_np("an atomicrmw libcall"); }
+        let rop = insts[inst_of(i)].pred as i64;
+        let vt = vals[op(i, 1)].ty as i32;
+        // shouldCastAtomicRMWIInIR: xchg of a floating-point or pointer value
+        if rop == RMW_XCHG && (ty_is_fp(vt) || ty_kind(vt) == TK_PTR) { i = cga_convert_xchg(i); }
+        // (isIdempotentRMW && simplifyIdempotentRMW) || tryExpandAtomicRMW
+        if cga_is_idempotent(i) {
+            let l = cga_lower_idempotent(i);
+            if l >= 0 { cga_try_expand_load(fv, l); return; }
         }
-        // shouldExpandAtomicRMWInIR
-        if bits > native {
-            if cga_needs_cmpxchg_nb(bits) { cga_np("a wide atomicrmw as a cmpxchg loop"); }
-            return;
-        }
-        if rop == RMW_XCHG { return; }
-        if rop == RMW_ADD || rop == RMW_SUB || rop == RMW_OR || rop == RMW_AND || rop == RMW_XOR {
-            // shouldExpandCmpArithRMWInIR (and / or / xor: shouldExpandLogicAtomicRMWInIR checks it first too)
-            let cc = cga_cmp_arith_cc(i);
-            if cc >= 0 { cga_emit_cmp_arith_intrinsic(i, cc); return; }
-            if rop == RMW_ADD || rop == RMW_SUB { return; }
-            // shouldExpandLogicAtomicRMWInIR
-            if vals[i].first_use < 0 { return; }
-            if rop == RMW_XOR && is_cint(c) && ap_is_min_signed(ci_ap(c)) { return; }
-            cga_np("an atomicrmw and / or / xor whose result is used (cmpxchg loop or bit test)");
-        }
-        cga_np("an atomicrmw nand / min / max / floating-point operation (cmpxchg loop)");
-    }
-    if o == OP_CMPXCHG {
-        let t = vals[op(i, 1)].ty;
-        if !cga_size_supported(i, dl_store_size(t)) { cga_np("a cmpxchg libcall"); }
-        if ty_kind(t) == TK_PTR { cga_np("a cmpxchg of pointers (convertCmpXchgToIntegerType)"); }
-        // shouldExpandAtomicCmpXchgInIR: None; no fences, no trailing fence
+        cga_try_expand_rmw(fv, i);
         return;
     }
+    if o == OP_CMPXCHG {
+        if !cga_size_supported(i, dl_store_size(vals[op(i, 1)].ty as i32)) { cga_np("a cmpxchg libcall"); }
+        if ty_kind(vals[op(i, 1)].ty) == TK_PTR { i = cga_convert_cmpxchg(i); }
+        // shouldExpandAtomicCmpXchgInIR: None; no fences, no trailing fence; getMinCmpXchgSizeInBits is 0
+        return;
+    }
+}
+// isIdempotentRMW(RMWI)
+fn cga_is_idempotent(ai: i32) -> bool {
+    let c = op(ai, 1);
+    if !is_cint(c) || ty_is_vector(vals[c].ty) { return false; }
+    let ap = ci_ap(c);
+    let rop = insts[inst_of(ai)].pred as i64;
+    if rop == RMW_ADD || rop == RMW_SUB || rop == RMW_OR || rop == RMW_XOR { return ap_is_zero(ap); }
+    if rop == RMW_AND { return ap_is_all_ones(ap); }
+    if rop == RMW_MIN { return ap_is_max_signed(ap); }
+    if rop == RMW_MAX { return ap_is_min_signed(ap); }
+    if rop == RMW_UMIN { return ap_is_all_ones(ap); }
+    if rop == RMW_UMAX { return ap_is_zero(ap); }
+    return false;
+}
+// tryExpandAtomicLoad(LI) with X86TargetLowering::shouldExpandAtomicLoadInIR
+fn cga_try_expand_load(fv: i32, li: i32) {
+    let bits = cga_prim_bits(vals[li].ty as i32);
+    if !cga_no_implicit_float(fv) && !x86_use_soft_float() {
+        if bits == 128 && x86_is64() && x86_avx() { return; }
+    }
+    if cga_needs_cmpxchg_nb(bits) { cga_expand_load_to_cmpxchg(li); }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -278,4 +280,427 @@ fn cga_emit_cmp_arith_intrinsic(ai: i32, cc: i64) {
     if temp >= 0 { inst_erase_from_parent(temp); }
     inst_erase_from_parent(ai);
     cga_changed = true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Expansions: ReplacementIRBuilder (IRBuilder<InstSimplifyFolder, IRBuilderCallbackInserter> at an instruction,
+// copying !mmra / !pcsections to everything it creates), convertAtomicLoad/Store/XchgToIntegerType,
+// convertCmpXchgToIntegerType, expandAtomicLoadToCmpXchg, expandAtomicStoreToXChg, createCmpXchgInstFun,
+// insertRMWCmpXchgLoop, expandAtomicRMWToCmpXchg, buildAtomicRMWValue (LowerAtomic.cpp), copyMetadataForAtomic,
+// and X86TargetLowering::lowerIdempotentRMWIntoFencedLoad.
+
+var cab_mmra: i32 = -1;
+var cab_pcs: i32 = -1;
+// ReplacementIRBuilder Builder(I, DL)
+fn cab_begin(i: i32) {
+    irb_set_prefix("");
+    irb_set_before(i);
+    cab_mmra = inst_get_md(i, MDK_MMRA);
+    cab_pcs = inst_get_md(i, MDK_PCSECTIONS);
+}
+// addMD(I): !mmra where an instruction can have one (fences and memory accesses), !pcsections always
+fn cab_md(i: i32) -> i32 {
+    if !is_inst(i) { return i; }
+    let o = iop(i);
+    if o == OP_FENCE || inst_may_read_or_write_memory(i) { inst_set_md(i, MDK_MMRA, cab_mmra); }
+    inst_set_md(i, MDK_PCSECTIONS, cab_pcs);
+    return i;
+}
+fn cab_insert(iv: i32, name: const u8[:]) -> i32 { return cab_md(irb_insert(iv, name, name.len > 0)); }
+fn cab_binop(o: i64, a: i32, b: i32, name: const u8[:]) -> i32 {
+    let f = sxf_binop(o, a, b);
+    if f >= 0 { return f; }
+    return cab_insert(create_inst(o, vals[a].ty as i32, [a, b]), name);
+}
+fn cab_cast(o: i64, v: i32, ty: i32, name: const u8[:]) -> i32 {
+    if vals[v].ty as i32 == ty { return v; }
+    let f = sxf_cast(o, v, ty);
+    if f >= 0 { return f; }
+    return cab_insert(create_inst(o, ty, [v]), name);
+}
+fn cab_icmp(p: i64, a: i32, b: i32) -> i32 {
+    let f = sxf_cmp(p, a, b);
+    if f >= 0 { return f; }
+    let c = create_inst(OP_ICMP, T_I1, [a, b]);
+    insts[inst_of(c)].pred = p as u8;
+    return cab_insert(c, "");
+}
+fn cab_select(c: i32, t: i32, f0: i32, name: const u8[:]) -> i32 {
+    let f = sxf_select(c, t, f0);
+    if f >= 0 { return f; }
+    return cab_insert(create_inst(OP_SELECT, vals[t].ty as i32, [c, t, f0]), name);
+}
+fn cab_binary_intrinsic(id: i64, a: i32, b: i32, name: const u8[:]) -> i32 {
+    let q = sxf_begin();
+    let f = simplify_binary_intrinsic(id as i32, vals[a].ty as i32, a, b, 0, q);
+    sxf_end();
+    if f >= 0 { return f; }
+    let c = irb_intrinsic_call(id, [vals[a].ty as i32], [a, b], []);
+    if name.len > 0 { set_name(c, name); }
+    return cab_md(c);
+}
+fn cab_load(t: i32, p: i32, al: i64, vol: bool, ord: u8, ss: i32) -> i32 {
+    let l = irb_load(t, p, al, vol, "", false);
+    insts[inst_of(l)].ord = ord;
+    insts[inst_of(l)].ss = ss;
+    return cab_md(l);
+}
+fn cab_store(v: i32, p: i32, al: i64, vol: bool, ord: u8, ss: i32) -> i32 {
+    let s = irb_store(v, p, al, vol);
+    insts[inst_of(s)].ord = ord;
+    insts[inst_of(s)].ss = ss;
+    return cab_md(s);
+}
+fn cab_cmpxchg(p: i32, c: i32, n: i32, al: i64, so: u8, fo: u8, ss: i32) -> i32 {
+    let ct = vals[c].ty as i32;
+    let at = ints.len as i32;
+    ints.push(ct);
+    ints.push(T_I1);
+    let rt = ty_struct_run(at, 2, false);
+    let x = create_inst(OP_CMPXCHG, rt, [p, c, n]);
+    let ii = inst_of(x);
+    insts[ii].ord = so;
+    insts[ii].ord2 = fo;
+    insts[ii].ss = ss;
+    sr_set_inst_align(x, al);
+    return cab_insert(x, "");
+}
+fn cab_atomicrmw(rop: i64, p: i32, v: i32, al: i64, ord: u8, ss: i32) -> i32 {
+    let x = create_inst(OP_ATOMICRMW, vals[v].ty as i32, [p, v]);
+    let ii = inst_of(x);
+    insts[ii].pred = rop as u8;
+    insts[ii].ord = ord;
+    insts[ii].ss = ss;
+    sr_set_inst_align(x, al);
+    return cab_insert(x, "");
+}
+fn cab_extractvalue(agg: i32, k: i32, name: const u8[:]) -> i32 { return cab_md(irb_extractvalue(agg, [k], name)); }
+fn cab_insertvalue(agg: i32, v: i32, k: i32) -> i32 { return cab_md(irb_insertvalue(agg, v, [k], "")); }
+
+fn cga_align(i: i32) -> i64 { let a = insts[inst_of(i)].align as i64; return if a == 0 { 1 } else { (1 as i64) << ((a - 1) as u64) }; }
+fn cga_vol(i: i32) -> bool { (insts[inst_of(i)].bits & 1) != 0 }
+// Type::getPrimitiveSizeInBits (0 for pointers and aggregates)
+fn cga_prim_bits(t: i32) -> i64 {
+    if ty_kind(t) == TK_PTR || ty_is_struct(t) || ty_is_array(t) { return 0; }
+    return dl_size_bits(t);
+}
+// AtomicCmpXchgInst::getStrongestFailureOrdering
+fn cga_strongest_failure(o: u8) -> u8 {
+    if o == 5 || o == 2 { return 2; }
+    if o == 6 || o == 4 { return 4; }
+    return 7;
+}
+// getCorrespondingIntegerType(T, DL): the store size of getMemValueType
+fn cga_int_type(t: i32) -> i32 { ty_int(dl_store_size(t) * 8) }
+// copyMetadataForAtomic(Dest, Source)
+fn cga_copy_md_for_atomic(d: i32, s: i32) {
+    let kinds: i32[8] = [MDK_DBG, MDK_TBAA, MDK_TBAA_STRUCT, MDK_ALIAS_SCOPE, MDK_NOALIAS, MDK_NOALIAS_ADDRSPACE, MDK_LLVM_ACCESS_GROUP, MDK_MMRA];
+    let ii = inst_of(s);
+    let at = insts[ii].md;
+    for k in insts[ii].nmd {
+        let kind = md_att[at + 2 * k];
+        let node = md_att[at + 2 * k + 1];
+        var keep = false;
+        for x in kinds { if x == kind { keep = true; } }
+        if !keep && (kind == md_kind_id("amdgpu.no.remote.memory") || kind == md_kind_id("amdgpu.no.fine.grained.memory")) { keep = true; }
+        if keep { inst_set_md(d, kind, node); }
+    }
+}
+// setExplicitlyUnknownBranchWeightsIfProfiled(I, "atomic-expand")
+fn cga_unknown_weights(i: i32) {
+    if flag_bool("profcheck-disable-metadata-fixes", false) { return; }
+    let has, c = bf_entry_count(block_func(inst_parent(i)));
+    if !has || c == 0 { return; }
+    let ops: i32[2] = [md_string("unknown"), md_string("atomic-expand")];
+    inst_set_md(i, MDK_PROF, md_get(MK_TUPLE, -1, ops[..], false));
+}
+
+// convertAtomicLoadToIntegerType(LI)
+fn cga_convert_load(li: i32) -> i32 {
+    let t = vals[li].ty as i32;
+    let nt = cga_int_type(t);
+    cab_begin(li);
+    let nl = cab_load(nt, op(li, 0), cga_align(li), cga_vol(li), insts[inst_of(li)].ord, insts[inst_of(li)].ss);
+    let nv = if ty_kind(ty_scalar(t)) == TK_PTR { cab_cast(OP_INTTOPTR, nl, t, "") } else { cab_cast(OP_BITCAST, nl, t, "") };
+    rauw(li, nv);
+    inst_erase_from_parent(li);
+    cga_changed = true;
+    return nl;
+}
+// convertAtomicStoreToIntegerType(SI)
+fn cga_convert_store(si: i32) -> i32 {
+    cab_begin(si);
+    let v = op(si, 0);
+    let nt = cga_int_type(vals[v].ty as i32);
+    let nv = if ty_kind(ty_scalar(vals[v].ty as i32)) == TK_PTR { cab_cast(OP_PTRTOINT, v, nt, "") } else { cab_cast(OP_BITCAST, v, nt, "") };
+    let ns = cab_store(nv, op(si, 1), cga_align(si), cga_vol(si), insts[inst_of(si)].ord, insts[inst_of(si)].ss);
+    inst_erase_from_parent(si);
+    cga_changed = true;
+    return ns;
+}
+// convertAtomicXchgToIntegerType(RMWI)
+fn cga_convert_xchg(ai: i32) -> i32 {
+    let t = vals[ai].ty as i32;
+    let nt = cga_int_type(t);
+    cab_begin(ai);
+    let v = op(ai, 1);
+    let nv = if ty_kind(vals[v].ty) == TK_PTR { cab_cast(OP_PTRTOINT, v, nt, "") } else { cab_cast(OP_BITCAST, v, nt, "") };
+    let nr = cab_atomicrmw(RMW_XCHG, op(ai, 0), nv, cga_align(ai), insts[inst_of(ai)].ord, insts[inst_of(ai)].ss);
+    if cga_vol(ai) { insts[inst_of(nr)].bits |= 1; }
+    cga_copy_md_for_atomic(nr, ai);
+    let rv = if ty_kind(t) == TK_PTR { cab_cast(OP_INTTOPTR, nr, t, "") } else { cab_cast(OP_BITCAST, nr, t, "") };
+    rauw(ai, rv);
+    inst_erase_from_parent(ai);
+    cga_changed = true;
+    return nr;
+}
+// convertCmpXchgToIntegerType(CI)
+fn cga_convert_cmpxchg(ci: i32) -> i32 {
+    let ct = vals[op(ci, 1)].ty as i32;
+    let nt = cga_int_type(ct);
+    cab_begin(ci);
+    let ncmp = cab_cast(OP_PTRTOINT, op(ci, 1), nt, "");
+    let nnew = cab_cast(OP_PTRTOINT, op(ci, 2), nt, "");
+    let x = insts[inst_of(ci)];
+    let nci = cab_cmpxchg(op(ci, 0), ncmp, nnew, cga_align(ci), x.ord, x.ord2, x.ss);
+    insts[inst_of(nci)].bits = x.bits & 3;   // volatile, weak
+    var oldv = cab_extractvalue(nci, 0, "");
+    let succ = cab_extractvalue(nci, 1, "");
+    oldv = cab_cast(OP_INTTOPTR, oldv, ct, "");
+    var res = c_poison(vals[ci].ty as i32);
+    res = cab_insertvalue(res, oldv, 0);
+    res = cab_insertvalue(res, succ, 1);
+    rauw(ci, res);
+    inst_erase_from_parent(ci);
+    cga_changed = true;
+    return nci;
+}
+// expandAtomicLoadToCmpXchg(LI)
+fn cga_expand_load_to_cmpxchg(li: i32) {
+    cab_begin(li);
+    var ord = insts[inst_of(li)].ord;
+    if ord == 1 { ord = 2; }
+    let t = vals[li].ty as i32;
+    let need_bc = ty_is_fp(t) || ty_is_vector(t);
+    let ct = if need_bc { ty_int(cga_prim_bits(t)) } else { t };
+    let dummy = c_null(ct);
+    let pair = cab_cmpxchg(op(li, 0), dummy, dummy, cga_align(li), ord, cga_strongest_failure(ord), insts[inst_of(li)].ss);
+    if cga_vol(li) { insts[inst_of(pair)].bits |= 1; }
+    var loaded = cab_extractvalue(pair, 0, "loaded");
+    if need_bc { loaded = cab_cast(OP_BITCAST, loaded, t, ""); }
+    rauw(li, loaded);
+    inst_erase_from_parent(li);
+    cga_changed = true;
+}
+// expandAtomicStoreToXChg(SI)
+fn cga_expand_store_to_xchg(fv: i32, si: i32) {
+    cab_begin(si);
+    var ord = insts[inst_of(si)].ord;
+    if ord == 1 { ord = 2; }
+    let ai = cab_atomicrmw(RMW_XCHG, op(si, 1), op(si, 0), cga_align(si), ord, insts[inst_of(si)].ss);
+    if cga_vol(si) { insts[inst_of(ai)].bits |= 1; }
+    inst_erase_from_parent(si);
+    cga_changed = true;
+    cga_try_expand_rmw(fv, ai);
+}
+// X86TargetLowering::lowerIdempotentRMWIntoFencedLoad(AI): the load, or -1
+fn cga_lower_idempotent(ai: i32) -> i32 {
+    let native: i64 = if x86_is64() { 64 } else { 32 };
+    let t = vals[ai].ty as i32;
+    if cga_prim_bits(t) > native { return -1; }
+    let c = op(ai, 1);
+    let rop = insts[inst_of(ai)].pred as i64;
+    if is_cint(c) && rop == RMW_OR && ap_is_zero(ci_ap(c)) && vals[ai].first_use < 0 { return -1; }
+    // IRBuilder<ConstantFolder, IRBuilderCallbackInserter> copying !pcsections
+    irb_set_prefix("");
+    irb_set_before(ai);
+    let pcs = inst_get_md(ai, MDK_PCSECTIONS);
+    let ss = insts[inst_of(ai)].ss;
+    let ord = cga_strongest_failure(insts[inst_of(ai)].ord);
+    let fence = create_inst(OP_FENCE, T_VOID, []);
+    insts[inst_of(fence)].ord = 7;
+    insts[inst_of(fence)].ss = ss;
+    irb_insert(fence, "", false);
+    if pcs >= 0 { inst_set_md(fence, MDK_PCSECTIONS, pcs); }
+    let l = irb_load(t, op(ai, 0), cga_align(ai), false, "", false);
+    if pcs >= 0 { inst_set_md(l, MDK_PCSECTIONS, pcs); }
+    insts[inst_of(l)].ord = ord;
+    insts[inst_of(l)].ss = ss;
+    rauw(ai, l);
+    inst_erase_from_parent(ai);
+    cga_changed = true;
+    return l;
+}
+// buildAtomicRMWValue(Op, Builder, Loaded, Val)
+fn cga_build_rmw_value(rop: i64, loaded: i32, v: i32) -> i32 {
+    let t = vals[loaded].ty as i32;
+    if rop == RMW_XCHG { return v; }
+    if rop == RMW_ADD { return cab_binop(OP_ADD, loaded, v, "new"); }
+    if rop == RMW_SUB { return cab_binop(OP_SUB, loaded, v, "new"); }
+    if rop == RMW_AND { return cab_binop(OP_AND, loaded, v, "new"); }
+    if rop == RMW_NAND {
+        let a = cab_binop(OP_AND, loaded, v, "");
+        let m1 = c_all_ones_cga(vals[a].ty as i32);
+        return cab_binop(OP_XOR, a, m1, "new");
+    }
+    if rop == RMW_OR { return cab_binop(OP_OR, loaded, v, "new"); }
+    if rop == RMW_XOR { return cab_binop(OP_XOR, loaded, v, "new"); }
+    if rop == RMW_MAX { return cab_select(cab_icmp(P_SGT, loaded, v), loaded, v, "new"); }
+    if rop == RMW_MIN { return cab_select(cab_icmp(P_SLE, loaded, v), loaded, v, "new"); }
+    if rop == RMW_UMAX { return cab_select(cab_icmp(P_UGT, loaded, v), loaded, v, "new"); }
+    if rop == RMW_UMIN { return cab_select(cab_icmp(P_ULE, loaded, v), loaded, v, "new"); }
+    if rop == RMW_FADD { return cab_binop(OP_FADD, loaded, v, "new"); }
+    if rop == RMW_FSUB { return cab_binop(OP_FSUB, loaded, v, "new"); }
+    if rop == RMW_FMAX { return cab_binary_intrinsic(IID_maxnum, loaded, v, ""); }
+    if rop == RMW_FMIN { return cab_binary_intrinsic(IID_minnum, loaded, v, ""); }
+    if rop == RMW_FMAXIMUM { return cab_binary_intrinsic(IID_maximum, loaded, v, ""); }
+    if rop == RMW_FMINIMUM { return cab_binary_intrinsic(IID_minimum, loaded, v, ""); }
+    if rop == RMW_UINC_WRAP {
+        let inc = cab_binop(OP_ADD, loaded, c_int(t, 1), "");
+        let cmp = cab_icmp(P_UGE, loaded, v);
+        return cab_select(cmp, c_int(t, 0), inc, "new");
+    }
+    if rop == RMW_UDEC_WRAP {
+        let dec = cab_binop(OP_SUB, loaded, c_int(t, 1), "");
+        let eq0 = cab_icmp(P_EQ, loaded, c_int(t, 0));
+        let gt = cab_icmp(P_UGT, loaded, v);
+        let orv = cab_binop(OP_OR, eq0, gt, "");
+        return cab_select(orv, v, dec, "new");
+    }
+    if rop == RMW_USUB_COND {
+        let cmp = cab_icmp(P_UGE, loaded, v);
+        let sub = cab_binop(OP_SUB, loaded, v, "");
+        return cab_select(cmp, sub, loaded, "new");
+    }
+    if rop == RMW_USUB_SAT { return cab_binary_intrinsic(IID_usub_sat, loaded, v, "new"); }
+    cga_np("buildAtomicRMWValue of an unknown operation");
+    return v;
+}
+fn c_all_ones_cga(t: i32) -> i32 { c_int(t, -1) }
+// insertRMWCmpXchgLoop + createCmpXchgInstFun, for expandAtomicRMWToCmpXchg(AI)
+fn cga_expand_rmw_to_cmpxchg(ai: i32) {
+    let fv = block_func(inst_parent(ai));
+    if func_has_fn_attr(fv, AK_StrictFP) { cga_np("an atomicrmw cmpxchg loop in a strictfp function"); }
+    cab_begin(ai);
+    let rt = vals[ai].ty as i32;
+    let addr = op(ai, 0);
+    let al = cga_align(ai);
+    let x = insts[inst_of(ai)];
+    let vol = (x.bits & 1) != 0;
+    let bb = inst_parent(ai);
+    let exitb = split_block(bb, ai, "atomicrmw.end");
+    let loopb = create_block_before(fv, exitb, "atomicrmw.start");
+    inst_erase_from_parent(block_terminator(bb));
+    irb_set_end(bb);
+    let init = cab_load(rt, addr, al, false, 0, -1);
+    if vol { insts[inst_of(init)].bits |= 1; }
+    cab_insert(create_inst(OP_BR, T_VOID, [loopb]), "");
+    irb_set_end(loopb);
+    let pn = new_inst(OP_PHI, rt, 2);
+    vals[pn].nops = 0;
+    cab_insert(pn, "loaded");
+    phi_add_incoming(pn, init, bb);
+    // X86: shouldIssueAtomicLoadForAtomicEmulationLoop is false
+    let nv0 = cga_build_rmw_value(x.pred as i64, pn, op(ai, 1));
+    let mo: u8 = if x.ord == 1 { 2 } else { x.ord };
+    // createCmpXchgInstFun
+    var nv = nv0;
+    var lv = pn;
+    let need_bc = ty_is_fp(vals[nv].ty as i32) || ty_is_vector(vals[nv].ty as i32);
+    if need_bc {
+        let it = ty_int(cga_prim_bits(vals[nv].ty as i32));
+        nv = cab_cast(OP_BITCAST, nv, it, "");
+        lv = cab_cast(OP_BITCAST, lv, it, "");
+    }
+    let pair = cab_cmpxchg(addr, lv, nv, al, mo, cga_strongest_failure(mo), x.ss);
+    if vol { insts[inst_of(pair)].bits |= 1; }
+    cga_copy_md_for_atomic(pair, ai);
+    let succ = cab_extractvalue(pair, 1, "success");
+    var nl = cab_extractvalue(pair, 0, "newloaded");
+    if need_bc { nl = cab_cast(OP_BITCAST, nl, rt, ""); }
+    phi_add_incoming(pn, nl, loopb);
+    let br = cab_insert(create_inst(OP_CONDBR, T_VOID, [succ, exitb, loopb]), "");
+    cga_unknown_weights(br);
+    rauw(ai, nl);
+    inst_erase_from_parent(ai);
+    cga_changed = true;
+}
+
+// shouldExpandLogicAtomicRMWInIR's FindSingleBitChange: (value, kind) with kind 0 undef, 1 constant, 2 not-constant,
+// 3 shift, 4 not-shift
+fn cga_single_bit_change(v: i32) -> i32, i64 {
+    if is_cint(v) && !ty_is_vector(vals[v].ty) {
+        let a = ci_ap(v);
+        if ap_is_pow2_u64(ap_zext64(a)) { return v, 1; }
+        if ap_is_pow2_u64(ap_zext64(ap_not(a))) { return v, 2; }
+        return v, 0;
+    }
+    if !is_inst(v) { return -1, 0; }
+    var i = v;
+    var nt = false;
+    if iop(i) == OP_XOR && cga_is_all_ones(op(i, 1)) { nt = true; i = op(i, 0); }
+    else if iop(i) == OP_SUB && cga_is_all_ones(op(i, 0)) { nt = true; i = op(i, 1); }
+    if nt && !is_inst(i) { return -1, 0; }
+    if iop(i) == OP_SHL {
+        let sv = op(i, 0);
+        if !is_cint(sv) { return -1, 0; }
+        if !(ap_active_bits(ci_ap(sv)) <= 64 && ap_zext64(ci_ap(sv)) == 1) { return -1, 0; }
+        let k: i64 = if nt { 4 } else { 3 };
+        var bitv = op(i, 1);
+        let mask = (cga_prim_bits(vals[i].ty as i32) - 1) as u64;
+        if is_inst(bitv) && iop(bitv) == OP_AND {
+            if cgp_specific_int_cga(op(bitv, 1), mask) { bitv = op(bitv, 0); }
+            else if cgp_specific_int_cga(op(bitv, 0), mask) { bitv = op(bitv, 1); }
+        }
+        return bitv, k;
+    }
+    return -1, 0;
+}
+fn ap_is_pow2_u64(x: u64) -> bool { x != 0 && (x & (x - 1)) == 0 }
+fn cgp_specific_int_cga(x: i32, v: u64) -> bool { is_cint(x) && ap_active_bits(ci_ap(x)) <= 64 && ap_zext64(ci_ap(x)) == v }
+// X86TargetLowering::shouldExpandLogicAtomicRMWInIR: 0 None, 1 CmpXChg, 2 BitTestIntrinsic
+fn cga_logic_kind(ai: i32) -> i64 {
+    if vals[ai].first_use < 0 { return 0; }
+    let rop = insts[inst_of(ai)].pred as i64;
+    if rop == RMW_XOR && is_cint(op(ai, 1)) && ap_is_min_signed(ci_ap(op(ai, 1))) { return 0; }
+    let i = cga_user_back(ai);
+    let bv, bk = cga_single_bit_change(op(ai, 1));
+    if bk == 0 || !cga_one_use(ai) || iop(i) != OP_AND || cga_prim_bits(vals[ai].ty as i32) == 8 || inst_parent(ai) != inst_parent(i) { return 1; }
+    let oi: i64 = if op(i, 0) == ai { 1 } else { 0 };
+    if ai == op(i, oi) { return 1; }
+    if bk == 1 || bk == 2 {
+        let c1 = op(ai, 1);
+        let c2 = op(i, oi);
+        if !is_cint(c2) || !ap_is_pow2_u64(ap_zext64(ci_ap(c2))) { return 1; }
+        if rop == RMW_AND { return if ap_eq(ap_not(ci_ap(c1)), ci_ap(c2)) { 2 } else { 1 }; }
+        return if c1 == c2 { 2 } else { 1 };
+    }
+    let tv, tk = cga_single_bit_change(op(i, oi));
+    if tk != 3 && tk != 4 { return 1; }
+    if bv != tv { return 1; }
+    if rop == RMW_AND { return if bk == 4 && tk == 3 { 2 } else { 1 }; }
+    return if bk == 3 && tk == 3 { 2 } else { 1 };
+}
+// tryExpandAtomicRMW(AI) with X86TargetLowering::shouldExpandAtomicRMWInIR
+fn cga_try_expand_rmw(fv: i32, ai: i32) {
+    let native: i64 = if x86_is64() { 64 } else { 32 };
+    let bits = cga_prim_bits(vals[ai].ty as i32);
+    let rop = insts[inst_of(ai)].pred as i64;
+    if bits > native {
+        if cga_needs_cmpxchg_nb(dl_size_bits(vals[ai].ty as i32)) { cga_expand_rmw_to_cmpxchg(ai); }
+        return;
+    }
+    if rop == RMW_XCHG { return; }
+    if rop == RMW_ADD || rop == RMW_SUB || rop == RMW_OR || rop == RMW_AND || rop == RMW_XOR {
+        // shouldExpandCmpArithRMWInIR (and / or / xor: shouldExpandLogicAtomicRMWInIR after it)
+        let cc = cga_cmp_arith_cc(ai);
+        if cc >= 0 { cga_emit_cmp_arith_intrinsic(ai, cc); return; }
+        if rop == RMW_ADD || rop == RMW_SUB { return; }
+        let k = cga_logic_kind(ai);
+        if k == 0 { return; }
+        if k == 2 { cga_np("an atomicrmw single-bit test (emitBitTestAtomicRMWIntrinsic)"); }
+        cga_expand_rmw_to_cmpxchg(ai);
+        return;
+    }
+    cga_expand_rmw_to_cmpxchg(ai);
 }
