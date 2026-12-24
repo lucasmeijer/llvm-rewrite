@@ -1167,11 +1167,74 @@ sd_fold_int_binop :: (opc: u32, a: u64, b: u64, bits: u32) -> bool, u64 {
     return true, sd_trunc_to_bits(r, bits);
 }
 
+// the IEEE bits of a scalar f16 / f32 / f64 ConstantFP: (ok, bits)
+sd_const_fp_bits :: (dag: *Sel_Dag, v: SDValue) -> bool, u64 {
+    vt := sd_vt(dag, v);
+    if vt != .f16 && vt != .f32 && vt != .f64 return false, 0;
+    cv := sd_const_fp_value(dag, v.node);
+    if vkind(cv) == .C_ZERO return true, 0;
+    if vkind(cv) != .C_FP return false, 0;
+    w := const_fp_value(cv);
+    if w.count != 1 return false, 0;
+    return true, w[0];
+}
+// APFloat::convert(IEEEhalf -> IEEEsingle): exact; a signaling NaN is quieted
+sd_half_to_f32_bits :: (h: u64) -> u64 {
+    sign := (h >> 15) & 1; e := (h >> 10) & 0x1f; m := h & 0x3ff;
+    if e == 0x1f return (sign << 31) | (cast(u64) 0xff << 23) | ((m | (ifx m != 0 then cast(u64) 0x200 else 0)) << 13);
+    if e == 0 {
+        if m == 0 return sign << 31;
+        // subnormal: normalize
+        ee: s64 = -14;
+        while (m & 0x400) == 0 { m <<= 1; ee -= 1; }
+        m &= 0x3ff;
+        return (sign << 31) | (cast(u64) (ee + 127) << 23) | (m << 13);
+    }
+    return (sign << 31) | ((e - 15 + 127) << 23) | (m << 13);
+}
+// FoldConstantArithmetic's ConstantFP cases (FNEG, FABS, FCEIL / FTRUNC / FFLOOR, FP_EXTEND, FP_TO_SINT / UINT,
+// BITCAST). FP_TO_FP16 / FP_TO_BF16 and the vector (BUILD_VECTOR) forms are left unfolded.
+sd_fold_unary_fp_constant :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue) -> SDValue {
+    opvt := sd_vt(dag, n1);
+    ok, b := sd_const_fp_bits(dag, n1);
+    if !ok return SD_NULL;
+    sign: u64 = ifx opvt == .f16 then cast(u64) 0x8000 else ifx opvt == .f32 then cast(u64) 0x8000_0000 else 0x8000_0000_0000_0000;
+    mk :: (dag: *Sel_Dag, t: MVT, bits: u64) -> SDValue { return sd_get_constant_fp(dag, const_fp_words(xl_type_for_mvt(t), .[bits]), t); }
+    if opc == {
+      case ISD.FNEG; if vt == opvt return mk(dag, vt, b ^ sign);
+      case ISD.FABS; if vt == opvt return mk(dag, vt, b & ~sign);
+      case ISD.FCEIL; #through; case ISD.FTRUNC; #through; case ISD.FFLOOR;
+        if vt != opvt || (vt != .f32 && vt != .f64) return SD_NULL;
+        rok, r := xl_fp_round_to_integral(b, vt, opc);   // (xl_visit_fp_integral.jai; sNaN: opInvalidOp, no fold)
+        if rok return mk(dag, vt, r);
+      case ISD.FP_EXTEND;
+        if opvt == .f16 {
+            f := sd_half_to_f32_bits(b);
+            if vt == .f32 return mk(dag, vt, f);
+            if vt == .f64 { x := xl_fp_from_bits(f, .f32); return mk(dag, vt, xl_fp_to_bits(x, .f64)); }
+        } else if opvt == .f32 && vt == .f64 {
+            u := cast(u32) b; x := cast(float64) (cast(*float32) *u).*;
+            return mk(dag, vt, xl_fp_to_bits(x, .f64));
+        }
+      case ISD.FP_TO_SINT; #through; case ISD.FP_TO_UINT;
+        r := xl_fold_fp_to_int_constant(dag, vt, n1, opc == ISD.FP_TO_SINT);   // (xl_visit_int_fp.jai; f32 / f64)
+        if !sd_is_null(r) return r;
+      case ISD.BITCAST;
+        if (vt == .i16 && opvt == .f16) || (vt == .i32 && opvt == .f32) || (vt == .i64 && opvt == .f64) return sd_get_constant(dag, b, vt);
+    }
+    return SD_NULL;
+}
+
 // getNode(Opcode, DL, VT, N1, Flags): FoldConstantArithmetic on scalar integer constants, then the per-opcode
 // simplifications. Not ported yet: the ComputeNumSignBits / MaskedValueIsZero cases of sext/zext(truncate x)
 // (they only fire with known-bits facts; skipping them keeps the node, which is correct but not identical).
 sd_fold_unary :: (dag: *Sel_Dag, opc: u32, vt: MVT, n1: SDValue, flags: u32) -> SDValue {
     opvt := sd_vt(dag, n1);
+    // FoldConstantArithmetic: unary operations with a scalar floating point constant operand (f16 / f32 / f64)
+    if dag.n_opc[n1.node] == ISD.ConstantFP && !mvt_is_vector(vt) {
+        r := sd_fold_unary_fp_constant(dag, opc, vt, n1);
+        if !sd_is_null(r) return r;
+    }
     if sd_is_plain_const(dag, n1) && !mvt_is_vector(vt) && mvt_is_integer(vt) && mvt_is_integer(opvt) && mvt_size_in_bits(opvt) <= 64 {
         x := dag.n_aux[n1.node]; ob := mvt_size_in_bits(opvt);
         if opc == {
