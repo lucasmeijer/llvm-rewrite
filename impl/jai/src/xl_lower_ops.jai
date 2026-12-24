@@ -1,5 +1,5 @@
 // X86TargetLowering::LowerOperation: the custom lowerings LegalizeDAG asks for.
-// Ports from llvm/lib/Target/X86/X86ISelLowering.cpp: LowerOperation (dispatch), TranslateIntegerX86CC,
+// Ports from llvm/lib/Target/X86/X86ISelLowering.cpp: LowerOperation (dispatch), TranslateIntegerX86CC, LowerSETCCCARRY,
 // TranslateX86CC, EmitTest (the CMP-with-0 fallback only), EmitCmp (the X86ISD::SUB form), emitFlagsForSetcc
 // (SETCC-of-SETCC reuse + the generic path), LowerSETCC, LowerConditionalBranch (BRCOND), LowerSELECT (integer and
 // FP CMOV, i8 widened to i32), LowerGlobalAddress / LowerExternalSymbol (xl_lower.jai), GetOppositeBranchCondition.
@@ -35,6 +35,7 @@ xl_lower_operation :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue
         case ISD.USUBO_CARRY; #through;
         case ISD.SADDO_CARRY; #through;
         case ISD.SSUBO_CARRY;    return xl_lower_addsubo_carry(dag, st, op);
+        case ISD.SETCCCARRY;     return xl_lower_setcccarry(dag, st, op);
         case ISD.DYNAMIC_STACKALLOC; return xl_lower_dynamic_stackalloc(dag, st, op);   // xl_lower_mem.jai
         case ISD.FRAMEADDR;      return xl_lower_frameaddr(dag, st, op);
         case ISD.RETURNADDR;     return xl_lower_returnaddr(dag, st, op);
@@ -515,6 +516,18 @@ xl_lower_xaluo :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
     v := sd_get_node_vts(dag, x86_opc, sd_get_vt_list(dag, vt, .i32), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
     setcc := xl_get_setcc(dag, cc, .{v.node, 1});
     return sd_get_node_vts(dag, ISD.MERGE_VALUES, dag.n_vts[n], .[SDValue.{v.node, 0}, setcc]);
+}
+
+// LowerSETCCCARRY: SBB of the high parts with the carry recreated in EFLAGS, then a SETCC
+xl_lower_setcccarry :: (dag: *Sel_Dag, st: *X86_Lowering, op: SDValue) -> SDValue {
+    lhs := sd_op(dag, op.node, 0); rhs := sd_op(dag, op.node, 1); carry := sd_op(dag, op.node, 2);
+    if !mvt_is_integer(sd_vt(dag, lhs)) xl_fatal("SETCCCARRY is integer only");
+    cc := xl_translate_integer_x86cc(sd_cond_code(dag, sd_op(dag, op.node, 3)));
+    // Recreate the carry if needed.
+    carry_vt := sd_vt(dag, carry);
+    carry = sd_get_node_vts(dag, X86ISD.ADD, sd_get_vt_list(dag, carry_vt, .i32), .[carry, sd_get_all_ones_constant(dag, carry_vt)]);
+    cmp := sd_get_node_vts(dag, X86ISD.SBB, sd_get_vt_list(dag, sd_vt(dag, lhs), .i32), .[lhs, rhs, .{carry.node, 1}]);
+    return xl_get_setcc(dag, cc, .{cmp.node, 1});
 }
 
 // LowerADDSUBO_CARRY

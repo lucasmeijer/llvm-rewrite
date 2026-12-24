@@ -552,9 +552,25 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
         case ISD.UMULO;
             // PromoteIntRes_Overflow (ResNo 1): simply change the type of the boolean result
             if r != 1 xl_fatal(tprint("unsupported: promoting the value result of % (%)", isd_node_name(opc), mvt_name(vt)));
-            nn := sd_get_node_vts(dag, opc, sd_get_vt_list(dag, sd_node_vt(dag, n, 0), nvt), .[sd_op(dag, n, 0), sd_op(dag, n, 1)]);
-            xl_replace_value(tl, .{n, 0}, .{nn.node, 0});
-            res = .{nn.node, 1};
+            res = xl_promote_int_res_overflow(tl, n, nvt);
+        case ISD.UADDO_CARRY; #through;
+        case ISD.USUBO_CARRY;
+            // PromoteIntRes_UADDSUBO_CARRY
+            if r == 1 { res = xl_promote_int_res_overflow(tl, n, nvt); }
+            else {
+                // Sign-extend the operands so the carry computed by the wide operation equals the narrow one's.
+                lhs := xl_sext_promoted(tl, sd_op(dag, n, 0));
+                rhs := xl_sext_promoted(tl, sd_op(dag, n, 1));
+                nn := sd_get_node_vts(dag, opc, sd_get_vt_list(dag, sd_vt(dag, lhs), sd_node_vt(dag, n, 1)), .[lhs, rhs, sd_op(dag, n, 2)]);
+                // Update the users of the original carry/borrow value.
+                xl_replace_value(tl, .{n, 1}, .{nn.node, 1});
+                res = .{nn.node, 0};
+            }
+        case ISD.SADDO_CARRY; #through;
+        case ISD.SSUBO_CARRY;
+            // PromoteIntRes_SADDSUBO_CARRY
+            if r != 1 xl_fatal(tprint("unsupported: promoting the value result of % (%)", isd_node_name(opc), mvt_name(vt)));
+            res = xl_promote_int_res_overflow(tl, n, nvt);
         case ISD.BITREVERSE;
             // PromoteIntRes_BITREVERSE: bitreverse in the wider type, shifted down by the extra bits (the early
             // expandBITREVERSE of LLVM only changes the node sequence)
@@ -603,6 +619,27 @@ xl_promote_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
             xl_fatal(tprint("unsupported: promoting the result of % (%)", isd_node_name(opc), mvt_name(vt)));
     }
     xl_set_promoted(tl, .{n, r}, res);
+}
+
+// PromoteIntRes_Overflow: change the type of the boolean result (getSetCCResultType of the value type), the carry
+// operand of the *_CARRY forms as a promoted target boolean; returns the new boolean in the promoted type NVT
+xl_promote_int_res_overflow :: (tl: *Xl_Type_Legalizer, n: u32, nvt: MVT) -> SDValue {
+    dag := tl.dag;
+    vt := sd_node_vt(dag, n, 0);
+    svt := xl_setcc_result_type(tl.st, vt);
+    ops: [3] SDValue;
+    nops := sd_nops(dag, n);
+    assert(nops <= 3);
+    ops[0] = sd_op(dag, n, 0); ops[1] = sd_op(dag, n, 1);
+    if nops == 3 ops[2] = xl_promote_target_boolean(tl, sd_op(dag, n, 2), vt);
+    nn := sd_get_node_vts(dag, sd_opc(dag, n), sd_get_vt_list(dag, vt, svt), array_view(ops, 0, nops));
+    // Modified the sum result - switch anything that used the old sum to use the new one.
+    xl_replace_value(tl, .{n, 0}, .{nn.node, 0});
+    // Convert to the expected type (getBoolExtOrTrunc; ZeroOrOne booleans).
+    b := SDValue.{nn.node, 1};
+    if mvt_size_in_bits(nvt) < mvt_size_in_bits(svt) return sd_get_node(dag, ISD.TRUNCATE, nvt, b);
+    if mvt_size_in_bits(nvt) > mvt_size_in_bits(svt) return sd_get_node(dag, ISD.ZERO_EXTEND, nvt, b);
+    return b;
 }
 
 // The shift amount of a promoted shift: ZExtPromotedInteger when the amount itself was promoted.
@@ -739,6 +776,20 @@ xl_expand_integer_result :: (tl: *Xl_Type_Legalizer, n: u32, r: u32) {
                 hi = sd_get_node_vts(dag, ISD.USUBO_CARRY, vts, .[lh, rh, .{lo.node, 1}]);
             }
             hi.res = 0;
+        case ISD.UADDO; #through;
+        case ISD.USUBO;
+            // ExpandIntRes_UADDSUBO with the carry op (UADDO_CARRY / USUBO_CARRY are Custom for the expanded type)
+            if r != 0 xl_fatal(tprint("unsupported: expanding result % of %", r, isd_node_name(opc)));
+            carry_op: u32 = ifx opc == ISD.UADDO then cast(u32) ISD.UADDO_CARRY else ISD.USUBO_CARRY;
+            if !xl_is_operation_legal_or_custom(tl.st, carry_op, nvt) xl_fatal(tprint("unsupported: expanding % without %", isd_node_name(opc), isd_node_name(carry_op)));
+            ll, lh := xl_get_expanded(tl, sd_op(dag, n, 0));
+            rl, rh := xl_get_expanded(tl, sd_op(dag, n, 1));
+            vts := sd_get_vt_list(dag, nvt, sd_node_vt(dag, n, 1));
+            lo = sd_get_node_vts(dag, opc, vts, .[ll, rl]);
+            hi = sd_get_node_vts(dag, carry_op, vts, .[lh, rh, .{lo.node, 1}]);
+            // Legalized the flag result - switch anything that used the old flag to use the new one.
+            xl_replace_value(tl, .{n, 1}, .{hi.node, 1});
+            lo.res = 0; hi.res = 0;
         case ISD.ZERO_EXTEND; #through;
         case ISD.ANY_EXTEND; #through;
         case ISD.SIGN_EXTEND;
@@ -937,8 +988,14 @@ xl_expand_integer_operand :: (tl: *Xl_Type_Legalizer, n: u32, op_no: u32) -> boo
             // ExpandIntOp_EXTRACT_ELEMENT
             lo, hi := xl_get_expanded(tl, ops[0]);
             res = ifx sd_const_zext(dag, ops[1].node) != 0 then hi else lo;
+        case ISD.SETCCCARRY;
+            // ExpandIntOp_SETCCCARRY: a USUBO_CARRY for the low part and a SETCCCARRY for the high
+            ll, lh := xl_get_expanded(tl, ops[0]);
+            rl, rh := xl_get_expanded(tl, ops[1]);
+            low_cmp := sd_get_node_vts(dag, ISD.USUBO_CARRY, sd_get_vt_list(dag, sd_vt(dag, ll), sd_vt(dag, ops[2])), .[ll, rl, ops[2]]);
+            res = sd_get_node(dag, ISD.SETCCCARRY, sd_node_vt(dag, n, 0), lh, rh, .{low_cmp.node, 1}, ops[3]);
         case ISD.SETCC;
-            // ExpandIntOp_SETCC via IntegerExpandSetCCOperands (the select form; no SETCCCARRY)
+            // ExpandIntOp_SETCC via IntegerExpandSetCCOperands
             res = xl_expand_setcc(tl, ops[0], ops[1], sd_cond_code(dag, ops[2]), sd_node_vt(dag, n, 0));
         case ISD.SHL; #through;
         case ISD.SRA; #through;
@@ -1050,20 +1107,96 @@ xl_mvt_ir_type :: (vt: MVT) -> Type_Id {
 // X86TargetLowering::getScalarShiftAmountTy: i8
 xl_shift_amount_ty :: (vt: MVT) -> MVT { return .i8; }
 
-// IntegerExpandSetCCOperands, as a value: eq/ne via xor/or, otherwise select(hi == hi', lo cmp_u lo', hi cmp hi')
-xl_expand_setcc :: (tl: *Xl_Type_Legalizer, a: SDValue, b: SDValue, cc: u32, res_vt: MVT) -> SDValue {
+// IntegerExpandSetCCOperands, as a value (ExpandIntOp_SETCC: the operands are always folded into one boolean here):
+// eq/ne via xor/or (and against -1), sign-bit tests on the high half, else SETCCCARRY (Custom on x86 for the
+// expanded type) of the high halves with the USUBO borrow of the low halves. SimplifySetCC on the half compares is
+// the subset in const_cmp; the select fallback (no SETCCCARRY) doesn't fold the halves' compares.
+xl_expand_setcc :: (tl: *Xl_Type_Legalizer, a: SDValue, b: SDValue, cc_in: u32, res_vt: MVT) -> SDValue {
     dag := tl.dag;
+    cc := cc_in;
     al, ah := xl_get_expanded(tl, a);
     bl, bh := xl_get_expanded(tl, b);
     nvt := sd_vt(dag, al);
     if cc == ISD.SETEQ || cc == ISD.SETNE {
+        if bl == bh && xl_is_all_ones_constant(dag, bl) {
+            // Equality comparison to -1.
+            return sd_get_setcc(dag, res_vt, sd_get_node(dag, ISD.AND, nvt, al, ah), bl, cc);
+        }
         x := sd_get_node(dag, ISD.OR, nvt, sd_get_node(dag, ISD.XOR, nvt, al, bl), sd_get_node(dag, ISD.XOR, nvt, ah, bh));
         return sd_get_setcc(dag, res_vt, x, sd_get_constant(dag, 0, nvt), cc);
+    }
+    // If this is a comparison of the sign bit, just look at the top part: X > -1, x < 0
+    if sd_vopc(dag, b) == ISD.Constant {
+        if (cc == ISD.SETLT && xl_is_null_constant(dag, b)) || (cc == ISD.SETGT && xl_is_all_ones_constant(dag, b))
+            return sd_get_setcc(dag, res_vt, ah, bh, cc);
     }
     ucc := cc;
     if cc == {
         case ISD.SETLT; ucc = ISD.SETULT; case ISD.SETGT; ucc = ISD.SETUGT;
         case ISD.SETLE; ucc = ISD.SETULE; case ISD.SETGE; ucc = ISD.SETUGE;
+    }
+    // LoCmp / HiCmp as SimplifySetCC would fold them to constants (the subset: two constants, and compares against
+    // the unsigned / signed bounds that are always true or false): -1 = not constant, else 0 / 1
+    const_cmp :: (dag: *Sel_Dag, x: SDValue, y: SDValue, cc: u32) -> s64 {
+        if sd_vopc(dag, y) != ISD.Constant return -1;
+        bits := cast(s64) mvt_size_in_bits(sd_vt(dag, y));
+        if bits > 64 return -1;
+        m := xl_db_mask(bits);
+        yv := dag.n_aux[y.node] & m;
+        smin := (cast(u64) 1) << cast(u64) (bits - 1); smax := smin - 1;
+        if sd_vopc(dag, x) == ISD.Constant {
+            xv := dag.n_aux[x.node] & m;
+            sx := xv ^ smin; sy := yv ^ smin;   // (signed order as unsigned order of the flipped sign bits)
+            r: bool;
+            if cc == {
+                case ISD.SETULT; r = xv < yv;  case ISD.SETULE; r = xv <= yv;
+                case ISD.SETUGT; r = xv > yv;  case ISD.SETUGE; r = xv >= yv;
+                case ISD.SETLT;  r = sx < sy;  case ISD.SETLE;  r = sx <= sy;
+                case ISD.SETGT;  r = sx > sy;  case ISD.SETGE;  r = sx >= sy;
+                case; return -1;
+            }
+            return ifx r then 1 else 0;
+        }
+        if cc == {
+            case ISD.SETULT; if yv == 0 return 0;     case ISD.SETUGE; if yv == 0 return 1;
+            case ISD.SETUGT; if yv == m return 0;     case ISD.SETULE; if yv == m return 1;
+            case ISD.SETLT;  if yv == smin return 0;  case ISD.SETGE;  if yv == smin return 1;
+            case ISD.SETGT;  if yv == smax return 0;  case ISD.SETLE;  if yv == smax return 1;
+        }
+        return -1;
+    }
+    lo_c := const_cmp(dag, al, bl, ucc);
+    hi_c := const_cmp(dag, ah, bh, cc);
+    eq_allowed := cc == ISD.SETLE || cc == ISD.SETGE || cc == ISD.SETULE || cc == ISD.SETUGE;   // isTrueWhenEqual
+    if (eq_allowed && hi_c == 0) || (!eq_allowed && (hi_c == 1 || lo_c == 0)) {
+        // For LE / GE, if high part is known false, ignore the low part. For LT / GT: if low part is known false,
+        // return the high part; if high part is known true, ignore the low part.
+        if hi_c >= 0 return sd_get_constant(dag, cast(u64) hi_c, res_vt);
+        return sd_get_setcc(dag, res_vt, ah, bh, cc);
+    }
+    if ah == bh {
+        // Comparing the low bits is enough.
+        if lo_c >= 0 return sd_get_constant(dag, cast(u64) lo_c, res_vt);
+        return sd_get_setcc(dag, res_vt, al, bl, ucc);
+    }
+    // Lower with SETCCCARRY if the target supports it.
+    hi_vt := sd_vt(dag, ah);
+    expand_vt := xl_type_to_transform_to_mvt(tl.st, hi_vt);   // getTypeToExpandTo
+    while xl_tl_type_action(tl, expand_vt) == TA_EXPAND_INTEGER expand_vt = xl_type_to_transform_to_mvt(tl.st, expand_vt);
+    if xl_is_operation_legal_or_custom(tl.st, ISD.SETCCCARRY, expand_vt) && res_vt == xl_setcc_result_type(tl.st, hi_vt) {
+        // SETCCCARRY can detect < and >= directly. For > and <=, flip operands and condition code.
+        flip := false;
+        if cc == {
+            case ISD.SETGT;  cc = ISD.SETLT;  flip = true;
+            case ISD.SETUGT; cc = ISD.SETULT; flip = true;
+            case ISD.SETLE;  cc = ISD.SETGE;  flip = true;
+            case ISD.SETULE; cc = ISD.SETUGE; flip = true;
+        }
+        if flip { t := al; al = bl; bl = t; t = ah; ah = bh; bh = t; }
+        // Perform a wide subtraction, feeding the carry from the low part into SETCCCARRY.
+        lo_vt := sd_vt(dag, al);
+        low_cmp := sd_get_node_vts(dag, ISD.USUBO, sd_get_vt_list(dag, lo_vt, xl_setcc_result_type(tl.st, lo_vt)), .[al, bl]);
+        return sd_get_node(dag, ISD.SETCCCARRY, xl_setcc_result_type(tl.st, hi_vt), ah, bh, .{low_cmp.node, 1}, sd_get_cond_code(dag, cc));
     }
     lo_cmp := sd_get_setcc(dag, res_vt, al, bl, ucc);
     hi_cmp := sd_get_setcc(dag, res_vt, ah, bh, cc);
