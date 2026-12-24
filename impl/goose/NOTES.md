@@ -1807,6 +1807,22 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   scope: pass runs of a global scratch stack instead (vig_stk in vplan_interleave.goose). Mutual imports work (lv_cm <->
   lv_cost, lv_plan <-> vplan_interleave). Phi incoming blocks are not operands: replacing a block's uses
   (BasicBlock::replaceAllUsesWith) needs `block_replace_phi_uses_with` on its successors too (lv_rtchecks).
+- **Optimization remarks (2026-12-24, remarks.goose).** `-pass-remarks{,-missed,-analysis}=` accept only the plain
+  name of a pass whose remark sites are ported (`rm_ported_pass`: loop-vectorize, vplan, transform-warning,
+  wholeprogramdevirt, loop-unroll-and-jam); a regex or another pass fails loudly. `-pass-remarks-with-hotness` and a
+  numeric `-pass-remarks-hotness-threshold` work (`rm_begin_function` snapshots the block profile counts when LV
+  starts, like the ORE's BFI); `auto` and `-pass-remarks-output` are rejected. Remarks and transform-warning's
+  warnings both go to `errbuf` (flushed at exit) so their order holds. LV's sites: `lv_report_failure` /
+  `lv_report_info` (createLVAnalysis), `lvh_emit_remark_with_hints`, `lv_decide_and_report` (the processLoop
+  VecDiagMsg / IntDiagMsg tail, also used by the no-plan and only-VF-1 shortcuts), LAA's report with its
+  location (`lai_record_at`). With remarks for loop-vectorize enabled legality runs every check
+  (`lv_extra_analysis`); emitInvalidCostRemarks only checks that no recipe cost is invalid (loud otherwise). All 33
+  `@analysis` lines with LV remark flags match except the scalable-codegen one; ported remark sites are every
+  reportVectorizationFailure/Info and ORE->emit of LoopVectorize.cpp, LoopVectorizationLegality.cpp,
+  LoopVectorizationPlanner.cpp and VPlanConstruction.cpp whose code path is ported (the scalable, divergent-target,
+  histogram and epilogue-tail-folding ones stay behind their loud checks). The remark sweeps found two silent
+  legality bugs that only remarks expose: canUncountableExitConditionLoadBeMoved was skipped without the
+  side-effects flag, and a header phi in a cycle of phis was taken as a min/max reduction of kind None.
 - One SCEVExpander at a time: GeneratedRTChecks' two expanders (SCEVExp, MemCheckExp) run one after the other; each
   phase snapshots the inserted instructions and original poison flags for the destructor's cleanup.
 - IRBuilder::SetInsertPoint(Instruction) also takes the instruction's debug location: VPIRBasicBlock::execute sets
@@ -2281,8 +2297,8 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   WPD's addCalls is a no-op); its reader iterates GlobalValueMap keys in StringMap order (xxh3), as
   yaml::Input::keys() does, and its writer is yaml::Output's state machine. Bitcode summaries fail loudly. Still
   missing: DevirtIndex, -devirtualize-speculatively, -wholeprogramdevirt-check, non-x86 jump tables.
-  Optimization remarks exist only for WPD: `-pass-remarks` is accepted only as `=wholeprogramdevirt`
-  (flags_check_unsupported) and the remarks go to `errbuf` as `remark: file:line:col: ...`. opt.goose calls
+  WPD's remarks need `-pass-remarks=wholeprogramdevirt` (remarks.goose rm_ported_pass lists the passes with
+  ported remarks) and go to `errbuf` as `remark: file:line:col: ...`. opt.goose calls
   `wpd_opt_startup` before the pipeline (-whole-program-visibility: AssignGUID + updateVCallVisibilityInModule, as
   optdriver.cpp does). ltt.goose also has small ports of convertUsersOfConstantsToInstructions
   (ReplaceConstant.cpp), ConstantExpr::getAsInstruction and appendToGlobalCtors (ModuleUtils.cpp) for the

@@ -13,9 +13,12 @@ write YAML remark files, plus ad-hoc runs of LLVM's YAML-only remark tests.
 - `-pass-remarks` / `-pass-remarks-missed` / `-pass-remarks-analysis` are POSIX extended regexes matched (not
   anchored: `Regex::match`, a search) against the remark's *pass name* (the `DEBUG_TYPE` / PassName argument, not
   the pipeline name: LoopDeletion's is `loop-delete`, ObjCARC's `objc-arc-opts`, PartialInliner's
-  `partial-inlining`, BasicTTI's call remark `TTI`).
-- `OptimizationRemarkAnalysis` with the empty pass name (`AlwaysPrint`, LoopDistribute and LoopVectorize when the
-  transformation was forced) prints even without any flag. Warnings (`DiagnosticInfoOptimizationFailure`,
+  `partial-inlining`, BasicTTI's call remark `TTI`, LoopVectorize's "Multi-use reduction with predicate ..."
+  missed remark `vplan` (VPlanConstruction.cpp's DEBUG_TYPE: `-pass-remarks-missed=loop-vectorize` does not show
+  it; select-smin-last-index.ll)).
+- `OptimizationRemarkAnalysis` with the empty pass name (`AlwaysPrint`: LoopDistribute when the distribution was
+  forced) prints even without any flag. LoopVectorize 23.1.5 never uses it (no `vectorizeAnalysisPassName` any
+  more; grep of lib/Transforms/Vectorize): its analysis remarks, the copied LAA report included, are `loop-vectorize`. Warnings (`DiagnosticInfoOptimizationFailure`,
   transform-warning, LoopDistribute's "failed explicitly specified loop distribution") always print and get the
   hotness suffix too (they go through `ORE.emit`, except LoopDistribute's, which uses `Ctx.diagnose`: no hotness).
 - `-pass-remarks-hotness-threshold=N` drops remarks whose hotness (0 when unknown) is below N; `auto` takes the

@@ -358,6 +358,7 @@ fn analysis_id(name: const u8[:]) -> i64 {
     if name == "scalar-evolution" { return A_SCEV; }
     if name == "target-ir" { return A_TARGET_IR; }
     if name == "opt-remark-emit" { return A_ORE; }
+    if name == "access-info" { return A_ACCESS_INFO; }
     if name == "lazy-value-info" { return A_LVI; }
     if name == "branch-prob" { return A_BPI; }
     if name == "block-freq" { return A_BFI; }
@@ -1322,6 +1323,8 @@ fn require_analysis(fv: i32, a: i64) {
     else if a == A_BPI { bpi_get(fv); }
     else if a == A_BFI { bfi_get(fv); }
     else if a == A_SNR { snr_set(fv, true); }
+    // LoopAccessAnalysis::run: the analyses LoopAccessInfoManager is built from
+    else if a == A_ACCESS_INFO { scev_get(fv); aa_begin(fv); dt_get(fv, DT_DOM); li_get(fv); }
 }
 
 // Passes whose LLVM counterpart asks for TargetIRAnalysis (directly or through AssumptionAnalysis) before it
@@ -1330,7 +1333,7 @@ fn pass_creates_subtarget(n: i32) -> bool {
     let p = pnodes[n].pass as i64;
     if p == P_REQUIRE {
         let a = pnodes[n].arg as i64;
-        return a == A_MEMORYSSA || a == A_AA || a == A_SCEV || a == A_TARGET_IR;
+        return a == A_MEMORYSSA || a == A_AA || a == A_SCEV || a == A_TARGET_IR || a == A_ACCESS_INFO;
     }
     return p == P_BDCE || p == P_MEM2REG || p == P_SROA || p == P_INSTSIMPLIFY || p == P_SIMPLIFYCFG ||
         p == P_INSTCOMBINE || p == P_PRINT_DEMANDED_BITS || p == P_PRINT_COST_MODEL || p == P_LOOP_SIMPLIFY || p == P_AA_EVAL ||

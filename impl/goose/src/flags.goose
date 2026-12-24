@@ -244,7 +244,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
 
 // Flags read by LoopVectorize (lv_*.goose, iv_descriptors.goose); each one is handled or fails loudly where read.
 let KNOWN_FLAGS_LV: const u8[:][] = [
-    "vector-library", "scev-verify-ir", "interleave-loops", "vectorize-loops", "enable-if-conversion", "lv-strided-pointer-ivs", "hints-allow-reordering",
+    "vectorize-memory-check-threshold", "vector-library", "scev-verify-ir", "interleave-loops", "vectorize-loops", "enable-if-conversion", "lv-strided-pointer-ivs", "hints-allow-reordering",
     "scalable-vectorization", "enable-histogram-loop-vectorization", "vectorizer-min-trip-count",
     "loop-vectorize-with-block-frequency", "enable-early-exit-vectorization",
     "enable-early-exit-vectorization-with-side-effects", "enable-interleaved-mem-accesses",
@@ -262,15 +262,17 @@ fn flags_check_unsupported() {
     if flag_given("non-global-value-max-name-size") && flag_int("non-global-value-max-name-size", 1024) != 1024 {
         fatal("opt: -non-global-value-max-name-size other than 1024 is not supported yet");
     }
-    // optimization remarks: only wpd.goose and loop_unroll_and_jam.goose emit them, so only their pass names are
-    // accepted as the -pass-remarks regex
-    if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" && flag_str("pass-remarks") != "loop-unroll-and-jam" &&
-       flag_str("pass-remarks") != "hotcoldsplit" && flag_str("pass-remarks") != "partial-inlining" {
+    // optimization remarks: only the names of the passes whose remarks are ported (remarks.goose rm_ported_pass)
+    // are accepted as the -pass-remarks regex
+    let pr = flag_str("pass-remarks");
+    if flag_given("pass-remarks") && pr != "wholeprogramdevirt" && pr != "loop-unroll-and-jam" && pr != "hotcoldsplit" &&
+       pr != "partial-inlining" && pr != "loop-vectorize" && pr != "vplan" && pr != "transform-warning" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
     }
-    // missed / analysis remarks: only partial_inliner.goose emits them
+    // missed / analysis remarks: partial_inliner.goose and the vectorizer remarks (remarks.goose)
     for fl in ["pass-remarks-missed", "pass-remarks-analysis"] {
-        if flag_given(fl) && flag_str(fl) != "partial-inlining" {
+        let v = flag_str(fl);
+        if flag_given(fl) && v != "partial-inlining" && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" {
             fatal(str("opt: -", fl, "=", flag_str(fl), " (optimization remarks of other passes) is not supported yet"));
         }
     }

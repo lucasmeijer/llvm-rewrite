@@ -635,8 +635,9 @@ fn rdx_add_reduction_var(phi: i32, kind0: i32, l: i32) -> i32 {
 fn rdx_is_reduction_phi(phi: i32, l: i32) -> i32 {
     let order: i32[7] = [RK_ADD, RK_SUB, RK_ADD_CHAIN_WITH_SUBS, RK_MUL, RK_OR, RK_AND, RK_XOR];
     for k in order { let d = rdx_add_reduction_var(phi, k, l); if d >= 0 { return d; } }
+    // getMinMaxRecurrence: only a descriptor with a min/max kind (a cycle of phis alone has RecurKind::None)
     let mm = rdx_get_minmax_recurrence(phi, l);
-    if mm >= 0 { return mm; }
+    if mm >= 0 && rdx_descs[mm].kind != RK_NONE { return mm; }
     let order2: i32[7] = [RK_ANYOF, RK_FINDLAST, RK_FMUL, RK_FSUB, RK_FADD, RK_FADD_CHAIN_WITH_SUBS, RK_FMULADD];
     for k in order2 { let d = rdx_add_reduction_var(phi, k, l); if d >= 0 { return d; } }
     return -1;

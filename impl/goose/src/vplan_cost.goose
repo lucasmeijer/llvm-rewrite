@@ -1132,7 +1132,7 @@ fn vpc_is_outside_loop_work_profitable(vf: i64, vf_cost: i64, scalar_cost: i64, 
     if !lc_valid(rtc) { return false, 0; }
     if vf == 1 {
         // interleaving only: a hard threshold on the runtime checks
-        if rtc > lcv(flag_int("runtime-memory-check-threshold", 128)) { return false, 0; }
+        if rtc > lcv(flag_int("vectorize-memory-check-threshold", 128)) { return false, 0; }
         return true, 0;
     }
     let sc = lc_value(scalar_cost) as u64;

@@ -34,6 +34,8 @@ import tti_vec;
 import scev_range;
 import constrange;
 import lv_plan;
+import loopsimplify;
+import remarks;
 import vplan_exec_transforms;
 
 // ---------------------------------------------------------------------------------------------
@@ -1817,7 +1819,13 @@ fn vpt_handle_multi_use_reductions() -> bool {
         else if rk == RK_UMAX { valid = pred == 37 || pred == 36; }
         else if rk == RK_SMAX { valid = pred == 41 || pred == 40; }
         else if rk == RK_SMIN { valid = pred == 39 || pred == 38; }
-        if !valid { return false; }
+        if !valid {
+            // OptimizationRemarkMissed(DEBUG_TYPE = "vplan", ...) at the loop's start location
+            if rm_enabled(RK_MISSED, "vplan") {
+                rm_emit(loop_start_loc(lvp_l), loop_header(lvp_l), str("Multi-use reduction with predicate ", sc_pred_name(pred), " incompatible with reduction kind"));
+            }
+            return false;
+        }
         let fsel = vpt_find_find_iv_select(vp_op(fiv_phi, 1));
         let fcmp = vp_def(vp_op(fsel, 0));
         let frdx = vp_def(vp_op(fcmp, 0));

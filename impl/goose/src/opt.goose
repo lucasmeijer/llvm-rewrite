@@ -3,6 +3,7 @@ import std;
 import os;
 import ir;
 import veclib;
+import remarks;
 import parser;
 import printer;
 import flags;
@@ -96,9 +97,24 @@ fn main() {
             }
         }
         else if starts_with(a, "-mcpu=") { cl_mcpu.append(a[6..]); }
-        // -pass-remarks*=<regex>: no pass emits remarks yet, so only a regex that selects transform-warning alone
-        // (whose OptimizationFailure diagnostics are warnings, printed with or without these flags) is accepted
-        else if a == "-pass-remarks-missed=transform-warning" || a == "-pass-remarks-analysis=transform-warning" || a == "-pass-remarks=transform-warning" { opt_remarks_enabled = true; }
+        // -pass-remarks*=<regex> (DiagnosticHandler.cpp): only the plain name of a pass whose remarks are ported
+        // (remarks.goose rm_ported_pass) is accepted
+        else if starts_with(a, "-pass-remarks=") || starts_with(a, "-pass-remarks-missed=") || starts_with(a, "-pass-remarks-analysis=") {
+            let eq = find(a, "=");
+            let kind = if eq == 13 { RK_PASSED } else if a[14] == 'm' { RK_MISSED } else { RK_ANALYSIS };
+            let pat = a[eq + 1..];
+            if !rm_set_filter(kind, pat) { fatal(str("opt: ", a, " (optimization remarks of other passes, or a regex) is not supported yet")); }
+            // wpd.goose, loop_unroll_and_jam.goose, hot_cold_split.goose, partial_inliner.goose read them as flags
+            flag_set(a[1..eq], pat);
+        }
+        else if a == "-pass-remarks-with-hotness" { rm_with_hotness = true; }
+        else if starts_with(a, "-pass-remarks-hotness-threshold=") {
+            // HotnessThresholdParser: a number ('auto', the PSI hot-count threshold, is not supported)
+            let v, ok = parse_int(a[32..]);
+            if !ok || v < 0 { fatal(str("opt: ", a, " is not supported yet")); }
+            rm_hotness_threshold = v as u64;
+            if v != 0 { rm_with_hotness = true; }
+        }
         else if starts_with(a, "-opt-bisect-limit=") {
             let v, ok = parse_int(a[18..]);
             if !ok { write_stderr("opt: invalid -opt-bisect-limit\n"); exit(1); }

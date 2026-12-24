@@ -30,6 +30,7 @@ import loop_versioning;
 import tti;
 import lv_cost;
 import lv_pass;
+import lv_legality;
 import loop_md;
 
 var lrt_created: bool = false;
@@ -103,10 +104,12 @@ fn lrt_create(l: i32, union_pred: i32, vf: i64, ic: i64) {
     lrt_reset();
     lrt_created = true;
     lrt_fv = block_func(loop_header(l));
-    lrt_cost_too_high = rpc_checks.len > flag_int("runtime-memory-check-threshold", 128);
+    lrt_cost_too_high = rpc_checks.len > flag_int("vectorize-memory-check-threshold", 128);
     if lrt_cost_too_high {
         lrt_mem_cond = c_true();
         lrt_scev_cond = c_true();
+        // OptimizationRemarkAnalysisAliasing(DEBUG_TYPE, "TooManyMemoryRuntimeChecks", L->getStartLoc(), header)
+        lv_analysis_at_loop(l, "loop not vectorized: too many memory checks needed");
         return;
     }
     let header = loop_header(l);

@@ -59,6 +59,7 @@ import vplan_transforms;
 import lv_plan;
 import lv_exec;
 import lv_epilogue;
+import remarks;
 
 // EpilogueLowering
 let CM_EPILOGUE_ALLOWED: i64 = 0;
@@ -124,8 +125,7 @@ fn lv_is_explicit_vec_outer_loop(l: i32) -> bool {
     lvh_init(l, true);
     if lvh_get_force() == FK_UNDEFINED { return false; }
     if !lvh_allow_vectorization(true) { return false; }
-    // emitRemarkWithHints only prints with -pass-remarks-missed (unsupported)
-    if lvh_get_interleave() > 1 { return false; }
+    if lvh_get_interleave() > 1 { lvh_emit_remark_with_hints(); return false; }
     return true;
 }
 // collectSupportedLoops
@@ -440,6 +440,7 @@ fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tai
     if !lvl_is_safe_for_any_vector_width() { cfg_max_safe_elements = max_safe_p2; }
     if user_vf != 0 {
         if user_vf <= max_safe_fixed { return user_vf; }
+        lv_analysis_at_loop(lv_l, str("User-specified vectorization factor ", user_vf, " is unsafe, clamping to maximum safe vectorization factor ", max_safe_fixed));
         return max_safe_fixed;
     }
     var res: i64 = 1;
@@ -450,9 +451,18 @@ fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tai
 
 // runtimeChecksRequired
 fn cfg_runtime_checks_required() -> bool {
-    if lvl_rt_need() { return true; }
-    if !su_always_true(pse_union(lv_pse)) { return true; }
-    if lai_strides_k.len != 0 { return true; }
+    if lvl_rt_need() {
+        lv_report_failure("runtime pointer checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", lv_l, -1);
+        return true;
+    }
+    if !su_always_true(pse_union(lv_pse)) {
+        lv_report_failure("runtime SCEV checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", lv_l, -1);
+        return true;
+    }
+    if lai_strides_k.len != 0 {
+        lv_report_failure("runtime stride == 1 checks needed. Enable vectorization of this loop without such check by compiling with -Os/-Oz", lv_l, -1);
+        return true;
+    }
     return false;
 }
 
@@ -491,10 +501,13 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     let tc = lv_small_constant_trip_count(lv_l);
     var max_tc = lv_pse_small_constant_max_trip_count();
     if max_tc == 0 && cm_epilogue == CM_EPILOGUE_ALLOWED { max_tc = lv_max_tc_from_non_zero_range(); }
-    if tc == 1 { return 0; }
+    if tc == 1 { lv_report_failure("loop trip count is one, irrelevant for vectorization", lv_l, -1); return 0; }
     let btc = sc_get_backedge_taken_count(lv_l, BTC_EXACT);
     if !sc_is_cnc(btc) && sc_bits(btc) >= ty_bits(ty_scalar(lvl_widest_ind_ty)) &&
-       sc_is_known_predicate(P_EQ, btc, sc_get_minus_one(sc_ty(btc))) { return 0; }
+       sc_is_known_predicate(P_EQ, btc, sc_get_minus_one(sc_ty(btc))) {
+        lv_report_failure("backedge-taken count is -1, loop trip count wrapped to 0", lv_l, -1);
+        return 0;
+    }
     if cm_epilogue == CM_EPILOGUE_ALLOWED {
         return cfg_compute_feasible_max_vf(max_tc, user_vf, user_ic, false, cm_requires_scalar_epilogue(true));
     }
@@ -518,6 +531,7 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     let exp_tc = lv_small_best_known_tc(true, false, false);
     // TTI.getMinTripCountTailFoldingThreshold(): 0 on X86 and the base
     if exp_tc != 0 && exp_tc <= 0 {
+        lv_report_failure("loop trip count is too low, avoiding vectorization", lv_l, -1);
         return 0;
     }
     cm_set_tail_folding_style(user_ic);
@@ -528,7 +542,8 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     }
     if cm_epilogue == CM_EPILOGUE_NOT_NEEDED_FOLD_TAIL { cm_epilogue = CM_EPILOGUE_ALLOWED; return mf; }
     if cm_epilogue == CM_EPILOGUE_NOT_ALLOWED_FOLD_TAIL { return 0; }
-    if tc == 0 { return 0; }
+    if tc == 0 { lv_report_failure("unable to calculate the loop count due to complex control flow", lv_l, -1); return 0; }
+    lv_report_failure("cannot optimize for size and vectorize at the same time. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", lv_l, -1);
     return 0;
 }
 
@@ -573,13 +588,19 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     // shouldOptimizeForSize(Header, PSI, BFI): F->hasOptSize(), then PSI (only cached with require<profile-summary>)
     lv_opt_for_size = should_optimize_for_size_bb(loop_header(l), psi_cached(), psi_cached() && psi_has_summary);
     lvl_reset(l, lv_pse, !lv_opt_for_size);
-    if !lvl_can_vectorize() { return false; }
+    if !lvl_can_vectorize() { lvh_emit_remark_with_hints(); return false; }
     let inner = loop_is_innermost(l);
     // outer loops require a computable trip count
     if !inner && sc_is_cnc(pse_get_backedge_taken_count(lv_pse)) { return false; }
     if lvl_has_uncountable_early_exit() {
-        if !lv_enable_early_exit() { return false; }
-        if lvl_has_uncountable_exit_with_side_effects() && !flag_bool("enable-early-exit-vectorization-with-side-effects", false) { return false; }
+        if !lv_enable_early_exit() {
+            lv_report_failure("Auto-vectorization of loops with uncountable early exit is not enabled", l, -1);
+            return false;
+        }
+        if lvl_has_uncountable_exit_with_side_effects() && !flag_bool("enable-early-exit-vectorization-with-side-effects", false) {
+            lv_report_failure("Auto-vectorization of loops with uncountable early exit and side effects is not enabled", l, -1);
+            return false;
+        }
     }
     // InterleavedAccessInfo: TTI->enableInterleavedAccessVectorization() is true on X86
     var use_interleaved = inner && tti_kind == TTI_X86 && !xst_isAtom();   // enableInterleavedAccessVectorization
@@ -588,8 +609,12 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     if use_interleaved { iai_analyze_interleaving(l, lv_pse, lv_opt_for_size, lv_use_masked_interleaved_accesses()); }
     if lvl_has_uncountable_early_exit() {
         let latch = loop_latch(l);
-        for b in lvl_countable_exiting { if b != latch { return false; } }
-        if iai_requires_scalar_epilogue() { return false; }
+        var unsupported = iai_requires_scalar_epilogue();
+        for b in lvl_countable_exiting { if b != latch { unsupported = true; } }
+        if unsupported {
+            lv_report_failure("Auto-vectorization of early exit loops requiring a scalar epilogue is unsupported", l, -1);
+            return false;
+        }
     }
     var sel = lv_get_epilogue_lowering();
     let exp_tc = lv_small_best_known_tc(true, false, false);
@@ -598,14 +623,30 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
             if sel != CM_EPILOGUE_NOT_NEEDED_FOLD_TAIL { sel = CM_EPILOGUE_NOT_ALLOWED_LOW_TRIP_LOOP; }
         }
     }
-    if func_has_fn_attr(lv_fv, AK_NoImplicitFloat) { return false; }
+    if func_has_fn_attr(lv_fv, AK_NoImplicitFloat) {
+        lv_report_failure("loop not vectorized due to NoImplicitFloat attribute", l, -1);
+        lvh_emit_remark_with_hints();
+        return false;
+    }
     // TTI->isFPVectorizationPotentiallyUnsafe(): false on X86 and the base
     var allow_ordered = false;
     if flag_given("force-ordered-reductions") { allow_ordered = flag_bool("force-ordered-reductions", false); }
-    if !lvl_can_vectorize_fp_math(allow_ordered) { return false; }
+    if !lvl_can_vectorize_fp_math(allow_ordered) {
+        // OptimizationRemarkAnalysisFPCommute(DEBUG_TYPE, "CantReorderFPOps", ExactFPMathInst's DebugLoc and block)
+        if lv_analysis_on() {
+            rm_emit(inst_get_md(lvl_exact_fp, 0), inst_parent(lvl_exact_fp), "loop not vectorized: cannot prove it is safe to reorder floating-point operations");
+        }
+        lvh_emit_remark_with_hints();
+        return false;
+    }
     cm_epilogue = sel;
     // getEpilogueTailLowering
     if flag_given("epilogue-tail-folding-policy") { lvx_unported("-epilogue-tail-folding-policy"); }
+    if !inner && lvh_width != 0 && lvh_width_is_scalable() {
+        // computeVPlanOuterloopVF: a scalable UserVF without supportsScalableVectors() (false on X86 and the base)
+        lv_report_failure("the scalable user-specified vectorization width for outer-loop vectorization cannot be used because the target does not support scalable vectors.", l, -1);
+        return lv_no_plan_result(0);
+    }
     let user_vf = lvh_get_width();
     var user_ic = lvh_get_interleave();
     if !inner { user_ic = 0; }
@@ -617,12 +658,16 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     if lv_dbg_on() { var s: u8[>..] = []; s.append("LV: MaxVF "); format(s, max_vf); s.push('\n'); write_stderr(s); }
     if max_vf == 0 {
         // no plans: computeBestVF returns the scalar VF without a plan; nothing is vectorized or interleaved
+        let v, i, c = lv_decide_and_report(l, 1, 1, user_ic, false);
         return false;
     }
-    if max_vf == 1 && user_vf == 0 && user_ic <= 1 && !flag_given("force-target-max-scalar-interleave") {
+    // (with remarks for loop-vectorize the plan is built: tryToBuildVPlan1 may report why it fails)
+    if max_vf == 1 && user_vf == 0 && user_ic <= 1 && !flag_given("force-target-max-scalar-interleave") && !lv_extra_analysis() {
         // Only VF 1 is feasible: computeBestVF returns the single scalar plan without costs and
         // selectInterleaveCount returns 1 (getMaxInterleaveFactor(VF=1) is 1 on X86 and the base), so the loop
-        // is neither vectorized nor interleaved. Building the plan does not change the IR.
+        // is neither vectorized nor interleaved. Building the plan does not change the IR (and the plan has no
+        // vector VF, so emitInvalidCostRemarks reports nothing).
+        let v, i, c = lv_decide_and_report(l, 1, 1, user_ic, true);
         return false;
     }
     return lv_plan_and_execute(max_vf, user_vf, user_ic, sel);
@@ -637,6 +682,8 @@ fn loop_vectorize_run(fv: i32, interleave_only_when_forced: bool, vectorize_only
     lv_fv = fv;
     li_get(fv);
     if li_ntop(fv) == 0 { return PA_ALL; }
+    // OptimizationRemarkEmitterAnalysis (BFI for hotness, taken before the loops change)
+    rm_begin_function(fv);
     scev_get(fv);
     tli_cur_fn = fv;
     tti_init_function(fv, globs[glob_of(fv)].module);
@@ -703,12 +750,14 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         // outer loops: one plan for the single VF computeMaxVF returned; computeBestVF takes it (cost 0, minimal
         // profitable trip count 0); no interleaving, no runtime checks, no outside-loop profitability check
         lvp_build_vplans(max_vf, max_vf);
-        if lvp_plans.len == 0 { return false; }
+        if lvp_plans.len == 0 { return lv_no_plan_result(0); }
         vp_load(lvp_plans[0]);
         let ovf = vp_single_vf();
         lvx_setup(lv_l, lv_pse, lv_fv);
         lvx_epilogue_allowed = cm_is_epilogue_allowed();
         lrt_reset();
+        // the processLoop tail: UserIC is 0 and IC 1 for outer loops
+        let ov, oi, oic = lv_decide_and_report(lv_l, ovf, 1, 0, true);
         if ovf <= 1 { return false; }
         lve_set_plans(lvp_plans);
         let r = lve_execute_best_plan(ovf, 1, 0);
@@ -739,7 +788,9 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
                 if user_vf == 1 || lc_valid(vpc_cost(user_vf, tc)) { have_user_plan = true; }
             }
         }
-        if !have_user_plan { lvp_plans.clear(); }
+        if !have_user_plan { lvp_plans.clear(); lv_report_info("UserVF ignored because of invalid costs.", lv_l, -1, -1); }
+    } else if user_vf != 0 {
+        lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", lv_l, -1, -1);
     }
     if !have_user_plan {
         var vf: i64 = 1;
@@ -799,6 +850,7 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         if lv_dbg_on() { var s: u8[>..] = []; s.append("LV: Selecting VF: "); format(s, best_vf); s.append(".\n"); write_stderr(s); }
         vp_load(best_plan);
     }
+    if lv_extra_analysis() { lv_emit_invalid_cost_remarks(tc); vp_load(best_plan); }
     // hasPlanWithVF(VF.Width): the loaded plan has it
     lvx_setup(lv_l, lv_pse, lv_fv);
     lvx_epilogue_allowed = cm_is_epilogue_allowed();
@@ -822,17 +874,17 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         let ok, m = vpc_is_outside_loop_work_profitable(best_vf, best_cost, best_scalar, sel == CM_EPILOGUE_ALLOWED,
                                                        lv_small_best_known_tc(true, false, false), lrt_get_cost());
         vp_load(best_plan);
-        if !ok { lrt_destroy(); return false; }
+        if !ok {
+            // OptimizationRemarkAnalysisAliasing(DEBUG_TYPE, "CantReorderMemOps", L->getStartLoc(), L->getHeader())
+            lv_analysis_at_loop(lv_l, "loop not vectorized: cannot prove it is safe to reorder memory operations");
+            lvh_emit_remark_with_hints();
+            lrt_destroy();
+            return false;
+        }
         min_profitable_tc = m;
     }
-    let vectorize = best_vf > 1;
-    var interleave = true;
-    if user_ic == 1 && lvh_get_interleave() > 1 { interleave = false; }
-    else if ic == 1 && user_ic <= 1 { interleave = false; }
-    else if ic > 1 && user_ic == 1 { interleave = false; }
-    ic = if user_ic > 0 { user_ic } else { ic };
-    if cm_mask_partial_aliasing() { interleave = false; ic = 1; }
-    if interleave && lvl_has_uncountable_exit_with_side_effects() { interleave = false; ic = 1; }
+    let vectorize, interleave, ic2 = lv_decide_and_report(lv_l, best_vf, ic, user_ic, true);
+    ic = ic2;
     if !vectorize && !interleave { lrt_destroy(); return false; }
 
     if !interleave { ic = 1; }
@@ -841,7 +893,126 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     lrt_destroy();
     return r;
 }
-fn lv_no_plan_result(user_ic: i64) -> bool { return false; }
+// computeBestVF without plans: VectorizationFactor::Disabled() (the scalar VF), no plan
+fn lv_no_plan_result(user_ic: i64) -> bool {
+    let v, i, c = lv_decide_and_report(lv_l, 1, 1, user_ic, false);
+    return false;
+}
+
+// The processLoop tail from "Identify the diagnostic messages that should be produced" to the report of the
+// vectorization decision (reportVectorization / "interleaved loop", checkMixedPrecision). vf = VF.Width,
+// ic = the selected interleave count, has_plan = LVP.hasPlanWithVF(VF.Width). Returns VectorizeLoop,
+// InterleaveLoop and the interleave count to use; when neither, the missed remarks are emitted and nothing
+// is reported as vectorized.
+fn lv_decide_and_report(l: i32, vf: i64, ic0: i64, user_ic: i64, has_plan: bool) -> bool, bool, i64 {
+    var ic = ic0;
+    var vec_msg: const u8[:] = "";
+    var int_msg: u8[>..] = [];
+    var vectorize = true;
+    var interleave = true;
+    if vf == 1 {
+        vec_msg = "the cost-model indicates that vectorization is not beneficial";
+        vectorize = false;
+    }
+    if user_ic == 1 && lvh_get_interleave() > 1 {
+        int_msg.append("Ignoring user-specified interleave count due to possibly unsafe dependencies in the loop.");
+        interleave = false;
+    } else if !has_plan && user_ic > 1 {
+        int_msg.append("Ignoring UserIC, because interleaving was avoided up front");
+        interleave = false;
+    } else if ic == 1 && user_ic <= 1 {
+        int_msg.append("the cost-model indicates that interleaving is not beneficial");
+        interleave = false;
+        if user_ic == 1 { int_msg.append(" and is explicitly disabled or interleave count is set to 1"); }
+    } else if ic > 1 && user_ic == 1 {
+        int_msg.append("the cost-model indicates that interleaving is beneficial but is explicitly disabled or interleave count is set to 1");
+        interleave = false;
+    }
+    // LVL.hasHistograms(): histograms are not ported (legality fails loudly)
+    ic = if user_ic > 0 { user_ic } else { ic };
+    if cm_mask_partial_aliasing() {
+        int_msg.clear();
+        int_msg.append("Unable to interleave due to partial aliasing vectorization.");
+        interleave = false;
+        ic = 1;
+    }
+    if interleave && lvl_has_uncountable_exit_with_side_effects() {
+        int_msg.clear();
+        int_msg.append("Unable to interleave due to early exit with side effects.");
+        interleave = false;
+        ic = 1;
+    }
+    if !vectorize && !interleave {
+        lv_missed_at_loop(l, vec_msg);
+        lv_missed_at_loop(l, int_msg);
+        return false, false, ic;
+    }
+    if !vectorize && interleave { lv_analysis_at_loop(l, vec_msg); }
+    else if vectorize && !interleave { lv_analysis_at_loop(l, int_msg); }
+    if vf == 1 {
+        lv_passed_at_loop(l, str("interleaved loop (interleaved count: ", ic, ")"));
+    } else {
+        // reportVectorization
+        let kind = if loop_is_innermost(l) { "" } else { "outer " };
+        lv_passed_at_loop(l, str("vectorized ", kind, "loop (vectorization width: ", vf, ", interleaved count: ", ic, ")"));
+    }
+    if lv_extra_analysis() { lv_check_mixed_precision(l); }
+    return vectorize, interleave, ic;
+}
+
+// checkMixedPrecision(L, ORE): the fpext instructions feeding float stores of the loop
+fn lv_check_mixed_precision(l: i32) {
+    var wl: i32[>..<] = [];
+    for k in loop_nblocks(l) {
+        var i = block_first(loop_block(l, k));
+        while i >= 0 {
+            if iop(i) == OP_STORE && ty_kind(vals[op(i, 0)].ty) == TK_FLOAT { wl.push(i); }
+            i = inst_next(i);
+        }
+    }
+    var visited = hm_new();
+    var emitted = hm_new();
+    while wl.len > 0 {
+        let i = wl.pop();
+        if !loop_contains(l, inst_parent(i)) { continue; }
+        if hm_has(visited, i as u64) { continue; }
+        hm_put(visited, i as u64, 1);
+        if iop(i) == OP_FPEXT && !hm_has(emitted, i as u64) {
+            hm_put(emitted, i as u64, 1);
+            if lv_analysis_on() {
+                rm_emit(inst_get_md(i, 0), loop_header(l), "floating point conversion changes vector width. Mixed floating point precision requires an up/down cast that will negatively impact performance.");
+            }
+        }
+        for k in nops(i) { let o = op(i, k); if o >= 0 && is_inst(o) { wl.push(o); } }
+    }
+}
+
+// LoopVectorizationPlanner::emitInvalidCostRemarks: only the check that no recipe of any plan has an invalid
+// cost for a vector VF (the "Recipe with invalid costs prevented vectorization" remarks are not ported)
+fn lv_emit_invalid_cost_remarks(tc: i64) {
+    for p in lvp_plans {
+        vp_load(p);
+        var vfs: i32[>..<] = [];
+        xv_to(vph.vfs, vfs);
+        for vfi in vfs {
+            let v = vfi as i64;
+            if v == 1 { continue; }
+            vp_load(p);
+            vpc_reset();
+            let pc = vpc_precompute_costs(v, tc);
+            var bs: i32[>..<] = [];
+            vp_depth_first(vpb[vp_vector_loop_region()].entry, true, bs);
+            vp_only_basic(bs);
+            for b in bs {
+                var r = vpb[b].first;
+                while r >= 0 {
+                    if !lc_valid(vpc_recipe_cost(r, v)) { lvx_unported("the invalid-cost remarks of emitInvalidCostRemarks"); }
+                    r = vpr[r].next;
+                }
+            }
+        }
+    }
+}
 // hasReplicatorRegion(Plan)
 fn lv_has_replicator_region() -> bool {
     var bs: i32[>..<] = [];

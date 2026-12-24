@@ -455,6 +455,21 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
   canVectorizeInstrs); the verdict is the same.
 - Passed remarks print as `remark: <DIFile filename or <unknown>>:<line>:<col>: vectorized loop (vectorization
   width: N, interleaved count: M)` (or `interleaved loop (interleaved count: M)` for VF 1) with Loop::getStartLoc.
+- Extra analysis also reaches canUncountableExitConditionLoadBeMoved for every early-exit loop with simple stores,
+  with or without `-enable-early-exit-vectorization-with-side-effects` (its failure remarks, then
+  emitRemarkWithHints' missed "loop not vectorized"); processLoop's "...side effects is not enabled" only comes
+  when that check passed (control-flow.ll, test-remarks-leak.ll).
+- Every processLoop exit through a VF decision ends in the VecDiagMsg / IntDiagMsg pair: both as *missed* remarks
+  when neither vectorizing nor interleaving (also when computeMaxVF returned None: computeBestVF gives the scalar
+  VF without a plan, so "the cost-model indicates that vectorization is not beneficial" + "... interleaving is not
+  beneficial"), else the other one as an *analysis* remark. checkMixedPrecision (fpext feeding float stores,
+  at the fpext's DebugLoc) runs after the "vectorized loop" remark, only with extra analysis.
+- The `-vectorize-memory-check-threshold` cl::opt (default 128) is GeneratedRTChecks' "too many memory checks"
+  cutoff and the interleave-only runtime-check limit of isOutsideLoopWorkProfitable; LAA's
+  `-runtime-memory-check-threshold` (default 8) is a different option.
+- LAA's report keeps recordAnalysis' location (the instruction's DebugLoc, else Loop::getStartLoc) and block;
+  LV re-emits it as `loop not vectorized: <report>`. The "Memory location is the same as accessed at" argument is
+  `NV(DebugLoc)`: `file:line:col` with no inlined-at part, also in `print<access-info>`'s `Report:` line.
 
 ## SLP REVEC (`-slp-revec`), verified on SLPVectorizer/revec*.ll and -slp-revec sweeps
 - A vector-typed "scalar" `<n x T>` is vectorized as a wider `<VF*n x T>` (getWidenedType); every mask over

@@ -215,7 +215,8 @@ fn tw_warn(l: i32, msg: const u8[:]) {
     }
     b.append(msg);
     b.push('\n');
-    write_stderr(b);
+    // errbuf, like the optimization remarks, so diagnostics keep their emission order
+    errbuf.append(b);
 }
 
 fn tw_vectorize_kind_prefix(l: i32) -> const u8[:] {

@@ -44,6 +44,8 @@ import scev_expander;
 import pse;
 import loop_utils;
 import printer;
+import loopsimplify;
+import remarks;
 
 fn laa_not_ported(what: const u8[:]) { fatal(str("LoopAccessAnalysis: ", what, " is not ported yet")); }
 
@@ -275,6 +277,8 @@ var lai_can_vec_mem: bool = false;
 var lai_has_convergent: bool = false;
 var lai_has_report: bool = false;
 var lai_report: u8[>..];
+var lai_report_dl: i32 = -1;      // the report's DebugLoc and code region (recordAnalysis)
+var lai_report_bb: i32 = -1;
 var lai_has_complete_rt: bool = false;
 var lai_st_st_inv: bool = false;
 var lai_ld_st_inv: bool = false;
@@ -1406,7 +1410,20 @@ fn acc_build_dependence_sets() {
 // ---------------------------------------------------------------------------------------------
 // LoopAccessInfo
 
-fn lai_record(msg: const u8[:]) { lai_has_report = true; lai_report.resize(0); lai_report.append(msg); }
+fn lai_record(msg: const u8[:]) { lai_record_at(msg, -1); }
+// recordAnalysis(RemarkName, I): the location is I's (when it has one), else the loop's start location
+fn lai_record_at(msg: const u8[:], i: i32) {
+    lai_has_report = true;
+    lai_report.resize(0);
+    lai_report.append(msg);
+    lai_report_bb = loop_header(lai_l);
+    lai_report_dl = loop_start_loc(lai_l);
+    if i >= 0 && is_inst(i) {
+        lai_report_bb = inst_parent(i);
+        let d = inst_get_md(i, 0);
+        if d >= 0 { lai_report_dl = d; }
+    }
+}
 
 // canAnalyzeLoop
 fn lai_can_analyze_loop() -> bool {
@@ -1515,8 +1532,8 @@ fn lai_analyze_loop() -> bool {
                     i = ni;
                     continue;
                 }
-                if iop(i) != OP_LOAD { lai_record("instruction cannot be vectorized"); complex = true; i = ni; continue; }
-                if !ld_simple(i) && !parallel { lai_record("read with atomic ordering or volatile read"); complex = true; i = ni; continue; }
+                if iop(i) != OP_LOAD { lai_record_at("instruction cannot be vectorized", i); complex = true; i = ni; continue; }
+                if !ld_simple(i) && !parallel { lai_record_at("read with atomic ordering or volatile read", i); complex = true; i = ni; continue; }
                 lai_num_loads++;
                 loads.push(i);
                 mdc_add_access(i);
@@ -1525,8 +1542,8 @@ fn lai_analyze_loop() -> bool {
                 continue;
             }
             if inst_may_write_memory(i) {
-                if iop(i) != OP_STORE { lai_record("instruction cannot be vectorized"); complex = true; i = ni; continue; }
-                if !ld_simple(i) && !parallel { lai_record("write with atomic ordering or volatile write"); complex = true; i = ni; continue; }
+                if iop(i) != OP_STORE { lai_record_at("instruction cannot be vectorized", i); complex = true; i = ni; continue; }
+                if !ld_simple(i) && !parallel { lai_record_at("write with atomic ordering or volatile write", i); complex = true; i = ni; continue; }
                 lai_num_stores++;
                 stores.push(i);
                 mdc_add_access(i);
@@ -1611,8 +1628,7 @@ fn lai_analyze_accesses(loads: const i32[:], stores: const i32[:], nr0: i64, nrw
     acc_build_dependence_sets();
     let ok, unc = acc_can_check_ptr_at_rt();
     lai_has_complete_rt = ok;
-    if !lai_has_complete_rt { lai_record("cannot identify array bounds"); return false; }
-    let unused = unc;
+    if !lai_has_complete_rt { lai_record_at("cannot identify array bounds", unc); return false; }
     var deps_safe = true;
     if acc_check_deps.len != 0 {
         deps_safe = mdc_are_deps_safe();
@@ -1621,8 +1637,7 @@ fn lai_analyze_accesses(loads: const i32[:], stores: const i32[:], nr0: i64, nrw
             rpc_need = true;
             let ok2, unc2 = acc_can_check_ptr_at_rt();
             lai_has_complete_rt = ok2;
-            let unused2 = unc2;
-            if !lai_has_complete_rt { lai_record("cannot check memory dependencies at runtime"); return false; }
+            if !lai_has_complete_rt { lai_record_at("cannot check memory dependencies at runtime", unc2); return false; }
             acc_check_deps.clear();
             mdc_deps.clear();
             deps_safe = true;
@@ -1673,19 +1688,10 @@ fn lai_emit_unsafe_dependence_remark() {
         msg.append(" Memory location is the same as accessed at ");
         laa_fmt_debug_loc(msg, sl);
     }
-    lai_record(msg);
+    lai_record_at(msg, mdc_inst[d.dst]);
 }
-// DebugLoc::print: file:line:col (and " @[ ...]" for inlined-at, not ported)
-fn laa_fmt_debug_loc(b: u8[>..]&, dl: i32) {
-    let sc = di_slot(dl, "scope");
-    if di_slot(dl, "inlinedAt") >= 0 { laa_not_ported("printing an inlined debug location"); }
-    let file = di_scope_file(sc);
-    if file >= 0 { let fnm = di_slot(file, "filename"); if fnm >= 0 { b.append(sbytes(mds[fnm].extra)); } }
-    b.push(':');
-    laa_fmt_u64(b, di_int(dl, "line") as u64);
-    b.push(':');
-    laa_fmt_u64(b, di_int(dl, "column") as u64);
-}
+// ore::NV("Location", DebugLoc): DiagnosticInfoOptimizationBase::Argument(Key, DebugLoc), "file:line:col"
+fn laa_fmt_debug_loc(b: u8[>..]&, dl: i32) { rm_debug_loc_arg(dl, b); }
 
 // LoopAccessInfo(L, SE, TTI, TLI, AA, DT, LI, AC, AllowPartial): analyse l into the lai_* state
 fn lai_compute(l: i32, allow_partial: bool) {
@@ -1699,6 +1705,8 @@ fn lai_compute(l: i32, allow_partial: bool) {
     lai_has_convergent = false;
     lai_has_report = false;
     lai_report.resize(0);
+    lai_report_dl = -1;
+    lai_report_bb = -1;
     lai_has_complete_rt = false;
     lai_st_st_inv = false;
     lai_ld_st_inv = false;

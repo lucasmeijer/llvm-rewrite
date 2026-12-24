@@ -66,7 +66,12 @@ fn lvx_attach_runtime_checks(has_bw: bool) {
     let sc, sb = lrt_scev_checks();
     if sb >= 0 && pred_count(sb) == 0 { lvx_attach_check_block(sc, sb, has_bw); }
     let mc, mb = lrt_mem_checks();
-    if mb >= 0 && pred_count(mb) == 0 { lvx_attach_check_block(mc, mb, has_bw); }
+    if mb >= 0 && pred_count(mb) == 0 {
+        if lv_opt_for_size {
+            lv_analysis_at_loop(lvx_l, "Code-size may be reduced by not forcing vectorization, or by source-code modifications eliminating the need for runtime checks (e.g., adding 'restrict').");
+        }
+        lvx_attach_check_block(mc, mb, has_bw);
+    }
 }
 // VPlanTransforms::attachCheckBlock: insertCheckBlockBeforeVectorLoop + addBypassBranch
 fn lvx_attach_check_block(cond: i32, bb: i32, has_bw: bool) {
@@ -324,8 +329,9 @@ fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
     let rse = lvx_requires_scalar_epilogue();
     if kind == LVX_KIND_NONE { vpt_remove_branch_on_const(false); }
     if vp_single_succ(vph.entry) == vp_scalar_preheader() {
-        // the vector loop would be dead: nothing is generated (the VectorizationDead remark has the loop-vectorize
-        // tag, which our remark filters never select); the epilogue path would go on with an unexecuted main plan
+        // the vector loop would be dead: nothing is generated; the epilogue path would go on with an unexecuted
+        // main plan
+        lv_analysis_at_loop(lvx_l, "Created vector loop never executes due to insufficient trip count.");
         if kind != LVX_KIND_NONE { vp_unported("a vector loop that never executes, with epilogue vectorization"); }
         return;
     }
