@@ -6539,6 +6539,7 @@ tests/imported/llvm/Transforms/ArgumentPromotion/volatile-atomic.ll::opt
 tests/imported/llvm/Transforms/ArgumentPromotion/volatile-atomic.ll::roundtrip
 tests/imported/llvm/Transforms/AssignGUID/assign_guid.ll::opt
 tests/imported/llvm/Transforms/AssignGUID/assign_guid.ll::roundtrip
+tests/imported/llvm/Transforms/AtomicExpand/X86/expand-atomic-non-integer.ll::opt
 tests/imported/llvm/Transforms/AtomicExpand/X86/expand-atomic-non-integer.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/ArgumentPromotion/2008-02-01-ReturnAttrs.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/ArgumentPromotion/2008-07-02-array-indexing.ll::roundtrip
@@ -6931,6 +6932,7 @@ tests/imported/llvm/Transforms/ConstantHoisting/X86/dbg-samebasicblock.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/dbg-samebasicblock.ll::roundtrip
 tests/imported/llvm/Transforms/ConstantHoisting/X86/delete-dead-cast-inst.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/delete-dead-cast-inst.ll::roundtrip
+tests/imported/llvm/Transforms/ConstantHoisting/X86/ehpad.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/ehpad.ll::roundtrip
 tests/imported/llvm/Transforms/ConstantHoisting/X86/ehphi.ll::opt
 tests/imported/llvm/Transforms/ConstantHoisting/X86/ehphi.ll::roundtrip
@@ -17707,6 +17709,7 @@ tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/load-relative.ll::ro
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memcpy-inline-non-constant-len.ll::roundtrip
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memset-inline-non-constant-len.ll::roundtrip
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/memset-pattern.ll::roundtrip
+tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/objc-arc.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/X86/objc-arc.ll::roundtrip
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/constant-intrinscs-dead-code.ll::opt
 tests/imported/llvm/Transforms/PreISelIntrinsicLowering/constant-intrinscs-dead-code.ll::roundtrip
@@ -21613,6 +21616,7 @@ tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::opt
 tests/pass/argpromotion/new-function-name-bumps-unique-counter.ll::roundtrip
 tests/pass/argpromotion/promoted-ptr-vector-min-legal-vector-width.ll::opt
 tests/pass/argpromotion/promoted-ptr-vector-min-legal-vector-width.ll::roundtrip
+tests/pass/atomic-expand/x86-cc-and-bit-test-intrinsics.ll::opt
 tests/pass/atomic-expand/x86-cc-and-bit-test-intrinsics.ll::roundtrip
 tests/pass/cfguard/check.ll::roundtrip
 tests/pass/cfguard/dispatch.ll::roundtrip
