@@ -28,6 +28,7 @@ import datalayout;
 import apint;
 import pm;
 import flags;
+import constfold;
 import cfold;
 
 let TCK_RECIP_THROUGHPUT: i64 = 0;
@@ -76,6 +77,13 @@ var x86_is_ps_os = false;
 var x86_is_linux_os = false;
 var x86_pic = false;           // TargetMachine::isPositionIndependent
 var x86_reloc_static = false;  // getRelocationModel() == Reloc::Static
+// TargetMachine::getCodeModel(), CodeModel::Model: 0 Tiny, 1 Small, 2 Kernel, 3 Medium, 4 Large
+var x86_code_model: i64 = 1;
+var x86_cm_module: i64 = -1;   // llc: the module's "Code Model" flag (applied when -code-model is not given)
+let CM_SMALL: i64 = 1;
+let CM_KERNEL: i64 = 2;
+let CM_MEDIUM: i64 = 3;
+let CM_LARGE: i64 = 4;
 var x86_is64 = false;          // Is64Bit (also read by tti.goose)
 var x86_tune_sched: i64 = -1;  // the TuneCPU's scheduling model (gen_x86target.goose X86SM_*), -1 none
 var x86_st_key: u8[>..] = [];  // the subtarget the lowering tables were built for
@@ -202,6 +210,19 @@ fn x86_subtarget_init(triple: const u8[:], fv: i32) {
         // Darwin: PIC on x86-64, DynamicNoPIC on 32-bit; Win64: PIC; otherwise Static
         x86_pic = (x86_os == 1 && x86_st_is64) || (x86_os == 2 && x86_st_is64);
         x86_reloc_static = !x86_pic && x86_os != 1;
+    }
+
+    // getEffectiveX86CodeModel(TT, -code-model, JIT = false); llc then applies M->getCodeModel() if none was given
+    x86_code_model = CM_SMALL;
+    if flag_given("code-model") {
+        let v = flag_str("code-model");
+        if v == "tiny" { fatal("target does not support the tiny CodeModel"); }
+        else if v == "small" { x86_code_model = CM_SMALL; } else if v == "kernel" { x86_code_model = CM_KERNEL; }
+        else if v == "medium" { x86_code_model = CM_MEDIUM; } else if v == "large" { x86_code_model = CM_LARGE; }
+        else { fatal(str("for the --code-model option: Cannot find option named '", v, "'!")); }
+    } else if x86_cm_module >= 0 {
+        if x86_cm_module == 0 || x86_cm_module > CM_LARGE { x86_np("the tiny code model (module flag \"Code Model\")"); }
+        x86_code_model = x86_cm_module;
     }
 
     var cpu: const u8[:] = cl_mcpu[..];
@@ -1010,11 +1031,17 @@ let XMO_COFFSTUB = 7;
 let XMO_DARWIN_NONLAZY = 8;
 let XMO_DARWIN_NONLAZY_PIC_BASE = 9;
 
-// X86Subtarget::classifyLocalReference (small code model)
+// X86Subtarget::classifyLocalReference
 fn x86_classify_local_reference(gv: i32) -> i64 {
-    if xst_allowTaggedGlobals() && gv >= 0 && vals[gv].kind != VK_FUNC { return XMO_GOTPCREL_NORELAX; }
+    if xst_allowTaggedGlobals() && x86_code_model != CM_LARGE && gv >= 0 && vals[gv].kind != VK_FUNC { return XMO_GOTPCREL_NORELAX; }
     if !x86_pic { return XMO_NO_FLAG; }
-    if x86_st_is64 { return XMO_NO_FLAG; }
+    if x86_st_is64 {
+        if x86_os == 0 {
+            if x86_code_model == CM_LARGE { return XMO_GOTOFF; }
+            if gv >= 0 { return if x86_is_large_global_value(gv) { XMO_GOTOFF } else { XMO_NO_FLAG }; }
+        }
+        return XMO_NO_FLAG;
+    }
     if x86_os == 2 { return XMO_NO_FLAG; }
     if x86_os == 1 {
         let g = globs[glob_of(gv)];
@@ -1024,14 +1051,16 @@ fn x86_classify_local_reference(gv: i32) -> i64 {
     return XMO_GOTOFF;
 }
 
-// X86Subtarget::classifyGlobalReference (small code model; no !absolute_symbol ranges)
+// X86Subtarget::classifyGlobalReference (no !absolute_symbol ranges)
 fn x86_classify_global_reference(gv: i32) -> i64 {
+    if x86_code_model == CM_LARGE && !x86_pic { return XMO_NO_FLAG; }
     if x86_dso_local(gv) { return x86_classify_local_reference(gv); }
     if x86_os == 2 {
         if globs[glob_of(gv)].dll == 1 { return XMO_DLLIMPORT; }
         return XMO_COFFSTUB;
     }
     if x86_st_is64 {
+        if x86_code_model == CM_LARGE { return if x86_os == 0 { XMO_GOT } else { XMO_NO_FLAG }; }
         if xst_allowTaggedGlobals() && vals[gv].kind != VK_FUNC { return XMO_GOTPCREL_NORELAX; }
         return XMO_GOTPCREL;
     }
@@ -1046,19 +1075,148 @@ fn x86_is_global_relative_to_pic_base(f: i64) -> bool {
     f == XMO_GOTOFF || f == XMO_GOT || f == XMO_PIC_BASE_OFFSET || f == XMO_DARWIN_NONLAZY_PIC_BASE
 }
 
-// X86TargetLowering::isLegalAddressingMode (small code model)
-fn x86_legal_addressing_mode(base_gv: i32, off: i64, has_base: bool, scale: i64) -> bool {
-    // X86::isOffsetSuitableForCodeModel
+// X86::isOffsetSuitableForCodeModel
+fn x86_offset_suitable_for_code_model(off: i64, cm: i64, symbolic: bool) -> bool {
     if off < -2147483648 || off > 2147483647 { return false; }
-    if base_gv >= 0 && off >= 16 * 1024 * 1024 { return false; }
+    if !symbolic { return true; }
+    if cm == CM_LARGE { return true; }
+    if cm == CM_KERNEL { return off >= 0; }
+    return off < 16 * 1024 * 1024;
+}
+
+// X86TargetLowering::isLegalAddressingMode
+fn x86_legal_addressing_mode(base_gv: i32, off: i64, has_base: bool, scale: i64) -> bool {
+    if !x86_offset_suitable_for_code_model(off, x86_code_model, base_gv >= 0) { return false; }
     if base_gv >= 0 {
         let fl = x86_classify_global_reference(base_gv);
         if x86_is_global_stub_reference(fl) { return false; }
         if has_base && x86_is_global_relative_to_pic_base(fl) { return false; }
-        if x86_pic && x86_st_is64 && (off != 0 || scale > 1) { return false; }
+        if (x86_code_model != CM_SMALL || x86_pic) && x86_st_is64 && (off != 0 || scale > 1) { return false; }
     }
     if scale == 0 || scale == 1 || scale == 2 || scale == 4 || scale == 8 { return true; }
     if scale == 3 || scale == 5 || scale == 9 { return !has_base; }
+    return false;
+}
+
+// TargetMachine::isLargeGlobalValue (x86-64 ELF: the callers check)
+fn x86_is_large_global_value(gv0: i32) -> bool {
+    if !x86_st_is64 { return false; }
+    if x86_os != 0 { return x86_code_model == CM_LARGE; }
+    let gv = x86_aliasee_object(gv0);
+    if gv < 0 { return true; }
+    let g = globs[glob_of(gv)];
+    if vals[gv].kind != VK_GVAR {
+        if g.section >= 0 { return x86_is_section_prefix(sbytes(g.section), ".ltext"); }
+        return x86_code_model == CM_LARGE;
+    }
+    if g.tls != 0 { return false; }
+    // the global's code_model attribute (printer encoding: 2 small, 5 large)
+    if g.code_model == 2 { return false; }
+    if g.code_model == 5 { return true; }
+    if g.section >= 0 {
+        let nm = sbytes(g.section);
+        return x86_is_section_prefix(nm, ".lbss") || x86_is_section_prefix(nm, ".ldata") || x86_is_section_prefix(nm, ".lrodata");
+    }
+    if x86_code_model == CM_MEDIUM || x86_code_model == CM_LARGE {
+        if !cf_ty_is_sized(g.vty) { return true; }
+        if g.is_decl != 0 {
+            let n = val_name(gv);
+            if n == "__ehdr_start" || starts_with(n, "__start_") || starts_with(n, "__stop_") { return true; }
+        }
+        if !x86_is_declaration_for_linker(gv) && x86_is_read_only_with_rel(gv) { return false; }
+        let size = dl_alloc_size(g.vty);
+        return size == 0 || size as! u64 > flag_int("large-data-threshold", 0) as! u64;
+    }
+    return false;
+}
+fn x86_is_section_prefix(name: const u8[:], prefix: const u8[:]) -> bool {
+    starts_with(name, prefix) && (name.len == prefix.len || name[prefix.len] == '.')
+}
+// TargetLoweringObjectFile::getKindForGlobal(GV, TM).isReadOnlyWithRel() of a non-TLS definition: only
+// a constant with a dynamically relocated initializer (or a ptrauth one) is; BSS needs a non-constant
+fn x86_is_read_only_with_rel(gv: i32) -> bool {
+    let g = globs[glob_of(gv)];
+    if g.linkage as i64 == LK_COMMON || g.is_const == 0 || nops(gv) == 0 { return false; }
+    let c = op(gv, 0);
+    let ri = x86_relocation_info(c);
+    if ri == 0 { return false; }
+    if x86_contains_ptrauth(c) { return true; }
+    return !x86_reloc_static && ri == 2;
+}
+// Constant::getRelocationInfo: 0 NoRelocation, 1 LocalRelocation, 2 GlobalRelocation
+recursive fn x86_relocation_info(c: i32) -> i64 {
+    let k = vals[c].kind;
+    if k == VK_FUNC || k == VK_GVAR || k == VK_ALIAS || k == VK_IFUNC { return 2; }
+    if k == VK_BLOCKADDR { return 2; }   // a Function's relocation info: GlobalRelocation
+    if k == VK_CEXPR && cexpr_op(c) == OP_SUB {
+        let l = op(c, 0);
+        let r = op(c, 1);
+        if vals[l].kind == VK_CEXPR && vals[r].kind == VK_CEXPR &&
+           (cexpr_op(l) == OP_PTRTOINT || cexpr_op(l) == OP_PTRTOADDR) &&
+           (cexpr_op(r) == OP_PTRTOINT || cexpr_op(r) == OP_PTRTOADDR) {
+            let l0 = op(l, 0);
+            let r0 = op(r, 0);
+            if vals[l0].kind == VK_BLOCKADDR && vals[r0].kind == VK_BLOCKADDR && op(l0, 0) == op(r0, 0) { return 0; }
+            let rb = x86_strip_inbounds_constant_offsets(r0);
+            if x86_is_global_value(rb) {
+                let lb = x86_strip_inbounds_constant_offsets(l0);
+                if x86_is_global_value(lb) {
+                    if globs[glob_of(lb)].dso_local != 0 && globs[glob_of(rb)].dso_local != 0 { return 1; }
+                } else if vals[lb].kind == VK_DSOLOCAL {
+                    if globs[glob_of(rb)].dso_local != 0 { return 1; }
+                }
+            }
+        }
+    }
+    var r: i64 = 0;
+    for j in nops(c) {
+        let o = op(c, j);
+        if o >= 0 { let x = x86_relocation_info(o); if x > r { r = x; } }
+    }
+    return r;
+}
+// GlobalValue::getAliaseeObject (-1: none)
+fn x86_aliasee_object(v: i32) -> i32 {
+    var c = v;
+    for k in 64 {
+        let kk = vals[c].kind;
+        if kk == VK_GVAR || kk == VK_FUNC || kk == VK_IFUNC { return c; }
+        if kk == VK_ALIAS { c = op(c, 0); continue; }
+        if kk == VK_CEXPR {
+            let o = cexpr_op(c);
+            if o == OP_ADD || o == OP_SUB { fatal("llc: isLargeGlobalValue of an alias of an add / sub expression is not implemented yet in the Goose llc"); }
+            if o == OP_INTTOPTR || o == OP_PTRTOINT || o == OP_PTRTOADDR || o == OP_BITCAST || o == OP_ADDRSPACECAST || o == OP_GEP { c = op(c, 0); continue; }
+        }
+        return -1;
+    }
+    return -1;
+}
+// Value::stripInBoundsConstantOffsets for a constant
+fn x86_strip_inbounds_constant_offsets(c0: i32) -> i32 {
+    var c = c0;
+    loop {
+        if vals[c].kind != VK_CEXPR { return c; }
+        let o = cexpr_op(c);
+        if o == OP_GEP {
+            if (op_flags(c) & GEP_INBOUNDS) == 0 { return c; }
+            for k in 1..nops(c) { if vals[op(c, k)].kind != VK_CINT && !(is_constant(op(c, k)) && is_null_value(op(c, k))) { return c; } }
+            c = op(c, 0);
+            continue;
+        }
+        if o == OP_BITCAST || o == OP_ADDRSPACECAST { c = op(c, 0); continue; }
+        return c;
+    }
+}
+fn x86_is_global_value(v: i32) -> bool {
+    let k = vals[v].kind;
+    k == VK_FUNC || k == VK_GVAR || k == VK_ALIAS || k == VK_IFUNC
+}
+// containsConstantPtrAuth (TargetLoweringObjectFile.cpp)
+recursive fn x86_contains_ptrauth(c: i32) -> bool {
+    let k = vals[c].kind;
+    if k == VK_PTRAUTH { return true; }
+    if k == VK_BLOCKADDR || x86_is_global_value(c) { return false; }
+    for j in nops(c) { let o = op(c, j); if o >= 0 && x86_contains_ptrauth(o) { return true; } }
     return false;
 }
 

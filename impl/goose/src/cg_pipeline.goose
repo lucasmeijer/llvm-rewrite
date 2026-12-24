@@ -119,7 +119,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "expandvp-override-evl-transform", "expandvp-override-mask-transform", "consthoist-gep", "consthoist-with-block-frequency",
     "fast-isel", "enable-selectiondag-sp", "disable-check-noreturn-call", "relocation-model",
     "goose-scev-trace",                                  // development: SCEV value-map trace (scev.goose)
-    "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls",
+    "frame-pointer", "disable-tail-calls", "stackrealign", "tailcallopt", "global-isel", "code-model", "emulated-tls", "large-data-threshold",
     // backend-only options: nothing before instruction selection reads them
     "disable-peephole", "show-mc-encoding", "fast-isel-abort", "function-sections", "data-sections",
     "no-integrated-as", "stack-symbol-ordering", "stats", "asm-verbose", "x86-asm-syntax", "pre-RA-sched",
@@ -132,7 +132,21 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "x86-use-fsrm-for-memcpy", "x86-speculative-load-hardening",
     // only asserts on the DomTreeUpdater simplifyCFG gets (DwarfEHPrepare already passes one)
     "simplifycfg-require-and-preserve-domtree",
+    "large-eh-encoding", "restrict-statepoint-remat", "max-registers-for-gc-values", "use-registers-for-deopt-values",
+    "fixup-allow-gcptr-in-csr",
 ];
+
+// the known options that are not cl::opt<bool> (cl::ValueRequired): "-name value" is "-name=value"
+let CG_VALUE_FLAGS: const u8[:][] = [
+    "code-model", "relocation-model", "frame-pointer", "large-data-threshold", "x86-asm-syntax", "regalloc", "misched",
+    "pre-RA-sched", "debugger-tune", "align-loops", "basic-block-sections", "info-output-file", "fast-isel-abort",
+    "global-isel-abort", "debug-only", "lsr-complexity-limit", "lsr-setupcost-depth-limit", "cgp-freq-ratio-to-skip-merge",
+    "cgp-max-address-users-to-scan", "expandvp-override-evl-transform", "expandvp-override-mask-transform",
+];
+fn cg_flag_takes_value(name: const u8[:]) -> bool {
+    for k in CG_VALUE_FLAGS { if k == name { return true; } }
+    return false;
+}
 
 fn cg_flag_known(name: const u8[:]) -> bool {
     for k in CG_KNOWN_FLAGS { if k == name { return true; } }
@@ -212,8 +226,9 @@ fn cg_run(m: i32) {
     flags_check_unsupported();
     // GlobalISel replaces SelectionDAG (and fast-isel) and changes what StackProtector and others see
     if flag_given("global-isel") && flag_bool("global-isel", true) { cg_np("-global-isel"); }
-    // the x86-64 default is the small code model; the others change addressing-mode legality and TLS / stack guards
-    if flag_given("code-model") && flag_str("code-model") != "small" { cg_np(str("-code-model=", flag_str("code-model"))); }
+    // llc: Target->setCodeModel(*M->getCodeModel()) when -code-model is not given (before any TTI is built)
+    x86_cm_module = x86_module_flag_int(m, "Code Model");
+    tti_last_kind = -1;
     st_init_target_machine(m);
     cg_emutls = emutls_enabled(m);
     var passes: i32[>..<] = [];

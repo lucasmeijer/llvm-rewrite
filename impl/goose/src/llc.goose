@@ -78,6 +78,7 @@ fn main() {
         }
         else if starts_with(a, "-mtriple=") { mtriple.clear(); triple_normalize(a[9..], mtriple); }
         else if a == "-mtriple" { i++; if i < av.len { mtriple.clear(); triple_normalize(av[i], mtriple); } }
+        else if a == "-mcpu" { i++; if i < av.len { cl_mcpu.clear(); cl_mcpu.append(av[i]); } }
         else if starts_with(a, "-mcpu=") { let v = av[i][6 + (av[i].len - a.len)..]; cl_mcpu.clear(); cl_mcpu.append(v); }
         else if starts_with(a, "-mattr=") {
             // cl::list, CommaSeparated; SubtargetFeatures::AddFeature lowercases and adds a missing '+'
@@ -97,10 +98,16 @@ fn main() {
             let lead: i64 = if starts_with(a, "--") { 2 } else { 1 };
             let eq = find(a, "=");
             let name = if eq < 0 { a[lead..] } else { a[lead..eq] };
-            let value = if eq < 0 { "" } else { a[eq + 1..] };
+            var value = if eq < 0 { "" } else { a[eq + 1..] };
             if !cg_flag_known(name) {
                 write_stderr(str("llc: unsupported option '", av[i], "'\n"));
                 exit(1);
+            }
+            // a cl::opt whose value is required takes the next argument when there is no '='
+            if eq < 0 && cg_flag_takes_value(name) {
+                i++;
+                if i >= av.len { write_stderr(str("llc: option '", a, "' requires a value\n")); exit(1); }
+                value = av[i];
             }
             flag_set(name, value);
         }

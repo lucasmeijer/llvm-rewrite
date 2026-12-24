@@ -56,7 +56,7 @@ fn tti_init_function(fv: i32, m: i32) {
 fn tti_init_function_uncached(fv: i32, t: i32) {
     if t < 0 || sbytes(t).len == 0 { tti_kind = TTI_NONE; return; }
     let s = sbytes(t);
-    if starts_with(s, "x86_64") || starts_with(s, "i386") || starts_with(s, "i686") || starts_with(s, "i586") ||
+    if starts_with(s, "x86_64") || starts_with(s, "amd64") || starts_with(s, "i386") || starts_with(s, "i686") || starts_with(s, "i586") ||
        starts_with(s, "i486") || starts_with(s, "x86") {
         tti_kind = TTI_X86;
         x86_subtarget_init(s, fv);

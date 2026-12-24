@@ -5,8 +5,7 @@
 // (llvm/lib/CodeGen/Analysis.cpp, scalar return values) and SplitBlockAndInsertIfThen with a given ThenBlock.
 //
 // The SSP layout map only matters to MachineFrameInfo and is not kept. Not ported (fail loudly): Windows security
-// cookies, OpenBSD's __guard_local / __stack_smash_handler, -stack-protector-guard-symbol, the kernel code model's
-// %gs guard, funclet personalities, aggregate return values in the tail-call check, optimization remarks.
+// cookies, funclet personalities, aggregate return values in the tail-call check, optimization remarks.
 import std;
 import ir;
 import irutil;
@@ -230,7 +229,7 @@ fn sp_get_stack_guard(m: i32) -> i32, bool {
     var gv_guard: i32 = -1;
     if sp_has_tls_slot() {
         // X86TargetLowering::getIRStackGuard
-        var as_: i64 = 257;   // getAddressSpace(): %fs for x86-64 outside the kernel code model
+        var as_: i64 = if x86_code_model == CM_KERNEL { 256 } else { 257 };   // getAddressSpace(): %gs / %fs
         var off: i64 = 0x28;
         if sp_tt.os == TOS_Fuchsia { off = 0x10; }
         else {
@@ -238,12 +237,40 @@ fn sp_get_stack_guard(m: i32) -> i32, bool {
             if fo != -1 { off = fo; }
             let reg = sp_module_flag_str(m, "stack-protector-guard-reg");
             if reg == "fs" { as_ = 257; } else if reg == "gs" { as_ = 256; }
-            if sp_module_flag_str(m, "stack-protector-guard-symbol").len > 0 { sp_np("-stack-protector-guard-symbol"); }
+            let sym = sp_module_flag_str(m, "stack-protector-guard-symbol");
+            if sym.len > 0 {
+                // M->getGlobalVariable(GuardSymb) (non-local only), else a new external i64 in the guard's address space
+                let ex = symtab_lookup(modules[m].symtab, intern(sym));
+                if ex >= 0 {
+                    let lk = globs[glob_of(ex)].linkage as i64;
+                    if vals[ex].kind != VK_GVAR || lk == LK_INTERNAL || lk == LK_PRIVATE { sp_np("a -stack-protector-guard-symbol whose name is taken"); }
+                    gv_guard = ex;
+                } else {
+                    gv_guard = ig_new_gvar(m, T_I64, false, LK_EXTERNAL, -1, 0, as_);
+                    globs[glob_of(gv_guard)].is_decl = 1;
+                    module_append_global(gv_guard);
+                    set_name(gv_guard, sym);
+                    // setDSOLocal(M->getDirectAccessExternalData())
+                    let dae = module_flag_int(m, "direct-access-external-data");
+                    let pic = module_flag_int(m, "PIC Level");
+                    let direct = if dae != -1 { dae > 0 } else { pic <= 0 };
+                    globs[glob_of(gv_guard)].dso_local = if direct { 1 } else { 0 };
+                }
+            }
         }
         // SegmentOffset: inttoptr (i32 Offset to ptr addrspace(AS))
-        gv_guard = ce_cast(OP_INTTOPTR, c_int(T_I32, off), ty_ptr(as_));
+        if gv_guard < 0 { gv_guard = ce_cast(OP_INTTOPTR, c_int(T_I32, off), ty_ptr(as_)); }
     } else if sp_tt.os == TOS_OpenBSD {
-        sp_np("OpenBSD's __guard_local stack guard");
+        // TargetLoweringBase::getIRStackGuard: STACK_CHECK_GUARD is __guard_local; getOrInsertGlobal, hidden
+        let ex = symtab_lookup(modules[m].symtab, intern("__guard_local"));
+        if ex >= 0 && vals[ex].kind != VK_GVAR { sp_np("a non-variable named __guard_local"); }
+        if ex >= 0 { gv_guard = ex; } else {
+            gv_guard = ig_new_gvar_sp(m);
+            module_append_global(gv_guard);
+            set_name(gv_guard, "__guard_local");
+        }
+        globs[glob_of(gv_guard)].vis = 1;
+        if globs[glob_of(gv_guard)].linkage as i64 != LK_EXTERN_WEAK { globs[glob_of(gv_guard)].dso_local = 1; }
     }
     let mode = sp_module_flag_str(m, "stack-protector-guard");
     if (mode == "tls" || mode.len == 0) && gv_guard >= 0 {
@@ -252,6 +279,7 @@ fn sp_get_stack_guard(m: i32) -> i32, bool {
     }
     // insertSSPDeclarations: __stack_chk_guard
     if x86_is_windows() { sp_np("Windows security cookies"); }
+    if sp_tt.os == TOS_OpenBSD { sp_np("OpenBSD's __guard_local with a non-TLS stack-protector-guard"); }
     if !((mode == "tls" || mode.len == 0) && sp_has_tls_slot()) {
         let ex = symtab_lookup(modules[m].symtab, intern("__stack_chk_guard"));
         if ex < 0 {
@@ -301,13 +329,22 @@ fn sp_create_fail_bb(fv: i32) -> i32 {
     irb_dl = -1;
     let sp = func_subprogram(fv);
     if sp >= 0 { irb_dl = di_location_get(0, 0, sp, -1, false); }
-    // STACKPROTECTOR_CHECK_FAIL: __stack_chk_fail
-    let fty = ty_func_of(T_VOID, [], false);
+    // STACKPROTECTOR_CHECK_FAIL: __stack_chk_fail; on OpenBSD STACK_SMASH_HANDLER: __stack_smash_handler(name)
+    let m = globs[glob_of(fv)].module;
+    let ssh = sp_tt.os == TOS_OpenBSD;
+    let fname = if ssh { "__stack_smash_handler" } else { "__stack_chk_fail" };
+    let fty = if ssh { ty_func_of(T_VOID, [T_PTR], false) } else { ty_func_of(T_VOID, [], false) };
     // Module::getOrInsertFunction: an existing global of that name (a function of another type, an alias) is
     // the callee as it is
-    let ex = symtab_lookup(modules[globs[glob_of(fv)].module].symtab, intern("__stack_chk_fail"));
-    let f = if ex >= 0 { ex } else { module_get_or_insert_function("__stack_chk_fail", fty, 0) };
-    let call = create_inst(OP_CALL, T_VOID, [f]);
+    let ex = symtab_lookup(modules[m].symtab, intern(fname));
+    let f = if ex >= 0 { ex } else { module_get_or_insert_function(fname, fty, 0) };
+    var call: i32 = -1;
+    if ssh {
+        let str_gv = sp_create_global_string(m, val_name(fv), "SSH");
+        call = create_inst(OP_CALL, T_VOID, [str_gv, f]);
+    } else {
+        call = create_inst(OP_CALL, T_VOID, [f]);
+    }
     insts[inst_of(call)].ty2 = fty;
     irb_insert(call, "", false);
     // Call->addFnAttr(Attribute::NoReturn)
@@ -316,6 +353,28 @@ fn sp_create_fail_bb(fv: i32) -> i32 {
     insts[inst_of(call)].attrs = alist_get(sets[..]);
     irb_insert(create_inst(OP_UNREACHABLE, T_VOID, []), "", false);
     return fb;
+}
+
+// IRBuilder::CreateGlobalString(Str, Name): private unnamed_addr constant [N+1 x i8], align 1, at the module's end
+fn sp_create_global_string(m: i32, bytes: const u8[:], name: const u8[:]) -> i32 {
+    var els: i32[>..<] = [];
+    for b in bytes { els.push(c_int(T_I8, b as i64)); }
+    els.push(c_int(T_I8, 0));
+    let init = c_aggregate(ty_array(T_I8, els.len), els);
+    let gv = new_glob(VK_GVAR, ty_ptr(0), -1, 1);
+    let g = glob_of(gv);
+    globs[g].module = m;
+    globs[g].vty = vals[init].ty;
+    globs[g].is_const = 1;
+    globs[g].is_decl = 0;
+    globs[g].linkage = LK_PRIVATE as u8;
+    globs[g].dso_local = 1;
+    globs[g].unnamed = 2;
+    globs[g].align = 1;
+    set_op(gv, 0, init);
+    symtab_set_name(modules[m].symtab, gv, name, true);
+    module_append_global(gv);
+    return gv;
 }
 
 // isNoopBitcast(T1, T2, TLI)
