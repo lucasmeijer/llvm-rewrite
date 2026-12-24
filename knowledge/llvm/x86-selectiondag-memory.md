@@ -38,3 +38,18 @@ SelectionDAG emits `rep movsq`); the behaviour is the same.
 - After CSE an X86 IMPLICIT_DEF (from a pattern like `(X86bsr undef, x)`) can collide with the IMPLICIT_DEF that
   Select_UNDEF morphs another `undef` into: SelectNodeTo must then RAUW the old node (it is not "the caller's
   problem").
+
+## Overwritten memset stores die in the DAG combiner, in three steps
+
+A memset expanded to stores followed by stores that overwrite it (e.g. `memset(p, 0, 48)` then two 16-byte stores of
+constants to p and p+16) keeps only the memset store nobody overwrote. It takes three combines working together
+(verified with a 48-byte repro: llc keeps one `movaps %xmm0, 32(%rsp)`):
+1. visitSTORE -> findBetterNeighborChains / FindBetterChain moves each later store's chain from the memset's
+   TokenFactor to the one memset store it overlaps (GatherAllAliases).
+2. visitTokenFactor of the TokenFactor that joins everything: it inlines the single-use memset TokenFactor and
+   then prunes the operands that are chain predecessors of other operands (a covered memset store is the chain of
+   the store that overwrites it). That leaves each covered memset store with one use.
+3. visitSTORE of the later store again: its chain is now a single-use store that it contains (BaseIndexOffset
+   contains), so `CombineTo(ST1, ST1->getChain())` deletes it.
+Without visitTokenFactor (jai before dc26d23f) step 3 never fires: the stores stay as dead writes.
+visitLIFETIME_END does the same for stores right before `lifetime.end` of the object they write into.

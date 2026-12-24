@@ -5341,3 +5341,6 @@ Not ported / next steps:
   X86 isUsedByReturnOnly, LegalizeDAG.cpp:2173). `ret (floor x)` is push/call/pop/ret in jai, `jmp floor@PLT` in llc.
   Needs xl_make_lib_call to pass is_tail_call with the return's chain and the legalizer to accept the TC_RETURN root
   as the node's replacement (LLVM returns {DAG.getRoot(), DAG.getRoot()}).
+- visitTokenFactor (xl_visit_token_factor.jai) was missing altogether: TokenFactors were never inlined or pruned.
+  With it, overwritten memset stores die (knowledge/llvm/x86-selectiondag-memory.md), memops_sizes main -14,
+  Puzzle -4. visitLIFETIME_END (xl_visit_lifetime.jai) removes stores into an object right before its lifetime ends.
