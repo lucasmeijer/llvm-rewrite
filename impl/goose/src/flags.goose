@@ -218,6 +218,11 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "wholeprogramdevirt-keep-unreachable-function", "wholeprogramdevirt-check", "wholeprogramdevirt-skip",
     "devirtualize-speculatively", "pass-remarks", "hot-cold-static-analysis", "hotcoldsplit-threshold", "enable-cold-section",
     "hotcoldsplit-cold-section-name", "hotcoldsplit-max-params", "hotcoldsplit-cold-probability-denom",
+    "pass-remarks-missed", "pass-remarks-analysis",
+    "extract-blocks-file", "extract-blocks-erase-funcs",
+    "disable-partial-inlining", "disable-mr-partial-inlining", "pi-force-live-exit-outline", "pi-mark-coldcc",
+    "skip-partial-inlining-cost-analysis", "min-region-size-ratio", "min-block-execution", "cold-branch-ratio",
+    "max-num-inline-blocks", "max-partial-inlining", "outline-region-freq-percent", "partial-inlining-extra-penalty",
     "scale-partial-sample-profile-working-set-size", "supports-hot-cold-new", "stack-safety-run",
     "mergefunc-use-aliases", "mergefunc-preserve-debug-info", "mergefunc-verify",  // mergefunc
     "likely-branch-weight", "unlikely-branch-weight",                      // lower-expect
@@ -259,8 +264,14 @@ fn flags_check_unsupported() {
     // optimization remarks: only wpd.goose and loop_unroll_and_jam.goose emit them, so only their pass names are
     // accepted as the -pass-remarks regex
     if flag_given("pass-remarks") && flag_str("pass-remarks") != "wholeprogramdevirt" && flag_str("pass-remarks") != "loop-unroll-and-jam" &&
-       flag_str("pass-remarks") != "hotcoldsplit" {
+       flag_str("pass-remarks") != "hotcoldsplit" && flag_str("pass-remarks") != "partial-inlining" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
+    }
+    // missed / analysis remarks: only partial_inliner.goose emits them
+    for fl in ["pass-remarks-missed", "pass-remarks-analysis"] {
+        if flag_given(fl) && flag_str(fl) != "partial-inlining" {
+            fatal(str("opt: -", fl, "=", flag_str(fl), " (optimization remarks of other passes) is not supported yet"));
+        }
     }
 }
 

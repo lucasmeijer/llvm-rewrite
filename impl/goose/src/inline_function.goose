@@ -2243,6 +2243,8 @@ fn block_terminating_musttail(bb: i32) -> i32 {
     return -1;
 }
 
+// InlineFunction's ForwardVarArgsTo (-1 = nullptr; only PartialInlining sets it, around its call)
+var if_forward_varargs_to: i32 = -1;
 fn inline_function(cb: i32, merge_attrs: bool, insert_lifetime: bool, track_history: bool, with_psi: bool, with_bfi: bool, aa_fn: i32) -> bool {
     ifi_inlined_call_sites.resize(0);
     ifi_static_allocas.resize(0);
@@ -2387,8 +2389,9 @@ fn inline_function_impl(cb: i32, merge_attrs: bool, insert_lifetime: bool, track
                 var ci = i;
                 i = inst_next(i);
                 if iop(ci) != OP_CALL { continue; }
-                if va_fwd.len > 0 && insts[inst_of(ci)].pred == 2 {
-                    // forward the call site's varargs (CallInst::Create without a tail kind or name)
+                if va_fwd.len > 0 && ((if_forward_varargs_to >= 0 && cb_callee(ci) == if_forward_varargs_to) || insts[inst_of(ci)].pred == 2) {
+                    // forward the call site's varargs to the ForwardVarArgsTo function and to musttail calls
+                    // (CallInst::Create without a tail kind or name)
                     let al = insts[inst_of(ci)].attrs;
                     let fty = insts[inst_of(ci)].ty2;
                     var sets: i32[>..<] = [alist_fn(al), alist_ret(al)];

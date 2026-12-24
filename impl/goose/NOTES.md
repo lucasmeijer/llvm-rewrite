@@ -2035,7 +2035,17 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   markFunctionCold always sets the outlined function's entry count to 0. Goose has a separate OP_CONDBR
   (OP_BR is UncondBr). Sweeps: function(loop-simplify),loop-extract and hotcoldsplit -hotcoldsplit-threshold=0,
   0 silent. Still loud: BFI/BPI updates (PartialInlining), lifetime markers on an in-region cast (lt.cast),
-  findOrCreateBlockForHoisting with several region predecessors.
+  findOrCreateBlockForHoisting with several region predecessors (now ported).
+- PartialInlining (2026-12-24): partial_inliner.goose, 44/44 opt + the remark tests. The clone reuses funcspec's
+  CloneFunction metadata mapper (fm_*) with ig_fn_copy_attributes_from; its blocks map to the original's by
+  position. Traps: HasNonEntryPred captures the Entries set by value (the blocks peeled later are not "entries");
+  normalizeReturnBlock splits at getFirstNonPHIIt() (head bit: split_block_head); MinOutlineRegionCost is
+  OverallFunctionCost.map(...), and map passes the raw fixed-point value (4 x the cost). InlineFunction's
+  ForwardVarArgsTo is the global if_forward_varargs_to (inline_function.goose), set around the call. CodeExtractor
+  now does the BFI/BPI updates (EntryFreq, ExitWeights, the codeRepl frequency, the outlined entry count,
+  calculateNewCallTerminatorWeights through bfi.goose's Distribution). LLVM keeps each function's BFI cached for
+  the whole pass, stale after inlining into it (a call in a new block gets frequency 0); goose's single-function
+  BFI cannot, so a BFI query of a function changed after its first query fails loudly (pi_bfi_query).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

@@ -32,6 +32,12 @@ import autoupgrade;
 import profdata;
 import dinfo;
 import ic;
+import os;
+import loopsimplify;
+import bpi;
+import bfi;
+import psi;
+import apint;
 
 // ---------------------------------------------------------------------------------------------
 // State of the extractor
@@ -652,7 +658,17 @@ fn ce_construct_declaration(inputs: const i32[:], outputs: const i32[:], name: c
         set_name(a, nm);
         ai += 1;
     }
-    if ce_use_bfi { ce_not_ported("the extracted function's entry count from BlockFrequencyInfo"); }
+    // the entry count of the function: BFI->getProfileCountFromFreq(EntryFreq)
+    if ce_use_bfi {
+        let old = block_func(ce_blocks[0]);
+        let ok, ec = fn_entry_count(old);
+        if ok {
+            let bc = ap_mul(ap_u64(ec, 128), ap_u64(ce_entry_freq, 128));
+            let ef = ap_u64(bfi_freq(func_entry(old)), 128);
+            let r = ap_udiv(ap_add(bc, ap_lshr(ef, 1)), ef);
+            fn_set_entry_count(nf, ap_limited(r, 0xFFFFFFFFFFFFFFFF));
+        }
+    }
     return nf, sty;
 }
 
@@ -903,6 +919,7 @@ fn ce_emit_replacer_call(inputs: const i32[:], outputs: const i32[:], nf: i32, s
     var cr: i32 = -1;
     if repl_ip >= 0 { cr = create_block_after(old, block_prev(repl_ip), "codeRepl"); }
     else { cr = ce_new_block_at_end(old, "codeRepl"); }
+    if ce_use_bfi { bfi_set_freq(cr, ce_entry_freq); }
     let ab = if ce_alloc_block >= 0 { ce_alloc_block } else { func_entry(old) };
     var params: i32[>..<] = [];
     for v in inputs { if !ce_list_has(ce_struct_vals, v) { params.push(v); } }
@@ -1096,7 +1113,25 @@ fn ce_extract_code_region(inputs: i32[>..<]&, outputs: i32[>..<]&) -> i32 {
         for x in ce_hoist { inst_move_before(x, ti); }
         ce_compute_ret_vals();
     }
-    if ce_use_bfi { ce_not_ported("BlockFrequencyInfo / BranchProbabilityInfo updates"); }
+    // the entry frequency of the new function and the exit weights (BFI / BPI are those of the old function)
+    ce_entry_freq = 0;
+    ce_ew_block.clear();
+    ce_ew_freq.clear();
+    if ce_use_bfi {
+        each_pred(header) { p =>
+            if !ce_in(p) { ce_entry_freq = bf_add(ce_entry_freq, bf_mul(bfi_freq(p), bpi_edge_prob_to(p, header))); }
+        };
+        for succ in ce_ret_vals {
+            each_pred(succ) { b =>
+                if ce_in(b) {
+                    var k: i64 = 0;
+                    while k < ce_ew_block.len && ce_ew_block[k] != succ { k += 1; }
+                    if k == ce_ew_block.len { ce_ew_block.push(succ); ce_ew_freq.push(0); }
+                    ce_ew_freq[k] = bf_add(ce_ew_freq[k], bf_mul(bfi_freq(b), bpi_edge_prob_to(b, succ)));
+                }
+            };
+        }
+    }
     var repl_ip = header;
     while repl_ip >= 0 && ce_in(repl_ip) { repl_ip = block_next(repl_ip); }
     var nm: u8[>..] = [];
@@ -1109,11 +1144,41 @@ fn ce_extract_code_region(inputs: i32[>..<]&, outputs: i32[>..<]&) -> i32 {
     ce_emit_function_body(inputs, outputs, nf, sty, header);
     let call = ce_emit_replacer_call(inputs, outputs, nf, sty, old, repl_ip, lifetimes_start);
     ce_insert_replacer_call(old, header, call, outputs);
+    if ce_use_bfi && ce_ret_vals.len > 1 { ce_new_call_terminator_weights(inst_parent(call)); }
     ce_fixup_debug_info(old, nf, call, inputs, ce_new_values);
     // the dominator trees of the old function are stale now
     dt_invalidate(old, DT_DOM);
     dt_invalidate(old, DT_POST);
     return nf;
+}
+
+var ce_entry_freq: u64 = 0;     // EntryFreq
+var ce_ew_block: i32[>..<];      // ExitWeights
+var ce_ew_freq: u64[>..<];
+
+// calculateNewCallTerminatorWeights(CodeReplacer, ExitWeights, BPI)
+fn ce_new_call_terminator_weights(cr: i32) {
+    let ti = block_terminator(cr);
+    let n = term_nsucc(ti);
+    var ws: u64[>..<] = [];
+    var probs: u32[>..<] = [];
+    for k in n { ws.push(0); probs.push(0xFFFFFFFF); }
+    ds_clear();
+    for k in n {
+        let s = term_succ(ti, k);
+        var f: u64 = 0;
+        for j in ce_ew_block.len { if ce_ew_block[j] == s { f = ce_ew_freq[j]; } }
+        if f != 0 { ds_add(k as i32, f, W_EXIT); } else { probs[k] = 0; }
+    }
+    if ds_total == 0 { bpi_set_edge_probability(cr, probs); return; }
+    ds_normalize();
+    for j in ds_node.len {
+        let k = ds_node[j] as i64;
+        ws[k] = ds_amt[j];
+        probs[k] = bp_from_ratio(ds_amt[j], ds_total);
+    }
+    bpi_set_edge_probability(cr, probs);
+    inst_set_md(ti, MDK_PROF, pd_create(ws, false));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1485,8 +1550,18 @@ fn ce_find_or_create_block_for_hoisting(ceb: i32) -> i32 {
         }
     };
     if single >= 0 { return single; }
-    ce_not_ported("findOrCreateBlockForHoisting with several region predecessors (splitting the common exit)");
-    return -1;
+    // split the common exit (getFirstNonPHIIt: with the head bit); its outside predecessors go to the new block, and
+    // the old exit block joins the region
+    let neb = split_block_head(ceb, first_non_phi(ceb), "");
+    var preds: i32[>..<] = [];
+    each_pred(ceb) { p => preds.push(p); };
+    for p in preds {
+        if ce_in(p) { continue; }
+        let t = block_terminator(p);
+        for k in nops(t) { if op(t, k) == ceb { set_op(t, k, neb); } }
+    }
+    ce_blocks.push(ceb);
+    return ceb;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1574,6 +1649,101 @@ fn loop_extractor_run(m: i32, num_loops: i64) -> u32 {
         if lx_num_loops == 0 { break; }
         if f == last { break; }
         f = globs[glob_of(f)].next;
+    }
+    return if changed { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// BlockExtractor: port of llvm/lib/Transforms/IPO/BlockExtractor.cpp (BlockExtractorPass::run, loadFile,
+// splitLandingPadPreds, runOnModule). The pass has no group of blocks of its own in opt: they come from
+// -extract-blocks-file.
+
+// splitLandingPadPreds(F)
+fn bx_split_landing_pad_preds(fv: i32) {
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        let ii = block_terminator(bb);
+        if ii >= 0 && iop(ii) == OP_INVOKE {
+            let lpad = invoke_unwind_dest(ii);
+            var split = false;
+            each_pred(lpad) { p =>
+                let fnp = first_non_phi(p);
+                if fnp >= 0 && iop(fnp) == OP_LANDINGPAD && p != bb { split = true; }
+            };
+            if split { split_landing_pad_predecessors(lpad, [bb], ".1", ".2", false, false, false); }
+        }
+        bb = block_next(bb);
+    }
+}
+
+fn block_extractor_run(m: i32) -> u32 {
+    var changed = false;
+    var fns: i32[>..<] = [];
+    var f = modules[m].first_func;
+    while f >= 0 {
+        if !func_is_decl(f) { bx_split_landing_pad_preds(f); }
+        fns.push(f);
+        f = globs[glob_of(f)].next;
+    }
+    // loadFile: lines "funcname bb1[;bb2..]"
+    var groups: i32[>..<] = [];       // the blocks of every group, -1 after each group
+    if flag_given("extract-blocks-file") && flag_str("extract-blocks-file").len > 0 {
+        var text: u8[>..] = [];
+        if !read_file(flag_str("extract-blocks-file"), text) { fatal("BlockExtractor couldn't load the file."); }
+        var fnames: i32[>..<] = [];   // interned
+        var bnames: i32[>..<] = [];   // the block names of each line, ';'-separated (interned)
+        each_split(text, '\n') {
+            var words: i32[>..<] = [];
+            each_split(it, ' ') { if it.len > 0 { words.push(intern(it)); } };
+            if words.len > 0 {
+                if words.len != 2 { fatal("Invalid line format, expecting lines like: 'funcname bb1[;bb2..]'"); }
+                var any = false;
+                each_split(sbytes(words[1]), ';') { if it.len > 0 { any = true; } };
+                if !any { fatal("Missing bbs name"); }
+                fnames.push(words[0]);
+                bnames.push(words[1]);
+            }
+        };
+        for k in fnames.len {
+            let fv = symtab_lookup(modules[m].symtab, fnames[k]);
+            if fv < 0 || vals[fv].kind != VK_FUNC { fatal("Invalid function name specified in the input file"); }
+            each_split(sbytes(bnames[k]), ';') {
+                if it.len > 0 {
+                    var found: i32 = -1;
+                    var b = func_first_block(fv);
+                    while b >= 0 { if vals[b].name >= 0 && val_name(b) == it { found = b; break; } b = block_next(b); }
+                    if found < 0 { fatal("Invalid block name specified in the input file"); }
+                    groups.push(found);
+                }
+            };
+            groups.push(-1);
+        }
+    }
+    // extract each group
+    var bbs: i32[>..<] = [];
+    var vec: i32[>..<] = [];
+    for x in groups {
+        if x >= 0 { bbs.push(x); continue; }
+        vec.clear();
+        for b in bbs {
+            vec.push(b);
+            let t = block_terminator(b);
+            if iop(t) == OP_INVOKE { vec.push(invoke_unwind_dest(t)); }
+            changed = true;
+        }
+        let fv = block_func(bbs[0]);
+        ceac_init(fv);
+        ce_init(vec, false, false, false, false, false, false, -1, "", false, true);
+        var ins: i32[>..<] = [];
+        var outs: i32[>..<] = [];
+        ce_extract_code_region(ins, outs);
+        bbs.clear();
+    }
+    if flag_bool("extract-blocks-erase-funcs", false) {
+        for fv in fns { ig_delete_body(fv); }
+        var g = modules[m].first_func;
+        while g >= 0 { ig_set_linkage(g, LK_EXTERNAL); g = globs[glob_of(g)].next; }
+        changed = true;
     }
     return if changed { PA_NONE } else { PA_ALL };
 }
