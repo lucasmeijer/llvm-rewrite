@@ -166,6 +166,9 @@ fn kn_from_bundle(a: i32, k: i64) -> i64, i32, u64 {
     return kind, on, arg;
 }
 
+// AssumeBuilderPass passes the cached DominatorTree (the function's DT_DOM must be valid then)
+var kn_use_dt: bool = false;
+
 // tryToPreserveWithoutAddingAssume (DT = nullptr: EarlyCSE and DCE pass only the AssumptionCache)
 fn kn_try_preserve_without_assume(kind: i64, on: i32, arg: u64) -> bool {
     if kn_inst < 0 || on < 0 || !kn_use_ac { return false; }
@@ -174,7 +177,7 @@ fn kn_try_preserve_without_assume(kind: i64, on: i32, arg: u64) -> bool {
     var to_update: i64 = -1;     // operand index in the assume
     var to_assume: i32 = -1;
     let save = sq_no_dt;
-    sq_no_dt = true;
+    sq_no_dt = !kn_use_dt;
     var kn = ac_first_for(on);
     while kn >= 0 {
         let e = kn;

@@ -29,6 +29,7 @@ import loop_unroll_and_jam;
 import lower_matrix;
 import utility_passes;
 import ir_normalizer;
+import assume;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -53,6 +54,13 @@ let XP_STRIP_CONVERGENCE = 1620;
 let XP_REG2MEM = 1621;
 let XP_NORMALIZE = 1622;   // arg: irn_parse_options
 let XP_PRINT_CFG_SCCS = 1623;
+let XP_STRIP_GC_RELOCATES = 1624;
+let XP_CFGUARD = 1625;
+let XP_FLATTEN_CFG = 1626;
+let XP_ASSUME_BUILDER = 1627;
+let XP_ASSUME_SIMPLIFY = 1628;
+let XP_REQUIRE_ASSUMPTIONS = 1629;
+let XP_INVALIDATE_ASSUMPTIONS = 1630;
 // module passes
 let XP_METARENAMER = 1900;
 let XP_STRIP = 1901;
@@ -65,6 +73,7 @@ let XP_STRIP_DEAD_DEBUG_INFO = 1907;
 let XP_HIPSTDPAR_INTERPOSE_ALLOC = 1908;
 let XP_HIPSTDPAR_MATH_FIXUP = 1909;
 let XP_PRINT_MODULE_DEBUGINFO = 1910;
+let XP_LOWER_EMUTLS = 1911;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
 let XP_GUARD_WIDENING_LOOP = 1800;
@@ -164,6 +173,13 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "strip-convergence-intrinsics" { return XP_STRIP_CONVERGENCE as i32, 0, false; }
     if name == "reg2mem" { return XP_REG2MEM as i32, 0, false; }
     if name == "print<cfg-sccs>" { return XP_PRINT_CFG_SCCS as i32, 0, true; }
+    if name == "strip-gc-relocates" { return XP_STRIP_GC_RELOCATES as i32, 0, false; }
+    if name == "cfguard" { return XP_CFGUARD as i32, 0, false; }
+    if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
+    if name == "assume-builder" { return XP_ASSUME_BUILDER as i32, 0, false; }
+    if name == "assume-simplify" { return XP_ASSUME_SIMPLIFY as i32, 0, false; }
+    if name == "require<assumptions>" { return XP_REQUIRE_ASSUMPTIONS as i32, 0, true; }
+    if name == "invalidate<assumptions>" { return XP_INVALIDATE_ASSUMPTIONS as i32, 0, true; }
     if xp_param_name_is(name, "normalize") { return XP_NORMALIZE as i32, irn_parse_options(xp_params(name, "normalize")), false; }
     if xp_param_name_is(name, "lower-matrix-intrinsics") {
         // parseSinglePassOption(Params, "minimal", "LowerMatrixIntrinsics")
@@ -235,6 +251,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "hipstdpar-interpose-alloc" { return XP_HIPSTDPAR_INTERPOSE_ALLOC as i32, 0, false; }
     if name == "hipstdpar-math-fixup" { return XP_HIPSTDPAR_MATH_FIXUP as i32, 0, false; }
     if name == "print<module-debuginfo>" { return XP_PRINT_MODULE_DEBUGINFO as i32, 0, true; }
+    if name == "lower-emutls" { return XP_LOWER_EMUTLS as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -275,10 +292,18 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_HIPSTDPAR_INTERPOSE_ALLOC => "HipStdParAllocationInterpositionPass",
         XP_HIPSTDPAR_MATH_FIXUP => "HipStdParMathFixupPass",
         XP_PRINT_MODULE_DEBUGINFO => "ModuleDebugInfoPrinterPass",
+        XP_LOWER_EMUTLS => "LowerEmuTLSPass",
         XP_STRIP_CONVERGENCE => "StripConvergenceIntrinsicsPass",
         XP_REG2MEM => "RegToMemPass",
         XP_NORMALIZE => "IRNormalizerPass",
         XP_PRINT_CFG_SCCS => "CFGSCCPrinterPass",
+        XP_STRIP_GC_RELOCATES => "StripGCRelocates",
+        XP_CFGUARD => "CFGuardPass",
+        XP_FLATTEN_CFG => "FlattenCFGPass",
+        XP_ASSUME_BUILDER => "AssumeBuilderPass",
+        XP_ASSUME_SIMPLIFY => "AssumeSimplifyPass",
+        XP_REQUIRE_ASSUMPTIONS => "RequireAnalysisPass<llvm::AssumptionAnalysis, llvm::Function, llvm::AnalysisManager<Function>>",
+        XP_INVALIDATE_ASSUMPTIONS => "InvalidateAnalysisPass<llvm::AssumptionAnalysis>",
         XP_INVALIDATE_ALL_LOOP => "InvalidateAllAnalysesPass",
         XP_GUARD_WIDENING_LOOP => "GuardWideningPass",
         XP_LOOP_PREDICATION => "LoopPredicationPass",
@@ -316,6 +341,13 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_REG2MEM => { return reg2mem_run(fv); },
         XP_NORMALIZE => { return ir_normalizer_run(fv, arg); },
         XP_PRINT_CFG_SCCS => { cfg_sccs_print(fv); return PA_ALL; },
+        XP_STRIP_GC_RELOCATES => { return strip_gc_relocates_run(fv); },
+        XP_CFGUARD => { return cfguard_run(fv); },
+        XP_FLATTEN_CFG => { return flatten_cfg_run(fv); },
+        XP_ASSUME_BUILDER => { return assume_builder_run(fv); },
+        XP_ASSUME_SIMPLIFY => { return assume_simplify_run(fv); },
+        XP_REQUIRE_ASSUMPTIONS => { ac_build(fv); return PA_ALL; },
+        XP_INVALIDATE_ASSUMPTIONS => { ac_clear(fv); return PA_ALL; },
         _ => { fatal("internal: unknown extra function pass id"); return PA_ALL; },
     }
 }
@@ -347,6 +379,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_HIPSTDPAR_INTERPOSE_ALLOC => { return hipstdpar_interpose_alloc_run(m); },
         XP_HIPSTDPAR_MATH_FIXUP => { return hipstdpar_math_fixup_run(m); },
         XP_PRINT_MODULE_DEBUGINFO => { module_debuginfo_print(m); return PA_ALL; },
+        XP_LOWER_EMUTLS => { return lower_emutls_run(m); },
         _ => { fatal("internal: unknown extra module pass id"); return PA_ALL; },
     }
 }

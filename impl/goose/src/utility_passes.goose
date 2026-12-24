@@ -36,6 +36,14 @@ import dinfo;
 import mem2reg;
 import loop_unroll;
 import gen_dwarf;
+import knowledge;
+import assume;
+import aa;
+import memloc;
+import speculate;
+import cfgutil;
+import knownbits;
+import vt;
 
 // ---------------------------------------------------------------------------------------------
 // InstructionNamer
@@ -1437,4 +1445,723 @@ fn cfg_sccs_print(fv: i32) {
     }
     o.push('\n');
     errbuf.append(o);
+}
+
+// ---------------------------------------------------------------------------------------------
+// StripGCRelocates: port of llvm/lib/Transforms/Utils/StripGCRelocates.cpp (stripGCRelocates, run)
+
+// intrinsic id of a CallBase's direct callee (0 if not an intrinsic call)
+fn sgr_callee_iid(v: i32) -> i64 {
+    if !is_callbase(v) { return 0; }
+    let c = cb_callee(v);
+    if vals[c].kind != VK_FUNC { return 0; }
+    return func_iid(c);
+}
+
+fn strip_gc_relocates_run(fv: i32) -> u32 {
+    if func_entry(fv) < 0 { return PA_ALL; }
+    var rels: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            if sgr_callee_iid(i) == IID_experimental_gc_relocate {
+                if sgr_callee_iid(op(i, 0)) == IID_experimental_gc_statepoint { rels.push(i); }
+            }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    for r in rels {
+        // GCRelocateInst::getDerivedPtr()
+        let orig = gc_ptr_operand(r, 2);
+        if orig < 0 { fatal("internal: StripGCRelocates: no derived pointer"); }
+        var rep = orig;
+        if vals[r].ty != vals[orig].ty {
+            rep = create_inst(OP_BITCAST, vals[r].ty, [orig]);
+            inst_insert_before(rep, r);
+            set_name(rep, "cast");
+        }
+        rauw(r, rep);
+        inst_erase_from_parent(r);
+    }
+    if rels.len == 0 { return PA_ALL; }
+    return PA_CFG;
+}
+
+// ---------------------------------------------------------------------------------------------
+// LowerEmuTLS: port of llvm/lib/CodeGen/LowerEmuTLS.cpp (LowerEmuTLSPass::run, addEmuTlsVar,
+// copyLinkageVisibility)
+
+fn let_log2_plus1(a: i64) -> u8 { var k: u8 = 1; var x = a; while x > 1 { x = x / 2; k += 1; } return k; }
+
+// Module::getOrInsertComdat (opt has one module: every comdat is in its symbol table)
+fn let_get_or_insert_comdat(m: i32, name: i32) -> i32 {
+    for x, k in comdats { if x.name == name { return k as i32; } }
+    comdats.push(Comdat { name: name, kind: 0 });
+    return (comdats.len - 1) as i32;
+}
+
+fn let_copy_linkage_visibility(m: i32, from: i32, to: i32) {
+    ig_set_linkage(to, globs[glob_of(from)].linkage as i64);
+    ig_set_visibility(to, globs[glob_of(from)].vis);
+    // setDSOLocal
+    globs[glob_of(to)].dso_local = globs[glob_of(from)].dso_local;
+    let fc = globs[glob_of(from)].comdat;
+    if fc >= 0 {
+        let c = let_get_or_insert_comdat(m, vals[to].name);
+        globs[glob_of(to)].comdat = c;
+        comdats[c].kind = comdats[fc].kind;
+    }
+}
+
+// Module::getOrInsertGlobal(Name, Ty) for a name that getNamedGlobal did not find
+fn let_insert_global(m: i32, name: const u8[:], ty: i32) -> i32 {
+    if symtab_lookup(modules[m].symtab, intern(name)) >= 0 {
+        fatal(str("LowerEmuTLS: a local-linkage global or other value already named ", name, " is not supported"));
+    }
+    let gv = ig_new_gvar(m, ty, false, LK_EXTERNAL, -1, 0, 0);
+    module_append_global(gv);
+    set_name(gv, name);
+    return gv;
+}
+
+fn let_add_emutls_var(m: i32, gv: i32) -> bool {
+    var vn: u8[>..] = [];
+    vn.append("__emutls_v.");
+    vn.append(sbytes(vals[gv].name));
+    if ig_module_gvar(m, vn, false) >= 0 { return false; }
+    let np = c_null(T_PTR);
+    let has_init = nops(gv) > 0;
+    var init: i32 = -1;
+    if has_init {
+        init = op(gv, 0);
+        let k = vals[init].kind;
+        if k == VK_AGGZERO || (k == VK_CINT && ap_is_zero(ci_ap(init))) { init = -1; }
+    }
+    let wt = ty_int(dl_ptr(0).bits);
+    let at = ints.len as i32;
+    ints.push(wt); ints.push(wt); ints.push(T_PTR); ints.push(T_PTR);
+    let st = ty_named_struct(-1);
+    ty_set_body(st, at, 4, false);
+    let ev = let_insert_global(m, vn, st);
+    let_copy_linkage_visibility(m, gv, ev);
+    if !has_init { return true; }
+    let gvt = globs[glob_of(gv)].vty;
+    let gva = pointer_alignment(gv);
+    var tv: i32 = -1;
+    if init >= 0 {
+        var tn: u8[>..] = [];
+        tn.append("__emutls_t.");
+        tn.append(sbytes(vals[gv].name));
+        if ig_module_gvar(m, tn, false) >= 0 { fatal("LowerEmuTLS: an existing __emutls_t. global is not supported"); }
+        tv = let_insert_global(m, tn, gvt);
+        globs[glob_of(tv)].is_const = 1;
+        ig_set_initializer(tv, init);
+        globs[glob_of(tv)].align = let_log2_plus1(gva);
+        let_copy_linkage_visibility(m, gv, tv);
+    }
+    let e0 = c_int(wt, dl_store_size(gvt));
+    let e1 = c_int(wt, gva);
+    let e3 = if tv >= 0 { tv } else { np };
+    ig_set_initializer(ev, c_aggregate(st, [e0, e1, np, e3]));
+    let maxa = max(dl_align(wt, true), dl_align(T_PTR, true));
+    globs[glob_of(ev)].align = let_log2_plus1(maxa);
+    return true;
+}
+
+fn lower_emutls_run(m: i32) -> u32 {
+    var tls: i32[>..<] = [];
+    var g = modules[m].first_gvar;
+    while g >= 0 { if globs[glob_of(g)].tls != 0 { tls.push(g); } g = globs[glob_of(g)].next; }
+    var changed = false;
+    for v in tls { if let_add_emutls_var(m, v) { changed = true; } }
+    // PA.abandon<GlobalsAA, ModuleSummaryIndexAnalysis, StackSafetyGlobalAnalysis>
+    return if changed { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// CFGuard: port of llvm/lib/Transforms/CFGuard/CFGuard.cpp (CFGuardPass::run, CFGuardImpl)
+
+fn cfg_insert_guard_check(gfn: i32, cb: i32) {
+    irb_set_prefix("");
+    irb_set_before(cb);
+    let callee = cb_callee(cb);
+    let ld = irb_load(T_PTR, gfn, dl_align(T_PTR, true), false, "", false);
+    var opsv: i32[>..<] = [];
+    opsv.push(callee);
+    var pairs: i32[>..<] = [];
+    for k in cb_nbundles(cb) {
+        if sbytes(cb_bundle_tag(cb, k)) == "funclet" {
+            let b = cb_bundle_begin(cb, k);
+            for j in cb_bundle_count(cb, k) { opsv.push(op(cb, b + j)); }
+            pairs.push(cb_bundle_tag(cb, k));
+            pairs.push(cb_bundle_count(cb, k) as i32);
+            break;
+        }
+    }
+    opsv.push(ld);
+    let ci = create_inst(OP_CALL, T_VOID, opsv);
+    insts[inst_of(ci)].ty2 = ty_func_of(T_VOID, [T_PTR], false);
+    cb_set_bundles(ci, 1, pairs, 0);
+    insts[inst_of(ci)].cc = 19; // CallingConv::CFGuard_Check
+    irb_insert(ci, "", false);
+}
+
+// CallInst/InvokeInst::Create(CB, Bundles, CB) with the "cfguardtarget" bundle, then setCalledOperand
+fn cfg_insert_guard_dispatch(gfn: i32, cb: i32) {
+    let o = iop(cb);
+    if o != OP_CALL && o != OP_INVOKE { fatal("CFGuard: Unknown indirect call type (callbr)"); }
+    irb_set_prefix("");
+    irb_set_before(cb);
+    let callee = cb_callee(cb);
+    let ld = irb_load(vals[callee].ty, gfn, dl_align(vals[callee].ty, true), false, "", false);
+    let na = cb_nargs(cb);
+    var opsv: i32[>..<] = [];
+    for k in na { opsv.push(cb_arg(cb, k)); }
+    var pairs: i32[>..<] = [];
+    for k in cb_nbundles(cb) {
+        let b = cb_bundle_begin(cb, k);
+        let n = cb_bundle_count(cb, k);
+        for j in n { opsv.push(op(cb, b + j)); }
+        pairs.push(cb_bundle_tag(cb, k));
+        pairs.push(n as i32);
+    }
+    opsv.push(callee);
+    pairs.push(intern("cfguardtarget"));
+    pairs.push(1);
+    if o == OP_INVOKE { opsv.push(invoke_normal_dest(cb)); opsv.push(invoke_unwind_dest(cb)); }
+    opsv.push(ld);
+    let nc = create_inst(o, vals[cb].ty, opsv);
+    let ni = inst_of(nc);
+    let oi = inst_of(cb);
+    insts[ni].ty2 = insts[oi].ty2;
+    if o == OP_CALL { insts[ni].pred = insts[oi].pred; }
+    insts[ni].cc = insts[oi].cc;
+    insts[ni].fmf = insts[oi].fmf;
+    insts[ni].flags = insts[oi].flags;
+    insts[ni].attrs = insts[oi].attrs;
+    cb_set_bundles(nc, na, pairs, 0);
+    inst_insert_before(nc, cb);
+    let dl = inst_get_md(cb, 0);
+    if dl >= 0 { inst_set_md(nc, 0, dl); }
+    if vals[cb].name >= 0 { var nm: u8[>..] = []; nm.append(val_name(cb)); set_name(nc, nm); }
+    rauw(cb, nc);
+    inst_erase_from_parent(cb);
+}
+
+fn cfguard_run(fv: i32) -> u32 {
+    let m = globs[glob_of(fv)].module;
+    // CFGuardImpl::doInitialization
+    if tli_module_flag_int(m, "cfguard") != 2 { return PA_ALL; }
+    let mech = tli_module_flag_int(m, "cfguard-mechanism");
+    var dispatch = false;
+    if mech == 1 { dispatch = false; }
+    else if mech == 2 { dispatch = true; }
+    else { dispatch = starts_with(sbytes(modules[m].triple), "x86_64") || starts_with(sbytes(modules[m].triple), "amd64"); }
+    let gname = if dispatch { "__guard_dispatch_icall_fptr" } else { "__guard_check_icall_fptr" };
+    var gfn = symtab_lookup(modules[m].symtab, intern(gname));
+    if gfn >= 0 && vals[gfn].kind != VK_GVAR { fatal(str("CFGuard: a non-variable named ", gname, " is not supported")); }
+    if gfn < 0 {
+        gfn = ig_new_gvar(m, T_PTR, false, LK_EXTERNAL, -1, 0, 0);
+        module_append_global(gfn);
+        set_name(gfn, gname);
+        globs[glob_of(gfn)].dso_local = 1;
+    }
+    // CFGuardImpl::runOnFunction
+    var calls: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            if is_callbase(i) && cfg_is_indirect_call(i) && aset_find_str(alist_fn(insts[inst_of(i)].attrs), "guard_nocf") < 0 { calls.push(i); }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
+    for c in calls { if dispatch { cfg_insert_guard_dispatch(gfn, c); } else { cfg_insert_guard_check(gfn, c); } }
+    return PA_NONE;
+}
+
+// CallBase::isIndirectCall
+fn cfg_is_indirect_call(cb: i32) -> bool {
+    let v = cb_callee(cb);
+    if is_constant(v) || vals[v].kind == VK_FUNC { return false; }
+    return vals[v].kind != VK_INLINEASM;
+}
+
+// ---------------------------------------------------------------------------------------------
+// FlattenCFG: port of llvm/lib/Transforms/Utils/FlattenCFG.cpp (FlattenParallelAndOr, CompareIfRegionBlock,
+// MergeIfRegion) and llvm/lib/Transforms/Scalar/FlattenCFGPass.cpp (iterativelyFlattenCFG, run)
+
+fn fcfg_contains(xs: const i32[:], b: i32) -> bool { for x in xs { if x == b { return true; } } return false; }
+fn fcfg_one_use(v: i32) -> bool { if is_constant_data(v) { return false; } let u = vals[v].first_use; return u >= 0 && uses[u].next < 0; }
+
+// splice(end(), FromBB): every instruction (and the trailing records) of `from` to the end of `to`
+fn fcfg_splice_all(to: i32, from: i32) {
+    block_splice(to, -1, false, from, block_first(from), true, -1, false);
+}
+
+fn fcfg_parallel_and_or(bb: i32) -> bool {
+    let f0 = block_first(bb);
+    if f0 >= 0 && iop(f0) == OP_PHI { return false; }
+    var last_cond: i32 = -1;
+    var first_cond: i32 = -1;
+    var uncond: i32 = -1;
+    var idx: i64 = -1;
+    // SmallPtrSet<BasicBlock *, 16> Preds(predecessors(BB)): insertion order while small
+    var preds: i32[>..<] = [];
+    each_pred(bb) { p => if !fcfg_contains(preds, p) { preds.push(p); } };
+    if preds.len > 16 { fatal("FlattenCFG: more than 16 predecessors (SmallPtrSet pointer order) is not supported"); }
+    for pi in preds.len {
+        let pred = preds[pi];
+        let pp = single_pred(pred);
+        let pt = block_terminator(pred);
+        if iop(pt) == OP_BR {
+            if uncond >= 0 || pp < 0 || !fcfg_contains(preds, pp) || cu_has_address_taken(pred) { return false; }
+            uncond = pred;
+            continue;
+        }
+        if iop(pt) != OP_CONDBR { return false; }
+        let pc = op(pt, 0);
+        if !fcfg_one_use(pc) { return false; }
+        if pp >= 0 && fcfg_contains(preds, pp) {
+            if cu_has_address_taken(pred) { return false; }
+            var ci = block_first(pred);
+            while ci >= 0 && ci != pt {
+                if iop(ci) == OP_PHI || !spec_safe(ci, -1, false) { return false; }
+                ci = inst_next(ci);
+            }
+        } else {
+            if first_cond >= 0 { return false; }
+            first_cond = pred;
+        }
+        let ps1 = term_succ(pt, 0);
+        let ps2 = term_succ(pt, 1);
+        let ps = if ps1 == bb { ps2 } else { ps1 };
+        let cidx: i64 = if ps1 == bb { 0 } else { 1 };
+        if idx == -1 { idx = cidx; } else if cidx != idx { return false; }
+        if !fcfg_contains(preds, ps) { last_cond = pred; }
+        else if iop(block_terminator(ps)) == OP_BR { last_cond = pred; }
+    }
+    if first_cond < 0 || last_cond < 0 || first_cond == last_cond { return false; }
+    let tbb = block_terminator(last_cond);
+    let ps1 = term_succ(tbb, 0);
+    let ps2 = term_succ(tbb, 1);
+    let t1 = block_terminator(ps1);
+    let t2 = block_terminator(ps2);
+    let pbi1 = iop(t1) == OP_BR;
+    let pbi2 = iop(t2) == OP_BR;
+    if !pbi1 || term_succ(t1, 0) != ps2 {
+        if !pbi2 || term_succ(t2, 0) != ps1 { return false; }
+        var cur = last_cond;
+        var ever = false;
+        while cur != first_cond {
+            let bi = block_terminator(cur);
+            let ci = op(bi, 0);
+            if is_inst(ci) && (iop(ci) == OP_ICMP || iop(ci) == OP_FCMP) {
+                let p = inst_pred(ci);
+                if p == 33 || p == 6 { // ICMP_NE, FCMP_ONE
+                    insts[inst_of(ci)].pred = cmp_inverse_pred(p) as u8;
+                    cu_swap_successors(bi);
+                    ever = true;
+                }
+            }
+            cur = single_pred(cur);
+            if cur < 0 { fatal("internal: FlattenCFG: the condition chain lost its single predecessor"); }
+        }
+        return ever;
+    }
+    let p2f = block_first(ps2);
+    if p2f >= 0 && iop(p2f) == OP_PHI { return false; }
+    var pbi = block_terminator(first_cond);
+    var pc = op(pbi, 0);
+    irb_set_prefix("");
+    loop {
+        let cb = term_succ(pbi, 1 - idx);
+        inst_erase_from_parent(block_terminator(first_cond));
+        fcfg_splice_all(first_cond, cb);
+        pbi = block_terminator(first_cond);
+        let cc = op(pbi, 0);
+        irb_set_before(pbi);
+        let nc = irb_binop(if idx == 0 { OP_OR } else { OP_AND }, pc, cc, "", false);
+        ic::replace_uses_of_with(pbi, cc, nc);
+        pc = nc;
+        // CB->dropAllReferences() (empty now); new UnreachableInst(CB)
+        block_append_inst(cb, create_inst(OP_UNREACHABLE, T_VOID, []));
+        if cb == last_cond { break; }
+    }
+    return true;
+}
+
+fn fcfg_compare_if_region_block(b1: i32, b2: i32, head2: i32) -> bool {
+    let pti2 = block_terminator(head2);
+    let pbi2 = block_first(head2);
+    var i1 = block_first(b1);
+    let e1 = block_terminator(b1);
+    var i2 = block_first(b2);
+    let e2 = block_terminator(b2);
+    loop {
+        if i1 == e1 {
+            if i2 != e2 { return false; }
+            break;
+        }
+        // iter2 may reach end2 first: isIdenticalTo then compares against the terminator
+        if !ic::is_identical_to(i1, i2) { return false; }
+        if inst_may_have_side_effects(i1) {
+            if iop(i1) != OP_STORE || insts[inst_of(i1)].bits != 0 { return false; }
+        }
+        if inst_may_read_memory(i1) { return false; }
+        if inst_may_write_memory(i1) {
+            var bi = pbi2;
+            while bi != pti2 {
+                if inst_may_read_memory(bi) || inst_may_write_memory(bi) {
+                    if aa_inst_inst_mr_simple(i1, bi) != MR_NO { return false; }
+                }
+                bi = inst_next(bi);
+            }
+        }
+        i1 = inst_next(i1);
+        i2 = inst_next(i2);
+    }
+    return true;
+}
+
+fn fcfg_merge_if_region(bb: i32) -> bool {
+    let f0 = block_first(bb);
+    if iop(f0) == OP_PHI { return false; }
+    var dom2, it2, if2 = cu_get_if_condition(bb);
+    if dom2 < 0 { return false; }
+    let cinst2 = op(dom2, 0);
+    if !is_inst(cinst2) { return false; }
+    let second = inst_parent(cinst2);
+    if cu_has_address_taken(second) { return false; }
+    let dom1, it1, if1 = cu_get_if_condition(second);
+    if dom1 < 0 { return false; }
+    let cinst1 = op(dom1, 0);
+    if !is_inst(cinst1) { return false; }
+    let first = inst_parent(cinst1);
+    if first == second { return false; }
+    var invert2 = false;
+    var comb: i64 = 0;
+    if if1 == first {
+        comb = OP_OR;
+        if if2 != second {
+            if it2 != second { return false; }
+            invert2 = true;
+            let t = it2; it2 = if2; if2 = t;
+        }
+        if !fcfg_compare_if_region_block(it1, it2, second) { return false; }
+    } else if it1 == first {
+        comb = OP_AND;
+        if it2 != second {
+            if if2 != second { return false; }
+            invert2 = true;
+            let t = it2; it2 = if2; if2 = t;
+        }
+        if !fcfg_compare_if_region_block(if1, if2, second) { return false; }
+    } else {
+        return false;
+    }
+    let pti2 = block_terminator(second);
+    var ci = block_first(second);
+    while ci != pti2 {
+        if iop(ci) == OP_PHI || inst_may_have_side_effects(ci) || !spec_safe(ci, -1, false) { return false; }
+        ci = inst_next(ci);
+    }
+    inst_erase_from_parent(block_terminator(first));
+    fcfg_splice_all(first, second);
+    let pbi = block_terminator(first);
+    if invert2 { cu_invert_branch(pbi); }
+    irb_set_prefix("");
+    irb_set_before(pbi);
+    let nc = irb_binop(comb, cinst1, op(pbi, 0), "", false);
+    ic::replace_uses_of_with(pbi, op(pbi, 0), nc);
+    if it1 != first { block_erase(it1); }
+    if if1 != first { block_erase(if1); }
+    block_erase(second);
+    return true;
+}
+
+fn flatten_cfg_iterative(fv: i32) -> bool {
+    // std::vector<WeakVH> Blocks: erased blocks become null
+    var blocks: i32[>..<] = [];
+    var b = func_first_block(fv);
+    while b >= 0 { blocks.push(b); b = block_next(b); }
+    var changed = false;
+    var local = true;
+    while local {
+        local = false;
+        for k in blocks.len {
+            let bb = blocks[k];
+            if vals[bb].kind != VK_BLOCK { continue; }
+            if fcfg_parallel_and_or(bb) || fcfg_merge_if_region(bb) { local = true; }
+        }
+        if local { changed = true; }
+    }
+    return changed;
+}
+
+fn flatten_cfg_run(fv: i32) -> u32 {
+    aa_begin(fv);
+    tli_cur_fn = fv;
+    var ever = false;
+    while flatten_cfg_iterative(fv) {
+        cu_remove_unreachable_blocks(fv);
+        ever = true;
+    }
+    return if ever { PA_NONE } else { PA_ALL };
+}
+
+// ---------------------------------------------------------------------------------------------
+// AssumeBuilderPass: port of llvm/lib/Transforms/Utils/AssumeBundleBuilder.cpp (AssumeBuilderPass::run; the
+// AssumeBuilderState / salvageKnowledge port is in knowledge.goose)
+
+fn assume_builder_run(fv: i32) -> u32 {
+    tli_cur_fn = fv;
+    ac_build(fv);
+    kn_use_dt = dt_valid(fv, DT_DOM);
+    var insts_: i32[>..<] = [];
+    var bb = func_first_block(fv);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 { insts_.push(i); i = inst_next(i); }
+        bb = block_next(bb);
+    }
+    for i in insts_ { salvage_knowledge(i, true); }
+    kn_use_dt = false;
+    return PA_CFG;
+}
+
+// ---------------------------------------------------------------------------------------------
+// AssumeSimplifyPass: port of llvm/lib/Transforms/Utils/AssumeBundleBuilder.cpp (struct AssumeSimplify:
+// buildMapping, RunCleanup, dropRedundantKnowledge, mergeRange, mergeAssumes; simplifyAssumes)
+
+var asf_todo: i32[>..<];          // CleanupToDo (a set: erase order does not matter)
+var asf_bb: i32[>..<];            // BBToAssume: (block, assume) pairs, grouped and sorted by asf_build_mapping
+var asf_as: i32[>..<];
+var asf_changed: bool = false;
+// Knowledge: (WasOn, kind) -> [(assume, arg, bundle)]
+var asf_k_on: i32[>..<];
+var asf_k_kind: i64[>..<];
+var asf_k_asm: i32[>..<];
+var asf_k_arg: u64[>..<];
+var asf_k_bundle: i64[>..<];
+
+fn asf_todo_insert(a: i32) { for x in asf_todo { if x == a { return; } } asf_todo.push(a); }
+
+fn asf_build_mapping(fv: i32, filter_bool: bool) {
+    asf_bb.clear();
+    asf_as.clear();
+    var all: i32[>..<] = [];
+    ac_assumptions(fv, all);
+    // per block (first-seen order of the blocks; the blocks are independent), each sorted by comesBefore
+    var blocks: i32[>..<] = [];
+    for a in all {
+        if filter_bool {
+            let c = op(a, 0);
+            if vals[c].kind != VK_CINT || cint_is_zero(c) { continue; }
+        }
+        let b = inst_parent(a);
+        if !fcfg_contains(blocks, b) { blocks.push(b); }
+    }
+    for b in blocks {
+        var i = block_first(b);
+        while i >= 0 {
+            for a in all {
+                if a != i { continue; }
+                if filter_bool { let c = op(a, 0); if vals[c].kind != VK_CINT || cint_is_zero(c) { continue; } }
+                asf_bb.push(b);
+                asf_as.push(a);
+            }
+            i = inst_next(i);
+        }
+    }
+}
+
+fn asf_is_assume_with_empty_bundle(a: i32) -> bool {
+    for k in cb_nbundles(a) { if sbytes(cb_bundle_tag(a, k)) != "ignore" { return false; } }
+    return true;
+}
+
+fn asf_run_cleanup(force: bool) {
+    for a in asf_todo {
+        if is_dead(a) { continue; }
+        let c = op(a, 0);
+        if vals[c].kind != VK_CINT || cint_is_zero(c) || (!force && !asf_is_assume_with_empty_bundle(a)) { continue; }
+        asf_changed = true;
+        inst_erase_from_parent(a);
+    }
+    asf_todo.clear();
+}
+
+fn asf_remove_from_assume(a: i32, k: i64) {
+    asf_todo_insert(a);
+    if cb_bundle_count(a, k) > 0 {
+        let b = cb_bundle_begin(a, k);
+        set_op(a, b, c_poison(vals[op(a, b)].ty));
+    }
+    ints[insts[inst_of(a)].aux + 2 + 3 * k] = intern("ignore");
+}
+
+fn asf_valid(inv: i32, cx: i32, use_dt: bool) -> bool {
+    let save = sq_no_dt;
+    sq_no_dt = !use_dt;
+    let r = valid_assume_for_context(inv, cx);
+    sq_no_dt = save;
+    return r;
+}
+
+// depth_first(&F): preorder, successors in order
+fn asf_dfs_blocks(fv: i32, out: i32[>..<]&) {
+    var seen: i32[>..<] = [];
+    var st_b: i32[>..<] = [];
+    var st_i: i64[>..<] = [];
+    let e = func_entry(fv);
+    out.push(e);
+    seen.push(e);
+    st_b.push(e);
+    st_i.push(0);
+    while st_b.len > 0 {
+        let top = st_b.len - 1;
+        let b = st_b[top];
+        let k = st_i[top];
+        if k >= block_nsucc(b) { st_b.pop(); st_i.pop(); continue; }
+        st_i[top] = k + 1;
+        let s = block_succ(b, k);
+        if fcfg_contains(seen, s) { continue; }
+        seen.push(s);
+        out.push(s);
+        st_b.push(s);
+        st_i.push(0);
+    }
+}
+
+fn asf_drop_redundant_knowledge(fv: i32, use_dt: bool) {
+    asf_build_mapping(fv, false);
+    asf_k_on.clear(); asf_k_kind.clear(); asf_k_asm.clear(); asf_k_arg.clear(); asf_k_bundle.clear();
+    let entry_ip = ic::first_insertion_pt(func_entry(fv));
+    var dfs: i32[>..<] = [];
+    asf_dfs_blocks(fv, dfs);
+    for bb in dfs {
+        for j in asf_as.len {
+            if asf_bb[j] != bb { continue; }
+            let a = asf_as[j];
+            for k in cb_nbundles(a) {
+                if sbytes(cb_bundle_tag(a, k)) == "ignore" { asf_todo_insert(a); continue; }
+                let kind, on, arg = kn_from_bundle(a, k);
+                if kind == 0 { fatal("AssumeSimplify: an assume bundle whose tag is not an attribute is not supported"); }
+                if on >= 0 && vals[on].kind == VK_ARG {
+                    let s = arg_attrs(on);
+                    let at = aset_find(s, kind);
+                    let same = at >= 0;
+                    if same && (!kn_is_int_attr_kind(kind) || attrs[at].i1 >= arg) { asf_remove_from_assume(a, k); continue; }
+                    if asf_valid(a, entry_ip, false) || a == entry_ip {
+                        let f = args_parent[vals[on].sub];
+                        let no = args_no[vals[on].sub] as i64;
+                        let l = globs[glob_of(f)].attrs;
+                        let na = if kn_is_int_attr_kind(kind) { attr_int(kind, arg) } else { attr_enum(kind) };
+                        globs[glob_of(f)].attrs = alist_set_param(l, no, aset_with(alist_param(l, no), na));
+                        asf_changed = true;
+                        asf_remove_from_assume(a, k);
+                        continue;
+                    }
+                }
+                for e in asf_k_on.len {
+                    if asf_k_on[e] != on || asf_k_kind[e] != kind { continue; }
+                    let ea = asf_k_asm[e];
+                    if !asf_valid(ea, a, use_dt) { continue; }
+                    if asf_k_arg[e] >= arg {
+                        asf_remove_from_assume(a, k);
+                        continue;
+                    } else if asf_valid(a, ea, use_dt) {
+                        set_op(ea, cb_bundle_begin(ea, asf_k_bundle[e]) + 1, c_int(T_I64, arg as! i64));
+                        asf_changed = true;
+                        asf_remove_from_assume(a, k);
+                        continue;
+                    }
+                }
+                asf_k_on.push(on); asf_k_kind.push(kind); asf_k_asm.push(a); asf_k_arg.push(arg); asf_k_bundle.push(k);
+            }
+        }
+    }
+}
+
+// mergeRange(BB, Begin, End) over asf_as[lo..hi]
+fn asf_merge_range(bb: i32, lo: i64, hi: i64) {
+    if hi - lo < 2 { return; }
+    kn_kind.clear();
+    kn_on.clear();
+    kn_arg.clear();
+    kn_inst = -1;
+    kn_use_ac = false;
+    var ip = first_non_phi(bb);
+    if iop(ip) == OP_LANDINGPAD { ip = inst_next(ip); }
+    for j in lo..hi {
+        let a = asf_as[j];
+        asf_todo_insert(a);
+        for k in cb_nbundles(a) {
+            let kind, on, arg = kn_from_bundle(a, k);
+            if kind == 0 { continue; }
+            kn_add_knowledge(kind, on, arg);
+            if on >= 0 && is_inst(on) && inst_parent(on) == inst_parent(ip) && (comes_before(ip, on) || ip == on) {
+                ip = inst_next(on);
+                if ip < 0 { fatal("internal: AssumeSimplify: insertion point past a terminator"); }
+            }
+        }
+    }
+    let first = asf_as[lo];
+    if comes_before(ip, first) {
+        var it = first;
+        while it != ip {
+            if !guaranteed_to_transfer(it) { ip = inst_next(it); break; }
+            it = inst_prev(it);
+        }
+    }
+    let m = kn_build();
+    if m < 0 { return; }
+    asf_changed = true;
+    inst_insert_before(m, ip);
+    ac_register_assumption(m);
+}
+
+fn asf_merge_assumes(fv: i32) {
+    asf_build_mapping(fv, true);
+    var lo: i64 = 0;
+    while lo < asf_as.len {
+        var hi = lo;
+        while hi < asf_as.len && asf_bb[hi] == asf_bb[lo] { hi++; }
+        let bb = asf_bb[lo];
+        if hi - lo >= 2 {
+            var splits: i64[>..<] = [];
+            splits.push(lo);
+            var last = lo;
+            var it = asf_as[lo];
+            let e = asf_as[hi - 1];
+            while it != e {
+                if !guaranteed_to_transfer(it) {
+                    while comes_before(asf_as[last], it) { last++; }
+                    if splits[splits.len - 1] != last { splits.push(last); }
+                }
+                it = inst_next(it);
+            }
+            splits.push(hi);
+            for s in splits.len - 1 { asf_merge_range(bb, splits[s], splits[s + 1]); }
+        }
+        lo = hi;
+    }
+}
+
+fn assume_simplify_run(fv: i32) -> u32 {
+    if !kn_enabled() { return PA_ALL; }
+    tli_cur_fn = fv;
+    ac_build(fv);
+    let use_dt = dt_valid(fv, DT_DOM);
+    asf_changed = false;
+    asf_todo.clear();
+    asf_drop_redundant_knowledge(fv, use_dt);
+    asf_run_cleanup(false);
+    asf_merge_assumes(fv);
+    asf_run_cleanup(true);
+    return if asf_changed { PA_CFG } else { PA_ALL };
 }
