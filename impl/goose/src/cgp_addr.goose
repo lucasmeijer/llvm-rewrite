@@ -1086,8 +1086,12 @@ fn cgp_amc_find_common() -> i32 {
             }
         }
     }
-    // -addr-sink-new-select is on; MatchPhiSet with AllowNewPhiNodes = -addr-sink-new-phis (off)
-    if !cgp_match_phi_set(false) {
+    if !flag_bool("addr-sink-new-select", true) && cgp_st_selects.len > 0 {
+        cgp_st_destroy(cgp_amc_common_ty);
+        return -1;
+    }
+    // MatchPhiSet with AllowNewPhiNodes = -addr-sink-new-phis
+    if !cgp_match_phi_set(flag_bool("addr-sink-new-phis", false)) {
         cgp_st_destroy(cgp_amc_common_ty);
         return -1;
     }
@@ -1294,7 +1298,8 @@ fn cgp_optimize_memory_inst(mem: i32, addr: i32, access_ty: i32, as_: i64) -> bo
                 sunk = cgp_irb_pointer_cast(sunk, vals[addr].ty, "");
             }
         }
-    } else {
+    } else if flag_bool("addr-sink-using-gep", true) {
+        // (AddrSinkUsingGEPs || (!given && SubtargetInfo->addrSinkUsingGEPs())): the flag defaults to true
         // -addr-sink-using-gep (default on): the GEP form
         var rptr: i32 = -1;
         var ridx: i32 = -1;
@@ -1362,6 +1367,47 @@ fn cgp_optimize_memory_inst(mem: i32, addr: i32, access_ty: i32, as_: i64) -> bo
                 }
             }
         }
+    } else {
+        // -addr-sink-using-gep=false: ptrtoint / integer math / inttoptr
+        if dl_is_nonintegral_as(ptr_as(vals[addr].ty)) ||
+           (am.base >= 0 && ty_kind(vals[am.base].ty) == TK_PTR && dl_is_nonintegral_as(ptr_as(vals[am.base].ty))) ||
+           (am.scale != 0 && ty_kind(vals[am.scaled].ty) == TK_PTR && dl_is_nonintegral_as(ptr_as(vals[am.scaled].ty))) ||
+           (am.gv >= 0 && dl_is_nonintegral_as(ptr_as(vals[am.gv].ty))) {
+            cgp_amc_end();
+            return modified;
+        }
+        var result: i32 = -1;
+        if am.base >= 0 {
+            var v = am.base;
+            if ty_kind(vals[v].ty) == TK_PTR { v = irb_cast(OP_PTRTOINT, v, intptr, "sunkaddr", true); }
+            if vals[v].ty as i32 != intptr { v = cgp_irb_int_cast(v, intptr, true, "sunkaddr"); }
+            result = v;
+        }
+        if am.scale != 0 {
+            var v = am.scaled;
+            if vals[v].ty as i32 == intptr {
+            } else if ty_kind(vals[v].ty) == TK_PTR {
+                v = irb_cast(OP_PTRTOINT, v, intptr, "sunkaddr", true);
+            } else if ty_bits(intptr) < ty_bits(vals[v].ty) {
+                v = irb_cast(OP_TRUNC, v, intptr, "sunkaddr", true);
+            } else {
+                if result >= 0 && is_inst(result) && result != am.base { inst_erase_from_parent(result); }
+                cgp_amc_end();
+                return modified;
+            }
+            if am.scale != 1 { v = irb_binop(OP_MUL, v, c_int(intptr, am.scale), "sunkaddr", true); }
+            result = if result >= 0 { irb_binop(OP_ADD, result, v, "sunkaddr", true) } else { v };
+        }
+        if am.gv >= 0 {
+            let gp = if globs[glob_of(am.gv)].tls != 0 { cgp_irb_threadlocal_address(am.gv) } else { am.gv };
+            let v = irb_cast(OP_PTRTOINT, gp, intptr, "sunkaddr", true);
+            result = if result >= 0 { irb_binop(OP_ADD, result, v, "sunkaddr", true) } else { v };
+        }
+        if am.offs != 0 {
+            let v = c_int(intptr, am.offs);
+            result = if result >= 0 { irb_binop(OP_ADD, result, v, "sunkaddr", true) } else { v };
+        }
+        sunk = if result < 0 { c_null(vals[addr].ty as i32) } else { irb_cast(OP_INTTOPTR, result, vals[addr].ty as i32, "sunkaddr", true) };
     }
     // MemoryInst->replaceUsesOfWith(Repl, SunkAddr)
     for k in nops(mem) { if op(mem, k) == repl { set_op(mem, k, sunk); } }

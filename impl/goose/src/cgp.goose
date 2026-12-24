@@ -287,6 +287,8 @@ fn cgp_func_nblocks(fv: i32) -> i64 {
 
 // Instruction::deleteValue of a detached (removed) instruction
 fn cgp_delete_value(i: i32) {
+    // ~Value: ValueAsMetadata::handleDeletion (a debug record still using it gets poison)
+    if i < val_vam.len && val_vam[i] >= 0 { vam_handle_deletion(i); }
     drop_all_refs(i);
     val_set_dead(i);
 }

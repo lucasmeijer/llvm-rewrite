@@ -81,7 +81,9 @@ fn cgp_tl_preferred_switch_cond_bits(e: i64) -> i64 {
 }
 
 // PredictableSelectIsExpensive = Subtarget.getSchedModel().isOutOfOrder()
-fn cgp_tl_predictable_select_expensive() -> bool { x86_loop_micro_op_buffer_size() > 1 }
+// X86TargetLowering: PredictableSelectIsExpensive = Subtarget.getSchedModel().isOutOfOrder() (MicroOpBufferSize > 1
+// of the tuning CPU's model)
+fn cgp_tl_predictable_select_expensive() -> bool { x86_tune_sched >= 0 && X86SM_MICRO_OP_BUFFER_SIZE[x86_tune_sched] > 1 }
 
 // canGuaranteeTCO / mayTailCallThisCC (X86ISelLoweringCall.cpp), CallingConv numbers
 fn cgp_tl_may_tail_call_this_cc(cc: i64) -> bool {

@@ -11,7 +11,7 @@
 // splitBranchCondition needs FastISel (never at -O1 and above).
 // Also optimizeInlineAsmInst / IsOperandAMemoryOperand (with the constraint parsing below),
 // tryUnmergingGEPsAcrossIndirectBr and SplitIndirectBrCriticalEdges.
-// Not ported (fail loudly): gather / scatter GEP rewriting, fixupDbgVariableRecord of a sunk address,
+// Not ported (fail loudly): fixupDbgVariableRecord of a sunk address,
 // pseudo probes, select operands that are loads or calls expensive to speculate.
 import std;
 import ir;
@@ -51,6 +51,7 @@ import cgp;
 import cgp_tl;
 import cgp_inst;
 import cgp_addr;
+import vecutils;
 import salvage;
 import bpi;
 import clone_function;
@@ -422,9 +423,92 @@ fn cgp_is_operand_a_memory_operand(ci: i32, v: i32) -> bool {
     return true;
 }
 
+// DataLayout::getIndexType(PtrTy) for a scalar pointer type
+fn cgp_dl_index_type(pt: i32) -> i32 { ty_int(dl_ptr(ptr_as(pt)).idx) }
+// GetElementPtrInst::getIndexedType(Ty, Idxs) for Idxs = idx[0..]: the type after the indices past the first
+fn cgp_gep_indexed_type(srcty: i32, idx: const i32[:]) -> i32 {
+    var t = srcty;
+    for k in 1..idx.len {
+        if ty_is_struct(t) {
+            let c = idx[k];
+            if !is_cint(c) { return -1; }
+            t = ty_field(t, ap_zext64(ci_ap(c)) as i64);
+        } else if ty_is_array(t) || ty_is_vector(t) {
+            t = types[t].a;
+        } else { return -1; }
+    }
+    return t;
+}
+// optimizeGatherScatterInst(MemoryInst, Ptr): a splat base / index of a gather or scatter address becomes scalar
 fn cgp_optimize_gather_scatter_inst(ci: i32, p: i32) -> bool {
-    cgp_np("optimizeGatherScatterInst");
-    return false;
+    var na: i32 = -1;
+    if is_inst(p) && iop(p) == OP_GEP {
+        if nops(p) <= 1 { return false; }
+        if inst_parent(ci) != inst_parent(p) { return false; }
+        var ops: i32[>..<] = [];
+        for k in nops(p) { ops.push(op(p, k)); }
+        var rewrite = false;
+        if ty_is_vector(vals[ops[0]].ty) {
+            ops[0] = vu_get_splat_value(ops[0]);
+            if ops[0] < 0 { return false; }
+            rewrite = true;
+        }
+        let fin = ops.len - 1;
+        for i in 1..fin {
+            var c = ops[i];
+            if !is_constant(c) { return false; }
+            if ty_is_vector(vals[c].ty) { c = c_splat_value(c); }
+            if c < 0 || !is_cint(c) || !ap_is_zero(ci_ap(c)) { return false; }
+            ops[i] = c;
+        }
+        if ty_is_vector(vals[ops[fin]].ty) {
+            let v = vu_get_splat_value(ops[fin]);
+            if v >= 0 {
+                if !(is_cint(v) && ap_is_zero(ci_ap(v))) {
+                    ops[fin] = v;
+                    rewrite = true;
+                }
+            }
+        }
+        if !rewrite && ops.len == 2 { return false; }
+        let nelts = ty_count(vals[p].ty);
+        irb_set_prefix("");
+        irb_set_before(ci);
+        var srcty = insts[inst_of(p)].ty2 as i32;
+        let sit = cgp_dl_index_type(ty_scalar(vals[ops[0]].ty));
+        if !ty_is_vector(vals[ops[fin]].ty) {
+            na = irb_gep(srcty, ops[0], ops[1..], 0, "", false);
+            let it = ty_vector(sit, nelts, false);
+            let second = cgp_gep_indexed_type(srcty, ops[1..]);
+            let z = c_null(it);
+            na = irb_gep(second, na, [z], 0, "", false);
+        } else {
+            var base = ops[0];
+            let index = ops[fin];
+            if ops.len != 2 {
+                ops[fin] = c_null(ty_scalar(vals[ops[fin]].ty));
+                base = irb_gep(srcty, base, ops[1..], 0, "", false);
+                srcty = cgp_gep_indexed_type(srcty, ops[1..]);
+            }
+            na = irb_gep(srcty, base, [index], 0, "", false);
+        }
+    } else if !is_constant(p) {
+        let v = vu_get_splat_value(p);
+        if v < 0 { return false; }
+        let nelts = ty_count(vals[p].ty);
+        irb_set_prefix("");
+        irb_set_before(ci);
+        let sit = cgp_dl_index_type(ty_scalar(vals[v].ty));
+        let it = ty_vector(sit, nelts, false);
+        let st = if inst_iid(ci) == IID_masked_gather { ty_scalar(vals[ci].ty) } else { ty_scalar(vals[cb_arg(ci, 0)].ty) };
+        let z = c_null(it);
+        na = irb_gep(st, v, [z], 0, "", false);
+    } else {
+        return false;
+    }
+    for k in nops(ci) { if op(ci, k) == p { set_op(ci, k, na); } }
+    if vals[p].first_use < 0 { cgp_large_offset_gep_erase(p); cu_recursively_delete_dead(p); }
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1138,6 +1222,7 @@ fn cgp_select_to_branch_profitable(si: i32) -> bool {
 
 // optimizeSelectInst: (changed, ModifiedDT)
 fn cgp_optimize_select_inst(si: i32) -> bool, i64 {
+    if flag_bool("disable-cgp-select2branch", false) { return false, CGP_NOT_MODIFY_DT; }
     // -disable-select-optimize (default true) leaves the select to branch conversion to CodeGenPrepare
     var asi: i32[>..<] = [];
     asi.push(si);
@@ -1151,13 +1236,137 @@ fn cgp_optimize_select_inst(si: i32) -> bool, i64 {
     for k in 1..asi.len { cgp_fixup_dbg_records_on_inst(asi[k]); }
     let cond = op(si, 0);
     let vector_cond = !(ty_is_int(vals[cond].ty) && ty_bits(vals[cond].ty) == 1);
-    if vector_cond || inst_get_md(si, md_kind_id("unpredictable")) >= 0 { return false, CGP_NOT_MODIFY_DT; }
+    if vector_cond || inst_get_md(si, MDK_UNPREDICTABLE) >= 0 { return false, CGP_NOT_MODIFY_DT; }
     // isSelectSupported: true
     if !cgp_select_to_branch_profitable(si) || should_optimize_for_size_bb(inst_parent(si), true, true) {
         return false, CGP_NOT_MODIFY_DT;
     }
-    cgp_np("optimizeSelectInst (select to branch)");
-    return false, CGP_NOT_MODIFY_DT;
+    var tis: i32[>..<] = [];
+    var fis: i32[>..<] = [];
+    for x in asi {
+        let tv = op(x, 1);
+        if cgp_sink_select_operand(tv) { tis.push(tv); }
+        let fv = op(x, 2);
+        if cgp_sink_select_operand(fv) { fis.push(fv); }
+    }
+    let start = inst_parent(si);
+    let split_pt = inst_next(last);
+    // IRBuilder<> IB(SI); IB.CreateFreeze(SI->getCondition(), SI->getName() + ".frozen")
+    irb_set_prefix("");
+    irb_set_before(si);
+    var fnm: u8[>..] = [];
+    fnm.append(val_name(si));
+    fnm.append(".frozen");
+    let condfr = irb_insert(create_inst(OP_FREEZE, vals[cond].ty, [cond]), fnm, true);
+    let want_t = tis.len > 0;
+    let want_f = fis.len > 0 || tis.len == 0;
+    let tb, fb, endb = cgp_split_block_and_insert_if_then_else(condfr, split_pt, want_t, want_f);
+    set_name(endb, "select.end");
+    if tb >= 0 { set_name(tb, "select.true.sink"); }
+    if fb >= 0 { set_name(fb, if fis.len == 0 { "select.false" } else { "select.false.sink" }); }
+    bfi_set_freq(endb, bfi_freq(start));
+    // StartBlock->getTerminator()->copyMetadata(*SI, {prof, unpredictable, make_implicit, dbg})
+    let st = block_terminator(start);
+    for mk in [MDK_PROF, MDK_UNPREDICTABLE, MDK_MAKE_IMPLICIT] {
+        let m = inst_get_md(si, mk);
+        if m >= 0 { inst_set_md(st, mk, m); }
+    }
+    let sdl = inst_get_md(si, 0);
+    inst_set_md(st, 0, sdl);
+    for x in tis { inst_move_before(x, block_terminator(tb)); }
+    for x in fis { inst_move_before(x, block_terminator(fb)); }
+    let tbb = if tb >= 0 { tb } else { start };
+    let fbb = if fb >= 0 { fb } else { start };
+    var ins: i32[>..<] = [];
+    for x in asi { ins.push(x); }
+    var k = asi.len - 1;
+    while k >= 0 {
+        let x = asi[k];
+        k--;
+        let pn = new_inst(OP_PHI, vals[x].ty, 2);
+        vals[pn].nops = 0;
+        let f0 = block_first(endb);
+        if f0 >= 0 { inst_insert_before_head(pn, f0); } else { block_append_inst(endb, pn); }
+        if vals[x].name >= 0 {
+            var nm: u8[>..] = [];
+            nm.append(val_name(x));
+            set_name(x, "");
+            set_name(pn, nm);
+        }
+        phi_add_incoming(pn, cgp_true_or_false_value(x, true, ins), tbb);
+        phi_add_incoming(pn, cgp_true_or_false_value(x, false, ins), fbb);
+        let xdl = inst_get_md(x, 0);
+        if xdl >= 0 { inst_set_md(pn, 0, xdl); }
+        cgp_rauw(x, pn);
+        inst_erase_from_parent(x);
+        let p = cgp_pos(ins, x);
+        if p >= 0 { ins[p] = -1; }
+    }
+    // CurInstIterator = StartBlock->end()
+    cgp_cur = -1;
+    return true, CGP_NOT_MODIFY_DT;
+}
+// getTrueOrFalseValue(SI, isTrue, Selects)
+fn cgp_true_or_false_value(si: i32, is_true: bool, sel: const i32[:]) -> i32 {
+    var v: i32 = -1;
+    var d = si;
+    while d >= 0 && cgp_pos_c(sel, d) >= 0 {
+        v = if is_true { op(d, 1) } else { op(d, 2) };
+        d = if is_inst(v) && iop(v) == OP_SELECT { v } else { -1 };
+    }
+    return v;
+}
+fn cgp_pos_c(xs: const i32[:], v: i32) -> i64 { for x, i in xs { if x == v { return i; } } return -1; }
+// SplitBlockAndInsertIfThenElse(Cond, SplitBefore (head bit), ThenBlock?, ElseBlock?, false, false, nullptr, DTU, LI):
+// (then block or -1, else block or -1, tail)
+fn cgp_split_block_and_insert_if_then_else(cond: i32, split_before: i32, want_then: bool, want_else: bool) -> i32, i32, i32 {
+    let head = inst_parent(split_before);
+    var uniq: i32[>..<] = [];
+    let ht = block_terminator(head);
+    for k in term_nsucc(ht) { let sc = term_succ(ht, k); if cgp_pos(uniq, sc) < 0 { uniq.push(sc); } }
+    let sdl = inst_get_md(split_before, 0);
+    let tail = split_block_head(head, split_before, "");
+    var tb = tail;
+    var fb = tail;
+    var then_b: i32 = -1;
+    var else_b: i32 = -1;
+    let fv = block_func(head);
+    if want_then {
+        then_b = create_block_after(fv, block_prev(tail), "");
+        let br = create_inst(OP_BR, T_VOID, [tail]);
+        block_append_inst(then_b, br);
+        if sdl >= 0 { inst_set_md(br, 0, sdl); }
+        tb = then_b;
+    }
+    if want_else {
+        else_b = create_block_after(fv, block_prev(tail), "");
+        let br = create_inst(OP_BR, T_VOID, [tail]);
+        block_append_inst(else_b, br);
+        if sdl >= 0 { inst_set_md(br, 0, sdl); }
+        fb = else_b;
+    }
+    // ReplaceInstWithInst(HeadOldTerm, CondBr(Cond, TrueBlock, FalseBlock))
+    let old = block_terminator(head);
+    let nb = create_inst(OP_CONDBR, T_VOID, [cond, tb, fb]);
+    let odl = inst_get_md(old, 0);
+    inst_insert_before(nb, old);
+    if odl >= 0 { inst_set_md(nb, 0, odl); }
+    inst_erase_from_parent(old);
+    var ups: DTUpdate[>..<] = [];
+    ups.push(DTUpdate { kind: DT_INSERT, from: head, to: tb });
+    ups.push(DTUpdate { kind: DT_INSERT, from: head, to: fb });
+    if then_b >= 0 { ups.push(DTUpdate { kind: DT_INSERT, from: then_b, to: tail }); }
+    if else_b >= 0 { ups.push(DTUpdate { kind: DT_INSERT, from: else_b, to: tail }); }
+    for sc in uniq { ups.push(DTUpdate { kind: DT_INSERT, from: tail, to: sc }); }
+    for sc in uniq { ups.push(DTUpdate { kind: DT_DELETE, from: head, to: sc }); }
+    dtu_apply_updates(ups);
+    let l = li_loop_for(head);
+    if l >= 0 {
+        if then_b >= 0 { loop_add_basic_block_to_loop(l, then_b); }
+        if else_b >= 0 { loop_add_basic_block_to_loop(l, else_b); }
+        loop_add_basic_block_to_loop(l, tail);
+    }
+    return then_b, else_b, tail;
 }
 
 // ---------------------------------------------------------------------------------------------

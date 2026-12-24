@@ -103,6 +103,7 @@ let CG_KNOWN_FLAGS: const u8[:][] = [
     "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
     "disable-cgp-ext-ld-promotion", "disable-preheader-protect", "enable-andcmp-sinking", "cgp-freq-ratio-to-skip-merge",
     "cgp-max-address-users-to-scan", "cgpp-huge-func", "profile-guided-section-prefix", "profile-unknown-in-special-section",
+    "disable-cgp-select2branch", "addr-sink-using-gep", "addr-sink-new-phis", "addr-sink-new-select",
 ];
 
 fn cg_flag_known(name: const u8[:]) -> bool {
