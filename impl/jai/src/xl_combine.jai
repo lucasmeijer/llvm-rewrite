@@ -255,6 +255,11 @@ xl_combine_visit :: (c: *Xl_Combiner, n: u32) -> SDValue {
         case ISD.CTLZ; #through; case ISD.CTLZ_ZERO_POISON; #through;
         case ISD.CTTZ; #through; case ISD.CTTZ_ZERO_POISON; return xl_visit_count_zeros(c, n);
         case ISD.CTPOP; return xl_visit_ctpop(c, n);
+        case ISD.SADDSAT; #through; case ISD.UADDSAT; #through;
+        case ISD.SSUBSAT; #through; case ISD.USUBSAT; return xl_visit_add_sub_sat(c, n);   // (xl_visit_sat.jai)
+        case ISD.SMULO; #through; case ISD.UMULO; return xl_visit_mulo(c, n);
+        case ISD.ABS_MIN_POISON; return xl_visit_abs_min_poison(c, n);
+        case ISD.MERGE_VALUES; return xl_visit_merge_values(c, n);
         case ISD.VECTOR_SHUFFLE; return xl_visit_vector_shuffle(c, n);   // (xl_visit_vector_shuffle.jai)
     }
     return SD_NULL;

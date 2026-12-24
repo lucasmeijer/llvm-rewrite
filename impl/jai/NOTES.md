@@ -5289,3 +5289,5 @@ Not ported / next steps:
   poison form when the input is known non-zero) and visitCTPOP (narrowing to i32 when the upper half is zero). llc
   then expands an i32 ctpop of an 8-bit value with the 0x08040201 multiply trick (TargetLowering::expandCTPOP's
   small-width form); our expansion still does the full bit-twiddle (jai_isel's legalization).
+- visitADDSAT/SUBSAT, visitMULO (willNotOverflowMul), visitABS_MIN_POISON, visitMERGE_VALUES (xl_visit_sat.jai):
+  constant folds, no-overflow forms to plain add/sub/mul, mulo by 0/2, abs of known non-negative values.
