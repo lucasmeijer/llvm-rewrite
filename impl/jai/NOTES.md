@@ -5368,3 +5368,7 @@ Not ported / next steps:
   shuffle-combined differently from llc (jai: movss/movlhps/shufps, llc: movd/punpckldq/punpcklqdq, even for a bare
   gather), and only the combination of the two old differences happened to equal llc's instruction count. Fix the
   BUILD_VECTOR gather path (LowerBUILD_VECTOR's unpack tree and its shuffle combining) first, then add it.
+- getNode's unary FoldConstantArithmetic for scalar ConstantFP operands (sd_core.jai sd_fold_unary_fp_constant):
+  half constants were extended with __extendhfsf2 at run time (float16-smoke -6, half_float -5). Not folded yet:
+  FP_TO_FP16 / FP_TO_BF16 and BUILD_VECTOR operands. Also open: llc materializes half +0.0 with pxor although
+  LegalFPImmediates has no f16 entry (not traced).
