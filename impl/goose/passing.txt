@@ -1753,6 +1753,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/BenchmarkGame/recursive.
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/BenchmarkGame/recursive.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/BenchmarkGame/spectral-norm.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/BenchmarkGame/spectral-norm.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/CoyoteBench/almabench.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/CoyoteBench/almabench.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/CoyoteBench/lpbench.ll::roundtrip
@@ -1768,6 +1769,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/McGill/queens.ll::isel-i
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/McGill/queens.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/ReedSolomon.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/evalloop.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/fbench.ll::roundtrip
@@ -1809,6 +1811,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::isel
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/revertBits.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/richards_benchmark.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Misc/whetstone.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Shootout/ackermann.ll::roundtrip
@@ -1839,6 +1842,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::isel-
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/IntMM.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Oscar.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Oscar.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Perm.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Benchmarks/Stanford/Puzzle.ll::roundtrip
@@ -1879,6 +1883,7 @@ tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2003-10-12-GlobalVarIn
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-02-03-AggregateCopy.ll::roundtrip
+tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::isel-ir
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::opt
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-03-15-IndirectGoto.ll::roundtrip
 tests/e2e/pipeline-g/test-suite/SingleSource/Regression/C/2004-08-12-InlinerAndAllocas.ll::isel-ir
@@ -6846,11 +6851,13 @@ tests/imported/llvm/Transforms/CodeGenPrepare/X86/fake-use-phi.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/freeze-brcond.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/freeze-brcond.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gather-scatter-opt.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gep-unmerging.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/gep-unmerging.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/invariant.group.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/invariant.group.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/masked-gather-struct-gep.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/masked-gather-struct-gep.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/nonintegral.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/nonintegral.ll::roundtrip
@@ -6872,11 +6879,13 @@ tests/imported/llvm/Transforms/CodeGenPrepare/X86/recursively-delete-dead-instru
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/recursively-delete-dead-instructions.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/remove-assume-block.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/remove-assume-block.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/select.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/select.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-base.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-base.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-reg-does-not-geps.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-reg-does-not-geps.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-select.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode-select.ll::roundtrip
@@ -6888,6 +6897,7 @@ tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrmode.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrspacecast.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/sink-addrspacecast.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-dbg.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-dbg.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-indirect-loop.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/split-indirect-loop.ll::roundtrip
@@ -6902,6 +6912,7 @@ tests/imported/llvm/Transforms/CodeGenPrepare/X86/vec-shift.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/vec-shift.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/verify-bfi-updates.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/verify-bfi-updates.ll::roundtrip
+tests/imported/llvm/Transforms/CodeGenPrepare/X86/widenable-condition.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/widenable-condition.ll::roundtrip
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/x86-shuffle-sink-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/CodeGenPrepare/X86/x86-shuffle-sink-inseltpoison.ll::roundtrip
@@ -15203,7 +15214,9 @@ tests/imported/llvm/Transforms/LoopStrengthReduce/ivchain.ll::opt
 tests/imported/llvm/Transforms/LoopStrengthReduce/ivchain.ll::roundtrip
 tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-rewrite-to-add-one.ll::opt
 tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-rewrite-to-add-one.ll::roundtrip
+tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-term-fold.ll::opt
 tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-term-fold.ll::roundtrip
+tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-unreachable-bb-phi-node.ll::opt
 tests/imported/llvm/Transforms/LoopStrengthReduce/lsr-unreachable-bb-phi-node.ll::roundtrip
 tests/imported/llvm/Transforms/LoopStrengthReduce/pr3086.ll::opt
 tests/imported/llvm/Transforms/LoopStrengthReduce/pr3086.ll::roundtrip
@@ -17349,6 +17362,7 @@ tests/imported/llvm/Transforms/PartialInlining/intrinsic-call-cost.ll::roundtrip
 tests/imported/llvm/Transforms/PartialInlining/recursive_partial_inlining.ll::roundtrip
 tests/imported/llvm/Transforms/PartialInlining/switch_stmt.ll::roundtrip
 tests/imported/llvm/Transforms/PartialInlining/unreachable_basic_block.ll::roundtrip
+tests/imported/llvm/Transforms/PartiallyInlineLibCalls/X86/good-prototype.ll::opt
 tests/imported/llvm/Transforms/PartiallyInlineLibCalls/X86/good-prototype.ll::roundtrip
 tests/imported/llvm/Transforms/PartiallyInlineLibCalls/X86/musttail.ll::opt
 tests/imported/llvm/Transforms/PartiallyInlineLibCalls/X86/musttail.ll::roundtrip
@@ -21522,6 +21536,7 @@ tests/pass/cfguard/dispatch.ll::roundtrip
 tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::opt
 tests/pass/codegenprepare/debug-record-of-removed-promotion.ll::roundtrip
 tests/pass/codegenprepare/fortified-unknown-size.ll::roundtrip
+tests/pass/codegenprepare/inline-asm-memory-operands.ll::opt
 tests/pass/codegenprepare/inline-asm-memory-operands.ll::roundtrip
 tests/pass/codegenprepare/select-load-operand.ll::opt
 tests/pass/codegenprepare/select-load-operand.ll::roundtrip
@@ -21607,6 +21622,7 @@ tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::opt
 tests/pass/licm/sink-split-landingpad-exit-predecessors.ll::roundtrip
 tests/pass/loop-idiom/unnamed-loop-header-name.ll::opt
 tests/pass/loop-idiom/unnamed-loop-header-name.ll::roundtrip
+tests/pass/loop-reduce/landing-pad-phi-operand.ll::opt
 tests/pass/loop-reduce/landing-pad-phi-operand.ll::roundtrip
 tests/pass/loop-rotate/metadata-as-value-operand.ll::roundtrip
 tests/pass/loop-simplify/fold-branch-annotation.ll::opt
