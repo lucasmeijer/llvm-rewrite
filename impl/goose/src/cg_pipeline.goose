@@ -30,6 +30,7 @@ import pilc;
 import cg_atomic;
 import stack_protector;
 import dwarf_eh_prepare;
+import o2_small;
 import lsr_impl;
 import x86_partial_reduction;
 import interleaved_access;
@@ -264,7 +265,8 @@ fn cg_run_function_pass(p: i32, fv: i32) -> u32 {
     if p == CG_CONSTANT_HOISTING { if cg_skip_function(fv) { return PA_ALL; } return consthoist_run(fv); }
     if p == CG_REPLACE_WITH_VECLIB { return PA_ALL; }   // no -vector-library: TLI has no vector functions
     if p == CG_PARTIALLY_INLINE_LIBCALLS { if cg_skip_function(fv) { return PA_ALL; } return pilc_run(fv); }
-    if p == CG_POST_INLINE_EE { cg_check_post_inline_ee(fv); return PA_ALL; }
+    // PostInlineEntryExitInstrumenter: EntryExitInstrumenter's runOnFunction(F, PostInlining = true)
+    if p == CG_POST_INLINE_EE { return ee_instrument_run(fv, true); }
     if p == CG_SCALARIZE_MASKED { return scalarize_masked_run(fv); }
     if p == CG_EXPAND_REDUCTIONS { return expand_reductions_run(fv); }
     if p == CG_INTERLEAVED_ACCESS { if cg_skip_function(fv) { return PA_ALL; } return interleaved_access_run(fv); }
