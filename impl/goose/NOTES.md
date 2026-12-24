@@ -517,8 +517,11 @@ added); opt output stays byte-identical.
 - Parser: when a `!N = !{...}` definition equals an existing uniqued node (it has the placeholder of !N as an
   operand, like `!1 = !{!2}` `!2 = !{!2}`), LLParser's MDTuple::get returns that node, the RAUW of the placeholder
   makes it self-referencing and so distinct, and !1 and !2 are one node (`md_alias_from`, parse_md_def).
-- L1.verifier failures left that are not the verifier's: issue176674* (x86 intrinsic upgrades),
-  memset-pattern-unsized (mangling of a target extension type).
+- L1.verifier is COMPLETE (408/408, 2026-12-24).
+- AutoUpgrade's x86 part is ported in full in `autoupgrade_x86c.goose` (upgradeX86IntrinsicCall in nine chained
+  functions upgrade_x86_call..9 because of its size, upgradeX86IntrinsicFunction = x86_upgrade_function, the x86
+  cases of UpgradeIntrinsicCall = upgrade_x86_newfn_call); `xc_*` are the IRBuilder<> + ConstantFolder subset.
+  UpgradeNVVMAnnotations is in autoupgrade.goose. Not ported: upgradePtrauthInitFiniArrays (AArch64 only).
 
 ## Pass infrastructure (L1.dce)
 
