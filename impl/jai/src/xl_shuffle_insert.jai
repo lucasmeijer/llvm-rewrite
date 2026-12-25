@@ -295,3 +295,70 @@ xl_lower_shuffle_as_zero_or_any_extend :: (dag: *Sel_Dag, st: *X86_Lowering, vt:
     // No viable ext lowering found.
     return SD_NULL;
 }
+
+// isSingleSHUFPSMask: the low and the high half each need a single input
+xl_is_single_shufps_mask :: (mask: [] s32) -> bool {
+    if mask[0] >= 0 && mask[1] >= 0 && (mask[0] < 4) != (mask[1] < 4) return false;
+    if mask[2] >= 0 && mask[3] >= 0 && (mask[2] < 4) != (mask[3] < 4) return false;
+    return true;
+}
+
+// lowerShuffleAsPermuteAndUnpack: permute each input so a single UNPCKL/UNPCKH (at the widest element size that
+// fits) produces the mask, or unpack first and permute the result (128-bit integer dual-input shuffles)
+xl_lower_shuffle_as_permute_and_unpack :: (dag: *Sel_Dag, vt: MVT, v1: SDValue, v2: SDValue, mask: [] s32) -> SDValue {
+    size := cast(s32) mask.count;
+    // This routine only supports 128-bit integer dual input vectors.
+    if mvt_is_floating_point(vt) || mvt_size_in_bits(vt) != 128 || sd_is_undef(dag, v2) return SD_NULL;
+    num_lo := 0; num_hi := 0;
+    for m: mask { if m >= 0 && m % size < size / 2 num_lo += 1; if m % size >= size / 2 num_hi += 1; }
+    unpack_lo := num_lo >= num_hi;
+    try_unpack :: (scalar_size: s32, scale: s32) -> SDValue #expand {
+        v1_mask := NewArray(`size, s32,, allocator = temp); v2_mask := NewArray(`size, s32,, allocator = temp);
+        for * v1_mask it.* = -1;
+        for * v2_mask it.* = -1;
+        for m, i: `mask {
+            if m < 0 continue;
+            // Each element of the unpack contains Scale elements from this mask.
+            unpack_idx := cast(s32) i / scale;
+            // We only handle the case where V1 feeds the first slots of the unpack.
+            if (unpack_idx % 2 == 0) != (m < `size) return SD_NULL;
+            vm := ifx unpack_idx % 2 == 0 then v1_mask else v2_mask;
+            vm[(unpack_idx / 2) * scale + cast(s32) i % scale + (ifx `unpack_lo then 0 else `size / 2)] = m % `size;
+        }
+        // If we will have to shuffle both inputs to use the unpack, check whether we can just unpack first and
+        // shuffle the result. If so, skip this unpack.
+        if (`num_lo == 0 || `num_hi == 0) && !xl_is_noop_shuffle_mask(v1_mask) && !xl_is_noop_shuffle_mask(v2_mask) return SD_NULL;
+        // Shuffle the inputs into place.
+        a := sd_get_vector_shuffle(`dag, `vt, `v1, sd_get_undef(`dag, `vt), v1_mask);
+        b := sd_get_vector_shuffle(`dag, `vt, `v2, sd_get_undef(`dag, `vt), v2_mask);
+        // Cast the inputs to the type we will use to unpack them.
+        unpack_vt := mvt_get_vector_vt(mvt_get_integer_vt(cast(u32) scalar_size), cast(u32) (`size / scale));
+        a = xl_bitcast(`dag, unpack_vt, a); b = xl_bitcast(`dag, unpack_vt, b);
+        o: u32 = ifx `unpack_lo then cast(u32) X86ISD.UNPCKL else X86ISD.UNPCKH;
+        return xl_bitcast(`dag, `vt, sd_get_node(`dag, o, unpack_vt, a, b));
+    }
+    // We try each unpack from the largest to the smallest to try and find one that fits this mask.
+    orig_scalar := cast(s32) mvt_size_in_bits(mvt_vector_element_type(vt));
+    scalar_size: s32 = 64;
+    while scalar_size >= orig_scalar {
+        r := try_unpack(scalar_size, scalar_size / orig_scalar);
+        if !sd_is_null(r) return r;
+        scalar_size /= 2;
+    }
+    // If we're shuffling with a zero vector then we're better off not doing VECTOR_SHUFFLE(UNPCK()) as we lose track
+    // of those zero elements.
+    if xl_is_build_vector_all_zeros(dag, v1) || xl_is_build_vector_all_zeros(dag, v2) return SD_NULL;
+    // If none of the unpack-rooted lowerings worked (or were profitable) try an initial unpack.
+    if num_lo == 0 || num_hi == 0 {
+        half_offset := ifx num_lo == 0 then size / 2 else 0;
+        perm := NewArray(size, s32,, allocator = temp);
+        for * perm it.* = -1;
+        for m, i: mask {
+            if m < 0 continue;
+            perm[i] = 2 * ((m % size) - half_offset) + (ifx m < size then cast(s32) 0 else 1);
+        }
+        o: u32 = ifx num_lo == 0 then cast(u32) X86ISD.UNPCKH else X86ISD.UNPCKL;
+        return sd_get_vector_shuffle(dag, vt, sd_get_node(dag, o, vt, v1, v2), sd_get_undef(dag, vt), perm);
+    }
+    return SD_NULL;
+}

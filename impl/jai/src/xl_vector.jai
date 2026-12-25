@@ -407,7 +407,12 @@ xl_lower_v4i32_shuffle :: (dag: *Sel_Dag, st: *X86_Lowering, mask_in: [] s32, v1
     if !sd_is_null(bm) return bm;
     u := xl_lower_shuffle_with_unpck(dag, .v4i32, v1, v2, mask);
     if !sd_is_null(u) return u;
-    // (lowerShuffleAsPermuteAndUnpack for non-SHUFPS masks is skipped: SHUFPS handles every mask)
+    // Assume that a single SHUFPS is faster than an alternative sequence of multiple instructions; otherwise try to
+    // lower by permuting the inputs into an unpack instruction.
+    if !xl_is_single_shufps_mask(mask) {
+        pu := xl_lower_shuffle_as_permute_and_unpack(dag, .v4i32, v1, v2, mask);
+        if !sd_is_null(pu) return pu;
+    }
     s := sd_get_vector_shuffle(dag, .v4f32, xl_bitcast(dag, .v4f32, v1), xl_bitcast(dag, .v4f32, v2), mask);
     return xl_bitcast(dag, .v4i32, s);
 }
