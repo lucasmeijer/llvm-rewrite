@@ -28,6 +28,10 @@ import constfold;
 import mem2reg;
 import instsimplify;
 import analyses;
+import dbgutil;
+import salvage;
+import vt;
+import declare_to_assign;
 
 fn sr_not_ported(what: const u8[:]) { fatal(str("SROA: ", what, " is not ported yet")); }
 
@@ -1990,7 +1994,6 @@ fn rw_visit_load(li: i32) -> bool {
         irb_set_at(inst_parent(li), nx, true);
         let ph = create_inst(OP_LOAD, vals[li].ty, [c_poison(ty_ptr(as_))]);
         v = insert_integer(ph, v, rw_nbo - rw_bo, "insert");
-        if dbgrecs.len > 0 && m2r_recs.len > 0 { sr_not_ported("debug records using a split load"); }
         sr_rauw(li, v);
         rauw(ph, li);
         drop_all_refs(ph);
@@ -2018,7 +2021,7 @@ fn rw_vectorized_store(v0: i32, si: i32, tags: AAT) -> bool {
     copy_loop_md(st, si);
     if aa_any(tags) { aa_set(st, aa_adjust(tags, rw_nbo - rw_bo, vals[v].ty)); }
     sr_dead.push(si);
-    sr_migrate_debug_info(si);
+    sr_migrate_debug_info(si, st, op(st, 1), v0);
     return true;
 }
 
@@ -2034,14 +2037,160 @@ fn rw_integer_store(v0: i32, si: i32, tags: AAT) -> bool {
     let st = irb_store(v, rw_new_ai, new_ai_align(), false);
     copy_loop_md(st, si);
     if aa_any(tags) { aa_set(st, aa_adjust(tags, rw_nbo - rw_bo, vals[v].ty)); }
-    sr_migrate_debug_info(si);
+    sr_migrate_debug_info(si, st, op(st, 1), op(st, 0));
     sr_dead.push(si);
     return true;
 }
 
-// migrateDebugInfo: only dbg.assign markers need work, and assignment tracking is not ported.
-fn sr_migrate_debug_info(old_inst: i32) {
-    if inst_get_md(old_inst, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+// migrateDebugInfo for the rewriter's current slice: (OldAI, IsSplit, NewBeginOffset * 8, SliceSize * 8, ...)
+fn sr_migrate_debug_info(old_inst: i32, inst: i32, dest: i32, value: i32) {
+    sr_migrate_debug_info_at(rw_old_ai, rw_is_split, rw_nbo * 8, rw_slice_size * 8, old_inst, inst, dest, value);
+}
+// The `else if (AllocaInst *Base = dyn_cast<AllocaInst>(DestPtr->stripAndAccumulateConstantOffsets(DL, Offset,
+// true)))` form for transfers out of the new alloca
+fn sr_migrate_debug_info_to_base(old_inst: i32, inst: i32, dest: i32, value: i32) {
+    let base = strip_and_accumulate_offsets(dest, true, false, false);
+    let off = vt_off;
+    if !sr_is_alloca(base) { return; }
+    if off < 0 && at_has_markers(old_inst) { sr_not_ported("a negative offset into the destination alloca in migrateDebugInfo"); }
+    sr_migrate_debug_info_at(base, rw_is_split, off * 8, rw_slice_size * 8, old_inst, inst, dest, value);
+}
+fn at_has_markers(i: i32) -> bool { var ms: i32[>..<] = []; at_markers(i, ms); return ms.len > 0; }
+
+// DIAssignID::getDistinct(Ctx)
+fn sr_new_assign_id() -> i32 {
+    var slots: i32[>..<] = [];
+    for k in dik_count[DIK_ASSIGNID] as i64 { slots.push(-1); }
+    return md_get(MK_DI, DIK_ASSIGNID as i32, slots, true);
+}
+
+// DIExpression::createFragmentExpression(Expr, OffsetInBits, SizeInBits): (ok, expr)
+fn diexpr_create_fragment_expression(e: i32, off0: i64, size: i64) -> bool, i32 {
+    var off = off0;
+    var ops: i64[>..<] = [];
+    var can_split = true;
+    var emit_frag = true;
+    let n = diexpr_nelems(e);
+    var k: i64 = 0;
+    while k < n {
+        let o = diexpr_elem(e, k);
+        let sz = diexpr_op_size(o);
+        if o == 0x25 || o == 0x26 || o == 0x24 || o == 0x22 || o == 0x23 || o == 0x1c { can_split = false; }
+        else if o == 0x06 || o == 0x94 || o == 0xa6 || o == 0x18 || o == 0x95 || o == 0xa7 { can_split = true; }
+        else if o == 0x9f { if !can_split { return false, -1; } }
+        else if o == DW_OP_LLVM_fragment {
+            if !emit_frag { return false, -1; }
+            off += diexpr_elem(e, k + 1);
+            k += sz;
+            continue;
+        } else if o == DW_OP_LLVM_extract_bits_zext || o == DW_OP_LLVM_extract_bits_sext {
+            let eo = diexpr_elem(e, k + 1);
+            let es = diexpr_elem(e, k + 2);
+            if eo >= off && eo + es <= off + size {
+                ops.push(o); ops.push(eo - off); ops.push(es);
+                emit_frag = false;
+                k += sz;
+                continue;
+            }
+            return false, -1;
+        }
+        for t in sz { ops.push(diexpr_elem(e, k + t)); }
+        k += sz;
+    }
+    if emit_frag { ops.push(DW_OP_LLVM_fragment); ops.push(off); ops.push(size); }
+    return true, sr_md_ints(ops);
+}
+// DIExpression::isSingleLocationExpression (of a valid expression)
+fn diexpr_is_single_location(e: i32) -> bool {
+    let n = diexpr_nelems(e);
+    if n == 0 { return true; }
+    var k: i64 = 0;
+    if diexpr_elem(e, 0) == DW_OP_LLVM_arg { if diexpr_elem(e, 1) != 0 { return false; } k = 2; }
+    while k < n { if diexpr_elem(e, k) == DW_OP_LLVM_arg { return false; } k += diexpr_op_size(diexpr_elem(e, k)); }
+    return true;
+}
+
+// migrateDebugInfo(OldAlloca, IsSplit, OldAllocaOffsetInBits, SliceSizeInBits, OldInst, Inst, Dest, Value) (Value
+// -1 = nullptr)
+fn sr_migrate_debug_info_at(old_ai: i32, is_split: bool, off_bits: i64, slice_bits: i64, old_inst: i32, inst: i32, dest: i32, value: i32) {
+    var ms: i32[>..<] = [];
+    at_markers(old_inst, ms);
+    if ms.len == 0 { return; }
+    // BaseFragments: aggregate variable -> the fragment of OldAlloca's marker (the last one wins)
+    var bms: i32[>..<] = [];
+    at_markers(old_ai, bms);
+    var new_id: i32 = -1;
+    for a in ms {
+        var e = dbgrecs[a].expr;
+        var kill = false;
+        if is_split {
+            var base: i32 = -1;
+            for b in bms { if dbgrecs[b].dvar == dbgrecs[a].dvar && m2r_dbg_ia(b) == m2r_dbg_ia(a) { base = b; } }
+            if base < 0 { continue; }
+            let bh, bo, bs = diexpr_fragment(dbgrecs[base].expr);
+            let ch0, co0, cs0 = diexpr_fragment(e);
+            var ch = ch0; var co = co0; var cs = cs0;
+            // calculateFragment
+            var ts = slice_bits;
+            var to = off_bits;
+            if bh { ts = min(slice_bits, bs); to = off_bits + bo; }
+            var use_frag = true;
+            var skip = false;
+            var decided = false;
+            if !ch {
+                let vsz = divar_size_bits(dbgrecs[a].dvar);
+                if vsz >= 0 {
+                    ch = true; co = 0; cs = vsz;
+                    if ts == cs && to == co { use_frag = false; decided = true; }
+                }
+            }
+            if !decided {
+                if !ch || (cs == ts && co == to) { use_frag = true; }
+                else if to < co || to + ts > co + cs { skip = true; }
+            }
+            if skip { continue; }
+            if use_frag && !(ch0 && cs0 == ts && co0 == to) {
+                var nfo = to;
+                if ch0 { nfo -= co0; }
+                let ok, ne = diexpr_create_fragment_expression(e, nfo, ts);
+                if ok { e = ne; }
+                else {
+                    let empty: i64[0] = [];
+                    let ok2, ne2 = diexpr_create_fragment_expression(sr_md_ints(empty[..]), nfo, ts);
+                    e = ne2;
+                    kill = true;
+                }
+            }
+        }
+        if new_id < 0 {
+            new_id = sr_new_assign_id();
+            inst_set_md(inst, MDK_DIASSIGNID, new_id);
+        }
+        var na: i32 = -1;
+        if is_split {
+            let nv = if value >= 0 { value } else { m2r_assign_value(a) };
+            let empty: i64[0] = [];
+            na = new_dbgrec(DR_ASSIGN);
+            dbgrecs[na].loc = md_value(nv);
+            dbgrecs[na].dvar = dbgrecs[a].dvar;
+            dbgrecs[na].expr = e;
+            dbgrecs[na].aid = new_id;
+            dbgrecs[na].addr = md_value(dest);
+            dbgrecs[na].aexpr = sr_md_ints(empty[..]);
+            dbgrecs[na].dl = dbgrecs[a].dl;
+            dbg_track_new(na);
+            m2r_recs.push(na);
+        } else {
+            na = a;
+            at_set_assign_id(na, new_id);
+            dbg_set_addr(na, md_value(dest));
+            if value >= 0 { dbg_replace_location_op_idx(na, 0, value); }
+        }
+        let l = dbgrecs[a].loc;
+        kill = kill || (value >= 0 && ((l >= 0 && mds[l].kind == MK_DIARGLIST) || !diexpr_is_single_location(dbgrecs[a].expr)));
+        if kill { sv_set_kill_location(na); }
+        if na != a { dbg_insert_record_before(na, a); }
+    }
 }
 
 // visitStoreInst
@@ -2073,7 +2222,7 @@ fn rw_visit_store(si: i32) -> bool {
     if aa_any(tags) { aa_set(nsi, aa_adjust(tags, rw_nbo - rw_bo, vals[v].ty)); }
     if vol { insts[inst_of(nsi)].ord = insts[inst_of(si)].ord; insts[inst_of(nsi)].ss = insts[inst_of(si)].ss; }
     if sr_ldst_is_atomic(nsi) { sr_set_inst_align(nsi, sr_inst_align(si)); }
-    sr_migrate_debug_info(si);
+    sr_migrate_debug_info(si, nsi, op(nsi, 1), op(nsi, 0));
     sr_dead.push(si);
     rw_delete_if_trivially_dead(old_op);
     return op(nsi, 1) == rw_new_ai && vals[op(nsi, 0)].ty == rw_new_ty && !vol;
@@ -2125,7 +2274,7 @@ fn rw_visit_memset(ii: i32) -> bool {
         let np = rw_new_slice_ptr(vals[rw_old_ptr].ty);
         let nw = irb_memset(np, op(ii, 1), size, slice_align(), sr_mi_is_volatile(ii));
         if aa_any(tags) { aa_set(nw, aa_adjust_n(tags, rw_nbo - rw_bo, sz)); }
-        sr_migrate_debug_info(ii);
+        sr_migrate_debug_info(ii, nw, op(nw, 0), -1);
         return false;
     }
     var v: i32 = -1;
@@ -2157,7 +2306,7 @@ fn rw_visit_memset(ii: i32) -> bool {
     let nw = irb_store(v, np, new_ai_align(), vol);
     copy_loop_md(nw, ii);
     if aa_any(tags) { aa_set(nw, aa_adjust(tags, rw_nbo - rw_bo, vals[v].ty)); }
-    sr_migrate_debug_info(ii);
+    sr_migrate_debug_info(ii, nw, op(nw, 1), v);
     return !vol;
 }
 
@@ -2169,7 +2318,15 @@ fn rw_visit_memtransfer(ii: i32) -> bool {
     if !rw_splittable {
         let adj = rw_new_slice_ptr(vals[rw_old_ptr].ty);
         if is_dest {
-            if inst_get_md(ii, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+            // update the address component of linked dbg.assigns
+            var ms: i32[>..<] = [];
+            at_markers(ii, ms);
+            let d = op(ii, 0);
+            for a in ms {
+                var lops: i32[>..<] = [];
+                dbg_location_ops(a, lops);
+                if position(lops, d) >= 0 || dbgrecs[a].addr == md_value(d) { dbg_replace_variable_location_op(a, d, adj); }
+            }
             set_op(ii, 0, adj);
             sr_call_set_param_align(ii, 0, salign);
         } else {
@@ -2205,7 +2362,7 @@ fn rw_visit_memtransfer(ii: i32) -> bool {
         if is_dest { nw = irb_memcpy(our, salign, other, other_align, size, sr_mi_is_volatile(ii)); }
         else { nw = irb_memcpy(other, other_align, our, salign, size, sr_mi_is_volatile(ii)); }
         if aa_any(tags) { aa_set(nw, aa_shift(tags, rw_nbo - rw_bo)); }
-        sr_migrate_debug_info(ii);
+        if is_dest { sr_migrate_debug_info(ii, nw, our, -1); } else { sr_migrate_debug_info_to_base(ii, nw, other, -1); }
         return false;
     }
     let whole = rw_nbo == rw_nab && rw_neo == rw_nae;
@@ -2253,7 +2410,7 @@ fn rw_visit_memtransfer(ii: i32) -> bool {
     let st = irb_store(src, dst_ptr, dst_align, vol);
     copy_loop_md(st, ii);
     if aa_any(tags) { aa_set(st, aa_adjust(tags, rw_nbo - rw_bo, vals[src].ty)); }
-    sr_migrate_debug_info(ii);
+    if is_dest { sr_migrate_debug_info(ii, st, dst_ptr, src); } else { sr_migrate_debug_info_to_base(ii, st, dst_ptr, src); }
     return !vol;
 }
 
@@ -2885,9 +3042,8 @@ fn presplit_loads_and_stores(ai: i32) -> bool {
                 let ptr = sr_adjusted_ptr(sbase, po, vals[sbase].ty, pre, sr_dl_index_bits(sr_ptr_as_of(vals[sbase].ty)));
                 let ps = irb_store(pl, ptr, sr_commonalign(sr_inst_align(si), po as! u64), false);
                 copy_loop_md(ps, si);
-                let dk = MDK_DIASSIGNID;
-                let da = inst_get_md(si, dk);
-                if da >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+                let da = inst_get_md(si, MDK_DIASSIGNID);
+                if da >= 0 { inst_set_md(ps, MDK_DIASSIGNID, da); }
                 if aa_any(tags) { aa_set(ps, aa_adjust(tags, po, vals[pl].ty)); }
             }
             if sr_is_alloca(sbase) {
@@ -3021,13 +3177,14 @@ fn split_alloca(ai: i32) -> bool {
         }
     }
     if dbgrecs.len > 0 {
-        if inst_get_md(ai, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
         var recs: i32[>..<] = [];
         m2r_find_dbg_users(ai, recs);
         // findDVRDeclares, then findDVRValues
         for r in recs { if dbgrecs[r].kind as i64 == DR_DECLARE { sr_migrate_one(ai, r, frag_ai, frag_off, frag_size); } }
         for r in recs { if dbgrecs[r].kind as i64 == DR_VALUE { sr_migrate_one(ai, r, frag_ai, frag_off, frag_size); } }
-        for r in recs { if dbgrecs[r].kind as i64 == DR_ASSIGN { sr_not_ported("assignment tracking (dbg_assign) in SROA"); } }
+        var ms: i32[>..<] = [];
+        at_markers(ai, ms);
+        for r in ms { sr_migrate_one(ai, r, frag_ai, frag_off, frag_size); }
     }
     return changed;
 }
@@ -3130,7 +3287,7 @@ fn agg_emit_leaf(t: i32, agg: i32, al: i64) -> i32 {
     let ok, off = gep_const_offset_list(agg_base_ty);
     if aa_any(agg_tags) { aa_set(st, aa_adjust(agg_tags, off, vals[ev].ty)); }
     let base = sr_strip_inbounds_offsets(op(agg_store, 1));
-    if sr_is_alloca(base) { sr_migrate_debug_info(agg_store); }
+    if sr_is_alloca(base) { sr_migrate_debug_info_at(base, true, off * 8, dl_size_bits(vals[ev].ty), agg_store, st, g, ev); }
     return agg;
 }
 fn gep_const_offset_list(t: i32) -> bool, i64 { return true, sr_indexed_offset(t); }
@@ -3183,6 +3340,7 @@ fn agg_visit_store(si: i32, u: i32) -> bool {
     agg_split(si, uses[u].val, vals[v].ty, nm, false);
     agg_emit(vals[v].ty, v);
     sr_del(S_AGGV, si);
+    at_delete_assignment_markers(si);
     sr_erase(si);
     return true;
 }
@@ -3403,7 +3561,7 @@ fn delete_dead_instructions(deleted: i32[>..<]&) -> bool {
             m2r_find_dbg_users(i, recs);
             for r in recs { if dbgrecs[r].kind as i64 == DR_DECLARE { dbg_delete_record(r); } }
         }
-        if inst_get_md(i, MDK_DIASSIGNID) >= 0 { sr_not_ported("assignment tracking (DIAssignID) in SROA"); }
+        at_delete_assignment_markers(i);
         sr_rauw(i, c_undef(vals[i].ty));
         for k in nops(i) {
             let o = op(i, k);
@@ -3485,7 +3643,10 @@ fn sroa_run(fv: i32, preserve_cfg: bool, agg_to_vec: bool) -> u32 {
         sr_clear(S_PPWL);
         if sr_wl.len == 0 { break; }
     }
-    if changed && func_assignment_tracking(fv) { sr_not_ported("RemoveRedundantDbgInstrs after SROA with assignment tracking"); }
+    if changed && func_assignment_tracking(fv) {
+        var b = func_first_block(fv);
+        while b >= 0 { remove_redundant_dbg_instrs(b); b = block_next(b); }
+    }
     if !changed { return 0xFFFFFFFF; }
     // CFGAnalyses preserved unless the CFG changed; the dominator tree is always preserved (DTU)
     if !cfg_changed { return PA_CFG; }
@@ -4110,8 +4271,14 @@ fn sr_md_ints(xs: const i64[:]) -> i32 {
     return md_get(MK_DIEXPR, -1, ops, false);
 }
 
-// isKillLocation for a declare
+// isKillAddress: isKillLocation for a declare, DbgVariableRecord::isKillAddress for a dbg.assign
 fn sr_is_kill_location(r: i32) -> bool {
+    if dbgrecs[r].kind as i64 == DR_ASSIGN {
+        let a = dbgrecs[r].addr;
+        if a < 0 || mds[a].kind != MK_VALUE { return true; }
+        let v = mds[a].extra;
+        return v < 0 || vals[v].kind == VK_UNDEF || vals[v].kind == VK_POISON;
+    }
     let l = dbgrecs[r].loc;
     if l < 0 { return true; }
     if mds[l].kind == MK_VALUE { let v = mds[l].extra; return v < 0 || vals[v].kind == VK_UNDEF || vals[v].kind == VK_POISON; }
@@ -4121,11 +4288,15 @@ fn sr_is_kill_location(r: i32) -> bool {
 
 fn sr_migrate_one(ai: i32, r: i32, frag_ai: const i32[:], frag_off: const i64[:], frag_size: const i64[:]) {
     if sr_is_kill_location(r) { return; }
-    let l = dbgrecs[r].loc;
+    let is_assign = dbgrecs[r].kind as i64 == DR_ASSIGN;
+    let l = if is_assign { dbgrecs[r].addr } else { dbgrecs[r].loc };
     let dbg_ptr = mds[l].extra;
-    let e = dbgrecs[r].expr;
+    // getAddressExpression
+    let e = if is_assign { dbgrecs[r].aexpr } else { dbgrecs[r].expr };
+    // getFragmentOrEntireVariable / getFragment come from the (value) expression
+    let ve = dbgrecs[r].expr;
     // getFragmentOrEntireVariable
-    let hf, fo, fsz = diexpr_fragment(e);
+    let hf, fo, fsz = diexpr_fragment(ve);
     var var_off: i64 = 0;
     var var_size: i64 = 0;
     if hf { var_off = fo; var_size = fsz; }
@@ -4210,27 +4381,30 @@ fn sr_migrate_one(ai: i32, r: i32, frag_ai: const i32[:], frag_off: const i64[:]
                 dbg_delete_record(o);
             }
         }
-        // insertNewDbgInst: createOrReplaceFragment(NewAddrExpr, NewFragment, BitExtractOffset)
+        // insertNewDbgInst: createOrReplaceFragment(NewFragmentExpr, NewFragment, BitExtractOffset), where
+        // NewFragmentExpr is the value expression of a dbg.assign and NewAddrExpr otherwise
+        var src: i64[>..<] = [];
+        if is_assign { for q in diexpr_nelems(ve) { src.push(diexpr_elem(ve, q)); } } else { for x in ne { src.push(x); } }
         var fe: i64[>..<] = [];
         if nf_has {
             var has_frag = false;
             var has_bx = false;
             var q: i64 = 0;
-            while q < ne.len {
-                let o = ne[q];
+            while q < src.len {
+                let o = src[q];
                 let sz = diexpr_op_size(o);
                 if o == DW_OP_LLVM_fragment { has_frag = true; q += sz; continue; }
                 if o == DW_OP_LLVM_extract_bits_zext || o == DW_OP_LLVM_extract_bits_sext {
                     sr_not_ported("DW_OP_LLVM_extract_bits in SROA debug migration");
                 }
-                for t in sz { fe.push(ne[q + t]); }
+                for t in sz { fe.push(src[q + t]); }
                 q += sz;
             }
             if has_frag && has_bx { continue; }
             fe.push(DW_OP_LLVM_fragment); fe.push(nf_off); fe.push(nf_size);
             let _ = bit_extract_off;
         } else {
-            for x in ne { fe.push(x); }
+            for x in src { fe.push(x); }
         }
         let nexpr = sr_md_ints(fe);
         if dbgrecs[r].kind as i64 == DR_DECLARE {
@@ -4241,6 +4415,22 @@ fn sr_migrate_one(ai: i32, r: i32, frag_ai: const i32[:], frag_off: const i64[:]
             dbgrecs[nr].dl = dbgrecs[r].dl;
             dbg_track_new(nr);
             inst_add_dbg(ai, nr);
+            m2r_recs.push(nr);
+        } else if is_assign {
+            let na = frag_ai[fi];
+            if inst_get_md(na, MDK_DIASSIGNID) < 0 { inst_set_md(na, MDK_DIASSIGNID, sr_new_assign_id()); }
+            // DbgVariableRecord::createLinkedDVRAssign(NewAddr, Orig->getValue(), Var, NewFragmentExpr, NewAddr,
+            // NewAddrExpr, DL): inserted after NewAddr
+            let nr = new_dbgrec(DR_ASSIGN);
+            dbgrecs[nr].loc = md_value(m2r_assign_value(r));
+            dbgrecs[nr].dvar = dbgrecs[r].dvar;
+            dbgrecs[nr].expr = nexpr;
+            dbgrecs[nr].aid = inst_get_md(na, MDK_DIASSIGNID);
+            dbgrecs[nr].addr = md_value(na);
+            dbgrecs[nr].aexpr = sr_md_ints(ne);
+            dbgrecs[nr].dl = dbgrecs[r].dl;
+            dbg_track_new(nr);
+            dta_insert_after(nr, na);
             m2r_recs.push(nr);
         } else {
             sr_not_ported("migrating dbg_value records of split allocas");

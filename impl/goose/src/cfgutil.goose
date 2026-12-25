@@ -36,6 +36,7 @@ import earlycse;
 import instident;
 import fpu;
 import parser;
+import dbgutil;
 
 var cu_dtu: bool = false;
 
@@ -1877,7 +1878,7 @@ fn cu_combine_metadata(k: i32, j: i32, does_k_move: bool, aa_only: bool) {
         let jmd = inst_get_md(j, kind);
         let nm = sbytes(md_kind_names[kind]);
         let has_noundef = inst_get_md(k, noundef_k) >= 0;
-        if nm == "DIAssignID" { if !aa_only && jmd != kmd { cu_not_ported("mergeDIAssignID"); } }
+        if nm == "DIAssignID" { if !aa_only { inst_merge_di_assign_id(k, [j]); } }
         else if nm == "tbaa" {
             if does_k_move { cu_set_md(k, kind, tb_most_generic_tbaa(jmd, kmd)); }
         }

@@ -12,7 +12,7 @@
 // ObjC ARC attached calls (inlineRetainOrClaimRVCalls with objcarc::GetRCIdentityRoot), strictfp callers
 // (PruningFunctionCloner::cloneInstruction with getConstrainedIntrinsicID, llvm/lib/IR/FPEnv.cpp), memprof
 // metadata (propagateMemProfMetadata with CallStackTrie, llvm/lib/Analysis/MemoryProfileInfo.cpp).
-// Not ported (fail loudly): assignment tracking, contextual profiles, -memprof-report-hinted-sizes output.
+// Not ported (fail loudly): contextual profiles, -memprof-report-hinted-sizes output.
 import std;
 import ir;
 import irutil;
@@ -56,6 +56,7 @@ import ipoutil;
 import inline_cost;
 import function_attrs;
 import loopsimplify;
+import declare_to_assign;
 
 fn if_not_ported(what: const u8[:]) { fatal(str("InlineFunction: ", what, " is not ported yet")); }
 
@@ -2270,7 +2271,6 @@ fn inline_function_impl(cb: i32, merge_attrs: bool, insert_lifetime: bool, track
         let t = get_unwind_dest_token(ifi_callsite_ehpad);
         ehpad_unwinds_locally = t >= 0 && !is_token_none(t);
     }
-    if tli_module_flag_int(globs[glob_of(caller)].module, "debug-info-assignment-tracking") > 0 { if_not_ported("assignment tracking"); }
     let last_block = func_last_block(caller);
     var returns: i32[>..<] = [];
     cci_contains_calls = false;
@@ -2321,6 +2321,10 @@ fn inline_function_impl(cb: i32, merge_attrs: bool, insert_lifetime: bool, track
         for j in bv_dst.len { handle_byval_argument_init(bv_ty[j], bv_dst[j], bv_src[j], bv_align[j], first_new, callee); }
         merge_parent_deopt_bundles(cb);
         fixup_line_numbers(caller, first_new, cb, func_subprogram(callee) >= 0);
+        if tli_module_flag_int(globs[glob_of(caller)].module, "debug-info-assignment-tracking") != 0 {
+            dta_track_inlined_stores(first_new, cb);
+            dta_fixup_assignments(first_new);
+        }
         dc_clone();
         dc_remap(first_new);
         add_alias_scope_metadata(cb, m, callee, aa_fn);

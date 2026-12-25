@@ -28,6 +28,8 @@ import knownbits;
 import vt;
 import poison;
 import instsimplify;
+import dbgutil;
+import sroa;
 
 // ---------------------------------------------------------------------------------------------
 // Value-tracking queries (poison.goose, vt.goose, instsimplify.goose)
@@ -291,7 +293,6 @@ fn m2r_insert_dbg_value(v: i32, var_: i32, expr: i32, loc: i32, before: i32) -> 
 
 // ConvertDebugDeclareToDebugValue(DVR, StoreInst *SI)
 fn m2r_convert_declare_at_store(r: i32, si: i32) {
-    if dbgrecs[r].kind as i64 == DR_ASSIGN { m2r_not_ported("assignment tracking (dbg_assign)"); }
     let dvar = dbgrecs[r].dvar;
     let expr = dbgrecs[r].expr;
     let dv = op(si, 0);
@@ -312,12 +313,78 @@ fn m2r_insert_debug_value_at_store_loc(r: i32, si: i32) {
     m2r_insert_dbg_value(op(si, 0), dbgrecs[r].dvar, ne, nl, si);
 }
 
+// ---------------------------------------------------------------------------------------------
+// AssignmentTrackingInfo
+
+// DebugVariable(DVR) / DebugVariableAggregate(DVR) equality
+fn m2r_dbg_ia(r: i32) -> i32 { let dl = dbgrecs[r].dl; if dl < 0 { -1 } else { di_slot(dl, "inlinedAt") } }
+fn m2r_same_debug_variable(a: i32, b: i32) -> bool {
+    if dbgrecs[a].dvar != dbgrecs[b].dvar || m2r_dbg_ia(a) != m2r_dbg_ia(b) { return false; }
+    let fa, oa, sa = diexpr_fragment(dbgrecs[a].expr);
+    let fb, ob, sb = diexpr_fragment(dbgrecs[b].expr);
+    return fa == fb && (!fa || (oa == ob && sa == sb));
+}
+fn m2r_same_aggregate(a: i32, b: i32) -> bool { dbgrecs[a].dvar == dbgrecs[b].dvar && m2r_dbg_ia(a) == m2r_dbg_ia(b) }
+// AssignmentTrackingInfo::init(AI): the alloca's markers, one per DebugVariable
+fn m2r_at_init(ai: i32, out: i32[>..<]&) {
+    out.clear();
+    var ms: i32[>..<] = [];
+    at_markers(ai, ms);
+    for r in ms {
+        var seen = false;
+        for x in out { if m2r_same_debug_variable(x, r) { seen = true; break; } }
+        if !seen { out.push(r); }
+    }
+}
+// DbgVariableRecord::getValue(): the first location operand
+fn m2r_assign_value(r: i32) -> i32 {
+    let l = dbgrecs[r].loc;
+    if l >= 0 && mds[l].kind == MK_VALUE { return mds[l].extra; }
+    if l >= 0 && mds[l].kind == MK_DIARGLIST && mds[l].nops > 0 { let o = md_op(l, 0); if o >= 0 && mds[o].kind == MK_VALUE { return mds[o].extra; } }
+    m2r_not_ported("a #dbg_assign without a value (LLVM crashes)");
+    return -1;
+}
+// createDebugValue(DIB, Value, Var, Expr, DL, InsertBefore = the #dbg_assign record)
+fn m2r_dbg_value_before_record(v: i32, var_: i32, expr: i32, dl: i32, before: i32) {
+    let r = new_dbgrec(DR_VALUE);
+    dbgrecs[r].loc = md_value(v);
+    dbgrecs[r].dvar = var_;
+    dbgrecs[r].expr = expr;
+    dbgrecs[r].dl = dl;
+    dbg_track_new(r);
+    dbg_insert_record_before(r, before);
+    m2r_recs.push(r);
+}
+// updateForDeletedStore(ToDelete, DIB, DVRAssignsToDelete)
+fn m2r_at_update_for_deleted_store(si: i32, at_vars: const i32[:], to_delete: i32[>..<]&) {
+    if at_vars.len == 0 { return; }
+    var has: i32[>..<] = [];   // VarHasDbgAssignForStore (aggregates, by a representative record)
+    var ms: i32[>..<] = [];
+    at_markers(si, ms);
+    for a in ms {
+        var seen = false;
+        for h in has { if m2r_same_aggregate(h, a) { seen = true; } }
+        if !seen { has.push(a); }
+        if position(to_delete, a) < 0 { to_delete.push(a); }
+        m2r_dbg_value_before_record(m2r_assign_value(a), dbgrecs[a].dvar, dbgrecs[a].expr, dbgrecs[a].dl, a);
+    }
+    for a in at_vars {
+        var seen = false;
+        for h in has { if m2r_same_aggregate(h, a) { seen = true; } }
+        if seen { continue; }
+        m2r_convert_declare_at_store(a, si);
+    }
+}
+// updateForNewPhi(NewPhi, DIB)
+fn m2r_at_update_for_new_phi(p: i32, at_vars: const i32[:]) {
+    for a in at_vars { m2r_convert_declare_at_phi(a, p); }
+}
+
 // The records mem2reg itself attached to new PHIs (findDbgValues(APN) can only find these).
 var m2r_phi_dbg: i32[>..<];      // pairs (phi, record)
 
 // ConvertDebugDeclareToDebugValue(DVR, PHINode *APN)
 fn m2r_convert_declare_at_phi(r: i32, p: i32) {
-    if dbgrecs[r].kind as i64 == DR_ASSIGN { m2r_not_ported("assignment tracking (dbg_assign)"); }
     let dvar = dbgrecs[r].dvar;
     let expr = dbgrecs[r].expr;
     // PhiHasDebugValue
@@ -699,6 +766,13 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
     avals.resize(allocas.len, -1);
     dpu_at.resize(allocas.len, 0);
     dpu_n.resize(allocas.len, 0);
+    var at_at: i32[>..<] = [];       // AllocaATInfo: run in at_pool (start, count)
+    var at_n: i32[>..<] = [];
+    var at_pool: i32[>..<] = [];
+    at_at.resize(allocas.len, 0);
+    at_n.resize(allocas.len, 0);
+    var at_del: i32[>..<] = [];      // DVRAssignsToDelete
+    fn cleanup_dbg_assigns() { for r in at_del { if dbgrecs[r].dead == 0 { m2r_erase_record(r); } } at_del.clear(); }
 
     // AllocaInfo
     var def_blocks: i32[>..<] = [];
@@ -708,6 +782,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
     var only_one_block = true;
     var value_type: i32 = -1;
     var dpusers: i32[>..<] = [];
+    var atinfo: i32[>..<] = [];     // AllocaInfo::AssignmentTracking
 
     vm_clear(VM_PASS0);      // AllocaLookup
     vm_clear(VM_PASS1);      // LargeBlockInfo
@@ -720,6 +795,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
         def_blocks.clear(); using_blocks.clear();
         only_store = -1; only_block = -1; only_one_block = true; value_type = -1;
         dpusers.clear();
+        atinfo.clear();
         var u = first_use(ai);
         while u >= 0 {
             let us = use_user(u);
@@ -740,12 +816,8 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
         if dbgrecs.len > 0 {
             var all: i32[>..<] = [];
             m2r_find_dbg_users(ai, all);
-            for r in all {
-                if dbgrecs[r].kind as i64 == DR_ASSIGN { m2r_not_ported("assignment tracking (dbg_assign)"); }
-                dpusers.push(r);
-            }
-            // at::getDVRAssignmentMarkers(AI): DIAssignID attachments
-            if inst_get_md(ai, MDK_DIASSIGNID) >= 0 { m2r_not_ported("assignment tracking (DIAssignID)"); }
+            for r in all { if dbgrecs[r].kind as i64 != DR_ASSIGN { dpusers.push(r); } }
+            m2r_at_init(ai, atinfo);
         }
     }
 
@@ -790,6 +862,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
             u = nu;
         }
         if using_blocks.len > 0 { return false; }
+        m2r_at_update_for_deleted_store(os, atinfo, at_del);
         for r in dpusers {
             let e = dbgrecs[r].expr;
             if m2r_is_address_of_variable(r) {
@@ -802,6 +875,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
                 m2r_erase_record(r);
             }
         }
+        at_delete_assignment_markers(ai);
         m2r_erase(os);
         if has_uses(ai) { fatal("internal: mem2reg: alloca still used after single-store promotion"); }
         m2r_erase(ai);
@@ -852,9 +926,11 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
             var lu = first_use(ai);
             while use_next(lu) >= 0 { lu = use_next(lu); }
             let si = use_user(lu);
+            m2r_at_update_for_deleted_store(si, atinfo, at_del);
             for r in dpusers { if m2r_is_address_of_variable(r) { m2r_convert_declare_at_store(r, si); } }
             m2r_erase(si);
         }
+        at_delete_assignment_markers(ai);
         m2r_erase(ai);
         for r in dpusers {
             if m2r_is_address_of_variable(r) || diexpr_starts_with_deref(dbgrecs[r].expr) { m2r_erase_record(r); }
@@ -997,6 +1073,11 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
             allocas.pop();
             continue;
         }
+        if atinfo.len > 0 {
+            at_at[an] = at_pool.len as i32;
+            at_n[an] = atinfo.len as i32;
+            for r in atinfo { at_pool.push(r); }
+        }
         if dpusers.len > 0 {
             dpu_at[an] = dpu_pool.len as i32;
             dpu_n[an] = dpusers.len as i32;
@@ -1016,7 +1097,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
         for bb in phib { queue_phi(bb, an); }
         an++;
     }
-    if allocas.len == 0 { return; }
+    if allocas.len == 0 { cleanup_dbg_assigns(); return; }
 
     // IncomingVals / IncomingLocs with undo logs
     var inc_vals: i32[>..<] = [];
@@ -1055,6 +1136,9 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
                 for e in nedges { phi_add_incoming(apn, inc_vals[ano], pred); }
                 if no_signed_zeros && is_fp_math_operator(apn) { insts[inst_of(apn)].fmf |= FMF_NSZ; }
                 set_val(ano, apn);
+                let a0 = at_at[ano] as i64;
+                let a1 = a0 + at_n[ano] as i64;
+                m2r_at_update_for_new_phi(apn, at_pool[a0..a1]);
                 for k in dpu_n[ano] {
                     let r = dpu_pool[dpu_at[ano] + k];
                     if m2r_is_address_of_variable(r) { m2r_convert_declare_at_phi(r, apn); }
@@ -1082,6 +1166,9 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
                     let ano = vm_get(VM_PASS0, dst, 0);
                     set_val(ano, op(i, 0));
                     set_loc(ano, inst_get_md(i, 0));
+                    let a0 = at_at[ano] as i64;
+                    let a1 = a0 + at_n[ano] as i64;
+                    m2r_at_update_for_deleted_store(i, at_pool[a0..a1], at_del);
                     for k in dpu_n[ano] {
                         let r = dpu_pool[dpu_at[ano] + k];
                         if m2r_is_address_of_variable(r) { m2r_convert_declare_at_store(r, i); }
@@ -1115,6 +1202,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
     }
 
     for a in allocas {
+        at_delete_assignment_markers(a);
         if has_uses(a) { if dbgrecs.len > 0 { m2r_dbg_rauw(a, c_poison(vals[a].ty)); } rauw(a, c_poison(vals[a].ty)); }
         m2r_erase(a);
     }
@@ -1174,6 +1262,7 @@ fn promote_mem_to_reg(fv: i32, allocas: i32[>..<]&) {
             x = inst_next(x);
         }
     }
+    cleanup_dbg_assigns();
 }
 
 fn m2r_set_dl(iv: i32, dl: i32) {

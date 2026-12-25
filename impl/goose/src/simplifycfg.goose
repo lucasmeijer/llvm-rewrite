@@ -46,6 +46,7 @@ import memloc;
 import cfgutil;
 import mem2reg;
 import dinfo;
+import dbgutil;
 
 fn scf_not_ported(what: const u8[:]) { fatal(str("SimplifyCFG: ", what, " is not ported yet")); }
 
@@ -1404,8 +1405,17 @@ fn speculatively_execute_bb(bi: i32, thenbb: i32) -> bool {
         if invert { let t = tv; tv = fv; fv = t; }
         let s = sb_select(brcond, tv, fv, "spec.store.select", bi);
         sel = s;
+        let orig_v = op(spec_store, 0);
         set_op(spec_store, 0, s);
         apply_merged_location(spec_store, inst_get_md(bi, MDK_DBG_SC), inst_get_md(spec_store, MDK_DBG_SC));
+        // linked dbg.assigns track the select now
+        var ms: i32[>..<] = [];
+        at_markers(spec_store, ms);
+        for a in ms {
+            var lops: i32[>..<] = [];
+            dbg_location_ops(a, lops);
+            if position(lops, orig_v) >= 0 { dbg_replace_variable_location_op(a, orig_v, s); }
+        }
     }
     var x = block_first(thenbb);
     while x >= 0 {
@@ -1424,8 +1434,7 @@ fn speculatively_execute_bb(bi: i32, thenbb: i32) -> bool {
         var r = inst_first_dbg(x);
         while r >= 0 {
             let nr = dbgrecs[r].next;
-            if dbgrecs[r].kind as i64 == DR_ASSIGN { scf_not_ported("speculating instructions with dbg.assign records"); }
-            dbg_delete_record(r);
+            if dbgrecs[r].kind as i64 != DR_ASSIGN { dbg_delete_record(r); }
             r = nr;
         }
         x = inst_next(x);
@@ -2100,6 +2109,17 @@ fn merge_conditional_store_to_address(ptb: i32, pfb: i32, qtb: i32, qfb: i32, po
         let qx2 = insts[inst_of(qs)];
         for k in qx2.nmd { inst_set_md(si, md_att[qx2.md + 2 * k], md_att[qx2.md + 2 * k + 1]); }
         if inst_get_md(qs, MDK_DBG_SC) < 0 { inst_erase_md(si, MDK_DBG_SC); }
+    }
+    // linked dbg.assigns track the merged value (QPHI)
+    var ms: i32[>..<] = [];
+    at_markers(si, ms);
+    for a in ms {
+        var lops: i32[>..<] = [];
+        dbg_location_ops(a, lops);
+        if position(lops, op(ps, 0)) >= 0 { dbg_replace_variable_location_op(a, op(ps, 0), qphi); }
+        lops.clear();
+        dbg_location_ops(a, lops);
+        if position(lops, op(qs, 0)) >= 0 { dbg_replace_variable_location_op(a, op(qs, 0), qphi); }
     }
     insts[inst_of(si)].align = min(insts[inst_of(ps)].align, insts[inst_of(qs)].align);
     if insts[inst_of(qs)].ord != 0 { insts[inst_of(si)].ord = insts[inst_of(qs)].ord; insts[inst_of(si)].ss = insts[inst_of(qs)].ss; }

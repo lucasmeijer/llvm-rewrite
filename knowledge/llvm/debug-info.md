@@ -211,6 +211,14 @@ Verified with the imported DebugInfo/Generic/assignment-tracking tests (jai, all
 - mem2reg: a deleted store's markers become `#dbg_value`s right before them (the markers are erased at the very end,
   cleanUpDbgAssigns); variables of the alloca's markers without a marker on that store get
   ConvertDebugDeclareToDebugValue; new phis get them too (updateForNewPhi).
+- SROA details (SROA.cpp 23.1.5): presplitLoadsAndStores copies the store's DIAssignID onto every split store
+  (copyMetadata with MD_DIAssignID), so they share the markers; an unsplittable memcpy into the slice only rewrites
+  the markers' address; FCA store splitting migrates with the offset *within the aggregate store* and deletes the
+  old markers; migrateDebugInfo for a transfer out of the new alloca uses the destination's own base alloca.
+  Verified: all 19 assignment-tracking/sroa tests and `declare-to-assign,sroa` sweeps (goose).
+- mem2reg's per-alloca list keeps the first marker of each DebugVariable (variable, fragment, inlinedAt); a
+  store's markers become `#dbg_value`s inserted right before each marker. ValueMapper remaps a marker's address
+  (kill address when unmapped) and re-tracks its ID (setAssignId always re-tracks, even to the same ID).
 - DSE shortenAssignment: an unlinked clone (one fresh DIAssignID shared by all clones of one call) with the dead
   fragment and a poison address after every overlapping marker; when the intersection cannot be computed, or covers
   the whole variable, the marker itself loses its link and address.

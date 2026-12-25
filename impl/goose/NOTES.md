@@ -2195,11 +2195,20 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   adding gc "statepoint-example" to every function of 900 e2e / InstCombine files: identical. verify<safepoint-ir> is
   safepoint_verifier.goose (SafepointIRVerifier); its print-only reports were checked on 51 RS4GC outputs with
   relocated uses turned back into unrelocated ones: identical.
-- Assignment tracking (L1.extra.assignment-tracking, in progress 2026-12-25): declare_to_assign.goose
-  (declare-to-assign; corpus sweep identical), LICM's and InstCombine's mergeDIAssignID (inst_merge_di_assign_id),
-  SimplifyAnyMemSet's DIAssignID, ADCE keeping linked #dbg_assigns (at_has_assignment_insts in dbgutil.goose). Left:
-  mem2reg, SROA migrateDebugInfo, InlineFunction, DSE shortenAssignment, MemCpyOpt, MergedLoadStoreMotion,
-  SimplifyCFG speculated stores; they need getDVRAssignmentMarkers' order (descending DIAssignID use index).
+- Assignment tracking (L1.extra.assignment-tracking, COMPLETE 2026-12-25): declare_to_assign.goose (declare-to-assign,
+  plus the inliner's trackInlinedStores / fixupAssignments), LICM's / InstCombine's / MemCpyOpt's / mldst-motion's /
+  combineMetadata's mergeDIAssignID (inst_merge_di_assign_id), SimplifyAnyMemSet's DIAssignID, ADCE keeping linked
+  #dbg_assigns, mem2reg's AssignmentTrackingInfo, SROA's migrateDebugInfo (and MigrateOne / insertNewDbgInst for
+  markers, the presplit stores sharing the DIAssignID, RemoveRedundantDbgInstrs at the end), DSE shortenAssignment,
+  SimplifyCFG's speculated-store select, ValueMapper's #dbg_assign remap.
+  - Marker order (`at_markers`, dbgutil.goose): the alive DR_ASSIGN records with the ID sorted by `at_seq`
+    descending. `at_seq` is the record id until some record re-tracks its ID (`at_set_assign_id`, `at_rauw_ids`);
+    from then on `new_dbgrec` stamps every new record from `rec_aid_counter` too (dinfo.goose), so the order stays
+    "most recently tracked first". at_markers scans all records: fine because it returns at once for an instruction
+    without a DIAssignID.
+  - `dbg_insert_record_before` (dinfo.goose) is DbgMarker::insertDbgRecord(New, InsertBefore).
+  - SROA's old "debug records using a split load" stop was unnecessary: the placeholder dance needs no record
+    handling (sweep of sroa / declare-to-assign,sroa on the files it stopped: identical).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

@@ -35,7 +35,7 @@ lib/Analysis/InstructionSimplify.cpp 0.9
 lib/IR/AsmWriter.cpp 0.85  # manual: own printer structure, table-driven DI nodes; per-module summary-index printing (summary.goose: no typeids, memprof, params); no use-list-order prediction
 lib/Transforms/InstCombine/InstructionCombining.cpp 0.85
 lib/Support/APFloat.cpp 0.25
-lib/Transforms/Scalar/SROA.cpp 0.85
+lib/Transforms/Scalar/SROA.cpp 0.88
 lib/Transforms/InstCombine/InstCombineCalls.cpp 0.9  # manual: all of visitCallInst/visitCallBase; left: ptrauth callee folds, trampolines, gc.statepoint relocates, optimizeModularFormat, Hexagon vandvrt, dynamic objectsize (heuristic 0.98)
 lib/Analysis/ConstantFolding.cpp 0.85  # + ConstantFoldScalableVectorCall, fixed-vector lane-mask/extract/insert/interleave (2026-11-09)
 lib/IR/Constants.cpp 0.6  # + vector-typed ConstantInt splats (UseConstantIntFor*Splat)
@@ -125,7 +125,7 @@ lib/Analysis/InstructionPrecedenceTracking.cpp 0.6  # no validate()
 lib/IR/DebugLoc.cpp 0.1  # getMergedLocations
 # debug-record infrastructure (dinfo.goose, dbgutil.goose, ir/irutil insertion API)
 lib/IR/DebugProgramInstruction.cpp 0.35
-lib/IR/DebugInfo.cpp 0.15  # + stripDebugLocFromLoopID
+lib/IR/DebugInfo.cpp 0.3  # + stripDebugLocFromLoopID, assignment tracking (trackAssignments, getAssignmentInfo, calculateFragmentIntersect, remapAssignID, mergeDIAssignID, RAUW)
 lib/IR/BasicBlock.cpp 0.3
 lib/TargetParser/Triple.cpp 0.3  # manual: Triple(Str) parsing, normalize, OS/environment versions, isMacOSXVersionLT, pointer widths, default wchar size, the Triple.h predicates; not the arch-variant/sub-arch/name helpers (heuristic 0.29)
 lib/Transforms/Scalar/LoopRotation.cpp 1
@@ -135,7 +135,7 @@ lib/Analysis/CodeMetrics.cpp 0.8  # + collectEphemeralValues(F) and isRecursive 
 lib/Transforms/Scalar/GVN.cpp 0.97  # manual: all but optimization remarks (never printed; findMayClobberedPtrAccess, liesBetween) (heuristic 0.90)
 lib/Analysis/MemoryDependenceAnalysis.cpp 0.95  # manual: all of MemoryDependenceResults but verifyRemoved and the legacy wrapper pass
 lib/Transforms/Utils/VNCoercion.cpp 1
-lib/Transforms/Scalar/DeadStoreElimination.cpp 0.97  # manual: all but shortenAssignment's dbg_assign updates (loud) and the legacy pass
+lib/Transforms/Scalar/DeadStoreElimination.cpp 0.98  # manual: all but the legacy pass and -debug-counter
 lib/IR/ConstantRangeList.cpp 0.1  # intersectWith only (dse.goose)
 lib/Transforms/Scalar/MemCpyOptimizer.cpp 0.98  # manual: all but mergeDIAssignID of stores with DIAssignIDs (loud) and the legacy pass
 
@@ -170,7 +170,7 @@ lib/Analysis/LazyCallGraph.cpp 0.85  # build, RefSCC/SCC formation (Tarjan), pos
 lib/Analysis/CGSCCPassManager.cpp 0.8  # ModuleToPostOrderCGSCC adaptor, DevirtSCCRepeatedPass, CGSCC->function adaptor, updateCGAndAnalysisManagerForPass, proxies as preserved bits; no outer-analysis invalidation bookkeeping beyond what passes need
 lib/Transforms/IPO/FunctionAttrs.cpp 0.95  # PostOrder, ReversePostOrder and NoRecurseLTO passes: memory, argument (captures, access, returned, initializes), noalias/nonnull/noundef returns, convergent/nounwind/nofree/nosync, norecurse, noreturn, cold, willreturn, top-down norecurse/nofpclass; no thinLTOPropagateFunctionAttrs
 lib/Analysis/InlineCost.cpp 0.9  # InlineCostCallAnalyzer + cost-benefit, InlineCostFeaturesAnalyzer-free paths, getAttributeBasedInliningDecision, isInlineViable, getInliningCostEstimate; no -print-instruction-comments annotator, no ML features
-lib/Transforms/Utils/InlineFunction.cpp 0.93  # all of InlineFunction (incl. funclet EH, memprof, ObjC ARC attached calls, convergence tokens, strictfp callers) except assignment tracking and contextual profiles (loud)
+lib/Transforms/Utils/InlineFunction.cpp 0.95  # all of InlineFunction (incl. funclet EH, memprof, ObjC ARC attached calls, convergence tokens, strictfp callers, assignment tracking) except contextual profiles (loud)
 lib/Transforms/IPO/Inliner.cpp 0.95  # InlinerPass::run incl. tryPromoteCall; no remarks
 lib/Analysis/InlineAdvisor.cpp 0.46  # DefaultInlineAdvisor, mandatory advice, shouldInline/shouldBeDeferred, inline remark attribute, InlineAdvisorAnalysisPrinterPass without a cached advisor (utility_passes.goose); no replay/ML/plugin advisors, no ORE remarks
 lib/Analysis/InlineOrder.cpp 0.8  # size / cost / cost-benefit priorities; ml loud

@@ -11,6 +11,7 @@
 // aa_*_simple entry points. BasicBlock::iterator BBI is mc_bbi (-1 = end()).
 // Not ported (fail loudly): mergeDIAssignID of stores with DIAssignID attachments.
 import std;
+import dbgutil;
 import ir;
 import irutil;
 import calls;
@@ -160,9 +161,6 @@ fn mc_copy_assign_id(dst: i32, src: i32) {
     let k = MDK_DIASSIGNID;
     let m = inst_get_md(src, k);
     if m >= 0 { inst_set_md(dst, k, m); }
-}
-fn mc_check_no_assign_id(i: i32) {
-    if inst_get_md(i, MDK_DIASSIGNID) >= 0 { mc_not_ported("mergeDIAssignID"); }
 }
 
 // Value::getPointerOffsetFrom(Other, DL)
@@ -445,8 +443,8 @@ fn mc_try_merging_into_memset(start_inst: i32, start_ptr0: i32, byte_val: i32) -
         stores.clear();
         var s = mc_rs[r].head;
         while s >= 0 { stores.push(mc_st_inst[s]); s = mc_st_next[s]; }
-        for x in stores { mc_check_no_assign_id(x); }
         amemset = mcb_memset(start_ptr, byte_val, mcb_i64(mc_rs[r].end - mc_rs[r].start), mc_rs[r].align, false);
+        inst_merge_di_assign_id(amemset, stores);
         if stores.len > 0 {
             let dl = inst_get_md(stores[0], 0);
             if dl >= 0 { inst_set_md(amemset, 0, dl); } else { inst_erase_md(amemset, 0); }

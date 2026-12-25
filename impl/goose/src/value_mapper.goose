@@ -22,6 +22,7 @@ import dinfo;
 import salvage;
 import parser;
 import wvh;
+import dbgutil;
 
 let RF_NO_MODULE_LEVEL_CHANGES: i64 = 1;
 let RF_IGNORE_MISSING_LOCALS: i64 = 2;
@@ -311,7 +312,13 @@ fn remap_dbg_record(r: i32, m: i32, flags: i64) {
     dbgrecs[r].dvar = vmp_map_metadata(m, dbgrecs[r].dvar, flags);
     let ignore = (flags & RF_IGNORE_MISSING_LOCALS) != 0;
     if kind == DR_ASSIGN {
-        vmp_not_ported("remapping #dbg_assign records");
+        let am = dbgrecs[r].addr;
+        if am < 0 || mds[am].kind != MK_VALUE { vmp_not_ported("remapping a #dbg_assign without an address value"); }
+        let addr = mds[am].extra;
+        let na = vmp_map_value(m, addr, flags);
+        if !ignore && na < 0 { dbg_set_addr(r, md_value(c_poison(vals[addr].ty))); }
+        else if na >= 0 { dbg_set_addr(r, md_value(na)); }
+        at_set_assign_id(r, vmp_map_metadata(m, dbgrecs[r].aid, flags));
     }
     var vs: i32[>..<] = [];
     dbg_location_ops(r, vs);

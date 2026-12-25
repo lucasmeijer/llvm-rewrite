@@ -14,6 +14,7 @@ import cfgutil;
 import mem2reg;
 import aic_trunc;
 import misc_util;
+import dbgutil;
 
 fn mm_single_succ(bb: i32) -> i32 { if block_nsucc(bb) == 1 { block_succ(bb, 0) } else { -1 } }
 fn mm_size(bb: i32) -> i64 { var n: i64 = 0; var i = block_first(bb); while i >= 0 { n++; i = inst_next(i); } return n; }
@@ -103,8 +104,7 @@ fn mm_sink_stores_and_geps(bb: i32, s0: i32, s1: i32) {
     ii_and_ir_flags(s0, s1);
     cu_combine_metadata(s0, s1, true, false);
     mm_apply_merged_location(s0, s0, s1);
-    let dia = MDK_DIASSIGNID;
-    if inst_get_md(s0, dia) >= 0 || inst_get_md(s1, dia) >= 0 { fatal("mldst-motion: mergeDIAssignID is not ported yet"); }
+    inst_merge_di_assign_id(s0, [s1]);
     ab_set(s0);
     let v0 = op(s0, 0);
     let t1 = vals[op(s1, 0)].ty;

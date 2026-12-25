@@ -276,9 +276,18 @@ fn inst_add_dbg(iv: i32, r: i32) {
     dbgrecs[p].next = r;
 }
 
+// The tracking order of DIAssignID users (dbgutil.goose at_seq): a record's id, or a stamp from rec_aid_counter
+// once some record re-tracked its ID (then every new record is stamped too, so the order stays creation order)
+var rec_aid_seq: u64[>..<];
+var rec_aid_counter: u64 = 0x10000000000;
 fn new_dbgrec(kind: i64) -> i32 {
     let r = dbgrecs.len as i32;
     dbgrecs.push(DbgRec { kind: kind as u8, dead: 0, loc: -1, dvar: -1, expr: -1, aid: -1, addr: -1, aexpr: -1, dl: -1, next: -1, owner: -1 });
+    if rec_aid_seq.len > 0 {
+        while rec_aid_seq.len <= (r as i64) { rec_aid_seq.push(0); }
+        rec_aid_seq[r] = rec_aid_counter;
+        rec_aid_counter += 1;
+    }
     return r;
 }
 
@@ -331,6 +340,26 @@ fn dbg_records_to_next(iv: i32) {
     dbgrecs[last].next = inst_dbg[ni];
     inst_dbg[ni] = inst_dbg[i];
     inst_dbg[i] = -1;
+}
+
+// DbgMarker::insertDbgRecord(New, InsertBefore): r goes right before `before` in before's marker
+fn dbg_insert_record_before(r: i32, before: i32) {
+    let o = dbgrecs[before].owner;
+    dbgrecs[r].owner = o;
+    var head: i32 = -1;
+    if o >= 0 { head = inst_dbg[inst_of(o)]; }
+    else if o <= -2 { head = block_trail[block_of(-2 - o)]; }
+    else { fatal("internal: inserting a record before an unattached record"); }
+    if head == before {
+        dbgrecs[r].next = before;
+        if o >= 0 { inst_dbg[inst_of(o)] = r; } else { block_trail[block_of(-2 - o)] = r; }
+        return;
+    }
+    var p = head;
+    while p >= 0 && dbgrecs[p].next != before { p = dbgrecs[p].next; }
+    if p < 0 { fatal("internal: record not found in its marker"); }
+    dbgrecs[r].next = before;
+    dbgrecs[p].next = r;
 }
 
 // DbgRecord::eraseFromParent: unlink the record from its instruction's marker.
