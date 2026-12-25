@@ -1628,6 +1628,14 @@ fn fpred_swap(p: i64) -> i64 {
 }
 
 // isImpliedCondition(LHS, fcmp Pred, L, R, LHSIsTrue)
+// isImpliedCondition for an fcmp: a fresh SimplifyQuery(DL) (UseInstrInfo on), see implied.goose
 fn implied_condition_fcmp(cond: i32, p: i64, l: i32, r: i32, lhs_true: bool) -> i64 {
+    let s = iiq_off;
+    iiq_off = false;
+    let x = implied_condition_fcmp_x(cond, p, l, r, lhs_true);
+    iiq_off = s;
+    return x;
+}
+fn implied_condition_fcmp_x(cond: i32, p: i64, l: i32, r: i32, lhs_true: bool) -> i64 {
     return implied_condition(cond, p, l, r, lhs_true, 0);
 }

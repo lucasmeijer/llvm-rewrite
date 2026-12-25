@@ -67,7 +67,7 @@ lib/Analysis/LoopInfo.cpp 0.6  # + LoopInfo::erase / UnloopUpdater (loop_utils.g
 lib/IR/DataLayout.cpp 0.2
 lib/Analysis/GlobalsModRef.cpp 0.9  # + RecomputeGlobalsAAPass; deletion callbacks unneeded (ids never reused)
 lib/Analysis/AliasAnalysis.cpp 0.9
-lib/Transforms/Utils/PredicateInfo.cpp 0.6
+lib/Transforms/Utils/PredicateInfo.cpp 0.8  # + PredicateInfoPrinterPass and the annotated writer (predicate_info.goose)
 lib/IR/ConstantFPRange.cpp 0.35
 lib/Transforms/Utils/LoopSimplify.cpp 0.9
 lib/Analysis/TypeBasedAliasAnalysis.cpp 0.85
@@ -312,6 +312,7 @@ lib/Analysis/AssumptionCache.cpp 0.9  # + AssumptionPrinterPass (utility_passes.
 lib/Transforms/Utils/CodeExtractor.cpp 0.9  # no lt.cast lifetime markers, findInputsOutputs CollectGlobalInputs, excludeArgFromAggregate users
 lib/Transforms/IPO/LoopExtractor.cpp 0.85  # LoopExtractorPass whole; no legacy passes
 lib/Transforms/IPO/PartialInlining.cpp 0.95  # whole new-PM pass; stale cached BFI emulated, loud with a profile summary
+lib/Transforms/Scalar/NewGVN.cpp 0.95  # whole pass; the debug-only verifiers are not ported
 lib/Transforms/IPO/BlockExtractor.cpp 0.9  # BlockExtractorPass whole; no legacy pass
 lib/Transforms/IPO/HotColdSplitting.cpp 0.95  # whole; the ExtractFailed remark is loud (unreachable)
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)

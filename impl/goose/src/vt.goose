@@ -1907,7 +1907,7 @@ fn limits_for_binop(bo: i32, w: i64, prefer_signed: bool) -> AP, AP {
             if iiq_nuw(bo) {
                 lower = cv;
                 upper = ap_inc(ap_shl(cv, ap_countl_zero(cv)));
-            } else if iiq_nsw(bo) {
+            } else if op_nsw(bo) {   // BO.hasNoSignedWrap(), not IIQ (ValueTracking.cpp setLimitsForBinOp)
                 if ap_is_neg(cv) {
                     lower = ap_shl(cv, ap_countl_one(cv) - 1);
                     upper = ap_inc(cv);

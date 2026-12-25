@@ -40,6 +40,8 @@ import gvn_sink;
 import code_extractor;
 import hot_cold_split;
 import partial_inliner;
+import predicate_info;
+import newgvn;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -67,6 +69,8 @@ let XP_PRINT_CFG_SCCS = 1623;
 let XP_STRIP_GC_RELOCATES = 1624;
 let XP_CFGUARD = 1625;
 let XP_LOOP_DATA_PREFETCH = 1647;
+let XP_PRINT_PREDICATE_INFO = 1650;
+let XP_NEWGVN = 1651;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
@@ -257,6 +261,8 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "strip-gc-relocates" { return XP_STRIP_GC_RELOCATES as i32, 0, false; }
     if name == "cfguard" { return XP_CFGUARD as i32, 0, false; }
     if name == "loop-data-prefetch" { return XP_LOOP_DATA_PREFETCH as i32, 0, false; }
+    if name == "print<predicate-info>" { return XP_PRINT_PREDICATE_INFO as i32, 0, true; }
+    if name == "newgvn" { return XP_NEWGVN as i32, 0, false; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
@@ -458,6 +464,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_STRIP_GC_RELOCATES => "StripGCRelocates",
         XP_CFGUARD => "CFGuardPass",
         XP_LOOP_DATA_PREFETCH => "LoopDataPrefetchPass",
+        XP_PRINT_PREDICATE_INFO => "PredicateInfoPrinterPass",
+        XP_NEWGVN => "NewGVNPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -544,6 +552,8 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         },
         // ComplexDeinterleaving::runOnFunction: X86TargetLowering::isComplexDeinterleavingSupported is false
         XP_COMPLEX_DEINTERLEAVING => { return PA_ALL; },
+        XP_PRINT_PREDICATE_INFO => { predicate_info_print(fv); return PA_ALL; },
+        XP_NEWGVN => { return newgvn_run(fv); },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {
             if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }

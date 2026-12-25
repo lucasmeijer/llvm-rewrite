@@ -56,9 +56,33 @@ var is_ops: i32[>..<];
 // ValueTracking with the query's context
 fn q_kb(v: i32, q: SQ) -> KB { kb_cxt = q.cxt; return kb_compute_all(v, 0); }
 fn q_nonzero(v: i32, q: SQ) -> bool { kb_cxt = q.cxt; return is_known_non_zero(v, 0); }
-fn q_pow2(v: i32, or_zero: bool, q: SQ) -> bool { kb_cxt = q.cxt; return is_known_pow2(v, or_zero, 0); }
+// isKnownToBeAPowerOfTwo(V, Q.DL, ...) / ComputeNumSignBits(V, Q.DL, ...): the DataLayout APIs make a fresh
+// SimplifyQuery, so UseInstrInfo is on for them whatever the caller's query says (iiq_off cleared)
+fn q_pow2(v: i32, or_zero: bool, q: SQ) -> bool {
+    kb_cxt = q.cxt;
+    let s = iiq_off;
+    iiq_off = false;
+    let r = is_known_pow2(v, or_zero, 0);
+    iiq_off = s;
+    return r;
+}
 fn q_nonequal(a: i32, b: i32, q: SQ) -> bool { kb_cxt = q.cxt; return is_known_non_equal(a, b, 0); }
-fn q_signbits(v: i32, q: SQ) -> i64 { kb_cxt = q.cxt; return num_sign_bits(v, 0); }
+// isKnownToBeAPowerOfTwo(X, Q.DL, OrZero = true, Q.AC, Q.CxtI) as the and-of-shifted-mask fold asks it
+fn pow2_fresh_query(x: i32) -> bool {
+    let s = iiq_off;
+    iiq_off = false;
+    let r = is_known_pow2(x, true, 0);
+    iiq_off = s;
+    return r;
+}
+fn q_signbits(v: i32, q: SQ) -> i64 {
+    kb_cxt = q.cxt;
+    let s = iiq_off;
+    iiq_off = false;
+    let r = num_sign_bits(v, 0);
+    iiq_off = s;
+    return r;
+}
 fn q_masked_zero(v: i32, m: AP, q: SQ) -> bool { kb_cxt = q.cxt; return masked_value_is_zero(v, m, 0); }
 fn q_dom_implied(p: i64, a: i32, b: i32, q: SQ) -> i64 { return implied_by_dom_condition(p, a, b, q.cxt); }
 fn q_fpclass(v: i32, interested: u64, fmf: u8, q: SQ) -> KFC { kb_cxt = q.cxt; return known_fp_class(v, interested, fmf, 0); }
@@ -469,7 +493,7 @@ recursive fn simplify_mul(a0: i32, b0: i32, nsw: bool, nuw: bool, q: SQ, mr: i64
     if q_undef(q, b) || m_zero(b) { return c_null(ty); }
     if m_one(b) { return a; }
     fn exact_idiv_of(v: i32, y: i32) -> i32 {
-        if (is_op(v, OP_SDIV) || is_op(v, OP_UDIV)) && op_exact(v) && op(v, 1) == y { return op(v, 0); }
+        if (is_op(v, OP_SDIV) || is_op(v, OP_UDIV)) && iiq_exact(v) && op(v, 1) == y { return op(v, 0); }
         return -1;
     }
     let x1 = exact_idiv_of(a, b);
@@ -549,7 +573,7 @@ recursive fn simplify_div_rem(o: i64, a: i32, b: i32, q: SQ, mr: i64) -> i32 {
     if kb_min_lz(k) == kb_bw(k) - 1 { return if is_div { a } else { c_null(ty) }; }
     let x = m_c_binop_with(a, OP_MUL, b);
     if x >= 0 {
-        if (signed && op_nsw(a)) || (!signed && op_nuw(a)) || (signed && is_op(x, OP_SDIV) && op(x, 1) == b) ||
+        if (signed && iiq_nsw(a)) || (!signed && iiq_nuw(a)) || (signed && is_op(x, OP_SDIV) && op(x, 1) == b) ||
            (!signed && is_op(x, OP_UDIV) && op(x, 1) == b) {
             return if is_div { x } else { c_null(ty) };
         }
@@ -595,13 +619,13 @@ recursive fn simplify_rem(o: i64, a0: i32, b0: i32, q: SQ, mr: i64) -> i32 {
     if c >= 0 { return c; }
     let v = simplify_div_rem(o, a, b, q, mr);
     if v >= 0 { return v; }
-    if (o == OP_SREM && is_op(a, OP_SHL) && op_nsw(a) && op(a, 0) == b) ||
-       (o == OP_UREM && is_op(a, OP_SHL) && op_nuw(a) && op(a, 0) == b) { return null_of(a); }
+    if (o == OP_SREM && is_op(a, OP_SHL) && iiq_nsw(a) && op(a, 0) == b) ||
+       (o == OP_UREM && is_op(a, OP_SHL) && iiq_nuw(a) && op(a, 0) == b) { return null_of(a); }
     let c0 = m_apint(b);
     if c0 >= 0 {
         let w = ci_w(c0);
         let signed = o == OP_SREM;
-        if is_op(a, OP_MUL) && (if signed { op_nsw(a) } else { op_nuw(a) }) {
+        if is_op(a, OP_MUL) && (if signed { iiq_nsw(a) } else { iiq_nuw(a) }) {
             // m_CheckedInt: every (non-poison) element must satisfy C rem C0 == 0
             if checked_int_rem_zero(op(a, 1), c0, signed) { return null_of(a); }
         }
@@ -719,7 +743,7 @@ recursive fn simplify_shl(a: i32, b: i32, nsw: bool, nuw: bool, q: SQ, mr: i64) 
     if v >= 0 { return v; }
     let ty = vals[a].ty;
     if q_undef(q, a) { return if nsw || nuw { a } else { c_null(ty) }; }
-    if (is_op(a, OP_LSHR) || is_op(a, OP_ASHR)) && op_exact(a) && op(a, 1) == b { return op(a, 0); }
+    if (is_op(a, OP_LSHR) || is_op(a, OP_ASHR)) && iiq_exact(a) && op(a, 1) == b { return op(a, 0); }
     if nuw && m_negative(a) { return a; }
     if nsw && nuw && m_specific_int(b, (ty_scalar_bits(ty) - 1) as u64) { return c_null(ty); }
     return -1;
@@ -728,13 +752,13 @@ recursive fn simplify_shl(a: i32, b: i32, nsw: bool, nuw: bool, q: SQ, mr: i64) 
 recursive fn simplify_lshr(a: i32, b: i32, exact: bool, q: SQ, mr: i64) -> i32 {
     let v = simplify_right_shift(OP_LSHR, a, b, exact, q, mr);
     if v >= 0 { return v; }
-    if is_op(a, OP_SHL) && op_nuw(a) && op(a, 1) == b { return op(a, 0); }
+    if is_op(a, OP_SHL) && iiq_nuw(a) && op(a, 1) == b { return op(a, 0); }
     let sr = m_apint(b);
     if sr >= 0 && is_op(a, OP_OR) {
         for side in 2 {
             let sh = op(a, side);
             let y = op(a, 1 - side);
-            if is_op(sh, OP_SHL) && op_nuw(sh) && m_apint(op(sh, 1)) >= 0 {
+            if is_op(sh, OP_SHL) && iiq_nuw(sh) && m_apint(op(sh, 1)) >= 0 {
                 let sl = m_apint(op(sh, 1));
                 if ap_eq(ci_ap(sl), ci_ap(sr)) {
                     let yk = q_kb(y, q);
@@ -752,7 +776,7 @@ recursive fn simplify_ashr(a: i32, b: i32, exact: bool, q: SQ, mr: i64) -> i32 {
     let v = simplify_right_shift(OP_ASHR, a, b, exact, q, mr);
     if v >= 0 { return v; }
     if m_all_ones(a) || (is_op(a, OP_SHL) && m_all_ones(op(a, 0)) && op(a, 1) == b) { return c_all_ones(vals[a].ty); }
-    if is_op(a, OP_SHL) && op_nsw(a) && op(a, 1) == b { return op(a, 0); }
+    if is_op(a, OP_SHL) && iiq_nsw(a) && op(a, 1) == b { return op(a, 0); }
     let nsb = q_signbits(a, q);
     if nsb == ty_scalar_bits(vals[a].ty) { return a; }
     return -1;
@@ -831,8 +855,8 @@ fn simplify_and_or_of_icmps_with_add(o0: i32, o1: i32, is_and: bool) -> i32 {
     if op(o1, 0) != v { return -1; }
     if op(l, 1) != op(o1, 1) { return -1; }
     let ity = vals[o0].ty;
-    let nsw = op_nsw(l);
-    let nuw = op_nuw(l);
+    let nsw = iiq_nsw(l);
+    let nuw = iiq_nuw(l);
     let dap = ap_sub(ci_ap(c1), ci_ap(c0));
     let delta: u64 = if ap_eq_u64(dap, 1) { 1 } else if ap_eq_u64(dap, 2) { 2 } else { 0 };
     let p0 = inst_pred(o0);
@@ -1071,7 +1095,7 @@ recursive fn simplify_and_commutative(a: i32, b: i32, q: SQ, mr: i64) -> i32 {
         if is_op(sb, OP_SHL) && op(sb, 0) == x && m_apint(op(sb, 1)) >= 0 {
             let s2 = m_apint(op(sb, 1));
             kb_cxt = q.cxt;
-            if is_known_pow2(x, true, 0) && ap_uge(ci_ap(s1), ci_ap(s2)) { return null_of(a); }
+            if pow2_fresh_query(x) && ap_uge(ci_ap(s1), ci_ap(s2)) { return null_of(a); }
         }
     }
     let v = simplify_and_or_with_icmp_eq(OP_AND, a, b, q, mr);
@@ -1139,7 +1163,7 @@ recursive fn simplify_and(a0: i32, b0: i32, q: SQ, mr: i64) -> i32 {
         for s in 2 {
             let xs = op(a, s);
             let y = op(a, 1 - s);
-            if is_op(xs, OP_SHL) && op_nuw(xs) && m_apint(op(xs, 1)) >= 0 {
+            if is_op(xs, OP_SHL) && iiq_nuw(xs) && m_apint(op(xs, 1)) >= 0 {
                 let x = op(xs, 0);
                 let shc = ap_limited(ci_ap(m_apint(op(xs, 1))), w as u64) as i64;
                 let yk = q_kb(y, q);
@@ -1643,7 +1667,7 @@ recursive fn simplify_icmp_with_constant(p: i64, l: i32, r: i32, q: SQ) -> i32 {
         let mc = m_apint_ap(op(l, 1), true);
         if mc >= 0 {
             let mv = ci_ap(mc);
-            if (op_nuw(l) && !ap_is_zero(mv) && !ap_is_zero(ap_urem(cv, mv))) || (op_nsw(l) && !ap_is_zero(mv) && !ap_is_zero(ap_srem(cv, mv))) {
+            if (iiq_nuw(l) && !ap_is_zero(mv) && !ap_is_zero(ap_urem(cv, mv))) || (iiq_nsw(l) && !ap_is_zero(mv) && !ap_is_zero(ap_srem(cv, mv))) {
                 return c_bool_ty(ity, p == P_NE);
             }
         }
@@ -1771,7 +1795,8 @@ recursive fn simplify_icmp_with_binop_on_lhs(p: i64, lbo: i32, r: i32, q: SQ, mr
 }
 
 fn try_simplify_icmp_with_adds(p: i64, l0: i32, r0: i32) -> bool {
-    if !pred_is_signed(p) { return false; }
+    // !IIQ.UseInstrInfo
+    if !pred_is_signed(p) || iiq_off { return false; }
     var l = l0;
     var r = r0;
     fn nswadd(v: i32) -> bool { is_op(v, OP_ADD) && op_nsw(v) }
@@ -1803,12 +1828,12 @@ recursive fn simplify_icmp_with_binop(p0: i64, l: i32, r: i32, q: SQ, mr: i64) -
         if lbo && iop(l) == OP_ADD {
             a = op(l, 0);
             b = op(l, 1);
-            nlw = pred_is_equality(p) || (pred_is_unsigned(p) && op_nuw(l)) || (pred_is_signed(p) && op_nsw(l));
+            nlw = pred_is_equality(p) || (pred_is_unsigned(p) && iiq_nuw(l)) || (pred_is_signed(p) && iiq_nsw(l));
         }
         if rbo && iop(r) == OP_ADD {
             c = op(r, 0);
             d = op(r, 1);
-            nrw = pred_is_equality(p) || (pred_is_unsigned(p) && op_nuw(r)) || (pred_is_signed(p) && op_nsw(r));
+            nrw = pred_is_equality(p) || (pred_is_unsigned(p) && iiq_nuw(r)) || (pred_is_signed(p) && iiq_nsw(r));
         }
         if a >= 0 && (a == r || b == r) && nlw {
             let v = simplify_icmp(p, if a == r { b } else { a }, null_of(r), q, mr - 1);
@@ -1862,7 +1887,7 @@ recursive fn simplify_icmp_with_binop(p0: i64, l: i32, r: i32, q: SQ, mr: i64) -
             let cv = ci_ap(c);
             let c_pow2 = ap_is_pow2(cv);
             if !c_pow2 {
-                if op_nsw(l) || op_nuw(l) || m_one(op(l, 0)) || !ap_is_zero(cv) {
+                if iiq_nsw(l) || iiq_nuw(l) || m_one(op(l, 0)) || !ap_is_zero(cv) {
                     if p == P_EQ { return get_false(get_compare_ty(r)); }
                     if p == P_NE { return get_true(get_compare_ty(r)); }
                 }
@@ -1877,8 +1902,8 @@ recursive fn simplify_icmp_with_binop(p0: i64, l: i32, r: i32, q: SQ, mr: i64) -
     let o = iop(l);
     if op(l, 0) == op(r, 0) {
         if o == OP_SHL {
-            let nuw = op_nuw(l) && op_nuw(r);
-            let nsw = op_nsw(l) && op_nsw(r);
+            let nuw = iiq_nuw(l) && iiq_nuw(r);
+            let nsw = iiq_nsw(l) && iiq_nsw(r);
             if nuw && !(pred_is_signed(p) && !nsw) && q_nonzero(op(l, 0), q) {
                 let v = simplify_icmp(p, op(l, 1), op(r, 1), q, mr - 1);
                 if v >= 0 { return v; }
@@ -1903,23 +1928,23 @@ recursive fn simplify_icmp_with_binop(p0: i64, l: i32, r: i32, q: SQ, mr: i64) -
     }
     if op(l, 1) == op(r, 1) {
         if o == OP_UDIV || o == OP_LSHR {
-            if !(pred_is_signed(p) || !op_exact(l) || !op_exact(r)) {
+            if !(pred_is_signed(p) || !iiq_exact(l) || !iiq_exact(r)) {
                 let v = simplify_icmp(p, op(l, 0), op(r, 0), q, mr - 1);
                 if v >= 0 { return v; }
             }
         } else if o == OP_SDIV {
-            if pred_is_equality(p) && op_exact(l) && op_exact(r) {
+            if pred_is_equality(p) && iiq_exact(l) && iiq_exact(r) {
                 let v = simplify_icmp(p, op(l, 0), op(r, 0), q, mr - 1);
                 if v >= 0 { return v; }
             }
         } else if o == OP_ASHR {
-            if op_exact(l) && op_exact(r) {
+            if iiq_exact(l) && iiq_exact(r) {
                 let v = simplify_icmp(p, op(l, 0), op(r, 0), q, mr - 1);
                 if v >= 0 { return v; }
             }
         } else if o == OP_SHL {
-            let nuw = op_nuw(l) && op_nuw(r);
-            let nsw = op_nsw(l) && op_nsw(r);
+            let nuw = iiq_nuw(l) && iiq_nuw(r);
+            let nsw = iiq_nsw(l) && iiq_nsw(r);
             if (nuw || nsw) && !(!nsw && pred_is_signed(p)) {
                 let v = simplify_icmp(p, op(l, 0), op(r, 0), q, mr - 1);
                 if v >= 0 { return v; }
@@ -2043,7 +2068,7 @@ fn simplify_icmp_with_intrinsic_on_lhs(p: i64, l: i32, r: i32) -> i32 {
 // getRange(V, IIQ): range metadata, argument or call range attribute
 fn get_range_of(v: i32) -> bool {
     if is_inst(v) {
-        let md = inst_get_md(v, MDK_RANGE);
+        let md = iiq_md(v, MDK_RANGE);
         if md >= 0 { vt_cr = range_md_cr(md); return true; }
     }
     if is_arg(v) { return arg_range(v); }
@@ -4237,20 +4262,20 @@ recursive fn simplify_inst_with_ops(i: i32, mark: i64, n: i64, sq: SQ, mr: i64) 
     let x = insts[inst_of(i)];
     if o == OP_FNEG { return simplify_fneg(is_ops[mark], x.fmf, q); }
     if o == OP_FADD { return simplify_fadd(is_ops[mark], is_ops[mark + 1], x.fmf, q, mr, EB_IGNORE, RM_NEAREST); }
-    if o == OP_ADD { return simplify_add(is_ops[mark], is_ops[mark + 1], op_nsw(i), op_nuw(i), q, mr); }
+    if o == OP_ADD { return simplify_add(is_ops[mark], is_ops[mark + 1], iiq_nsw(i), iiq_nuw(i), q, mr); }
     if o == OP_FSUB { return simplify_fsub(is_ops[mark], is_ops[mark + 1], x.fmf, q, mr, EB_IGNORE, RM_NEAREST); }
-    if o == OP_SUB { return simplify_sub(is_ops[mark], is_ops[mark + 1], op_nsw(i), op_nuw(i), q, mr); }
+    if o == OP_SUB { return simplify_sub(is_ops[mark], is_ops[mark + 1], iiq_nsw(i), iiq_nuw(i), q, mr); }
     if o == OP_FMUL { return simplify_fmul(is_ops[mark], is_ops[mark + 1], x.fmf, q, mr, EB_IGNORE, RM_NEAREST); }
-    if o == OP_MUL { return simplify_mul(is_ops[mark], is_ops[mark + 1], op_nsw(i), op_nuw(i), q, mr); }
-    if o == OP_SDIV { return simplify_sdiv(is_ops[mark], is_ops[mark + 1], op_exact(i), q, mr); }
-    if o == OP_UDIV { return simplify_udiv(is_ops[mark], is_ops[mark + 1], op_exact(i), q, mr); }
+    if o == OP_MUL { return simplify_mul(is_ops[mark], is_ops[mark + 1], iiq_nsw(i), iiq_nuw(i), q, mr); }
+    if o == OP_SDIV { return simplify_sdiv(is_ops[mark], is_ops[mark + 1], iiq_exact(i), q, mr); }
+    if o == OP_UDIV { return simplify_udiv(is_ops[mark], is_ops[mark + 1], iiq_exact(i), q, mr); }
     if o == OP_FDIV { return simplify_fdiv(is_ops[mark], is_ops[mark + 1], x.fmf, q, mr, EB_IGNORE, RM_NEAREST); }
     if o == OP_SREM { return simplify_srem(is_ops[mark], is_ops[mark + 1], q, mr); }
     if o == OP_UREM { return simplify_urem(is_ops[mark], is_ops[mark + 1], q, mr); }
     if o == OP_FREM { return simplify_frem(is_ops[mark], is_ops[mark + 1], x.fmf, q, mr, EB_IGNORE, RM_NEAREST); }
-    if o == OP_SHL { return simplify_shl(is_ops[mark], is_ops[mark + 1], op_nsw(i), op_nuw(i), q, mr); }
-    if o == OP_LSHR { return simplify_lshr(is_ops[mark], is_ops[mark + 1], op_exact(i), q, mr); }
-    if o == OP_ASHR { return simplify_ashr(is_ops[mark], is_ops[mark + 1], op_exact(i), q, mr); }
+    if o == OP_SHL { return simplify_shl(is_ops[mark], is_ops[mark + 1], iiq_nsw(i), iiq_nuw(i), q, mr); }
+    if o == OP_LSHR { return simplify_lshr(is_ops[mark], is_ops[mark + 1], iiq_exact(i), q, mr); }
+    if o == OP_ASHR { return simplify_ashr(is_ops[mark], is_ops[mark + 1], iiq_exact(i), q, mr); }
     if o == OP_AND { return simplify_and(is_ops[mark], is_ops[mark + 1], q, mr); }
     if o == OP_OR { return simplify_or(is_ops[mark], is_ops[mark + 1], q, mr); }
     if o == OP_XOR { return simplify_xor(is_ops[mark], is_ops[mark + 1], q, mr); }

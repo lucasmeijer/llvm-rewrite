@@ -235,7 +235,16 @@ fn is_not_of(v: i32) -> i32 {
 }
 
 // isImpliedCondition(LHS, RHSPred, RHSOp0, RHSOp1, LHSIsTrue, Depth)
+// isImpliedCondition(..., DL, ...) and isImpliedByDomCondition(..., DL) build a fresh SimplifyQuery(DL): its
+// UseInstrInfo is true even under a caller whose query has it off (NewGVN), so these entry points clear iiq_off.
 recursive fn implied_condition(lhs0: i32, rp: i64, r0: i32, r1: i32, lhs_true0: bool, depth: i64) -> i64 {
+    let s = iiq_off;
+    iiq_off = false;
+    let r = implied_condition_x(lhs0, rp, r0, r1, lhs_true0, depth);
+    iiq_off = s;
+    return r;
+}
+recursive fn implied_condition_x(lhs0: i32, rp: i64, r0: i32, r1: i32, lhs_true0: bool, depth: i64) -> i64 {
     if depth == 6 { return -1; }
     var lhs = lhs0;
     var lhs_true = lhs_true0;
@@ -282,6 +291,13 @@ recursive fn implied_condition(lhs0: i32, rp: i64, r0: i32, r1: i32, lhs_true0: 
 
 // isImpliedCondition(LHS, RHS, DL, LHSIsTrue, Depth): 1 true, 0 false, -1 unknown.
 recursive fn implied_condition_v(l: i32, r0: i32, lhs_true: bool, depth: i64) -> i64 {
+    let s = iiq_off;
+    iiq_off = false;
+    let r = implied_condition_v_x(l, r0, lhs_true, depth);
+    iiq_off = s;
+    return r;
+}
+recursive fn implied_condition_v_x(l: i32, r0: i32, lhs_true: bool, depth: i64) -> i64 {
     if l == r0 { return if lhs_true { 1 } else { 0 }; }
     var r = r0;
     var inv = false;
@@ -326,6 +342,13 @@ recursive fn implied_condition_v(l: i32, r0: i32, lhs_true: bool, depth: i64) ->
 // isImpliedByDomCondition(Pred, LHS, RHS, ContextI): 1 true, 0 false, -1 unknown.
 fn implied_by_dom_condition(p: i64, l: i32, r: i32, cxt: i32) -> i64 { implied_by_dom_condition_cp(cp(p, false), l, r, cxt) }
 fn implied_by_dom_condition_cp(pcp: i64, l: i32, r: i32, cxt: i32) -> i64 {
+    let s = iiq_off;
+    iiq_off = false;
+    let x = implied_by_dom_condition_cp_x(pcp, l, r, cxt);
+    iiq_off = s;
+    return x;
+}
+fn implied_by_dom_condition_cp_x(pcp: i64, l: i32, r: i32, cxt: i32) -> i64 {
     if cxt < 0 { return -1; }
     let bb = inst_parent(cxt);
     if bb < 0 { return -1; }

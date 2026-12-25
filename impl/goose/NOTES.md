@@ -2077,6 +2077,25 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   the recomputed BFI right before getInlineCost. With a profile summary other functions' BFI is read in between,
   so a stale query fails loudly there. BlockExtractor (extract-blocks, -extract-blocks-file) is in
   code_extractor.goose.
+- NewGVN (L1.extra.newgvn, 2026-12-25): newgvn.goose, 148/148 (also the 5 GVNHoist tests that run newgvn);
+  print<predicate-info> (predicate_info.goose) over SCCP's predinfo.goose. NewGVN's SimplifyQuery has
+  UseInstrInfo = false: InstSimplify now reads nsw/nuw/exact/!range through the iiq_* helpers (pm.goose) exactly
+  where LLVM uses Q.IIQ, and NewGVN sets iiq_off around its simplify calls (other callers are unchanged: iiq_off
+  defaults to false). LLVM APIs that take a DataLayout instead of a SimplifyQuery build a fresh query with
+  UseInstrInfo on, so their goose counterparts clear iiq_off for their duration: isImpliedCondition /
+  isImpliedByDomCondition (implied.goose entry points, implied_condition_fcmp), and InstSimplify's
+  isKnownToBeAPowerOfTwo(V, Q.DL, ...) / ComputeNumSignBits(V, Q.DL, ...) (q_pow2, q_signbits). Some LLVM sites
+  read a flag directly even under a query without instruction info (setLimitsForBinOp's `shl nsw`: vt.goose). NewGVN sorts the dominator tree's children into RPO in place (the DT stays preserved).
+  Congruence class members emulate SmallPtrSet<_, 4>'s small-mode order (insertion order, erase moves the last
+  member into the hole); after a class held more than 4 members LLVM iterates it in pointer-hash order, so
+  findPHIOfOpsLeader with several candidates in such a class fails loudly, as do ties LLVM breaks by address
+  (shouldSwapOperands between two constants only matters for EQ / OEQ predicate copies, where it picks the copy's
+  value; two defs at one elimination position). The one tie accepted is between two constant expressions this
+  run created (folded in the same order as LLVM, so value ids follow allocation order); a tie like i1 true vs
+  false (lazily made by anything; tests/imported/llvm/Transforms/SCCP/pr27712.ll) is loud. A function with a
+  metadata-as-value operand naming an instruction is loud (untracked MetadataAsValue, see dinfo.goose). DFSToInstr holds -2 - access for MemoryPhis. -enable-newgvn / -enable-gvn-sink /
+  -hot-cold-split / -enable-partial-inlining are still rejected by pipelines.goose (no test uses them; the
+  passes exist now).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
