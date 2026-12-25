@@ -55,6 +55,8 @@ import ir2vec;
 import structural_hash;
 import func_properties;
 import ctx_prof_flatten;
+import kcfi;
+import lower_allow_check;
 import infer_address_spaces;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
@@ -97,6 +99,8 @@ let XP_DECLARE_TO_ASSIGN = 1658;
 let XP_STATS_NOOP_FN = 1660;
 let XP_EXTRA_VECTOR_PASSES = 1661;
 let XP_PRINT_FUNC_PROPERTIES = 1662;
+let XP_KCFI = 1664;
+let XP_LOWER_ALLOW_CHECK = 1665;
 let XP_INFER_ADDRESS_SPACES = 1663;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
@@ -315,6 +319,10 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "instcount" || name == "instcount<pre-opt>" { return XP_STATS_NOOP_FN as i32, 1, false; }
     if name == "extra-vector-passes" { return XP_EXTRA_VECTOR_PASSES as i32, 0, true; }
     if name == "print<func-properties>" { return XP_PRINT_FUNC_PROPERTIES as i32, 0, true; }
+    if name == "kcfi" { return XP_KCFI as i32, 0, true; }
+    if xp_param_name_is(name, "lower-allow-check") {
+        return XP_LOWER_ALLOW_CHECK as i32, lower_allow_check_parse(xp_params(name, "lower-allow-check")), true;
+    }
     if name == "infer-address-spaces" { return XP_INFER_ADDRESS_SPACES as i32, 0, false; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
@@ -550,6 +558,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_DECLARE_TO_ASSIGN => "AssignmentTrackingPass",
         XP_STATS_NOOP_FN => "InstCountPass",
         XP_PRINT_FUNC_PROPERTIES => "FunctionPropertiesPrinterPass",
+        XP_KCFI => "KCFIPass",
+        XP_LOWER_ALLOW_CHECK => "LowerAllowCheckPass",
         XP_INFER_ADDRESS_SPACES => "InferAddressSpacesPass",
         XP_EXTRA_VECTOR_PASSES => "ExtraFunctionPassManager<llvm::ShouldRunExtraVectorPasses>",
         XP_REQUIRE_NOOP_LOOP => "RequireAnalysisPass",
@@ -661,6 +671,8 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_STATS_NOOP_FN => { return PA_ALL; },
         XP_EXTRA_VECTOR_PASSES => { return PA_ALL; },
         XP_PRINT_FUNC_PROPERTIES => { func_properties_print(fv); return PA_ALL; },
+        XP_KCFI => { return kcfi_run(fv); },
+        XP_LOWER_ALLOW_CHECK => { return lower_allow_check_run(fv, arg); },
         XP_INFER_ADDRESS_SPACES => { return infer_address_spaces_run(fv); },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {

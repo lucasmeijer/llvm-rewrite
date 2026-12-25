@@ -196,6 +196,8 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "ir2vec-vocab-path", "ir2vec-kind", "ir2vec-opc-weight", "ir2vec-type-weight", "ir2vec-arg-weight",
     // InferAddressSpaces
     "assume-default-is-flat-addrspace",
+    // LowerAllowCheck
+    "lower-allow-check-random-rate", "lower-allow-check-percentile-cutoff-hot", "rng-seed",
     // CtxProfAnalysis
     "use-ctx-profile",
     // FunctionPropertiesAnalysis
@@ -285,13 +287,15 @@ fn flags_check_unsupported() {
     // are accepted as the -pass-remarks regex
     let pr = flag_str("pass-remarks");
     if flag_given("pass-remarks") && pr != "wholeprogramdevirt" && pr != "loop-unroll-and-jam" && pr != "hotcoldsplit" &&
-       pr != "iroutliner" && pr != "partial-inlining" && pr != "loop-vectorize" && pr != "vplan" && pr != "transform-warning" {
+       pr != "iroutliner" && pr != "partial-inlining" && pr != "loop-vectorize" && pr != "vplan" && pr != "transform-warning" &&
+       pr != "lower-allow-check" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
     }
     // missed / analysis remarks: partial_inliner.goose and the vectorizer remarks (remarks.goose)
     for fl in ["pass-remarks-missed", "pass-remarks-analysis"] {
         let v = flag_str(fl);
-        if flag_given(fl) && v != "partial-inlining" && !(fl == "pass-remarks-missed" && v == "iroutliner") && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" {
+        if flag_given(fl) && v != "partial-inlining" && !(fl == "pass-remarks-missed" && v == "iroutliner") && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" &&
+           !(fl == "pass-remarks-missed" && v == "lower-allow-check") {
             fatal(str("opt: -", fl, "=", flag_str(fl), " (optimization remarks of other passes) is not supported yet"));
         }
     }

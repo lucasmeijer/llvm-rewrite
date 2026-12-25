@@ -2124,6 +2124,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   reach them: assumed / predicated address spaces, getIntToPtrPointerOperand (the preserved pointer mask is 0),
   target intrinsic rewriting; loud: ptrmask with a mask narrower than the pointer, rebuilding exotic constant
   expressions. Sweeps with and without the flag: 0 differs.
+- L1.extra.hardening (2026-12-25, partly): kcfi.goose; lower_allow_check.goose with an exact libstdc++
+  std::mt19937_64 + std::seed_seq + bernoulli_distribution (Module::createRNG; checked against opt with rates 0.3 /
+  0.5 / 0.9 and -rng-seed) and its stderr remarks (added to remarks.goose rm_ported_pass and the flags.goose
+  -pass-remarks gate). goose opt reads its input from a path only (no stdin): the module id is the path, as in opt.
 - ctx-prof-flatten (ctx_prof_flatten.goose): without -use-ctx-profile it only removes the counter intrinsics
   (removeInstrumentation); a profile or ctx-prof-flatten-prethinlink fail loudly.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call

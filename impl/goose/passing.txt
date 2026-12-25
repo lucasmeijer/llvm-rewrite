@@ -14613,6 +14613,7 @@ tests/imported/llvm/Transforms/JumpThreading/update-bpi-bfi-unfold-select.ll::op
 tests/imported/llvm/Transforms/JumpThreading/update-bpi-bfi-unfold-select.ll::roundtrip
 tests/imported/llvm/Transforms/JumpThreading/update-edge-weight.ll::opt
 tests/imported/llvm/Transforms/JumpThreading/update-edge-weight.ll::roundtrip
+tests/imported/llvm/Transforms/KCFI/kcfi.ll::opt
 tests/imported/llvm/Transforms/KCFI/kcfi.ll::roundtrip
 tests/imported/llvm/Transforms/LCSSA/2006-06-03-IncorrectIDFPhis.ll::opt
 tests/imported/llvm/Transforms/LCSSA/2006-06-03-IncorrectIDFPhis.ll::roundtrip
@@ -17028,8 +17029,11 @@ tests/imported/llvm/Transforms/LoopVersioningLICM/load-from-unknown-address.ll::
 tests/imported/llvm/Transforms/LoopVersioningLICM/load-from-unknown-address.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVersioningLICM/metadata.ll::opt
 tests/imported/llvm/Transforms/LoopVersioningLICM/metadata.ll::roundtrip
+tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check-remarks.ll::analysis
 tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check-remarks.ll::roundtrip
+tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check.ll::opt
 tests/imported/llvm/Transforms/LowerAllowCheck/lower-builtin-allow-check.ll::roundtrip
+tests/imported/llvm/Transforms/LowerAllowCheck/sanitize-check.ll::opt
 tests/imported/llvm/Transforms/LowerAllowCheck/sanitize-check.ll::roundtrip
 tests/imported/llvm/Transforms/LowerAtomic/atomic-load.ll::opt
 tests/imported/llvm/Transforms/LowerAtomic/atomic-load.ll::roundtrip

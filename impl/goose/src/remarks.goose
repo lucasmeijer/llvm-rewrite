@@ -34,7 +34,8 @@ var rm_hotness_threshold: u64 = 0;
 // the passes whose remark sites are ported
 fn rm_ported_pass(p: const u8[:]) -> bool {
     return p == "loop-vectorize" || p == "vplan" || p == "transform-warning" || p == "wholeprogramdevirt" ||
-        p == "loop-unroll-and-jam" || p == "hotcoldsplit" || p == "partial-inlining" || p == "iroutliner";
+        p == "loop-unroll-and-jam" || p == "hotcoldsplit" || p == "partial-inlining" || p == "iroutliner" ||
+        p == "lower-allow-check";
 }
 
 // opt's -pass-remarks*=<filter> (kind RK_*); false if the filter is not supported

@@ -330,6 +330,8 @@ lib/Transforms/IPO/HotColdSplitting.cpp 0.95  # whole; the ExtractFailed remark 
 lib/Analysis/FunctionPropertiesAnalysis.cpp 0.6  # the analysis and printer; not FunctionPropertiesUpdater or the statistics pass
 lib/Transforms/Scalar/InferAddressSpaces.cpp 0.85
 lib/Transforms/Instrumentation/PGOCtxProfFlattening.cpp 0.2  # removeInstrumentation only (no profile)
+lib/Transforms/Instrumentation/KCFI.cpp 0.95  # not the ARM / Thumb LSB clearing
+lib/Transforms/Instrumentation/LowerAllowCheckPass.cpp 0.95  # not the remark-file output
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.9  # no multi-module findSimilarity, no legacy wrapper pass
