@@ -16,6 +16,7 @@ import dbgutil;
 import debugify;
 import instsimplify;
 import inline_function;
+import sroa;
 
 // the declare's address value (Declare.getAddress()), -1
 fn dta_address(r: i32) -> i32 {
@@ -92,10 +93,12 @@ fn dta_is_memset(i: i32) -> bool {
 }
 
 // at::trackAssignments(F.begin(), F.end(), Vars, DL)
-fn dta_track_assignments(fv: i32) {
+fn dta_track_assignments(fv: i32) { dta_track_assignments_from(func_first_block(fv)); }
+// at::trackAssignments(Start, end of the function, Vars, DL)
+fn dta_track_assignments_from(start: i32) {
     if dta_va.len == 0 { return; }
     let poison = c_poison(T_I1);
-    var bb = func_first_block(fv);
+    var bb = start;
     while bb >= 0 {
         var i = block_first(bb);
         while i >= 0 {
@@ -187,12 +190,68 @@ fn dta_process_declare(r: i32, declares: i32[>..<]&) {
     declares.push(r);
     // Vars[Alloca].insert(VarRecord(&Declare)): (variable, getDebugValueLoc) once per alloca; getDebugValueLoc is
     // an unknown location (line 0) with the declare location's scope and inlinedAt
+    dta_add_var_record(a, r);
+}
+// Vars[Alloca].insert(VarRecord(DVR)): (variable, getDebugValueLoc) once per alloca; getDebugValueLoc is an unknown
+// location (line 0) with the record location's scope and inlinedAt
+fn dta_add_var_record(a: i32, r: i32) {
     let dl0 = dbgrecs[r].dl;
     let dl = if dl0 >= 0 { di_location_get(0, 0, dil_scope(dl0), di_slot(dl0, "inlinedAt"), false) } else { -1 };
     for k in dta_va.len { if dta_va[k] == a && dta_vv[k] == dbgrecs[r].dvar && dta_vdl[k] == dl { return; } }
     dta_va.push(a);
     dta_vv.push(dbgrecs[r].dvar);
     dta_vdl.push(dl);
+}
+
+// InlineFunction's trackInlinedStores(FirstNewBlock, Caller->end(), CB) with collectEscapedLocals(DL, CB)
+fn dta_track_inlined_stores(first_new: i32, cb: i32) {
+    dta_va.clear(); dta_vv.clear(); dta_vdl.clear();
+    var seen: i32[>..<] = [];
+    var ms: i32[>..<] = [];
+    for k in cb_nargs(cb) {
+        let arg = cb_arg(cb, k);
+        if ty_kind(vals[arg].ty) != TK_PTR || !is_inst(arg) { continue; }
+        let base = strip_and_accumulate_offsets(arg, true, false, false);
+        if !is_inst_op(base, OP_ALLOCA) { continue; }
+        if position(seen, base) >= 0 { continue; }
+        seen.push(base);
+        at_markers(base, ms);
+        for r in ms {
+            let dl = dbgrecs[r].dl;
+            if dl >= 0 && di_slot(dl, "inlinedAt") >= 0 { continue; }
+            dta_add_var_record(base, r);
+        }
+    }
+    dta_track_assignments_from(first_new);
+}
+
+// InlineFunction's fixupAssignments(FirstNewBlock, Caller->end()): at::remapAssignID on every inlined instruction
+fn dta_fixup_assignments(first_new: i32) {
+    var from: i32[>..<] = [];
+    var to: i32[>..<] = [];
+    fn get_new_id(old: i32) -> i32 {
+        let p = position(from, old);
+        if p >= 0 { return to[p]; }
+        let n = sr_new_assign_id();
+        from.push(old);
+        to.push(n);
+        return n;
+    }
+    var bb = first_new;
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 {
+            var r = inst_first_dbg(i);
+            while r >= 0 {
+                if dbgrecs[r].kind as i64 == DR_ASSIGN { at_set_assign_id(r, get_new_id(dbgrecs[r].aid)); }
+                r = dbgrecs[r].next;
+            }
+            let id = inst_get_md(i, MDK_DIASSIGNID);
+            if id >= 0 { inst_set_md(i, MDK_DIASSIGNID, get_new_id(id)); }
+            i = inst_next(i);
+        }
+        bb = block_next(bb);
+    }
 }
 
 // setAssignmentTrackingModuleFlag(M): Module::setModuleFlag(Max, "debug-info-assignment-tracking", i1 true)

@@ -2310,15 +2310,6 @@ fn rw_visit_memset(ii: i32) -> bool {
     return !vol;
 }
 
-// DbgVariableRecord::replaceVariableLocationOp(OldValue, NewValue) (the address too for a dbg.assign)
-fn sr_replace_variable_location_op(r: i32, old: i32, nw: i32) {
-    if dbgrecs[r].kind as i64 == DR_ASSIGN && dbgrecs[r].addr == md_value(old) { dbg_set_addr(r, md_value(nw)); }
-    var lops: i32[>..<] = [];
-    dbg_location_ops(r, lops);
-    if position(lops, old) < 0 { return; }
-    dbg_set_loc(r, m2r_md_replace_value(dbgrecs[r].loc, old, nw));
-}
-
 // visitMemTransferInst
 fn rw_visit_memtransfer(ii: i32) -> bool {
     let tags = aa_get(ii);
@@ -2334,7 +2325,7 @@ fn rw_visit_memtransfer(ii: i32) -> bool {
             for a in ms {
                 var lops: i32[>..<] = [];
                 dbg_location_ops(a, lops);
-                if position(lops, d) >= 0 || dbgrecs[a].addr == md_value(d) { sr_replace_variable_location_op(a, d, adj); }
+                if position(lops, d) >= 0 || dbgrecs[a].addr == md_value(d) { dbg_replace_variable_location_op(a, d, adj); }
             }
             set_op(ii, 0, adj);
             sr_call_set_param_align(ii, 0, salign);

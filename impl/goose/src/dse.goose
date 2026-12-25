@@ -12,7 +12,9 @@
 // InstOverlapIntervalsTy (MapVector<BasicBlock *, MapVector<Instruction *, std::map<int64_t, int64_t>>>) is a list
 // of blocks in first-insertion order, entries linked per block in insertion order (erased entries are dead), and
 // each entry's interval map a sorted linked list of (end, start) nodes.
-// Not ported (fail loudly): assignment tracking (shortenAssignment's dbg_assign updates), -debug-counter.
+// Also shortenAssignment with at::calculateFragmentIntersect (llvm/lib/IR/DebugInfo.cpp) and
+// DIExpression::calculateFragmentIntersect / extractLeadingOffset (llvm/lib/IR/DebugInfoMetadata.cpp).
+// Not ported (fail loudly): -debug-counter.
 import std;
 import ir;
 import irutil;
@@ -46,6 +48,10 @@ import build_libcalls;
 import salvage;
 import knowledge;
 import memintr;
+import dbgutil;
+import sroa;
+import memcpyopt;
+import mem2reg;
 
 // cl::opts
 var ds_opt_partial_overwrite_tracking = true;
@@ -354,6 +360,109 @@ fn ds_has_dbg_assign(i: i32) -> bool {
     return inst_get_md(i, MDK_DIASSIGNID) >= 0;
 }
 
+// DIExpression::extractLeadingOffset: (ok, offset in bytes)
+fn ds_extract_leading_offset(e: i32) -> bool, i64 {
+    if !diexpr_is_single_location(e) { return false, 0; }
+    let n = diexpr_nelems(e);
+    var k: i64 = 0;
+    if n >= 2 && diexpr_elem(e, 0) == DW_OP_LLVM_arg { k = 2; }
+    var off: i64 = 0;
+    while k < n {
+        let o = diexpr_elem(e, k);
+        if o == DW_OP_deref || o == 0x94 || o == 0xa6 || o == DW_OP_LLVM_fragment || o == DW_OP_LLVM_extract_bits_zext || o == DW_OP_LLVM_extract_bits_sext { break; }
+        if o == 0x23 { off += diexpr_elem(e, k + 1); k += 2; continue; }
+        if o == 0x10 {
+            let v = diexpr_elem(e, k + 1);
+            k += 2;
+            if k >= n { return false, 0; }
+            let o2 = diexpr_elem(e, k);
+            if o2 == 0x22 { off += v; } else if o2 == 0x1c { off -= v; } else { return false, 0; }
+            k += 1;
+            continue;
+        }
+        return false, 0;
+    }
+    return true, off;
+}
+
+// at::calculateFragmentIntersect(DL, Dest, SliceOffsetInBits, SliceSizeInBits, Assign): (ok, has fragment, offset,
+// size)
+fn ds_at_fragment_intersect(dest: i32, slice_off: i64, slice_size: i64, a: i32) -> bool, bool, i64, i64 {
+    if sr_is_kill_location(a) { return false, false, 0, 0; }
+    let ok, aob = ds_extract_leading_offset(dbgrecs[a].aexpr);
+    if !ok { return false, false, 0, 0; }
+    let addr = mds[dbgrecs[a].addr].extra;
+    // getFragmentOrEntireVariable
+    let hf, fo, fs = diexpr_fragment(dbgrecs[a].expr);
+    var vo: i64 = 0;
+    var vs: i64 = 0;
+    if hf { vo = fo; vs = fs; } else { let z = divar_size_bits(dbgrecs[a].dvar); if z > 0 { vs = z; } }
+    // DIExpression::calculateFragmentIntersect
+    if vs == 0 { return false, false, 0, 0; }
+    let pok, pdiff = mc_pointer_offset_from(dest, addr);
+    if !pok { return false, false, 0, 0; }
+    let ms = pdiff * 8 + slice_off - aob * 8;
+    if ms + slice_size < 0 { return true, true, 0, 0; }
+    let msv = ms + vo;
+    let mev = msv + slice_size;
+    let mfs = max(0, msv);
+    let mfz = max(0, mev - mfs);
+    // FragmentInfo::intersect(SliceOfVariable, VarFrag)
+    let st = max(mfs, vo);
+    let en = min(mfs + mfz, vo + vs);
+    var ts: i64 = 0;
+    var to: i64 = 0;
+    if en > st { ts = en - st; to = st; }
+    if ts == vs && to == vo { return true, false, 0, 0; }
+    return true, true, to, ts;
+}
+
+// DbgVariableRecord::setKillAddress
+fn ds_set_kill_address(r: i32) {
+    let a = dbgrecs[r].addr;
+    let v = mds[a].extra;
+    dbg_set_addr(r, md_value(c_poison(vals[v].ty)));
+}
+
+// shortenAssignment(Inst, OriginalDest, OldOffsetInBits, OldSizeInBits, NewSizeInBits, IsOverwriteEnd)
+fn ds_shorten_assignment(i: i32, orig: i32, old_off: i64, old_size: i64, new_size: i64, is_end: bool) {
+    let dead_size = old_size - new_size;
+    let dead_off = old_off + (if is_end { new_size } else { 0 });
+    var dead_link: i32 = -1;
+    var ms: i32[>..<] = [];
+    at_markers(i, ms);
+    for a in ms {
+        let ok, has, fo, fs = ds_at_fragment_intersect(orig, dead_off, dead_size, a);
+        if !ok || !has {
+            ds_set_kill_address(a);
+            if dead_link < 0 { dead_link = sr_new_assign_id(); }
+            at_set_assign_id(a, dead_link);
+            continue;
+        }
+        if fs == 0 { continue; }
+        let na = dbg_clone_record(a);
+        // insertAfter(Assign)
+        dbgrecs[na].owner = dbgrecs[a].owner;
+        dbgrecs[na].next = dbgrecs[a].next;
+        dbgrecs[a].next = na;
+        if dead_link < 0 { dead_link = sr_new_assign_id(); }
+        at_set_assign_id(na, dead_link);
+        // SetDeadFragExpr
+        let e = dbgrecs[na].expr;
+        let ch, co, cs = diexpr_fragment(e);
+        let rel = fo - (if ch { co } else { 0 });
+        let fok, ne = diexpr_create_fragment_expression(e, rel, fs);
+        if fok { dbgrecs[na].expr = ne; }
+        else {
+            let empty: i64[0] = [];
+            let ok2, ne2 = diexpr_create_fragment_expression(sr_md_ints(empty[..]), fo, fs);
+            dbgrecs[na].expr = ne2;
+            sv_set_kill_location(na);
+        }
+        ds_set_kill_address(na);
+    }
+}
+
 // tryToShorten(DeadI, DeadStart, DeadSize, KillingStart, KillingSize, IsOverwriteEnd) -> changed, start, size
 fn ds_try_to_shorten(di: i32, dstart0: i64, dsize0: u64, kstart: i64, ksize: u64, is_end: bool) -> bool, i64, u64 {
     var dstart = dstart0;
@@ -381,7 +490,6 @@ fn ds_try_to_shorten(di: i32, dstart0: i64, dsize0: u64, kstart: i64, ksize: u64
         let es = mi_element_size(di);
         if new_size % es != 0 { return false, dstart0, dsize0; }
     }
-    if ds_has_dbg_assign(di) { fatal("DSE: shortenAssignment (dbg_assign records) is not ported yet"); }
     mi_set_length(di, new_size);
     mi_set_param_align(di, 0, pref);
     let orig = mi_raw_dest(di);
@@ -396,6 +504,8 @@ fn ds_try_to_shorten(di: i32, dstart0: i64, dsize0: u64, kstart: i64, ksize: u64
         set_op(di, 0, g);
         ds_adjust_arg_attributes(di, 0, rm_size);
     }
+    // update attached dbg.assign records (8-bit bytes)
+    if ds_has_dbg_assign(di) { ds_shorten_assignment(di, orig, dstart * 8, (dsize * 8) as! i64, (new_size * 8) as! i64, is_end); }
     if !is_end { dstart += rm_size as! i64; }
     dsize = new_size;
     return true, dstart, dsize;

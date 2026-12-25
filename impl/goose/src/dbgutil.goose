@@ -526,6 +526,15 @@ fn at_markers_of_id(aid: i32, out: i32[>..<]&) {
 }
 // at::getDVRAssignmentMarkers(Inst)
 fn at_markers(i: i32, out: i32[>..<]&) { at_markers_of_id(inst_get_md(i, MDK_DIASSIGNID), out); }
+// DbgVariableRecord::replaceVariableLocationOp(OldValue, NewValue) (the address too for a dbg.assign)
+fn dbg_replace_variable_location_op(r: i32, old: i32, nw: i32) {
+    if dbgrecs[r].kind as i64 == DR_ASSIGN && dbgrecs[r].addr == md_value(old) { dbg_set_addr(r, md_value(nw)); }
+    var lops: i32[>..<] = [];
+    dbg_location_ops(r, lops);
+    if position(lops, old) < 0 { return; }
+    dbg_set_loc(r, m2r_md_replace_value(dbgrecs[r].loc, old, nw));
+}
+
 // at::deleteAssignmentMarkers(Inst)
 fn at_delete_assignment_markers(i: i32) {
     var ms: i32[>..<] = [];
