@@ -4,6 +4,7 @@
 // VPlanHelpers.h and VPlanRecipes.cpp. Recipes whose execution is not ported yet fail loudly.
 import std;
 import lv_legality;
+import discriminator;
 import ir;
 import irutil;
 import instinfo;
@@ -1120,11 +1121,24 @@ fn vts_execute_basic_block(b: i32) {
     if vp_is_latch_block(b) { vts_parent_loop = loop_parent(vts_parent_loop); }
 }
 
+// VPTransformState::setDebugLocFrom(DL): with debug-info-for-profiling (and no FS discriminators) the location's
+// duplication factor is multiplied by UF * VF (vscale counted as 1); when that cannot be encoded the builder keeps its
+// current location
+fn vts_set_debug_loc_from(dl: i32) {
+    let sp = func_subprogram(vts_fv);
+    if dl >= 0 && sp >= 0 && di_debug_info_for_profiling(sp) && !flag_bool("enable-fs-discriminator", false) {
+        let uf = xv_get(vph.ufs, 0) as i64;
+        let ok, nd = dil_clone_by_multiplying_duplication_factor(dl, (uf * vts_vf) as! u32);
+        if ok { vxb_dl = nd; }
+        return;
+    }
+    vxb_dl = dl;
+}
 // VPBasicBlock::executeRecipes
 fn vts_execute_recipes(b: i32) {
     var r = vpb[b].first;
     while r >= 0 {
-        vxb_dl = vpr[r].dl;
+        vts_set_debug_loc_from(vpr[r].dl);
         vp_execute_recipe(r);
         r = vpr[r].next;
     }

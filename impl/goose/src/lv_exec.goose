@@ -56,11 +56,8 @@ fn lv_execute_best_plan(vf: i64, ic: i64, min_profitable_tc: i64) -> bool {
 }
 
 // VPTransformState::setDebugLocFrom multiplies the duplication factor of the locations (DILocation discriminators)
-fn lvx_check_discriminators() {
-    if func_subprogram(lvx_fv) >= 0 && di_debug_info_for_profiling(func_subprogram(lvx_fv)) && !flag_bool("enable-fs-discriminator", false) {
-        vp_unported("duplication-factor discriminators (debug-info-for-profiling)");
-    }
-}
+// (duplication-factor discriminators: vts_set_debug_loc_from)
+fn lvx_check_discriminators() {}
 // VPlanTransforms::materializeAliasMask(Plan, AliasCheckVPBB, DiffChecks): the AND of the
 // llvm.loop.dependence.war.mask of every diff check replaces the incoming alias mask; returns the clamped VF
 // (NumActiveLanes of the mask, zext-or-trunc to the canonical IV type)

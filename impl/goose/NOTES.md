@@ -1826,6 +1826,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   "vector.clamped.vf.check" block), IC 1, no epilogue. Tail-folding styles `data` (ActiveLaneMask header mask) and
   `data-and-control` (addVPLaneMaskPhiAndUpdateExitBranch, VPActiveLaneMaskPHIRecipe) are ported; loud: X86
   get_active_lane_mask costs (BasicTTI expands it via uadd_sat), unrolled lane-mask phis, wide lane masks.
+- Masked interleave groups (block masks replicated per member, constant gaps masks, masked.load / masked.store;
+  `llvm.vector.interleaveN` of the block mask for scalable VFs) and LV duplication-factor discriminators
+  (debug-info-for-profiling: `vts_set_debug_loc_from` multiplies by UF * VF via discriminator.goose, the port of
+  Support/Discriminator.h and the DILocation discriminator methods; loop_unroll / unroll-and-jam still fail loudly
+  and could use `dil_clone_by_multiplying_duplication_factor`).
 - Known silent mismatches (pre-existing, only with tail folding + `-force-target-supports-masked-memory-ops`, e.g.
   `-tail-folding-policy=must-fold-tail`): pointers with huge strides (2^62+1 in
   Analysis/LoopAccessAnalysis/inbounds-gep-in-predicated-blocks.ll, 2^63-1 in DependenceAnalysis/

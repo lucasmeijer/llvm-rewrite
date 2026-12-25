@@ -163,7 +163,6 @@ fn vpt_create_interleave_groups(groups: const i32[:], epilogue_allowed: bool) {
             addr = vpr[rp].def;
         }
         let mask = if vpr[ip].masked { vp_op(ip, vp_nops(ip) - 1) } else { -1 };
-        if mask >= 0 || gaps { vp_unported("masked interleave groups"); }
         let vpig = vp_new_interleave(g, addr, stored, mask, gaps, md, vpr[ip].dl);
         vp_insert_before(vpig, ip);
         var j: i64 = 0;
@@ -329,8 +328,8 @@ fn vxb_concatenate_vectors(vecs: const i32[:]) -> i32 {
 
 // VPInterleaveRecipe::execute(State)
 fn vp_interleave_execute(r: i32) {
-    if vpr[r].masked || vpr[r].gaps { vp_unported("masked interleave groups"); }
     let g = vpr[r].ig;
+    if lv_sc && vpr[r].gaps { fatal("internal: loop-vectorize: Masking gaps for scalable vectors is not yet supported."); }
     let ip = ig_insert_pos(g);
     let sty = laa_ldst_type(ip);
     let f = ig_factor(g);
@@ -338,8 +337,44 @@ fn vp_interleave_execute(r: i32) {
     let vecty = ty_vector(sty, vf * f, lv_sc);
     if lv_sc && f > 8 { fatal("internal: loop-vectorize: Unsupported deinterleave factor for scalable vectors"); }
     let res_addr = vts_get_lane(vp_op(r, 0), 0);
+    let block_mask = if vpr[r].masked { vp_op(r, vp_nops(r) - 1) } else { -1 };
+    // createBitMaskForGaps(Builder, VF, Group): <1 for a member, 0 for a gap> per lane, none for a full group
+    fn gaps_mask() -> i32 {
+        if ig_is_full(g) { return -1; }
+        if ig_is_reverse(g) { fatal("internal: Reversed group not supported."); }
+        var es: i32[>..<] = [];
+        for e in vf { for x in f { es.push(c_int(T_I1, if ig_member(g, x) >= 0 { 1 } else { 0 })); } }
+        return c_aggregate(ty_vector(T_I1, vf * f, false), es);
+    }
+    // CreateGroupMask(MaskForGaps): the block mask replicated per member (an interleave of copies for scalable VFs),
+    // and-ed with the gaps mask
+    fn group_mask(mg: i32) -> i32 {
+        if lv_sc {
+            let bm = vts_get(block_mask, false);
+            var ops: i32[>..<] = [];
+            for x in f { ops.push(bm); }
+            let wide_m = ty_vector(T_I1, vf * f, true);
+            return vxb_intrinsic(IID_vector_interleave2 + (f - 2), [wide_m], ops, "interleaved.mask");
+        }
+        if block_mask < 0 { return mg; }
+        let bm = vts_get(block_mask, false);
+        var rm: i32[>..<] = [];
+        for e in vf { for x in f { rm.push(e as i32); } }
+        let sm = vxb_shuffle(bm, c_poison(vals[bm].ty as i32), rm, "interleaved.mask");
+        return if mg >= 0 { vxb_binop(OP_AND, sm, mg, "") } else { sm };
+    }
     if iop(ip) == OP_LOAD {
-        let ld = vxb_load(vecty, res_addr, ig_align(g), "wide.vec");
+        let mg = if vpr[r].gaps { gaps_mask() } else { -1 };
+        if vpr[r].gaps && mg < 0 { fatal("internal: loop-vectorize: Mask for Gaps is required but it is null"); }
+        var ld: i32 = -1;
+        if block_mask >= 0 || mg >= 0 {
+            let gm = group_mask(mg);
+            let pty = vals[res_addr].ty as i32;
+            let pz = c_poison(vecty);
+            ld = vxb_masked_intrinsic(IID_masked_load, [vecty, pty], [res_addr, gm, pz], "wide.masked.vec", 0, ig_align(g));
+        } else {
+            ld = vxb_load(vecty, res_addr, ig_align(g), "wide.vec");
+        }
         vp_apply_metadata(r, ld);
         vig_add_metadata(g, ld);
         // scalable vectors cannot use arbitrary shufflevectors: llvm.vector.deinterleaveN, then extractvalue
@@ -385,7 +420,16 @@ fn vp_interleave_execute(r: i32) {
         for e in vf { for x in f { im.push((x * vf + e) as i32); } }
         iv = vxb_shuffle(wide, c_poison(vals[wide].ty as i32), im, "interleaved.vec");
     }
-    let st = vxb_store(iv, res_addr, ig_align(g));
+    let mg = gaps_mask();
+    if (mg >= 0) != vpr[r].gaps { fatal("internal: loop-vectorize: Mismatch between NeedsMaskForGaps and MaskForGaps"); }
+    var st: i32 = -1;
+    if block_mask >= 0 || mg >= 0 {
+        let gm = group_mask(mg);
+        let pty = vals[res_addr].ty as i32;
+        st = vxb_masked_intrinsic(IID_masked_store, [vals[iv].ty as i32, pty], [iv, res_addr, gm], "", 1, ig_align(g));
+    } else {
+        st = vxb_store(iv, res_addr, ig_align(g));
+    }
     vp_apply_metadata(r, st);
     vig_add_metadata(g, st);
 }

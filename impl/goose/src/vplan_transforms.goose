@@ -1372,7 +1372,9 @@ fn vpt_drop_poison_generating_recipes() {
                 if ad >= 0 && vpr[r].consecutive && is_not_header_mask(mask) { collect(ad); }
             } else if k == VPR_INTERLEAVE {
                 // IsNotHeaderMask(nullptr) is false: unmasked groups keep their address flags
-                if vpr[r].masked { vp_unported("dropPoisonGeneratingRecipes of masked interleave groups"); }
+                let ad = vp_def(vp_op(r, 0));
+                let mask = if vpr[r].masked { vp_op(r, vp_nops(r) - 1) } else { -1 };
+                if ad >= 0 && is_not_header_mask(mask) { collect(ad); }
             }
             r = vpr[r].next;
         }
