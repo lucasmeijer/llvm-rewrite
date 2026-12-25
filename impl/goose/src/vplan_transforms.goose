@@ -1871,7 +1871,11 @@ fn vpt_handle_multi_use_reductions() -> bool {
         if !valid {
             // OptimizationRemarkMissed(DEBUG_TYPE = "vplan", ...) at the loop's start location
             if rm_enabled(RK_MISSED, "vplan") {
-                rm_emit(loop_start_loc(lvp_l), loop_header(lvp_l), str("Multi-use reduction with predicate ", sc_pred_name(pred), " incompatible with reduction kind"));
+                rm_start(RK_MISSED, "vplan", "VectorizationMultiUseReductionPredicate", loop_start_loc(lvp_l), loop_header(lvp_l));
+                rm_str("Multi-use reduction with predicate ");
+                rm_str(sc_pred_name(pred));
+                rm_str(" incompatible with reduction kind");
+                rm_finish();
             }
             return false;
         }

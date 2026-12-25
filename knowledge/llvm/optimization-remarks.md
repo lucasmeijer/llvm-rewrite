@@ -65,6 +65,10 @@ LoopVectorize/memory-dep-remarks.ll, LoopTransformWarning/*, plus ad-hoc sweeps 
 - Every `<<` is its own argument: `R << "a" << NV("K", v) << "b"` gives three `Args`; adjacent C string literals are
   one. A remark built from another (`OptimizationRemarkAnalysis(Pass, Prepend, Orig)`, LV's copy of the LAA report)
   keeps the original's remark name, location and argument list.
+- `<< S` with an empty StringRef is still an argument: LV's `Vectorized` remark of an innermost loop
+  (`<< "vectorized " << LoopType << "loop (vectorization width: "`, LoopType "") has `- String: ''` between the
+  two (verified with LLVM's opt on a vectorized loop; goose remarks.goose matches). `NV` numbers are numeric
+  strings, so they are single-quoted (`VectorizationFactor: '4'`).
 - GVN's `LoadClobbered` remarks of one non-local load come in MemDep's NonLocalDepInfo order, sorted by
   `BasicBlock *`: their order in the file (the `ClobberedBy` locations differ) is the blocks' address order.
 

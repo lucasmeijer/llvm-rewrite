@@ -17,6 +17,7 @@
 // - InjectTLIMappings (llvm/lib/Transforms/Utils/InjectTLIMappings.cpp): only with -vector-library (unknown option).
 // - WarnMissedTransformationsPass (llvm/lib/Transforms/Scalar/WarnMissedTransforms.cpp): warnings only.
 import std;
+import remarks;
 import psi;
 import tti;
 import subtarget;
@@ -200,7 +201,14 @@ fn tli_module_flag_present(m: i32, key: const u8[:]) -> bool {
 // ---------------------------------------------------------------------------------------------
 // WarnMissedTransformationsPass
 
-fn tw_warn(l: i32, msg: const u8[:]) {
+// DiagnosticInfoOptimizationFailure(DEBUG_TYPE, Name, L->getStartLoc(), L->getHeader()) << msg; with a remark file
+// it also goes there (remarks.goose)
+fn tw_warn(l: i32, name: const u8[:], msg: const u8[:]) {
+    if rm_yaml {
+        rm_start(RK_FAILURE, "transform-warning", name, loop_start_loc(l), loop_header(l));
+        rm_str(msg);
+        rm_yaml_only();
+    }
     var b: u8[>..] = [];
     b.append("warning: ");
     let dl = loop_start_loc(l);
@@ -257,20 +265,20 @@ fn tw_has_vectorize_transformation(l: i32) -> i64 {
 fn tw_loop(l: i32) {
     let tail = "the optimizer was unable to perform the requested transformation; the transformation might be disabled or specified as part of an unsupported transformation ordering";
     if has_unroll_transformation(l) == TM_FORCED_BY_USER {
-        tw_warn(l, str(tw_vectorize_kind_prefix(l), "loop not unrolled: ", tail));
+        tw_warn(l, "FailedRequestedUnrolling", str(tw_vectorize_kind_prefix(l), "loop not unrolled: ", tail));
     }
     if has_unroll_and_jam_transformation(l) == TM_FORCED_BY_USER {
-        tw_warn(l, str("loop not unroll-and-jammed: ", tail));
+        tw_warn(l, "FailedRequestedUnrollAndJamming", str("loop not unroll-and-jammed: ", tail));
     }
     if tw_has_vectorize_transformation(l) == TM_FORCED_BY_USER {
         let wp, w = lmd_optional_int(l, "llvm.loop.vectorize.width");
         let ip, ic = lmd_optional_int(l, "llvm.loop.interleave.count");
         let scal, isvec = tw_width_kind(l);
-        if !wp || isvec { tw_warn(l, str("loop not vectorized: ", tail)); }
-        else if !(ip && ic == 1) { tw_warn(l, str("loop not interleaved: ", tail)); }
+        if !wp || isvec { tw_warn(l, "FailedRequestedVectorization", str("loop not vectorized: ", tail)); }
+        else if !(ip && ic == 1) { tw_warn(l, "FailedRequestedInterleaving", str("loop not interleaved: ", tail)); }
     }
     if lmd_bool(l, "llvm.loop.distribute.enable") {
-        tw_warn(l, str("loop not distributed: ", tail));
+        tw_warn(l, "FailedRequestedDistribution", str("loop not distributed: ", tail));
     }
 }
 

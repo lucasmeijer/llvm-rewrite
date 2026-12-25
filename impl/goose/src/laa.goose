@@ -1435,12 +1435,24 @@ fn acc_build_dependence_sets() {
 // ---------------------------------------------------------------------------------------------
 // LoopAccessInfo
 
-fn lai_record(msg: const u8[:]) { lai_record_at(msg, -1); }
-// recordAnalysis(RemarkName, I): the location is I's (when it has one), else the loop's start location
-fn lai_record_at(msg: const u8[:], i: i32) {
+fn lai_record(name: const u8[:], msg: const u8[:]) { lai_record_at(name, msg, -1); }
+// recordAnalysis(RemarkName, I) << msg: the location is I's (when it has one), else the loop's start location.
+// The report keeps its name and arguments (lai_report_*: LV re-emits it, YAML remark files show them) and their
+// concatenation (lai_report: print<access-info>'s "Report:")
+var lai_report_name: i32 = -1;
+var lai_report_key: i32[>..<];
+var lai_report_val: i32[>..<];
+var lai_report_adl: i32[>..<];
+fn lai_report_arg(key: const u8[:], val: const u8[:], dl: i32) {
+    lai_report_key.push(intern(key)); lai_report_val.push(intern(val)); lai_report_adl.push(dl);
+    lai_report.append(val);
+}
+fn lai_record_at(name: const u8[:], msg: const u8[:], i: i32) {
     lai_has_report = true;
     lai_report.resize(0);
-    lai_report.append(msg);
+    lai_report_name = intern(name);
+    lai_report_key.clear(); lai_report_val.clear(); lai_report_adl.clear();
+    lai_report_arg("String", msg, -1);
     lai_report_bb = loop_header(lai_l);
     lai_report_dl = loop_start_loc(lai_l);
     if i >= 0 && is_inst(i) {
@@ -1453,10 +1465,10 @@ fn lai_record_at(msg: const u8[:], i: i32) {
 // canAnalyzeLoop
 fn lai_can_analyze_loop() -> bool {
     let l = lai_l;
-    if !loop_is_innermost(l) { lai_record("loop is not the innermost loop"); return false; }
-    if loop_num_back_edges(l) != 1 { lai_record("loop control flow is not understood by analyzer"); return false; }
+    if !loop_is_innermost(l) { lai_record("NotInnerMostLoop", "loop is not the innermost loop"); return false; }
+    if loop_num_back_edges(l) != 1 { lai_record("CFGNotUnderstood", "loop control flow is not understood by analyzer"); return false; }
     let ec = pse_get_symbolic_max_btc(lai_pse);
-    if sc_is_cnc(ec) { lai_record("could not determine number of loop iterations"); return false; }
+    if sc_is_cnc(ec) { lai_record("CantComputeNumberOfIterations", "could not determine number of loop iterations"); return false; }
     return true;
 }
 
@@ -1557,8 +1569,8 @@ fn lai_analyze_loop() -> bool {
                     i = ni;
                     continue;
                 }
-                if iop(i) != OP_LOAD { lai_record_at("instruction cannot be vectorized", i); complex = true; i = ni; continue; }
-                if !ld_simple(i) && !parallel { lai_record_at("read with atomic ordering or volatile read", i); complex = true; i = ni; continue; }
+                if iop(i) != OP_LOAD { lai_record_at("CantVectorizeInstruction", "instruction cannot be vectorized", i); complex = true; i = ni; continue; }
+                if !ld_simple(i) && !parallel { lai_record_at("NonSimpleLoad", "read with atomic ordering or volatile read", i); complex = true; i = ni; continue; }
                 lai_num_loads++;
                 loads.push(i);
                 mdc_add_access(i);
@@ -1567,8 +1579,8 @@ fn lai_analyze_loop() -> bool {
                 continue;
             }
             if inst_may_write_memory(i) {
-                if iop(i) != OP_STORE { lai_record_at("instruction cannot be vectorized", i); complex = true; i = ni; continue; }
-                if !ld_simple(i) && !parallel { lai_record_at("write with atomic ordering or volatile write", i); complex = true; i = ni; continue; }
+                if iop(i) != OP_STORE { lai_record_at("CantVectorizeInstruction", "instruction cannot be vectorized", i); complex = true; i = ni; continue; }
+                if !ld_simple(i) && !parallel { lai_record_at("NonSimpleStore", "write with atomic ordering or volatile write", i); complex = true; i = ni; continue; }
                 lai_num_stores++;
                 stores.push(i);
                 mdc_add_access(i);
@@ -1653,7 +1665,7 @@ fn lai_analyze_accesses(loads: const i32[:], stores: const i32[:], nr0: i64, nrw
     acc_build_dependence_sets();
     let ok, unc = acc_can_check_ptr_at_rt();
     lai_has_complete_rt = ok;
-    if !lai_has_complete_rt { lai_record_at("cannot identify array bounds", unc); return false; }
+    if !lai_has_complete_rt { lai_record_at("CantIdentifyArrayBounds", "cannot identify array bounds", unc); return false; }
     var deps_safe = true;
     if acc_check_deps.len != 0 {
         deps_safe = mdc_are_deps_safe();
@@ -1662,7 +1674,7 @@ fn lai_analyze_accesses(loads: const i32[:], stores: const i32[:], nr0: i64, nrw
             rpc_need = true;
             let ok2, unc2 = acc_can_check_ptr_at_rt();
             lai_has_complete_rt = ok2;
-            if !lai_has_complete_rt { lai_record_at("cannot check memory dependencies at runtime", unc2); return false; }
+            if !lai_has_complete_rt { lai_record_at("CantCheckMemDepsAtRunTime", "cannot check memory dependencies at runtime", unc2); return false; }
             acc_check_deps.clear();
             mdc_deps.clear();
             deps_safe = true;
@@ -1676,7 +1688,7 @@ fn lai_analyze_accesses(loads: const i32[:], stores: const i32[:], nr0: i64, nrw
             if (iop(s) == OP_LOAD) != (iop(t) == OP_LOAD) { lai_ld_st_inv = true; } else { lai_st_st_inv = true; }
         }
     }
-    if lai_has_convergent { lai_record("cannot add control dependency to convergent operation"); return false; }
+    if lai_has_convergent { lai_record("CantInsertRuntimeCheckWithConvergent", "cannot add control dependency to convergent operation"); return false; }
     if deps_safe { return true; }
     lai_emit_unsafe_dependence_remark();
     return false;
@@ -1695,25 +1707,25 @@ fn lai_emit_unsafe_dependence_remark() {
         let o = md_op(md, 1);
         if o >= 0 && mds[o].kind == MK_VALUE && is_cint(mds[o].extra) { forced = !cint_is_zero(mds[o].extra); }
     }
-    var msg: u8[>..] = [];
-    if forced { msg.append("unsafe dependent memory operations in loop."); }
-    else { msg.append("unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop"); }
+    let info = if forced { "unsafe dependent memory operations in loop." } else { "unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop" };
+    lai_record_at("UnsafeDep", info, mdc_inst[d.dst]);
     let t = d.ty as i64;
-    if t == DT_BACKWARD { msg.append("\nBackward loop carried data dependence."); }
-    else if t == DT_FORWARD_PREVENTS { msg.append("\nForward loop carried data dependence that prevents store-to-load forwarding."); }
-    else if t == DT_BACKWARD_VEC_PREVENTS { msg.append("\nBackward loop carried data dependence that prevents store-to-load forwarding."); }
-    else if t == DT_INDIRECT_UNSAFE { msg.append("\nUnsafe indirect dependence."); }
-    else if t == DT_INVARIANT_UNSAFE { msg.append("\nUnsafe dependence on loop-invariant address."); }
-    else if t == DT_UNKNOWN { msg.append("\nUnknown data dependence."); }
+    if t == DT_BACKWARD { lai_report_arg("String", "\nBackward loop carried data dependence.", -1); }
+    else if t == DT_FORWARD_PREVENTS { lai_report_arg("String", "\nForward loop carried data dependence that prevents store-to-load forwarding.", -1); }
+    else if t == DT_BACKWARD_VEC_PREVENTS { lai_report_arg("String", "\nBackward loop carried data dependence that prevents store-to-load forwarding.", -1); }
+    else if t == DT_INDIRECT_UNSAFE { lai_report_arg("String", "\nUnsafe indirect dependence.", -1); }
+    else if t == DT_INVARIANT_UNSAFE { lai_report_arg("String", "\nUnsafe dependence on loop-invariant address.", -1); }
+    else if t == DT_UNKNOWN { lai_report_arg("String", "\nUnknown data dependence.", -1); }
     let s = mdc_inst[d.src];
     var sl = inst_get_md(s, 0);
     let pp = laa_ldst_ptr(s);
     if pp >= 0 && is_inst(pp) { sl = inst_get_md(pp, 0); }
     if sl >= 0 {
-        msg.append(" Memory location is the same as accessed at ");
-        laa_fmt_debug_loc(msg, sl);
+        lai_report_arg("String", " Memory location is the same as accessed at ", -1);
+        var b: u8[>..] = [];
+        laa_fmt_debug_loc(b, sl);
+        lai_report_arg("Location", b, sl);
     }
-    lai_record_at(msg, mdc_inst[d.dst]);
 }
 // ore::NV("Location", DebugLoc): DiagnosticInfoOptimizationBase::Argument(Key, DebugLoc), "file:line:col"
 fn laa_fmt_debug_loc(b: u8[>..]&, dl: i32) { rm_debug_loc_arg(dl, b); }

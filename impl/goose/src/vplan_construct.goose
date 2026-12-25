@@ -563,8 +563,8 @@ fn vp_finalize_scev_predicates(pse: i32, opt_for_size: bool, threshold: i64) -> 
         for k in ind_descs[d].preds_n as i64 { pse_add_predicate(pse, ind_pred(d, k)); }
     }
     let total = su_n(pse_union(pse));
-    if total != 0 && opt_for_size { lv_report_failure("runtime SCEV checks needed but optimizing for size", lvl_l, -1); return false; }
-    if total > threshold { lv_report_failure("Too many SCEV assumptions need to be made and checked at runtime", lvl_l, -1); return false; }
+    if total != 0 && opt_for_size { lv_report_failure("runtime SCEV checks needed but optimizing for size", "CantVersionLoopWithOptForSize", lvl_l, -1); return false; }
+    if total > threshold { lv_report_failure("Too many SCEV assumptions need to be made and checked at runtime", "TooManySCEVRunTimeChecks", lvl_l, -1); return false; }
     return true;
 }
 

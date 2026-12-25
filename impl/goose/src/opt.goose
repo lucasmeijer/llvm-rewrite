@@ -108,6 +108,24 @@ fn main() {
             // wpd.goose, loop_unroll_and_jam.goose, hot_cold_split.goose, partial_inliner.goose read them as flags
             flag_set(a[1..eq], pat);
         }
+        // setupLLVMOptimizationRemarks: a YAML remark file (stdout and the bitstream format are not supported)
+        else if starts_with(a, "-pass-remarks-output=") {
+            let path = a[21..];
+            if path.len == 0 || path == "-" { fatal(str("opt: ", a, " (remarks on stdout) is not supported yet")); }
+            rm_yaml = true;
+            rm_yaml_path.resize(0);
+            rm_yaml_path.append(path);
+            opt_remarks_enabled = true;
+        }
+        else if starts_with(a, "-pass-remarks-filter=") {
+            // a regex on the pass name: only a plain name
+            let pat = a[21..];
+            for c in pat { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { fatal(str("opt: ", a, " (a regex) is not supported yet")); } }
+            if pat.len > 0 { rm_yaml_filter = intern(pat); }
+        }
+        else if starts_with(a, "-pass-remarks-format=") {
+            if a[21..] != "yaml" { fatal(str("opt: ", a, " is not supported yet")); }
+        }
         else if a == "-pass-remarks-with-hotness" { rm_with_hotness = true; }
         else if starts_with(a, "-pass-remarks-hotness-threshold=") {
             // HotnessThresholdParser: a number ('auto', the PSI hot-count threshold, is not supported)
@@ -183,10 +201,12 @@ fn main() {
     tli_check_cl_builtins(tli_err);
     if tli_err.len > 0 { write_stderr(str("opt: ", tli_err, "\n")); exit(1); }
     if have_pipeline {
+        if rm_yaml { rm_yaml_check_pipeline(pipeline); }
         let root = parse_pass_pipeline(pipeline);
         run_pipeline(root, cur_module);
     }
     if errbuf.len > 0 { write_stderr(errbuf); }
+    if rm_yaml && !write_file(rm_yaml_path, rm_yaml_out) { write_stderr("opt: cannot write the remark file\n"); exit(1); }
     if layout_stats { layout_stats_print(); }
     if disable_output { return; }
     if flag_bool("module-summary", false) {
@@ -257,4 +277,34 @@ fn aset_find_str_opt(s: i32, key: const u8[:]) -> i32 {
         if attrs[a].kind == 0 && sbytes(attrs[a].skey) == key { return a; }
     }
     return -1;
+}
+
+// With a remark file every pass's remarks go to it: only pipelines whose passes have YAML-ported remarks (or none)
+// are accepted. Names: pass names and adaptors; require<...> / invalidate<...> compute analyses, which emit none.
+fn rm_yaml_check_pipeline(p: const u8[:]) {
+    var k: i64 = 0;
+    while k < p.len {
+        var e = k;
+        while e < p.len && p[e] != ',' && p[e] != '(' && p[e] != ')' && p[e] != '<' && p[e] != '>' { e++; }
+        let name = p[k..e];
+        var skip_args = false;
+        if name.len > 0 {
+            // adaptors, analyses, loop-vectorize (its remarks are built for YAML) and passes whose LLVM sources emit
+            // no optimization remarks
+            let names: const u8[:][] = ["function", "loop", "loop-mssa", "module", "cgscc", "require", "invalidate",
+                "loop-vectorize", "verify", "instcombine", "inject-tli-mappings", "indvars", "debugify", "check-debugify",
+                "simplifycfg", "loop-simplify", "lcssa", "sroa", "early-cse", "dce", "adce", "loop-rotate", "instsimplify",
+                "mem2reg", "loop-instsimplify", "loop-simplifycfg", "reassociate", "sccp", "correlated-propagation",
+                "transform-warning"];
+            var ok = false;
+            for n in names { if n == name { ok = true; } }
+            if !ok { fatal(str("opt: -pass-remarks-output with the pass '", name, "' (its YAML remarks are not ported) is not supported yet")); }
+            skip_args = true;
+        }
+        if skip_args && e < p.len && p[e] == '<' {
+            var d: i64 = 0;
+            while e < p.len { if p[e] == '<' { d++; } if p[e] == '>' { d--; if d == 0 { break; } } e++; }
+        }
+        k = e + 1;
+    }
 }

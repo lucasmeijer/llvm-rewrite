@@ -1698,6 +1698,18 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 
 ## LoopVectorize (in progress; DESIGN.md §17)
 
+- YAML remark files (2026-12-25): remarks.goose has a structured remark (rm_start, rm_str = `<< "text"`, rm_nv =
+  `<< ore::NV(Key, Value)` with the value's location, rm_finish: hotness threshold, then the file, then stderr) and
+  a port of yaml::Output's state machine (ry_*: state stack, Padding, Column, flow-mapping wrap at column 70,
+  needsQuotes, block scalars). Every LV / LAA / VPlanConstruction remark is built that way, with LLVM's remark names
+  (lv_report_failure / lv_report_info take the ORETag; LAA's report keeps its name and argument list, which LV
+  re-emits after "loop not vectorized: "); transform-warning (o2_small.goose tw_warn) writes `!Failure` documents.
+  rm_emit (text only) fails loudly while a file is requested, and opt.goose rm_yaml_check_pipeline accepts only
+  adaptors, analyses, loop-vectorize, transform-warning and passes whose LLVM sources emit no remarks (instcombine,
+  simplifycfg, sroa, ...). Not supported: `-pass-remarks-output=-`, the bitstream format, regex filters, hotness
+  for transform-warning. Verified: every LoopVectorize `@opt` line with a remark file, and loop-vectorize with a file
+  (also with hotness) over all imported Transforms tests.
+
 - **Epilogue vectorization (2026-12-23, goose_vector): lv_epilogue.goose.** selectBestEpiloguePlan (ProfitableVFs
   are recorded in lv_pass's computeBestVF loop; the epilogue plan is a duplicated archive slot), preparePlanForMain/
   EpilogueVectorLoop, the epilogue skeleton (lv_exec's lvx_epilogue_skeleton), connectEpilogueVectorLoop.

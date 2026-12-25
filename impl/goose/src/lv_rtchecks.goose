@@ -123,7 +123,11 @@ fn lrt_create(l: i32, union_pred: i32, vf: i64, ic: i64) {
         lrt_mem_cond = c_true();
         lrt_scev_cond = c_true();
         // OptimizationRemarkAnalysisAliasing(DEBUG_TYPE, "TooManyMemoryRuntimeChecks", L->getStartLoc(), header)
-        lv_analysis_at_loop(l, "loop not vectorized: too many memory checks needed");
+        if lv_analysis_on() {
+            lv_start_at_loop(RK_ANALYSIS_ALIASING, l, "TooManyMemoryRuntimeChecks");
+            rm_str("loop not vectorized: too many memory checks needed");
+            rm_finish();
+        }
         return;
     }
     let header = loop_header(l);

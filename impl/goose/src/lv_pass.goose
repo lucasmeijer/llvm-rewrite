@@ -442,14 +442,14 @@ fn cfg_is_scalable_vectorization_allowed() -> bool {
     cfg_scalable_allowed = 0;
     if !lv_supports_scalable_vectors() { return false; }
     if lvh_is_scalable_vectorization_disabled() {
-        lv_report_info("Scalable vectorization is explicitly disabled", lv_l, -1, -1);
+        lv_report_info("Scalable vectorization is explicitly disabled", "ScalableVectorizationDisabled", lv_l, -1, -1);
         return false;
     }
     // TTI.isLegalToVectorizeReduction / isElementTypeLegalForScalableVector: true on X86 and NoTTI
     // getMaxVScale: TTI (none on X86 and NoTTI), else the function's vscale_range
     if func_has_fn_attr(lv_fv, AK_VScaleRange) { lvx_unported("vscale_range with scalable vectorization"); }
     if !lvl_is_safe_for_any_vector_width() {
-        lv_report_info("The target does not provide maximum vscale value for safe distance analysis.", lv_l, -1, -1);
+        lv_report_info("The target does not provide maximum vscale value for safe distance analysis.", "ScalableVFUnfeasible", lv_l, -1, -1);
         return false;
     }
     cfg_scalable_allowed = 1;
@@ -478,14 +478,27 @@ fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tai
         if user_sc {
             // If `VF=vscale x N` is safe, then so is `VF=N`
             if user_vf <= max_safe_scalable { cfg_max_scalable_vf = user_vf; return user_vf; }
-            if !lv_supports_scalable_vectors() {
-                lv_analysis_at_loop(lv_l, str("User-specified vectorization factor vscale x ", user_vf, " is ignored because the target does not support scalable vectors. The compiler will pick a more suitable value."));
-            } else {
-                lv_analysis_at_loop(lv_l, str("User-specified vectorization factor vscale x ", user_vf, " is unsafe. Ignoring the hint to let the compiler pick a more suitable value."));
+            if lv_analysis_on() {
+                lv_start_at_loop(RK_ANALYSIS, lv_l, "VectorizationFactor");
+                rm_str("User-specified vectorization factor ");
+                rm_nv("UserVectorizationFactor", str("vscale x ", user_vf), -1);
+                if !lv_supports_scalable_vectors() {
+                    rm_str(" is ignored because the target does not support scalable vectors. The compiler will pick a more suitable value.");
+                } else {
+                    rm_str(" is unsafe. Ignoring the hint to let the compiler pick a more suitable value.");
+                }
+                rm_finish();
             }
         } else {
             if user_vf <= max_safe_fixed { return user_vf; }
-            lv_analysis_at_loop(lv_l, str("User-specified vectorization factor ", user_vf, " is unsafe, clamping to maximum safe vectorization factor ", max_safe_fixed));
+            if lv_analysis_on() {
+                lv_start_at_loop(RK_ANALYSIS, lv_l, "VectorizationFactor");
+                rm_str("User-specified vectorization factor ");
+                rm_nv("UserVectorizationFactor", str("", user_vf), -1);
+                rm_str(" is unsafe, clamping to maximum safe vectorization factor ");
+                rm_nv("VectorizationFactor", str("", max_safe_fixed), -1);
+                rm_finish();
+            }
             return max_safe_fixed;
         }
     }
@@ -499,15 +512,15 @@ fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tai
 // runtimeChecksRequired
 fn cfg_runtime_checks_required() -> bool {
     if lvl_rt_need() {
-        lv_report_failure("runtime pointer checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", lv_l, -1);
+        lv_report_failure("runtime pointer checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", "CantVersionLoopWithOptForSize", lv_l, -1);
         return true;
     }
     if !su_always_true(pse_union(lv_pse)) {
-        lv_report_failure("runtime SCEV checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", lv_l, -1);
+        lv_report_failure("runtime SCEV checks needed. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", "CantVersionLoopWithOptForSize", lv_l, -1);
         return true;
     }
     if lai_strides_k.len != 0 {
-        lv_report_failure("runtime stride == 1 checks needed. Enable vectorization of this loop without such check by compiling with -Os/-Oz", lv_l, -1);
+        lv_report_failure("runtime stride == 1 checks needed. Enable vectorization of this loop without such check by compiling with -Os/-Oz", "CantVersionLoopWithOptForSize", lv_l, -1);
         return true;
     }
     return false;
@@ -552,11 +565,11 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     let tc = lv_small_constant_trip_count(lv_l);
     var max_tc = lv_pse_small_constant_max_trip_count();
     if max_tc == 0 && cm_epilogue == CM_EPILOGUE_ALLOWED { max_tc = lv_max_tc_from_non_zero_range(); }
-    if tc == 1 { lv_report_failure("loop trip count is one, irrelevant for vectorization", lv_l, -1); return 0; }
+    if tc == 1 { lv_report_failure("loop trip count is one, irrelevant for vectorization", "SingleIterationLoop", lv_l, -1); return 0; }
     let btc = sc_get_backedge_taken_count(lv_l, BTC_EXACT);
     if !sc_is_cnc(btc) && sc_bits(btc) >= ty_bits(ty_scalar(lvl_widest_ind_ty)) &&
        sc_is_known_predicate(P_EQ, btc, sc_get_minus_one(sc_ty(btc))) {
-        lv_report_failure("backedge-taken count is -1, loop trip count wrapped to 0", lv_l, -1);
+        lv_report_failure("backedge-taken count is -1, loop trip count wrapped to 0", "TripCountWrapped", lv_l, -1);
         return 0;
     }
     if cm_epilogue == CM_EPILOGUE_ALLOWED {
@@ -583,7 +596,7 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     let exp_tc = lv_small_best_known_tc(true, false, false);
     // TTI.getMinTripCountTailFoldingThreshold(): 0 on X86 and the base
     if exp_tc != 0 && exp_tc <= 0 {
-        lv_report_failure("loop trip count is too low, avoiding vectorization", lv_l, -1);
+        lv_report_failure("loop trip count is too low, avoiding vectorization", "LowTripCount", lv_l, -1);
         return 0;
     }
     cm_set_tail_folding_style(user_ic);
@@ -594,8 +607,8 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     }
     if cm_epilogue == CM_EPILOGUE_NOT_NEEDED_FOLD_TAIL { cm_epilogue = CM_EPILOGUE_ALLOWED; return mf; }
     if cm_epilogue == CM_EPILOGUE_NOT_ALLOWED_FOLD_TAIL { return 0; }
-    if tc == 0 { lv_report_failure("unable to calculate the loop count due to complex control flow", lv_l, -1); return 0; }
-    lv_report_failure("cannot optimize for size and vectorize at the same time. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", lv_l, -1);
+    if tc == 0 { lv_report_failure("unable to calculate the loop count due to complex control flow", "UnknownLoopCountComplexCFG", lv_l, -1); return 0; }
+    lv_report_failure("cannot optimize for size and vectorize at the same time. Enable vectorization of this loop with '#pragma clang loop vectorize(enable)' when compiling with -Os/-Oz", "NoTailLoopWithOptForSize", lv_l, -1);
     return 0;
 }
 
@@ -667,11 +680,11 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     if !inner && sc_is_cnc(pse_get_backedge_taken_count(lv_pse)) { return false; }
     if lvl_has_uncountable_early_exit() {
         if !lv_enable_early_exit() {
-            lv_report_failure("Auto-vectorization of loops with uncountable early exit is not enabled", l, -1);
+            lv_report_failure("Auto-vectorization of loops with uncountable early exit is not enabled", "UncountableEarlyExitLoopsDisabled", l, -1);
             return false;
         }
         if lvl_has_uncountable_exit_with_side_effects() && !flag_bool("enable-early-exit-vectorization-with-side-effects", false) {
-            lv_report_failure("Auto-vectorization of loops with uncountable early exit and side effects is not enabled", l, -1);
+            lv_report_failure("Auto-vectorization of loops with uncountable early exit and side effects is not enabled", "UncountableEarlyExitSideEffectLoopsDisabled", l, -1);
             return false;
         }
     }
@@ -685,7 +698,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
         var unsupported = iai_requires_scalar_epilogue();
         for b in lvl_countable_exiting { if b != latch { unsupported = true; } }
         if unsupported {
-            lv_report_failure("Auto-vectorization of early exit loops requiring a scalar epilogue is unsupported", l, -1);
+            lv_report_failure("Auto-vectorization of early exit loops requiring a scalar epilogue is unsupported", "UncountableEarlyExitUnsupported", l, -1);
             return false;
         }
     }
@@ -697,7 +710,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
         }
     }
     if func_has_fn_attr(lv_fv, AK_NoImplicitFloat) {
-        lv_report_failure("loop not vectorized due to NoImplicitFloat attribute", l, -1);
+        lv_report_failure("loop not vectorized due to NoImplicitFloat attribute", "NoImplicitFloat", l, -1);
         lvh_emit_remark_with_hints();
         return false;
     }
@@ -707,7 +720,9 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     if !lvl_can_vectorize_fp_math(allow_ordered) {
         // OptimizationRemarkAnalysisFPCommute(DEBUG_TYPE, "CantReorderFPOps", ExactFPMathInst's DebugLoc and block)
         if lv_analysis_on() {
-            rm_emit(inst_get_md(lvl_exact_fp, 0), inst_parent(lvl_exact_fp), "loop not vectorized: cannot prove it is safe to reorder floating-point operations");
+            rm_start(RK_ANALYSIS_FP_COMMUTE, "loop-vectorize", "CantReorderFPOps", inst_get_md(lvl_exact_fp, 0), inst_parent(lvl_exact_fp));
+            rm_str("loop not vectorized: cannot prove it is safe to reorder floating-point operations");
+            rm_finish();
         }
         lvh_emit_remark_with_hints();
         return false;
@@ -717,7 +732,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     if flag_given("epilogue-tail-folding-policy") { lvx_unported("-epilogue-tail-folding-policy"); }
     if !inner && lvh_width != 0 && lvh_width_is_scalable() && !lv_supports_scalable_vectors() {
         // computeVPlanOuterloopVF: a scalable UserVF without supportsScalableVectors() (false on X86 and the base)
-        lv_report_failure("the scalable user-specified vectorization width for outer-loop vectorization cannot be used because the target does not support scalable vectors.", l, -1);
+        lv_report_failure("the scalable user-specified vectorization width for outer-loop vectorization cannot be used because the target does not support scalable vectors.", "ScalableVFUnfeasible", l, -1);
         return lv_no_plan_result(0);
     }
     let user_vf = lvh_get_width();
@@ -869,9 +884,9 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
                 if user_vf == 1 || lc_valid(vpc_cost(user_vf, tc)) { have_user_plan = true; }
             }
         }
-        if !have_user_plan { lvp_plans.clear(); lv_sc = false; lv_report_info("UserVF ignored because of invalid costs.", lv_l, -1, -1); }
+        if !have_user_plan { lvp_plans.clear(); lv_sc = false; lv_report_info("UserVF ignored because of invalid costs.", "InvalidCost", lv_l, -1, -1); }
     } else if user_vf != 0 {
-        lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", lv_l, -1, -1);
+        lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", "InvalidUserVF", lv_l, -1, -1);
     }
     if !have_user_plan {
         if cfg_max_scalable_vf != 0 { lvx_unported("scalable VF candidates"); }
@@ -958,7 +973,11 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         vp_load(best_plan);
         if !ok {
             // OptimizationRemarkAnalysisAliasing(DEBUG_TYPE, "CantReorderMemOps", L->getStartLoc(), L->getHeader())
-            lv_analysis_at_loop(lv_l, "loop not vectorized: cannot prove it is safe to reorder memory operations");
+            if lv_analysis_on() {
+                lv_start_at_loop(RK_ANALYSIS_ALIASING, lv_l, "CantReorderMemOps");
+                rm_str("loop not vectorized: cannot prove it is safe to reorder memory operations");
+                rm_finish();
+            }
             lvh_emit_remark_with_hints();
             lrt_destroy();
             return false;
@@ -988,60 +1007,89 @@ fn lv_no_plan_result(user_ic: i64) -> bool {
 // is reported as vectorized.
 fn lv_decide_and_report(l: i32, vf: i64, ic0: i64, user_ic: i64, has_plan: bool) -> bool, bool, i64 {
     var ic = ic0;
-    var vec_msg: const u8[:] = "";
+    var vec_msg: u8[>..] = [];
+    var vec_name: u8[>..] = [];
     var int_msg: u8[>..] = [];
+    var int_name: u8[>..] = [];
     var vectorize = true;
     var interleave = true;
     if vf == 1 {
-        vec_msg = "the cost-model indicates that vectorization is not beneficial";
+        vec_name.append("VectorizationNotBeneficial");
+        vec_msg.append("the cost-model indicates that vectorization is not beneficial");
         vectorize = false;
     }
     if user_ic == 1 && lvh_get_interleave() > 1 {
+        int_name.resize(0); int_name.append("InterleavingUnsafe");
         int_msg.append("Ignoring user-specified interleave count due to possibly unsafe dependencies in the loop.");
         interleave = false;
     } else if !has_plan && user_ic > 1 {
+        int_name.resize(0); int_name.append("InterleavingAvoided");
         int_msg.append("Ignoring UserIC, because interleaving was avoided up front");
         interleave = false;
     } else if ic == 1 && user_ic <= 1 {
+        int_name.resize(0); int_name.append("InterleavingNotBeneficial");
         int_msg.append("the cost-model indicates that interleaving is not beneficial");
         interleave = false;
-        if user_ic == 1 { int_msg.append(" and is explicitly disabled or interleave count is set to 1"); }
+        if user_ic == 1 { int_name.resize(0); int_name.append("InterleavingNotBeneficialAndDisabled"); int_msg.append(" and is explicitly disabled or interleave count is set to 1"); }
     } else if ic > 1 && user_ic == 1 {
+        int_name.resize(0); int_name.append("InterleavingBeneficialButDisabled");
         int_msg.append("the cost-model indicates that interleaving is beneficial but is explicitly disabled or interleave count is set to 1");
         interleave = false;
     }
     // a histogram cannot just be interleaved: the order of its operations would be wrong without the intrinsics
     if !vectorize && interleave && lvl_has_histograms() {
         int_msg.clear();
+        int_name.resize(0); int_name.append("HistogramPreventsScalarInterleaving");
         int_msg.append("Unable to interleave without vectorization due to constraints on the order of histogram operations");
         interleave = false;
     }
     ic = if user_ic > 0 { user_ic } else { ic };
     if cm_mask_partial_aliasing() {
         int_msg.clear();
+        int_name.resize(0); int_name.append("PartialAliasingVectorization");
         int_msg.append("Unable to interleave due to partial aliasing vectorization.");
         interleave = false;
         ic = 1;
     }
     if interleave && lvl_has_uncountable_exit_with_side_effects() {
         int_msg.clear();
+        int_name.resize(0); int_name.append("EEWithSideEffectsPreventsInterleaving");
         int_msg.append("Unable to interleave due to early exit with side effects.");
         interleave = false;
         ic = 1;
     }
     if !vectorize && !interleave {
-        lv_missed_at_loop(l, vec_msg);
-        lv_missed_at_loop(l, int_msg);
+        lv_missed_at_loop(l, vec_name, vec_msg);
+        lv_missed_at_loop(l, int_name, int_msg);
         return false, false, ic;
     }
-    if !vectorize && interleave { lv_analysis_at_loop(l, vec_msg); }
-    else if vectorize && !interleave { lv_analysis_at_loop(l, int_msg); }
+    if !vectorize && interleave { lv_analysis_at_loop(l, vec_name, vec_msg); }
+    else if vectorize && !interleave { lv_analysis_at_loop(l, int_name, int_msg); }
+    var ics: u8[>..] = [];
+    format(ics, ic);
     if vf == 1 {
-        lv_passed_at_loop(l, str("interleaved loop (interleaved count: ", ic, ")"));
-    } else {
+        if lv_passed_on() {
+            lv_start_at_loop(RK_PASSED, l, "Interleaved");
+            rm_str("interleaved loop (interleaved count: ");
+            rm_nv("InterleaveCount", ics, -1);
+            rm_str(")");
+            rm_finish();
+        }
+    } else if lv_passed_on() {
         // reportVectorization
         let kind = if loop_is_innermost(l) { "" } else { "outer " };
-        lv_passed_at_loop(l, str("vectorized ", kind, "loop (vectorization width: ", vf, ", interleaved count: ", ic, ")"));
+        var vfs: u8[>..] = [];
+        if lv_sc { vfs.append("vscale x "); }
+        format(vfs, vf);
+        lv_start_at_loop(RK_PASSED, l, "Vectorized");
+        rm_str("vectorized ");
+        rm_str(kind);
+        rm_str("loop (vectorization width: ");
+        rm_nv("VectorizationFactor", vfs, -1);
+        rm_str(", interleaved count: ");
+        rm_nv("InterleaveCount", ics, -1);
+        rm_str(")");
+        rm_finish();
     }
     if lv_extra_analysis() { lv_check_mixed_precision(l); }
     return vectorize, interleave, ic;
@@ -1067,7 +1115,11 @@ fn lv_check_mixed_precision(l: i32) {
         if iop(i) == OP_FPEXT && !hm_has(emitted, i as u64) {
             hm_put(emitted, i as u64, 1);
             if lv_analysis_on() {
-                rm_emit(inst_get_md(i, 0), loop_header(l), "floating point conversion changes vector width. Mixed floating point precision requires an up/down cast that will negatively impact performance.");
+                rm_start(RK_ANALYSIS, "loop-vectorize", "VectorMixedPrecision", inst_get_md(i, 0), loop_header(l));
+                rm_str("floating point conversion changes vector width. ");
+                rm_str("Mixed floating point precision requires an up/down ");
+                rm_str("cast that will negatively impact performance.");
+                rm_finish();
             }
         }
         for k in nops(i) { let o = op(i, k); if o >= 0 && is_inst(o) { wl.push(o); } }
