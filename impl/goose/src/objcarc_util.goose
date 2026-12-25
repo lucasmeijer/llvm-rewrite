@@ -432,6 +432,9 @@ recursive fn arc_pa_related(a0: i32, b0: i32) -> bool {
 // ---------------------------------------------------------------------------------------------
 // DependencyAnalysis
 
+let ARC_DEP_NEEDS_POSITIVE_RETAIN_COUNT = 0;   // NeedsPositiveRetainCount
+let ARC_DEP_AUTORELEASE_POOL_BOUNDARY = 1;    // AutoreleasePoolBoundary
+let ARC_DEP_CAN_CHANGE_RETAIN_COUNT = 2;      // CanChangeRetainCount
 let ARC_DEP_RETAIN_AUTORELEASE = 3;      // RetainAutoreleaseDep
 let ARC_DEP_RETAIN_AUTORELEASE_RV = 4;   // RetainAutoreleaseRVDep
 
@@ -478,9 +481,24 @@ fn arc_can_use(i: i32, ptr: i32, k: i64) -> bool {
     return false;
 }
 
-// Depends(Flavor, Inst, Arg, PA) for the two flavors ObjCARCContract uses
+// Depends(Flavor, Inst, Arg, PA)
 fn arc_depends(flavor: i64, i: i32, arg: i32) -> bool {
     if i == arg { return true; }
+    if flavor == ARC_DEP_NEEDS_POSITIVE_RETAIN_COUNT {
+        let c = arc_inst_kind(i);
+        if c == ARC_AUTORELEASEPOOL_POP || c == ARC_AUTORELEASEPOOL_PUSH || c == ARC_NONE { return false; }
+        return arc_can_use(i, arg, c);
+    }
+    if flavor == ARC_DEP_AUTORELEASE_POOL_BOUNDARY {
+        let c = arc_inst_kind(i);
+        return c == ARC_AUTORELEASEPOOL_POP || c == ARC_AUTORELEASEPOOL_PUSH;
+    }
+    if flavor == ARC_DEP_CAN_CHANGE_RETAIN_COUNT {
+        let c = arc_inst_kind(i);
+        if c == ARC_AUTORELEASEPOOL_POP { return true; }
+        if c == ARC_AUTORELEASEPOOL_PUSH || c == ARC_NONE { return false; }
+        return arc_can_alter_ref_count(i, arg, c);
+    }
     let k = arc_basic_kind(i);
     if flavor == ARC_DEP_RETAIN_AUTORELEASE {
         if k == ARC_AUTORELEASEPOOL_POP || k == ARC_AUTORELEASEPOOL_PUSH { return true; }

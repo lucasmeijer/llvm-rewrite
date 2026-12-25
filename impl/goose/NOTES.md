@@ -2144,6 +2144,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   sweep found: AttributeLists holding `range(...)` (or initializes) are not uniqued by content, so equal call
   attribute lists can have different ids; cu_call_attrs_same and ii_has_same_special_state now fall back to
   ii_alist_equal.
+- ObjC ARC (L1.extra.objcarc, 2026-12-25): objcarc_opts.goose (objc-arc = ObjCARCOpts with PtrState and
+  BlotMapVector, pa-eval) over goose_cgir's objcarc_util.goose (now with the NeedsPositiveRetainCount,
+  AutoreleasePoolBoundary and CanChangeRetainCount dependency flavors) and objcarc_contract.goose's
+  BundledRetainClaimRVs (occ_rv_calls); objc-arc-aa is an aa.goose kind (AAK_OBJC_ARC). PtrStates are plain structs:
+  their RRInfo instruction sets are immutable pooled lists (ss_*), so copying a BlotMapVector copies values only.
+  Funclet colors come from mustexec.goose's lsi_color_eh_funclets. Sweeps: objc-arc over the corpus 12168/12168,
+  gvn with objc-arc-aa and pa-eval on the ObjCARC/GVN/BasicAA tests all identical.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

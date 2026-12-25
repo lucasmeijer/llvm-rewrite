@@ -80,6 +80,7 @@ let AAK_SCOPED = 1;
 let AAK_TBAA = 2;
 let AAK_GLOBALS = 3;
 let AAK_SCEV = 4;
+let AAK_OBJC_ARC = 5;
 
 var aa_kinds: i32[>..];
 var aa_pipeline_done: bool = false;
@@ -113,7 +114,7 @@ fn aa_pipeline_init() {
         else if nm == "tbaa" { aa_kinds.push(AAK_TBAA as i32); }
         else if nm == "globals-aa" { aa_kinds.push(AAK_GLOBALS as i32); }
         else if nm == "scev-aa" { aa_kinds.push(AAK_SCEV as i32); }
-        else if nm == "objc-arc-aa" { fatal(str("opt: alias analysis '", nm, "' is not implemented yet in the Goose opt")); }
+        else if nm == "objc-arc-aa" { aa_kinds.push(AAK_OBJC_ARC as i32); }
         else { fatal(str("opt: unknown alias analysis name '", nm, "'")); }
     }
 }
@@ -420,6 +421,24 @@ fn aa_arg_mod_ref(c: i32, k0: i64) -> i64 {
     return r;
 }
 
+// ObjCARCAAResult (llvm/lib/Analysis/ObjCARCAliasAnalysis.cpp): alias and getModRefInfoMask always end in
+// AAResultBase's answer (MayAlias / ModRef); getMemoryEffects(F) is none for the ARC no-op casts, and
+// getModRefInfo(Call, Loc) is NoModRef for calls whose GetBasicARCInstKind is Retain, RetainRV, Autorelease,
+// AutoreleaseRV, NoopCast, AutoreleasepoolPush, FusedRetainAutorelease or FusedRetainAutoreleaseRV.
+fn aa_objc_noop_cast_fn(f: i32) -> bool {
+    let id = func_iid(f) as i32;
+    return id == IID_objc_retainedObject || id == IID_objc_unretainedObject || id == IID_objc_unretainedPointer;
+}
+fn aa_objc_no_mod_ref_call(c: i32) -> bool {
+    if iop(c) != OP_CALL { return false; }
+    let f = called_function(c);
+    if f < 0 { return false; }
+    let id = func_iid(f) as i32;
+    return id == IID_objc_retain || id == IID_objc_retainAutoreleasedReturnValue || id == IID_objc_autorelease ||
+        id == IID_objc_autoreleaseReturnValue || aa_objc_noop_cast_fn(f) || id == IID_objc_autoreleasePoolPush ||
+        id == IID_objc_retainAutorelease || id == IID_objc_retain_autorelease || id == IID_objc_retainAutoreleaseReturnValue;
+}
+
 fn aa_fn_me(f: i32) -> u64 {
     var r = me_of(MR_MODREF);
     var i: i64 = 0;
@@ -429,6 +448,7 @@ fn aa_fn_me(f: i32) -> u64 {
         if !aa_kind_active(k) { continue; }
         if k == AAK_BASIC { r &= bas_fn_me(f); }
         else if k == AAK_GLOBALS { r &= gm_fn_me(f); }
+        else if k == AAK_OBJC_ARC && aa_objc_noop_cast_fn(f) { r = 0; }
         if r == 0 { return r; }
     }
     return r;
@@ -460,6 +480,7 @@ recursive fn aa_call_loc_mr(c: i32, loc: ML, q: i32) -> i64 {
         else if k == AAK_SCOPED { r &= sna_call_mod_ref(c, loc); }
         else if k == AAK_TBAA { r &= tbaa_call_mod_ref(aa_cur_fn, c, loc); }
         else if k == AAK_GLOBALS { r &= gm_call_loc_mr(c, loc); }
+        else if k == AAK_OBJC_ARC && aa_objc_no_mod_ref_call(c) { r = MR_NO; }
         if r == MR_NO { return MR_NO; }
     }
     if r != MR_NO { r &= aa_mod_ref_mask(loc, q, false); }

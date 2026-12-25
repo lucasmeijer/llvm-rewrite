@@ -25,3 +25,11 @@ Verified against LLVM 23.1.5 (`lib/Transforms/ObjCARC/*`, `lib/Analysis/ObjCARC*
   `CallBase::Create(CB, Bundles)`, which copies the name: the new call is inserted while the old one still exists,
   so it gets a uniquified name (checked by hand: `%call` with the bundle becomes `%call1` after objc-arc pairs it
   with an autoreleaseRV).
+- objc-arc's partial-noop rewrite (a retain/release/autorelease of a phi with null incoming values is cloned into
+  the non-null predecessors) clones with `CallInst::Create(CI, OpBundles)`: name, tail kind, calling convention,
+  flags, attributes and debug location are copied, other metadata is not (the clones lose
+  `!clang.imprecise_release`), and the name is set before insertion, so it is uniquified against the original's
+  (`%q` -> `%q1`; Transforms/ObjCARC/basic.ll test65, move-and-merge-autorelease.ll).
+- objc-arc runs `colorEHFunclets` for scoped EH personalities; the retains and releases it creates (MoveCalls, the
+  clones) get a `funclet` bundle naming the first funclet pad among the insertion block's colors
+  (funclet-catchpad.ll, funclet-cleanuppad.ll, invoke-2.ll under x86_64-windows-msvc).

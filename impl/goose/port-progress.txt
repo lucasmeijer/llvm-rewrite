@@ -320,6 +320,10 @@ lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.9  # no multi-module findSimilarity, no legacy wrapper pass
 lib/Support/SuffixTree.cpp 0.85  # no OutlinerLeafDescendants (setLeafNodes)
 lib/Transforms/IPO/IROutliner.cpp 0.95  # loud: address-ordered exits with PHI outputs, constant expressions around argument constants
+lib/Transforms/ObjCARC/ObjCARCOpts.cpp 0.95  # no statistics / debug printing; the AutoreleasePoolElimination remark is loud
+lib/Transforms/ObjCARC/PtrState.cpp 1.0
+lib/Transforms/ObjCARC/ProvenanceAnalysisEvaluator.cpp 1.0
+lib/Analysis/ObjCARCAliasAnalysis.cpp 0.9  # alias / getModRefInfoMask reduce to MayAlias / ModRef (as in LLVM): not modelled separately
 lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass
 lib/Transforms/Utils/LowerAtomic.cpp 0.9  # all but FMaximumNum/FMinimumNum (not in goose's atomicrmw ops) and the strictfp builder (loud)
 lib/CodeGen/IndirectBrExpandPass.cpp 0.85  # new-PM pass; no DT update (reports nothing preserved), no legacy pass
@@ -329,7 +333,7 @@ lib/CodeGen/SafeStackLayout.cpp 0.9  # goose_cgir: not the -safe-stack-layout=0 
 lib/Analysis/StackLifetime.cpp 0.6  # goose_cgir: May liveness only; no Must, isAliveAfter or the printer
 lib/Transforms/ObjCARC/ObjCARCContract.cpp 0.95  # goose_cgir: objcarc_contract.goose; not the funclet colors
 lib/Analysis/ObjCARCInstKind.cpp 0.8  # goose_cgir: objcarc_util.goose; not the printer and the unused predicates
-lib/Transforms/ObjCARC/DependencyAnalysis.cpp 0.6  # goose_cgir: objcarc_util.goose; Depends only for RetainAutoreleaseDep / RetainAutoreleaseRVDep
+lib/Transforms/ObjCARC/DependencyAnalysis.cpp 0.95  # objcarc_util.goose: all five flavors (goose_cgir, goose_extra)
 lib/Transforms/ObjCARC/ObjCARC.cpp 0.8  # goose_cgir: BundledRetainClaimRVs, createCallInstWithColors without colors
 lib/IR/DiagnosticInfo.cpp 0.15  # remarks.goose: optimization-remark printing, getLocationStr, DebugLoc arguments
 lib/IR/DiagnosticHandler.cpp 0.4  # remarks.goose: the -pass-remarks* filters (plain pass names only)

@@ -221,7 +221,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "pass-remarks-missed", "pass-remarks-analysis",
     "extract-blocks-file", "extract-blocks-erase-funcs",
     "enable-store-refinement", "enable-phi-of-ops",
-    "no-ir-sim-branch-matching", "no-ir-sim-indirect-calls", "ir-sim-calls-by-name", "no-ir-sim-intrinsics", "goose-sim-debug", "ir-outlining-no-cost", "enable-linkonceodr-ir-outlining",
+    "no-ir-sim-branch-matching", "no-ir-sim-indirect-calls", "ir-sim-calls-by-name", "no-ir-sim-intrinsics", "goose-sim-debug", "ir-outlining-no-cost", "enable-linkonceodr-ir-outlining", "arc-opt-max-ptr-states", "enable-objc-arc-opts",
     "rewrite-map-file", "prefetch-distance", "min-prefetch-stride", "max-prefetch-iters-ahead", "loop-prefetch-writes", "enable-x86-scalar-amx",
     "disable-partial-inlining", "disable-mr-partial-inlining", "pi-force-live-exit-outline", "pi-mark-coldcc",
     "skip-partial-inlining-cost-analysis", "min-region-size-ratio", "min-block-execution", "cold-branch-ratio",
