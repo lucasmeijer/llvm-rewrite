@@ -5371,7 +5371,9 @@ tests/imported/llvm/Instrumentation/Instrumentor/test_filter_pointer_null.ll::ro
 tests/imported/llvm/Instrumentation/Instrumentor/test_filter_strings.ll::roundtrip
 tests/imported/llvm/Instrumentation/Instrumentor/unreachable.ll::roundtrip
 tests/imported/llvm/Instrumentation/Instrumentor/write_config.ll::roundtrip
+tests/imported/llvm/Instrumentation/JustMyCode/jmc-instrument-elf.ll::opt
 tests/imported/llvm/Instrumentation/JustMyCode/jmc-instrument-elf.ll::roundtrip
+tests/imported/llvm/Instrumentation/JustMyCode/jmc-instrument.ll::opt
 tests/imported/llvm/Instrumentation/JustMyCode/jmc-instrument.ll::roundtrip
 tests/imported/llvm/Instrumentation/MemorySanitizer/X86/avx-intrinsics-x86.ll::roundtrip
 tests/imported/llvm/Instrumentation/MemorySanitizer/X86/avx10_2_512ni-intrinsics.ll::roundtrip

@@ -2134,6 +2134,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- jmc-instrumenter (jmc.goose, 2026-12-25): sys_path.goose ports LLVM's sys::path (posix and windows_backslash) for
+  getFlagName; the DIBuilder finalize rebuilds the CU's enums / retainedTypes / globals / imports (/ macros) as
+  uniqued tuples. Sweeps with linux, x86_64 MSVC and i686 MSVC triples: 0 differs.
 - thinlto<On> (2026-12-25): pb_default_pipeline's "thinlto" alias (buildThinLTODefaultPipeline without an import
   summary; PH_THIN_POST in pb_module_simplification: pgo-icall-prom first, no inferattrs / coro-early / early FPM,
   drop-type-tests<assume> after openmp-opt, simplify-type-tests after deadargelim). -goose-print-pipeline equals
