@@ -267,6 +267,11 @@ fn x86_subtarget_init(triple: const u8[:], fv: i32) {
     if !x86_st_is64 { x86_apply_features("-egpr,-push2pop2,-ppx,-ndd,-ccmp,-nf,-cf,-zu,-jmpabs,-uintr"); }
     x86_sse_level = 0;
     for f in X86F_COUNT { if x86_has(f) && (X86F_SSE_LEVEL[f] as i64) > x86_sse_level { x86_sse_level = X86F_SSE_LEVEL[f] as i64; } }
+    // CPUs with SSE4.2 or SSE4A have fast unaligned accesses of 16 bytes and under
+    if x86_sse42() || xst_hasSSE4A() {
+        let f = X86F_TuningSlowUAMem16;
+        x86_bits[f / 64] &= ~((1 as u64) << ((f % 64) as u64));
+    }
     // PreferVectorWidth: the attribute, else Prefer128Bit / Prefer256Bit tuning, else unlimited
     if x86_prefer_width == 0 {
         x86_prefer_width = 0xffffffff;

@@ -195,6 +195,7 @@ lib/IR/Module.cpp 0.05  # getGlobalVariable, getFunction, collectUsedGlobalVaria
 lib/Analysis/TypeMetadataUtils.cpp 0.9  # getPointerAtOffset, getFunctionAtVTableOffset, replaceRelativePointerUsersWithZero, findDevirtualizableCalls* (summary.goose, wpd.goose)
 lib/Support/GlobPattern.cpp 0.6  # *, ?, [...], escapes; no brace expansion
 lib/Transforms/Utils/ModuleUtils.cpp 0.15  # filterDeadComdatFunctions, getUniqueModuleId (ipo_globals.goose), appendToGlobalCtors (ltt.goose)
+lib/Transforms/Vectorize/LoadStoreVectorizer.cpp 0.95  # everything but index widths over 64 bits and mergeEquivalenceClasses creating several target classes (both loud); the legacy pass and debug output not ported
 lib/Transforms/Vectorize/VectorCombine.cpp 0.95  # all folds and the driver; not ported (fail loudly): scalarizeVPIntrinsic's rewrite, foldBitcastOfVPLoad, foldSelectsFromBitcast with several condition groups (DenseMap order)
 lib/Transforms/Vectorize/SLPVectorizer.cpp 0.95  # everything incl. codegen, gathered loads, HorizontalReduction (tryToReduce, tryToReduceOrdered, emission), the combined MinMax / FMulAdd / ReducedBitcast / ReducedCmpBitcast nodes, insertvalue roundtrips, struct-returning calls, vector-function-abi-variant calls, REVEC, expanded masked stores; not: strided/interleaved memory nodes, spill/reload costs over the register budget
 # misc_passes.goose and its files (L1.scalar-misc, L1.o2-gaps, the small passes of default<O2>)

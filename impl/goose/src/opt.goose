@@ -97,6 +97,7 @@ fn main() {
             }
         }
         else if starts_with(a, "-mcpu=") { cl_mcpu.append(a[6..]); }
+        else if a == "-mcpu" { i++; if i < av.len { cl_mcpu.append(av[i]); } }
         // -pass-remarks*=<regex> (DiagnosticHandler.cpp): only the plain name of a pass whose remarks are ported
         // (remarks.goose rm_ported_pass) is accepted
         else if starts_with(a, "-pass-remarks=") || starts_with(a, "-pass-remarks-missed=") || starts_with(a, "-pass-remarks-analysis=") {

@@ -1930,6 +1930,15 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 
 - Registration: `xp_parse_function` / `xp_parse_module` map a pass name (with parameters) to an id in 1600..1999;
   `xp_run_function` / `xp_run_module` dispatch. Add a pass there, not in passmgr.goose.
+- LoadStoreVectorizer (L1.extra.load-store-vectorizer, lsv.goose, 2026-12-25): all 22 imported tests pass; sweeps of
+  `load-store-vectorizer` alone and with `-mattr=+avx2` / `+avx512f` over the corpus: 0 differs, 0 bad-ir. The one
+  mismatch the first sweep found was in the shared subtarget: tti_x86.goose did not clear TuningSlowUAMem16 for
+  SSE4.2 / SSE4A (X86Subtarget::initSubtargetFeatures), so `+avx` functions did not merge misaligned 16-byte
+  accesses; it now does (only aggressive_instcombine and lsv read that bit). opt now also takes `-mcpu X` as two
+  arguments (LSV tests use it). Loud: pointer index widths over 64 bits, and mergeEquivalenceClasses creating more
+  than one new target class (DenseMap order). The pass keeps its own instruction-order cache (`lsv_pos`, rebuilt
+  after every IR change via `lsv_touch`); chains are (start, length) runs of one arena, copied to the end when they
+  grow.
 - Scalarizer (L1.extra.scalarizer, 2026-12-23): sweeps `scalarizer`, `scalarizer<load-store;min-bits=32>` and
   `scalarize-masked-mem-intrin -mtriple=x86_64-linux-gnu` over the whole corpus: 0 differs, 0 bad-ir. Traps the sweep
   found: `unsigned Idx = CI->getZExtValue()` truncates a constant insert/extractelement index to 32 bits (an
