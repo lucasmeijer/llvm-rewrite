@@ -2626,7 +2626,16 @@ fn slp_remove_instructions_and_operands_vvas(dead_vals: const i32[:], vvas: cons
 fn slp_r_end() {
     var dead: i32[>..<] = [];
     for i in slp_dels {
-        if inst_parent(i) < 0 { continue; }
+        if inst_parent(i) < 0 {
+            // Temporarily insert instruction back to erase them from parent and memory later: at the entry
+            // block's terminator (a phi at its first non-phi); the name is reinserted into the symbol table
+            // (ValueSymbolTable::reinsertValue: uniqued when it was taken meanwhile)
+            let entry = func_entry(slp_fv);
+            if iop(i) == OP_PHI { inst_insert_before_head(i, first_non_phi(entry)); }
+            else { inst_insert_before(i, block_terminator(entry)); }
+            ic::ic_register_name(i);
+            continue;
+        }
         for k in nops(i) {
             let o = op(i, k);
             if is_inst(o) && !slp_is_deleted(o) && slp_has_one_user(o) && would_be_trivially_dead(o) { dead.push(o); }
@@ -2635,7 +2644,7 @@ fn slp_r_end() {
     }
     for i in slp_dels {
         if vals[i].first_use >= 0 { fatal("internal: SLP: trying to erase an instruction with users"); }
-        if inst_parent(i) >= 0 { inst_erase_from_parent(i); } else { val_set_dead(i); }
+        inst_erase_from_parent(i);
     }
     slp_dels.clear();
     recursively_delete_trivially_dead(dead);
