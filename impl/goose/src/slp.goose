@@ -880,6 +880,8 @@ fn slp_vectorizer_run(fv: i32) -> u32 {
     li_get(fv);
     dt_get(fv, DT_DOM);
     if !flag_bool("vectorize-slp", true) { return PA_ALL; }
+    // EnableStridedStores: vectorizeStores builds store chains up to -slp-max-stride apart (not ported)
+    if flag_bool("slp-enable-strided-stores", false) { fatal("SLP: -slp-enable-strided-stores (strided store chains) is not ported yet"); }
     slp_fv = fv;
     slp_revec = flag_bool("slp-revec", false);
     if tv_number_of_registers(tv_register_class_for_type(true, -1)) == 0 { return PA_ALL; }

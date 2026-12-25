@@ -1058,7 +1058,7 @@ fn vpc_select_interleave_count(vf: i64, loop_cost0: i64, ep_allowed: bool, best_
         var inv: u32 = 0;
         for j in vru_inv_cls.len { if vru_inv_cls[j] == vru_max_cls[k] { inv = vru_inv_n[j] as u32; } }
         var tmp = bit_floor_lv(((target - inv) / max_local) as u64);
-        if flag_bool("enable-ind-var-register-heur", true) {
+        if flag_bool("enable-ind-var-reg-heur", true) {
             let d = if max_local - 1 > 1 { max_local - 1 } else { 1 };
             tmp = bit_floor_lv(((target - inv - 1) / d) as u64);
         }

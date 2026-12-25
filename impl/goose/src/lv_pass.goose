@@ -395,6 +395,25 @@ fn cfg_use_max_bandwidth() -> bool {
     return flag_bool("vectorizer-maximize-bandwidth-for-vector-calls", true) && lvl_vec_call_variants;
 }
 
+// shouldConsiderRegPressureForVF(VF): the flag, else (TTI.shouldConsiderVectorizationRegPressure() is false on X86
+// and the base) only the VFs that maximized bandwidth allowed
+fn cfg_should_consider_reg_pressure(vf: i64) -> bool {
+    if flag_given("vectorizer-consider-reg-pressure") { return flag_bool("vectorizer-consider-reg-pressure", false); }
+    if !cfg_use_max_bandwidth() { return false; }
+    return vf > cfg_max_bw_fixed;
+}
+// VPRegisterUsage::spillCost(TTI, CostKind, OverrideMaxNumRegs) of the last vru_calculate: a spill and a reload
+// (TCC_Basic each: getRegisterClassSpillCost / ReloadCost of X86 and the base) per register over the budget
+fn vru_spill_cost(override_regs: i64) -> i64 {
+    var c: i64 = 0;
+    for k in vru_max_cls.len {
+        let avail = if override_regs > 0 { override_regs } else { tv_number_of_registers(vru_max_cls[k]) };
+        let users = vru_max_n[k];
+        if users > avail { c += (users - avail) * 2; }
+    }
+    return c;
+}
+
 // clampVFByMaxTripCount
 fn cfg_clamp_vf_by_max_trip_count(vf: i64, max_tc0: i64, user_ic: i64, fold_tail: bool, req_scalar_epi: bool) -> i64 {
     var max_tc = max_tc0;
@@ -931,6 +950,9 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
             vp_load(p);
             var vfs: i32[>..<] = [];
             xv_to(vph.vfs, vfs);
+            // calculateRegisterUsageForPlan when any VF of the plan considers register pressure
+            var consider_rp = false;
+            for vfi in vfs { if cfg_should_consider_reg_pressure(vfi as i64) { consider_rp = true; } }
             for vfi in vfs {
                 let v = vfi as i64;
                 if v == 1 { continue; }
@@ -943,7 +965,15 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
                     lv_dbg("LV: Not considering vector loop because it would cause replicated blocks to be generated.\n");
                     continue;
                 }
-                let c = vpc_cost(v, tc);
+                var spill: i64 = 0;
+                if consider_rp && cfg_should_consider_reg_pressure(v) {
+                    vru_calculate(v);
+                    spill = vru_spill_cost(flag_int("force-target-num-vector-regs", 0));
+                    vp_load(p);
+                }
+                var c = vpc_cost(v, tc);
+                // the cost of spills due to excess register usage (VPRegisterUsage::spillCost)
+                if spill != 0 { c = lc_add(c, lcv(spill)); }
                 let has_tail = vp_has_scalar_tail();
                 if vpc_is_more_profitable(c, v, scalar_cost, best_cost, best_vf, best_scalar, max_tc, has_tail) {
                     best_vf = v; best_cost = c; best_scalar = scalar_cost; best_plan = p;

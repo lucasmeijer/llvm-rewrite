@@ -1698,6 +1698,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 
 ## LoopVectorize (in progress; DESIGN.md §17)
 
+- Register pressure in computeBestVF (2026-12-25): shouldConsiderRegPressureForVF (-vectorizer-consider-reg-pressure,
+  else only VFs above MaxPermissibleVFWithoutMaxBW with -vectorizer-maximize-bandwidth) adds VPRegisterUsage::
+  spillCost (vru_spill_cost: 2 per register over the budget, -force-target-num-vector-regs overriding every class).
+  Found by sweeping `-vectorizer-maximize-bandwidth -mattr=+avx2` (8 silent before, 0 after). The
+  -enable-ind-var-reg-heur flag was read under a wrong name (enable-ind-var-register-heur).
 - `-scalable-vectorization=on|preferred` (2026-12-25) is SK_PreferScalable. X86 has no scalable registers; the
   base TTI reports 32 bits for every register kind, so under `-force-target-supports-scalable-vectors` without a
   target a loop whose widest type fits in 32 bits has a `vscale x 1` candidate (cfg_scalable_candidates): planning

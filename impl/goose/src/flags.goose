@@ -22,6 +22,11 @@ let KNOWN_FLAGS: const u8[:][] = [
     "slp-non-vectorizables-as-reductions", "slp-vectorize-poor-throughput", "slp-threshold", "slp-recursion-max-depth",
     "slp-max-reg-size", "slp-min-reg-size", "slp-reorder-debug", "slp-revec", "slp-max-vf", "slp-schedule-budget", "slp-min-tree-size",
     "slp-phi-vectorization-budget", "slp-vectorize-non-power-of-2", "slp-enable-masked-stores", "slp-inst-count-check",
+    "slp-copyable-elements", "slp-cost-loop-trip-count", "slp-disable-tree-reorder", "slp-max-look-ahead-depth",
+    "slp-max-root-look-ahead-depth", "slp-per-lane-gather-scale", "slp-split-alternate-instructions",
+    // no-ops without legal strided loads / stores (TTI::isLegalStridedLoadStore: false on X86 and NoTTI);
+    // -slp-enable-strided-stores=true (strided store chains) fails loudly in slp.goose
+    "slp-max-stride", "slp-min-strided-loads", "slp-min-strided-stores", "slp-force-strided-loads", "slp-enable-strided-stores",
     "debug-only",                                        // -debug-only=SLP: SLPVectorizer traces (release LLVM rejects it)
     "disable-cgp-branch-opts", "disable-complex-addr-modes", "cgp-verify-bfi-updates", "codegen-opt-level",   // llc IR passes
     "cgp-icmp-eq2icmp-st", "cgp-optimize-phi-types", "cgp-type-promotion-merge", "disable-cgp-delete-phis",
@@ -258,7 +263,7 @@ let KNOWN_FLAGS_LV: const u8[:][] = [
     "force-partial-aliasing-vectorization", "vectorizer-maximize-bandwidth", "vectorizer-maximize-bandwidth-for-vector-calls",
     "prefer-inloop-reductions", "force-target-max-scalar-interleave", "vplan-build-outerloop-stress-test",
     "enable-vplan-native-path", "max-interleave-group-factor",
-    "force-target-instruction-cost", "vectorize-num-stores-pred", "force-widen-divrem-via-masked-intrinsic", "prefer-predicated-reduction-select", "vplan-verify-each", "small-loop-cost", "enable-ind-var-register-heur", "enable-loadstore-runtime-interleave", "max-nested-scalar-reduction-interleave", "force-target-num-scalar-regs", "force-target-num-vector-regs", "force-target-max-vector-interleave", "epilogue-vectorization-minimum-VF", "enable-epilogue-vectorization", "force-target-supports-masked-memory-ops", "force-target-supports-gather-scatter-ops", "vectorize-scev-check-threshold", "pragma-vectorize-scev-check-threshold",
+    "force-target-instruction-cost", "vectorize-num-stores-pred", "force-widen-divrem-via-masked-intrinsic", "prefer-predicated-reduction-select", "vplan-verify-each", "small-loop-cost", "enable-ind-var-reg-heur", "vectorizer-consider-reg-pressure", "enable-loadstore-runtime-interleave", "max-nested-scalar-reduction-interleave", "force-target-num-scalar-regs", "force-target-num-vector-regs", "force-target-max-vector-interleave", "epilogue-vectorization-minimum-VF", "enable-epilogue-vectorization", "force-target-supports-masked-memory-ops", "force-target-supports-gather-scatter-ops", "vectorize-scev-check-threshold", "pragma-vectorize-scev-check-threshold",
 ];
 
 // Flags whose non-default value is not supported (checked before the pipeline runs).
