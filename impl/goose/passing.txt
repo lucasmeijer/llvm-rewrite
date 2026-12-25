@@ -16050,6 +16050,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/nondetermisitic-widening-cost.l
 tests/imported/llvm/Transforms/LoopVectorize/X86/nondetermisitic-widening-cost.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/nontemporal.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/nontemporal.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/optsize.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/optsize.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/outer-loop-non-power-of-2-type.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/outer-loop-non-power-of-2-type.ll::roundtrip
@@ -20253,6 +20254,7 @@ tests/imported/llvm/Transforms/SLPVectorizer/X86/simplebb.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/simplebb.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/sin-sqrt.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/sin-sqrt.ll::roundtrip
+tests/imported/llvm/Transforms/SLPVectorizer/X86/sincos.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/sincos.ll::roundtrip
 tests/imported/llvm/Transforms/SLPVectorizer/X86/sitofp-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/SLPVectorizer/X86/sitofp-inseltpoison.ll::roundtrip

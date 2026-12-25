@@ -67,8 +67,8 @@ fn vpx_replace_wide_canonical_iv_with_wide_iv(vf: i64, uf: i64) {
     // Introduce a new VPWidenIntOrFpInductionRecipe if profitable.
     let vecty = ty_vector(cty, vf, lv_sc);
     let nomask: i32[1] = [0];
-    let bcast = tv_shuffle_simple(SK_BROADCAST, vecty, vecty, nomask[..0], TCK_RECIP_THROUGHPUT);
-    let phic = if tti_kind == TTI_X86 { x86_cf_cost(OP_PHI, TCK_RECIP_THROUGHPUT) } else { 0 };
+    let bcast = tv_shuffle_simple(SK_BROADCAST, vecty, vecty, nomask[..0], LV_KIND);
+    let phic = if tti_kind == TTI_X86 { x86_cf_cost(OP_PHI, LV_KIND) } else { 0 };
     if phic > bcast { return; }
     // Bail out if the additional wide induction phi increases the expected spill cost.
     vru_calculate(vf);

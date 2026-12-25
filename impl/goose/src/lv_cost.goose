@@ -117,9 +117,10 @@ fn lv_dbg_inst_name(i: i32, out: u8[>..]&) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// TTI queries in the lc domain (CostKind is always TCK_RecipThroughput for the loop vectorizer)
+// TTI queries in the lc domain with VFSelectionContext::CostKind (TCK_CodeSize in a minsize function, else
+// TCK_RecipThroughput)
 
-let LV_KIND: i64 = 0;
+var LV_KIND: i64 = 0;
 fn lt_arith(o: i64, ty: i32, oi1: i64, oi2: i64, a0: i32, a1: i32, nargs: i64, cxt: i32) -> i64 {
     if tti_kind != TTI_X86 { return lcv(base_arith_cost(o, ty, LV_KIND, a0, a1)); }
     let m = mk_mark();

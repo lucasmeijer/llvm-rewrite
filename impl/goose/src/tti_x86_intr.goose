@@ -407,9 +407,11 @@ recursive fn bt_intrinsic_cost(ic: i64, kind: i64) -> i64 {
         // getMultipleResultIntrinsicVectorLibCallCost needs a vectorized struct type (isVectorizedStructTy);
         // otherwise the switch breaks to the default scalarization cost
         let rt = ica_tab[ic].ret;
+        let ok, c = bt_multiple_result_veclib_call_cost(ic, id, rt, kind, if id == IID_modf { 0 } else { -1 });
+        if ok { return c; }
         var vec = false;
         if ty_is_struct(rt) { for k in ty_count(rt) { if ty_is_vector(ty_field(rt, k)) { vec = true; } } }
-        if vec { x86_np(str("getIntrinsicInstrCost of ", intr_name(id as i64), " on vectors")); }
+        if vec { x86_np(str("getIntrinsicInstrCost of ", intr_name(id as i64), " on vectors without a vector library call")); }
     } else if id == IID_loop_dependence_war_mask || id == IID_loop_dependence_raw_mask {
         x86_np(str("getIntrinsicInstrCost of ", intr_name(id as i64)));
     } else if id == IID_get_active_lane_mask || id == IID_experimental_vector_match ||
@@ -926,4 +928,58 @@ recursive fn bt_type_based_intrinsic_cost(ic: i64, kind: i64) -> i64 {
         return tc_add(tc_mul(scc, calls), sc);
     }
     return single_call;
+}
+
+// isVectorizedStructTy: an unpacked literal struct of vectors with one element count
+fn tt_is_vectorized_struct(t: i32) -> bool {
+    if !ty_is_struct(t) || (types[t].flags & (TF_NAMED | TF_PACKED)) != 0 { return false; }
+    let n = ty_count(t);
+    if n == 0 || !ty_is_vector(ty_field(t, 0)) { return false; }
+    let f0 = ty_field(t, 0);
+    for k in n {
+        let f = ty_field(t, k);
+        if !ty_is_vector(f) || ty_count(f) != ty_count(f0) || ty_kind(f) != ty_kind(f0) { return false; }
+    }
+    return true;
+}
+// Is a vector library implementation of sincos / sincospi / modf on this vector type available
+// (RTLIB::getSINCOS / getSINCOSPI / getMODF, then RuntimeLibcallsInfo's -vector-library sets)? Also: does it take a
+// mask (hasVectorMaskArgument).
+fn tt_veclib_multi_result_call(id: i64, vt: i32) -> bool, bool {
+    if !flag_given("vector-library") { return false, false; }
+    let lib = flag_str("vector-library");
+    let e = ty_elem(vt);
+    let n = ty_count(vt);
+    let sc = ty_kind(vt) == TK_SVEC;
+    let is_f32 = ty_kind(e) == TK_FLOAT;
+    let is_f64 = ty_kind(e) == TK_DOUBLE;
+    // the simple MVTs the getters know
+    let v4f32 = !sc && is_f32 && n == 4;
+    let v2f64 = !sc && is_f64 && n == 2;
+    let nx4f32 = sc && is_f32 && n == 4;
+    let nx2f64 = sc && is_f64 && n == 2;
+    if lib == "AMDLIBM" {
+        if id != IID_sincos { return false, false; }
+        let ok = !sc && ((is_f32 && (n == 4 || n == 8 || n == 16)) || (is_f64 && (n == 2 || n == 4 || n == 8)));
+        return ok, false;
+    }
+    if lib == "sleefgnuabi" { return v4f32 || v2f64 || nx4f32 || nx2f64, false; }
+    if lib == "ArmPL" { return v4f32 || v2f64 || nx4f32 || nx2f64, nx4f32 || nx2f64; }
+    return false, false;
+}
+// BasicTTIImplBase::getMultipleResultIntrinsicVectorLibCallCost(ICA, CostKind, CallRetElementIndex)
+fn bt_multiple_result_veclib_call_cost(ic: i64, id: i64, rt: i32, kind: i64, ret_idx: i64) -> bool, i64 {
+    if !tt_is_vectorized_struct(rt) { return false, 0; }
+    let vt = ty_field(rt, 0);
+    let ok, mask = tt_veclib_multi_result_call(id, vt);
+    if !ok { return false, 0; }
+    // getCallInstrCost(nullptr, RetTy, Tys, CostKind): BasicTTIImplBase's 10
+    var c: i64 = 10;
+    if mask { x86_np("the mask cost of a masked vector library call"); }
+    for k in ty_count(rt) {
+        if k == ret_idx { continue; }
+        let f = ty_field(rt, k);
+        c = tc_add(c, x86_memory_op_cost(OP_LOAD, f, dl_align(f, true), 0, kind, 0, -1));
+    }
+    return true, c;
 }

@@ -2062,7 +2062,7 @@ fn vpt_is_mul_acc_valid_and_clamp_range() -> bool {
         if vpt_ma_e0 >= 0 && vpt_ma_e1 >= 0 && (vpr[vpt_ma_e0].opcode != vpr[vpt_ma_e1].opcode || vpr[vpt_ma_e0].opcode == OP_FPEXT as i32) { ok = false; }
         if ok {
             let is_zext = vpt_ma_e0 < 0 || vpr[vpt_ma_e0].opcode == OP_ZEXT as i32;
-            let ma = lcv(tv_mul_acc_reduction(is_zext, vpt_ma_opc, red_ty, lv_vec_ty(src_ty, vf), LV_KIND));
+            let ma = lcv(tv_mul_acc_reduction(is_zext, vpt_ma_opc, red_ty, lv_vec_ty(src_ty, vf), TCK_RECIP_THROUGHPUT));
             let mc = vpc_compute_cost(vpt_ma_mul, vf);
             let rc = vpc_compute_cost(vpt_ma_red, vf);
             var ec: i64 = 0;
@@ -2160,7 +2160,7 @@ fn vpt_match_extended_reduction(red: i32) -> bool {
         let fo = vpr[vpt_ma_red].f.ot;
         let fmf = if fo == VOT_FMF || fo == VOT_FCMP || fo == VOT_REDUCTION { vpr[vpt_ma_red].f.fmf } else { 0 };
         let erc = lcv(tv_extended_reduction(rk_opcode(vpr[vpt_ma_red].rdx_kind), vpr[vpt_ma_e0].opcode == OP_ZEXT as i32, red_ty,
-                                            lv_vec_ty(src_ty, vf), fmf, (fmf & FMF_REASSOC) == 0, LV_KIND));
+                                            lv_vec_ty(src_ty, vf), fmf, (fmf & FMF_REASSOC) == 0, TCK_RECIP_THROUGHPUT));
         lc_valid(erc) && erc < lc_add(ec, rc)
     };
 }

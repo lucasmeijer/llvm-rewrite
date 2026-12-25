@@ -387,6 +387,18 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
   gets the recipe's mask, or `true` when the call is unmasked. isScalarWithPredication of a call is false when a
   variant exists at that VF (masked if the call needs a mask).
 
+## Struct-returning sincos / sincospi / modf costs with -vector-library (BasicTTIImpl.h getMultipleResultIntrinsicVectorLibCallCost; verified by SLPVectorizer/X86/sincos.ll and SLP / LV sweeps with -vector-library=AMDLIBM and sleefgnuabi, goose)
+
+- For a vectorized struct return (an unpacked literal struct of vectors of one element count), the cost is that of a
+  call to the vector library routine RTLIB::getSINCOS / getSINCOSPI / getMODF picks for the first member's MVT, when
+  RuntimeLibcallsInfo has an implementation: 10 (BasicTTIImplBase::getCallInstrCost), plus a broadcast of the mask
+  for masked routines, plus one load per struct member (modf's first member is returned by value, so not loaded).
+  Without one the switch breaks to the default scalarization cost.
+- The implementations come from the -vector-library sets in RuntimeLibcalls.cpp, whatever the target: AMDLIBM
+  has sincos only, for v4f32 / v8f32 / v16f32 and v2f64 / v4f64 / v8f64; sleefgnuabi and ArmPL have sincos,
+  sincospi and modf for v4f32 / v2f64 and nxv4f32 / nxv2f64 (ArmPL's scalable ones take a mask). So on x86 with
+  `-vector-library=sleefgnuabi` a <2 x double> sincos is costed as the AArch64 SLEEF call.
+
 ## SLP cost model facts (verified with the -debug-only=SLP trace compare, impl/goose/tools/slp_debug_compare.py)
 
 - `getSpillCost()` is always 0 on X86 and without a target: it only sums `TTI::getCostOfKeepingLiveOverCall`, which

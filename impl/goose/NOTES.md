@@ -1736,8 +1736,9 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   llvm.assume (AssumptionCache), the llvm.loop.vectorize.body / .epilogue tags with remarks enabled
   (opt_remarks_enabled in flags.goose, set by opt.goose). SCEV: createAddRecFromPHIWithCasts with its
   PredicatedSCEVRewrites cache (scev_lt sc_prw_*), IVDescriptors getCastsForInductionPHI. minsize functions use
-  TCK_CodeSize in LLVM: the tie-break and pred-block divisor are ported, X86 costs fail loudly (the X86 TTI here only
-  models reciprocal throughput). Still loud: scalable VFs, VPExpressionRecipe, active lane masks, masked
+  TCK_CodeSize (LV_KIND in lv_cost.goose is VFSelectionContext::CostKind; convertToAbstractRecipes' two
+  TCK_RecipThroughput queries stay fixed, as in VPlanTransforms.cpp), with the tie-break and the pred-block divisor;
+  sweeps of `forceattrs,loop-vectorize -force-attribute=minsize` (also +avx2): 0 silent (2026-12-25). Still loud: scalable VFs, VPExpressionRecipe, active lane masks, masked
   interleave groups, partial-alias masking, struct-returning vector variants. Struct-typed values (with.overflow /
   sincos-style calls: toVectorizedTy of a struct = lv_vec_ty, BuildStructVector, widened extractvalue) are ported.
   Switches in the loop (plain-CFG Switch VPInstruction, createSwitchEdgeMasks) and followup loop metadata

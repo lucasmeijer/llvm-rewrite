@@ -799,9 +799,9 @@ fn loop_vectorize_run(fv: i32, interleave_only_when_forced: bool, vectorize_only
 
 // LVP.plan(UserVF, UserIC), computeBestVF, selectInterleaveCount and the processLoop tail up to executePlan
 fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> bool {
-    // VFSelectionContext::CostKind is TCK_CodeSize for minsize functions; the X86 TTI here models reciprocal throughput
+    // VFSelectionContext::CostKind: TCK_CodeSize for minsize functions
     lv_code_size_kind = func_has_fn_attr(lv_fv, AK_MinSize);
-    if lv_code_size_kind && tti_kind == TTI_X86 { lvx_unported("the code-size cost model (TCK_CodeSize) of minsize functions"); }
+    LV_KIND = if lv_code_size_kind { TCK_CODE_SIZE } else { TCK_RECIP_THROUGHPUT };
     // Config.collectInLoopReductions and the reduction kinds the plan transforms support
     lv_collect_in_loop_reductions(lv_l);
     if max_vf > 1 { lvl_collect_unit_stride_predicates(); }
