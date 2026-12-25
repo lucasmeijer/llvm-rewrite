@@ -1945,11 +1945,15 @@ fn slp_vector_element_size(v1: i32) -> i64 {
                   o == OP_FNEG || compat {
             for k in nops(i) {
                 let j = op(i, k);
-                if is_inst(j) && !sh_has(SH_TMP0, j as i64, 0) && (o == OP_PHI || inst_parent(j) == parent) {
+                // Visited.insert(J).second && (isa<PHINode>(I) || J->getParent() == Parent): J joins Visited (and
+                // gets this traversal's width cached) even when it is in another block and not traversed
+                if is_inst(j) && !sh_has(SH_TMP0, j as i64, 0) {
                     sh_add(SH_TMP0, j as i64, 0);
                     visited.push(j);
-                    wl_i.push(j); wl_p.push(inst_parent(j)); wl_l.push(level + 1);
-                    continue;
+                    if o == OP_PHI || inst_parent(j) == parent {
+                        wl_i.push(j); wl_p.push(inst_parent(j)); wl_l.push(level + 1);
+                        continue;
+                    }
                 }
                 if first_non_bool < 0 && vals[j].ty as i32 != i1 { first_non_bool = j; }
             }

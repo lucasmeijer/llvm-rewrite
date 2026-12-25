@@ -399,6 +399,23 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
   sincospi and modf for v4f32 / v2f64 and nxv4f32 / nxv2f64 (ArmPL's scalable ones take a mask). So on x86 with
   `-vector-library=sleefgnuabi` a <2 x double> sincos is costed as the AArch64 SLEEF call.
 
+## SLPVectorizer naming side effects (verified with gdb on makeUniqueName in the assertions build, goose)
+
+- ~BoUpSLP re-inserts every deleted instruction that is no longer in a block (entry block terminator; a phi at the
+  first non-phi) before erasing them. Re-insertion puts the name back through ValueSymbolTable::reinsertValue: a name
+  taken meanwhile is uniqued, which advances the function's LastUnique counter although the instruction is erased
+  right after. Nothing in SLP's own output shows it; a later pass's suffixes do (`-O2`: LICM's `%invariant.op105` vs
+  `104`; `function(slp-vectorizer,instnamer)` on tests/pass/slp-vectorizer/rdx-deleted-reinsert-names.ll).
+
+- getVectorElementSize's operand walk does `Visited.insert(J).second && (isa<PHINode>(I) || J->getParent() ==
+  Parent)`: an operand in another block is not traversed but is still in Visited, so InstrElementSize caches it with
+  the width of the traversal that saw it. Later queries for it (transformNodes' MinVF for a gather node starting
+  with it) get that width, not its own load's (tests/pass/slp-vectorizer/element-size-visited-other-block.ll).
+- VPTransformState::get(Def) for a vector of a replicated value: the InsertPointGuard saves and restores the debug
+  location too, and SetInsertPoint(after the last lane) takes the location of the instruction there, often the
+  block's temporary `unreachable` (which has the builder's location from when the block was created), not the
+  user's (fuzzer case, `-g` input).
+
 ## SLP cost model facts (verified with the -debug-only=SLP trace compare, impl/goose/tools/slp_debug_compare.py)
 
 - `getSpillCost()` is always 0 on X86 and without a target: it only sums `TTI::getCostOfKeepingLiveOverCall`, which

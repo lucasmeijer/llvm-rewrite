@@ -23166,6 +23166,8 @@ tests/pass/sjlj-eh-prepare/call-sites.ll::opt
 tests/pass/sjlj-eh-prepare/call-sites.ll::roundtrip
 tests/pass/sjlj-eh-prepare/spills-phis-args.ll::opt
 tests/pass/sjlj-eh-prepare/spills-phis-args.ll::roundtrip
+tests/pass/slp-vectorizer/element-size-visited-other-block.ll::opt
+tests/pass/slp-vectorizer/element-size-visited-other-block.ll::roundtrip
 tests/pass/slp-vectorizer/rdx-deleted-reinsert-names.ll::opt
 tests/pass/slp-vectorizer/rdx-deleted-reinsert-names.ll::roundtrip
 tests/pass/slp-vectorizer/reinsert-removed-names.ll::opt

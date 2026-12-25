@@ -287,8 +287,10 @@ recursive fn vts_get(d: i32, needs_scalar: bool) -> i32 {
     let single = vp_is_single_scalar(d);
     if lv_sc && !single { fatal("internal: loop-vectorize: a replicated value broadcast with a scalable VF"); }
     let last = vts_get_lane(d, if single { 0 } else { vts_vf - 1 });
+    // IRBuilderBase::InsertPointGuard: the insertion point and the debug location
     let sbb = vxb_bb;
     let spos = vxb_pos;
+    let sdl = vxb_dl;
     if is_inst(last) {
         // getInsertionPointAfterDef: a phi or an invoke at the first insertion point of its block / normal
         // destination, nothing for callbr or a block without an insertion point (catchswitch)
@@ -303,12 +305,14 @@ recursive fn vts_get(d: i32, needs_scalar: bool) -> i32 {
         if o == OP_PHI { ib = inst_parent(last); ip = first_insertion_pt(ib); }
         else if o == OP_INVOKE { ib = term_succ(last, 0); ip = first_insertion_pt(ib); }
         else if o != OP_CALLBR { ib = inst_parent(last); ip = inst_next(last); }
-        if ip >= 0 { vxb_bb = ib; vxb_pos = ip; }
+        // SetInsertPoint(InsertPt): the debug location of the instruction there
+        if ip >= 0 { vxb_bb = ib; vxb_pos = ip; vxb_dl = inst_get_md(ip, 0); }
     }
     var vecv = scalar;
     if vts_vf > 1 { vecv = vxb_splat(vts_vf, scalar, "broadcast"); }
     vxb_bb = sbb;
     vxb_pos = spos;
+    vxb_dl = sdl;
     vts_set(d, vecv, false);
     return vecv;
 }
