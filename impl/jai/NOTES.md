@@ -5362,7 +5362,7 @@ Not ported / next steps:
 - Open, machine level: llc drops the `test` of `select (x == 0), -1, cttz_zero_poison(x)` (ffs - 1) in
   X86InstrInfo::optimizeCompareInstr (BSF/TZCNT set ZF) and then folds the load into bsf; LowerSELECT deliberately
   keeps the CMP for it (X86ISelLowering.cpp ~25806). jai keeps `movl; rep bsf; test` (Popcount-ffs-fls main +4).
-- Held back (patch in the jai_codegen session, not on main): lowerShuffleAsPermuteAndUnpack for v4i32. It is
+- Held back (branch origin/wip/jai_codegen-permute-unpack, not on main): lowerShuffleAsPermuteAndUnpack for v4i32. It is
   faithful (vla_alloca's shuffle becomes llc's pshufd+pshufd+punpckldq) but makes Stanford IntMM 4.3% slower on
   callgrind: the gather in front of the multiply (BUILD_VECTOR of four strided i32 loads) is still lowered and
   shuffle-combined differently from llc (jai: movss/movlhps/shufps, llc: movd/punpckldq/punpcklqdq, even for a bare
