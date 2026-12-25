@@ -192,6 +192,8 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // Instrumentor
+    "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",
     // IR2Vec
     "ir2vec-vocab-path", "ir2vec-kind", "ir2vec-opc-weight", "ir2vec-type-weight", "ir2vec-arg-weight",
     // InferAddressSpaces
@@ -315,6 +317,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path", "mergefunc-verify",
     "force-summary-edges-cold", "module-summary-dot-file", "summary-file", "import-instr-limit",
     "icp-max-prom", "icp-max-num-vtables", "module-summary-max-indirect-edges",

@@ -369,7 +369,7 @@ fn emit_puts(s: i32) -> i32 {
 // TLI->getAsSizeT(V, M)
 fn tli_as_size_t(v: u64) -> i32 { c_int_ty(tli_sizet_ty(), v) }
 
-// IRBuilder::CreateGlobalString(Str, Name): private unnamed_addr constant [N+1 x i8], align 1
+// IRBuilder::CreateGlobalString(Str, Name): private unnamed_addr constant [N+1 x i8] (preferred i8 alignment)
 fn lcs_create_global_string(bytes: const u8[:], name: const u8[:]) -> i32 {
     var els: i32[>..<] = [];
     for b in bytes { els.push(c_int(T_I8, b as i64)); }
@@ -962,7 +962,7 @@ fn lcs_optimize_call_impl(ci: i32, callee: i32, is_ccc: bool) -> i32 {
     return -1;
 }
 
-// new GlobalVariable(M, Ty, true, PrivateLinkage, Init, Name) with unnamed_addr and align 1 (CreateGlobalString)
+// new GlobalVariable(M, Ty, true, PrivateLinkage, Init, Name) with unnamed_addr and the preferred i8 alignment (CreateGlobalString)
 fn module_new_private_string(init: i32, name: const u8[:]) -> i32 {
     let m = globs[glob_of(inst_func(icb_pos_or_end()))].module;
     let gv = new_glob(VK_GVAR, ty_ptr(0), -1, 1);
@@ -974,7 +974,7 @@ fn module_new_private_string(init: i32, name: const u8[:]) -> i32 {
     globs[g].linkage = LK_PRIVATE as u8;
     globs[g].dso_local = 1;
     globs[g].unnamed = 2;
-    globs[g].align = 1;
+    globs[g].align = (log2_exact(dl_align(T_I8, false)) + 1) as u8;   // DL.getPrefTypeAlign(i8)
     set_op(gv, 0, init);
     symtab_set_name(modules[m].symtab, gv, name, true);
     module_append_global(gv);

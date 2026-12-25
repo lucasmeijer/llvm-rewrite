@@ -289,6 +289,9 @@ var irb_head: bool = false;   // the iterator has its head bit set (don't adopt 
 var irb_dl: i32 = -1;
 var irb_prefix: u8[>..];
 var irb_prefixed: bool = true;
+// the Instrumentor's IRBuilderCallbackInserter: with irb_track set, every inserted instruction is recorded
+var irb_track: bool = false;
+var irb_tracked: i32[>..<];
 
 fn irb_set_before(i: i32) { irb_bb = inst_parent(i); irb_pos = i; irb_head = false; irb_dl = inst_get_md(i, 0); }
 fn irb_set_end(bb: i32) { irb_bb = bb; irb_pos = -1; irb_head = false; }
@@ -314,6 +317,7 @@ fn irb_insert(iv: i32, name: const u8[:], named: bool) -> i32 {
         if nm.len > 0 && vals[iv].ty != T_VOID { set_name(iv, nm); }
     }
     if irb_dl >= 0 { inst_set_md(iv, 0, irb_dl); }
+    if irb_track { irb_tracked.push(iv); }
     return iv;
 }
 
@@ -381,7 +385,8 @@ fn irb_store(v: i32, p: i32, align: i64, vol: bool) -> i32 {
 fn irb_gep(srcty: i32, p: i32, idxs: const i32[:], flags: u8, name: const u8[:], named: bool) -> i32 {
     var allc = is_constant(p);
     for x in idxs { if !is_constant(x) { allc = false; } }
-    if allc { return ce_gep(srcty, p, idxs, flags, -1); }
+    // ConstantFolder::FoldGEP: no constant expression over a scalable source type (isSupportedGetElementPtr)
+    if allc && !dl_ty_scalable(srcty) { return ce_gep(srcty, p, idxs, flags, -1); }
     var opsv: i32[>..<] = [];
     opsv.push(p);
     for x in idxs { opsv.push(x); }

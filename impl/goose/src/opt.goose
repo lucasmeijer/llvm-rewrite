@@ -17,6 +17,7 @@ import summary;
 import ipo_globals;
 import verifier;
 import wpd;
+import instrumentor_cfg;
 
 fn main() {
     let av = args();
@@ -206,6 +207,8 @@ fn main() {
         run_pipeline(root, cur_module);
     }
     if errbuf.len > 0 { write_stderr(errbuf); }
+    // NewPMDriver: a pass reported an error (DiagnosticHandler::HasErrors): fail without writing the output
+    if inm_had_error { exit(1); }
     if rm_yaml && !write_file(rm_yaml_path, rm_yaml_out) { write_stderr("opt: cannot write the remark file\n"); exit(1); }
     if layout_stats { layout_stats_print(); }
     if disable_output { return; }

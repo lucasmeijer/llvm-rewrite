@@ -366,7 +366,7 @@ fn sp_create_fail_bb(fv: i32) -> i32 {
     return fb;
 }
 
-// IRBuilder::CreateGlobalString(Str, Name): private unnamed_addr constant [N+1 x i8], align 1, at the module's end
+// IRBuilder::CreateGlobalString(Str, Name): private unnamed_addr constant [N+1 x i8] aligned to the preferred i8 alignment, at the module's end
 fn sp_create_global_string(m: i32, bytes: const u8[:], name: const u8[:]) -> i32 {
     var els: i32[>..<] = [];
     for b in bytes { els.push(c_int(T_I8, b as i64)); }
@@ -381,7 +381,7 @@ fn sp_create_global_string(m: i32, bytes: const u8[:], name: const u8[:]) -> i32
     globs[g].linkage = LK_PRIVATE as u8;
     globs[g].dso_local = 1;
     globs[g].unnamed = 2;
-    globs[g].align = 1;
+    globs[g].align = (log2_exact(dl_align(T_I8, false)) + 1) as u8;   // DL.getPrefTypeAlign(i8)
     set_op(gv, 0, init);
     symtab_set_name(modules[m].symtab, gv, name, true);
     module_append_global(gv);

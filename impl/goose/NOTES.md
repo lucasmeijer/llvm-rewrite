@@ -2134,6 +2134,17 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- Instrumentor (2026-12-25; instrumentor.goose, instrumentor_cfg.goose (config data, JSON read / write, stub
+  printer), instrumentor_json.goose, instrumentor_util.goose (regex, Itanium demangler subset, filters),
+  instrumentor_rt_helper.goose): all 26 Instrumentor checks; corpus sweeps of the default config and four test
+  configs: 0 differs. Loud: demangling beyond plain Itanium function names (templates, operators, ctors, special
+  names, clone suffixes, non-Itanium schemes), regex bounds / back-references / bracket classes, named sync
+  scopes, '-' as a file name. The demangler's nested-name rule: every prefix is a substitution, the complete
+  name only when it is a type. Shared fixes found by the sweeps: CreateGlobalString aligns to the DataLayout's
+  preferred i8 alignment (here and in simplify_libcalls / stack_protector); sroa.goose's irb_gep does not fold a
+  GEP over a scalable source type (ConstantFolder::FoldGEP's isSupportedGetElementPtr); an alloca's address
+  space is insts[].as_ (set it with the A<n> alloca address space); irb_track / irb_tracked record the
+  builder's insertions (IRBuilderCallbackInserter).
 - instrprof (instrprof.goose, 2026-12-25; L1.extra.pgo.instrprof): InstrLowerer with the __llvm_prf_* globals, value
   profiling, bitmaps, counter relocation / atomic / conditional updates, ELF / COFF / MachO sections. NEW DEPENDENCY:
   hostzlib.c (in opt.build / llc.build) loads the system libz.so.1 with dlopen at run time, because LLVM's opt
