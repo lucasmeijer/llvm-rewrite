@@ -61,6 +61,20 @@ fn ii_attr_same(x: i32, y: i32) -> bool {
     return a.i1 == b.i1 && a.i2 == b.i2 && a.ty == b.ty && a.skey == b.skey && a.sval == b.sval;
 }
 
+// AttributeList equality: lists are uniqued by attribute id, but range / initializes attributes are not uniqued
+// by content, so equal lists can have different ids
+fn ii_alist_equal(la: i32, lb: i32) -> bool {
+    if alists[la].n != alists[lb].n { return false; }
+    for k in alists[la].n as i64 {
+        let sa = alist_runs[alists[la].at + k];
+        let sb = alist_runs[alists[lb].at + k];
+        if sa == sb { continue; }
+        if aset_n(sa) != aset_n(sb) { return false; }
+        for j in aset_n(sa) { if !ii_attr_same(aset_attr(sa, j), aset_attr(sb, j)) { return false; } }
+    }
+    return true;
+}
+
 // Attribute::cmpKind: enum attributes by kind, then string attributes by key
 fn ii_attr_cmp_kind(x: i32, y: i32) -> i64 {
     let a = attrs[x];
@@ -221,7 +235,7 @@ fn ii_has_same_special_state(a: i32, b: i32, ignore_align: bool, intersect_attrs
         if intersect_attrs {
             let ok, l = ii_alist_intersect(x.attrs, y.attrs);
             if !ok { return false; }
-        } else if x.attrs != y.attrs { return false; }
+        } else if x.attrs != y.attrs && !ii_alist_equal(x.attrs, y.attrs) { return false; }
         return ii_same_bundle_schema(a, b);
     }
     if o == OP_SWITCH {

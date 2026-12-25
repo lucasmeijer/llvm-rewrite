@@ -221,6 +221,7 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "pass-remarks-missed", "pass-remarks-analysis",
     "extract-blocks-file", "extract-blocks-erase-funcs",
     "enable-store-refinement", "enable-phi-of-ops",
+    "no-ir-sim-branch-matching", "no-ir-sim-indirect-calls", "ir-sim-calls-by-name", "no-ir-sim-intrinsics", "goose-sim-debug", "ir-outlining-no-cost", "enable-linkonceodr-ir-outlining",
     "rewrite-map-file", "prefetch-distance", "min-prefetch-stride", "max-prefetch-iters-ahead", "loop-prefetch-writes", "enable-x86-scalar-amx",
     "disable-partial-inlining", "disable-mr-partial-inlining", "pi-force-live-exit-outline", "pi-mark-coldcc",
     "skip-partial-inlining-cost-analysis", "min-region-size-ratio", "min-block-execution", "cold-branch-ratio",
@@ -267,13 +268,13 @@ fn flags_check_unsupported() {
     // are accepted as the -pass-remarks regex
     let pr = flag_str("pass-remarks");
     if flag_given("pass-remarks") && pr != "wholeprogramdevirt" && pr != "loop-unroll-and-jam" && pr != "hotcoldsplit" &&
-       pr != "partial-inlining" && pr != "loop-vectorize" && pr != "vplan" && pr != "transform-warning" {
+       pr != "iroutliner" && pr != "partial-inlining" && pr != "loop-vectorize" && pr != "vplan" && pr != "transform-warning" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
     }
     // missed / analysis remarks: partial_inliner.goose and the vectorizer remarks (remarks.goose)
     for fl in ["pass-remarks-missed", "pass-remarks-analysis"] {
         let v = flag_str(fl);
-        if flag_given(fl) && v != "partial-inlining" && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" {
+        if flag_given(fl) && v != "partial-inlining" && !(fl == "pass-remarks-missed" && v == "iroutliner") && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" {
             fatal(str("opt: -", fl, "=", flag_str(fl), " (optimization remarks of other passes) is not supported yet"));
         }
     }

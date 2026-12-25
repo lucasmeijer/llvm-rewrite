@@ -28,6 +28,21 @@ both passes (see impl/jai/NOTES.md for the numbers).
 
 ## Behaviour that is easy to get wrong
 
+- findCandidates clears `CandsForRepSubstring` only after a repeated substring that produced two or more
+  candidates: a substring with a single legal occurrence leaves it in the vector, and it is compared with the next
+  substring's candidates (of another length: compareStructure says no, but it can still start a group of its own).
+- The canonical maps (NumberToCanonNum / CanonNumToNumber) are only ever looked up, never iterated, so the address
+  order in which createCanonicalRelationFrom fills them does not matter unless two values claim one canonical number.
+- The overall function is created in the DataLayout's program address space (`P<n>`, so calls print
+  `call addrspace(n)`), and its DISubprogram's linkageName is the Mangler's name: the DataLayout global prefix
+  (`_` for `m:o` and `m:x`, nothing otherwise) plus the name (Transforms/MergeFunc/nonzero-address-spaces.ll,
+  Transforms/LoopVectorize/no_switch.ll under `-passes=iroutliner -ir-outlining-no-cost`).
+- replaceArgumentUses takes `DT.getDescendants(BB)` of the store of each output (after `DT.insertEdge(entry, BB)` when
+  BB is unreachable): exactly the blocks reachable from BB that the entry cannot reach without passing through BB.
+  The order does not matter, since every return value has its own output block.
+- CodeExtractorAnalysisCache strips inbounds constant GEPs with stripInBoundsConstantOffsets, whose Visited set stops
+  at a GEP of itself in unreachable code (Transforms/GVN/crash.ll).
+
 - A GEP without indices (`getelementptr i8, ptr %p`) is close to nothing: isClose does
   `all_of(drop_begin(zip(GEP->indices(), Other->indices())), ...)`, and `drop_begin` of the empty zip steps past its
   end, so the comparison reads the memory behind the operand lists (the GEPs' `Type *`, then their ilist links, which

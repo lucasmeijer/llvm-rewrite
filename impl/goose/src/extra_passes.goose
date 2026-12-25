@@ -42,6 +42,8 @@ import hot_cold_split;
 import partial_inliner;
 import predicate_info;
 import newgvn;
+import ir_similarity;
+import ir_outliner;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -123,6 +125,8 @@ let XP_REWRITE_SYMBOLS = 1923;
 let XP_STATIC_DATA_ANNOTATOR = 1924;
 let XP_X86_WINEHSTATE = 1925;
 let XP_REQUIRE_STATIC_DATA_PROFILE_INFO = 1926;
+let XP_PRINT_IR_SIMILARITY = 1927;
+let XP_IR_OUTLINER = 1928;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -410,6 +414,8 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "static-data-annotator" { return XP_STATIC_DATA_ANNOTATOR as i32, 0, false; }
     if name == "x86-winehstate" { return XP_X86_WINEHSTATE as i32, 0, false; }
     if name == "require<static-data-profile-info>" { return XP_REQUIRE_STATIC_DATA_PROFILE_INFO as i32, 0, true; }
+    if name == "print-ir-similarity" { return XP_PRINT_IR_SIMILARITY as i32, 0, true; }
+    if name == "iroutliner" { return XP_IR_OUTLINER as i32, 0, false; }
     if xp_param_name_is(name, "global-merge") { return XP_GLOBAL_MERGE as i32, xp_global_merge_params(xp_params(name, "global-merge")), false; }
     if name == "require<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 0, true; }
     if name == "invalidate<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 1, true; }
@@ -500,6 +506,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_STATIC_DATA_ANNOTATOR => "StaticDataAnnoatorPass",
         XP_X86_WINEHSTATE => "X86WinEHStatePass",
         XP_REQUIRE_STATIC_DATA_PROFILE_INFO => "RequireAnalysisPass<llvm::StaticDataProfileInfoAnalysis, llvm::Module>",
+        XP_PRINT_IR_SIMILARITY => "IRSimilarityAnalysisPrinterPass",
+        XP_IR_OUTLINER => "IROutlinerPass",
         XP_REQUIRE_DDG => "RequireAnalysisPass<llvm::DDGAnalysis, llvm::Loop>",
         XP_REQUIRE_COLLECTOR_METADATA => "RequireAnalysisPass",
         XP_PRINT_LOOP => "PrintLoopPass",
@@ -639,6 +647,8 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         },
         XP_X86_WINEHSTATE => { xp_x86_winehstate_check(m); return PA_ALL; },
         XP_REQUIRE_STATIC_DATA_PROFILE_INFO => { return PA_ALL; },
+        XP_PRINT_IR_SIMILARITY => { ir_similarity_print(m); return PA_ALL; },
+        XP_IR_OUTLINER => { return ir_outliner_run(m); },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;

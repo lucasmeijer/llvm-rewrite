@@ -182,7 +182,7 @@ fn cu_same_bundle_schema(a: i32, b: i32) -> bool {
 fn cu_call_attrs_same(a: i32, b: i32, intersect: bool) -> bool {
     let la = insts[inst_of(a)].attrs;
     let lb = insts[inst_of(b)].attrs;
-    if la == lb { return true; }
+    if la == lb || ii_alist_equal(la, lb) { return true; }
     if !intersect { return false; }
     let r, ok = cu_alist_intersect(la, lb);
     return ok;

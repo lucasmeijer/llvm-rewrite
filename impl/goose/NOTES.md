@@ -2122,6 +2122,19 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   metadata-as-value operand naming an instruction is loud (untracked MetadataAsValue, see dinfo.goose). DFSToInstr holds -2 - access for MemoryPhis. -enable-newgvn / -enable-gvn-sink /
   -hot-cold-split / -enable-partial-inlining are still rejected by pipelines.goose (no test uses them; the
   passes exist now).
+- IROutliner (L1.extra.ir-outliner, 2026-12-25): ir_similarity.goose (IRSimilarityIdentifier, SuffixTree,
+  print-ir-similarity), ir_outliner.goose, over llvm_densemap.goose: a pooled LLVM 23 DenseMap<unsigned> with the
+  exact bucket layout (iteration order is what the analysis prints and how it picks set elements; use it for any
+  other port that iterates a DenseMap of integers). The IRInstructionData records are indexed by InstrList
+  position, and the IRInstructionDataList is emulated with simple_ilist's exact pointer updates and a sentinel
+  (IDL_SENT), self-linked tail rows included (knowledge/llvm/ir-outliner.md). Address-ordered choices: candidates
+  whose canonical numbering would differ between the possible orders get `cd_amb`, and the outliner fails loudly
+  on them (no corpus file does). Sweeps: print-ir-similarity 12167/12168 identical (the other is a Verifier message
+  on invalid input), `iroutliner` with and without -ir-outlining-no-cost: every compared file identical; about 2x
+  LLVM's time (oourafft.ll, 4.7k lines). The cost model needs tti_init_function per costed function. Goose-specific trap the
+  sweep found: AttributeLists holding `range(...)` (or initializes) are not uniqued by content, so equal call
+  attribute lists can have different ids; cu_call_attrs_same and ii_has_same_special_state now fall back to
+  ii_alist_equal.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 

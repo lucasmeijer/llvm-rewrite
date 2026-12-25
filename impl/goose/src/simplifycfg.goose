@@ -3768,17 +3768,24 @@ recursive fn const_thread_or_dllimport_dependent(c: i32, dll: bool) -> bool {
 // Value::stripInBoundsConstantOffsets for a constant
 fn strip_inbounds_constant_offsets(c0: i32) -> i32 {
     var c = c0;
+    // the Visited set of stripPointerCastsAndOffsets: unreachable code can have a GEP of itself
+    var visited: i32[>..<] = [];
+    visited.push(c);
     loop {
         let o = opcode_of(c);
         if o == OP_GEP {
             if (op_flags(c) & GEP_INBOUNDS) == 0 { return c; }
             for k in 1..nops(c) { if vals[op(c, k)].kind != VK_CINT && !(is_constant(op(c, k)) && is_null_value(op(c, k))) { return c; } }
             c = op(c, 0);
-            continue;
+        } else if o == OP_BITCAST || o == OP_ADDRSPACECAST {
+            c = op(c, 0);
+        } else {
+            return c;
         }
-        if o == OP_BITCAST || o == OP_ADDRSPACECAST { c = op(c, 0); continue; }
-        return c;
+        for x in visited { if x == c { return c; } }
+        visited.push(c);
     }
+    return c;
 }
 
 recursive fn valid_lookup_table_constant(c: i32) -> bool {
