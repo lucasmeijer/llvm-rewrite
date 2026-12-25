@@ -16215,6 +16215,7 @@ tests/imported/llvm/Transforms/LoopVectorize/global_alias.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/global_alias.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/hints-trans.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/hints-trans.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/histograms.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/histograms.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/hoist-and-sink-mem-ops-with-invariant-pointers.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/hoist-and-sink-mem-ops-with-invariant-pointers.ll::roundtrip
@@ -16531,9 +16532,11 @@ tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-cond.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-cond.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-min-max.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-min-max.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-pred.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-pred.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-uf4.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop-uf4.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction-inloop.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/reduction-odd-interleave-counts.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/reduction-odd-interleave-counts.ll::roundtrip
