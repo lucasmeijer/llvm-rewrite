@@ -5372,3 +5372,7 @@ Not ported / next steps:
   half constants were extended with __extendhfsf2 at run time (float16-smoke -6, half_float -5). Not folded yet:
   FP_TO_FP16 / FP_TO_BF16 and BUILD_VECTOR operands. Also open: llc materializes half +0.0 with pxor although
   LegalFPImmediates has no f16 entry (not traced).
+- X86 combineXor's xor(trunc/zext(xor(x, c1)), c2) fold (xl_combine_x86.jai): `xor (trunc (ctlz x)), 63` is the BSR
+  result again; with it Regression/C/uint64_to_float has llc's exact callgrind count (was +1.4%, the last
+  callgrind gap among the runtime outliers: fp-convert, matmul_f64_4x4, mandel, flops-1/8, heapsort, n-body are all
+  equal to llc; their CPU-time ratios in `perf --runtime` are noise / alignment).
