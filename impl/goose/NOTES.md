@@ -2134,6 +2134,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- SanitizerCoverage / SanitizerBinaryMetadata (sancov.goose, sanmd.goose, 2026-12-25): all their tests but
+  tracing-comdat.ll (needs asan). Sweeps of four sancov option sets and sanmd: 0 differs. Loud: sanitizer ctors in
+  a module with the kcfi flag (setKCFIType), callback names taken by non-functions. LLVM prints the module and
+  exits 1 after its "should not be declared by the user" / gated-callbacks errors; goose exits 1 without output.
 - Instrumentor (2026-12-25; instrumentor.goose, instrumentor_cfg.goose (config data, JSON read / write, stub
   printer), instrumentor_json.goose, instrumentor_util.goose (regex, Itanium demangler subset, filters),
   instrumentor_rt_helper.goose): all 26 Instrumentor checks; corpus sweeps of the default config and four test

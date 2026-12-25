@@ -192,6 +192,17 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // SanitizerCoverage
+    "sanitizer-coverage-level", "sanitizer-coverage-trace-pc", "sanitizer-coverage-trace-pc-entry-exit",
+    "sanitizer-coverage-trace-pc-guard", "sanitizer-coverage-pc-table", "sanitizer-coverage-inline-8bit-counters",
+    "sanitizer-coverage-drop-ctors", "sanitizer-coverage-inline-bool-flag", "sanitizer-coverage-trace-compares",
+    "sanitizer-coverage-trace-divs", "sanitizer-coverage-trace-loads", "sanitizer-coverage-trace-stores",
+    "sanitizer-coverage-trace-geps", "sanitizer-coverage-prune-blocks", "sanitizer-coverage-stack-depth",
+    "sanitizer-coverage-stack-depth-callback-min", "sanitizer-coverage-control-flow",
+    "sanitizer-coverage-gated-trace-callbacks",
+    // SanitizerBinaryMetadata
+    "sanitizer-metadata-weak-callbacks", "sanitizer-metadata-nosanitize-attr", "sanitizer-metadata-covered",
+    "sanitizer-metadata-atomics", "sanitizer-metadata-uar",
     // Instrumentor
     "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",
     // IR2Vec
@@ -317,6 +328,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "sanitizer-coverage-level", "sanitizer-coverage-stack-depth-callback-min",
     "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path", "mergefunc-verify",
     "force-summary-edges-cold", "module-summary-dot-file", "summary-file", "import-instr-limit",
