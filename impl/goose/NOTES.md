@@ -2110,6 +2110,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   numbers with apfloat's fp_parse_decimal (correctly rounded, like strtod); the weights are cl::opt<float>, so they
   are parsed to float and widened. A switch's case values are not operands in LLVM 23: iv_operands skips them.
   The function vector adds per-block sums (FuncVector += BB vector), not the instruction vectors directly.
+  structural_hash.goose (print<structural-hash>[<detailed|call-target-ignored>]) builds on mergefunc.goose's xxh3;
+  hashConstant mirrors LLVM's constant kinds where goose's differ (scalable FP / byte splats are constant
+  expressions here, byte vectors VK_CVECTOR); a growable local may not live across its recursion, so the Hashes
+  vector is a run on the global sh_stk.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
   (goose_cgir's cg_check_expand_ir_insts guards it today). Traps: CreateSelectWithUnknownProfile's 4th argument is
   the PassName (the "sign" / "saturated" selects stay unnamed and get !{!"unknown", !"sign"} in a profiled

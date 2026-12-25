@@ -52,6 +52,7 @@ import place_safepoints;
 import safepoint_verifier;
 import declare_to_assign;
 import ir2vec;
+import structural_hash;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -153,6 +154,7 @@ let XP_REQUIRE_NOOP_MODULE = 1930;
 let XP_INVALIDATE_ALL_MODULE = 1931;
 let XP_PRINT_IR2VEC = 1932;
 let XP_PRINT_IR2VEC_VOCAB = 1933;
+let XP_PRINT_STRUCTURAL_HASH = 1934;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -439,6 +441,14 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL_MODULE as i32, 0, false; }
     if name == "print<ir2vec>" { return XP_PRINT_IR2VEC as i32, 0, true; }
     if name == "print<ir2vec-vocab>" { return XP_PRINT_IR2VEC_VOCAB as i32, 0, true; }
+    if xp_param_name_is(name, "print<structural-hash>") {
+        // parseStructuralHashPrinterPassOptions
+        let ps = xp_params(name, "print<structural-hash>");
+        if ps.len == 0 { return XP_PRINT_STRUCTURAL_HASH as i32, 0, true; }
+        if ps == "detailed" { return XP_PRINT_STRUCTURAL_HASH as i32, 1, true; }
+        if ps == "call-target-ignored" { return XP_PRINT_STRUCTURAL_HASH as i32, 2, true; }
+        fatal(str("opt: invalid structural hash printer parameter '", ps, "'"));
+    }
     if name == "strip" { return XP_STRIP as i32, 0, false; }
     if name == "strip-nondebug" { return XP_STRIP_NONDEBUG as i32, 0, false; }
     if name == "strip-dead-cg-profile" { return XP_STRIP_DEAD_CG_PROFILE as i32, 0, false; }
@@ -537,6 +547,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_INVALIDATE_ALL_MODULE => "InvalidateAllAnalysesPass",
         XP_PRINT_IR2VEC => "IR2VecPrinterPass",
         XP_PRINT_IR2VEC_VOCAB => "IR2VecVocabPrinterPass",
+        XP_PRINT_STRUCTURAL_HASH => "StructuralHashPrinterPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -731,6 +742,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_INVALIDATE_ALL_MODULE => { return PA_NONE; },
         XP_PRINT_IR2VEC => { ir2vec_print(m); return PA_ALL; },
         XP_PRINT_IR2VEC_VOCAB => { ir2vec_vocab_print(m); return PA_ALL; },
+        XP_PRINT_STRUCTURAL_HASH => { structural_hash_print(m, arg); return PA_ALL; },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;

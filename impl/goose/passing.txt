@@ -4790,6 +4790,7 @@ tests/imported/llvm/Analysis/StackSafetyAnalysis/extend-ptr.ll::roundtrip
 tests/imported/llvm/Analysis/StackSafetyAnalysis/lifetime.ll::roundtrip
 tests/imported/llvm/Analysis/StackSafetyAnalysis/local.ll::roundtrip
 tests/imported/llvm/Analysis/StackSafetyAnalysis/memintrin.ll::roundtrip
+tests/imported/llvm/Analysis/StructuralHash/structural-hash-printer.ll::analysis
 tests/imported/llvm/Analysis/StructuralHash/structural-hash-printer.ll::roundtrip
 tests/imported/llvm/Analysis/TypeBasedAliasAnalysis/PR17620.ll::opt
 tests/imported/llvm/Analysis/TypeBasedAliasAnalysis/PR17620.ll::roundtrip

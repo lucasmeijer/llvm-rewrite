@@ -264,7 +264,7 @@ lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # the x86 no-VariadicABIInfo exit
 lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.05  # without value profiles
 lib/Transforms/IPO/FunctionImport.cpp 0.03  # the -summary-file errors of doImportingForModuleForTest
 lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.85  # no -forceattrs-csv-path
-lib/IR/StructuralHash.cpp 0.4  # StructuralHash(F) without DetailedHash
+lib/IR/StructuralHash.cpp 1.0  # mergefunc.goose (StructuralHash(F)) and structural_hash.goose (detailed, modules, StructuralHashWithDifferences)
 lib/Support/xxhash.cpp 0.4  # xxh3_64bits
 lib/Object/ModuleSymbolTable.cpp 0.2  # CollectAsmSymbols over a statement scanner (asm_symbols.goose), no symver
 lib/Object/RecordStreamer.cpp 0.5  # the symbol states; no symver aliases

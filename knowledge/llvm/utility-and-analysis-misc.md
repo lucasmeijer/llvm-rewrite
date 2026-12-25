@@ -42,6 +42,13 @@ diffed against `opt`. Source paths are under `/opt/llvm-project-23.1.5/llvm`.
   - Verified on the whole corpus.
 - The hash of a ConstantDataSequential that is not a string, of a ConstantByte, and of a poison or undef value
   is just the type hash (none of them is a case of `hashConstant`'s switch).
+- Constant kinds that decide the hash (lib/IR/Constants.cpp ConstantVector::getSplat / ConstantVector::get, 23.1.5):
+  every FP splat is a vector-typed ConstantFP (hashAPFloat of the element), scalable ones included; every byte
+  (`bN`) splat is a vector-typed ConstantByte (type hash only); a vector or array of b8/b16/b32/b64 elements is a
+  ConstantDataSequential (type hash only; `isString` needs i8, so a b8 array is not a string).
+- `InlineAsm` is uniqued per (function type, asm string, constraints, flags), so `ValueToId` gives repeated
+  `asm` callees one id, also across functions in the module hash.
+  Verified (impl/goose): print<structural-hash>, <detailed> and <call-target-ignored> sweeps of the whole corpus.
 
 ## Stack safety and stack lifetime printers
 
