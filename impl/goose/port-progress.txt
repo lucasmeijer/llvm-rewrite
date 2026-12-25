@@ -327,6 +327,7 @@ lib/Transforms/IPO/PartialInlining.cpp 0.95  # whole new-PM pass; stale cached B
 lib/Transforms/Scalar/NewGVN.cpp 0.95  # whole pass; the debug-only verifiers are not ported
 lib/Transforms/IPO/BlockExtractor.cpp 0.9  # BlockExtractorPass whole; no legacy pass
 lib/Transforms/IPO/HotColdSplitting.cpp 0.95  # whole; the ExtractFailed remark is loud (unreachable)
+lib/Analysis/FunctionPropertiesAnalysis.cpp 0.6  # the analysis and printer; not FunctionPropertiesUpdater or the statistics pass
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.9  # no multi-module findSimilarity, no legacy wrapper pass

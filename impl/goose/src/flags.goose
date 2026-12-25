@@ -194,6 +194,9 @@ let KNOWN_FLAGS: const u8[:][] = [
 let KNOWN_FLAGS_MISC: const u8[:][] = [
     // IR2Vec
     "ir2vec-vocab-path", "ir2vec-kind", "ir2vec-opc-weight", "ir2vec-type-weight", "ir2vec-arg-weight",
+    // FunctionPropertiesAnalysis
+    "enable-detailed-function-properties", "big-basic-block-instruction-threshold",
+    "medium-basic-block-instruction-threshold", "call-with-many-arguments-threshold",
     // L1.extra.guards (guard_utils, guard_widening, loop_predication)
     "loop-fusion-peel-max-count", "loop-flatten-cost-threshold", "loop-flatten-assume-no-overflow", "loop-flatten-widen-iv", "loop-flatten-version-loops",
     "print-region-style", "structurizecfg-skip-uniform-regions", "structurizecfg-relaxed-uniform-regions",

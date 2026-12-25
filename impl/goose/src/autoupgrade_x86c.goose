@@ -245,7 +245,8 @@ fn x86_vpermt2(ci: i32, zero_mask: bool, index_form: bool) -> i32 {
     let a2 = op(ci, 2);
     if !index_form { let t = a0; a0 = a1; a1 = t; }
     let v = xc_intrinsic(ci, intr_lookup(nm), [], [a0, a1, a2], "");
-    let pt = if zero_mask { c_null(ty) } else { xc_bitcast(ci, op(ci, 1), ty, "") };
+    // ConstantAggregateZero::get (not getNullValue, a vector ConstantFP for FP elements)
+    let pt = if zero_mask { c_simple(VK_AGGZERO, ty) } else { xc_bitcast(ci, op(ci, 1), ty, "") };
     return x86_select(ci, op(ci, 3), v, pt);
 }
 
@@ -951,8 +952,9 @@ fn upgrade_x86_call4(name: const u8[:], ci: i32) -> i32 {
         let half = n / 2;
         var v0 = if (imm & 2) != 0 { op(ci, 1) } else { op(ci, 0) };
         var v1 = if (imm & 0x20) != 0 { op(ci, 1) } else { op(ci, 0) };
-        if (imm & 8) != 0 { v0 = c_null(rt); }
-        if (imm & 0x80) != 0 { v1 = c_null(rt); }
+        // ConstantAggregateZero::get
+        if (imm & 8) != 0 { v0 = c_simple(VK_AGGZERO, rt); }
+        if (imm & 0x80) != 0 { v1 = c_simple(VK_AGGZERO, rt); }
         var m: i32[>..<] = [];
         var st = if (imm & 1) != 0 { half } else { 0 };
         for i in half { m.push((st + i) as i32); }

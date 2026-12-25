@@ -53,6 +53,7 @@ import safepoint_verifier;
 import declare_to_assign;
 import ir2vec;
 import structural_hash;
+import func_properties;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -93,6 +94,7 @@ let XP_DECLARE_TO_ASSIGN = 1658;
 // name; function ones use XP_REQUIRE_NOOP_FN with arg >= 10), the statistics passes and ExtraFunctionPassManager<ShouldRunExtraVectorPasses> parsed from text (empty)
 let XP_STATS_NOOP_FN = 1660;
 let XP_EXTRA_VECTOR_PASSES = 1661;
+let XP_PRINT_FUNC_PROPERTIES = 1662;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
@@ -308,6 +310,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "count-visits" { return XP_STATS_NOOP_FN as i32, 0, false; }
     if name == "instcount" || name == "instcount<pre-opt>" { return XP_STATS_NOOP_FN as i32, 1, false; }
     if name == "extra-vector-passes" { return XP_EXTRA_VECTOR_PASSES as i32, 0, true; }
+    if name == "print<func-properties>" { return XP_PRINT_FUNC_PROPERTIES as i32, 0, true; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
@@ -540,6 +543,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_VERIFY_SAFEPOINT_IR => "SafepointIRVerifierPass",
         XP_DECLARE_TO_ASSIGN => "AssignmentTrackingPass",
         XP_STATS_NOOP_FN => "InstCountPass",
+        XP_PRINT_FUNC_PROPERTIES => "FunctionPropertiesPrinterPass",
         XP_EXTRA_VECTOR_PASSES => "ExtraFunctionPassManager<llvm::ShouldRunExtraVectorPasses>",
         XP_REQUIRE_NOOP_LOOP => "RequireAnalysisPass",
         XP_NOOP_LOOPNEST => "NoOpLoopNestPass",
@@ -648,6 +652,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_DECLARE_TO_ASSIGN => { return declare_to_assign_run(fv); },
         XP_STATS_NOOP_FN => { return PA_ALL; },
         XP_EXTRA_VECTOR_PASSES => { return PA_ALL; },
+        XP_PRINT_FUNC_PROPERTIES => { func_properties_print(fv); return PA_ALL; },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {
             if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }

@@ -2114,6 +2114,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   hashConstant mirrors LLVM's constant kinds where goose's differ (scalable FP / byte splats are constant
   expressions here, byte vectors VK_CVECTOR); a growable local may not live across its recursion, so the Hashes
   vector is a run on the global sh_stk.
+  func_properties.goose (print<func-properties>, -enable-detailed-function-properties): a BlockAddress is not a use
+  of its function in LLVM 23 (its only operand is the block), but it is one here. AutoUpgrade's x86 maskz
+  vpermt2var / vperm2f128 zero vectors are ConstantAggregateZero::get, not getNullValue (which is a vector
+  ConstantFP for FP elements): autoupgrade_x86c.goose builds VK_AGGZERO there.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
   (goose_cgir's cg_check_expand_ir_insts guards it today). Traps: CreateSelectWithUnknownProfile's 4th argument is
   the PassName (the "sign" / "saturated" selects stay unnamed and get !{!"unknown", !"sign"} in a profiled

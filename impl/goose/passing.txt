@@ -3822,6 +3822,7 @@ tests/imported/llvm/Analysis/Dominators/basic.ll::analysis
 tests/imported/llvm/Analysis/Dominators/basic.ll::roundtrip
 tests/imported/llvm/Analysis/Dominators/invoke.ll::opt
 tests/imported/llvm/Analysis/Dominators/invoke.ll::roundtrip
+tests/imported/llvm/Analysis/FunctionPropertiesAnalysis/matmul.ll::analysis
 tests/imported/llvm/Analysis/FunctionPropertiesAnalysis/matmul.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/2008-09-03-ReadGlobals.ll::roundtrip

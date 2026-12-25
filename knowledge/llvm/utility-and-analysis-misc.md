@@ -81,6 +81,10 @@ diffed against `opt`. Source paths are under `/opt/llvm-project-23.1.5/llvm`.
 - `IntrinsicCount` is incremented with `++`, not by `Direction`.
 - `FloatingPointInstructionCount` uses `isFloatTy()` (float only). `CallReturnsFloatCount` uses
   `isFloatingPointTy()`.
+- `Uses` is `F.getNumUses()` (+1 unless local linkage); a `blockaddress` is not a use of the function in LLVM 23
+  (BlockAddress's only operand is the block). Operands are classified GlobalValue, ConstantInt, ConstantFP (FP
+  splats are vector ConstantFPs), Constant, ...; AutoUpgrade's zero pass-throughs are ConstantAggregateZero
+  (Constant), not a vector ConstantFP. Verified (impl/goose): whole-corpus sweeps, plain and detailed.
 
 ## IR2Vec (lib/Analysis/IR2Vec.cpp, include/llvm/Analysis/IR2Vec.h)
 
