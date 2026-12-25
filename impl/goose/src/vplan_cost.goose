@@ -374,7 +374,13 @@ fn vpc_instruction_cost(r: i32, vf: i64) -> i64 {
         return lt_intrinsic_types(IID_experimental_vector_extract_last_active, sty, [lv_vec_ty(sty, vf), lv_vec_ty(T_I1, vf), sty], 0);
     }
     if o == VPI_FIRST_ORDER_RECURRENCE_SPLICE { return lt_shuffle(SK_SPLICE, lv_vec_ty(vp_scalar_type(vpr[r].def), vf), -1); }
-    if o == VPI_ACTIVE_LANE_MASK { vp_unported("active-lane-mask costs"); }
+    if o == VPI_ACTIVE_LANE_MASK {
+        // getIntrinsicInstrCost(get_active_lane_mask, <VF * Multiplier x i1>, {ArgTy, ArgTy})
+        if tti_kind == TTI_X86 { vp_unported("active-lane-mask costs with the X86 cost model"); }
+        let at = vp_scalar_type(vp_op(r, 0));
+        let mul = cint_lo(vp_ir(vp_op(r, 2))) as i64;
+        return lt_intrinsic_types(IID_get_active_lane_mask, lv_vec_ty(T_I1, vf * mul), [at, at], 0);
+    }
     if o == VPI_EXPLICIT_VECTOR_LENGTH { vp_unported("EVL costs"); }
     if o == VPI_REVERSE {
         let et = vp_scalar_type(vpr[r].def);

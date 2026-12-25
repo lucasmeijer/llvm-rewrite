@@ -461,6 +461,25 @@ fn vpi_generate(r: i32) -> i32 {
         for k in 1..vp_nops(r) { res = vxb_binop(OP_OR, res, vxb_freeze(vts_get(vp_op(r, k), false)), ""); }
         return if vts_vf == 1 { res } else { vxb_simple_reduction(res, RK_OR) };
     }
+    if o == VPI_ACTIVE_LANE_MASK {
+        // the first lane of the vector IV and the trip count; a compare for a scalar VF
+        let v0 = vts_get_lane(vp_op(r, 0), 0);
+        let tc = vts_get_lane(vp_op(r, 1), 0);
+        if vts_vf == 1 && !lv_sc { return vxb_cmp(36, v0, tc, name); }
+        let mul = cint_lo(vp_ir(vp_op(r, 2))) as i64;
+        let pt = ty_vector(T_I1, vts_vf * mul, lv_sc);
+        let tct = vals[tc].ty as i32;
+        return vxb_intrinsic(IID_get_active_lane_mask, [pt, tct], [v0, tc], name);
+    }
+    if o == VPI_NUM_ACTIVE_LANES {
+        // zext the i1 mask to the result type and add-reduce it
+        let m = vts_get(vp_op(r, 0), false);
+        let mt = vals[m].ty as i32;
+        let ty = vpv[vpr[r].def].ty;
+        let zt = ty_vector(ty, ty_count(mt), ty_kind(mt) == TK_SVEC);
+        let z = vxb_cast(OP_ZEXT, m, zt, "");
+        return vxb_intrinsic(IID_vector_reduce_add, [zt], [z], "");
+    }
     if o == VPI_FIRST_ACTIVE_LANE {
         let ty = vpv[vpr[r].def].ty;
         let c_false = c_int(T_I1, 0);
@@ -973,6 +992,18 @@ fn vp_execute_recipe(r: i32) {
         }
         vxb_fmf = save_fmf;
         vts_set(vpr[r].def, next, true);
+        return;
+    }
+    if k == VPR_ACTIVE_LANE_MASK_PHI {
+        // VPActiveLaneMaskPHIRecipe::execute
+        let vector_ph = vts_bb_of(vp_cfg_predecessor(vpr[r].parent, 0));
+        let sm = vts_get(vp_op(r, 0), false);
+        let header = vts_prev_bb;
+        let phi = create_inst(OP_PHI, vals[sm].ty as i32, []);
+        inst_insert_at(phi, header, first_non_phi(header), false);
+        set_name(phi, "active.lane.mask");
+        phi_add_incoming(phi, sm, vector_ph);
+        vts_set(vpr[r].def, phi, false);
         return;
     }
     if k == VPR_FIRST_ORDER_RECURRENCE_PHI {

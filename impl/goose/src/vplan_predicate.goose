@@ -5,6 +5,7 @@
 // createReplicateRegion, sinkScalarOperands, mergeReplicateRegionsIntoSuccessors, materializeHeaderMask)
 // (LLVM 23.1.5). Switches fail loudly.
 import std;
+import vplan_exec_transforms;
 import ir;
 import irutil;
 import instinfo;
@@ -708,10 +709,46 @@ fn vpt_create_and_optimize_replicate_regions() {
 // ---------------------------------------------------------------------------------------------
 // materializeHeaderMask (no active lane masks: X86's default tail-folding style is DataWithoutLaneMask)
 
+// addVPLaneMaskPhiAndUpdateExitBranch: an active-lane-mask phi (entry: the mask of part 0 in the preheader; backedge:
+// the mask of the next iteration) whose negation exits the loop
+fn vpt_add_lane_mask_phi_and_update_exit_branch() -> i32 {
+    let region = vp_vector_loop_region();
+    let eb = vp_exiting_basic_block(region);
+    let can_iv = vpb[region].can_iv;
+    let ivty = vpv[can_iv].ty;
+    let start = vp_const_int(ivty, 0);
+    // getOrCreateCanonicalIVIncrement
+    var inc = vpx_find_canonical_iv_increment(region);
+    if inc < 0 {
+        if vpv[vph.vfxuf].materialized { fatal("internal: VFxUF can be used only before it is materialized."); }
+        vpb_set_before(vp_terminator(eb));
+        inc = vpb_nary(OP_ADD as i32, [can_iv, vph.vfxuf], vpf_wrap(vpb[region].can_iv_nuw, false), vpv[can_iv].dl, "index.next", -1);
+    }
+    // clearCanonicalIVNUW
+    vp_drop_poison_generating_flags(inc);
+    vpb[region].can_iv_nuw = false;
+    let dl = vpr[inc].dl;
+    vpb_set_at_end(vp_vector_preheader());
+    let einc = vpb_nary(VPI_CANONICAL_IV_INCREMENT_FOR_PART, [start, vph.vf], vpf_wrap(false, false), dl, "index.part.next", -1);
+    let one = vp_const_int(ivty, 1);
+    let ealm = vpb_nary(VPI_ACTIVE_LANE_MASK, [vpr[einc].def, vph.trip_count, one], vpf_none(), dl, "active.lane.mask.entry", -1);
+    let phi = vp_new_single_def(VPR_ACTIVE_LANE_MASK_PHI, [vpr[ealm].def], T_I1, -1, -1);
+    let header = vpb[region].entry;
+    vp_insert_recipe(phi, header, vpb[header].first);
+    let term = vp_terminator(eb);
+    vpb_set_before(term);
+    let linc = vpb_nary(VPI_CANONICAL_IV_INCREMENT_FOR_PART, [vpr[inc].def, vph.vf], vpf_wrap(false, false), dl, "", -1);
+    let alm = vpb_nary(VPI_ACTIVE_LANE_MASK, [vpr[linc].def, vph.trip_count, one], vpf_none(), dl, "active.lane.mask.next", -1);
+    vp_add_operand(phi, vpr[alm].def);
+    let nm = vpb_not(vpr[alm].def, dl, "");
+    vpb_nary(VPI_BRANCH_ON_COND, [vpr[nm].def], vpf_none(), dl, "", -1);
+    vp_erase_recipe(term);
+    return vpr[phi].def;
+}
 fn vpt_materialize_header_mask(use_alm: bool, use_alm_cf: bool) {
     let hm = vp_used_header_mask();
     if hm < 0 { return; }
-    if use_alm || use_alm_cf { vp_unported("active lane masks"); }
+    if use_alm_cf { vp_rauw(hm, vpt_add_lane_mask_phi_and_update_exit_branch()); return; }
     let region = vp_vector_loop_region();
     let header = vpb[region].entry;
     vpb_set_at(header, vp_first_non_phi(header));
@@ -719,8 +756,16 @@ fn vpt_materialize_header_mask(use_alm: bool, use_alm_cf: bool) {
     let w = vp_new_single_def(VPR_WIDEN_CANONICAL_IV, [can_iv], vpv[can_iv].ty, -1, -1);
     vpr[w].f = vpf_wrap(true, false);
     vpb_insert(w);
-    let m = vpb_icmp(37, vpr[w].def, vp_or_create_backedge_taken_count(), -1, "");
-    vp_rauw(hm, vpr[m].def);
+    var m: i32 = -1;
+    if use_alm {
+        // ActiveLaneMask(WideCanonicalIV, TripCount, ALMMultiplier = 1)
+        m = vp_val(vpb_nary(VPI_ACTIVE_LANE_MASK, [vpr[w].def, vph.trip_count, vp_const_int(vpv[can_iv].ty, 1)], vpf_none(), -1, "active.lane.mask", -1));
+    } else {
+        let btc = vp_or_create_backedge_taken_count();
+        let c = vpb_icmp(37, vpr[w].def, btc, -1, "");
+        m = vpr[c].def;
+    }
+    vp_rauw(hm, m);
 }
 
 // ---------------------------------------------------------------------------------------------

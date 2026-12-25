@@ -891,6 +891,7 @@ fn lvp_try_to_build_vplan() -> bool {
     while vf < lvp_range_end { vp_add_vf(vf); vf *= 2; }
     vph.name = intern("Initial VPlan");
     vpt_drop_poison_generating_recipes();
+    if cm_mask_partial_aliasing() { vpt_attach_alias_mask_to_header_mask(); }
     return true;
 }
 
@@ -971,8 +972,9 @@ fn lvp_add_reduction_result_computation() {
             vp_erase_recipe(bd0);
         }
         let orig_exiting = vp_op(phir, 1);
-        // remove the predicated select unless the target wants it (usePredicatedReductionSelect: false on X86)
-        if hm >= 0 && !rk_is_find_last(rk) && !flag_bool("prefer-predicated-reduction-select", false) {
+        // remove the predicated select unless usePredicatedReductionSelect (alias masking, FindLast, the flag; the
+        // X86 TTI does not prefer it)
+        if hm >= 0 && !rk_is_find_last(rk) && !cm_mask_partial_aliasing() && !flag_bool("prefer-predicated-reduction-select", false) {
             let oks, c, t, f = vpm_select(vp_op(phir, 1));
             if oks && c == hm && f == vpr[phir].def { vp_set_operand(phir, 1, t); }
         }

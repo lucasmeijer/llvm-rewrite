@@ -1818,6 +1818,19 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   Profitable with a scalar cost (only reached with candidates). Sweeps with `'vscale x 4'` and `'vscale x 2'
   -force-vector-interleave=2` over the corpus: 0 silent (they also found a fixed-VF bug, the commuted `add (sub 0, x)`
   simplification).
+- **Partial-alias masking and active lane masks (2026-12-25).** `-force-partial-aliasing-vectorization`
+  (tryToEnablePartialAliasMasking in lv_pass: diff checks, no fixed-order recurrences, no reverse accesses): the CM's
+  isUniform / isUniformMemOp see an unknown VF (`cm_is_uniform`), no memory runtime checks, a predicated reduction
+  select, attachAliasMaskToHeaderMask (vplan_transforms) at plan construction, materializeAliasMask(CheckBlock)
+  (lv_exec: `llvm.loop.dependence.war.mask` per diff check, NumActiveLanes as the clamped VF/VFxUF, the
+  "vector.clamped.vf.check" block), IC 1, no epilogue. Tail-folding styles `data` (ActiveLaneMask header mask) and
+  `data-and-control` (addVPLaneMaskPhiAndUpdateExitBranch, VPActiveLaneMaskPHIRecipe) are ported; loud: X86
+  get_active_lane_mask costs (BasicTTI expands it via uadd_sat), unrolled lane-mask phis, wide lane masks.
+- Known silent mismatches (pre-existing, only with tail folding + `-force-target-supports-masked-memory-ops`, e.g.
+  `-tail-folding-policy=must-fold-tail`): pointers with huge strides (2^62+1 in
+  Analysis/LoopAccessAnalysis/inbounds-gep-in-predicated-blocks.ll, 2^63-1 in DependenceAnalysis/
+  rdiv-minor-algebra.ll and strong-siv-addrec-wrap.ll): LLVM widens them as (reverse) consecutive accesses under a
+  SCEV no-wrap predicate, goose scalarizes them (getPtrStride / isConsecutivePtr with Assume in predicated blocks).
 - **Optimization remarks (2026-12-24, remarks.goose).** `-pass-remarks{,-missed,-analysis}=` accept only the plain
   name of a pass whose remark sites are ported (`rm_ported_pass`: loop-vectorize, vplan, transform-warning,
   wholeprogramdevirt, loop-unroll-and-jam); a regex or another pass fails loudly. `-pass-remarks-with-hotness` and a

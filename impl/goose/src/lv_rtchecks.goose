@@ -139,7 +139,8 @@ fn lrt_create(l: i32, union_pred: i32, vf: i64, ic: i64) {
         lrt_snapshot(lrt_scev_ins, lrt_scev_flags);
         sx_end();
     }
-    if rpc_need {
+    // (with partial alias masking the alias mask, generated later in VPlan, replaces the memory checks)
+    if rpc_need && !cm_mask_partial_aliasing() {
         let pred = if lrt_scev_block >= 0 { lrt_scev_block } else { ph };
         lrt_mem_block = lrt_split(pred, "vector.memcheck");
         sx_begin("scev.check", false);

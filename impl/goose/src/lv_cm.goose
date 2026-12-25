@@ -23,6 +23,7 @@ import tti_vec;
 import tti_x86_vec;
 import iv_descriptors;
 import lv_legality;
+import lv_pass;
 import lv_interleave;
 import lv_cost;
 
@@ -169,7 +170,7 @@ fn cm_collect_loop_uniforms(vf: i64) {
             for x in cm_uni_vfs { if x == prev_vf { has_prev = true; } }
             if has_prev && !hm_has(cm_uni, cm_key(prev_vf, i)) { return false; }
         }
-        if !lvl_is_uniform_mem_op(i, vf) { return false; }
+        if !cm_is_uniform_mem_op(i, vf) { return false; }
         if iop(i) == OP_LOAD { return true; }
         return ivd_loop_invariant(l, op(i, 0));
     }
@@ -199,7 +200,7 @@ fn cm_collect_loop_uniforms(vf: i64) {
             }
             let ptr = laa_ldst_ptr(i);
             if ptr < 0 { i = inst_next(i); continue; }
-            if is_inst(ptr) && lvl_is_uniform(ptr, vf) { add_if_allowed(ptr); }
+            if is_inst(ptr) && cm_is_uniform(ptr, vf) { add_if_allowed(ptr); }
             if is_uniform_mem_op_use(i) { add_if_allowed(i); }
             if is_vectorized_mem_access_use(i, ptr) {
                 if ivd_set_add(huu_set, ptr) { has_uniform_use.push(ptr); }

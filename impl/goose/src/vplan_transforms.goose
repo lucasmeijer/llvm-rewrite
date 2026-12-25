@@ -1110,6 +1110,18 @@ fn vp_end_pointer_materialize_offset(r: i32, part: i64) {
     vp_add_operand(r, vpr[off].def);
 }
 
+// VPlanTransforms::attachAliasMaskToHeaderMask: the header mask's users get HeaderMask & IncomingAliasMask (a
+// placeholder in the vector preheader, replaced by materializeAliasMask)
+fn vpt_attach_alias_mask_to_header_mask() {
+    let region = vp_vector_loop_region();
+    let hm = vpb[region].header_mask;
+    vpb_set_at_end(vp_vector_preheader());
+    let am = vpb_nary(VPI_INCOMING_ALIAS_MASK, [], vpf_none(), -1, "incoming.alias.mask", T_I1);
+    let header = vpb[region].entry;
+    vpb_set_at(header, vp_first_non_phi(header));
+    let a = vpb_nary(OP_AND as i32, [hm, vpr[am].def], vp_default_flags(OP_AND as i32, -1), -1, "", -1);
+    vp_replace_uses_with_if(hm, vpr[a].def) { u, i => u != a };
+}
 // VPlanTransforms::optimize
 fn vpt_optimize() {
     vpt_remove_redundant_induction_casts();

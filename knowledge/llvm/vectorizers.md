@@ -503,6 +503,16 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
 - VPlan simplifyRecipe's `m_c_Add(m_VPValue(X), m_Sub(m_ZeroInt(), m_VPValue(Y)))` tries the sub as operand 1
   first: `add (sub 0, A), (sub 0, B)` becomes `sub (sub 0, A), B` (reverse end pointers of part > 0).
 
+## LoopVectorize partial-alias masking (`-force-partial-aliasing-vectorization`, verified on the imported alias-mask*.ll)
+- Only with tail folding, diff checks, no fixed-order recurrence and no reverse access; then the cost model asks
+  isUniform / isUniformMemOp without a VF (the runtime VF is anywhere in [2, VF]), GeneratedRTChecks creates no memory
+  check block, reductions keep the predicated select, and the plan's header mask users get `HeaderMask &
+  incoming.alias.mask`. executePlan then (after replicateByVF) builds "vector.clamped.vf.check": the AND of
+  `llvm.loop.dependence.war.mask(src, sink, size)` over the diff checks (ptrtoaddr ints, frozen when needed),
+  `num.active.lanes` = reduce.add of its zext (index type of address space 0, zext/trunc to the IV type), bypass when
+  `clampedVF <=u 1` or `(UMAX - TC) <u clampedVF`; the vector trip count is materialized with VFxUF as the step and
+  VF / VFxUF become the clamped VF (so `index.next` adds it, without nuw). IC is forced to 1, no epilogue.
+
 ## SLP REVEC (`-slp-revec`), verified on SLPVectorizer/revec*.ll and -slp-revec sweeps
 - A vector-typed "scalar" `<n x T>` is vectorized as a wider `<VF*n x T>` (getWidenedType); every mask over
   "elements" is expanded to lanes with transformScalarShuffleIndiciesToVector (createShuffle for cost and codegen,

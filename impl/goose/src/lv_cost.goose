@@ -412,7 +412,7 @@ fn cm_gather_scatter_cost(i: i32, vf: i64) -> i64 {
     let align = cm_ld_align(i);
     let ptr = laa_ldst_ptr(i);
     var pty = vals[ptr].ty as i32;
-    if !lvl_is_uniform(ptr, vf) { pty = lv_vec_ty(pty, vf); }
+    if !cm_is_uniform(ptr, vf) { pty = lv_vec_ty(pty, vf); }
     let id = if iop(i) == OP_LOAD { IID_masked_gather } else { IID_masked_scatter };
     return lc_add(lt_address_computation(pty, false, -1), lt_mem_intrinsic(id as i32, vty, ptr, cm_is_mask_required(i), align, 0));
 }
@@ -839,7 +839,7 @@ fn cm_set_cost_based_widening_decision(vf: i64) {
         while i >= 0 {
             let ptr = laa_ldst_ptr(i);
             if ptr < 0 { i = inst_next(i); continue; }
-            if lvl_is_uniform_mem_op(i, vf) {
+            if cm_is_uniform_mem_op(i, vf) {
                 let gs = if cfg_is_legal_gather_or_scatter(i, vf) { cm_gather_scatter_cost(i, vf) } else { LC_INVALID };
                 // IsLegalToScalarize: always for fixed VFs; scalable ones without tail folding, loads, and stores of
                 // loop-invariant values
@@ -921,7 +921,7 @@ fn cm_set_cost_based_widening_decision(vf: i64) {
     for x in addr_defs {
         if iop(x) == OP_LOAD {
             let d = cm_get_widening_decision(x, vf);
-            if !cm_is_predicated_inst(x) && (d == CM_WIDEN || d == CM_WIDEN_REVERSE || (!lvl_is_uniform_mem_op(x, vf) && d == CM_SCALARIZE)) {
+            if !cm_is_predicated_inst(x) && (d == CM_WIDEN || d == CM_WIDEN_REVERSE || (!cm_is_uniform_mem_op(x, vf) && d == CM_SCALARIZE)) {
                 cm_set_widening_decision(x, vf, CM_SCALARIZE, lc_mul(cm_memory_instruction_cost(x, 1), vf));
                 update_mem_op_user_cost(x);
             } else if iai_is_interleaved(x) {

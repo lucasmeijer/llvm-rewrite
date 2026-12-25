@@ -61,6 +61,60 @@ fn lvx_check_discriminators() {
         vp_unported("duplication-factor discriminators (debug-info-for-profiling)");
     }
 }
+// VPlanTransforms::materializeAliasMask(Plan, AliasCheckVPBB, DiffChecks): the AND of the
+// llvm.loop.dependence.war.mask of every diff check replaces the incoming alias mask; returns the clamped VF
+// (NumActiveLanes of the mask, zext-or-trunc to the canonical IV type)
+fn lvx_materialize_alias_mask(check: i32) -> i32 {
+    vpb_set_at_end(check);
+    var inc: i32 = -1;
+    var r = vpb[vp_vector_preheader()].first;
+    while r >= 0 { if vpr[r].kind == VPR_INSTRUCTION && vpr[r].opcode == VPI_INCOMING_ALIAS_MASK { inc = r; break; } r = vpr[r].next; }
+    if inc < 0 { fatal("internal: loop-vectorize: Expected an alias mask!"); }
+    var mask: i32 = -1;
+    var k: i64 = 0;
+    while k < rpc_diff.len {
+        var src = vp_get_or_create_value_for_scev(rpc_diff[k]);
+        var sink = vp_get_or_create_value_for_scev(rpc_diff[k + 1]);
+        let size = rpc_diff[k + 2] as i64;
+        let freeze = rpc_diff[k + 3] != 0;
+        k += 4;
+        let at = vp_scalar_type(src);
+        vpb_set_at_end(check);
+        if freeze {
+            src = vp_val(vpb_nary(OP_FREEZE as i32, [src], vpf_none(), -1, "", at));
+            sink = vp_val(vpb_nary(OP_FREEZE as i32, [sink], vpf_none(), -1, "", at));
+        }
+        let w = vp_new_single_def(VPR_WIDEN_INTRINSIC, [src, sink, vp_const_int(at, size as u64)], T_I1, -1, -1);
+        vpr[w].iid = IID_loop_dependence_war_mask;
+        vpb_insert(w);
+        if mask >= 0 { mask = vp_val(vpb_nary(OP_AND as i32, [mask, vpr[w].def], vp_default_flags(OP_AND as i32, -1), -1, "", -1)); }
+        else { mask = vpr[w].def; }
+    }
+    let ivty = vpv[vpb[vp_vector_loop_region()].can_iv].ty;
+    let ity = ty_int(dl_ptr(0).idx);
+    let na = vp_val(vpb_nary(VPI_NUM_ACTIVE_LANES, [mask], vpf_none(), -1, "num.active.lanes", ity));
+    let cvf = vpb_scalar_zext_or_trunc(na, ivty, ity, -1);
+    vp_rauw(vpr[inc].def, mask);
+    return cvf;
+}
+// VPlanTransforms::materializeAliasMaskCheckBlock: "vector.clamped.vf.check" bypasses the vector loop when the
+// clamped VF is at most 1 or the step could overflow; VF and VFxUF become the clamped VF
+fn lvx_materialize_alias_mask_check_block(has_bw: bool) {
+    let check = vp_create_basic_block("vector.clamped.vf.check");
+    let cvf = lvx_materialize_alias_mask(check);
+    vpb_set_at_end(check);
+    let tcty = vp_scalar_type(vph.trip_count);
+    let is_scalar = vpb_icmp(P_ULE, cvf, vp_const_int(tcty, 1), -1, "vf.is.scalar");
+    let wmask: u64 = if ty_bits(tcty) >= 64 { 0xFFFFFFFFFFFFFFFF } else { ((1 as u64) << (ty_bits(tcty) as u64)) - 1 };
+    let dist = vpb_sub(vp_const_int(tcty, wmask), vph.trip_count, -1, "", false, false);
+    let tcc = vpb_icmp(P_ULT, vpr[dist].def, cvf, -1, "vf.step.overflow");
+    let cond = vpb_nary(OP_OR as i32, [vpr[is_scalar].def, vpr[tcc].def], vp_default_flags(OP_OR as i32, -1), -1, "", -1);
+    lvx_attach_vp_check_block(vpr[cond].def, check, has_bw);
+    vpx_materialize_vector_trip_count(vp_vector_preheader(), true, false, vph.vfxuf);
+    if xv_get(vph.ufs, 0) != 1 { fatal("internal: loop-vectorize: Clamped VF not supported with interleaving"); }
+    vp_rauw(vph.vf, cvf);
+    vp_rauw(vph.vfxuf, cvf);
+}
 // attachRuntimeChecks(Plan, RTChecks, HasBranchWeights)
 fn lvx_attach_runtime_checks(has_bw: bool) {
     let sc, sb = lrt_scev_checks();
@@ -75,8 +129,10 @@ fn lvx_attach_runtime_checks(has_bw: bool) {
 }
 // VPlanTransforms::attachCheckBlock: insertCheckBlockBeforeVectorLoop + addBypassBranch
 fn lvx_attach_check_block(cond: i32, bb: i32, has_bw: bool) {
-    let cv = vp_live_in(cond);
-    let cb = vp_create_ir_basic_block(bb);
+    lvx_attach_vp_check_block(vp_live_in(cond), vp_create_ir_basic_block(bb), has_bw);
+}
+// attachVPCheckBlock(Plan, Cond, CheckBlock, AddBranchWeights): insertCheckBlockBeforeVectorLoop + addBypassBranch
+fn lvx_attach_vp_check_block(cv: i32, cb: i32, has_bw: bool) {
     let vector_ph = vp_vector_preheader();
     let sph = vp_scalar_preheader();
     let pre = vp_single_pred(vector_ph);
@@ -100,6 +156,8 @@ fn lvx_attach_check_block(cond: i32, bb: i32, has_bw: bool) {
 fn lvx_epilogue_candidate(vf: i64, ic: i64) -> bool {
     if !flag_bool("enable-epilogue-vectorization", true) { return false; }
     if !lvx_epilogue_allowed { return false; }
+    // (not with alias masking)
+    if cm_mask_partial_aliasing() { return false; }
     if lvx_exiting_block(lvx_l) != loop_latch(lvx_l) { return false; }
     if func_has_fn_attr(lvx_fv, AK_OptimizeForSize) || func_has_fn_attr(lvx_fv, AK_MinSize) { return false; }
     let mif = if tti_kind == TTI_X86 { x86_max_interleave_factor_lv(vf * ic) } else { 1 };
@@ -314,7 +372,8 @@ fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
     vpx_materialize_broadcasts();
     vpx_replicate_by_vf(vf);
     let latch = loop_latch(lvx_l);
-    if inst_get_md(block_terminator(latch), md_kind_id("prof")) >= 0 {
+    let has_bw = inst_get_md(block_terminator(latch), md_kind_id("prof")) >= 0;
+    if has_bw {
         // addBranchWeightToMiddleTerminator: TripCount % VectorStep assumed equally distributed
         let mb = vp_middle_block();
         let mt = vp_terminator(mb);
@@ -323,6 +382,10 @@ fn lvx_execute_plan_kind(vf: i64, uf: i64, kind: i64) {
             let ws: u64[2] = [1, (uf * vf - 1) as u64];
             vp_md_set(mt, md_kind_id("prof"), pd_create(ws, false));
         }
+    }
+    if cm_mask_partial_aliasing() {
+        if !vp_has_tail_folded() { fatal("internal: loop-vectorize: Expected tail folding to be enabled"); }
+        lvx_materialize_alias_mask_check_block(has_bw);
     }
     let vector_ph = vp_vector_preheader();
     vpx_materialize_constant_vector_trip_count(vf, uf);

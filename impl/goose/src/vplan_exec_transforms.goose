@@ -883,7 +883,10 @@ fn vpx_optimize_for_vf_and_uf(vf: i64, uf: i64, pse: i32) {
     var phis: i32[>..<] = [];
     vp_block_phis(vp_entry_basic_block(vp_vector_loop_region()), phis);
     for p in phis {
-        if vpr[p].kind == VPR_ACTIVE_LANE_MASK_PHI { vp_unported("active lane masks"); }
+        // tryToReplaceALMWithWideALM: only with -enable-wide-active-lane-mask, a vector VF and UF > 1
+        if vpr[p].kind == VPR_ACTIVE_LANE_MASK_PHI && flag_bool("enable-wide-active-lane-mask", false) && (vf > 1 || lv_sc) && uf > 1 {
+            vp_unported("wide active lane masks");
+        }
     }
     var changed = vpx_simplify_branch_condition_for_vf_and_uf(vf, uf, pse);
     if vpx_optimize_vector_induction_width(vf, uf) { changed = true; }
@@ -1180,8 +1183,14 @@ fn vpx_find_canonical_iv_increment(region: i32) -> i32 {
                 is_step = step == vph.uf || vpm_c_binary_with(step, OP_MUL, vph.uf) >= 0 && is_vscale(vpm_c_binary_with(step, OP_MUL, vph.uf));
             } else {
                 let cuf = xv_get(vph.ufs, 0) as u64;
+                // alias masking: the number of active lanes of the dependence mask (zext / trunc or itself)
+                var na = step;
+                let nd = vp_def(step);
+                if nd >= 0 && vpr[nd].kind == VPR_INSTRUCTION && (vpr[nd].opcode == OP_ZEXT as i32 || vpr[nd].opcode == OP_TRUNC as i32) { na = vp_op(nd, 0); }
+                let nad = vp_def(na);
                 // fixed VF: the concrete UF; scalable VF: vscale, vscale * UF, or shl(vscale, log2(UF))
-                if vpm_specific_int(step, cuf) { is_step = true; }
+                if nad >= 0 && vpr[nad].kind == VPR_INSTRUCTION && vpr[nad].opcode == VPI_NUM_ACTIVE_LANES { is_step = true; }
+                else if vpm_specific_int(step, cuf) { is_step = true; }
                 else if cuf == 1 { is_step = is_vscale(step); }
                 else {
                     let okm, ma, mb = vpm_binary(step, OP_MUL);

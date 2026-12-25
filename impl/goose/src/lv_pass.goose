@@ -602,9 +602,27 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
 // tryToEnablePartialAliasMasking
 fn cm_try_to_enable_partial_alias_masking() {
     cm_partial_alias = 1;
+    // (fixed-order recurrences would need a splice.right with the alias mask)
     if !flag_bool("force-partial-aliasing-vectorization", false) || lvl_fors.len != 0 { return; }
-    lvx_unported("-force-partial-aliasing-vectorization");
+    if cm_tfs == TFS_DATA_WITH_EVL { fatal("internal: loop-vectorize: Did not expect to enable alias masking with EVL!"); }
+    // getRuntimePointerChecking()->getDiffChecks(): none without diff checks
+    if !rpc_can_diff || rpc_diff.len == 0 { return; }
+    // alias masking in reverse is not supported
+    for k in loop_nblocks(lv_l) {
+        var i = block_first(loop_block(lv_l, k));
+        while i >= 0 {
+            if iop(i) == OP_LOAD || iop(i) == OP_STORE {
+                if lvl_is_consecutive_ptr(laa_ldst_type(i), laa_ldst_ptr(i)) == -1 { return; }
+            }
+            i = inst_next(i);
+        }
+    }
+    cm_partial_alias = 2;
 }
+// LoopVectorizationCostModel::isUniform / isUniformMemOp: with alias masking the runtime VF is in [2, VF] (not
+// necessarily a power of two), so the VF counts as unknown
+fn cm_is_uniform(v: i32, vf: i64) -> bool { lvl_is_uniform(v, if cm_partial_alias == 2 { 0 } else { vf }) }
+fn cm_is_uniform_mem_op(i: i32, vf: i64) -> bool { lvl_is_uniform_mem_op(i, if cm_partial_alias == 2 { 0 } else { vf }) }
 
 // getEpilogueLowering(F, L, Hints, OptForSize, TTI, TLI, LVL, IAI)
 fn lv_get_epilogue_lowering() -> i64 {
