@@ -1807,6 +1807,17 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   scope: pass runs of a global scratch stack instead (vig_stk in vplan_interleave.goose). Mutual imports work (lv_cm <->
   lv_cost, lv_plan <-> vplan_interleave). Phi incoming blocks are not operands: replacing a block's uses
   (BasicBlock::replaceAllUsesWith) needs `block_replace_phi_uses_with` on its successors too (lv_rtchecks).
+- **Scalable VFs, phase 1 (2026-12-25).** A user-forced scalable VF (`-force-vector-width='vscale x N'`, or hints with
+  scalable.enable when the target "supports" them) is planned with the VF's known minimum in the usual i64 and the
+  global `lv_sc` (lv_legality.goose) = "the VF in use is scalable", set for the whole of lv_plan_and_execute: plans
+  never mix kinds, and only the user VF is planned. Everything that builds a vector type of VF lanes passes `lv_sc`;
+  runtime VFs are `vxb_element_count` (IRBuilder, execute time), `vpb_element_count` (VPlan), `lrt_runtime_vf`
+  (runtime checks), `vpx_scev_element_count` (SCEV). Loud: scalable VF candidates (`-scalable-vectorization=on`,
+  phase 2: the cost-model maps are keyed by the plain VF), vscale x 1, the X86 cost model with scalable types,
+  vscale_range, epilogue vectorization, a forced epilogue VF, a minimum profitable trip count, isOutsideLoopWork-
+  Profitable with a scalar cost (only reached with candidates). Sweeps with `'vscale x 4'` and `'vscale x 2'
+  -force-vector-interleave=2` over the corpus: 0 silent (they also found a fixed-VF bug, the commuted `add (sub 0, x)`
+  simplification).
 - **Optimization remarks (2026-12-24, remarks.goose).** `-pass-remarks{,-missed,-analysis}=` accept only the plain
   name of a pass whose remark sites are ported (`rm_ported_pass`: loop-vectorize, vplan, transform-warning,
   wholeprogramdevirt, loop-unroll-and-jam); a regex or another pass fails loudly. `-pass-remarks-with-hotness` and a

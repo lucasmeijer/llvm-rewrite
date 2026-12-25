@@ -57,6 +57,11 @@ import loopsimplify;
 
 fn lvx_unported(what: const u8[:]) { fatal(str("loop-vectorize: ", what, " is not supported yet")); }
 
+// The VF being planned, costed or executed is scalable (vscale x VF): ElementCount::isScalable of the VF in use.
+// Plans never mix fixed and scalable VFs (a VFRange is of one kind); only a user-forced scalable VF is planned.
+var lv_sc: bool = false;
+fn lv_vf_unported_if_scalable(what: const u8[:]) { if lv_sc { lvx_unported(str(what, " with a scalable VF")); } }
+
 // ---------------------------------------------------------------------------------------------
 // Optimization remarks (LV_NAME / DEBUG_TYPE "loop-vectorize"; remarks.goose prints them)
 
@@ -122,13 +127,9 @@ var lvh_predicate: i64 = -1;
 var lvh_scalable: i64 = -1;
 var lvh_potentially_unsafe: bool = false;
 
-// -force-vector-width (VectorizerParams::VectorizationFactor): the fixed width, 0 when not given
-fn lv_force_vector_width() -> i64 {
-    if !flag_given("force-vector-width") { return 0; }
-    let s = flag_str("force-vector-width");
-    if starts_with(s, "vscale") { lvx_unported("a scalable -force-vector-width"); }
-    return flag_int("force-vector-width", 0);
-}
+// -force-vector-width (VectorizerParams::VectorizationFactor): the known minimum width, 0 when not given
+fn lv_force_vector_width() -> i64 { let n, sc = vp_force_vector_width(); return n; }
+fn lv_force_vector_width_scalable() -> bool { let n, sc = vp_force_vector_width(); return sc; }
 fn lv_force_vector_interleave() -> i64 { flag_int("force-vector-interleave", 0) }
 
 fn lvh_validate(kind: i64, v: i64) -> bool {
@@ -201,6 +202,8 @@ fn lvh_init(l: i32, interleave_only_when_forced: bool) {
         if s == "off" { lvh_scalable = SK_FIXED_WIDTH_ONLY; }
         else { lvx_unported("-scalable-vectorization"); }
     }
+    // If force-vector-width is scalable, force scalable vectorization.
+    if lv_force_vector_width_scalable() { lvh_scalable = SK_ALWAYS_SCALABLE; }
     if lvh_scalable == SK_UNSPECIFIED { lvh_scalable = SK_FIXED_WIDTH_ONLY; }
     if lvh_is_vectorized != 1 {
         // getWidth() == ElementCount::getFixed(1)
@@ -208,13 +211,11 @@ fn lvh_init(l: i32, interleave_only_when_forced: bool) {
     }
 }
 // getWidth().isScalable()
-fn lvh_width_is_scalable() -> bool { lvh_scalable == SK_PREFER_SCALABLE }
-fn lvh_get_width() -> i64 {
-    if lvh_scalable == SK_PREFER_SCALABLE || lvh_scalable == SK_ALWAYS_SCALABLE {
-        if lvh_width != 0 { lvx_unported("scalable vectorization factors"); }
-    }
-    return lvh_width;
-}
+fn lvh_width_is_scalable() -> bool { lvh_scalable == SK_PREFER_SCALABLE || lvh_scalable == SK_ALWAYS_SCALABLE }
+// getWidth().getKnownMinValue() (lvh_width_is_scalable: getWidth().isScalable())
+fn lvh_get_width() -> i64 { lvh_width }
+// isScalableVectorizationDisabled
+fn lvh_is_scalable_vectorization_disabled() -> bool { lvh_scalable == SK_FIXED_WIDTH_ONLY }
 fn lvh_get_interleave() -> i64 {
     if lvh_interleave != 0 { return lvh_interleave; }
     if (has_unroll_transformation(lvh_l) & TM_DISABLE) != 0 { return 1; }
@@ -627,7 +628,8 @@ fn lvu_rewrite(s: i32, mult: i64, off: i64, l: i32) -> i32 {
 // isUniform(V, VF): vf = 0 for std::nullopt
 fn lvl_is_uniform(v: i32, vf: i64) -> bool {
     if lvl_is_invariant(v) { return true; }
-    if vf == 0 { return false; }
+    // (no VF, or a scalable one: only loop invariants are uniform)
+    if vf == 0 || (lv_sc && vf > 1) { return false; }
     if vf == 1 { return true; }
     if !sc_is_scevable(vals[v].ty) { return false; }
     let s = sc_get_scev(v);

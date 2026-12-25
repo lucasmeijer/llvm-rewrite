@@ -105,7 +105,9 @@ fn lvx_epilogue_candidate(vf: i64, ic: i64) -> bool {
     let mif = if tti_kind == TTI_X86 { x86_max_interleave_factor_lv(vf * ic) } else { 1 };
     if mif <= 1 { return false; }
     let minvf = if flag_given("epilogue-vectorization-minimum-VF") { flag_int("epilogue-vectorization-minimum-VF", 16) } else { 16 };
-    return vf * ic >= minvf;
+    let r = vf * ic >= minvf;
+    if r { lv_vf_unported_if_scalable("epilogue vectorization"); }
+    return r;
 }
 var lvx_epilogue_allowed: bool = true;
 fn x86_max_interleave_factor_lv(vf: i64) -> i64 { x86_max_interleave_factor(vf) }

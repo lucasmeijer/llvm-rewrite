@@ -103,7 +103,7 @@ fn vpc_use_emulated_mask_mem_ref_hack(r: i32, vf: i64) -> bool {
                 var rr = vpb[bb].first;
                 while rr >= 0 {
                     if vpr[rr].kind == VPR_REPLICATE && iop(vp_underlying_instr(rr)) == OP_STORE {
-                        let vty = ty_vector(vp_scalar_type(vp_op(rr, 0)), vf, false);
+                        let vty = ty_vector(vp_scalar_type(vp_op(rr, 0)), vf, lv_sc);
                         if !lt_is_legal_masked_scatter(vty) { vpc_num_pred_stores++; }
                     }
                     rr = vpr[rr].next;
@@ -269,7 +269,7 @@ fn vpc_select_cost(r: i32, vf: i64, rty: i32) -> i64 {
                         if use_ops { 3 } else { 0 }, si);
     }
     var cty = vp_scalar_type(s0);
-    if !is_scalar_cond && vf > 1 { cty = ty_vector(cty, vf, false); }
+    if !is_scalar_cond && vf > 1 { cty = ty_vector(cty, vf, lv_sc); }
     var pred = vpc_cmp_pred(s0);
     if pred < 0 && vp_is_ir_value(s0) {
         let x = vp_ir(s0);
@@ -485,7 +485,8 @@ fn vpc_replicate_cost(r: i32, vf: i64) -> i64 {
     let single = vpr[r].single_scalar;
     let o = iop(ui);
     let n = if single { 1 } else { vf };
-    if o == OP_ALLOCA { return lt_arith0(OP_MUL, vp_scalar_type(vpr[r].def)); }
+    if lv_sc && !single { return LC_INVALID; }
+    if o == OP_ALLOCA { if lv_sc { return LC_INVALID; } return lt_arith0(OP_MUL, vp_scalar_type(vpr[r].def)); }
     if o == OP_GEP { return 0; }
     if o == OP_CALL {
         let nn = vp_nops(r);
@@ -548,7 +549,7 @@ fn vpc_replicate_cost(r: i32, vf: i64) -> i64 {
             if ps < 0 { return vpc_legacy_cost(ui, vf); }
             c = lc_div(c, cm_pred_block_cost_divisor(inst_parent(ui)));
             c = lc_add(c, lt_cf(OP_CONDBR));
-            c = lc_add(c, lt_scalarization_all(ty_vector(T_I1, vf, false), false, true));
+            c = lc_add(c, lt_scalarization_all(ty_vector(T_I1, vf, lv_sc), false, true));
             if vpc_use_emulated_mask_mem_ref_hack(r, vf) { return lcv(3000000); }
         }
         return c;
@@ -630,7 +631,8 @@ fn vpc_basic_block_cost(b: i32, vf: i64) -> i64 {
     return c;
 }
 // VPRegionBlock::cost of a replicate region: the cost of its "then" block
-fn vpc_replicate_region_cost(reg: i32, vf: i64) -> i64 { vpc_basic_block_cost(vp_succ(vpb[reg].entry, 0), vf) }
+// (replicating is not supported for scalable vectors: Invalid)
+fn vpc_replicate_region_cost(reg: i32, vf: i64) -> i64 { if lv_sc { return LC_INVALID; } return vpc_basic_block_cost(vp_succ(vpb[reg].entry, 0), vf); }
 // VPRegionBlock::cost of the loop region (its child regions are replicate regions)
 fn vpc_region_cost(reg: i32, vf: i64) -> i64 {
     if vp_is_replicator(reg) { return vpc_replicate_region_cost(reg, vf); }
@@ -837,7 +839,8 @@ fn vpc_will_generate_vectors(vf: i64) -> bool {
                 lv_contained_types(lv_vec_ty(sty, vf), cts);
                 for wide in cts {
                     let parts = lt_number_of_parts(wide);
-                    if parts != 0 && parts < vf { return true; }
+                    // a scalable <vscale x 1 x iN> counts as a vector (scalable registers are their own class)
+                    if parts != 0 && (if lv_sc { parts <= vf } else { parts < vf }) { return true; }
                 }
             }
             r = nx;
@@ -875,7 +878,7 @@ fn rcc_add(cls: i64[>..<]&, ns: i64[>..<]&, c: i64, n: i64) {
 }
 fn vru_reg_usage(ty: i32, vf: i64) -> i64 {
     if ty_kind(ty) == TK_TOKEN || !lv_valid_elem_ty(ty) { return 0; }
-    return tti_reg_usage_for_type(ty_vector(ty, vf, false));
+    return tti_reg_usage_for_type(ty_vector(ty, vf, lv_sc));
 }
 fn vru_class(vector: bool, ty: i32) -> i64 { tv_register_class_for_type(vector, ty) }
 
@@ -1137,6 +1140,7 @@ fn vpc_is_outside_loop_work_profitable(vf: i64, vf_cost: i64, scalar_cost: i64, 
     }
     let sc = lc_value(scalar_cost) as u64;
     if sc == 0 { return true, 0; }
+    lv_vf_unported_if_scalable("isOutsideLoopWorkProfitable");
     vpc_reset();
     var total: i64 = rtc;
     for k in xv_len(vph.exit_blocks) {

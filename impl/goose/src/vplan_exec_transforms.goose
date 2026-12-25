@@ -6,6 +6,7 @@
 // materializeBackedgeTakenCount / VectorTripCount / Factors, expandSCEVsToVPInstructions (VPSCEVExpander), cse,
 // expandSCEVs, addMinimumIterationCheck. Unported paths fail loudly.
 import std;
+import lv_legality;
 import cfold;
 import constfold;
 import ir;
@@ -64,7 +65,7 @@ fn vpx_replace_wide_canonical_iv_with_wide_iv(vf: i64, uf: i64) {
         return;
     }
     // Introduce a new VPWidenIntOrFpInductionRecipe if profitable.
-    let vecty = ty_vector(cty, vf, false);
+    let vecty = ty_vector(cty, vf, lv_sc);
     let nomask: i32[1] = [0];
     let bcast = tv_shuffle_simple(SK_BROADCAST, vecty, vecty, nomask[..0], TCK_RECIP_THROUGHPUT);
     let phic = if tti_kind == TTI_X86 { x86_cf_cost(OP_PHI, TCK_RECIP_THROUGHPUT) } else { 0 };
@@ -809,7 +810,9 @@ fn vpx_materialize_constant_vector_trip_count(vf: i64, uf: i64) {
     if vp_has_tail_folded() || !vp_has_scalar_tail() || vp_single_succ(vp_middle_block()) == vp_scalar_preheader() || !vp_is_ir_value(tc) { return; }
     let tcs = sc_get_scev(vp_ir(tc));
     if !sc_is_const(tcs) { return; }
-    let vfxuf = sc_get_constant_ty(sc_ty(tcs), (vf * uf) as u64, false);
+    // SE.getElementCount(Ty, BestVF * BestUF): vscale * (VF * UF) with a scalable VF
+    var vfxuf = sc_get_constant_ty(sc_ty(tcs), (vf * uf) as u64, false);
+    if lv_sc { vfxuf = sc_mul(vfxuf, sc_get_vscale(sc_ty(tcs))); }
     let vtc = sc_mul(sc_get_udiv(tcs, vfxuf), vfxuf);
     if sc_is_const(vtc) { vp_set_underlying(vph.vtc, sc_value(vtc)); }
 }
@@ -830,8 +833,13 @@ recursive fn vpx_is_condition_true_via_vf_and_uf(cond: i32, vf: i64, uf: i64, ps
     if x < 0 || x != vph.vfxuf { return false; }
     var vtc = vp_scev_for_value(vph.vtc, pse, -1);
     if sc_is_cnc(vtc) { vtc = vp_scev_for_value(vph.trip_count, pse, -1); }
-    let c = sc_get_constant_ty(sc_ty(vtc), (vf * uf) as u64, false);
+    let c = vpx_scev_element_count(sc_ty(vtc), vf * uf);
     return sc_is_known_predicate(32, vtc, c);
+}
+// ScalarEvolution::getElementCount(Ty, EC) for EC = n (scalable when lv_sc): n, or n * vscale
+fn vpx_scev_element_count(ty: i32, n: i64) -> i32 {
+    let c = sc_get_constant_ty(ty, n as u64, false);
+    return if lv_sc { sc_mul(c, sc_get_vscale(ty)) } else { c };
 }
 // simplifyBranchConditionForVFAndUF
 fn vpx_simplify_branch_condition_for_vf_and_uf(vf: i64, uf: i64, pse: i32) -> bool {
@@ -857,7 +865,7 @@ fn vpx_simplify_branch_condition_for_vf_and_uf(vf: i64, uf: i64, pse: i32) -> bo
     if matched_count || alm_not {
         var vtc = vp_scev_for_value(vph.vtc, pse, -1);
         if sc_is_cnc(vtc) { vtc = vp_scev_for_value(vph.trip_count, pse, -1); }
-        let c = sc_get_constant_ty(sc_ty(vtc), (vf * uf) as u64, false);
+        let c = vpx_scev_element_count(sc_ty(vtc), vf * uf);
         if !sc_is_known_predicate(37, vtc, c) { return false; }
     } else if okb {
         if !vpx_is_condition_true_via_vf_and_uf(vp_op(term, 0), vf, uf, pse) { return false; }
@@ -883,7 +891,7 @@ fn vpx_optimize_for_vf_and_uf(vf: i64, uf: i64, pse: i32) {
 }
 // optimizeVectorInductionWidthForTCAndVFUF
 fn vpx_optimize_vector_induction_width(vf: i64, uf: i64) -> bool {
-    if vp_vector_loop_region() < 0 { return false; }
+    if vp_vector_loop_region() < 0 || lv_sc { return false; }
     if !vp_is_constant_int(vph.trip_count) { return false; }
     let tcv = vp_ir(vph.trip_count);
     // ComputeBitWidth(TC, VF * UF): the minimum power-of-2 width that fits the aligned trip count, at least 8 (it has
@@ -1057,7 +1065,8 @@ fn vpx_convert_to_concrete_recipes() {
             let k = vpr[r].kind;
             if k == VPR_WIDEN_INT_OR_FP_INDUCTION { vpx_expand_widen_int_or_fp_induction(r); vp_erase_recipe(r); continue; }
             if k == VPR_WIDEN_POINTER_INDUCTION {
-                if vp_only_scalar_values_used(vpr[r].def) { vp_unported("scalarizing pointer inductions in convertToConcreteRecipes"); }
+                // onlyScalarsGenerated(Plan.hasScalableVF())
+                if vp_only_scalar_values_used(vpr[r].def) && (!lv_sc || vp_only_first_lane_used(vpr[r].def)) { vp_unported("scalarizing pointer inductions in convertToConcreteRecipes"); }
                 vpx_expand_widen_pointer_induction(r);
                 vp_erase_recipe(r);
                 continue;
@@ -1163,10 +1172,28 @@ fn vpx_find_canonical_iv_increment(region: i32) -> i32 {
         let step = vpm_c_binary_with(vpr[u].def, OP_ADD, can_iv);
         if step < 0 { continue; }
         var is_step = false;
+        // m_VScale: a scalar llvm.vscale VPInstruction::Intrinsic
+        fn is_vscale(v: i32) -> bool { let d = vp_def(v); return d >= 0 && vpr[d].kind == VPR_INSTRUCTION && vpr[d].opcode == VPI_INTRINSIC && vp_intrinsic_id(d) == IID_vscale; }
         if !vpv[vph.vfxuf].materialized { is_step = step == vph.vfxuf; }
         else {
-            if !vpv[vph.uf].materialized { is_step = step == vph.uf; }
-            else { is_step = vpm_specific_int(step, xv_get(vph.ufs, 0) as u64); }
+            if !vpv[vph.uf].materialized {
+                is_step = step == vph.uf || vpm_c_binary_with(step, OP_MUL, vph.uf) >= 0 && is_vscale(vpm_c_binary_with(step, OP_MUL, vph.uf));
+            } else {
+                let cuf = xv_get(vph.ufs, 0) as u64;
+                // fixed VF: the concrete UF; scalable VF: vscale, vscale * UF, or shl(vscale, log2(UF))
+                if vpm_specific_int(step, cuf) { is_step = true; }
+                else if cuf == 1 { is_step = is_vscale(step); }
+                else {
+                    let okm, ma, mb = vpm_binary(step, OP_MUL);
+                    if okm && ((vpm_specific_int(ma, cuf) && is_vscale(mb)) || (vpm_specific_int(mb, cuf) && is_vscale(ma))) { is_step = true; }
+                    else if (cuf & (cuf - 1)) == 0 {
+                        let oks, sa, sb = vpm_binary(step, OP_SHL);
+                        var lg: u64 = 0;
+                        while ((1 as u64) << lg) < cuf { lg++; }
+                        is_step = oks && is_vscale(sa) && vpm_specific_int(sb, lg);
+                    }
+                }
+            }
         }
         if is_step { inc = u; }
     }
@@ -1284,6 +1311,15 @@ fn vpx_materialize_vector_trip_count(vector_ph: i32, tail_by_masking: bool, rse:
     let res = vpb_sub(tc, r, -1, "n.vec", false, false);
     vp_rauw(vtc, vp_val(res));
 }
+// VPBuilder::createElementCount(Ty, EC) (EC = n, scalable when lv_sc): a constant, or vscale (createVScale: a scalar
+// llvm.vscale VPInstruction::Intrinsic) times n (a nuw mul) when n != 1
+fn vpb_element_count(ty: i32, n: i64) -> i32 {
+    let c = vp_const_int(ty, n as u64);
+    if !lv_sc { return c; }
+    let vs = vp_val(vpb_nary(VPI_INTRINSIC, [vp_const_int(T_I32, IID_vscale as u64)], vpf_none(), -1, "", ty));
+    if n == 1 { return vs; }
+    return vp_val(vpb_nary(OP_MUL as i32, [vs, c], vpf_wrap(true, false), -1, "", -1));
+}
 // materializeFactors
 fn vpx_materialize_factors(vector_ph: i32, vf: i64) {
     if vpv[vph.vf].materialized { return; }
@@ -1291,10 +1327,10 @@ fn vpx_materialize_factors(vector_ph: i32, vf: i64) {
     let tcty = vp_scalar_type(vph.trip_count);
     let uf = xv_get(vph.ufs, 0) as i64;
     if vp_num_users(vph.vf) == 0 {
-        vp_rauw(vph.vfxuf, vp_const_int(tcty, (vf * uf) as u64));
+        vp_rauw(vph.vfxuf, vpb_element_count(tcty, vf * uf));
         return;
     }
-    let rvf = vp_const_int(tcty, vf as u64);
+    let rvf = vpb_element_count(tcty, vf);
     if !vp_only_scalar_values_used(vph.vf) {
         let bc = vpb_nary(VPI_BROADCAST, [rvf], vpf_none(), -1, "", -1);
         let vfv = vph.vf;
@@ -1324,6 +1360,8 @@ recursive fn vpsx_try_to_expand(s: i32) -> i32 {
     }
     let k = sc_kind(s);
     if k == SC_CONST || k == SC_UNKNOWN { return vp_live_in(sc_value(s)); }
+    // createVScale(Ty, DL)
+    if k == SC_VSCALE { return vp_val(vpb_nary(VPI_INTRINSIC, [vp_const_int(T_I32, IID_vscale as u64)], vpf_none(), vpsx_dl, "", sc_ty(s))); }
     if k == SC_ADD || k == SC_MUL {
         let nuw = sc_has_nuw(s);
         let nsw = sc_has_nsw(s);
@@ -1513,10 +1551,15 @@ fn vpx_add_minimum_iteration_check_in(vf: i64, uf: i64, min_profitable: i64, rse
     let tcv = vph.trip_count;
     let tc = vp_scev_for_value(tcv, pse, -1);
     let tc_ty = sc_ty(tc);
-    let vfxuf = sc_get_constant_ty(tc_ty, (vf * uf) as u64, false);
+    // SE.getElementCount(TripCountTy, VF * UF, NUW): vscale * (VF * UF) with a scalable VF
+    var vfxuf = sc_get_constant_ty(tc_ty, (vf * uf) as u64, false);
+    if lv_sc { vfxuf = sc_mul2(vfxuf, sc_get_vscale(tc_ty), SF_NUW, 0); }
     var step = vfxuf;
     // max(MinProfitableTripCount, UF * VF): both constants, so the umax folds
-    if uf * vf < min_profitable { step = sc_get_constant_ty(tc_ty, min_profitable as u64, false); }
+    if uf * vf < min_profitable {
+        if lv_sc { vp_unported("a minimum profitable trip count with a scalable VF"); }
+        step = sc_get_constant_ty(tc_ty, min_profitable as u64, false);
+    }
     vpb_set_at_end(check);
     var tc_check = vp_false();
     if !tail_folded {

@@ -5,6 +5,7 @@
 // llvm/lib/Analysis/VectorUtils.cpp (LLVM 23.1.5). Masked groups (block masks, gap masks) and reverse groups fail
 // loudly.
 import std;
+import lv_legality;
 import ir;
 import irutil;
 import instinfo;
@@ -197,7 +198,7 @@ fn vpc_interleave_cost(r: i32, vf: i64) -> i64 {
     let vty = lv_vec_ty(vt, vf);
     let as_ = lv_ptr_as(vp_scalar_type(vp_op(r, 0)));
     let f = ig_factor(g);
-    let wide = ty_vector(vt, vf * f, false);
+    let wide = ty_vector(vt, vf * f, lv_sc);
     var idx: i64[>..<] = [];
     for x in f { if ig_member(g, x) >= 0 { idx.push(x); } }
     let c = lt_interleaved(iop(ip), wide, f, idx, ig_align(g), as_, vpr[r].masked, vpr[r].gaps);
@@ -264,6 +265,7 @@ fn vig_propagate_metadata(inst: i32, vl: const i32[:]) {
 
 // CreateVectorReverse(V, Name) for a fixed vector
 fn vxb_vector_reverse(v: i32, name: const u8[:]) -> i32 {
+    if ty_kind(vals[v].ty) == TK_SVEC { return vxb_intrinsic(IID_vector_reverse, [vals[v].ty as i32], [v], name); }
     let n = ty_count(vals[v].ty);
     var mask: i32[>..<] = [];
     for k in n { mask.push((n - 1 - k) as i32); }
@@ -292,7 +294,7 @@ fn vig_bit_or_pointer_cast(v: i32, dst: i32) -> i32 {
         }
         return vxb_bit_or_pointer_cast(v, dst);
     }
-    let it = ty_vector(ty_int(dl_size_bits(se)), ty_count(dst), false);
+    let it = ty_vector(ty_int(dl_size_bits(se)), ty_count(dst), ty_kind(dst) == TK_SVEC);
     return vxb_bit_or_pointer_cast(vxb_bit_or_pointer_cast(v, it), dst);
 }
 // concatenateVectors(Builder, Vecs)
@@ -333,27 +335,35 @@ fn vp_interleave_execute(r: i32) {
     let sty = laa_ldst_type(ip);
     let f = ig_factor(g);
     let vf = vts_vf;
-    let vecty = ty_vector(sty, vf * f, false);
+    let vecty = ty_vector(sty, vf * f, lv_sc);
+    if lv_sc && f > 8 { fatal("internal: loop-vectorize: Unsupported deinterleave factor for scalable vectors"); }
     let res_addr = vts_get_lane(vp_op(r, 0), 0);
     if iop(ip) == OP_LOAD {
         let ld = vxb_load(vecty, res_addr, ig_align(g), "wide.vec");
         vp_apply_metadata(r, ld);
         vig_add_metadata(g, ld);
+        // scalable vectors cannot use arbitrary shufflevectors: llvm.vector.deinterleaveN, then extractvalue
+        var di: i32 = -1;
+        if lv_sc { di = vxb_intrinsic(IID_vector_deinterleave2 + (f - 2), [vecty], [ld], "strided.vec"); }
         var j: i64 = 0;
         for x in f {
             let m = ig_member(g, x);
             if m < 0 { continue; }
-            var mask: i32[>..<] = [];
-            for e in vf { mask.push((x + e * f) as i32); }
-            var sv = vxb_shuffle(ld, c_poison(vecty), mask, "strided.vec");
-            if vals[m].ty as i32 != sty { sv = vig_bit_or_pointer_cast(sv, ty_vector(vals[m].ty as i32, vf, false)); }
+            var sv: i32 = -1;
+            if lv_sc { sv = vxb_extract_value(di, x); }
+            else {
+                var mask: i32[>..<] = [];
+                for e in vf { mask.push((x + e * f) as i32); }
+                sv = vxb_shuffle(ld, c_poison(vecty), mask, "strided.vec");
+            }
+            if vals[m].ty as i32 != sty { sv = vig_bit_or_pointer_cast(sv, ty_vector(vals[m].ty as i32, vf, lv_sc)); }
             if ig_is_reverse(g) { sv = vxb_vector_reverse(sv, "reverse"); }
             vts_set(vp_defined_value(r, j), sv, false);
             j++;
         }
         return;
     }
-    let subvt = ty_vector(sty, vf, false);
+    let subvt = ty_vector(sty, vf, lv_sc);
     var vecs: i32[>..<] = [];
     var si: i64 = 0;
     for x in f {
@@ -365,10 +375,16 @@ fn vp_interleave_execute(r: i32) {
         if vals[sv].ty as i32 != subvt { sv = vig_bit_or_pointer_cast(sv, subvt); }
         vecs.push(sv);
     }
-    let wide = vxb_concatenate_vectors(vecs);
-    var im: i32[>..<] = [];
-    for e in vf { for x in f { im.push((x * vf + e) as i32); } }
-    let iv = vxb_shuffle(wide, c_poison(vals[wide].ty as i32), im, "interleaved.vec");
+    var iv: i32 = -1;
+    if lv_sc {
+        // CreateVectorInterleave: llvm.vector.interleaveN overloaded on the wide type
+        iv = vxb_intrinsic(IID_vector_interleave2 + (f - 2), [vecty], vecs, "interleaved.vec");
+    } else {
+        let wide = vxb_concatenate_vectors(vecs);
+        var im: i32[>..<] = [];
+        for e in vf { for x in f { im.push((x * vf + e) as i32); } }
+        iv = vxb_shuffle(wide, c_poison(vals[wide].ty as i32), im, "interleaved.vec");
+    }
     let st = vxb_store(iv, res_addr, ig_align(g));
     vp_apply_metadata(r, st);
     vig_add_metadata(g, st);
@@ -382,10 +398,12 @@ fn vig_can_narrow_load(m0: i32, op_idx: i64, opv: i32, idx: i64) -> bool {
     let m0op = vp_op(m0, op_idx);
     if vp_is_defined_outside_loop_regions(m0op) {
         if m0op == opv { return true; }
-        return vp_is_defined_outside_loop_regions(opv) && vp_scalar_type(opv) == vp_scalar_type(m0op);
+        // (a BuildVector of distinct per-field values only for fixed VFs)
+        return !lv_sc && vp_is_defined_outside_loop_regions(opv) && vp_scalar_type(opv) == vp_scalar_type(m0op);
     }
     let r = vp_def(m0op);
-    if vpr[r].kind == VPR_WIDEN_LOAD { return !vpr[r].masked && vpr[r].consecutive && m0op == opv; }
+    // for scalable VFs the narrowed plan processes vscale iterations at once: no uniform scalar for a shared wide load
+    if vpr[r].kind == VPR_WIDEN_LOAD { return !lv_sc && !vpr[r].masked && vpr[r].consecutive && m0op == opv; }
     if vpr[r].kind == VPR_INTERLEAVE { return ig_is_full(vpr[r].ig) && vp_defined_value(r, idx) == opv; }
     return false;
 }
@@ -434,7 +452,8 @@ fn vig_consecutive_group_vf(r: i32, vfs: const i64[:]) -> i64 {
     }
     let g = vpr[r].ig;
     if ig_factor(g) != ig_num_members(g) { return 0; }
-    let width = tv_register_bit_width(1);
+    // RGK_FixedWidthVector, or RGK_ScalableVector for scalable VFs (NoTTI: 32 bits for either)
+    let width = tv_register_bit_width(if lv_sc { 2 } else { 1 });
     for vf in vfs {
         // getScalarSizeInBits: the primitive size (0 for pointers)
         let st = ty_scalar(et);
@@ -574,8 +593,16 @@ fn vpt_narrow_interleave_groups() -> i32 {
     let inc = vpx_find_canonical_iv_increment(region);
     let can_ty = vpv[vpb[region].can_iv].ty;
     let vector_ph = vp_vector_preheader();
-    let step = vph.uf;
-    vp_rauw(vph.vf, vp_const_int(can_ty, 1));
+    var step = vph.uf;
+    if lv_sc {
+        // VScale = createElementCount(CanIVTy, vscale x 1); Step = VScale * UF (nuw)
+        vpb_set_at(vector_ph, vpb[vector_ph].first);
+        let vs = vpb_element_count(can_ty, 1);
+        step = vp_val(vpb_nary(OP_MUL as i32, [vs, vph.uf], vpf_wrap(true, false), -1, "", -1));
+        vp_rauw(vph.vf, vs);
+    } else {
+        vp_rauw(vph.vf, vp_const_int(can_ty, 1));
+    }
     vpx_materialize_vector_trip_count(vector_ph, false, rse, step);
     vp_set_operand(inc, 1, step);
     vp_rauw(vph.vfxuf, step);

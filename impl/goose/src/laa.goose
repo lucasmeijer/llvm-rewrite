@@ -47,6 +47,31 @@ import printer;
 import loopsimplify;
 import remarks;
 
+// VectorizerParams::VectorizationFactor (-force-vector-width, cl::opt<ElementCount>: parseFixedOrScalableQuantity
+// accepts "N" and "vscale x N"): the known minimum value (0 when not given) and whether it is scalable
+fn vp_force_vector_width() -> i64, bool {
+    if !flag_given("force-vector-width") { return 0, false; }
+    var s = flag_str("force-vector-width");
+    fn trim(x: const u8[:]) -> const u8[:] {
+        var a: i64 = 0;
+        var b = x.len;
+        while a < b && (x[a] == ' ' || x[a] == '\t') { a++; }
+        while b > a && (x[b - 1] == ' ' || x[b - 1] == '\t') { b--; }
+        return x[a..b];
+    }
+    s = trim(s);
+    let v, ok = parse_int(s);
+    if ok && v >= 0 { return v, false; }
+    if starts_with(s, "vscale") {
+        let r = trim(s[6..]);
+        if r.len > 0 && r[0] == 'x' {
+            let n, ok2 = parse_int(trim(r[1..]));
+            if ok2 && n >= 0 { return n, true; }
+        }
+    }
+    fatal(str("opt: '", s, "' value invalid for -force-vector-width"));
+    return 0, false;
+}
 fn laa_not_ported(what: const u8[:]) { fatal(str("LoopAccessAnalysis: ", what, " is not ported yet")); }
 
 // ---------------------------------------------------------------------------------------------
@@ -1068,7 +1093,7 @@ fn mdc_is_dependent(a: i64, aidx: i64, b: i64, bidx: i64) -> i64 {
         if mdc_check_completely(a, aidx, b, bidx) { return DT_NODEP; }
         return DT_UNKNOWN;
     }
-    let fvw = flag_int("force-vector-width", 0);
+    let fvw, fvw_sc = vp_force_vector_width();
     let min_forced: u64 = if fvw > 1 { fvw as u64 } else { 1 };
     let fvi = flag_int("force-vector-interleave", 0);
     let forced_unroll: u64 = if fvi > 0 { fvi as u64 } else { 1 };

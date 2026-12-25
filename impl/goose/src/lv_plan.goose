@@ -294,8 +294,13 @@ fn lvp_try_to_widen_memory(vpi: i32) -> i32 {
 // handleReplication
 fn lvp_handle_replication(vpi: i32) -> i32 {
     let i = vp_underlying_instr(vpi);
-    let uniform = lvp_decide() { vf => cm_is_uniform_after_vectorization(i, vf) };
+    var uniform = lvp_decide() { vf => cm_is_uniform_after_vectorization(i, vf) };
     let pred = cm_is_predicated_inst(i);
+    // for scalable VFs, assume and the lifetime markers emit only their first lane (a uniform replicate)
+    if !uniform && lv_sc && iop(i) == OP_CALL {
+        let iid = call_iid(i);
+        if iid == IID_assume || iid == IID_lifetime_start || iid == IID_lifetime_end { uniform = true; }
+    }
     let mask = if pred { vp_mask_of(vpi) } else { -1 };
     var ops: i32[>..<] = [];
     vp_ops_without_mask(vpi, ops);
@@ -321,8 +326,8 @@ fn lvp_try_to_optimize_induction_truncate(vpi: i32) -> i32 {
 }
 // TTI.isTruncateFree(toVectorTy(Src, VF), toVectorTy(Dst, VF))
 fn lvp_is_truncate_free(src: i32, dst: i32, vf: i64) -> bool {
-    let s = if vf > 1 { ty_vector(src, vf, false) } else { src };
-    let d = if vf > 1 { ty_vector(dst, vf, false) } else { dst };
+    let s = if vf > 1 { ty_vector(src, vf, lv_sc) } else { src };
+    let d = if vf > 1 { ty_vector(dst, vf, lv_sc) } else { dst };
     return tti_is_truncate_free(s, d);
 }
 
@@ -650,7 +655,7 @@ fn lvp_find_vector_variant(ci: i32, args: const i32[:], vf: i64, mask_required: 
     vf_get_mappings(ci, ms);
     var r: i32 = -1;
     for info in ms {
-        if vfi_tab[info].vf == vf && !vfi_tab[info].scalable && (!mask_required || vfi_is_masked(info)) &&
+        if vfi_tab[info].vf == vf && vfi_tab[info].scalable == lv_sc && (!mask_required || vfi_is_masked(info)) &&
            lvp_are_vf_params_ok(info, args) {
             r = vfi_vector_function(info);
             break;
@@ -895,6 +900,8 @@ fn lvp_is_indvar_overflow_check_known_false(vf: i64) -> bool {
     let w = ty_bits(lvl_widest_ind_ty);
     let tc = lv_small_best_known_tc(true, false, true);
     if tc == 0 { return false; }
+    // a scalable VF needs the maximum vscale (getMaxVScale: none on X86 and NoTTI, vscale_range is loud)
+    if lv_sc { return false; }
     // (MaxUIntTripCount - MaxTC).ugt(MaxVF * MaxUF) at the induction's width (MaxTC, MaxVF: unsigned)
     let d = ap_sub(ap_ones(w), ap_u64((tc as u64) & 0xFFFFFFFF, w));
     let p = ap_u64(((vf as u64) * (max_uf as u64)) & 0xFFFFFFFF, w);

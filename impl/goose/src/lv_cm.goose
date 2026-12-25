@@ -104,7 +104,7 @@ fn cfg_is_legal_gather_or_scatter(i: i32, vf: i64) -> bool {
     if o != OP_LOAD && o != OP_STORE { return false; }
     if flag_bool("force-target-supports-gather-scatter-ops", false) { return true; }
     var t = laa_ldst_type(i);
-    if vf > 1 { t = ty_vector(t, vf, false); }
+    if vf > 1 { t = ty_vector(t, vf, lv_sc); }
     if tti_kind == TTI_X86 {
         return if o == OP_LOAD { x86_is_legal_masked_gather(t) } else { x86_is_legal_masked_scatter(t) };
     }
@@ -264,6 +264,14 @@ fn cm_collect_loop_uniforms(vf: i64) {
 // collectLoopScalars(VF)
 fn cm_collect_loop_scalars(vf: i64) {
     let l = cm_l;
+    // scalable VFs: only the uniforms are scalar (scalarizing is not supported for them)
+    if lv_sc {
+        for k in loop_nblocks(l) {
+            var i = block_first(loop_block(l, k));
+            while i >= 0 { if hm_has(cm_uni, cm_key(vf, i)) { hm_put(cm_scal, cm_key(vf, i), 1); } i = inst_next(i); }
+        }
+        return;
+    }
     var wl: i32[>..<] = [];
     var wset = hm_new();
     fn wl_add(i: i32) { if ivd_set_add(wset, i) { wl.push(i); } }

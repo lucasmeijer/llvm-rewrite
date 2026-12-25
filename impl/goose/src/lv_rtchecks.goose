@@ -31,6 +31,8 @@ import tti;
 import lv_cost;
 import lv_pass;
 import lv_legality;
+import gen_iids;
+import autoupgrade;
 import loop_md;
 
 var lrt_created: bool = false;
@@ -99,6 +101,18 @@ fn lrt_cleanup(ins: i32[>..<]&, fl: i32[>..<]&) {
 // SplitBlock(Old, Old->getTerminator(), DT, LI, nullptr, Name)
 fn lrt_split(old: i32, name: const u8[:]) -> i32 { lu_split_block_named(old, block_terminator(old), name, false) }
 
+// getRuntimeVF(B, Ty, VF) with the checks' IRBuilder<InstSimplifyFolder>: VF, or vscale (times VF, a nuw mul)
+fn lrt_runtime_vf(ty: i32, vf: i64) -> i32 {
+    if !lv_sc { return c_int(ty, vf); }
+    let f = au_get_declaration(IID_vscale, [ty]);
+    let c = create_inst(OP_CALL, ty, [f]);
+    insts[inst_of(c)].ty2 = globs[glob_of(f)].vty;
+    let vs = lvb_insert(c, "");
+    if vf == 1 { return vs; }
+    let m = lvb_binop(OP_MUL, vs, c_int(ty, vf), "");
+    if is_inst(m) { insts[inst_of(m)].flags = insts[inst_of(m)].flags | FL_NUW; }
+    return m;
+}
 // GeneratedRTChecks::create(L, LAI, UnionPred, VF, IC)
 fn lrt_create(l: i32, union_pred: i32, vf: i64, ic: i64) {
     lrt_reset();
@@ -266,7 +280,7 @@ fn lrt_add_diff_runtime_checks(loc: i32, vf: i64, ic: i64) -> i32 {
         for j in thr_ty.len { if thr_ty[j] == ty && thr_n[j] == n { thr = thr_v[j]; } }
         if thr < 0 {
             lvb_set_before(loc);
-            let m = lvb_binop(OP_MUL, c_int(ty, vf), c_int(ty, n), "");
+            let m = lvb_binop(OP_MUL, lrt_runtime_vf(ty, vf), c_int(ty, n), "");
             thr = lvb_binop(OP_SUB, m, one, "");
             thr_ty.push(ty); thr_n.push(n); thr_v.push(thr);
         }

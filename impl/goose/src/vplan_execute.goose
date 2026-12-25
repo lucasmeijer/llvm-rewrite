@@ -3,6 +3,7 @@
 // ported recipe's execute() as one match on the recipe kind. Ported from llvm/lib/Transforms/Vectorize/VPlan.cpp,
 // VPlanHelpers.h and VPlanRecipes.cpp. Recipes whose execution is not ported yet fail loudly.
 import std;
+import lv_legality;
 import ir;
 import irutil;
 import instinfo;
@@ -144,9 +145,36 @@ fn vxb_shuffle(v1: i32, v2: i32, mask: const i32[:], name: const u8[:]) -> i32 {
     insts[inst_of(s)].naux = mask.len as i32;
     return vxb_insert(s, name);
 }
+// CreateVScale(Ty): llvm.vscale
+fn vxb_vscale(ty: i32) -> i32 { vxb_intrinsic(IID_vscale, [ty], [], "") }
+// getRuntimeVF / CreateElementCount(Ty, EC) for EC = n (scalable when lv_sc): a constant, or vscale (times n,
+// a nuw mul, when n != 1)
+fn vxb_element_count(ty: i32, n: i64) -> i32 {
+    if !lv_sc || n == 0 { return c_int(ty, n); }
+    let v = vxb_vscale(ty);
+    if n == 1 { return v; }
+    let m = vxb_binop(OP_MUL, v, c_int(ty, n), "");
+    if is_inst(m) { insts[inst_of(m)].flags = insts[inst_of(m)].flags | FL_NUW; }
+    return m;
+}
+// CreateStepVector(VecTy): a constant <0, 1, ...> for fixed vectors, llvm.stepvector for scalable ones (via i8 for
+// elements narrower than 8 bits)
+fn vxb_step_vector(vty: i32, name: const u8[:]) -> i32 {
+    let ety = ty_elem(vty);
+    if ty_kind(vty) != TK_SVEC {
+        var elts: i32[>..<] = [];
+        for i in ty_count(vty) { elts.push(c_int(ety, i)); }
+        return c_aggregate(vty, elts);
+    }
+    var svt = vty;
+    if ty_bits(ety) < 8 { svt = ty_vector(ty_int(8), ty_count(vty), true); }
+    var res = vxb_intrinsic(IID_stepvector, [svt], [], name);
+    if svt != vty { res = vxb_cast(OP_TRUNC, res, vty, ""); }
+    return res;
+}
 // CreateVectorSplat(EC, V, Name)
 fn vxb_splat(n: i64, v: i32, name: const u8[:]) -> i32 {
-    let p = c_poison(ty_vector(vals[v].ty, n, false));
+    let p = c_poison(ty_vector(vals[v].ty, n, lv_sc));
     var nm: u8[>..] = [];
     nm.append(name);
     nm.append(".splatinsert");
@@ -179,7 +207,7 @@ fn vxb_gep(ty: i32, p: i32, idxs: const i32[:], name: const u8[:], flags: u8) ->
     opsv.push(p);
     for x in idxs { opsv.push(x); }
     var rt = vals[p].ty as i32;
-    for x in idxs { if ty_is_vector(vals[x].ty) && !ty_is_vector(rt) { rt = ty_vector(rt, ty_count(vals[x].ty), false); } }
+    for x in idxs { if ty_is_vector(vals[x].ty) && !ty_is_vector(rt) { rt = ty_vector(rt, ty_count(vals[x].ty), ty_kind(vals[x].ty) == TK_SVEC); } }
     let g = create_inst(OP_GEP, rt, opsv);
     insts[inst_of(g)].ty2 = ty;
     insts[inst_of(g)].flags = flags;
@@ -233,13 +261,31 @@ recursive fn vts_get_lane(d: i32, lane: i64) -> i32 {
     }
     return vxb_extract(v, c_int(T_I64, lane), "");
 }
+// VPTransformState::get(Def, Lane) for the lane `off` from the end (VPLane::getLastLaneForVF: off 1): with a
+// scalable VF a ScalableLast lane, extracted at RuntimeVF - off (getAsRuntimeExpr, i32)
+fn vts_get_lane_from_end(d: i32, off: i64) -> i32 {
+    if !lv_sc { return vts_get_lane(d, vts_vf - off); }
+    let k = vpv[d].kind;
+    if k == VVK_IR || k == VVK_SYMBOLIC || k == VVK_REGION {
+        if vpv[d].uv < 0 { fatal("internal: symbolic VPValue used before it is materialized"); }
+        return vpv[d].uv;
+    }
+    if vp_is_single_scalar(d) && vts_has_scalar(d, 0) { return hm_get(vts_lane, vts_key(d, 0), -1) as i32; }
+    let v = hm_get(vts_vec, d as u64, -1) as i32;
+    if v < 0 { fatal("internal: VPValue has no generated value"); }
+    if !ty_is_vector(vals[v].ty) { fatal("internal: cannot get lane > 0 of a scalar"); }
+    let idx = vxb_binop(OP_SUB, vxb_element_count(T_I32, vts_vf), c_int(T_I32, off), "");
+    return vxb_extract(v, idx, "");
+}
 // VPTransformState::get(Def, NeedsScalar)
 recursive fn vts_get(d: i32, needs_scalar: bool) -> i32 {
     if needs_scalar { return vts_get_lane(d, 0); }
     let x = hm_get(vts_vec, d as u64, -1);
     if x >= 0 { return x as i32; }
     let scalar = vts_get_lane(d, 0);
-    let last = vts_get_lane(d, vts_vf - 1);
+    let single = vp_is_single_scalar(d);
+    if lv_sc && !single { fatal("internal: loop-vectorize: a replicated value broadcast with a scalable VF"); }
+    let last = vts_get_lane(d, if single { 0 } else { vts_vf - 1 });
     let sbb = vxb_bb;
     let spos = vxb_pos;
     if is_inst(last) {
@@ -424,7 +470,7 @@ fn vpi_generate(r: i32) -> i32 {
             return vxb_intrinsic(IID_experimental_cttz_elts, [ty, mty], [m, c_false], name);
         }
         // a chain of selects picks the first operand with an active lane (adding the lanes of the preceding ones)
-        let rvf = c_int(ty, vts_vf);
+        let rvf = vxb_element_count(ty, vts_vf);
         var res: i32 = -1;
         var idx = vp_nops(r) - 1;
         while idx >= 0 {
@@ -448,7 +494,7 @@ fn vpi_generate(r: i32) -> i32 {
         if vp_nops(r) == 2 { fatal("internal: loop-vectorize: ExtractLane from single source should be simplified to ExtractElement."); }
         let lane = vts_get(vp_op(r, 0), true);
         let ity = vp_scalar_type(vp_op(r, 0));
-        let rvf = c_int(ity, vts_vf);
+        let rvf = vxb_element_count(ity, vts_vf);
         var res: i32 = -1;
         for idx in 1..vp_nops(r) {
             let ci = c_int(ity, idx - 1);
@@ -475,7 +521,13 @@ fn vpi_generate(r: i32) -> i32 {
         let v1 = vts_get(vp_op(r, 0), false);
         if !ty_is_vector(vals[v1].ty) { return v1; }
         let v2 = vts_get(vp_op(r, 1), false);
-        // CreateVectorSpliceRight(V1, V2, 1): a shufflevector of the last element of V1 and the first VF-1 of V2
+        // CreateVectorSpliceRight(V1, V2, 1): a shufflevector of the last element of V1 and the first VF-1 of V2;
+        // llvm.vector.splice.right for scalable vectors
+        if ty_kind(vals[v1].ty) == TK_SVEC {
+            let one = c_int(T_I32, 1);
+            let vt = vals[v1].ty as i32;
+            return vxb_intrinsic(IID_vector_splice_right, [vt], [v1, v2, one], name);
+        }
         let n = ty_count(vals[v1].ty);
         var m: i32[>..<] = [];
         for j in n { m.push((n - 1 + j) as i32); }
@@ -504,7 +556,7 @@ fn vpi_generate(r: i32) -> i32 {
     if o == VPI_EXTRACT_LAST_LANE || o == VPI_EXTRACT_PENULTIMATE_ELEMENT {
         let off: i64 = if o == VPI_EXTRACT_PENULTIMATE_ELEMENT { 2 } else { 1 };
         var res: i32 = -1;
-        if vts_vf > 1 { res = vts_get_lane(vp_op(r, 0), vts_vf - off); } else { res = vts_get(vp_op(r, 0), false); }
+        if vts_vf > 1 || lv_sc { res = vts_get_lane_from_end(vp_op(r, 0), off); } else { res = vts_get(vp_op(r, 0), false); }
         if is_inst(res) && iop(res) == OP_EXTRACTELEMENT && name.len > 0 { set_name(res, name); }
         return res;
     }
@@ -678,17 +730,14 @@ fn vpi_with_type_execute(r: i32) {
         return;
     }
     if o == VPI_STEP_VECTOR {
-        let vty = ty_vector(rty, vts_vf, false);
-        var elts: i32[>..<] = [];
-        for i in vts_vf { elts.push(c_int(rty, i)); }
-        vts_set(vpr[r].def, c_aggregate(vty, elts), false);
+        vts_set(vpr[r].def, vxb_step_vector(ty_vector(rty, vts_vf, lv_sc), vp_name(r)), false);
         return;
     }
     if o == VPI_INTRINSIC {
         var args: i32[>..<] = [];
         for k in vp_nops(r) - 1 { args.push(vts_get(vp_op(r, k), true)); }
         let id = vp_intrinsic_id(r);
-        if id != IID_umax && id != IID_smax && id != IID_umin && id != IID_smin { vp_unported("executing scalar intrinsics other than min/max"); }
+        if id != IID_umax && id != IID_smax && id != IID_umin && id != IID_smin && id != IID_vscale { vp_unported("executing scalar intrinsics other than min/max and vscale"); }
         let c = vxb_intrinsic(id as i64, [rty], args, vp_name(r));
         vts_set(vpr[r].def, c, true);
         return;
@@ -793,11 +842,11 @@ fn vp_execute_recipe(r: i32) {
         if iop(i) == OP_PHI {
             for idx in vp_nops(r) {
                 let o = vp_op(r, idx);
-                let lane: i64 = if vp_is_single_scalar(o) { 0 } else { vts_vf - 1 };
+                let single = vp_is_single_scalar(o);
                 let pred = vp_pred(vpr[r].parent, idx);
                 let pbb = vts_bb_of(vp_exiting_basic_block(pred));
                 vxb_set_before(block_terminator(pbb));
-                let v = vts_get_lane(o, lane);
+                let v = if single { vts_get_lane(o, 0) } else { vts_get_lane_from_end(o, 1) };
                 let pk = phi_block_index(i, pbb);
                 if pk < 0 { phi_add_incoming(i, v, pbb); } else { set_op(i, pk, v); }
             }
@@ -810,7 +859,7 @@ fn vp_execute_recipe(r: i32) {
     if k == VPR_INSTRUCTION { vpi_execute(r); return; }
     if k == VPR_WIDEN { vp_widen_execute(r); return; }
     if k == VPR_WIDEN_CAST {
-        let dty = ty_vector(vpv[vpr[r].def].ty, vts_vf, false);
+        let dty = ty_vector(vpv[vpr[r].def].ty, vts_vf, lv_sc);
         let a = vts_get(vp_op(r, 0), false);
         let c = vxb_cast(vpr[r].opcode as i64, a, dty, "");
         vts_set(vpr[r].def, c, false);
@@ -847,13 +896,13 @@ fn vp_execute_recipe(r: i32) {
     if k == VPR_REPLICATE { vp_replicate_execute(r); return; }
     if k == VPR_WIDEN_LOAD {
         let sty = vpv[vpr[r].def].ty;
-        let dty = ty_vector(sty, vts_vf, false);
+        let dty = ty_vector(sty, vts_vf, lv_sc);
         let gather = !vpr[r].consecutive;
         let mask = if vpr[r].masked { vts_get(vp_op(r, vp_nops(r) - 1), false) } else { -1 };
         let addr = vts_get(vp_op(r, 0), !gather);
         var ld: i32 = -1;
         if gather {
-            let m = if mask >= 0 { mask } else { c_all_ones(ty_vector(ty_int(1), vts_vf, false)) };
+            let m = if mask >= 0 { mask } else { c_all_ones(ty_vector(ty_int(1), vts_vf, lv_sc)) };
             let pz = c_poison(dty);
             let pty: i32 = vals[addr].ty;
             ld = vxb_masked_intrinsic(IID_masked_gather, [dty, pty], [addr, m, pz], "wide.masked.gather", 0, vpr[r].align);
@@ -877,7 +926,7 @@ fn vp_execute_recipe(r: i32) {
         let vty: i32 = vals[val].ty;
         let pty: i32 = vals[addr].ty;
         if scatter {
-            let m = if mask >= 0 { mask } else { c_all_ones(ty_vector(ty_int(1), ty_count(vty), false)) };
+            let m = if mask >= 0 { mask } else { c_all_ones(ty_vector(ty_int(1), ty_count(vty), ty_kind(vty) == TK_SVEC)) };
             st = vxb_masked_intrinsic(IID_masked_scatter, [vty, pty], [val, addr, m], "", 1, vpr[r].align);
         } else if mask >= 0 {
             st = vxb_masked_intrinsic(IID_masked_store, [vty, pty], [val, addr, mask], "", 1, vpr[r].align);
@@ -930,13 +979,14 @@ fn vp_execute_recipe(r: i32) {
         // VPFirstOrderRecurrencePHIRecipe::execute
         var init = vp_ir(vp_op(r, 0));
         let sty: i32 = vals[init].ty;
-        let vecty = if vts_vf == 1 { sty } else { ty_vector(sty, vts_vf, false) };
+        let vecty = if vts_vf == 1 && !lv_sc { sty } else { ty_vector(sty, vts_vf, lv_sc) };
         let vector_ph = vts_bb_of(vp_cfg_predecessor(vpr[r].parent, 0));
         if vts_vf > 1 {
             let sb = vxb_bb;
             let sp = vxb_pos;
             vxb_set_before(block_terminator(vector_ph));
-            let last = c_int(T_I32, vts_vf - 1);
+            // getRuntimeVF(IdxTy = i32) - 1
+            let last = vxb_binop(OP_SUB, vxb_element_count(T_I32, vts_vf), c_int(T_I32, 1), "");
             init = vxb_insert_elt(c_poison(vecty), init, last, "vector.recur.init");
             vxb_bb = sb;
             vxb_pos = sp;
@@ -1202,6 +1252,8 @@ fn vp_widen_call_execute(r: i32) {
 }
 
 fn c_all_ones_v(t: i32) -> i32 {
+    // a scalable all-ones vector is a splat constant
+    if ty_kind(t) == TK_SVEC { return c_all_ones(t); }
     if ty_is_vector(t) {
         var es: i32[>..<] = [];
         let one = c_int(ty_elem(t), -1);

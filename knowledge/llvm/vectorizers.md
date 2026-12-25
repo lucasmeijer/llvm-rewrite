@@ -471,6 +471,38 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
   LV re-emits it as `loop not vectorized: <report>`. The "Memory location is the same as accessed at" argument is
   `NV(DebugLoc)`: `file:line:col` with no inlined-at part, also in `print<access-info>`'s `Report:` line.
 
+## LoopVectorize with a scalable VF (verified on the imported scalable tests and sweeps with `-force-vector-width='vscale x 4'` / `'vscale x 2' -force-vector-interleave=2`)
+- `VFSelectionContext::supportsScalableVectors()` is also true when `-force-vector-width` itself is scalable, so
+  `'-force-vector-width=vscale x N'` vectorizes target-less modules (NoTTI) with `<vscale x N x T>`; the hints become
+  SK_AlwaysScalable and `getWidth()` is scalable for PreferScalable and AlwaysScalable. A valid scalable UserVF gives
+  MaxFactors (fixed N, vscale x N) and one plan for UserVF only.
+- Runtime VF: VPlan's `createElementCount` is `vscale` (a scalar `VPInstruction::Intrinsic`) then `mul nuw` by N
+  (simplifyRecipes later turns a mul by 2^k into `shl nuw`); IRBuilder's `getRuntimeVF` / `CreateElementCount`
+  (execute-time: last-lane extracts, first-order-recurrence init, ExtractLane, FirstActiveLane, the diff runtime
+  checks' threshold) emits a fresh `llvm.vscale` call and a `mul nuw` (no shl). A ScalableLast lane is
+  `RuntimeVF(i32) - (N - lane)`, so the last-lane index is `sub i32 (vscale*N), 1` (fixed lanes are i64 constants).
+- SCEV side: the min-iters step, `materializeConstantVectorTripCount` and the VF*UF compares of
+  `simplifyBranchConditionForVFAndUF` use `SE.getElementCount` = `N * vscale`, so a constant trip count is no longer
+  folded into a constant vector trip count; VPSCEVExpander expands `scVScale` to `createVScale`.
+- Cost model: every scalarization is Invalid for scalable VFs (getScalarizationOverhead, getMemInstScalarizationCost,
+  getVectorCallCost's scalar path, div/rem speculation, branches of predicated blocks, alloca, VPReplicateRecipe
+  unless single-scalar, replicate regions), `collectInstsToScalarize` does nothing, Scalars = Uniforms, and
+  `isUniform` is false for anything but loop invariants (no uniformity rewriter). An Invalid plan cost makes LLVM
+  print "UserVF ignored because of invalid costs." and choose among the fixed *and* scalable candidates.
+  Uniform stores are only scalarized with tail folding when the stored value is invariant; assume and
+  lifetime.start/end replicates become uniform (first lane only); legalizeAndOptimizeInductions hands scalar steps
+  only to users of the first lane (the rest keep the widened IV and extract the last lane); a pointer IV is
+  scalarized only if just its first lane is used. isIndvarOverflowCheckKnownFalse needs a maximum vscale (none on X86
+  and NoTTI: no vscale_range), so `index.next` has no nuw.
+- narrowInterleaveGroups works for scalable VFs (the VF/step become `vscale` / `vscale * UF`), but NoTTI's
+  `getRegisterBitWidth` is 32 for every register kind, so `vscale x 4` of i8 counts as filling a register;
+  canNarrowLoad refuses BuildVectors and shared wide loads for scalable VFs. Interleave groups use
+  `llvm.vector.(de)interleaveN` (deinterleave + extractvalue, interleave overloaded on the wide type); reverses use
+  `llvm.vector.reverse`, the recurrence splice `llvm.vector.splice.right(V1, V2, i32 1)` (named, unlike the fixed
+  shufflevector).
+- VPlan simplifyRecipe's `m_c_Add(m_VPValue(X), m_Sub(m_ZeroInt(), m_VPValue(Y)))` tries the sub as operand 1
+  first: `add (sub 0, A), (sub 0, B)` becomes `sub (sub 0, A), B` (reverse end pointers of part > 0).
+
 ## SLP REVEC (`-slp-revec`), verified on SLPVectorizer/revec*.ll and -slp-revec sweeps
 - A vector-typed "scalar" `<n x T>` is vectorized as a wider `<VF*n x T>` (getWidenedType); every mask over
   "elements" is expanded to lanes with transformScalarShuffleIndiciesToVector (createShuffle for cost and codegen,

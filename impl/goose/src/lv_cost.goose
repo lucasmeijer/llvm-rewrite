@@ -238,10 +238,10 @@ fn lv_vec_ty(t: i32, vf: i64) -> i32 {
     if ty_is_struct(t) {
         let at = ints.len as i32;
         for k in ty_count(t) { ints.push(-1); }
-        for k in ty_count(t) { let f = ty_vector(ty_field(t, k), vf, false); ints[at + k] = f; }
+        for k in ty_count(t) { let f = ty_vector(ty_field(t, k), vf, lv_sc); ints[at + k] = f; }
         return ty_struct_run(at, ty_count(t), false);
     }
-    return ty_vector(t, vf, false);
+    return ty_vector(t, vf, lv_sc);
 }
 // getContainedTypes(Ty): the fields of a struct, else Ty
 fn lv_contained_types(t: i32, out: i32[>..<]&) {
@@ -250,7 +250,7 @@ fn lv_contained_types(t: i32, out: i32[>..<]&) {
 }
 fn lv_maybe_vectorize_type(t: i32, vf: i64) -> i32 { if vf == 1 || !lv_can_vectorize_ty(t) { t } else { lv_vec_ty(t, vf) } }
 // CmpInst::makeCmpResultType
-fn lvc_cmp_result_type(t: i32) -> i32 { if ty_is_vector(t) { ty_vector(T_I1, ty_count(t), false) } else { T_I1 } }
+fn lvc_cmp_result_type(t: i32) -> i32 { if ty_is_vector(t) { ty_vector(T_I1, ty_count(t), ty_kind(t) == TK_SVEC) } else { T_I1 } }
 fn lv_ptr_as(t: i32) -> i64 { types[ty_scalar(t)].n as i64 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,6 +322,8 @@ fn cm_extracting_operand_types(i: i32, call_args: bool, vf: i64, tys: i32[>..<]&
 
 // LoopVectorizationCostModel::getScalarizationOverhead(I, VF)
 fn cm_scalarization_overhead(i: i32, vf: i64) -> i64 {
+    // the scalarization of a scalable vector is not costed (Invalid)
+    if lv_sc && vf > 1 { return LC_INVALID; }
     if vf == 1 { return 0; }
     var c: i64 = 0;
     let rt = lv_vec_ty(vals[i].ty as i32, vf);
@@ -357,6 +359,7 @@ fn cm_address_access_scev(ptr: i32) -> i32 {
 
 // getMemInstScalarizationCost(I, VF)
 fn cm_mem_inst_scalarization_cost(i: i32, vf: i64) -> i64 {
+    if lv_sc && vf > 1 { return LC_INVALID; }
     let vt = laa_ldst_type(i);
     let ptr = laa_ldst_ptr(i);
     let as_ = lv_ptr_as(vals[ptr].ty as i32);
@@ -367,7 +370,7 @@ fn cm_mem_inst_scalarization_cost(i: i32, vf: i64) -> i64 {
     c = lc_add(c, cm_scalarization_overhead(i, vf));
     if cm_is_predicated_inst(i) {
         c = lc_div(c, cm_pred_block_cost_divisor(inst_parent(i)));
-        c = lc_add(c, lt_scalarization_all(ty_vector(T_I1, vf, false), false, true));
+        c = lc_add(c, lt_scalarization_all(ty_vector(T_I1, vf, lv_sc), false, true));
         c = lc_add(c, lt_cf(OP_CONDBR));
         if cm_use_emulated_mask_mem_ref_hack(i, vf) { c = lcv(3000000); }
     }
@@ -433,10 +436,13 @@ fn cm_memory_instruction_cost(i: i32, vf: i64) -> i64 {
 
 // getDivRemSpeculationCost(I, VF): (scalarization cost, masked intrinsic cost)
 fn cm_div_rem_speculation_cost(i: i32, vf: i64) -> i64, i64 {
-    var sc = lc_mul(lt_cf(OP_PHI), vf);
-    sc = lc_add(sc, lc_mul(lt_arith0(iop(i), vals[i].ty as i32), vf));
-    sc = lc_add(sc, cm_scalarization_overhead(i, vf));
-    sc = lc_div(sc, cm_pred_block_cost_divisor(inst_parent(i)));
+    var sc = LC_INVALID;
+    if !lv_sc {
+        sc = lc_mul(lt_cf(OP_PHI), vf);
+        sc = lc_add(sc, lc_mul(lt_arith0(iop(i), vals[i].ty as i32), vf));
+        sc = lc_add(sc, cm_scalarization_overhead(i, vf));
+        sc = lc_div(sc, cm_pred_block_cost_divisor(inst_parent(i)));
+    }
     let vty = lv_vec_ty(vals[i].ty as i32, vf);
     let mty = lv_vec_ty(T_I1, vf);
     let o = iop(i);
@@ -488,7 +494,7 @@ fn lv_vector_library_variant_for(ci: i32, vf: i64, mask_required: bool) -> i32 {
     vf_get_mappings(ci, ms);
     var r: i32 = -1;
     for info in ms {
-        if vfi_tab[info].vf == vf && !vfi_tab[info].scalable && (!mask_required || vfi_is_masked(info)) {
+        if vfi_tab[info].vf == vf && vfi_tab[info].scalable == lv_sc && (!mask_required || vfi_is_masked(info)) {
             let f = vfi_vector_function(info);
             if f >= 0 { r = f; break; }
         }
@@ -534,7 +540,9 @@ recursive fn cm_instruction_cost(i: i32, vf0: i64) -> i64 {
     if o == OP_BR || o == OP_CONDBR {
         if vf > 1 && o == OP_CONDBR && inst_parent(i) != loop_latch(cm_l) &&
            (hm_has(cm_pbb, cm_key(vf, term_succ(i, 0))) || hm_has(cm_pbb, cm_key(vf, term_succ(i, 1)))) {
-            return lc_add(lt_scalarization_all(ty_vector(T_I1, vf, false), false, true), lc_mul(lt_cf(OP_CONDBR), vf));
+            // not possible to scalarize a scalable vector with predicated instructions
+            if lv_sc { return LC_INVALID; }
+            return lc_add(lt_scalarization_all(ty_vector(T_I1, vf, lv_sc), false, true), lc_mul(lt_cf(OP_CONDBR), vf));
         }
         if inst_parent(i) == loop_latch(cm_l) || vf == 1 { return lt_cf(OP_BR); }
         return 0;
@@ -595,7 +603,7 @@ recursive fn cm_instruction_cost(i: i32, vf0: i64) -> i64 {
             }
         }
         var cty = vals[cond].ty as i32;
-        if !scalar_cond { cty = ty_vector(cty, vf, false); }
+        if !scalar_cond { cty = ty_vector(cty, vf, lv_sc); }
         var pred: i64 = -1;
         if is_inst(cond) && (iop(cond) == OP_ICMP || iop(cond) == OP_FCMP) { pred = inst_pred(cond); }
         return lt_cmpsel(OP_SELECT, vty, cty, pred, 0, 0, i);
@@ -620,7 +628,8 @@ recursive fn cm_instruction_cost(i: i32, vf0: i64) -> i64 {
     }
     if o == OP_CALL { return cm_vector_call_cost(i, vf); }
     if o == OP_EXTRACTVALUE { return lcv(tti_instruction_cost(i, LV_KIND)); }
-    if o == OP_ALLOCA { return lt_arith0(OP_MUL, rt); }
+    // a scalable alloca would need a vector of pointers
+    if o == OP_ALLOCA { if lv_sc && vf > 1 { return LC_INVALID; } return lt_arith0(OP_MUL, rt); }
     if o == OP_FREEZE { return 0; }
     return lt_arith0(OP_MUL, vty);
 }
@@ -832,7 +841,10 @@ fn cm_set_cost_based_widening_decision(vf: i64) {
             if ptr < 0 { i = inst_next(i); continue; }
             if lvl_is_uniform_mem_op(i, vf) {
                 let gs = if cfg_is_legal_gather_or_scatter(i, vf) { cm_gather_scatter_cost(i, vf) } else { LC_INVALID };
-                let sc = cm_uniform_mem_op_cost(i, vf);
+                // IsLegalToScalarize: always for fixed VFs; scalable ones without tail folding, loads, and stores of
+                // loop-invariant values
+                let legal = !lv_sc || !cm_fold_tail_by_masking() || iop(i) == OP_LOAD || ivd_loop_invariant(cm_l, op(i, 0));
+                let sc = if legal { cm_uniform_mem_op_cost(i, vf) } else { LC_INVALID };
                 if gs < sc { cm_set_widening_decision(i, vf, CM_GATHER_SCATTER, gs); }
                 else { cm_set_widening_decision(i, vf, CM_SCALARIZE, sc); }
                 i = inst_next(i);
@@ -947,6 +959,8 @@ fn cm_interleaved_access_can_be_widened(i: i32, vf: i64) -> bool {
     let g = iai_group_of(i);
     let st = laa_ldst_type(i);
     if cm_has_irregular_type(st) { return false; }
+    // scalable VFs use the (de)interleaveN intrinsics: at most 8 members
+    if lv_sc && ig_factor(g) > 8 { return false; }
     fn is_ni(t: i32) -> bool { ty_kind(t) == TK_PTR && dl_is_nonintegral_as(types[t].n as i64) }
     let sni = is_ni(st);
     for x in ig_factor(g) {
@@ -962,6 +976,7 @@ fn cm_interleaved_access_can_be_widened(i: i32, vf: i64) -> bool {
     let store_gaps = iop(i) == OP_STORE && !ig_is_full(g);
     if !pred_mask && !load_gaps && !store_gaps { return true; }
     if ig_is_reverse(g) { return false; }
+    if lv_sc && (load_gaps || store_gaps) { return false; }
     return cfg_is_legal_masked_load_or_store(i, vf);
 }
 // getInterleaveGroupCost(I, VF)
@@ -972,7 +987,7 @@ fn cm_interleave_group_cost(i: i32, vf: i64) -> i64 {
     let vty = lv_vec_ty(vt, vf);
     let as_ = lv_ptr_as(vals[laa_ldst_ptr(ip)].ty as i32);
     let f = ig_factor(g);
-    let wide = ty_vector(vt, vf * f, false);
+    let wide = ty_vector(vt, vf * f, lv_sc);
     var idx: i64[>..<] = [];
     for x in f { if ig_member(g, x) >= 0 { idx.push(x); } }
     let gaps = (ig_requires_scalar_epilogue(g) && !cm_is_epilogue_allowed()) || (iop(i) == OP_STORE && !ig_is_full(g));
@@ -1067,7 +1082,7 @@ fn cm_collect_insts_to_scalarize(vf: i64) {
             if cm_is_scalar_with_predication_c(i, vf) {
                 var keys: i32[>..<] = [];
                 var costs: i64[>..<] = [];
-                if !cm_is_scalar_after_vectorization(i, vf) && !cm_use_emulated_mask_mem_ref_hack(i, vf) &&
+                if !cm_is_scalar_after_vectorization(i, vf) && !lv_sc && !cm_use_emulated_mask_mem_ref_hack(i, vf) &&
                    cm_compute_pred_inst_discount(i, vf, keys, costs) >= 0 {
                     for k in keys.len {
                         let key = cm_key(vf, keys[k]);

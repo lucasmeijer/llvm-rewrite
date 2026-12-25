@@ -190,7 +190,9 @@ fn vpt_simplify_recipe(r: i32) {
         }
     }
     if can_create && opc == OP_ADD as i32 && vpm_arity_ok(r, 2) {
-        for j in 2 {
+        // m_c_Add(m_VPValue(X), m_Sub(m_ZeroInt(), m_VPValue(Y))): the sub as operand 1 first, then as operand 0
+        let order: i64[2] = [1, 0];
+        for j in order {
             let ok, a, b = vpm_binary(vp_op(r, j), OP_SUB);
             if ok && vpm_zero_int(a) {
                 let x = vp_op(r, 1 - j);
@@ -701,7 +703,8 @@ fn vpt_legalize_and_optimize_inductions() {
     for p in wide {
         if vpr[p].kind == VPR_WIDEN_POINTER_INDUCTION {
             // only scalar values used: PtrAdd(IndStart, ScalarIVSteps(0, Step)) (scalarizeVPWidenPointerInduction)
-            if !vp_has_scalar_vf_only() && !vp_only_scalar_values_used(vpr[p].def) { continue; }
+            // onlyScalarsGenerated(IsScalable): and only the first lane with a scalable VF
+            if !vp_has_scalar_vf_only() && !(vp_only_scalar_values_used(vpr[p].def) && (!lv_sc || vp_only_first_lane_used(vpr[p].def))) { continue; }
             let d = vpr[p].ind;
             let zero = vp_live_in(c_null(sc_ty(ind_descs[d].step)));
             let steps = vp_create_scalar_iv_steps(IK_INT, OP_ADD, -1, -1, zero, vp_op(p, 1), vpr[p].dl);
@@ -721,6 +724,7 @@ fn vpt_legalize_and_optimize_inductions() {
         let steps = vp_create_scalar_iv_steps(ind_descs[d].kind, ind_opcode(d), fpb, vpr[p].ir_inst, vp_op(p, 0), vp_op(p, 1), vpr[p].dl);
         let sv = vpr[steps].def;
         if !has_only_vector_vfs { vp_rauw(def, sv); }
+        else if lv_sc { vp_replace_uses_with_if(def, sv) { u, i => vp_uses_first_lane_only(u, def) }; }
         else { vp_replace_uses_with_if(def, sv) { u, i => vp_uses_scalars(u, def) }; }
     }
 }

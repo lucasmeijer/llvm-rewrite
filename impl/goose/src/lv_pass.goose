@@ -428,8 +428,42 @@ fn cfg_maximized_vf_for_target(max_tc: i64, smallest: i64, widest: i64, max_safe
     return mvf;
 }
 
-// computeFeasibleMaxVF: the fixed MaxVF (0 = none)
+// MaxFactors.ScalableVF of computeMaxVF / computeFeasibleMaxVF: the known minimum (0 = none)
+var cfg_max_scalable_vf: i64 = 0;
+// VFSelectionContext::supportsScalableVectors: TTI (false on X86 and NoTTI), -force-target-supports-scalable-vectors,
+// a scalable -force-vector-width
+fn lv_supports_scalable_vectors() -> bool {
+    return flag_bool("force-target-supports-scalable-vectors", false) || lv_force_vector_width_scalable();
+}
+// isScalableVectorizationAllowed (IsScalableVectorizationAllowed caches it per loop: -1 = not computed)
+var cfg_scalable_allowed: i64 = -1;
+fn cfg_is_scalable_vectorization_allowed() -> bool {
+    if cfg_scalable_allowed >= 0 { return cfg_scalable_allowed == 1; }
+    cfg_scalable_allowed = 0;
+    if !lv_supports_scalable_vectors() { return false; }
+    if lvh_is_scalable_vectorization_disabled() {
+        lv_report_info("Scalable vectorization is explicitly disabled", lv_l, -1, -1);
+        return false;
+    }
+    // TTI.isLegalToVectorizeReduction / isElementTypeLegalForScalableVector: true on X86 and NoTTI
+    // getMaxVScale: TTI (none on X86 and NoTTI), else the function's vscale_range
+    if func_has_fn_attr(lv_fv, AK_VScaleRange) { lvx_unported("vscale_range with scalable vectorization"); }
+    if !lvl_is_safe_for_any_vector_width() {
+        lv_report_info("The target does not provide maximum vscale value for safe distance analysis.", lv_l, -1, -1);
+        return false;
+    }
+    cfg_scalable_allowed = 1;
+    return true;
+}
+// getMaxLegalScalableVF(MaxSafeElements): the known minimum (0 = none; isSafeForAnyVectorWidth: the largest)
+fn cfg_max_legal_scalable_vf() -> i64 {
+    if !cfg_is_scalable_vectorization_allowed() { return 0; }
+    return 0xFFFFFFFF;
+}
+
+// computeFeasibleMaxVF: the fixed MaxVF (0 = none); the scalable one in cfg_max_scalable_vf
 fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tail: bool, rse: bool) -> i64 {
+    cfg_max_scalable_vf = 0;
     let smallest, widest = cfg_smallest_and_widest_types();
     var max_safe_p2 = lv_bit_floor((lvl_max_safe_vector_width_bits() as i64) / widest);
     if mdc_max_sl_fwd != 0xFFFFFFFFFFFFFFFF {
@@ -437,12 +471,25 @@ fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tai
         if sl < max_safe_p2 { max_safe_p2 = sl; }
     }
     let max_safe_fixed = max_safe_p2;
+    let max_safe_scalable = cfg_max_legal_scalable_vf();
     if !lvl_is_safe_for_any_vector_width() { cfg_max_safe_elements = max_safe_p2; }
     if user_vf != 0 {
-        if user_vf <= max_safe_fixed { return user_vf; }
-        lv_analysis_at_loop(lv_l, str("User-specified vectorization factor ", user_vf, " is unsafe, clamping to maximum safe vectorization factor ", max_safe_fixed));
-        return max_safe_fixed;
+        let user_sc = lvh_width_is_scalable();
+        if user_sc {
+            // If `VF=vscale x N` is safe, then so is `VF=N`
+            if user_vf <= max_safe_scalable { cfg_max_scalable_vf = user_vf; return user_vf; }
+            if !lv_supports_scalable_vectors() {
+                lv_analysis_at_loop(lv_l, str("User-specified vectorization factor vscale x ", user_vf, " is ignored because the target does not support scalable vectors. The compiler will pick a more suitable value."));
+            } else {
+                lv_analysis_at_loop(lv_l, str("User-specified vectorization factor vscale x ", user_vf, " is unsafe. Ignoring the hint to let the compiler pick a more suitable value."));
+            }
+        } else {
+            if user_vf <= max_safe_fixed { return user_vf; }
+            lv_analysis_at_loop(lv_l, str("User-specified vectorization factor ", user_vf, " is unsafe, clamping to maximum safe vectorization factor ", max_safe_fixed));
+            return max_safe_fixed;
+        }
     }
+    // getMaximizedVFForTarget for scalable VFs: no scalable vector registers on X86 and NoTTI
     var res: i64 = 1;
     let m = cfg_maximized_vf_for_target(max_tc, smallest, widest, max_safe_fixed, user_ic, fold_tail, rse);
     if m != 0 { res = m; }
@@ -496,7 +543,11 @@ fn cfg_compute_vplan_outerloop_vf(user_vf: i64) -> i64 {
 }
 fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     // outer loops: a type-based VF, no cost model or memory dependence analysis
-    if !loop_is_innermost(lv_l) { return cfg_compute_vplan_outerloop_vf(user_vf); }
+    cfg_max_scalable_vf = 0;
+    if !loop_is_innermost(lv_l) {
+        if lvh_width_is_scalable() && user_vf != 0 { lvx_unported("outer-loop vectorization with a scalable VF"); }
+        return cfg_compute_vplan_outerloop_vf(user_vf);
+    }
     // TTI.hasBranchDivergence(): false on X86 and the base
     let tc = lv_small_constant_trip_count(lv_l);
     var max_tc = lv_pse_small_constant_max_trip_count();
@@ -516,7 +567,8 @@ fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     }
     if !lv_use_masked_interleaved_accesses() { iai_invalidate_groups_requiring_scalar_epilogue(); }
     var mf = cfg_compute_feasible_max_vf(max_tc, user_vf, user_ic, true, cm_requires_scalar_epilogue(true));
-    let max_p2 = mf;
+    // MaxPowerOf2RuntimeVF: std::nullopt with a scalable MaxVF (no maximum vscale on X86 and NoTTI); 0 stands for it
+    let max_p2 = if cfg_max_scalable_vf != 0 { 0 } else { mf };
     fn no_scalar_epilogue_needed(max_vf: i64) -> bool {
         if loop_exiting_block(lv_l) != loop_latch(lv_l) && !lvl_has_uncountable_early_exit() { return false; }
         let vfic = if user_ic != 0 { max_vf * user_ic } else { max_vf };
@@ -580,6 +632,9 @@ fn lv_check_flags() {
 // processLoop(L): true when the IR changed
 fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_when_forced: bool) -> bool {
     lv_l = l;
+    lv_sc = false;
+    cfg_scalable_allowed = -1;
+    cfg_max_scalable_vf = 0;
     lv_reset_loop();
     lvh_init(l, interleave_only_when_forced);
     if !lvh_allow_vectorization(vectorize_only_when_forced) { return false; }
@@ -642,7 +697,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     cm_epilogue = sel;
     // getEpilogueTailLowering
     if flag_given("epilogue-tail-folding-policy") { lvx_unported("-epilogue-tail-folding-policy"); }
-    if !inner && lvh_width != 0 && lvh_width_is_scalable() {
+    if !inner && lvh_width != 0 && lvh_width_is_scalable() && !lv_supports_scalable_vectors() {
         // computeVPlanOuterloopVF: a scalable UserVF without supportsScalableVectors() (false on X86 and the base)
         lv_report_failure("the scalable user-specified vectorization width for outer-loop vectorization cannot be used because the target does not support scalable vectors.", l, -1);
         return lv_no_plan_result(0);
@@ -713,6 +768,7 @@ fn loop_vectorize_run(fv: i32, interleave_only_when_forced: bool, vectorize_only
     }
     pse_reset();
     db_invalidate();
+    lv_sc = false;
     if !changed { return PA_ALL; }
     if du_assignment_tracking_enabled(globs[glob_of(fv)].module) {
         var b = func_first_block(fv);
@@ -774,7 +830,14 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
     if cm_fold_tail { lvl_prepare_to_fold_tail_by_masking(); }
     let tc = lv_small_constant_trip_count(lv_l);
     var have_user_plan = false;
-    if user_vf != 0 && user_vf <= max_vf {
+    // MaxUserVF: the scalable or the fixed MaxVF, by the kind of UserVF
+    let user_sc = user_vf != 0 && lvh_width_is_scalable();
+    let max_user_vf = if user_sc { cfg_max_scalable_vf } else { max_vf };
+    if user_vf != 0 && user_vf <= max_user_vf {
+        lv_sc = user_sc;
+        if lv_sc && user_vf == 1 { lvx_unported("the scalable VF vscale x 1"); }
+        if lv_sc && tti_kind == TTI_X86 { lvx_unported("scalable VFs with the X86 cost model"); }
+        if lv_sc && flag_int("epilogue-vectorization-force-VF", 0) > 1 { lvx_unported("a forced epilogue VF with a scalable VF"); }
         cm_collect_non_vectorized_and_set_widening_decisions(user_vf);
         let epi_user_vf = flag_int("epilogue-vectorization-force-VF", 0);
         if epi_user_vf > 1 && epi_user_vf < user_vf {
@@ -788,11 +851,12 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
                 if user_vf == 1 || lc_valid(vpc_cost(user_vf, tc)) { have_user_plan = true; }
             }
         }
-        if !have_user_plan { lvp_plans.clear(); lv_report_info("UserVF ignored because of invalid costs.", lv_l, -1, -1); }
+        if !have_user_plan { lvp_plans.clear(); lv_sc = false; lv_report_info("UserVF ignored because of invalid costs.", lv_l, -1, -1); }
     } else if user_vf != 0 {
         lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", lv_l, -1, -1);
     }
     if !have_user_plan {
+        if cfg_max_scalable_vf != 0 { lvx_unported("scalable VF candidates"); }
         var vf: i64 = 1;
         while vf <= max_vf { cm_collect_non_vectorized_and_set_widening_decisions(vf); vf *= 2; }
         lvp_build_vplans(1, max_vf);
