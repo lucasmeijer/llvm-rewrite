@@ -197,6 +197,8 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "tsan-instrument-atomics", "tsan-instrument-memintrinsics", "tsan-distinguish-volatile",
     "tsan-instrument-read-before-write", "tsan-compound-read-before-write", "tsan-omit-by-pointer-capturing",
     "ignore-redundant-instrumentation",
+    // TypeSanitizer (tysan.goose)
+    "tysan-writes-always-set-type", "tysan-outline-instrumentation", "tysan-verify-outlined-instrumentation",
     // GCOVProfiling
     "default-gcov-version", "gcov-atomic-counter",
     // SanitizerCoverage
