@@ -756,7 +756,20 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     }
     cm_epilogue = sel;
     // getEpilogueTailLowering
-    if flag_given("epilogue-tail-folding-policy") { lvx_unported("-epilogue-tail-folding-policy"); }
+    if flag_given("epilogue-tail-folding-policy") {
+        let pol = flag_str("epilogue-tail-folding-policy");
+        if pol != "dont-fold-tail" && pol != "prefer-fold-tail" {
+            fatal(str("opt: for the --epilogue-tail-folding-policy option: Cannot find option named '", pol, "'!"));
+        }
+        // epilogue tail folding is not applied: only the remarks
+        if pol == "prefer-fold-tail" {
+            if !flag_bool("enable-epilogue-vectorization", true) {
+                lv_report_info("Options conflict, epilogue vectorization is disallowed while epilogue tail-folding allowed!\n", "UnsupportedEpilogueTailFoldingPolicy", l, -1, -1);
+            } else if !cm_requires_scalar_epilogue(true) && cm_is_epilogue_allowed() {
+                lv_report_info("The epilogue-tail-folding policy prefer-fold-tail is not supported yet, fall back to a normal epilogue", "UnsupportedEpilogueTailFoldingPolicy", l, -1, -1);
+            }
+        }
+    }
     if !inner && lvh_width != 0 && lvh_width_is_scalable() && !lv_supports_scalable_vectors() {
         // computeVPlanOuterloopVF: a scalable UserVF without supportsScalableVectors() (false on X86 and the base)
         lv_report_failure("the scalable user-specified vectorization width for outer-loop vectorization cannot be used because the target does not support scalable vectors.", "ScalableVFUnfeasible", l, -1);
