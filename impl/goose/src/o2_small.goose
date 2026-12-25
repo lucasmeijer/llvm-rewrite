@@ -7,8 +7,7 @@
 //   attribute and !memprof / !callsite metadata.
 // - RecomputeGlobalsAAPass (llvm/lib/Analysis/GlobalsModRef.cpp): recomputes a cached GlobalsAA result.
 // - LowerCommentStringPass (llvm/lib/Transforms/Utils/LowerCommentStringPass.cpp): AIX only.
-// - AllocTokenPass (llvm/lib/Transforms/Instrumentation/AllocToken.cpp): sanitize_alloc_token functions and
-//   llvm.alloc.token.id calls only.
+// - (AllocTokenPass is alloc_token.goose)
 // - Annotation2MetadataPass / AnnotationRemarksPass (llvm/lib/Transforms/IPO/Annotation2Metadata.cpp,
 //   llvm/lib/Transforms/Scalar/AnnotationRemarks.cpp): only with remarks enabled (no -pass-remarks* in our opt).
 // - The coroutine passes (llvm/lib/Transforms/Coroutines/CoroEarly.cpp, CoroCleanup.cpp, CoroElide.cpp,
@@ -116,20 +115,6 @@ fn lower_comment_string_run(m: i32) -> u32 {
     let t = modules[m].triple;
     if t >= 0 && find(sbytes(t), "-aix") >= 0 && !flag_bool("disable-lower-comment-string", false) {
         os_not_ported("lower-comment-string (AIX)");
-    }
-    return PA_ALL;
-}
-
-fn alloc_token_run(m: i32) -> u32 {
-    var f = modules[m].first_func;
-    while f >= 0 {
-        if !func_is_decl(f) && !func_has_fn_attr(f, AK_Naked) && globs[glob_of(f)].linkage as i64 != LK_AVAILABLE_EXTERNALLY {
-            if func_has_fn_attr(f, AK_SanitizeAllocToken) && !func_has_fn_attr(f, AK_DisableSanitizerInstrumentation) {
-                os_not_ported("alloc-token instrumentation (sanitize_alloc_token)");
-            }
-            each_inst(f) { i => if iop(i) == OP_CALL && inst_iid(i) == IID_alloc_token_id { os_not_ported("alloc-token lowering of llvm.alloc.token.id"); } };
-        }
-        f = globs[glob_of(f)].next;
     }
     return PA_ALL;
 }

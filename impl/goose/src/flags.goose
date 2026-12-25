@@ -198,6 +198,11 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "assume-default-is-flat-addrspace",
     // LowerAllowCheck
     "lower-allow-check-random-rate", "lower-allow-check-percentile-cutoff-hot", "rng-seed",
+    // BoundsChecking
+    "bounds-checking-single-trap",
+    // AllocToken
+    "alloc-token-prefix", "alloc-token-max", "alloc-token-fast-abi", "alloc-token-extended",
+    "alloc-token-cover-replaceable-new", "alloc-token-fallback",
     // CtxProfAnalysis
     "use-ctx-profile",
     // FunctionPropertiesAnalysis

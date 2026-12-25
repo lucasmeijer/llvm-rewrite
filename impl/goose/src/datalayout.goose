@@ -317,6 +317,8 @@ var dl_scal: u8[>..];
 recursive fn dl_ty_scalable(t: i32) -> bool {
     let k = types[t].kind;
     if k == TK_SVEC { return true; }
+    // Type::isScalableTargetExtTy: a target extension type whose layout type is a scalable vector
+    if k == TK_TARGETEXT { return types[target_layout_type(t)].kind == TK_SVEC; }
     if k == TK_ARRAY { return dl_ty_scalable(types[t].a); }
     if k != TK_STRUCT { return false; }
     let ti = t as i64;

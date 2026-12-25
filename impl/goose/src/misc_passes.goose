@@ -37,6 +37,7 @@ import lto_passes;
 import ltt;
 import mergefunc;
 import summary;
+import alloc_token;
 
 let MP_LOWER_EXPECT = 1400;
 let MP_LOWER_CONSTANT_INTRINSICS = 1401;
@@ -195,8 +196,9 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "recompute-globalsaa" { return MP_RECOMPUTE_GLOBALSAA as i32, 0, false; }
     if name == "lower-comment-string" { return MP_LOWER_COMMENT_STRING as i32, 0, true; }
     if mp_param_name_is(name, "alloc-token") {
-        if name != "alloc-token" { mp_perr("alloc-token pass parameters are not supported yet in the Goose opt"); }
-        return MP_ALLOC_TOKEN as i32, 0, true;
+        // parseAllocTokenPassOptions (alloc_token.goose)
+        let ps = if name.len > 11 { name[12..name.len - 1] } else { "" };
+        return MP_ALLOC_TOKEN as i32, alloc_token_parse(ps), true;
     }
     if name == "annotation2metadata" { return MP_ANNOTATION2METADATA as i32, 0, false; }
     if name == "coro-early" { return MP_CORO_EARLY as i32, 0, true; }
@@ -365,7 +367,7 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_MEMPROF_REMOVE_ATTRIBUTES => { return memprof_remove_info_run(m); },
         MP_RECOMPUTE_GLOBALSAA => { return recompute_globalsaa_run(m); },
         MP_LOWER_COMMENT_STRING => { return lower_comment_string_run(m); },
-        MP_ALLOC_TOKEN => { return alloc_token_run(m); },
+        MP_ALLOC_TOKEN => { return alloc_token_full_run(m, arg); },
         MP_ANNOTATION2METADATA => { return PA_ALL; },
         MP_CORO_EARLY => { return coro_early_run(m); },
         MP_CORO_CLEANUP => { return coro_cleanup_run(m); },

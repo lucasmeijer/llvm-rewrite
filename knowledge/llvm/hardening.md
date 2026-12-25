@@ -25,3 +25,10 @@ Verified against LLVM 23.1.5 with the 72 imported tests and corpus sweeps (see i
   `.unsafe-byval` names only appear when the alloca's address space differs from the unsafe stack's.
 - SafeStack's checkStackGuard weights are (2147481600, 2048) = getBranchProbStackProtector(true/false) numerators;
   StackProtector creates (failure, success) and then swaps successors (and the weights).
+- alloc-token's replacement call is created unnamed by IRBuilder::CreateCall (no operand bundles), then gets the
+  old call's calling convention, metadata and attributes; `getToken` runs before getTokenAllocFunction, so a
+  vararg callee still consumes a counter value. TokenAllocFunctions caches by (LibFunc, fast-ABI token); NotLibFunc
+  callees (-alloc-token-extended) are not cached. Verified (impl/goose): all imported AllocToken tests but
+  hot-cold-new.ll and corpus sweeps of every mode; random mode diffed against opt with -rng-seed.
+- `Type::isScalableTy` is true for target("aarch64.svcount") (its layout type is a scalable vector), so the
+  static object-size visitor gives up on such allocas (GVN/svcount-access.ll under bounds-checking).

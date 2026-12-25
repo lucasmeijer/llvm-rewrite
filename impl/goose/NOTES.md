@@ -2128,6 +2128,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   std::mt19937_64 + std::seed_seq + bernoulli_distribution (Module::createRNG; checked against opt with rates 0.3 /
   0.5 / 0.9 and -rng-seed) and its stderr remarks (added to remarks.goose rm_ported_pass and the flags.goose
   -pass-remarks gate). goose opt reads its input from a path only (no stdin): the module id is the path, as in opt.
+  bounds_checking.goose with object_size_eval.goose (ObjectSizeOffsetEvaluator, emitGEPOffset and a TargetFolder
+  builder tfb_*); alloc_token.goose (all four modes, SipHash-2-4 type hashes, fast ABI, llvm.alloc.token.id; the
+  random mode reuses lower_allow_check.goose's mt19937_64). datalayout.goose's dl_ty_scalable counts a target
+  extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
+  unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
+  address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
 - ctx-prof-flatten (ctx_prof_flatten.goose): without -use-ctx-profile it only removes the counter intrinsics
   (removeInstrumentation); a profile or ctx-prof-flatten-prethinlink fail loudly.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
