@@ -246,6 +246,9 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
 
 // Flags read by LoopVectorize (lv_*.goose, iv_descriptors.goose); each one is handled or fails loudly where read.
 let KNOWN_FLAGS_LV: const u8[:][] = [
+    "sbvec-passes", "sbvec-allow-files", "sbvec-print-pass-pipeline", "sbvec-vec-reg-bits", "sbvec-allow-non-pow2",   // sandbox-vectorizer
+    "sbvec-collect-seeds", "sbvec-cost-threshold", "sbvec-stop-at", "sbvec-stop-bndl", "sbvec-seed-bundle-size-limit",
+    "sbvec-seed-groups-limit",
     "force-target-supports-scalable-vectors", "vectorize-memory-check-threshold", "vector-library", "scev-verify-ir", "interleave-loops", "vectorize-loops", "enable-if-conversion", "lv-strided-pointer-ivs", "hints-allow-reordering",
     "scalable-vectorization", "enable-histogram-loop-vectorization", "vectorizer-min-trip-count",
     "loop-vectorize-with-block-frequency", "enable-early-exit-vectorization",

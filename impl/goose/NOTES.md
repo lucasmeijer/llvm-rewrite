@@ -1930,6 +1930,17 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 
 - Registration: `xp_parse_function` / `xp_parse_module` map a pass name (with parameters) to an id in 1600..1999;
   `xp_run_function` / `xp_run_module` dispatch. Add a pass there, not in passmgr.goose.
+- SandboxVectorizer (L1.extra.sandbox-vectorizer, sbv.goose + sbv_pass.goose, 2026-12-25): all 24 imported tests
+  pass. sbv.goose is the SandboxIR layer (values are the IR values; the tracker logs UseSet / EraseFromParent /
+  MoveInstr / CreateAndInsertInst; an erased instruction is unlinked, keeps its id and is deleted at accept), the
+  regions with their metadata and score, the seed collector, the dependency graph and the bottom-up scheduler;
+  sbv_pass.goose the pipeline parser and the passes. Callbacks are flags called in LLVM's registration order (seed
+  collector, live regions, graph, scheduler), not a registry. Loud: the DenseMap block order of tryEraseDeadInstrs
+  when a dry run of every order shows it matters (knowledge/llvm/vectorizers.md), pack-reuse with several reusable
+  groups, stale Retry slots in tryScheduleUntil, -sbvec-allow-files regexes beyond literals / `.` / brackets /
+  `* + ?`, inserting at a block end (the builder's stale debug location). Name clashes bit twice: goose has one
+  namespace, so rg_ / sb_ / sc_ prefixes collided with constrange / simplifycfg / sccp; the files use sbr_ / ssb_ /
+  ssc_.
 - LoadStoreVectorizer (L1.extra.load-store-vectorizer, lsv.goose, 2026-12-25): all 22 imported tests pass; sweeps of
   `load-store-vectorizer` alone and with `-mattr=+avx2` / `+avx512f` over the corpus: 0 differs, 0 bad-ir. The one
   mismatch the first sweep found was in the shared subtarget: tti_x86.goose did not clear TuningSlowUAMem16 for

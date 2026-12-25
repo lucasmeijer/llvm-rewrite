@@ -558,6 +558,18 @@ simplifycfg and loop-unroll sweeps with test flags are identical.
   every value to that width (`store i8 42; store i16 43; store i8 44` -> `store <3 x i8> <i8 42, i8 43, i8 44>`).
 - emitUnpacksForExternalUses RAUWs inside a `users()` loop; the loop then continues on the unpack's use list, so the
   net effect is exactly one unpack per lane that has any non-vectorized user.
+- Utils::getPointerDiffInBytes returns `false` for pointers with different underlying objects, which converts to an
+  engaged `std::optional<int>` holding 0: such accesses are "not consecutive" and never "at a lower address", rather
+  than unknown (Utils.h; goose sbv.goose `sbv_ptr_diff`).
+- The Scheduler's ReadyList comparator (PriorityCmp) is a strict total order on distinct instructions (terminators
+  last, PHIs first, then `I2->comesBefore(I1)`), so any implementation that pops the maximum reproduces
+  std::priority_queue (goose scans a list).
+- Interval::touches on an *empty* interval compares null Top/Bottom with the neighbours: it is true for the first and
+  the last instruction of a block, so DependencyGraph::notifyCreateInstr extends an empty graph to such an
+  instruction (Interval.h `touches`, DependencyGraph.cpp `notifyCreateInstr`).
+- The Context's IRBuilder sets its debug location from the instruction at the insertion point
+  (Instruction::setInsertPos -> SetInsertPoint(I)); inserting at a block's end keeps the previous location, across
+  regions and functions (goose fails loudly there; no test reaches it).
 - `-sbvec-always-verify` only exists in assertion builds (release opt rejects it); there is no `-sbvec-allow-reuse`.
 - VPTransformState::get(Def, Lane) on a Def whose generated value isn't a vector asserts `Lane.isFirstLane()`; a
   release build returns the value for every lane. LLVM 23.1.5 reaches this when a replicated extractvalue reads a

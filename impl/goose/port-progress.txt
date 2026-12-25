@@ -195,6 +195,17 @@ lib/IR/Module.cpp 0.05  # getGlobalVariable, getFunction, collectUsedGlobalVaria
 lib/Analysis/TypeMetadataUtils.cpp 0.9  # getPointerAtOffset, getFunctionAtVTableOffset, replaceRelativePointerUsersWithZero, findDevirtualizableCalls* (summary.goose, wpd.goose)
 lib/Support/GlobPattern.cpp 0.6  # *, ?, [...], escapes; no brace expansion
 lib/Transforms/Utils/ModuleUtils.cpp 0.15  # filterDeadComdatFunctions, getUniqueModuleId (ipo_globals.goose), appendToGlobalCtors (ltt.goose)
+lib/Transforms/Vectorize/SandboxVectorizer/Passes/BottomUpVec.cpp 0.95  # all but the AlwaysVerify debug option; the multi-block dead-erase order fails loudly when it matters
+lib/Transforms/Vectorize/SandboxVectorizer/Scheduler.cpp 0.9  # bottom-up only (TopDown is unused by the passes)
+lib/Transforms/Vectorize/SandboxVectorizer/DependencyGraph.cpp 0.9  # no print / dump; extend in both directions fails loudly (unreachable in LLVM)
+lib/Transforms/Vectorize/SandboxVectorizer/SandboxVectorizer.cpp 0.9  # -sbvec-allow-files with a regex subset
+lib/SandboxIR/Tracker.cpp 0.3  # UseSet, EraseFromParent, MoveInstr, CreateAndInsertInst (the changes the vectorizer makes); no snapshot checker
+lib/SandboxIR/Context.cpp 0.2  # registerValue and the callbacks; the value map is the identity
+lib/SandboxIR/Instruction.cpp 0.1  # the create() functions, eraseFromParent and moveBefore the vectorizer uses
+lib/SandboxIR/Region.cpp 0.8  # no dump
+lib/SandboxIR/Value.cpp 0.15  # replaceAllUsesWith
+lib/SandboxIR/User.cpp 0.1  # setOperand
+lib/Transforms/Vectorize/SandboxVectorizer/Passes/PackReuse.cpp 0.9  # several reusable pack groups (DenseMap order) fail loudly
 lib/Transforms/Vectorize/LoadStoreVectorizer.cpp 0.95  # everything but index widths over 64 bits and mergeEquivalenceClasses creating several target classes (both loud); the legacy pass and debug output not ported
 lib/Transforms/Vectorize/VectorCombine.cpp 0.95  # all folds and the driver; not ported (fail loudly): scalarizeVPIntrinsic's rewrite, foldBitcastOfVPLoad, foldSelectsFromBitcast with several condition groups (DenseMap order)
 lib/Transforms/Vectorize/SLPVectorizer.cpp 0.95  # everything incl. codegen, gathered loads, HorizontalReduction (tryToReduce, tryToReduceOrdered, emission), the combined MinMax / FMulAdd / ReducedBitcast / ReducedCmpBitcast nodes, insertvalue roundtrips, struct-returning calls, vector-function-abi-variant calls, REVEC, expanded masked stores; not: strided/interleaved memory nodes, spill/reload costs over the register budget

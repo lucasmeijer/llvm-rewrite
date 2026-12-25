@@ -432,7 +432,7 @@ fn lsv_collect_equivalence_classes(b: i32, e: i32) {
         if (!ty_is_vector(ty) && !pow2(dl_size_bits(ty))) || (ty_is_vector(ty) && !pow2(dl_size_bits(ty_scalar(ty)))) { i = ni; continue; }
         // (TTI.getLoadVectorFactor returns VF, which is nonzero here)
         if tsz > vreg / 2 { i = ni; continue; }
-        var uo = get_underlying_object(p, 6);
+        var uo = get_underlying_object(p, 10);
         if is_inst_op(uo, OP_SELECT) { uo = op(uo, 0); }
         let bits = dl_size_bits(ty_scalar(ty));
         var k = lsv_class_find(uo, as_, bits, o == OP_LOAD);

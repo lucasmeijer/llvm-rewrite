@@ -46,6 +46,7 @@ import ir_similarity;
 import ir_outliner;
 import lsv;
 import objcarc_opts;
+import sbv_pass;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -78,6 +79,7 @@ let XP_NEWGVN = 1651;
 let XP_LOAD_STORE_VECTORIZER = 1652;
 let XP_OBJC_ARC = 1654;
 let XP_PA_EVAL = 1655;
+let XP_SANDBOX_VECTORIZER = 1653;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
@@ -263,6 +265,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "nary-reassociate" { return XP_NARY_REASSOCIATE as i32, 0, false; }
     if name == "slsr" { return XP_SLSR as i32, 0, false; }
     if name == "load-store-vectorizer" { return XP_LOAD_STORE_VECTORIZER as i32, 0, false; }
+    if name == "sandbox-vectorizer" { return XP_SANDBOX_VECTORIZER as i32, 0, false; }
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL as i32, 0, false; }
     if name == "instnamer" { return XP_INSTNAMER as i32, 0, false; }
     if name == "strip-convergence-intrinsics" { return XP_STRIP_CONVERGENCE as i32, 0, false; }
@@ -454,6 +457,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_SEPARATE_CONST_OFFSET_FROM_GEP => "SeparateConstOffsetFromGEPPass",
         XP_SLSR => "StraightLineStrengthReducePass",
         XP_LOAD_STORE_VECTORIZER => "LoadStoreVectorizerPass",
+        XP_SANDBOX_VECTORIZER => "SandboxVectorizerPass",
         XP_HARDWARE_LOOPS => "HardwareLoopsPass",
         XP_INVALIDATE_ALL => "InvalidateAllAnalysesPass",
         XP_LOWER_MATRIX => "LowerMatrixIntrinsicsPass",
@@ -554,6 +558,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_SEPARATE_CONST_OFFSET_FROM_GEP => { return separate_const_offset_from_gep_run(fv, arg == 1); },
         XP_SLSR => { return slsr_run(fv); },
         XP_LOAD_STORE_VECTORIZER => { return if lsv_run(fv) { PA_CFG } else { PA_ALL }; },
+        XP_SANDBOX_VECTORIZER => { return if sbv_run(fv) { PA_CFG } else { PA_ALL }; },
         XP_HARDWARE_LOOPS => { return hardware_loops_run(fv, arg); },
         XP_INVALIDATE_ALL => { return PA_NONE; },
         XP_LOWER_MATRIX => { return lower_matrix_intrinsics_run(fv, arg == 1); },
