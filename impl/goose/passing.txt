@@ -16744,6 +16744,7 @@ tests/imported/llvm/Transforms/LoopVectorize/scalable-noalias-scope-decl.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scalable-noalias-scope-decl.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/scalable-reduction-inloop.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scalable-reduction-inloop.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/scalable-trunc-min-bitwidth.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scalable-trunc-min-bitwidth.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/scalar-select.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/scalar-select.ll::roundtrip

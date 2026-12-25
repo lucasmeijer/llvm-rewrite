@@ -430,6 +430,8 @@ fn cfg_maximized_vf_for_target(max_tc: i64, smallest: i64, widest: i64, max_safe
 
 // MaxFactors.ScalableVF of computeMaxVF / computeFeasibleMaxVF: the known minimum (0 = none)
 var cfg_max_scalable_vf: i64 = 0;
+// computeFeasibleMaxVF found a scalable MaxVF of the target (scalable VF candidates, not ported)
+var cfg_scalable_candidates: bool = false;
 // VFSelectionContext::supportsScalableVectors: TTI (false on X86 and NoTTI), -force-target-supports-scalable-vectors,
 // a scalable -force-vector-width
 fn lv_supports_scalable_vectors() -> bool {
@@ -464,6 +466,7 @@ fn cfg_max_legal_scalable_vf() -> i64 {
 // computeFeasibleMaxVF: the fixed MaxVF (0 = none); the scalable one in cfg_max_scalable_vf
 fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tail: bool, rse: bool) -> i64 {
     cfg_max_scalable_vf = 0;
+    cfg_scalable_candidates = false;
     let smallest, widest = cfg_smallest_and_widest_types();
     var max_safe_p2 = lv_bit_floor((lvl_max_safe_vector_width_bits() as i64) / widest);
     if mdc_max_sl_fwd != 0xFFFFFFFFFFFFFFFF {
@@ -502,7 +505,10 @@ fn cfg_compute_feasible_max_vf(max_tc: i64, user_vf: i64, user_ic: i64, fold_tai
             return max_safe_fixed;
         }
     }
-    // getMaximizedVFForTarget for scalable VFs: no scalable vector registers on X86 and NoTTI
+    // getMaximizedVFForTarget for scalable VFs: X86 has no scalable vector registers; the base TTI's
+    // getRegisterBitWidth is 32 bits for every kind, so a scalable VF exists when the widest type fits in 32 bits
+    cfg_scalable_candidates = false;
+    if max_safe_scalable != 0 && tti_kind != TTI_X86 && lv_bit_floor(32 / widest) >= 1 { cfg_scalable_candidates = true; }
     var res: i64 = 1;
     let m = cfg_maximized_vf_for_target(max_tc, smallest, widest, max_safe_fixed, user_ic, fold_tail, rse);
     if m != 0 { res = m; }
@@ -557,6 +563,7 @@ fn cfg_compute_vplan_outerloop_vf(user_vf: i64) -> i64 {
 fn cm_compute_max_vf_impl(user_vf: i64, user_ic: i64) -> i64 {
     // outer loops: a type-based VF, no cost model or memory dependence analysis
     cfg_max_scalable_vf = 0;
+    cfg_scalable_candidates = false;
     if !loop_is_innermost(lv_l) {
         if lvh_width_is_scalable() && user_vf != 0 { lvx_unported("outer-loop vectorization with a scalable VF"); }
         return cfg_compute_vplan_outerloop_vf(user_vf);
@@ -666,6 +673,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
     lv_sc = false;
     cfg_scalable_allowed = -1;
     cfg_max_scalable_vf = 0;
+    cfg_scalable_candidates = false;
     lv_reset_loop();
     lvh_init(l, interleave_only_when_forced);
     if !lvh_allow_vectorization(vectorize_only_when_forced) { return false; }
@@ -750,7 +758,7 @@ fn lv_process_loop(l: i32, interleave_only_when_forced: bool, vectorize_only_whe
         return false;
     }
     // (with remarks for loop-vectorize the plan is built: tryToBuildVPlan1 may report why it fails)
-    if max_vf == 1 && user_vf == 0 && user_ic <= 1 && !flag_given("force-target-max-scalar-interleave") && !lv_extra_analysis() {
+    if max_vf == 1 && !cfg_scalable_candidates && user_vf == 0 && user_ic <= 1 && !flag_given("force-target-max-scalar-interleave") && !lv_extra_analysis() {
         // Only VF 1 is feasible: computeBestVF returns the single scalar plan without costs and
         // selectInterleaveCount returns 1 (getMaxInterleaveFactor(VF=1) is 1 on X86 and the base), so the loop
         // is neither vectorized nor interleaved. Building the plan does not change the IR (and the plan has no
@@ -889,7 +897,7 @@ fn lv_plan_and_execute(max_vf: i64, user_vf: i64, user_ic: i64, sel: i64) -> boo
         lv_report_info("UserVF ignored because it may be larger than the maximal safe VF", "InvalidUserVF", lv_l, -1, -1);
     }
     if !have_user_plan {
-        if cfg_max_scalable_vf != 0 { lvx_unported("scalable VF candidates"); }
+        if cfg_max_scalable_vf != 0 || cfg_scalable_candidates { lvx_unported("scalable VF candidates"); }
         var vf: i64 = 1;
         while vf <= max_vf { cm_collect_non_vectorized_and_set_widening_decisions(vf); vf *= 2; }
         lvp_build_vplans(1, max_vf);

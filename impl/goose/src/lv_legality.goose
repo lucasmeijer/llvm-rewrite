@@ -224,8 +224,11 @@ fn lvh_init(l: i32, interleave_only_when_forced: bool) {
     }
     if flag_given("scalable-vectorization") {
         let s = flag_str("scalable-vectorization");
+        // "on" and "preferred" are both SK_PreferScalable (scalable candidates need scalable vector registers,
+        // which X86 and NoTTI do not have: getMaximizedVFForTarget gives no scalable VF)
         if s == "off" { lvh_scalable = SK_FIXED_WIDTH_ONLY; }
-        else { lvx_unported("-scalable-vectorization"); }
+        else if s == "on" || s == "preferred" { lvh_scalable = SK_PREFER_SCALABLE; }
+        else { fatal(str("opt: for the --scalable-vectorization option: Cannot find option named '", s, "'!")); }
     }
     // If force-vector-width is scalable, force scalable vectorization.
     if lv_force_vector_width_scalable() { lvh_scalable = SK_ALWAYS_SCALABLE; }

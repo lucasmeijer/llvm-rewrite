@@ -1698,6 +1698,12 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
 
 ## LoopVectorize (in progress; DESIGN.md §17)
 
+- `-scalable-vectorization=on|preferred` (2026-12-25) is SK_PreferScalable. X86 has no scalable registers; the
+  base TTI reports 32 bits for every register kind, so under `-force-target-supports-scalable-vectors` without a
+  target a loop whose widest type fits in 32 bits has a `vscale x 1` candidate (cfg_scalable_candidates): planning
+  fails loudly there (scalable VF candidates are not ported: the CM keys, the vf > 1 sites and computeBestVF across
+  fixed and scalable plans would all need the scalability). Sweep with
+  `-scalable-vectorization=on -force-target-supports-scalable-vectors` over LoopVectorize: 0 silent, 298 loud.
 - YAML remark files (2026-12-25): remarks.goose has a structured remark (rm_start, rm_str = `<< "text"`, rm_nv =
   `<< ore::NV(Key, Value)` with the value's location, rm_finish: hotness threshold, then the file, then stderr) and
   a port of yaml::Output's state machine (ry_*: state stack, Padding, Column, flow-mapping wrap at column 70,
