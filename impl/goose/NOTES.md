@@ -1831,6 +1831,14 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   (debug-info-for-profiling: `vts_set_debug_loc_from` multiplies by UF * VF via discriminator.goose, the port of
   Support/Discriminator.h and the DILocation discriminator methods; loop_unroll / unroll-and-jam still fail loudly
   and could use `dil_clone_by_multiplying_duplication_factor`).
+- VPExpressionRecipe (2026-12-25, vplan_props.goose `vp_new_expression`): members (removed from their blocks) and
+  one VVK_SYMBOLIC placeholder per external operand in `expr_recipes`; members with outside users get a clone first;
+  `vp_clone` of an expression clones its members (`vp_clone_plain` keeps the call graph acyclic for goose's recursion
+  rule); costs (vpc_expression_cost), memory / side-effect / single-scalar queries; decompose in
+  convertToConcreteRecipes. willGenerateVectors still fails loudly on one (LLVM's switch has `llvm_unreachable` there:
+  undefined behaviour in a release build). Histograms (-enable-histogram-loop-vectorization):
+  canVectorizeIndirectUnsafeDependences / findHistogram, widenIfHistogram, VPHistogramRecipe execute and costs (loud
+  on X86: BasicTTI scalarizes the intrinsic), the interleave rule of processLoop.
 - Known silent mismatches (pre-existing, only with tail folding + `-force-target-supports-masked-memory-ops`, e.g.
   `-tail-folding-policy=must-fold-tail`): pointers with huge strides (2^62+1 in
   Analysis/LoopAccessAnalysis/inbounds-gep-in-predicated-blocks.ll, 2^63-1 in DependenceAnalysis/

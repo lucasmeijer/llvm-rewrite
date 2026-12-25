@@ -276,6 +276,7 @@ var lvl_lai_valid: bool = false;
 
 fn lvl_reset(l: i32, pse: i32, allow_rt_scev: bool) {
     lvl_l = l;
+    lvl_hist_load.clear(); lvl_hist_update.clear(); lvl_hist_store.clear();
     lvl_fv = block_func(loop_header(l));
     lvl_pse = pse;
     lvl_allow_rt_scev = allow_rt_scev;
@@ -1034,6 +1035,66 @@ fn lvl_is_invariant_address_of_reduction(v: i32) -> bool {
     return false;
 }
 
+// Histograms (HistogramInfo: the indexed load, the update and the store), in detection order
+var lvl_hist_load: i32[>..<];
+var lvl_hist_update: i32[>..<];
+var lvl_hist_store: i32[>..<];
+fn lvl_has_histograms() -> bool { lvl_hist_store.len != 0 }
+// getHistogramInfo(I): the histogram I is part of, -1 when none
+fn lvl_histogram_info(i: i32) -> i64 {
+    for k in lvl_hist_store.len { if lvl_hist_load[k] == i || lvl_hist_update[k] == i || lvl_hist_store[k] == i { return k; } }
+    return -1;
+}
+// findHistogram(LI, HSt): buckets[indices[i]] += step with the gather load, update and scatter store in one block
+fn lvl_find_histogram(hst: i32) -> bool {
+    let bop = op(hst, 0);
+    let hptr = op(hst, 1);
+    if !is_inst(bop) || !is_binary_op(iop(bop)) || !is_inst(hptr) { return false; }
+    // m_Add / m_Sub(m_Load(m_Specific(HPtrInstr)), m_Value(HIncVal))
+    if iop(bop) != OP_ADD && iop(bop) != OP_SUB { return false; }
+    let ld0 = op(bop, 0);
+    if !is_inst_op(ld0, OP_LOAD) || op(ld0, 0) != hptr { return false; }
+    let inc = op(bop, 1);
+    if !ivd_loop_invariant(lvl_l, inc) { return false; }
+    if iop(hptr) != OP_GEP { return false; }
+    // constant indices except for the last term
+    var hidx: i32 = -1;
+    for k in 1..nops(hptr) {
+        if hidx >= 0 { return false; }
+        if vals[op(hptr, k)].kind != VK_CINT { hidx = op(hptr, k); }
+    }
+    if hidx < 0 { return false; }
+    // the index is loaded from another array (ignoring extensions), at an address varying in this loop
+    var il = hidx;
+    if is_inst_op(il, OP_ZEXT) || is_inst_op(il, OP_SEXT) { il = op(il, 0); }
+    if !is_inst_op(il, OP_LOAD) { return false; }
+    let ar = sc_get_scev(op(il, 0));
+    if !sc_is_addrec(ar) || sc_loop(ar) != lvl_l { return false; }
+    let bb = inst_parent(ld0);
+    if bb != inst_parent(bop) || bb != inst_parent(hst) { return false; }
+    lvl_hist_load.push(ld0);
+    lvl_hist_update.push(bop);
+    lvl_hist_store.push(hst);
+    return true;
+}
+// canVectorizeIndirectUnsafeDependences: a single IndirectUnsafe dependence that is a histogram
+fn lvl_can_vectorize_indirect_unsafe_dependences() -> bool {
+    if !flag_bool("enable-histogram-loop-vectorization", false) { return false; }
+    // (too many dependences: LAA stops recording them)
+    if !mdc_record { return false; }
+    var iu: i64 = -1;
+    for k in mdc_deps.len {
+        let t = mdc_deps[k].ty as i64;
+        if dep_is_safe_for_vectorization(t) != VS_UNSAFE { continue; }
+        if t != DT_INDIRECT_UNSAFE || iu >= 0 { return false; }
+        iu = k;
+    }
+    if iu < 0 { return false; }
+    let li = mdc_inst[mdc_deps[iu].src];
+    let si = mdc_inst[mdc_deps[iu].dst];
+    if !is_inst_op(li, OP_LOAD) || !is_inst_op(si, OP_STORE) { return false; }
+    return lvl_find_histogram(si);
+}
 // canVectorizeMemory
 fn lvl_can_vectorize_memory() -> bool {
     lai_compute(lvl_l, false);
@@ -1045,9 +1106,7 @@ fn lvl_can_vectorize_memory() -> bool {
             lv_report_failure("Cannot vectorize unsafe dependencies in uncountable exit loop with side effects", lvl_l, -1);
             return false;
         }
-        // canVectorizeIndirectUnsafeDependences
-        if flag_bool("enable-histogram-loop-vectorization", false) { lvx_unported("histogram vectorization"); }
-        return false;
+        return lvl_can_vectorize_indirect_unsafe_dependences();
     }
     if lai_ld_st_inv { lv_report_failure("write to a loop invariant address could not be vectorized", lvl_l, -1); return false; }
     if lai_stores_to_inv.len != 0 {

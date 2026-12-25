@@ -995,6 +995,20 @@ fn vp_execute_recipe(r: i32) {
         vts_set(vpr[r].def, next, true);
         return;
     }
+    if k == VPR_HISTOGRAM {
+        // VPHistogramRecipe::execute: llvm.experimental.vector.histogram.add(addresses, increment, mask)
+        let addr = vts_get(vp_op(r, 0), false);
+        var inc = vts_get(vp_op(r, 1), true);
+        let vty = vals[addr].ty as i32;
+        var mask: i32 = -1;
+        if vpr[r].masked { mask = vts_get(vp_op(r, 2), false); }
+        else { mask = vxb_splat(ty_count(vty), c_int(T_I1, 1), ""); }
+        if vpr[r].opcode == OP_SUB as i32 { inc = vxb_binop(OP_SUB, c_null(vals[inc].ty as i32), inc, ""); }
+        let it = vals[inc].ty as i32;
+        let hc = vxb_intrinsic(IID_experimental_vector_histogram_add, [vty, it], [addr, inc, mask], "");
+        vp_apply_metadata(r, hc);
+        return;
+    }
     if k == VPR_ACTIVE_LANE_MASK_PHI {
         // VPActiveLaneMaskPHIRecipe::execute
         let vector_ph = vts_bb_of(vp_cfg_predecessor(vpr[r].parent, 0));

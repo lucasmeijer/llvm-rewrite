@@ -151,6 +151,26 @@ fn vpc_recipe_cost(r: i32, vf: i64) -> i64 {
     return c;
 }
 
+// VPExpressionRecipe::computeCost (no partial reductions: they are not ported)
+fn vpc_expression_cost(e: i32, vf: i64) -> i64 {
+    let rty = vp_scalar_type(vpr[e].def);
+    let src = lv_vec_ty(vp_scalar_type(vp_op(e, 0)), vf);
+    let red = vpe_member(e, vpe_num_members(e) - 1);
+    var opc = rk_opcode(vpr[red].rdx_kind);
+    let et = vpr[e].expr_type;
+    if et == ET_EXTENDED_REDUCTION || et == ET_NEGATED_EXTENDED_REDUCTION {
+        if et == ET_NEGATED_EXTENDED_REDUCTION { opc = if opc == OP_ADD { OP_SUB } else { OP_FSUB }; }
+        let ext = vpe_member(e, 0);
+        // TTI::getExtendedReductionCost only supports integer types (FMF std::nullopt)
+        if ty_is_fp(rty) { return LC_INVALID; }
+        return lcv(tv_extended_reduction(opc, vpr[ext].opcode == OP_ZEXT as i32, rty, src, 0, false, LV_KIND));
+    }
+    if et == ET_MUL_ACC_REDUCTION { return lcv(tv_mul_acc_reduction(false, opc, rty, src, LV_KIND)); }
+    if et == ET_EXT_NEGATED_MUL_ACC_REDUCTION {
+        if opc == OP_ADD { opc = OP_SUB; } else if opc == OP_FADD { opc = OP_FSUB; } else { fatal("internal: Unsupported opcode for ExtNegatedMulAccReduction"); }
+    }
+    return lcv(tv_mul_acc_reduction(vpr[vpe_member(e, 0)].opcode == OP_ZEXT as i32, opc, rty, src, LV_KIND));
+}
 // the predicate a m_Cmp sees on V (-1: no compare recipe)
 fn vpc_cmp_pred(v: i32) -> i64 {
     let r = vp_def(v);
@@ -328,8 +348,11 @@ fn vpc_compute_cost(r: i32, vf: i64) -> i64 {
         return lcv(tv_arith_reduction(rk_opcode(rk), vty, ordered, LV_KIND));
     }
     if k == VPR_INTERLEAVE { return vpc_interleave_cost(r, vf); }
-    if k == VPR_EXPRESSION { vp_unported("VPExpressionRecipe::computeCost"); }
-    if k == VPR_HISTOGRAM { vp_unported("VPHistogramRecipe::computeCost"); }
+    if k == VPR_EXPRESSION { return vpc_expression_cost(r, vf); }
+    if k == VPR_HISTOGRAM {
+        let inc = vp_op(r, 1);
+        return lv_histogram_cost(vp_scalar_type(vp_op(r, 0)), vp_scalar_type(inc), if vp_is_ir_value(inc) { vp_ir(inc) } else { -1 }, vpr[r].opcode as i64, vf);
+    }
     vp_unported("the cost of an EVL recipe");
     return LC_INVALID;
 }
@@ -967,7 +990,7 @@ fn vru_calculate(vf: i64) {
             } else {
                 var scale: i64 = 1;
                 if d >= 0 && (vpr[d].kind == VPR_REDUCTION_PHI || vpr[d].kind == VPR_REDUCTION) { scale = vpr[d].rdx_scale as i64; }
-                if d >= 0 && vpr[d].kind == VPR_EXPRESSION { vp_unported("VPExpressionRecipe register usage"); }
+                // (getVFScaleFactor of an expression: 1 without partial reductions)
                 let rvf = if scale > 1 { vf / scale } else { vf };
                 let sty = vp_scalar_type(v);
                 rcc_add(ucls, un, vru_class(true, sty), vru_reg_usage(sty, rvf));

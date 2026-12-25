@@ -291,6 +291,25 @@ fn lvp_try_to_widen_memory(vpi: i32) -> i32 {
     return vp_new_widen_store(i, ptr, sv, mask, consecutive, vpi, vp_inst_dl(i));
 }
 
+// widenIfHistogram(VPI): a VPHistogramRecipe for the store of a histogram (bucket address, increment[, mask])
+fn lvp_widen_if_histogram(vpi: i32) -> i32 {
+    if vpr[vpi].opcode != OP_STORE as i32 { return -1; }
+    let si = vp_underlying_instr(vpi);
+    let h = lvl_histogram_info(si);
+    if h < 0 { return -1; }
+    let upd = lvl_hist_update[h];
+    let o = iop(upd);
+    if o != OP_ADD && o != OP_SUB { fatal("internal: loop-vectorize: Histogram update operation must be an Add or Sub"); }
+    var ops: i32[>..<] = [];
+    ops.push(vp_op(vpi, 1));
+    ops.push(vp_live_in(op(upd, 1)));
+    if cm_is_mask_required(lvl_hist_store[h]) { ops.push(vp_mask_of(vpi)); }
+    let r = vp_new_recipe(VPR_HISTOGRAM, ops, vpr[vpi].dl);
+    vpr[r].opcode = o as i32;
+    vpr[r].masked = ops.len == 3;
+    vp_md_copy(r, vpi);
+    return r;
+}
 // handleReplication
 fn lvp_handle_replication(vpi: i32) -> i32 {
     let i = vp_underlying_instr(vpi);
@@ -452,7 +471,10 @@ fn lvp_make_mem_op_widening_decisions() {
             continue;
         }
         let scal = lvp_decide() { vf => vf == 1 };
-        if !scal && flag_bool("enable-histogram-loop-vectorization", false) { vp_unported("histograms"); }
+        if !scal {
+            let h = lvp_widen_if_histogram(vpi);
+            if h >= 0 { replace_with(vpi, h); continue; }
+        }
         rem.push(vpi);
     }
     memops.clear(); for x in rem { memops.push(x); } rem.clear();

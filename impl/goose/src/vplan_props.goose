@@ -62,9 +62,9 @@ fn vp_interleave_num_store_operands(r: i32) -> i64 {
     return vp_nops(r) - (if vpr[r].masked { 3 } else { 2 });
 }
 
-fn vp_may_write_to_memory(r: i32) -> bool {
+recursive fn vp_may_write_to_memory(r: i32) -> bool {
     let k = vpr[r].kind;
-    if k == VPR_EXPRESSION { vp_unported("VPExpressionRecipe::mayReadOrWriteMemory"); }
+    if k == VPR_EXPRESSION { return vpe_may_read_or_write_memory(r); }
     if k == VPR_INSTRUCTION {
         if vpr[r].opcode == OP_LOAD as i32 { return false; }
         return vpi_opcode_may_read_or_write_memory(r);
@@ -81,9 +81,9 @@ fn vp_may_write_to_memory(r: i32) -> bool {
        k == VPR_WIDEN_LOAD || k == VPR_WIDEN_PHI || k == VPR_WIDEN_POINTER_INDUCTION || k == VPR_WIDEN { return false; }
     return true;
 }
-fn vp_may_read_from_memory(r: i32) -> bool {
+recursive fn vp_may_read_from_memory(r: i32) -> bool {
     let k = vpr[r].kind;
-    if k == VPR_EXPRESSION { vp_unported("VPExpressionRecipe::mayReadOrWriteMemory"); }
+    if k == VPR_EXPRESSION { return vpe_may_read_or_write_memory(r); }
     if k == VPR_INSTRUCTION { return vpi_opcode_may_read_or_write_memory(r); }
     if k == VPR_WIDEN_LOAD_EVL || k == VPR_WIDEN_LOAD { return true; }
     if k == VPR_REPLICATE { return inst_may_read_memory(vp_underlying_instr(r)); }
@@ -99,7 +99,8 @@ fn vp_may_read_from_memory(r: i32) -> bool {
 fn vp_may_read_or_write_memory(r: i32) -> bool { vp_may_read_from_memory(r) || vp_may_write_to_memory(r) }
 fn vp_may_have_side_effects(r: i32) -> bool {
     let k = vpr[r].kind;
-    if k == VPR_EXPRESSION { vp_unported("VPExpressionRecipe::mayHaveSideEffects"); }
+    // (an expression cannot contain recipes with side effects)
+    if k == VPR_EXPRESSION { return false; }
     if k == VPR_ACTIVE_LANE_MASK_PHI || k == VPR_DERIVED_IV || k == VPR_CURRENT_ITERATION_PHI || k == VPR_FIRST_ORDER_RECURRENCE_PHI ||
        k == VPR_REDUCTION_PHI || k == VPR_PRED_INST_PHI || k == VPR_VECTOR_END_POINTER { return false; }
     if k == VPR_INSTRUCTION {
@@ -295,7 +296,8 @@ recursive fn vp_is_single_scalar(v: i32) -> bool {
     }
     if k == VPR_REDUCTION { return vpr[r].rdx_scale <= 1; }
     if k == VPR_VECTOR_POINTER || k == VPR_VECTOR_END_POINTER || k == VPR_DERIVED_IV { return true; }
-    if k == VPR_EXPRESSION { vp_unported("VPExpressionRecipe::isVectorToScalar"); }
+    // isVectorToScalar: the last member is a reduction that is not a partial one
+    if k == VPR_EXPRESSION { let red = vpe_member(r, vpe_num_members(r) - 1); return vpr[red].kind == VPR_REDUCTION && vpr[red].rdx_scale <= 1; }
     return k == VPR_EXPAND_SCEV;
 }
 // vputils::isUniformAcrossVFsAndUFs
@@ -373,9 +375,89 @@ fn vp_is_dead_recipe(r: i32) -> bool {
 }
 
 // VPRecipeBase::clone: a new unlinked recipe of the same class, operands and payload
+// ---------------------------------------------------------------------------------------------
+// VPExpressionRecipe: the member recipes (removed from their blocks) and one placeholder VPValue per external
+// operand, both in expr_recipes (members first; the placeholders are the last vp_nops(e) entries)
+
+let ET_EXTENDED_REDUCTION: u8 = 0; let ET_NEGATED_EXTENDED_REDUCTION: u8 = 1; let ET_EXT_MUL_ACC_REDUCTION: u8 = 2;
+let ET_MUL_ACC_REDUCTION: u8 = 3; let ET_EXT_NEGATED_MUL_ACC_REDUCTION: u8 = 4;
+
+fn vpe_num_members(e: i32) -> i64 { xv_len(vpr[e].expr_recipes) - vp_nops(e) }
+fn vpe_member(e: i32, i: i64) -> i32 { xv_get(vpr[e].expr_recipes, i) }
+fn vpe_placeholder(e: i32, j: i64) -> i32 { xv_get(vpr[e].expr_recipes, vpe_num_members(e) + j) }
+
+// VPExpressionRecipe(ExpressionType, ExpressionRecipes): members with users outside the expression (except the last)
+// get a clone for those users; operands defined outside become the expression's operands and placeholders inside
+fn vp_new_expression(et: u8, members: const i32[:]) -> i32 {
+    let red = members[members.len - 1];
+    let e = vp_new_single_def(VPR_EXPRESSION, [], vp_scalar_type(vp_op(red, 0)), -1, -1);
+    vpr[e].expr_type = et;
+    fn in_set(r: i32) -> bool { for m in members { if m == r { return true; } } return false; }
+    var k = members.len - 1;
+    while k >= 0 {
+        let r = members[k];
+        if r != red {
+            var ext = false;
+            for j in vp_num_users(vpr[r].def) { if !in_set(vp_user(vpr[r].def, j)) { ext = true; } }
+            if ext {
+                let c = vp_clone_plain(r);
+                let d = vpr[r].def;
+                vp_replace_uses_with_if(d, vpr[c].def) { u, i => !in_set(u) };
+                vp_insert_before(c, r);
+            }
+        }
+        if vpr[r].parent >= 0 { vp_remove_from_parent(r); }
+        k--;
+    }
+    var phs: i32[>..<] = [];
+    for r in members {
+        for j in vp_nops(r) {
+            let o = vp_op(r, j);
+            let d = vp_def(o);
+            if d >= 0 && in_set(d) { continue; }
+            vp_add_operand(e, o);
+            phs.push(vp_new_value(VVK_SYMBOLIC, vp_scalar_type(o), -1));
+        }
+    }
+    for r in members {
+        for j in vp_nops(e) { vp_replace_uses_of_with(r, vp_op(e, j), phs[j]); }
+    }
+    let x = xv_new();
+    for m in members { xv_push(x, m); }
+    for p in phs { xv_push(x, p); }
+    vpr[e].expr_recipes = x;
+    return e;
+}
+// VPExpressionRecipe::clone: clones of the members wired to each other and to the external operands, made into a
+// new expression
+fn vp_clone_expression(e: i32) -> i32 {
+    let n = vpe_num_members(e);
+    var cs: i32[>..<] = [];
+    for i in n { cs.push(vp_clone_plain(vpe_member(e, i))); }
+    for c in cs {
+        for i in n { vp_replace_uses_of_with(c, vpr[vpe_member(e, i)].def, vpr[cs[i]].def); }
+        for j in vp_nops(e) { vp_replace_uses_of_with(c, vpe_placeholder(e, j), vp_op(e, j)); }
+    }
+    return vp_new_expression(vpr[e].expr_type, cs);
+}
+// VPExpressionRecipe::mayReadOrWriteMemory
+recursive fn vpe_may_read_or_write_memory(e: i32) -> bool {
+    for i in vpe_num_members(e) {
+        let m = vpe_member(e, i);
+        if vp_may_read_from_memory(m) || vp_may_write_to_memory(m) { return true; }
+    }
+    return false;
+}
+
 fn vp_clone(r: i32) -> i32 {
+    if vpr[r].kind == VPR_EXPRESSION { return vp_clone_expression(r); }
+    return vp_clone_plain(r);
+}
+// VPRecipeBase::clone of every recipe but VPExpressionRecipe
+fn vp_clone_plain(r: i32) -> i32 {
     let k = vpr[r].kind;
-    if k == VPR_EXPRESSION || k == VPR_INTERLEAVE_EVL || k == VPR_REDUCTION_EVL || k == VPR_WIDEN_LOAD_EVL ||
+    if k == VPR_EXPRESSION { fatal("internal: loop-vectorize: an expression inside an expression"); }
+    if k == VPR_INTERLEAVE_EVL || k == VPR_REDUCTION_EVL || k == VPR_WIDEN_LOAD_EVL ||
        k == VPR_WIDEN_STORE_EVL || k == VPR_CURRENT_ITERATION_PHI { vp_unported("cloning EVL / expression recipes"); }
     var ops: i32[>..<] = [];
     xv_to(vpr[r].ops, ops);
@@ -396,6 +478,6 @@ fn vp_clone(r: i32) -> i32 {
     vpr[n].parent = -1; vpr[n].prev = -1; vpr[n].next = -1; vpr[n].dead = false;
     vpr[n].md = -1;
     vp_md_copy(n, r);
-    if vpr[r].expr_recipes >= 0 { vpr[n].expr_recipes = -1; vp_unported("cloning expression recipes"); }
+    vpr[n].expr_recipes = -1;
     return n;
 }

@@ -2078,7 +2078,11 @@ fn vpt_mul_acc_check(red: i32, mul: i32, e0: i32, e1: i32, outer: i32, opc: i64)
     vpt_ma_red = red; vpt_ma_mul = mul; vpt_ma_e0 = e0; vpt_ma_e1 = e1; vpt_ma_outer = outer; vpt_ma_opc = opc;
     return vpt_is_mul_acc_valid_and_clamp_range();
 }
-// tryToMatchAndCreateMulAccumulateReduction: true when LLVM would form a VPExpressionRecipe
+// the members and the type of the VPExpressionRecipe the matchers below decided on
+var vpt_expr_members: i32[>..<];
+var vpt_expr_type: u8 = 0;
+fn vpt_set_expr(et: u8, ms: const i32[:]) { vpt_expr_type = et; vpt_expr_members.clear(); for m in ms { vpt_expr_members.push(m); } }
+// tryToMatchAndCreateMulAccumulateReduction: true when it forms a VPExpressionRecipe (vpt_expr_*)
 fn vpt_match_mul_accumulate_reduction(red: i32) -> bool {
     let opc = rk_opcode(vpr[red].rdx_kind);
     if opc != OP_ADD && opc != OP_SUB && opc != OP_FADD { return false; }
@@ -2094,8 +2098,12 @@ fn vpt_match_mul_accumulate_reduction(red: i32) -> bool {
         let ra = if vpt_widen_cast_opc(a) >= 0 { vp_def(a) } else { -1 };
         let rb0 = if vpt_widen_cast_opc(b0) >= 0 { vp_def(b0) } else { -1 };
         let rb, _ = vpt_extend_and_replace_constant_op(ra, rb0, b0, mul);
-        if ra >= 0 && rb >= 0 && vpt_is_zext_or_sext_cast(a) && vpt_is_zext_or_sext_cast(vpr[rb].def) && vpt_mul_acc_check(red, mul, ra, rb, -1, opc) { return true; }
-        if sub < 0 && vpt_mul_acc_check(red, mul, -1, -1, -1, opc) { return true; }
+        if ra >= 0 && rb >= 0 && vpt_is_zext_or_sext_cast(a) && vpt_is_zext_or_sext_cast(vpr[rb].def) && vpt_mul_acc_check(red, mul, ra, rb, -1, opc) {
+            if sub >= 0 { vpt_set_expr(ET_EXT_NEGATED_MUL_ACC_REDUCTION, [ra, rb, mul, sub, red]); }
+            else { vpt_set_expr(ET_EXT_MUL_ACC_REDUCTION, [ra, rb, mul, red]); }
+            return true;
+        }
+        if sub < 0 && vpt_mul_acc_check(red, mul, -1, -1, -1, opc) { vpt_set_expr(ET_MUL_ACC_REDUCTION, [mul, red]); return true; }
     }
     if sub >= 0 { return false; }
     // reduce.add(ext(mul(A, B)))
@@ -2108,17 +2116,42 @@ fn vpt_match_mul_accumulate_reduction(red: i32) -> bool {
             let e10 = if vpt_widen_cast_opc(b2) >= 0 { vp_def(b2) } else { -1 };
             let e1, _ = vpt_extend_and_replace_constant_op(e0, e10, b2, mul);
             if e0 >= 0 && e1 >= 0 && (vpr[ext].opcode == vpr[e0].opcode || e0 == e1) && vpr[e0].opcode == vpr[e1].opcode &&
-               vpt_mul_acc_check(red, mul, e0, e1, ext, opc) && vp_num_users(vpr[mul].def) == 1 { return true; }
+               vpt_mul_acc_check(red, mul, e0, e1, ext, opc) && vp_num_users(vpr[mul].def) == 1 {
+                // reduce.add(ext(mul(ext(A), ext(B)))) -> reduce.add(mul(wider_ext(A), wider_ext(B)))
+                let wide = vp_scalar_type(vpr[ext].def);
+                fn wider_ext(x: i32) -> i32 {
+                    let n = vp_new_single_def(VPR_WIDEN_CAST, [vp_op(x, 0)], wide, -1, vpr[x].dl);
+                    vpr[n].opcode = vpr[x].opcode;
+                    vpr[n].f = vpr[x].f;
+                    vp_md_copy(n, x);
+                    vp_insert_before(n, x);
+                    return n;
+                }
+                let n0 = wider_ext(e0);
+                let n1 = if e0 != e1 { wider_ext(e1) } else { n0 };
+                // Mul->cloneWithOperands({NewExt0, NewExt1}): the wider type follows the operands
+                let nm = vp_clone(mul);
+                vp_set_operand(nm, 0, vpr[n0].def);
+                vp_set_operand(nm, 1, vpr[n1].def);
+                vpv[vpr[nm].def].ty = wide;
+                vp_insert_before(nm, mul);
+                vp_rauw(vpr[ext].def, vpr[nm].def);
+                vp_erase_recipe(ext);
+                vp_erase_recipe(mul);
+                vpt_set_expr(ET_EXT_MUL_ACC_REDUCTION, [n0, n1, nm, red]);
+                return true;
+            }
         }
     }
     return false;
 }
-// tryToMatchAndCreateExtendedReduction: true when LLVM would form a VPExpressionRecipe
+// tryToMatchAndCreateExtendedReduction: true when it forms a VPExpressionRecipe (vpt_expr_*)
 fn vpt_match_extended_reduction(red: i32) -> bool {
     let vec_op = vp_op(red, 1);
     if !vpt_is_zext_or_sext_cast(vec_op) { return false; }
     let ext = vp_def(vec_op);
     vpt_ma_red = red; vpt_ma_e0 = ext;
+    vpt_set_expr(ET_EXTENDED_REDUCTION, [ext, red]);
     return lvp_decide() { vf =>
         let red_ty = vp_scalar_type(vpr[vpt_ma_red].def);
         let src_ty = vp_scalar_type(vp_op(vpt_ma_e0, 0));
@@ -2142,8 +2175,13 @@ fn vpt_convert_to_abstract_recipes() {
             let nx = vpr[r].next;
             if vpr[r].kind == VPR_REDUCTION {
                 if vpr[r].rdx_scale > 1 { fatal("internal: loop-vectorize: This path does not support partial reductions"); }
+                // tryToCreateAbstractReductionRecipe: the expression goes where the reduction was
+                let ip = vpr[r].next;
+                let pb = vpr[r].parent;
                 if vpt_match_mul_accumulate_reduction(r) || vpt_match_extended_reduction(r) {
-                    vp_unported("extended / multiply-accumulate in-loop reductions (VPExpressionRecipe)");
+                    let e = vp_new_expression(vpt_expr_type, vpt_expr_members);
+                    vp_insert_recipe(e, pb, ip);
+                    vp_rauw(vpr[r].def, vpr[e].def);
                 }
             }
             r = nx;

@@ -1107,7 +1107,17 @@ fn vpx_convert_to_concrete_recipes() {
                 vp_erase_recipe(r);
                 continue;
             }
-            if k == VPR_EXPRESSION { vp_unported("expression recipes (convertToConcreteRecipes)"); }
+            if k == VPR_EXPRESSION {
+                // VPExpressionRecipe::decompose: the members go back before the expression (duplicates once), the
+                // placeholders become the external operands, the users get the last member
+                let n = vpe_num_members(r);
+                for i in n { let m = vpe_member(r, i); if vpr[m].parent < 0 { vp_insert_before(m, r); } }
+                for j in vp_nops(r) { vp_rauw(vpe_placeholder(r, j), vp_op(r, j)); }
+                vp_rauw(vpr[r].def, vpr[vpe_member(r, n - 1)].def);
+                xv_clear(vpr[r].expr_recipes);
+                vp_erase_recipe(r);
+                continue;
+            }
             // expand LastActiveLane into Not + FirstActiveLane + Sub
             if vp_is_vpi(r, VPI_LAST_ACTIVE_LANE) {
                 vpb_set_before(r);

@@ -1010,7 +1010,12 @@ fn lv_decide_and_report(l: i32, vf: i64, ic0: i64, user_ic: i64, has_plan: bool)
         int_msg.append("the cost-model indicates that interleaving is beneficial but is explicitly disabled or interleave count is set to 1");
         interleave = false;
     }
-    // LVL.hasHistograms(): histograms are not ported (legality fails loudly)
+    // a histogram cannot just be interleaved: the order of its operations would be wrong without the intrinsics
+    if !vectorize && interleave && lvl_has_histograms() {
+        int_msg.clear();
+        int_msg.append("Unable to interleave without vectorization due to constraints on the order of histogram operations");
+        interleave = false;
+    }
     ic = if user_ic > 0 { user_ic } else { ic };
     if cm_mask_partial_aliasing() {
         int_msg.clear();

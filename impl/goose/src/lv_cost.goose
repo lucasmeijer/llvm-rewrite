@@ -524,6 +524,16 @@ fn cm_is_optimizable_iv_truncate(i: i32, vf: i64) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// the histogram costs of getInstructionCost / VPHistogramRecipe::computeCost: histogram.add, a mul unless the
+// increment is the constant 1, the update operation
+fn lv_histogram_cost(ptr_ty: i32, inc_ty: i32, inc: i32, o: i64, vf: i64) -> i64 {
+    if tti_kind == TTI_X86 { lvx_unported("histogram costs with the X86 cost model"); }
+    let vty = lv_vec_ty(inc_ty, vf);
+    var mc = lt_arith0(OP_MUL, vty);
+    if inc >= 0 && vals[inc].kind == VK_CINT && ap_is_one(ci_ap(inc)) { mc = 0; }
+    let hc = lt_intrinsic_types(IID_experimental_vector_histogram_add, T_VOID, [lv_vec_ty(ptr_ty, vf), inc_ty, lv_vec_ty(T_I1, vf)], 0);
+    return lc_add(lc_add(hc, mc), lt_arith0(o, vty));
+}
 // getInstructionCost(I, VF)
 
 recursive fn cm_instruction_cost(i: i32, vf0: i64) -> i64 {
@@ -583,6 +593,10 @@ recursive fn cm_instruction_cost(i: i32, vf0: i64) -> i64 {
             return if cm_is_div_rem_scalar_with_predication(sc, mc) { sc } else { mc };
         }
         return cm_arith_instruction_cost(i, vf, vty);
+    }
+    if (o == OP_ADD || o == OP_SUB) && (vf > 1 || lv_sc) {
+        let h = lvl_histogram_info(i);
+        if h >= 0 { return lv_histogram_cost(vals[op(lvl_hist_load[h], 0)].ty as i32, vals[i].ty as i32, op(i, 1), o, vf); }
     }
     if o == OP_ADD || o == OP_SUB || o == OP_FADD || o == OP_FSUB || o == OP_MUL || o == OP_FMUL || o == OP_FDIV ||
        o == OP_FREM || o == OP_SHL || o == OP_LSHR || o == OP_ASHR || o == OP_AND || o == OP_OR || o == OP_XOR {
