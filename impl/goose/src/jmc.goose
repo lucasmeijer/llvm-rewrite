@@ -147,7 +147,7 @@ fn jmc_run(m: i32) -> u32 {
             // getOrInsertGlobal(FlagName, i8, ...)
             flag = symtab_lookup(modules[m].symtab, intern(name[..]));
             if flag < 0 {
-                flag = ig_new_gvar(m, T_I8, false, LK_INTERNAL, c_int(T_I8, 1), 0, 0);
+                flag = ig_new_gvar(m, T_I8, false, LK_INTERNAL, c_int(T_I8, 1), 0, dl_globals_as);
                 module_append_global(flag);
                 set_name(flag, name[..]);
                 let g = glob_of(flag);

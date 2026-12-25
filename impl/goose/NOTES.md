@@ -2134,6 +2134,14 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- instrprof (instrprof.goose, 2026-12-25; L1.extra.pgo.instrprof): InstrLowerer with the __llvm_prf_* globals, value
+  profiling, bitmaps, counter relocation / atomic / conditional updates, ELF / COFF / MachO sections. NEW DEPENDENCY:
+  hostzlib.c (in opt.build / llc.build) loads the system libz.so.1 with dlopen at run time, because LLVM's opt
+  zlib-compresses the name blob (compress2 at BestSizeCompression) and the bytes must match; no headers or
+  link-time library are needed, and a missing libz fails loudly. New globals go into the DataLayout's
+  default globals address space (datalayout.goose dl_globals_as, the `G<n>` spec, now parsed). Many older
+  ig_new_gvar(..., 0) call sites still pass address space 0 where LLVM uses the default globals AS: audit them
+  when a G<n> module mismatches.
 - jmc-instrumenter (jmc.goose, 2026-12-25): sys_path.goose ports LLVM's sys::path (posix and windows_backslash) for
   getFlagName; the DIBuilder finalize rebuilds the CU's enums / retainedTypes / globals / imports (/ macros) as
   uniqued tuples. Sweeps with linux, x86_64 MSVC and i686 MSVC triples: 0 differs.

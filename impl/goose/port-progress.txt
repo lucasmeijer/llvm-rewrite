@@ -336,6 +336,7 @@ lib/Transforms/Instrumentation/BoundsChecking.cpp 0.95
 lib/Transforms/Instrumentation/AllocToken.cpp 0.95  # not the NoAllocToken remark
 lib/Support/AllocToken.cpp 1.0
 lib/CodeGen/JMCInstrumenter.cpp 1.0
+lib/Transforms/Instrumentation/InstrProfiling.cpp 0.9
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.9  # no multi-module findSimilarity, no legacy wrapper pass

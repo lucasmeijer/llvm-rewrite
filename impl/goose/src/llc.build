@@ -1,1 +1,1 @@
-c_sources = ["hostmath.c"];
+c_sources = ["hostmath.c", "hostzlib.c"];

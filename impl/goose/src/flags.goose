@@ -203,6 +203,13 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     // AllocToken
     "alloc-token-prefix", "alloc-token-max", "alloc-token-fast-abi", "alloc-token-extended",
     "alloc-token-cover-replaceable-new", "alloc-token-fallback",
+    // InstrProfiling (instrprof.goose)
+    "profile-correlate", "hash-based-counter-split", "runtime-counter-relocation", "vp-static-alloc", "vp-counters-per-site",
+    "instrprof-atomic-counter-update-all", "verify-atomic-counter-promoted", "atomic-counter-update-promoted",
+    "atomic-first-counter", "conditional-counter-update", "do-counter-promotion", "max-counter-promotions-per-loop",
+    "max-counter-promotions", "speculative-counter-promotion-max-exiting", "speculative-counter-promotion-to-loop",
+    "offload-pgo-sampling", "iterative-counter-promotion", "skip-ret-exit-block", "sampled-instrumentation",
+    "sampled-instr-period", "sampled-instr-burst-duration", "enable-name-compression", "enable-vtable-value-profiling",
     // CtxProfAnalysis
     "use-ctx-profile",
     // FunctionPropertiesAnalysis
