@@ -16044,10 +16044,15 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/x86-prefer-no-scatter.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-prefer-no-scatter.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86_fp80-interleaved-access.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86_fp80-interleaved-access.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/alias-mask-data-tail-folding-style.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/alias-mask-data-tail-folding-style.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/alias-mask-needs-freeze.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/alias-mask-needs-freeze.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/alias-mask-negative-tests.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/alias-mask-negative-tests.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/alias-mask-small-index.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/alias-mask-small-index.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/alias-mask.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/alias-mask.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/alias-set-with-uncomputable-bounds.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/alias-set-with-uncomputable-bounds.ll::roundtrip
@@ -16660,6 +16665,7 @@ tests/imported/llvm/Transforms/LoopVectorize/step-vector-i1-wrapping.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/step-vector-i1-wrapping.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/store-shuffle-bug.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/store-shuffle-bug.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/strict-fadd-interleave-only.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/strict-fadd-interleave-only.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/strided-accesses-interleave-only.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/strided-accesses-interleave-only.ll::roundtrip
@@ -16784,6 +16790,7 @@ tests/imported/llvm/Transforms/LoopVectorize/widen-gep-all-indices-invariant.ll:
 tests/imported/llvm/Transforms/LoopVectorize/widen-gep-all-indices-invariant.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-cse.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-cse.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-tail-fold.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic-tail-fold.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/widen-intrinsic.ll::roundtrip
