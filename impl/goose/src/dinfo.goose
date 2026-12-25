@@ -333,6 +333,26 @@ fn dbg_records_to_next(iv: i32) {
     inst_dbg[i] = -1;
 }
 
+// DbgMarker::insertDbgRecord(New, InsertBefore): r goes right before `before` in before's marker
+fn dbg_insert_record_before(r: i32, before: i32) {
+    let o = dbgrecs[before].owner;
+    dbgrecs[r].owner = o;
+    var head: i32 = -1;
+    if o >= 0 { head = inst_dbg[inst_of(o)]; }
+    else if o <= -2 { head = block_trail[block_of(-2 - o)]; }
+    else { fatal("internal: inserting a record before an unattached record"); }
+    if head == before {
+        dbgrecs[r].next = before;
+        if o >= 0 { inst_dbg[inst_of(o)] = r; } else { block_trail[block_of(-2 - o)] = r; }
+        return;
+    }
+    var p = head;
+    while p >= 0 && dbgrecs[p].next != before { p = dbgrecs[p].next; }
+    if p < 0 { fatal("internal: record not found in its marker"); }
+    dbgrecs[r].next = before;
+    dbgrecs[p].next = r;
+}
+
 // DbgRecord::eraseFromParent: unlink the record from its instruction's marker.
 fn dbg_erase_record(r: i32) {
     let o = dbgrecs[r].owner;

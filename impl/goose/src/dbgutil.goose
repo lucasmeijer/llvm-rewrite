@@ -479,10 +479,60 @@ fn at_rauw_ids(olds: const i32[:], nw: i32) {
         }
         f = globs[glob_of(f)].next;
     }
-    for r in dbgrecs.len {
-        if dbgrecs[r].dead != 0 || dbgrecs[r].kind as i64 != DR_ASSIGN { continue; }
-        if is_old(dbgrecs[r].aid) { dbgrecs[r].aid = nw; }
+    // Old->replaceAllUsesWith(New) for each Old in turn: its users move over in ascending use index order and are
+    // tracked anew (after New's existing users)
+    var users: i32[>..<] = [];
+    for o in olds {
+        users.clear();
+        for r in dbgrecs.len {
+            if dbgrecs[r].dead != 0 || dbgrecs[r].kind as i64 != DR_ASSIGN || dbgrecs[r].aid != o { continue; }
+            users.push(r as i32);
+        }
+        at_sort_by_seq(users, false);
+        for r in users { dbgrecs[r].aid = nw; at_restamp(r); }
     }
+}
+
+// The order of a DIAssignID's record users: the use index (ReplaceableMetadataImpl's NextIndex). A record tracks
+// its ID when it is created (record ids grow in creation and parse order), and again when it gets another ID
+// (setAssignId, at::RAUW): then it is stamped from a counter above every record id.
+var rec_aid_seq: u64[>..<];
+var rec_aid_counter: u64 = 0x10000000000;
+fn at_seq(r: i32) -> u64 { if (r as i64) < rec_aid_seq.len && rec_aid_seq[r] != 0 { rec_aid_seq[r] } else { (r as i64) as u64 } }
+fn at_restamp(r: i32) {
+    while rec_aid_seq.len <= (r as i64) { rec_aid_seq.push(0); }
+    rec_aid_seq[r] = rec_aid_counter;
+    rec_aid_counter += 1;
+}
+// DbgVariableRecord::setAssignId
+fn at_set_assign_id(r: i32, aid: i32) { dbgrecs[r].aid = aid; at_restamp(r); }
+fn at_sort_by_seq(xs: i32[>..<]&, descending: bool) {
+    var k: i64 = 1;
+    while k < xs.len {
+        let x = xs[k];
+        var j = k - 1;
+        while j >= 0 && (if descending { at_seq(xs[j]) < at_seq(x) } else { at_seq(xs[j]) > at_seq(x) }) { xs[j + 1] = xs[j]; j--; }
+        xs[j + 1] = x;
+        k++;
+    }
+}
+// at::getDVRAssignmentMarkers(ID): the #dbg_assign records using the ID, most recently tracked first
+fn at_markers_of_id(aid: i32, out: i32[>..<]&) {
+    out.clear();
+    if aid < 0 { return; }
+    for r in dbgrecs.len {
+        if dbgrecs[r].dead != 0 || dbgrecs[r].kind as i64 != DR_ASSIGN || dbgrecs[r].aid != aid { continue; }
+        out.push(r as i32);
+    }
+    at_sort_by_seq(out, true);
+}
+// at::getDVRAssignmentMarkers(Inst)
+fn at_markers(i: i32, out: i32[>..<]&) { at_markers_of_id(inst_get_md(i, MDK_DIASSIGNID), out); }
+// at::deleteAssignmentMarkers(Inst)
+fn at_delete_assignment_markers(i: i32) {
+    var ms: i32[>..<] = [];
+    at_markers(i, ms);
+    for r in ms { dbg_delete_record(r); }
 }
 
 // !at::getAssignmentInsts(ID).empty(): some instruction (AssignmentIDToInstrs is context-wide) carries the ID
