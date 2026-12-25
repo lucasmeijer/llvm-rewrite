@@ -54,6 +54,8 @@ import declare_to_assign;
 import ir2vec;
 import structural_hash;
 import func_properties;
+import ctx_prof_flatten;
+import infer_address_spaces;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -95,6 +97,7 @@ let XP_DECLARE_TO_ASSIGN = 1658;
 let XP_STATS_NOOP_FN = 1660;
 let XP_EXTRA_VECTOR_PASSES = 1661;
 let XP_PRINT_FUNC_PROPERTIES = 1662;
+let XP_INFER_ADDRESS_SPACES = 1663;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
@@ -157,6 +160,7 @@ let XP_INVALIDATE_ALL_MODULE = 1931;
 let XP_PRINT_IR2VEC = 1932;
 let XP_PRINT_IR2VEC_VOCAB = 1933;
 let XP_PRINT_STRUCTURAL_HASH = 1934;
+let XP_CTX_PROF_FLATTEN = 1935;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -311,6 +315,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "instcount" || name == "instcount<pre-opt>" { return XP_STATS_NOOP_FN as i32, 1, false; }
     if name == "extra-vector-passes" { return XP_EXTRA_VECTOR_PASSES as i32, 0, true; }
     if name == "print<func-properties>" { return XP_PRINT_FUNC_PROPERTIES as i32, 0, true; }
+    if name == "infer-address-spaces" { return XP_INFER_ADDRESS_SPACES as i32, 0, false; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
@@ -443,6 +448,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "require<ir-similarity>" { return XP_REQUIRE_NOOP_MODULE as i32, 3, true; }
     if name == "invalidate<all>" { return XP_INVALIDATE_ALL_MODULE as i32, 0, false; }
     if name == "print<ir2vec>" { return XP_PRINT_IR2VEC as i32, 0, true; }
+    if name == "ctx-prof-flatten" { return XP_CTX_PROF_FLATTEN as i32, 0, false; }
     if name == "print<ir2vec-vocab>" { return XP_PRINT_IR2VEC_VOCAB as i32, 0, true; }
     if xp_param_name_is(name, "print<structural-hash>") {
         // parseStructuralHashPrinterPassOptions
@@ -544,6 +550,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_DECLARE_TO_ASSIGN => "AssignmentTrackingPass",
         XP_STATS_NOOP_FN => "InstCountPass",
         XP_PRINT_FUNC_PROPERTIES => "FunctionPropertiesPrinterPass",
+        XP_INFER_ADDRESS_SPACES => "InferAddressSpacesPass",
         XP_EXTRA_VECTOR_PASSES => "ExtraFunctionPassManager<llvm::ShouldRunExtraVectorPasses>",
         XP_REQUIRE_NOOP_LOOP => "RequireAnalysisPass",
         XP_NOOP_LOOPNEST => "NoOpLoopNestPass",
@@ -552,6 +559,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PRINT_IR2VEC => "IR2VecPrinterPass",
         XP_PRINT_IR2VEC_VOCAB => "IR2VecVocabPrinterPass",
         XP_PRINT_STRUCTURAL_HASH => "StructuralHashPrinterPass",
+        XP_CTX_PROF_FLATTEN => "PGOCtxProfFlatteningPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -653,6 +661,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_STATS_NOOP_FN => { return PA_ALL; },
         XP_EXTRA_VECTOR_PASSES => { return PA_ALL; },
         XP_PRINT_FUNC_PROPERTIES => { func_properties_print(fv); return PA_ALL; },
+        XP_INFER_ADDRESS_SPACES => { return infer_address_spaces_run(fv); },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {
             if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }
@@ -748,6 +757,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_PRINT_IR2VEC => { ir2vec_print(m); return PA_ALL; },
         XP_PRINT_IR2VEC_VOCAB => { ir2vec_vocab_print(m); return PA_ALL; },
         XP_PRINT_STRUCTURAL_HASH => { structural_hash_print(m, arg); return PA_ALL; },
+        XP_CTX_PROF_FLATTEN => { return ctx_prof_flatten_run(m); },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;

@@ -3599,6 +3599,7 @@ tests/imported/llvm/Analysis/CostModel/free-intrinsics-no_info.ll::analysis
 tests/imported/llvm/Analysis/CostModel/free-intrinsics-no_info.ll::roundtrip
 tests/imported/llvm/Analysis/CostModel/no_info.ll::analysis
 tests/imported/llvm/Analysis/CostModel/no_info.ll::roundtrip
+tests/imported/llvm/Analysis/CtxProfAnalysis/flatten-always-removes-instrumentation.ll::opt
 tests/imported/llvm/Analysis/CtxProfAnalysis/flatten-always-removes-instrumentation.ll::roundtrip
 tests/imported/llvm/Analysis/CycleInfo/basic.ll::analysis
 tests/imported/llvm/Analysis/CycleInfo/basic.ll::roundtrip
@@ -10154,10 +10155,15 @@ tests/imported/llvm/Transforms/IndVarSimplify/zext-nuw.ll::opt
 tests/imported/llvm/Transforms/IndVarSimplify/zext-nuw.ll::roundtrip
 tests/imported/llvm/Transforms/IndirectBrExpand/basic.ll::opt
 tests/imported/llvm/Transforms/IndirectBrExpand/basic.ll::roundtrip
+tests/imported/llvm/Transforms/InferAddressSpaces/X86/noop-ptrint-pair.ll::opt
 tests/imported/llvm/Transforms/InferAddressSpaces/X86/noop-ptrint-pair.ll::roundtrip
+tests/imported/llvm/Transforms/InferAddressSpaces/fake-use.ll::opt
 tests/imported/llvm/Transforms/InferAddressSpaces/fake-use.ll::roundtrip
+tests/imported/llvm/Transforms/InferAddressSpaces/masked-gather-scatter.ll::opt
 tests/imported/llvm/Transforms/InferAddressSpaces/masked-gather-scatter.ll::roundtrip
+tests/imported/llvm/Transforms/InferAddressSpaces/optnone-func-unchanged.ll::opt
 tests/imported/llvm/Transforms/InferAddressSpaces/optnone-func-unchanged.ll::roundtrip
+tests/imported/llvm/Transforms/InferAddressSpaces/vector-of-pointers.ll::opt
 tests/imported/llvm/Transforms/InferAddressSpaces/vector-of-pointers.ll::roundtrip
 tests/imported/llvm/Transforms/InferAlignment/alloca.ll::opt
 tests/imported/llvm/Transforms/InferAlignment/alloca.ll::roundtrip

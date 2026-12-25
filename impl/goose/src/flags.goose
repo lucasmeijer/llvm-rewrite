@@ -194,6 +194,10 @@ let KNOWN_FLAGS: const u8[:][] = [
 let KNOWN_FLAGS_MISC: const u8[:][] = [
     // IR2Vec
     "ir2vec-vocab-path", "ir2vec-kind", "ir2vec-opc-weight", "ir2vec-type-weight", "ir2vec-arg-weight",
+    // InferAddressSpaces
+    "assume-default-is-flat-addrspace",
+    // CtxProfAnalysis
+    "use-ctx-profile",
     // FunctionPropertiesAnalysis
     "enable-detailed-function-properties", "big-basic-block-instruction-threshold",
     "medium-basic-block-instruction-threshold", "call-with-many-arguments-threshold",

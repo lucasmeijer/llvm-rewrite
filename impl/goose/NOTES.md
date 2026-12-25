@@ -2118,6 +2118,14 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   of its function in LLVM 23 (its only operand is the block), but it is one here. AutoUpgrade's x86 maskz
   vpermt2var / vperm2f128 zero vectors are ConstantAggregateZero::get, not getNullValue (which is a vector
   ConstantFP for FP elements): autoupgrade_x86c.goose builds VK_AGGZERO there.
+- InferAddressSpaces (2026-12-25, L1.extra.codegen-ir-misc COMPLETE): infer_address_spaces.goose. A no-op on x86 unless
+  -assume-default-is-flat-addrspace (flat AS 0). It only needs "is the target x86" (from the triple), not
+  tti_init_function, whose X86 set-up fails loudly for x32 / 16-bit triples. Not ported because X86 / NoTTI never
+  reach them: assumed / predicated address spaces, getIntToPtrPointerOperand (the preserved pointer mask is 0),
+  target intrinsic rewriting; loud: ptrmask with a mask narrower than the pointer, rebuilding exotic constant
+  expressions. Sweeps with and without the flag: 0 differs.
+- ctx-prof-flatten (ctx_prof_flatten.goose): without -use-ctx-profile it only removes the counter intrinsics
+  (removeInstrumentation); a profile or ctx-prof-flatten-prethinlink fail loudly.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
   (goose_cgir's cg_check_expand_ir_insts guards it today). Traps: CreateSelectWithUnknownProfile's 4th argument is
   the PassName (the "sign" / "saturated" selects stay unnamed and get !{!"unknown", !"sign"} in a profiled
