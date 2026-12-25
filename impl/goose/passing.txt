@@ -5225,6 +5225,7 @@ tests/imported/llvm/Instrumentation/AllocToken/extralibfuncs.ll::opt
 tests/imported/llvm/Instrumentation/AllocToken/extralibfuncs.ll::roundtrip
 tests/imported/llvm/Instrumentation/AllocToken/fast.ll::opt
 tests/imported/llvm/Instrumentation/AllocToken/fast.ll::roundtrip
+tests/imported/llvm/Instrumentation/AllocToken/hot-cold-new.ll::opt
 tests/imported/llvm/Instrumentation/AllocToken/hot-cold-new.ll::roundtrip
 tests/imported/llvm/Instrumentation/AllocToken/ignore.ll::opt
 tests/imported/llvm/Instrumentation/AllocToken/ignore.ll::roundtrip
@@ -8028,6 +8029,7 @@ tests/imported/llvm/Transforms/EliminateAvailableExternally/visibility.ll::opt
 tests/imported/llvm/Transforms/EliminateAvailableExternally/visibility.ll::roundtrip
 tests/imported/llvm/Transforms/EntryExitInstrumenter/debug-info.ll::opt
 tests/imported/llvm/Transforms/EntryExitInstrumenter/debug-info.ll::roundtrip
+tests/imported/llvm/Transforms/EntryExitInstrumenter/pre-inliner-instrumentation.ll::opt
 tests/imported/llvm/Transforms/EntryExitInstrumenter/pre-inliner-instrumentation.ll::roundtrip
 tests/imported/llvm/Transforms/ExpandIRInsts/X86/divrem-pow2.ll::opt
 tests/imported/llvm/Transforms/ExpandIRInsts/X86/divrem-pow2.ll::roundtrip
@@ -11885,6 +11887,7 @@ tests/imported/llvm/Transforms/InstCombine/fptrunc.ll::opt
 tests/imported/llvm/Transforms/InstCombine/fptrunc.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/fputs-1.ll::opt
 tests/imported/llvm/Transforms/InstCombine/fputs-1.ll::roundtrip
+tests/imported/llvm/Transforms/InstCombine/fputs-opt-size.ll::opt
 tests/imported/llvm/Transforms/InstCombine/fputs-opt-size.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/free-inversion.ll::opt
 tests/imported/llvm/Transforms/InstCombine/free-inversion.ll::roundtrip
@@ -18436,6 +18439,7 @@ tests/imported/llvm/Transforms/PhaseOrdering/X86/earlycse-after-simplifycfg-two-
 tests/imported/llvm/Transforms/PhaseOrdering/X86/earlycse-after-simplifycfg-two-entry-phi-node-folding.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/excessive-unrolling.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/excessive-unrolling.ll::roundtrip
+tests/imported/llvm/Transforms/PhaseOrdering/X86/expand-memcmp-middle-end.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/expand-memcmp-middle-end.ll::roundtrip
 tests/imported/llvm/Transforms/PhaseOrdering/X86/fmaddsub.ll::opt
 tests/imported/llvm/Transforms/PhaseOrdering/X86/fmaddsub.ll::roundtrip
@@ -23135,6 +23139,7 @@ tests/pass/pipeline/argpromotion-moves-blockaddress.ll::roundtrip
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::opt
 tests/pass/pipeline/blockaddress-outlives-its-uses.ll::roundtrip
 tests/pass/pipeline/code-model-medium.ll::roundtrip
+tests/pass/pipeline/dead-function-di-template-value.ll::opt
 tests/pass/pipeline/dead-function-di-template-value.ll::roundtrip
 tests/pass/pipeline/debug-records-128-bit-index-width.ll::roundtrip
 tests/pass/pipeline/instcombine-swaps-cached-bpi.ll::opt
@@ -23225,6 +23230,7 @@ tests/pass/stack-protector/noreturn-no-checks.ll::opt
 tests/pass/stack-protector/noreturn-no-checks.ll::roundtrip
 tests/pass/stack-protector/tail-call-position-return-slots.ll::opt
 tests/pass/stack-protector/tail-call-position-return-slots.ll::roundtrip
+tests/pass/thinlto-pre-link/template-value-param-deleted.ll::opt
 tests/pass/thinlto-pre-link/template-value-param-deleted.ll::roundtrip
 tests/pass/typepromotion/aarch64-bitcast.ll::roundtrip
 tests/pass/typepromotion/aarch64-convert-utf.ll::roundtrip

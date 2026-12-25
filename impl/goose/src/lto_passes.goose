@@ -4,6 +4,7 @@
 //   llvm/lib/Transforms/Utils/NameAnonGlobals.cpp       (name-anon-globals)
 // misc_passes.goose registers and dispatches them (MP_CANONICALIZE_ALIASES, MP_NAME_ANON_GLOBALS).
 import std;
+import psi;
 import ir;
 import md5;
 import ipoutil;
@@ -245,6 +246,8 @@ fn expand_variadics_run(m: i32) -> bool {
 
 // promoteIndirectCalls: only calls with value profile (!prof !{!"VP", ...}) metadata are promoted
 fn pgo_icall_prom_run(m: i32) -> bool {
+    // PGOIndirectCallPromotion::run: MAM.getResult<ProfileSummaryAnalysis>(M) first (later passes see it cached)
+    psi_get(m);
     if flag_bool("disable-icp", false) { return false; }
     if flag_bool("enable-vtable-profile-use", false) { lto_unsupported("pgo-icall-prom", "-enable-vtable-profile-use"); }
     let prof = md_kind_id("prof");

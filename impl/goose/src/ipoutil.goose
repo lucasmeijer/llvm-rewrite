@@ -164,7 +164,7 @@ fn ipo_metadata_handle_deletion(v: i32) {
     var changed = false;
     for k in mds.len {
         let n = mds[k];
-        if n.kind as i64 != MK_TUPLE { continue; }
+        if !md_is_node(k as i32) { continue; }
         var hit = false;
         for q in n.nops as i64 { if md_ops[(n.ops as i64) + q] == vam { md_ops[(n.ops as i64) + q] = -1; hit = true; } }
         if hit { mds[k].distinct = 1; changed = true; }

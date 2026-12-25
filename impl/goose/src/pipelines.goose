@@ -320,6 +320,10 @@ fn pb_inliner_pipeline(mpm: i32, level: i64) {
 // Module pipelines
 
 fn pb_module_simplification(mpm: i32, level: i64) {
+    let thin_post = pb_phase == PH_THIN_POST;
+    // (no sample profile here) isThinLTOPostLink && !LoadSampleProfile: PGOIndirectCallPromotion(InLTO = true)
+    if thin_post { pb_add(mpm, "pgo-icall-prom"); }
+    if !thin_post {
     pb_add(mpm, "inferattrs");
     pb_add(mpm, "coro-early");
     {
@@ -331,7 +335,9 @@ fn pb_module_simplification(mpm: i32, level: i64) {
         pb_add(fa, "early-cse<>");
         if level == 3 { pb_add(fa, "callsite-splitting"); }
     }
+    }
     pb_add(mpm, "openmp-opt");
+    if thin_post { pb_add(mpm, "drop-type-tests<assume>"); }
     let sccp = pb_add(mpm, "ipsccp");   // IPSCCPOptions(AllowFuncSpec = !isLTOPreLink(Phase))
     if pb_is_lto_pre_link() { pnodes[sccp].arg = 0; }
     pb_add(mpm, "called-value-propagation");
@@ -345,6 +351,7 @@ fn pb_module_simplification(mpm: i32, level: i64) {
     pb_add(mpm, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = true)
     pb_inliner_pipeline(mpm, level);
     pb_add(mpm, "deadargelim");
+    if thin_post { pb_add(mpm, "simplify-type-tests"); }
     if pb_phase != PH_THIN_PRE { pb_add(mpm, "coro-cleanup"); }
     pb_add(mpm, "globalopt");
     pb_add(mpm, "globaldce");
@@ -470,6 +477,27 @@ fn pb_default_pipeline(name: const u8[:]) -> i32 {
         pb_lto_pipeline(lm, level);
         pb_phase = PH_NONE;
         return lm;
+    }
+    if alias == "thinlto" {
+        // buildThinLTODefaultPipeline(Level, ImportSummary = nullptr)
+        pb_phase = PH_THIN_POST;
+        let tm = new_pnode(PK_MODULE, 0, 0, true, intern("module"));
+        pb_add(tm, "memprof-remove-attributes");
+        if level == 0 {
+            pb_add(tm, "drop-type-tests<assume>");
+            pb_lto_coro_wrapper(tm);
+            pb_add(tm, "alloc-token");
+            pb_add(tm, "elim-avail-extern");
+            pb_add(tm, "globaldce");
+            pb_phase = PH_NONE;
+            return tm;
+        }
+        if flag_given("use-ctx-profile") && flag_str("use-ctx-profile").len > 0 { pb_unsupported("thinlto with -use-ctx-profile (the module inliner pipeline)"); }
+        pb_module_simplification(tm, level);
+        pb_module_optimization(tm, level);
+        pb_add(tm, "function(annotation-remarks)");   // addAnnotationRemarksPass
+        pb_phase = PH_NONE;
+        return tm;
     }
     if alias == "thinlto-pre-link" {
         // buildThinLTOPreLinkDefaultPipeline

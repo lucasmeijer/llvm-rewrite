@@ -10,6 +10,7 @@
 // optimizer fails loudly (lcs_np) when its LibFunc is called, so nothing is silently skipped.
 namespace ic;
 import std;
+import psi;
 import ir;
 import irutil;
 import calls;
@@ -1145,9 +1146,11 @@ fn can_transform_to_memcmp_dl(ci: i32, s: i32, len: u64) -> bool {
 }
 
 // shouldOptimizeForSize(BB, PSI, BFI): without a profile summary, the function's optsize/minsize
+// llvm::shouldOptimizeForSize(CI->getParent(), PSI, BFI, PGSOQueryType::IRPass) with InstCombine's PSI (the cached
+// one) and BFI (only when that PSI has a profile summary)
 fn lcs_opt_for_size(ci: i32) -> bool {
-    let fv = inst_func(ci);
-    return func_has_fn_attr(fv, AK_OptimizeForSize) || func_has_fn_attr(fv, AK_MinSize);
+    let pc = psi_cached();
+    return should_optimize_for_size_bb(inst_parent(ci), pc, pc && psi_has_summary);
 }
 
 // optimizeMemChr(CI, B)

@@ -9,6 +9,7 @@
 // (insertion order), AdditionalUsers per value a SetVector (insertion order). Function specialization
 // (FunctionSpecialization.cpp) is funcspec.goose.
 import std;
+import ipoutil;
 import ir;
 import irutil;
 import instinfo;
@@ -2007,6 +2008,9 @@ fn sc_first_non_phi_or_dbg(b: i32) -> i32 {
 // Module::eraseGlobalVariable
 fn sc_erase_global(gv: i32) {
     if first_use(gv) >= 0 { fatal("internal: erasing a global that still has uses"); }
+    // ~Value: ValueAsMetadata::handleDeletion (MDNodes naming it get a null operand and become distinct)
+    if gv < val_vam.len && val_vam[gv] >= 0 { vam_handle_deletion(gv); }
+    ipo_metadata_handle_deletion(gv);
     module_remove_global(gv);
     drop_all_refs(gv);
     vals[gv].kind = VK_DEAD;

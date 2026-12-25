@@ -2134,6 +2134,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- thinlto<On> (2026-12-25): pb_default_pipeline's "thinlto" alias (buildThinLTODefaultPipeline without an import
+  summary; PH_THIN_POST in pb_module_simplification: pgo-icall-prom first, no inferattrs / coro-early / early FPM,
+  drop-type-tests<assume> after openmp-opt, simplify-type-tests after deadargelim). -goose-print-pipeline equals
+  opt -print-pipeline-passes for O0-O3. pgo-icall-prom computes the PSI first (later InstCombine sees it cached),
+  and simplify_libcalls' lcs_opt_for_size is llvm::shouldOptimizeForSize(BB, PSI, BFI) (PGSO), as LLVM's
+  fputs / strcmp / memcmp sites use. ipo_metadata_handle_deletion now covers every MDNode kind (DI nodes too:
+  DITemplateValueParameter gets value: null and becomes distinct) and IPSCCP's global erase calls it.
 - ctx-prof-flatten (ctx_prof_flatten.goose): without -use-ctx-profile it only removes the counter intrinsics
   (removeInstrumentation); a profile or ctx-prof-flatten-prethinlink fail loudly.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
