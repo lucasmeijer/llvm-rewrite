@@ -2134,6 +2134,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- GCOVProfiling (gcov.goose, 2026-12-25): insert-gcov-profiling with .gcno writing; hostfs.c (libc only: stat,
+  current_path, open/write of the notes file; in opt.build and llc.build) is the real file system. All 18 GCOV
+  tests; sweeps with --files (the written files compared too), plain and -gcov-atomic-counter: 0 differs. Loud: a
+  module with more compile units than file checksums when the writeout is built (LLVM reads past the end: UB),
+  XCOFF, a notes file named '-'.
 - SanitizerCoverage / SanitizerBinaryMetadata (sancov.goose, sanmd.goose, 2026-12-25): all their tests but
   tracing-comdat.ll (needs asan). Sweeps of four sancov option sets and sanmd: 0 differs. Loud: sanitizer ctors in
   a module with the kcfi flag (setKCFIType), callback names taken by non-functions. LLVM prints the module and

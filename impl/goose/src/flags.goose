@@ -192,6 +192,8 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // GCOVProfiling
+    "default-gcov-version", "gcov-atomic-counter",
     // SanitizerCoverage
     "sanitizer-coverage-level", "sanitizer-coverage-trace-pc", "sanitizer-coverage-trace-pc-entry-exit",
     "sanitizer-coverage-trace-pc-guard", "sanitizer-coverage-pc-table", "sanitizer-coverage-inline-8bit-counters",
@@ -328,6 +330,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "default-gcov-version",
     "sanitizer-coverage-level", "sanitizer-coverage-stack-depth-callback-min",
     "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path", "mergefunc-verify",

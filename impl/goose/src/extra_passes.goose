@@ -56,6 +56,7 @@ import structural_hash;
 import func_properties;
 import ctx_prof_flatten;
 import kcfi;
+import gcov;
 import jmc;
 import instrprof;
 import instrumentor;
@@ -177,6 +178,7 @@ let XP_INSTRPROF = 1937;
 let XP_INSTRUMENTOR = 1938;
 let XP_SANCOV = 1939;
 let XP_SANMD = 1940;
+let XP_GCOV = 1941;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -477,6 +479,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "instrumentor" { return XP_INSTRUMENTOR as i32, 0, true; }
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
     if name == "sanmd-module" { return XP_SANMD as i32, 0, true; }
+    if name == "insert-gcov-profiling" { gcv_check_options(); return XP_GCOV as i32, 0, false; }
     if name == "print<ir2vec-vocab>" { return XP_PRINT_IR2VEC_VOCAB as i32, 0, true; }
     if xp_param_name_is(name, "print<structural-hash>") {
         // parseStructuralHashPrinterPassOptions
@@ -596,6 +599,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_INSTRUMENTOR => "InstrumentorPass",
         XP_SANCOV => "SanitizerCoveragePass",
         XP_SANMD => "SanitizerBinaryMetadataPass",
+        XP_GCOV => "GCOVProfilerPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -802,6 +806,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_INSTRUMENTOR => { return instrumentor_run(m); },
         XP_SANCOV => { return sancov_run(m); },
         XP_SANMD => { return sanmd_run(m); },
+        XP_GCOV => { return gcov_run(m); },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;
