@@ -276,9 +276,18 @@ fn inst_add_dbg(iv: i32, r: i32) {
     dbgrecs[p].next = r;
 }
 
+// The tracking order of DIAssignID users (dbgutil.goose at_seq): a record's id, or a stamp from rec_aid_counter
+// once some record re-tracked its ID (then every new record is stamped too, so the order stays creation order)
+var rec_aid_seq: u64[>..<];
+var rec_aid_counter: u64 = 0x10000000000;
 fn new_dbgrec(kind: i64) -> i32 {
     let r = dbgrecs.len as i32;
     dbgrecs.push(DbgRec { kind: kind as u8, dead: 0, loc: -1, dvar: -1, expr: -1, aid: -1, addr: -1, aexpr: -1, dl: -1, next: -1, owner: -1 });
+    if rec_aid_seq.len > 0 {
+        while rec_aid_seq.len <= (r as i64) { rec_aid_seq.push(0); }
+        rec_aid_seq[r] = rec_aid_counter;
+        rec_aid_counter += 1;
+    }
     return r;
 }
 

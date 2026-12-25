@@ -496,8 +496,6 @@ fn at_rauw_ids(olds: const i32[:], nw: i32) {
 // The order of a DIAssignID's record users: the use index (ReplaceableMetadataImpl's NextIndex). A record tracks
 // its ID when it is created (record ids grow in creation and parse order), and again when it gets another ID
 // (setAssignId, at::RAUW): then it is stamped from a counter above every record id.
-var rec_aid_seq: u64[>..<];
-var rec_aid_counter: u64 = 0x10000000000;
 fn at_seq(r: i32) -> u64 { if (r as i64) < rec_aid_seq.len && rec_aid_seq[r] != 0 { rec_aid_seq[r] } else { (r as i64) as u64 } }
 fn at_restamp(r: i32) {
     while rec_aid_seq.len <= (r as i64) { rec_aid_seq.push(0); }
