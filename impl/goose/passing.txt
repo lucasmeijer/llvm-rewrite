@@ -16026,6 +16026,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks-profitabl
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks-profitable.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks.ll::analysis
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorization-remarks.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-interleaved-accesses-gap.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-interleaved-accesses-gap.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-only-for-real.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/vectorize-only-for-real.ll::roundtrip
@@ -16033,6 +16034,7 @@ tests/imported/llvm/Transforms/LoopVectorize/X86/widen-canonical-iv-register-pre
 tests/imported/llvm/Transforms/LoopVectorize/X86/widen-canonical-iv-register-pressure.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/widened-value-used-as-scalar-and-first-lane.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/widened-value-used-as-scalar-and-first-lane.ll::roundtrip
+tests/imported/llvm/Transforms/LoopVectorize/X86/x86-interleaved-store-accesses-with-gaps.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-interleaved-store-accesses-with-gaps.ll::roundtrip
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-pr39099.ll::opt
 tests/imported/llvm/Transforms/LoopVectorize/X86/x86-pr39099.ll::roundtrip
