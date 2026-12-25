@@ -47,6 +47,7 @@ import knownbits;
 import overflow;
 import local;
 import dinfo;
+import dbgutil;
 import salvage;
 import knowledge;
 import mem2reg;
@@ -1471,7 +1472,7 @@ fn lc_promoter_run(insts_: const i32[:], some_ptr: i32, exits: const i32[:], ins
 fn lc_insert_stores_in_exits(uses_: const i32[:], some_ptr: i32, exits: const i32[:], ins_pts: const i32[:], mssa_ins: i32[>..<]&,
                              dl: i32, alignment: i64, unordered_atomic: bool, tags: ML) {
     let assign_id = MDK_DIASSIGNID;
-    for x in uses_ { if inst_get_md(x, assign_id) >= 0 { lc_not_ported("mergeDIAssignID of promoted stores"); } }
+    var new_id: i32 = -1;
     for i in exits.len {
         let exit = exits[i];
         var live = ssa_get_value_in_middle_of_block(exit);
@@ -1483,6 +1484,13 @@ fn lc_insert_stores_in_exits(uses_: const i32[:], some_ptr: i32, exits: const i3
         if unordered_atomic { insts[inst_of(si)].ord = 1; }
         lc_set_align(si, alignment);
         if dl >= 0 { inst_set_md(si, MDK_DBG_SC, dl); }
+        // the DIAssignID merged from Uses on the first exit store, shared by the others
+        if i == 0 {
+            inst_merge_di_assign_id(si, uses_);
+            new_id = inst_get_md(si, assign_id);
+        } else if new_id >= 0 {
+            inst_set_md(si, assign_id, new_id);
+        }
         if lc_aa_any(tags) { lc_set_aa_metadata(si, tags); }
         var na: i32 = -1;
         if mssa_ins[i] < 0 { na = msu_create_access_in_bb(si, -1, inst_parent(si), MSP_BEGINNING, true); }

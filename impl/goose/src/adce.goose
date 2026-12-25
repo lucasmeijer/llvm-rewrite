@@ -16,6 +16,7 @@ import flags;
 import domtree;
 import dtu;
 import dinfo;
+import dbgutil;
 
 fn adce_run(fv: i32) -> u32 {
     tli_cur_fn = fv;
@@ -336,7 +337,8 @@ fn adce_run(fv: i32) -> u32 {
             var r = inst_first_dbg(i);
             while r >= 0 {
                 let nr = dbgrecs[r].next;
-                if dbgrecs[r].kind as i64 == DR_ASSIGN { fatal("ADCE: dbg_assign records (assignment tracking) are not ported yet"); }
+                // a #dbg_assign that an instruction links to stays (at::getAssignmentInsts(DVR) not empty)
+                if dbgrecs[r].kind as i64 == DR_ASSIGN && at_has_assignment_insts(dbgrecs[r].aid) { r = nr; continue; }
                 let dl = dbgrecs[r].dl;
                 let sc = if dl >= 0 { di_slot(dl, "scope") } else { -1 };
                 if !(sc >= 0 && vm_has(VM_PASS1, sc)) { dbg_delete_record(r); }

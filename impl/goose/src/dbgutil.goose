@@ -485,6 +485,18 @@ fn at_rauw_ids(olds: const i32[:], nw: i32) {
     }
 }
 
+// !at::getAssignmentInsts(ID).empty(): some instruction (AssignmentIDToInstrs is context-wide) carries the ID
+fn at_has_assignment_insts(aid: i32) -> bool {
+    if aid < 0 { return false; }
+    for k in insts.len {
+        let iv = insts[k].val;
+        if insts[k].parent < 0 || vals[iv].kind != VK_INST { continue; }
+        if insts[k].nmd == 0 { continue; }
+        if inst_get_md(iv, MDK_DIASSIGNID) == aid { return true; }
+    }
+    return false;
+}
+
 // Instruction::mergeDIAssignID(SourceInstructions)
 fn inst_merge_di_assign_id(iv: i32, srcs: const i32[:]) {
     var ids: i32[>..<] = [];

@@ -50,6 +50,7 @@ import sbv_pass;
 import rs4gc;
 import place_safepoints;
 import safepoint_verifier;
+import declare_to_assign;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -85,6 +86,7 @@ let XP_PA_EVAL = 1655;
 let XP_SANDBOX_VECTORIZER = 1653;
 let XP_PLACE_SAFEPOINTS = 1656;
 let XP_VERIFY_SAFEPOINT_IR = 1657;
+let XP_DECLARE_TO_ASSIGN = 1658;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
@@ -286,6 +288,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "pa-eval" { return XP_PA_EVAL as i32, 0, true; }
     if name == "place-safepoints" { return XP_PLACE_SAFEPOINTS as i32, 0, false; }
     if name == "verify<safepoint-ir>" { return XP_VERIFY_SAFEPOINT_IR as i32, 0, true; }
+    if name == "declare-to-assign" { return XP_DECLARE_TO_ASSIGN as i32, 0, false; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
@@ -498,6 +501,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PA_EVAL => "PAEvalPass",
         XP_PLACE_SAFEPOINTS => "PlaceSafepointsPass",
         XP_VERIFY_SAFEPOINT_IR => "SafepointIRVerifierPass",
+        XP_DECLARE_TO_ASSIGN => "AssignmentTrackingPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -595,6 +599,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_PA_EVAL => { pa_eval_run(fv); return PA_ALL; },
         XP_PLACE_SAFEPOINTS => { return place_safepoints_run(fv); },
         XP_VERIFY_SAFEPOINT_IR => { safepoint_verifier_run(fv); return PA_ALL; },
+        XP_DECLARE_TO_ASSIGN => { return declare_to_assign_run(fv); },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {
             if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }

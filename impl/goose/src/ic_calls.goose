@@ -2907,8 +2907,19 @@ fn simplify_any_mem_set(mi: i32) -> i32 {
         let fill = c_int_ap(ty_int((len * 8) as i64), ap_splat((len * 8) as i64, ci_ap(val)));
         let s = icb_aligned_store(fill, dest, al as i64);
         if mi_is_volatile(mi) { insts[inst_of(s)].bits |= 1; }
+        // S->copyMetadata(*MI, MD_DIAssignID); the markers' location FillC becomes FillVal
         let kda = MDK_DIASSIGNID;
-        if inst_get_md(mi, kda) >= 0 { ic_not_ported("SimplifyAnyMemSet with DIAssignID"); }
+        let aid = inst_get_md(mi, kda);
+        if aid >= 0 {
+            inst_set_md(s, kda, aid);
+            let from = md_value(val);
+            for r in dbgrecs.len {
+                if dbgrecs[r].dead != 0 || dbgrecs[r].kind as i64 != DR_ASSIGN || dbgrecs[r].aid != aid { continue; }
+                let l = dbgrecs[r].loc;
+                if l >= 0 && mds[l].kind == MK_DIARGLIST { ic_not_ported("SimplifyAnyMemSet with a DIArgList #dbg_assign"); }
+                if l == from { dbg_set_loc(r as i32, md_value(fill)); }
+            }
+        }
         if mi_is_atomic(call_iid(mi)) { insts[inst_of(s)].ord = 1; }
         mi_set_length_zero(mi);
         return mi;

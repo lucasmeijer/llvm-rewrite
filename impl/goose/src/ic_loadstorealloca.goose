@@ -1242,8 +1242,9 @@ fn ic_merge_store_into_successor(si: i32) -> bool {
     let nsi = ic_new_store_like(merged, op(si, 1), si);
     ic_insert_new_before_head(nsi, pos);
     if merged_loc >= 0 { inst_set_md(nsi, 0, merged_loc); } else { inst_erase_md(nsi, 0); }
-    let dia = MDK_DIASSIGNID;
-    if inst_get_md(si, dia) >= 0 || inst_get_md(other_store, dia) >= 0 { ic_not_ported("mergeDIAssignID in mergeStoreIntoSuccessor"); }
+    // NewSI->mergeDIAssignID({&SI, OtherStore})
+    let srcs: i32[2] = [si, other_store];
+    inst_merge_di_assign_id(nsi, srcs[..]);
     lsa_merge_aa_metadata(nsi, si, other_store);
     ic_erase(si);
     ic_erase(other_store);

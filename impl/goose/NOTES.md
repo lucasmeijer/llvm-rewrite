@@ -2172,6 +2172,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   adding gc "statepoint-example" to every function of 900 e2e / InstCombine files: identical. verify<safepoint-ir> is
   safepoint_verifier.goose (SafepointIRVerifier); its print-only reports were checked on 51 RS4GC outputs with
   relocated uses turned back into unrelocated ones: identical.
+- Assignment tracking (L1.extra.assignment-tracking, in progress 2026-12-25): declare_to_assign.goose
+  (declare-to-assign; corpus sweep identical), LICM's and InstCombine's mergeDIAssignID (inst_merge_di_assign_id),
+  SimplifyAnyMemSet's DIAssignID, ADCE keeping linked #dbg_assigns (at_has_assignment_insts in dbgutil.goose). Left:
+  mem2reg, SROA migrateDebugInfo, InlineFunction, DSE shortenAssignment, MemCpyOpt, MergedLoadStoreMotion,
+  SimplifyCFG speculated stores; they need getDVRAssignmentMarkers' order (descending DIAssignID use index).
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
