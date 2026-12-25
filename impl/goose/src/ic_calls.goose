@@ -3343,19 +3343,133 @@ fn visit_call_base(ci: i32) -> i32 {
         if sbytes(cb_bundle_tag(ci, k)) == "kcfi" && !indirect { return cb_remove_operand_bundle_at(ci, k); }
     }
     if is_removable_alloc(ci) { return visit_alloc_site(ci); }
-    if call_iid(ci) == IID_experimental_gc_statepoint {
-        // getGCRelocates: gc.relocate users (and those of the landingpad for invokes)
-        var u = vals[ci].first_use;
-        while u >= 0 {
-            if inst_iid(uses[u].user) == IID_experimental_gc_relocate { ic_not_ported("gc.statepoint relocate folding"); }
-            u = uses[u].next;
-        }
-        if iop(ci) == OP_INVOKE { ic_not_ported("gc.statepoint invokes"); }
-        for k in cb_nbundles(ci) {
-            if sbytes(cb_bundle_tag(ci, k)) == "gc-live" && cb_bundle_count(ci, k) != 0 { ic_not_ported("gc-live bundle shrinking"); }
-        }
-    }
+    if call_iid(ci) == IID_experimental_gc_statepoint { return icc_visit_gc_statepoint(ci, changed); }
     return if changed { ci } else { -1 };
+}
+
+// GCStatepointInst::getGCRelocates: the gc.relocate users, then (for an invoke) those of the landing pad
+fn icc_gc_relocates(sp: i32, out_r: i32[>..<]&) {
+    out_r.clear();
+    var u = vals[sp].first_use;
+    while u >= 0 { let us = uses[u].user; if inst_iid(us) == IID_experimental_gc_relocate { out_r.push(us); } u = uses[u].next; }
+    if iop(sp) != OP_INVOKE { return; }
+    let lp = first_non_phi(invoke_unwind_dest(sp));
+    if lp < 0 || iop(lp) != OP_LANDINGPAD { return; }
+    u = vals[lp].first_use;
+    while u >= 0 { let us = uses[u].user; if inst_iid(us) == IID_experimental_gc_relocate { out_r.push(us); } u = uses[u].next; }
+}
+// the gc.statepoint case of visitCallBase
+fn icc_gc_live_bundle(sp: i32) -> i64 {
+    for k in cb_nbundles(sp) { if sbytes(cb_bundle_tag(sp, k)) == "gc-live" { return k; } }
+    return -1;
+}
+// GCRelocateInst::getBasePtr / getDerivedPtr (operand 1 / 2 index the statepoint's gc-live bundle)
+fn icc_reloc_ptr(sp: i32, rl: i32, opn: i64) -> i32 {
+    let b = icc_gc_live_bundle(sp);
+    let idx = cint_zext(op(rl, opn)) as i64;
+    if b < 0 { return op(sp, idx); }
+    return op(sp, cb_bundle_begin(sp, b) + idx);
+}
+fn icc_visit_gc_statepoint(ci: i32, changed0: bool) -> i32 {
+    var changed = changed0;
+    var rels: i32[>..<] = [];
+    icc_gc_relocates(ci, rels);
+    var live: i32[>..<] = [];   // LiveGcValues
+    for gcr in rels {
+        if use_empty(gcr) { ic_erase(gcr); continue; }
+        let derived = icc_reloc_ptr(ci, gcr, 2);
+        let base = icc_reloc_ptr(ci, gcr, 1);
+        let du = vals[derived].kind == VK_UNDEF || vals[derived].kind == VK_POISON;
+        let bu = vals[base].kind == VK_UNDEF || vals[base].kind == VK_POISON;
+        if du || bu {
+            ic_replace_inst_uses_with(gcr, c_undef(vals[gcr].ty));
+            ic_erase(gcr);
+            continue;
+        }
+        if types[vals[gcr].ty].kind == TK_PTR {
+            if vals[derived].kind == VK_CNULL {
+                ic_replace_inst_uses_with(gcr, c_null(vals[gcr].ty));
+                ic_erase(gcr);
+                continue;
+            }
+            let ii = inst_of(gcr);
+            if !aset_has(alist_ret(insts[ii].attrs), AK_NonNull) {
+                kb_cxt = ci;
+                if is_known_non_zero(derived, 0) {
+                    let l = insts[ii].attrs;
+                    var sets: i32[>..<] = [];
+                    let n = alists[l].n as i64;
+                    for k in n { sets.push(alist_runs[alists[l].at + k]); }
+                    while sets.len < 2 { sets.push(0); }
+                    sets[1] = aset_put(sets[1], attr_enum(AK_NonNull));
+                    insts[ii].attrs = alist_get(sets);
+                    icw_push_users(gcr);
+                }
+            }
+        }
+        if base == derived && cint_zext(op(gcr, 1)) != cint_zext(op(gcr, 2)) {
+            set_op(gcr, 2, c_int(vals[op(gcr, 2)].ty, cint_zext(op(gcr, 1)) as i64));
+        }
+        if position(live, base) < 0 { live.push(base); }
+        if position(live, derived) < 0 { live.push(derived); }
+    }
+    let b = icc_gc_live_bundle(ci);
+    if b < 0 || live.len == cb_bundle_count(ci, b) { return if changed { ci } else { -1 }; }
+    // the new gc-live bundle: the live values in their old order
+    var v2i_key: i32[>..<] = [];
+    var v2i_idx: i64[>..<] = [];
+    var nlive: i32[>..<] = [];
+    let bb0 = cb_bundle_begin(ci, b);
+    for j in cb_bundle_count(ci, b) {
+        let v = op(ci, bb0 + j);
+        if position(v2i_key, v) >= 0 { continue; }
+        v2i_key.push(v);
+        if position(live, v) >= 0 { v2i_idx.push(nlive.len); nlive.push(v); }
+        else { v2i_idx.push(live.len); }
+    }
+    // the relocates again (getGCRelocates: the erased ones are gone)
+    icc_gc_relocates(ci, rels);
+    for gcr in rels {
+        let base = icc_reloc_ptr(ci, gcr, 1);
+        let derived = icc_reloc_ptr(ci, gcr, 2);
+        set_op(gcr, 1, c_int(vals[op(gcr, 1)].ty, v2i_idx[position(v2i_key, base)]));
+        set_op(gcr, 2, c_int(vals[op(gcr, 2)].ty, v2i_idx[position(v2i_key, derived)]));
+    }
+    // CallBase::Create(&Call, NewBundle): the call with the gc-live bundle replaced (CallInst::Create(CI, OpB))
+    let na = cb_nargs(ci);
+    var opsv: i32[>..<] = [];
+    for k in na { opsv.push(cb_arg(ci, k)); }
+    var pairs: i32[>..<] = [];
+    for k in cb_nbundles(ci) {
+        if k == b {
+            for v in nlive { opsv.push(v); }
+            pairs.push(cb_bundle_tag(ci, k));
+            pairs.push(nlive.len as i32);
+            continue;
+        }
+        let bb = cb_bundle_begin(ci, k);
+        let n = cb_bundle_count(ci, k);
+        for j in n { opsv.push(op(ci, bb + j)); }
+        pairs.push(cb_bundle_tag(ci, k));
+        pairs.push(n as i32);
+    }
+    // (InvokeInst::Create(II, OpB) for an invoke)
+    if iop(ci) == OP_INVOKE { opsv.push(invoke_normal_dest(ci)); opsv.push(invoke_unwind_dest(ci)); }
+    opsv.push(cb_callee(ci));
+    let nc = create_inst(iop(ci), vals[ci].ty, opsv);
+    let ni = inst_of(nc);
+    let oi = inst_of(ci);
+    insts[ni].ty2 = insts[oi].ty2;
+    insts[ni].pred = insts[oi].pred;
+    insts[ni].cc = insts[oi].cc;
+    insts[ni].fmf = insts[oi].fmf;
+    insts[ni].flags = insts[oi].flags;
+    insts[ni].attrs = insts[oi].attrs;
+    cb_set_bundles(nc, na, pairs, 0);
+    let dl = inst_get_md(ci, 0);
+    if dl >= 0 { inst_set_md(nc, 0, dl); }
+    // (the name: the driver's takeName)
+    return nc;
 }
 
 // CallBase::isIndirectCall

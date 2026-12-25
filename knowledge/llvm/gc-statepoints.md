@@ -21,3 +21,9 @@ Verified against LLVM 23.1.5 (`lib/Transforms/Scalar/RewriteStatepointsForGC.cpp
 - SafepointIRVerifier (LLVM 23's CondBrInst has operands [cond, succ0, succ1]): for `br i1 true` it marks operand
   `Cond ? 1 : 2` dead, which is now the *taken* successor's edge (the code was written for the old BranchInst
   operand order). Ported as is (read from the source; no test covers it).
+- findBaseDefiningValueOfVector answers `ConstantAggregateZero::get(Ty)` for a vector constant. In LLVM 23 a parsed
+  `splat (ptr addrspace(1) null)` is a vector-typed ConstantPointerNull, a different object, so canPruneInput's
+  `V->stripPointerCasts() != VBDV` keeps an `insertelement` of such a splat in the state map and it gets a `.base`
+  copy (Transforms/RewriteStatepointsForGC/base-inference.ll test_insert, test_shuffle_broadcast).
+- InstCombine's gc.statepoint case returns `CallBase::Create(&Call, NewBundle)` (an invoke for an invoke statepoint)
+  when it shrinks the gc-live bundle; the driver's takeName gives it the old name (InstCombine/statepoint.ll).

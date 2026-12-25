@@ -335,6 +335,9 @@ lib/Transforms/ObjCARC/ObjCARCOpts.cpp 0.95  # no statistics / debug printing; t
 lib/Transforms/ObjCARC/PtrState.cpp 1.0
 lib/Transforms/ObjCARC/ProvenanceAnalysisEvaluator.cpp 1.0
 lib/Analysis/ObjCARCAliasAnalysis.cpp 0.9  # alias / getModRefInfoMask reduce to MayAlias / ModRef (as in LLVM): not modelled separately
+lib/Transforms/Scalar/RewriteStatepointsForGC.cpp 0.95  # no -spp-print-* debug output; a few constant-folding corners are loud
+lib/Transforms/Scalar/PlaceSafepoints.cpp 0.9  # the legacy pass wrapper is folded in; no scanInlinedCode (its result is unused)
+lib/IR/SafepointIRVerifier.cpp 0.95  # no legacy pass
 lib/Transforms/Scalar/LowerAtomicPass.cpp 0.8  # LowerAtomicPass; no legacy pass
 lib/Transforms/Utils/LowerAtomic.cpp 0.9  # all but FMaximumNum/FMinimumNum (not in goose's atomicrmw ops) and the strictfp builder (loud)
 lib/CodeGen/IndirectBrExpandPass.cpp 0.85  # new-PM pass; no DT update (reports nothing preserved), no legacy pass

@@ -47,6 +47,9 @@ import ir_outliner;
 import lsv;
 import objcarc_opts;
 import sbv_pass;
+import rs4gc;
+import place_safepoints;
+import safepoint_verifier;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -80,6 +83,8 @@ let XP_LOAD_STORE_VECTORIZER = 1652;
 let XP_OBJC_ARC = 1654;
 let XP_PA_EVAL = 1655;
 let XP_SANDBOX_VECTORIZER = 1653;
+let XP_PLACE_SAFEPOINTS = 1656;
+let XP_VERIFY_SAFEPOINT_IR = 1657;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
@@ -134,6 +139,7 @@ let XP_X86_WINEHSTATE = 1925;
 let XP_REQUIRE_STATIC_DATA_PROFILE_INFO = 1926;
 let XP_PRINT_IR_SIMILARITY = 1927;
 let XP_IR_OUTLINER = 1928;
+let XP_RS4GC = 1929;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -278,6 +284,8 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "newgvn" { return XP_NEWGVN as i32, 0, false; }
     if name == "objc-arc" { return XP_OBJC_ARC as i32, 0, false; }
     if name == "pa-eval" { return XP_PA_EVAL as i32, 0, true; }
+    if name == "place-safepoints" { return XP_PLACE_SAFEPOINTS as i32, 0, false; }
+    if name == "verify<safepoint-ir>" { return XP_VERIFY_SAFEPOINT_IR as i32, 0, true; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
@@ -427,6 +435,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "require<static-data-profile-info>" { return XP_REQUIRE_STATIC_DATA_PROFILE_INFO as i32, 0, true; }
     if name == "print-ir-similarity" { return XP_PRINT_IR_SIMILARITY as i32, 0, true; }
     if name == "iroutliner" { return XP_IR_OUTLINER as i32, 0, false; }
+    if name == "rewrite-statepoints-for-gc" { return XP_RS4GC as i32, 0, false; }
     if xp_param_name_is(name, "global-merge") { return XP_GLOBAL_MERGE as i32, xp_global_merge_params(xp_params(name, "global-merge")), false; }
     if name == "require<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 0, true; }
     if name == "invalidate<collector-metadata>" { return XP_REQUIRE_COLLECTOR_METADATA as i32, 1, true; }
@@ -487,6 +496,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_NEWGVN => "NewGVNPass",
         XP_OBJC_ARC => "ObjCARCOptPass",
         XP_PA_EVAL => "PAEvalPass",
+        XP_PLACE_SAFEPOINTS => "PlaceSafepointsPass",
+        XP_VERIFY_SAFEPOINT_IR => "SafepointIRVerifierPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -523,6 +534,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_REQUIRE_STATIC_DATA_PROFILE_INFO => "RequireAnalysisPass<llvm::StaticDataProfileInfoAnalysis, llvm::Module>",
         XP_PRINT_IR_SIMILARITY => "IRSimilarityAnalysisPrinterPass",
         XP_IR_OUTLINER => "IROutlinerPass",
+        XP_RS4GC => "RewriteStatepointsForGC",
         XP_REQUIRE_DDG => "RequireAnalysisPass<llvm::DDGAnalysis, llvm::Loop>",
         XP_REQUIRE_COLLECTOR_METADATA => "RequireAnalysisPass",
         XP_PRINT_LOOP => "PrintLoopPass",
@@ -581,6 +593,8 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_NEWGVN => { return newgvn_run(fv); },
         XP_OBJC_ARC => { return objcarc_opts_run(fv); },
         XP_PA_EVAL => { pa_eval_run(fv); return PA_ALL; },
+        XP_PLACE_SAFEPOINTS => { return place_safepoints_run(fv); },
+        XP_VERIFY_SAFEPOINT_IR => { safepoint_verifier_run(fv); return PA_ALL; },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {
             if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }
@@ -668,6 +682,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_REQUIRE_STATIC_DATA_PROFILE_INFO => { return PA_ALL; },
         XP_PRINT_IR_SIMILARITY => { ir_similarity_print(m); return PA_ALL; },
         XP_IR_OUTLINER => { return ir_outliner_run(m); },
+        XP_RS4GC => { return rewrite_statepoints_run(m); },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;

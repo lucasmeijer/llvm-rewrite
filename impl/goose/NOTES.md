@@ -2163,6 +2163,15 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   their RRInfo instruction sets are immutable pooled lists (ss_*), so copying a BlotMapVector copies values only.
   Funclet colors come from mustexec.goose's lsi_color_eh_funclets. Sweeps: objc-arc over the corpus 12168/12168,
   gvn with objc-arc-aa and pa-eval on the ObjCARC/GVN/BasicAA tests all identical.
+- GC statepoints (L1.extra.gc-statepoints, 2026-12-25): rs4gc.goose (rewrite-statepoints-for-gc), place_safepoints.goose
+  (place-safepoints), and InstCombine's gc.statepoint case (icc_visit_gc_statepoint in ic_calls.goose: relocate
+  folding, nonnull, gc-live shrinking, calls and invokes). RS4GC's MapVectors / SetVectors are insertion-ordered
+  lists (rsv_* pool, ptb_* for PointerToBase); LLVM's vector BDV of a constant is ConstantAggregateZero (VK_AGGZERO),
+  not the vector ConstantPointerNull that `splat (ptr null)` parses to, which decides whether an insertelement BDV
+  can be pruned. Sweeps: rewrite-statepoints-for-gc and place-safepoints over the corpus identical; a stress run
+  adding gc "statepoint-example" to every function of 900 e2e / InstCombine files: identical. verify<safepoint-ir> is
+  safepoint_verifier.goose (SafepointIRVerifier); its print-only reports were checked on 51 RS4GC outputs with
+  relocated uses turned back into unrelocated ones: identical.
 
 ## llc's IR pipeline (llc.goose, cg_pipeline.goose, cg_preisel.goose, cg_simple.goose)
 
