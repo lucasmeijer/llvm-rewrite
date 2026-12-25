@@ -3354,6 +3354,7 @@ tests/imported/llvm/Analysis/BranchProbabilityInfo/unreachable.ll::analysis
 tests/imported/llvm/Analysis/BranchProbabilityInfo/unreachable.ll::roundtrip
 tests/imported/llvm/Analysis/BranchProbabilityInfo/zero_heuristics.ll::analysis
 tests/imported/llvm/Analysis/BranchProbabilityInfo/zero_heuristics.ll::roundtrip
+tests/imported/llvm/Analysis/CallGraph/do-nothing-intrinsic.ll::opt
 tests/imported/llvm/Analysis/CallGraph/do-nothing-intrinsic.ll::roundtrip
 tests/imported/llvm/Analysis/CallGraph/printer.ll::roundtrip
 tests/imported/llvm/Analysis/CostModel/X86/abs.ll::analysis
@@ -22058,6 +22059,7 @@ tests/imported/llvm/Transforms/Util/salvage-debuginfo.ll::opt
 tests/imported/llvm/Transforms/Util/salvage-debuginfo.ll::roundtrip
 tests/imported/llvm/Transforms/Util/store-first-op.ll::opt
 tests/imported/llvm/Transforms/Util/store-first-op.ll::roundtrip
+tests/imported/llvm/Transforms/Util/strip-gc-relocates.ll::opt
 tests/imported/llvm/Transforms/Util/strip-gc-relocates.ll::roundtrip
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-cus.ll::roundtrip
 tests/imported/llvm/Transforms/Util/strip-nonlinetable-debuginfo-heapallocsite.ll::roundtrip
@@ -23110,6 +23112,7 @@ tests/pass/pipeline/sroa-call-site-without-captures.ll::opt
 tests/pass/pipeline/sroa-call-site-without-captures.ll::roundtrip
 tests/pass/pipeline/summary-alias-section.ll::roundtrip
 tests/pass/pipeline/wpd-ptrauth-bundle.ll::roundtrip
+tests/pass/registry-gaps/pass-manager-names.ll::opt
 tests/pass/registry-gaps/pass-manager-names.ll::roundtrip
 tests/pass/registry-gaps/target-no-ops.ll::opt
 tests/pass/registry-gaps/target-no-ops.ll::roundtrip

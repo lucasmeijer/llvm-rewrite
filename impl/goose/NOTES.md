@@ -2064,6 +2064,13 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   SplitCriticalEdge like the release build. IRNormalizer's printAsOperand is put_operand into printer's `out`
   (unnamed values and metadata operands fail loudly). instsimplify.goose's ty_is_sized treats target extension
   types as sized (reg2mem checks the layout type itself).
+- L1.extra.registry-gaps COMPLETE 2026-12-25. Pass-manager-only names: the `*-callbacks<On>` extension-point names
+  (pm_callback_level in passmgr.goose) leave an empty manager node (pass = -2, skipped by the pipeline printer and
+  check_loop_nest_mode; Os/Oz hit LLVM's report_fatal_error); function-simplification<On> is a nested function
+  manager filled after parsing (pb_pending_fs); the no-op analyses / statistics passes are XP ids that return
+  PA_ALL (XP_REQUIRE_NOOP_FN arg >= 10, XP_REQUIRE_NOOP_LOOP, XP_REQUIRE_NOOP_MODULE); invalidate<all> exists at
+  every level now (module XP_INVALIDATE_ALL_MODULE, CGSCC P_CG_INVALIDATE arg 1). InstCombine's gc-live shrinking
+  re-creates the statepoint with the other bundles first and the new gc-live last (CallBase::Create(CB, OpB)).
 - L1.extra.registry-gaps (2026-12-24, partly): utility_passes.goose also has strip-gc-relocates, lower-emutls,
   cfguard, flatten-cfg, assume-builder / assume-simplify (+ require<assumptions>), print (module, function, loop),
   helloworld, print<uniformity> (no branch divergence on X86: a fixed line), print<inline-advisor> (no cached

@@ -3446,24 +3446,24 @@ fn icc_visit_gc_statepoint(ci: i32, changed0: bool) -> i32 {
         set_op(gcr, 1, c_int(vals[op(gcr, 1)].ty, v2i_idx[position(v2i_key, base)]));
         set_op(gcr, 2, c_int(vals[op(gcr, 2)].ty, v2i_idx[position(v2i_key, derived)]));
     }
-    // CallBase::Create(&Call, NewBundle): the call with the gc-live bundle replaced (CallInst::Create(CI, OpB))
+    // CallBase::Create(&Call, NewBundle): the other bundles in order (every "gc-live" one dropped), then the new
+    // gc-live bundle last
     let na = cb_nargs(ci);
     var opsv: i32[>..<] = [];
     for k in na { opsv.push(cb_arg(ci, k)); }
     var pairs: i32[>..<] = [];
+    let live_tag = cb_bundle_tag(ci, b);
     for k in cb_nbundles(ci) {
-        if k == b {
-            for v in nlive { opsv.push(v); }
-            pairs.push(cb_bundle_tag(ci, k));
-            pairs.push(nlive.len as i32);
-            continue;
-        }
+        if sbytes(cb_bundle_tag(ci, k)) == "gc-live" { continue; }
         let bb = cb_bundle_begin(ci, k);
         let n = cb_bundle_count(ci, k);
         for j in n { opsv.push(op(ci, bb + j)); }
         pairs.push(cb_bundle_tag(ci, k));
         pairs.push(n as i32);
     }
+    for v in nlive { opsv.push(v); }
+    pairs.push(live_tag);
+    pairs.push(nlive.len as i32);
     // (InvokeInst::Create(II, OpB) for an invoke)
     if iop(ci) == OP_INVOKE { opsv.push(invoke_normal_dest(ci)); opsv.push(invoke_unwind_dest(ci)); }
     opsv.push(cb_callee(ci));

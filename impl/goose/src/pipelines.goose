@@ -644,6 +644,8 @@ recursive fn pb_print_children(n: i32, out: u8[>..]&, skip_last: bool) {
     var first = true;
     while c >= 0 {
         if skip_last && pnodes[c].next < 0 { break; }
+        // an extension-point callback element added no pass
+        if pnodes[c].kind != PK_PASS && pnodes[c].pass == -2 { c = pnodes[c].next; continue; }
         if !first { out.push(','); }
         first = false;
         pb_print_node(c, out);

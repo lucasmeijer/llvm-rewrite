@@ -270,7 +270,7 @@ recursive fn cg_run_pass(n: i32, c: i32) -> u32 {
     if k == PK_CGFN { return cg_run_fn_adaptor(n, c); }
     let p = pnodes[n].pass as i64;
     if p == P_NOOP_CGSCC { return PA_ALL; }
-    if p == P_CG_INVALIDATE { return PA_ALL & ~((1 as u32) << A_NOOP_CGSCC); }
+    if p == P_CG_INVALIDATE { return if pnodes[n].arg == 1 { PA_NONE } else { PA_ALL & ~((1 as u32) << A_NOOP_CGSCC) }; }
     if p == P_FUNCTION_ATTRS { let pa = fa_run_cgscc(c, pnodes[n].arg != 0); ap_pool_reset(); return pa; }
     if p == P_INLINE { let pa = inl_run_cgscc(c, (pnodes[n].arg & 1) != 0); ap_pool_reset(); return pa; }
     if p == P_ARGPROMOTION { let pa = argpromotion_run_cgscc(c); ap_pool_reset(); return pa; }

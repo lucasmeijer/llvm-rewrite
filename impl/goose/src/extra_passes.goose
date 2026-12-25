@@ -87,10 +87,16 @@ let XP_SANDBOX_VECTORIZER = 1653;
 let XP_PLACE_SAFEPOINTS = 1656;
 let XP_VERIFY_SAFEPOINT_IR = 1657;
 let XP_DECLARE_TO_ASSIGN = 1658;
+// Names that leave the IR alone: analyses nothing here prints (RequireAnalysisPass; arg = which, for the class
+// name; function ones use XP_REQUIRE_NOOP_FN with arg >= 10), the statistics passes and ExtraFunctionPassManager<ShouldRunExtraVectorPasses> parsed from text (empty)
+let XP_STATS_NOOP_FN = 1660;
+let XP_EXTRA_VECTOR_PASSES = 1661;
 let XP_COMPLEX_DEINTERLEAVING = 1648;
 let XP_X86_LOWER_AMX_INTRINSICS = 1649;
 let XP_LOOP_IDIOM_VECTORIZE = 1808;
 let XP_REQUIRE_DDG = 1809;
+let XP_REQUIRE_NOOP_LOOP = 1810;
+let XP_NOOP_LOOPNEST = 1811;
 let XP_FLATTEN_CFG = 1626;
 let XP_ASSUME_BUILDER = 1627;
 let XP_ASSUME_SIMPLIFY = 1628;
@@ -142,6 +148,8 @@ let XP_REQUIRE_STATIC_DATA_PROFILE_INFO = 1926;
 let XP_PRINT_IR_SIMILARITY = 1927;
 let XP_IR_OUTLINER = 1928;
 let XP_RS4GC = 1929;
+let XP_REQUIRE_NOOP_MODULE = 1930;
+let XP_INVALIDATE_ALL_MODULE = 1931;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -289,6 +297,12 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "place-safepoints" { return XP_PLACE_SAFEPOINTS as i32, 0, false; }
     if name == "verify<safepoint-ir>" { return XP_VERIFY_SAFEPOINT_IR as i32, 0, true; }
     if name == "declare-to-assign" { return XP_DECLARE_TO_ASSIGN as i32, 0, false; }
+    if name == "require<no-op-function>" { return XP_REQUIRE_NOOP_FN as i32, 10, true; }
+    if name == "require<access-info>" { return XP_REQUIRE_NOOP_FN as i32, 11, true; }
+    if name == "require<ephemerals>" { return XP_REQUIRE_NOOP_FN as i32, 12, true; }
+    if name == "count-visits" { return XP_STATS_NOOP_FN as i32, 0, false; }
+    if name == "instcount" || name == "instcount<pre-opt>" { return XP_STATS_NOOP_FN as i32, 1, false; }
+    if name == "extra-vector-passes" { return XP_EXTRA_VECTOR_PASSES as i32, 0, true; }
     if name == "complex-deinterleaving" { return XP_COMPLEX_DEINTERLEAVING as i32, 0, false; }
     if name == "x86-lower-amx-intrinsics" { return XP_X86_LOWER_AMX_INTRINSICS as i32, 0, false; }
     if name == "flatten-cfg" { return XP_FLATTEN_CFG as i32, 0, false; }
@@ -386,6 +400,9 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "print" { return XP_PRINT_LOOP as i32, 0, true; }
     if name == "loop-idiom-vectorize" { return XP_LOOP_IDIOM_VECTORIZE as i32, 0, false; }
     if name == "require<ddg>" { return XP_REQUIRE_DDG as i32, 0, true; }
+    if name == "require<no-op-loop>" { return XP_REQUIRE_NOOP_LOOP as i32, 0, true; }
+    if name == "require<should-run-extra-simple-loop-unswitch>" { return XP_REQUIRE_NOOP_LOOP as i32, 1, true; }
+    if name == "no-op-loopnest" { return XP_NOOP_LOOPNEST as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -412,6 +429,11 @@ fn xp_x86_winehstate_check(m: i32) {
 // A module pass name -> (pass id, arg, required); pass id -1 if not ours.
 fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "metarenamer" { return XP_METARENAMER as i32, 0, false; }
+    if name == "require<no-op-module>" { return XP_REQUIRE_NOOP_MODULE as i32, 0, true; }
+    if name == "require<callgraph>" { return XP_REQUIRE_NOOP_MODULE as i32, 1, true; }
+    if name == "require<inline-advisor>" { return XP_REQUIRE_NOOP_MODULE as i32, 2, true; }
+    if name == "require<ir-similarity>" { return XP_REQUIRE_NOOP_MODULE as i32, 3, true; }
+    if name == "invalidate<all>" { return XP_INVALIDATE_ALL_MODULE as i32, 0, false; }
     if name == "strip" { return XP_STRIP as i32, 0, false; }
     if name == "strip-nondebug" { return XP_STRIP_NONDEBUG as i32, 0, false; }
     if name == "strip-dead-cg-profile" { return XP_STRIP_DEAD_CG_PROFILE as i32, 0, false; }
@@ -448,7 +470,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
 
 fn xp_is_ours(p: i64) -> bool { p >= 1600 && p < 2000 }
 // LOOPNEST_PASS entries (run on outermost loops only)
-fn xp_is_nest_pass(p: i64) -> bool { p == XP_LOOP_FLATTEN || p == XP_LOOP_UNROLL_AND_JAM }
+fn xp_is_nest_pass(p: i64) -> bool { p == XP_LOOP_FLATTEN || p == XP_LOOP_UNROLL_AND_JAM || p == XP_NOOP_LOOPNEST }
 
 fn xp_class_name(p: i64) -> const u8[:] {
     return match p {
@@ -502,6 +524,12 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PLACE_SAFEPOINTS => "PlaceSafepointsPass",
         XP_VERIFY_SAFEPOINT_IR => "SafepointIRVerifierPass",
         XP_DECLARE_TO_ASSIGN => "AssignmentTrackingPass",
+        XP_STATS_NOOP_FN => "InstCountPass",
+        XP_EXTRA_VECTOR_PASSES => "ExtraFunctionPassManager<llvm::ShouldRunExtraVectorPasses>",
+        XP_REQUIRE_NOOP_LOOP => "RequireAnalysisPass",
+        XP_NOOP_LOOPNEST => "NoOpLoopNestPass",
+        XP_REQUIRE_NOOP_MODULE => "RequireAnalysisPass",
+        XP_INVALIDATE_ALL_MODULE => "InvalidateAllAnalysesPass",
         XP_COMPLEX_DEINTERLEAVING => "ComplexDeinterleavingPass",
         XP_X86_LOWER_AMX_INTRINSICS => "X86LowerAMXIntrinsicsPass",
         XP_LOOP_IDIOM_VECTORIZE => "LoopIdiomVectorizePass",
@@ -600,6 +628,8 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_PLACE_SAFEPOINTS => { return place_safepoints_run(fv); },
         XP_VERIFY_SAFEPOINT_IR => { safepoint_verifier_run(fv); return PA_ALL; },
         XP_DECLARE_TO_ASSIGN => { return declare_to_assign_run(fv); },
+        XP_STATS_NOOP_FN => { return PA_ALL; },
+        XP_EXTRA_VECTOR_PASSES => { return PA_ALL; },
         // shouldRunLowerAMXIntrinsics: only with -enable-x86-scalar-amx
         XP_X86_LOWER_AMX_INTRINSICS => {
             if flag_bool("enable-x86-scalar-amx", false) { xp_not_ported("x86-lower-amx-intrinsics with -enable-x86-scalar-amx"); }
@@ -644,6 +674,8 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_LOOP_IDIOM_VECTORIZE => { return PA_ALL; },
         // the DataDependenceGraph is not printed by anything here
         XP_REQUIRE_DDG => { return PA_ALL; },
+        XP_REQUIRE_NOOP_LOOP => { return PA_ALL; },
+        XP_NOOP_LOOPNEST => { return PA_ALL; },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
@@ -688,6 +720,8 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_PRINT_IR_SIMILARITY => { ir_similarity_print(m); return PA_ALL; },
         XP_IR_OUTLINER => { return ir_outliner_run(m); },
         XP_RS4GC => { return rewrite_statepoints_run(m); },
+        XP_REQUIRE_NOOP_MODULE => { return PA_ALL; },
+        XP_INVALIDATE_ALL_MODULE => { return PA_NONE; },
         XP_REQUIRE_COLLECTOR_METADATA => {
             if arg == 0 { collector_metadata_run(m); xp_collector_metadata_cached = true; } else { xp_collector_metadata_cached = false; }
             return PA_ALL;

@@ -389,6 +389,7 @@ var pnodes: PNode[>..];
 struct PElem { name: i32, first: i32, next: i32 }
 var pelems: PElem[>..];
 
+fn perr_raw(msg: const u8[:]) { write_stderr(msg); exit(1); }
 fn perr_pipeline(msg: const u8[:]) {
     write_stderr(str("opt: ", msg, "\n"));
     exit(1);
@@ -503,6 +504,34 @@ fn llvm_knows(name: const u8[:], level: u8) -> bool {
     }
     return false;
 }
+
+// PassRegistry.def's *_CALLBACK names (PassBuilder's registered pipeline parsing callbacks): `NAME<On>` invokes the
+// extension point's callbacks, and opt registers none, so the element adds no pass (a pass manager PassManager::addPass
+// flattens). Level 'm' (MODULE_CALLBACK, MODULE_LTO_CALLBACK), 'f', 'c' or 'l'; 0 if not a callback name.
+fn pm_callback_level(name: const u8[:]) -> u8 {
+    let ms: const u8[:][4] = ["pipeline-start-callbacks", "pipeline-early-simplification-callbacks", "optimizer-early-callbacks", "optimizer-last-callbacks"];
+    let fs: const u8[:][4] = ["peephole-callbacks", "scalar-optimizer-late-callbacks", "vectorizer-start-callbacks", "vectorizer-end-callbacks"];
+    let ls: const u8[:][2] = ["late-loop-optimizations-callbacks", "loop-optimizer-end-callbacks"];
+    for x in ms { if is_param_name(name, x) { return 'm'; } }
+    for x in fs { if is_param_name(name, x) { return 'f'; } }
+    if is_param_name(name, "cgscc-optimizer-late-callbacks") { return 'c'; }
+    for x in ls { if is_param_name(name, x) { return 'l'; } }
+    return 0;
+}
+// the callback's parsePassParameters(parseOptLevelParam, Name, NAME): an O0..O3 / Os / Oz parameter
+fn pm_callback_level_ok(name: const u8[:]) -> bool {
+    let k = find(name, "<");
+    let p = if k < 0 { "" } else { name[k + 1..name.len - 1] };
+    if p == "O0" || p == "O1" || p == "O2" || p == "O3" { return true; }
+    // OptimizationLevel's Os / Oz reach PassBuilder's report_fatal_error (opt 23.1.5)
+    if p == "Os" { perr_raw("LLVM ERROR: The optimization level \"Os\" is no longer supported. Use O2 in conjunction with the optsize attribute instead.\n"); }
+    if p == "Oz" { perr_raw("LLVM ERROR: The optimization level \"Oz\" is no longer supported. Use O2 in conjunction with the minsize attribute instead.\n"); }
+    let base = if k < 0 { name } else { name[..k] };
+    write_stderr(str(base, ": invalid optimization level '", p, "'\n"));
+    return false;
+}
+// the empty pass manager a callback element leaves (kind = the level's manager, pass -2: no children, not printed)
+fn pm_callback_node(kind: i64, e: i32) -> i32 { new_pnode(kind, -2, 0, true, pelems[e].name) }
 
 fn name_no_bracket(name: const u8[:]) -> const u8[:] {
     let k = find(name, "<");
@@ -780,6 +809,17 @@ recursive fn parse_function_elem(e: i32) -> i32 {
         }
         return new_pnode(PK_PASS, P_SROA as i32, arg, false, pelems[e].name);
     }
+    if is_param_name(name, "function-simplification") {
+        // parseFunctionSimplificationPipelineOptions: O1, O2 or O3
+        let ps = if name.len > 23 { name[24..name.len - 1] } else { "" };
+        var level: i64 = -1;
+        if ps == "O1" { level = 1; } else if ps == "O2" { level = 2; } else if ps == "O3" { level = 3; }
+        if ps == "Os" || ps == "Oz" { pm_callback_level_ok(name); }
+        if level < 0 { perr_pipeline(str("invalid function-simplification parameter '", ps, "'")); }
+        let ph = new_pnode(PK_FUNCTION, 0, level as i32, true, pelems[e].name);
+        pb_pending_fs.push(ph);
+        return ph;
+    }
     let r = pass_row(name, 'f');
     if r >= 0 { return new_pnode(PK_PASS, row_id(r), 0, row_required(r), pelems[e].name); }
     let mpid, mparg, mpreq = mp_parse_function(name);
@@ -796,6 +836,7 @@ recursive fn parse_function_elem(e: i32) -> i32 {
         check_loop_nest_mode(ad);
         return ad;
     }
+    if pm_callback_level(name) == 'f' && pm_callback_level_ok(name) { return pm_callback_node(PK_FUNCTION, e); }
     perr_pipeline(str("unknown function pass '", name, "'"));
     return -1;
 }
@@ -830,7 +871,7 @@ fn is_nest_pass_node(c: i32) -> bool {
 fn check_loop_nest_mode(ad: i32) {
     var c = pnodes[ad].first;
     var any_loop = false;
-    while c >= 0 { if !is_nest_pass_node(c) { any_loop = true; } c = pnodes[c].next; }
+    while c >= 0 { if !is_nest_pass_node(c) && !(pnodes[c].kind != PK_PASS as u8 && pnodes[c].pass == -2) { any_loop = true; } c = pnodes[c].next; }
     if !any_loop && pnodes[ad].first >= 0 { pnodes[ad].arg |= 2; }
 }
 
@@ -929,6 +970,7 @@ recursive fn parse_loop_elem(e: i32) -> i32 {
     let r = pass_row(name, 'l');
     if r >= 0 { return new_pnode(PK_PASS, row_id(r), 0, row_required(r), pelems[e].name); }
     if llvm_knows(name, 'l') || llvm_knows(name, 'n') || is_param_name(name, "licm") || is_param_name(name, "lnicm") { not_implemented(name); }
+    if pm_callback_level(name) == 'l' && pm_callback_level_ok(name) { return pm_callback_node(PK_LPM, e); }
     perr_pipeline(str("unknown loop pass '", name, "'"));
     return -1;
 }
@@ -1011,6 +1053,7 @@ recursive fn parse_cgscc_elem(e: i32) -> i32 {
     if name == "no-op-cgscc" { return new_pnode(PK_PASS, P_NOOP_CGSCC as i32, 0, false, pelems[e].name); }
     if name == "require<no-op-cgscc>" { return new_pnode(PK_PASS, P_NOOP_CGSCC as i32, 0, true, pelems[e].name); }
     if name == "invalidate<no-op-cgscc>" { return new_pnode(PK_PASS, P_CG_INVALIDATE as i32, 0, true, pelems[e].name); }
+    if name == "invalidate<all>" { return new_pnode(PK_PASS, P_CG_INVALIDATE as i32, 1, false, pelems[e].name); }
     let cmid, cmarg, cmreq = mp_parse_cgscc(name);
     if cmid >= 0 { return new_pnode(PK_PASS, cmid, cmarg, cmreq, pelems[e].name); }
     if llvm_knows(name, 'c') { not_implemented(name); }
@@ -1020,6 +1063,7 @@ recursive fn parse_cgscc_elem(e: i32) -> i32 {
         pnodes[ad].first = parse_function_elem(e);
         return ad;
     }
+    if pm_callback_level(name) == 'c' && pm_callback_level_ok(name) { return pm_callback_node(PK_CGSCC_PM, e); }
     perr_pipeline(str("unknown cgscc pass '", name, "'"));
     return -1;
 }
@@ -1165,6 +1209,7 @@ recursive fn parse_module_elem(e: i32) -> i32 {
         pnodes[fpm].first = c;
         return fpm;
     }
+    if pm_callback_level(name) == 'm' && pm_callback_level_ok(name) { return pm_callback_node(PK_MODULE, e); }
     perr_pipeline(str("unknown module pass '", name, "'"));
     return -1;
 }
@@ -1180,6 +1225,7 @@ recursive fn parse_module_list(parent: i32, first: i32) {
 }
 
 var pb_pending: i32[>..];   // `default<On>` / `lto-pre-link<On>` placeholders
+var pb_pending_fs: i32[>..];   // `function-simplification<On>` placeholders (arg = the level)
 
 // PassBuilder::parsePassPipeline(MPM, Text): returns the root module pass manager node.
 fn parse_pass_pipeline(text: const u8[:]) -> i32 {
@@ -1187,16 +1233,18 @@ fn parse_pass_pipeline(text: const u8[:]) -> i32 {
     if first < 0 { perr_pipeline(str("invalid pipeline '", text, "'")); }
     let fname = sbytes(pelems[first].name);
     var top = first;
-    if !is_module_pass_name(fname) {
-        if is_cgscc_pass_name(fname) {
+    // isModulePassName / isCGSCCPassName / ... with the callbacks (callbacksAcceptPassName)
+    let cbl = pm_callback_level(fname);
+    if !is_module_pass_name(fname) && cbl != 'm' {
+        if is_cgscc_pass_name(fname) || cbl == 'c' {
             let w = pelems.len as i32;
             pelems.push(PElem { name: intern("cgscc"), first: first, next: -1 });
             top = w;
-        } else if is_function_pass_name(fname) {
+        } else if is_function_pass_name(fname) || cbl == 'f' {
             let w = pelems.len as i32;
             pelems.push(PElem { name: intern("function"), first: first, next: -1 });
             top = w;
-        } else if is_loop_pass_name(fname) {
+        } else if is_loop_pass_name(fname) || cbl == 'l' {
             let mssa = is_param_name(fname, "licm") || is_param_name(fname, "lnicm");
             let lp = pelems.len as i32;
             pelems.push(PElem { name: intern(if mssa { "loop-mssa" } else { "loop" }), first: first, next: -1 });
@@ -1216,6 +1264,19 @@ fn parse_pass_pipeline(text: const u8[:]) -> i32 {
         pnodes[ph].name = intern("module");
     }
     pb_pending.clear();
+    // function-simplification<On>: buildFunctionSimplificationPipeline(On, ThinOrFullLTOPhase::None), flattened into
+    // the enclosing function pass manager (a nested function manager here)
+    for ph in pb_pending_fs {
+        let level = pnodes[ph].arg as i64;
+        pb_init_pto(level);
+        pb_check_cl_opts();
+        pb_phase = PH_NONE;
+        let fpm = new_pnode(PK_FUNCTION, 0, 0, true, intern("function"));
+        pb_function_simplification(fpm, level);
+        pnodes[ph].first = pnodes[fpm].first;
+        pnodes[ph].arg = 0;
+    }
+    pb_pending_fs.clear();
     return root;
 }
 
