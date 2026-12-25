@@ -2106,6 +2106,10 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   instruction with a fresh slot tracker (Value::print) and the gc.relocate info comment; it touches the function's
   subtarget (st_touch) because LLVM's analyses do, which prints the "'+x' is not a recognized feature" warnings.
   flags.goose has flag_u64 for cl::opt<uint64_t> (-profile-summary-{hot,cold}-count accept 2^64-1).
+  2026-12-25: ir2vec.goose (print<ir2vec>, print<ir2vec-vocab>; all 5 IR2Vec tests). Its JSON reader parses
+  numbers with apfloat's fp_parse_decimal (correctly rounded, like strtod); the weights are cl::opt<float>, so they
+  are parsed to float and widened. A switch's case values are not operands in LLVM 23: iv_operands skips them.
+  The function vector adds per-block sums (FuncVector += BB vector), not the instruction vectors directly.
 - ExpandIRInsts (2026-12-24): expand_ir_insts.goose, 14/14; `expand_ir_insts_run(fv)` is what llc can call
   (goose_cgir's cg_check_expand_ir_insts guards it today). Traps: CreateSelectWithUnknownProfile's 4th argument is
   the PassName (the "sign" / "saturated" selects stay unnamed and get !{!"unknown", !"sign"} in a profiled

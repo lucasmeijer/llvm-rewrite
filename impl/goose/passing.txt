@@ -3874,10 +3874,15 @@ tests/imported/llvm/Analysis/GlobalsModRef/volatile-instrs.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/weak-interposition.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/weak-interposition.ll::roundtrip
 tests/imported/llvm/Analysis/HashRecognize/cyclic-redundancy-check.ll::roundtrip
+tests/imported/llvm/Analysis/IR2Vec/basic-flowaware.ll::analysis
 tests/imported/llvm/Analysis/IR2Vec/basic-flowaware.ll::roundtrip
+tests/imported/llvm/Analysis/IR2Vec/basic-symbolic.ll::analysis
 tests/imported/llvm/Analysis/IR2Vec/basic-symbolic.ll::roundtrip
+tests/imported/llvm/Analysis/IR2Vec/dbg-inst.ll::analysis
 tests/imported/llvm/Analysis/IR2Vec/dbg-inst.ll::roundtrip
+tests/imported/llvm/Analysis/IR2Vec/if-else.ll::analysis
 tests/imported/llvm/Analysis/IR2Vec/if-else.ll::roundtrip
+tests/imported/llvm/Analysis/IR2Vec/unreachable.ll::analysis
 tests/imported/llvm/Analysis/IR2Vec/unreachable.ll::roundtrip
 tests/imported/llvm/Analysis/IRSimilarityIdentifier/basic.ll::analysis
 tests/imported/llvm/Analysis/IRSimilarityIdentifier/basic.ll::roundtrip

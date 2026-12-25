@@ -192,6 +192,8 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // IR2Vec
+    "ir2vec-vocab-path", "ir2vec-kind", "ir2vec-opc-weight", "ir2vec-type-weight", "ir2vec-arg-weight",
     // L1.extra.guards (guard_utils, guard_widening, loop_predication)
     "loop-fusion-peel-max-count", "loop-flatten-cost-threshold", "loop-flatten-assume-no-overflow", "loop-flatten-widen-iv", "loop-flatten-version-loops",
     "print-region-style", "structurizecfg-skip-uniform-regions", "structurizecfg-relaxed-uniform-regions",
@@ -306,6 +308,8 @@ let VALUE_FLAGS_MISC: const u8[:][] = [
     "loop-interchange-max-loop-nest-depth", "loop-interchange-profitabilities", "cache-line-size",
     "default-trip-count", "temporal-reuse-threshold",
     "expand-div-rem-bits", "expand-fp-convert-bits",
+    // IR2Vec
+    "ir2vec-vocab-path", "ir2vec-kind", "ir2vec-opc-weight", "ir2vec-type-weight", "ir2vec-arg-weight",
 ];
 fn flag_takes_value(name: const u8[:]) -> bool {
     for k in VALUE_FLAGS_MISC { if k == name { return true; } }
