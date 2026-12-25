@@ -502,10 +502,22 @@ fn vpt_simplify_logical_recipe(r: i32, can_create: bool) -> bool {
             if vpm_true(sc) { vp_rauw(def, st); return true; }
         }
     }
-    if can_create && oko {
-        let ok1, x, y = vpm_logical_and(o0);
-        let ok2, x2, z = vpm_logical_and(o1);
-        if ok1 && ok2 && x == x2 { vp_unported("simplifying (x && y) | (x && z)"); }
+    // (x && y) | (x && z) -> x && (y | z), when one of the or's operands has a single user
+    if can_create && oko && (!vp_has_more_than_one_unique_user(vp_op(r, 0)) || !vp_has_more_than_one_unique_user(vp_op(r, 1))) {
+        // m_c_BinaryOr: the operands in order, then commuted
+        for sw in 2 {
+            let p = if sw == 0 { o0 } else { o1 };
+            let q = if sw == 0 { o1 } else { o0 };
+            let ok1, x, y = vpm_logical_and(p);
+            if !ok1 { continue; }
+            let ok2, x2, z = vpm_logical_and(q);
+            if !ok2 || x2 != x { continue; }
+            vpb_set_before(r);
+            let orv = vp_val(vpb_or(y, z));
+            let nv = vp_val(vpb_logical_and(x, orv, -1));
+            vp_rauw(def, nv);
+            return true;
+        }
     }
     let okl, lx, ly = vpm_logical_and(def);
     if okl {
@@ -1207,7 +1219,7 @@ fn vpt_optimize_induction_live_out_users(pse: i32) {
                     let esc = vpt_optimize_latch_exit_induction_user(vp_op(p, idx), ends, pse);
                     if esc >= 0 { vp_set_operand(p, idx, esc); }
                 } else {
-                    let esc = vpt_optimize_early_exit_induction_user(vp_op(p, idx));
+                    let esc = vpt_optimize_early_exit_induction_user(vp_op(p, idx), pse);
                     if esc >= 0 { vp_set_operand(p, idx, esc); }
                 }
             }
@@ -1216,7 +1228,7 @@ fn vpt_optimize_induction_live_out_users(pse: i32) {
 }
 
 // getOptimizableIVOf(VPV, PSE): the header IV recipe or -1
-fn vpt_optimizable_iv_of(v: i32) -> i32 {
+fn vpt_optimizable_iv_of(v: i32, pse: i32) -> i32 {
     let d = vp_def(v);
     if d >= 0 && vp_is_widen_induction_kind(vpr[d].kind) {
         if vpr[d].kind == VPR_WIDEN_INT_OR_FP_INDUCTION && vpr[d].ir_inst >= 0 { return -1; }
@@ -1234,20 +1246,39 @@ fn vpt_optimizable_iv_of(v: i32) -> i32 {
     if o == OP_ADD { let x = vpm_c_binary_with(v, OP_ADD, wv); is_inc = x == step && x >= 0; }
     else if o == OP_FADD { let x = vpm_c_binary_with(v, OP_FADD, wv); is_inc = x == step && x >= 0; }
     else if o == OP_FSUB { let ok, a, b = vpm_binary(v, OP_FSUB); is_inc = ok && a == wv && b == step; }
-    else if o == OP_SUB { vp_unported("sub inductions (getOptimizableIVOf)"); }
-    else { if ind_descs[desc].kind == IK_PTR { vp_unported("pointer induction increments (getOptimizableIVOf)"); } }
+    else if o == OP_SUB {
+        // the step of the sub is the negated IV step: Step == -1 * IVStep by SCEV
+        let ok, a, st = vpm_binary(v, OP_SUB);
+        if ok {
+            let ivs = vp_scev_for_value(step, pse, -1);
+            let ss = vp_scev_for_value(st, pse, -1);
+            is_inc = !sc_is_cnc(ivs) && !sc_is_cnc(ss) && ivs == sc_get_negative(ss, SF_ANY);
+        }
+    }
+    else { is_inc = ind_descs[desc].kind == IK_PTR && vpm_gep2(v, wv, step); }
     return if is_inc { w } else { -1 };
+}
+// m_GetElementPtr(m_Specific(A), m_Specific(B)): a replicated or widened GEP, or a PtrAdd / WidePtrAdd
+fn vpm_gep2(v: i32, a: i32, b: i32) -> bool {
+    let r = vp_def(v);
+    if r < 0 { return false; }
+    let k = vpr[r].kind;
+    var ok = false;
+    if k == VPR_REPLICATE { ok = iop(vp_underlying_instr(r)) == OP_GEP && vpm_arity_ok(r, 2); }
+    else if k == VPR_WIDEN_GEP { ok = vp_nops(r) == 2; }
+    else if k == VPR_INSTRUCTION { ok = (vpr[r].opcode == VPI_PTR_ADD || vpr[r].opcode == VPI_WIDE_PTR_ADD) && vpm_arity_ok(r, 2); }
+    return ok && vp_op(r, 0) == a && vp_op(r, 1) == b;
 }
 
 // optimizeEarlyExitInductionUser(Plan, Op, PSE)
-fn vpt_optimize_early_exit_induction_user(opv: i32) -> i32 {
+fn vpt_optimize_early_exit_induction_user(opv: i32, pse: i32) -> i32 {
     let ex = vp_def(opv);
     if !vpm_vpi_r(ex, VPI_EXTRACT_LANE, 2) { return -1; }
     let fl = vp_def(vp_op(ex, 0));
     if !vpm_vpi_r(fl, VPI_FIRST_ACTIVE_LANE, 1) { return -1; }
     let mask = vp_op(fl, 0);
     let incoming = vp_op(ex, 1);
-    let w = vpt_optimizable_iv_of(incoming);
+    let w = vpt_optimizable_iv_of(incoming, pse);
     if w < 0 { return -1; }
     if vpr[w].kind == VPR_WIDEN_INT_OR_FP_INDUCTION && vpr[w].ir_inst >= 0 { return -1; }
     let region = vp_vector_loop_region();
@@ -1283,7 +1314,7 @@ fn vpt_optimize_latch_exit_induction_user(opv: i32, ends: HMap&, pse: i32) -> i3
         if !vpm_vpi_r(la, VPI_LAST_ACTIVE_LANE, 1) || !vp_is_header_mask(vp_op(la, 0)) { return -1; }
         incoming = vp_op(r, 1);
     }
-    let w = vpt_optimizable_iv_of(incoming);
+    let w = vpt_optimizable_iv_of(incoming, pse);
     if w < 0 { return -1; }
     let e = hm_get(ends, w as u64, -1) as i32;
     if incoming != vpr[w].def { return e; }
