@@ -61,6 +61,8 @@ import jmc;
 import instrprof;
 import instrumentor;
 import sancov;
+import tsan;
+import rtsan;
 import sanmd;
 import lower_allow_check;
 import bounds_checking;
@@ -179,6 +181,9 @@ let XP_INSTRUMENTOR = 1938;
 let XP_SANCOV = 1939;
 let XP_SANMD = 1940;
 let XP_GCOV = 1941;
+let XP_TSAN_MODULE = 1942;
+let XP_RTSAN = 1943;
+let XP_TSAN = 1667;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -334,6 +339,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "extra-vector-passes" { return XP_EXTRA_VECTOR_PASSES as i32, 0, true; }
     if name == "print<func-properties>" { return XP_PRINT_FUNC_PROPERTIES as i32, 0, true; }
     if name == "kcfi" { return XP_KCFI as i32, 0, true; }
+    if name == "tsan" { return XP_TSAN as i32, 0, true; }
     if xp_param_name_is(name, "lower-allow-check") {
         return XP_LOWER_ALLOW_CHECK as i32, lower_allow_check_parse(xp_params(name, "lower-allow-check")), true;
     }
@@ -478,6 +484,8 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "instrprof" { return XP_INSTRPROF as i32, 0, false; }
     if name == "instrumentor" { return XP_INSTRUMENTOR as i32, 0, true; }
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
+    if name == "tsan-module" { return XP_TSAN_MODULE as i32, 0, true; }
+    if name == "rtsan" { return XP_RTSAN as i32, 0, true; }
     if name == "sanmd-module" { return XP_SANMD as i32, 0, true; }
     if name == "insert-gcov-profiling" { gcv_check_options(); return XP_GCOV as i32, 0, false; }
     if name == "print<ir2vec-vocab>" { return XP_PRINT_IR2VEC_VOCAB as i32, 0, true; }
@@ -582,6 +590,9 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_STATS_NOOP_FN => "InstCountPass",
         XP_PRINT_FUNC_PROPERTIES => "FunctionPropertiesPrinterPass",
         XP_KCFI => "KCFIPass",
+        XP_TSAN => "ThreadSanitizerPass",
+        XP_TSAN_MODULE => "ModuleThreadSanitizerPass",
+        XP_RTSAN => "RealtimeSanitizerPass",
         XP_LOWER_ALLOW_CHECK => "LowerAllowCheckPass",
         XP_BOUNDS_CHECKING => "BoundsCheckingPass",
         XP_INFER_ADDRESS_SPACES => "InferAddressSpacesPass",
@@ -702,6 +713,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_EXTRA_VECTOR_PASSES => { return PA_ALL; },
         XP_PRINT_FUNC_PROPERTIES => { func_properties_print(fv); return PA_ALL; },
         XP_KCFI => { return kcfi_run(fv); },
+        XP_TSAN => { return tsan_run(fv); },
         XP_LOWER_ALLOW_CHECK => { return lower_allow_check_run(fv, arg); },
         XP_BOUNDS_CHECKING => { return bounds_checking_run(fv, arg); },
         XP_INFER_ADDRESS_SPACES => { return infer_address_spaces_run(fv); },
@@ -805,6 +817,8 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_INSTRPROF => { return instrprof_run(m); },
         XP_INSTRUMENTOR => { return instrumentor_run(m); },
         XP_SANCOV => { return sancov_run(m); },
+        XP_TSAN_MODULE => { return tsan_module_run(m); },
+        XP_RTSAN => { return rtsan_run(m); },
         XP_SANMD => { return sanmd_run(m); },
         XP_GCOV => { return gcov_run(m); },
         XP_REQUIRE_COLLECTOR_METADATA => {

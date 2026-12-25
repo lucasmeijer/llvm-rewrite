@@ -192,6 +192,11 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // ThreadSanitizer (tsan.goose) and checkIfAlreadyInstrumented
+    "tsan-instrument-memory-accesses", "tsan-instrument-func-entry-exit", "tsan-handle-cxx-exceptions",
+    "tsan-instrument-atomics", "tsan-instrument-memintrinsics", "tsan-distinguish-volatile",
+    "tsan-instrument-read-before-write", "tsan-compound-read-before-write", "tsan-omit-by-pointer-capturing",
+    "ignore-redundant-instrumentation",
     // GCOVProfiling
     "default-gcov-version", "gcov-atomic-counter",
     // SanitizerCoverage
