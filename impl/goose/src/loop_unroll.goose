@@ -23,6 +23,7 @@ import instsimplify;
 import vt;
 import assume;
 import dinfo;
+import discriminator;
 import dbgutil;
 import domtree;
 import dtu;
@@ -481,7 +482,6 @@ fn ul_phase2(l0: i32, ulo: UnrollLoopOpts&, st: ULState&, preserve_lcssa: bool, 
     let latch_is_exiting = st.latch_is_exiting;
     let epilog_prof = st.epilog_prof;
     fn info_of(bb: i32) -> i64 { for k in infos.len { if infos[k].exiting == bb { return k; } } return -1; }
-    if func_subprogram(fv) >= 0 && di_debug_info_for_profiling(func_subprogram(fv)) { ul_not_ported("FS discriminators (debug-info-for-profiling)"); }
     if scev_valid(fv) {
         if ulo.forget_all_scev { ul_not_ported("ScalarEvolution::forgetAllLoops"); }
         sc_forget_topmost_loop(l);
@@ -505,6 +505,25 @@ fn ul_phase2(l0: i32, ulo: UnrollLoopOpts&, st: ULState&, preserve_lcssa: bool, 
     for k in loop_nblocks(l) { unrolled_blocks.push(loop_block(l, k)); }
     var to_simplify: i32[>..<] = [];
     for k in loop_nsubs(l) { to_simplify.push(loop_sub(l, k)); }
+    // shouldEmitDebugInfoForProfiling (without FS discriminators): the duplication factor of every instruction's
+    // location is multiplied by the unroll count (discriminator.goose); a factor that cannot be encoded keeps it
+    let sp = func_subprogram(fv);
+    if sp >= 0 && di_debug_info_for_profiling(sp) && !flag_bool("enable-fs-discriminator", false) {
+        for k in loop_nblocks(l) {
+            var i = block_first(loop_block(l, k));
+            while i >= 0 {
+                let id = inst_iid(i);
+                let pseudo = id == IID_dbg_value as i32 || id == IID_dbg_declare as i32 || id == IID_dbg_label as i32 ||
+                             id == IID_dbg_assign as i32 || id == IID_pseudoprobe as i32;
+                let dl = inst_get_md(i, 0);
+                if !pseudo && dl >= 0 {
+                    let ok, nd = dil_clone_by_multiplying_duplication_factor(dl, ulo.count as! u32);
+                    if ok { inst_set_md(i, 0, nd); }
+                }
+                i = inst_next(i);
+            }
+        }
+    }
     var scopes: i32[>..<] = [];
     identify_noalias_scopes_to_clone(orig_blocks, scopes);
     let insert_pt = block_next(latch_block);
