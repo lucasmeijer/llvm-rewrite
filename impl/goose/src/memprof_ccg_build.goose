@@ -131,7 +131,7 @@ fn cg_build_from_module(m: i32) {
 
 // ---------------------------------------------------------------------------------------------
 // StackIdToMatchingCalls: DenseMap<uint64_t, std::vector<CallContextInfo>> in LLVM's bucket order
-// (hash (unsigned)(Val * 37ULL)); inserts only. The value is a list of cg_cci rows.
+// (hash: mix(Val)); inserts only. The value is a list of cg_cci rows.
 
 var cgd_key: u64[>..];
 var cgd_val: i32[>..];
@@ -140,7 +140,12 @@ var cgd_n: i64 = 0;
 struct CgCci { call: i32, ids: i32, func: i32, saved: i32 }
 var cg_cci: CgCci[>..];
 
-fn cgd_home(k: u64, nb: i64) -> i64 { (((k * 37) & 0xFFFFFFFF) as! i64) & (nb - 1) }
+// DenseMapInfo<uint64_t>::getHashValue: (unsigned)densemap::detail::mix(Val) (llvm/include/llvm/ADT/DenseMapInfo.h)
+fn cgd_home(k: u64, nb: i64) -> i64 {
+    var x = k * 0xbf58476d1ce4e5b9;
+    x ^= x >> 31;
+    return ((x & 0xFFFFFFFF) as! i64) & (nb - 1);
+}
 fn cgd_find(k: u64) -> bool, i64 {
     let nb = cgd_key.len;
     if nb == 0 { return false, -1; }

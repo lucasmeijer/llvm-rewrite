@@ -80,6 +80,7 @@ import memprof_ccg_build;
 import memprof_ccg_stack;
 import memprof_ccg_clone;
 import memprof_ccg_pass;
+import memprof_use;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -520,6 +521,20 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
     if name == "memprof-module" { return XP_MEMPROF_MODULE as i32, 0, true; }
     if name == "memprof-context-disambiguation" { return XP_MEMPROF_CCD as i32, 0, false; }
+    if xp_param_name_is(name, "memprof-use") {
+        // parseMemProfUsePassOptions: the argument is the interned file name
+        var ps = xp_params(name, "memprof-use");
+        var file: const u8[:] = "";
+        while ps.len > 0 {
+            var k: i64 = 0;
+            while k < ps.len && ps[k] != ';' { k++; }
+            let pn = ps[0..k];
+            if starts_with(pn, "profile-filename=") { file = pn[17..]; }
+            else { xp_perr(str("invalid MemProfUse pass parameter '", pn, "'")); }
+            ps = if k < ps.len { ps[k + 1..] } else { ps[ps.len..] };
+        }
+        return XP_MEMPROF_USE as i32, intern(file), false;
+    }
     if name == "tsan-module" { return XP_TSAN_MODULE as i32, 0, true; }
     if name == "rtsan" { return XP_RTSAN as i32, 0, true; }
     if name == "tysan" { return XP_TYSAN as i32, 0, true; }
@@ -669,6 +684,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_MEMPROF => "MemProfilerPass",
         XP_MEMPROF_MODULE => "ModuleMemProfilerPass",
         XP_MEMPROF_CCD => "MemProfContextDisambiguation",
+        XP_MEMPROF_USE => "MemProfUsePass",
         XP_TSAN_MODULE => "ModuleThreadSanitizerPass",
         XP_RTSAN => "RealtimeSanitizerPass",
         XP_TYSAN => "TypeSanitizerPass",
@@ -919,6 +935,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_TSAN_MODULE => { return tsan_module_run(m); },
         XP_MEMPROF_MODULE => { return memprof_module_run(m); },
         XP_MEMPROF_CCD => { return memprof_context_disambiguation_run(m); },
+        XP_MEMPROF_USE => { return memprof_use_run(m, sbytes(arg)); },
         XP_RTSAN => { return rtsan_run(m); },
         XP_TYSAN => { return tysan_run(m); },
         XP_NSAN => { return nsan_run(m); },

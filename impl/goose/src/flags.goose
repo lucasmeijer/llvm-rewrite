@@ -205,6 +205,12 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "memprof-clone-recursive-contexts", "memprof-merge-clones", "memprof-allow-recursive-contexts",
     "memprof-icp-noinline-threshold", "enable-memprof-context-disambiguation", "memprof-require-definition-for-promotion",
     "memprof-top-n-important", "memprof-fixup-important",
+    // MemProfUse (memprof_use.goose), MemProfCommon.cpp
+    "memprof-match-hot-cold-new", "memprof-print-match-info", "memprof-print-matched-alloc-stack",
+    "memprof-print-function-guids", "memprof-salvage-stale-profile", "memprof-attach-calleeguids",
+    "memprof-matching-cold-threshold", "memprof-annotate-static-data-prefix",
+    "memprof-lifetime-access-density-cold-threshold", "memprof-ave-lifetime-cold-threshold",
+    "memprof-min-ave-lifetime-access-density-hot-threshold", "memprof-use-hot-hints",
     // PGOInstrumentation (pgo_gen.goose, pgo_use.goose), InstrProf.cpp names
     "pgo-instrument-entry", "pgo-instrument-loop-entries", "pgo-function-entry-coverage", "pgo-block-coverage",
     "pgo-temporal-instrumentation", "pgo-instr-select", "pgo-instr-memop", "disable-vp", "do-comdat-renaming",
