@@ -506,7 +506,8 @@ fn cor_build_frame_debug_info(f: i32) {
     cor_not_ported_frame_dbg(f, sp, cu);
 }
 fn cor_not_ported_frame_dbg(f: i32, sp: i32, cu: i32) {
-    let lang = di_int(cu, "sourceLanguage");
+    let lang0 = di_int(cu, "language");
+    let lang = if lang0 == 0 && di_int(cu, "sourceLanguageName") == 4 { 4 } else { lang0 };   // DW_LNAME_C_plus_plus
     let kind = di_int(cu, "emissionKind");
     // DW_LANG_C_plus_plus (4), _03 (0x19), _11 (0x1a), _14 (0x21); FullDebug = 1
     let cpp = lang == 4 || lang == 0x19 || lang == 0x1a || lang == 0x21 || lang == 0x2a || lang == 0x2b;
