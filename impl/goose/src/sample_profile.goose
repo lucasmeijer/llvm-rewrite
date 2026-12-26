@@ -27,6 +27,7 @@ import pgo_use;
 import inline_function;
 import sample_prof;
 import sample_prof_reader;
+import sample_profile_probe;
 
 // ---------------------------------------------------------------------------------------------
 // Options (cl::opts of SampleProfile.cpp and SampleProfileLoaderBaseUtil.cpp)
@@ -394,7 +395,7 @@ fn spl_is_indirect_call(cb: i32) -> bool {
 // isa<IntrinsicInst>
 fn spl_is_intrinsic(i: i32) -> bool { ad_is_intrinsic(i) }
 // DILocation::getBaseDiscriminator (no FS discriminators) / getDiscriminator (-enable-fs-discriminator)
-fn spl_base_disc(dl: i32) -> u32 { dsc_unsigned_from_prefix(dil_discriminator(dl)) }
+fn spl_base_disc(dl: i32) -> u32 { pp_base_discriminator(dl) }
 // FunctionSamples::getOffset
 fn spl_offset(dl: i32) -> u32 {
     let sp = di_scope_subprogram(di_slot(dl, "scope"));

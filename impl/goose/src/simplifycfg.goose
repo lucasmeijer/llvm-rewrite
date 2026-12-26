@@ -1580,7 +1580,7 @@ fn fold_cond_branch_known_in_pred_impl(bi: i32) -> i64 {
         set_name(edge, nm);
         block_move_before(edge, real);
         add_predecessor_to_block(real, edge, bb);
-        var ins_pt = first_non_phi(edge);
+        var ins_pt = scf_first_insertion_pt(edge);   // EdgeBB->getFirstInsertionPt()
         var tmap: i32[>..<] = [];
         tmap.push(cond);
         tmap.push(cb);
@@ -2759,7 +2759,9 @@ fn simplify_uncond_branch(bi: i32) -> bool {
     let succ = op(bi, 0);
     let need_canon = so.keep_loops && scf_loop_headers.len > 0 && cu_has_n_preds_or_more(bb, 2) &&
                      (scf_is_loop_header(bb) || scf_is_loop_header(succ));
+    // getFirstNonPHIOrDbg(SkipPseudoOp = true)
     var i = first_non_phi(bb);
+    while i >= 0 && inst_iid(i) == IID_pseudoprobe { i = inst_next(i); }
     if is_terminator(i) && !cu_is_entry(bb) && !need_canon && cu_try_simplify_uncond_branch_from_empty_block(bb) { return true; }
     if is_icmp(i) {
         let p = inst_pred(i);
@@ -5270,7 +5272,12 @@ fn sink_common_code_from_predecessors(bb: i32) -> bool {
     return changed;
 }
 
-fn invoke_has_normal_dest(ii: i32) -> bool { iop(first_non_phi(invoke_normal_dest(ii))) != OP_UNREACHABLE }
+// !isa<UnreachableInst>(NormalDest->getFirstNonPHIOrDbg()) (skipping pseudo probes)
+fn invoke_has_normal_dest(ii: i32) -> bool {
+    var f = first_non_phi(invoke_normal_dest(ii));
+    while f >= 0 && inst_iid(f) == IID_pseudoprobe { f = inst_next(f); }
+    return iop(f) != OP_UNREACHABLE;
+}
 fn invoke_data_ops(ii: i32) -> i64 { cb_nargs(ii) + cb_bundle_ops_cu(ii) }
 
 // CompatibleSets::shouldBelongToSameSet({a, b})

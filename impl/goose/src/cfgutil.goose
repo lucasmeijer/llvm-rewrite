@@ -650,7 +650,8 @@ fn cu_ba_use_empty(ba: i32) -> bool { vals[ba].first_use < 0 }
 
 // SwitchInst::defaultDestUnreachable: the default block starts with unreachable (getFirstNonPHIOrDbg)
 fn cu_default_dest_unreachable(si: i32) -> bool {
-    let f = first_non_phi(sw_default(si));
+    var f = first_non_phi(sw_default(si));
+    while f >= 0 && inst_iid(f) == IID_pseudoprobe { f = inst_next(f); }
     return f >= 0 && iop(f) == OP_UNREACHABLE;
 }
 
