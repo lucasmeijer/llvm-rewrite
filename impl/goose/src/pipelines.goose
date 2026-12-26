@@ -75,7 +75,7 @@ fn pb_init_pgo() {
     if flag_given("pgo-kind") {
         if k == "pgo-instr-gen-pipeline" { pgo_action = 1; }
         else if k == "pgo-instr-use-pipeline" { pgo_action = 2; }
-        else if k == "pgo-sample-use-pipeline" { pb_unsupported("-pgo-kind=pgo-sample-use-pipeline"); }
+        else if k == "pgo-sample-use-pipeline" { pgo_action = 3; }
         else if k != "nopgo" { fatal(str("opt: for the --pgo-kind option: Cannot find option named '", k, "'!")); }
     }
     if flag_str("memory-profile-file").len > 0 { pb_unsupported("-memory-profile-file (MemProfUsePass)"); }
@@ -84,7 +84,7 @@ fn pb_init_pgo() {
     }
     let c = flag_str("cspgo-kind");
     if flag_given("cspgo-kind") && c != "nocspgo" {
-        if pgo_action == 1 { write_stderr("CSPGOKind cannot be used with IRInstr or SampleUse"); exit(1); }
+        if pgo_action == 1 || pgo_action == 3 { write_stderr("CSPGOKind cannot be used with IRInstr or SampleUse"); exit(1); }
         if c == "cspgo-instr-gen-pipeline" {
             if flag_str("cs-profilegen-file").len == 0 { write_stderr("CSInstrGen needs to specify CSProfileGenFile"); exit(1); }
             pgo_cs_action = 1;
@@ -98,6 +98,16 @@ fn pb_init_pgo() {
     }
 }
 fn pb_has_pgo() -> bool { pgo_action != 0 || pgo_cs_action != 0 }
+// PGOOptions::Action == SampleUse (pgo_action 3); DebugInfoForProfiling (SampleUse without pseudo probes)
+fn pb_sample_use() -> bool { pgo_action == 3 }
+fn pb_debug_info_for_profiling() -> bool { pgo_action == 3 }
+// the inliner wrapper node's PGO bits (inliner.goose inl_pgo_bits): 1 EnableDeferral, 2 HotCallSiteThreshold = 0
+fn pb_inliner_pgo_bits() -> i32 {
+    var b: i32 = 0;
+    if pb_has_pgo() { b = b | 1; }
+    if pb_is_lto_pre_link() && pb_sample_use() { b = b | 2; }
+    return b << 12;
+}
 // isInstrumentedPGOUse
 fn pb_instrumented_pgo_use() -> bool { pgo_action == 2 || (flag_given("use-ctx-profile") && flag_str("use-ctx-profile").len > 0) }
 
@@ -105,7 +115,7 @@ fn pb_instrumented_pgo_use() -> bool { pgo_action == 2 || (flag_given("use-ctx-p
 // inliner.goose), MandatoryFirst and no devirtualization repeater
 fn pb_pre_inliner(mpm: i32) {
     if flag_bool("disable-preinline", false) { return; }
-    let w = pb_link(mpm, new_pnode(PK_MODULE, 0, 100, false, intern("inliner-ml-advisor-release")));
+    let w = pb_link(mpm, new_pnode(PK_MODULE, 0, 100 | pb_inliner_pgo_bits(), false, intern("inliner-ml-advisor-release")));
     let cg = pb_link(w, new_pnode(PK_CGSCC, 0, 0, true, intern("cgscc")));
     pb_add(cg, "inline<only-mandatory>");
     pb_add(cg, "inline");
@@ -287,7 +297,7 @@ fn pb_o1_function_simplification(fpm: i32, level: i64) {
     pb_add(lpm2, "loop-idiom");
     pb_add(lpm2, "indvars");
     pb_add(lpm2, "loop-deletion");
-    pb_loop_unroll_full(lpm2, level);
+    if !(pb_phase == PH_THIN_PRE && pb_sample_use()) { pb_loop_unroll_full(lpm2, level); }
     pb_end_loop_adaptor(lpm2);
     pb_add(fpm, "sroa<modify-cfg>");
     pb_add(fpm, "memcpyopt");
@@ -339,7 +349,7 @@ fn pb_function_simplification(fpm: i32, level: i64) {
         pb_add(ex, unswitch);
     }
     pb_add(lpm2, "loop-deletion");
-    pb_loop_unroll_full(lpm2, level);
+    if !(pb_phase == PH_THIN_PRE && pb_sample_use()) { pb_loop_unroll_full(lpm2, level); }
     pb_end_loop_adaptor(lpm2);
     pb_add(fpm, "sroa<modify-cfg>");
     let vc = pb_add(fpm, "vector-combine");   // VectorCombinePass(TryEarlyFoldsOnly = true)
@@ -371,7 +381,7 @@ fn pb_function_simplification(fpm: i32, level: i64) {
 // bisect counts (required = false), arg = the level + 1 (the InlineAdvisor's getInlineParamsFromOptLevel). Its
 // children: the module passes, the CGSCC adaptor, then the late module passes (the last child).
 fn pb_inliner_pipeline(mpm: i32, level: i64) {
-    let w = pb_link(mpm, new_pnode(PK_MODULE, 0, (level + 1) as i32, false, intern("inliner-ml-advisor-release")));
+    let w = pb_link(mpm, new_pnode(PK_MODULE, 0, ((level + 1) as i32) | pb_inliner_pgo_bits(), false, intern("inliner-ml-advisor-release")));
     if flag_bool("enable-global-analyses", true) {
         pb_add(w, "require<globals-aa>");
         pb_add(w, "function(invalidate<aa>)");
@@ -409,8 +419,10 @@ fn pb_inliner_pipeline(mpm: i32, level: i64) {
 
 fn pb_module_simplification(mpm: i32, level: i64) {
     let thin_post = pb_phase == PH_THIN_POST;
-    // (no sample profile here) isThinLTOPostLink && !LoadSampleProfile: PGOIndirectCallPromotion(InLTO = true)
-    if thin_post { let icp = pb_add(mpm, "pgo-icall-prom"); pnodes[icp].arg = 1; }
+    // LoadSampleProfile = HasSampleProfile && !(FlattenedProfileUsed && isThinLTOPostLink(Phase))
+    let load_sample = pb_sample_use() && !(flag_bool("flattened-profile-used", false) && thin_post);
+    // isThinLTOPostLink && !LoadSampleProfile: PGOIndirectCallPromotion(InLTO = true, SamplePGO = HasSampleProfile)
+    if thin_post && !load_sample { let icp = pb_add(mpm, "pgo-icall-prom"); pnodes[icp].arg = if pb_sample_use() { 3 } else { 1 }; }
     if !thin_post {
     pb_add(mpm, "inferattrs");
     pb_add(mpm, "coro-early");
@@ -423,6 +435,13 @@ fn pb_module_simplification(mpm: i32, level: i64) {
         pb_add(fa, "early-cse<>");
         if level == 3 { pb_add(fa, "callsite-splitting"); }
     }
+    }
+    if load_sample {
+        // SampleProfileLoaderPass(PGOOpt->ProfileFile, PGOOpt->ProfileRemappingFile, Phase)
+        let sl = pb_add(mpm, "sample-profile");
+        pnodes[sl].arg = (pb_phase as i32) | 0x10;
+        pb_add(mpm, "require<profile-summary>");
+        if !pb_is_lto_pre_link() { let icp = pb_add(mpm, "pgo-icall-prom"); pnodes[icp].arg = 3; }
     }
     pb_add(mpm, "openmp-opt");
     if thin_post { pb_add(mpm, "drop-type-tests<assume>"); }
@@ -450,7 +469,7 @@ fn pb_module_simplification(mpm: i32, level: i64) {
         let cv = pb_add(mpm, "pgo-instr-gen");   // PGOInstrumentationGenCreateVar(CSProfileGenFile, EnableSampledInstr)
         pnodes[cv].arg = 2;
     }
-    if pgo_action == 2 { pb_add(mpm, "pgo-force-function-attrs"); }
+    if pgo_action == 2 || pgo_action == 3 { pb_add(mpm, "pgo-force-function-attrs"); }
     pb_add(mpm, "always-inline");   // AlwaysInlinerPass(InsertLifetimeIntrinsics = true)
     pb_inliner_pipeline(mpm, level);
     pb_add(mpm, "deadargelim");
@@ -615,6 +634,7 @@ fn pb_default_pipeline(name: const u8[:]) -> i32 {
         if level == 0 { pb_o0_pipeline(tm); pb_phase = PH_NONE; return tm; }
         pb_add(tm, "annotation2metadata");
         pb_add(tm, "forceattrs");
+        if pb_debug_info_for_profiling() { let fa = pb_function_adaptor(tm, false); pb_add(fa, "add-discriminators"); }
         pb_module_simplification(tm, level);
         pb_add(tm, "function(annotation-remarks)");   // addAnnotationRemarksPass
         pb_add(tm, "lower-comment-string");
@@ -633,6 +653,7 @@ fn pb_default_pipeline(name: const u8[:]) -> i32 {
     if pb_phase == PH_NONE { pb_add(mpm, "memprof-remove-attributes"); }
     pb_add(mpm, "annotation2metadata");
     pb_add(mpm, "forceattrs");
+    if pb_debug_info_for_profiling() { let fa = pb_function_adaptor(mpm, false); pb_add(fa, "add-discriminators"); }
     pb_module_simplification(mpm, level);
     pb_module_optimization(mpm, level);
     pb_add(mpm, "function(annotation-remarks)");   // addAnnotationRemarksPass

@@ -952,7 +952,8 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_MEMPROF_MODULE => { return memprof_module_run(m); },
         XP_MEMPROF_CCD => { return memprof_context_disambiguation_run(m); },
         XP_MEMPROF_USE => { return memprof_use_run(m, sbytes(arg)); },
-        XP_SAMPLE_PROFILE => { return sample_profile_run(m, "", 0); },
+        // arg: the LTO phase (bits 0..3); bit 4: PGOOptions::ProfileFile (-profile-file)
+        XP_SAMPLE_PROFILE => { return sample_profile_run(m, if (arg & 0x10) != 0 { flag_str("profile-file") } else { "" }, (arg & 0xF) as i64); },
         XP_PSEUDO_PROBE => { return pseudo_probe_run(m); },
         XP_PSEUDO_PROBE_UPDATE => { return pseudo_probe_update_run(m); },
         XP_RTSAN => { return rtsan_run(m); },

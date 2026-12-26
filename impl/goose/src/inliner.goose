@@ -376,6 +376,7 @@ fn filter_dead_comdat_functions(fs: i32[>..<]&) {
 // The ModuleInlinerWrapperPass's InlineAdvisor level (-1: none, InlinerPass's own DefaultInlineAdvisor with
 // getInlineParams()); set by the pass manager while a ModuleInlinerWrapperPass runs.
 var inl_advisor_level: i64 = -1;
+var inl_pgo_bits: i64 = 0;        // the inliner wrapper node's arg >> 12 (pipelines.goose pb_inliner_pgo_bits)
 // AlwaysInlinerPass(InsertLifetimeIntrinsics)
 var ai_insert_lifetime: bool = true;
 
@@ -391,7 +392,11 @@ fn inl_preinline_params() -> IParams {
 fn inl_run_cgscc(c: i32, only_mandatory: bool) -> u32 {
     inl_check_flags();
     // level 99: addPreInlinerPasses's InlineParams (pipelines.goose pb_pre_inliner)
-    let p = if inl_advisor_level == 99 { inl_preinline_params() } else if inl_advisor_level >= 0 { get_inline_params_from_opt_level(inl_advisor_level) } else { get_inline_params() };
+    var p = if inl_advisor_level == 99 { inl_preinline_params() } else if inl_advisor_level >= 0 { get_inline_params_from_opt_level(inl_advisor_level) } else { get_inline_params() };
+    // the pipelines' PGO adjustments (buildInlinerPipeline / addPreInlinerPasses): IP.EnableDeferral =
+    // -enable-npm-pgo-inline-deferral with PGOOptions; IP.HotCallSiteThreshold = 0 in an LTO pre-link with SampleUse
+    if (inl_pgo_bits & 1) != 0 { p.has_enable_deferral = true; p.enable_deferral = flag_bool("enable-npm-pgo-inline-deferral", true); }
+    if (inl_pgo_bits & 2) != 0 { p.has_hot_cs = true; p.hot_cs = 0; }
     let m = globs[glob_of(lcg_fn(lcg_scc_node(c, 0)))].module;
     let with_psi = psi_cached();
     var calls: i32[>..<] = [];

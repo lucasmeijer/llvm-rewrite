@@ -576,9 +576,20 @@ fn sp_compute_summary() {
     sps_counts.resize(0);
     let ctxless = flag_given("profile-summary-contextless");
     let use_ctxless = if ctxless { flag_bool("profile-summary-contextless", false) } else { sp_is_cs };
-    if use_ctxless { sp_not_ported("the context-less summary of a CS profile (flattenProfile)"); }
     var l: i32[>..<] = [];
     spm_list(l);
+    if use_ctxless {
+        // ProfileConverter::flattenProfile(Profiles, ContextLessProfiles, ProfileIsCS = true)
+        if !sp_is_cs { sp_not_ported("-profile-summary-contextless with a non-CS profile (flattenNestedProfile)"); }
+        let mp = spmm_new();
+        for fs in l {
+            let h = spid_hash(spfs[fs].fid);
+            var o = spmm_find(mp, h);
+            if o < 0 { o = spfs_new(); spfs[o].fid = spfs[fs].fid; spmm_insert(mp, h, o); }
+            let _ = spfs_merge(o, fs, 1);
+        }
+        spmm_list(mp, l);
+    }
     for fs in l { sps_add_record(fs, false); }
     sps_compute_detailed();
 }

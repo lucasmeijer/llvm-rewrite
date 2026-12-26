@@ -21,6 +21,7 @@ import sample_profile_inline;
 import sample_prof_binary;
 import sample_profile_probe;
 import sample_profile_matcher;
+import sample_context_tracker;
 
 var spp_guids_in_profile = hm_new();
 
@@ -198,9 +199,9 @@ fn spp_run_on_function(fv: i32, psl: bool) -> bool {
     }
     let has, ec = fn_entry_count(fv);
     if !has { fn_set_entry_count(fv, initial); }
-    if sp_is_cs { sp_not_ported("CS profiles (SampleContextTracker)"); }
-    spl_samples = sp_get_samples_for_name(spl_canonical_name(fv));
-    if spl_samples < 0 {
+    if sp_is_cs { spl_samples = sct_base_samples_for(sp_rep_in_format(spl_canonical_name(fv))); }
+    else { spl_samples = sp_get_samples_for_name(spl_canonical_name(fv)); }
+    if spl_samples < 0 && !sp_is_cs {
         let key = (spid_of_name(spl_canonical_name(fv)) as i64) as u64;
         let e = hm_get(spi_outline, key, -1);
         if e >= 0 { spl_samples = e as i32; }
@@ -255,7 +256,7 @@ fn sample_profile_run(m: i32, file0: const u8[:], lto_phase: i64) -> u32 {
             if !flag_given("sample-profile-inline-limit-max") { spo_inline_limit_max = 0xFFFFFFFF; }
         }
     }
-    if sp_is_cs { sp_not_ported("CS sample profiles (SampleContextTracker)"); }
+    if sp_is_cs { sct_build(); } else { sct_active = false; }
     if sp_is_probe_based {
         ppm_init(m);
         if !ppm_probed {

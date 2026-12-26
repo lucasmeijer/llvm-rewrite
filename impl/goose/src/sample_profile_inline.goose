@@ -23,6 +23,8 @@ import sample_prof;
 import sample_prof_reader;
 import sample_profile;
 import sample_profile_probe;
+import sample_context_tracker;
+import ivec;
 
 let SPI_NOMORE_ICP: u64 = 0xFFFFFFFFFFFFFFFF;   // NOMORE_ICP_MAGICNUM
 
@@ -168,7 +170,14 @@ fn spi_indirect_call_fs(i: i32, out: i32[>..<]&) -> u64 {
     out.resize(0);
     let dl = inst_get_md(i, MDK_DBG);
     if dl < 0 { return 0; }
-    if sp_is_cs { sp_not_ported("CS profiles (SampleContextTracker)"); }
+    if sp_is_cs {
+        sct_indirect_callee_samples(dl, out);
+        if out.len == 0 { return 0; }
+        var sum: u64 = 0;
+        for fs in out { sum += spfs_head_estimate(fs); }
+        sort(out) { x, y => spi_fs_less(x, y) };
+        return sum;
+    }
     let fs = spl_find_function_samples(i);
     if fs < 0 { return 0; }
     let l, d = spl_callsite_id(dl);
@@ -239,7 +248,7 @@ fn spi_try_inline_candidate(cb: i32, cfs: i32, count: u64, dist: f32) -> bool {
     let ok = inline_function(cb, true, true, false, false, false, -1);
     ifi_update_profile = true;
     if !ok { return false; }
-    if sp_is_cs { sp_not_ported("CS profiles (markContextSamplesInlined)"); }
+    if sp_is_cs { sct_mark_inlined(cfs); }
     if dist < 1.0 {
         var sites: i32[>..<] = [];
         for i in ifi_inlined_call_sites { sites.push(i); }
@@ -282,10 +291,40 @@ fn spi_try_promote_and_inline(fv: i32, cb: i32, cfs: i32, count: u64, dist: f32,
 // findExternalInlineCandidate (ThinLTO pre-link): the GUIDs to import
 fn spi_find_external_candidate(cb: i32, fs: i32, guids: u64[>..<]&, thr0: u64) {
     if fs < 0 { return; }
-    if sp_is_cs { sp_not_ported("CS profiles (findExternalInlineCandidate)"); }
     var thr = thr0;
-    if spo_use_preinliner { thr = 0; }
-    spi_find_inlined_functions(fs, guids, thr);
+    if !sp_is_cs {
+        if spo_use_preinliner { thr = 0; }
+        spi_find_inlined_functions(fs, guids, thr);
+        return;
+    }
+    // the trie under the profile's context node
+    var q: i32[>..<] = [];
+    q.push(sct_node_for_profile(fs));
+    var qi: i64 = 0;
+    while qi < q.len {
+        let node = q[qi];
+        qi++;
+        let cs = ctn[node].fs;
+        if cs < 0 { continue; }
+        let pre = spo_use_preinliner && (spfs[cs].attrs & SPA_SHOULD_BE_INLINED) != 0;
+        if !pre && spfs_head_estimate(cs) < thr { continue; }
+        let f = if spl_symbol_has(spfs[cs].fid) { spl_symbol_lookup(spfs[cs].fid) } else { -1 };
+        if f < 0 || func_is_decl(f) { spi_guid_add(guids, spfs_guid(cs)); }
+        var b = spfs[cs].body;
+        while b >= 0 {
+            var t = spb[b].tg;
+            while t >= 0 {
+                if spt[t].count > thr {
+                    let c = if spl_symbol_has(spt[t].fid) { spl_symbol_lookup(spt[t].fid) } else { -1 };
+                    if c < 0 || func_is_decl(c) { spi_guid_add(guids, spid_hash(spt[t].fid)); }
+                }
+                t = spt[t].next;
+            }
+            b = spb[b].next;
+        }
+        let ch = ctn[node].children;
+        for k in iv_len(ch) { q.push(iv_get(ch, k)); }
+    }
 }
 fn spi_guid_add(guids: u64[>..<]&, g: u64) { for x in guids { if x == g { return; } } guids.push(g); }
 // FunctionSamples::findInlinedFunctions

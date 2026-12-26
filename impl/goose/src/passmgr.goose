@@ -1667,10 +1667,15 @@ recursive fn run_module_node(n: i32, m: i32) {
         // InlineAdvisor's params are getInlineParamsFromOptLevel(arg - 1))
         if !pnodes[n].required && !should_run(n, "[module]") { return; }
         let save = inl_advisor_level;
-        if pnodes[n].arg > 0 { inl_advisor_level = (pnodes[n].arg - 1) as i64; }
+        let save_bits = inl_pgo_bits;
+        if pnodes[n].arg > 0 {
+            inl_advisor_level = ((pnodes[n].arg & 0xFFF) - 1) as i64;
+            inl_pgo_bits = (pnodes[n].arg >> 12) as i64;
+        }
         var c = pnodes[n].first;
         while c >= 0 { run_module_node(c, m); c = pnodes[c].next; }
         inl_advisor_level = save;
+        inl_pgo_bits = save_bits;
         return;
     }
     if k == PK_CORO_COND {

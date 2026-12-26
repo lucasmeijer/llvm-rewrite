@@ -29,6 +29,7 @@ import sample_prof;
 import sample_prof_reader;
 import sample_profile_probe;
 import sample_profile_inference;
+import sample_context_tracker;
 
 // ---------------------------------------------------------------------------------------------
 // Options (cl::opts of SampleProfile.cpp and SampleProfileLoaderBaseUtil.cpp)
@@ -198,6 +199,35 @@ recursive fn pcg_add_calls(fs: i32) {
     }
 }
 
+// ProfiledCallGraph(SampleContextTracker &)
+fn pcg_add_cs() {
+    var q: i32[>..<] = [];
+    let rs = ctn[ctn_root].children;
+    for k in iv_len(rs) { let c = iv_get(rs, k); pcg_add_function(ctn[c].fid); q.push(c); }
+    var qi: i64 = 0;
+    while qi < q.len {
+        let caller = q[qi];
+        qi++;
+        let cfs = ctn[caller].fs;
+        let s = ctn[caller].children;
+        for k in iv_len(s) {
+            let callee = iv_get(s, k);
+            pcg_add_function(ctn[callee].fid);
+            q.push(callee);
+            var w: u64 = 0;
+            let efs = ctn[callee].fs;
+            if efs >= 0 && cfs >= 0 {
+                let entry = spfs_head_estimate(efs);
+                var cnt: u64 = 0;
+                let b = spfs_find_call_target_map_at(cfs, ctn[callee].line, ctn[callee].disc);
+                if b >= 0 { let t = spb_find_target(b, spfs[efs].fid); if t >= 0 { cnt = spt[t].count; } }
+                w = if cnt > entry { cnt } else { entry };
+            }
+            pcg_add_call(ctn[caller].fid, ctn[callee].fid, w);
+        }
+    }
+}
+
 // scc_iterator over the profiled call graph from the root; each SCC goes to `spl_sccs` (runs of node ids)
 var spl_scc_nodes: i32[>..];
 var spl_scc_start: i64[>..];
@@ -335,11 +365,13 @@ fn spl_function_order(m: i32, out: i32[>..<]&) {
         return;
     }
     if spo_use_profiled_cg || (sp_is_cs && !flag_given("use-profiled-call-graph")) {
-        if sp_is_cs { sp_not_ported("the profiled call graph of a CS profile"); }
         pcg_reset();
-        var l: i32[>..<] = [];
-        spm_list(l);
-        for fs in l { pcg_add_calls(fs); }
+        if sp_is_cs { pcg_add_cs(); }
+        else {
+            var l: i32[>..<] = [];
+            spm_list(l);
+            for fs in l { pcg_add_calls(fs); }
+        }
         var f = modules[m].first_func;
         while f >= 0 {
             if !spl_skip_function(f) { pcg_add_function(sp_rep_in_format(spl_canonical_name(f))); }
@@ -511,8 +543,7 @@ fn spl_find_function_samples(i: i32) -> i32 {
     let k = spl_k(dl);
     let c = hm_get(spl_dil_cache, k, -1);
     if c >= 0 { return (c - 1) as i32; }
-    if sp_is_cs { sp_not_ported("CS profiles (SampleContextTracker)"); }
-    let r = spl_find_fs_for_dil(spl_samples, dl);
+    let r = if sp_is_cs { sct_context_samples(dl) } else { spl_find_fs_for_dil(spl_samples, dl) };
     hm_put(spl_dil_cache, k, (r + 1) as i64);
     return r;
 }
@@ -522,7 +553,7 @@ fn spl_find_callee_fs(cb: i32) -> i32 {
     if dl < 0 { return -1; }
     let callee = called_function(cb);
     let cname = if callee >= 0 { val_name(callee) } else { "" };
-    if sp_is_cs { sp_not_ported("CS profiles (SampleContextTracker)"); }
+    if sp_is_cs { return sct_callee_context_samples(dl, cname); }
     let fs = spl_find_function_samples(cb);
     if fs < 0 { return -1; }
     let l, d = spl_callsite_id(dl);
