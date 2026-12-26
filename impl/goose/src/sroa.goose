@@ -413,7 +413,7 @@ fn irb_insertelement(v: i32, e: i32, idx: i32, name: const u8[:]) -> i32 {
 fn irb_shuffle(v1: i32, v2in: i32, mask: const i32[:], name: const u8[:], named: bool) -> i32 {
     let v2 = if v2in < 0 { c_poison(vals[v1].ty) } else { v2in };
     if is_constant(v1) && is_constant(v2) { return ce_shufflevector(v1, v2, mask); }
-    let rt = ty_vector(types[vals[v1].ty].a, mask.len, false);
+    let rt = ty_vector(types[vals[v1].ty].a, mask.len, types[vals[v1].ty].kind == TK_SVEC);   // ShuffleVectorInst: scalable if V1 is
     let iv = create_inst(OP_SHUFFLEVECTOR, rt, [v1, v2]);
     let at = ints.len as i32;
     for m in mask { ints.push(m); }

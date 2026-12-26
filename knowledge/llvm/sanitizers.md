@@ -74,3 +74,11 @@ Verified by byte-comparing the .gcno files with LLVM's (`@opt-files` tests, `swe
   with an empty name uses Old->getName() + ".split"); for an unnamed block that is ".split" (asan-masked-load-store.ll).
 - **ASan's masked store alignment is `CI->getParamAlign(0)`**, the value operand's, so masked stores are instrumented
   as if unaligned unless that parameter has an align attribute (AddressSanitizer.cpp getInterestingMemoryOperands).
+
+## MemorySanitizer (msan)
+
+- `opt -passes=msan` aborts with `LLVM ERROR: unsupported operating system` on a module without a target triple
+  (and on e.g. x86_64-pc-windows-msvc), even when no function has `sanitize_memory`: MemorySanitizer::initializeModule
+  picks the memory map from the triple up front. Verified with opt 23.1.5 on a one-function module. Corpus sweeps
+  therefore need `-mtriple=x86_64-unknown-linux-gnu` (plus `forceattrs` with `-force-attribute=sanitize_memory` to
+  instrument anything).
