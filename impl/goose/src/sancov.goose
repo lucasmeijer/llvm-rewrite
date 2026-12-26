@@ -12,9 +12,10 @@
 // Function::createWithDefaultAttr (llvm/lib/IR/Function.cpp).
 // opt's "sancov-module" passes no allowlist / blocklist files (SanitizerCoveragePass() in PassRegistry.def), so the
 // SpecialCaseList checks never apply.
-// Not ported (fail loudly): -kcfi module flags on the sanitizer constructors (setKCFIType), a user global named like
+// Not ported (fail loudly): a user global named like
 // a callback, an existing __sancov_lowest_stack / __sancov_should_track that is not a global variable.
 import std;
+import gcov;
 import ir;
 import irutil;
 import calls;
@@ -253,7 +254,7 @@ fn san_create_ctor(m: i32, name: const u8[:]) -> i32 {
     let empty: i32[0] = [];
     let f = san_create_with_default_attr(m, ty_func_of(T_VOID, empty[..], false), LK_INTERNAL, name);
     ce_add_fn_attr(f, AK_NoUnwind);
-    if lto_module_flag_present(m, "kcfi") { fatal("opt: sanitizer constructors with the kcfi module flag (setKCFIType) are not implemented yet in the Goose opt"); }
+    gcv_set_kcfi_type(m, f, "_ZTSFvvE");   // setKCFIType(M, *Ctor, "_ZTSFvvE"): void (*)(void)
     let bb = create_block_after(f, -1, "");
     globs[glob_of(f)].is_decl = 0;
     block_append_inst(bb, create_inst(OP_RET, T_VOID, []));
