@@ -2654,3 +2654,41 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   backwards), and the static allocas are moved with the head bit even when already first.
 - CHR on `-g` modules with key-instruction atoms fails loudly in the ValueMapper (mapAtomInstance is not ported):
   63 loud files in the firing sweep.
+
+## MemProf (L1.extra.memprof: memprof, memprof_ccg*, memprof_reader, memprof_use, blake3; goose_extra 2026-12-26)
+
+- `memprof` / `memprof-module` (memprof.goose, MemProfInstrumentation.cpp): complete, HeapProfiler 11/11. Reuses
+  sancov.goose's san_* module helpers and asan_common.goose's ctor with the version-check call. Loud: masked
+  loads / stores of scalable vectors (LLVM's cast<FixedVectorType> asserts). Traps the sweep found: unnamed functions
+  are skipped (`-memprof-debug-func` defaults to ""), getUnderlyingObject's default MaxLookup is 10.
+- `memprof-context-disambiguation` (MemProfContextDisambiguation.cpp, the IR / regular LTO path), split in files by
+  LLVM's sections: memprof_ccg.goose (data: nodes / edges, cgl list pool, DenseSet<uint32_t> set operations on
+  llvm_densemap.goose, MapVector<CallInfo, node> as lists + one HMap keyed by (map id, call)), memprof_ccg_build
+  (constructor, addStackNodesForMIB, duplicate / propagate context ids, connectNewNode, the bucket-exact
+  DenseMap<uint64_t> `cgd_*` used for StackIdToMatchingCalls and memprof-use's UniqueFullContextIdAllocInfo),
+  memprof_ccg_stack (updateStackNodes, assignStackNodesPostOrder, fixupImportantContexts), memprof_ccg_clone (edge
+  moves, markBackedges, identifyClones), memprof_ccg_targets (handleCallsitesWithMultipleTargets, partition, tail-call
+  search), memprof_ccg_assign (mergeClones, CloneFunction copy of funcspec.goose's with the call map), memprof_ccg_pass
+  (assignFunctions, updateCalls, -memprof-dump-ccg / -memprof-report-hinted-sizes printing, run). 48/48 with the
+  HeapProfiler tests; sweep `memprof-context-disambiguation -supports-hot-cold-new`: 12170 identical, 0 loud.
+  A CallInfo is an i64 `(call + 1) << 32 | clone`, a FuncInfo likewise. Recursive steps copy edge lists onto the
+  global `cg_stk` and truncate back (Goose forbids growable locals across recursion); visited sets are epoch stamps in
+  the node / edge records (`vis`, `stk`). Loud: -memprof-import-summary (ThinLTO backend), the dot export, LLVM's
+  null-dereference paths (updating a null call clone, a callee that is neither a function nor an alias).
+  -memprof-dump-ccg prints stand-in addresses (0x10000000 + 256 * row); the "CCG after merging" dump is missing
+  (stderr only). Trap: `cg_imp_rows[cg_imp_entry(id)]` (indexing a table with a call that appends to it) read a stale
+  length; bind the call first.
+- `memprof-use<profile-filename=F>` (memprof_use.goose + memprof_reader.goose + blake3.goose): the pass arg is the
+  interned file name. The indexed header comes from instrprof_reader.goose's pr_open; memprof_reader reads MemProf
+  V3 / V4 (radix-tree call stacks, 17-byte frames) into flat pools (mrf_* frames, mra_* alloc sites with 28 MIB
+  values each, mrc_* call sites). The CallStackTrie from profile data is memprof_use's own (mt_*; the inliner's in
+  inline_function.goose is the BuiltFromExistingMetadata variant). PGOProfile memprof*.ll 9/10. Loud:
+  -memprof-salvage-stale-profile (undrift: extractCallsFromIR, getMemProfCallerCalleePairs, longestCommonSequence,
+  getCanonicalFnName), -memprof-annotate-static-data-prefix, a non-default
+  -memprof-lifetime-access-density-cold-threshold (a float cl::opt), merging callee GUIDs into existing !prof,
+  memprof remarks, MemProf V2 and data access profiles. `-memory-profile-file` in the default pipelines is still loud
+  (pipelines.goose).
+- DenseMap<uint64_t> hashes with `mix()`, not `* 37` (knowledge/llvm/profiles.md was wrong; fixed).
+- Sweeps (0 differs, 0 bad-ir): `memprof-module,function(memprof)` and with `-memprof-use-callbacks` (4 loud: scalable
+  masked accesses); `memprof-context-disambiguation` with `-supports-hot-cold-new`; `memprof-use<profile-filename=
+  tests/imported/llvm/Transforms/PGOProfile/Inputs/memprof.ac1f7caa.profdata>` (see the final report for its counts).

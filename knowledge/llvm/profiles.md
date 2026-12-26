@@ -94,6 +94,18 @@ llvm/lib/Transforms/Instrumentation/, llvm/lib/Transforms/Utils/ProfileVerify.cp
 - `LLVMContext::emitError` under opt: the message is printed as `error: <msg>` and opt continues; after the pass
   pipeline NewPMDriver checks `HasErrors` and exits 1 without writing the output.
 
+## MemProf instrumentation (memprof, memprof-module)
+
+Verified by porting MemProfInstrumentation.cpp (impl/goose/src/memprof.goose) against the HeapProfiler tests and the
+`memprof-module,function(memprof)` corpus sweep (plain and `-memprof-use-callbacks`).
+
+- Both passes are required (they run on optnone functions). `memprof` declares the `__memprof_load/store/memmove/
+  memcpy/memset` callbacks in every function it visits, even one with nothing to instrument.
+- `instrumentFunction` skips functions named like `-memprof-debug-func`, whose default is the empty string: unnamed
+  functions (`@0`) are never instrumented.
+- Stack accesses are skipped through `getUnderlyingObject(Addr)` with the default MaxLookup of 10
+  (MaxLookupSearchDepth, ValueTracking.h), not 6.
+
 ## MemProfContextDisambiguation (memprof-context-disambiguation)
 
 Verified by porting MemProfContextDisambiguation.cpp (impl/jai/src/pass_memprof_ccd.jai) and comparing the
@@ -105,8 +117,11 @@ llvm/test/Transforms/MemProfContextDisambiguation under ten flag combinations.
 - The output depends on hash-table iteration orders that are deterministic: context id sets are
   `DenseSet<uint32_t>` and identifyClones / mergeNodeCalleeClones break sort ties with `*ContextIds.begin()` (the
   first id in bucket order, hash `id * 37`); duplicated context ids (updateStackNodes) are numbered while walking
-  `DenseMap<uint64_t, ...> StackIdToMatchingCalls` (hash `(unsigned)(StackId * 37ULL)`) and each id set in bucket
-  order; ImportantContextIdInfo (`DenseMap<uint32_t, ...>`) is walked by fixupImportantContexts. LLVM 23's
+  `DenseMap<uint64_t, ...> StackIdToMatchingCalls` and each id set in bucket order. Integer keys wider than
+  `unsigned` hash with `(unsigned)densemap::detail::mix(Val)` (`x *= 0xbf58476d1ce4e5b9; x ^= x >> 31`), narrower ones
+  with `Val * 37` (llvm/include/llvm/ADT/DenseMapInfo.h, the integral specialization); an earlier version of this
+  note said `StackId * 37`, which is wrong for uint64_t (the Goose port uses mix(); 48/48 tests and the corpus sweep
+  agree, so the order rarely shows); ImportantContextIdInfo (`DenseMap<uint32_t, ...>`) is walked by fixupImportantContexts. LLVM 23's
   DenseMap has no tombstones (Knuth Algorithm R erase); `remove_if` (used by set_intersect and by set_subtract when
   the left set is smaller) rehashes into `max(64, NumBuckets)` buckets afterwards, `reserve(n)` grows to at least
   64 buckets, while `DenseSet({x})` starts with exactly 4. Pointer-keyed maps in the pass are only used for
@@ -118,6 +133,12 @@ llvm/test/Transforms/MemProfContextDisambiguation under ten flag combinations.
   depth `-memprof-tail-call-search-depth`, default 5); an alias callee is looked through.
 - Function clones are `CloneFunction` copies appended to the module, renamed `<name>.memprof.<N>`; a cloned
   DISubprogram gets the new linkageName (and a uniqued copy of its declaration with it).
+- assignFunctions' AssignCallsiteCloneToFuncClone rewrites the MatchingCalls of the *original* node (Node), not of
+  the callsite clone; a callee of a moved caller gets `CallMap[OrigCall]`, inserting a null CallInfo when missing.
+- identifyClones' backedge path assigns `CallerEdge = E` through the range-for reference into its *copy* of the caller
+  edges, so later `is_contained(CallerEdges, E)` checks see the replaced edge (impl/goose memprof_ccg_clone.goose).
+- `CallBase::isIndirectCall` is false for any Constant callee (an alias included), so getCalleeFunc looks through
+  aliases; LLVM dereferences null when a profiled callee is neither a Function nor an alias of one.
 - `-memprof-dump-ccg` and `-memprof-export-to-dot` print heap addresses (`Node 0x...`, dot node ids), so neither
   output can be compared byte for byte.
 

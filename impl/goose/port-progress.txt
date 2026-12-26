@@ -182,7 +182,7 @@ lib/ProfileData/ProfileSummaryBuilder.cpp 0.1  # getEntryForPercentile only
 lib/Transforms/Utils/SizeOpts.cpp 0.7  # shouldOptimizeForSize(F/BB) with PGSO options
 lib/IR/Function.cpp 0.15  # eraseFromParent, dropAllReferences, getEntryCount/setEntryCount, isIntrinsic
 lib/Transforms/Utils/CallPromotionUtils.cpp 0.2  # tryPromoteCall, isLegalToPromote, promoteCall when the function types match (loud otherwise); no versionCallSite / promoteCallWithIfThenElse / ctxprof
-lib/Analysis/MemoryProfileInfo.cpp 0.6  # CallStackTrie built from existing MIB metadata (addCallStack, buildMIBNodes, saveFilteredNewMIBNodes, buildAndAttachMIBMetadata, attributes); no profile-time paths, -memprof-report-hinted-sizes loud
+lib/Analysis/MemoryProfileInfo.cpp 0.9  # CallStackTrie from existing MIB metadata (inline_function.goose) and from profile data (memprof_use.goose: createMIBNode with MaxColdSize, saveFilteredNewMIBNodes incl. MostlyCold, the hinted-size messages); no remarks
 lib/IR/FPEnv.cpp 0.3  # getConstrainedIntrinsicID
 
 # --- L2.globals / L2.ipo-args (2026-11)
@@ -216,7 +216,7 @@ lib/Transforms/Scalar/JumpTableToSwitch.cpp 0.95
 lib/Transforms/IPO/FunctionSpecialization.cpp 0.95  # >8 originals per round (SmallPtrSet pointer order) fails loudly
 lib/Transforms/Utils/EntryExitInstrumenter.cpp 0.75  # no AIX/RISC-V/AArch64/LoongArch/SystemZ mcount
 lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.1  # early exit only
-lib/Transforms/IPO/MemProfContextDisambiguation.cpp 0.01  # MemProfRemoveInfo only
+lib/Transforms/IPO/MemProfContextDisambiguation.cpp 0.55  # memprof_ccg*.goose: the IR (regular LTO) CallsiteContextGraph whole; no IndexCallsiteContextGraph / applyImport / ICP (-memprof-import-summary), no dot export, no remarks
 lib/Transforms/Utils/LowerCommentStringPass.cpp 0.2  # early exit only
 lib/Transforms/Instrumentation/AllocToken.cpp 0.05  # early exit only
 lib/Transforms/IPO/Annotation2Metadata.cpp 0.3
@@ -243,6 +243,11 @@ lib/Transforms/Scalar/LoopInterchange.cpp 0.97  # all but optimization remarks
 lib/Analysis/LoopCacheAnalysis.cpp 0.95  # all but the debug dumps / operator<< of IndexedReference
 lib/Passes/PassBuilderPipelines.cpp 0.6  # default<O0..O3> (per-module, inliner/MIWP, simplification, optimization, vector passes), IR PGO instr / use and CS (pre-inliner, addPGOInstrPasses); not FatLTO, sample PGO, PGO at O0 / in lto<>
 lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.9  # chr.goose; no remarks, no -chr-module-list / -chr-function-list
+lib/Transforms/Instrumentation/MemProfUse.cpp 0.75  # memprof_use.goose; no -memprof-salvage-stale-profile (extractCallsFromIR, computeUndriftMap), no annotateGlobalVariables, no remarks; merging into existing !prof VP data loud
+lib/ProfileData/IndexedMemProfData.cpp 0.2  # memprof_reader.goose: the V3 / V4 reader (deserializeRadixTreeBased); no V2, no data access profiles, no writer
+lib/ProfileData/MemProf.cpp 0.25  # readMemProfSchema, IndexedMemProfRecord::deserialize V3 / V4, toMemProfRecord (memprof_reader.goose)
+lib/ProfileData/MemProfSummary.cpp 0.3  # deserialize (MaxColdTotalSize) only
+lib/ProfileData/MemProfCommon.cpp 0.9  # getAllocType, computeFullStackId (memprof_use.goose); a non-default -memprof-lifetime-access-density-cold-threshold is loud
 lib/Transforms/Vectorize/VPlanPredicator.cpp 0.85  # VPPredicator, introduceMasksAndLinearize (vplan_predicate.goose); no switch edge masks
 lib/Transforms/Scalar/Scalarizer.cpp 0.98  # all but the DirectX intrinsics of isTriviallyScalarizable (fail loudly)
 lib/Transforms/Scalar/GuardWidening.cpp 0.99  # all but combineRangeChecks with more than 16 checks on one base (std::sort order; fails loudly)
@@ -352,7 +357,7 @@ lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.85  # no remarks; -coro-elid
 lib/Transforms/Coroutines/Coroutines.cpp 0.95  # custom ABIs fail loudly
 lib/Transforms/Instrumentation/PGOInstrumentation.cpp 0.8  # pgo_gen / pgo_use: no ctx-instr-gen, block coverage, vtable profiling, uniformity bits, view-counts, remarks
 lib/Transforms/Instrumentation/ValueProfileCollector.cpp 0.9  # pgo_gen.goose: not the vtable plugin
-lib/ProfileData/InstrProfReader.cpp 0.25  # instrprof_reader.goose: IndexedInstrProfReader only (no remapper, no MemProf, raw / text readers)
+lib/ProfileData/InstrProfReader.cpp 0.28  # instrprof_reader.goose: IndexedInstrProfReader only (no remapper, raw / text readers); getMemProfRecord in memprof_reader.goose, no getMemProfCallerCalleePairs
 lib/ProfileData/InstrProf.cpp 0.35  # names, annotateValueSite, getValueProfDataFromInst, symtab for functions, value-prof deserialization
 lib/Transforms/Utils/CallPromotionUtils.cpp 0.6  # pgo_icp.goose: versionCallSite, promoteCall, isLegalToPromote; not promoteCallWithVTableCmp / ctx-prof promotion
 lib/Analysis/IndirectCallPromotionAnalysis.cpp 0.9  # pgo_icp.goose
