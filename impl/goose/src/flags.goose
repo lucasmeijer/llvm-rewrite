@@ -198,6 +198,13 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "memprof-mapping-scale", "memprof-mapping-granularity", "memprof-instrument-stack", "memprof-debug",
     "memprof-debug-func", "memprof-debug-min", "memprof-debug-max", "memprof-histogram",
     "memprof-runtime-default-options",
+    // MemProfContextDisambiguation (memprof_ccg*.goose)
+    "memprof-dot-file-path-prefix", "memprof-export-to-dot", "memprof-merge-iteration", "memprof-dot-scope",
+    "memprof-dot-alloc-id", "memprof-dot-context-id", "memprof-dump-ccg", "memprof-verify-ccg", "memprof-verify-nodes",
+    "memprof-import-summary", "memprof-tail-call-search-depth", "memprof-allow-recursive-callsites",
+    "memprof-clone-recursive-contexts", "memprof-merge-clones", "memprof-allow-recursive-contexts",
+    "memprof-icp-noinline-threshold", "enable-memprof-context-disambiguation", "memprof-require-definition-for-promotion",
+    "memprof-top-n-important", "memprof-fixup-important",
     // PGOInstrumentation (pgo_gen.goose, pgo_use.goose), InstrProf.cpp names
     "pgo-instrument-entry", "pgo-instrument-loop-entries", "pgo-function-entry-coverage", "pgo-block-coverage",
     "pgo-temporal-instrumentation", "pgo-instr-select", "pgo-instr-memop", "disable-vp", "do-comdat-renaming",

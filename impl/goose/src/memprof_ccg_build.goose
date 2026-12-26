@@ -59,7 +59,7 @@ fn cg_add_stack_nodes_for_mib(an: i32, stack: i32, skip: i64, at0: u8, csi: i32)
     if k > cgl_n(stack) { k = cgl_n(stack); }
     while k < cgl_n(stack) {
         let sid = cgl_at(stack, k) as! u64;
-        if important { cgl_push(cg_imp_rows[cg_imp_entry(id)].stack_ids, sid as! i64); }
+        if important { let ir = cg_imp_entry(id); cgl_push(cg_imp_rows[ir].stack_ids, sid as! i64); }
         var sn = cg_node_for_stack_id(sid);
         if sn < 0 {
             sn = cg_new_node(false, -1, 0);
