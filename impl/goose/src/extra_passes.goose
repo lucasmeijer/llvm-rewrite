@@ -59,6 +59,10 @@ import kcfi;
 import gcov;
 import jmc;
 import instrprof;
+import pgo_gen;
+import pgo_use;
+import pgo_memop;
+import prof_verify;
 import instrumentor;
 import sancov;
 import tsan;
@@ -191,7 +195,12 @@ let XP_TYSAN = 1944;
 let XP_NSAN = 1945;
 let XP_ASAN = 1946;   // arg: bit 0 = kernel, bit 1 = use-after-scope
 let XP_MSAN = 1947;   // arg: bit 0 = recover, bit 1 = kernel, bit 2 = eager-checks, arg >> 3 = track-origins
+let XP_PGO_INSTR_GEN = 1948;   // arg: 1 = CSFDO
+let XP_PGO_INSTR_USE = 1949;   // arg: 1 = CS
+let XP_PROF_VERIFY = 1950;
 let XP_TSAN = 1667;
+let XP_PGO_MEMOP_OPT = 1668;
+let XP_PROF_INJECT = 1669;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -310,6 +319,8 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
         return XP_SCALARIZER as i32, xp_parse_scalarizer(xp_params(name, "scalarizer")), false;
     }
     if name == "scalarize-masked-mem-intrin" { return XP_SCALARIZE_MASKED as i32, 0, false; }
+    if name == "pgo-memop-opt" { return XP_PGO_MEMOP_OPT as i32, 0, false; }
+    if name == "prof-inject" { return XP_PROF_INJECT as i32, 0, false; }
     if name == "lower-guard-intrinsic" { return XP_LOWER_GUARD_INTRINSIC as i32, 0, false; }
     if name == "make-guards-explicit" { return XP_MAKE_GUARDS_EXPLICIT as i32, 0, false; }
     if name == "lower-widenable-condition" { return XP_LOWER_WIDENABLE_CONDITION as i32, 0, false; }
@@ -490,6 +501,9 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "ctx-prof-flatten" { return XP_CTX_PROF_FLATTEN as i32, 0, false; }
     if name == "jmc-instrumenter" { return XP_JMC as i32, 0, true; }
     if name == "instrprof" { return XP_INSTRPROF as i32, 0, false; }
+    if name == "pgo-instr-gen" { return XP_PGO_INSTR_GEN as i32, 0, false; }
+    if name == "pgo-instr-use" { return XP_PGO_INSTR_USE as i32, 0, false; }
+    if name == "prof-verify" { return XP_PROF_VERIFY as i32, 0, false; }
     if name == "instrumentor" { return XP_INSTRUMENTOR as i32, 0, true; }
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
     if name == "tsan-module" { return XP_TSAN_MODULE as i32, 0, true; }
@@ -658,6 +672,11 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_CTX_PROF_FLATTEN => "PGOCtxProfFlatteningPass",
         XP_JMC => "JMCInstrumenterPass",
         XP_INSTRPROF => "InstrProfilingLoweringPass",
+        XP_PGO_INSTR_GEN => "PGOInstrumentationGen",
+        XP_PGO_MEMOP_OPT => "PGOMemOPSizeOpt",
+        XP_PROF_INJECT => "ProfileInjectorPass",
+        XP_PROF_VERIFY => "ProfileVerifierPass",
+        XP_PGO_INSTR_USE => "PGOInstrumentationUse",
         XP_INSTRUMENTOR => "InstrumentorPass",
         XP_SANCOV => "SanitizerCoveragePass",
         XP_SANMD => "SanitizerBinaryMetadataPass",
@@ -719,6 +738,8 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
     match p {
         XP_SCALARIZER => { return scalarizer_run(fv, (arg & 1) != 0, (arg & 2) != 0, (arg >> 8) as i64); },
         XP_SCALARIZE_MASKED => { return scalarize_masked_run(fv); },
+        XP_PGO_MEMOP_OPT => { return pgo_memop_opt_run(fv); },
+        XP_PROF_INJECT => { return prof_inject_run(fv); },
         XP_LOWER_GUARD_INTRINSIC => { return lower_guard_intrinsic_run(fv); },
         XP_MAKE_GUARDS_EXPLICIT => { return make_guards_explicit_run(fv); },
         XP_LOWER_WIDENABLE_CONDITION => { return lower_widenable_condition_run(fv); },
@@ -866,6 +887,9 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_CTX_PROF_FLATTEN => { return ctx_prof_flatten_run(m); },
         XP_JMC => { return jmc_run(m); },
         XP_INSTRPROF => { return instrprof_run(m); },
+        XP_PGO_INSTR_GEN => { return pgo_instr_gen_run(m, arg != 0); },
+        XP_PGO_INSTR_USE => { return pgo_instr_use_run(m, "", "", arg != 0); },
+        XP_PROF_VERIFY => { return prof_verify_run(m); },
         XP_INSTRUMENTOR => { return instrumentor_run(m); },
         XP_SANCOV => { return sancov_run(m); },
         XP_TSAN_MODULE => { return tsan_module_run(m); },

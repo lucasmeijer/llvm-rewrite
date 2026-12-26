@@ -111,7 +111,7 @@ fn name_anon_globals_run(m: i32) -> bool {
 //   (cross-dso-cfi and globalsplit are full ports in cfi.goose, wholeprogramdevirt in wpd.goose)
 //   llvm/lib/Transforms/IPO/LowerTypeTests.cpp                       (lowertypetests: lower(); drop-type-tests)
 //   llvm/lib/Transforms/IPO/ExpandVariadics.cpp                      (expand-variadics)
-//   llvm/lib/Transforms/Instrumentation/IndirectCallPromotion.cpp    (pgo-icall-prom)
+//   (IndirectCallPromotion.cpp, pgo-icall-prom: pgo_icp.goose)
 
 fn lto_unsupported(pass: const u8[:], what: const u8[:]) {
     write_stderr(str("opt: ", pass, ": ", what, " is not implemented yet in the Goose opt\n"));
@@ -244,36 +244,7 @@ fn expand_variadics_run(m: i32) -> bool {
     return false;
 }
 
-// promoteIndirectCalls: only calls with value profile (!prof !{!"VP", ...}) metadata are promoted
-fn pgo_icall_prom_run(m: i32) -> bool {
-    // PGOIndirectCallPromotion::run: MAM.getResult<ProfileSummaryAnalysis>(M) first (later passes see it cached)
-    psi_get(m);
-    if flag_bool("disable-icp", false) { return false; }
-    if flag_bool("enable-vtable-profile-use", false) { lto_unsupported("pgo-icall-prom", "-enable-vtable-profile-use"); }
-    let prof = md_kind_id("prof");
-    var f = modules[m].first_func;
-    while f >= 0 {
-        var b = func_first_block(f);
-        while b >= 0 {
-            var i = block_first(b);
-            while i >= 0 {
-                if is_callbase(i) {
-                    let p = inst_get_md(i, prof);
-                    if p >= 0 && mds[p].nops > 0 {
-                        let s = md_op(p, 0);
-                        if s >= 0 && mds[s].kind == MK_STRING && sbytes(mds[s].extra) == "VP" {
-                            lto_unsupported("pgo-icall-prom", "indirect call promotion from value profiles");
-                        }
-                    }
-                }
-                i = inst_next(i);
-            }
-            b = block_next(b);
-        }
-        f = globs[glob_of(f)].next;
-    }
-    return false;
-}
+// pgo-icall-prom: pgo_icp.goose (pgo_icp_run)
 
 // ---------------------------------------------------------------------------------------------
 // ForceFunctionAttrsPass (llvm/lib/Transforms/IPO/ForceFunctionAttrs.cpp): -force-attribute /

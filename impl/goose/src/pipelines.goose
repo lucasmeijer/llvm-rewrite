@@ -324,7 +324,7 @@ fn pb_inliner_pipeline(mpm: i32, level: i64) {
 fn pb_module_simplification(mpm: i32, level: i64) {
     let thin_post = pb_phase == PH_THIN_POST;
     // (no sample profile here) isThinLTOPostLink && !LoadSampleProfile: PGOIndirectCallPromotion(InLTO = true)
-    if thin_post { pb_add(mpm, "pgo-icall-prom"); }
+    if thin_post { let icp = pb_add(mpm, "pgo-icall-prom"); pnodes[icp].arg = 1; }
     if !thin_post {
     pb_add(mpm, "inferattrs");
     pb_add(mpm, "coro-early");
@@ -558,7 +558,8 @@ fn pb_lto_pipeline(mpm: i32, level: i64) {
     if level >= 2 {
         let fa = pb_function_adaptor(mpm, pto_eager_inv);
         pb_add(fa, "callsite-splitting");
-        pb_add(mpm, "pgo-icall-prom");             // PGOIndirectCallPromotion(InLTO = true, SamplePGO = false)
+        let icp = pb_add(mpm, "pgo-icall-prom");   // PGOIndirectCallPromotion(InLTO = true, SamplePGO = false)
+        pnodes[icp].arg = 1;
         pb_add(mpm, "cgscc(function-attrs,argpromotion,function(sroa<modify-cfg>))");
         pb_add(mpm, "ipsccp");                     // IPSCCPOptions(AllowFuncSpec = true)
         pb_add(mpm, "called-value-propagation");

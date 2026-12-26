@@ -1475,7 +1475,7 @@ fn lt_append_to_used(m: i32, name: const u8[:], values: const i32[:]) {
     }
     if init.len == 0 { return; }
     let aty = ty_array(pt, init.len);
-    let ng = ig_new_gvar(m, aty, false, LK_APPENDING, c_aggregate(aty, init), 0, 0);
+    let ng = ig_new_gvar(m, aty, false, LK_APPENDING, c_aggregate(aty, init), 0, dl_globals_as);   // new GlobalVariable(M, ...)
     module_append_global(ng);
     set_name(ng, name);
     globs[glob_of(ng)].section = intern("llvm.metadata");

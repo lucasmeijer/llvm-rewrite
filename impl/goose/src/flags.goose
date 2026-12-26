@@ -192,6 +192,26 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // PGOInstrumentation (pgo_gen.goose, pgo_use.goose), InstrProf.cpp names
+    "pgo-instrument-entry", "pgo-instrument-loop-entries", "pgo-function-entry-coverage", "pgo-block-coverage",
+    "pgo-temporal-instrumentation", "pgo-instr-select", "pgo-instr-memop", "disable-vp", "do-comdat-renaming",
+    "pgo-memop-optimize-memcmp-bcmp", "enable-vtable-value-profiling", "static-func-full-module-prefix",
+    "static-func-strip-dirname-prefix", "pgo-critical-edge-threshold", "pgo-function-size-threshold",
+    "pgo-instrument-cold-function-only", "pgo-cold-instrument-entry-threshold", "pgo-treat-unknown-as-cold",
+    "pgo-test-profile-file", "pgo-test-profile-remapping-file", "pgo-warn-missing-function", "no-pgo-warn-mismatch",
+    "no-pgo-warn-mismatch-comdat-weak", "pgo-fix-entry-count", "pgo-verify-bfi", "pgo-verify-hot-bfi", "pgo-verify-bfi-ratio",
+    "pgo-verify-bfi-cutoff", "pgo-emit-branch-prob", "pgo-view-counts", "pgo-view-raw-counts", "icp-max-annotations",
+    "memop-max-annotations", "icp-max-num-vtables", "enable-vtable-profile-use", "pgo-warn-misexpect", "misexpect-tolerance",
+    // IndirectCallPromotion (pgo_icp.goose)
+    "icp-lto", "icp-samplepgo", "icp-total-percent-threshold", "icp-remaining-percent-threshold", "icp-minimum-count-threshold",
+    "icp-allow-decls", "icp-allow-hot-only", "icp-allow-candidate-skip", "icp-cutoff", "icp-csskip", "icp-call-only",
+    "icp-invoke-only", "icp-dumpafter",
+    // PGOMemOPSizeOpt (pgo_memop.goose)
+    "pgo-memop-count-threshold", "disable-memop-opt", "pgo-memop-percent-threshold", "pgo-memop-max-version",
+    "pgo-memop-scale-count", "memop-value-prof-max-opt-size",
+    // ProfileVerify (prof_verify.goose)
+    "profcheck-default-function-entry-count", "profcheck-annotate-select", "profcheck-weights-for-test",
+    "profcheck-default-select-true-weight", "profcheck-default-select-false-weight",
     // AddressSanitizer (asan*.goose) and StackSafetyAnalysis (stack_safety.goose)
     "asan-kernel", "asan-recover", "asan-guard-against-version-mismatch", "asan-instrument-reads",
     "asan-instrument-writes", "asan-use-stack-safety", "asan-instrument-atomics", "asan-instrument-byval",

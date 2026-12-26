@@ -2,6 +2,7 @@
 // default<O2> (pass ids 1400..1599). passmgr.goose calls mp_parse_* while parsing a pipeline and mp_run_* for
 // these ids, so the pass table there doesn't need a row per pass.
 import std;
+import pgo_icp;
 import ir;
 import veclib;
 import irutil;
@@ -397,7 +398,7 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_SIMPLIFY_TYPE_TESTS => { return if simplify_type_tests_run(m) { PA_NONE } else { PA_ALL }; },
         MP_DROP_TYPE_TESTS => { return if drop_type_tests_run(m, arg != 0) { PA_NONE } else { PA_ALL }; },
         MP_EXPAND_VARIADICS => { return if expand_variadics_run(m) { PA_NONE } else { PA_ALL }; },
-        MP_PGO_ICALL_PROM => { return if pgo_icall_prom_run(m) { PA_NONE } else { PA_ALL }; },
+        MP_PGO_ICALL_PROM => { return if pgo_icp_run(m, (arg & 1) != 0, (arg & 2) != 0) { PA_NONE } else { PA_ALL }; },
         MP_MERGEFUNC => { return if mergefunc_run(m) { PA_NONE } else { PA_ALL }; },
         MP_FUNCTION_IMPORT => { function_import_run(m); return PA_ALL; },
         // ModuleSummaryIndexAnalysis: nothing is printed unless -module-summary-dot-file names a file
