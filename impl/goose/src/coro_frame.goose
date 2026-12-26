@@ -25,6 +25,7 @@ import build_libcalls;
 import coro_base;
 import coro_shape;
 import coro_sci;
+import coro_clone;
 
 fn cor_take_name(dst: i32, src: i32) {
     if vals[src].name < 0 { return; }
@@ -396,7 +397,12 @@ fn cf_normalize_coroutine(f: i32) {
     for ce in cs_ends {
         cf_split_around(ce, "CoroEnd");
         if cor_iid(ce) == IID_coro_end_async && cb_nargs(ce) >= 3 {
-            cor_not_ported("llvm.coro.end.async with a musttail call function");
+            let mtf = strip_pointer_casts(cor_arg(ce, 2));
+            irb_set_before(ce);
+            var args: i32[>..<] = [];
+            for k in 3..cb_nargs(ce) { args.push(cb_arg(ce, k)); }
+            let call = cor_create_musttail_call(inst_get_md(ce, 0), mtf, args);
+            cf_split_around(call, "MustTailCall.Before.CoroEnd");
         }
     }
     cf_cleanup_single_pred_phis(f);

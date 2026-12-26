@@ -28,6 +28,7 @@ import coro_layout;
 import coro_insert;
 import coro_clone;
 import coro_split;
+import coro_elide;
 import dfa_jump_threading;
 import delinearization;
 import dependence_analysis;

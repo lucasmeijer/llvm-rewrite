@@ -2564,3 +2564,38 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
 - **Builds on a loaded machine**: `goose check src/opt.goose` reports parse/type errors in seconds and full
   checks in 5-10 min; a full build took 30-45 min while 4-5 agents built at once, and twice the goose frontend
   was OOM-killed (`build.sh: line 62: ... Killed`), once inside a publish. Always `goose check` before building.
+
+## Coroutines (L1.extra.coroutines: coro_base, coro_shape, coro_sci, coro_frame, coro_spill, coro_layout, coro_insert, coro_frame_dbg, coro_clone, coro_split, coro_elide)
+
+- Files: `coro_base.goose` (Coroutines.cpp helpers, the CoroInstr.h accessors as `cor_*`, CoroEarly, CoroCleanup with
+  NoopCoroElider), `coro_shape.goose` (Shape: the `cs_*` globals, analyze / invalidate / clean, the ABI inits and
+  checkWellFormed), `coro_sci.goose` (SuspendCrossingInfo, MaterializationUtils), `coro_frame.goose`
+  (normalizeCoroutine: splitAround, rewritePHIs + ehAwareSplitEdge, swifterror), `coro_spill.goose` (SpillUtils:
+  AllocaUseVisitor, spill collection), `coro_layout.goose` (FrameTypeBuilder, performOptimizedStructLayout,
+  buildFrameLayout), `coro_insert.goose` (insertSpills, sinkLifetimeStartMarkers, lowerLocalAllocas,
+  coro::salvageDebugInfo, buildCoroutineFrame), `coro_frame_dbg.goose` (buildFrameDebugInfo + the DIBuilder
+  pieces), `coro_clone.goose` (BaseCloner / SwitchCloner, CloneFunctionInto on funcspec.goose's `fm_*` metadata
+  mapper), `coro_split.goose` (CoroSplitPass, the switch / retcon / async splitters, the `.noalloc` variant,
+  LazyCallGraph::addSplitFunction / addSplitRefRecursiveFunctions), `coro_elide.goose` (CoroElide,
+  CoroAnnotationElide). Registration stays in misc_passes.goose (MP_CORO_*).
+- One coroutine is split at a time: the Shape is global state (`cs_*`), as are the cloner (`cl_*`, a tracking VMap
+  so mapped values follow RAUW like WeakTrackingVHs) and the frame data (`fd_*` hash maps, `fl_*` fields).
+- The coro passes start from a fresh IRBuilder: `cor_irb_reset()` clears sroa.goose's `irb_prefix` (SROA leaves
+  its ".0." prefix behind; it showed up as `%.0.async.ctx.frameptr` after default<O2>) and the tracking/debug
+  location state.
+- OptimizeFrame: `coro-split<reuse-storage>` gives arg 1; pipelines.goose sets arg 1 on the default pipelines'
+  coro-split nodes when Level != O0 (they print as plain `coro-split`, like LLVM). StackLifetime (May) is
+  safe_stack.goose's `sl_*`.
+- CoroCleanup's inner SimplifyCFG run goes through the instrumentation by hand (`cor_run_simplifycfg`: bisect
+  count, optnone skip).
+- coro-cond (PK_CORO_COND) now runs its children when the module declares a coroutine intrinsic (passmgr.goose).
+- Shared changes made for this unit: sroa.goose irb_insertvalue folds constants (ConstantFolder::FoldInsertValue)
+  instead of failing; passmgr.goose accepts `function<>` and `simplifycfg<>` (empty parameter lists).
+- Integer DI fields of type `U` / `I` (size, offset, ...) hold `md_value(c_int(i64, v))`, not `md_int(v)`; a 0 stays
+  unset (-1) like the parser's normalization. Writing md_int there prints `size: <unknown metadata>`.
+- Fails loudly: custom ABIs (`coro.begin.custom.abi`), a coro.await.suspend invoke with operand bundles,
+  coro-annotation-elide of a call with bundles, `-coro-elide-branch-ratio`, sinkLifetimeStartMarkers with more
+  than four candidate blocks (SmallPtrSet pointer order) when several qualify, giving an unwind destination to a
+  catchswitch / cleanupret that unwinds to the caller, cloning a coroutine whose block addresses are taken.
+  Optimization remarks of the coro passes are not emitted.
+- Remaining unit failures (13): all need pgo-instr-gen / pgo-instr-use / sample-profile (other units).

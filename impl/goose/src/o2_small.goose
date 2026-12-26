@@ -10,8 +10,7 @@
 // - (AllocTokenPass is alloc_token.goose)
 // - Annotation2MetadataPass / AnnotationRemarksPass (llvm/lib/Transforms/IPO/Annotation2Metadata.cpp,
 //   llvm/lib/Transforms/Scalar/AnnotationRemarks.cpp): only with remarks enabled (no -pass-remarks* in our opt).
-// - The coroutine passes (llvm/lib/Transforms/Coroutines/CoroEarly.cpp, CoroCleanup.cpp, CoroElide.cpp,
-//   CoroSplit.cpp, CoroAnnotationElide.cpp): only with coroutine intrinsics / presplit coroutines.
+// - (the coroutine passes are coro_base.goose, coro_split.goose and coro_elide.goose)
 // - OpenMPOptPass / OpenMPOptCGSCCPass (llvm/lib/Transforms/IPO/OpenMPOpt.cpp): only with the "openmp" module flag.
 // - InjectTLIMappings (llvm/lib/Transforms/Utils/InjectTLIMappings.cpp): only with -vector-library (unknown option).
 // - WarnMissedTransformationsPass (llvm/lib/Transforms/Scalar/WarnMissedTransforms.cpp): warnings only.
@@ -115,22 +114,6 @@ fn lower_comment_string_run(m: i32) -> u32 {
     let t = modules[m].triple;
     if t >= 0 && find(sbytes(t), "-aix") >= 0 && !flag_bool("disable-lower-comment-string", false) {
         os_not_ported("lower-comment-string (AIX)");
-    }
-    return PA_ALL;
-}
-
-// CoroElidePass: declaresIntrinsics(M, {coro_id})
-fn coro_elide_run(fv: i32) -> u32 {
-    if os_module_get_function(globs[glob_of(fv)].module, "llvm.coro.id") >= 0 { os_not_ported("coro-elide"); }
-    return PA_ALL;
-}
-// CoroAnnotationElidePass on an SCC: a "<callee>.noalloc" variant must exist
-fn coro_annotation_elide_run_scc(c: i32) -> u32 {
-    for k in lcg_scc_size(c) {
-        let f = lcg_fn(lcg_scc_node(c, k));
-        if os_module_get_function(globs[glob_of(f)].module, str(val_name(f), ".noalloc")) >= 0 {
-            os_not_ported("coro-annotation-elide");
-        }
     }
     return PA_ALL;
 }

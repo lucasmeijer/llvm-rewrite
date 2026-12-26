@@ -695,7 +695,7 @@ recursive fn parse_function_elem(e: i32) -> i32 {
     if is_param_name(name, "simplifycfg") {
         // parseSimplifyCFGOptions
         var o = scf_default_opts();
-        if name != "simplifycfg" {
+        if name != "simplifycfg" && name != "simplifycfg<>" {
             let ps = name[12..name.len - 1];
             var st: i64 = 0;
             for j in 0..ps.len + 1 {
@@ -1011,6 +1011,7 @@ fn parse_function_pipeline_params(name: const u8[:]) -> i32 {
         if j < ps.len && ps[j] != ';' { continue; }
         let pn = ps[st..j];
         st = j + 1;
+        if pn.len == 0 { continue; }
         if pn == "eager-inv" { r |= 1; } else if pn == "no-rerun" { r |= 2; } else { return -1; }
     }
     return r;
@@ -1675,7 +1676,10 @@ recursive fn run_module_node(n: i32, m: i32) {
     }
     if k == PK_CORO_COND {
         // CoroConditionalWrapper::run: coro::declaresAnyIntrinsic(M)
-        if pm_declares_coro_intrinsic(m) { fatal("opt: coro-cond on a module with coroutine intrinsics is not implemented yet in the Goose opt"); }
+        if pm_declares_coro_intrinsic(m) {
+            var c = pnodes[n].first;
+            while c >= 0 { run_module_node(c, m); c = pnodes[c].next; }
+        }
         return;
     }
     if k == PK_FUNCTION {

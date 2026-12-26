@@ -32,6 +32,7 @@ import coro_frame;
 import coro_layout;
 import coro_insert;
 import profdata;
+import inline_function;
 
 let CK_SWITCH_RESUME = 0;
 let CK_SWITCH_UNWIND = 1;
@@ -80,7 +81,7 @@ fn cor_replace_fallthrough_end(e: i32, fp: i32, in_ramp: bool) {
         if in_ramp { return; }
         cor_ret_void();
     } else if cs_abi == ABI_ASYNC {
-        cor_not_ported("coro.end lowering of the async ABI");
+        if !cor_replace_coro_end_async(e) { return; }
     } else if cs_abi == ABI_RETCON_ONCE {
         if !cs_rc_inline_storage { cs_emit_dealloc(fp); }
         let rt = ty_fn_ret(cs_resume_fn_type());
@@ -160,8 +161,17 @@ fn cl_clone_function_into(nf: i32, f: i32) {
         if globs[g].has_prefix != 0 { set_op(nf, 1, map_value(op(f, 1), cl_vm, RF_NO_MODULE_LEVEL_CHANGES)); globs[ng].has_prefix = 1; }
         if globs[g].has_prologue != 0 { set_op(nf, 2, map_value(op(f, 2), cl_vm, RF_NO_MODULE_LEVEL_CHANGES)); globs[ng].has_prologue = 1; }
     }
+    // NewArgAttrs: the parameter attributes of the arguments VMap maps to arguments of NewF
     let ol = globs[g].attrs;
-    globs[ng].attrs = alist_get([alist_fn(ol), alist_ret(ol)]);
+    var sets: i32[>..<] = [];
+    sets.push(alist_fn(ol));
+    sets.push(alist_ret(ol));
+    for k in func_nargs(nf) { sets.push(0); }
+    for k in func_nargs(f) {
+        let na = vmm_get(cl_vm, func_arg(f, k));
+        if na >= 0 && is_arg(na) { sets[2 + args_no[vals[na].sub] as i64] = alist_param(ol, k); }
+    }
+    globs[ng].attrs = alist_get(sets);
     globs[ng].is_decl = 0;
     // CloneFunctionMetadataInto + CloneFunctionBodyInto with the LocalChangesOnly identity predicate
     fm_vm = cl_vm;
@@ -180,7 +190,7 @@ fn cl_clone_function_into(nf: i32, f: i32) {
     var cb = func_first_block(nf);
     while cb >= 0 {
         var i = block_first(cb);
-        while i >= 0 { fm_premap_inst(i); i = inst_next(i); }
+        while i >= 0 { cl_premap_inst(i); i = inst_next(i); }
         cb = block_next(cb);
     }
     for k in globs[g].nmd {
@@ -490,7 +500,15 @@ fn cl_create() {
         nattrs = alist_get([alist_fn(globs[glob_of(f)].attrs)]);
         nattrs = cl_frame_ptr_attrs(nattrs, 0, cs_frame_size, cs_frame_align, false);
     } else if cs_abi == ABI_ASYNC {
-        cor_not_ported("splitting async coroutines");
+        nattrs = 0;
+        if cor_fn_param_has(f, cs_as_context_argno, AK_SwiftAsync) {
+            let ai = cor_cint(cor_arg(cl_active, 0)) as i64;
+            let ci = ai & 0xff;
+            nattrs = cor_alist_add_attr(nattrs, 2 + ci, attr_enum(AK_SwiftAsync));
+            let si = ai >> 8;
+            if si != 0 { nattrs = cor_alist_add_attr(nattrs, 2 + si, attr_enum(AK_SwiftSelf)); }
+        }
+        nattrs = cor_alist_with(nattrs, 0, alist_fn(globs[glob_of(f)].attrs));
     } else {
         nattrs = globs[glob_of(cs_rc_prototype)].attrs;
         let id = cs_retcon_id();
@@ -515,6 +533,7 @@ fn cl_create() {
     let e = func_entry(nf);
     irb_set_at(e, block_first(e), false);
     if cs_abi == ABI_SWITCH { cl_new_frame = func_arg(nf, 0); }
+    else if cs_abi == ABI_ASYNC { cl_new_frame = cl_async_frame_pointer(); }
     else if cs_abi == ABI_RETCON || cs_abi == ABI_RETCON_ONCE {
         let st = func_arg(nf, 0);
         if cs_rc_inline_storage { cl_new_frame = st; } else { cl_new_frame = cor_load(T_PTR, st, ""); }
@@ -581,4 +600,94 @@ fn cor_switch_create_clone(f: i32, suffix: const u8[:], kind: i64) -> i32 {
     if kind == CK_SWITCH_CLEANUP { cor_elide_coro_free(cl_new_frame); }
     vmm_release(mark);
     return cl_newf;
+}
+
+// BaseCloner::createClone(OrigF, Suffix, Shape, NewF, ActiveSuspend, TTI) (continuation / async)
+fn cor_continuation_create_clone(f: i32, suffix: const u8[:], nf: i32, active: i32) {
+    cl_orig = f;
+    cl_kind = if cs_abi == ABI_ASYNC { CK_ASYNC } else { CK_CONTINUATION };
+    cl_suffix.clear();
+    cl_suffix.append(suffix);
+    cl_active = active;
+    let mark = vmm_mark();
+    cl_vm = vmm_new_tracking();
+    cl_newf = nf;
+    cl_create();
+    vmm_release(mark);
+}
+
+// IRBuilder::CreateBitOrPointerCast
+fn cor_bit_or_pointer_cast(v: i32, t: i32) -> i32 {
+    let vt: i32 = vals[v].ty;
+    if vt == t { return v; }
+    if types[vt].kind == TK_PTR && types[t].kind == TK_INT { return irb_cast(OP_PTRTOINT, v, t, "", false); }
+    if types[vt].kind == TK_INT && types[t].kind == TK_PTR { return irb_cast(OP_INTTOPTR, v, t, "", false); }
+    return irb_cast(OP_BITCAST, v, t, "", false);
+}
+// coro::createMustTailCall(Loc, MustTailCallFn, TTI, Arguments, Builder)
+fn cor_create_musttail_call(loc: i32, fnv: i32, args: const i32[:]) -> i32 {
+    let fty = globs[glob_of(fnv)].vty;
+    var cargs: i32[>..<] = [];
+    for k in ty_fn_nparams(fty) {
+        let a = args[k];
+        let pt = ty_fn_param(fty, k);
+        cargs.push(if vals[a].ty != pt { cor_bit_or_pointer_cast(a, pt) } else { a });
+    }
+    let c = cor_call(fnv, fty, cargs, "");
+    insts[inst_of(c)].pred = 2;
+    if loc >= 0 { inst_set_md(c, 0, loc); } else { inst_set_md(c, 0, -1); }
+    insts[inst_of(c)].cc = globs[glob_of(fnv)].cc;
+    return c;
+}
+
+// replaceCoroEndAsync(End): true if the coro.end block still needs the cleanup
+fn cor_replace_coro_end_async(e: i32) -> bool {
+    irb_set_before(e);
+    if cor_iid(e) != IID_coro_end_async || cb_nargs(e) < 3 { cor_ret_void(); return true; }
+    let ebb = inst_parent(e);
+    let mbb = single_pred(ebb);
+    if mbb < 0 { fatal("internal: coro.end.async: must have a single predecessor block"); }
+    let mt = inst_prev(block_terminator(mbb));
+    inst_move_before(mt, e);
+    irb_set_before(e);
+    cor_ret_void();
+    let bb = inst_parent(e);
+    let _ = split_block(bb, e, "");
+    inst_erase_from_parent(block_terminator(bb));
+    let _ = inline_function(mt, false, true, false, false, false, -1);
+    return false;
+}
+
+// deriveNewFramePointer for the async ABI: the caller context from the projection function, inlined
+fn cl_async_frame_pointer() -> i32 {
+    let ci = (cor_cint(cor_arg(cl_active, 0)) as i64) & 0xff;
+    let callee_ctx = func_arg(cl_newf, ci);
+    let proj = strip_pointer_casts(cor_arg(cl_active, 2));
+    let dl = inst_get_md(cl_map(cl_active), 0);
+    let pfty = globs[glob_of(proj)].vty;
+    let cc = cor_call(proj, pfty, [callee_ctx], "");
+    insts[inst_of(cc)].cc = globs[glob_of(proj)].cc;
+    inst_set_md(cc, 0, dl);
+    let fpa = cor_ptr_add(cc, c_int(T_I64, cs_as_frame_off), "async.ctx.frameptr");
+    let _ = inline_function(cc, false, true, false, false, false, -1);
+    return fpa;
+}
+
+// funcspec's fm_premap_inst, with #dbg_assign records (their DIAssignID and address expression) too
+fn cl_premap_inst(i: i32) {
+    let ii = inst_of(i);
+    for k in insts[ii].nmd { fm_map(md_att[insts[ii].md + 2 * k + 1]); }
+    for k in nops(i) {
+        let o = op(i, k);
+        if o >= 0 && vals[o].kind == VK_MDVAL { fm_map(vals[o].sub); }
+    }
+    var r = inst_first_dbg(i);
+    while r >= 0 {
+        let x = dbgrecs[r];
+        fm_map(x.dl);
+        fm_map(x.dvar);
+        fm_map(x.expr);
+        if x.kind as i64 == DR_ASSIGN { fm_map(x.aid); fm_map(x.aexpr); }
+        r = x.next;
+    }
 }

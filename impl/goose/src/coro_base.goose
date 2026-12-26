@@ -366,6 +366,7 @@ fn cor_lower_early_intrinsics(f: i32) {
 
 // CoroEarlyPass::run
 fn coro_early_run(m: i32) -> u32 {
+    cor_irb_reset();
     if !cor_declares(m, ["llvm.coro.id", "llvm.coro.id.retcon", "llvm.coro.id.retcon.once", "llvm.coro.id.async",
                          "llvm.coro.destroy", "llvm.coro.done", "llvm.coro.end", "llvm.coro.end.async",
                          "llvm.coro.free", "llvm.coro.promise", "llvm.coro.resume"]) {
@@ -639,6 +640,7 @@ fn cor_run_simplifycfg(f: i32) {
 
 // CoroCleanupPass::run
 fn coro_cleanup_run(m: i32) -> u32 {
+    cor_irb_reset();
     if !cor_declares(m, ["llvm.coro.alloc", "llvm.coro.begin", "llvm.coro.subfn.addr", "llvm.coro.free",
                          "llvm.coro.dead", "llvm.coro.id", "llvm.coro.id.retcon", "llvm.coro.id.async",
                          "llvm.coro.id.retcon.once", "llvm.coro.noop", "llvm.coro.async.size.replace",
@@ -662,3 +664,6 @@ fn cor_struct_ty(es: const i32[:]) -> i32 {
     for e in es { ints.push(e); }
     return ty_struct_run(at, es.len, false);
 }
+
+// a fresh IRBuilder<> (no name prefix, no tracking, no debug location)
+fn cor_irb_reset() { irb_set_prefix(""); irb_track = false; irb_dl = -1; irb_head = false; }

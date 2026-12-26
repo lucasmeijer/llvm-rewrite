@@ -25,6 +25,7 @@ import passmgr;
 import ipo_globals;
 import build_libcalls;
 import profdata;
+import globalopt;
 import coro_base;
 import coro_shape;
 import coro_sci;
@@ -32,6 +33,7 @@ import coro_frame;
 import coro_layout;
 import coro_insert;
 import coro_clone;
+import inline_function;
 
 var csp_clones: i32[>..<];
 
@@ -308,7 +310,8 @@ fn csp_replace_switch_resume_coro_free(resume: i32, cleanup: i32) {
     irb_set_before(block_terminator(func_entry(resume)));
     let da = cor_switch_destroy_ptr(fp);
     let dfn = cor_load(T_PTR, da, "destroy");
-    let el = cor_icmp(COR_EQ, dfn, cleanup, "is.elided");
+    let cfn = ce_pointer_bitcast_or_addrspacecast(cleanup, vals[dfn].ty);
+    let el = cor_icmp(COR_EQ, dfn, cfn, "is.elided");
     var frees: i32[>..<] = [];
     var u = first_use(fp);
     while u >= 0 { let us = uses[u].user; if cor_iid(us) == IID_coro_free { frees.push(us); } u = use_next(u); }
@@ -333,6 +336,172 @@ fn csp_switch_split(f: i32) {
     csp_update_coro_frame(rc, dc, cc);
     csp_clones.push(rc); csp_clones.push(dc); csp_clones.push(cc);
     csp_set_coro_info(f, csp_clones);
+}
+
+// SwitchCoroutineSplitter::createNoAllocVariant(F, Shape, Clones)
+fn csp_create_noalloc_variant(f: i32) {
+    let oft = globs[glob_of(f)].vty;
+    var ps: i32[>..<] = [];
+    for k in ty_fn_nparams(oft) { ps.push(ty_fn_param(oft, k)); }
+    ps.push(T_PTR);
+    let nft = ty_func_of(ty_fn_ret(oft), ps, (types[oft].flags & TF_VARARG) != 0);
+    let m = cor_module_of(f);
+    let nf = ig_new_function(m, nft, globs[glob_of(f)].linkage as i64, globs[glob_of(f)].addrspace as i64);
+    let mark = vmm_mark();
+    cl_vm = vmm_new_tracking();
+    for k in func_nargs(f) { vmm_set(cl_vm, func_arg(f, k), func_arg(nf, k)); }
+    let fidx = func_nargs(nf) - 1;
+    cl_returns.clear();
+    cl_clone_function_into(nf, f);
+    if cs_begin >= 0 {
+        let nb = vmm_get(cl_vm, cs_begin);
+        cor_elide_coro_free(nb);
+        cor_suppress_coro_allocs(cor_begin_id(nb));
+        rauw(nb, func_arg(nf, fidx));
+        inst_erase_from_parent(nb);
+    }
+    vmm_release(mark);
+    module_append_global(nf);
+    set_name(nf, str(val_name(f), ".noalloc"));
+    func_update_iid(nf);
+    let _ = cu_remove_unreachable_blocks(nf);
+    globs[glob_of(nf)].attrs = cl_frame_ptr_attrs(globs[glob_of(nf)].attrs, fidx, cs_frame_size, cs_frame_align, false);
+    csp_clones.push(nf);
+    csp_set_coro_info(f, csp_clones);
+    ig_set_linkage(nf, LK_INTERNAL);
+}
+
+// M->getFunctionList().insert(Before, NF) for a function not yet in the list (before = -1: the end)
+fn csp_insert_function_before(nf: i32, before: i32) {
+    if before < 0 { module_append_global(nf); return; }
+    let m = globs[glob_of(nf)].module;
+    let p = globs[glob_of(before)].prev;
+    globs[glob_of(nf)].prev = p;
+    globs[glob_of(nf)].next = before;
+    globs[glob_of(before)].prev = nf;
+    if p >= 0 { globs[glob_of(p)].next = nf; } else { modules[m].first_func = nf; }
+}
+
+// AnyRetconABI::splitCoroutine(F, Shape, Clones, TTI)
+fn csp_retcon_split(f: i32) {
+    cor_fn_remove_fn_attr(f, AK_NoReturn);
+    globs[glob_of(f)].attrs = cor_alist_remove_attr(globs[glob_of(f)].attrs, 1, AK_NoAlias);
+    globs[glob_of(f)].attrs = cor_alist_remove_attr(globs[glob_of(f)].attrs, 1, AK_NonNull);
+    let id = cs_retcon_id();
+    var raw: i32 = -1;
+    if cs_rc_inline_storage {
+        raw = cor_arg(id, 2);
+    } else {
+        irb_set_before(id);
+        raw = cs_emit_alloc(c_int(T_I64, cs_frame_size));
+        let _ = cor_store(raw, cor_arg(id, 2));
+    }
+    // TrackingVH on Shape.FramePtr: FramePtr is coro.begin, which follows the RAUW
+    let fp_is_begin = cs_frame_ptr == cs_begin;
+    rauw(cs_begin, raw);
+    if fp_is_begin { cs_frame_ptr = raw; }
+    var ret_bb: i32 = -1;
+    var cphi: i32 = -1;
+    var rphis: i32[>..<] = [];
+    var rtys: i32[>..<] = [];
+    cs_retcon_result_types(rtys);
+    let next_f = globs[glob_of(f)].next;
+    let m = cor_module_of(f);
+    for idx in cs_suspends.len {
+        let s = cs_suspends[idx];
+        let cont = ig_new_function(m, cs_resume_fn_type(), LK_INTERNAL, globs[glob_of(f)].addrspace as i64);
+        csp_insert_function_before(cont, next_f);
+        set_name(cont, str(val_name(f), ".resume.", idx));
+        func_update_iid(cont);
+        csp_clones.push(cont);
+        let sbb = inst_parent(s);
+        let nsbb = split_block(sbb, s, "");
+        let br = block_terminator(sbb);
+        if ret_bb < 0 {
+            ret_bb = create_block_after(f, block_prev(nsbb), "coro.return");
+            cs_rc_return_block = ret_bb;
+            irb_set_end(ret_bb);
+            irb_dl = -1;
+            cphi = irb_phi(vals[cont].ty, cs_suspends.len, "");
+            for t in rtys { rphis.push(irb_phi(t, cs_suspends.len, "")); }
+            let rt = ty_fn_ret(globs[glob_of(f)].vty);
+            let cct = if rphis.len == 0 { rt } else { ty_struct_elem(rt, 0) };
+            let casted = irb_cast(OP_BITCAST, cphi, cct, "", false);
+            var rv = casted;
+            if rphis.len > 0 {
+                rv = irb_insertvalue(c_poison(rt), casted, [0], "");
+                for k in rphis.len { rv = irb_insertvalue(rv, rphis[k], [(k + 1) as i32], ""); }
+            }
+            cor_ret(rv);
+        }
+        term_set_succ(br, 0, ret_bb);
+        phi_add_incoming(cphi, cont, sbb);
+        for k in rphis.len { phi_add_incoming(rphis[k], cb_arg(s, k), sbb); }
+    }
+    for idx in cs_suspends.len {
+        cor_continuation_create_clone(f, str("resume.", idx), csp_clones[idx], cs_suspends[idx]);
+    }
+}
+
+// replaceAsyncResumeFunction(Suspend, Continuation)
+fn csp_replace_async_resume_function(s: i32, cont: i32) {
+    let ri = strip_pointer_casts(cor_arg(s, 1));
+    irb_set_before(ri);
+    let v = cor_bit_or_pointer_cast(cont, T_PTR);
+    rauw(ri, v);
+    inst_erase_from_parent(ri);
+    set_op(s, 1, c_poison(T_PTR));
+}
+
+// AsyncABI::splitCoroutine(F, Shape, Clones, TTI)
+fn csp_async_split(f: i32) {
+    cor_fn_remove_fn_attr(f, AK_NoReturn);
+    globs[glob_of(f)].attrs = cor_alist_remove_attr(globs[glob_of(f)].attrs, 1, AK_NoAlias);
+    globs[glob_of(f)].attrs = cor_alist_remove_attr(globs[glob_of(f)].attrs, 1, AK_NonNull);
+    let id = cor_begin_id(cs_begin);
+    irb_set_before(id);
+    var fp = cor_bit_or_pointer_cast(cs_as_context, T_PTR);
+    fp = cor_ptr_add(fp, c_int(T_I64, cs_as_frame_off), "async.ctx.frameptr");
+    let fp_is_begin = cs_frame_ptr == cs_begin;
+    rauw(cs_begin, fp);
+    if fp_is_begin { cs_frame_ptr = fp; }
+    let next_f = globs[glob_of(f)].next;
+    let m = cor_module_of(f);
+    for idx in cs_suspends.len {
+        let s = cs_suspends[idx];
+        let proj = strip_pointer_casts(cor_arg(s, 2));
+        let pname = val_name(proj);
+        var suffix: u8[>..] = [];
+        if pname == "__swift_async_resume_project_context" { suffix.append(str("TQ", idx, "_")); }
+        else if pname == "__swift_async_resume_get_context" { suffix.append(str("TY", idx, "_")); }
+        else { suffix.append(str(".resume.", idx)); }
+        let st = vals[s].ty;
+        var ps: i32[>..<] = [];
+        for k in ty_struct_n(st) { ps.push(ty_struct_elem(st, k)); }
+        let fty = ty_func_of(T_VOID, ps, false);
+        let cont = ig_new_function(m, fty, LK_INTERNAL, globs[glob_of(f)].addrspace as i64);
+        csp_insert_function_before(cont, next_f);
+        set_name(cont, str(val_name(f), suffix));
+        func_update_iid(cont);
+        csp_clones.push(cont);
+        let sbb = inst_parent(s);
+        let nsbb = split_block(sbb, s, "");
+        let br = block_terminator(sbb);
+        let ret_bb = create_block_after(f, block_prev(nsbb), "coro.return");
+        term_set_succ(br, 0, ret_bb);
+        irb_set_end(ret_bb);
+        irb_dl = -1;
+        let mtf = strip_pointer_casts(cor_arg(s, 3));
+        var args: i32[>..<] = [];
+        for k in 4..cb_nargs(s) { args.push(cb_arg(s, k)); }
+        let tc = cor_create_musttail_call(inst_get_md(s, 0), mtf, args);
+        cor_ret_void();
+        let _ = inline_function(tc, false, true, false, false, false, -1);
+        csp_replace_async_resume_function(s, cont);
+    }
+    for idx in cs_suspends.len {
+        cor_continuation_create_clone(f, str("resume.", idx), csp_clones[idx], cs_suspends[idx]);
+    }
 }
 
 // removeCoroEndsFromRampFunction / removeCoroIsInRampFromRampFunction
@@ -367,7 +536,8 @@ fn csp_do_split(f: i32, optimize: bool) {
     if cs_abi == ABI_SWITCH { cs_sw_noalloc_variant = noalloc; }
     if no_suspend { csp_handle_no_suspend_coroutine(); }
     else if cs_abi == ABI_SWITCH { csp_switch_split(f); }
-    else { cor_not_ported("splitting retcon / async coroutines"); }
+    else if cs_abi == ABI_RETCON || cs_abi == ABI_RETCON_ONCE { csp_retcon_split(f); }
+    else { csp_async_split(f); }
     cor_replace_swift_error_ops(f, -1);
     var rs: i32[>..<] = [];
     cor_collect_dvrs(f, rs);
@@ -375,7 +545,7 @@ fn csp_do_split(f: i32, optimize: bool) {
     for r in rs { cor_salvage_debug_info(r, false); }
     csp_remove_coro_ends_from_ramp();
     csp_remove_in_ramp_from_ramp();
-    if noalloc { cor_not_ported("the .noalloc ramp variant (createNoAllocVariant)"); }
+    if noalloc { csp_create_noalloc_variant(f); }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -525,6 +695,7 @@ fn csp_replace_prepare(prep: i32) {
 }
 
 fn coro_split_run_scc(c0: i32, optimize: bool) -> u32 {
+    cor_irb_reset();
     if lcg_scc_size(c0) == 0 { return PA_ALL; }
     let m = globs[glob_of(lcg_fn(lcg_scc_node(c0, 0)))].module;
     cur_module = m;

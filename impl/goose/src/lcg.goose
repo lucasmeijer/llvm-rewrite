@@ -5,7 +5,7 @@
 // insertOutgoingEdge, insertIncomingRefEdge, removeOutgoingEdge, removeInternalRefEdges,
 // insertTrivial{Call,Ref}Edge, replaceNodeFunction), markDeadFunction, removeDeadFunctions, isParentOf /
 // isAncestorOf, and LazyCallGraphPrinterPass / LazyCallGraphDOTPrinterPass (print-lcg, print-lcg-dot).
-// Not ported (no caller): addSplitFunction, addSplitRefRecursiveFunctions (coroutine splitting).
+// addSplitFunction and addSplitRefRecursiveFunctions are in coro_split.goose.
 //
 // Data-oriented: nodes, SCCs and RefSCCs are ids into lcg_nodes / lcg_sccs / lcg_rcs (LLVM's bump-allocated
 // objects; ids are never reused while the graph lives). Every vector (a node's edges, an SCC's nodes, a

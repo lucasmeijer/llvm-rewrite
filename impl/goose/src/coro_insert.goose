@@ -24,6 +24,7 @@ import coro_sci;
 import coro_frame;
 import coro_spill;
 import coro_layout;
+import coro_frame_dbg;
 
 let COR_DW_OP_DEREF: i64 = 0x06;
 let COR_DW_OP_ENTRY_VALUE: i64 = 0x1003;
@@ -207,7 +208,7 @@ fn cor_salvage_debug_info(r: i32, use_entry: bool) {
         for j in ci_a2a_arg.len { if ci_a2a_arg[j] == storage { cached = ci_a2a_alloca[j]; } }
         if cached < 0 {
             irb_set_at(e, ip, ip_head);
-            irb_dl = -1;
+            if ip < 0 { irb_dl = -1; }
             cached = cf_create_alloca(vals[storage].ty, 0, -1, str(val_name(storage), ".debug"));
             let _ = cor_store(storage, cached);
             ci_a2a_arg.push(storage);
@@ -497,19 +498,3 @@ fn cor_build_coroutine_frame(f: i32, optimize: bool) {
     for d in dead { if !is_dead(d) { inst_erase_from_parent(d); } }
 }
 
-// buildFrameDebugInfo: only C++ compile units with full debug info get a frame type
-fn cor_build_frame_debug_info(f: i32) {
-    let sp = dinfo_func_subprogram(f);
-    if sp < 0 { return; }
-    let cu = di_slot(sp, "unit");
-    if cu < 0 { return; }
-    cor_not_ported_frame_dbg(f, sp, cu);
-}
-fn cor_not_ported_frame_dbg(f: i32, sp: i32, cu: i32) {
-    let lang0 = di_int(cu, "language");
-    let lang = if lang0 == 0 && di_int(cu, "sourceLanguageName") == 4 { 4 } else { lang0 };   // DW_LNAME_C_plus_plus
-    let kind = di_int(cu, "emissionKind");
-    // DW_LANG_C_plus_plus (4), _03 (0x19), _11 (0x1a), _14 (0x21); FullDebug = 1
-    let cpp = lang == 4 || lang == 0x19 || lang == 0x1a || lang == 0x21 || lang == 0x2a || lang == 0x2b;
-    if cpp && kind == 1 { cor_not_ported("the coroutine frame debug info (buildFrameDebugInfo)"); }
-}

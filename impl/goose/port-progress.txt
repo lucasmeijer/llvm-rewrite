@@ -166,7 +166,7 @@ lib/Analysis/LoopIterator.cpp 0.8
 lib/Support/BranchProbability.cpp 0.8
 lib/Analysis/CostModel.cpp 1
 # L2.inline / L2.function-attrs (goose_inline)
-lib/Analysis/LazyCallGraph.cpp 0.85  # build, RefSCC/SCC formation (Tarjan), postorder walk, edge switch/insert/remove incl. RefSCC splitting, dead functions, print-lcg; no addSplitFunction/addSplitRefRecursiveFunctions, no -verify
+lib/Analysis/LazyCallGraph.cpp 0.9  # build, RefSCC/SCC formation (Tarjan), postorder walk, edge switch/insert/remove incl. RefSCC splitting, dead functions, print-lcg, addSplitFunction / addSplitRefRecursiveFunctions (coro_split.goose); no -verify
 lib/Analysis/CGSCCPassManager.cpp 0.8  # ModuleToPostOrderCGSCC adaptor, DevirtSCCRepeatedPass, CGSCC->function adaptor, updateCGAndAnalysisManagerForPass, proxies as preserved bits; no outer-analysis invalidation bookkeeping beyond what passes need
 lib/Transforms/IPO/FunctionAttrs.cpp 0.95  # PostOrder, ReversePostOrder and NoRecurseLTO passes: memory, argument (captures, access, returned, initializes), noalias/nonnull/noundef returns, convergent/nounwind/nofree/nosync, norecurse, noreturn, cold, willreturn, top-down norecurse/nofpclass; no thinLTOPropagateFunctionAttrs
 lib/Analysis/InlineCost.cpp 0.9  # InlineCostCallAnalyzer + cost-benefit, InlineCostFeaturesAnalyzer-free paths, getAttributeBasedInliningDecision, isInlineViable, getInliningCostEstimate; no -print-instruction-comments annotator, no ML features
@@ -221,11 +221,6 @@ lib/Transforms/Utils/LowerCommentStringPass.cpp 0.2  # early exit only
 lib/Transforms/Instrumentation/AllocToken.cpp 0.05  # early exit only
 lib/Transforms/IPO/Annotation2Metadata.cpp 0.3
 lib/Transforms/Scalar/AnnotationRemarks.cpp 0.3
-lib/Transforms/Coroutines/CoroEarly.cpp 0.05  # early exit only
-lib/Transforms/Coroutines/CoroCleanup.cpp 0.05
-lib/Transforms/Coroutines/CoroElide.cpp 0.02
-lib/Transforms/Coroutines/CoroSplit.cpp 0.01
-lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.1
 lib/Transforms/IPO/OpenMPOpt.cpp 0.0  # early exit only
 lib/Transforms/Utils/InjectTLIMappings.cpp 0.95  # veclib.goose; the statistics are not kept
 lib/Transforms/Instrumentation/CGProfile.cpp 0.85  # all but indirect calls with value-profile data (InstrProfSymtab): loud
@@ -350,6 +345,11 @@ lib/Transforms/Instrumentation/TypeSanitizer.cpp 0.95
 lib/Transforms/Instrumentation/NumericalStabilitySanitizer.cpp 0.9
 lib/Transforms/Instrumentation/AddressSanitizer.cpp 0.85  # no AMDGPU / non-x86 shadow mappings, no Mapping.InGlobal, no -asan-instrument-address-spaces
 lib/Transforms/Instrumentation/MemorySanitizer.cpp 0.6  # x86-64 only: no other targets' vararg helpers, SystemZ KMSAN, ARM / AArch64 SIMD handlers
+lib/Transforms/Coroutines/CoroSplit.cpp 0.95  # no optimization remarks; await.suspend invokes with bundles fail loudly
+lib/Transforms/Coroutines/CoroFrame.cpp 0.95  # >4 sinkLifetimeStartMarkers candidates fail loudly; alias order is insertion order
+lib/Transforms/Coroutines/CoroElide.cpp 0.9  # no remarks, no -coro-elide-info-output-file
+lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.85  # no remarks; -coro-elide-branch-ratio fails loudly
+lib/Transforms/Coroutines/Coroutines.cpp 0.95  # custom ABIs fail loudly
 lib/Transforms/Utils/ASanStackFrameLayout.cpp 1.0
 lib/Analysis/StackSafetyAnalysis.cpp 0.5  # no ModuleSummaryIndex / ThinLTO param accesses, no printers
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals

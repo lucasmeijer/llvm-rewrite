@@ -450,7 +450,8 @@ fn irb_extractvalue(agg: i32, idxs: const i32[:], name: const u8[:]) -> i32 {
     return irb_insert(iv, name, true);
 }
 fn irb_insertvalue(agg: i32, v: i32, idxs: const i32[:], name: const u8[:]) -> i32 {
-    if is_constant(agg) && is_constant(v) { sr_not_ported("constant-folded insertvalue in the IRBuilder"); }
+    // ConstantFolder::FoldInsertValue (ConstantFoldInsertValueInstruction)
+    if is_constant(agg) && is_constant(v) { let r = cf_insertvalue(agg, v, idxs); if r >= 0 { return r; } }
     let iv = create_inst(OP_INSERTVALUE, vals[agg].ty, [agg, v]);
     let at = ints.len as i32;
     for x in idxs { ints.push(x); }
