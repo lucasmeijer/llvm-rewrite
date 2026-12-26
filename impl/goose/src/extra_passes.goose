@@ -85,6 +85,7 @@ import add_discriminators;
 import sample_profile_pass;
 import sample_profile_probe;
 import dfsan;
+import hwasan;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -221,6 +222,7 @@ let XP_SAMPLE_PROFILE = 1955;
 let XP_PSEUDO_PROBE = 1956;
 let XP_PSEUDO_PROBE_UPDATE = 1957;
 let XP_DFSAN = 1958;
+let XP_HWASAN = 1959;   // arg: bit 0 = kernel, bit 1 = recover
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -568,6 +570,21 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
         }
         return XP_ASAN as i32, arg, true;
     }
+    if xp_param_name_is(name, "hwasan") {
+        // parseHWASanPassOptions
+        var ps = xp_params(name, "hwasan");
+        var arg: i32 = 0;
+        while ps.len > 0 {
+            var k: i64 = 0;
+            while k < ps.len && ps[k] != ';' { k++; }
+            let pn = ps[0..k];
+            if pn == "kernel" { arg |= 1; }
+            else if pn == "recover" { arg |= 2; }
+            else { fatal(str("opt: invalid HWAddressSanitizer pass parameter '", pn, "'")); }
+            ps = if k < ps.len { ps[k + 1..] } else { ps[ps.len..] };
+        }
+        return XP_HWASAN as i32, arg, true;
+    }
     if xp_param_name_is(name, "msan") {
         // parseMSanPassOptions
         var ps = xp_params(name, "msan");
@@ -730,6 +747,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PSEUDO_PROBE => "SampleProfileProbePass",
         XP_PSEUDO_PROBE_UPDATE => "PseudoProbeUpdatePass",
         XP_DFSAN => "DataFlowSanitizerPass",
+        XP_HWASAN => "HWAddressSanitizerPass",
         XP_INSTRUMENTOR => "InstrumentorPass",
         XP_SANCOV => "SanitizerCoveragePass",
         XP_SANMD => "SanitizerBinaryMetadataPass",
@@ -961,6 +979,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_PSEUDO_PROBE => { return pseudo_probe_run(m); },
         XP_PSEUDO_PROBE_UPDATE => { return pseudo_probe_update_run(m); },
         XP_DFSAN => { return dfsan_run(m); },
+        XP_HWASAN => { return hwasan_run(m, arg); },
         XP_RTSAN => { return rtsan_run(m); },
         XP_TYSAN => { return tysan_run(m); },
         XP_NSAN => { return nsan_run(m); },

@@ -278,6 +278,17 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "tsan-instrument-atomics", "tsan-instrument-memintrinsics", "tsan-distinguish-volatile",
     "tsan-instrument-read-before-write", "tsan-compound-read-before-write", "tsan-omit-by-pointer-capturing",
     "ignore-redundant-instrumentation",
+    // HWAddressSanitizer (hwasan.goose)
+    "hwasan-memory-access-callback-prefix", "hwasan-kernel-mem-intrinsic-prefix", "hwasan-instrument-with-calls",
+    "hwasan-instrument-reads", "hwasan-instrument-writes", "hwasan-instrument-atomics", "hwasan-instrument-byval",
+    "hwasan-recover", "hwasan-instrument-stack", "hwasan-use-stack-safety", "hwasan-max-lifetimes-for-alloca",
+    "hwasan-use-after-scope", "hwasan-strict-use-after-scope", "hwasan-generate-tags-with-calls", "hwasan-globals",
+    "hwasan-all-globals", "hwasan-match-all-tag", "hwasan-kernel", "hwasan-mapping-offset",
+    "hwasan-mapping-offset-dynamic", "hwasan-with-frame-record", "hwasan-percentile-cutoff-hot", "hwasan-random-rate",
+    "hwasan-static-linking", "hwasan-record-stack-history", "hwasan-instrument-mem-intrinsics",
+    "hwasan-instrument-landing-pads", "hwasan-use-short-granules", "hwasan-instrument-personality-functions",
+    "hwasan-inline-all-checks", "hwasan-inline-fast-path-checks", "hwasan-experimental-use-page-aliases",
+    "hwasan-tag-bits",
     // TypeSanitizer (tysan.goose)
     "tysan-writes-always-set-type", "tysan-outline-instrumentation", "tysan-verify-outlined-instrumentation",
     // NumericalStabilitySanitizer (nsan.goose)

@@ -2784,3 +2784,27 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   calls of a wrapper whose arguments do not fit F's type.
 - Perf: CachedShadows / ShadowElements lookups are linear in the set sizes, unwrapped-function lookup is linear in
   the number of wrappers.
+
+## HWAddressSanitizer (hwasan.goose, hwasan_fn.goose, hwasan_stack.goose; goose_extra 2026-12-26)
+
+- hwasan.goose: options, ShadowMapping::init, initializeModule (removeASanIncompatibleFnAttributes with ReadsArgMem,
+  the ctor / comdat, the .note.hwasan.globals note, instrumentGlobals / instrumentGlobal with the descriptors and the
+  tagged aliases, the personality thunks, __hwasan_tls), the pass entry `hwasan` / `hwasan<kernel;recover>`
+  (XP_HWASAN = 1959, arg bit 0 kernel, bit 1 recover). hwasan_fn.goose: callbacks, interesting operands, the callback
+  / inline checks (int3 trap), mem intrinsics, the prologue (fixed / TLS / frame records), landing pads,
+  -hwasan-percentile-cutoff-hot (consthoist.goose ch_fn_in_call_graph) and -hwasan-random-rate (lower_allow_check's
+  mt19937_64, seeded like Module::createRNG("hwasan")), sanitizeFunction. hwasan_stack.goose: memtag::StackInfoBuilder,
+  isSupportedLifetime / forAllReachableExits with a port of CFG.cpp's isReachableImpl that takes a stop set, an
+  exclusion set and LoopInfo (aautil.goose's cfr_* has no exclusion sets), tagAlloca, annotateDebugRecords,
+  alignAndPadAlloca.
+- StackSafety is reused from asan (stack_safety.goose, lazy at the first query; stk_reset at the pass start).
+- The DT / PDT / LoopInfo are recomputed for the stack instrumentation and invalidated after each sanitized function
+  (LLVM keeps them updated through the DomTreeUpdater; nothing later in the pass reads them).
+- SplitBlockAndInsertIfThen with a given ThenBlock (the inline check's shared fail block) is hwa_split_if_then.
+- Trap found by the forced sweep: MemIntrinsic::getDest() / getSource() strip pointer casts, so ignoreMemIntrinsic
+  must look through `addrspacecast (ptr addrspace(1) @g to ptr)` (cgp_strip_pointer_casts).
+- Targets: x86-64 and targets with no special handling (no triple: tag shift 56, mask 0xFF, the FastMasks retag list,
+  untagPointerOperand rewrites the access). Loud: AArch64 / RISC-V (outlined checks, Android TLS slot, brk / ebreak),
+  inline checks on generic targets (LLVM's "unsupported architecture" fatal error; every checked access without -hwasan-instrument-with-calls), sized checks of scalable
+  accesses, -pass-remarks=hwasan and remark files, an entry block that changed during instrumentation.
+- Unit: 14/14 opt. Sweeps (0 differs, 0 bad-ir): see SWEEPS CLEAN in the report.

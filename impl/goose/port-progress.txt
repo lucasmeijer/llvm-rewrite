@@ -351,6 +351,8 @@ lib/Transforms/Instrumentation/NumericalStabilitySanitizer.cpp 0.9
 lib/Transforms/Instrumentation/AddressSanitizer.cpp 0.85  # no AMDGPU / non-x86 shadow mappings, no Mapping.InGlobal, no -asan-instrument-address-spaces
 lib/Transforms/Instrumentation/MemorySanitizer.cpp 0.6  # x86-64 only: no other targets' vararg helpers, SystemZ KMSAN, ARM / AArch64 SIMD handlers
 lib/Transforms/Instrumentation/DataFlowSanitizer.cpp 0.95  # all of it; loud: callbr return values, unsized-aggregate extract/insertvalue, mapping constants that do not fit a <64-bit intptr
+lib/Transforms/Instrumentation/HWAddressSanitizer.cpp 0.8  # no AArch64 / RISC-V (outlined checks, fixed-shadow intrinsics, Android TLS slot, brk / ebreak traps), no hwasan remarks, no scalable sized accesses
+lib/Transforms/Utils/MemoryTaggingSupport.cpp 0.85  # no getDarwinSlotPtr / getAndroidSlotPtr, no AArch64 getPC
 lib/Support/SpecialCaseList.cpp 0.8  # no RadixTree filters (same answers), v1 regex lists only for literal patterns (loud otherwise)
 lib/Transforms/Coroutines/CoroSplit.cpp 0.95  # no optimization remarks; await.suspend invokes with bundles fail loudly
 lib/Transforms/Coroutines/CoroFrame.cpp 0.95  # >4 sinkLifetimeStartMarkers candidates fail loudly; alias order is insertion order

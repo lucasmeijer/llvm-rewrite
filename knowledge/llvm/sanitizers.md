@@ -17,6 +17,17 @@ and on whole-corpus sweeps (`./harness/run sweep --passes 'forceattrs,X' --extra
     store of a scalable vector).
 - **`MemIntrinsic::getDest()` / `getSource()` strip pointer casts** (an `addrspacecast` to address space 0 is looked
   through, so an access to addrspace(1) memory is ignored by HWASan / TySan).
+- **HWASan's instrumented global is created in the default globals address space, not the original's**: `@g =
+  addrspace(1) global` becomes `@g.hwasan = private global` (address space 0) plus `@g = alias`, whose aliasee is
+  `inttoptr (... to ptr addrspace(1))`. Verified: forceattrs,hwasan on Transforms/GlobalOpt/memset.ll.
+- **HWASan with no target triple takes the generic paths**: PointerTagShift 56, TagMaskByte 0xFF (no tag `and`),
+  the FastMasks retag list, a frame record plus TLS shadow. Callbacks are off there by default, so a checked access
+  is an inline check, a fatal "unsupported architecture"; with -hwasan-instrument-with-calls, untagPointerOperand
+  rewrites the access's pointer to `inttoptr (and (ptrtoint p), 0x00FFFFFFFFFFFFFF)`. Verified:
+  Instrumentation/HWAddressSanitizer/pgo-opt-out-no-ps.ll (stack tagging only).
+- **HWASan's getOrInsertGlobal results are not cast**: `__hwasan_tls` / `__hwasan_shadow` are used as created, so
+  under a `G1` datalayout the TLS load is `load i64, ptr addrspace(1) @__hwasan_tls`. Verified:
+  forceattrs,hwasan on Transforms/OpenMP/values_in_offload_arrays.alloca.ll.
 - **`GlobalVariable::copyAttributesFrom` does not copy the comdat**; ASan copies it explicitly, HWASan's
   instrumented globals end up without one.
 - **`isa<IntrinsicInst>` is any call whose callee's name starts with `llvm.`**, including names that are not real
