@@ -192,6 +192,21 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // AddressSanitizer (asan*.goose) and StackSafetyAnalysis (stack_safety.goose)
+    "asan-kernel", "asan-recover", "asan-guard-against-version-mismatch", "asan-instrument-reads",
+    "asan-instrument-writes", "asan-use-stack-safety", "asan-instrument-atomics", "asan-instrument-byval",
+    "asan-always-slow-path", "asan-force-dynamic-shadow", "asan-with-ifunc", "asan-shadow-addr-space",
+    "asan-with-ifunc-suppress-remat", "asan-max-ins-per-bb", "asan-stack", "asan-max-inline-poisoning-size",
+    "asan-use-after-return", "asan-redzone-byval-args", "asan-use-after-scope", "asan-globals",
+    "asan-initialization-order", "asan-detect-invalid-pointer-pair", "asan-detect-invalid-pointer-cmp",
+    "asan-detect-invalid-pointer-sub", "asan-realign-stack", "asan-instrumentation-with-call-threshold",
+    "asan-memory-access-callback-prefix", "asan-kernel-mem-intrinsic-prefix", "asan-instrument-dynamic-allocas",
+    "asan-skip-promotable-allocas", "asan-constructor-kind", "asan-mapping-scale", "asan-mapping-offset", "asan-opt",
+    "asan-optimize-callbacks", "asan-opt-same-temp", "asan-opt-globals", "asan-opt-stack",
+    "asan-stack-dynamic-alloca", "asan-force-experiment", "asan-use-private-alias", "asan-use-odr-indicator",
+    "asan-globals-live-support", "asan-with-comdat", "asan-destructor-kind", "asan-instrument-address-spaces",
+    "asan-debug", "asan-debug-stack", "asan-debug-func", "asan-debug-min", "asan-debug-max",
+    "stack-safety-max-iterations", "stack-safety-print",
     // ThreadSanitizer (tsan.goose) and checkIfAlreadyInstrumented
     "tsan-instrument-memory-accesses", "tsan-instrument-func-entry-exit", "tsan-handle-cxx-exceptions",
     "tsan-instrument-atomics", "tsan-instrument-memintrinsics", "tsan-distinguish-volatile",
@@ -340,6 +355,11 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "asan-mapping-scale", "asan-mapping-offset", "asan-instrumentation-with-call-threshold", "asan-use-after-return",
+    "asan-realign-stack", "asan-max-inline-poisoning-size", "asan-force-experiment",
+    "asan-memory-access-callback-prefix", "asan-constructor-kind", "asan-destructor-kind", "asan-debug-func",
+    "asan-max-ins-per-bb", "asan-shadow-addr-space", "asan-debug", "asan-debug-stack", "asan-debug-min",
+    "asan-debug-max", "stack-safety-max-iterations",
     "default-gcov-version", "nsan-shadow-type-mapping", "check-functions-filter",
     "sanitizer-coverage-level", "sanitizer-coverage-stack-depth-callback-min",
     "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",

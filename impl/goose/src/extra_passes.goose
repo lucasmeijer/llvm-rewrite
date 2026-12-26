@@ -64,6 +64,7 @@ import sancov;
 import tsan;
 import rtsan;
 import tysan;
+import asan;
 import nsan;
 import sanmd;
 import lower_allow_check;
@@ -187,6 +188,7 @@ let XP_TSAN_MODULE = 1942;
 let XP_RTSAN = 1943;
 let XP_TYSAN = 1944;
 let XP_NSAN = 1945;
+let XP_ASAN = 1946;   // arg: bit 0 = kernel, bit 1 = use-after-scope
 let XP_TSAN = 1667;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
@@ -492,6 +494,21 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "rtsan" { return XP_RTSAN as i32, 0, true; }
     if name == "tysan" { return XP_TYSAN as i32, 0, true; }
     if name == "nsan" { return XP_NSAN as i32, 0, true; }
+    if xp_param_name_is(name, "asan") {
+        // parseASanPassOptions
+        var ps = xp_params(name, "asan");
+        var arg: i32 = 0;
+        while ps.len > 0 {
+            var k: i64 = 0;
+            while k < ps.len && ps[k] != ';' { k++; }
+            let pn = ps[0..k];
+            if pn == "kernel" { arg |= 1; }
+            else if pn == "use-after-scope" { arg |= 2; }
+            else { fatal(str("opt: invalid AddressSanitizer pass parameter '", pn, "'")); }
+            ps = if k < ps.len { ps[k + 1..] } else { ps[ps.len..] };
+        }
+        return XP_ASAN as i32, arg, true;
+    }
     if name == "sanmd-module" { return XP_SANMD as i32, 0, true; }
     if name == "insert-gcov-profiling" { gcv_check_options(); return XP_GCOV as i32, 0, false; }
     if name == "print<ir2vec-vocab>" { return XP_PRINT_IR2VEC_VOCAB as i32, 0, true; }
@@ -601,6 +618,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_RTSAN => "RealtimeSanitizerPass",
         XP_TYSAN => "TypeSanitizerPass",
         XP_NSAN => "NumericalStabilitySanitizerPass",
+        XP_ASAN => "AddressSanitizerPass",
         XP_LOWER_ALLOW_CHECK => "LowerAllowCheckPass",
         XP_BOUNDS_CHECKING => "BoundsCheckingPass",
         XP_INFER_ADDRESS_SPACES => "InferAddressSpacesPass",
@@ -829,6 +847,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_RTSAN => { return rtsan_run(m); },
         XP_TYSAN => { return tysan_run(m); },
         XP_NSAN => { return nsan_run(m); },
+        XP_ASAN => { return asan_run(m, arg); },
         XP_SANMD => { return sanmd_run(m); },
         XP_GCOV => { return gcov_run(m); },
         XP_REQUIRE_COLLECTOR_METADATA => {
