@@ -3876,6 +3876,7 @@ tests/imported/llvm/Analysis/GlobalsModRef/volatile-instrs.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/volatile-instrs.ll::roundtrip
 tests/imported/llvm/Analysis/GlobalsModRef/weak-interposition.ll::opt
 tests/imported/llvm/Analysis/GlobalsModRef/weak-interposition.ll::roundtrip
+tests/imported/llvm/Analysis/HashRecognize/cyclic-redundancy-check.ll::analysis
 tests/imported/llvm/Analysis/HashRecognize/cyclic-redundancy-check.ll::roundtrip
 tests/imported/llvm/Analysis/IR2Vec/basic-flowaware.ll::analysis
 tests/imported/llvm/Analysis/IR2Vec/basic-flowaware.ll::roundtrip
@@ -4789,9 +4790,13 @@ tests/imported/llvm/Analysis/ScopedNoAliasAA/basic2.ll::analysis
 tests/imported/llvm/Analysis/ScopedNoAliasAA/basic2.ll::roundtrip
 tests/imported/llvm/Analysis/ScopedNoAliasAA/fence-modref.ll::analysis
 tests/imported/llvm/Analysis/ScopedNoAliasAA/fence-modref.ll::roundtrip
+tests/imported/llvm/Analysis/StackSafetyAnalysis/extend-ptr.ll::analysis
 tests/imported/llvm/Analysis/StackSafetyAnalysis/extend-ptr.ll::roundtrip
+tests/imported/llvm/Analysis/StackSafetyAnalysis/lifetime.ll::analysis
 tests/imported/llvm/Analysis/StackSafetyAnalysis/lifetime.ll::roundtrip
+tests/imported/llvm/Analysis/StackSafetyAnalysis/local.ll::analysis
 tests/imported/llvm/Analysis/StackSafetyAnalysis/local.ll::roundtrip
+tests/imported/llvm/Analysis/StackSafetyAnalysis/memintrin.ll::analysis
 tests/imported/llvm/Analysis/StackSafetyAnalysis/memintrin.ll::roundtrip
 tests/imported/llvm/Analysis/StructuralHash/structural-hash-printer.ll::analysis
 tests/imported/llvm/Analysis/StructuralHash/structural-hash-printer.ll::roundtrip

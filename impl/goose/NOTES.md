@@ -2808,3 +2808,23 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   inline checks on generic targets (LLVM's "unsupported architecture" fatal error; every checked access without -hwasan-instrument-with-calls), sized checks of scalable
   accesses, -pass-remarks=hwasan and remark files, an entry block that changed during instrumentation.
 - Unit: 14/14 opt. Sweeps (0 differs, 0 bad-ir): see SWEEPS CLEAN in the report.
+
+## L1.extra.analysis-misc (print<stack-safety-local>, print-stack-safety, print<stack-lifetime><may|must>, print<hash-recognize>)
+- Printers live in stack_safety.goose (stk_print_local / stk_print_global / stk_errs_global_info / stk_print_lifetime)
+  and hash_recognize.goose (hr_print; recognizeCRC's failure reason is hr_reason / hr_reason_str). Registered in
+  extra_passes.goose (XP_PRINT_STACK_SAFETY_LOCAL 1672, XP_PRINT_STACK_LIFETIME 1673 (arg 1 = must),
+  XP_PRINT_HASH_RECOGNIZE 1812 (loop), XP_PRINT_STACK_SAFETY 1960 (module)). There is no `print<stack-safety>`
+  in LLVM; the module printer is `print-stack-safety`. -stack-safety-print is now ported (it prints from getInfo).
+- printer.goose has a printInfoComment hook, pr_info_set(v, text): text printed after an instruction and before its
+  newline (after the gc.relocate comment). pr_annot_reset clears it. The StackLifetime annotation writer uses it.
+- UseInfo::Calls is a std::map ordered by (ParamNo, Callee *). Parsed functions follow value-id order. A declaration
+  that AutoUpgrade creates (llvm.va_start -> llvm.va_start.p0, masked.load.*.p -> .p0) gets an address that malloc
+  reuses from freed old declarations; LLVM printed va_end before va_start. autoupgrade.goose now marks these
+  declarations (au_is_new_decl), and the printer fails loudly when such a callee shares a ParamNo with another call.
+- The print<stack-safety-local> / print-stack-safety printers call st_touch (the AssumptionCache that SCEV needs gets TTI,
+  so LLVM prints the subtarget's unknown-feature warnings after the header line).
+- getSCEVAsPointer on an integer of any width: getTruncateOrZeroExtend to the intptr type. The getMinusSCEV from
+  the pointer base then gives CouldNotCompute, so the result is an unknown range. This used to fail loudly for
+  widths other than 64.
+- Sweeps (--analysis, -j 12) for all four printers: 0 differs apart from the known verify.ll. The remaining failures are
+  loud: the auto-upgraded callee order (14), plus SCEV's scalable allocas and aggregates.

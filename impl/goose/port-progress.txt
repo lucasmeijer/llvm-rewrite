@@ -150,7 +150,7 @@ lib/Transforms/Scalar/ConstraintElimination.cpp 0.9  # all but generateReproduce
 lib/Transforms/Utils/ScalarEvolutionExpander.cpp 0.95  # manual: predicate expansion (expandCodeForPredicate & co.) ported (loop-versioning); post-inc expansion ported (LSR)
 lib/Analysis/IVUsers.cpp 0.8  # manual: print<iv-users> path whole; not getExpr/getStride/findAddRecForLoop/IVStrideUse callbacks (LSR) (heuristic 0.95)
 lib/Analysis/ScalarEvolutionNormalization.cpp 1  # manual: NormalizeDenormalizeRewriter is scev_create.goose's RW_NORMALIZE (heuristic 0.6)
-lib/Analysis/HashRecognize.cpp 0.85  # all but the print<hash-recognize> printer
+lib/Analysis/HashRecognize.cpp 1.0
 lib/Analysis/LoopAccessAnalysis.cpp 0.92  # + sortPtrAccesses (slp_loads.goose); all but LoopAccessInfoManager caching/clear, getPointersDiff of vectors
 lib/Transforms/Scalar/LoopLoadElimination.cpp 0.95  # all but PGSO with a cached ProfileSummaryInfo (loud)
 
@@ -369,7 +369,7 @@ lib/Transforms/Instrumentation/PGOMemOPSizeOpt.cpp 0.9  # pgo_memop.goose: no Do
 lib/Transforms/Utils/ProfileVerify.cpp 1.0  # prof_verify.goose
 lib/Transforms/Utils/MisExpect.cpp 0.6  # pgo_use.goose: backend check and the warning; no remark
 lib/Transforms/Utils/ASanStackFrameLayout.cpp 1.0
-lib/Analysis/StackSafetyAnalysis.cpp 0.5  # no ModuleSummaryIndex / ThinLTO param accesses, no printers
+lib/Analysis/StackSafetyAnalysis.cpp 0.7  # no ModuleSummaryIndex / ThinLTO param accesses
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.9  # no multi-module findSimilarity, no legacy wrapper pass
@@ -388,7 +388,7 @@ lib/CodeGen/IndirectBrExpandPass.cpp 0.85  # new-PM pass; no DT update (reports 
 lib/Transforms/Utils/LowerInvoke.cpp 0.9  # new-PM pass; no legacy pass
 lib/CodeGen/SafeStack.cpp 0.95  # goose_cgir: safe_stack.goose; not TryInlinePointerAddress's InlineFunction
 lib/CodeGen/SafeStackLayout.cpp 0.9  # goose_cgir: not the -safe-stack-layout=0 path
-lib/Analysis/StackLifetime.cpp 0.6  # goose_cgir: May liveness only; no Must, isAliveAfter or the printer
+lib/Analysis/StackLifetime.cpp 0.9  # May and Must liveness and the printer; no isAliveAfter
 lib/Transforms/ObjCARC/ObjCARCContract.cpp 0.95  # goose_cgir: objcarc_contract.goose; not the funclet colors
 lib/Analysis/ObjCARCInstKind.cpp 0.8  # goose_cgir: objcarc_util.goose; not the printer and the unused predicates
 lib/Transforms/ObjCARC/DependencyAnalysis.cpp 0.95  # objcarc_util.goose: all five flavors (goose_cgir, goose_extra)

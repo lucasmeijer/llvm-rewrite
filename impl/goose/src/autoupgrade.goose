@@ -561,9 +561,18 @@ fn strip_pointer_casts(v0: i32) -> i32 {
 }
 
 // UpgradeCallsToIntrinsic
+// the declarations UpgradeCallsToIntrinsic created (by value id): their Function objects are allocated after the
+// parse, where a freed old declaration's memory may be reused, so their address order is not the creation order
+var au_new_decl: u8[>..];
+fn au_is_new_decl(v: i32) -> bool { (v as i64) < au_new_decl.len && au_new_decl[v] != 0 }
+
 fn upgrade_calls_to_intrinsic(f: i32) {
     let up, nf = upgrade_intrinsic_function(f);
     if !up { return; }
+    if nf >= 0 && nf != f {
+        while au_new_decl.len <= (nf as i64) { au_new_decl.push(0); }
+        au_new_decl[nf] = 1;
+    }
     var users: i32[>..] = [];
     var u = vals[f].first_use;
     while u >= 0 { users.push(uses[u].user); u = uses[u].next; }

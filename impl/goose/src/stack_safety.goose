@@ -6,7 +6,10 @@
 // The global info is computed lazily on the first query (as getInfo() is), over every defined function of the
 // module as it is at that moment, each with a fresh ScalarEvolution. std::map<const GlobalValue *, ...> keyed
 // by pointers is ordered by value id here; only the order of the fixpoint iteration depends on it.
-// Not ported (fail loudly): -stack-safety-print, integer addresses narrower or wider than a pointer.
+// The printers: operator<<(UseInfo), FunctionInfo::print, StackSafetyInfo::print, StackSafetyGlobalInfo::print,
+// StackSafetyPrinterPass, StackSafetyGlobalPrinterPass; StackLifetime::print / StackLifetimePrinterPass
+// (llvm/lib/Analysis/StackLifetime.cpp: LifetimeAnnotationWriter).
+// Not ported (fail loudly): the order of calls to auto-upgraded intrinsic declarations in the printout.
 import std;
 import ir;
 import irutil;
@@ -32,6 +35,10 @@ import memloc;
 import vt;
 import inline_function;
 import autoupgrade;
+import printer;
+import memoryssa;
+import lcg;
+import subtarget;
 
 fn stk_fail(what: const u8[:]) { fatal(str("opt: stack-safety: ", what, " is not supported by the Goose opt")); }
 
@@ -127,9 +134,9 @@ fn stk_static_alloca_size_range(ai: i32) -> CRange {
 fn stk_scev_as_pointer(v: i32) -> i32 {
     let t = vals[v].ty;
     if ty_kind(t) != TK_PTR {
-        // SE.getTruncateOrZeroExtend(SE.getSCEV(Val), ptr): a no-op for an integer of the pointer's size
-        if ty_bits(t) as i64 != dl_ptr(0).bits { stk_fail("an integer address of another size than a pointer (getSCEVAsPointer)"); }
-        return sc_get_scev(v);
+        // SE.getTruncateOrZeroExtend(SE.getSCEV(Val), ptr): to the pointer's effective SCEV type (an integer), so
+        // the getMinusSCEV from a pointer base gives CouldNotCompute
+        return sc_get_truncate_or_zero_extend(sc_get_scev(v), ty_int(dl_ptr(0).bits), 0);
     }
     if ptr_as(t) != 0 { return -1; }
     return sc_get_scev(v);
@@ -505,7 +512,6 @@ fn stk_run_dataflow() {
 fn stk_get_info() {
     if stk_computed { return; }
     stk_computed = true;
-    if flag_bool("stack-safety-print", false) { stk_fail("-stack-safety-print"); }
     stk_ps = dl_ptr(0).bits;
     stk_uis.clear(); stk_calls.clear(); stk_rcalls.clear(); stk_fns.clear();
     stk_fn_ui_b.clear(); stk_fn_ui_p.clear(); stk_fn_ui_e.clear(); stk_ui_key.clear(); stk_fn_update_count.clear();
@@ -547,4 +553,190 @@ fn stk_get_info() {
         while stk_unsafe.len <= (i as i64) { stk_unsafe.push(0); }
         stk_unsafe[i] = 1;
     }
+    if flag_bool("stack-safety-print", false) { stk_errs_global_info(); }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Printing: operator<<(UseInfo), FunctionInfo::print, StackSafetyPrinterPass (print<stack-safety-local>),
+// StackSafetyGlobalPrinterPass (print-stack-safety)
+
+// the run of `ui`'s local calls in std::map order (ParamNo, Callee)
+fn stk_sort_calls(ui: i64) {
+    let lb = stk_uis[ui].cb;
+    var q: i64 = lb + 1;
+    while q < stk_uis[ui].ce {
+        let x = stk_calls[q];
+        var j = q - 1;
+        while j >= lb && (stk_calls[j].param > x.param || (stk_calls[j].param == x.param && stk_calls[j].callee > x.callee)) {
+            stk_calls[j + 1] = stk_calls[j];
+            j--;
+        }
+        stk_calls[j + 1] = x;
+        q++;
+    }
+}
+
+// operator<<(raw_ostream &, const UseInfo &)
+fn stk_errs_use_info(ui: i64) {
+    sc_errs_range(stk_uis[ui].range);
+    stk_sort_calls(ui);
+    // std::map<CallInfo> orders callees by their Function's address: value-id order for the parsed functions,
+    // unknown for a declaration AutoUpgrade created (malloc reuses the freed old declarations)
+    for k in stk_uis[ui].cb + 1..stk_uis[ui].ce {
+        let a = stk_calls[k - 1];
+        let b = stk_calls[k];
+        if a.param == b.param && (au_is_new_decl(a.callee) || au_is_new_decl(b.callee)) {
+            stk_fail("printing the calls of an address passed to an auto-upgraded intrinsic and another function as the same argument (the order is by Function address)");
+        }
+    }
+    for k in stk_uis[ui].cb..stk_uis[ui].ce {
+        let c = stk_calls[k];
+        errs(str(", @", val_name(c.callee), "(arg", c.param, ", "));
+        sc_errs_range(c.range);
+        errs(")");
+    }
+}
+
+// FunctionInfo::print(O, F->getName(), F) for the function `fk`
+fn stk_errs_function_info(f: i32, fk: i64) {
+    errs(str("  @", val_name(f)));
+    if globs[glob_of(f)].dso_local == 0 { errs(" dso_preemptable"); }
+    if gv_is_interposable(f, true) { errs(" interposable"); }
+    errs("\n    args uses:\n");
+    for k in stk_fn_ui_p[fk]..stk_fn_ui_e[fk] {
+        errs(str("      ", val_name(func_arg(f, stk_ui_key[k] as i64)), "[]: "));
+        stk_errs_use_info(k);
+        errs("\n");
+    }
+    errs("    allocas uses:\n");
+    // the allocas in instruction order (the order stk_local_run numbered them in)
+    for k in stk_fn_ui_b[fk]..stk_fn_ui_p[fk] {
+        let ai = stk_ui_key[k];
+        errs(str("      ", val_name(ai), "["));
+        sc_errs_ap_signed(stk_static_alloca_size_range(ai).hi);
+        errs("]: ");
+        stk_errs_use_info(k);
+        errs("\n");
+    }
+}
+
+fn stk_clear_all() {
+    stk_uis.clear(); stk_calls.clear(); stk_rcalls.clear(); stk_fns.clear();
+    stk_fn_ui_b.clear(); stk_fn_ui_p.clear(); stk_fn_ui_e.clear(); stk_ui_key.clear(); stk_fn_update_count.clear();
+    stk_unsafe_ui.clear(); stk_unsafe_inst.clear();
+}
+
+// StackSafetyPrinterPass::run
+fn stk_print_local(f: i32) {
+    errs(str("'Stack Safety Local Analysis' for function '", val_name(f), "'\n"));
+    st_touch(f);   // the AssumptionCache SCEV needs gets TTI: the subtarget's feature warnings
+    stk_clear_all();
+    stk_ps = dl_ptr(0).bits;
+    stk_local_run(f, 0);
+    stk_errs_function_info(f, 0);
+    errs("\n");
+    stk_clear_all();
+    stk_computed = false;
+}
+
+// CallBase::hasByValArgument: the call site's own attributes only
+fn stk_call_has_byval_argument(i: i32) -> bool {
+    for k in cb_nargs(i) { if aset_has(alist_param(insts[inst_of(i)].attrs, k), AK_ByVal) { return true; } }
+    return false;
+}
+
+// StackSafetyGlobalPrinterPass::run
+fn stk_print_global(m: i32) {
+    errs(str("'Stack Safety Analysis' for module '", module_identifier(m), "'\n"));
+    var g = modules[m].first_func;
+    while g >= 0 { if !func_is_decl(g) { st_touch(g); } g = globs[glob_of(g)].next; }
+    stk_reset(m);
+    stk_get_info();
+    stk_errs_global_info();
+    // the next query (another pass) recomputes the info over the module as it is then
+    stk_computed = false;
+}
+
+// StackSafetyGlobalInfo::print
+fn stk_errs_global_info() {
+    for fk in stk_fns.len {
+        let f = stk_fns[fk];
+        stk_errs_function_info(f, fk as i64);
+        errs("    safe accesses:\n");
+        var bb = func_first_block(f);
+        while bb >= 0 {
+            var i = block_first(bb);
+            while i >= 0 {
+                let o = iop(i);
+                var acc = o == OP_STORE || o == OP_LOAD || o == OP_CMPXCHG || o == OP_ATOMICRMW;
+                if o == OP_CALL && (is_mem_intrinsic_id(call_iid(i)) || stk_call_has_byval_argument(i)) { acc = true; }
+                if acc && !((i as i64) < stk_unsafe.len && stk_unsafe[i] != 0) {
+                    errs("     ");
+                    errs_inst(i, f);
+                    errs("\n");
+                }
+                i = inst_next(i);
+            }
+            bb = block_next(bb);
+        }
+        errs("\n");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// StackLifetimePrinterPass (print<stack-lifetime><may|must>): StackLifetime::print with the
+// LifetimeAnnotationWriter (emitBasicBlockStartAnnot, printInfoComment)
+
+// "  ; Alive: <names>\n" for the allocas `alive` (sorted by name, joined by spaces)
+fn stk_alive_line(alive: const i32[:], line: u8[>..]&) {
+    var names: i32[>..<] = [];
+    for a in alive { names.push(a); }
+    sort(names) { a, b => bytes_cmp(val_name(a), val_name(b)) < 0 };
+    line.append("  ; Alive: <");
+    for a, k in names {
+        if k > 0 { line.push(' '); }
+        line.append(val_name(a));
+    }
+    line.append(">\n");
+}
+
+fn stk_print_lifetime(f: i32, must: bool) {
+    var allocas: i32[>..<] = [];
+    var bb = func_first_block(f);
+    while bb >= 0 {
+        var i = block_first(bb);
+        while i >= 0 { if iop(i) == OP_ALLOCA { allocas.push(i); } i = inst_next(i); }
+        bb = block_next(bb);
+    }
+    sl_must = must;
+    sl_init(f, allocas);
+    sl_run();
+    sl_must = false;
+    pr_annot_reset();
+    var alive: i32[>..<] = [];
+    var line: u8[>..] = [];
+    bb = func_first_block(f);
+    while bb >= 0 {
+        let bi = sl_block_index(bb);
+        if bi >= 0 {
+            // printInstrAlive(BlockInstRange[BB].first)
+            alive.clear();
+            for a, k in sl_allocas { if ssb_test(sl_ranges[k], sl_bstart[bi]) { alive.push(a); } }
+            line.clear();
+            stk_alive_line(alive, line);
+            pr_annot_set(bb, line);
+            var i = block_first(bb);
+            while i >= 0 {
+                alive.clear();
+                for a in sl_allocas { if stk_is_alive_after(a, i) { alive.push(a); } }
+                line.clear();
+                line.push('\n');
+                stk_alive_line(alive, line);
+                pr_info_set(i, line);
+                i = inst_next(i);
+            }
+        }
+        bb = block_next(bb);
+    }
+    mssa_print_function(f);
 }

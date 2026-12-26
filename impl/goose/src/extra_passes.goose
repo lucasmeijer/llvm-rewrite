@@ -2,6 +2,8 @@
 // 1600..1999). passmgr.goose calls xp_parse_* while parsing a pipeline and xp_run_* for these ids, like
 // misc_passes.goose does for 1400..1599. Parameter parsing follows llvm/lib/Passes/PassBuilder.cpp.
 import std;
+import stack_safety;
+import hash_recognize;
 import ir;
 import irutil;
 import instinfo;
@@ -223,6 +225,10 @@ let XP_PSEUDO_PROBE = 1956;
 let XP_PSEUDO_PROBE_UPDATE = 1957;
 let XP_DFSAN = 1958;
 let XP_HWASAN = 1959;   // arg: bit 0 = kernel, bit 1 = recover
+let XP_PRINT_STACK_SAFETY = 1960;
+let XP_PRINT_STACK_SAFETY_LOCAL = 1672;
+let XP_PRINT_STACK_LIFETIME = 1673;   // arg: 1 = must
+let XP_PRINT_HASH_RECOGNIZE = 1812;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -402,6 +408,22 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "gvn-hoist" { return XP_GVN_HOIST as i32, 0, false; }
     if name == "gvn-sink" { return XP_GVN_SINK as i32, 0, false; }
     if name == "print<assumptions>" { return XP_PRINT_ASSUMPTIONS as i32, 0, true; }
+    if name == "print<stack-safety-local>" { return XP_PRINT_STACK_SAFETY_LOCAL as i32, 0, true; }
+    if xp_param_name_is(name, "print<stack-lifetime>") {
+        // parseStackLifetimeOptions
+        var ps = xp_params(name, "print<stack-lifetime>");
+        var must: i32 = 0;
+        while ps.len > 0 {
+            var k: i64 = 0;
+            while k < ps.len && ps[k] != ';' { k++; }
+            let pn = ps[..k];
+            if pn == "may" { must = 0; }
+            else if pn == "must" { must = 1; }
+            else { xp_perr(str("invalid StackLifetime parameter '", pn, "'")); }
+            ps = if k < ps.len { ps[k + 1..] } else { ps[ps.len..] };
+        }
+        return XP_PRINT_STACK_LIFETIME as i32, must, true;
+    }
     if name == "print" { return XP_PRINT_FUNCTION as i32, 0, true; }
     if name == "helloworld" { return XP_HELLOWORLD as i32, 0, false; }
     if name == "inline-asm-prepare" { return XP_INLINE_ASM_PREPARE as i32, 0, true; }
@@ -490,6 +512,7 @@ fn xp_parse_loop(name: const u8[:]) -> i32, i32, bool {
     if name == "require<no-op-loop>" { return XP_REQUIRE_NOOP_LOOP as i32, 0, true; }
     if name == "require<should-run-extra-simple-loop-unswitch>" { return XP_REQUIRE_NOOP_LOOP as i32, 1, true; }
     if name == "no-op-loopnest" { return XP_NOOP_LOOPNEST as i32, 0, false; }
+    if name == "print<hash-recognize>" { return XP_PRINT_HASH_RECOGNIZE as i32, 0, true; }
     return -1, 0, false;
 }
 
@@ -610,6 +633,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "sanmd-module" { return XP_SANMD as i32, 0, true; }
     if name == "insert-gcov-profiling" { gcv_check_options(); return XP_GCOV as i32, 0, false; }
     if name == "print<ir2vec-vocab>" { return XP_PRINT_IR2VEC_VOCAB as i32, 0, true; }
+    if name == "print-stack-safety" { return XP_PRINT_STACK_SAFETY as i32, 0, true; }
     if xp_param_name_is(name, "print<structural-hash>") {
         // parseStructuralHashPrinterPassOptions
         let ps = xp_params(name, "print<structural-hash>");
@@ -732,6 +756,10 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_REQUIRE_NOOP_MODULE => "RequireAnalysisPass",
         XP_INVALIDATE_ALL_MODULE => "InvalidateAllAnalysesPass",
         XP_PRINT_IR2VEC => "IR2VecPrinterPass",
+        XP_PRINT_STACK_SAFETY => "StackSafetyGlobalPrinterPass",
+        XP_PRINT_STACK_SAFETY_LOCAL => "StackSafetyPrinterPass",
+        XP_PRINT_STACK_LIFETIME => "StackLifetimePrinterPass",
+        XP_PRINT_HASH_RECOGNIZE => "HashRecognizePrinterPass",
         XP_PRINT_IR2VEC_VOCAB => "IR2VecVocabPrinterPass",
         XP_PRINT_STRUCTURAL_HASH => "StructuralHashPrinterPass",
         XP_CTX_PROF_FLATTEN => "PGOCtxProfFlatteningPass",
@@ -877,6 +905,8 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_GVN_HOIST => { return gvn_hoist_run(fv); },
         XP_GVN_SINK => { return gvn_sink_run(fv); },
         XP_PRINT_ASSUMPTIONS => { assumptions_print(fv); return PA_ALL; },
+        XP_PRINT_STACK_SAFETY_LOCAL => { stk_print_local(fv); return PA_ALL; },
+        XP_PRINT_STACK_LIFETIME => { stk_print_lifetime(fv, arg == 1); return PA_ALL; },
         XP_PRINT_FUNCTION => { print_function_pass(fv); return PA_ALL; },
         XP_HELLOWORLD => { return helloworld_run(fv); },
         XP_INLINE_ASM_PREPARE => { return inline_asm_prepare_run(fv); },
@@ -908,6 +938,7 @@ fn xp_run_loop(p: i64, arg: i32, l: i32, use_mssa: bool) -> u32 {
         XP_REQUIRE_DDG => { return PA_ALL; },
         XP_REQUIRE_NOOP_LOOP => { return PA_ALL; },
         XP_NOOP_LOOPNEST => { return PA_ALL; },
+        XP_PRINT_HASH_RECOGNIZE => { hr_print(l); return PA_ALL; },
         _ => { fatal("internal: unknown extra loop pass id"); return PA_ALL; },
     }
 }
@@ -955,6 +986,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_REQUIRE_NOOP_MODULE => { return PA_ALL; },
         XP_INVALIDATE_ALL_MODULE => { return PA_NONE; },
         XP_PRINT_IR2VEC => { ir2vec_print(m); return PA_ALL; },
+        XP_PRINT_STACK_SAFETY => { stk_print_global(m); return PA_ALL; },
         XP_PRINT_IR2VEC_VOCAB => { ir2vec_vocab_print(m); return PA_ALL; },
         XP_PRINT_STRUCTURAL_HASH => { structural_hash_print(m, arg); return PA_ALL; },
         XP_CTX_PROF_FLATTEN => { return ctx_prof_flatten_run(m); },

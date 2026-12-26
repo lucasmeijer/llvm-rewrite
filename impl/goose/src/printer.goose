@@ -1686,9 +1686,26 @@ fn pr_annot_set(v: i32, text: const u8[:]) {
     pr_annot_end[v] = pr_annot_buf.len;
     pr_annot_set_vals.push(v);
 }
+// AssemblyAnnotationWriter::printInfoComment: text printed after an instruction (before its newline)
+var pr_info_at: i64[>..];
+var pr_info_end: i64[>..];
+var pr_info_set_vals: i32[>..];
+fn pr_info_set(v: i32, text: const u8[:]) {
+    while pr_info_at.len <= (v as i64) { pr_info_at.push(-1); pr_info_end.push(-1); }
+    pr_info_at[v] = pr_annot_buf.len;
+    pr_annot_buf.append(text);
+    pr_info_end[v] = pr_annot_buf.len;
+    pr_info_set_vals.push(v);
+}
+fn pr_info_emit(v: i32) {
+    if (v as i64) >= pr_info_at.len || pr_info_at[v] < 0 { return; }
+    put(pr_annot_buf[pr_info_at[v]..pr_info_end[v]]);
+}
 fn pr_annot_reset() {
     for v in pr_annot_set_vals { pr_annot_at[v] = -1; }
     pr_annot_set_vals.clear();
+    for v in pr_info_set_vals { pr_info_at[v] = -1; }
+    pr_info_set_vals.clear();
     pr_annot_buf.clear();
 }
 fn pr_annot_emit(v: i32) {
@@ -1734,6 +1751,7 @@ fn print_block(f: i32, b: i32) {
         if pr_annot_on { pr_annot_emit(iv); }
         print_inst(iv);
         if iop(iv) == OP_CALL && is_gc_relocate(iv) { print_gc_relocate_comment(iv); }
+        if pr_annot_on { pr_info_emit(iv); }
         putc('\n');
         iv = insts[inst_of(iv)].next;
     }
