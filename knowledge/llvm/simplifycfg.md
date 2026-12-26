@@ -141,3 +141,12 @@ Facts verified while porting `llvm/lib/Transforms/Utils/SimplifyCFG.cpp` (LLVM 2
   only if the underlying object is writable (alloca, byval, noalias+writable argument, noalias call), not captured
   (PointerMayBeCaptured with CaptureComponents::Provenance, without return captures), and, for writable arguments,
   dereferenceable with IgnoreFree; the load itself then becomes the select's other value (impl/goose, -O2 corpus).
+- `BasicBlock::getFirstNonPHIOrDbg()` skips `llvm.pseudoprobe` calls by default (SkipPseudoOp = true), so a block
+  holding only probes and a branch is "empty": simplifyUncondBranch folds it (TryToSimplifyUncondBranchFromEmptyBlock
+  splices the probes into the successor when it has one predecessor, else drops them),
+  `SwitchInst::defaultDestUnreachable` sees through probes before `unreachable` (no `.unreachabledefault` block),
+  and the invoke-normal-destination checks of the invoke merging do the same. Found with
+  `pseudo-probe,simplifycfg` sweeps (Transforms/SampleProfile/pseudo-probe-dangle*.ll, SimplifyCFG/X86/switch-*).
+- foldCondBranchOnValueKnownInPredecessor clones the threaded instructions at `EdgeBB->getFirstInsertionPt()`: when
+  the threaded block is a landing pad, SplitBlockPredecessors (SplitLandingPadPredecessors) gave the edge block its
+  own `landingpad`, and the clones go after it (Transforms/Reg2Mem/crash.ll).

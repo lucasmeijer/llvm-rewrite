@@ -178,7 +178,7 @@ lib/Transforms/IPO/AlwaysInliner.cpp 0.95
 lib/Transforms/IPO/ModuleInliner.cpp 0.85  # no contextual-profile ICP
 lib/Analysis/ProfileSummaryInfo.cpp 0.85  # summary from module flags, thresholds, hot/cold counts, call sites, entry hot/cold, partial profiles
 lib/IR/ProfileSummary.cpp 0.4  # getFromMD only
-lib/ProfileData/ProfileSummaryBuilder.cpp 0.1  # getEntryForPercentile only
+lib/ProfileData/ProfileSummaryBuilder.cpp 0.7  # getEntryForPercentile, SampleProfileSummaryBuilder (computeSummaryForProfiles, computeDetailedSummary: sample_prof_reader.goose); no InstrProfSummaryBuilder
 lib/Transforms/Utils/SizeOpts.cpp 0.7  # shouldOptimizeForSize(F/BB) with PGSO options
 lib/IR/Function.cpp 0.15  # eraseFromParent, dropAllReferences, getEntryCount/setEntryCount, isIntrinsic
 lib/Transforms/Utils/CallPromotionUtils.cpp 0.2  # tryPromoteCall, isLegalToPromote, promoteCall when the function types match (loud otherwise); no versionCallSite / promoteCallWithIfThenElse / ctxprof
@@ -392,3 +392,13 @@ lib/Transforms/ObjCARC/ObjCARC.cpp 0.8  # goose_cgir: BundledRetainClaimRVs, cre
 lib/IR/DiagnosticInfo.cpp 0.15  # remarks.goose: optimization-remark printing, getLocationStr, DebugLoc arguments
 lib/IR/DiagnosticHandler.cpp 0.4  # remarks.goose: the -pass-remarks* filters (plain pass names only)
 lib/Analysis/OptimizationRemarkEmitter.cpp 0.4  # remarks.goose: emit (hotness, threshold), allowExtraAnalysis
+lib/Transforms/Utils/AddDiscriminators.cpp 0.95  # add_discriminators.goose; -enable-fs-discriminator fails loudly
+lib/Transforms/IPO/SampleProfile.cpp 0.85  # sample_profile*.goose: the loader, inliner, ICP, annotation, remarks; no inline replay (ReplayInlineAdvisor), remapper, -sample-profile-remove-probe, -annotate-sample-profile-inline-phase, remark hotness
+lib/Transforms/IPO/SampleContextTracker.cpp 0.9  # sample_context_tracker.goose; no dump / getContextString
+lib/Transforms/IPO/SampleProfileProbe.cpp 0.85  # sample_profile_probe.goose: prober, pseudo-probe, pseudo-probe-update; no PseudoProbeVerifier
+lib/Transforms/IPO/SampleProfileMatcher.cpp 0.8  # sample_profile_matcher.goose; no Itanium demangled base names, no extra ext-binary reads for call-graph matching, no conflicting-profile copies (loud)
+lib/Transforms/Utils/SampleProfileInference.cpp 0.95  # sample_profile_inference.goose (profi); no verifyInput / verifyOutput
+lib/Transforms/Utils/SampleProfileLoaderBaseUtil.cpp 0.9  # callsiteIsHot, SampleCoverageTracker; no createFSDiscriminatorVariable
+lib/ProfileData/SampleProf.cpp 0.45  # sample_prof.goose: FunctionSamples / findFunctionSamples(At), getOffset, getCallSiteIdentifier, ProfileSymbolList::read; no print / serialize, SampleContextTrimmer, ProfileConverter CS conversion
+lib/ProfileData/SampleProfReader.cpp 0.7  # sample_prof_reader.goose, sample_prof_binary.goose: text, raw binary, ext-binary, GCC; no Itanium remapper, vtable profiles, dumps, MD5 string name tables, read(FuncsToUse) for the matcher
+lib/IR/PseudoProbe.cpp 1  # extractProbe, setProbeDistributionFactor (sample_profile_probe.goose)

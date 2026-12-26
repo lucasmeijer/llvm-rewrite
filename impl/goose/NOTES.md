@@ -2692,3 +2692,76 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
 - Sweeps (0 differs, 0 bad-ir): `memprof-module,function(memprof)` and with `-memprof-use-callbacks` (4 loud: scalable
   masked accesses); `memprof-context-disambiguation` with `-supports-hot-cold-new`; `memprof-use<profile-filename=
   tests/imported/llvm/Transforms/PGOProfile/Inputs/memprof.ac1f7caa.profdata>` (see the final report for its counts).
+
+## Sample profiles (L1.extra.sample-profile: add_discriminators, sample_prof*, sample_profile*, sample_context_tracker; goose_extra 2026-12-26)
+
+- `add-discriminators` (add_discriminators.goose): complete, 12/12; sweep 12170 identical. `-enable-fs-discriminator`
+  fails loudly. `dil_clone_with_base_discriminator` leaves pseudo-probe discriminators alone.
+- Data model (sample_prof.goose): FunctionId = an interned `spid` (a name string id, or an MD5 hash only; equality
+  is id equality; `spid_cmp` is FunctionId::compare with compareMemory's null-is-smaller). FunctionSamples = `spfs`
+  records; the BodySampleMap is a linked list of `spb` records sorted by LineLocation, each with a list of call
+  targets (`spt`); the CallsiteSampleMap is one linked list of `spc` records sorted by (LineLocation, callee
+  FunctionId), each owning the callee's FunctionSamples. CS contexts are runs in `spfr`. Lookups are linear scans
+  (profiles per function are small; a big profile would make this quadratic). `spfs_clone` is the deep copy.
+- The SampleProfileMap is a model of libstdc++'s unordered_map<uint64_t, ...> (`spmm_*`, several instances, map 0
+  = the reader's profiles; nodes in one pool, each map's buckets a region of `spm_bkt`; ported from Jai's Sp_Umap,
+  checked there against the system libstdc++): its iteration order is observable (flattening, the summary of a
+  CS profile, the matcher's distribution, the reader's insertion order). Never keep a list across inserts.
+- Readers: sample_prof_reader.goose (text, the summary builder, ProfileSummary::getMD), sample_prof_binary.goose
+  (raw binary, ext-binary with zlib sections, MD5 / fixed-length MD5 name tables, function metadata, profile symbol
+  list, module-filtered reading in the DenseSet<StringRef> order of the canonical names, CS context lists; GCC V407)
+  and `sp_create` / `sp_read_profile`. zlib uncompress goes through hostzlib.c (`goose_zlib_uncompress`, dlopen of
+  libz.so.1, like the compress path). Reader errors print LLVM's diagnostics and exit 1 at once.
+- The loader: sample_profile.goose (options, SymbolMap, ProfiledCallGraph + scc_iterator + scc_member_iterator,
+  findFunctionSamples, the base impl: block weights, equivalence classes, propagation, profi glue, coverage tracker,
+  AppliedSamples remarks), sample_profile_inline.goose (inlineHotFunctions(WithPriority) with the libstdc++
+  push_heap / pop_heap CandidateQueue, ICP through pgo_icp.goose, updateIDTMetaData, findExternalInlineCandidate,
+  promoteMergeNotInlinedContextSamples, inliner remarks), sample_profile_pass.goose (generateMDProfMetadata,
+  emitAnnotations, runOnFunction, the pass entry with the CS / probe tweaks, rejectHighStalenessProfile, coverage
+  warnings, PopularDest remarks).
+  - InlineFunction runs with `ifi_update_profile = false` (IFI.UpdateProfile; a switch added to inline_function.goose,
+    default true for every other caller).
+  - The SymbolMap is keyed by the MD5 of the name (HashKeyMap). An entry whose value depends on the value symbol
+    table order (a function `f` and another whose canonical name is `f`) is -2 and fails loudly when used.
+  - The node arg of `sample-profile` is the LTO phase (bits 0..3) plus bit 4 = use PGOOptions::ProfileFile.
+- Pseudo probes (sample_profile_probe.goose): `pseudo-probe`, `pseudo-probe-update`, extractProbe,
+  setProbeDistributionFactor, PseudoProbeManager. Sweeps `pseudo-probe` 12053 identical; `pseudo-probe,simplifycfg`
+  needed three SimplifyCFG fixes (probes skipped by getFirstNonPHIOrDbg) and one pre-existing critedge fix
+  (knowledge/llvm/simplifycfg.md). `-verify-pseudo-probe` fails loudly.
+- profi (sample_profile_inference.goose): MinCostMaxFlow with a CSR edge array (rev = the partner's global index),
+  even flow distribution (findAugmentingDAG / augmentFlowAlongDAG), FlowAdjuster (join islands, rebalance unknown
+  subgraphs). The Function specializations (isExit, findUnlikelyJumps) and SampleProfileInference::apply are in
+  sample_profile.goose `spl_apply_profi`.
+- The stale profile matcher (sample_profile_matcher.goose) and flattenProfile: anchors as sorted (line, disc, fid)
+  ranges on a global stack (`spa_*`), Myers LCS in two copies (`spm_lcs` may match unused functions, `spm_lcs_fo`
+  only cached ones) because the call-graph matching recurses into an LCS and Goose forbids growable locals across
+  recursion. The LocToLocMaps are one HMap keyed (locmap, IR loc) in sample_prof.goose (`spm_lm`), used by
+  `spfs_map_loc`. Loud: Itanium demangled base names, extra ext-binary reads for the call-graph matching, a profile
+  matched to two functions.
+- CS profiles (sample_context_tracker.goose): the trie's AllChildContext is a vector of child ids sorted by
+  SampleContextFrame::getHashCode (std::hash<std::string> = libstdc++ _Hash_bytes for names); moving a subtree
+  re-parents the ids (LLVM copies, then destroys the old copy). The CS profiled call graph is `pcg_add_cs`.
+- Trap: the LazyCallGraph drops *every* ivec (`iv_reset`) when it is rebuilt (the matcher's buildTopDownFuncOrder
+  does), which corrupted the trie's and the profiled call graph's vectors: the sample code has its own copy
+  (`spv_*` in sample_prof.goose). Any new module-level structure built on ivec.goose must not live across an
+  lcg rebuild.
+- Sample-use pipelines (pipelines.goose `pgo_action == 3`): default / thinlto-pre-link / thinlto; the inliner
+  wrapper node's arg carries PGO bits (`<< 12`: 1 EnableDeferral = -enable-npm-pgo-inline-deferral for every
+  PGOOptions, 2 HotCallSiteThreshold = 0 in an LTO pre-link with SampleUse), decoded in passmgr.goose into
+  inliner.goose's `inl_pgo_bits`. Sample use with lto<On> or O0 fails loudly.
+- Remarks: `-pass-remarks=sample-profile` / `-pass-remarks-analysis=sample-profile` (AppliedSamples, PopularDest,
+  InlineAttempt, InlineFail, Inlined, NotInline) and the coverage warnings go to errbuf (the order with the remarks
+  matters). `-pass-remarks=inline` stays rejected: accepting it would silently drop the CGSCC inliner's remarks.
+- Loud: the Itanium remapper (-sample-profile-remapping-file), -sample-profile-inline-replay, vtable type profiles,
+  -sample-profile-remove-probe, -annotate-sample-profile-inline-phase, FS discriminators, remark hotness, the later
+  BFI computations under -use-iterative-bfi-inference (set by probe / CS profiles).
+- Unit: 87/94 opt + 8/12 analysis (+ Coroutines/coro-inline.ll). Remaining: remap*.ll (3, remapper),
+  function_metadata.ll / csspgo-import-list.ll (inline replay), pseudo-probe-update.ll and
+  profile-correlation-irreducible-loops.ll::analysis (iterative BFI), remarks-hotness.ll (hotness threshold auto),
+  csspgo-inline / csspgo-use-preinliner / remarks-hotness ::analysis (-pass-remarks=inline).
+- Sweeps (0 differs, 0 bad-ir): add-discriminators; pseudo-probe; pseudo-probe,simplifycfg; sample-profile with
+  Inputs/inline.prof (also -sample-profile-use-profi), inline.extbinary.afdo, profile-context-tracker.prof (CS text)
+  and profile-context-tracker.5a57ba0d.profdata (CS ext-binary); pseudo-probe,sample-profile with
+  pseudo-probe-profile.prof (6 loud: SymbolMap order); the sample-use pipelines (default / thinlto-pre-link /
+  thinlto <O2> with inline.prof, thinlto-pre-link with csspgo-import-list.prof) over SampleProfile, Inline, e2e/O2.
+- Perf: not measured; the body / callsite maps are linear lists and the coverage keys are MD5s of strings.

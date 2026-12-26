@@ -63,6 +63,47 @@ llvm/lib/Transforms/Instrumentation/, llvm/lib/Transforms/Utils/ProfileVerify.cp
   `(float)UINT64_MAX` is 2^64, times 0.5 is 2^63 (tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-update-2.ll).
 - Pseudo probes (SampleProfileProber::computeProbeId) skip `isa<IntrinsicInst>` calls only; an `invoke` of an
   intrinsic is not an IntrinsicInst and gets a call probe (counted in the hash's call count).
+- `DILocation::getBaseDiscriminator()` of a pseudo-probe discriminator is *not* its prefix-decoded value
+  (getBaseDiscriminatorFromDiscriminator, DebugInfoMetadata.h): it is the dwarf base discriminator packed in bits
+  16..18 when bit 28 is set, else the probe index. SampleProfileProber packs that value into the new call
+  discriminator, so re-running `pseudo-probe` on probed IR depends on it (Transforms/SampleProfile/
+  pseudo-probe-icp-factor.ll, found by the `pseudo-probe` sweep). Likewise `extractProbeIndex` is `& 0x1FFF` when
+  bit 28 is set and `& 0xFFFF` otherwise; getCallSiteIdentifier of a probe profile uses it.
+- `BasicBlock::isEHPad()` looks at the first non-PHI instruction: a landing pad block that starts with PHIs is an
+  EH pad, so computeEHOnlyBlocks marks it EH and the prober gives it no probe (Inline/2003-09-22-PHINodeInlineFail.ll).
+- SampleProfileProber iterates its BlockProbeIds / CallProbeIds DenseMaps in pointer order when inserting probes
+  and rewriting call discriminators; the output does not depend on that order (each probe goes to its own block,
+  DILocations are uniqued). computeEHOnlyBlocks' DenseSet worklist order does not matter either (a monotone fixed
+  point).
+- Every pseudo-probe-based (also CS / pre-inlined) profile switches on, unless given on the command line:
+  `-sample-profile-use-profi`, `-use-iterative-bfi-inference` (a global cl::opt: later BFI computations of the same
+  pipeline use the iterative inference), `-sample-profile-inline-size`, `-sample-profile-prioritized-inline`,
+  `-sample-profile-recursive-inline`, and for non-CS profiles inline limits of UINT_MAX (doInitialization).
+- The default `-use-profiled-call-graph` is **true**: the function order is the reversed scc_iterator order of the
+  ProfiledCallGraph (Root's edges and every node's edges are a std::set ordered by callee FunctionId, so the
+  SampleProfileMap iteration order does not reach it), with scc_member_iterator sorting SCC members by an MST over
+  the call weights (a multiset by weight: equal weights keep insertion order). Repeated calls between the same
+  pair *add* their weights (addProfiledCall erases and re-inserts the edge with the sum).
+- Profiles are looked up by hash: SampleProfileMap, the loader's SymbolMap and ProfiledFunctions are HashKeyMaps
+  keyed by `FunctionId::getHashCode()` = MD5 of the name, so an MD5 FunctionId and the plain name of the same
+  function hit the same entry.
+- Raw binary and ext-binary profiles carry their summary (readSummary / the ProfSummary section); only the text and
+  GCC readers compute it (computeSummary). For a CS profile the summary is computed over the context-less
+  (flattened per function) profiles unless `-profile-summary-contextless=0`.
+- InlineFunction is called with IFI.UpdateProfile = false (no callee entry count update, no caller BFI update).
+  The candidate counts are float products: `CallsiteCount = getHeadSamplesEstimate() * Factor` with a float
+  factor (1.0 without probes), i.e. the count goes through a 24-bit float mantissa.
+- The CandidateQueue is a std::priority_queue: its pop order among equal candidates is libstdc++'s push_heap /
+  pop_heap (__adjust_heap) order.
+- The stale profile matcher's report (`-report-profile-staleness`) and `-persist-profile-staleness` (an
+  `llvm.stats` named metadata node of (name, i64) pairs) are computed after matching; verified with
+  Transforms/SampleProfile/pseudo-probe-profile-mismatch.ll (stderr byte-identical).
+- -pass-remarks=sample-profile also selects the loader's inliner remarks: the -pass-remarks regex is searched in the
+  pass name, and the inliner's remarks use the pass name `sample-profile-inline`. The coverage warnings
+  (`-sample-profile-check-*-coverage`) are `warning: <subprogram file>:<subprogram line>: ...`; computeCoverage
+  works in `unsigned`.
+- ProbeFactor arguments of remarks (`Factor=`) are `float` ore::NV values, printed by raw_ostream as `%e`
+  (`1.000000e+00`).
 
 ## Pipelines with -pgo-kind=pgo-sample-use-pipeline
 
