@@ -192,6 +192,8 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // AddDiscriminators, SampleProfile (add_discriminators.goose, sample_*.goose)
+    "no-discriminators",
     // MemProfInstrumentation (memprof.goose)
     "memprof-guard-against-version-mismatch", "memprof-instrument-reads", "memprof-instrument-writes",
     "memprof-instrument-atomics", "memprof-use-callbacks", "memprof-memory-access-callback-prefix",

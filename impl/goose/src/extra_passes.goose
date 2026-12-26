@@ -81,6 +81,7 @@ import memprof_ccg_stack;
 import memprof_ccg_clone;
 import memprof_ccg_pass;
 import memprof_use;
+import add_discriminators;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -117,6 +118,7 @@ let XP_SANDBOX_VECTORIZER = 1653;
 let XP_PLACE_SAFEPOINTS = 1656;
 let XP_VERIFY_SAFEPOINT_IR = 1657;
 let XP_DECLARE_TO_ASSIGN = 1658;
+let XP_ADD_DISCRIMINATORS = 1671;
 // Names that leave the IR alone: analyses nothing here prints (RequireAnalysisPass; arg = which, for the class
 // name; function ones use XP_REQUIRE_NOOP_FN with arg >= 10), the statistics passes and ExtraFunctionPassManager<ShouldRunExtraVectorPasses> parsed from text (empty)
 let XP_STATS_NOOP_FN = 1660;
@@ -361,6 +363,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "place-safepoints" { return XP_PLACE_SAFEPOINTS as i32, 0, false; }
     if name == "verify<safepoint-ir>" { return XP_VERIFY_SAFEPOINT_IR as i32, 0, true; }
     if name == "declare-to-assign" { return XP_DECLARE_TO_ASSIGN as i32, 0, false; }
+    if name == "add-discriminators" { return XP_ADD_DISCRIMINATORS as i32, 0, false; }
     if name == "require<no-op-function>" { return XP_REQUIRE_NOOP_FN as i32, 10, true; }
     if name == "require<access-info>" { return XP_REQUIRE_NOOP_FN as i32, 11, true; }
     if name == "require<ephemerals>" { return XP_REQUIRE_NOOP_FN as i32, 12, true; }
@@ -677,6 +680,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PLACE_SAFEPOINTS => "PlaceSafepointsPass",
         XP_VERIFY_SAFEPOINT_IR => "SafepointIRVerifierPass",
         XP_DECLARE_TO_ASSIGN => "AssignmentTrackingPass",
+        XP_ADD_DISCRIMINATORS => "AddDiscriminatorsPass",
         XP_STATS_NOOP_FN => "InstCountPass",
         XP_PRINT_FUNC_PROPERTIES => "FunctionPropertiesPrinterPass",
         XP_KCFI => "KCFIPass",
@@ -815,6 +819,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_PLACE_SAFEPOINTS => { return place_safepoints_run(fv); },
         XP_VERIFY_SAFEPOINT_IR => { safepoint_verifier_run(fv); return PA_ALL; },
         XP_DECLARE_TO_ASSIGN => { return declare_to_assign_run(fv); },
+        XP_ADD_DISCRIMINATORS => { return add_discriminators_run(fv); },
         XP_STATS_NOOP_FN => { return PA_ALL; },
         XP_EXTRA_VECTOR_PASSES => { return PA_ALL; },
         XP_PRINT_FUNC_PROPERTIES => { func_properties_print(fv); return PA_ALL; },
