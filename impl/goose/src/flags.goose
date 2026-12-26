@@ -400,13 +400,13 @@ fn flags_check_unsupported() {
     let pr = flag_str("pass-remarks");
     if flag_given("pass-remarks") && pr != "wholeprogramdevirt" && pr != "loop-unroll-and-jam" && pr != "hotcoldsplit" &&
        pr != "iroutliner" && pr != "partial-inlining" && pr != "loop-vectorize" && pr != "vplan" && pr != "transform-warning" &&
-       pr != "lower-allow-check" {
+       pr != "lower-allow-check" && pr != "sample-profile" {
         fatal(str("opt: -pass-remarks=", flag_str("pass-remarks"), " (optimization remarks of other passes) is not supported yet"));
     }
     // missed / analysis remarks: partial_inliner.goose and the vectorizer remarks (remarks.goose)
     for fl in ["pass-remarks-missed", "pass-remarks-analysis"] {
         let v = flag_str(fl);
-        if flag_given(fl) && v != "partial-inlining" && !(fl == "pass-remarks-missed" && v == "iroutliner") && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" &&
+        if flag_given(fl) && v != "partial-inlining" && v != "sample-profile" && !(fl == "pass-remarks-missed" && v == "iroutliner") && v != "loop-vectorize" && v != "vplan" && v != "transform-warning" &&
            !(fl == "pass-remarks-missed" && v == "lower-allow-check") {
             fatal(str("opt: -", fl, "=", flag_str(fl), " (optimization remarks of other passes) is not supported yet"));
         }

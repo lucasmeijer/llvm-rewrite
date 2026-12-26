@@ -32,32 +32,32 @@ var sct_active: bool = false;
 
 fn ctn_new(parent: i32, fid: i32, fs: i32, line: u32, disc: u32) -> i32 {
     ctn.push(Ctn { parent: parent, fid: fid, fs: fs, line: line, disc: disc, hash: sp_frame_hash(fid, line, disc),
-                   children: iv_new(), dead: false });
+                   children: spv_new(), dead: false });
     return (ctn.len - 1) as i32;
 }
 // the position of hash h among n's children: (found, index)
 fn ctn_find(n: i32, h: u64) -> bool, i64 {
     let s = ctn[n].children;
-    for k in iv_len(s) {
-        let c = iv_get(s, k);
+    for k in spv_len(s) {
+        let c = spv_get(s, k);
         if ctn[c].hash == h { return true, k; }
         if ctn[c].hash > h { return false, k; }
     }
-    return false, iv_len(s);
+    return false, spv_len(s);
 }
 // getChildContext(CallSite, ChildName) (ChildName empty: getHottestChildContext)
 fn ctn_child(n: i32, line: u32, disc: u32, fid: i32) -> i32 {
     if spid_empty(fid) { return ctn_hottest_child(n, line, disc); }
     let f, k = ctn_find(n, sp_frame_hash(fid, line, disc));
     if !f { return -1; }
-    return iv_get(ctn[n].children, k);
+    return spv_get(ctn[n].children, k);
 }
 fn ctn_hottest_child(n: i32, line: u32, disc: u32) -> i32 {
     var best: i32 = -1;
     var mx: u64 = 0;
     let s = ctn[n].children;
-    for k in iv_len(s) {
-        let c = iv_get(s, k);
+    for k in spv_len(s) {
+        let c = spv_get(s, k);
         if ctn[c].line != line || ctn[c].disc != disc { continue; }
         let fs = ctn[c].fs;
         if fs < 0 { continue; }
@@ -69,22 +69,22 @@ fn ctn_hottest_child(n: i32, line: u32, disc: u32) -> i32 {
 fn ctn_get_or_create_child(n: i32, line: u32, disc: u32, fid: i32) -> i32 {
     let h = sp_frame_hash(fid, line, disc);
     let f, k = ctn_find(n, h);
-    if f { return iv_get(ctn[n].children, k); }
+    if f { return spv_get(ctn[n].children, k); }
     let c = ctn_new(n, fid, -1, line, disc);
-    iv_insert(ctn[n].children, k, c);
+    spv_insert(ctn[n].children, k, c);
     return c;
 }
 // insert an existing node as a child of n (moveContextSamples's AllChildContext[Hash] = NodeToMove)
 fn ctn_insert_child(n: i32, c: i32) {
     let f, k = ctn_find(n, ctn[c].hash);
     if f { sp_not_ported("SampleContextTracker: moving a context onto an existing node"); }
-    iv_insert(ctn[n].children, k, c);
+    spv_insert(ctn[n].children, k, c);
 }
 // removeChildContext
 fn ctn_remove_child(n: i32, line: u32, disc: u32, fid: i32) {
     let f, k = ctn_find(n, sp_frame_hash(fid, line, disc));
     if !f { return; }
-    iv_erase_range(ctn[n].children, k, k + 1);
+    spv_erase_range(ctn[n].children, k, k + 1);
 }
 
 // the trie in breadth-first order (SampleContextTracker::Iterator)
@@ -96,7 +96,7 @@ fn sct_bfs(out: i32[>..<]&) {
         let n = out[k];
         k++;
         let s = ctn[n].children;
-        for j in iv_len(s) { out.push(iv_get(s, j)); }
+        for j in spv_len(s) { out.push(spv_get(s, j)); }
     }
 }
 
@@ -230,8 +230,8 @@ fn sct_indirect_callee_samples(dl: i32, out: i32[>..<]&) {
     if cn < 0 { sp_not_ported("SampleContextTracker: an indirect call without a context node (LLVM dereferences null)"); }
     let l, d = sct_callsite_id(dl);
     let s = ctn[cn].children;
-    for k in iv_len(s) {
-        let c = iv_get(s, k);
+    for k in spv_len(s) {
+        let c = spv_get(s, k);
         if ctn[c].line != l || ctn[c].disc != d { continue; }
         if ctn[c].fs >= 0 { out.push(ctn[c].fs); }
     }
@@ -278,7 +278,7 @@ fn sct_move(to_parent: i32, line: u32, disc: u32, node: i32) -> i32 {
         let fs = ctn[n].fs;
         if fs >= 0 { hm_put(sct_node_of, (fs as i64) as u64, n as i64); spfs[fs].state = spfs[fs].state | SPC_SYNTHETIC; }
         let s = ctn[n].children;
-        for j in iv_len(s) { let c = iv_get(s, j); ctn[c].parent = n; q.push(c); }
+        for j in spv_len(s) { let c = spv_get(s, j); ctn[c].parent = n; q.push(c); }
     }
     return node;
 }
@@ -304,7 +304,7 @@ recursive fn sct_promote_merge(from: i32, to_parent: i32) -> i32 {
     sct_merge_node(from, to);
     let base = sct_stk.len;
     let s = ctn[from].children;
-    for j in iv_len(s) { sct_stk.push(iv_get(s, j)); }
+    for j in spv_len(s) { sct_stk.push(spv_get(s, j)); }
     let top = sct_stk.len;
     var j = base;
     while j < top {
@@ -312,7 +312,7 @@ recursive fn sct_promote_merge(from: i32, to_parent: i32) -> i32 {
         j++;
     }
     sct_stk.resize(base);
-    iv_clear(ctn[from].children);
+    spv_clear(ctn[from].children);
     if to_root { ctn_remove_child(from_parent, ol, od, ctn[to].fid); }
     return to;
 }

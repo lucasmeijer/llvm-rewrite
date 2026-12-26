@@ -21584,11 +21584,14 @@ tests/imported/llvm/Transforms/SampleProfile/cold-indirect-call.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/cold-indirect-call.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/coro-annotate.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/coro-annotate.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/cov-zero-samples.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/cov-zero-samples.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list-callee-samples.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list-callee-samples.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list-preinliner.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list-preinliner.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/csspgo-import-list.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/csspgo-inline-icall.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/csspgo-inline-icall.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/csspgo-inline.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/csspgo-summary.ll::analysis
@@ -21633,7 +21636,9 @@ tests/imported/llvm/Transforms/SampleProfile/inline-cold.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/inline-cold.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-combine.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/inline-combine.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/inline-coverage.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/inline-coverage.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/inline-hot-callsite-threshold.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/inline-hot-callsite-threshold.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/inline-mergeprof-dup.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/inline-mergeprof-dup.ll::roundtrip
@@ -21655,6 +21660,7 @@ tests/imported/llvm/Transforms/SampleProfile/nodebug-error.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/nodebug-error.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/nodebug.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/nodebug.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/nolocinfo.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/nolocinfo.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/norepeated-icp-2.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/norepeated-icp-2.ll::roundtrip
@@ -21668,7 +21674,9 @@ tests/imported/llvm/Transforms/SampleProfile/offset.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/offset.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/overflow.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/overflow.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/profile-context-order.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-context-order.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/profile-context-tracker.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-context-tracker.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/profile-correlation-irreducible-loops.ll::roundtrip
@@ -21702,6 +21710,7 @@ tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-desc-guid.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-desc-guid.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-eh.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-eh.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-icp-factor.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-icp-factor.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-instcombine.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-instcombine.ll::roundtrip
@@ -21715,6 +21724,7 @@ tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-missing-probe.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-missing-probe.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-no-debug-info.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-no-debug-info.ll::roundtrip
+tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-profile-metadata-2.ll::analysis
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-profile-metadata-2.ll::roundtrip
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-profile-metadata.ll::opt
 tests/imported/llvm/Transforms/SampleProfile/pseudo-probe-profile-metadata.ll::roundtrip

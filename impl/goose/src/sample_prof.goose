@@ -684,3 +684,49 @@ fn spm_find(k: u64) -> i32 { spmm_find(0, k) }
 fn spm_insert(k: u64, fs: i32) { spmm_insert(0, k, fs); }
 fn spm_erase(k: u64) { spmm_erase(0, k); }
 fn spm_list(out: i32[>..<]&) { spmm_list(0, out); }
+
+// ---------------------------------------------------------------------------------------------
+// Growable i32 vectors of the sample profile code (a copy of ivec.goose with its own pools: the LazyCallGraph
+// drops every ivec with iv_reset() when it is rebuilt, which the matcher's buildTopDownFuncOrder does)
+struct SpvRec { at: i32, n: i32, cap: i32 }
+var spvr: SpvRec[>..];
+var spvd: i32[>..];
+fn spv_new() -> i32 { let h = spvr.len as i32; spvr.push(SpvRec { at: 0, n: 0, cap: 0 }); return h; }
+fn spv_len(h: i32) -> i64 { spvr[h].n as i64 }
+fn spv_get(h: i32, k: i64) -> i32 { spvd[(spvr[h].at as i64) + k] }
+fn spv_set(h: i32, k: i64, v: i32) { spvd[(spvr[h].at as i64) + k] = v; }
+fn spv_clear(h: i32) { spvr[h].n = 0; }
+fn spv_reserve(h: i32, need: i64) {
+    let cap = spvr[h].cap as i64;
+    if need <= cap { return; }
+    var ncap = cap * 2;
+    if ncap < 4 { ncap = 4; }
+    while ncap < need { ncap *= 2; }
+    let nat = spvd.len;
+    let at = spvr[h].at as i64;
+    let n = spvr[h].n as i64;
+    for k in n { let e = spvd[at + k]; spvd.push(e); }
+    for k in ncap - n { spvd.push(-1); }
+    spvr[h].at = nat as i32;
+    spvr[h].cap = ncap as i32;
+}
+fn spv_push(h: i32, v: i32) {
+    let n = spv_len(h);
+    spv_reserve(h, n + 1);
+    spvd[(spvr[h].at as i64) + n] = v;
+    spvr[h].n = (n + 1) as i32;
+}
+fn spv_insert(h: i32, at: i64, v: i32) {
+    let n = spv_len(h);
+    spv_reserve(h, n + 1);
+    spvr[h].n = (n + 1) as i32;
+    var k = n - 1;
+    while k >= at { spv_set(h, k + 1, spv_get(h, k)); k--; }
+    spv_set(h, at, v);
+}
+fn spv_erase_range(h: i32, b: i64, e: i64) {
+    let n = spv_len(h);
+    let d = e - b;
+    for k in e..n { spv_set(h, k - d, spv_get(h, k)); }
+    spvr[h].n = (n - d) as i32;
+}

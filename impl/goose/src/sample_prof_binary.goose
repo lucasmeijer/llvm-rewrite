@@ -333,13 +333,44 @@ fn spb_read_func_profiles_for_module(start: i64) {
     var order: i32[>..<] = [];
     spb_dense_set_str_order(names[..], order);
     if sp_is_cs {
-        sp_not_ported("ext-binary CS profiles (readFuncProfiles with a context list)");
+        var md5s = hm_new();
+        var namesset = hm_new();
+        for n in order {
+            if spb_md5 { hm_put(md5s, md5_hash_u64(sbytes(n)), 1); } else { hm_put(namesset, (n as i64) as u64, 1); }
+        }
+        var common: i32 = -1;
+        for k in spb_fol_fs.len {
+            let c = spb_fol_fs[k];
+            let fid = spfs[c].fid;
+            var hit = false;
+            if spb_md5 { hit = hm_has(md5s, spid_hash(fid)); }
+            else { hit = spid_is_str(fid) && hm_has(namesset, (spid[fid].name as i64) as u64); }
+            if hit { if common < 0 || !spb_ctx_is_prefix_of(common, c) { common = c; } }
+            if common == c || (common >= 0 && spb_ctx_is_prefix_of(common, c)) {
+                spb_read_func_profile(start + (spb_fol_off[k] as i64));
+            }
+        }
     } else {
         for n in order {
             let j = hm_get(spb_fot, md5_hash_u64(sbytes(n)), -1);
             if j >= 0 { spb_read_func_profile(start + ((j - 1) as! i64)); }
         }
     }
+}
+// SampleContext::isPrefixOf(That): the leaf function and the leading frames (with locations) of This
+fn spb_ctx_is_prefix_of(a: i32, b: i32) -> bool {
+    let na = spfs[a].nctx as i64;
+    let nb = spfs[b].nctx as i64;
+    if nb < na || na == 0 { return false; }
+    let fa = spfr[(spfs[a].ctx as i64) + na - 1];
+    let fb = spfr[(spfs[b].ctx as i64) + na - 1];
+    if fa.fid != fb.fid { return false; }
+    for k in na - 1 {
+        let x = spfr[(spfs[a].ctx as i64) + k];
+        let y = spfr[(spfs[b].ctx as i64) + k];
+        if x.fid != y.fid || x.line != y.line || x.disc != y.disc { return false; }
+    }
+    return true;
 }
 // FunctionSamples::getCanonicalFnName(F) (also in sample_profile.goose; repeated here to keep the reader below it)
 fn sp_fn_canonical_name(f: i32) -> const u8[:] {

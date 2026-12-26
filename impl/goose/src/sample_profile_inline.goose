@@ -25,6 +25,7 @@ import sample_profile;
 import sample_profile_probe;
 import sample_context_tracker;
 import ivec;
+import remarks;
 
 let SPI_NOMORE_ICP: u64 = 0xFFFFFFFFFFFFFFFF;   // NOMORE_ICP_MAGICNUM
 
@@ -241,13 +242,17 @@ fn spi_should_inline_candidate(cb: i32, cfs: i32, count: u64) -> ICost {
 // tryInlineCandidate: inlined call sites in ifi_inlined_call_sites
 fn spi_try_inline_candidate(cb: i32, cfs: i32, count: u64, dist: f32) -> bool {
     if spo_disable_inlining { return false; }
+    let callee = called_function(cb);
+    let dl = inst_get_md(cb, MDK_DBG);
+    let bb = inst_parent(cb);
     let cost = spi_should_inline_candidate(cb, cfs, count);
-    if icost_is_never(cost) { return false; }
+    if icost_is_never(cost) { spi_remark_simple(RK_ANALYSIS, "InlineFail", dl, bb, "incompatible inlining"); return false; }
     if !icost_bool(cost) { return false; }
     ifi_update_profile = false;
     let ok = inline_function(cb, true, true, false, false, false, -1);
     ifi_update_profile = true;
     if !ok { return false; }
+    spi_remark_inlined(dl, bb, callee, block_func(bb), cost);
     if sp_is_cs { sct_mark_inlined(cfs); }
     if dist < 1.0 {
         var sites: i32[>..<] = [];
@@ -323,7 +328,7 @@ fn spi_find_external_candidate(cb: i32, fs: i32, guids: u64[>..<]&, thr0: u64) {
             b = spb[b].next;
         }
         let ch = ctn[node].children;
-        for k in iv_len(ch) { q.push(iv_get(ch, k)); }
+        for k in spv_len(ch) { q.push(spv_get(ch, k)); }
     }
 }
 fn spi_guid_add(guids: u64[>..<]&, g: u64) { for x in guids { if x == g { return; } } guids.push(g); }
@@ -391,7 +396,8 @@ fn spi_inline_hot_functions(fv: i32, guids: u64[>..<]&) -> bool {
             }
             // CIS.insert(CIS.begin(), ...)
             tmp.resize(0);
-            if hot { for x in all { tmp.push(x); } } else { for x in cold { tmp.push(x); } }
+            if hot { for x in all { tmp.push(x); } spi_remark_candidates(all, fv, true); }
+            else { for x in cold { tmp.push(x); } spi_remark_candidates(cold, fv, false); }
             for x in cis { tmp.push(x); }
             cis.resize(0);
             for x in tmp { cis.push(x); }
@@ -565,6 +571,15 @@ fn spi_promote_merge_not_inlined(fv: i32) {
         let i = spi_nis_call[k];
         let callee = called_function(i);
         if callee < 0 || func_is_decl(callee) { continue; }
+        if rm_enabled(RK_ANALYSIS, SPI_RPASS) {
+            rm_start(RK_ANALYSIS, SPI_RPASS, "NotInline", inst_get_md(i, MDK_DBG), inst_parent(i));
+            rm_str("previous inlining not repeated: '");
+            rm_nv("Callee", val_name(callee), -1);
+            rm_str("' into '");
+            rm_nv("Caller", val_name(fv), -1);
+            rm_str("'");
+            rm_finish();
+        }
         let fs = spi_nis_fs[k];
         if spfs[fs].total == 0 && spfs_head_estimate(fs) == 0 { continue; }
         if (spfs[fs].attrs & SPA_DUPLICATED_INTO_BASE) != 0 { continue; }
@@ -588,4 +603,80 @@ fn spi_promote_merge_not_inlined(fv: i32) {
             spi_ni_count[j] += spfs_head_estimate(fs);
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Remarks (pass "sample-profile-inline": CSINLINE_DEBUG; -annotate-sample-profile-inline-phase fails loudly)
+
+let SPI_RPASS: const u8[:] = "sample-profile-inline";
+// emitOptimizationRemarksForInlineCandidates
+fn spi_remark_candidates(cands: i32[>..<]&, fv: i32, hot: bool) {
+    if !rm_enabled(RK_ANALYSIS, SPI_RPASS) { return; }
+    for i in cands {
+        let cf = called_function(i);
+        if cf < 0 { continue; }
+        rm_start(RK_ANALYSIS, SPI_RPASS, "InlineAttempt", inst_get_md(i, MDK_DBG), inst_parent(i));
+        rm_str(if hot { "previous inlining reattempted for hotness: '" } else { "previous inlining reattempted for size: '" });
+        rm_nv("Callee", val_name(cf), -1);
+        rm_str("' into '");
+        rm_nv("Caller", val_name(fv), -1);
+        rm_str("'");
+        rm_finish();
+    }
+}
+// operator<<(Remark, InlineCost)
+fn spi_remark_cost(c: ICost) {
+    if icost_is_always(c) { rm_str("(cost=always)"); }
+    else if icost_is_never(c) { rm_str("(cost=never)"); }
+    else {
+        rm_str("(cost=");
+        rm_nv("Cost", str(c.cost), -1);
+        rm_str(", threshold=");
+        rm_nv("Threshold", str(c.threshold), -1);
+        rm_str(")");
+    }
+    if c.reason >= 0 { rm_str(": "); rm_nv("Reason", sbytes(c.reason), -1); }
+}
+// emitInlinedIntoBasedOnCost(ORE, DLoc, Block, Callee, Caller, IC, ForProfileContext = true, PassName)
+fn spi_remark_inlined(dl: i32, bb: i32, callee: i32, caller: i32, c: ICost) {
+    if !rm_enabled(RK_PASSED, SPI_RPASS) { return; }
+    rm_start(RK_PASSED, SPI_RPASS, if icost_is_always(c) { "AlwaysInline" } else { "Inlined" }, dl, bb);
+    rm_str("'");
+    rm_nv("Callee", val_name(callee), -1);
+    rm_str("' inlined into '");
+    rm_nv("Caller", val_name(caller), -1);
+    rm_str("'");
+    rm_str(" to match profiling context");
+    rm_str(" with ");
+    spi_remark_cost(c);
+    // addLocationToRemarks
+    if dl >= 0 {
+        rm_str(" at callsite ");
+        var first = true;
+        var d = dl;
+        while d >= 0 {
+            if !first { rm_str(" @ "); }
+            let sp = di_scope_subprogram(di_slot(d, "scope"));
+            let off = ((di_int(d, "line") - (if sp >= 0 { di_int(sp, "line") } else { 0 })) & 0xFFFFFFFF) as u64;
+            let disc = spl_base_disc(d);
+            var nm: const u8[:] = "";
+            if sp >= 0 { nm = di_str(sp, "linkageName"); if nm.len == 0 { nm = di_str(sp, "name"); } }
+            rm_str(nm);
+            rm_str(":");
+            rm_nv("Line", str(off), -1);
+            rm_str(":");
+            rm_nv("Column", str(di_int(d, "column")), -1);
+            if disc != 0 { rm_str("."); rm_nv("Disc", str(disc), -1); }
+            first = false;
+            d = di_slot(d, "inlinedAt");
+        }
+        rm_str(";");
+    }
+    rm_finish();
+}
+fn spi_remark_simple(kind: i64, name: const u8[:], dl: i32, bb: i32, msg: const u8[:]) {
+    if !rm_enabled(kind, SPI_RPASS) { return; }
+    rm_start(kind, SPI_RPASS, name, dl, bb);
+    rm_str(msg);
+    rm_finish();
 }

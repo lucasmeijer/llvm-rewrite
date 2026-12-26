@@ -22,6 +22,7 @@ import sample_prof_binary;
 import sample_profile_probe;
 import sample_profile_matcher;
 import sample_context_tracker;
+import remarks;
 
 var spp_guids_in_profile = hm_new();
 
@@ -148,10 +149,62 @@ fn spp_generate_md_prof(fv: i32) {
         let has, tw = prof_extract_total_weight(ti);
         if maxw > 0 && (!has || overwrite) {
             pd_set(ti, ws[..], false, false);
+            if rm_enabled(RK_PASSED, "sample-profile") {
+                // MaxDestInst: the hottest successor's getFirstNonPHIOrDbgOrLifetime()
+                var md: i32 = -1;
+                var mw: u64 = 0;
+                for k in ns {
+                    let sb = term_succ(ti, k);
+                    var w = spl_ew_get(bb, sb);
+                    if w > 0xFFFFFFFF { w = 0xFFFFFFFF; }
+                    if w != 0 && w > mw { mw = w; md = sb; }
+                }
+                var mi = block_first(md);
+                while mi >= 0 && (iop(mi) == OP_PHI || inst_iid(mi) == IID_pseudoprobe || inst_is_lifetime_start_or_end(mi)) { mi = inst_next(mi); }
+                rm_start(RK_PASSED, "sample-profile", "PopularDest", inst_get_md(mi, MDK_DBG), md);
+                rm_str("most popular destination for conditional branches at ");
+                var lb: u8[>..] = [];
+                rm_debug_loc_arg(inst_get_md(ti, MDK_DBG), lb);
+                rm_nv("CondBranchesLoc", lb[..], inst_get_md(ti, MDK_DBG));
+                rm_finish();
+            }
         } else if overwrite {
             inst_erase_md(ti, MDK_PROF);
         }
         bb = block_next(bb);
+    }
+}
+
+// computeCoverage(Used, Total) (unsigned)
+fn spp_coverage(used: u64, total: u64) -> u64 {
+    let u = used & 0xFFFFFFFF;
+    let t = total & 0xFFFFFFFF;
+    if t == 0 { return 100; }
+    return ((u * 100) & 0xFFFFFFFF) / t;
+}
+// emitCoverageRemarks
+fn spp_emit_coverage_remarks(fv: i32) {
+    let rc = flag_u64("sample-profile-check-record-coverage", 0) & 0xFFFFFFFF;
+    let sc = flag_u64("sample-profile-check-sample-coverage", 0) & 0xFFFFFFFF;
+    if rc == 0 && sc == 0 { return; }
+    let sp = dinfo_func_subprogram(fv);
+    let file = if sp >= 0 && di_slot(sp, "file") >= 0 { di_str(di_slot(sp, "file"), "filename") } else { "" };
+    let line = if sp >= 0 { di_int(sp, "line") } else { 0 };
+    if rc != 0 {
+        let used = spl_cov_used_records(spl_samples, spi_prof_acc_syms);
+        let total = spl_cov_body_records(spl_samples, spi_prof_acc_syms);
+        let cov = spp_coverage(used, total);
+        if cov < rc {
+            errbuf.append(str("warning: ", file, ":", line, ": ", used & 0xFFFFFFFF, " of ", total & 0xFFFFFFFF, " available profile records (", cov, "%) were applied\n"));
+        }
+    }
+    if sc != 0 {
+        let used = spl_cov_total;
+        let total = spl_cov_body_samples(spl_samples, spi_prof_acc_syms);
+        let cov = spp_coverage(used, total);
+        if cov < sc {
+            errbuf.append(str("warning: ", file, ":", line, ": ", used, " of ", total, " available profile samples (", cov, "%) were applied\n"));
+        }
     }
 }
 
@@ -165,7 +218,7 @@ fn spp_emit_annotations(fv: i32) -> bool {
     if sp < 0 {
         // getFunctionLoc: the warning
         if !flag_bool("no-warn-sample-unused", false) {
-            write_stderr(str("warning: No debug information found in function ", val_name(fv), ": Function profile not used\n"));
+            errbuf.append(str("warning: No debug information found in function ", val_name(fv), ": Function profile not used\n"));
         }
         return false;
     }
@@ -174,9 +227,9 @@ fn spp_emit_annotations(fv: i32) -> bool {
     var guids: u64[>..<] = [];
     if spo_prioritized { if spi_inline_hot_functions_with_priority(fv, guids) { changed = true; } }
     else { if spi_inline_hot_functions(fv, guids) { changed = true; } }
-    spl_clear_function_data();
     if spl_compute_and_propagate(fv, guids) { changed = true; }
     if changed { spp_generate_md_prof(fv); }
+    spp_emit_coverage_remarks(fv);
     return changed;
 }
 

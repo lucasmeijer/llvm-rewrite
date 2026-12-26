@@ -30,6 +30,7 @@ import sample_prof_reader;
 import sample_profile_probe;
 import sample_profile_inference;
 import sample_context_tracker;
+import remarks;
 
 // ---------------------------------------------------------------------------------------------
 // Options (cl::opts of SampleProfile.cpp and SampleProfileLoaderBaseUtil.cpp)
@@ -63,11 +64,6 @@ fn spo_init() {
     spo_inline_limit_min = flag_u64("sample-profile-inline-limit-min", 100);
     spo_inline_limit_max = flag_u64("sample-profile-inline-limit-max", 10000);
     spo_max_prop_iter = flag_u64("sample-profile-max-propagate-iterations", 100);
-    if flag_given("sample-profile-check-record-coverage") || flag_given("sample-profile-check-sample-coverage") {
-        if flag_int("sample-profile-check-record-coverage", 0) != 0 || flag_int("sample-profile-check-sample-coverage", 0) != 0 {
-            sp_not_ported("-sample-profile-check-record-coverage / -sample-profile-check-sample-coverage");
-        }
-    }
     if spo_bool("profile-sample-block-accurate", false) { sp_not_ported("-profile-sample-block-accurate"); }
     if flag_str("sample-profile-inline-replay").len > 0 { sp_not_ported("-sample-profile-inline-replay"); }
     if spo_bool("annotate-sample-profile-inline-phase", false) { sp_not_ported("-annotate-sample-profile-inline-phase"); }
@@ -141,27 +137,27 @@ var pcg_nodes: PcgNode[>..];
 var pcg_edges: PcgEdge[>..];
 var pcg_by_fid = hm_new();
 
-fn pcg_reset() { pcg_nodes.resize(0); pcg_edges.resize(0); hm_clear(pcg_by_fid); pcg_nodes.push(PcgNode { fid: 0, edges: iv_new() }); }
+fn pcg_reset() { pcg_nodes.resize(0); pcg_edges.resize(0); hm_clear(pcg_by_fid); pcg_nodes.push(PcgNode { fid: 0, edges: spv_new() }); }
 // edges set: (index of target's edge or insertion point)
 fn pcg_edge_find(n: i32, dst: i32) -> bool, i64 {
     let s = pcg_nodes[n].edges;
     let nm = pcg_nodes[dst].fid;
-    for k in iv_len(s) {
-        let c = spid_cmp(pcg_nodes[pcg_edges[iv_get(s, k)].dst].fid, nm);
+    for k in spv_len(s) {
+        let c = spid_cmp(pcg_nodes[pcg_edges[spv_get(s, k)].dst].fid, nm);
         if c == 0 { return true, k; }
         if c > 0 { return false, k; }
     }
-    return false, iv_len(s);
+    return false, spv_len(s);
 }
 fn pcg_add_function(fid: i32) {
     if hm_has(pcg_by_fid, spid_hash(fid)) { return; }
     let n = pcg_nodes.len as i32;
-    pcg_nodes.push(PcgNode { fid: fid, edges: iv_new() });
+    pcg_nodes.push(PcgNode { fid: fid, edges: spv_new() });
     hm_put(pcg_by_fid, spid_hash(fid), n as i64);
     let found, at = pcg_edge_find(0, n);
     if !found {
         pcg_edges.push(PcgEdge { src: 0, dst: n, w: 0 });
-        iv_insert(pcg_nodes[0].edges, at, (pcg_edges.len - 1) as i32);
+        spv_insert(pcg_nodes[0].edges, at, (pcg_edges.len - 1) as i32);
     }
 }
 fn pcg_add_call(caller: i32, callee: i32, w: u64) {
@@ -170,12 +166,12 @@ fn pcg_add_call(caller: i32, callee: i32, w: u64) {
     let cr = hm_get(pcg_by_fid, spid_hash(caller), -1) as i32;
     let found, at = pcg_edge_find(cr, ce as i32);
     if found {
-        let e = iv_get(pcg_nodes[cr].edges, at);
+        let e = spv_get(pcg_nodes[cr].edges, at);
         pcg_edges[e].w += w;
         return;
     }
     pcg_edges.push(PcgEdge { src: cr, dst: ce as i32, w: w });
-    iv_insert(pcg_nodes[cr].edges, at, (pcg_edges.len - 1) as i32);
+    spv_insert(pcg_nodes[cr].edges, at, (pcg_edges.len - 1) as i32);
 }
 // addProfiledCalls
 recursive fn pcg_add_calls(fs: i32) {
@@ -203,15 +199,15 @@ recursive fn pcg_add_calls(fs: i32) {
 fn pcg_add_cs() {
     var q: i32[>..<] = [];
     let rs = ctn[ctn_root].children;
-    for k in iv_len(rs) { let c = iv_get(rs, k); pcg_add_function(ctn[c].fid); q.push(c); }
+    for k in spv_len(rs) { let c = spv_get(rs, k); pcg_add_function(ctn[c].fid); q.push(c); }
     var qi: i64 = 0;
     while qi < q.len {
         let caller = q[qi];
         qi++;
         let cfs = ctn[caller].fs;
         let s = ctn[caller].children;
-        for k in iv_len(s) {
-            let callee = iv_get(s, k);
+        for k in spv_len(s) {
+            let callee = spv_get(s, k);
             pcg_add_function(ctn[callee].fid);
             q.push(callee);
             var w: u64 = 0;
@@ -250,8 +246,8 @@ fn pcg_sccs() {
             let top = vs_node.len - 1;
             let nd = vs_node[top];
             let s = pcg_nodes[nd].edges;
-            if vs_next[top] >= iv_len(s) { break; }
-            let child = pcg_edges[iv_get(s, vs_next[top])].dst;
+            if vs_next[top] >= spv_len(s) { break; }
+            let child = pcg_edges[spv_get(s, vs_next[top])].dst;
             vs_next[top] += 1;
             if visit[child] == 0 {
                 num++; visit[child] = num; stk.push(child); vs_node.push(child); vs_next.push(0); vs_min.push(num);
@@ -284,8 +280,8 @@ fn pcg_sort_scc(nodes: i32[>..<]&) {
     var sorted: i32[>..<] = [];
     for x in nodes {
         let s = pcg_nodes[x].edges;
-        for k in iv_len(s) {
-            let e = iv_get(s, k);
+        for k in spv_len(s) {
+            let e = spv_get(s, k);
             if hm_has(in_scc, (pcg_edges[e].dst as i64) as u64) { sorted.push(e); }
         }
     }
@@ -329,8 +325,8 @@ fn pcg_sort_scc(nodes: i32[>..<]&) {
         qi++;
         out.push(nd);
         let s = pcg_nodes[nd].edges;
-        for k in iv_len(s) {
-            let e = iv_get(s, k);
+        for k in spv_len(s) {
+            let e = spv_get(s, k);
             let d = (pcg_edges[e].dst as i64) as u64;
             if !hm_has(in_scc, d) { continue; }
             let is_mst = hm_has(mst, (e as i64) as u64);
@@ -529,6 +525,7 @@ fn spl_ec_get(b: i32) -> i32 { hm_get(spl_ec, spl_k(b), -1) as i32 }
 
 // clearFunctionData
 fn spl_clear_function_data() {
+    spl_cov_clear();
     hm_clear(spl_bw); hm_clear(spl_ew); hm_clear(spl_vb); hm_clear(spl_ve); hm_clear(spl_ec);
     hm_clear(spl_pred_at); hm_clear(spl_pred_n); hm_clear(spl_succ_at); hm_clear(spl_succ_n);
     spl_adj.resize(0);
@@ -574,7 +571,24 @@ fn spl_inst_weight(i: i32) -> bool, u64 {
         if fs < 0 { return false, 0; }
         let ok, r = spfs_find_samples_at(fs, pid, pdisc);
         if !ok { return false, 0; }
-        return true, ((r as f32) * pf) as! u64;
+        let samples = ((r as f32) * pf) as! u64;
+        if spl_mark_samples_used(fs, pid, 0, samples) && rm_enabled(RK_ANALYSIS, "sample-profile") {
+            rm_start(RK_ANALYSIS, "sample-profile", "AppliedSamples", inst_get_md(i, MDK_DBG), inst_parent(i));
+            rm_str("Applied ");
+            rm_nv("NumSamples", str(samples), -1);
+            rm_str(" samples from profile (ProbeId=");
+            rm_nv("ProbeId", str(pid), -1);
+            if pdisc != 0 { rm_str("."); rm_nv("Discriminator", str(pdisc), -1); }
+            rm_str(", Factor=");
+            var fb: u8[>..] = [];
+            spl_write_double_exp(fb, pf as f64);
+            rm_nv("Factor", fb[..], -1);
+            rm_str(", OriginalSamples=");
+            rm_nv("OriginalSamples", str(r), -1);
+            rm_str(")");
+            rm_finish();
+        }
+        return true, samples;
     }
     let dl = inst_get_md(i, MDK_DBG);
     if dl < 0 { return false, 0; }
@@ -587,7 +601,84 @@ fn spl_inst_weight(i: i32) -> bool, u64 {
     let off = spl_offset(dl);
     let d = if flag_bool("enable-fs-discriminator", false) { dil_discriminator(dl) } else { spl_base_disc(dl) };
     let ok, r = spfs_find_samples_at(fs, off, d);
+    if ok && spl_mark_samples_used(fs, off, d, r) && rm_enabled(RK_ANALYSIS, "sample-profile") {
+        rm_start(RK_ANALYSIS, "sample-profile", "AppliedSamples", dl, inst_parent(i));
+        rm_str("Applied ");
+        rm_nv("NumSamples", str(r), -1);
+        rm_str(" samples from profile (offset: ");
+        rm_nv("LineOffset", str(off), -1);
+        if d != 0 { rm_str("."); rm_nv("Discriminator", str(d), -1); }
+        rm_str(")");
+        rm_finish();
+    }
     return ok, r;
+}
+
+// SampleCoverageTracker: (FunctionSamples, location) -> count, the used records per FunctionSamples, TotalUsedSamples
+var spl_cov = hm_new();
+var spl_cov_n = hm_new();
+var spl_cov_total: u64 = 0;
+fn spl_cov_clear() { hm_clear(spl_cov); hm_clear(spl_cov_n); spl_cov_total = 0; }
+// markSamplesUsed: true the first time
+fn spl_mark_samples_used(fs: i32, line: u32, disc: u32, samples: u64) -> bool {
+    let k = md5_hash_u64(str(fs, ":", line, ".", disc));
+    let c = hm_get(spl_cov, k, 0) + 1;
+    hm_put(spl_cov, k, c);
+    if c == 1 {
+        spl_cov_total += samples;
+        hm_put(spl_cov_n, (fs as i64) as u64, hm_get(spl_cov_n, (fs as i64) as u64, 0) + 1);
+        return true;
+    }
+    return false;
+}
+// countUsedRecords / countBodyRecords / countBodySamples (hot callsites only, callsiteIsHot)
+recursive fn spl_cov_used_records(fs: i32, accs: bool) -> u64 {
+    var n = hm_get(spl_cov_n, (fs as i64) as u64, 0) as u64;
+    var c = spfs[fs].cs;
+    while c >= 0 { if spl_cov_hot(spc[c].fs, accs) { n += spl_cov_used_records(spc[c].fs, accs); } c = spc[c].next; }
+    return n;
+}
+recursive fn spl_cov_body_records(fs: i32, accs: bool) -> u64 {
+    var n = spfs_body_size(fs) as u64;
+    var c = spfs[fs].cs;
+    while c >= 0 { if spl_cov_hot(spc[c].fs, accs) { n += spl_cov_body_records(spc[c].fs, accs); } c = spc[c].next; }
+    return n;
+}
+recursive fn spl_cov_body_samples(fs: i32, accs: bool) -> u64 {
+    var t: u64 = 0;
+    var b = spfs[fs].body;
+    while b >= 0 { t += spb[b].samples; b = spb[b].next; }
+    var c = spfs[fs].cs;
+    while c >= 0 { if spl_cov_hot(spc[c].fs, accs) { t += spl_cov_body_samples(spc[c].fs, accs); } c = spc[c].next; }
+    return t;
+}
+fn spl_cov_hot(fs: i32, accs: bool) -> bool {
+    let t = spfs[fs].total;
+    if accs { return !psi_is_cold_count(t); }
+    return psi_is_hot_count(t);
+}
+
+// raw_ostream << double (write_double, FloatStyle::Exponent: "%.6e")
+fn spl_write_double_exp(out: u8[>..]&, v0: f64) {
+    var v = v0;
+    if v < 0.0 { out.push('-'); v = -v; }
+    var e: i64 = 0;
+    if v != 0.0 {
+        while v >= 10.0 { v = v / 10.0; e++; }
+        while v < 1.0 { v = v * 10.0; e--; }
+    }
+    var m = (v * 1000000.0 + 0.5) as u64;
+    if m >= 10000000 { m = m / 10; e++; }
+    format_u64_dec(out, m / 1000000);
+    out.push('.');
+    var frac = m % 1000000;
+    var digits: u8[6] = [0, 0, 0, 0, 0, 0];
+    for k in 6 { digits[5 - k] = ((frac % 10) as u8) + 48; frac = frac / 10; }
+    for k in 6 { out.push(digits[k]); }
+    out.push('e');
+    if e < 0 { out.push('-'); e = -e; } else { out.push('+'); }
+    if e < 10 { out.push('0'); }
+    format_u64_dec(out, e as u64);
 }
 // getBlockWeight
 fn spl_block_weight(bb: i32) -> bool, u64 {

@@ -586,7 +586,7 @@ fn spm_run_on_function(f: i32) {
         let mismatch = sp_is_probe_based && !ppm_profile_is_valid(f, fs);
         let run_cfg = !sp_is_probe_based || mismatch;
         let run_cg = spm_salvage_unused;
-        if mismatch && spm_lto_phase == 1 { sp_not_ported("the profile-checksum-mismatch attribute (ThinLTO pre-link stale profile matching)"); }
+        if mismatch && spm_lto_phase == 1 { spm_add_fn_str_attr(f, "profile-checksum-mismatch"); }
         let lm = spm_locmap_for(fs);
         spm_run_stale_matching(f, ir0, ir1, pr0, pr1, lm, run_cfg, run_cg);
         if run_cfg && (spm_report || spm_persist) { spm_record_states(f, ir0, ir1, pr0, pr1, lm); }
@@ -836,4 +836,22 @@ fn spm_run_on_module(m: i32, lto_phase: i64) {
         for fs in pl { spm_distribute(fs); }
     }
     spm_compute_and_report(m);
+}
+
+// F.addFnAttr(Kind): a string attribute without a value
+fn spm_add_fn_str_attr(f: i32, k: const u8[:]) {
+    let g = glob_of(f);
+    let l = globs[g].attrs;
+    let s = alist_fn(l);
+    var xs: i32[>..<] = [];
+    for j in aset_n(s) {
+        let a = aset_attr(s, j);
+        if attrs[a].kind == 0 && sbytes(attrs[a].skey) == k { continue; }
+        xs.push(a);
+    }
+    xs.push(attr_str(k, "", false));
+    var sets: i32[>..<] = [];
+    sets.push(aset_get(xs));
+    if l != 0 { for j in (alists[l].n as i64) { if j > 0 { sets.push(alist_runs[alists[l].at + j]); } } }
+    globs[g].attrs = alist_get(sets);
 }
