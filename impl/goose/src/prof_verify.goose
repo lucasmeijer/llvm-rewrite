@@ -15,6 +15,7 @@ import ipo_globals;
 import inline_function;
 import pgo_use;
 import autoupgrade;
+import instrumentor_cfg;
 import profdata;
 import simplifycfg;
 
@@ -40,10 +41,11 @@ fn pv_asm_only(fv: i32) -> bool {
     }
     return true;
 }
-// emitProfileError: LLVMContext::emitError (opt exits)
+// emitProfileError: LLVMContext::emitError prints the error and opt goes on; NewPMDriver then exits 1 without
+// writing the output (HasErrors, opt.goose)
 fn pv_error(fv: i32, msg: const u8[:]) {
-    write_stderr(str("error: Profile verification failed for function '", val_name(fv), "': ", msg, "\n"));
-    exit(1);
+    errs(str("error: Profile verification failed for function '", val_name(fv), "': ", msg, "\n"));
+    inm_had_error = true;
 }
 fn pv_weights(i: i32, ws: const u64[:]) {
     var opsv: i32[>..<] = [];
@@ -118,6 +120,7 @@ fn pv_verify_function(fv: i32, ignore: const i32[:]) {
         let md = func_get_md(fv, MDK_PROF);
         if md < 0 || !(mds[md].nops == 2 && pd_md_string_is(md_op(md, 0), "unknown")) {
             pv_error(fv, "function entry count missing (set to 0 if cold)");
+            return;
         }
     } else if ec == 0 { return; }
     let sel = flag_bool("profcheck-annotate-select", true);

@@ -2599,3 +2599,58 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   catchswitch / cleanupret that unwinds to the caller, cloning a coroutine whose block addresses are taken.
   Optimization remarks of the coro passes are not emitted.
 - Remaining unit failures (13): all need pgo-instr-gen / pgo-instr-use / sample-profile (other units).
+
+## IR PGO (L1.extra.pgo.instr: pgo_gen, instrprof_reader, pgo_use, pgo_icp, pgo_memop, prof_verify, instrprof_promote, chr; goose_extra 2026-12-26)
+
+- `pgo-instr-gen` (pgo_gen.goose): FuncPGOInstrumentation, the CFGMST (pg_e_* edge arrays + pg_bi union-find keyed
+  by block + 1, -1 = the fake node), JamCRC hash, select / memop / indirect-call value profiling, comdat renaming,
+  funclet bundles from lsi_color_eh_funclets. SplitIndirectBrCriticalEdges(IgnoreBlocksWithoutPHI = false) is gcov's
+  `gcv_split_indirectbr_critical_edges` (the same LLVM function). The MST and the value-site lists are shared with
+  the use side (pg_func_info builds them; create_var = false there). ctx-instr-gen, -pgo-block-coverage
+  (BlockCoverageInference) and -enable-vtable-value-profiling fail loudly.
+- The indexed profile reader (instrprof_reader.goose) keeps the whole file in `pr_data` and parses one record at a
+  time into `pr_r_*` (counts, uniformity bits, value sites as (kind, first, n) runs over pr_r_vd_*). Only indexed
+  profiles (versions 1..14); the MemProf section is not parsed; the Itanium remapper fails loudly.
+- `pgo-instr-use` (pgo_use.goose): PGOUseBBInfo lives in arrays parallel to pg_bi (`pu_*`), the In/OutEdges lists are
+  linked runs in pu_l_*. fixFuncEntryCount recomputes LI / BPI / BFI after invalidating the function's cached ones
+  (the CFG changed through critical edge splitting). The profile summary goes in with the PSI refreshed only if it had
+  none (PSI->refresh keeps an existing summary). -pgo-warn-misexpect prints the warning (location from the
+  condition's DILocation); remarks (-pgo-emit-branch-prob, verifyFuncBFI) are not emitted.
+- `pgo-icall-prom` (pgo_icp.goose): the InstrProfSymtab is a flat (MD5, function) list; two different functions
+  with one MD5 fail loudly. CallPromotionUtils (versionCallSite, promoteCall with argument / return casts, musttail)
+  live there too (inliner.goose has its own smaller promote_call for tryPromoteCall). The vtable comparison
+  (-enable-vtable-profile-use) fails loudly. Pipelines pass InLTO through the node arg (bit 0; bit 1 = SamplePGO).
+- `pgo-memop-opt` (pgo_memop.goose): drops the cached DominatorTree instead of updating it.
+- `prof-inject` / `prof-verify` (prof_verify.goose): the verifier's per-function wrapper is optional, so optnone
+  functions are skipped; errors are printed through errs() and set `inm_had_error` (opt exits 1 afterwards, like
+  NewPMDriver's HasErrors).
+- Counter promotion (instrprof_promote.goose): LoopToCandidates is a flat (loop, load, store) list; the recursion of
+  getMaxNumOfPromotionsInLoop keeps its target loops on `ipp_stk`. With UseBFIInPromotion (CS pipelines) a fresh BPI /
+  BFI of the function is computed and dropped again. Sampling (-sampled-instrumentation) is in instrprof.goose.
+  InstrProfOptions come from the instrprof node's arg (ipl_opts bits, see instrprof.goose); text `instrprof` has none.
+- `chr` (chr.goose): CHRScope records with their RegInfos / Subs / CHRRegions as runs in pools (ch_rpool / ch_spool /
+  ch_cpool; appending moves a run to the pool end), sets as bits in one HMap keyed (owner, id), condition-value sets
+  as runs in ch_cv. The recursive steps (findScopes, splitScope, checkHoistValue, setCHRRegions, hoistValue) keep
+  their per-call vectors on shared global stacks with base marks (Goose forbids growable locals across recursion).
+  Region::blocks() / elements() are implemented here over regioninfo.goose's tree. The DominatorTree is updated only
+  by SplitBlock (as in LLVM: the clones are not in it, which Region::contains relies on).
+  Trap: IRBuilder::CreateLogicalAnd folds only when all three select operands are constants (CreateSelect's
+  ConstantFolder), so the first merged condition is `select i1 true, i1 %c, i1 false`, and it gets the
+  `!{!"unknown", !"chr"}` !prof.
+- PGO pipelines (pipelines.goose `pb_init_pgo`): -pgo-kind=pgo-instr-gen/use-pipeline and -cspgo-kind; the
+  pre-inliner is a ModuleInlinerWrapperPass node with arg 100 (inliner.goose `inl_preinline_params`); pgo-instr-gen's
+  node arg 2 is PGOInstrumentationGenCreateVar (no textual name in LLVM). Sample-profile use, memory profiles and
+  PGO with lto<On> / O0 fail loudly.
+- Sweeps (0 differs, 0 bad-ir): pgo-instr-gen; pgo-instr-gen,instrprof (plain, -do-counter-promotion,
+  -sampled-instrumentation); pgo-memop-opt; pgo-icall-prom; function(prof-inject),prof-verify;
+  require<profile-summary>,function(chr) -force-chr; and a CHR sweep that fires:
+  `pgo-instr-use,function(prof-inject),require<profile-summary>,function(chr)` with
+  `-pgo-test-profile-file=<any test profdata> -force-chr -chr-bias-threshold=0.5
+  -profcheck-default-select-true-weight=1000 -profcheck-default-select-false-weight=1` (pgo-instr-use provides the
+  profile summary, prof-inject the branch weights).
+- Remaining PGOProfile failures (17): memprof-use and its flags (10, a separate pass), -pgo-block-coverage (2),
+  ctx-instr-gen / noinline-nonprevailing (2), vtable value profiling and vtable ICP (2), the Itanium remapper (1).
+- CHR traps found by the sweeps: PHINode::removeIncomingValueIf fills holes from the end (phi_remove_incoming
+  backwards), and the static allocas are moved with the head bit even when already first.
+- CHR on `-g` modules with key-instruction atoms fails loudly in the ValueMapper (mapAtomInstance is not ported):
+  63 loud files in the firing sweep.

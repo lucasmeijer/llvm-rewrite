@@ -86,6 +86,10 @@ llvm/lib/Transforms/Instrumentation/, llvm/lib/Transforms/Utils/ProfileVerify.cp
 
 ## prof-inject / prof-verify (ProfileVerify.cpp)
 
+- prof-verify's per-function `Wrapper` is an `OptionalPassInfoMixin`, so OptNoneInstrumentation skips it on
+  `optnone` functions (and prof-inject, a plain function pass, is skipped there too): a module with an optnone
+  function and no entry count verifies fine (Goose sweep `function(prof-inject),prof-verify`, 50 files).
+
 - BranchProbability's denominator is always 2^31, so the injected weights are numerator / gcd(numerators).
 - `LLVMContext::emitError` under opt: the message is printed as `error: <msg>` and opt continues; after the pass
   pipeline NewPMDriver checks `HasErrors` and exits 1 without writing the output.
@@ -176,3 +180,28 @@ PGOProfile tests and a corpus-wide profile (impl/jai/tools/pgo_use_profile_gen.p
   `!prof` on such a call disappears in `-O2` (found by impl/jai/tools/sample_profile_fuzz.py). Found by the `-pgo-instr-use-pipeline` / O0 sweeps.
 - `DeprecatedFuncName` (getPGOFuncName, `file:name` for locals) is computed before `renameComdatFunction`, so with
   `-do-comdat-renaming` the use side finds a profile under the original name (comdat_rename.ll).
+
+## IR PGO instrumentation, counter promotion, CHR (Goose port, goose_extra 2026-12-26)
+
+Verified with impl/goose (pgo_gen, instrprof_promote, chr, pipelines) against the PGOProfile tests and corpus sweeps.
+
+- `appendToUsed` / `appendToCompilerUsed` recreate `llvm.used` / `llvm.compiler.used` with `new GlobalVariable(M,
+  ...)`, i.e. in the DataLayout's default globals address space (`G1` datalayouts give `appending addrspace(1)`);
+  found by the `pgo-instr-gen,instrprof` sweep (StackSafetyAnalysis/extend-ptr.ll, GlobalOpt/global_alloca_diff_addrspaces.ll).
+- Counter promotion: LoadAndStorePromoter names the new PHIs after the counter load (`pgocount`, uniqued), the exit
+  blocks get `pgocount.promoted` loads; without UseBFIInPromotion the per-loop cap is
+  `-max-counter-promotions-per-loop` and loops with several exiting blocks are speculative (capped by the target
+  loops' pending candidates). `instrprof` from pipeline text has all InstrProfOptions off; only addPGOInstrPasses
+  turns on DoCounterPromotion (and UseBFIInPromotion for CS).
+- `PGOInstrumentationGenCreateVar` has no pipeline name: `opt -print-pipeline-passes` with
+  `-cspgo-kind=cspgo-instr-gen-pipeline` prints its class name and reports "Could not parse dumped pass pipeline".
+- CHR: `IRBuilder::CreateLogicalAnd(true, %c)` is `CreateSelect`, whose ConstantFolder folds only when all three
+  operands are constants, so the merged condition starts as `select i1 true, i1 %c, i1 false`; that select (not the
+  condition) gets `!prof !{!"unknown", !"chr"}` when the function has a nonzero entry count. Putting the unknown
+  marker on an icmp makes the IR fail llvm-as (chr*.ll).
+- A CHR sweep needs a profile summary (CHR returns early without one): `pgo-instr-use` with any indexed profile adds
+  the summary, `prof-inject` the branch weights; with `-force-chr -chr-bias-threshold=0.5` CHR fires on corpus files.
+- CHR's cloneScopeBlocks drops the cloned PHIs' entries from unreachable blocks with `removeIncomingValueIf`,
+  which walks backwards and moves the last entry into each hole (not order preserving); the static allocas go back
+  to the entry block with `moveBefore(EntryBlock->begin())`, whose head bit detaches an alloca's debug records even
+  when it is already first (both found by the CHR sweep with `-chr-merge-threshold=1`).

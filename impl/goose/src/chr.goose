@@ -878,22 +878,15 @@ fn ch_clone_scope_blocks(s: i32, exit: i32, last: i32, vm: i32) {
             let nb = clone_basic_block(bb, vm, ".nonchr", fv, true);
             nbs.push(nb);
             vmm_set(vm, bb, nb);
-            // removeIncomingValueIf(!DT.isReachableFromEntry(incoming block)): stable, deletes an empty PHI
+            // removeIncomingValueIf(!DT.isReachableFromEntry(incoming block)): backwards, the last entry fills each
+            // hole (phi_remove_incoming); an emptied PHI is deleted
             var p = block_first(nb);
             while p >= 0 && iop(p) == OP_PHI {
                 let np = inst_next(p);
-                var keep_v: i32[>..<] = [];
-                var keep_b: i32[>..<] = [];
+                var j = phi_nincoming(p);
                 var any = false;
-                for j in phi_nincoming(p) {
-                    let ib = phi_block(p, j);
-                    if dt_has_node(DT_DOM, ib) { keep_v.push(phi_value(p, j)); keep_b.push(ib); } else { any = true; }
-                }
-                if any {
-                    while phi_nincoming(p) > 0 { phi_remove_incoming(p, phi_nincoming(p) - 1); }
-                    for j in keep_v.len { phi_add_incoming(p, keep_v[j], keep_b[j]); }
-                    if phi_nincoming(p) == 0 { rauw(p, c_poison(vals[p].ty)); inst_erase_from_parent(p); }
-                }
+                while j > 0 { j--; if !dt_has_node(DT_DOM, phi_block(p, j)) { phi_remove_incoming(p, j); any = true; } }
+                if any && phi_nincoming(p) == 0 { rauw(p, c_poison(vals[p].ty)); inst_erase_from_parent(p); }
                 p = np;
             }
         }
@@ -999,10 +992,8 @@ fn ch_transform_scope(s: i32) {
     let new_entry = ch_split_block(entry, ch_sc_bip[s]);
     chr_replace_entry_recursive(first_r, new_entry);
     let pre = entry;
-    for a in allocas {
-        let f = block_first(entry);
-        if f != a { inst_move_before_head(a, f); }
-    }
+    // AI->moveBefore(EntryBlock->begin()): the head bit is set, even when AI is already first
+    for a in allocas { inst_move_before_head(a, block_first(entry)); }
     if exit >= 0 { ch_insert_trivial_phis(s, entry, exit); }
     let vmark = vmm_mark();
     let vm = vmm_new();

@@ -241,8 +241,8 @@ lib/Analysis/Delinearization.cpp 0.95  # all but the legacy printer wrapper
 lib/Analysis/ScalarEvolutionDivision.cpp 1
 lib/Transforms/Scalar/LoopInterchange.cpp 0.97  # all but optimization remarks
 lib/Analysis/LoopCacheAnalysis.cpp 0.95  # all but the debug dumps / operator<< of IndexedReference
-lib/Passes/PassBuilderPipelines.cpp 0.55  # default<O0..O3> (per-module, inliner/MIWP, simplification, optimization, vector passes); not LTO/ThinLTO/FatLTO/PGO pipelines
-lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.02  # the no-profile-summary early exit only (pipelines.goose)
+lib/Passes/PassBuilderPipelines.cpp 0.6  # default<O0..O3> (per-module, inliner/MIWP, simplification, optimization, vector passes), IR PGO instr / use and CS (pre-inliner, addPGOInstrPasses); not FatLTO, sample PGO, PGO at O0 / in lto<>
+lib/Transforms/Instrumentation/ControlHeightReduction.cpp 0.9  # chr.goose; no remarks, no -chr-module-list / -chr-function-list
 lib/Transforms/Vectorize/VPlanPredicator.cpp 0.85  # VPPredicator, introduceMasksAndLinearize (vplan_predicate.goose); no switch edge masks
 lib/Transforms/Scalar/Scalarizer.cpp 0.98  # all but the DirectX intrinsics of isTriviallyScalarizable (fail loudly)
 lib/Transforms/Scalar/GuardWidening.cpp 0.99  # all but combineRangeChecks with more than 16 checks on one base (std::sort order; fails loudly)
@@ -256,7 +256,7 @@ lib/Transforms/IPO/WholeProgramDevirt.cpp 0.65  # wpd.goose: DevirtModule with Y
 lib/Transforms/IPO/GlobalSplit.cpp 1.0  # cfi.goose
 lib/Transforms/IPO/CrossDSOCFI.cpp 0.9  # cfi.goose; no ARM thumb-mode
 lib/Transforms/IPO/ExpandVariadics.cpp 0.03  # the x86 no-VariadicABIInfo exit
-lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.05  # without value profiles
+lib/Transforms/Instrumentation/IndirectCallPromotion.cpp 0.6  # pgo_icp.goose: function comparison; no vtable comparison (-enable-vtable-profile-use), no remarks
 lib/Transforms/IPO/FunctionImport.cpp 0.03  # the -summary-file errors of doImportingForModuleForTest
 lib/Transforms/IPO/ForceFunctionAttrs.cpp 0.85  # no -forceattrs-csv-path
 lib/IR/StructuralHash.cpp 1.0  # mergefunc.goose (StructuralHash(F)) and structural_hash.goose (detailed, modules, StructuralHashWithDifferences)
@@ -331,7 +331,7 @@ lib/Transforms/Instrumentation/BoundsChecking.cpp 0.95
 lib/Transforms/Instrumentation/AllocToken.cpp 0.95  # not the NoAllocToken remark
 lib/Support/AllocToken.cpp 1.0
 lib/CodeGen/JMCInstrumenter.cpp 1.0
-lib/Transforms/Instrumentation/InstrProfiling.cpp 0.9
+lib/Transforms/Instrumentation/InstrProfiling.cpp 0.95  # not GPU targets, vtable value profiling, -profile-correlate=binary
 lib/Transforms/IPO/Instrumentor.cpp 0.85
 lib/Transforms/IPO/InstrumentorConfigFile.cpp 0.9
 lib/Transforms/IPO/InstrumentorStubPrinter.cpp 0.9
@@ -350,6 +350,15 @@ lib/Transforms/Coroutines/CoroFrame.cpp 0.95  # >4 sinkLifetimeStartMarkers cand
 lib/Transforms/Coroutines/CoroElide.cpp 0.9  # no remarks, no -coro-elide-info-output-file
 lib/Transforms/Coroutines/CoroAnnotationElide.cpp 0.85  # no remarks; -coro-elide-branch-ratio fails loudly
 lib/Transforms/Coroutines/Coroutines.cpp 0.95  # custom ABIs fail loudly
+lib/Transforms/Instrumentation/PGOInstrumentation.cpp 0.8  # pgo_gen / pgo_use: no ctx-instr-gen, block coverage, vtable profiling, uniformity bits, view-counts, remarks
+lib/Transforms/Instrumentation/ValueProfileCollector.cpp 0.9  # pgo_gen.goose: not the vtable plugin
+lib/ProfileData/InstrProfReader.cpp 0.25  # instrprof_reader.goose: IndexedInstrProfReader only (no remapper, no MemProf, raw / text readers)
+lib/ProfileData/InstrProf.cpp 0.35  # names, annotateValueSite, getValueProfDataFromInst, symtab for functions, value-prof deserialization
+lib/Transforms/Utils/CallPromotionUtils.cpp 0.6  # pgo_icp.goose: versionCallSite, promoteCall, isLegalToPromote; not promoteCallWithVTableCmp / ctx-prof promotion
+lib/Analysis/IndirectCallPromotionAnalysis.cpp 0.9  # pgo_icp.goose
+lib/Transforms/Instrumentation/PGOMemOPSizeOpt.cpp 0.9  # pgo_memop.goose: no DominatorTree update (dropped), no remarks
+lib/Transforms/Utils/ProfileVerify.cpp 1.0  # prof_verify.goose
+lib/Transforms/Utils/MisExpect.cpp 0.6  # pgo_use.goose: backend check and the warning; no remark
 lib/Transforms/Utils/ASanStackFrameLayout.cpp 1.0
 lib/Analysis/StackSafetyAnalysis.cpp 0.5  # no ModuleSummaryIndex / ThinLTO param accesses, no printers
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals
