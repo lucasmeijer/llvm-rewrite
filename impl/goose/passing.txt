@@ -7947,6 +7947,7 @@ tests/imported/llvm/Transforms/Coroutines/coro-split-hidden.ll::opt
 tests/imported/llvm/Transforms/Coroutines/coro-split-hidden.ll::roundtrip
 tests/imported/llvm/Transforms/Coroutines/coro-split-invalid.ll::opt
 tests/imported/llvm/Transforms/Coroutines/coro-split-invalid.ll::roundtrip
+tests/imported/llvm/Transforms/Coroutines/coro-split-musttail-chain-pgo-counter-promo.ll::opt
 tests/imported/llvm/Transforms/Coroutines/coro-split-musttail-chain-pgo-counter-promo.ll::roundtrip
 tests/imported/llvm/Transforms/Coroutines/coro-split-musttail.ll::opt
 tests/imported/llvm/Transforms/Coroutines/coro-split-musttail.ll::roundtrip
@@ -18754,6 +18755,7 @@ tests/imported/llvm/Transforms/PGOProfile/PR41279_2.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/PR41279_2.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/X86/macho.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/X86/macho.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/atomic_counter_promote.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/atomic_counter_promote.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/available_externally_functions.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/available_externally_functions.ll::roundtrip
@@ -18780,13 +18782,21 @@ tests/imported/llvm/Transforms/PGOProfile/comdat_rename.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/comdat_rename.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/consecutive-zeros-metadata.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/consecutive-zeros-metadata.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_exit_catchswitch.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_exit_catchswitch.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_exit_merge.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_exit_merge.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_mexits.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_mexits.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_nest-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_nest-inseltpoison.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_nest.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_nest.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_sampling.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_sampling.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/counter_promo_with_bias.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/counter_promo_with_bias.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/coverage.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/critical-edge-threshold.ll::opt
@@ -18811,6 +18821,7 @@ tests/imported/llvm/Transforms/PGOProfile/diag_no_value_sites.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/diag_no_value_sites.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/do-not-instrument.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/do-not-instrument.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/entry_alloca.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/entry_alloca.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/filename.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/fix_bfi.ll::opt
@@ -18856,7 +18867,9 @@ tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion2.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion2.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_musttail.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_musttail.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_musttail_typecheck.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_musttail_typecheck.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_unique.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_unique.ll::roundtrip
@@ -18864,6 +18877,7 @@ tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_vla.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirect_call_promotion_vla.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/indirectbr.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/indirectbr.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/infinite_loop.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/infinite_loop.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/infinite_loop_gen.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/infinite_loop_gen.ll::roundtrip
@@ -18871,9 +18885,13 @@ tests/imported/llvm/Transforms/PGOProfile/instr-gen-cold-function.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/instr-gen-cold-function.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/instr_entry_bb.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/instr_entry_bb.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/instrprof_burst_sampling_fast.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/instrprof_burst_sampling_fast.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/instrprof_burst_sampling_full.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/instrprof_burst_sampling_full.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/instrprof_burst_sampling_full_intsize.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/instrprof_burst_sampling_full_intsize.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/instrprof_simple_sampling.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/instrprof_simple_sampling.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/irreducible.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/irreducible.ll::roundtrip
@@ -18936,6 +18954,7 @@ tests/imported/llvm/Transforms/PGOProfile/multiple_hash_profile.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/multiple_hash_profile.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/noprofile.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/noprofile.ll::roundtrip
+tests/imported/llvm/Transforms/PGOProfile/not_promote_ret_exit.ll::opt
 tests/imported/llvm/Transforms/PGOProfile/not_promote_ret_exit.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/preinline.ll::roundtrip
 tests/imported/llvm/Transforms/PGOProfile/prof-inject-existing.ll::opt

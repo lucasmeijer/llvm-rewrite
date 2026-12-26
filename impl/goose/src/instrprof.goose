@@ -12,7 +12,7 @@
 // finalizeSubprogram, finalize). The name blob is zlib-compressed through hostzlib.c (the system libz.so.1, which
 // LLVM's opt links too).
 //
-// Not ported (fail loudly): counter promotion (-do-counter-promotion), sampling (-sampled-instrumentation), GPU
+// Counter promotion is instrprof_promote.goose. Not ported (fail loudly): GPU
 // profile targets, vtable value profiling (-enable-vtable-value-profiling), -profile-correlate=binary.
 import std;
 import ir;
@@ -46,6 +46,8 @@ import code_extractor;
 import sccp;
 import globalopt;
 import autoupgrade;
+import instrprof_promote;
+import pgo_icp;
 
 extern fn goose_zlib_bound(n: i64) -> i64;
 extern fn goose_zlib_compress(src: const u8[:], dst: u8[:], level: i32) -> i64;
@@ -398,8 +400,8 @@ fn ipl_lower_increment(inc: i32) {
     } else {
         let ld = ipl_load(vals[step].ty, addr, "pgocount");
         let cnt = irb_binop(OP_ADD, ld, ipl_step(inc), "", false);
-        ipl_store(cnt, addr);
-        if ipl_counter_promotion_enabled() { ipl_fail("counter promotion (-do-counter-promotion)"); }
+        let st = ipl_store(cnt, addr);
+        if ipl_counter_promotion_enabled() { ipl_pc_ld.push(ld); ipl_pc_st.push(st); }
     }
     inst_erase_from_parent(inc);
 }
@@ -997,8 +999,11 @@ fn ipl_contains_profiling_intrinsics() -> bool {
 }
 
 // lowerIntrinsics(F)
+var ipl_pc_ld: i32[>..<];   // PromotionCandidates
+var ipl_pc_st: i32[>..<];
 fn ipl_lower_intrinsics(f: i32) -> bool {
     var made = false;
+    ipl_pc_ld.clear(); ipl_pc_st.clear();
     var list: i32[>..<] = [];
     var bb = func_first_block(f);
     while bb >= 0 {
@@ -1007,6 +1012,7 @@ fn ipl_lower_intrinsics(f: i32) -> bool {
         bb = block_next(bb);
     }
     for i in list {
+        ipl_do_sampling(i);
         let id = inst_iid(i);
         if id == IID_instrprof_increment || id == IID_instrprof_increment_step { ipl_lower_increment(i); made = true; }
         else if id == IID_instrprof_timestamp { ipl_lower_timestamp(i); made = true; }
@@ -1015,7 +1021,15 @@ fn ipl_lower_intrinsics(f: i32) -> bool {
         else if id == IID_instrprof_mcdc_parameters { inst_erase_from_parent(i); made = true; }
         else if id == IID_instrprof_mcdc_tvbitmap_update { ipl_lower_mcdc_tvbitmap_update(i); made = true; }
     }
-    // promoteCounterLoadStores: nothing unless counter promotion is enabled (it fails loudly in lowerIncrement)
+    if !made { return false; }
+    // promoteCounterLoadStores(F) (instrprof_promote.goose)
+    if ipl_counter_promotion_enabled() {
+        var lds: i32[>..<] = [];
+        var sts: i32[>..<] = [];
+        for x in ipl_pc_ld { lds.push(x); }
+        for x in ipl_pc_st { sts.push(x); }
+        ipp_promote_counter_load_stores(f, lds[..], sts[..], ipl_is_atomic());
+    }
     return made;
 }
 
@@ -1029,6 +1043,7 @@ fn ipl_lower(m: i32) -> bool {
     ipl_bias_fn.clear(); ipl_bias_li.clear();
     ipl_compiler_used.clear(); ipl_used.clear(); ipl_ref_names.clear();
     ipl_names_var = -1; ipl_names_size = 0; ipl_data_ty = -1;
+    ipp_total_promoted = 0;
     let pc = flag_str("profile-correlate");
     if pc == "" { ipl_correlate = 0; }
     else if pc == "debug-info" { ipl_correlate = 1; }
@@ -1036,11 +1051,11 @@ fn ipl_lower(m: i32) -> bool {
     else { fatal(str("opt: for the --profile-correlate option: Cannot find option named '", pc, "'!")); }
     if ipl_correlate == 2 { ipl_fail("-profile-correlate=binary"); }
     if flag_bool("enable-vtable-value-profiling", false) { ipl_fail("vtable value profiling (-enable-vtable-value-profiling)"); }
-    if ipl_sampling_enabled() { ipl_fail("sampling (-sampled-instrumentation)"); }
     ipl_data_ref_by_code = ipl_prof_data_referenced_by_code();
     var made = false;
     let needs_hook = ipl_os != TOS_Fuchsia;   // needsRuntimeHookUnconditionally
     if needs_hook { made = ipl_emit_runtime_hook(); }
+    if ipl_sampling_enabled() { ipl_create_sampling_var(m); }   // !IsCS
     let contains = ipl_contains_profiling_intrinsics();
     let cov = ig_module_gvar(m, "__llvm_coverage_names", true);
     if !contains && cov < 0 { return made; }
@@ -1094,4 +1109,70 @@ fn ipl_struct_of(es: const i32[:]) -> i32 {
     let at = ints.len as i32;
     for e in es { ints.push(e); }
     return ty_struct_run(at, es.len, false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sampling (-sampled-instrumentation): getSampledInstrumentationConfig, createProfileSamplingVar, doSampling
+
+// (BurstDuration, Period, UseShort, IsSimpleSampling, IsFastSampling)
+fn ipl_sampling_config() -> i64, i64, bool, bool, bool {
+    let burst = flag_int("sampled-instr-burst-duration", 200);
+    let period = flag_int("sampled-instr-period", 65536);
+    if burst > period { fatal_report("SampledBurstDuration must be less than or equal to SampledPeriod"); }
+    if period == 0 || burst == 0 { fatal_report("SampledPeriod and SampledBurstDuration must be greater than 0"); }
+    let simple = burst == 1;
+    let fast = !simple && period == 65536;
+    let use_short = period <= 65535 || fast;
+    return burst, period, use_short, simple, fast;
+}
+fn fatal_report(msg: const u8[:]) { write_stderr(str("LLVM ERROR: ", msg, "\n")); exit(1); }
+
+// createProfileSamplingVar(M)
+fn ipl_create_sampling_var(m: i32) {
+    let b, p, use_short, simple, fast = ipl_sampling_config();
+    let ty = if use_short { ty_int(16) } else { T_I32 };
+    let gv = ipl_new_gvar(ty, false, LK_WEAK_ANY, c_int(ty, 0), "__llvm_profile_sampling");
+    ig_set_visibility(gv, 0);
+    globs[glob_of(gv)].tls = 1;
+    if ipl_supports_comdat() {
+        ig_set_linkage(gv, LK_EXTERNAL);
+        globs[glob_of(gv)].comdat = ipl_comdat("__llvm_profile_sampling");
+    }
+    lt_append_to_used(m, "llvm.compiler.used", [gv]);
+}
+
+// doSampling(I)
+fn ipl_do_sampling(i: i32) {
+    if !ipl_sampling_enabled() { return; }
+    let burst, period, use_short, simple, fast = ipl_sampling_config();
+    let ty = if use_short { ty_int(16) } else { T_I32 };
+    let sv = ig_module_gvar(ipl_m, "__llvm_profile_sampling", true);
+    if sv < 0 { fatal("opt: instrprof: SamplingVar not set properly"); }
+    ipl_irb_before(i);
+    let ld = irb_load(ty, sv, dl_align(ty, true), false, "", false);
+    var incr: i32 = -1;
+    var nv: i32 = -1;
+    if simple {
+        ipl_irb_before(i);
+        nv = irb_binop(OP_ADD, ld, c_int(ty, 1), "", false);
+        incr = ipl_store(nv, sv);
+    } else {
+        let cond = ipl_icmp(37, ld, c_int(ty, burst - 1), "");   // ICMP_ULE
+        let bw = md_get(MK_TUPLE, -1, [md_string("branch_weights"), md_value(c_int(T_I32, burst)), md_value(c_int(T_I32, period - burst))], false);
+        let then_term = split_block_and_insert_if_then(cond, i, false, bw);
+        ipl_irb_before(i);
+        nv = irb_binop(OP_ADD, ld, c_int(ty, 1), "", false);
+        incr = ipl_store(nv, sv);
+        inst_move_before(i, then_term);
+    }
+    if fast { return; }
+    ipl_irb_before(incr);
+    let pc = ipl_icmp(35, nv, c_int(ty, period), "");   // ICMP_UGE
+    let bw2 = md_get(MK_TUPLE, -1, [md_string("branch_weights"), md_value(c_int(T_I32, 1)), md_value(c_int(T_I32, period - 1))], false);
+    let thenb, elseb, tail = icp_split_if_then_else(pc, incr, bw2);
+    let tt = block_terminator(thenb);
+    if simple { inst_move_before(i, tt); }
+    ipl_irb_before(tt);
+    ipl_store(c_int(ty, 0), sv);
+    inst_move_before(incr, block_terminator(elseb));
 }

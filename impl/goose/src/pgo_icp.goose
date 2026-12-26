@@ -26,6 +26,8 @@ import md5;
 import constfold;
 import sroa;
 import breakcrit;
+import simplifycfg;
+import cfgutil;
 import pgo_gen;
 import pgo_use;
 import ic;
@@ -275,7 +277,27 @@ fn icp_version_call_site(cb: i32, f: i32, weights: i32) -> i32 {
     insts[inst_of(c)].pred = 32;   // ICMP_EQ
     let cond = irb_insert(c, "", false);
     let orig_bb = inst_parent(cb);
-    if ic::call_is_musttail(cb) { icp_np("promotion of a musttail call"); }
+    if ic::call_is_musttail(cb) {
+        let tt0 = split_block_and_insert_if_then(cond, cb, false, weights);
+        set_name(inst_parent(tt0), "if.true.direct_targ");
+        let ni0 = inst_clone(cb);
+        inst_insert_before(ni0, tt0);
+        var nrv = ni0;
+        var nx = inst_next(cb);
+        if nx >= 0 && iop(nx) == OP_BITCAST {
+            let nb = inst_clone(nx);
+            icp_replace_uses_of_with(nb, cb, ni0);
+            inst_insert_before(nb, tt0);
+            nrv = nb;
+            nx = inst_next(nx);
+        }
+        if nx < 0 || iop(nx) != OP_RET { fatal("internal: pgo-icall-prom: musttail call must precede a ret with an optional bitcast"); }
+        let nr = inst_clone(nx);
+        if nops(nx) > 0 { icp_replace_uses_of_with(nr, op(nx, 0), nrv); }
+        inst_insert_before(nr, tt0);
+        inst_erase_from_parent(tt0);
+        return ni0;
+    }
     let thenb, elseb, merge = icp_split_if_then_else(cond, cb, weights);
     set_name(thenb, "if.true.direct_targ");
     set_name(elseb, "if.false.orig_indirect");
@@ -529,6 +551,8 @@ fn pgo_icp_run(m: i32, in_lto0: bool, sample0: bool) -> bool {
     icp_symtab_create(m, in_lto);
     icp_ncallsites = 0;
     icp_npromoted = 0;
+    let saved_dtu = cu_dtu;
+    cu_dtu = false;
     var changed = false;
     var fns: i32[>..<] = [];
     var f = modules[m].first_func;
@@ -539,5 +563,6 @@ fn pgo_icp_run(m: i32, in_lto0: bool, sample0: bool) -> bool {
         let cutoff = flag_int("icp-cutoff", 0);
         if cutoff != 0 && icp_npromoted >= cutoff { break; }
     }
+    cu_dtu = saved_dtu;
     return changed;
 }
