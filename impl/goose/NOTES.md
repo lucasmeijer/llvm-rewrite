@@ -2124,6 +2124,20 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   reach them: assumed / predicated address spaces, getIntToPtrPointerOperand (the preserved pointer mask is 0),
   target intrinsic rewriting; loud: ptrmask with a mask narrower than the pointer, rebuilding exotic constant
   expressions. Sweeps with and without the flag: 0 differs.
+- L1.extra.sanitizers.asan (2026-12-26): asan_common.goose (options, shadow mapping, RuntimeCallInserter with the
+  funclet bundles, ctor with the version check), asan.goose (AddressSanitizer + the pass entry), asan_stack.goose
+  (FunctionStackPoisoner, ASanStackFrameLayout), asan_globals.goose (ModuleAddressSanitizer: ELF / COFF / Mach-O /
+  metadata-array registration, ODR indicators, private aliases, initializer poisoning), stack_safety.goose
+  (StackSafetyGlobalInfo, used by default: -asan-use-stack-safety is on). Traps: the stack-safety info is computed
+  lazily at the first query (the first instrumented memory access), over the module *as it is then*: functions
+  instrumented before that point are analysed in their instrumented form, exactly like LLVM's lazy getInfo().
+  StackSafety needs StackLifetime with LivenessType::Must (safe_stack.goose sl_must). SplitBlock names the new block
+  "<old>.split" (the scalable masked-access loops). The Itanium demangler subset (instrumentor_util.goose) now has
+  local names (_ZZ...E) and the MSVC "??_C@_0" string literals (narrow, printable ASCII only). Constant folding of
+  and(ptrtoint(@g), C) now uses the global's alignment (functions: 4 without an F DataLayout spec).
+  Fails loudly: non-x86 / AMDGPU targets, -asan-instrument-address-spaces, integer stack addresses of another width
+  than a pointer, unusual Mach-O section types, other manglings. Tests needing other passes: asan-funclet
+  (win-eh-prepare), asan-vs-gvn (require<basic-aa>), coro-byval-param / skip-coro (coro-early / coro-cleanup).
 - L1.extra.hardening (2026-12-25, partly): kcfi.goose; lower_allow_check.goose with an exact libstdc++
   std::mt19937_64 + std::seed_seq + bernoulli_distribution (Module::createRNG; checked against opt with rates 0.3 /
   0.5 / 0.9 and -rng-seed) and its stderr remarks (added to remarks.goose rm_ported_pass and the flags.goose

@@ -196,7 +196,10 @@ fn asn_copy_to_shadow_inline(mask: const u8[:], bytes: const u8[:], begin: i64, 
             j--;
         }
         var val: u64 = 0;
-        for jj in ss { val |= (bytes[i + jj] as u64) << ((8 * jj) as u64); }
+        for jj in ss {
+            if dl_big_endian { val = (val << 8) | (bytes[i + jj] as u64); }
+            else { val |= (bytes[i + jj] as u64) << ((8 * jj) as u64); }
+        }
         let p = asn_add(base, asn_ci(i as u64));
         let pv = c_int(ty_int(ss * 8), val as i64);
         irb_store(pv, asn_inttoptr(p, ty_ptr(0)), 1, false);

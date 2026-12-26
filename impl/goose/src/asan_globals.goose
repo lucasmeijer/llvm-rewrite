@@ -110,7 +110,7 @@ fn asn_should_instrument_global(g: i32) -> bool {
     if !asn_is_coff() {
         if ig_is_declaration(g) || gv_may_be_derefined(g) || x.comdat >= 0 { return false; }
     } else {
-        if gv_is_interposable(g, false) { return false; }
+        if gv_is_interposable(g, true) { return false; }
         if gv_linkage(g) == LK_AVAILABLE_EXTERNALLY { return false; }
     }
     if x.comdat >= 0 {

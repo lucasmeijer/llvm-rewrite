@@ -348,6 +348,9 @@ lib/Transforms/Instrumentation/ThreadSanitizer.cpp 0.95
 lib/Transforms/Instrumentation/RealtimeSanitizer.cpp 0.9
 lib/Transforms/Instrumentation/TypeSanitizer.cpp 0.95
 lib/Transforms/Instrumentation/NumericalStabilitySanitizer.cpp 0.9
+lib/Transforms/Instrumentation/AddressSanitizer.cpp 0.85  # no AMDGPU / non-x86 shadow mappings, no Mapping.InGlobal, no -asan-instrument-address-spaces
+lib/Transforms/Utils/ASanStackFrameLayout.cpp 1.0
+lib/Analysis/StackSafetyAnalysis.cpp 0.5  # no ModuleSummaryIndex / ThinLTO param accesses, no printers
 lib/Analysis/IR2Vec.cpp 0.95  # all but createDummyVocabForTest (unit tests only) and Embedding::approximatelyEquals
 lib/CodeGen/GlobalMerge.cpp 0.85  # GlobalMergePass whole (utility_passes.goose); no legacy pass (SmallDataLimit, createGlobalMergePass)
 lib/Analysis/IRSimilarityIdentifier.cpp 0.9  # no multi-module findSimilarity, no legacy wrapper pass

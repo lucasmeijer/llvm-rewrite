@@ -4840,6 +4840,7 @@ tests/imported/llvm/Analysis/ValueTracking/deref-bitcast-of-gep.ll::opt
 tests/imported/llvm/Analysis/ValueTracking/deref-bitcast-of-gep.ll::roundtrip
 tests/imported/llvm/Analysis/ValueTracking/dereferenceable-and-aligned.ll::opt
 tests/imported/llvm/Analysis/ValueTracking/dereferenceable-and-aligned.ll::roundtrip
+tests/imported/llvm/Analysis/ValueTracking/func-ptr-lsb.ll::opt
 tests/imported/llvm/Analysis/ValueTracking/func-ptr-lsb.ll::roundtrip
 tests/imported/llvm/Analysis/ValueTracking/gep-negative-issue.ll::roundtrip
 tests/imported/llvm/Analysis/ValueTracking/get-pointer-base-with-const-off.ll::opt
@@ -5131,6 +5132,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/asan-detect-invalid-pointer
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-disable-sanitizer-instrumentation.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-disable-sanitizer-instrumentation.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-funclet.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/asan-masked-load-store.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-masked-load-store.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-optimize-callbacks.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-optimize-callbacks.ll::roundtrip
@@ -5142,6 +5144,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/asan-stack-safety.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-stack-safety.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-struct-scalable.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-struct-scalable.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vp-load-store.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vp-load-store.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vs-gvn.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-win-dont-instrument-catchpad.ll::opt
@@ -5207,6 +5210,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/global_cstring_darwin.ll::o
 tests/imported/llvm/Instrumentation/AddressSanitizer/global_cstring_darwin.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/global_lto_merge.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/global_lto_merge.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/global_metadata.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/global_metadata.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/global_metadata_bitcasts.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/global_metadata_bitcasts.ll::roundtrip
@@ -5228,6 +5232,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/instrument-stack.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/instrument-stack.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/instrument_global.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/instrument_global.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/instrument_initializer_metadata.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/instrument_initializer_metadata.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/instrument_initializer_without_global.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/instrument_initializer_without_global.ll::roundtrip
@@ -5292,6 +5297,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/test64.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/test64.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/twice.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/twice.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/ubsan.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/ubsan.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/vector-load-store.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/vector-load-store.ll::roundtrip
@@ -5299,6 +5305,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/version-mismatch-check.ll::
 tests/imported/llvm/Instrumentation/AddressSanitizer/version-mismatch-check.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/win-sorted-sections.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/win-sorted-sections.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/win-string-literal.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/win-string-literal.ll::roundtrip
 tests/imported/llvm/Instrumentation/AllocToken/basic.ll::opt
 tests/imported/llvm/Instrumentation/AllocToken/basic.ll::roundtrip
@@ -11472,6 +11479,7 @@ tests/imported/llvm/Transforms/InstCombine/and-xor-merge.ll::opt
 tests/imported/llvm/Transforms/InstCombine/and-xor-merge.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/and-xor-or.ll::opt
 tests/imported/llvm/Transforms/InstCombine/and-xor-or.ll::roundtrip
+tests/imported/llvm/Transforms/InstCombine/and.ll::opt
 tests/imported/llvm/Transforms/InstCombine/and.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/and2.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/annotation-intrinsic.ll::opt
@@ -11629,6 +11637,7 @@ tests/imported/llvm/Transforms/InstCombine/broadcast-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/InstCombine/broadcast-inseltpoison.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/broadcast.ll::opt
 tests/imported/llvm/Transforms/InstCombine/broadcast.ll::roundtrip
+tests/imported/llvm/Transforms/InstCombine/bswap-fold.ll::opt
 tests/imported/llvm/Transforms/InstCombine/bswap-fold.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/bswap-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/InstCombine/bswap-inseltpoison.ll::roundtrip
@@ -11811,6 +11820,7 @@ tests/imported/llvm/Transforms/InstCombine/constant-expr-datalayout.ll::opt
 tests/imported/llvm/Transforms/InstCombine/constant-expr-datalayout.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/constant-fold-address-space-pointer.ll::opt
 tests/imported/llvm/Transforms/InstCombine/constant-fold-address-space-pointer.ll::roundtrip
+tests/imported/llvm/Transforms/InstCombine/constant-fold-alias.ll::opt
 tests/imported/llvm/Transforms/InstCombine/constant-fold-alias.ll::roundtrip
 tests/imported/llvm/Transforms/InstCombine/constant-fold-compare.ll::opt
 tests/imported/llvm/Transforms/InstCombine/constant-fold-compare.ll::roundtrip
@@ -14355,6 +14365,7 @@ tests/imported/llvm/Transforms/InstSimplify/cmp_ext.ll::opt
 tests/imported/llvm/Transforms/InstSimplify/cmp_ext.ll::roundtrip
 tests/imported/llvm/Transforms/InstSimplify/cmp_of_min_max.ll::opt
 tests/imported/llvm/Transforms/InstSimplify/cmp_of_min_max.ll::roundtrip
+tests/imported/llvm/Transforms/InstSimplify/compare.ll::opt
 tests/imported/llvm/Transforms/InstSimplify/compare.ll::roundtrip
 tests/imported/llvm/Transforms/InstSimplify/constant-fold-fp-denormal.ll::opt
 tests/imported/llvm/Transforms/InstSimplify/constant-fold-fp-denormal.ll::roundtrip

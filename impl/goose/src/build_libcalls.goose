@@ -275,7 +275,8 @@ fn module_get_or_insert_function(name: const u8[:], fty: i32, al: i32) -> i32 {
         blc_not_ported("getOrInsertFunction of a name used by a non-function");
     }
     let f = au_create_function(name, fty);
-    globs[glob_of(f)].attrs = al;
+    // Module::getOrInsertFunction: intrinsics keep the attributes they get on construction
+    if !starts_with(name, "llvm.") { globs[glob_of(f)].attrs = al; }
     return f;
 }
 

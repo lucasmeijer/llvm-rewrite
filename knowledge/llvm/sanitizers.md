@@ -65,3 +65,12 @@ Verified by byte-comparing the .gcno files with LLVM's (`@opt-files` tests, `swe
 - The function records accumulate across compile units (`Funcs` is never cleared) and FunctionIdent restarts per CU;
   `emitGlobalConstructor` runs inside the CU loop right after the first non-DWO CU, so a second CU reads
   `FileChecksums[1]` out of bounds (UB).
+- **ASan's StackSafetyGlobalInfo is computed lazily, on the module as it is at the first query.** With the default
+  -asan-use-stack-safety, `ignoreAccess` calls `SSGI->stackAccessIsSafe(*Inst)` for the first load/store of the first
+  sanitize_address function, so every function is analysed then (functions instrumented earlier in their
+  instrumented form). Verified by reading AddressSanitizer.cpp (ignoreAccess, isInterestingAlloca) and
+  StackSafetyAnalysis.cpp (StackSafetyGlobalInfo::getInfo); the goose port follows it and passes the 83 asan tests.
+- **ASan's `SplitBlockAndInsertSimpleForLoop` blocks are named "<old>.split" and "<old>.split.split"** (SplitBlock
+  with an empty name uses Old->getName() + ".split"); for an unnamed block that is ".split" (asan-masked-load-store.ll).
+- **ASan's masked store alignment is `CI->getParamAlign(0)`**, the value operand's, so masked stores are instrumented
+  as if unaligned unless that parameter has an align attribute (AddressSanitizer.cpp getInterestingMemoryOperands).

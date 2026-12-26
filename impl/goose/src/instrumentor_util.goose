@@ -370,6 +370,7 @@ fn inm_dm_itanium(name: const u8[:]) -> i32 {
     inm_dm_p = 2;
     inm_dm_subs.clear();
     if inm_dm_peek() == 'L' { inm_dm_p++; }
+    if inm_dm_peek() == 'Z' { return inm_dm_local_name(name); }
     let fname = inm_dm_name(false);
     if fname < 0 { inm_dm_fail(name); }
     if inm_dm_p == inm_dm_s.len { return fname; }
@@ -414,8 +415,82 @@ fn inm_demangle(name: const u8[:]) -> i32 {
         let u = name[1..];
         if inm_is_itanium_encoding(u) || starts_with(u, "_R") || starts_with(u, "_D") { inm_dm_fail(name); }
     }
+    if starts_with(name, "??_C@") { return inm_dm_ms_string_literal(name); }
     if name.len > 0 && name[0] == '?' { inm_dm_fail(name); }
     return intern(name);
+}
+
+// <local-name> ::= Z <function encoding> E <entity name> (a data entity: "f(args)::name")
+fn inm_dm_local_name(name: const u8[:]) -> i32 {
+    inm_dm_p++;
+    let fname = inm_dm_name(false);
+    if fname < 0 { inm_dm_fail(name); }
+    var out: u8[>..] = [];
+    out.append(sbytes(fname));
+    // a function encoding has a bare function type; a plain name (main) has none
+    let has_fn_type = inm_dm_peek() != 'E';
+    if has_fn_type { out.push('('); }
+    if inm_dm_peek() == 'v' && inm_dm_p + 1 < inm_dm_s.len && inm_dm_s[inm_dm_p + 1] == 'E' { inm_dm_p++; }
+    var first = true;
+    while inm_dm_p < inm_dm_s.len && inm_dm_peek() != 'E' {
+        let t = inm_dm_type();
+        if t < 0 { inm_dm_fail(name); }
+        if !first { out.append(", "); }
+        first = false;
+        out.append(sbytes(t));
+    }
+    if inm_dm_peek() != 'E' { inm_dm_fail(name); }
+    inm_dm_p++;
+    let c = inm_dm_peek();
+    if !(c >= '1' && c <= '9') { inm_dm_fail(name); }
+    let ent = inm_dm_source_name();
+    if ent < 0 || inm_dm_p != inm_dm_s.len { inm_dm_fail(name); }
+    if has_fn_type { out.push(')'); }
+    out.append("::");
+    out.append(sbytes(ent));
+    return intern(out);
+}
+
+// MicrosoftDemangle's demangleStringLiteral for a narrow, untruncated, printable ASCII string: "\"text\""
+fn inm_dm_ms_string_literal(name: const u8[:]) -> i32 {
+    var s = name[5..];
+    if !starts_with(s, "_0") { inm_dm_fail(name); }
+    s = s[2..];
+    // demangleNumber: a digit d is d + 1; else hex digits A..P ended by '@'
+    var size: u64 = 0;
+    if s.len > 0 && s[0] >= '0' && s[0] <= '9' { size = (s[0] - '0') as u64 + 1; s = s[1..]; }
+    else {
+        var k: i64 = 0;
+        while k < s.len && s[k] >= 'A' && s[k] <= 'P' { size = size * 16 + (s[k] - 'A') as u64; k++; }
+        if k == 0 || k >= s.len || s[k] != '@' { inm_dm_fail(name); }
+        s = s[k + 1..];
+    }
+    var k: i64 = 0;
+    while k < s.len && s[k] != '@' { k++; }
+    if k >= s.len { inm_dm_fail(name); }
+    s = s[k + 1..];
+    var bytes: u8[>..] = [];
+    while s.len > 0 && s[0] != '@' {
+        if s[0] == '?' {
+            if s.len >= 4 && s[1] == '$' && s[2] >= 'A' && s[2] <= 'P' && s[3] >= 'A' && s[3] <= 'P' {
+                bytes.push(((s[2] - 'A') * 16 + (s[3] - 'A')) as u8);
+                s = s[4..];
+            } else { inm_dm_fail(name); }
+        } else {
+            bytes.push(s[0]);
+            s = s[1..];
+        }
+    }
+    if s.len != 1 || (bytes.len as u64) != size || bytes.len == 0 || bytes[bytes.len - 1] != 0 { inm_dm_fail(name); }
+    var out: u8[>..] = [];
+    out.push('"');
+    for j in bytes.len - 1 {
+        let c = bytes[j];
+        if c < 32 || c >= 127 || c == '"' || c == '\\' { inm_dm_fail(name); }
+        out.push(c);
+    }
+    out.push('"');
+    return intern(out);
 }
 
 // ---------------------------------------------------------------------------------------------

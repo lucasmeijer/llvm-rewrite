@@ -13,6 +13,7 @@ import apfloat;
 import bignum;
 import fpu;
 import apint;
+import knownbits;
 
 // ---------------------------------------------------------------------------------------------
 // Constant helpers
@@ -452,7 +453,27 @@ recursive fn cf_binop(o: i64, c1: i32, c2: i32) -> i32 {
             if cint_is_zero(c2) { return c_poison(vals[c2].ty); }
         }
         if o == OP_AND && cf_is_cexpr(c1) && (cexpr_op(c1) == OP_PTRTOINT || cexpr_op(c1) == OP_PTRTOADDR) && is_global(op(c1, 0)) {
-            fatal("constant folding of and(ptrtoint(@global), C) needs global alignment (not supported yet)");
+            // the global's alignment (Value::getPointerAlignment; a function without an F spec: 4)
+            let gv = op(c1, 0);
+            var al: i64 = 1;
+            if vals[gv].kind == VK_FUNC {
+                let dlid = modules[globs[glob_of(gv)].module].datalayout;
+                if dlid >= 0 && cf_dl_has_fn_align(sbytes(dlid)) {
+                    fatal("constant folding of and(ptrtoint(@function), C) with a function pointer alignment in the DataLayout (not supported yet)");
+                }
+                al = 4;
+            } else if vals[gv].kind == VK_GVAR {
+                al = pointer_alignment(gv);
+            }
+            if al > 1 {
+                let dw = ty_bits(ty_scalar(vals[c2].ty)) as i64;
+                var sw: i64 = 0;
+                while ((1 as i64) << sw) < al { sw++; }
+                if sw > dw { sw = dw; }
+                let b = ap_from_cint(c2);
+                let low = ap_low_bits(dw, sw);
+                if ap_eq(ap_and(b, low), b) { return c_null(vals[c2].ty); }
+            }
         }
     } else if cf_is_cint(c1) {
         if cf_commutative(o) { return binop_dispatch(o, c2, c1); }
@@ -1120,4 +1141,16 @@ fn c_splat_value_any(v: i32) -> i32 {
     if k == VK_CINT && ty_is_vector(ty) { return ap_to_cint(ty_scalar(ty), ap_from_cint(v)); }
     if k == VK_CFP && ty_is_vector(ty) { return c_fp(ty_scalar(ty), cint_lo(v), cint_hi(v)); }
     return c_splat_value(v);
+}
+
+// a DataLayout string with an "Fi<n>" / "Fn<n>" function pointer alignment
+fn cf_dl_has_fn_align(d: const u8[:]) -> bool {
+    var st: i64 = 0;
+    for j in d.len + 1 {
+        if j == d.len || d[j] == '-' {
+            if j - st >= 2 && d[st] == 'F' && (d[st + 1] == 'i' || d[st + 1] == 'n') { return true; }
+            st = j + 1;
+        }
+    }
+    return false;
 }

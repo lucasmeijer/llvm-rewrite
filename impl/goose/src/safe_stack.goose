@@ -198,6 +198,8 @@ fn sl_init(fv: i32, allocas: const i32[:]) {
 fn sl_full_range() -> SsBits { ssb_new(sl_insts.len as i64, true) }
 
 // StackLifetime::run (calculateLocalLiveness, calculateLiveIntervals)
+// sl_must: LivenessType::Must (StackSafetyAnalysis), else May
+var sl_must: bool = false;
 fn sl_run() {
     let n = sl_allocas.len as i64;
     sl_ranges.clear();
@@ -208,19 +210,38 @@ fn sl_run() {
         for bi in sl_blocks.len {
             let bb = sl_blocks[bi];
             var bits_in = ssb_new(0, false);
+            var any_pred = false;
             each_pred(bb) { p =>
                 let pi = sl_block_index(p);
-                if pi >= 0 { bits_in = ssb_or(bits_in, sl_liveout[pi]); }
+                if pi >= 0 { bits_in = ssb_or(bits_in, sl_liveout[pi]); any_pred = true; }
             };
+            // Must: everything is "may be dead" for an entry without (reachable) predecessors
+            if sl_must && !any_pred { bits_in = ssb_new(n, true); }
             if bits_in.nbits < n { bits_in = ssb_or(ssb_new(n, false), bits_in); }
             if !ssb_subset(bits_in, sl_livein[bi]) { sl_livein[bi] = ssb_or(sl_livein[bi], bits_in); }
-            // May: BitsIn.reset(End); BitsIn |= Begin
-            for k in ssb_nw(bits_in) {
-                ssl_words[bits_in.at + k] = (ssl_words[bits_in.at + k] & ~ssl_words[sl_end[bi].at + k]) | ssl_words[sl_begin[bi].at + k];
+            if sl_must {
+                // Must: BitsIn.reset(Begin); BitsIn |= End
+                for k in ssb_nw(bits_in) {
+                    ssl_words[bits_in.at + k] = (ssl_words[bits_in.at + k] & ~ssl_words[sl_begin[bi].at + k]) | ssl_words[sl_end[bi].at + k];
+                }
+            } else {
+                // May: BitsIn.reset(End); BitsIn |= Begin
+                for k in ssb_nw(bits_in) {
+                    ssl_words[bits_in.at + k] = (ssl_words[bits_in.at + k] & ~ssl_words[sl_end[bi].at + k]) | ssl_words[sl_begin[bi].at + k];
+                }
             }
             if !ssb_subset(bits_in, sl_liveout[bi]) {
                 changed = true;
                 sl_liveout[bi] = ssb_or(sl_liveout[bi], bits_in);
+            }
+        }
+    }
+    if sl_must {
+        // convert from "may be dead" to "must be alive"
+        for bi in sl_blocks.len {
+            for k in n {
+                if ssb_test(sl_livein[bi], k) { ssb_reset(sl_livein[bi], k); } else { ssb_set(sl_livein[bi], k); }
+                if ssb_test(sl_liveout[bi], k) { ssb_reset(sl_liveout[bi], k); } else { ssb_set(sl_liveout[bi], k); }
             }
         }
     }

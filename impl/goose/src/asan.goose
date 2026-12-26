@@ -34,6 +34,7 @@ import inline_function;
 import memorybuiltins;
 import apint;
 import vt;
+import knownbits;
 import loop_unroll;
 import asan_common;
 import asan_stack;
@@ -135,9 +136,10 @@ fn asn_alloca_size(ai: i32) -> bool, u64, bool {
     let n = op(ai, 0);
     if vals[n].kind == VK_CINT && cint_lo(n) == 1 && ty_bits(vals[n].ty) <= 64 { return true, sz, sc; }
     if vals[n].kind != VK_CINT { return false, 0, sc; }
-    if ty_bits(vals[n].ty) > 64 && cint_hi(n) != 0 { return false, 0, sc; }
+    // getZExtValue of a wider constant and an overflowing product: undefined in LLVM (the nullopt is dereferenced)
+    if ty_bits(vals[n].ty) > 64 { asn_fail("an alloca whose array size is wider than 64 bits"); }
     let c = cint_lo(n);
-    if c != 0 && sz > 0xFFFFFFFFFFFFFFFF / c { return false, 0, sc; }
+    if c != 0 && sz > 0xFFFFFFFFFFFFFFFF / c { asn_fail("an alloca whose size overflows 64 bits"); }
     return true, sz * c, false;
 }
 
@@ -223,11 +225,50 @@ fn asn_interesting_operands(i: i32, out: AsnMop[>..<]&) {
             return;
         }
         if id == IID_masked_expandload || id == IID_masked_compressstore {
-            asn_fail("instrumenting llvm.masked.expandload / llvm.masked.compressstore");
+            let w = id == IID_masked_compressstore;
+            let off: i64 = if w { 1 } else { 0 };
+            if w && !asn_cl_writes { return; }
+            if !w && !asn_cl_reads { return; }
+            let bp = op(i, off);
+            if asn_ignore_access(i, bp) { return; }
+            let al = pointer_alignment(bp);
+            let t: i32 = if w { vals[cb_arg(i, 0)].ty } else { vals[i].ty };
+            asn_irb_before(i);
+            let mask = op(i, 1 + off);
+            let ext_ty = ty_vector(asn_intptr, types[t].cnt as i64, types[t].kind == TK_SVEC);
+            let ext = irb_cast(OP_ZEXT, mask, ext_ty, "", false);
+            let evl = irb_intrinsic_call(IID_vector_reduce_add, [ext_ty], [ext], []);
+            let tm = c_splat(vals[mask].ty, c_true());
+            out.push(asn_mop(i, off, w, t, al, tm, evl, -1));
+            return;
         }
-        if id == IID_vp_load || id == IID_vp_store || id == IID_experimental_vp_strided_load || id == IID_experimental_vp_strided_store ||
-           id == IID_vp_gather || id == IID_vp_scatter {
-            asn_fail("instrumenting VP memory intrinsics");
+        if id == IID_vp_load || id == IID_vp_store || id == IID_experimental_vp_strided_load || id == IID_experimental_vp_strided_store {
+            let w = vals[i].ty == T_VOID;
+            if w && !asn_cl_writes { return; }
+            if !w && !asn_cl_reads { return; }
+            let pos: i64 = if w { 1 } else { 0 };
+            let strided = id == IID_experimental_vp_strided_load || id == IID_experimental_vp_strided_store;
+            let t: i32 = if w { vals[cb_arg(i, 0)].ty } else { vals[i].ty };
+            var al = pointer_alignment(op(i, pos));
+            var stride: i32 = -1;
+            if strided {
+                stride = op(i, pos + 1);
+                let pa = if al <= 0 { 1 } else { al };
+                if vals[stride].kind != VK_CINT || ty_bits(vals[stride].ty) > 64 || (cint_lo(stride) % (pa as u64)) != 0 { al = 1; }
+            }
+            let mk = pos + (if strided { 2 } else { 1 });
+            out.push(asn_mop(i, pos, w, t, al, op(i, mk), op(i, mk + 1), stride));
+            return;
+        }
+        if id == IID_vp_gather || id == IID_vp_scatter {
+            let w = id == IID_vp_scatter;
+            if w && !asn_cl_writes { return; }
+            if !w && !asn_cl_reads { return; }
+            let pos: i64 = if w { 1 } else { 0 };
+            let t: i32 = if w { vals[cb_arg(i, 0)].ty } else { vals[i].ty };
+            let al = ic::cb_param_align(i, pos) as i64;
+            out.push(asn_mop(i, pos, w, t, al, op(i, pos + 1), op(i, pos + 2), -1));
+            return;
         }
         if is_intrinsic_inst(i) { return; }
         for k in cb_nargs(i) {
@@ -420,29 +461,92 @@ fn asn_do_instrument_address(i: i32, before: i32, addr: i32, align: i64, bits: u
     asn_instrument_unusual(i, before, addr, bits, scalable, w, use_calls, exp);
 }
 
-// AddressSanitizer::instrumentMaskedLoadOrStore (no EVL, no stride: masked load / store / gather / scatter)
+// SplitBlockAndInsertSimpleForLoop(End, SplitBefore): (the body's insertion point, the induction variable)
+fn asn_split_simple_for_loop(end: i32, before: i32) -> i32, i32 {
+    let pred = inst_parent(before);
+    let body = split_block(pred, before, str(val_name(pred), ".split"));
+    let exit = split_block(body, before, str(val_name(body), ".split"));
+    let ty = vals[end].ty;
+    let bw = ty_bits(ty) as i64;
+    let bt = block_terminator(body);
+    asn_irb_before(bt);
+    let iv = irb_phi(ty, 2, "iv");
+    var ivname: u8[>..] = [];
+    ivname.append(val_name(iv));
+    let ivn = irb_binop(OP_ADD, iv, c_int(ty, 1), str(ivname, ".next"), true);
+    if is_inst(ivn) { insts[inst_of(ivn)].flags = if bw != 2 { FL_NUW | FL_NSW } else { FL_NUW }; }
+    let chk = asn_icmp(ASN_EQ, ivn, end, str(ivname, ".check"));
+    irb_insert(create_inst(OP_CONDBR, T_VOID, [chk, exit, body]), "", false);
+    inst_erase_from_parent(bt);
+    phi_add_incoming(iv, c_int(ty, 0), pred);
+    phi_add_incoming(iv, ivn, body);
+    return first_non_phi(body), iv;
+}
+
+// CreateElementCount(IntptrTy, EC)
+fn asn_element_count(vty: i32) -> i32 {
+    let n = types[vty].cnt as u64;
+    if types[vty].kind != TK_SVEC || n == 0 { return asn_ci(n); }
+    let none: i32[0] = [];
+    let vs = irb_intrinsic_call(IID_vscale, [asn_intptr], none[..], []);
+    if n == 1 { return vs; }
+    let mul = create_inst(OP_MUL, asn_intptr, [vs, asn_ci(n)]);
+    insts[inst_of(mul)].flags = FL_NUW;
+    return irb_insert(mul, "", false);
+}
+
+// One lane of SplitBlockAndInsertForEachLane's callback in instrumentMaskedLoadOrStore
+fn asn_masked_lane(m: AsnMop, addr: i32, stride: i32, index0: i32, ebits: u64, use_calls: bool, exp: i64) {
+    var index = index0;
+    let me = irb_extractelement(m.mask, index, "");
+    if vals[me].kind == VK_CINT {
+        if cint_lo(me) == 0 { return; }
+    } else {
+        let then_term = split_block_and_insert_if_then(me, irb_pos, false, -1);
+        asn_irb_before(then_term);
+    }
+    var ia: i32 = -1;
+    if ty_is_vector(vals[addr].ty) {
+        ia = irb_extractelement(addr, index, "");
+    } else if stride >= 0 {
+        index = irb_binop(OP_MUL, index, stride, "", false);
+        ia = asn_ptr_add(addr, index);
+    } else {
+        ia = irb_gep(m.op_ty, addr, [asn_ci(0), index], 0, "", false);
+    }
+    asn_do_instrument_address(m.insn, irb_pos, ia, m.align, ebits, false, m.is_write, use_calls, exp);
+}
+
+// AddressSanitizer::instrumentMaskedLoadOrStore(Mask, EVL, Stride, I, Addr, Alignment, ...)
 fn asn_instrument_masked(m: AsnMop, addr: i32, use_calls: bool, exp: i64) {
     let vty = m.op_ty;
     let ebits = (dl_store_size(ty_elem(vty)) * 8) as u64;
-    let zero = asn_ci(0);
     let i = m.insn;
-    if types[vty].kind == TK_SVEC { asn_fail("instrumenting a masked access of a scalable vector"); }
-    let n = types[vty].cnt as i64;
+    asn_irb_before(i);
+    var loop_before = i;
+    var evl = m.evl;
+    if evl >= 0 {
+        let ne = asn_icmp(ASN_NE, evl, c_int(vals[evl].ty, 0), "");
+        loop_before = split_block_and_insert_if_then(ne, i, false, -1);
+        asn_irb_before(loop_before);
+        evl = asn_zext_or_trunc(evl, asn_intptr);
+        let ec = asn_element_count(vty);
+        evl = irb_intrinsic_call(IID_umin, [asn_intptr], [evl, ec], []);
+    } else {
+        evl = asn_element_count(vty);
+    }
+    var stride = m.stride;
+    if stride >= 0 { stride = asn_zext_or_trunc(stride, asn_intptr); }
+    if vals[evl].kind != VK_CINT {
+        let bp, iv = asn_split_simple_for_loop(evl, loop_before);
+        asn_irb_before(bp);
+        asn_masked_lane(m, addr, stride, iv, ebits, use_calls, exp);
+        return;
+    }
+    let n = cint_lo(evl);
     for idx in n {
-        asn_irb_before(i);
-        let index = asn_ci(idx as u64);
-        let me = irb_extractelement(m.mask, index, "");
-        if vals[me].kind == VK_CINT {
-            if cint_lo(me) == 0 { continue; }
-        } else {
-            let then_term = split_block_and_insert_if_then(me, i, false, -1);
-            asn_irb_before(then_term);
-        }
-        var ia: i32 = -1;
-        if ty_is_vector(vals[addr].ty) { ia = irb_extractelement(addr, index, ""); }
-        else { ia = irb_gep(vty, addr, [zero, index], 0, "", false); }
-        let ip = if irb_pos >= 0 { irb_pos } else { block_last(irb_bb) };
-        asn_do_instrument_address(i, ip, ia, m.align, ebits, false, m.is_write, use_calls, exp);
+        asn_irb_before(loop_before);
+        asn_masked_lane(m, addr, stride, c_int(vals[evl].ty, idx as i64), ebits, use_calls, exp);
     }
 }
 

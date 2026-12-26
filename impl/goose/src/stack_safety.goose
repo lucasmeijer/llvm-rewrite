@@ -6,7 +6,7 @@
 // The global info is computed lazily on the first query (as getInfo() is), over every defined function of the
 // module as it is at that moment, each with a fresh ScalarEvolution. std::map<const GlobalValue *, ...> keyed
 // by pointers is ordered by value id here; only the order of the fixpoint iteration depends on it.
-// Not ported (fail loudly): -stack-safety-print, non-pointer addresses (getSCEVAsPointer's integer case).
+// Not ported (fail loudly): -stack-safety-print, integer addresses narrower or wider than a pointer.
 import std;
 import ir;
 import irutil;
@@ -126,7 +126,11 @@ fn stk_static_alloca_size_range(ai: i32) -> CRange {
 // getSCEVAsPointer(Val): -1 = nullptr
 fn stk_scev_as_pointer(v: i32) -> i32 {
     let t = vals[v].ty;
-    if ty_kind(t) != TK_PTR { stk_fail("an integer address (getSCEVAsPointer's non-pointer case)"); }
+    if ty_kind(t) != TK_PTR {
+        // SE.getTruncateOrZeroExtend(SE.getSCEV(Val), ptr): a no-op for an integer of the pointer's size
+        if ty_bits(t) as i64 != dl_ptr(0).bits { stk_fail("an integer address of another size than a pointer (getSCEVAsPointer)"); }
+        return sc_get_scev(v);
+    }
     if ptr_as(t) != 0 { return -1; }
     return sc_get_scev(v);
 }
@@ -363,7 +367,7 @@ fn stk_local_run(f: i32, fk: i64) {
 fn stk_find_callee_in_module(gv0: i32) -> i32 {
     var gv = gv0;
     while gv >= 0 {
-        if ig_is_declaration(gv) || gv_is_interposable(gv, false) || globs[glob_of(gv)].dso_local == 0 { return -1; }
+        if ig_is_declaration(gv) || gv_is_interposable(gv, true) || globs[glob_of(gv)].dso_local == 0 { return -1; }
         if vals[gv].kind == VK_FUNC { return gv; }
         if vals[gv].kind != VK_ALIAS { return -1; }
         let a = ig_aliasee_object(gv);
