@@ -20,6 +20,7 @@ import ir;
 import flags;
 import passmgr;
 import loop_unroll_pass;
+import misc_passes;
 
 // PipelineTuningOptions after NewPMDriver (PTO.LoopUnrolling = !DisableLoopUnrolling, PTO.LoopFusion =
 // EnableLoopFusion) and setupOptionsForPipelineAlias (LoopVectorization / SLPVectorization = level >= O2).
@@ -309,7 +310,8 @@ fn pb_inliner_pipeline(mpm: i32, level: i64) {
     pb_add(cg, "function-attrs");
     pb_add(cg, "function(require<should-not-run-function-passes>)");
     if pb_phase != PH_THIN_PRE {
-        pb_add(cg, "coro-split");
+        let csn = pb_add(cg, "coro-split");
+        if level != 0 { pnodes[csn].arg = 1; }   // CoroSplitPass(Level != O0): OptimizeFrame, printed as plain coro-split
         pb_add(cg, "coro-annotation-elide");
     }
     // MIWP.addLateModulePass
@@ -597,7 +599,8 @@ fn pb_lto_pipeline(mpm: i32, level: i64) {
     pb_add(mpm, "globalopt");
     pb_add(mpm, "openmp-opt");
     pb_add(mpm, "globaldce<vfe-linkage-unit-visibility>");
-    pb_add(mpm, "cgscc(argpromotion,coro-split,coro-annotation-elide)");
+    let lcg_node = pb_add(mpm, "cgscc(argpromotion,coro-split,coro-annotation-elide)");
+    if level != 0 { pb_mark_coro_split_optimize(lcg_node); }
     {
         let fa = pb_function_adaptor(mpm, pto_eager_inv);
         pb_add(fa, PB_INSTCOMBINE);
@@ -652,6 +655,13 @@ fn pb_lto_pipeline(mpm: i32, level: i64) {
     pb_add(mpm, "coro-cleanup");
     pb_add(mpm, "alloc-token");
     pb_add(mpm, "function(annotation-remarks)");
+}
+
+// CoroSplitPass(Level != O0) inside a pipeline text: OptimizeFrame on the coro-split nodes under n
+recursive fn pb_mark_coro_split_optimize(n: i32) {
+    if pnodes[n].kind == PK_PASS && pnodes[n].pass as i64 == MP_CORO_SPLIT { pnodes[n].arg = 1; }
+    var c = pnodes[n].first;
+    while c >= 0 { pb_mark_coro_split_optimize(c); c = pnodes[c].next; }
 }
 
 // buildCoroWrapper(FullLTOPostLink)

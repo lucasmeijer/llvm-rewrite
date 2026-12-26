@@ -20,6 +20,14 @@ import tailcallelim;
 import callsite_splitting;
 import subtarget;
 import o2_small;
+import coro_base;
+import coro_sci;
+import coro_frame;
+import coro_spill;
+import coro_layout;
+import coro_insert;
+import coro_clone;
+import coro_split;
 import dfa_jump_threading;
 import delinearization;
 import dependence_analysis;
@@ -242,8 +250,12 @@ fn mp_is_ours(p: i64) -> bool { p >= 1400 && p < 1600 }
 // A CGSCC pass name -> (pass id, arg, required); pass id -1 if not ours.
 fn mp_parse_cgscc(name: const u8[:]) -> i32, i32, bool {
     if mp_param_name_is(name, "coro-split") {
-        if name != "coro-split" && name != "coro-split<>" { mp_perr("coro-split pass parameters are not supported yet in the Goose opt"); }
-        return MP_CORO_SPLIT as i32, 0, true;
+        // parseCoroSplitPassOptions: parseSinglePassOption(Params, "reuse-storage", "CoroSplitPass")
+        let ps = mp_params(name, "coro-split");
+        var a: i32 = 0;
+        if ps == "reuse-storage" { a = 1; }
+        else if ps.len > 0 { mp_perr(str("invalid CoroSplitPass pass parameter '", ps, "'")); }
+        return MP_CORO_SPLIT as i32, a, true;
     }
     if name == "coro-annotation-elide" { return MP_CORO_ANNOTATION_ELIDE as i32, 0, false; }
     if name == "openmp-opt-cgscc" { return MP_OPENMP_OPT_CGSCC as i32, 0, false; }
@@ -252,7 +264,7 @@ fn mp_parse_cgscc(name: const u8[:]) -> i32, i32, bool {
 
 fn mp_run_cgscc(p: i64, arg: i32, c: i32) -> u32 {
     match p {
-        MP_CORO_SPLIT => { return coro_split_run_scc(c); },
+        MP_CORO_SPLIT => { return coro_split_run_scc(c, arg != 0); },
         MP_CORO_ANNOTATION_ELIDE => { return coro_annotation_elide_run_scc(c); },
         MP_OPENMP_OPT_CGSCC => {
             if lcg_scc_size(c) > 0 { openmp_opt_check(globs[glob_of(lcg_fn(lcg_scc_node(c, 0)))].module); }

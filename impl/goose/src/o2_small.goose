@@ -119,40 +119,9 @@ fn lower_comment_string_run(m: i32) -> u32 {
     return PA_ALL;
 }
 
-// CoroEarlyPass (declaresCoroEarlyIntrinsics; coro_suspend is overloaded and left out)
-fn coro_early_run(m: i32) -> u32 {
-    if os_declares_any(m, ["llvm.coro.id", "llvm.coro.id.retcon", "llvm.coro.id.retcon.once", "llvm.coro.id.async",
-                           "llvm.coro.destroy", "llvm.coro.done", "llvm.coro.end", "llvm.coro.end.async",
-                           "llvm.coro.free", "llvm.coro.promise", "llvm.coro.resume"]) {
-        os_not_ported("coro-early (lowering coroutine intrinsics)");
-    }
-    return PA_ALL;
-}
-// CoroCleanupPass (declaresCoroCleanupIntrinsics)
-fn coro_cleanup_run(m: i32) -> u32 {
-    if os_declares_any(m, ["llvm.coro.alloc", "llvm.coro.begin", "llvm.coro.subfn.addr", "llvm.coro.free",
-                           "llvm.coro.dead", "llvm.coro.id", "llvm.coro.id.retcon", "llvm.coro.id.async",
-                           "llvm.coro.id.retcon.once", "llvm.coro.noop", "llvm.coro.async.size.replace",
-                           "llvm.coro.async.resume", "llvm.coro.begin.custom.abi"]) {
-        os_not_ported("coro-cleanup (lowering coroutine intrinsics)");
-    }
-    return PA_ALL;
-}
 // CoroElidePass: declaresIntrinsics(M, {coro_id})
 fn coro_elide_run(fv: i32) -> u32 {
     if os_module_get_function(globs[glob_of(fv)].module, "llvm.coro.id") >= 0 { os_not_ported("coro-elide"); }
-    return PA_ALL;
-}
-// CoroSplitPass on an SCC
-fn coro_split_run_scc(c: i32) -> u32 {
-    if lcg_scc_size(c) == 0 { return PA_ALL; }
-    let m = globs[glob_of(lcg_fn(lcg_scc_node(c, 0)))].module;
-    if os_module_get_function(m, "llvm.coro.prepare.retcon") >= 0 || os_module_get_function(m, "llvm.coro.prepare.async") >= 0 {
-        os_not_ported("coro-split (llvm.coro.prepare.retcon/async)");
-    }
-    for k in lcg_scc_size(c) {
-        if func_has_fn_attr(lcg_fn(lcg_scc_node(c, k)), AK_PresplitCoroutine) { os_not_ported("coro-split (splitting coroutines)"); }
-    }
     return PA_ALL;
 }
 // CoroAnnotationElidePass on an SCC: a "<callee>.noalloc" variant must exist
