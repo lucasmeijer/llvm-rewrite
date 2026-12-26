@@ -192,6 +192,12 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // MemProfInstrumentation (memprof.goose)
+    "memprof-guard-against-version-mismatch", "memprof-instrument-reads", "memprof-instrument-writes",
+    "memprof-instrument-atomics", "memprof-use-callbacks", "memprof-memory-access-callback-prefix",
+    "memprof-mapping-scale", "memprof-mapping-granularity", "memprof-instrument-stack", "memprof-debug",
+    "memprof-debug-func", "memprof-debug-min", "memprof-debug-max", "memprof-histogram",
+    "memprof-runtime-default-options",
     // PGOInstrumentation (pgo_gen.goose, pgo_use.goose), InstrProf.cpp names
     "pgo-instrument-entry", "pgo-instrument-loop-entries", "pgo-function-entry-coverage", "pgo-block-coverage",
     "pgo-temporal-instrumentation", "pgo-instr-select", "pgo-instr-memop", "disable-vp", "do-comdat-renaming",
@@ -391,6 +397,8 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "memprof-memory-access-callback-prefix", "memprof-mapping-scale", "memprof-mapping-granularity", "memprof-debug",
+    "memprof-debug-func", "memprof-debug-min", "memprof-debug-max", "memprof-runtime-default-options",
     "asan-mapping-scale", "asan-mapping-offset", "asan-instrumentation-with-call-threshold", "asan-use-after-return",
     "asan-realign-stack", "asan-max-inline-poisoning-size", "asan-force-experiment",
     "asan-memory-access-callback-prefix", "asan-constructor-kind", "asan-destructor-kind", "asan-debug-func",

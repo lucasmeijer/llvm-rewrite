@@ -75,6 +75,10 @@ import sanmd;
 import lower_allow_check;
 import bounds_checking;
 import infer_address_spaces;
+import memprof;
+import memprof_ccg_build;
+import memprof_ccg_stack;
+import memprof_ccg_clone;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -202,6 +206,10 @@ let XP_PGO_FORCE_FUNCTION_ATTRS = 1951;
 let XP_TSAN = 1667;
 let XP_PGO_MEMOP_OPT = 1668;
 let XP_PROF_INJECT = 1669;
+let XP_MEMPROF = 1670;
+let XP_MEMPROF_MODULE = 1952;
+let XP_MEMPROF_CCD = 1953;
+let XP_MEMPROF_USE = 1954;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -360,6 +368,7 @@ fn xp_parse_function(name: const u8[:]) -> i32, i32, bool {
     if name == "print<func-properties>" { return XP_PRINT_FUNC_PROPERTIES as i32, 0, true; }
     if name == "kcfi" { return XP_KCFI as i32, 0, true; }
     if name == "tsan" { return XP_TSAN as i32, 0, true; }
+    if name == "memprof" { return XP_MEMPROF as i32, 0, true; }
     if xp_param_name_is(name, "lower-allow-check") {
         return XP_LOWER_ALLOW_CHECK as i32, lower_allow_check_parse(xp_params(name, "lower-allow-check")), true;
     }
@@ -508,6 +517,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "pgo-force-function-attrs" { return XP_PGO_FORCE_FUNCTION_ATTRS as i32, 0, false; }
     if name == "instrumentor" { return XP_INSTRUMENTOR as i32, 0, true; }
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
+    if name == "memprof-module" { return XP_MEMPROF_MODULE as i32, 0, true; }
     if name == "tsan-module" { return XP_TSAN_MODULE as i32, 0, true; }
     if name == "rtsan" { return XP_RTSAN as i32, 0, true; }
     if name == "tysan" { return XP_TYSAN as i32, 0, true; }
@@ -654,6 +664,8 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PRINT_FUNC_PROPERTIES => "FunctionPropertiesPrinterPass",
         XP_KCFI => "KCFIPass",
         XP_TSAN => "ThreadSanitizerPass",
+        XP_MEMPROF => "MemProfilerPass",
+        XP_MEMPROF_MODULE => "ModuleMemProfilerPass",
         XP_TSAN_MODULE => "ModuleThreadSanitizerPass",
         XP_RTSAN => "RealtimeSanitizerPass",
         XP_TYSAN => "TypeSanitizerPass",
@@ -789,6 +801,7 @@ fn xp_run_function(p: i64, arg: i32, fv: i32) -> u32 {
         XP_PRINT_FUNC_PROPERTIES => { func_properties_print(fv); return PA_ALL; },
         XP_KCFI => { return kcfi_run(fv); },
         XP_TSAN => { return tsan_run(fv); },
+        XP_MEMPROF => { return memprof_run(fv); },
         XP_LOWER_ALLOW_CHECK => { return lower_allow_check_run(fv, arg); },
         XP_BOUNDS_CHECKING => { return bounds_checking_run(fv, arg); },
         XP_INFER_ADDRESS_SPACES => { return infer_address_spaces_run(fv); },
@@ -901,6 +914,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_INSTRUMENTOR => { return instrumentor_run(m); },
         XP_SANCOV => { return sancov_run(m); },
         XP_TSAN_MODULE => { return tsan_module_run(m); },
+        XP_MEMPROF_MODULE => { return memprof_module_run(m); },
         XP_RTSAN => { return rtsan_run(m); },
         XP_TYSAN => { return tysan_run(m); },
         XP_NSAN => { return nsan_run(m); },
