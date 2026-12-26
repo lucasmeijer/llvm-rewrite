@@ -2134,6 +2134,11 @@ records end up `i8 0` instead of `poison`: InstCombine reaches the same IR throu
   extension type laid out as a scalable vector (Type::isScalableTy), e.g. target("aarch64.svcount"). Left in the
   unit: AllocToken/hot-cold-new.ll (needs the thinlto<O2> post-link pipeline). Loud in bounds-checking sweeps:
   address-space casts changing the index width (memorybuiltins.goose) and index widths over 64 bits.
+- NumericalStabilitySanitizer (nsan.goose, 2026-12-26): all 8 NSan tests; sweeps plain / dqq and with
+  forceattrs + -force-attribute=sanitize_numerical_stability: 0 differs. Loud: shadow mappings LLVM rejects (LLVM's
+  own errors), FP instructions LLVM does not handle, FP constants that narrow inexactly into the shadow type,
+  verifier-invalid shadow casts / runtime calls. Note for sweeps: -force-attribute only acts with `forceattrs`
+  in the pipeline (the tsan / tysan / nsan forced sweeps were rerun that way: 0 differs).
 - TypeSanitizer (tysan.goose, 2026-12-25): all 15 TypeSanitizer tests; sweeps (inline / outlined, with and without
   -force-attribute=sanitize_type): 0 differs. Loud: malformed TBAA type nodes / offsets, llvm.tysan.globals entries
   that are malformed or outside address space 0, scalable byval arguments, name clashes.

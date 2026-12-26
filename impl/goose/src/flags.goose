@@ -199,6 +199,9 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "ignore-redundant-instrumentation",
     // TypeSanitizer (tysan.goose)
     "tysan-writes-always-set-type", "tysan-outline-instrumentation", "tysan-verify-outlined-instrumentation",
+    // NumericalStabilitySanitizer (nsan.goose)
+    "nsan-shadow-type-mapping", "nsan-instrument-fcmp", "check-functions-filter", "nsan-truncate-fcmp-eq",
+    "nsan-check-loads", "nsan-check-stores", "nsan-check-ret", "nsan-propagate-non-ft-const-stores-as-ft",
     // GCOVProfiling
     "default-gcov-version", "gcov-atomic-counter",
     // SanitizerCoverage
@@ -337,7 +340,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
-    "default-gcov-version",
+    "default-gcov-version", "nsan-shadow-type-mapping", "check-functions-filter",
     "sanitizer-coverage-level", "sanitizer-coverage-stack-depth-callback-min",
     "instrumentor-read-config-files", "instrumentor-read-config-paths-file", "instrumentor-write-config-file",
     "force-attribute", "force-remove-attribute", "forceattrs-csv-path", "mergefunc-verify",
