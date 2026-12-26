@@ -4,7 +4,7 @@
 // PGOCounterPromoterHelper::doExtraRewritesBeforeFinalDeletion) with LoadAndStorePromoter::run
 // (llvm/lib/Transforms/Utils/SSAUpdater.cpp) for its one load / store pair in one block, and
 // LoopInfoBase::getLoopsInPreorder (llvm/include/llvm/Support/GenericLoopInfoImpl.h).
-// Not ported (fails loudly): InstrProfOptions::UseBFIInPromotion (the CS-PGO pipelines set it).
+// With InstrProfOptions::UseBFIInPromotion (the CS-PGO pipelines) the promotions follow a fresh BFI.
 import std;
 import ir;
 import irutil;
@@ -17,6 +17,10 @@ import sroa;
 import ssaupdater;
 import clone_function;
 import gcov;
+import bpi;
+import bfi;
+import psi;
+import tli;
 import instrprof;
 
 // LoopToCandidates: (loop, load, store) in insertion order; a promoted candidate has load = -1
@@ -24,6 +28,7 @@ var ipp_loop: i32[>..<];
 var ipp_ld: i32[>..<];
 var ipp_st: i32[>..<];
 var ipp_total_promoted: i64 = 0;   // TotalCountersPromoted (per lowering)
+var ipp_bfi: bool = false;          // a BFI is used (UseBFIInPromotion)
 
 fn ipp_ncands(l: i32) -> i64 { var n: i64 = 0; for x in ipp_loop { if x == l { n++; } } return n; }
 fn ipp_add(l: i32, ld: i32, st: i32) { ipp_loop.push(l); ipp_ld.push(ld); ipp_st.push(st); }
@@ -66,6 +71,7 @@ fn ipp_push_targets(l: i32) -> i64 {
 }
 recursive fn ipp_max_promotions(l: i32) -> i64 {
     if !ipp_promotion_possible_l(l) { return 0; }
+    if ipp_bfi { return 0xFFFFFFFF; }
     let nexiting = ipp_num_exiting(l);
     let per_loop = flag_int("max-counter-promotions-per-loop", 20);
     if nexiting == 1 { return per_loop; }
@@ -125,6 +131,12 @@ fn ipp_promote_candidates(l: i32, exits: const i32[:], ipts: const i32[:], is_at
         if ipp_loop[k] != l { continue; }
         let ld = ipp_ld[k];
         let st = ipp_st[k];
+        if ipp_bfi {
+            let ok, ic = bfi_block_profile_count(inst_parent(ld));
+            if !ok { continue; }
+            let pok, pc = bfi_block_profile_count(ph);
+            if pok && pc * 3 >= ic * 2 { continue; }
+        }
         // PGOCounterPromoterHelper(L, S, SSA, Init = 0, PH, ...): LoadAndStorePromoter({L, S}, SSA)
         ssa_init(vals[ld].ty, val_name(ld));
         ssa_add_available_value(ph, c_int(vals[ld].ty, 0));
@@ -176,6 +188,15 @@ fn ipp_promote_counter_load_stores(f: i32, cand_ld: const i32[:], cand_st: const
     dt_invalidate(f, DT_DOM);
     li_invalidate(f);
     li_get(f);
+    ipp_bfi = ipl_opt(2);
+    if ipp_bfi {
+        // BranchProbabilityInfo(*F, LI, &TLI); BlockFrequencyInfo(*F, BPI, LI)
+        tli_cur_fn = f;
+        bpi_invalidate(f);
+        bfi_invalidate(f);
+        bpi_get(f);
+        bfi_get(f);
+    }
     ipp_loop.clear(); ipp_ld.clear(); ipp_st.clear();
     for k in cand_ld.len {
         let ld = cand_ld[k];
@@ -193,7 +214,8 @@ fn ipp_promote_counter_load_stores(f: i32, cand_ld: const i32[:], cand_st: const
     while t > 0 { t--; loop_loops_in_preorder(li_top(f, t), order); }
     var k = order.len;
     while k > 0 { k--; ipp_promote_loop(order[k], is_atomic); }
-    // the CFG did not change, but the cached LoopInfo / DominatorTree of this function are dropped again
+    // the CFG did not change, but the cached LoopInfo / DominatorTree (and BPI / BFI) of this function are dropped
     dt_invalidate(f, DT_DOM);
     li_invalidate(f);
+    if ipp_bfi { bpi_invalidate(f); bfi_invalidate(f); }
 }

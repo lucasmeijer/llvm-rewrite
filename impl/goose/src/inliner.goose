@@ -379,9 +379,19 @@ var inl_advisor_level: i64 = -1;
 // AlwaysInlinerPass(InsertLifetimeIntrinsics)
 var ai_insert_lifetime: bool = true;
 
+// addPreInlinerPasses: IP.DefaultThreshold = PreInlineThreshold, HintThreshold = 325, OptSizeHintThreshold =
+// PreInlineThreshold (llvm/lib/Passes/PassBuilderPipelines.cpp)
+fn inl_preinline_params() -> IParams {
+    let t = flag_int("preinline-threshold", 75);
+    var p = ip_empty(t);
+    p.has_hint = true; p.hint = 325;
+    p.has_opt_size_hint = true; p.opt_size_hint = t;
+    return p;
+}
 fn inl_run_cgscc(c: i32, only_mandatory: bool) -> u32 {
     inl_check_flags();
-    let p = if inl_advisor_level >= 0 { get_inline_params_from_opt_level(inl_advisor_level) } else { get_inline_params() };
+    // level 99: addPreInlinerPasses's InlineParams (pipelines.goose pb_pre_inliner)
+    let p = if inl_advisor_level == 99 { inl_preinline_params() } else if inl_advisor_level >= 0 { get_inline_params_from_opt_level(inl_advisor_level) } else { get_inline_params() };
     let m = globs[glob_of(lcg_fn(lcg_scc_node(c, 0)))].module;
     let with_psi = psi_cached();
     var calls: i32[>..<] = [];

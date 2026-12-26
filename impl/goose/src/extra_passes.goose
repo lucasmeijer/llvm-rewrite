@@ -198,6 +198,7 @@ let XP_MSAN = 1947;   // arg: bit 0 = recover, bit 1 = kernel, bit 2 = eager-che
 let XP_PGO_INSTR_GEN = 1948;   // arg: 1 = CSFDO
 let XP_PGO_INSTR_USE = 1949;   // arg: 1 = CS
 let XP_PROF_VERIFY = 1950;
+let XP_PGO_FORCE_FUNCTION_ATTRS = 1951;
 let XP_TSAN = 1667;
 let XP_PGO_MEMOP_OPT = 1668;
 let XP_PROF_INJECT = 1669;
@@ -504,6 +505,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "pgo-instr-gen" { return XP_PGO_INSTR_GEN as i32, 0, false; }
     if name == "pgo-instr-use" { return XP_PGO_INSTR_USE as i32, 0, false; }
     if name == "prof-verify" { return XP_PROF_VERIFY as i32, 0, false; }
+    if name == "pgo-force-function-attrs" { return XP_PGO_FORCE_FUNCTION_ATTRS as i32, 0, false; }
     if name == "instrumentor" { return XP_INSTRUMENTOR as i32, 0, true; }
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
     if name == "tsan-module" { return XP_TSAN_MODULE as i32, 0, true; }
@@ -676,6 +678,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PGO_MEMOP_OPT => "PGOMemOPSizeOpt",
         XP_PROF_INJECT => "ProfileInjectorPass",
         XP_PROF_VERIFY => "ProfileVerifierPass",
+        XP_PGO_FORCE_FUNCTION_ATTRS => "PGOForceFunctionAttrsPass",
         XP_PGO_INSTR_USE => "PGOInstrumentationUse",
         XP_INSTRUMENTOR => "InstrumentorPass",
         XP_SANCOV => "SanitizerCoveragePass",
@@ -886,10 +889,15 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_PRINT_STRUCTURAL_HASH => { structural_hash_print(m, arg); return PA_ALL; },
         XP_CTX_PROF_FLATTEN => { return ctx_prof_flatten_run(m); },
         XP_JMC => { return jmc_run(m); },
-        XP_INSTRPROF => { return instrprof_run(m); },
-        XP_PGO_INSTR_GEN => { return pgo_instr_gen_run(m, arg != 0); },
-        XP_PGO_INSTR_USE => { return pgo_instr_use_run(m, "", "", arg != 0); },
+        XP_INSTRPROF => { return instrprof_run_opts(m, arg); },
+        XP_PGO_INSTR_GEN => { return if arg == 2 { pgo_instr_gen_create_var(m) } else { pgo_instr_gen_run(m, arg != 0) }; },
+        XP_PGO_INSTR_USE => { return pgo_instr_use_run(m, if (arg & 2) != 0 { flag_str("profile-file") } else { "" }, "", (arg & 1) != 0); },
         XP_PROF_VERIFY => { return prof_verify_run(m); },
+        // PGOForceFunctionAttrsPass(ColdType = -pgo-cold-func-opt): nothing for ColdFuncOpt::Default
+        XP_PGO_FORCE_FUNCTION_ATTRS => {
+            if flag_given("pgo-cold-func-opt") && flag_str("pgo-cold-func-opt") != "default" { xp_not_ported("pgo-force-function-attrs with -pgo-cold-func-opt"); }
+            return PA_ALL;
+        },
         XP_INSTRUMENTOR => { return instrumentor_run(m); },
         XP_SANCOV => { return sancov_run(m); },
         XP_TSAN_MODULE => { return tsan_module_run(m); },

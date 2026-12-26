@@ -299,9 +299,14 @@ fn ipl_runtime_counter_relocation() -> bool {
     if flag_given("runtime-counter-relocation") { return flag_bool("runtime-counter-relocation", false); }
     return ipl_os == TOS_Fuchsia;
 }
-fn ipl_sampling_enabled() -> bool { flag_bool("sampled-instrumentation", false) }          // Options.Sampling = false
-fn ipl_counter_promotion_enabled() -> bool { flag_bool("do-counter-promotion", false) }      // Options.DoCounterPromotion = false
-fn ipl_is_atomic() -> bool { flag_bool("instrprof-atomic-counter-update-all", false) }      // Options.Atomic = false
+// InstrProfOptions (the pass node's arg: bit 0 DoCounterPromotion, 1 UseBFIInPromotion, 2 Atomic, 3 Sampling,
+// 4 IsCS, 5 InstrProfileOutput = -cs-profilegen-file (IsCS) / -profile-file); `instrprof` from text has none
+var ipl_opts: i32 = 0;
+fn ipl_opt(bit: i32) -> bool { (ipl_opts & bit) != 0 }
+fn ipl_sampling_enabled() -> bool { if flag_given("sampled-instrumentation") { flag_bool("sampled-instrumentation", false) } else { ipl_opt(8) } }
+fn ipl_counter_promotion_enabled() -> bool { if flag_given("do-counter-promotion") { flag_bool("do-counter-promotion", false) } else { ipl_opt(1) } }
+fn ipl_is_atomic() -> bool { ipl_opt(4) || flag_bool("instrprof-atomic-counter-update-all", false) }
+fn ipl_is_cs() -> bool { ipl_opt(16) }
 fn ipl_vp_static_alloc() -> bool { flag_bool("vp-static-alloc", true) }
 
 // needsRuntimeRegistrationOfSectionRange
@@ -974,6 +979,8 @@ fn ipl_emit_uses() {
 
 // emitInitialization (createProfileFileNameVar with Options.InstrProfileOutput = "": nothing)
 fn ipl_emit_initialization() {
+    // createProfileFileNameVar(M, Options.InstrProfileOutput), not for the context-sensitive lowering
+    if !ipl_is_cs() && ipl_opt(32) { ipl_create_profile_file_name_var(flag_str("profile-file")); }
     let reg_f = ig_module_function(ipl_m, "__llvm_profile_register_functions");
     if reg_f < 0 { return; }
     let empty: i32[0] = [];
@@ -1055,7 +1062,7 @@ fn ipl_lower(m: i32) -> bool {
     var made = false;
     let needs_hook = ipl_os != TOS_Fuchsia;   // needsRuntimeHookUnconditionally
     if needs_hook { made = ipl_emit_runtime_hook(); }
-    if ipl_sampling_enabled() { ipl_create_sampling_var(m); }   // !IsCS
+    if !ipl_is_cs() && ipl_sampling_enabled() { ipl_create_sampling_var(m); }
     let contains = ipl_contains_profiling_intrinsics();
     let cov = ig_module_gvar(m, "__llvm_coverage_names", true);
     if !contains && cov < 0 { return made; }
@@ -1095,6 +1102,24 @@ fn ipl_lower(m: i32) -> bool {
     return true;
 }
 
+// createProfileFileNameVar(M, InstrProfileOutput)
+fn ipl_create_profile_file_name_var(out: const u8[:]) {
+    if out.len == 0 { return; }
+    let init = ipl_c_string(out, true);
+    let gv = ipl_new_gvar(vals[init].ty, true, LK_WEAK_ANY, init, "__llvm_profile_filename");
+    ig_set_visibility(gv, 1);
+    if ipl_supports_comdat() {
+        ig_set_linkage(gv, LK_EXTERNAL);
+        globs[glob_of(gv)].comdat = ipl_comdat("__llvm_profile_filename");
+    }
+}
+
+fn instrprof_run_opts(m: i32, opts: i32) -> u32 {
+    ipl_opts = opts;
+    let pa = instrprof_run(m);
+    ipl_opts = 0;
+    return pa;
+}
 // InstrProfilingLoweringPass::run
 fn instrprof_run(m: i32) -> u32 {
     let saved_dtu = cu_dtu;

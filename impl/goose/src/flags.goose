@@ -212,6 +212,13 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     // ProfileVerify (prof_verify.goose)
     "profcheck-default-function-entry-count", "profcheck-annotate-select", "profcheck-weights-for-test",
     "profcheck-default-select-true-weight", "profcheck-default-select-false-weight",
+    // ControlHeightReduction (chr.goose); -verify-region-info only verifies
+    "disable-chr", "force-chr", "chr-bias-threshold", "chr-merge-threshold", "chr-module-list", "chr-function-list",
+    "chr-dup-threshold", "verify-region-info",
+    // PGOOptions (opt's NewPMDriver) and the PGO pieces of PassBuilderPipelines.cpp (pipelines.goose)
+    "pgo-kind", "profile-file", "cspgo-kind", "cs-profilegen-file", "profile-remapping-file", "memory-profile-file",
+    "debug-info-for-profiling", "pseudo-probe-for-profiling", "disable-preinline", "preinline-threshold",
+    "enable-post-pgo-loop-rotation", "enable-sampled-instr", "pgo-cold-func-opt",
     // AddressSanitizer (asan*.goose) and StackSafetyAnalysis (stack_safety.goose)
     "asan-kernel", "asan-recover", "asan-guard-against-version-mismatch", "asan-instrument-reads",
     "asan-instrument-writes", "asan-use-stack-safety", "asan-instrument-atomics", "asan-instrument-byval",

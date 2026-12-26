@@ -4,6 +4,7 @@
 // (ModuleToFunctionPassAdaptor: functions in module order, declarations skipped) and llvm/lib/IR/OptBisect.cpp.
 // Passes are dispatched by a match on a pass id (no function pointers); see DESIGN.md §9 "How to add a pass".
 import std;
+import chr;
 import verifier;
 import os;
 import ir;
@@ -1465,9 +1466,7 @@ fn run_function_pass(n: i32, fv: i32) -> u32 {
         P_EXPAND_MEMCMP => { return expand_memcmp_run(fv); },
         P_CHR => {
             // ControlHeightReductionPass::run: nothing without a cached profile summary
-            if !psi_cached() || !psi_has_summary { return PA_ALL; }
-            fatal("opt: chr (ControlHeightReduction) with a profile summary is not implemented yet in the Goose opt");
-            return PA_ALL;
+            return chr_run(fv);
         },
         P_VERIFY_SCEV => { scev_get(fv); return PA_ALL; },     // ScalarEvolution::verify reports only mismatches
         P_LOOP_UNROLL => { let pa = loop_unroll_pass_run(fv, lu_opt_table[pnodes[n].arg]); ap_pool_reset(); return pa; },

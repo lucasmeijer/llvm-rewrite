@@ -153,7 +153,8 @@ fn prof_verify_run(m: i32) -> u32 {
     }
     var f = modules[m].first_func;
     while f >= 0 {
-        if !func_is_decl(f) { pv_verify_function(f, ignore[..]); }
+        // the Wrapper is an OptionalPassInfoMixin function pass: skipped on optnone functions
+        if !func_is_decl(f) && !func_has_fn_attr(f, AK_OptimizeNone) { pv_verify_function(f, ignore[..]); }
         f = globs[glob_of(f)].next;
     }
     return PA_ALL;

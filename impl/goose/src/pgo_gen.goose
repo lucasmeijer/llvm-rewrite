@@ -40,6 +40,7 @@ import ipoutil;
 import ipo_globals;
 import autoupgrade;
 import instrprof;
+import ltt;
 import gcov;
 import sccp;
 import psi;
@@ -829,4 +830,15 @@ fn pgo_instr_gen_run(m: i32, cs: bool) -> u32 {
         pg_instrument(fv, cs);
     }
     return PA_NONE;
+}
+
+// PGOInstrumentationGenCreateVar::run (CSInstrName = -cs-profilegen-file, ProfileSampling = -enable-sampled-instr)
+fn pgo_instr_gen_create_var(m: i32) -> u32 {
+    pg_set_module(m);
+    ipl_create_profile_file_name_var(flag_str("cs-profilegen-file"));
+    let gv = pg_create_irlevel_flag_var(m, true);
+    lt_append_to_used(m, "llvm.compiler.used", [gv]);
+    if flag_bool("enable-sampled-instr", false) { ipl_create_sampling_var(m); }
+    // PA.preserve<FunctionAnalysisManagerModuleProxy>(); PA.preserveSet<AllAnalysesOn<Function>>()
+    return PA_ALL;
 }
