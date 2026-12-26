@@ -19,8 +19,35 @@ import sample_prof_reader;
 import sample_profile;
 import sample_profile_inline;
 import sample_prof_binary;
+import sample_profile_probe;
+import sample_profile_matcher;
 
 var spp_guids_in_profile = hm_new();
+
+fn spp_adj(t: i32, f: f32) -> u64 { ((spt[t].count as f32) * f) as! u64 }
+
+// rejectHighStalenessProfile
+fn spp_reject_high_staleness(m: i32) -> bool {
+    var total: u64 = 0;
+    var mism: u64 = 0;
+    var l: i32[>..<] = [];
+    spm_list(l);
+    let cutoff = flag_int("hot-func-cutoff-for-staleness-error", 800000);
+    for fs in l {
+        let g = spfs_guid(fs);
+        if !ppm_has_desc(g) { continue; }
+        let has, thr = psi_compute_threshold(cutoff);
+        if !(has && spfs[fs].total >= thr) { continue; }
+        total++;
+        if ppm_desc_hash(g) != spfs[fs].hash && !hm_has(ppm_weak, g) { mism++; }
+    }
+    if total < flag_u64("min-functions-for-staleness-error", 50) { return false; }
+    if mism * 100 >= total * flag_u64("precent-mismatch-for-staleness-error", 80) {
+        write_stderr(str("error: ", sbytes(modules[m].module_id), ": The input profile significantly mismatches current source code. Please recollect profile to avoid performance regression.\n"));
+        exit(1);
+    }
+    return false;
+}
 
 // generateMDProfMetadata
 fn spp_generate_md_prof(fv: i32) {
@@ -44,11 +71,19 @@ fn spp_generate_md_prof(fv: i32) {
                                 let l, d = spl_callsite_id(dl);
                                 let b = spfs_find_call_target_map_at(fs, l, d);
                                 if b >= 0 && spb[b].tg >= 0 {
-                                    if sp_is_probe_based { sp_not_ported("pseudo-probe call target factors"); }
+                                    var adj: f32 = 1.0;
+                                    if sp_is_probe_based && pp_extract(i) && pp_factor < 1.0 { adj = pp_factor; }
                                     spb_sorted_targets(b, targets);
+                                    if adj < 1.0 {
+                                        // SampleRecord::adjustCallTargets(T, Factor): Frequency * Factor, then sorted again
+                                        sort(targets) { x, y => spp_adj(x, adj) > spp_adj(y, adj) || (spp_adj(x, adj) == spp_adj(y, adj) && spid_cmp(spt[x].fid, spt[y].fid) < 0) };
+                                    }
                                     tv.resize(0); tc.resize(0);
                                     var sum: u64 = 0;
-                                    for t in targets { tv.push(spid_hash(spt[t].fid)); tc.push(spt[t].count); sum += spt[t].count; }
+                                    for t in targets {
+                                        let c = if adj < 1.0 { spp_adj(t, adj) } else { spt[t].count };
+                                        tv.push(spid_hash(spt[t].fid)); tc.push(c); sum += c;
+                                    }
                                     if !sp_is_cs {
                                         let ml, md = spfs_map_loc(fs, l, d);
                                         var c = spfs_cs_first_at(fs, ml, md);
@@ -122,7 +157,9 @@ fn spp_generate_md_prof(fv: i32) {
 // emitAnnotations
 fn spp_emit_annotations(fv: i32) -> bool {
     var changed = false;
-    if sp_is_probe_based { sp_not_ported("pseudo-probe-based sample profiles"); }
+    if sp_is_probe_based {
+        if !ppm_profile_is_valid(fv, spl_samples) && !spm_salvage_stale { return false; }
+    } else {
     let sp = dinfo_func_subprogram(fv);
     if sp < 0 {
         // getFunctionLoc: the warning
@@ -132,6 +169,7 @@ fn spp_emit_annotations(fv: i32) -> bool {
         return false;
     }
     if di_int(sp, "line") == 0 { return false; }
+    }
     var guids: u64[>..<] = [];
     if spo_prioritized { if spi_inline_hot_functions_with_priority(fv, guids) { changed = true; } }
     else { if spi_inline_hot_functions(fv, guids) { changed = true; } }
@@ -195,9 +233,47 @@ fn sample_profile_run(m: i32, file0: const u8[:], lto_phase: i64) -> u32 {
         }
     }
     if flag_given("disable-sample-loader-inlining") { spo_disable_inlining = flag_bool("disable-sample-loader-inlining", false); }
+    // the tweaks for CS / pre-inlined / probe-based profiles
+    spm_salvage_stale = spo_bool("salvage-stale-profile", false);
+    spm_salvage_unused = spo_bool("salvage-unused-profile", false);
+    spm_report = spo_bool("report-profile-staleness", false);
+    spm_persist = spo_bool("persist-profile-staleness", false);
     if sp_is_cs || sp_is_preinlined || sp_is_probe_based {
-        sp_not_ported("CS / pre-inlined / pseudo-probe sample profiles");
+        // UseIterativeBFIInference: later BFI computations of the pipeline fail loudly (bfi.goose)
+        if !flag_given("use-iterative-bfi-inference") { flag_set("use-iterative-bfi-inference", "true"); }
+        if !flag_given("sample-profile-use-profi") { spo_use_profi = true; }
+        if !flag_given("sample-profile-inline-size") { spo_size_inline = true; }
+        if !flag_given("sample-profile-prioritized-inline") { spo_prioritized = true; }
+        if !flag_given("sample-profile-recursive-inline") { spo_recursive_inline = true; }
+        if sp_is_preinlined && !flag_given("sample-profile-use-preinliner") { spo_use_preinliner = true; }
+        if sp_is_probe_based {
+            if !flag_given("salvage-stale-profile") { spm_salvage_stale = true; }
+            if !flag_given("salvage-unused-profile") { spm_salvage_unused = true; }
+        }
+        if !sp_is_cs {
+            if !flag_given("sample-profile-inline-limit-min") { spo_inline_limit_min = 0xFFFFFFFF; }
+            if !flag_given("sample-profile-inline-limit-max") { spo_inline_limit_max = 0xFFFFFFFF; }
+        }
     }
+    if sp_is_cs { sp_not_ported("CS sample profiles (SampleContextTracker)"); }
+    if sp_is_probe_based {
+        ppm_init(m);
+        if !ppm_probed {
+            write_stderr(str("warning: ", sbytes(modules[m].module_id), ": Pseudo-probe-based profile requires SampleProfileProbePass\n"));
+            return PA_ALL;
+        }
+        // GUIDIsWeakSymbol
+        var wf = modules[m].first_func;
+        while wf >= 0 {
+            let l = globs[glob_of(wf)].linkage as i64;
+            if l == LK_WEAK_ANY || l == LK_WEAK_ODR || l == LK_EXTERN_WEAK {
+                let g = md5_hash_u64(spl_canonical_name(wf));
+                if ppm_has_desc(g) { hm_put(ppm_weak, g, 1); }
+            }
+            wf = globs[glob_of(wf)].next;
+        }
+    }
+    let use_matcher = spm_report || spm_persist || spm_salvage_stale;
     // runOnModule
     psi_get(m);
     if psi_module_flag(m, "ProfileSummary") < 0 {
@@ -205,7 +281,9 @@ fn sample_profile_run(m: i32, file0: const u8[:], lto_phase: i64) -> u32 {
         // PSI->refresh(): reads the summary only when it had none
         if !psi_has_summary { psi_compute(m); }
     }
+    if sp_is_probe_based && spp_reject_high_staleness(m) { return PA_ALL; }
     spl_build_symbol_map(m);
+    if use_matcher { spm_run_on_module(m, lto_phase); }
     var order: i32[>..<] = [];
     spl_function_order(m, order);
     var changed = false;

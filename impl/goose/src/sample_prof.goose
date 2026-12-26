@@ -317,11 +317,24 @@ fn spfs_cs_erase(fs: i32, line: u32, disc: u32, f: i32) {
     }
 }
 
-// mapIRLocToProfileLoc (the stale profile matcher's maps are not ported: locmap is always -1)
-fn spfs_map_loc(fs: i32, line: u32, disc: u32) -> u32, u32 {
-    if spfs[fs].locmap >= 0 { sp_not_ported("IRToProfileLocationMap"); }
-    return line, disc;
+// The stale profile matcher's LocToLocMaps (FuncMappings): (locmap id, IR location) -> profile location
+var spm_lm = hm_new();
+fn spm_lm_key(lm: i32, line: u32, disc: u32) -> u64 { ((lm as u64) << 48) | (((line & 0xFFFF) as u64) << 32) | (disc as u64) }
+fn spm_lm_find(lm: i32, line: u32, disc: u32) -> bool, u32, u32 {
+    if line > 0xFFFF { return false, line, disc; }
+    let v = hm_get(spm_lm, spm_lm_key(lm, line, disc), -1);
+    if v < 0 { return false, line, disc; }
+    let x = v as! u64;
+    return true, (x >> 32) as u32, (x & 0xFFFFFFFF) as u32;
 }
+// mapIRLocToProfileLoc
+fn spfs_map_loc(fs: i32, line: u32, disc: u32) -> u32, u32 {
+    if spfs[fs].locmap < 0 { return line, disc; }
+    let ok, l, d = spm_lm_find(spfs[fs].locmap, line, disc);
+    return l, d;
+}
+// FuncNameToProfNameMap (call-graph stale profile matching): function name hash -> profile FunctionId
+var sp_f2p_map = hm_new();
 // findSamplesAt: (found, samples)
 fn spfs_find_samples_at(fs: i32, line0: u32, disc0: u32) -> bool, u64 {
     let line, disc = spfs_map_loc(fs, line0, disc0);
@@ -522,137 +535,152 @@ fn sp_policy_of(attr: const u8[:]) -> i64 {
 // from impl/jai/src/sample_prof.jai's Sp_Umap, which was checked against the system libstdc++.
 // Node links: -1 = nil, -2 = &_M_before_begin.
 
-var spm_key: u64[>..];       // node -> key
-var spm_fs: i32[>..];        // node -> FunctionSamples
-var spm_next: i32[>..];      // node -> next node
-var spm_bkt: i32[>..];       // bucket -> the node before the bucket's first node (-1: empty)
-var spm_bucket_count: u64 = 1;
-var spm_next_resize: u64 = 0;
-var spm_head: i32 = -1;      // _M_before_begin._M_nxt
-var spm_count: i64 = 0;
-var spm_index = hm_new();    // key -> node
+// Nodes of all maps live in one pool; each map's buckets are a region of spm_bkt (a rehash takes a new region).
+struct SpmMap { nb: u64, next_resize: u64, head: i32, count: i64, bkt: i64 }
+var spm_maps: SpmMap[>..];     // map 0: the reader's SampleProfileMap
+var spm_key: u64[>..];         // node -> key
+var spm_fs: i32[>..];          // node -> FunctionSamples
+var spm_next: i32[>..];        // node -> next node
+var spm_bkt: i32[>..];         // bucket regions: the node before the bucket's first node (-1: empty, -2: before_begin)
 
 // libstdc++'s __prime_list for 64-bit size_t (without its sentinel)
 let SPM_PRIMES: u64[304] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 103, 109, 113, 127, 137, 139, 149, 157, 167, 179, 193, 199, 211, 227, 241, 257, 277, 293, 313, 337, 359, 383, 409, 439, 467, 503, 541, 577, 619, 661, 709, 761, 823, 887, 953, 1031, 1109, 1193, 1289, 1381, 1493, 1613, 1741, 1879, 2029, 2179, 2357, 2549, 2753, 2971, 3209, 3469, 3739, 4027, 4349, 4703, 5087, 5503, 5953, 6427, 6949, 7517, 8123, 8783, 9497, 10273, 11113, 12011, 12983, 14033, 15173, 16411, 17749, 19183, 20753, 22447, 24281, 26267, 28411, 30727, 33223, 35933, 38873, 42043, 45481, 49201, 53201, 57557, 62233, 67307, 72817, 78779, 85229, 92203, 99733, 107897, 116731, 126271, 136607, 147793, 159871, 172933, 187091, 202409, 218971, 236897, 256279, 277261, 299951, 324503, 351061, 379787, 410857, 444487, 480881, 520241, 562841, 608903, 658753, 712697, 771049, 834181, 902483, 976369, 1056323, 1142821, 1236397, 1337629, 1447153, 1565659, 1693859, 1832561, 1982627, 2144977, 2320627, 2510653, 2716249, 2938679, 3179303, 3439651, 3721303, 4026031, 4355707, 4712381, 5098259, 5515729, 5967347, 6456007, 6984629, 7556579, 8175383, 8844859, 9569143, 10352717, 11200489, 12117689, 13109983, 14183539, 15345007, 16601593, 17961079, 19431899, 21023161, 22744717, 24607243, 26622317, 28802401, 31160981, 33712729, 36473443, 39460231, 42691603, 46187573, 49969847, 54061849, 58488943, 63278561, 68460391, 74066549, 80131819, 86693767, 93793069, 101473717, 109783337, 118773397, 128499677, 139022417, 150406843, 162723577, 176048909, 190465427, 206062531, 222936881, 241193053, 260944219, 282312799, 305431229, 330442829, 357502601, 386778277, 418451333, 452718089, 489790921, 529899637, 573292817, 620239453, 671030513, 725980837, 785430967, 849749479, 919334987, 994618837, 1076067617, 1164186217, 1259520799, 1362662261, 1474249943, 1594975441, 1725587117, 1866894511, 2019773507, 2185171673, 2364114217, 2557710269, 2767159799, 2993761039, 3238918481, 3504151727, 3791104843, 4101556399, 4294967291, 6442450933, 8589934583, 12884901857, 17179869143, 25769803693, 34359738337, 51539607367, 68719476731, 103079215087, 137438953447, 206158430123, 274877906899, 412316860387, 549755813881, 824633720731, 1099511627689, 1649267441579, 2199023255531, 3298534883309, 4398046511093, 6597069766607, 8796093022151, 13194139533241, 17592186044399, 26388279066581, 35184372088777, 52776558133177, 70368744177643, 105553116266399, 140737488355213, 211106232532861, 281474976710597, 562949953421231, 1125899906842597, 2251799813685119, 4503599627370449, 9007199254740881, 18014398509481951, 36028797018963913, 72057594037927931, 144115188075855859, 288230376151711717, 576460752303423433, 1152921504606846883, 2305843009213693951, 4611686018427387847, 9223372036854775783, 18446744073709551557];
 
+fn spmm_new() -> i32 {
+    spm_maps.push(SpmMap { nb: 1, next_resize: 0, head: -1, count: 0, bkt: -1 });
+    return (spm_maps.len - 1) as i32;
+}
+fn spmm_clear(mp: i32) {
+    spm_maps[mp].nb = 1; spm_maps[mp].next_resize = 0; spm_maps[mp].head = -1; spm_maps[mp].count = 0; spm_maps[mp].bkt = -1;
+}
 fn spm_clear() {
-    spm_key.resize(0); spm_fs.resize(0); spm_next.resize(0); spm_bkt.resize(0);
-    spm_bucket_count = 1; spm_next_resize = 0; spm_head = -1; spm_count = 0;
-    hm_clear(spm_index);
+    spm_key.resize(0); spm_fs.resize(0); spm_next.resize(0); spm_bkt.resize(0); spm_maps.resize(0);
+    let _ = spmm_new();
 }
 // _Prime_rehash_policy::_M_next_bkt
-fn spm_next_bkt(n: u64) -> u64 {
+fn spmm_next_bkt(mp: i32, n: u64) -> u64 {
     let FAST: u64[14] = [2, 2, 2, 3, 5, 5, 7, 7, 11, 11, 11, 11, 13, 13];
     if n < 14 {
         if n == 0 { return 1; }
-        spm_next_resize = FAST[n as i64];
+        spm_maps[mp].next_resize = FAST[n as i64];
         return FAST[n as i64];
     }
-    // lower_bound(__prime_list + 6, __last_prime, n)
     var lo: i64 = 6;
     var hi: i64 = SPM_PRIMES.len - 1;
     while lo < hi { let mid = (lo + hi) / 2; if SPM_PRIMES[mid] < n { lo = mid + 1; } else { hi = mid; } }
-    spm_next_resize = if lo == SPM_PRIMES.len - 1 { 0xFFFFFFFFFFFFFFFF } else { SPM_PRIMES[lo] };
+    spm_maps[mp].next_resize = if lo == SPM_PRIMES.len - 1 { 0xFFFFFFFFFFFFFFFF } else { SPM_PRIMES[lo] };
     return SPM_PRIMES[lo];
 }
 // _M_need_rehash(n_bkt, n_elt, 1): 0 = no rehash
-fn spm_need_rehash() -> u64 {
-    let n = (spm_count as u64) + 1;
-    if n <= spm_next_resize { return 0; }
+fn spmm_need_rehash(mp: i32) -> u64 {
+    let n = (spm_maps[mp].count as u64) + 1;
+    if n <= spm_maps[mp].next_resize { return 0; }
     var min_bkts = n;
-    if spm_next_resize == 0 && min_bkts < 11 { min_bkts = 11; }
-    if min_bkts >= spm_bucket_count {
+    if spm_maps[mp].next_resize == 0 && min_bkts < 11 { min_bkts = 11; }
+    let nb = spm_maps[mp].nb;
+    if min_bkts >= nb {
         var want = min_bkts + 1;
-        if want < spm_bucket_count * 2 { want = spm_bucket_count * 2; }
-        return spm_next_bkt(want);
+        if want < nb * 2 { want = nb * 2; }
+        return spmm_next_bkt(mp, want);
     }
-    spm_next_resize = spm_bucket_count;
+    spm_maps[mp].next_resize = nb;
     return 0;
 }
-fn spm_next_of(n: i32) -> i32 { if n == -2 { spm_head } else { spm_next[n] } }
-fn spm_set_next(n: i32, v: i32) { if n == -2 { spm_head = v; } else { spm_next[n] = v; } }
-fn spm_bkt_of(n: i32) -> i64 { (spm_key[n] % spm_bucket_count) as! i64 }
+fn spmm_next_of(mp: i32, n: i32) -> i32 { if n == -2 { spm_maps[mp].head } else { spm_next[n] } }
+fn spmm_set_next(mp: i32, n: i32, v: i32) { if n == -2 { spm_maps[mp].head = v; } else { spm_next[n] = v; } }
+fn spmm_bkt_of(mp: i32, n: i32) -> i64 { (spm_key[n] % spm_maps[mp].nb) as! i64 }
+fn spmm_b(mp: i32, b: i64) -> i64 { spm_maps[mp].bkt + b }
 // _M_rehash_aux(n, true_type)
-fn spm_rehash(nb: u64) {
-    spm_bkt.resize(0);
+fn spmm_rehash(mp: i32, nb: u64) {
+    let off = spm_bkt.len;
     for k in nb as i64 { spm_bkt.push(-1); }
-    spm_bucket_count = nb;
-    var p = spm_head;
-    spm_head = -1;
+    spm_maps[mp].bkt = off;
+    spm_maps[mp].nb = nb;
+    var p = spm_maps[mp].head;
+    spm_maps[mp].head = -1;
     var bbegin_bkt: i64 = 0;
     while p != -1 {
         let nxt = spm_next[p];
-        let b = spm_bkt_of(p);
-        if spm_bkt[b] == -1 {
-            spm_next[p] = spm_head;
-            spm_head = p;
-            spm_bkt[b] = -2;
-            if spm_next[p] != -1 { spm_bkt[bbegin_bkt] = p; }
+        let b = spmm_bkt_of(mp, p);
+        if spm_bkt[off + b] == -1 {
+            spm_next[p] = spm_maps[mp].head;
+            spm_maps[mp].head = p;
+            spm_bkt[off + b] = -2;
+            if spm_next[p] != -1 { spm_bkt[off + bbegin_bkt] = p; }
             bbegin_bkt = b;
         } else {
-            spm_next[p] = spm_next_of(spm_bkt[b]);
-            spm_set_next(spm_bkt[b], p);
+            spm_next[p] = spmm_next_of(mp, spm_bkt[off + b]);
+            spmm_set_next(mp, spm_bkt[off + b], p);
         }
         p = nxt;
     }
 }
-// find: the FunctionSamples of key k (-1: none)
-fn spm_find(k: u64) -> i32 {
-    let j = hm_get(spm_index, k, -1);
-    if j < 0 { return -1; }
-    return spm_fs[j];
+// the node of key k (-1: none): a walk of the key's bucket
+fn spmm_find_node(mp: i32, k: u64) -> i32 {
+    if spm_maps[mp].bkt < 0 || spm_maps[mp].count == 0 { return -1; }
+    let b = (k % spm_maps[mp].nb) as! i64;
+    let before = spm_bkt[spmm_b(mp, b)];
+    if before == -1 { return -1; }
+    var n = spmm_next_of(mp, before);
+    while n != -1 && spmm_bkt_of(mp, n) == b {
+        if spm_key[n] == k { return n; }
+        n = spm_next[n];
+    }
+    return -1;
 }
+fn spmm_find(mp: i32, k: u64) -> i32 { let n = spmm_find_node(mp, k); if n < 0 { -1 } else { spm_fs[n] } }
 // _M_insert_unique_node (k not present)
-fn spm_insert(k: u64, fs: i32) {
-    let nb = spm_need_rehash();
-    if nb != 0 { spm_rehash(nb); }
-    if spm_bkt.len == 0 { spm_bkt.push(-1); }
+fn spmm_insert(mp: i32, k: u64, fs: i32) {
+    let nb = spmm_need_rehash(mp);
+    if nb != 0 { spmm_rehash(mp, nb); }
+    if spm_maps[mp].bkt < 0 { spm_maps[mp].bkt = spm_bkt.len; spm_bkt.push(-1); }
     let n = spm_key.len as i32;
     spm_key.push(k);
     spm_fs.push(fs);
     spm_next.push(-1);
-    let b = spm_bkt_of(n);
-    // _M_insert_bucket_begin
+    let b = spmm_b(mp, spmm_bkt_of(mp, n));
     if spm_bkt[b] != -1 {
-        spm_next[n] = spm_next_of(spm_bkt[b]);
-        spm_set_next(spm_bkt[b], n);
+        spm_next[n] = spmm_next_of(mp, spm_bkt[b]);
+        spmm_set_next(mp, spm_bkt[b], n);
     } else {
-        spm_next[n] = spm_head;
-        spm_head = n;
-        if spm_next[n] != -1 { spm_bkt[spm_bkt_of(spm_next[n])] = n; }
+        spm_next[n] = spm_maps[mp].head;
+        spm_maps[mp].head = n;
+        if spm_next[n] != -1 { spm_bkt[spmm_b(mp, spmm_bkt_of(mp, spm_next[n]))] = n; }
         spm_bkt[b] = -2;
     }
-    spm_count++;
-    hm_put(spm_index, k, n as i64);
+    spm_maps[mp].count++;
 }
 // _M_erase(bkt, prev, n)
-fn spm_erase(k: u64) {
-    let j = hm_get(spm_index, k, -1);
-    if j < 0 { return; }
-    let n = j as i32;
-    let b = spm_bkt_of(n);
+fn spmm_erase(mp: i32, k: u64) {
+    let n = spmm_find_node(mp, k);
+    if n < 0 { return; }
+    let bi = spmm_bkt_of(mp, n);
+    let b = spmm_b(mp, bi);
     var prev = spm_bkt[b];
-    while spm_next_of(prev) != n { prev = spm_next_of(prev); }
+    while spmm_next_of(mp, prev) != n { prev = spmm_next_of(mp, prev); }
     let nxt = spm_next[n];
     if prev == spm_bkt[b] {
-        // _M_remove_bucket_begin
-        let next_bkt: i64 = if nxt != -1 { spm_bkt_of(nxt) } else { 0 };
-        if nxt == -1 || next_bkt != b {
-            if nxt != -1 { spm_bkt[next_bkt] = spm_bkt[b]; }
-            if spm_bkt[b] == -2 { spm_head = nxt; }
+        let next_bkt: i64 = if nxt != -1 { spmm_bkt_of(mp, nxt) } else { 0 };
+        if nxt == -1 || next_bkt != bi {
+            if nxt != -1 { spm_bkt[spmm_b(mp, next_bkt)] = spm_bkt[b]; }
+            if spm_bkt[b] == -2 { spm_maps[mp].head = nxt; }
             spm_bkt[b] = -1;
         }
     } else if nxt != -1 {
-        let next_bkt = spm_bkt_of(nxt);
-        if next_bkt != b { spm_bkt[next_bkt] = prev; }
+        let next_bkt = spmm_bkt_of(mp, nxt);
+        if next_bkt != bi { spm_bkt[spmm_b(mp, next_bkt)] = prev; }
     }
-    spm_set_next(prev, nxt);
-    hm_del(spm_index, k);
-    spm_count--;
+    spmm_set_next(mp, prev, nxt);
+    spm_maps[mp].count--;
 }
-// the profiles in iteration order
-fn spm_list(out: i32[>..<]&) {
+fn spmm_list(mp: i32, out: i32[>..<]&) {
     out.resize(0);
-    var p = spm_head;
+    var p = spm_maps[mp].head;
     while p != -1 { out.push(spm_fs[p]); p = spm_next[p]; }
 }
+fn spmm_size(mp: i32) -> i64 { spm_maps[mp].count }
+// map 0 (the reader's profiles)
+fn spm_find(k: u64) -> i32 { spmm_find(0, k) }
+fn spm_insert(k: u64, fs: i32) { spmm_insert(0, k, fs); }
+fn spm_erase(k: u64) { spmm_erase(0, k); }
+fn spm_list(out: i32[>..<]&) { spmm_list(0, out); }

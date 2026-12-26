@@ -28,6 +28,7 @@ import inline_function;
 import sample_prof;
 import sample_prof_reader;
 import sample_profile_probe;
+import sample_profile_inference;
 
 // ---------------------------------------------------------------------------------------------
 // Options (cl::opts of SampleProfile.cpp and SampleProfileLoaderBaseUtil.cpp)
@@ -68,10 +69,6 @@ fn spo_init() {
     }
     if spo_bool("profile-sample-block-accurate", false) { sp_not_ported("-profile-sample-block-accurate"); }
     if flag_str("sample-profile-inline-replay").len > 0 { sp_not_ported("-sample-profile-inline-replay"); }
-    if spo_bool("salvage-stale-profile", false) || spo_bool("report-profile-staleness", false) ||
-       spo_bool("persist-profile-staleness", false) || spo_bool("salvage-unused-profile", false) {
-        sp_not_ported("the stale profile matcher (-salvage-stale-profile, -report-profile-staleness, ...)");
-    }
     if spo_bool("annotate-sample-profile-inline-phase", false) { sp_not_ported("-annotate-sample-profile-inline-phase"); }
     if spo_bool("sample-profile-remove-probe", false) { sp_not_ported("-sample-profile-remove-probe"); }
 }
@@ -402,8 +399,8 @@ fn spl_offset(dl: i32) -> u32 {
     let sl = if sp >= 0 { di_int(sp, "line") } else { 0 };
     return ((di_int(dl, "line") - sl) & 0xffff) as u32;
 }
-// PseudoProbeDwarfDiscriminator::extractProbeIndex
-fn spl_probe_index(d: u32) -> u32 { (d >> 3) & 0xFFFF }
+// PseudoProbeDwarfDiscriminator::extractProbeIndex (0x1FFF when the dwarf base discriminator is encoded)
+fn spl_probe_index(d: u32) -> u32 { ppd_index(d) }
 // FunctionSamples::getCallSiteIdentifier(DIL, ProfileIsFS)
 fn spl_callsite_id(dl: i32) -> u32, u32 {
     if sp_is_probe_based { return spl_probe_index(dil_discriminator(dl)), 0; }
@@ -427,6 +424,13 @@ fn spl_find_fs_at(fs: i32, line0: u32, disc0: u32, callee0: const u8[:]) -> i32 
     if c0 < 0 { return -1; }
     let r = spfs_cs_find(fs, line, disc, sp_rep_in_format(callee));
     if r >= 0 { return r; }
+    if sp_f2p_map.n > 0 {
+        let pn = hm_get(sp_f2p_map, md5_hash_u64(callee), -1);
+        if pn >= 0 {
+            let r2 = spfs_cs_find(fs, line, disc, sp_rep_in_format(spid_bytes(pn as i32)));
+            if r2 >= 0 { return r2; }
+        }
+    }
     if callee.len > 0 { return -1; }
     var maxt: u64 = 0;
     var best: i32 = -1;
@@ -525,14 +529,22 @@ fn spl_find_callee_fs(cb: i32) -> i32 {
     return spl_find_fs_at(fs, l, d, cname);
 }
 // pseudo probes: implemented in sample_profile_probe.goose; here only whether the instruction has one
-fn spl_has_probe(i: i32) -> bool {
-    sp_not_ported("pseudo-probe-based sample profiles");
-    return false;
-}
+fn spl_has_probe(i: i32) -> bool { pp_extract(i) }
 
 // getInstWeight: (has weight, weight)
 fn spl_inst_weight(i: i32) -> bool, u64 {
-    if sp_is_probe_based { sp_not_ported("pseudo-probe-based sample profiles"); }
+    if sp_is_probe_based {
+        // getProbeWeight
+        if !pp_extract(i) { return false, 0; }
+        let pid = pp_id;
+        let pdisc = pp_disc;
+        let pf = pp_factor;
+        let fs = spl_find_function_samples(i);
+        if fs < 0 { return false, 0; }
+        let ok, r = spfs_find_samples_at(fs, pid, pdisc);
+        if !ok { return false, 0; }
+        return true, ((r as f32) * pf) as! u64;
+    }
     let dl = inst_get_md(i, MDK_DBG);
     if dl < 0 { return false, 0; }
     let o = iop(i);
@@ -759,7 +771,77 @@ fn spl_propagate_weights(fv: i32) {
     changed = true;
     while changed && it < spo_max_prop_iter { it++; changed = spl_propagate_through_edges(fv, true); }
 }
-fn spl_apply_profi(fv: i32) { sp_not_ported("-sample-profile-use-profi (SampleProfileInference)"); }
+// propagateWeights with profi: SampleProfileInference<Function>::apply (createFlowFunction, findUnlikelyJumps)
+fn spl_apply_profi(fv: i32) {
+    // the sample block weights
+    var sbw = hm_new();
+    var bb = func_first_block(fv);
+    while bb >= 0 { let ok, w = spl_block_weight(bb); if ok { hm_put(sbw, spl_k(bb), w as! i64); } bb = block_next(bb); }
+    // Reachable (from the entry) and InverseReachable (from the exits)
+    var reach = hm_new();
+    var st: i32[>..<] = [];
+    st.push(func_entry(fv));
+    hm_put(reach, spl_k(func_entry(fv)), 1);
+    while st.len > 0 {
+        let b = st.pop();
+        for k in block_nsucc(b) { let sb = block_succ(b, k); if !hm_has(reach, spl_k(sb)) { hm_put(reach, spl_k(sb), 1); st.push(sb); } }
+    }
+    var ireach = hm_new();
+    bb = func_first_block(fv);
+    while bb >= 0 {
+        if block_nsucc(bb) == 0 && !hm_has(ireach, spl_k(bb)) {
+            hm_put(ireach, spl_k(bb), 1);
+            st.push(bb);
+            while st.len > 0 {
+                let b = st.pop();
+                each_pred(b) { p => if !hm_has(ireach, spl_k(p)) { hm_put(ireach, spl_k(p), 1); st.push(p); } };
+            }
+        }
+        bb = block_next(bb);
+    }
+    var blocks: i32[>..<] = [];
+    var index = hm_new();
+    bb = func_first_block(fv);
+    while bb >= 0 {
+        if hm_has(reach, spl_k(bb)) && hm_has(ireach, spl_k(bb)) { hm_put(index, spl_k(bb), blocks.len); blocks.push(bb); }
+        bb = block_next(bb);
+    }
+    hm_clear(spl_bw);
+    hm_clear(spl_ew);
+    var has = false;
+    for b in blocks { let w = hm_get(sbw, spl_k(b), 0); if w > 0 { has = true; spl_bw_set(b, w as! u64); } }
+    if blocks.len <= 1 || !has { return; }
+    // createFlowFunction
+    pf_reset();
+    for b in blocks {
+        if hm_has(sbw, spl_k(b)) { pf_add_block(hm_get(sbw, spl_k(b), 0) as! u64, false); } else { pf_add_block(0, true); }
+    }
+    for b in blocks {
+        for k in spl_succs_n(b) {
+            let sb = spl_succ(b, k);
+            if !hm_has(index, spl_k(sb)) { continue; }
+            pf_add_jump(hm_get(index, spl_k(b), 0) as u64, hm_get(index, spl_k(sb), 0) as u64, 0, true);
+        }
+    }
+    pf_link();
+    // findUnlikelyJumps
+    for j in pfj_src.len {
+        let b = blocks[pfj_src[j] as i64];
+        let sb = blocks[pfj_dst[j] as i64];
+        let ti = block_terminator(b);
+        let n = spl_succs_n(b);
+        if n == 2 && spl_succ(b, 1) == sb && iop(ti) == OP_INVOKE { pfj_unlikely[j] = true; }
+        let sti = block_terminator(sb);
+        if term_nsucc(sti) == 0 && iop(sti) == OP_UNREACHABLE { pfj_unlikely[j] = true; }
+    }
+    pf_entry = 0;
+    for k in pf_nblocks() { if pf_is_entry(k) { pf_entry = k as u64; break; } }
+    if pf_entry != 0 { sp_not_ported("profi: an entry block that is not the first block"); }
+    if pfb_weight[0] == 0 && !pfb_unknown[0] { pfb_weight[0] = 1; pfb_unknown[0] = false; }
+    pf_apply_flow_inference();
+    for k in blocks.len { spl_bw_set(blocks[k], pfb_flow[k]); }
+    for j in pfj_src.len { spl_ew_set(blocks[pfj_src[j] as i64], blocks[pfj_dst[j] as i64], pfj_flow[j]); }
+}
 
 // Function::setEntryCount(Count, &Imports)
 fn spl_set_entry_count_imports(f: i32, n: u64, guids: u64[>..<]&) {

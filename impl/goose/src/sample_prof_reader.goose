@@ -193,6 +193,10 @@ fn sp_profiles_create(fs: i32) -> i32 {
 fn sp_get_samples_for_name(name: const u8[:]) -> i32 {
     let fs = spm_find(md5_hash_u64(name));
     if fs >= 0 { return fs; }
+    if sp_f2p_map.n > 0 {
+        let r = hm_get(sp_f2p_map, md5_hash_u64(name), -1);
+        if r >= 0 { return spm_find(md5_hash_u64(spid_bytes(r as i32))); }
+    }
     return -1;
 }
 
@@ -625,5 +629,6 @@ fn sp_reset() {
     sp_use_md5 = false; sp_is_probe_based = false; sp_is_cs = false; sp_is_preinlined = false; sp_is_fs = false;
     sp_has_uniq_suffix = true; sp_partial = false; sp_has_psl = false;
     sp_name_table.resize(0);
+    hm_clear(sp_f2p_map);
 }
 

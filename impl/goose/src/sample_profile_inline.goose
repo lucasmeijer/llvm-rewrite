@@ -22,6 +22,7 @@ import pgo_gen;
 import sample_prof;
 import sample_prof_reader;
 import sample_profile;
+import sample_profile_probe;
 
 let SPI_NOMORE_ICP: u64 = 0xFFFFFFFFFFFFFFFF;   // NOMORE_ICP_MAGICNUM
 
@@ -240,11 +241,12 @@ fn spi_try_inline_candidate(cb: i32, cfs: i32, count: u64, dist: f32) -> bool {
     if !ok { return false; }
     if sp_is_cs { sp_not_ported("CS profiles (markContextSamplesInlined)"); }
     if dist < 1.0 {
-        for i in ifi_inlined_call_sites { if spl_has_probe_md(i) { sp_not_ported("pseudo-probe distribution factors"); } }
+        var sites: i32[>..<] = [];
+        for i in ifi_inlined_call_sites { sites.push(i); }
+        for i in sites { if pp_extract(i) { pp_set_factor(i, pp_factor * dist); } }
     }
     return true;
 }
-fn spl_has_probe_md(i: i32) -> bool { sp_is_probe_based }
 
 // tryPromoteAndInlineCandidate: (inlined, the new Sum); the candidate's call becomes the promoted direct call
 var spi_cand_call: i32 = -1;
@@ -269,7 +271,7 @@ fn spi_try_promote_and_inline(fv: i32, cb: i32, cfs: i32, count: u64, dist: f32,
             spi_cand_call = di;
             if iop(di) == OP_CALL || iop(di) == OP_INVOKE {
                 let inl = spi_try_inline_candidate(di, cfs, count, dist);
-                if !inl && sp_is_probe_based { sp_not_ported("pseudo-probe distribution factors (setProbeDistributionFactor)"); }
+                if !inl { pp_set_factor(di, (count as f32) / (sum_origin as f32)); }
                 return inl, sum;
             }
         }
@@ -441,7 +443,7 @@ fn spi_get_candidate(cb: i32) -> bool, SpiCand {
     let cfs = spl_find_callee_fs(cb);
     if cfs < 0 { return false, none; }
     var factor: f32 = 1.0;
-    if sp_is_probe_based { sp_not_ported("pseudo-probe distribution factors"); }
+    if pp_extract(cb) { factor = pp_factor; }
     let cnt = (((spfs_head_estimate(cfs) as f32) * factor) as u64);
     return true, SpiCand { call: cb, fs: cfs, count: cnt, dist: factor };
 }
