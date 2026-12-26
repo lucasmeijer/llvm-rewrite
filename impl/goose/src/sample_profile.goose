@@ -102,13 +102,13 @@ fn spl_skip_function(f: i32) -> bool { func_is_decl(f) || !spl_fn_has_str_attr(f
 var spl_sym = hm_new();
 var spl_sym_kind = hm_new();   // 1: set from an original name, 2: from a canonical name
 fn spl_symbol_lookup(fid: i32) -> i32 {
-    let v = hm_get(spl_sym, (fid as i64) as u64, -1) as i32;
+    let v = hm_get(spl_sym, spid_hash(fid), -1) as i32;
     if v == -2 {
         sp_not_ported(str("the SymbolMap entry of '", spid_bytes(fid), "' (two functions map to it; LLVM's result depends on the value symbol table order)"));
     }
     return v;
 }
-fn spl_symbol_has(fid: i32) -> bool { hm_has(spl_sym, (fid as i64) as u64) }
+fn spl_symbol_has(fid: i32) -> bool { hm_has(spl_sym, spid_hash(fid)) }
 fn spl_build_symbol_map(m: i32) {
     hm_clear(spl_sym);
     hm_clear(spl_sym_kind);
@@ -116,13 +116,13 @@ fn spl_build_symbol_map(m: i32) {
     while f >= 0 {
         let orig = val_name(f);
         if orig.len > 0 {
-            let k0 = (spid_of_name(orig) as i64) as u64;
+            let k0 = md5_hash_u64(orig);
             let old = hm_get(spl_sym_kind, k0, 0);
             if old == 2 { hm_put(spl_sym, k0, -2); hm_put(spl_sym_kind, k0, 3); }
             else if old != 3 { hm_put(spl_sym, k0, f as i64); hm_put(spl_sym_kind, k0, 1); }
             let canon = spl_canonical_name(f);
             if canon.len != orig.len && canon.len > 0 {
-                let k1 = (spid_of_name(canon) as i64) as u64;
+                let k1 = md5_hash_u64(canon);
                 let o1 = hm_get(spl_sym_kind, k1, 0);
                 if o1 == 0 { hm_put(spl_sym, k1, f as i64); hm_put(spl_sym_kind, k1, 2); }
                 else if o1 == 1 { hm_put(spl_sym, k1, -2); hm_put(spl_sym_kind, k1, 3); }
@@ -155,10 +155,10 @@ fn pcg_edge_find(n: i32, dst: i32) -> bool, i64 {
     return false, iv_len(s);
 }
 fn pcg_add_function(fid: i32) {
-    if hm_has(pcg_by_fid, (fid as i64) as u64) { return; }
+    if hm_has(pcg_by_fid, spid_hash(fid)) { return; }
     let n = pcg_nodes.len as i32;
     pcg_nodes.push(PcgNode { fid: fid, edges: iv_new() });
-    hm_put(pcg_by_fid, (fid as i64) as u64, n as i64);
+    hm_put(pcg_by_fid, spid_hash(fid), n as i64);
     let found, at = pcg_edge_find(0, n);
     if !found {
         pcg_edges.push(PcgEdge { src: 0, dst: n, w: 0 });
@@ -166,9 +166,9 @@ fn pcg_add_function(fid: i32) {
     }
 }
 fn pcg_add_call(caller: i32, callee: i32, w: u64) {
-    let ce = hm_get(pcg_by_fid, (callee as i64) as u64, -1);
+    let ce = hm_get(pcg_by_fid, spid_hash(callee), -1);
     if ce < 0 { return; }
-    let cr = hm_get(pcg_by_fid, (caller as i64) as u64, -1) as i32;
+    let cr = hm_get(pcg_by_fid, spid_hash(caller), -1) as i32;
     let found, at = pcg_edge_find(cr, ce as i32);
     if found {
         let e = iv_get(pcg_nodes[cr].edges, at);

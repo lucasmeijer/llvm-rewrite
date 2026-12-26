@@ -35,3 +35,20 @@ int64_t goose_zlib_compress(gz_sl src, gz_sl dst, int32_t level) {
     if (r != 0) return -2 - (r < 0 ? -r : r);
     return (int64_t)len;
 }
+
+// uncompress(dst, &len, src, n) (zlib::decompress, for sample_prof_binary.goose's compressed sections): the
+// decompressed length, or -1 (no zlib) / -2 - zlib's error code
+typedef int (*gz_uncompress_t)(unsigned char *, unsigned long *, const unsigned char *, unsigned long);
+static gz_uncompress_t gz_uncompress;
+int64_t goose_zlib_uncompress(gz_sl src, gz_sl dst) {
+    if (!gz_uncompress) {
+        void *h = dlopen("libz.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!h) return -1;
+        gz_uncompress = (gz_uncompress_t)dlsym(h, "uncompress");
+        if (!gz_uncompress) return -1;
+    }
+    unsigned long len = (unsigned long)dst.len;
+    int r = gz_uncompress(dst.data, &len, src.data, (unsigned long)src.len);
+    if (r != 0) return -2 - (r < 0 ? -r : r);
+    return (int64_t)len;
+}

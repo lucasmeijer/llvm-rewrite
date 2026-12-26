@@ -18,6 +18,9 @@ import sample_prof;
 import sample_prof_reader;
 import sample_profile;
 import sample_profile_inline;
+import sample_prof_binary;
+
+var spp_guids_in_profile = hm_new();
 
 // generateMDProfMetadata
 fn spp_generate_md_prof(fv: i32) {
@@ -147,7 +150,14 @@ fn spp_run_on_function(fv: i32, psl: bool) -> bool {
         initial = 0;
         spi_prof_acc_syms = false;
     }
-    if spi_prof_acc_syms { sp_not_ported("profile symbol lists (-profile-accurate-for-symsinlist)"); }
+    if spi_prof_acc_syms {
+        if sp_psl_contains(val_name(fv)) { initial = 0; }
+        let canon = spl_canonical_name(fv);
+        if (sp_use_md5 && hm_has(spp_guids_in_profile, md5_hash_u64(canon))) ||
+           (!sp_use_md5 && hm_has(spp_guids_in_profile, (intern(canon) as i64) as u64)) {
+            initial = 0xFFFFFFFFFFFFFFFF;
+        }
+    }
     let has, ec = fn_entry_count(fv);
     if !has { fn_set_entry_count(fv, initial); }
     if sp_is_cs { sp_not_ported("CS profiles (SampleContextTracker)"); }
@@ -174,8 +184,16 @@ fn sample_profile_run(m: i32, file0: const u8[:], lto_phase: i64) -> u32 {
     let remap = flag_str("sample-profile-remapping-file");
     // doInitialization
     sp_skip_flat_prof = lto_phase == 2;
-    sp_open(file[..], remap);
-    sp_read();
+    sp_create(file[..], remap, m);
+    sp_read_profile();
+    // NamesInProfile / GUIDsInProfile (keyed by string id, or by GUID for MD5 profiles)
+    hm_clear(spp_guids_in_profile);
+    if flag_bool("profile-accurate-for-symsinlist", true) && sp_has_psl && !spo_profile_sample_accurate {
+        for f in sp_name_table {
+            if sp_use_md5 { hm_put(spp_guids_in_profile, spid_hash(f), 1); }
+            else { hm_put(spp_guids_in_profile, (spid[f].name as i64) as u64, 1); }
+        }
+    }
     if flag_given("disable-sample-loader-inlining") { spo_disable_inlining = flag_bool("disable-sample-loader-inlining", false); }
     if sp_is_cs || sp_is_preinlined || sp_is_probe_based {
         sp_not_ported("CS / pre-inlined / pseudo-probe sample profiles");

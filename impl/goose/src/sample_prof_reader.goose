@@ -626,18 +626,4 @@ fn sp_reset() {
     sp_has_uniq_suffix = true; sp_partial = false; sp_has_psl = false;
     sp_name_table.resize(0);
 }
-fn sp_open(file: const u8[:], remap: const u8[:]) {
-    sp_reset();
-    sp_file.resize(0);
-    sp_file.append(file);
-    sp_in_header = true;
-    sp_buf.resize(0);
-    if !read_file(file, sp_buf) { spr_fail("No such file or directory"); }
-    if remap.len > 0 { sp_not_ported("-sample-profile-remapping-file (the Itanium remapper)"); }
-    if sp_text_has_format() { sp_format = SPF_TEXT; }
-    else { sp_not_ported("binary sample profiles (raw binary, ext-binary, gcov), or the file is not a sample profile"); }
-    sp_in_header = false;
-}
-fn sp_read() {
-    if sp_format == SPF_TEXT { sp_text_read(); }
-}
+
