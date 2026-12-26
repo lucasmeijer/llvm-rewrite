@@ -64,6 +64,7 @@ fn if_not_ported(what: const u8[:]) { fatal(str("InlineFunction: ", what, " is n
 var if_fail_reason: i32 = -1;
 var ifi_inlined_call_sites: i32[>..<];
 var ifi_static_allocas: i32[>..<];
+var ifi_update_profile: bool = true;      // IFI.UpdateProfile
 var ifi_convergence_token: i32 = -1;     // IFI.ConvergenceControlToken
 // getConvergenceEntry: the llvm.experimental.convergence.entry call in a block
 fn if_convergence_entry(bb: i32) -> i32 {
@@ -2315,9 +2316,11 @@ fn inline_function_impl(cb: i32, merge_attrs: bool, insert_lifetime: bool, track
         // Insert retainRV/claimRV runtime calls.
         let arcf = arc_attached_function(cb);
         if arcf >= 0 { inline_retain_or_claim_rv_calls(cb, is_func(arcf) && func_iid(arcf) == IID_objc_retainAutoreleasedReturnValue, returns); }
-        // IFI.UpdateProfile (always set here)
-        if with_bfi { if_update_caller_bfi(orig_bb, m, callee); }
-        if callee_has_entry_count(callee) { if_update_profile(cb, callee, m, orig_bb, with_psi, with_bfi); }
+        // IFI.UpdateProfile (true unless a caller clears ifi_update_profile, as the sample profile loader does)
+        if ifi_update_profile {
+            if with_bfi { if_update_caller_bfi(orig_bb, m, callee); }
+            if callee_has_entry_count(callee) { if_update_profile(cb, callee, m, orig_bb, with_psi, with_bfi); }
+        }
         for j in bv_dst.len { handle_byval_argument_init(bv_ty[j], bv_dst[j], bv_src[j], bv_align[j], first_new, callee); }
         merge_parent_deopt_bundles(cb);
         fixup_line_numbers(caller, first_new, cb, func_subprogram(callee) >= 0);

@@ -82,6 +82,7 @@ import memprof_ccg_clone;
 import memprof_ccg_pass;
 import memprof_use;
 import add_discriminators;
+import sample_profile_pass;
 
 let XP_SCALARIZER = 1600;   // arg: bit 0 = variable-insert-extract, bit 1 = load-store, bits 8.. = min-bits
 let XP_SCALARIZE_MASKED = 1601;
@@ -214,6 +215,7 @@ let XP_MEMPROF = 1670;
 let XP_MEMPROF_MODULE = 1952;
 let XP_MEMPROF_CCD = 1953;
 let XP_MEMPROF_USE = 1954;
+let XP_SAMPLE_PROFILE = 1955;
 let XP_REQUIRE_INLINE_ADVISOR = 1913;
 let XP_STRUCTURIZE_CFG = 1611;   // arg: 1 = skip-uniform-regions
 // loop passes
@@ -524,6 +526,7 @@ fn xp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "sancov-module" { return XP_SANCOV as i32, 0, true; }
     if name == "memprof-module" { return XP_MEMPROF_MODULE as i32, 0, true; }
     if name == "memprof-context-disambiguation" { return XP_MEMPROF_CCD as i32, 0, false; }
+    if name == "sample-profile" { return XP_SAMPLE_PROFILE as i32, 0, false; }
     if xp_param_name_is(name, "memprof-use") {
         // parseMemProfUsePassOptions: the argument is the interned file name
         var ps = xp_params(name, "memprof-use");
@@ -715,6 +718,7 @@ fn xp_class_name(p: i64) -> const u8[:] {
         XP_PROF_VERIFY => "ProfileVerifierPass",
         XP_PGO_FORCE_FUNCTION_ATTRS => "PGOForceFunctionAttrsPass",
         XP_PGO_INSTR_USE => "PGOInstrumentationUse",
+        XP_SAMPLE_PROFILE => "SampleProfileLoaderPass",
         XP_INSTRUMENTOR => "InstrumentorPass",
         XP_SANCOV => "SanitizerCoveragePass",
         XP_SANMD => "SanitizerBinaryMetadataPass",
@@ -941,6 +945,7 @@ fn xp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         XP_MEMPROF_MODULE => { return memprof_module_run(m); },
         XP_MEMPROF_CCD => { return memprof_context_disambiguation_run(m); },
         XP_MEMPROF_USE => { return memprof_use_run(m, sbytes(arg)); },
+        XP_SAMPLE_PROFILE => { return sample_profile_run(m, "", 0); },
         XP_RTSAN => { return rtsan_run(m); },
         XP_TYSAN => { return tysan_run(m); },
         XP_NSAN => { return nsan_run(m); },

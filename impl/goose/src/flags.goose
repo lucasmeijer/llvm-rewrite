@@ -194,6 +194,7 @@ let KNOWN_FLAGS: const u8[:][] = [
 let KNOWN_FLAGS_MISC: const u8[:][] = [
     // AddDiscriminators, SampleProfile (add_discriminators.goose, sample_*.goose)
     "no-discriminators",
+    "sample-profile-file", "sample-profile-remapping-file", "salvage-stale-profile", "salvage-unused-profile", "report-profile-staleness", "persist-profile-staleness", "profile-sample-accurate", "profile-sample-block-accurate", "profile-accurate-for-symsinlist", "sample-profile-merge-inlinee", "sample-profile-top-down-load", "use-profiled-call-graph", "sample-profile-inline-size", "disable-sample-loader-inlining", "sort-profiled-scc-member", "sample-profile-inline-growth-limit", "sample-profile-inline-limit-min", "sample-profile-inline-limit-max", "sample-profile-hot-inline-threshold", "sample-profile-cold-inline-threshold", "sample-profile-icp-relative-hotness", "sample-profile-icp-relative-hotness-skip", "hot-func-cutoff-for-staleness-error", "min-functions-for-staleness-error", "precent-mismatch-for-staleness-error", "sample-profile-prioritized-inline", "sample-profile-use-preinliner", "sample-profile-recursive-inline", "sample-profile-remove-probe", "sample-profile-inline-replay", "sample-profile-inline-replay-scope", "sample-profile-inline-replay-fallback", "sample-profile-inline-replay-format", "sample-profile-icp-max-prom", "overwrite-existing-weights", "annotate-sample-profile-inline-phase", "sample-profile-max-propagate-iterations", "sample-profile-check-record-coverage", "sample-profile-check-sample-coverage", "no-warn-sample-unused", "sample-profile-use-profi", "profile-isfs", "profile-summary-contextless", "profile-symbol-list-cutoff",
     // MemProfInstrumentation (memprof.goose)
     "memprof-guard-against-version-mismatch", "memprof-instrument-reads", "memprof-instrument-writes",
     "memprof-instrument-atomics", "memprof-use-callbacks", "memprof-memory-access-callback-prefix",
@@ -412,6 +413,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "sample-profile-file", "sample-profile-remapping-file", "sample-profile-icp-max-prom", "sample-profile-cold-inline-threshold", "sample-profile-hot-inline-threshold", "sample-profile-inline-replay", "profile-symbol-list-cutoff",
     "memprof-memory-access-callback-prefix", "memprof-mapping-scale", "memprof-mapping-granularity", "memprof-debug",
     "memprof-debug-func", "memprof-debug-min", "memprof-debug-max", "memprof-runtime-default-options",
     "asan-mapping-scale", "asan-mapping-offset", "asan-instrumentation-with-call-threshold", "asan-use-after-return",
