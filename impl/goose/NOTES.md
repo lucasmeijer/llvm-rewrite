@@ -2765,3 +2765,22 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   pseudo-probe-profile.prof (6 loud: SymbolMap order); the sample-use pipelines (default / thinlto-pre-link /
   thinlto <O2> with inline.prof, thinlto-pre-link with csspgo-import-list.prof) over SampleProfile, Inline, e2e/O2.
 - Perf: not measured; the body / callsite maps are linear lists and the coverage keys are MD5s of strings.
+
+## DataFlowSanitizer (dfsan.goose, dfsan_fn.goose, dfsan_visit.goose, special_case_list.goose)
+
+- dfsan.goose: options, ABI list, module setup / wrappers / runImpl; dfsan_fn.goose: DFSanFunction (maps, shadow
+  and origin load / store, combine*); dfsan_visit.goose: the visitor and the per-function driver.
+- LLVM's nested local IRBuilders are emulated with the global irb_* state: every dfs_ function that makes its own
+  builder saves / restores the caller's (msn_irb_save / msn_irb_restore); dfs_at(pos) = IRBuilder(Pos).
+- DenseMaps keyed by value id are id-indexed i32 tables plus a key list for the reset (dfs_mget / dfs_mset /
+  dfs_mclear); CachedShadows chains (lo, hi) pairs from a head table; ShadowElements are runs in one pool.
+- The DominatorTree is recalculated (dt_recalculate) after every CFG change during the visit (LLVM updates it
+  through SplitEdge / a lazy DomTreeUpdater) and deliberately left stale during the -dfsan-debug-nonzero-labels
+  post-pass, as in LLVM.
+- special_case_list.goose keeps one live list (scl_create_or_die resets it). Reuse it for sancov / sanitizer
+  ignorelists; GlobMatcher's RadixTree filter is not ported (it only filters: every glob is matched).
+- Loud failures: callbr return values, extractvalue / insertvalue of an unsized aggregate (shadow i8, UB in LLVM),
+  shadow-mapping constants that do not fit a <64-bit intptr, `#!special-case-list-v1` regexes with metacharacters,
+  calls of a wrapper whose arguments do not fit F's type.
+- Perf: CachedShadows / ShadowElements lookups are linear in the set sizes, unwrapped-function lookup is linear in
+  the number of wrappers.

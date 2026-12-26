@@ -82,3 +82,22 @@ Verified by byte-comparing the .gcno files with LLVM's (`@opt-files` tests, `swe
   picks the memory map from the triple up front. Verified with opt 23.1.5 on a one-function module. Corpus sweeps
   therefore need `-mtriple=x86_64-unknown-linux-gnu` (plus `forceattrs` with `-force-attribute=sanitize_memory` to
   instrument anything).
+
+## DataFlowSanitizer (dfsan)
+
+- Linux only: any other OS (including a module without a triple) is `report_fatal_error("unsupported operating
+  system")`; arches aarch64 / x86_64 / loongarch64 / systemz. A sweep over the corpus therefore needs
+  `-mtriple=x86_64-unknown-linux-gnu` (9566 files fail in LLVM without it). Source: `initializeModule`.
+- The TLS globals keep the DataLayout's globals address space and are used directly, except the return-value shadow:
+  `getRetvalTLS` is `CreatePointerCast(RetvalTLS, ptr)`, so with `G200` / `G1` every `_dfsret` load and return
+  shadow store goes through `addrspacecast (ptr addrspace(N) @__dfsan_retval_tls to ptr)`. `@__dfsan_arg_tls`,
+  `@__dfsan_arg_origin_tls` and `@__dfsan_retval_origin_tls` stay in addrspace(N). (Sweep: InstCombine/malloc-free-addrspace.ll.)
+- Origin and label loads / stores made with `CreateLoad` / `CreateStore` (argument origins, `_dfsret_o`, the return
+  origin store, `labelreturn` loads) take the DataLayout's ABI alignment of i32 / i8: `align 8` under `i32:64`,
+  `align 1` under `i32:8`. The shadow TLS accesses always use `align 2`. (Sweep: ScalarEvolution/pr35890.ll, InstCombine/overflow-mul.ll.)
+- Instrumented functions and aliases get the `.dfsan` suffix (also inside module asm `.symver` lines); uninstrumented
+  ones get a `dfsw$` / `dfso$` linkonce_odr wrapper, and uses of the original in icmp are not replaced (extern_weak
+  null checks). `labelreturn`, `originreturn`, `labelva`, `originva` are `new AllocaInst(..., entry.begin())`:
+  each new one goes in front of the previous ones. (Tests: Instrumentation/DataFlowSanitizer/*.)
+- The ABI list is a SpecialCaseList (`[dataflow]` section implied by `*`, `fun:` / `src:` / `global:` / `type:`
+  prefixes, `=category`); in a matcher the highest-index (last) matching glob wins.

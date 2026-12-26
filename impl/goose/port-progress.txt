@@ -193,7 +193,7 @@ lib/Transforms/IPO/ArgumentPromotion.cpp 0.97  # all but copyMetadata of !type a
 lib/IR/Globals.cpp 0.35  # linkage/visibility setters, getComdat, findBaseObject, copyAttributesFrom, getGlobalIdentifier, assignGUID, isInterposable
 lib/IR/Module.cpp 0.05  # getGlobalVariable, getFunction, collectUsedGlobalVariables
 lib/Analysis/TypeMetadataUtils.cpp 0.9  # getPointerAtOffset, getFunctionAtVTableOffset, replaceRelativePointerUsersWithZero, findDevirtualizableCalls* (summary.goose, wpd.goose)
-lib/Support/GlobPattern.cpp 0.6  # *, ?, [...], escapes; no brace expansion
+lib/Support/GlobPattern.cpp 0.9  # special_case_list.goose: all but longest_substr (RadixTree filter) and SlashAgnostic; ipo_args.goose has an older partial copy
 lib/Transforms/Utils/ModuleUtils.cpp 0.15  # filterDeadComdatFunctions, getUniqueModuleId (ipo_globals.goose), appendToGlobalCtors (ltt.goose)
 lib/Transforms/Vectorize/SandboxVectorizer/Passes/BottomUpVec.cpp 0.95  # all but the AlwaysVerify debug option; the multi-block dead-erase order fails loudly when it matters
 lib/Transforms/Vectorize/SandboxVectorizer/Scheduler.cpp 0.9  # bottom-up only (TopDown is unused by the passes)
@@ -350,6 +350,8 @@ lib/Transforms/Instrumentation/TypeSanitizer.cpp 0.95
 lib/Transforms/Instrumentation/NumericalStabilitySanitizer.cpp 0.9
 lib/Transforms/Instrumentation/AddressSanitizer.cpp 0.85  # no AMDGPU / non-x86 shadow mappings, no Mapping.InGlobal, no -asan-instrument-address-spaces
 lib/Transforms/Instrumentation/MemorySanitizer.cpp 0.6  # x86-64 only: no other targets' vararg helpers, SystemZ KMSAN, ARM / AArch64 SIMD handlers
+lib/Transforms/Instrumentation/DataFlowSanitizer.cpp 0.95  # all of it; loud: callbr return values, unsized-aggregate extract/insertvalue, mapping constants that do not fit a <64-bit intptr
+lib/Support/SpecialCaseList.cpp 0.8  # no RadixTree filters (same answers), v1 regex lists only for literal patterns (loud otherwise)
 lib/Transforms/Coroutines/CoroSplit.cpp 0.95  # no optimization remarks; await.suspend invokes with bundles fail loudly
 lib/Transforms/Coroutines/CoroFrame.cpp 0.95  # >4 sinkLifetimeStartMarkers candidates fail loudly; alias order is insertion order
 lib/Transforms/Coroutines/CoroElide.cpp 0.9  # no remarks, no -coro-elide-info-output-file

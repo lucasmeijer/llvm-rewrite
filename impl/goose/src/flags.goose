@@ -258,6 +258,12 @@ let KNOWN_FLAGS_MISC: const u8[:][] = [
     "asan-globals-live-support", "asan-with-comdat", "asan-destructor-kind", "asan-instrument-address-spaces",
     "asan-debug", "asan-debug-stack", "asan-debug-func", "asan-debug-min", "asan-debug-max",
     "stack-safety-max-iterations", "stack-safety-print",
+    // DataFlowSanitizer (dfsan*.goose)
+    "dfsan-preserve-alignment", "dfsan-abilist", "dfsan-combine-pointer-labels-on-load",
+    "dfsan-combine-pointer-labels-on-store", "dfsan-combine-offset-labels-on-gep", "dfsan-combine-taint-lookup-table",
+    "dfsan-debug-nonzero-labels", "dfsan-event-callbacks", "dfsan-conditional-callbacks",
+    "dfsan-reaches-function-callbacks", "dfsan-track-select-control-flow", "dfsan-instrument-with-call-threshold",
+    "dfsan-track-origins", "dfsan-ignore-personality-routine", "dfsan-add-global-name-suffix",
     // MemorySanitizer (msan*.goose)
     "msan-track-origins", "msan-keep-going", "msan-poison-stack", "msan-poison-stack-with-call",
     "msan-poison-stack-pattern", "msan-print-stack-names", "msan-poison-undef", "msan-poison-undef-vectors",
@@ -423,6 +429,7 @@ let VALUE_FLAGS_MISC: const u8[:][] = [
     "asan-memory-access-callback-prefix", "asan-constructor-kind", "asan-destructor-kind", "asan-debug-func",
     "asan-max-ins-per-bb", "asan-shadow-addr-space", "asan-debug", "asan-debug-stack", "asan-debug-min",
     "asan-debug-max", "stack-safety-max-iterations",
+    "dfsan-abilist", "dfsan-track-origins", "dfsan-combine-taint-lookup-table", "dfsan-instrument-with-call-threshold",
     "msan-track-origins", "msan-poison-stack-pattern", "msan-switch-precision",
     "msan-instrumentation-with-call-threshold", "msan-and-mask", "msan-xor-mask", "msan-shadow-base",
     "msan-origin-base", "msan-disambiguate-warning-threshold",
