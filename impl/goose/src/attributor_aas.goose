@@ -33,13 +33,15 @@ import attributor_misc;
 import attributor_pcv;
 import attributor_vcr;
 import attributor_pi;
+import attributor_ptr;
+import attributor_priv;
 
 // ---------------------------------------------------------------------------------------------
 // The dispatch
 
 fn aa_ported(k: u8) -> bool {
     return k == AAK_NO_UNWIND || k == AAK_NO_SYNC || k == AAK_NO_FREE || k == AAK_MUST_PROGRESS || k == AAK_NO_RECURSE ||
-        k == AAK_WILL_RETURN || k == AAK_NO_RETURN || k == AAK_MEM_BEHAVIOR || k == AAK_IS_DEAD || k == AAK_UNDEFINED_BEHAVIOR || k == AAK_HEAP_TO_STACK || k == AAK_POTENTIAL_VALUES || k == AAK_NON_NULL || k == AAK_NO_UNDEF || k == AAK_NO_CAPTURE || k == AAK_CALL_EDGES || k == AAK_INTRA_REACH || k == AAK_INTER_REACH || k == AAK_MEM_LOCATION || k == AAK_UNDERLYING_OBJECTS || k == AAK_ASSUMPTION_INFO || k == AAK_DENORMAL_FP || k == AAK_NO_FPCLASS || k == AAK_INSTANCE_INFO || k == AAK_POTENTIAL_CONSTANT_VALUES || k == AAK_VALUE_CONSTANT_RANGE || k == AAK_POINTER_INFO;
+        k == AAK_WILL_RETURN || k == AAK_NO_RETURN || k == AAK_MEM_BEHAVIOR || k == AAK_IS_DEAD || k == AAK_UNDEFINED_BEHAVIOR || k == AAK_HEAP_TO_STACK || k == AAK_POTENTIAL_VALUES || k == AAK_NON_NULL || k == AAK_NO_UNDEF || k == AAK_NO_CAPTURE || k == AAK_CALL_EDGES || k == AAK_INTRA_REACH || k == AAK_INTER_REACH || k == AAK_MEM_LOCATION || k == AAK_UNDERLYING_OBJECTS || k == AAK_ASSUMPTION_INFO || k == AAK_DENORMAL_FP || k == AAK_NO_FPCLASS || k == AAK_INSTANCE_INFO || k == AAK_POTENTIAL_CONSTANT_VALUES || k == AAK_VALUE_CONSTANT_RANGE || k == AAK_POINTER_INFO || k == AAK_DEREFERENCEABLE || k == AAK_ALIGN || k == AAK_NO_ALIAS || k == AAK_PRIVATIZABLE_PTR || k == AAK_INVARIANT_LOAD_POINTER || k == AAK_ADDRESS_SPACE || k == AAK_NO_ALIAS_ADDR_SPACE || k == AAK_ALLOCATION_INFO || k == AAK_NON_CONVERGENT;
 }
 
 recursive fn aa_construct(i: i32) {
@@ -54,6 +56,8 @@ recursive fn aa_construct(i: i32) {
     if k == AAK_POTENTIAL_CONSTANT_VALUES { pcv_construct(i); }
     if k == AAK_VALUE_CONSTANT_RANGE { vcr_construct(i); }
     if k == AAK_POINTER_INFO { pi_construct(i); }
+    if k == AAK_DEREFERENCEABLE { deref_construct(i); }
+    if k == AAK_PRIVATIZABLE_PTR { priv_construct(i); }
     if k == AAK_INTRA_REACH || k == AAK_INTER_REACH { rq_construct(i); }
 }
 
@@ -98,6 +102,18 @@ recursive fn aa_initialize(i: i32) {
         pcv_initialize(i);
     } else if k == AAK_VALUE_CONSTANT_RANGE {
         vcr_initialize(i);
+    } else if k == AAK_DEREFERENCEABLE {
+        deref_initialize(i);
+    } else if k == AAK_ALIGN {
+        align_initialize(i);
+    } else if k == AAK_PRIVATIZABLE_PTR {
+        priv_initialize(i);
+    } else if k == AAK_INVARIANT_LOAD_POINTER {
+        ilp_initialize(i);
+    } else if k == AAK_ADDRESS_SPACE || k == AAK_NO_ALIAS_ADDR_SPACE {
+        as_initialize(i);
+    } else if k == AAK_ALLOCATION_INFO {
+        alloc_info_initialize(i);
     }
 }
 
@@ -165,6 +181,14 @@ recursive fn aa_update_impl(i: i32) -> bool {
     if k == AAK_POTENTIAL_CONSTANT_VALUES { return pcv_update(i); }
     if k == AAK_VALUE_CONSTANT_RANGE { return vcr_update(i); }
     if k == AAK_POINTER_INFO { return pi_update(i); }
+    if k == AAK_DEREFERENCEABLE { return deref_update(i); }
+    if k == AAK_ALIGN { return align_update(i); }
+    if k == AAK_NO_ALIAS { return na_update(i); }
+    if k == AAK_PRIVATIZABLE_PTR { return priv_update(i); }
+    if k == AAK_INVARIANT_LOAD_POINTER { return ilp_update(i); }
+    if k == AAK_ADDRESS_SPACE || k == AAK_NO_ALIAS_ADDR_SPACE { return aa_pessimistic(i); }
+    if k == AAK_ALLOCATION_INFO { return alloc_info_update(i); }
+    if k == AAK_NON_CONVERGENT { return nconv_update(i); }
     atr_not_ported(str("updateImpl of ", aa_kind_name(k)));
     return false;
 }
@@ -187,13 +211,19 @@ recursive fn aa_manifest(i: i32) -> bool {
     if k == AAK_ASSUMPTION_INFO { return asi_manifest(i); }
     if k == AAK_DENORMAL_FP { return dn_manifest(i); }
     if k == AAK_VALUE_CONSTANT_RANGE { return vcr_manifest(i); }
+    if k == AAK_DEREFERENCEABLE { return deref_manifest(i); }
+    if k == AAK_ALIGN { return align_manifest(i); }
+    if k == AAK_PRIVATIZABLE_PTR { return priv_manifest(i); }
+    if k == AAK_INVARIANT_LOAD_POINTER { return ilp_manifest(i); }
+    if k == AAK_ALLOCATION_INFO { return alloc_info_manifest(i); }
+    if k == AAK_NON_CONVERGENT { return nconv_manifest(i); }
     if k == AAK_NO_UNDEF { return nu_undef_manifest(i); }
     if !aa_ported(k) { atr_not_ported(str("manifest of ", aa_kind_name(k))); }
     return aa_ir_attribute_manifest(i);
 }
 
 // IRAttribute::manifest with getDeducedAttributes
-fn aa_ir_attribute_manifest(i: i32) -> bool {
+recursive fn aa_ir_attribute_manifest(i: i32) -> bool {
     let p = aas[i].pos;
     let v = irp_assoc_value(p);
     if is_undef_or_poison(v) { return false; }
@@ -202,7 +232,7 @@ fn aa_ir_attribute_manifest(i: i32) -> bool {
     return atr_manifest_attr1(p, a, false);
 }
 // getDeducedAttributes (every kind deduces at most one attribute)
-fn aa_deduced_attribute(i: i32) -> i32 {
+recursive fn aa_deduced_attribute(i: i32) -> i32 {
     let k = aas[i].kind;
     if k == AAK_NO_UNWIND { return attr_enum(AK_NoUnwind); }
     if k == AAK_NO_SYNC { return attr_enum(AK_NoSync); }
@@ -217,6 +247,8 @@ fn aa_deduced_attribute(i: i32) -> i32 {
     if k == AAK_NO_CAPTURE { return nc_deduced_attribute(i); }
     if k == AAK_MEM_LOCATION { return ml_deduced_attribute(i); }
     if k == AAK_NO_FPCLASS { return attr_int(AK_NoFPClass, aas[i].s.assumed); }
+    if k == AAK_DEREFERENCEABLE { return deref_deduced_attribute(i); }
+    if k == AAK_ALIGN { return align_deduced_attribute(i); }
     if k == AAK_MEM_BEHAVIOR {
         let dk = mb_deduced_kind(aas[i].s);
         if dk == 0 { return -1; }
@@ -237,12 +269,14 @@ fn aa_is_fix(i: i32) -> bool {
     if aas[i].kind == AAK_ASSUMPTION_INFO { return asi_is_fix(i); }
     if aas[i].kind == AAK_DENORMAL_FP { return aas[i].b0; }
     if aas[i].kind == AAK_VALUE_CONSTANT_RANGE { return vcr_is_fix(i); }
+    if aas[i].kind == AAK_DEREFERENCEABLE { return deref_is_fix(i); }
     return bs_is_fix(aas[i].s);
 }
 fn aa_optimistic(i: i32) -> bool {
     if aas[i].kind == AAK_ASSUMPTION_INFO { asi_optimistic(i); return false; }
     if aas[i].kind == AAK_DENORMAL_FP { let c = !aas[i].b0; aas[i].b0 = true; return c; }
     if aas[i].kind == AAK_VALUE_CONSTANT_RANGE { vcr_optimistic(i); return true; }
+    if aas[i].kind == AAK_DEREFERENCEABLE { aas[i].s = bs_optimistic(aas[i].s); aas[i].g = bs_optimistic(aas[i].g); return false; }
     aas[i].s = bs_optimistic(aas[i].s);
     return false;
 }
@@ -251,6 +285,8 @@ fn aa_pessimistic(i: i32) -> bool {
     if k == AAK_ASSUMPTION_INFO { asi_pessimistic(i); return true; }
     if k == AAK_DENORMAL_FP { let c = !aas[i].b0; aas[i].b0 = true; return c; }
     if k == AAK_VALUE_CONSTANT_RANGE { vcr_pessimistic(i); return true; }
+    if k == AAK_DEREFERENCEABLE { aas[i].s = bs_pessimistic(aas[i].s); aas[i].g = bs_pessimistic(aas[i].g); return true; }
+    if k == AAK_PRIVATIZABLE_PTR { aas[i].s = bs_pessimistic(aas[i].s); priv_set_ty(i, -1); return true; }
     if k == AAK_MEM_LOCATION { ml_pessimistic_accesses(i); }
     if k == AAK_POTENTIAL_VALUES && aas[i].pk != IPK_RETURNED && aas[i].pk != IPK_CS_RETURNED { pv_impl_pessimistic(i); return true; }
     aas[i].s = bs_pessimistic(aas[i].s);
@@ -285,7 +321,13 @@ fn atr_reset_ext_tables() { pias.clear(); pies.clear(); cpxs.clear(); pi_big = a
 // ---------------------------------------------------------------------------------------------
 // isImpliedByIR of the kinds with their own
 
-recursive fn aa_will_return_implied_by_ir(p: Irp, ign: bool) -> bool { return atr_default_implied_by_ir(p, AK_WillReturn, ign); }
+// AAWillReturn::isImpliedByIR
+recursive fn aa_will_return_implied_by_ir(p: Irp, ign: bool) -> bool {
+    if atr_default_implied_by_ir(p, AK_WillReturn, ign) { return true; }
+    if !aa_implied_by_mustprogress_and_readonly(p) { return false; }
+    atr_manifest_attr1(p, attr_enum(AK_WillReturn), false);
+    return true;
+}
 // AANoCapture::isImpliedByIR
 recursive fn aa_no_capture_implied_by_ir(p: Irp, ign: bool) -> bool {
     let v = irp_assoc_value(p);

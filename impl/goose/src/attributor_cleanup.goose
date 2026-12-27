@@ -319,7 +319,9 @@ recursive fn atr_cleanup_ir() -> bool {
         let x = av_geti(at_to_unreachable, j);
         if !atr_alive_inst(x) { continue; }
         av_insert(at_cg_modified, inst_func(x) as i64);
+        let bb = inst_parent(x);
         cu_change_to_unreachable(x);
+        block_flush_terminator_records(bb);   // changeToUnreachable ends with BB->flushTerminatorDbgRecords()
     }
     for j in av_len(at_deleted_insts) {
         let x = av_geti(at_deleted_insts, j);

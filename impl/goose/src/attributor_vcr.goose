@@ -283,7 +283,7 @@ fn vcr_manifest(i: i32) -> bool {
             let lo = md_value(ap_to_cint(ty, r.lo));
             let hi = md_value(ap_to_cint(ty, r.hi));
             let ops: i32[2] = [lo, hi];
-            inst_set_md(v, MDK_RANGE, md_get(MK_TUPLE, 0, ops, false));
+            inst_set_md(v, MDK_RANGE, md_get(MK_TUPLE, -1, ops, false));
             changed = true;
         }
         if iop(v) == OP_CALL && vcr_is_better_range(r, v) {

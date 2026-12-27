@@ -847,6 +847,12 @@ fn atr_run_till_fixpoint() {
     if iteration > max_iterations && at_functions.len > 0 {
         atr_remark_fixpoint(max_iterations);
     }
+    // Hitting the iteration limit resets the unsettled AAs pessimistically, so the result depends on the exact
+    // number of iterations; ours can take a different number than LLVM's on the same input (seen: 33 vs 32 on
+    // O0 loops with allocas), so fail loudly rather than give a different answer.
+    if iteration > max_iterations && av_len(changed) > 0 {
+        atr_not_ported("an Attributor fixpoint that does not converge within -attributor-max-iterations");
+    }
     // Reset abstract attributes not settled in a sound fixpoint by now.
     let visited = ah_new_map();
     var u: i64 = 0;
@@ -1763,6 +1769,7 @@ fn atr_run() -> bool {
     at_phase = PH_UPDATE;
     atr_run_till_fixpoint();
     if at_print_dep { atr_not_ported("-attributor-print-dep"); }
+    if flag_bool("goose-atr-trace", false) { atr_trace(); }
     at_phase = PH_MANIFEST;
     let changed = atr_manifest_attributes();
     at_phase = PH_CLEANUP;
@@ -1790,4 +1797,36 @@ fn attributor_cgscc_run(c: i32) -> u32 {
     if !changed { return PA_ALL; }
     atr_cgscc_update(c);
     return PA_NONE;
+}
+
+// development: the AAs in creation order with their position (the shape of -attributor-print-dep's lines)
+fn atr_trace() {
+    var out: u8[>..] = [];
+    for k in av_len(at_root) {
+        let i = av_geti(at_root, k);
+        let p = aas[i].pos;
+        let pk = aas[i].pk;
+        let pn = match pk as i64 { 0 => "inv", 1 => "flt", 2 => "fn_ret", 3 => "cs_ret", 4 => "fn", 5 => "cs", 6 => "arg", _ => "cs_arg" };
+        let av = irp_assoc_value(p);
+        let an = irp_anchor(p);
+        out.append("[");
+        out.append(aa_kind_name(aas[i].kind));
+        out.append("] @ {");
+        out.append(pn);
+        out.append(":");
+        if pk == IPK_FUNCTION || pk == IPK_RETURNED || vals[av].kind == VK_ARG { out.append(val_name(av)); }
+        out.append(" [");
+        if vals[an].kind == VK_FUNC { out.append(val_name(an)); }
+        out.append("@");
+        let n = irp_cs_arg_no(p);
+        format(out, n);
+        out.append("]} valid=");
+        out.append(if aa_is_valid(i) { "1" } else { "0" });
+        out.append(" fix=");
+        out.append(if aa_is_fix(i) { "1" } else { "0" });
+        out.append(" a=");
+        format(out, aas[i].s.assumed as i64);
+        out.append("\n");
+    }
+    write_stderr(out);
 }

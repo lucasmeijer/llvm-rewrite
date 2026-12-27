@@ -18,6 +18,14 @@ import knownbits;
 import vt;
 import domtree;
 import tli;
+import memloc;
+import build_libcalls;
+import intrinsics;
+import datalayout;
+import capture;
+import attributor_pi;
+import attributor_reach;
+import attributor_cleanup;
 
 // ---------------------------------------------------------------------------------------------
 // AAAssumptionInfo: h0 the known set (string ids), b0 known universal, h1 the assumed set, b1 assumed
@@ -218,6 +226,7 @@ recursive fn fpc_initialize(i: i32) {
     let ctx = irp_ctx_i(p);
     if aas[i].pk != IPK_RETURNED {
         if ty_kind(vals[v].ty) == TK_STRUCT || ty_kind(vals[v].ty) == TK_ARRAY { atr_not_ported("computeKnownFPClass of an aggregate value (AANoFPClass)"); }
+        if ty_kind(vals[v].ty) == TK_SVEC { atr_not_ported("computeKnownFPClass of a scalable vector (AANoFPClass)"); }
         let f = irp_anchor_scope(p);
         let have_dt = f >= 0 && !func_is_decl(f) && atr_have_analyses();
         if have_dt { dt_get(f, DT_DOM); }
@@ -328,7 +337,7 @@ recursive fn ii_use_pred(i: i32, u: i32, scope: i32) -> i64 {
         if use_op_no(u) >= cb_nargs(user) { return 0; }
         let a = atr_get_aa(AAK_INSTANCE_INFO, irp_cs_argument(user, use_op_no(u)), i, DEP_OPTIONAL);
         if a < 0 || !aa_is_assumed(a, 1) { return 0; }
-        if atr_is_potentially_reachable_impl(user, -1, scope, i, -1, scope) { return 0; }
+        if atr_is_potentially_reachable_impl(user, -1, scope, i, -1, false, scope) { return 0; }
         return 1;
     }
     return 0;
@@ -341,11 +350,12 @@ recursive fn atr_is_dynamically_unique(q: i32, v: i32) -> bool {
 
 // isPotentiallyReachable (FromI, ToI or -1, ToFn); es: the exclusion set id or -1; go_back_not: GoBackwardsCB
 // "Fn != go_back_not" (-2: no callback)
-recursive fn atr_is_potentially_reachable_impl(from_i: i32, to_i: i32, to_fn: i32, q: i32, es: i32, go_back_not: i32) -> bool {
+// has_es: an ExclusionSet was passed (it may be empty: es -1)
+recursive fn atr_is_potentially_reachable_impl(from_i: i32, to_i: i32, to_fn: i32, q: i32, es: i32, has_es: bool, go_back_not: i32) -> bool {
     if go_back_not != -2 && to_fn != inst_func(from_i) && !(inst_func(from_i) != go_back_not) && atr_is_kernel(to_fn) && atr_is_kernel(inst_func(from_i)) {
         return false;
     }
-    if go_back_not == -2 && es < 0 { return true; }
+    if go_back_not == -2 && !has_es { return true; }
     let visited = ah_new_map();
     let work = av_new();
     av_push(work, from_i as i64);
@@ -384,4 +394,224 @@ fn atr_reach_push_after(cb: i32, work: i32) -> bool {
     if iop(cb) == OP_INVOKE { return false; }
     av_push(work, inst_next(cb) as i64);
     return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// AAInvariantLoadPointer (BitIntegerState<uint8_t, 15>)
+
+let ILP_IS_NOALIAS: u64 = 1;
+let ILP_IS_NOEFFECT: u64 = 2;
+let ILP_IS_LOCALLY_INVARIANT: u64 = 4;
+let ILP_IS_LOCALLY_CONSTRAINED: u64 = 8;
+fn ilp_is_known_locally_invariant(i: i32) -> bool { aa_is_known(i, ILP_IS_LOCALLY_INVARIANT) || aa_is_known(i, ILP_IS_NOALIAS | ILP_IS_NOEFFECT) }
+fn ilp_is_known_invariant(i: i32) -> bool { ilp_is_known_locally_invariant(i) && aa_is_known(i, ILP_IS_LOCALLY_CONSTRAINED) }
+fn ilp_is_assumed_locally_invariant(i: i32) -> bool { aa_is_assumed(i, ILP_IS_LOCALLY_INVARIANT) || aa_is_assumed(i, ILP_IS_NOALIAS | ILP_IS_NOEFFECT) }
+// isCallableCC: not a GPU kernel / entry calling convention
+fn atr_is_callable_cc(cc: i64) -> bool {
+    return !(cc == 71 || cc == 76 || cc == 91 || (cc >= 87 && cc <= 90) || cc == 93 || cc == 95 || cc == 96 || cc == 104 || cc == 105);
+}
+// isIntrinsicReturningPointerAliasingArgumentWithoutCapturing(Call, MustPreserveOffset = false)
+fn atr_intrinsic_returns_aliasing_arg(cb: i32) -> bool {
+    let id = call_iid(cb);
+    if id == IID_launder_invariant_group || id == IID_strip_invariant_group || id == IID_ptrmask { return true; }
+    if id == IID_threadlocal_address { return !func_has_fn_attr(inst_func(cb), AK_PresplitCoroutine); }
+    let nm = if id != 0 { intr_name(id as i64) } else { "" };
+    return nm == "llvm.aarch64.irg" || nm == "llvm.aarch64.tagp" || nm == "llvm.amdgcn.make.buffer.rsrc";
+}
+fn ilp_initialize(i: i32) {
+    let p = aas[i].pos;
+    let pk = aas[i].pk;
+    if pk == IPK_RETURNED { aa_remove_assumed(i, ILP_IS_LOCALLY_CONSTRAINED); return; }
+    if pk == IPK_CS_RETURNED {
+        let f = irp_assoc_fn(p);
+        if !func_is_decl(f) && !starts_with(val_name(f), "llvm.") { return; }
+        let cb = irp_anchor(p);
+        if atr_intrinsic_returns_aliasing_arg(cb) { return; }
+        if me_only_reads(fn_memory_effects(f)) && func_has_fn_attr(f, AK_NoSync) { return; }
+        aa_pessimistic(i);
+        return;
+    }
+    if pk == IPK_ARGUMENT {
+        let f = irp_assoc_fn(p);
+        if !atr_is_callable_cc(globs[glob_of(f)].cc as i64) { aa_add_known(i, ILP_IS_LOCALLY_CONSTRAINED); return; }
+        if !gv_has_local_linkage(f) { aa_remove_assumed(i, ILP_IS_LOCALLY_CONSTRAINED); }
+    }
+}
+fn ilp_requires_no_alias(i: i32) -> bool {
+    let pk = aas[i].pk;
+    let p = aas[i].pos;
+    if pk == IPK_FLOAT || pk == IPK_RETURNED || pk == IPK_CALL_SITE { return false; }
+    if pk == IPK_CS_RETURNED { return !atr_intrinsic_returns_aliasing_arg(irp_anchor(p)); }
+    if pk == IPK_ARGUMENT { return !atr_is_callable_cc(globs[glob_of(irp_assoc_fn(p))].cc as i64); }
+    return true;
+}
+recursive fn ilp_update(i: i32) -> bool {
+    var changed = ilp_update_no_alias(i);
+    if ilp_requires_no_alias(i) && !aa_is_assumed(i, ILP_IS_NOALIAS) { return aa_pessimistic(i); }
+    if ilp_update_no_effect(i) { changed = true; }
+    if ilp_update_local_invariance(i) { changed = true; }
+    return changed;
+}
+recursive fn ilp_update_no_alias(i: i32) -> bool {
+    if aa_is_known(i, ILP_IS_NOALIAS) || !aa_is_assumed(i, ILP_IS_NOALIAS) { return false; }
+    let p = aas[i].pos;
+    let na = atr_get_aa(AAK_NO_ALIAS, p, i, DEP_REQUIRED);
+    if na >= 0 {
+        if aa_is_known(na, 1) { aa_add_known(i, ILP_IS_NOALIAS); return true; }
+        if !aa_is_assumed(na, 1) { aa_remove_assumed(i, ILP_IS_NOALIAS); return true; }
+        return false;
+    }
+    let arg = irp_assoc_arg(p);
+    if arg >= 0 {
+        if arg_has_attr(arg, AK_NoAlias) { aa_add_known(i, ILP_IS_NOALIAS); return false; }
+        aa_remove_assumed(i, ILP_IS_NOALIAS);
+        return true;
+    }
+    return false;
+}
+recursive fn ilp_update_no_effect(i: i32) -> bool {
+    if aa_is_known(i, ILP_IS_NOEFFECT) || !aa_is_assumed(i, ILP_IS_NOEFFECT) { return false; }
+    let p = aas[i].pos;
+    if irp_assoc_fn(p) < 0 { return aa_pessimistic(i); }
+    let av = irp_assoc_value(p);
+    if is_inst(av) && iop(av) == OP_ALLOCA { return aa_pessimistic(i); }
+    let ok = atr_check_uses(i, av, false, DEP_OPTIONAL, true, EQU_NONE) { u =>
+        let user = uses[u].user;
+        if is_inst(user) && iop(user) == OP_LOAD && inst_may_have_side_effects(user) { 0 } else { 1 }
+    };
+    if !ok { return aa_pessimistic(i); }
+    let mb = atr_get_aa(AAK_MEM_BEHAVIOR, p, i, DEP_REQUIRED);
+    if mb >= 0 {
+        if !aa_is_assumed(mb, MB_NO_WRITES) { return aa_pessimistic(i); }
+        if aa_is_known(mb, MB_NO_WRITES) { aa_add_known(i, ILP_IS_NOEFFECT); return false; }
+        return false;
+    }
+    let arg = irp_assoc_arg(p);
+    if arg >= 0 {
+        if arg_has_attr(arg, AK_ReadOnly) || arg_has_attr(arg, AK_ReadNone) { aa_add_known(i, ILP_IS_NOEFFECT); return false; }
+        return aa_pessimistic(i);
+    }
+    return false;
+}
+recursive fn ilp_check_pointer(i: i32, v: i32, uai: bool&) -> bool {
+    if !ty_is_ptr(vals[v].ty as i32) { return true; }
+    let o = atr_get_aa(AAK_INVARIANT_LOAD_POINTER, irp_value(v), i, DEP_REQUIRED);
+    if o < 0 { return false; }
+    if ilp_is_known_locally_invariant(o) { return true; }
+    if !ilp_is_assumed_locally_invariant(o) { return false; }
+    uai = true;
+    return true;
+}
+recursive fn ilp_update_local_invariance(i: i32) -> bool {
+    if aa_is_known(i, ILP_IS_LOCALLY_INVARIANT) || !aa_is_assumed(i, ILP_IS_LOCALLY_INVARIANT) { return false; }
+    let p = aas[i].pos;
+    let uo = atr_get_aa(AAK_UNDERLYING_OBJECTS, p, i, DEP_REQUIRED);
+    if uo < 0 { return false; }
+    var uai = false;
+    let objs = av_new();
+    uo_objects(uo, false, objs);
+    for k in av_len(objs) { if !ilp_check_pointer(i, av_geti(objs, k), uai) { return aa_pessimistic(i); } }
+    let anchor = irp_anchor(p);
+    if irp_is_call(anchor) && atr_intrinsic_returns_aliasing_arg(anchor) {
+        for k in cb_nargs(anchor) { if !ilp_check_pointer(i, cb_arg(anchor, k), uai) { return aa_pessimistic(i); } }
+    }
+    if !uai { aa_add_known(i, ILP_IS_LOCALLY_INVARIANT); return true; }
+    return false;
+}
+recursive fn ilp_manifest(i: i32) -> bool {
+    if !ilp_is_known_invariant(i) { return false; }
+    var changed = false;
+    let ptr = irp_assoc_value(aas[i].pos);
+    atr_check_uses(i, ptr, false, DEP_OPTIONAL, true, EQU_NONE) { u =>
+        let user = uses[u].user;
+        if uses[u].val == ptr && is_inst(user) && atr_is_run_on(inst_func(user)) && inst_get_md(user, MDK_INVARIANT_LOAD) < 0 && iop(user) == OP_LOAD {
+            let none: i32[0] = [];
+            inst_set_md(user, MDK_INVARIANT_LOAD, md_get(MK_TUPLE, -1, none, false));
+            changed = true;
+        }
+        1
+    };
+    return changed;
+}
+
+// ---------------------------------------------------------------------------------------------
+// AAAddressSpace, AANoAliasAddrSpace: getFlatAddressSpace is nullopt outside GPU targets, both give up
+
+fn as_initialize(i: i32) {
+    if atr_is_target_gpu() { atr_not_ported("AAAddressSpace on a GPU target"); }
+    aa_pessimistic(i);
+}
+
+// ---------------------------------------------------------------------------------------------
+// AAAllocationInfo: aas[i].u1 AssumedAllocatedSize in bits + 2 (0: HasNoAllocationSize)
+
+fn alloc_info_initialize(i: i32) {
+    let pk = aas[i].pk;
+    if pk == IPK_RETURNED || pk == IPK_CS_ARGUMENT { aa_pessimistic(i); }
+}
+fn alloc_info_change(i: i32, size: i64) -> bool {
+    let cur = (aas[i].u1 as i64) - 2;
+    if cur == -2 || cur != size { aas[i].u1 = (size + 2) as u64; return true; }
+    return false;
+}
+recursive fn alloc_info_update(i: i32) -> bool {
+    let p = aas[i].pos;
+    let x = irp_ctx_i(p);
+    if x < 0 || !is_inst(x) || iop(x) != OP_ALLOCA { return aa_pessimistic(i); }
+    if !atr_has_assumed(AK_Captures, i, p, DEP_OPTIONAL) { return aa_pessimistic(i); }
+    let pi = atr_get_aa(AAK_POINTER_INFO, p, i, DEP_REQUIRED);
+    if pi < 0 { return aa_pessimistic(i); }
+    if !aa_is_valid(pi) || pi_reaches_return(pi) { return aa_pessimistic(i); }
+    let at = insts[inst_of(x)].ty2;
+    let n = op(x, 0);
+    if vals[n].kind != VK_CINT || vt_is_scalable_ty(at) { return aa_pessimistic(i); }
+    let asize = (dl_alloc_size(at) as u64) * cint_lo(n);
+    if asize == 0 { return aa_pessimistic(i); }
+    let bins = bins_n(pi);
+    if bins > 1 { return aa_pessimistic(i); }
+    if bins == 0 { return alloc_info_change(i, 0); }
+    let order = bins_order(pi);
+    let r = bins_key(pi, av_get(order, 0));
+    if r.offset != 0 { return aa_pessimistic(i); }
+    let size_of_bin = (r.offset + r.size) as u64;
+    if size_of_bin >= asize { return aa_pessimistic(i); }
+    return alloc_info_change(i, (size_of_bin * 8) as i64);
+}
+fn alloc_info_manifest(i: i32) -> bool {
+    let x = irp_ctx_i(aas[i].pos);
+    if iop(x) != OP_ALLOCA { return false; }
+    let bits = ((aas[i].u1 as i64) - 2) as u64;
+    let nbytes = (bits + 7) / 8;
+    let sz = c_int(T_I32, nbytes as i64);
+    let ops: i32[1] = [sz];
+    let a = create_inst(OP_ALLOCA, vals[x].ty as i32, ops);
+    insts[inst_of(a)].ty2 = T_I8;
+    insts[inst_of(a)].align = insts[inst_of(x)].align;
+    insts[inst_of(a)].as_ = insts[inst_of(x)].as_;
+    let nx = inst_next(x);
+    inst_insert_before(a, nx);
+    if vals[x].name >= 0 { set_name(a, val_name(x)); }
+    return atr_change_after_manifest(irp_inst(x), a, true);
+}
+
+// ---------------------------------------------------------------------------------------------
+// AANonConvergent
+
+recursive fn nconv_update(i: i32) -> bool {
+    var uai = false;
+    let ok = atr_check_call_like(i, uai, false, false) { cb => nconv_cs_ok(i, cb) };
+    if !ok { return aa_pessimistic(i); }
+    return false;
+}
+recursive fn nconv_cs_ok(i: i32, cb: i32) -> bool {
+    let callee = cb_callee(cb);
+    if vals[callee].kind != VK_FUNC || starts_with(val_name(callee), "llvm.") { return false; }
+    if func_is_decl(callee) { return !func_has_fn_attr(callee, AK_Convergent); }
+    let o = atr_get_aa(AAK_NON_CONVERGENT, irp_function(callee), i, DEP_REQUIRED);
+    return o >= 0 && aa_is_assumed(o, 1);
+}
+fn nconv_manifest(i: i32) -> bool {
+    let p = aas[i].pos;
+    if aa_is_known(i, 1) && atr_has_attr1(p, AK_Convergent) { atr_remove_attr1(p, AK_Convergent); return true; }
+    return false;
 }

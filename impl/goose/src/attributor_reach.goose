@@ -90,7 +90,7 @@ recursive fn ce_process_called_operand(i: i32, v: i32, ctx: i32, change: bool&) 
 recursive fn ce_function_update(i: i32) -> bool {
     var change = false;
     var uai = false;
-    let ok = atr_check_call_like(i, uai, false, true) { cb => ce_fn_visit(i, cb, change) };
+    let ok = atr_check_call_like(i, uai, true, false) { cb => ce_fn_visit(i, cb, change) };
     if !ok { ce_set_has_unknown_callee(i, true, change); }
     return change;
 }
@@ -312,7 +312,7 @@ recursive fn inter_is_reachable_impl(i: i32, r: i32, temporary: bool) -> bool {
     if entry != q.from && !inter_instruction_can_reach(i, entry, q.to, -1) { return rq_remember_result(i, r, false, false, temporary); }
     let intra = atr_get_aa(AAK_INTRA_REACH, irp_function(inst_func(q.from)), i, DEP_OPTIONAL);
     var uai = false;
-    let ok = atr_check_call_like(i, uai, false, true) { cb => inter_visit_call(i, cb, q, entry, intra) };
+    let ok = atr_check_call_like(i, uai, true, false) { cb => inter_visit_call(i, cb, q, entry, intra) };
     if !ok { return rq_remember_result(i, r, true, true, temporary); }
     return rq_remember_result(i, r, false, true, temporary);
 }

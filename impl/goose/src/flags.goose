@@ -193,6 +193,7 @@ let KNOWN_FLAGS: const u8[:][] = [
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
     // Attributor (attributor*.goose)
+    "goose-atr-trace",
     "attributor-max-iterations", "attributor-max-initialization-chain-length", "attributor-annotate-decl-cs", "enable-heap-to-stack-conversion", "attributor-allow-shallow-wrappers", "attributor-allow-deep-wrappers", "attributor-print-dep", "attributor-dump-dep-graph", "attributor-view-dep-graph", "attributor-depgraph-dot-filename-prefix", "attributor-enable-call-site-specific-deduction", "attributor-print-call-graph", "attributor-simplify-all-loads", "attributor-assume-closed-world", "attributor-max-specializations-per-call-base", "attributor-manifest-internal", "max-heap-to-stack-size", "attributor-max-potential-values", "attributor-max-potential-values-iterations", "attributor-seed-allow-list", "attributor-function-seed-allow-list",
     // AddDiscriminators, SampleProfile (add_discriminators.goose, sample_*.goose)
     "no-discriminators",

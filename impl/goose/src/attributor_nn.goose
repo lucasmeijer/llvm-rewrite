@@ -19,6 +19,7 @@ import attributor_aas;
 import attributor_fn;
 import attributor_pv;
 import attributor_vcr;
+import attributor_ptr;
 import apint;
 import pm;
 import constrange;
@@ -542,5 +543,3 @@ recursive fn atr_minimal_base_of_pointer(q: i32, ptr: i32, allow_non_inbounds: b
     let b, o = atr_strip_and_accumulate_offsets(q, ptr, true, allow_non_inbounds);
     return b, o;
 }
-recursive fn deref_add_accessed_bytes_for_use(i: i32, u: i32, x: i32, s: BS, acc: i32) -> BS { atr_not_ported("AADereferenceable"); return s; }
-recursive fn align_known_for_use(i: i32, av: i32, u: i32, x: i32) -> u64, bool { atr_not_ported("AAAlign"); return 0, false; }

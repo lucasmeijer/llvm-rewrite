@@ -533,7 +533,7 @@ recursive fn atr_is_potentially_reachable_es(from_i: i32, to_i: i32, q: i32, exc
     for j in av_len(exclusion) { at_stk.push(av_get(exclusion, j)); }
     let es = rq_exclusion_set(m);
     at_release(m);
-    return atr_is_potentially_reachable_impl(from_i, to_i, inst_func(to_i), q, es, go_back);
+    return atr_is_potentially_reachable_impl(from_i, to_i, inst_func(to_i), q, es, true, go_back);
 }
 
 // getPotentialCopiesOfMemoryValue<IsLoad>: copies / origins are vectors (origins -1: not wanted)
