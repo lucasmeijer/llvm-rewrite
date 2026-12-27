@@ -21,6 +21,7 @@ import tailcallelim;
 import callsite_splitting;
 import subtarget;
 import o2_small;
+import openmp_opt;
 import coro_base;
 import coro_sci;
 import coro_frame;
@@ -219,6 +220,7 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "coro-early" { return MP_CORO_EARLY as i32, 0, true; }
     if name == "coro-cleanup" { return MP_CORO_CLEANUP as i32, 0, true; }
     if name == "openmp-opt" { return MP_OPENMP_OPT as i32, 0, false; }
+    if name == "openmp-opt-postlink" { return MP_OPENMP_OPT as i32, 1, false; }
     if name == "attributor" { return MP_ATTRIBUTOR as i32, 0, false; }
     if name == "attributor-light" { return MP_ATTRIBUTOR_LIGHT as i32, 0, false; }
     if name == "called-value-propagation" { return MP_CALLED_VALUE_PROPAGATION as i32, 0, false; }
@@ -277,10 +279,7 @@ fn mp_run_cgscc(p: i64, arg: i32, c: i32) -> u32 {
     match p {
         MP_CORO_SPLIT => { return coro_split_run_scc(c, arg != 0); },
         MP_CORO_ANNOTATION_ELIDE => { return coro_annotation_elide_run_scc(c); },
-        MP_OPENMP_OPT_CGSCC => {
-            if lcg_scc_size(c) > 0 { openmp_opt_check(globs[glob_of(lcg_fn(lcg_scc_node(c, 0)))].module); }
-            return PA_ALL;
-        },
+        MP_OPENMP_OPT_CGSCC => { return openmp_opt_cgscc_run(c, arg != 0); },
         MP_ATTRIBUTOR_CGSCC => { return attributor_cgscc_run(c); },
         MP_ATTRIBUTOR_LIGHT_CGSCC => { return attributor_light_cgscc_run(c); },
         _ => { fatal("internal: unknown misc CGSCC pass id"); return PA_ALL; },
@@ -400,7 +399,7 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_ANNOTATION2METADATA => { return PA_ALL; },
         MP_CORO_EARLY => { return coro_early_run(m); },
         MP_CORO_CLEANUP => { return coro_cleanup_run(m); },
-        MP_OPENMP_OPT => { openmp_opt_check(m); return PA_ALL; },
+        MP_OPENMP_OPT => { return openmp_opt_module_run(m, arg != 0); },
         MP_ATTRIBUTOR => { return attributor_module_run(m); },
         MP_ATTRIBUTOR_LIGHT => { return attributor_light_module_run(m); },
         MP_CALLED_VALUE_PROPAGATION => { return called_value_propagation_run(m); },

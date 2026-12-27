@@ -13,6 +13,8 @@ import local;
 import cfgutil;
 import ipoutil;
 import attributor;
+import openmp_aas;
+import openmp_ed;
 import attributor_query;
 import attributor_aas;
 import attributor_fn;
@@ -203,8 +205,9 @@ recursive fn dead_update(i: i32) -> bool {
         if !dead_is_dead_store(i, x, -1) { return aa_pessimistic(i); }
     } else if x >= 0 && iop(x) == OP_FENCE {
         // isDeadFence: an AAExecutionDomain exists only if OpenMPOpt created it
-        if atr_lookup(AAK_EXECUTION_DOMAIN, irp_function(inst_func(x)), i, DEP_NONE, false) >= 0 { atr_not_ported("AAExecutionDomain"); }
-        return aa_pessimistic(i);
+        let ed = atr_lookup(AAK_EXECUTION_DOMAIN, irp_function(inst_func(x)), i, DEP_NONE, false);
+        if ed < 0 || !ed_is_no_op_fence(ed, x) { return aa_pessimistic(i); }
+        atr_record_dependence(ed, i, DEP_OPTIONAL);
     } else {
         if !dead_is_assumed_side_effect_free(i, x) { return aa_pessimistic(i); }
         if !dead_are_all_uses_assumed_dead(i, v) { return aa_pessimistic(i); }
@@ -309,6 +312,7 @@ recursive fn dead_fn_assume_live(i: i32, bb: i32) -> bool {
 // Attributor::markLiveInternalFunction
 recursive fn atr_mark_live_internal_function(f: i32) {
     if at_default_init_live_internals { atr_identify_default_abstract_attributes(f); }
+    if at_omp_init_callback { omp_register_aas_for_function(f); }
 }
 
 // identifyAliveSuccessors for calls (pushes the alive instructions on at_stk): true if assumed information was used

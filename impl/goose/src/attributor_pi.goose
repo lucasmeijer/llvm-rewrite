@@ -26,6 +26,7 @@ import local;
 import memorybuiltins;
 import domtree;
 import attributor;
+import openmp_ed;
 import attributor_query;
 import attributor_aas;
 import attributor_fn;
@@ -409,8 +410,15 @@ recursive fn cp_check_access(c: i32, a: i32, is_exact: bool) -> bool {
     return true;
 }
 
-// CanIgnoreThreadingForInst (no AAExecutionDomain exists without OpenMPOpt)
-fn pi_can_ignore_threading_for_inst(is_thread_local_obj: bool, all_in_same: bool) -> bool { is_thread_local_obj || all_in_same }
+// CanIgnoreThreadingForInst (an AAExecutionDomain exists only if OpenMPOpt created it)
+fn pi_can_ignore_threading_for_inst(y: i32, q: i32, scope: i32, ed: i32, is_thread_local_obj: bool, all_in_same: bool, in_aligned: bool, in_initial: bool, find_writes: bool) -> bool {
+    if is_thread_local_obj || all_in_same { return true; }
+    let fed = if inst_func(y) == scope { ed } else { atr_lookup(AAK_EXECUTION_DOMAIN, irp_function(inst_func(y)), q, DEP_NONE, false) };
+    if fed < 0 { return false; }
+    if in_aligned || (find_writes && ed_is_executed_in_aligned_region(fed, y)) { atr_record_dependence(fed, q, DEP_OPTIONAL); return true; }
+    if in_initial && ed_is_executed_by_initial_thread_only(fed, inst_parent(y)) { atr_record_dependence(fed, q, DEP_OPTIONAL); return true; }
+    return false;
+}
 
 // AAPointerInfoImpl::forallInterferingAccesses(A, QueryingAA, I, FindInterferingWrites, FindInterferingReads, CB,
 // HasBeenWrittenTo, Range, SkipCB) with the callbacks of context c: (ok, written, range)
@@ -419,8 +427,11 @@ recursive fn pi_forall_interfering_accesses_for_inst(i: i32, q: i32, x: i32, fin
     var written = false;
     let scope = inst_func(x);
     let no_sync = atr_has_assumed(AK_NoSync, q, irp_function(scope), DEP_OPTIONAL);
-    if atr_lookup(AAK_EXECUTION_DOMAIN, irp_function(scope), q, DEP_NONE, false) >= 0 { atr_not_ported("AAExecutionDomain"); }
+    let ed = atr_lookup(AAK_EXECUTION_DOMAIN, irp_function(scope), q, DEP_NONE, false);
     var all_in_same_no_sync_fn = no_sync;
+    let in_initial = ed >= 0 && ed_is_executed_by_initial_thread_only(ed, inst_parent(x));
+    let in_aligned = find_reads && ed >= 0 && ed_is_executed_in_aligned_region(ed, x);
+    if in_aligned || in_initial { atr_record_dependence(ed, q, DEP_OPTIONAL); }
     let av = irp_assoc_value(aas[i].pos);
     let is_thread_local_obj = atr_is_assumed_thread_local_object(av, i);
     let nrk, known_no_recurse, nrx = atr_has_assumed_ir_attr(AK_NoRecurse, i, irp_function(scope), DEP_OPTIONAL, false);
@@ -489,10 +500,11 @@ recursive fn pi_forall_interfering_accesses_for_inst(i: i32, q: i32, x: i32, fin
         let exact = av_get(interfering, 2 * k + 1) != 0;
         let a = pi_acc_id(i, idx);
         var skip = false;
-        if all_in_same_no_sync_fn || is_thread_local_obj {
+        if all_in_same_no_sync_fn || is_thread_local_obj || ed >= 0 {
             // CanSkipAccess
             if cp_skip(c, a) { skip = true; }
-            else if !(pi_can_ignore_threading_for_inst(is_thread_local_obj, all_in_same_no_sync_fn)) { skip = false; }
+            else if !(pi_can_ignore_threading_for_inst(pias[a].remote, q, scope, ed, is_thread_local_obj, all_in_same_no_sync_fn, in_aligned, in_initial, find_writes) ||
+                      (pias[a].remote != pias[a].local && pi_can_ignore_threading_for_inst(pias[a].local, q, scope, ed, is_thread_local_obj, all_in_same_no_sync_fn, in_aligned, in_initial, find_writes))) { skip = false; }
             else {
                 var read_checked = !find_reads;
                 var write_checked = !find_writes;

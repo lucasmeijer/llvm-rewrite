@@ -192,6 +192,8 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // OpenMPOpt (openmp_opt*.goose)
+    "openmp-opt-disable", "openmp-opt-enable-merging", "openmp-opt-disable-internalization", "openmp-deduce-icv-values", "openmp-print-icv-values", "openmp-print-gpu-kernels", "openmp-hide-memory-transfer-latency", "openmp-opt-disable-deglobalization", "openmp-opt-disable-spmdization", "openmp-opt-disable-folding", "openmp-opt-disable-state-machine-rewrite", "openmp-opt-disable-barrier-elimination", "openmp-opt-print-module-after", "openmp-opt-print-module-before", "openmp-opt-inline-device", "openmp-opt-verbose-remarks", "openmp-opt-max-iterations", "openmp-opt-shared-limit", "openmp-ir-builder-optimistic-attributes",
     // Attributor (attributor*.goose)
     "goose-atr-trace",
     "attributor-max-iterations", "attributor-max-initialization-chain-length", "attributor-annotate-decl-cs", "enable-heap-to-stack-conversion", "attributor-allow-shallow-wrappers", "attributor-allow-deep-wrappers", "attributor-print-dep", "attributor-dump-dep-graph", "attributor-view-dep-graph", "attributor-depgraph-dot-filename-prefix", "attributor-enable-call-site-specific-deduction", "attributor-print-call-graph", "attributor-simplify-all-loads", "attributor-assume-closed-world", "attributor-max-specializations-per-call-base", "attributor-manifest-internal", "max-heap-to-stack-size", "attributor-max-potential-values", "attributor-max-potential-values-iterations", "attributor-seed-allow-list", "attributor-function-seed-allow-list",
@@ -435,6 +437,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "openmp-opt-max-iterations", "openmp-opt-shared-limit",
     "attributor-max-iterations", "attributor-max-initialization-chain-length", "attributor-depgraph-dot-filename-prefix", "attributor-max-specializations-per-call-base", "max-heap-to-stack-size", "attributor-max-potential-values", "attributor-max-potential-values-iterations", "attributor-seed-allow-list", "attributor-function-seed-allow-list",
     "sample-profile-file", "sample-profile-remapping-file", "sample-profile-icp-max-prom", "sample-profile-cold-inline-threshold", "sample-profile-hot-inline-threshold", "sample-profile-inline-replay", "profile-symbol-list-cutoff",
     "memprof-memory-access-callback-prefix", "memprof-mapping-scale", "memprof-mapping-granularity", "memprof-debug",

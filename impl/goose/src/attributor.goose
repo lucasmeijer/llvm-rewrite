@@ -484,6 +484,8 @@ var at_delete_fns = false;
 var at_rewrite_signatures = true;
 var at_closed_world = false;
 var at_default_init_live_internals = true;
+var at_omp_init_callback = false;     // AC.InitializationCallback = OpenMPOpt::registerAAsForFunction
+var at_ipo_amendable_kernels = false;  // AC.IPOAmendableCB: functions with the "kernel" attribute
 var at_phase: u8 = 0;
 var at_aa_map: u32 = 0;            // AAMap: aa_key -> aa
 var at_ctx_map: u32 = 0;           // call base contexts interned for the AA map keys
@@ -650,7 +652,8 @@ fn atr_call_is_indirect(cb: i32) -> bool {
 var at_inlineable: u32 = 0;    // InformationCache::InlineableFunctions
 // Attributor::isFunctionIPOAmendable
 fn atr_is_ipo_amendable(f: i32) -> bool {
-    return (!func_is_decl(f) && gv_has_exact_definition(f)) || ah_has(at_inlineable, f as u64);
+    return (!func_is_decl(f) && gv_has_exact_definition(f)) || ah_has(at_inlineable, f as u64) ||
+        (at_ipo_amendable_kernels && func_has_fn_str_attr_at(f, "kernel"));
 }
 // Attributor::shouldUpdateAA
 fn atr_should_update(k: u8, p: Irp) -> bool {

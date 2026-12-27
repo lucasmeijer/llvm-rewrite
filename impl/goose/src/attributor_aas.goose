@@ -37,6 +37,7 @@ import attributor_ptr;
 import attributor_priv;
 import attributor_ici;
 import attributor_rewrite;
+import openmp_icv;
 
 // ---------------------------------------------------------------------------------------------
 // The dispatch
@@ -44,7 +45,7 @@ import attributor_rewrite;
 fn aa_ported(k: u8) -> bool {
     return k == AAK_NO_UNWIND || k == AAK_NO_SYNC || k == AAK_NO_FREE || k == AAK_MUST_PROGRESS || k == AAK_NO_RECURSE ||
         k == AAK_WILL_RETURN || k == AAK_NO_RETURN || k == AAK_MEM_BEHAVIOR || k == AAK_IS_DEAD || k == AAK_UNDEFINED_BEHAVIOR || k == AAK_HEAP_TO_STACK || k == AAK_POTENTIAL_VALUES || k == AAK_NON_NULL || k == AAK_NO_UNDEF || k == AAK_NO_CAPTURE || k == AAK_CALL_EDGES || k == AAK_INTRA_REACH || k == AAK_INTER_REACH || k == AAK_MEM_LOCATION || k == AAK_UNDERLYING_OBJECTS || k == AAK_ASSUMPTION_INFO || k == AAK_DENORMAL_FP || k == AAK_NO_FPCLASS || k == AAK_INSTANCE_INFO || k == AAK_POTENTIAL_CONSTANT_VALUES || k == AAK_VALUE_CONSTANT_RANGE || k == AAK_POINTER_INFO || k == AAK_DEREFERENCEABLE || k == AAK_ALIGN || k == AAK_NO_ALIAS || k == AAK_PRIVATIZABLE_PTR || k == AAK_INVARIANT_LOAD_POINTER || k == AAK_ADDRESS_SPACE || k == AAK_NO_ALIAS_ADDR_SPACE || k == AAK_ALLOCATION_INFO || k == AAK_NON_CONVERGENT ||
-        k == AAK_INDIRECT_CALL_INFO || k == AAK_GLOBAL_VALUE_INFO;
+        k == AAK_INDIRECT_CALL_INFO || k == AAK_GLOBAL_VALUE_INFO || k == AAK_ICV_TRACKER;
 }
 
 recursive fn aa_construct(i: i32) {
@@ -64,6 +65,7 @@ recursive fn aa_construct(i: i32) {
     if k == AAK_INTRA_REACH || k == AAK_INTER_REACH { rq_construct(i); }
     if k == AAK_INDIRECT_CALL_INFO { ici_construct(i); }
     if k == AAK_GLOBAL_VALUE_INFO { gvi_construct(i); }
+    if k == AAK_ICV_TRACKER { icv_construct(i); }
 }
 
 fn atr_set_tli_fn(i: i32) { let f = irp_anchor_scope(aas[i].pos); if f >= 0 { tli_cur_fn = f; } }
@@ -121,6 +123,8 @@ recursive fn aa_initialize(i: i32) {
         alloc_info_initialize(i);
     } else if k == AAK_INDIRECT_CALL_INFO {
         ici_initialize(i);
+    } else if k == AAK_ICV_TRACKER {
+        icv_initialize(i);
     }
 }
 
@@ -198,6 +202,7 @@ recursive fn aa_update_impl(i: i32) -> bool {
     if k == AAK_NON_CONVERGENT { return nconv_update(i); }
     if k == AAK_INDIRECT_CALL_INFO { return ici_update(i); }
     if k == AAK_GLOBAL_VALUE_INFO { return gvi_update(i); }
+    if k == AAK_ICV_TRACKER { return icv_update(i); }
     atr_not_ported(str("updateImpl of ", aa_kind_name(k)));
     return false;
 }
@@ -227,6 +232,7 @@ recursive fn aa_manifest(i: i32) -> bool {
     if k == AAK_ALLOCATION_INFO { return alloc_info_manifest(i); }
     if k == AAK_NON_CONVERGENT { return nconv_manifest(i); }
     if k == AAK_INDIRECT_CALL_INFO { return ici_manifest(i); }
+    if k == AAK_ICV_TRACKER { return icv_manifest(i); }
     if k == AAK_NO_UNDEF { return nu_undef_manifest(i); }
     if !aa_ported(k) { atr_not_ported(str("manifest of ", aa_kind_name(k))); }
     return aa_ir_attribute_manifest(i);

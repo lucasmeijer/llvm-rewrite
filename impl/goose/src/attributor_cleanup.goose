@@ -23,6 +23,7 @@ import cgscc;
 import passmgr;
 import domtree;
 import attributor;
+import tli;
 import attributor_query;
 import attributor_aas;
 import attributor_dead;
@@ -210,7 +211,8 @@ recursive fn atr_identify_dead_internal_functions() {
     }
     for k in av_len(internal) { let f = av_geti(internal, k); if f >= 0 { av_insert(at_deleted_fns, f as i64); } }
 }
-fn atr_tli_is_lib_func(f: i32) -> bool { atr_not_ported("TLI->getLibFunc in the CGSCC pass"); return false; }
+// TLI->getLibFunc(F, LF) (TargetLibraryInfoImpl::getLibFunc(const Function &): the name and the prototype)
+fn atr_tli_is_lib_func(f: i32) -> bool { tli_get_libfunc(f) >= 0 }
 
 fn atr_is_trivially_dead(i: i32) -> bool { !has_uses(i) && atr_would_be_trivially_dead(i) }
 
