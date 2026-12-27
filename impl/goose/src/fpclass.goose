@@ -942,8 +942,9 @@ recursive fn kfc_compute(v: i32, de: AP, interested0: u64, depth: i64) -> KFC {
     var knot: u64 = 0;
     if k == VK_INST && is_callbase(v) {
         knot |= nofpclass_of(alist_ret(insts[inst_of(v)].attrs));
-        let f = cb_callee(v);
-        if is_func(f) { knot |= nofpclass_of(alist_ret(globs[glob_of(f)].attrs)); }
+        // CallBase::getRetNoFPClass: the callee's only through getCalledFunction (the function type must match)
+        let f = called_function(v);
+        if f >= 0 { knot |= nofpclass_of(alist_ret(globs[glob_of(f)].attrs)); }
     } else if k == VK_ARG {
         knot |= nofpclass_of(arg_attrs(v));
     }

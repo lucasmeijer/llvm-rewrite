@@ -192,6 +192,8 @@ let KNOWN_FLAGS: const u8[:][] = [
 
 // Flags read by the small passes of misc_passes.goose (L1.scalar-misc, L1.o2-gaps, the rest of default<O2>).
 let KNOWN_FLAGS_MISC: const u8[:][] = [
+    // Attributor (attributor*.goose)
+    "attributor-max-iterations", "attributor-max-initialization-chain-length", "attributor-annotate-decl-cs", "enable-heap-to-stack-conversion", "attributor-allow-shallow-wrappers", "attributor-allow-deep-wrappers", "attributor-print-dep", "attributor-dump-dep-graph", "attributor-view-dep-graph", "attributor-depgraph-dot-filename-prefix", "attributor-enable-call-site-specific-deduction", "attributor-print-call-graph", "attributor-simplify-all-loads", "attributor-assume-closed-world", "attributor-max-specializations-per-call-base", "attributor-manifest-internal", "max-heap-to-stack-size", "attributor-max-potential-values", "attributor-max-potential-values-iterations", "attributor-seed-allow-list", "attributor-function-seed-allow-list",
     // AddDiscriminators, SampleProfile (add_discriminators.goose, sample_*.goose)
     "no-discriminators",
     "flattened-profile-used", "enable-npm-pgo-inline-deferral",
@@ -432,6 +434,7 @@ fn flags_check_unsupported() {
 
 // Non-boolean cl::opts that may be given as "-x v" (the value in the next argument)
 let VALUE_FLAGS_MISC: const u8[:][] = [
+    "attributor-max-iterations", "attributor-max-initialization-chain-length", "attributor-depgraph-dot-filename-prefix", "attributor-max-specializations-per-call-base", "max-heap-to-stack-size", "attributor-max-potential-values", "attributor-max-potential-values-iterations", "attributor-seed-allow-list", "attributor-function-seed-allow-list",
     "sample-profile-file", "sample-profile-remapping-file", "sample-profile-icp-max-prom", "sample-profile-cold-inline-threshold", "sample-profile-hot-inline-threshold", "sample-profile-inline-replay", "profile-symbol-list-cutoff",
     "memprof-memory-access-callback-prefix", "memprof-mapping-scale", "memprof-mapping-granularity", "memprof-debug",
     "memprof-debug-func", "memprof-debug-min", "memprof-debug-max", "memprof-runtime-default-options",

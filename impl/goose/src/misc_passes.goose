@@ -48,6 +48,7 @@ import ltt;
 import mergefunc;
 import summary;
 import alloc_token;
+import attributor;
 
 let MP_LOWER_EXPECT = 1400;
 let MP_LOWER_CONSTANT_INTRINSICS = 1401;
@@ -87,6 +88,7 @@ let MP_ANNOTATION2METADATA = 1505;
 let MP_CORO_EARLY = 1506;
 let MP_CORO_CLEANUP = 1507;
 let MP_OPENMP_OPT = 1508;
+let MP_ATTRIBUTOR = 1525;               // attributor.goose
 let MP_CALLED_VALUE_PROPAGATION = 1509;
 let MP_CG_PROFILE = 1510;
 let MP_REL_LOOKUP_TABLE_CONVERTER = 1511;
@@ -107,6 +109,7 @@ let MP_SIMPLIFY_TYPE_TESTS = 1524;      // ltt.goose
 let MP_CORO_SPLIT = 1550;
 let MP_CORO_ANNOTATION_ELIDE = 1551;
 let MP_OPENMP_OPT_CGSCC = 1552;
+let MP_ATTRIBUTOR_CGSCC = 1553;        // attributor.goose
 let MP_NOOP_REQUIRE = 1499;             // require<memdep> / invalidate<memdep>: nothing observable to compute
 
 // A pass parameter list `name<a;b>` -> the parameters; `ok` false if the name has no parameter list
@@ -214,6 +217,7 @@ fn mp_parse_module(name: const u8[:]) -> i32, i32, bool {
     if name == "coro-early" { return MP_CORO_EARLY as i32, 0, true; }
     if name == "coro-cleanup" { return MP_CORO_CLEANUP as i32, 0, true; }
     if name == "openmp-opt" { return MP_OPENMP_OPT as i32, 0, false; }
+    if name == "attributor" { return MP_ATTRIBUTOR as i32, 0, false; }
     if name == "called-value-propagation" { return MP_CALLED_VALUE_PROPAGATION as i32, 0, false; }
     if mp_param_name_is(name, "cg-profile") {
         let ps = mp_params(name, "cg-profile");
@@ -261,6 +265,7 @@ fn mp_parse_cgscc(name: const u8[:]) -> i32, i32, bool {
     }
     if name == "coro-annotation-elide" { return MP_CORO_ANNOTATION_ELIDE as i32, 0, false; }
     if name == "openmp-opt-cgscc" { return MP_OPENMP_OPT_CGSCC as i32, 0, false; }
+    if name == "attributor-cgscc" { return MP_ATTRIBUTOR_CGSCC as i32, 0, false; }
     return -1, 0, false;
 }
 
@@ -272,6 +277,7 @@ fn mp_run_cgscc(p: i64, arg: i32, c: i32) -> u32 {
             if lcg_scc_size(c) > 0 { openmp_opt_check(globs[glob_of(lcg_fn(lcg_scc_node(c, 0)))].module); }
             return PA_ALL;
         },
+        MP_ATTRIBUTOR_CGSCC => { return attributor_cgscc_run(c); },
         _ => { fatal("internal: unknown misc CGSCC pass id"); return PA_ALL; },
     }
 }
@@ -331,6 +337,8 @@ fn mp_class_name(p: i64) -> const u8[:] {
         MP_CORO_EARLY => "CoroEarlyPass",
         MP_CORO_CLEANUP => "CoroCleanupPass",
         MP_OPENMP_OPT => "OpenMPOptPass",
+        MP_ATTRIBUTOR => "AttributorPass",
+        MP_ATTRIBUTOR_CGSCC => "AttributorCGSCCPass",
         MP_CORO_SPLIT => "CoroSplitPass",
         MP_CORO_ANNOTATION_ELIDE => "CoroAnnotationElidePass",
         MP_OPENMP_OPT_CGSCC => "OpenMPOptCGSCCPass",
@@ -386,6 +394,7 @@ fn mp_run_module(p: i64, arg: i32, m: i32) -> u32 {
         MP_CORO_EARLY => { return coro_early_run(m); },
         MP_CORO_CLEANUP => { return coro_cleanup_run(m); },
         MP_OPENMP_OPT => { openmp_opt_check(m); return PA_ALL; },
+        MP_ATTRIBUTOR => { return attributor_module_run(m); },
         MP_CALLED_VALUE_PROPAGATION => { return called_value_propagation_run(m); },
         MP_CG_PROFILE => { return cg_profile_run(m); },
         MP_REL_LOOKUP_TABLE_CONVERTER => { return rel_lookup_table_converter_run(m); },
