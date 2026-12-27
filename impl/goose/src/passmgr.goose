@@ -594,6 +594,8 @@ recursive fn parse_function_elem(e: i32) -> i32 {
         let lt = find(name, "<");
         let an = name[lt + 1..name.len - 1];
         let a = analysis_id(an);
+        // require<basic-aa>: caches BasicAA, which the AA pipeline computes on demand anyway (no IR effect)
+        if a < 0 && name == "require<basic-aa>" { return new_pnode(PK_PASS, P_NOOP_FUNCTION as i32, 0, true, pelems[e].name); }
         if a < 0 {
             let rmid, rmarg, rmreq = mp_parse_function(name);
             if rmid >= 0 { return new_pnode(PK_PASS, rmid, rmarg, rmreq, pelems[e].name); }

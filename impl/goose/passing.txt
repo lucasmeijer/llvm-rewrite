@@ -5152,6 +5152,7 @@ tests/imported/llvm/Instrumentation/AddressSanitizer/asan-struct-scalable.ll::op
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-struct-scalable.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vp-load-store.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vp-load-store.ll::roundtrip
+tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vs-gvn.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-vs-gvn.ll::roundtrip
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-win-dont-instrument-catchpad.ll::opt
 tests/imported/llvm/Instrumentation/AddressSanitizer/asan-win-dont-instrument-catchpad.ll::roundtrip
