@@ -7254,6 +7254,7 @@ tests/imported/llvm/Transforms/Attributor/chain.ll::opt
 tests/imported/llvm/Transforms/Attributor/chain.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/convergent.ll::opt
 tests/imported/llvm/Transforms/Attributor/convergent.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/denormal-fp-math.ll::opt
 tests/imported/llvm/Transforms/Attributor/denormal-fp-math.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/depgraph.ll::opt
 tests/imported/llvm/Transforms/Attributor/depgraph.ll::roundtrip
@@ -7267,6 +7268,7 @@ tests/imported/llvm/Transforms/Attributor/heap_to_stack.ll::opt
 tests/imported/llvm/Transforms/Attributor/heap_to_stack.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/internal-noalias.ll::opt
 tests/imported/llvm/Transforms/Attributor/internal-noalias.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/internalize.ll::opt
 tests/imported/llvm/Transforms/Attributor/internalize.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/issue87856.ll::opt
 tests/imported/llvm/Transforms/Attributor/issue87856.ll::roundtrip
@@ -7348,6 +7350,7 @@ tests/imported/llvm/Transforms/Attributor/nofpclass-powi.ll::opt
 tests/imported/llvm/Transforms/Attributor/nofpclass-powi.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/nofpclass-rint.ll::opt
 tests/imported/llvm/Transforms/Attributor/nofpclass-rint.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/nofpclass-round.ll::opt
 tests/imported/llvm/Transforms/Attributor/nofpclass-round.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/nofpclass-roundeven.ll::opt
 tests/imported/llvm/Transforms/Attributor/nofpclass-roundeven.ll::roundtrip
@@ -7444,6 +7447,7 @@ tests/imported/llvm/Transforms/Attributor/value-simplify.ll::opt
 tests/imported/llvm/Transforms/Attributor/value-simplify.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/willreturn.ll::opt
 tests/imported/llvm/Transforms/Attributor/willreturn.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/wrapper.ll::opt
 tests/imported/llvm/Transforms/Attributor/wrapper.ll::roundtrip
 tests/imported/llvm/Transforms/BDCE/binops-multiuse.ll::opt
 tests/imported/llvm/Transforms/BDCE/binops-multiuse.ll::roundtrip
@@ -8855,11 +8859,13 @@ tests/imported/llvm/Transforms/FunctionAttrs/2010-10-30-volatile.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/2010-10-30-volatile.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/arg_returned.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/arg_returned.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/argmemonly.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/argmemonly.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/assume.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/assume.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/atomic.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/atomic.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/cold.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/cold.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/comdat-ipo.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/comdat-ipo.ll::roundtrip
@@ -8873,7 +8879,9 @@ tests/imported/llvm/Transforms/FunctionAttrs/naked_functions.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/naked_functions.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/noalias.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/noalias.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/nocapture.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nocapture.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/nofpclass-callsite-prop.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nofpclass-callsite-prop.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/nofpclass-issue182834.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nofpclass-issue182834.ll::roundtrip
@@ -8885,7 +8893,9 @@ tests/imported/llvm/Transforms/FunctionAttrs/nofree.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nofree.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/nonnull-global.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nonnull-global.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/nonnull.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nonnull.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/norecurse.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/norecurse.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/norecurse_libfunc_address_taken.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/norecurse_libfunc_address_taken.ll::roundtrip
@@ -8907,6 +8917,7 @@ tests/imported/llvm/Transforms/FunctionAttrs/nosync.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nosync.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/noundef.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/noundef.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/nounwind.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/nounwind.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/operand-bundles-scc.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/operand-bundles-scc.ll::roundtrip
@@ -8920,7 +8931,9 @@ tests/imported/llvm/Transforms/FunctionAttrs/phi_cycle.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/phi_cycle.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/read-write-scc.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/read-write-scc.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/readattrs.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/readattrs.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/readnone.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/readnone.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/returned.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/returned.ll::roundtrip
@@ -8928,7 +8941,9 @@ tests/imported/llvm/Transforms/FunctionAttrs/vector-of-pointers-getunderlyingobj
 tests/imported/llvm/Transforms/FunctionAttrs/vector-of-pointers-getunderlyingobject-crash.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionAttrs/willreturn-callsites.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/willreturn-callsites.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/willreturn.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/willreturn.ll::roundtrip
+tests/imported/llvm/Transforms/FunctionAttrs/writeonly.ll::opt
 tests/imported/llvm/Transforms/FunctionAttrs/writeonly.ll::roundtrip
 tests/imported/llvm/Transforms/FunctionImport/adjustable_threshold.ll::opt
 tests/imported/llvm/Transforms/FunctionImport/adjustable_threshold.ll::roundtrip

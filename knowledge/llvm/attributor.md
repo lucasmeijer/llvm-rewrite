@@ -121,3 +121,46 @@ Verified with impl/jai's port (attributor.jai, attributor_print.jai): cb_range_e
   line. `getAsStr` is called with a null Attributor: AADereferenceable always says `dereferenceable_or_null<k-a>
   [non-null is unknown]`. AAMemoryLocation's string uses the raw assumed bits including the valid-state bit, so
   "nothing accessed" prints `memory` (not `no memory`).
+
+## More facts from the Goose port
+
+Verified with impl/goose's port (src/attributor*.goose): 164 of the 173 `@opt` lines of Transforms/Attributor, and
+sweeps of `attributor`, `attributor-cgscc`, `attributor-light`, `attributor-light-cgscc` over the corpus (0 differs),
+unless another source is named.
+
+- AACallEdgesFunction::updateImpl and AAInterFnReachabilityFunction's query call
+  `checkForAllCallLikeInstructions(..., /*CheckBBLivenessOnly=*/true)`: they ask only block liveness. Asking full
+  liveness creates the call sites' AACallEdges earlier, which changes the number of fixpoint iterations
+  (e2e intrinsics/frame_return_address.ll, Stanford/Towers.ll).
+- The fixpoint iteration count matters for the output. When LLVM needs more than `-attributor-max-iterations` (32), the
+  AAs still changing get a pessimistic fixpoint. Several corpus files need exactly 32 or 33 iterations in LLVM
+  (e2e control/break_continue_goto.ll does not converge), so a port must update AAs in exactly LLVM's order. Goose
+  fails loudly when its own fixpoint does not converge.
+- `Attributor::changeAfterManifest(IRP, NV, ChangeDroppable = true)`: the default replaces droppable uses too. With
+  `false`, an `llvm.assume [ "align"(ptr %p, ...) ]` on a heap-to-stack allocation would become `"ignore"(ptr poison)`
+  when the call is deleted (cleanupIR calls `dropDroppableUses` first) (InstCombine/new-delete-itanium.ll).
+- AAPrivatizablePtr's callee repair inserts the `.priv` alloca, the `.b<off>` GEPs, the stores and a possible
+  addrspacecast at `getFirstInsertionPt()`. That iterator has the head bit, so they come before the entry
+  instruction's debug records (`#dbg_declare`). The GEPs take that instruction's debug location; the stores and the
+  alloca get none. At the call site, the GEPs and the unnamed loads go directly before the call (no head bit), and
+  the loads use AAAlign's assumed alignment of the argument (e2e structs/struct_by_value.ll with -g).
+- The privatized alloca is in the DataLayout's alloca address space (`A<n>`), followed by an addrspacecast to the
+  argument's type (ArgumentPromotion/alloca-as.ll).
+- AAHeapToStack with an allocation size that is not constant (only with `-max-heap-to-stack-size=-1`): the size comes
+  from `ObjectSizeOffsetEvaluator::visitCallBase`. The size operands are zext/trunc'ed to the index type and
+  multiplied (`%0 = mul i64 %len, 8`, unnamed, no flags) right before the call, with the call's debug location. The
+  `alloca i8, i64 %0` stays at the call (MoveAllocaIntoEntry needs a constant size), and a zeroed allocation gets
+  `llvm.memset` after it (lowerheap.ll).
+- AAHeapToStack's updateImpl reports CHANGED only when an allocation becomes INVALID; collecting free calls and
+  clearing MoveAllocaIntoEntry do not count as a change.
+- AAIndirectCallInfo: the new direct call created for a callee that `isLegalToPromote` refuses is
+  `CallInst::Create(CSFT, Callee, Args, CB->getName())`, without attributes or calling convention. The fallback clone
+  of the indirect call is named after it is inserted, so it is uniqued against the original (`%call2` next to
+  `%call`) (callgraph.ll).
+- AttributorLightPass returns all function analyses and FunctionAnalysisManagerCGSCCProxy as preserved, but not
+  FunctionAnalysisManagerModuleProxy, so the FAM is cleared after a changing module run. Before that it invalidates
+  the modified functions (CGModifiedFunctions) and their direct callers, keeping CFGAnalyses. Its module pass uses
+  CachedOnly analyses, so in a pipeline it sees DT / LI / SCEV left by earlier passes (Goose fails loudly then).
+- `CmpInst::isTrueWhenEqual` holds for icmp eq, uge, ule, sge, sle and fcmp true, ueq, uge, ule (not oeq / oge /
+  ole: a NaN compares unordered). `isFalseWhenEqual` holds for icmp ne, ugt, ult, sgt, slt and fcmp false, one, ogt,
+  olt (Instructions.cpp:4013). AAPotentialValues uses them for a compare of a value with itself.

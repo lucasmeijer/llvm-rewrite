@@ -406,3 +406,5 @@ lib/Transforms/Utils/SampleProfileLoaderBaseUtil.cpp 0.9  # callsiteIsHot, Sampl
 lib/ProfileData/SampleProf.cpp 0.45  # sample_prof.goose: FunctionSamples / findFunctionSamples(At), getOffset, getCallSiteIdentifier, ProfileSymbolList::read; no print / serialize, SampleContextTrimmer, ProfileConverter CS conversion
 lib/ProfileData/SampleProfReader.cpp 0.7  # sample_prof_reader.goose, sample_prof_binary.goose: text, raw binary, ext-binary, GCC; no Itanium remapper, vtable profiles, dumps, MD5 string name tables, read(FuncsToUse) for the matcher
 lib/IR/PseudoProbe.cpp 1  # extractProbe, setProbeDistributionFactor (sample_profile_probe.goose)
+lib/Transforms/IPO/Attributor.cpp 0.85  # no -attributor-print-dep / dot graphs / print-call-graph, remarks, closed world, seed allow lists
+lib/Transforms/IPO/AttributorAttributes.cpp 0.85  # no getAsStr, remarks, >64-bit ranges / potential constants, aggregate and scalable nofpclass, GPU address spaces

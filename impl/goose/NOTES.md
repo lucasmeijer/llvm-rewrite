@@ -2828,3 +2828,49 @@ pipelines.goose (`pb_phase`: lto-pre-link, thinlto-pre-link, lto).
   widths other than 64.
 - Sweeps (--analysis, -j 12) for all four printers: 0 differs apart from the known verify.ll. The remaining failures are
   loud: the auto-upgraded callee order (14), plus SCEV's scalable allocas and aggregates.
+
+## Attributor (L1.extra.attributor)
+
+Files: `attributor.goose` (the framework: pools, IRPosition, states, the AA table, getOrCreateAAFor / updateAA /
+runTillFixpoint, manifest + AttrsMap, InformationCache, the MustBeExecutedContextExplorer, seeding, the module /
+CGSCC / light drivers, shallow and deep wrappers), `attributor_query.goose` (liveness, checkForAll*,
+AbstractCallSite, checkForAllUses with its EquivalentUseCB kinds), `attributor_aas.goose` (the kind dispatch:
+construct / initialize / update / manifest / deduced attribute / optimistic / pessimistic), `attributor_cleanup.goose`
+(cleanupIR, the CallGraphUpdater), `attributor_rewrite.goose` (registerFunctionSignatureRewrite,
+rewriteFunctionSignatures, the AAPrivatizablePtr repair callbacks), one file per AA family (`_fn`, `_memory`,
+`_dead`, `_ub`, `_h2s`, `_pv`, `_pcv`, `_vcr`, `_nn`, `_reach`, `_misc`, `_pi`, `_ptr`, `_priv`, `_ici`).
+
+Design:
+- One row per AA in `aas: AA[>..]`: kind, position kind, `Irp {enc, v, ctx}`, the state `BS {known, assumed, best,
+  worst, mode}` (bit or increasing-integer state), the dependences, and generic payload slots (`x`, `h0..h3` pool
+  vector handles, `u0`, `u1`, `b0`, `b1`). Each kind documents what its slots hold at the top of its section. Kinds
+  with more state have their own side tables (`pias`, `pies`, `cpxs`, `vces`, `pcv_aps`, `dfes`, `ubes`, `rqs`, the
+  `rw_*` rewrite rows); all of them are reset in `atr_reset_ext_tables`.
+- Pool vectors (`av_*` over `avr` / `avd`) and one open-addressing hash table `ah_tab` keyed by (map id, key) replace
+  every SmallVector / DenseMap / SetVector. Map ids are only valid until the next `ah_reset` (per Attributor run).
+- Recursion: the AA updates call each other through `atr_get_aa`. No growable local can be in scope at a call into the
+  cycle, so temporaries go on the global `at_stk` (`at_mark` / `at_release`) or into pool vectors. Every function in
+  the cycle is `recursive fn`.
+
+Traps:
+- The output depends on the number of fixpoint iterations (LLVM gives AAs that still change after
+  `-attributor-max-iterations` a pessimistic fixpoint). Every checkForAll* call must pass LLVM's exact liveness flags
+  (`bb_only` = CheckBBLivenessOnly, `pot_dead` = CheckPotentiallyDead): one wrong flag creates AAs earlier and shifts
+  the iteration count. `-goose-atr-trace` prints our AAs in creation order on stderr, in the shape of LLVM's
+  `-attributor-print-dep` lines; diff it against LLVM's `-attributor-print-dep`. When our own fixpoint does not
+  converge, Goose fails loudly: the corpus has files where LLVM does not converge either (break_continue_goto.ll).
+- `atr_change_after_manifest(p, v, change_droppable)`: LLVM's default is `true`.
+- `rewriteFunctionSignatures` walks a DenseMap keyed by Function pointers. When two rewrites create the same value name
+  in one caller, LLVM's order is not reproducible; this fails loudly (`rw_check_name_order`).
+- Insertion at `getFirstInsertionPt()` / `BasicBlock::begin()` has the head bit: use `inst_insert_before_head`.
+- `attributor-light` (module pass) uses only cached analyses. If an earlier pass left DT / LI / CI / SCEV / LVI
+  results, it fails loudly instead of modelling which results LLVM's FAM would have.
+
+What fails loudly (by sweep frequency): a fixpoint that does not converge; AAValueConstantRange /
+AAPotentialConstantValues of integers wider than 64 bits; computeKnownFPClass of aggregates and scalable vectors
+(AANoFPClass); index widths over 64 bits; the pointer-order rewrite name conflict; `-attributor-print-dep`,
+`-attributor-print-call-graph`, dot graphs, `-attributor-seed-allow-list`; remarks; `-attributor-assume-closed-world`
+(and AAIndirectCallInfo in a closed world); GPU address spaces; deep wrappers in the CGSCC pass; the OpenMPOpt AAs
+(AAExecutionDomain and others).
+
+Perf: not measured yet (`./harness/run perf --impl goose` on the attributor benchmarks is still to do).

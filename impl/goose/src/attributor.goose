@@ -1745,8 +1745,27 @@ fn attributor_run_on(fns: const i32[:], delete_fns: bool, is_module_pass: bool) 
     // the Attributor constructor: the indirectly callable functions of a closed world module
     if atr_is_closed_world() { atr_not_ported("-attributor-assume-closed-world"); }
     at_phase = PH_SEEDING;
-    if at_allow_shallow_wrappers { atr_not_ported("-attributor-allow-shallow-wrappers"); }
-    if at_allow_deep_wrappers { atr_not_ported("-attributor-allow-deep-wrappers"); }
+    if at_allow_shallow_wrappers {
+        let n0 = at_functions.len;
+        for k in n0 { let f = at_functions[k]; if !atr_is_ipo_amendable(f) { atr_create_shallow_wrapper(f); } }
+    }
+    if at_allow_deep_wrappers {
+        let n0 = at_functions.len;
+        for k in n0 {
+            let f = at_functions[k];
+            if !func_is_decl(f) && gv_may_be_derefined(f) && !fn_use_empty(f) && !gv_interposable_linkage(f) {
+                let nf = atr_internalize_function(f);
+                if nf < 0 { atr_fatal("internal: Attributor: could not internalize a function"); }
+                at_functions.push(nf);
+                ah_set(at_fn_set, nf as u64, 1);
+                if !is_module_pass { atr_not_ported("-attributor-allow-deep-wrappers in the CGSCC pass"); }
+                // CGUpdater.replaceFunctionWith(*F, *NewF)
+                ig_remove_dead_constant_users(f);
+                at_cg_replaced.push(f);
+                atr_cg_remove_function(f);
+            }
+        }
+    }
     for k in at_functions.len {
         let f = at_functions[k];
         if func_is_decl(f) { continue; }
@@ -1766,6 +1785,81 @@ fn attributor_run_on(fns: const i32[:], delete_fns: bool, is_module_pass: bool) 
     return atr_run();
 }
 
+// Attributor::createShallowWrapper
+fn atr_create_shallow_wrapper(f: i32) {
+    if func_is_decl(f) { atr_not_ported("-attributor-allow-shallow-wrappers with a declaration (LLVM asserts)"); }
+    let g = glob_of(f);
+    let m = globs[g].module;
+    let fty = globs[g].vty;
+    let w = ig_new_function(m, fty, gv_linkage(f), ptr_as(vals[f].ty));
+    ig_insert_global_before(w, f);
+    ig_take_name(w, f);
+    ig_set_linkage(f, LK_INTERNAL);
+    ig_rauw(f, w);
+    globs[glob_of(w)].comdat = globs[g].comdat;
+    globs[g].comdat = -1;
+    ig_copy_all_md(w, f);
+    globs[glob_of(w)].attrs = globs[g].attrs;
+    let entry = create_block_after(w, -1, "entry");
+    globs[glob_of(w)].is_decl = 0;
+    var args: i32[>..<] = [];
+    for k in func_nargs(w) {
+        let a = func_arg(w, k);
+        args.push(a);
+        let fa = func_arg(f, k);
+        if vals[fa].name >= 0 { var nm: u8[>..] = []; nm.append(sbytes(vals[fa].name)); set_name(a, nm); }
+    }
+    var ops: i32[>..<] = [];
+    for a in args { ops.push(a); }
+    ops.push(f);
+    let rt = ty_fn_ret(fty);
+    let ci = create_inst(OP_CALL, rt, ops);
+    insts[inst_of(ci)].ty2 = fty;
+    insts[inst_of(ci)].pred = 1;   // tail
+    var sets: i32[>..<] = [];
+    sets.push(aset_get([attr_enum(AK_NoInline)]));
+    insts[inst_of(ci)].attrs = alist_get(sets);
+    block_append_inst(entry, ci);
+    let r = if rt == T_VOID { create_inst(OP_RET, T_VOID, []) } else { create_inst(OP_RET, T_VOID, [ci]) };
+    block_append_inst(entry, r);
+}
+// Attributor::internalizeFunction(F) (internalizeFunctions of {F}): -1 if F is not internalizable
+fn atr_internalize_function(f: i32) -> i32 {
+    if func_is_decl(f) || gv_has_local_linkage(f) || gv_interposable_linkage(f) { return -1; }
+    let g = glob_of(f);
+    let m = globs[g].module;
+    let fty = globs[g].vty;
+    var b = func_first_block(f);
+    while b >= 0 { if sc_block_address_taken_cor(b) { atr_not_ported("-attributor-allow-deep-wrappers of a function whose block addresses are taken"); } b = block_next(b); }
+    let nf = ig_new_function(m, fty, gv_linkage(f), ptr_as(vals[f].ty));
+    cl_vm = vmm_new_tracking();
+    cl_returns.clear();
+    for k in func_nargs(f) {
+        let a = func_arg(f, k);
+        let na = func_arg(nf, k);
+        if vals[a].name >= 0 { var nm: u8[>..] = []; nm.append(sbytes(vals[a].name)); set_name(na, nm); }
+        vmm_set(cl_vm, a, na);
+    }
+    cl_clone_function_into(nf, f);
+    globs[glob_of(nf)].vis = 0;
+    ig_set_linkage(nf, LK_PRIVATE);
+    ig_insert_global_before(nf, f);
+    var nm: u8[>..] = [];
+    nm.append(val_name(f));
+    nm.append(".internalized");
+    set_name(nf, nm);
+    globs[glob_of(nf)].dso_local = 1;
+    // replaceUsesWithIf: the call uses whose caller was not internalized (F itself was)
+    var us: i32[>..<] = [];
+    var u = first_use(f);
+    while u >= 0 {
+        let usr = uses[u].user;
+        if is_inst(usr) && is_callbase(usr) && inst_func(usr) != f { us.push(u); }
+        u = use_next(u);
+    }
+    for x in us { use_set(x, nf); }
+    return nf;
+}
 // Attributor::run
 fn atr_run() -> bool {
     at_phase = PH_UPDATE;
@@ -1779,6 +1873,67 @@ fn atr_run() -> bool {
     return changed || cleanup;
 }
 
+// runAttributorLightOnFunctions (DeleteFns = false, the Allowed set, UseLiveness = false; no wrappers)
+fn attributor_light_run_on(fns: const i32[:], is_module_pass: bool) -> bool {
+    if fns.len == 0 { return false; }
+    // AttributorLightPass's AnalysisGetter is CachedOnly: the results a previous pass left in the FAM would be used
+    if is_module_pass {
+        for f in fns {
+            if func_is_decl(f) { continue; }
+            if dt_valid(f, DT_DOM) || dt_valid(f, DT_POST) || li_valid(f) || ci_valid(f) || scev_archived(f) || lvi_valid(f) {
+                atr_not_ported("attributor-light with function analyses cached by an earlier pass");
+            }
+        }
+    }
+    atr_reset(fns, is_module_pass, is_module_pass, true);
+    at_delete_fns = false;
+    if atr_is_closed_world() { atr_not_ported("-attributor-assume-closed-world"); }
+    at_phase = PH_SEEDING;
+    for k in at_functions.len {
+        let f = at_functions[k];
+        if func_is_decl(f) { continue; }
+        atr_identify_default_abstract_attributes(f);
+    }
+    return atr_run();
+}
+// FAM.invalidate(F, CFGAnalyses) of the modified functions and of their direct callers
+fn atr_light_invalidate_modified() {
+    for k in av_len(at_cg_modified) {
+        let f = av_geti(at_cg_modified, k);
+        invalidate_function(f, PA_CFG);
+        var u = first_use(f);
+        while u >= 0 {
+            let usr = uses[u].user;
+            if is_inst(usr) && is_callbase(usr) && called_function(usr) == f { invalidate_function(inst_func(usr), PA_CFG); }
+            u = use_next(u);
+        }
+    }
+}
+// AttributorLightPass::run
+fn attributor_light_module_run(m: i32) -> u32 {
+    var fns: i32[>..] = [];
+    var f = modules[m].first_func;
+    while f >= 0 { fns.push(f); f = globs[glob_of(f)].next; }
+    let changed = attributor_light_run_on(fns, true);
+    atr_finish_deleted_functions();
+    if !changed { return PA_ALL; }
+    atr_light_invalidate_modified();
+    // AllAnalysesOn<Function> and FunctionAnalysisManagerCGSCCProxy (FunctionAnalysisManagerModuleProxy is not
+    // preserved: the FAM is cleared)
+    return PA_FN | ((1 as u32) << A_FAMPROXY);
+}
+// AttributorLightCGSCCPass::run
+fn attributor_light_cgscc_run(c: i32) -> u32 {
+    var fns: i32[>..] = [];
+    let n = lcg_scc_size(c);
+    for k in n { fns.push(lcg_fn(lcg_scc_node(c, k))); }
+    if fns.len == 0 { return PA_ALL; }
+    let changed = attributor_light_run_on(fns, false);
+    if !changed { return PA_ALL; }
+    atr_cgscc_update(c);
+    atr_light_invalidate_modified();
+    return PA_FN | ((1 as u32) << A_FAMPROXY);
+}
 // AttributorPass::run
 fn attributor_module_run(m: i32) -> u32 {
     var fns: i32[>..] = [];
