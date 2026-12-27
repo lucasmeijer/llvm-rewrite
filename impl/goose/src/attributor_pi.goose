@@ -27,6 +27,7 @@ import memorybuiltins;
 import domtree;
 import attributor;
 import openmp_ed;
+import openmp_ki;
 import attributor_query;
 import attributor_aas;
 import attributor_fn;
@@ -637,11 +638,16 @@ recursive fn atr_get_initial_value_for_obj(q: i32, obj: i32, ty: i32, range: PR)
         if iv >= 0 { return iv; }
     }
     if vals[obj].kind != VK_GVAR { return -1; }
-    if !gv_has_local_linkage(obj) {
-        if !gv_has_definitive_initializer(obj) || globs[glob_of(obj)].is_const == 0 { return -1; }
+    // a GlobalVariableSimplificationCallback (AAKernelInfoFunction's kernel environment)
+    var initializer = ki_gv_simplified_initializer(obj, q);
+    if initializer == -1 { return -1; }
+    if initializer == -2 {
+        if !gv_has_local_linkage(obj) {
+            if !gv_has_definitive_initializer(obj) || globs[glob_of(obj)].is_const == 0 { return -1; }
+        }
+        if nops(obj) == 0 { return -1; }
+        initializer = op(obj, 0);
     }
-    if nops(obj) == 0 { return -1; }
-    let initializer = op(obj, 0);
     if !pr_offset_or_size_unknown(range) {
         let storage = dl_store_size(ty);
         if storage != range.size { return -1; }

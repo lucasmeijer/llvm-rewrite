@@ -17,6 +17,7 @@ import vt;
 import pm;
 import ipoutil;
 import attributor;
+import openmp_ki;
 import attributor_aas;
 import attributor_pi;
 import simplifycfg;
@@ -335,7 +336,7 @@ recursive fn atr_callees(q: i32, cb: i32) -> bool {
 }
 
 // VirtualUseCallbacks (AAKernelInfoFunction's; OpenMPOpt is not ported, so there are none)
-fn atr_virtual_uses_ok(v: i32, q: i32) -> bool { true }
+fn atr_virtual_uses_ok(v: i32, q: i32) -> bool { ki_virtual_uses_ok(v, q) }
 
 // ---------------------------------------------------------------------------------------------
 // AA:: helpers
@@ -520,6 +521,7 @@ recursive fn atr_is_assumed_read_none(p: Irp, q: i32) -> bool, bool { let a, k =
 // ---------------------------------------------------------------------------------------------
 // SimplificationCallbacks: the callbacks are kinds. SCB_NULL returns nullptr (AAHeapToStack's).
 let SCB_NULL: u8 = 0;
+let SCB_FOLD_RUNTIME_CALL: u8 = 1;   // AAFoldRuntimeCallCallSiteReturned's
 var at_simpl_cbs: u32 = 0;    // irp key -> vector of (kind << 32 | aa + 1)
 fn atr_irp_key(p: Irp) -> u64 { ((p.enc as u64) << 54) | (atr_ctx_index(p.ctx) << 32) | (p.v as u64) }
 fn atr_has_simplification_callback(p: Irp) -> bool {
@@ -535,6 +537,7 @@ fn atr_register_simplification_callback(p: Irp, kind: u8, a: i32) {
 fn atr_run_simplification_cb(e: i64, q: i32, uai: bool&) -> i32 {
     let kind = (e >> 32) as u8;
     if kind == SCB_NULL { return -1; }
+    if kind == SCB_FOLD_RUNTIME_CALL { return frc_simplified(((e & 0xFFFFFFFF) - 1) as i32, q, uai); }
     atr_not_ported("simplification callbacks of OpenMPOpt");
     return -1;
 }
