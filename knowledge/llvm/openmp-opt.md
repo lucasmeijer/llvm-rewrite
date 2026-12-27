@@ -100,3 +100,23 @@ GPU tests without the triple) and `default<O2>` over the corpus, unless another 
   change the output). `mergeParallelRegions` iterates a `SmallDenseMap<BasicBlock *, ...>`: with two or more blocks
   that get merged in one SCC the outlining order is the address order (impl/jai fails loudly there); the outside
   users of a sequential-region value are a `SmallPtrSet<Instruction *, 4>` (insertion order up to 4 elements).
+
+## Facts verified with impl/goose's port (2026-12-27)
+
+- The InitializationCallback (`registerAAsForFunction`) is set in host passes too: an internal function that a host
+  Attributor run finds live gets AAExecutionDomain, AAAddressSpace of its load / store pointers, AAIsDead of its stores
+  and fences, and so on, although `registerAAs` seeds nothing on the host. Verified:
+  Transforms/Attributor/reduced/aa_execution_domain_wrong_fn.ll (host module, `openmp-opt`).
+- `identifyDeadInternalFunctions` in the CGSCC pass skips internal functions that TLI recognizes as library functions
+  (`TLI->getLibFunc(F)`: name and prototype only, not availability). The host CGSCC pass always runs it (DeleteFns is
+  true), so dead internal functions disappear even with no AA. Verified: Transforms/OpenMP/deduplication.ll,
+  parallel_deletion.ll (they reached this path first).
+- `getUniqueKernelFor` caches `nullptr` for a non-kernel function *before* visiting its uses, so a recursive use sees
+  "no unique kernel" rather than recursing. Source: OpenMPOpt.cpp, `CachedKernel = nullptr` before
+  `OMPInformationCache::foreachUse(F, ...)`.
+- `AAFoldRuntimeCall`'s `indicatePessimisticFixpoint` sets SimplifiedValue to nullptr: a call that reaches a
+  pessimistic fixpoint (also through a required dependence) is never folded. Source: OpenMPOpt.cpp,
+  AAFoldRuntimeCallCallSiteReturned.
+- AAHeapToShared puts the replacement in `addrspace(3)` (omp::AddressSpace::Shared) even on a target without that
+  address space, named `<call name>_shared`, aligned with the call's return alignment (call site, else callee).
+  Verified: tests/pass/openmp-opt/remove_globalization.ll.

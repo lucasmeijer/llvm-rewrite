@@ -221,7 +221,8 @@ lib/Transforms/Utils/LowerCommentStringPass.cpp 0.2  # early exit only
 lib/Transforms/Instrumentation/AllocToken.cpp 0.05  # early exit only
 lib/Transforms/IPO/Annotation2Metadata.cpp 0.3
 lib/Transforms/Scalar/AnnotationRemarks.cpp 0.3
-lib/Transforms/IPO/OpenMPOpt.cpp 0.0  # early exit only
+lib/Transforms/IPO/OpenMPOpt.cpp 0.85  # openmp_opt*.goose, openmp_icv/ed/ki/ki_manifest/aas.goose; no mergeParallelRegions (-openmp-opt-enable-merging fails loudly), remarks, GPU triples, getAsStr
+lib/Frontend/OpenMP/OMPIRBuilder.cpp 0.02  # addAttributes, getOrCreateRuntimeFunction, getOrCreateSrcLocStr / Ident, readThread/TeamBoundsForKernel (openmp_opt.goose, openmp_ki*.goose)
 lib/Transforms/Utils/InjectTLIMappings.cpp 0.95  # veclib.goose; the statistics are not kept
 lib/Transforms/Instrumentation/CGProfile.cpp 0.85  # all but indirect calls with value-profile data (InstrProfSymtab): loud
 lib/Transforms/Utils/RelLookupTableConverter.cpp 0.1  # early exit only
