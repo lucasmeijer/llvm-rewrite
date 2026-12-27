@@ -7247,12 +7247,14 @@ tests/imported/llvm/Transforms/Attributor/lvi-after-jumpthreading.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/lvi-for-ashr.ll::opt
 tests/imported/llvm/Transforms/Attributor/lvi-for-ashr.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/memory_locations.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/misc.ll::opt
 tests/imported/llvm/Transforms/Attributor/misc.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/misc_crash.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/multiple-offsets-pointer-info.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/new_attributes.ll::opt
 tests/imported/llvm/Transforms/Attributor/new_attributes.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/noalias.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/nocapture-1.ll::opt
 tests/imported/llvm/Transforms/Attributor/nocapture-1.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/nocapture-2.ll::opt
 tests/imported/llvm/Transforms/Attributor/nocapture-2.ll::roundtrip
@@ -7327,6 +7329,7 @@ tests/imported/llvm/Transforms/Attributor/nofree.ll::opt
 tests/imported/llvm/Transforms/Attributor/nofree.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/nonnull.ll::opt
 tests/imported/llvm/Transforms/Attributor/nonnull.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/norecurse.ll::opt
 tests/imported/llvm/Transforms/Attributor/norecurse.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/noreturn.ll::opt
 tests/imported/llvm/Transforms/Attributor/noreturn.ll::roundtrip
@@ -7338,6 +7341,7 @@ tests/imported/llvm/Transforms/Attributor/nosync.ll::opt
 tests/imported/llvm/Transforms/Attributor/nosync.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/noundef.ll::opt
 tests/imported/llvm/Transforms/Attributor/noundef.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/nounwind.ll::opt
 tests/imported/llvm/Transforms/Attributor/nounwind.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/openmp_parallel.ll::opt
 tests/imported/llvm/Transforms/Attributor/openmp_parallel.ll::roundtrip
@@ -7353,6 +7357,7 @@ tests/imported/llvm/Transforms/Attributor/read_write_returned_arguments_scc.ll::
 tests/imported/llvm/Transforms/Attributor/read_write_returned_arguments_scc.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/readattrs.ll::opt
 tests/imported/llvm/Transforms/Attributor/readattrs.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/recursive_globals.ll::opt
 tests/imported/llvm/Transforms/Attributor/recursive_globals.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/reduced/aa_execution_domain_wrong_fn.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/reduced/aapointer_info_map_invalidation.ll::opt

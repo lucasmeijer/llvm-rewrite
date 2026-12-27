@@ -476,6 +476,7 @@ recursive fn atr_equivalent_use(kind: u8, q: i32, old: i32, nu: i32) -> bool {
         return false;
     }
     if kind == EQU_POINTER_INFO { return pi_equivalent_use(old, nu); }
+    if kind == EQU_GLOBAL_VALUE_INFO { gvi_add_use(q, old); return true; }
     atr_not_ported("checkForAllUses equivalence callbacks");
     return true;
 }

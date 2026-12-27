@@ -509,6 +509,7 @@ var at_simplify_all_loads = true;
 var at_closed_world_given = false;
 var at_closed_world_opt = false;
 var at_max_spec_per_cb: i64 = 4294967295;
+var at_max_spec_given = false;
 var at_manifest_internal = false;
 var at_max_heap_to_stack_size: i64 = 128;
 var at_max_potential_values: i64 = 7;
@@ -527,6 +528,7 @@ fn atr_read_options() {
     at_closed_world_given = flag_given("attributor-assume-closed-world");
     at_closed_world_opt = flag_bool("attributor-assume-closed-world", false);
     at_max_spec_per_cb = flag_int("attributor-max-specializations-per-call-base", 4294967295);
+    at_max_spec_given = flag_given("attributor-max-specializations-per-call-base");
     at_manifest_internal = flag_bool("attributor-manifest-internal", false);
     at_max_heap_to_stack_size = flag_int("max-heap-to-stack-size", 128);
     at_max_potential_values = flag_int("attributor-max-potential-values", 7);

@@ -15,6 +15,7 @@ import gen_attrs;
 import domtree;
 import attributor;
 import attributor_query;
+import attributor_ici;
 import attributor_aas;
 import attributor_dead;
 import attributor_pv;
@@ -54,7 +55,11 @@ recursive fn ce_call_site_update(i: i32) -> bool {
     }
     if atr_call_is_indirect(cb) {
         let ici = atr_get_aa(AAK_INDIRECT_CALL_INFO, aas[i].pos, i, DEP_OPTIONAL);
-        if ici >= 0 { atr_not_ported("AACallEdges through AAIndirectCallInfo"); }
+        let known = if ici >= 0 { ici_known_callees(ici) } else { -1 };
+        if known >= 0 {
+            for k in av_len(known) { ce_add_called_function(i, av_geti(known, k), change); }
+            return change;
+        }
     }
     ce_process_called_operand(i, callee, cb, change);
     let m = at_mark();
