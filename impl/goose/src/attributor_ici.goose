@@ -246,7 +246,7 @@ recursive fn ici_manifest(i: i32) -> bool {
         let f = av_geti(assumed, 0);
         if icp_legal_to_promote(cb, f).len == 0 { ici_promote(cb, f); return true; }
         let nc = ici_new_call(csft, f, args, cb, cb);
-        if !is_void { atr_change_after_manifest(irp_cs_returned(cb), nc, false); }
+        if !is_void { atr_change_after_manifest(irp_cs_returned(cb), nc, true); }
         atr_delete_inst_after_manifest(cb);
         return true;
     }
@@ -326,7 +326,7 @@ recursive fn ici_manifest(i: i32) -> bool {
             else if vals[c].ty == T_VOID { phi_add_incoming(phi, c_poison(vals[cb].ty), inst_parent(c)); }
             else { atr_fatal("internal: AAIndirectCallInfo: call return should match or be void"); }
         }
-        atr_change_after_manifest(irp_cs_returned(cb), phi, false);
+        atr_change_after_manifest(irp_cs_returned(cb), phi, true);
     }
     atr_delete_inst_after_manifest(cb);
     return true;

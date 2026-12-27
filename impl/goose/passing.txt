@@ -7263,6 +7263,7 @@ tests/imported/llvm/Transforms/Attributor/dereferenceable-2-inseltpoison.ll::opt
 tests/imported/llvm/Transforms/Attributor/dereferenceable-2-inseltpoison.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/dereferenceable-2.ll::opt
 tests/imported/llvm/Transforms/Attributor/dereferenceable-2.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/heap_to_stack.ll::opt
 tests/imported/llvm/Transforms/Attributor/heap_to_stack.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/internal-noalias.ll::opt
 tests/imported/llvm/Transforms/Attributor/internal-noalias.ll::roundtrip
@@ -7273,6 +7274,7 @@ tests/imported/llvm/Transforms/Attributor/liveness.ll::opt
 tests/imported/llvm/Transforms/Attributor/liveness.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/liveness_chains.ll::opt
 tests/imported/llvm/Transforms/Attributor/liveness_chains.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/lowerheap.ll::opt
 tests/imported/llvm/Transforms/Attributor/lowerheap.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/lvi-after-jumpthreading.ll::opt
 tests/imported/llvm/Transforms/Attributor/lvi-after-jumpthreading.ll::roundtrip
@@ -7284,6 +7286,7 @@ tests/imported/llvm/Transforms/Attributor/misc.ll::opt
 tests/imported/llvm/Transforms/Attributor/misc.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/misc_crash.ll::opt
 tests/imported/llvm/Transforms/Attributor/misc_crash.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/multiple-offsets-pointer-info.ll::opt
 tests/imported/llvm/Transforms/Attributor/multiple-offsets-pointer-info.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/new_attributes.ll::opt
 tests/imported/llvm/Transforms/Attributor/new_attributes.ll::roundtrip
@@ -7433,7 +7436,9 @@ tests/imported/llvm/Transforms/Attributor/value-simplify-pointer-info-struct.ll:
 tests/imported/llvm/Transforms/Attributor/value-simplify-pointer-info-struct.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/value-simplify-pointer-info-vec.ll::opt
 tests/imported/llvm/Transforms/Attributor/value-simplify-pointer-info-vec.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/value-simplify-pointer-info.ll::opt
 tests/imported/llvm/Transforms/Attributor/value-simplify-pointer-info.ll::roundtrip
+tests/imported/llvm/Transforms/Attributor/value-simplify-reachability.ll::opt
 tests/imported/llvm/Transforms/Attributor/value-simplify-reachability.ll::roundtrip
 tests/imported/llvm/Transforms/Attributor/value-simplify.ll::opt
 tests/imported/llvm/Transforms/Attributor/value-simplify.ll::roundtrip
