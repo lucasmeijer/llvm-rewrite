@@ -36,6 +36,7 @@ import attributor_pi;
 import attributor_ptr;
 import attributor_priv;
 import attributor_ici;
+import attributor_rewrite;
 
 // ---------------------------------------------------------------------------------------------
 // The dispatch
@@ -325,7 +326,7 @@ fn ml_is_assumed_stack_only(s: BS) -> bool { bs_is_assumed(s, ml_inverse_locatio
 fn ml_is_assumed_read_none(s: BS) -> bool { bs_is_assumed(s, ML_NO_LOCATIONS) || ml_is_assumed_stack_only(s) }
 fn ml_is_known_read_none(s: BS) -> bool { bs_is_known(s, ML_NO_LOCATIONS) }
 
-fn atr_reset_ext_tables() { pias.clear(); pies.clear(); cpxs.clear(); pi_big = ah_new_map(); at_pom = 0; vces.clear(); pcv_aps.clear(); dfes.clear(); ubes.clear(); rqs.clear(); at_exclusion_sets = av_new(); ici_reset(); }
+fn atr_reset_ext_tables() { pias.clear(); pies.clear(); cpxs.clear(); pi_big = ah_new_map(); at_pom = 0; vces.clear(); pcv_aps.clear(); dfes.clear(); ubes.clear(); rqs.clear(); at_exclusion_sets = av_new(); ici_reset(); rw_reset(); }
 
 // ---------------------------------------------------------------------------------------------
 // isImpliedByIR of the kinds with their own

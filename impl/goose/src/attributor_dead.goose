@@ -236,7 +236,7 @@ recursive fn dead_manifest(i: i32) -> bool {
         // AAIsDeadArgument::manifest
         let arg = irp_assoc_arg(p);
         if atr_is_valid_function_signature_rewrite(arg, -1) {
-            if atr_register_function_signature_rewrite(arg, -1, ARI_NONE, i) { return true; }
+            if atr_register_function_signature_rewrite(arg, -1, ARI_NONE, i, -1, -1) { return true; }
         }
         return false;
     }

@@ -127,12 +127,6 @@ fn atr_is_valid_function_signature_rewrite(arg: i32, types: i32) -> bool {
     for k in av_len(h) { if insts[inst_of(av_geti(h, k))].pred == 2 { return false; } }
     return true;
 }
-// registerFunctionSignatureRewrite
-fn atr_register_function_signature_rewrite(arg: i32, types: i32, repair: u8, aa: i32) -> bool {
-    av_insert(at_arg_repl_fns, arg_parent(arg) as i64);
-    atr_not_ported("rewriteFunctionSignatures");
-    return true;
-}
 
 // ---------------------------------------------------------------------------------------------
 // The CallGraphUpdater
@@ -172,6 +166,9 @@ fn atr_cgscc_update(c0: i32) {
         ig_remove_dead_constant_users(f);
         if f < val_vam.len && val_vam[f] >= 0 { vam_handle_deletion(f); }
         atr_replace_non_metadata_uses_with(f, c_poison(vals[f].ty as i32));
+        var replaced = false;
+        for x in at_cg_replaced { if x == f { replaced = true; } }
+        if replaced { func_erase_from_parent(f); continue; }
         lcg_mark_dead_function(f);
         let dc = lcg_lookup_scc(lcg_lookup(f));
         ur_mark_invalid(dc);
@@ -355,7 +352,7 @@ recursive fn atr_cleanup_ir() -> bool {
     }
     atr_identify_dead_internal_functions();
     var changed = false;
-    if av_len(at_arg_repl_fns) > 0 { atr_not_ported("rewriteFunctionSignatures"); }
+    if atr_rewrite_function_signatures() { changed = true; }
     for j in av_len(at_deleted_fns) {
         let f = av_geti(at_deleted_fns, j);
         if !atr_fn_in_set(f) { continue; }

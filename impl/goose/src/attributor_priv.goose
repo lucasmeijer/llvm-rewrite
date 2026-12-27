@@ -218,12 +218,23 @@ recursive fn priv_manifest(i: i32) -> bool {
     if aas[i].pk != IPK_ARGUMENT { return false; }
     let t = priv_ty(i);
     if t < 0 { return false; }
+    // the tail calls of the function (new allocas must not escape into tail recursion)
+    let tails = av_new();
+    var uai = false;
+    let ok = atr_check_insts(i, [OP_CALL], uai, false, false) { ci => priv_push_tail(tails, ci) };
+    if !ok { return false; }
     let arg = irp_assoc_arg(aas[i].pos);
+    let al = atr_get_aa(AAK_ALIGN, irp_value(arg), i, DEP_NONE);
     let m = at_mark();
     priv_replacement_types(t as i32);
     let rh = av_new();
     for j in m..at_stk.len { av_push(rh, at_stk[j]); }
     at_release(m);
-    if atr_register_function_signature_rewrite(arg, rh, ARI_PRIV, i) { return true; }
+    if atr_register_function_signature_rewrite(arg, rh, ARI_PRIV, i, al, tails) { return true; }
     return false;
+}
+fn priv_push_tail(tails: i32, ci: i32) -> bool {
+    let tk = insts[inst_of(ci)].pred;
+    if tk == 1 || tk == 2 { av_push(tails, ci as i64); }
+    return true;
 }
