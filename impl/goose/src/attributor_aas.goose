@@ -31,13 +31,15 @@ import attributor_nn;
 import attributor_reach;
 import attributor_misc;
 import attributor_pcv;
+import attributor_vcr;
+import attributor_pi;
 
 // ---------------------------------------------------------------------------------------------
 // The dispatch
 
 fn aa_ported(k: u8) -> bool {
     return k == AAK_NO_UNWIND || k == AAK_NO_SYNC || k == AAK_NO_FREE || k == AAK_MUST_PROGRESS || k == AAK_NO_RECURSE ||
-        k == AAK_WILL_RETURN || k == AAK_NO_RETURN || k == AAK_MEM_BEHAVIOR || k == AAK_IS_DEAD || k == AAK_UNDEFINED_BEHAVIOR || k == AAK_HEAP_TO_STACK || k == AAK_POTENTIAL_VALUES || k == AAK_NON_NULL || k == AAK_NO_UNDEF || k == AAK_NO_CAPTURE || k == AAK_CALL_EDGES || k == AAK_INTRA_REACH || k == AAK_INTER_REACH || k == AAK_MEM_LOCATION || k == AAK_UNDERLYING_OBJECTS || k == AAK_ASSUMPTION_INFO || k == AAK_DENORMAL_FP || k == AAK_NO_FPCLASS || k == AAK_INSTANCE_INFO || k == AAK_POTENTIAL_CONSTANT_VALUES;
+        k == AAK_WILL_RETURN || k == AAK_NO_RETURN || k == AAK_MEM_BEHAVIOR || k == AAK_IS_DEAD || k == AAK_UNDEFINED_BEHAVIOR || k == AAK_HEAP_TO_STACK || k == AAK_POTENTIAL_VALUES || k == AAK_NON_NULL || k == AAK_NO_UNDEF || k == AAK_NO_CAPTURE || k == AAK_CALL_EDGES || k == AAK_INTRA_REACH || k == AAK_INTER_REACH || k == AAK_MEM_LOCATION || k == AAK_UNDERLYING_OBJECTS || k == AAK_ASSUMPTION_INFO || k == AAK_DENORMAL_FP || k == AAK_NO_FPCLASS || k == AAK_INSTANCE_INFO || k == AAK_POTENTIAL_CONSTANT_VALUES || k == AAK_VALUE_CONSTANT_RANGE || k == AAK_POINTER_INFO;
 }
 
 recursive fn aa_construct(i: i32) {
@@ -50,6 +52,8 @@ recursive fn aa_construct(i: i32) {
     if k == AAK_UNDERLYING_OBJECTS { uo_construct(i); }
     if k == AAK_ASSUMPTION_INFO { asi_construct(i); }
     if k == AAK_POTENTIAL_CONSTANT_VALUES { pcv_construct(i); }
+    if k == AAK_VALUE_CONSTANT_RANGE { vcr_construct(i); }
+    if k == AAK_POINTER_INFO { pi_construct(i); }
     if k == AAK_INTRA_REACH || k == AAK_INTER_REACH { rq_construct(i); }
 }
 
@@ -92,6 +96,8 @@ recursive fn aa_initialize(i: i32) {
         ii_initialize(i);
     } else if k == AAK_POTENTIAL_CONSTANT_VALUES {
         pcv_initialize(i);
+    } else if k == AAK_VALUE_CONSTANT_RANGE {
+        vcr_initialize(i);
     }
 }
 
@@ -157,6 +163,8 @@ recursive fn aa_update_impl(i: i32) -> bool {
     if k == AAK_NO_FPCLASS { return fpc_update(i); }
     if k == AAK_INSTANCE_INFO { return ii_update(i); }
     if k == AAK_POTENTIAL_CONSTANT_VALUES { return pcv_update(i); }
+    if k == AAK_VALUE_CONSTANT_RANGE { return vcr_update(i); }
+    if k == AAK_POINTER_INFO { return pi_update(i); }
     atr_not_ported(str("updateImpl of ", aa_kind_name(k)));
     return false;
 }
@@ -178,6 +186,7 @@ recursive fn aa_manifest(i: i32) -> bool {
     if k == AAK_POTENTIAL_VALUES { return pv_manifest(i); }
     if k == AAK_ASSUMPTION_INFO { return asi_manifest(i); }
     if k == AAK_DENORMAL_FP { return dn_manifest(i); }
+    if k == AAK_VALUE_CONSTANT_RANGE { return vcr_manifest(i); }
     if k == AAK_NO_UNDEF { return nu_undef_manifest(i); }
     if !aa_ported(k) { atr_not_ported(str("manifest of ", aa_kind_name(k))); }
     return aa_ir_attribute_manifest(i);
@@ -221,16 +230,19 @@ fn aa_deduced_attribute(i: i32) -> i32 {
 fn aa_is_valid(i: i32) -> bool {
     if aas[i].kind == AAK_ASSUMPTION_INFO { return asi_is_valid(i); }
     if aas[i].kind == AAK_DENORMAL_FP { return dn_is_valid(i); }
+    if aas[i].kind == AAK_VALUE_CONSTANT_RANGE { return vcr_is_valid(i); }
     return bs_is_valid(aas[i].s);
 }
 fn aa_is_fix(i: i32) -> bool {
     if aas[i].kind == AAK_ASSUMPTION_INFO { return asi_is_fix(i); }
     if aas[i].kind == AAK_DENORMAL_FP { return aas[i].b0; }
+    if aas[i].kind == AAK_VALUE_CONSTANT_RANGE { return vcr_is_fix(i); }
     return bs_is_fix(aas[i].s);
 }
 fn aa_optimistic(i: i32) -> bool {
     if aas[i].kind == AAK_ASSUMPTION_INFO { asi_optimistic(i); return false; }
     if aas[i].kind == AAK_DENORMAL_FP { let c = !aas[i].b0; aas[i].b0 = true; return c; }
+    if aas[i].kind == AAK_VALUE_CONSTANT_RANGE { vcr_optimistic(i); return true; }
     aas[i].s = bs_optimistic(aas[i].s);
     return false;
 }
@@ -238,6 +250,7 @@ fn aa_pessimistic(i: i32) -> bool {
     let k = aas[i].kind;
     if k == AAK_ASSUMPTION_INFO { asi_pessimistic(i); return true; }
     if k == AAK_DENORMAL_FP { let c = !aas[i].b0; aas[i].b0 = true; return c; }
+    if k == AAK_VALUE_CONSTANT_RANGE { vcr_pessimistic(i); return true; }
     if k == AAK_MEM_LOCATION { ml_pessimistic_accesses(i); }
     if k == AAK_POTENTIAL_VALUES && aas[i].pk != IPK_RETURNED && aas[i].pk != IPK_CS_RETURNED { pv_impl_pessimistic(i); return true; }
     aas[i].s = bs_pessimistic(aas[i].s);
@@ -267,7 +280,7 @@ fn ml_is_assumed_stack_only(s: BS) -> bool { bs_is_assumed(s, ml_inverse_locatio
 fn ml_is_assumed_read_none(s: BS) -> bool { bs_is_assumed(s, ML_NO_LOCATIONS) || ml_is_assumed_stack_only(s) }
 fn ml_is_known_read_none(s: BS) -> bool { bs_is_known(s, ML_NO_LOCATIONS) }
 
-fn atr_reset_ext_tables() { pcv_aps.clear(); dfes.clear(); ubes.clear(); rqs.clear(); at_exclusion_sets = av_new(); }
+fn atr_reset_ext_tables() { pias.clear(); pies.clear(); cpxs.clear(); pi_big = ah_new_map(); at_pom = 0; vces.clear(); pcv_aps.clear(); dfes.clear(); ubes.clear(); rqs.clear(); at_exclusion_sets = av_new(); }
 
 // ---------------------------------------------------------------------------------------------
 // isImpliedByIR of the kinds with their own
@@ -425,8 +438,6 @@ fn atr_is_guaranteed_not_undef_or_poison(v: i32) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Not ported yet (loud)
 
-recursive fn vcr_get_assumed_constant(i: i32, ctx: i32) -> i32 { atr_not_ported("AAValueConstantRange"); return -1; }
-recursive fn atr_get_potentially_loaded_values(li: i32, copies: i32, origins: i32, q: i32, uai: bool&, only_exact: bool) -> bool { atr_not_ported("AA::getPotentiallyLoadedValues"); return false; }
 
 // ---------------------------------------------------------------------------------------------
 // Cleanup (attributor_cleanup)

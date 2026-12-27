@@ -988,9 +988,9 @@ fn dt_inst_dominates_block(def: i32, ubb: i32) -> bool {
     if !dt_has_node(DT_DOM, dbb) { return false; }
     if dbb == ubb { return false; }
     let o = iop(def);
-    // invoke / callbr results are only usable in the normal (default) destination
+    // invoke results are only usable in the normal destination (LLVM 23 has no such rule for callbr:
+    // DominatorTree::dominates(const Instruction *, const BasicBlock *), Dominators.cpp)
     if o == OP_INVOKE { return dt_edge_dominates_block(dbb, op(def, nops(def) - 3), ubb); }
-    if o == OP_CALLBR { return dt_edge_dominates_block(dbb, op(def, nops(def) - 2 - dt_callbr_nindirect(def)), ubb); }
     return dt_dominates_block(DT_DOM, dbb, ubb);
 }
 fn dt_callbr_nindirect(t: i32) -> i64 {

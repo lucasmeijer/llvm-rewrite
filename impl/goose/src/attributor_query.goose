@@ -18,6 +18,7 @@ import pm;
 import ipoutil;
 import attributor;
 import attributor_aas;
+import attributor_pi;
 import simplifycfg;
 
 let AA_INTRA: u8 = 1;
@@ -474,6 +475,7 @@ recursive fn atr_equivalent_use(kind: u8, q: i32, old: i32, nu: i32) -> bool {
         }
         return false;
     }
+    if kind == EQU_POINTER_INFO { return pi_equivalent_use(old, nu); }
     atr_not_ported("checkForAllUses equivalence callbacks");
     return true;
 }
@@ -483,12 +485,6 @@ fn atr_is_no_alias_call(v: i32) -> bool {
     if aset_has(alist_ret(insts[inst_of(v)].attrs), AK_NoAlias) { return true; }
     let f = called_function(v);
     return f >= 0 && aset_has(alist_ret(globs[glob_of(f)].attrs), AK_NoAlias);
-}
-
-// AA::getPotentialCopiesOfStoredValue: pushes the copies on at_stk
-recursive fn atr_get_potential_copies_of_stored_value(si: i32, q: i32, uai: bool&, only_exact: bool) -> bool {
-    atr_not_ported("AA::getPotentialCopiesOfStoredValue");
-    return false;
 }
 
 // isAssumedReadOnlyOrReadNone: (assumed, known)

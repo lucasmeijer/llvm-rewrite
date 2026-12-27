@@ -255,13 +255,13 @@ recursive fn pv_cmp_get_vals(i: i32, v: i32, ctx: i32, uai: bool&) -> bool {
     }
     return at_stk.len == m;
 }
+// CmpInst::isTrueWhenEqual: ICMP_EQ/UGE/ULE/SGE/SLE, FCMP_TRUE/UEQ/UGE/ULE
 fn cmp_is_true_when_equal(p: i64) -> bool {
-    // CmpInst::isTrueWhenEqual: ICMP_EQ/UGE/ULE/SGE/SLE, FCMP_UEQ/UGE/ULE/OEQ/OGE/OLE/TRUE
-    return p == 32 || p == 35 || p == 37 || p == 39 || p == 41 || p == 1 || p == 3 || p == 5 || p == 9 || p == 11 || p == 13 || p == 15;
+    return p == 32 || p == 35 || p == 37 || p == 39 || p == 41 || p == 15 || p == 9 || p == 11 || p == 13;
 }
+// CmpInst::isFalseWhenEqual: ICMP_NE/UGT/ULT/SGT/SLT, FCMP_FALSE/ONE/OGT/OLT
 fn cmp_is_false_when_equal(p: i64) -> bool {
-    // ICMP_NE/UGT/ULT/SGT/SLT, FCMP_ONE/OGT/OLT/UNE/UGT/ULT/FALSE
-    return p == 33 || p == 34 || p == 36 || p == 38 || p == 40 || p == 6 || p == 2 || p == 4 || p == 14 || p == 10 || p == 12 || p == 0;
+    return p == 33 || p == 34 || p == 36 || p == 38 || p == 40 || p == 0 || p == 6 || p == 2 || p == 4;
 }
 recursive fn pv_handle_cmp(i: i32, cmp: i32, lhs: i32, rhs: i32, pred: i64, ctx: i32, s: u8) -> bool {
     var uai = false;

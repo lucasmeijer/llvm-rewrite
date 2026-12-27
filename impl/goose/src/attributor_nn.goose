@@ -18,6 +18,13 @@ import attributor_query;
 import attributor_aas;
 import attributor_fn;
 import attributor_pv;
+import attributor_vcr;
+import apint;
+import pm;
+import constrange;
+import datalayout;
+import ipoutil;
+import gen_iids;
 
 // ---------------------------------------------------------------------------------------------
 // followUsesInMBEC. The state followed is a GS (s, g) plus an AccessedBytesMap (a vector of (offset, size)
@@ -424,15 +431,111 @@ fn nc_deduced_attribute(i: i32) -> i32 {
 // ---------------------------------------------------------------------------------------------
 // stripAndAccumulateOffsets / getMinimalBaseOfPointer
 
-// stripAndAccumulateOffsets(A, QueryingAA, Val, DL, Offset, GetMinOffset, AllowNonInbounds): (base, offset)
-recursive fn atr_strip_and_accumulate_offsets(q: i32, v: i32, get_min: bool, allow_non_inbounds: bool) -> i32, i64 {
-    let b = strip_and_accumulate_offsets(v, allow_non_inbounds, true, false);
-    let off = vt_off;
-    if b >= 0 && opcode_of(b) == OP_GEP && (allow_non_inbounds || (gep_flags(b) & GEP_INBOUNDS) != 0) {
-        let ok, o2 = gep_accumulate_constant_offset(b);
-        if !ok { atr_not_ported("stripAndAccumulateOffsets through a variable GEP index (AAValueConstantRange)"); }
+// the AttributorAnalysis external analysis: the AAValueConstantRange of a GEP index (ok, value)
+recursive fn atr_offset_analysis(q: i32, v: i32, use_assumed: bool, get_min: bool) -> bool, AP {
+    let o = atr_get_aa(AAK_VALUE_CONSTANT_RANGE, irp_value(v), q, if use_assumed { DEP_OPTIONAL } else { DEP_NONE });
+    if o < 0 { return false, ap_zero(1); }
+    let r = if use_assumed { vces[aas[o].x].assumed } else { vces[aas[o].x].known };
+    if rg_is_full(r) { return false, ap_zero(1); }
+    if get_min { return true, rg_smin(r); }
+    return true, rg_smax(r);
+}
+// GEPOperator::accumulateConstantOffset(DL, Offset, ExternalAnalysis)
+recursive fn atr_gep_accumulate_offset(q: i32, g: i32, bw: i64, use_assumed: bool, get_min: bool) -> bool, AP {
+    var offset = ap_zero(bw);
+    var used_external = false;
+    let src = gep_src_ty(g);
+    var t = src;
+    for k in 1..nops(g) {
+        let ix = op(g, k);
+        var indexed = t;
+        var is_struct = false;
+        var stride: i64 = 0;
+        if k == 1 { indexed = src; stride = dl_alloc_size(src); }
+        else if ty_is_struct(t) {
+            is_struct = true;
+            if vals[ix].kind != VK_CINT || ty_kind(vals[ix].ty) != TK_INT { return false, offset; }
+            indexed = ty_field(t, ci_val(ix) as i64);
+        } else { indexed = types[t].a; stride = dl_gep_stride(t, indexed); }
+        let scalable = vt_is_scalable_ty(indexed);
+        if vals[ix].kind == VK_CINT && ty_kind(vals[ix].ty) == TK_INT {
+            if cint_is_zero(ix) { t = indexed; continue; }
+            if scalable { return false, offset; }
+            if is_struct {
+                let ok, no = atr_accumulate(offset, ap_small(dl_struct_offset(t, ci_val(ix) as i64) as u64, bw), ap_small(1, bw), used_external);
+                if !ok { return false, offset; }
+                offset = no;
+            } else {
+                let ok, no = atr_accumulate(offset, ap_sext_or_trunc(ap_from_cint(ix), bw), ap_small(stride as u64, bw), used_external);
+                if !ok { return false, offset; }
+                offset = no;
+            }
+            t = indexed;
+            continue;
+        }
+        if is_struct || scalable { return false, offset; }
+        let ok, ai = atr_offset_analysis(q, ix, use_assumed, get_min);
+        if !ok { return false, offset; }
+        used_external = true;
+        let ok2, no = atr_accumulate(offset, ap_sext_or_trunc(ai, bw), ap_small(stride as u64, bw), used_external);
+        if !ok2 { return false, offset; }
+        offset = no;
+        t = indexed;
     }
-    return b, off;
+    return true, offset;
+}
+fn atr_accumulate(offset: AP, idx: AP, size: AP, used_external: bool) -> bool, AP {
+    if !used_external { return true, ap_add(offset, ap_mul(idx, size)); }
+    let plus, ov = ap_smul_ov(idx, size);
+    if ov { return false, offset; }
+    let r, ov2 = ap_sadd_ov(offset, plus);
+    if ov2 { return false, offset; }
+    return true, r;
+}
+// stripAndAccumulateOffsets: Value::stripAndAccumulateConstantOffsets(DL, Offset, AllowNonInbounds,
+// AllowInvariant = true, AttributorAnalysis): (base, offset sign-extended to i64)
+recursive fn atr_strip_and_accumulate_offsets(q: i32, v0: i32, get_min: bool, allow_non_inbounds: bool) -> i32, i64 {
+    var v = v0;
+    if !ty_is_ptr_or_ptr_vector(vals[v].ty as i32) { return v, 0; }
+    let bw = dl_ptr(ptr_as(vals[v0].ty as i32)).idx;
+    if bw > 64 { atr_not_ported("index widths over 64 bits"); }
+    var offset = ap_zero(bw);
+    let visited = av_new();
+    av_push(visited, v as i64);
+    loop {
+        let o = opcode_of(v);
+        if o == OP_GEP {
+            if !allow_non_inbounds && (gep_flags(v) & GEP_INBOUNDS) == 0 { break; }
+            let gw = dl_ptr(ptr_as(vals[v].ty as i32)).idx;
+            let ok, go = atr_gep_accumulate_offset(q, v, gw, false, get_min);
+            if !ok { break; }
+            if ap_sig_bits(go) > bw { break; }
+            let st = ap_sext_or_trunc(go, bw);
+            let r, ov = ap_sadd_ov(offset, st);
+            if ov { break; }
+            offset = r;
+            v = op(v, 0);
+        } else if o == OP_BITCAST {
+            let sv = op(v, 0);
+            if !ty_is_ptr_or_ptr_vector(vals[sv].ty as i32) { break; }
+            v = sv;
+        } else if o == OP_ADDRSPACECAST {
+            v = op(v, 0);
+        } else if vals[v].kind == VK_ALIAS {
+            if gv_is_interposable(v, false) { break; }
+            v = op(v, 0);
+        } else if is_inst(v) && is_callbase(v) {
+            let c = v;
+            let rv = returned_arg_operand(c);
+            if rv >= 0 { v = rv; }
+            let id = call_iid(c);
+            if id == IID_launder_invariant_group || id == IID_strip_invariant_group { v = cb_arg(c, 0); }
+            if v == c { break; }
+        } else { break; }
+        if av_has(visited, v as i64) { break; }
+        av_push(visited, v as i64);
+    }
+    return v, sext64(offset.lo, bw);
 }
 // getMinimalBaseOfPointer
 recursive fn atr_minimal_base_of_pointer(q: i32, ptr: i32, allow_non_inbounds: bool) -> i32, i64 {
